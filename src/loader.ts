@@ -318,6 +318,20 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     }
   }
 
+  const guides = doc.guides as unknown;
+  if (guides !== undefined) {
+    if (!Array.isArray(guides) || guides.length > 1000) {
+      issues.push('guides must be an array of at most 1000 entries');
+    } else {
+      guides.forEach((g, i) => {
+        const guide = g as Record<string, unknown>;
+        if (typeof guide.id !== 'string' || guide.id.length === 0) issues.push(`guides[${i}].id must be a non-empty string`);
+        if (guide.axis !== 'horizontal' && guide.axis !== 'vertical') issues.push(`guides[${i}].axis must be "horizontal" or "vertical"`);
+        if (!isFiniteNumber(guide.position) || Math.abs(guide.position as number) > 1_000_000) issues.push(`guides[${i}].position must be within ±1,000,000`);
+      });
+    }
+  }
+
   if (issues.length > 0) throw new CompoValidationError(issues);
 }
 

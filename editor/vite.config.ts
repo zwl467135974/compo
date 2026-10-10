@@ -5,7 +5,7 @@
  * which is the shell's frontendDist.
  */
 import { defineConfig, type Plugin } from 'vite';
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -90,6 +90,16 @@ function devApi(): Plugin {
               mkdirSync(dirname(abs), { recursive: true });
               writeFileSync(abs, Buffer.from(String(body.dataUrl).split(',')[1], 'base64'));
               return send(200, { ok: true });
+            }
+            if (req.url?.startsWith('/manifest-stat')) {
+              const dir = new URL(req.url, 'http://x').searchParams.get('dir');
+              if (!dir) return send(400, { error: 'dir required' });
+              try {
+                const st = statSync(resolve(repo, dir, 'manifest.json'));
+                return send(200, { mtimeMs: st.mtimeMs, size: st.size });
+              } catch {
+                return send(200, null);
+              }
             }
             if (req.url === '/dump') {
               // test support: write a posted data URL to a repo-relative file

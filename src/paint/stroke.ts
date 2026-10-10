@@ -116,7 +116,7 @@ export class Stroke {
     return t;
   }
 
-  private addStamp(cx: number, cy: number): void {
+  private addStamp(cx: number, cy: number, pressure = 1): void {
     const k = this.kernelSize;
     const x0 = Math.floor(cx - k / 2);
     const y0 = Math.floor(cy - k / 2);
@@ -135,7 +135,7 @@ export class Stroke {
         const kRow = (y - oy) * k;
         const tRow = y * TILE;
         for (let x = startX; x < endX; x++) {
-          arr[tRow + x] += this.kernel[kRow + (x - ox)];
+          arr[tRow + x] += this.kernel[kRow + (x - ox)] * pressure;
         }
       }
       const b = this.bounds.get(key);
@@ -153,7 +153,7 @@ export class Stroke {
 
   /** Extends the stroke to (x, y), stamping along the segment. Returns the
    *  deduplicated tile keys whose display rendering is now stale. */
-  lineTo(x: number, y: number): string[] {
+  lineTo(x: number, y: number, pressure = 1): string[] {
     const stale = new Set<string>();
     const mark = (px: number, py: number): void => {
       const r = this.kernelSize / 2;
@@ -162,7 +162,7 @@ export class Stroke {
       }
     };
     if (this.lastX === null || this.lastY === null) {
-      this.addStamp(x, y);
+      this.addStamp(x, y, pressure);
       mark(x, y);
       this.lastX = x;
       this.lastY = y;
@@ -178,7 +178,7 @@ export class Stroke {
     const steps = Math.max(1, Math.ceil(dist / this.spacing));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      this.addStamp(lx + dx * t, ly + dy * t);
+      this.addStamp(lx + dx * t, ly + dy * t, pressure);
     }
     // every tile in the swept capsule needs re-render (density changed there)
     const r = this.kernelSize / 2;

@@ -29,6 +29,8 @@ export interface Backend {
   pickImportFiles(): Promise<ImportedFile[]>;
   /** native save dialog + write; browser downloads instead */
   exportFile(name: string, dataUrl: string): Promise<void>;
+  /** manifest file stats for external-change detection */
+  statManifest(dir: string): Promise<{ mtimeMs: number; size: number } | null>;
 }
 
 interface TauriGlobal {
@@ -50,6 +52,7 @@ function tauriBackend(): Backend {
     },
     pickImportFiles: () => invoke<ImportedFile[]>('pick_import_files'),
     exportFile: (name, dataUrl) => invoke<void>('export_file', { name, dataUrl }),
+    statManifest: (dir) => invoke<{ mtimeMs: number; size: number } | null>('manifest_stat', { dir }),
   };
 }
 
@@ -89,6 +92,11 @@ function devBackend(): Backend {
       a.download = name;
       a.click();
       return Promise.resolve();
+    },
+    statManifest: async (dir) => {
+      const res = await fetch(`/dev-api/manifest-stat?dir=${encodeURIComponent(dir)}`);
+      if (!res.ok) return null;
+      return (await res.json()) as { mtimeMs: number; size: number };
     },
     readProject: async (dir) => {
       const res = await fetch(`/dev-api/project?dir=${encodeURIComponent(dir)}`);

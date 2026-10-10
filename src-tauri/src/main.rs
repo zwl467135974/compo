@@ -120,6 +120,18 @@ fn export_file(app: AppHandle, name: String, data_url: String) -> Result<(), Str
 }
 
 #[tauri::command]
+fn manifest_stat(dir: String) -> Option<serde_json::Value> {
+    let meta = fs::metadata(PathBuf::from(&dir).join("manifest.json")).ok()?;
+    Some(serde_json::json!({
+        "mtimeMs": meta.modified().ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0),
+        "size": meta.len(),
+    }))
+}
+
+#[tauri::command]
 fn read_project(dir: String) -> Result<ProjectData, String> {
     let root = PathBuf::from(&dir);
     let manifest: serde_json::Value =
@@ -193,6 +205,7 @@ fn main() {
             pick_save_dir,
             pick_import_files,
             export_file,
+            manifest_stat,
             read_project,
             write_manifest,
             write_image,

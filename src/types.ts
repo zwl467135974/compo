@@ -129,6 +129,13 @@ export interface Layer {
   effects?: LayerEffects;
 }
 
+/** Alignment guide — optional additive field, session-editable. */
+export interface Guide {
+  id: string;
+  axis: 'horizontal' | 'vertical';
+  position: number;
+}
+
 export interface Manifest {
   format: typeof FORMAT_ID;
   /** 1 = legacy (no groups/clipping/effects), 2 = current. Both readable. */
@@ -136,4 +143,6 @@ export interface Manifest {
   canvas: { width: number; height: number };
   /** Bottom-to-top render order. */
   layers: Layer[];
+  /** Optional alignment guides (additive, not gated on version). */
+  guides?: Guide[];
 }

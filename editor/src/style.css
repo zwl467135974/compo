@@ -155,3 +155,16 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .dlg-section { font-weight: 600; color: var(--text); margin-top: 4px; }
 .dlg-sub { padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .curves-canvas { width: 256px; height: 256px; align-self: center; border: 1px solid var(--line); cursor: crosshair; }
+
+.navigator {
+  position: absolute; right: 10px; bottom: 10px;
+  border: 1px solid var(--line); border-radius: 3px;
+  background: #1b1b1b; cursor: crosshair; z-index: 5;
+}
+.palette { width: 420px; max-width: 90vw; }
+.palette input {
+  width: 100%; background: var(--bg); color: var(--text);
+  border: 1px solid var(--accent); border-radius: 3px; padding: 6px 8px; font: inherit;
+}
+.palette-row { padding: 6px 10px; cursor: pointer; }
+.palette-row:hover, .palette-row.active { background: var(--panel-2); }

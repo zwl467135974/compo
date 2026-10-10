@@ -91,7 +91,7 @@ export class PaintTools {
       );
       this.stroke = { stroke, layerId, store, display: new Map() };
       this.strokeIsMask = isMask;
-      this.applyStale(stroke.lineTo(p.x, p.y));
+      this.applyStale(stroke.lineTo(p.x, p.y, e.pressure > 0 ? e.pressure : 1));
       return true;
     }
 
@@ -122,7 +122,9 @@ export class PaintTools {
     this.cursorPos = p;
     const t = this.tool;
     if (t === 'brush' || t === 'eraser') {
-      if (this.stroke && e.buttons === 1) this.applyStale(this.stroke.stroke.lineTo(p.x, p.y));
+      if (this.stroke && e.buttons === 1) {
+        this.applyStale(this.stroke.stroke.lineTo(p.x, p.y, e.pressure > 0 ? e.pressure : 1));
+      }
       return;
     }
     if (t === 'lasso' && e.buttons === 1 && this.lassoPoints.length) {

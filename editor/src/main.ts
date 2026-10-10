@@ -12,9 +12,10 @@ import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog } from './dialogs.js';
+import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
 import { initializeCanvas } from 'ag-psd';
-import { wireShortcuts, type ShortcutActions } from './shortcuts.js';
+import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -33,6 +34,9 @@ let tools: Tools;
 let paint: PaintTools;
 let panel: LayersPanel;
 let selection: Selection;
+let navigator: Navigator;
+let rulers: Rulers;
+let palette: CommandPalette;
 
 const paintState: PaintState = {
   fg: [20, 115, 230],
@@ -59,13 +63,43 @@ function renderChrome(): void {
   viewport.draw();
 }
 
+let lastKnownStat: { mtimeMs: number; size: number } | null = null;
+
 async function openProject(dir: string): Promise<void> {
   const data = await backend.readProject(dir);
   await doc.load(data);
   const canvas = (data.manifest as { canvas: { width: number; height: number } }).canvas;
   selection.resize(canvas.width, canvas.height);
+  lastKnownStat = await backend.statManifest(dir).catch(() => null);
   viewport.fit();
   renderChrome();
+}
+
+function startExternalWatch(): void {
+  setInterval(async () => {
+    if (!doc.dir) return;
+    const stat = await backend.statManifest(doc.dir).catch(() => null);
+    if (!stat) return;
+    if (!lastKnownStat) {
+      lastKnownStat = stat;
+      return;
+    }
+    if (stat.mtimeMs === lastKnownStat.mtimeMs && stat.size === lastKnownStat.size) return;
+    if (!doc.dirty) {
+      // no unsaved work — adopt the agent's version silently
+      lastKnownStat = stat;
+      await openProject(doc.dir).catch(() => {});
+      return;
+    }
+    // conflict: unsaved human edits vs an external write — ask, never replace
+    lastKnownStat = stat;
+    const keep = confirm('project modified externally (agent?).\n\nOK = discard my unsaved edits, adopt the disk version.\nCancel = keep mine (external change ignored).');
+    if (keep) {
+      await openProject(doc.dir).catch(() => {});
+    } else {
+      doc.dirty = true; // keep guarding until the human saves
+    }
+  }, 1500);
 }
 
 function setToolUI(tool: string): void {
@@ -280,6 +314,10 @@ function wireActions(): ShortcutActions {
   };
 }
 
+function isTypingTargetEvent(e: Event): boolean {
+  return isTypingTarget(e);
+}
+
 function showError(e: unknown): void {
   console.error(e);
   alert(e instanceof Error ? e.message : String(e));
@@ -410,6 +448,38 @@ async function openExportDialog(): Promise<void> {
   });
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
 }
+
+function paletteCommands(): PaletteCommand[] {
+  const actions = wireActionsCache!;
+  return [
+    { label: '打开项目 (Ctrl+O)', run: () => void actions.open() },
+    { label: '保存 (Ctrl+S)', run: () => void actions.save() },
+    { label: '导出 PNG/JPEG', run: () => void openExportDialog() },
+    { label: '导入图像 / PSD', run: () => void importFiles() },
+    { label: '新建图层 (Ctrl+N)', run: actions.addEmptyLayer },
+    { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
+    { label: '删除图层', run: actions.deleteLayer },
+    { label: '成组', run: () => document.getElementById('btn-group')!.click() },
+    { label: '解组', run: () => document.getElementById('btn-ungroup')!.click() },
+    { label: '剪贴到下层', run: () => document.getElementById('btn-clip')!.click() },
+    { label: '图层效果', run: () => document.getElementById('btn-fx')!.click() },
+    { label: '在蒙版上绘画/像素绘画 (切换)', run: () => document.getElementById('btn-mask-paint')!.click() },
+    { label: '羽化选区', run: actions.featherSelection },
+    { label: '全选 (Ctrl+A)', run: actions.selectAll },
+    { label: '取消选择 (Ctrl+D)', run: actions.deselect },
+    { label: '反选 (Ctrl+Shift+I)', run: actions.invertSelection },
+    { label: '填充前景色 (Alt+Backspace)', run: actions.fillFg },
+    { label: '填充背景色 (Ctrl+Delete)', run: actions.fillBg },
+    { label: '适配画布 (Ctrl+0)', run: actions.fit },
+    { label: '100% 缩放 (Ctrl+1)', run: actions.zoom100 },
+    { label: '撤销 (Ctrl+Z)', run: actions.undo },
+    { label: '重做 (Ctrl+Y)', run: actions.redo },
+    { label: '标尺/参考线开关', run: () => rulers.toggle() },
+    { label: '全屏 (F)', run: toggleFullscreen },
+  ];
+}
+
+let wireActionsCache: ShortcutActions | null = null;
 
 function flip(axis: 'flipX' | 'flipY'): void {
   const layer = doc.activeLayer();
@@ -544,6 +614,17 @@ async function boot(): Promise<void> {
   drawOverlays();
   wireCanvas();
 
+  navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
+  rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
+  palette = new CommandPalette(() => paletteCommands());
+  // extend the viewport overlay with rulers + navigator refresh
+  const prevDrawer = viewport.overlayDrawer;
+  viewport.overlayDrawer = (ctx) => {
+    prevDrawer?.(ctx);
+    rulers.drawRulers(ctx);
+    navigator.draw();
+  };
+
   const actions = wireActions();
 
   $('btn-open').addEventListener('click', () => void actions.open());
@@ -580,8 +661,21 @@ async function boot(): Promise<void> {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
   });
 
+  wireActionsCache = actions;
   wireShortcuts(doc, viewport, tools, actions);
+  window.addEventListener('keydown', (e) => {
+    if (isTypingTargetEvent(e)) return;
+    if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      palette.open();
+    }
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.altKey && !paint.painting) {
+      toggleFullscreen();
+    }
+  });
 
+  // external-change watch (M6): agents write the project while it's open.
+  // Never silently replace unsaved human edits — ask.
   const param = new URLSearchParams(location.search).get('project');
   if (param) {
     await openProject(param).catch((e) => {
@@ -593,6 +687,8 @@ async function boot(): Promise<void> {
   } else {
     void actions.open();
   }
+
+  startExternalWatch();
 
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__compo = {
