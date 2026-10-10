@@ -52,6 +52,9 @@ npx tsx src/cli.ts probe demo/scene.compo --at 256,128 --region 0,0,512,512
 
 ```bash
 npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + 探针
+
+npx tsx src/cli.ts watch demo/sunset.compo   # 另开终端用 apply 继续编辑——
+                                             # 浏览器视图实时更新
 ```
 
 一个真实案例——对一个 Phaser roguelike 的已上线资产做序列帧 QA 与图标变体，
@@ -73,6 +76,9 @@ npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + �
 - [ ] GUI（Tauri）+ 文件 watch 热加载
 - [ ] 文本图层、形状图层、图层效果
 - [ ] 高斯/运动模糊、噪点、内容感知填充
+- [x] 实时视图：`compo watch`——文件监听热加载，SSE 推送到浏览器（渲染耗时、
+      图层数、中间态完整问题列表）；除引擎自身外零依赖
+- [ ] 包裹同一 watch 服务的 Tauri 原生壳（Windows 需 Rust + MSVC Build Tools）
 
 ## 参考
 

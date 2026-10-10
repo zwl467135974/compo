@@ -55,6 +55,9 @@ agent follows when editing projects.
 
 ```bash
 npm run demo    # builds demo/sunset.compo end-to-end via the ops API, renders + probes
+
+npx tsx src/cli.ts watch demo/sunset.compo   # then edit via apply in another terminal —
+                                             # the browser view updates live
 ```
 
 A real-world case — sprite-strip QA and icon variants against a Phaser
@@ -77,6 +80,11 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [ ] GUI (Tauri) with file-watch hot reload
 - [ ] Text layers, shape layers, layer effects
 - [ ] Gaussian/motion blur, noise, content-aware fill
+- [x] Live view: `compo watch` — file-watch hot reload served to the browser
+      over SSE (render timing, layer count, full issue list on mid-edit states);
+      zero dependencies beyond the engine itself
+- [ ] Native Tauri shell around the same watch server (needs Rust + MSVC Build
+      Tools on Windows)
 
 ## References
 

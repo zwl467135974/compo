@@ -6,6 +6,7 @@
  *   compo render <dir> [-o out.png]           composite to PNG
  *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...]
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
+ *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -14,6 +15,7 @@ import { CompoValidationError, loadProject, validateProject } from './loader.js'
 import { renderProjectPng } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
+import { startWatch } from './watch.js';
 
 function usage(): never {
   console.log(`compo — agent-native image editor (engine v${FORMAT_VERSION})
@@ -23,7 +25,8 @@ function usage(): never {
   compo render <dir> [-o out.png]            composite to PNG (default: <dir>/../out.png)
   compo probe <dir> --at x,y [--at ...] [--region x,y,w,h ...]
                                              exact pixels / region stats of the render
-  compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically`);
+  compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
+  compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
   process.exit(1);
 }
 
@@ -88,6 +91,14 @@ try {
       const ops = JSON.parse(raw) as Op[];
       const report = applyOps(dir, ops);
       console.log(JSON.stringify(report, null, 2));
+      break;
+    }
+    case 'watch': {
+      const dir = rest[0] ?? usage();
+      const pIdx = rest.indexOf('--port');
+      const port = pIdx >= 0 ? Number(rest[pIdx + 1]) : 3987;
+      const handle = await startWatch(dir, { port });
+      console.log(`compo watch — live view at http://127.0.0.1:${handle.port} (Ctrl+C to stop)`);
       break;
     }
     default:

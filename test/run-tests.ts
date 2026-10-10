@@ -12,6 +12,7 @@ import { applyOps, type Op } from '../src/ops.js';
 import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
 import { renderProjectCanvas } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
+import { startWatch } from '../src/watch.js';
 import type { Layer, Manifest } from '../src/types.js';
 
 const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
@@ -435,6 +436,91 @@ await test('importImage.fill / replaceImage.fill: procedural solids', async () =
   applyOps(dir, [{ op: 'replaceImage', id: 'w', fill: { width: 8, height: 8, background: '#ff00ff' } }]);
   const after = await pixel(dir, 4, 4);
   assert.ok(after[0] === 255 && after[2] === 255 && after[1] === 0, `rgba=${after} — expected magenta`);
+});
+
+// ---------------------------------------------------------------- watch (live view)
+await test('watch: serves page, render, and manifest', async () => {
+  const red = await solidPng(root, 'watch-red.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red },
+  ] });
+  const h = await startWatch(dir, { port: 0 });
+  try {
+    const page = await (await fetch(`http://127.0.0.1:${h.port}/`)).text();
+    assert.ok(page.includes('compo live'), 'page should embed the live view');
+    const png = Buffer.from(await (await fetch(`http://127.0.0.1:${h.port}/render`)).arrayBuffer());
+    assert.equal(png.readUInt32BE(16), 64, 'render width');
+    assert.equal(png.readUInt32BE(20), 64, 'render height');
+    const man = await (await fetch(`http://127.0.0.1:${h.port}/manifest`)).json();
+    assert.equal(man.canvas.width, 64);
+  } finally {
+    await h.close();
+  }
+});
+
+await test('watch: SSE pushes changes; broken manifest surfaces error, keeps last render', async () => {
+  const red = await solidPng(root, 'watch2-red.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red },
+  ] });
+  const h = await startWatch(dir, { port: 0 });
+  const events: Array<{ event: string; data: string }> = [];
+  const ac = new AbortController();
+  const pump = (async () => {
+    const res = await fetch(`http://127.0.0.1:${h.port}/events`, { signal: ac.signal });
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const ev = { event: 'message', data: '' };
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event: ')) ev.event = line.slice(7).trim();
+          else if (line.startsWith('data: ')) ev.data += line.slice(6);
+        }
+        events.push(ev);
+      }
+    }
+  })();
+  const waitChange = async (timeoutMs = 4000) => {
+    const t0 = Date.now();
+    for (;;) {
+      const ev = events.find((e) => e.event === 'change');
+      if (ev) return ev;
+      if (Date.now() - t0 > timeoutMs) throw new Error(`no SSE change event; events=${JSON.stringify(events)}`);
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  };
+  try {
+    // connect-time state push
+    const first = await waitChange();
+    const d0 = JSON.parse(first.data);
+    assert.equal(d0.error, null);
+    assert.equal(d0.layers, 1);
+
+    applyOps(dir, [{ op: 'updateLayer', id: 'l', patch: { opacity: 0.5 } }]);
+    events.length = 0;
+    await waitChange();
+
+    writeFileSync(join(dir, 'manifest.json'), '{ not json', 'utf8');
+    events.length = 0;
+    const bad = await waitChange();
+    const d2 = JSON.parse(bad.data);
+    assert.ok(typeof d2.error === 'string' && d2.error.length > 0, `expected error payload, got ${bad.data}`);
+    // last good render stays up while the manifest is broken
+    const png = Buffer.from(await (await fetch(`http://127.0.0.1:${h.port}/render`)).arrayBuffer());
+    assert.equal(png.readUInt32BE(16), 64);
+  } finally {
+    ac.abort();
+    await h.close();
+    await pump.catch(() => {});
+  }
 });
 
 // ----------------------------------------------------------------
