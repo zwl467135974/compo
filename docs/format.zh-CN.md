@@ -95,6 +95,12 @@ difference · color-dodge · color-burn` — 标准可分离数学，与 SVG/can
 模糊与动感模糊是仅有的会移动覆盖的调整；它们需要缓冲区尺寸，使用确定性的
 三趟盒式近似。`add-noise` 带种子（mulberry32），图案跨会话稳定。
 
+### 参考线（加法字段，不限版本）
+
+可选的顶层 `guides` 数组：`{ id, axis: "horizontal" | "vertical", position }`
+——至多 1000 条，位置在 ±1,000,000 文档像素内。参考线只是对齐辅助，绝不
+影响渲染。
+
 ### 版本 2 —— 组、剪贴蒙版、图层效果
 
 v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必须为 `2`

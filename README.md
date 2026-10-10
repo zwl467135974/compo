@@ -99,8 +99,14 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live
       preview dialogs, mask painting, pass-through groups, clipping masks,
       layer effects
-- [ ] M4–M6 per the [roadmap](docs/ROADMAP.md): file interchange (PSD) →
-      polish & packaging → agent re-integration
+- [x] M4 file interchange: import images + PSD (ag-psd) with a conversion
+      report; export PNG/JPEG with quality/size preview
+- [x] M5 polish: tablet pressure, rulers + draggable guides (persisted as
+      `guides[]`), navigator minimap, Ctrl+K command palette, fullscreen,
+      NSIS/portable packaging via `npm run gui:build`
+- [x] M6 agent re-integration: the open editor adopts external agent writes
+      live, and asks instead of ever silently replacing unsaved human edits;
+      write-side contract in [docs/writing-compo-files.md](docs/writing-compo-files.md)
 
 ## References
 

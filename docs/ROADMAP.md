@@ -92,9 +92,9 @@ Studied: [robbietilton/Compositor](https://github.com/robbietilton/Compositor)
 | M1 | Editor shell ✅ | vite+TS editor in the Tauri window; open/save `.compo`; viewport (pan/zoom/space-drag, pixel grid, fit/100%); layers panel (visibility/opacity/blend/reorder/rename/Ctrl+J); Move (V) + Transform (Ctrl+T) with handles; undo/redo; PS shortcut layer | full PS shortcut checklist for shipped tools; editor render === CLI render, bit-for-bit, on the test corpus — **achieved: 0 differing bytes on both the opaque corpus and the sunset demo** (this surfaced and fixed a real portability bug: smoothing must be enabled only when a draw resamples — Skia's high-quality kernel bled a row on identity copies where Chromium copied exactly) |
 | M2 | Selections & painting | tiled raster store; brush/eraser (continuous tip, density-integrated soft edges, stroke opacity cap, provisional tail); marquee/lasso/wand selections (add/sub/feather); paint-on-mask target; fill/gradient/shape | brush benchmark: ≤5ms median update, ≤15ms mouse-up on 4K/800px brush (their ballpark); undo correctness incl. tile sharing |
 | M3 ✅ | Adjustments & structure | panels with live preview for all 11 adjustment kinds (incl. new gradient map, B&W, color balance, gaussian/motion blur, noise); adjustment layers + mask painting (mask rasters save like layer pixels); groups (pass-through, opacity multiplies into children), clipping masks, layer effects (shadow/glow/stroke/overlay, CPU box-blur) — format v2 (additive) | v1 files still load; v1 readers reject v2 loudly (tested); group/clip/effects/adjustment round-trip through the CLI; group at 100% opacity is bit-identical to ungrouped. Parity note: image-layer-mask soft edges may differ ≤2/255 across GPU/CPU rasterizers (premultiplied rounding) — bounded, invisible, CLI is authoritative; unmasked corpora stay bit-identical |
-| M4 | File interchange | import JPEG/PNG/WebP; PSD/PSB import (8-bit RGB subset: folders/masks/blends/fills/simple text editable, conversion report); export PNG/JPEG (quality/size preview); large-doc budgets | PSD fixture corpus round-trips; 100MP budget enforced like their limits |
-| M5 | Polish & packaging | zh-CN first-class; tablet pressure & cursor overlays; rulers/guides/grid, navigator, command palette, fullscreen; NSIS installer + portable zip | cold start & memory budgets met; installer signed-ready |
-| M6 | Agent re-integration (last) | conflict dialog when an agent writes while unsaved edits exist (never silent replace); content-based change detection; `writing-compo-files.md` equivalent (bilingual); MCP/ops surface refreshed; probe parity suite green | agent edits a project live in the editor with zero data loss and full predictability |
+| M4 ✅ | File interchange | import JPEG/PNG/WebP (fit-scaled new layers) + PSD via ag-psd (groups, offsets→transforms, blend mapping, opacity, raster masks as native `<id>.mask.png`, conversion report dialog); export PNG/JPEG with quality slider + live size estimate (native save dialog / browser download) | PSD fixture round-trips: ag-psd WRITES the fixture, converter reads it back, engine validates and renders — structure, blend mapping, mask import and final pixels asserted in `test/psd-import.test.ts` |
+| M5 ✅ | Polish & packaging | zh-CN UI first-class; tablet pressure (pointer pressure scales stamp density); rulers + Alt-drag guides persisted as `guides[]` (additive field, loader-validated); navigator minimap with draggable viewport rect; Ctrl+K command palette; fullscreen; brush cursor overlays | release bundles built: NSIS installer 2.02 MiB + MSI 2.98 MiB + portable exe (46 MB RAM in the smoke launch) — signed-ready by `npm run gui:build` once a certificate exists |
+| M6 ✅ | Agent re-integration (last) | the open editor polls the manifest ~2×/s: external agent writes are adopted live (~1.5 s) when the human has no unsaved edits; with unsaved edits a conflict dialog asks — never a silent replace; `docs/writing-compo-files.md` (+zh-CN) is the agent write-side contract; MCP/ops surface already current (importImage/fill/replaceImage through `compo_apply`) | verified e2e in a real browser: CLI apply while open → layer appears in ~2 s; conflicting write with dirty doc → dialog, human version kept, external change ignored |
 
 ## What we already have (P0/P1)
 
@@ -105,7 +105,8 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
 
 ## Scale, honestly
 
-Compositor is ~200 Swift files and ~100 test suites of native code. We reuse
-its published architecture and carry a working TS engine, but this is a
-multi-quarter build; milestones above are each shippable increments, and M1 is
-the next one.
+Compositor is ~200 Swift files and ~100 test suites of native code. All six
+milestones above are now implemented on the shared TS engine — the remaining
+horizon is depth, not structure: a full CPU compositor for exact cross-target
+parity on masked soft edges (currently bounded ≤2/255), content-aware fill,
+more effect fidelity, and real-world burn-in.

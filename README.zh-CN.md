@@ -68,6 +68,11 @@ npm run gui                                  # 同样内容，原生窗口（tau
 并顺带挖出两个引擎 bug——见 [`cases/roguelike/`](cases/roguelike/)
 （[中文版说明](cases/roguelike/README.zh-CN.md)）。
 
+**要用 agent 编辑项目？** 见
+[docs/writing-compo-files.zh-CN.md](docs/writing-compo-files.zh-CN.md)
+——写入侧契约（原子 manifest 重命名、稳定 id、基于探针的验证）以及打开中
+的编辑器如何响应外部写入。
+
 ## 状态 — P0（引擎 + 闭环）
 
 - [x] `.compo` 格式 v1：图像图层、调整图层、光栅蒙版、9 种混合模式、
@@ -92,7 +97,14 @@ npm run gui                                  # 同样内容，原生窗口（tau
       与 sunset demo 验证逐位一致（0 差异字节）
 - [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、
       剪贴蒙版、图层效果
-- [ ] 按路线图推进 M4–M6：文件互通（PSD）→ 打磨与打包 → agent 回归
+- [x] M4 文件互通：导入图像 + PSD（ag-psd，附转换报告）；导出 PNG/JPEG
+      （质量/大小预览）
+- [x] M5 打磨：数位板压感、标尺 + 可拖拽参考线（持久化为 `guides[]`）、
+      导航器小地图、Ctrl+K 命令面板、全屏、`npm run gui:build` 产出
+      NSIS/便携包
+- [x] M6 agent 回归：打开中的编辑器实时采纳外部 agent 写入；有未保存编辑时
+      弹窗询问、绝不静默覆盖；写入侧契约见
+      [docs/writing-compo-files.zh-CN.md](docs/writing-compo-files.zh-CN.md)
 
 ## 参考
 

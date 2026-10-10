@@ -98,6 +98,12 @@ Blur and motion blur are the only adjustments that move coverage; they need
 the buffer dimensions and use a deterministic 3-pass box approximation.
 `add-noise` is seeded (mulberry32), so the pattern is stable across sessions.
 
+### Guides (additive, any version)
+
+An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",
+position }` — at most 1000, positions within ±1,000,000 document pixels.
+Guides are alignment aids only; they never affect rendering.
+
 ### Version 2 — groups, clipping, effects
 
 All v2 fields are optional; omitting them keeps a document v1-compatible in
