@@ -75,6 +75,17 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [ ] Text layers, shape layers, layer effects
 - [ ] Gaussian/motion blur, noise, content-aware fill
 
+## References
+
+- **[Compositor](https://github.com/robbietilton/Compositor)** (Robby Tilton, MIT) —
+  our primary reference. A free, open-source, full-featured image editor for macOS.
+  Its `.comp` projects — a folder of PNG layers plus a manifest that AI agents can
+  write directly, with open projects updating live — is the idea compo's `.compo`
+  format follows. We also mirror its safety stance (validate everything before
+  render, report every issue at once), its layer vocabulary (adjustment layers,
+  masks, blend modes, non-destructive transforms), and its file-watch live-update
+  model for the planned GUI.
+
 ## License
 
 MIT

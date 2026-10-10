@@ -72,6 +72,15 @@ npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + �
 - [ ] 文本图层、形状图层、图层效果
 - [ ] 高斯/运动模糊、噪点、内容感知填充
 
+## 参考
+
+- **[Compositor](https://github.com/robbietilton/Compositor)**（Robby Tilton，MIT）——
+  本项目的主要参考。它是一个免费开源的 macOS 全功能图像编辑器；其 `.comp` 项目
+  （PNG 图层目录 + manifest，AI agent 可直接写入，打开中的项目随之实时更新）
+  正是 compo `.compo` 格式所延续的思路。我们同样沿用了它「渲染前全量验证、一次
+  报出所有问题」的安全姿态、图层词汇表（调整层/蒙版/混合模式/非破坏变换），
+  规划中的 GUI 亦参考其文件监听实时更新模型。
+
 ## 许可
 
 MIT
