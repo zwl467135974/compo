@@ -1,0 +1,98 @@
+/**
+ * compo CLI — the agent loop's hands.
+ *
+ *   compo new <dir> --width W --height H      scaffold a project
+ *   compo validate <dir>                      full validation report
+ *   compo render <dir> [-o out.png]           composite to PNG
+ *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h]
+ *   compo apply  <dir> <ops.json | ->         apply an ops batch atomically
+ */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { FORMAT_ID, FORMAT_VERSION } from './types.js';
+import { CompoValidationError, loadProject, validateProject } from './loader.js';
+import { renderProjectPng } from './render.js';
+import { probeProject } from './probe.js';
+import { applyOps, type Op } from './ops.js';
+
+function usage(): never {
+  console.log(`compo — agent-native image editor (engine v${FORMAT_VERSION})
+
+  compo new <dir> --width W --height H       create an empty project
+  compo validate <dir>                       validate manifest + assets
+  compo render <dir> [-o out.png]            composite to PNG (default: <dir>/../out.png)
+  compo probe <dir> --at x,y [--at ...] [--region x,y,w,h]
+                                             exact pixels / region stats of the render
+  compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically`);
+  process.exit(1);
+}
+
+function fail(e: unknown): never {
+  if (e instanceof CompoValidationError) {
+    console.error(e.message);
+  } else {
+    console.error(e instanceof Error ? e.message : String(e));
+  }
+  process.exit(1);
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+
+try {
+  switch (cmd) {
+    case 'new': {
+      const dir = rest[0] ?? usage();
+      const w = Number(rest.includes('--width') ? rest[rest.indexOf('--width') + 1] : 512);
+      const h = Number(rest.includes('--height') ? rest[rest.indexOf('--height') + 1] : 512);
+      const manifest = { format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: w, height: h }, layers: [] };
+      mkdirSync(resolve(dir, 'images'), { recursive: true });
+      writeFileSync(resolve(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+      console.log(`created ${resolve(dir)} (${w}×${h})`);
+      break;
+    }
+    case 'validate': {
+      const p = loadProject(rest[0] ?? usage());
+      console.log(`OK ${p.manifest.canvas.width}×${p.manifest.canvas.height}, ${p.manifest.layers.length} layers`);
+      break;
+    }
+    case 'render': {
+      const p = loadProject(rest[0] ?? usage());
+      const oIdx = rest.indexOf('-o');
+      const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', 'out.png');
+      const png = await renderProjectPng(p);
+      writeFileSync(out, png);
+      console.log(`${out} (${png.byteLength} bytes)`);
+      break;
+    }
+    case 'probe': {
+      const dir = rest[0] ?? usage();
+      const points: Array<{ x: number; y: number }> = [];
+      let region: { x: number; y: number; w: number; h: number } | undefined;
+      for (let i = 1; i < rest.length; i++) {
+        if (rest[i] === '--at') {
+          const [x, y] = rest[i + 1].split(',').map(Number);
+          points.push({ x, y });
+        } else if (rest[i] === '--region') {
+          const [x, y, w, h] = rest[i + 1].split(',').map(Number);
+          region = { x, y, w, h };
+        }
+      }
+      const result = await probeProject(dir, { points, region });
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+    case 'apply': {
+      const dir = rest[0] ?? usage();
+      const src = rest[1] ?? usage();
+      const raw = src === '-' ? readFileSync(0, 'utf8') : readFileSync(resolve(src), 'utf8');
+      const ops = JSON.parse(raw) as Op[];
+      const report = applyOps(dir, ops);
+      console.log(JSON.stringify(report, null, 2));
+      break;
+    }
+    default:
+      usage();
+  }
+} catch (e) {
+  fail(e);
+}

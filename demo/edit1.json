@@ -1,0 +1,4 @@
+[
+  { "op": "updateLayer", "id": "sun", "patch": { "transform": { "x": 160, "y": 80, "width": 192, "height": 192 } } },
+  { "op": "updateLayer", "id": "vignette", "patch": { "opacity": 1.0, "adjustment": { "type": "exposure", "exposure": -2.0 } } }
+]

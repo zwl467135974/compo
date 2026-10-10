@@ -1,0 +1,87 @@
+/**
+ * compo MCP server — the same engine exposed as agent tool calls.
+ * Run: npx tsx src/mcp.ts  (stdio transport)
+ */
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { FORMAT_ID, FORMAT_VERSION } from './types.js';
+import { loadProject } from './loader.js';
+import { renderProjectPng } from './render.js';
+import { probeProject } from './probe.js';
+import { applyOps, type Op } from './ops.js';
+
+const server = new McpServer({ name: 'compo', version: '0.1.0' });
+
+const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+
+server.tool(
+  'compo_new',
+  'Create an empty compo image project (folder with manifest.json + images/)',
+  { projectDir: z.string(), width: z.number().int().min(1).max(30000).default(512), height: z.number().int().min(1).max(30000).default(512) },
+  async ({ projectDir, width, height }) => {
+    mkdirSync(resolve(projectDir, 'images'), { recursive: true });
+    writeFileSync(resolve(projectDir, 'manifest.json'), JSON.stringify({
+      format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width, height }, layers: [],
+    }, null, 2) + '\n', 'utf8');
+    return text(`created ${resolve(projectDir)} (${width}×${height})`);
+  },
+);
+
+server.tool(
+  'compo_manifest',
+  'Read a project manifest: canvas size and the bottom-to-top layer stack with ids/kinds/settings',
+  { projectDir: z.string() },
+  async ({ projectDir }) => {
+    const p = loadProject(projectDir);
+    return text(JSON.stringify(p.manifest, null, 2));
+  },
+);
+
+server.tool(
+  'compo_apply',
+  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask). Engine re-validates before saving; on failure nothing is written.',
+  { projectDir: z.string(), ops: z.array(z.record(z.any())) },
+  async ({ projectDir, ops }) => {
+    try {
+      const report = applyOps(projectDir, ops as Op[]);
+      return text(JSON.stringify(report, null, 2));
+    } catch (e) {
+      return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);
+    }
+  },
+);
+
+server.tool(
+  'compo_render',
+  'Composite the project and write a flattened PNG',
+  { projectDir: z.string(), out: z.string().optional() },
+  async ({ projectDir, out }) => {
+    const p = loadProject(projectDir);
+    const png = await renderProjectPng(p);
+    const target = out ? resolve(out) : resolve(p.root, '..', `${p.root.split(/[\\/]/).pop() ?? 'render'}.png`);
+    writeFileSync(target, png);
+    return text(`${target} (${png.byteLength} bytes)`);
+  },
+);
+
+server.tool(
+  'compo_probe',
+  'Objective verification without a vision model: exact RGBA at points, or region stats (mean/min/max/coverage) of the render',
+  {
+    projectDir: z.string(),
+    points: z.array(z.tuple([z.number(), z.number()])).optional(),
+    region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  },
+  async ({ projectDir, points, region }) => {
+    const result = await probeProject(projectDir, {
+      points: points?.map(([x, y]) => ({ x, y })),
+      region: region ? { x: region[0], y: region[1], w: region[2], h: region[3] } : undefined,
+    });
+    return text(JSON.stringify(result, null, 2));
+  },
+);
+
+await server.connect(new StdioServerTransport());

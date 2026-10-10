@@ -1,0 +1,95 @@
+[
+  {
+    "op": "addLayer",
+    "imageSource": "D:\\work\\compo\\demo\\_assets\\sky.png",
+    "layer": {
+      "id": "sky",
+      "name": "Sky gradient",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      }
+    }
+  },
+  {
+    "op": "addLayer",
+    "imageSource": "D:\\work\\compo\\demo\\_assets\\sun.png",
+    "layer": {
+      "id": "sun",
+      "name": "Sun glow",
+      "kind": "image",
+      "blendMode": "screen",
+      "transform": {
+        "x": 176,
+        "y": 96,
+        "width": 160,
+        "height": 160
+      }
+    }
+  },
+  {
+    "op": "addLayer",
+    "imageSource": "D:\\work\\compo\\demo\\_assets\\mountains.png",
+    "layer": {
+      "id": "mountains",
+      "name": "Ridges",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 256,
+        "width": 512,
+        "height": 256
+      }
+    }
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "contrast",
+      "name": "S-curve",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "curves",
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 64,
+            "y": 44
+          },
+          {
+            "x": 192,
+            "y": 192
+          },
+          {
+            "x": 255,
+            "y": 255
+          }
+        ]
+      }
+    }
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "vignette",
+      "name": "Edge darkening",
+      "kind": "adjustment",
+      "opacity": 0.85,
+      "adjustment": {
+        "type": "exposure",
+        "exposure": -1.4
+      }
+    }
+  },
+  {
+    "op": "setMask",
+    "id": "vignette",
+    "source": "D:\\work\\compo\\demo\\_assets\\vignette.png"
+  }
+]

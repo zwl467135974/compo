@@ -1,0 +1,88 @@
+{
+  "format": "compo-project",
+  "version": 1,
+  "canvas": {
+    "width": 512,
+    "height": 512
+  },
+  "layers": [
+    {
+      "id": "sky",
+      "name": "Sky gradient",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "width": 512,
+        "height": 512
+      },
+      "imageFile": "images/sky.png"
+    },
+    {
+      "id": "sun",
+      "name": "Sun glow",
+      "kind": "image",
+      "blendMode": "screen",
+      "transform": {
+        "x": 160,
+        "y": 80,
+        "width": 192,
+        "height": 192
+      },
+      "imageFile": "images/sun.png"
+    },
+    {
+      "id": "mountains",
+      "name": "Ridges",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 256,
+        "width": 512,
+        "height": 256
+      },
+      "imageFile": "images/mountains.png"
+    },
+    {
+      "id": "contrast",
+      "name": "S-curve",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "curves",
+        "points": [
+          {
+            "x": 0,
+            "y": 0
+          },
+          {
+            "x": 64,
+            "y": 44
+          },
+          {
+            "x": 192,
+            "y": 192
+          },
+          {
+            "x": 255,
+            "y": 255
+          }
+        ]
+      }
+    },
+    {
+      "id": "vignette",
+      "name": "Edge darkening",
+      "kind": "adjustment",
+      "opacity": 1,
+      "adjustment": {
+        "type": "exposure",
+        "exposure": -2
+      },
+      "mask": {
+        "file": "images/vignette.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}

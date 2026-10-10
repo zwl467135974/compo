@@ -1,0 +1,74 @@
+# compo
+
+**Agent-native image editor. The project file is the API.**
+
+compo is a headless compositing engine for layered raster images. A project is a
+plain folder — `manifest.json` + `images/*.png` — that both humans and AI agents
+can read and write. The engine renders it deterministically; a probe command
+returns exact pixels so agents can verify their own work without a vision
+model. No GPU required, no server, no lock-in.
+
+```
+engine (pure TS) ──┬── CLI          compo render / probe / apply / validate
+                   ├── MCP server   the same calls as agent tool interfaces
+                   └── (roadmap)    Tauri GUI with live hot-reload
+```
+
+## Why
+
+Diffusion models generate novel pixels but cost money per call and drift in
+style. Most image work — compositing, masking, color, variants, batch
+derivation — is *rearranging information you already have*. That part should be
+free, exact, and repeatable. compo is the editing surface for that half of the
+workflow; generation models only handle what's genuinely new.
+
+## Install
+
+```bash
+npm install
+npm run typecheck
+npm test
+```
+
+## The agent loop
+
+```bash
+# 1. scaffold
+npx tsx src/cli.ts new demo/scene.compo --width 512 --height 512
+
+# 2. build/compose with one ops batch (atomically validated + saved)
+npx tsx src/cli.ts apply demo/scene.compo demo/ops.json
+
+# 3. render
+npx tsx src/cli.ts render demo/scene.compo -o out.png
+
+# 4. verify objectively — no vision model needed
+npx tsx src/cli.ts probe demo/scene.compo --at 256,128 --region 0,0,512,512
+```
+
+See `docs/format.md` for the project schema and `AGENTS.md` for the rules an
+agent follows when editing projects.
+
+## Demo
+
+```bash
+npm run demo    # builds demo/sunset.compo end-to-end via the ops API, renders + probes
+```
+
+## Status — P0 (engine + loop)
+
+- [x] `.compo` format v1: image layers, adjustment layers, raster masks,
+      9 blend modes, non-destructive transforms (move/scale/rotate/flip)
+- [x] Adjustments: exposure, levels, curves, hue-saturation, invert
+      (adjustment-layer opacity = strength; masks localize adjustments)
+- [x] Validate-before-render with full issue lists; atomic manifest writes
+- [x] CLI: new / validate / render / probe / apply
+- [x] MCP server (5 tools)
+- [x] Pixel-level test suite
+- [ ] GUI (Tauri) with file-watch hot reload
+- [ ] Text layers, shape layers, layer effects
+- [ ] Gaussian/motion blur, noise, content-aware fill
+
+## License
+
+MIT

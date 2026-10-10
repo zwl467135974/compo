@@ -1,0 +1,314 @@
+/**
+ * Pixel-level test suite. Every claim the engine makes about compositing
+ * math is asserted against exact rendered pixels — the same standard the
+ * agent loop applies to itself.
+ */
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createCanvas } from '@napi-rs/canvas';
+import assert from 'node:assert/strict';
+import { applyOps, type Op } from '../src/ops.js';
+import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
+import { renderProjectCanvas } from '../src/render.js';
+import { probeProject } from '../src/probe.js';
+import type { Layer, Manifest } from '../src/types.js';
+
+const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
+let passed = 0, failed = 0;
+
+async function test(name: string, fn: () => Promise<void> | void): Promise<void> {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Writes a solid-color PNG and returns its path. */
+async function solidPng(dir: string, name: string, w: number, h: number, rgba: [number, number, number, number]): Promise<string> {
+  const cv = createCanvas(w, h);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${rgba[3] / 255})`;
+  ctx.fillRect(0, 0, w, h);
+  const file = resolve(dir, name);
+  writeFileSync(file, await cv.encode('png'));
+  return file;
+}
+
+/** Half-white / half-black horizontal mask PNG (left = reveal). */
+async function splitMaskPng(dir: string, name: string, w: number, h: number): Promise<string> {
+  const cv = createCanvas(w, h);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w / 2, h);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(w / 2, 0, w / 2, h);
+  const file = resolve(dir, name);
+  writeFileSync(file, await cv.encode('png'));
+  return file;
+}
+
+interface Fixture {
+  dir: string;
+  /** layers bottom-to-top; imageFile will be auto-filled from src */
+  layers: Array<Layer & { src?: string }>;
+}
+
+async function build(fixture: Fixture): Promise<string> {
+  const dir = join(root, `p-${Math.random().toString(36).slice(2, 8)}`);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const layers: Layer[] = [];
+  let i = 0;
+  for (const { src, ...layer } of fixture.layers) {
+    if (src) {
+      const file = `images/l${i++}.png`;
+      writeFileSync(join(dir, file), readBytes(src));
+      layers.push({ ...layer, imageFile: file });
+    } else {
+      layers.push(layer);
+    }
+  }
+  const manifest: Manifest = { format: 'compo-project', version: 1, canvas: { width: 64, height: 64 }, layers };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  return dir;
+}
+
+import { readFileSync } from 'node:fs';
+function readBytes(p: string): Buffer {
+  return readFileSync(p);
+}
+
+async function pixel(dir: string, x: number, y: number): Promise<[number, number, number, number]> {
+  const r = await probeProject(dir, { points: [{ x, y }] });
+  const p = r.points[0];
+  return [p.r, p.g, p.b, p.a];
+}
+
+const approx = (a: number, b: number, tol = 2) => Math.abs(a - b) <= tol;
+
+// ---------------------------------------------------------------- blends
+await test('multiply: red over blue → black', async () => {
+  const blue = await solidPng(root, 'blue.png', 64, 64, [0, 0, 255, 255]);
+  const red = await solidPng(root, 'red.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: blue },
+    { id: 'top', kind: 'image', src: red, blendMode: 'multiply' },
+  ] });
+  const [r, g, b, a] = await pixel(dir, 32, 32);
+  assert.ok(r < 3 && g < 3 && b < 3 && a === 255, `got rgba(${r},${g},${b},${a})`);
+});
+
+await test('screen: red over blue → magenta', async () => {
+  const blue = await solidPng(root, 'b2.png', 64, 64, [0, 0, 255, 255]);
+  const red = await solidPng(root, 'r2.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: blue },
+    { id: 'top', kind: 'image', src: red, blendMode: 'screen' },
+  ] });
+  const [r, , b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 255) && approx(b, 255), `got r=${r} b=${b}`);
+});
+
+await test('opacity 0.5: white over black → mid gray', async () => {
+  const black = await solidPng(root, 'k.png', 64, 64, [0, 0, 0, 255]);
+  const white = await solidPng(root, 'w.png', 64, 64, [255, 255, 255, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'top', kind: 'image', src: white, opacity: 0.5 },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 128, 3) && approx(g, 128, 3) && approx(b, 128, 3), `got rgb(${r},${g},${b})`);
+});
+
+await test('visible=false hides the layer', async () => {
+  const black = await solidPng(root, 'k2.png', 64, 64, [0, 0, 0, 255]);
+  const white = await solidPng(root, 'w2.png', 64, 64, [255, 255, 255, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'top', kind: 'image', src: white, visible: false },
+  ] });
+  const [r] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 0), `got r=${r}`);
+});
+
+// ---------------------------------------------------------------- masks
+await test('raster mask: white reveals, black hides (left/right split)', async () => {
+  const blue = await solidPng(root, 'b3.png', 64, 64, [0, 0, 255, 255]);
+  const red = await solidPng(root, 'r3.png', 64, 64, [255, 0, 0, 255]);
+  const mask = await splitMaskPng(root, 'm.png', 64, 64);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: blue },
+    { id: 'top', kind: 'image', src: red, mask: { file: 'images/mask.png', enabled: true, linked: true } },
+  ] });
+  writeFileSync(join(dir, 'images', 'mask.png'), readFileSync(mask));
+  const left = await pixel(dir, 10, 32);
+  const right = await pixel(dir, 54, 32);
+  assert.ok(approx(left[0], 255) && approx(left[2], 0), `left rgb(${left[0]},${left[1]},${left[2]}) — red expected`);
+  assert.ok(approx(right[0], 0) && approx(right[2], 255), `right rgb(${right[0]},${right[1]},${right[2]}) — blue expected`);
+});
+
+await test('masked adjustment only affects the masked half', async () => {
+  const gray = await solidPng(root, 'g.png', 64, 64, [128, 128, 128, 255]);
+  const mask = await splitMaskPng(root, 'm2.png', 64, 64);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'exposure', exposure: -2 }, mask: { file: 'images/mask.png', enabled: true, linked: true } },
+  ] });
+  writeFileSync(join(dir, 'images', 'mask.png'), readFileSync(mask));
+  const left = await pixel(dir, 10, 32);
+  const right = await pixel(dir, 54, 32);
+  assert.ok(approx(left[0], 32, 3), `left=${left[0]} expected ~32 (128·2^-2)`);
+  assert.ok(approx(right[0], 128, 2), `right=${right[0]} expected 128 (untouched)`);
+});
+
+// ---------------------------------------------------------------- transforms
+await test('transform.x offsets placement', async () => {
+  const red = await solidPng(root, 'r4.png', 16, 16, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 40, y: 10, width: 16, height: 16 } },
+  ] });
+  const on = await pixel(dir, 48, 18);
+  const off = await pixel(dir, 8, 18);
+  assert.ok(on[3] === 255 && on[0] === 255, `at(48,18) rgba=${on}`);
+  assert.ok(off[3] === 0, `at(8,18) alpha=${off[3]} — should be transparent`);
+});
+
+await test('flipX mirrors the source', async () => {
+  // left half red, right half transparent source, flipped → red lands on the right
+  const cv = createCanvas(16, 16);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#ff0000';
+  ctx.fillRect(0, 0, 8, 16);
+  const src = resolve(root, 'flip.png');
+  writeFileSync(src, await cv.encode('png'));
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src, transform: { x: 0, y: 0, width: 16, height: 16, flipX: true } },
+  ] });
+  const right = await pixel(dir, 12, 8);
+  const left = await pixel(dir, 4, 8);
+  assert.ok(right[0] === 255 && right[3] === 255, `right rgba=${right}`);
+  assert.ok(left[3] === 0, `left alpha=${left[3]}`);
+});
+
+// ---------------------------------------------------------------- adjustments
+await test('exposure +1 stop doubles values (with clamp)', async () => {
+  const gray = await solidPng(root, 'g2.png', 64, 64, [100, 60, 30, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'exposure', exposure: 1 } },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 200) && approx(g, 120) && approx(b, 60), `got rgb(${r},${g},${b})`);
+});
+
+await test('invert', async () => {
+  const c = await solidPng(root, 'c.png', 64, 64, [10, 20, 30, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: c },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'invert' } },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 245) && approx(g, 235) && approx(b, 225), `got rgb(${r},${g},${b})`);
+});
+
+await test('curves identity is a no-op', async () => {
+  const c = await solidPng(root, 'c2.png', 64, 64, [73, 149, 201, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: c },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] } },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 73) && approx(g, 149) && approx(b, 201), `got rgb(${r},${g},${b})`);
+});
+
+await test('adjustment opacity = strength (50% exposure)', async () => {
+  const c = await solidPng(root, 'c3.png', 64, 64, [100, 100, 100, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: c },
+    { id: 'adj', kind: 'adjustment', opacity: 0.5, adjustment: { type: 'exposure', exposure: 1 } },
+  ] });
+  const [r] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 150, 3), `got ${r}, expected 150`);
+});
+
+await test('hue-saturation saturation -100 grays while preserving luma', async () => {
+  const red = await solidPng(root, 'r5.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: red },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'hue-saturation', hue: 0, saturation: -100, lightness: 0 } },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, g, 2) && approx(g, b, 2), `got rgb(${r},${g},${b}) — channels must match`);
+  assert.ok(approx(r, 128, 3), `luma ${r} expected ~128 (HSL l of pure red)`);
+});
+
+// ---------------------------------------------------------------- ops + validation
+await test('ops: add → update → remove round-trip', async () => {
+  const dir = join(root, 'ops-demo.compo');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 1, canvas: { width: 64, height: 64 }, layers: [],
+  }));
+  const src = await solidPng(root, 'ops.png', 64, 64, [0, 0, 255, 255]);
+  applyOps(dir, [
+    { op: 'addLayer', imageSource: src, layer: { id: 'bg', kind: 'image' } },
+    { op: 'updateLayer', id: 'bg', patch: { opacity: 0.5 } },
+  ]);
+  let p = loadProject(dir);
+  assert.equal(p.manifest.layers.length, 1);
+  assert.equal(p.manifest.layers[0].opacity, 0.5);
+  assert.ok(p.manifest.layers[0].imageFile?.startsWith('images/'));
+  applyOps(dir, [{ op: 'removeLayer', id: 'bg' }]);
+  p = loadProject(dir);
+  assert.equal(p.manifest.layers.length, 0);
+});
+
+await test('validation rejects bad manifest (blendMode, opacity, traversal)', () => {
+  const issues: string[] = [];
+  try {
+    validateProject(root, {
+      format: 'compo-project', version: 1,
+      canvas: { width: 64, height: 64 },
+      layers: [
+        { id: 'a', kind: 'image', imageFile: '../escape.png', blendMode: 'luminosity' },
+        { id: 'b', kind: 'image', imageFile: 'missing.png', opacity: 1.5 },
+      ],
+    });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    issues.push(...e.issues);
+  }
+  const joined = issues.join('\n');
+  for (const expect of ['stay inside the project', 'blendMode', 'file not found', 'opacity'])
+    assert.ok(joined.includes(expect), `missing issue "${expect}" in:\n${joined}`);
+});
+
+await test('failed apply leaves manifest untouched', () => {
+  const dir = join(root, 'atomic.compo');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const before = JSON.stringify({ format: 'compo-project', version: 1, canvas: { width: 8, height: 8 }, layers: [] });
+  writeFileSync(join(dir, 'manifest.json'), before);
+  assert.throws(() => applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'x', kind: 'image', imageFile: 'nope.png' } },
+  ]));
+  assert.equal(readFileSync(join(dir, 'manifest.json'), 'utf8'), before);
+});
+
+await test('region stats: coverage and mean', async () => {
+  const red = await solidPng(root, 'r6.png', 32, 32, [200, 10, 10, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 16, y: 16, width: 32, height: 32 } },
+  ] });
+  const r = await probeProject(dir, { region: { x: 0, y: 0, w: 64, h: 64 } });
+  assert.ok(approx(r.region!.coverage, 0.25, 0.01), `coverage=${r.region!.coverage}`);
+  assert.ok(approx(r.region!.mean[0], 200), `mean r=${r.region!.mean[0]}`);
+});
+
+// ----------------------------------------------------------------
+rmSync(root, { recursive: true, force: true });
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
