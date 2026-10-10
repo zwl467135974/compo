@@ -58,6 +58,7 @@ npm run demo    # builds demo/sunset.compo end-to-end via the ops API, renders +
 
 npx tsx src/cli.ts watch demo/sunset.compo   # then edit via apply in another terminal —
                                              # the browser view updates live
+npm run gui                                  # same thing in a native window (tauri dev)
 ```
 
 A real-world case — sprite-strip QA and icon variants against a Phaser
@@ -83,8 +84,9 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] Live view: `compo watch` — file-watch hot reload served to the browser
       over SSE (render timing, layer count, full issue list on mid-edit states);
       zero dependencies beyond the engine itself
-- [ ] Native Tauri shell around the same watch server (needs Rust + MSVC Build
-      Tools on Windows)
+- [x] Native shell: `npm run gui` — a Tauri window that spawns the watch
+      server and lives on its URL (`COMPO_PROJECT=<dir>` or an argument picks
+      the project). The engine stays TypeScript — the shell is lifecycle only
 
 ## References
 

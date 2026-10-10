@@ -55,6 +55,7 @@ npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + �
 
 npx tsx src/cli.ts watch demo/sunset.compo   # 另开终端用 apply 继续编辑——
                                              # 浏览器视图实时更新
+npm run gui                                  # 同样内容，原生窗口（tauri dev）
 ```
 
 一个真实案例——对一个 Phaser roguelike 的已上线资产做序列帧 QA 与图标变体，
@@ -78,7 +79,9 @@ npx tsx src/cli.ts watch demo/sunset.compo   # 另开终端用 apply 继续编�
 - [ ] 高斯/运动模糊、噪点、内容感知填充
 - [x] 实时视图：`compo watch`——文件监听热加载，SSE 推送到浏览器（渲染耗时、
       图层数、中间态完整问题列表）；除引擎自身外零依赖
-- [ ] 包裹同一 watch 服务的 Tauri 原生壳（Windows 需 Rust + MSVC Build Tools）
+- [x] 原生壳：`npm run gui`——Tauri 窗口拉起 watch 服务并常驻其 URL
+      （`COMPO_PROJECT=<目录>` 或命令行参数指定项目）。引擎保持
+      TypeScript——壳只管生命周期
 
 ## 参考
 

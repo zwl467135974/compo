@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window only navigates to the local watch server; no IPC surface is used",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
