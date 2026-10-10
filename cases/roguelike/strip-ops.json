@@ -1,0 +1,254 @@
+[
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f00",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f0.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f01",
+      "kind": "image",
+      "transform": {
+        "x": 256,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f1.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f02",
+      "kind": "image",
+      "transform": {
+        "x": 512,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f2.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f03",
+      "kind": "image",
+      "transform": {
+        "x": 768,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f3.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f04",
+      "kind": "image",
+      "transform": {
+        "x": 1024,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f4.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f05",
+      "kind": "image",
+      "transform": {
+        "x": 1280,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f5.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f06",
+      "kind": "image",
+      "transform": {
+        "x": 1536,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f6.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f07",
+      "kind": "image",
+      "transform": {
+        "x": 1792,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f7.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f08",
+      "kind": "image",
+      "transform": {
+        "x": 2048,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f8.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f09",
+      "kind": "image",
+      "transform": {
+        "x": 2304,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f9.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f10",
+      "kind": "image",
+      "transform": {
+        "x": 2560,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f10.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f11",
+      "kind": "image",
+      "transform": {
+        "x": 2816,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f11.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f12",
+      "kind": "image",
+      "transform": {
+        "x": 3072,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f12.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f13",
+      "kind": "image",
+      "transform": {
+        "x": 3328,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f13.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f14",
+      "kind": "image",
+      "transform": {
+        "x": 3584,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f14.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f15",
+      "kind": "image",
+      "transform": {
+        "x": 3840,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f15.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f16",
+      "kind": "image",
+      "transform": {
+        "x": 4096,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f16.png"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "f17",
+      "kind": "image",
+      "transform": {
+        "x": 4352,
+        "y": 0,
+        "width": 256,
+        "height": 256
+      }
+    },
+    "imageSource": "D:\\work\\roguelike-build\\web\\public\\assets\\characters\\player\\combo\\spell_qi\\seg0_f17.png"
+  }
+]

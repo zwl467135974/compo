@@ -1,0 +1,134 @@
+{
+  "format": "compo-project",
+  "version": 1,
+  "canvas": {
+    "width": 384,
+    "height": 96
+  },
+  "layers": [
+    {
+      "id": "cell0",
+      "name": "original",
+      "kind": "image",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "imageFile": "images/cell0.png"
+    },
+    {
+      "id": "cell1",
+      "name": "locked",
+      "kind": "image",
+      "transform": {
+        "x": 96,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "imageFile": "images/cell1.png"
+    },
+    {
+      "id": "cell2",
+      "name": "active",
+      "kind": "image",
+      "transform": {
+        "x": 192,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "imageFile": "images/cell2.png"
+    },
+    {
+      "id": "cell3",
+      "name": "overcharged",
+      "kind": "image",
+      "transform": {
+        "x": 288,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "imageFile": "images/cell3.png"
+    },
+    {
+      "id": "adj_locked_sat",
+      "name": "locked · desaturate",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "hue-saturation",
+        "hue": 0,
+        "saturation": -100,
+        "lightness": 0
+      },
+      "mask": {
+        "file": "images/adj_locked_sat.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "adj_locked_exp",
+      "name": "locked · darken",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "exposure",
+        "exposure": -1.2
+      },
+      "mask": {
+        "file": "images/adj_locked_exp.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "adj_active_sat",
+      "name": "active · saturate",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "hue-saturation",
+        "hue": 0,
+        "saturation": 25,
+        "lightness": 0
+      },
+      "mask": {
+        "file": "images/adj_active_sat.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "adj_active_exp",
+      "name": "active · brighten",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "exposure",
+        "exposure": 0.35
+      },
+      "mask": {
+        "file": "images/adj_active_exp.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "adj_over_sat",
+      "name": "overcharged · sat+light",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "hue-saturation",
+        "hue": 0,
+        "saturation": 60,
+        "lightness": -10
+      },
+      "mask": {
+        "file": "images/adj_over_sat.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}

@@ -55,6 +55,10 @@ agent follows when editing projects.
 npm run demo    # builds demo/sunset.compo end-to-end via the ops API, renders + probes
 ```
 
+A real-world case — sprite-strip QA and icon variants against a Phaser
+roguelike's shipped assets, including two engine bugs it surfaced — lives in
+[`cases/roguelike/`](cases/roguelike/).
+
 ## Status — P0 (engine + loop)
 
 - [x] `.compo` format v1: image layers, adjustment layers, raster masks,
