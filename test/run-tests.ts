@@ -13,6 +13,8 @@ import { loadProject, validateProject, CompoValidationError } from '../src/loade
 import { renderProjectCanvas } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
 import { startWatch } from '../src/watch.js';
+import { RasterStore, TILE } from '../src/paint/tiles.js';
+import { Stroke, coverage } from '../src/paint/stroke.js';
 import type { Layer, Manifest } from '../src/types.js';
 
 const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
@@ -521,6 +523,77 @@ await test('watch: SSE pushes changes; broken manifest surfaces error, keeps las
     await h.close();
     await pump.catch(() => {});
   }
+});
+
+// ---------------------------------------------------------------- brush engine
+await test('brush: coverage saturates at the stroke opacity cap', () => {
+  const store = new RasterStore(512, 512);
+  const stroke = new Stroke(store, { opacity: 0.6, eraser: false, color: [255, 0, 0], selection: null }, { diameter: 200, hardness: 0 });
+  // a long pass through the probe point — density saturates, overlap never exceeds the cap
+  stroke.lineTo(100, 256);
+  stroke.lineTo(500, 256);
+  for (let i = 0; i < 20; i++) stroke.lineTo(300 + (i % 2), 256 + (i % 3)); // pile more density on top
+  const tile = stroke.renderTile(1, 1); // doc (300,256) → tile (1,1)
+  const alpha = tile[(0 * TILE + 44) * 4 + 3]; // tile-local (44, 0)
+  assert.ok(Math.abs(alpha - 0.6 * 255) <= 1, `alpha ${alpha} — expected ≤ 0.6·255 (cap)`);
+});
+
+await test('brush: self-intersection accumulates smoothly (no crease below either pass)', () => {
+  const store = new RasterStore(512, 512);
+  const stroke = new Stroke(store, { opacity: 1, eraser: false, color: [0, 255, 0], selection: null }, { diameter: 200, hardness: 0 });
+  stroke.lineTo(100, 256);
+  stroke.lineTo(400, 256); // horizontal pass
+  stroke.lineTo(250, 100);
+  stroke.lineTo(250, 400); // vertical pass crossing the first
+  const tile = stroke.renderTile(0, 1);
+  const at = (x: number, y: number) => tile[((y - 256) * TILE + x) * 4 + 3];
+  const crossing = at(250, 256);
+  const single = at(150, 256);
+  assert.ok(crossing >= single - 1, `crossing ${crossing} < single ${single} — density must be monotone`);
+});
+
+await test('brush: eraser reduces alpha proportionally', () => {
+  const store = new RasterStore(512, 512);
+  const t0 = store.tile(0, 0);
+  for (let i = 0; i < t0.length; i += 4) {
+    t0[i] = 100; t0[i + 1] = 100; t0[i + 2] = 100; t0[i + 3] = 255;
+  }
+  const stroke = new Stroke(store, { opacity: 0.5, eraser: true, color: [0, 0, 0], selection: null }, { diameter: 128, hardness: 1 });
+  stroke.lineTo(64, 64);
+  stroke.lineTo(300, 64); // pass through the probe point — density saturates there
+  const tile = stroke.renderTile(0, 0);
+  const alpha = tile[(64 * TILE + 64) * 4 + 3];
+  assert.ok(Math.abs(alpha - 127.5) <= 2, `alpha ${alpha} — expected ~127.5 (255 × (1−0.5))`);
+});
+
+await test('brush: selection clips paint', () => {
+  const store = new RasterStore(512, 512);
+  const sel = new Uint8Array(512 * 512);
+  for (let y = 0; y < 512; y++) for (let x = 256; x < 512; x++) sel[y * 512 + x] = 255; // right half only
+  const stroke = new Stroke(store, { opacity: 1, eraser: false, color: [0, 0, 255], selection: sel }, { diameter: 100, hardness: 1 });
+  stroke.lineTo(256, 256);
+  stroke.lineTo(380, 256); // passes the probe with many stamps — density saturates
+  const left = stroke.renderTile(0, 0)[(0 * TILE + 200) * 4 + 3]; // doc (200,256) → tile(0,0) local (200,0)
+  const right = stroke.renderTile(1, 1)[(0 * TILE + 44) * 4 + 3]; // doc (300,256) → tile(1,1) local (44,0)
+  assert.equal(left, 0, 'left of selection must stay untouched');
+  assert.equal(right, 255, 'inside selection paints fully');
+});
+
+await test('brush: commit bakes base and undo data restores it', () => {
+  const store = new RasterStore(512, 512);
+  for (let i = 3; i < store.tile(0, 0).length; i += 4) store.tile(0, 0)[i] = 255; // opaque black
+  const before0 = store.tile(0, 0).slice();
+  const stroke = new Stroke(store, { opacity: 1, eraser: false, color: [255, 0, 0], selection: null }, { diameter: 128, hardness: 1 });
+  stroke.lineTo(64, 64);
+  stroke.lineTo(200, 64);
+  const { before, keys } = stroke.commit();
+  assert.ok(keys.length > 0, 'commit must touch tiles');
+  const center = (64 * TILE + 64) * 4;
+  assert.equal(store.tile(0, 0)[center], 255, 'base now carries paint');
+  assert.equal(store.tile(0, 0)[center + 3], 255);
+  // undo: restore baselines
+  for (const [key, tile] of before) store.tiles.set(key, tile);
+  assert.deepEqual(store.tile(0, 0), before0, 'undo must restore the pristine base');
 });
 
 // ----------------------------------------------------------------

@@ -9,6 +9,8 @@ import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
+import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
+import { Selection } from './selection.js';
 import { wireShortcuts, type ShortcutActions } from './shortcuts.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
@@ -25,7 +27,20 @@ const status = {
 
 let viewport: Viewport;
 let tools: Tools;
+let paint: PaintTools;
 let panel: LayersPanel;
+let selection: Selection;
+
+const paintState: PaintState = {
+  fg: [20, 115, 230],
+  bg: [255, 255, 255],
+  size: 40,
+  hardness: 0.8,
+  opacity: 1,
+  tolerance: 32,
+  featherRadius: 4,
+  shapeFill: true,
+};
 
 const doc = new DocumentModel(backend, () => renderChrome());
 
@@ -44,16 +59,40 @@ function renderChrome(): void {
 async function openProject(dir: string): Promise<void> {
   const data = await backend.readProject(dir);
   await doc.load(data);
+  const canvas = (data.manifest as { canvas: { width: number; height: number } }).canvas;
+  selection.resize(canvas.width, canvas.height);
   viewport.fit();
   renderChrome();
+}
+
+function setToolUI(tool: string): void {
+  document.querySelectorAll('#toolbar .tool').forEach((b) => {
+    (b as HTMLElement).classList.toggle('active', (b as HTMLElement).dataset.tool === tool);
+  });
+  status.tool.textContent = tool;
+  ($('opt-brush') as HTMLElement).hidden = !(tool === 'brush' || tool === 'eraser');
+  ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
+  ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+function rgbToHex([r, g, b]: [number, number, number]): string {
+  return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 }
 
 function wireCanvas(): void {
   const canvas = $('viewport') as HTMLCanvasElement;
 
   canvas.addEventListener('pointerdown', (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    if (viewport.spacePressed || e.button === 1) return; // pan handled in move
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers have none */ }
+    if (viewport.spacePressed || e.button === 1) return; // pan
+    if (e.button === 0 && paint.pointerDown(e)) {
+      renderChrome();
+      return;
+    }
     tools.pointerDown(e.offsetX, e.offsetY, e.button);
   });
 
@@ -66,11 +105,23 @@ function wireCanvas(): void {
       return;
     }
     panLast = null;
+    const pixelTool = ['brush', 'eraser', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
+    if (pixelTool.includes(paint.tool)) {
+      paint.pointerMove(e);
+      // live redraw for stroke/preview updates
+      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser') viewport.draw();
+      return;
+    }
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
   });
 
-  canvas.addEventListener('pointerup', () => {
+  canvas.addEventListener('pointerup', (e) => {
     panLast = null;
+    if (paint.tool !== 'move' && paint.tool !== 'transform') {
+      paint.pointerUp(e);
+      renderChrome();
+      return;
+    }
     tools.pointerUp();
   });
 
@@ -80,16 +131,73 @@ function wireCanvas(): void {
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = Math.pow(0.998, -e.deltaY); // smooth for both wheel notches and trackpads
+    const factor = Math.pow(0.998, -e.deltaY);
     viewport.zoomAt(factor, e.offsetX, e.offsetY);
     renderChrome();
   }, { passive: false });
+}
 
-  // redraw overlay (transform box) after the viewport's own draw
-  const origDraw = viewport.draw.bind(viewport);
-  viewport.draw = (): void => {
-    origDraw();
-    tools.drawOverlay(canvas.getContext('2d')!);
+function drawOverlays(): void {
+  viewport.overlayDrawer = (ctx) => {
+    const W = viewport.docWidth;
+    const H = viewport.docHeight;
+    ctx.save();
+    ctx.lineWidth = 1;
+
+    // selection boundary (static "ants")
+    if (selection?.active && W && H) {
+      const seg = selection.boundarySegments();
+      ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+      ctx.beginPath();
+      for (let i = 0; i < seg.length; i += 4) {
+        const a = viewport.toScreen(seg[i], seg[i + 1]);
+        const b = viewport.toScreen(seg[i + 2], seg[i + 3]);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.setLineDash([1, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // lasso path / marquee preview / shape preview
+    const ov = paint.overlay;
+    if (ov.lasso.length > 1) {
+      ctx.strokeStyle = '#fff';
+      ctx.beginPath();
+      ov.lasso.forEach((p, i) => {
+        const s = viewport.toScreen(p.x, p.y);
+        i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y);
+      });
+      ctx.stroke();
+    }
+    if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient')) {
+      const a = viewport.toScreen(ov.dragStart.x, ov.dragStart.y);
+      const b = viewport.toScreen(ov.cursor.x, ov.cursor.y);
+      ctx.strokeStyle = '#1473e6';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      if (ov.tool === 'ellipse-marquee') ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+      else ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // brush cursor circle
+    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser')) {
+      const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, (ov.brushSize * viewport.zoom) / 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, (ov.brushSize * viewport.zoom) / 2 + 1, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
   };
 }
 
@@ -137,7 +245,35 @@ function wireActions(): ShortcutActions {
     fit: () => { viewport.fit(); renderChrome(); },
     zoom100: () => { viewport.setZoom(1); renderChrome(); },
     zoomStep: (factor) => { viewport.zoomAt(factor, viewport.widthHalf, viewport.heightHalf); renderChrome(); },
-    setMoveTool: () => tools.setTool('move'),
+    setMoveTool: () => { paint.setTool('move'); tools.setTool('move'); setToolUI('move'); },
+    setPixelTool: (tool) => {
+      paint.cancelStroke();
+      paint.setTool(tool as PixelTool);
+      setToolUI(tool);
+    },
+    brushSizeStep: (factor) => {
+      paintState.size = Math.max(1, Math.min(800, Math.round(paintState.size * factor)));
+      ($('opt-size') as HTMLInputElement).value = String(paintState.size);
+      $('opt-size-v').textContent = String(paintState.size);
+    },
+    swapColors: () => {
+      [paintState.fg, paintState.bg] = [paintState.bg, paintState.fg];
+      ($('fg-color') as HTMLInputElement).value = rgbToHex(paintState.fg);
+      ($('bg-color') as HTMLInputElement).value = rgbToHex(paintState.bg);
+    },
+    defaultColors: () => {
+      paintState.fg = [0, 0, 0];
+      paintState.bg = [255, 255, 255];
+      ($('fg-color') as HTMLInputElement).value = '#000000';
+      ($('bg-color') as HTMLInputElement).value = '#ffffff';
+    },
+    fillFg: () => paint.fillFg(),
+    fillBg: () => paint.fillBg(),
+    selectAll: () => { selection?.all(); renderChrome(); },
+    deselect: () => { selection?.none(); renderChrome(); },
+    invertSelection: () => { selection?.invert(); renderChrome(); },
+    featherSelection: () => { selection?.feather(paintState.featherRadius); renderChrome(); },
+    addEmptyLayer: () => void doc.addEmptyLayer().catch(showError),
   };
 }
 
@@ -146,11 +282,21 @@ function showError(e: unknown): void {
   alert(e instanceof Error ? e.message : String(e));
 }
 
+function flip(axis: 'flipX' | 'flipY'): void {
+  const layer = doc.activeLayer();
+  if (!layer || !layer.transform) return;
+  doc.withUndo(axis === 'flipX' ? '水平翻转' : '垂直翻转', (m) => {
+    const t = m.layers.find((l) => l.id === layer.id)!.transform!;
+    t[axis] = !t[axis];
+  });
+}
+
 async function boot(): Promise<void> {
   viewport = new Viewport($('viewport') as HTMLCanvasElement, doc, {
     onCursor: (x, y) => (status.pos.textContent = `${x}, ${y}`),
     onZoomChange: () => (status.zoom.textContent = `${Math.round(viewport.zoom * 100)}%`),
   });
+  selection = new Selection(1, 1); // resized on open; PaintTools keeps this reference
   tools = new Tools(doc, viewport, (t) => (status.tool.textContent = t));
   panel = new LayersPanel(
     doc,
@@ -162,19 +308,46 @@ async function boot(): Promise<void> {
       });
     },
   );
-
+  paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
+  drawOverlays();
   wireCanvas();
 
-  $('btn-open').addEventListener('click', () => void wireActions().open());
+  const actions = wireActions();
+
+  $('btn-open').addEventListener('click', () => void actions.open());
   $('btn-save').addEventListener('click', () => void doc.save().catch(showError));
+  $('btn-new-layer').addEventListener('click', () => void actions.addEmptyLayer());
+  $('btn-feather').addEventListener('click', () => actions.featherSelection());
   $('btn-flip-h').addEventListener('click', () => flip('flipX'));
   $('btn-flip-v').addEventListener('click', () => flip('flipY'));
   $('btn-fit').addEventListener('click', () => { viewport.fit(); renderChrome(); });
-  document.querySelector('[data-tool="move"]')!.addEventListener('click', () => tools.setTool('move'));
+  document.querySelectorAll<HTMLButtonElement>('#toolbar .tool').forEach((b) => {
+    b.addEventListener('click', () => actions.setPixelTool(b.dataset.tool!));
+  });
+  document.querySelector('[data-tool="move"]')!.addEventListener('click', () => actions.setMoveTool());
 
-  wireShortcuts(doc, viewport, tools, wireActions());
+  const fg = $('fg-color') as HTMLInputElement;
+  const bg = $('bg-color') as HTMLInputElement;
+  fg.addEventListener('input', () => (paintState.fg = hexToRgb(fg.value)));
+  bg.addEventListener('input', () => (paintState.bg = hexToRgb(bg.value)));
 
-  // dev: ?project=relative/path; tauri: pick via dialog button/Ctrl+O
+  const bindSlider = (id: string, out: string, apply: (v: number) => void, fmt: (v: number) => string = String): void => {
+    const el = $(id) as HTMLInputElement;
+    el.addEventListener('input', () => {
+      apply(Number(el.value));
+      $(out).textContent = fmt(Number(el.value));
+    });
+  };
+  bindSlider('opt-size', 'opt-size-v', (v) => (paintState.size = v));
+  bindSlider('opt-hardness', 'opt-hardness-v', (v) => (paintState.hardness = v / 100), (v) => `${v}%`);
+  bindSlider('opt-opacity', 'opt-opacity-v', (v) => (paintState.opacity = v / 100), (v) => `${v}%`);
+  bindSlider('opt-tolerance', 'opt-tolerance-v', (v) => (paintState.tolerance = v));
+  ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
+    paintState.shapeFill = (e.target as HTMLInputElement).checked;
+  });
+
+  wireShortcuts(doc, viewport, tools, actions);
+
   const param = new URLSearchParams(location.search).get('project');
   if (param) {
     await openProject(param).catch((e) => {
@@ -184,7 +357,7 @@ async function boot(): Promise<void> {
   } else if (!(window as unknown as { __TAURI__?: unknown }).__TAURI__) {
     $('start-overlay').hidden = false;
   } else {
-    void wireActions().open();
+    void actions.open();
   }
 
   if (import.meta.env.DEV) {
@@ -197,22 +370,19 @@ async function boot(): Promise<void> {
           canUndo: doc.canUndo,
           canRedo: doc.canRedo,
           zoom: viewport.zoom,
+          tool: paint.tool,
+          selectionActive: selection?.active ?? false,
+          paintedLayers: [...doc.painted.keys()],
         };
       },
       get compositeDataURL() {
         return doc.composite?.toDataURL('image/png') ?? null;
       },
+      doc,
+      paint,
+      selection: () => selection,
     };
   }
-}
-
-function flip(axis: 'flipX' | 'flipY'): void {
-  const layer = doc.activeLayer();
-  if (!layer || !layer.transform) return;
-  doc.withUndo(axis === 'flipX' ? '水平翻转' : '垂直翻转', (m) => {
-    const t = m.layers.find((l) => l.id === layer.id)!.transform!;
-    t[axis] = !t[axis];
-  });
 }
 
 boot();

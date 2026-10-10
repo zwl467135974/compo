@@ -37,7 +37,7 @@ export class LayersPanel {
     this.opacityRange.addEventListener('change', () => {
       // one history entry per slider interaction — PS never saves on its own
       if (this.opacityBefore !== null) {
-        this.doc.pushHistory(this.opacityBefore, '调整不透明度');
+        this.doc.pushManifestHistory(this.opacityBefore, '调整不透明度');
         this.opacityBefore = null;
       }
     });
@@ -46,7 +46,7 @@ export class LayersPanel {
       if (!layer) return;
       const before = this.doc.snapshot();
       this.applyBlend();
-      this.doc.pushHistory(before, '切换混合模式');
+      this.doc.pushManifestHistory(before, '切换混合模式');
     });
 
     document.getElementById('btn-duplicate')!.addEventListener('click', () => {

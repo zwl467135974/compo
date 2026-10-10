@@ -200,9 +200,9 @@ export class Tools {
     if (!d) return;
     const moved = JSON.stringify(this.doc.manifest) !== d.before;
     if (moved && d.mode === 'move-drag') {
-      this.doc.pushHistory(d.before, '移动图层');
+      this.doc.pushManifestHistory(d.before, '移动图层');
     } else if (moved && d.mode === 'transform') {
-      this.doc.pushHistory(d.before, '变换图层');
+      this.doc.pushManifestHistory(d.before, '变换图层');
     } else if (!moved && this.mode === 'move') {
       this.doc.notify();
     }

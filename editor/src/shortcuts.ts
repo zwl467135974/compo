@@ -21,6 +21,17 @@ export interface ShortcutActions {
   zoom100(): void;
   zoomStep(factor: number): void;
   setMoveTool(): void;
+  setPixelTool(tool: string): void;
+  brushSizeStep(factor: number): void;
+  swapColors(): void;
+  defaultColors(): void;
+  fillFg(): void;
+  fillBg(): void;
+  selectAll(): void;
+  deselect(): void;
+  invertSelection(): void;
+  featherSelection(): void;
+  addEmptyLayer(): void;
 }
 
 export function isTypingTarget(e: Event): boolean {
@@ -68,11 +79,39 @@ export function wireShortcuts(
       if (e.key === 'Enter') { e.preventDefault(); actions.commitTransform(); return; }
       if (e.key === 'Escape') { e.preventDefault(); actions.cancelTransform(); return; }
     } else {
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); actions.deleteLayer(); return; }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (e.altKey) actions.fillFg();
+        else if (e.ctrlKey) actions.fillBg();
+        else actions.deleteLayer();
+        return;
+      }
       if (e.key === 'Escape') { actions.setMoveTool(); return; }
     }
 
-    if (!ctrl && e.key.toLowerCase() === 'v') actions.setMoveTool();
+    if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); actions.selectAll(); return; }
+    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); actions.deselect(); return; }
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertSelection(); return; }
+    if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); actions.addEmptyLayer(); return; }
+    if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
+
+    if (!ctrl && !e.altKey) {
+      switch (e.key.toLowerCase()) {
+        case 'v': actions.setMoveTool(); return;
+        case 'b': actions.setPixelTool('brush'); return;
+        case 'e': actions.setPixelTool('eraser'); return;
+        case 'm': actions.setPixelTool(e.shiftKey ? 'ellipse-marquee' : 'marquee'); return;
+        case 'l': actions.setPixelTool('lasso'); return;
+        case 'w': actions.setPixelTool('wand'); return;
+        case 'g': actions.setPixelTool('gradient'); return;
+        case 'u': actions.setPixelTool('shape-rect'); return;
+        case '[': actions.brushSizeStep(1 / 1.25); return;
+        case ']': actions.brushSizeStep(1.25); return;
+        case 'd': actions.defaultColors(); return;
+        case 'x': actions.swapColors(); return;
+        default: return;
+      }
+    }
   });
 
   window.addEventListener('keyup', (e) => {

@@ -94,6 +94,21 @@ fn write_manifest(dir: String, json: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn write_image(dir: String, rel: String, data_url: String) -> Result<(), String> {
+    let root = PathBuf::from(&dir);
+    let abs = safe_join(&root, &rel)?;
+    if let Some(parent) = abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let Some((_, b64)) = data_url.split_once(',') else {
+        return Err(format!("{rel}: not a data URL"));
+    };
+    let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
+    fs::write(abs, bytes).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn copy_image(dir: String, src: String, dst: String) -> Result<(), String> {
     let root = PathBuf::from(&dir);
     let dst_abs = safe_join(&root, &dst)?;
@@ -129,6 +144,7 @@ fn main() {
             pick_save_dir,
             read_project,
             write_manifest,
+            write_image,
             copy_image,
             save_project_as
         ])

@@ -1,0 +1,409 @@
+/**
+ * Pixel tools: brush (B), eraser (E), fill, gradient (G), shape (U),
+ * eyedropper. Brush/eraser run the shared density-integration Stroke engine
+ * non-destructively — display tiles update per pointer move, commit bakes on
+ * mouse-up with one undo entry. Fill/gradient/shape write pixels directly
+ * through a one-shot stroke. Everything clips to the selection.
+ */
+import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
+import { Stroke } from '../../src/paint/stroke.js';
+import type { DocumentModel } from './document.js';
+import type { Selection } from './selection.js';
+import type { Viewport } from './viewport.js';
+
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-ellipse' | 'shape-line';
+
+export interface PaintState {
+  fg: [number, number, number];
+  bg: [number, number, number];
+  size: number;
+  hardness: number; // 0..1
+  opacity: number; // 0..1
+  tolerance: number;
+  featherRadius: number;
+  shapeFill: boolean;
+}
+
+interface ActiveStroke {
+  stroke: Stroke;
+  layerId: string;
+  store: RasterStore;
+  display: Map<string, Uint8ClampedArray>;
+}
+
+export class PaintTools {
+  tool: PixelTool = 'brush';
+  private stroke: ActiveStroke | null = null;
+  private dragStart: { x: number; y: number } | null = null;
+  private lassoPoints: Array<{ x: number; y: number }> = [];
+  private cursorPos: { x: number; y: number } | null = null;
+
+  constructor(
+    private readonly doc: DocumentModel,
+    private readonly selection: Selection,
+    private readonly viewport: Viewport,
+    public state: PaintState,
+    private readonly onStatus: (t: string) => void,
+  ) {}
+
+  setTool(t: PixelTool): void {
+    this.tool = t;
+    this.onStatus(t);
+  }
+
+  /** composite RGBA for sampling (wand / eyedropper) */
+  private compositePixels(): Uint8ClampedArray | null {
+    const c = this.doc.composite;
+    if (!c) return null;
+    return c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+  }
+
+  private docPoint(e: PointerEvent): { x: number; y: number } {
+    return this.viewport.toDoc(e.offsetX, e.offsetY);
+  }
+
+  pointerDown(e: PointerEvent): boolean {
+    // returns true when the paint system consumed the event
+    const p = this.docPoint(e);
+    const mode = e.shiftKey ? 1 : e.altKey ? 2 : 0;
+    const t = this.tool;
+
+    if (t === 'brush' || t === 'eraser') {
+      // Alt = eyedropper (PS habit)
+      if (e.altKey) return this.pick(p.x, p.y);
+      const layerId = this.doc.activeLayerId;
+      const store = layerId ? this.doc.getRaster(layerId) : null;
+      if (!layerId || !store) return false;
+      const selMask = this.selection.active ? this.selection.mask : null;
+      const stroke = new Stroke(
+        store,
+        { opacity: this.state.opacity, eraser: t === 'eraser', color: this.state.fg, selection: selMask },
+        { diameter: this.state.size, hardness: this.state.hardness },
+      );
+      this.stroke = { stroke, layerId, store, display: new Map() };
+      this.applyStale(stroke.lineTo(p.x, p.y));
+      return true;
+    }
+
+    if (t === 'marquee' || t === 'ellipse-marquee' || t === 'gradient' || t === 'shape-rect' || t === 'shape-ellipse' || t === 'shape-line') {
+      this.dragStart = p;
+      return true;
+    }
+
+    if (t === 'lasso') {
+      this.lassoPoints = [p];
+      return true;
+    }
+
+    if (t === 'wand') {
+      const rgba = this.compositePixels();
+      if (rgba) {
+        this.selection.wandFrom(Math.floor(p.x), Math.floor(p.y), rgba, this.state.tolerance, mode);
+        this.selectionChanged();
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  pointerMove(e: PointerEvent): void {
+    const p = this.docPoint(e);
+    this.cursorPos = p;
+    const t = this.tool;
+    if (t === 'brush' || t === 'eraser') {
+      if (this.stroke && e.buttons === 1) this.applyStale(this.stroke.stroke.lineTo(p.x, p.y));
+      return;
+    }
+    if (t === 'lasso' && e.buttons === 1 && this.lassoPoints.length) {
+      this.lassoPoints.push(p);
+      return;
+    }
+    // drag previews (marquee/shape/gradient) drawn by the viewport overlay
+  }
+
+  pointerUp(e: PointerEvent): void {
+    const p = this.docPoint(e);
+    const t = this.tool;
+    const start = this.dragStart;
+    this.dragStart = null;
+
+    if (this.stroke && (t === 'brush' || t === 'eraser')) {
+      this.finishStroke(t === 'eraser' ? '橡皮' : '笔刷');
+      return;
+    }
+
+    if (t === 'marquee' && start) {
+      this.selection.selectRect(start.x, start.y, p.x, p.y, e.shiftKey ? 1 : e.altKey ? 2 : 0);
+      this.selectionChanged();
+      return;
+    }
+    if (t === 'ellipse-marquee' && start) {
+      this.selection.selectEllipse(start.x, start.y, p.x, p.y, e.shiftKey ? 1 : e.altKey ? 2 : 0);
+      this.selectionChanged();
+      return;
+    }
+    if (t === 'lasso' && this.lassoPoints.length >= 3) {
+      this.selection.selectPolygon(this.lassoPoints, e.shiftKey ? 1 : e.altKey ? 2 : 0);
+      this.lassoPoints = [];
+      this.selectionChanged();
+      return;
+    }
+
+    if (t === 'gradient' && start) this.paintGradient(start, p);
+    if (t?.startsWith('shape-') && start) this.paintShape(t, start, p, e.shiftKey);
+  }
+
+  private applyStale(keys: string[]): void {
+    if (!this.stroke) return;
+    const sub = this.stroke.stroke.lastSegmentBounds ?? undefined;
+    for (const key of keys) {
+      const tile = this.stroke.stroke.renderTile(key ? Number(key.split(',')[0]) : 0, Number(key.split(',')[1]), sub);
+      this.stroke.display.set(key, tile);
+    }
+    this.doc.strokeTilesUpdated(this.stroke.layerId, keys, this.stroke.display);
+  }
+
+  private finishStroke(label: string): void {
+    if (!this.stroke) return;
+    const { stroke, layerId, store } = this.stroke;
+    const { before, after, keys } = stroke.commit();
+    this.stroke = null;
+    this.doc.endStrokeVisual(layerId);
+    if (keys.length === 0) return;
+    this.doc.pushPaintHistory(layerId, label, before, after, keys);
+    void store;
+  }
+
+  private pick(x: number, y: number): boolean {
+    const rgba = this.compositePixels();
+    if (!rgba) return false;
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    if (xi < 0 || yi < 0 || xi >= this.viewport.docWidth || yi >= this.viewport.docHeight) return false;
+    const i = (yi * this.viewport.docWidth + xi) * 4;
+    this.state.fg = [rgba[i], rgba[i + 1], rgba[i + 2]];
+    this.onStatus('吸管');
+    return true;
+  }
+
+  /** Fills the selection (or whole layer) with a solid color — one undo entry. */
+  fill(color: [number, number, number], label: string): void {
+    const layerId = this.doc.activeLayerId;
+    const store = layerId ? this.doc.getRaster(layerId) : null;
+    const p = layerId ? this.doc.paintedLayer(layerId) : null;
+    if (!layerId || !store || !p || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const [r, g, b] = color;
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const touched = new Set<string>();
+    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      if (base) out.set(base);
+      let changed = false;
+      for (let y = 0; y < TILE; y++) {
+        const dy0 = ty * TILE + y;
+        if (dy0 >= H) break;
+        for (let x = 0; x < TILE; x++) {
+          const dx0 = tx * TILE + x;
+          if (dx0 >= W) break;
+          if (sel && sel[dy0 * W + dx0] < 8) continue;
+          const i = (y * TILE + x) * 4;
+          out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
+          changed = true;
+        }
+      }
+      if (changed) {
+        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        after.set(key, out);
+        store.tiles.set(key, out);
+        touched.add(key);
+        p.dirtyTiles.add(key);
+      }
+    }
+    if (touched.size) {
+      this.doc.live.invalidateLayer(layerId);
+      this.doc.pushPaintHistory(layerId, label, before, after, [...touched]);
+      this.doc.recompose();
+    }
+  }
+
+  private paintGradient(start: { x: number; y: number }, end: { x: number; y: number }): void {
+    const layerId = this.doc.activeLayerId;
+    const store = layerId ? this.doc.getRaster(layerId) : null;
+    if (!layerId || !store || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const [r0, g0, b0] = this.state.fg;
+    const [r1, g1, b1] = this.state.bg;
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len2 = dx * dx + dy * dy || 1;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const stroke = new Stroke(store, { opacity: 1, eraser: false, color: this.state.fg, selection: sel }, { diameter: 2, hardness: 1 });
+    // gradient via per-pixel writes routed through one undo entry
+    const p = this.doc.paintedLayer(layerId)!;
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const touched = new Set<string>();
+    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      if (base) out.set(base);
+      let changed = false;
+      for (let y = 0; y < TILE; y++) {
+        const dy0 = ty * TILE + y;
+        if (dy0 >= H) break;
+        for (let x = 0; x < TILE; x++) {
+          const dx0 = tx * TILE + x;
+          if (dx0 >= W) break;
+          if (sel && sel[dy0 * W + dx0] < 8) continue;
+          const tproj = ((dx0 - start.x) * dx + (dy0 - start.y) * dy) / len2;
+          const tt = Math.max(0, Math.min(1, tproj));
+          const i = (y * TILE + x) * 4;
+          const r = Math.round(r0 + (r1 - r0) * tt);
+          const g = Math.round(g0 + (g1 - g0) * tt);
+          const b = Math.round(b0 + (b1 - b0) * tt);
+          // source-over onto existing pixels
+          const ba = out[i + 3] / 255;
+          const na = 1 + ba * 0; // fg at opacity 1 → replaces color, keeps alpha
+          void na;
+          out[i] = r; out[i + 1] = g; out[i + 2] = b;
+          if (ba === 0 && !base) out[i + 3] = 255;
+          changed = true;
+        }
+      }
+      if (changed) {
+        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        after.set(key, out);
+        store.tiles.set(key, out);
+        touched.add(key);
+        p.dirtyTiles.add(key);
+      }
+    }
+    if (touched.size) {
+      this.doc.live.invalidateLayer(layerId);
+      this.doc.pushPaintHistory(layerId, '渐变', before, after, [...touched]);
+      this.doc.recompose();
+    }
+    void stroke;
+  }
+
+  private paintShape(tool: string, start: { x: number; y: number }, end: { x: number; y: number }, constrain: boolean): void {
+    const layerId = this.doc.activeLayerId;
+    const store = layerId ? this.doc.getRaster(layerId) : null;
+    if (!layerId || !store || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const kind = tool.slice(6); // rect | ellipse | line
+    const [r, g, b] = this.state.fg;
+    const p = this.doc.paintedLayer(layerId)!;
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const touched = new Set<string>();
+
+    let x0 = Math.floor(Math.min(start.x, end.x));
+    let y0 = Math.floor(Math.min(start.y, end.y));
+    let x1 = Math.ceil(Math.max(start.x, end.x));
+    let y1 = Math.ceil(Math.max(start.y, end.y));
+    if (constrain && kind !== 'line') {
+      const side = Math.max(x1 - x0, y1 - y0);
+      x1 = x0 + side;
+      y1 = y0 + side;
+    }
+    x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+    x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+
+    for (const [tx, ty] of tileCoordsFor(x0, y0, x1, y1)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      if (base) out.set(base);
+      let changed = false;
+      for (let py = Math.max(0, y0 - ty * TILE); py < Math.min(TILE, y1 - ty * TILE); py++) {
+        for (let px = Math.max(0, x0 - tx * TILE); px < Math.min(TILE, x1 - tx * TILE); px++) {
+          const dx0 = tx * TILE + px;
+          const dy0 = ty * TILE + py;
+          if (sel && sel[dy0 * W + dx0] < 8) continue;
+          let inside = false;
+          if (kind === 'rect') inside = true;
+          else if (kind === 'ellipse') {
+            const nx = (dx0 + 0.5 - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
+            const ny = (dy0 + 0.5 - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
+            inside = nx * nx + ny * ny <= 1;
+          } else {
+            // line thickness 2px around the segment
+            const ax = start.x, ay = start.y, bx2 = end.x, by2 = end.y;
+            const vx = bx2 - ax, vy = by2 - ay;
+            const l2 = vx * vx + vy * vy || 1;
+            const tproj = Math.max(0, Math.min(1, ((dx0 - ax) * vx + (dy0 - ay) * vy) / l2));
+            const cx2 = ax + vx * tproj;
+            const cy2 = ay + vy * tproj;
+            inside = (dx0 - cx2) ** 2 + (dy0 - cy2) ** 2 <= 4;
+          }
+          if (!inside) continue;
+          const i = (py * TILE + px) * 4;
+          out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
+          changed = true;
+        }
+      }
+      if (changed) {
+        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        after.set(key, out);
+        store.tiles.set(key, out);
+        touched.add(key);
+        p.dirtyTiles.add(key);
+      }
+    }
+    if (touched.size) {
+      this.doc.live.invalidateLayer(layerId);
+      this.doc.pushPaintHistory(layerId, '形状', before, after, [...touched]);
+      this.doc.recompose();
+    }
+  }
+
+  private selectionChanged(): void {
+    this.doc.notify();
+  }
+
+  /** Overlay state for the viewport. */
+  get overlay(): {
+    lasso: Array<{ x: number; y: number }>;
+    dragStart: { x: number; y: number } | null;
+    tool: PixelTool;
+    cursor: { x: number; y: number } | null;
+    brushSize: number;
+  } {
+    return { lasso: this.lassoPoints, dragStart: this.dragStart, tool: this.tool, cursor: this.cursorPos, brushSize: this.state.size };
+  }
+
+  cancelStroke(): void {
+    if (this.stroke) {
+      this.stroke.stroke.cancel();
+      this.stroke = null;
+      this.doc.endStrokeVisual(this.doc.activeLayerId ?? '');
+    }
+    this.lassoPoints = [];
+    this.dragStart = null;
+  }
+
+  get painting(): boolean {
+    return this.stroke !== null;
+  }
+
+  /** Fill helpers used by shortcuts (PS: Alt+Backspace / Ctrl+Delete). */
+  fillFg(): void {
+    this.fill(this.state.fg, '填充前景色');
+  }
+
+  fillBg(): void {
+    this.fill(this.state.bg, '填充背景色');
+  }
+}

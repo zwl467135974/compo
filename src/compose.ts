@@ -29,6 +29,7 @@ export interface Ctx2D {
   canvas: { width: number; height: number };
   getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray };
   putImageData(imageData: { data: Uint8ClampedArray }, x: number, y: number): void;
+  clearRect(x: number, y: number, w: number, h: number): void;
   drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): void;
   save(): void;
   restore(): void;
@@ -115,6 +116,81 @@ function drawWithTransform(
   ctx.restore();
 }
 
+/** Renders an image layer's pixels (transform + mask applied) onto a
+ *  document-size surface. Shared by compose() and the editor's live
+ *  compositor — the single definition of the per-layer raster path, so the
+ *  two targets stay bit-identical. Returns null when the layer has no pixels. */
+export function flattenLayer(
+  layer: Layer,
+  assets: AssetMap,
+  platform: ComposePlatform,
+  W: number,
+  H: number,
+): Surface | null {
+  if (layer.kind !== 'image' || !layer.imageFile) return null;
+  const img = assets.get(layer.imageFile);
+  if (!img) return null;
+  const lcv = platform.createCanvas(W, H);
+  const lctx = lcv.getContext('2d');
+  drawWithTransform(lctx, img, layer, img.width, img.height);
+
+  if (layer.mask?.enabled) {
+    const mimg = assets.get(layer.mask.file);
+    if (mimg) {
+      const mcv = platform.createCanvas(W, H);
+      const mctx = mcv.getContext('2d');
+      drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
+      grayToAlphaMask(mctx);
+      lctx.globalCompositeOperation = 'destination-in';
+      lctx.drawImage(mcv, 0, 0);
+      lctx.globalCompositeOperation = 'source-over';
+    }
+  }
+  return lcv;
+}
+
+/** Applies an adjustment layer to the accumulator in place (strength =
+ *  layer opacity × mask luma, alpha untouched). Shared by both targets. */
+export function applyAdjustmentLayer(
+  actx: Ctx2D,
+  layer: Layer,
+  assets: AssetMap,
+  platform: ComposePlatform,
+  W: number,
+  H: number,
+): void {
+  if (layer.kind !== 'adjustment' || !layer.adjustment) return;
+  const opacity = layer.opacity ?? 1;
+  const snapshot = actx.getImageData(0, 0, W, H);
+  const orig = new Uint8ClampedArray(snapshot.data);
+  applyAdjustment(snapshot.data, layer.adjustment, 1);
+
+  // Strength per pixel = layer opacity × mask luma. The mix happens in
+  // ImageData and is put back directly: routing it through canvas
+  // source-over compositing would fatten soft edges (α_out = α + α·(1−α)),
+  // violating "adjustments remap color only — alpha is never touched".
+  let maskLuma: Uint8ClampedArray | null = null;
+  if (layer.mask?.enabled) {
+    const mimg = assets.get(layer.mask.file);
+    if (mimg) {
+      const mcv = platform.createCanvas(W, H);
+      const mctx = mcv.getContext('2d');
+      mctx.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
+      mctx.imageSmoothingQuality = 'high';
+      mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
+      maskLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
+    }
+  }
+
+  const d = snapshot.data;
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1);
+    if (s >= 1) continue; // full-strength pixel already holds the adjusted color
+    for (let ch = 0; ch < 3; ch++) d[i + ch] = orig[i + ch] + (d[i + ch] - orig[i + ch]) * s;
+  }
+  actx.putImageData(snapshot, 0, 0);
+}
+
 /** Composites the manifest onto a fresh canvas. Sync — both targets are sync. */
 export function compose(manifest: Manifest, assets: AssetMap, platform: ComposePlatform): Surface {
   const { canvas: c, layers } = manifest;
@@ -127,65 +203,19 @@ export function compose(manifest: Manifest, assets: AssetMap, platform: ComposeP
     const opacity = layer.opacity ?? 1;
 
     // ---- adjustment layer: remap what's below, optionally through a mask ----
-    if (layer.kind === 'adjustment' && layer.adjustment) {
-      const snapshot = actx.getImageData(0, 0, W, H);
-      const orig = new Uint8ClampedArray(snapshot.data);
-      applyAdjustment(snapshot.data, layer.adjustment, 1);
-
-      // Strength per pixel = layer opacity × mask luma. The mix happens in
-      // ImageData and is put back directly: routing it through canvas
-      // source-over compositing would fatten soft edges (α_out = α + α·(1−α)),
-      // violating "adjustments remap color only — alpha is never touched".
-      let maskLuma: Uint8ClampedArray | null = null;
-      if (layer.mask?.enabled) {
-        const mimg = assets.get(layer.mask.file);
-        if (mimg) {
-          const mcv = platform.createCanvas(W, H);
-          const mctx = mcv.getContext('2d');
-          mctx.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
-          mctx.imageSmoothingQuality = 'high';
-          mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
-          maskLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
-        }
-      }
-
-      const d = snapshot.data;
-      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1);
-        if (s >= 1) continue; // full-strength pixel already holds the adjusted color
-        for (let ch = 0; ch < 3; ch++) d[i + ch] = orig[i + ch] + (d[i + ch] - orig[i + ch]) * s;
-      }
-      actx.putImageData(snapshot, 0, 0);
+    if (layer.kind === 'adjustment') {
+      applyAdjustmentLayer(actx, layer, assets, platform, W, H);
       continue;
     }
 
-    // ---- image layer: transform → mask → blend ----
-    if (layer.kind === 'image' && layer.imageFile) {
-      const img = assets.get(layer.imageFile);
-      if (!img) continue;
-      const lcv = platform.createCanvas(W, H);
-      const lctx = lcv.getContext('2d');
-      drawWithTransform(lctx, img, layer, img.width, img.height);
-
-      if (layer.mask?.enabled) {
-        const mimg = assets.get(layer.mask.file);
-        if (mimg) {
-          const mcv = platform.createCanvas(W, H);
-          const mctx = mcv.getContext('2d');
-          drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
-          grayToAlphaMask(mctx);
-          lctx.globalCompositeOperation = 'destination-in';
-          lctx.drawImage(mcv, 0, 0);
-          lctx.globalCompositeOperation = 'source-over';
-        }
-      }
-
-      actx.save();
-      actx.globalAlpha = opacity;
-      actx.globalCompositeOperation = BLEND_TO_GCO[layer.blendMode ?? 'normal'];
-      actx.drawImage(lcv, 0, 0);
-      actx.restore();
-    }
+    // ---- image layer: blend the flattened pixels ----
+    const lcv = flattenLayer(layer, assets, platform, W, H);
+    if (!lcv) continue;
+    actx.save();
+    actx.globalAlpha = opacity;
+    actx.globalCompositeOperation = BLEND_TO_GCO[layer.blendMode ?? 'normal'];
+    actx.drawImage(lcv, 0, 0);
+    actx.restore();
   }
   return acc;
 }

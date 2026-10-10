@@ -84,6 +84,13 @@ function devApi(): Plugin {
               writeFileSync(abs, body.json, 'utf8');
               return send(200, { ok: true, dir: body.dst });
             }
+            if (req.url === '/write-image') {
+              // paint results: data URL -> project-relative PNG
+              const abs = resolve(repo, body.dir, body.rel);
+              mkdirSync(dirname(abs), { recursive: true });
+              writeFileSync(abs, Buffer.from(String(body.dataUrl).split(',')[1], 'base64'));
+              return send(200, { ok: true });
+            }
             if (req.url === '/dump') {
               // test support: write a posted data URL to a repo-relative file
               const abs = resolve(repo, body.path);

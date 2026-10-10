@@ -16,6 +16,7 @@ export interface Backend {
   pickSaveDir(): Promise<string | null>;
   readProject(dir: string): Promise<ProjectData>;
   writeManifest(dir: string, manifestJson: string): Promise<void>;
+  writeImage(dir: string, rel: string, dataUrl: string): Promise<void>;
   copyImage(dir: string, srcRel: string, dstRel: string): Promise<void>;
   saveProjectAs(dstDir: string, manifestJson: string, files: Record<string, string>): Promise<void>;
 }
@@ -32,6 +33,7 @@ function tauriBackend(): Backend {
     pickSaveDir: () => invoke<string | null>('pick_save_dir'),
     readProject: (dir) => invoke<ProjectData>('read_project', { dir }),
     writeManifest: (dir, manifestJson) => invoke<void>('write_manifest', { dir, json: manifestJson }),
+    writeImage: (dir, rel, dataUrl) => invoke<void>('write_image', { dir, rel, dataUrl }),
     copyImage: (dir, srcRel, dstRel) => invoke<void>('copy_image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => {
       await invoke('save_project_as', { dst: dstDir, json: manifestJson, files });
@@ -58,6 +60,7 @@ function devBackend(): Backend {
       return (await res.json()) as ProjectData;
     },
     writeManifest: (dir, manifestJson) => post('/manifest', { dir, json: manifestJson }),
+    writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),
     copyImage: (dir, srcRel, dstRel) => post('/copy-image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => post('/save-as', { dst: dstDir, json: manifestJson, files }),
   };

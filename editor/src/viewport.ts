@@ -19,6 +19,8 @@ export class Viewport {
   panX = 0;
   panY = 0;
   spacePressed = false;
+  /** extra overlays (selection ants, brush cursor, shape preview) */
+  overlayDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
 
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
@@ -34,6 +36,14 @@ export class Viewport {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas.parentElement!);
     this.resize();
+  }
+
+  get docWidth(): number {
+    return this.doc.manifest?.canvas.width ?? 0;
+  }
+
+  get docHeight(): number {
+    return this.doc.manifest?.canvas.height ?? 0;
   }
 
   dispose(): void {
@@ -197,6 +207,8 @@ export class Viewport {
       }
       ctx.stroke();
     }
+
+    if (this.overlayDrawer) this.overlayDrawer(this.ctx);
 
     this.events.onZoomChange();
   }

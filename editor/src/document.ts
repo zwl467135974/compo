@@ -1,24 +1,27 @@
 /**
- * The editor's document model: a live manifest + loaded pixels, an undo/redo
- * history of manifest snapshots (session-only, like Compositor), and a cached
- * composite produced by the shared compositor core. M1 mutates only the
- * manifest — pixels arrive read-only; duplication copies files via backend.
+ * The editor's document model: a live manifest + loaded pixels, session-only
+ * undo/redo over two history kinds (manifest snapshots and paint-tile
+ * baselines), and the live compositor's cached composite. Pixels loaded from
+ * PNGs stay read-only until a paint tool touches them — first paint
+ * rasterizes the layer into tiles (bake-on-paint); save writes modified
+ * pixels back to images/ BEFORE the manifest (the agent-write contract).
  */
 import { compose, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
+import { LiveCompositor, type PaintedLayer } from './live.js';
 
 /* The browser platform: canvas elements satisfy the core's structural Canvas2D
  * dialect at runtime; the cast covers the type-level getContext-nullability
- * difference. The returned value IS the element — drawImage/toDataURL work.
- * First getContext call opts into readback-optimized storage (compose does
- * several getImageData passes per adjustment layer). */
+ * difference. First getContext call opts into readback-optimized storage
+ * (compose does several getImageData passes per adjustment layer). */
 const browserPlatform: ComposePlatform = {
   createCanvas(width: number, height: number) {
     const c = document.createElement('canvas');
     c.width = width;
     c.height = height;
-    c.getContext('2d', { willReadFrequently: true });
+    c.getContext('2d');
     return c as unknown as ReturnType<ComposePlatform['createCanvas']>;
   },
 };
@@ -30,27 +33,45 @@ async function loadBitmap(dataUrl: string): Promise<DrawableImage> {
   return createImageBitmap(blob);
 }
 
+export type HistoryEntry =
+  | { type: 'manifest'; label: string; before: string; after: string }
+  | {
+      type: 'paint';
+      label: string;
+      layerId: string;
+      before: Map<string, Uint8ClampedArray>;
+      after: Map<string, Uint8ClampedArray>;
+      keys: string[];
+    };
+
 export class DocumentModel {
   dir: string | null = null;
   manifest: Manifest | null = null;
   assets = new Map<string, DrawableImage>();
   /** raw data URLs, kept so save-as can rewrite every referenced file */
   dataUrls = new Map<string, string>();
+  /** layers with baked-in paint pixels, keyed by layer id */
+  painted = new Map<string, PaintedLayer>();
   composite: HTMLCanvasElement | null = null;
   activeLayerId: string | null = null;
   dirty = false;
+  readonly live: LiveCompositor;
 
-  private past: string[] = [];
-  private future: string[] = [];
+  private past: HistoryEntry[] = [];
+  private future: HistoryEntry[] = [];
+  private acc: HTMLCanvasElement | null = null;
+
+  lastLabel = '';
 
   constructor(
     private readonly backend: Backend,
     private readonly onChange: () => void,
-  ) {}
-
-  /** Notify listeners (panels, status bar) without touching history. */
-  notify(): void {
-    this.onChange();
+  ) {
+    this.live = new LiveCompositor(browserPlatform, () => ({
+      manifest: this.manifest!,
+      assets: this.assets,
+      painted: this.painted,
+    }));
   }
 
   async load(data: ProjectData): Promise<void> {
@@ -59,6 +80,7 @@ export class DocumentModel {
     this.manifest = manifest;
     this.assets.clear();
     this.dataUrls.clear();
+    this.painted.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
       this.dataUrls.set(rel, dataUrl);
       this.assets.set(rel, await loadBitmap(dataUrl));
@@ -67,6 +89,8 @@ export class DocumentModel {
     this.past = [];
     this.future = [];
     this.dirty = false;
+    this.acc = null;
+    this.live.invalidateAll();
     this.recompose();
   }
 
@@ -78,52 +102,113 @@ export class DocumentModel {
     return this.layers.find((l) => l.id === this.activeLayerId) ?? null;
   }
 
+  /** The compositor accumulator — created once per document size. */
+  accumulator(): HTMLCanvasElement {
+    if (!this.acc) {
+      this.acc = document.createElement('canvas');
+      this.acc.width = this.manifest!.canvas.width;
+      this.acc.height = this.manifest!.canvas.height;
+    }
+    return this.acc;
+  }
+
   snapshot(): string {
     return JSON.stringify(this.manifest);
   }
 
-  /** Mutate with an undo point taken before fn runs. */
+  /** Mutate the manifest with an undo point. */
   withUndo(label: string, fn: (m: Manifest) => void): void {
     if (!this.manifest) return;
     const before = this.snapshot();
     fn(this.manifest);
-    this.pushHistory(before, label);
+    this.pushManifestHistory(before, label);
   }
 
-  /** For drags: fn mutates live without history; call this once at the end. */
-  pushHistory(before: string, label: string): void {
-    this.past.push(before);
+  pushManifestHistory(before: string, label: string): void {
+    if (!this.manifest) return;
+    this.past.push({ type: 'manifest', label, before, after: this.snapshot() });
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.dirty = true;
     this.lastLabel = label;
+    this.live.invalidateAll();
     this.recompose();
   }
 
-  lastLabel = '';
+  /** Paint history: tile baselines captured by the stroke's commit. */
+  pushPaintHistory(
+    layerId: string,
+    label: string,
+    before: Map<string, Uint8ClampedArray>,
+    after: Map<string, Uint8ClampedArray>,
+    keys: string[],
+  ): void {
+    this.past.push({ type: 'paint', label, layerId, before, after, keys });
+    if (this.past.length > HISTORY_LIMIT) this.past.shift();
+    this.future = [];
+    this.dirty = true;
+    this.lastLabel = label;
+  }
 
-  private restore(json: string): void {
+  private restoreManifest(json: string): void {
     this.manifest = JSON.parse(json);
     if (!this.layers.some((l) => l.id === this.activeLayerId)) {
       this.activeLayerId = this.layers.at(-1)?.id ?? null;
     }
     this.dirty = true;
+    this.live.invalidateAll();
     this.recompose();
   }
 
   undo(): boolean {
-    const prev = this.past.pop();
-    if (prev === undefined || !this.manifest) return false;
-    this.future.push(this.snapshot());
-    this.restore(prev);
+    const entry = this.past.pop();
+    if (!entry || !this.manifest) return false;
+    if (entry.type === 'manifest') {
+      this.future.push({ type: 'manifest', label: entry.label, before: entry.after, after: this.snapshot() });
+      this.restoreManifest(entry.before);
+    } else {
+      const p = this.painted.get(entry.layerId);
+      if (p) {
+        const current = new Map<string, Uint8ClampedArray>();
+        for (const key of entry.keys) current.set(key, p.store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        for (const key of entry.keys) {
+          const tile = entry.before.get(key);
+          if (tile) p.store.tiles.set(key, tile);
+          else p.store.tiles.delete(key);
+          p.dirtyTiles.add(key);
+        }
+        this.future.push({ type: 'paint', label: entry.label, layerId: entry.layerId, before: current, after: entry.after, keys: entry.keys });
+        this.live.invalidateLayer(entry.layerId);
+        this.dirty = true;
+        this.recompose();
+      }
+    }
     return true;
   }
 
   redo(): boolean {
-    const next = this.future.pop();
-    if (next === undefined || !this.manifest) return false;
-    this.past.push(this.snapshot());
-    this.restore(next);
+    const entry = this.future.pop();
+    if (!entry || !this.manifest) return false;
+    if (entry.type === 'manifest') {
+      this.past.push({ type: 'manifest', label: entry.label, before: this.snapshot(), after: entry.after });
+      this.restoreManifest(entry.after);
+    } else {
+      const p = this.painted.get(entry.layerId);
+      if (p) {
+        const current = new Map<string, Uint8ClampedArray>();
+        for (const key of entry.keys) current.set(key, p.store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        for (const key of entry.keys) {
+          const tile = entry.after.get(key);
+          if (tile) p.store.tiles.set(key, tile);
+          else p.store.tiles.delete(key);
+          p.dirtyTiles.add(key);
+        }
+        this.past.push({ type: 'paint', label: entry.label, layerId: entry.layerId, before: current, after: entry.after, keys: entry.keys });
+        this.live.invalidateLayer(entry.layerId);
+        this.dirty = true;
+        this.recompose();
+      }
+    }
     return true;
   }
 
@@ -143,14 +228,136 @@ export class DocumentModel {
     return this.future.length;
   }
 
+  // ---- paint infrastructure ----------------------------------------------
+
+  /** The layer's tile store, rasterized from its PNG on first paint. */
+  getRaster(layerId: string): RasterStore | null {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image' || !layer.imageFile || !this.manifest) return null;
+    let p = this.painted.get(layerId);
+    if (p) return p.store;
+    const bitmap = this.assets.get(layer.imageFile);
+    const store = new RasterStore(this.manifest.canvas.width, this.manifest.canvas.height);
+    if (bitmap) {
+      const cv = document.createElement('canvas');
+      cv.width = bitmap.width;
+      cv.height = bitmap.height;
+      const cx = cv.getContext('2d')!;
+      cx.drawImage(bitmap as CanvasImageSource, 0, 0);
+      store.loadFrom(cx.getImageData(0, 0, bitmap.width, bitmap.height).data, bitmap.width);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = this.manifest.canvas.width;
+    canvas.height = this.manifest.canvas.height;
+    // start from the full source pixels — tiles are overlaid as they change;
+    // a blank canvas here would render unpainted regions transparent
+    if (bitmap) canvas.getContext('2d')!.drawImage(bitmap as CanvasImageSource, 0, 0);
+    this.painted.set(layerId, { store, strokeDisplay: null, canvas, dirtyTiles: new Set() });
+    return store;
+  }
+
+  paintedLayer(layerId: string): PaintedLayer | undefined {
+    return this.painted.get(layerId);
+  }
+
+  /** Marks tiles changed by a live stroke and refreshes the composite. */
+  strokeTilesUpdated(layerId: string, keys: string[], display: Map<string, Uint8ClampedArray>): void {
+    const p = this.painted.get(layerId);
+    if (!p) return;
+    p.strokeDisplay = display;
+    for (const key of keys) p.dirtyTiles.add(key);
+    this.live.invalidateLayer(layerId);
+    this.recompose();
+  }
+
+  /** Ends the visual stroke phase (display tiles merge at commit). */
+  endStrokeVisual(layerId: string): void {
+    const p = this.painted.get(layerId);
+    if (!p) return;
+    p.strokeDisplay = null;
+    // re-sync dirty tiles from the merged base
+    this.live.invalidateLayer(layerId);
+    this.recompose();
+  }
+
+  /** True when the layer has paint pixels that differ from its on-disk PNG. */
+  needsPixelSave(layerId: string): boolean {
+    return this.painted.has(layerId);
+  }
+
+  /** Exports a painted layer's merged tiles as a PNG data URL. */
+  exportPaintedPng(layerId: string): string | null {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer?.imageFile || !this.manifest) return null;
+    const p = this.painted.get(layerId);
+    if (!p) return null;
+    const store = p.store;
+    const buffer = new Uint8ClampedArray(this.manifest.canvas.width * this.manifest.canvas.height * 4);
+    store.exportTo(buffer, this.manifest.canvas.width);
+    const cv = document.createElement('canvas');
+    cv.width = this.manifest.canvas.width;
+    cv.height = this.manifest.canvas.height;
+    cv.getContext('2d')!.putImageData(new ImageData(buffer, cv.width, cv.height), 0, 0);
+    return cv.toDataURL('image/png');
+  }
+
+  /** Registers a freshly created empty layer (transparent PNG written on save). */
+  registerEmptyLayer(layerId: string): void {
+    if (!this.manifest) return;
+    const store = new RasterStore(this.manifest.canvas.width, this.manifest.canvas.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = this.manifest.canvas.width;
+    canvas.height = this.manifest.canvas.height;
+    this.painted.set(layerId, { store, strokeDisplay: null, canvas, dirtyTiles: new Set() });
+  }
+
+  /** Writes pixels for a layer whose PNG doesn't exist yet (new layers). */
+  async materializeLayerPng(layerId: string): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image' || layer.imageFile || !this.dir || !this.manifest) return;
+    const rel = `images/${layerId}.png`;
+    const cv = document.createElement('canvas');
+    cv.width = this.manifest.canvas.width;
+    cv.height = this.manifest.canvas.height;
+    const dataUrl = cv.toDataURL('image/png');
+    await this.backend.writeImage(this.dir, rel, dataUrl);
+    this.dataUrls.set(rel, dataUrl);
+    this.assets.set(rel, await loadBitmap(dataUrl));
+    this.withUndo('新建图层像素', (m) => {
+      const target = m.layers.find((l) => l.id === layerId)!;
+      target.imageFile = rel;
+    });
+  }
+
+  /** Notify listeners (panels, status bar) without touching history. */
+  notify(): void {
+    this.onChange();
+  }
+
+  /** Full recomposition — the only path panels and tools trigger; strokes use
+   *  targeted invalidation via strokeTilesUpdated. */
   recompose(): void {
     if (!this.manifest) return;
-    this.composite = compose(this.manifest, this.assets, browserPlatform) as unknown as HTMLCanvasElement;
+    const acc = this.accumulator();
+    this.live.render(acc);
+    this.composite = acc;
     this.onChange();
+  }
+
+  /** Legacy single-shot compose (used for the parity corpus check). */
+  composeOnce(): HTMLCanvasElement {
+    return compose(this.manifest!, this.assets, browserPlatform) as unknown as HTMLCanvasElement;
   }
 
   async save(): Promise<void> {
     if (!this.manifest || !this.dir) return;
+    // pixels first, manifest last — a reader never sees a torn state
+    for (const layerId of this.painted.keys()) {
+      const layer = this.layers.find((l) => l.id === layerId);
+      if (!layer?.imageFile) continue;
+      const dataUrl = this.exportPaintedPng(layerId);
+      if (dataUrl) await this.backend.writeImage(this.dir, layer.imageFile, dataUrl);
+    }
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;
     this.onChange();
@@ -180,4 +387,20 @@ export class DocumentModel {
     this.activeLayerId = newId;
     this.recompose();
   }
+
+  /** Adds an empty image layer above the active one; PNG materializes on save. */
+  async addEmptyLayer(): Promise<void> {
+    if (!this.manifest || !this.dir) return;
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-l`).slice(0, 8);
+    const index = this.layers.findIndex((l) => l.id === this.activeLayerId);
+    this.withUndo('新建图层', (m) => {
+      m.layers.splice(index + 1, 0, { id, name: `图层 ${id}`, kind: 'image' });
+    });
+    this.registerEmptyLayer(id);
+    this.activeLayerId = id;
+    await this.materializeLayerPng(id);
+    this.recompose();
+  }
 }
+
+export { tileCoordsFor, tileKey };
