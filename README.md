@@ -1,5 +1,7 @@
 # compo
 
+[English](README.md) | [中文](README.zh-CN.md)
+
 **Agent-native image editor. The project file is the API.**
 
 compo is a headless compositing engine for layered raster images. A project is a

@@ -1,5 +1,7 @@
 # Notes for AI agents editing compo projects
 
+[English](AGENTS.md) | [中文](AGENTS.zh-CN.md)
+
 compo projects are designed for you: a folder with `manifest.json` + `images/`.
 Read `docs/format.md` for the schema. These rules keep your edits safe.
 
@@ -35,4 +37,7 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   pixels, MCP SDK for the agent surface. Keep new deps proportional to value.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.
+- Docs are bilingual: the English file is canonical, each with a `*.zh-CN.md`
+  sibling (README, docs/, AGENTS, case writeups). Both versions change in the
+  same commit.
 - Match the surrounding code style; comments explain constraints, not narration.

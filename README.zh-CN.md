@@ -1,0 +1,77 @@
+# compo
+
+[English](README.md) | 中文
+
+**Agent 原生图像编辑器。项目文件即 API。**
+
+compo 是一个无头分层光栅图像合成引擎。一个项目就是一个普通目录——
+`manifest.json` + `images/*.png`——人类与 AI agent 都能直接读写。引擎确定性地
+渲染它；probe 命令返回精确像素值，agent 无需视觉模型即可验证自己的工作。
+不需要 GPU、不需要服务端、没有锁定。
+
+```
+engine (纯 TS) ──┬── CLI          compo render / probe / apply / validate
+                 ├── MCP server   同一批调用，作为 agent 工具接口
+                 └── (路线图)      Tauri GUI + 实时热加载
+```
+
+## 为什么
+
+扩散模型能生成新像素，但每次调用都花钱、风格会漂移。大多数图像工作——合成、
+蒙版、调色、变体、批量派生——本质上是*重新排列你已有的信息*。这一半应该免费、
+精确、可重复。compo 就是工作流这一半的编辑面；生成模型只负责真正"新"的部分。
+
+## 安装
+
+```bash
+npm install
+npm run typecheck
+npm test
+```
+
+## Agent 循环
+
+```bash
+# 1. 脚手架
+npx tsx src/cli.ts new demo/scene.compo --width 512 --height 512
+
+# 2. 用一个 ops 批次构建/合成（原子验证 + 保存）
+npx tsx src/cli.ts apply demo/scene.compo demo/ops.json
+
+# 3. 渲染
+npx tsx src/cli.ts render demo/scene.compo -o out.png
+
+# 4. 客观验证 — 不需要视觉模型
+npx tsx src/cli.ts probe demo/scene.compo --at 256,128 --region 0,0,512,512
+```
+
+项目 schema 见 `docs/format.zh-CN.md`，agent 编辑项目时遵守的规则见
+`AGENTS.zh-CN.md`。
+
+## Demo
+
+```bash
+npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + 探针
+```
+
+一个真实案例——对一个 Phaser roguelike 的已上线资产做序列帧 QA 与图标变体，
+并顺带挖出两个引擎 bug——见 [`cases/roguelike/`](cases/roguelike/)
+（[中文版说明](cases/roguelike/README.zh-CN.md)）。
+
+## 状态 — P0（引擎 + 闭环）
+
+- [x] `.compo` 格式 v1：图像图层、调整图层、光栅蒙版、9 种混合模式、
+      非破坏变换（移动/缩放/旋转/翻转）
+- [x] 调整：exposure、levels、curves、hue-saturation、invert
+      （调整图层 opacity = 强度；蒙版限定作用范围）
+- [x] 渲染前验证并一次性列出全部问题；manifest 原子写入
+- [x] CLI：new / validate / render / probe / apply
+- [x] MCP server（5 个工具）
+- [x] 像素级测试套件
+- [ ] GUI（Tauri）+ 文件 watch 热加载
+- [ ] 文本图层、形状图层、图层效果
+- [ ] 高斯/运动模糊、噪点、内容感知填充
+
+## 许可
+
+MIT

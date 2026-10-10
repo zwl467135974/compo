@@ -1,5 +1,7 @@
 # Field case: roguelike-build art pipeline
 
+[English](README.md) | [中文](README.zh-CN.md)
+
 compo's first field test against real game assets — `D:\work\roguelike-build`
 (Phaser 3 roguelike). Two exercises from the agreed shortlist: sprite-sequence
 assembly (序列帧组装) and icon variants (图标变体). The game repo was never

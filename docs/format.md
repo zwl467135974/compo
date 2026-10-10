@@ -1,5 +1,7 @@
 # The `.compo` project format — version 1
 
+[English](format.md) | [中文](format.zh-CN.md)
+
 A `.compo` project is a **directory**:
 
 ```

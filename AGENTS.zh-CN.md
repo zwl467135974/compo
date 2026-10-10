@@ -1,0 +1,39 @@
+# 供编辑 compo 项目的 AI agent 参考的注意事项
+
+[English](AGENTS.md) | 中文
+
+compo 项目为你而设计：一个含 `manifest.json` + `images/` 的目录。
+schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
+
+## 编辑项目
+
+1. **永远通过 ops 变更，绝不手改 manifest.json。**
+   `compo apply <dir> <ops.json>` 会验证完整结果并原子保存；一个坏批次
+   不会改变任何东西。MCP server 的 `compo_apply` 是同一回事。
+2. **按 id 引用图层。** id 在重命名后保持稳定。同一会话内不要复用已删除图层
+   的 id——它们可能还活在其他编辑器的 undo/历史里。
+3. **像素经 `addLayer.imageSource` 带入**（拷贝进 `images/<id>.png`），蒙版经
+   `setMask.source`。绝不引用项目外的文件——加载器的路径监狱会拒绝。
+4. **调整图层 opacity = 强度。** 优先用带蒙版的调整层而不是烘焙像素；蒙版与
+   强度保持可编辑、可回退。
+
+## 验证你的工作
+
+5. **用 `compo probe` 验证，别靠肉眼。** 点返回精确 RGBA；区域返回
+   mean/min/max/coverage。对齐/覆盖/颜色这类问题，探针胜过视觉模型，而且
+   零成本。
+6. 好的循环是：`apply → render → probe → adjust → probe`。迭代中保持探针点位
+   稳定，数字才可比较。
+7. 结构性改动后如果碰了不寻常的东西，跑 `compo validate`——错误会一次性列出
+   所有问题。
+
+## 开发 compo 本身
+
+- 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。
+- 引擎刻意保持轻依赖：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK。
+  新增依赖要与价值成比例。
+- 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新
+  `docs/format.md` 与 `docs/format.zh-CN.md`。
+- **文档双语**：英文文件是正本，旁边放 `*.zh-CN.md` 中文版（README、docs/、
+  AGENTS、案例文档都要有）。两个版本必须在同一提交内一起改。
+- 代码风格向周围看齐；注释解释约束，不做叙述。
