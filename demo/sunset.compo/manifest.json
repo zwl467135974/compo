@@ -24,10 +24,10 @@
       "kind": "image",
       "blendMode": "screen",
       "transform": {
-        "x": 160,
-        "y": 80,
-        "width": 192,
-        "height": 192
+        "x": 176,
+        "y": 96,
+        "width": 160,
+        "height": 160
       },
       "imageFile": "images/sun.png"
     },
@@ -73,10 +73,10 @@
       "id": "vignette",
       "name": "Edge darkening",
       "kind": "adjustment",
-      "opacity": 1,
+      "opacity": 0.85,
       "adjustment": {
         "type": "exposure",
-        "exposure": -2
+        "exposure": -1.4
       },
       "mask": {
         "file": "images/vignette.mask.png",

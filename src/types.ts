@@ -32,11 +32,12 @@ export const BLEND_MODES: readonly BlendMode[] = [
 
 /** Document-space placement of a layer's source rectangle. */
 export interface Transform {
-  /** Top-left of the layer rect in canvas pixels, before rotation. */
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  /** Top-left of the layer rect in canvas pixels, before rotation. Default 0. */
+  x?: number;
+  y?: number;
+  /** Placement size. Default = the source's natural size. */
+  width?: number;
+  height?: number;
   /** Clockwise degrees around the rect center. Default 0. */
   rotation?: number;
   flipX?: boolean;

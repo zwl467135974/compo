@@ -167,7 +167,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       const t = layer.transform as Record<string, unknown> | undefined;
       if (t !== undefined) {
         for (const k of ['x', 'y', 'width', 'height'] as const) {
-          if (!isFiniteNumber(t[k])) issues.push(`${label}: transform.${k} must be a finite number`);
+          // omitted → render defaults (x/y 0, natural source size); present values must be finite
+          if (t[k] !== undefined && !isFiniteNumber(t[k])) issues.push(`${label}: transform.${k} must be a finite number`);
         }
         if (isFiniteNumber(t.width) && t.width <= 0) issues.push(`${label}: transform.width must be > 0`);
         if (isFiniteNumber(t.height) && t.height <= 0) issues.push(`${label}: transform.height must be > 0`);

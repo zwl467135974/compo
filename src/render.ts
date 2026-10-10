@@ -4,8 +4,8 @@
  * Pipeline per layer (bottom-to-top):
  *   image layer:   offscreen canvas ← drawImage(transform) → mask (destination-in)
  *                  → accumulator (blendMode, opacity)
- *   adjustment:    snapshot accumulator → per-pixel adjust → optional mask
- *                  → composite back at strength = opacity
+ *   adjustment:    snapshot accumulator → per-pixel adjust → strength mix
+ *                  (opacity × mask luma) written back in place — alpha untouched
  *
  * Mask placement: image-layer masks are linked (they follow the layer
  * transform); adjustment-layer masks stretch to the full canvas.
@@ -41,6 +41,15 @@ function grayToAlphaMask(ctx: SKRSContext2D): void {
     d[i + 3] = luma;
   }
   ctx.putImageData(id, 0, 0);
+}
+
+/** Luma plane (0..255 per pixel) from straight RGBA data. */
+function lumaPlane(data: Uint8ClampedArray): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(data.length / 4);
+  for (let i = 0, p = 0; i < data.length; i += 4, p++) {
+    out[p] = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  }
+  return out;
 }
 
 /** Draws a source onto ctx using the layer's document-space transform. */
@@ -95,11 +104,14 @@ export async function renderProjectCanvas(project: LoadedProject) {
     // ---- adjustment layer: remap what's below, optionally through a mask ----
     if (layer.kind === 'adjustment' && layer.adjustment) {
       const snapshot = actx.getImageData(0, 0, W, H);
-      applyAdjustment(snapshot.data, layer.adjustment, 1); // full strength here; opacity = compositing alpha
-      const adjCanvas = createCanvas(W, H);
-      const adjCtx = adjCanvas.getContext('2d');
-      adjCtx.putImageData(snapshot, 0, 0);
+      const orig = new Uint8ClampedArray(snapshot.data);
+      applyAdjustment(snapshot.data, layer.adjustment, 1);
 
+      // Strength per pixel = layer opacity × mask luma. The mix happens in
+      // ImageData and is put back directly: routing it through canvas
+      // source-over compositing would fatten soft edges (α_out = α + α·(1−α)),
+      // violating "adjustments remap color only — alpha is never touched".
+      let maskLuma: Uint8ClampedArray | null = null;
       if (layer.mask?.enabled) {
         const mimg = assets.get(layer.mask.file);
         if (mimg) {
@@ -108,17 +120,17 @@ export async function renderProjectCanvas(project: LoadedProject) {
           mctx.imageSmoothingEnabled = true;
           mctx.imageSmoothingQuality = 'high';
           mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
-          grayToAlphaMask(mctx);
-          adjCtx.globalCompositeOperation = 'destination-in';
-          adjCtx.drawImage(mcv, 0, 0);
-          adjCtx.globalCompositeOperation = 'source-over';
+          maskLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
         }
       }
 
-      actx.save();
-      actx.globalAlpha = opacity;
-      actx.drawImage(adjCanvas, 0, 0);
-      actx.restore();
+      const d = snapshot.data;
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+        const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1);
+        if (s >= 1) continue; // full-strength pixel already holds the adjusted color
+        for (let ch = 0; ch < 3; ch++) d[i + ch] = orig[i + ch] + (d[i + ch] - orig[i + ch]) * s;
+      }
+      actx.putImageData(snapshot, 0, 0);
       continue;
     }
 

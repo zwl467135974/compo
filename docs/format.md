@@ -34,9 +34,9 @@ pixels arrive as PNG files (generated, imported, or exported from other tools).
 
   // image layers:
   "imageFile": "images/sun.png",     // relative to project root, forward slashes
-  "transform": {                     // document-space placement; default = natural size at (0,0)
-    "x": 176, "y": 96,               // top-left of the layer rect, pre-rotation
-    "width": 160, "height": 160,
+  "transform": {                     // optional; any field may be omitted
+    "x": 176, "y": 96,               // top-left of the layer rect, pre-rotation (default 0, 0)
+    "width": 160, "height": 160,     // placement size (default = source's natural size)
     "rotation": 0,                   // clockwise degrees around the rect center
     "flipX": false, "flipY": false
   },

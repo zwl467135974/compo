@@ -194,6 +194,17 @@ await test('flipX mirrors the source', async () => {
   assert.ok(left[3] === 0, `left alpha=${left[3]}`);
 });
 
+await test('transform fields optional → natural size at (x, y)', async () => {
+  const red = await solidPng(root, 'r7.png', 16, 16, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 40, y: 10 } },
+  ] });
+  const on = await pixel(dir, 48, 18);
+  const off = await pixel(dir, 8, 18);
+  assert.ok(on[3] === 255 && on[0] === 255, `at(48,18) rgba=${on}`);
+  assert.ok(off[3] === 0, `at(8,18) alpha=${off[3]} — should be transparent`);
+});
+
 // ---------------------------------------------------------------- adjustments
 await test('exposure +1 stop doubles values (with clamp)', async () => {
   const gray = await solidPng(root, 'g2.png', 64, 64, [100, 60, 30, 255]);
@@ -244,6 +255,29 @@ await test('hue-saturation saturation -100 grays while preserving luma', async (
   const [r, g, b] = await pixel(dir, 32, 32);
   assert.ok(approx(r, g, 2) && approx(g, b, 2), `got rgb(${r},${g},${b}) — channels must match`);
   assert.ok(approx(r, 128, 3), `luma ${r} expected ~128 (HSL l of pure red)`);
+});
+
+await test('adjustment preserves alpha on semi-transparent pixels', async () => {
+  const soft = await solidPng(root, 'soft.png', 64, 64, [200, 50, 50, 100]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: soft },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'exposure', exposure: 1 } },
+  ] });
+  const [r, g, b, a] = await pixel(dir, 32, 32);
+  assert.equal(a, 100, `alpha ${a} — adjustments must never touch alpha`);
+  // ±3: the PNG premultiply round-trip can shift source channels by a unit or two
+  assert.ok(approx(r, 255, 1) && approx(g, 100, 3) && approx(b, 100, 3), `got rgb(${r},${g},${b})`);
+});
+
+await test('adjustment strength mix keeps alpha (opacity path)', async () => {
+  const soft = await solidPng(root, 'soft2.png', 64, 64, [100, 100, 100, 100]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: soft },
+    { id: 'adj', kind: 'adjustment', opacity: 0.5, adjustment: { type: 'exposure', exposure: -1 } },
+  ] });
+  const [r, g, b, a] = await pixel(dir, 32, 32);
+  assert.equal(a, 100, `alpha ${a}`);
+  assert.ok(approx(r, 75, 1) && approx(g, 75, 1) && approx(b, 75, 1), `got rgb(${r},${g},${b}) — expected 75 = 100 + (50 − 100)·0.5`);
 });
 
 // ---------------------------------------------------------------- ops + validation
