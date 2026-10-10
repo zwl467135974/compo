@@ -68,6 +68,8 @@ npm run demo    # 通过 ops API 端到端构建 demo/sunset.compo，渲染 + �
 - [x] CLI：new / validate / render / probe / apply
 - [x] MCP server（5 个工具）
 - [x] 像素级测试套件
+- [x] 实战加固：像素共享导入（`importImage`）、程序化填充（`fill`——蒙版与
+      色罩不再依赖外部脚本）、保 id 的 `replaceImage`、多 region 探针
 - [ ] GUI（Tauri）+ 文件 watch 热加载
 - [ ] 文本图层、形状图层、图层效果
 - [ ] 高斯/运动模糊、噪点、内容感知填充

@@ -7,16 +7,40 @@
 import { copyFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, resolve } from 'node:path';
+import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
+import { LIMITS } from './types.js';
 import type { Layer, Manifest } from './types.js';
+
+/** One procedural shape inside a `fill` spec. */
+export interface ShapeSpec {
+  shape: 'rect' | 'ellipse';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Hex color; defaults to #ffffff. On masks, luma is the reveal strength. */
+  color?: string;
+}
+
+/** Procedural pixel source: a background plus shapes, rendered to a PNG. */
+export interface FillSpec {
+  width: number;
+  height: number;
+  /** Hex color; defaults to fully transparent. */
+  background?: string;
+  shapes?: ShapeSpec[];
+}
 
 export type Op =
   | { op: 'addLayer'; layer: Layer; imageSource?: string; above?: string }
   | { op: 'updateLayer'; id: string; patch: Partial<Omit<Layer, 'id' | 'kind'>> }
   | { op: 'removeLayer'; id: string }
   | { op: 'reorderLayer'; id: string; above?: string | null } // above=null → bottom
-  | { op: 'setMask'; id: string; file?: string; source?: string; enabled?: boolean }
-  | { op: 'clearMask'; id: string };
+  | { op: 'setMask'; id: string; file?: string; source?: string; fill?: ShapeSpec[]; enabled?: boolean }
+  | { op: 'clearMask'; id: string }
+  | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
+  | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
 
 export interface ApplyReport {
   root: string;
@@ -30,17 +54,68 @@ function findIndex(m: Manifest, id: string): number {
   return i;
 }
 
-/** Copies an external image into the project as `images/<id><ext>` and returns the project-relative path. */
-function importImage(root: string, layerId: string, source: string): string {
+/** Copies an external image into the project as `images/<name><ext>` and returns the project-relative path. */
+function importExternal(root: string, name: string, source: string): string {
   const ext = extname(source).toLowerCase();
   if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
     throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp (got "${source}")`);
   }
-  const rel = `images/${layerId}${ext}`;
+  const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
   mkdirSync(dirname(abs), { recursive: true });
   copyFileSync(resolve(source), abs);
   return rel;
+}
+
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+function checkHexColor(v: unknown, label: string): void {
+  if (typeof v !== 'string' || !HEX_COLOR.test(v)) {
+    throw new Error(`${label} must be a hex color (#rgb / #rgba / #rrggbb / #rrggbbaa)`);
+  }
+}
+
+function checkShape(s: ShapeSpec, label: string): void {
+  if (s.shape !== 'rect' && s.shape !== 'ellipse') {
+    throw new Error(`${label}.shape must be "rect" or "ellipse"`);
+  }
+  for (const k of ['x', 'y', 'width', 'height'] as const) {
+    if (!Number.isFinite(s[k])) throw new Error(`${label}.${k} must be a finite number`);
+  }
+  if (s.width <= 0 || s.height <= 0) throw new Error(`${label}.width/height must be > 0`);
+  if (s.color !== undefined) checkHexColor(s.color, `${label}.color`);
+}
+
+function checkFill(f: FillSpec, label: string): void {
+  for (const k of ['width', 'height'] as const) {
+    if (!Number.isInteger(f[k]) || f[k] < 1 || f[k] > LIMITS.canvasSide) {
+      throw new Error(`${label}.${k} must be an integer in [1, ${LIMITS.canvasSide}]`);
+    }
+  }
+  if (f.background !== undefined) checkHexColor(f.background, `${label}.background`);
+  (f.shapes ?? []).forEach((s, i) => checkShape(s, `${label}.shapes[${i}]`));
+}
+
+/** Renders a procedural PNG (background + shapes) to abs. */
+function synthesizePng(abs: string, fill: FillSpec): void {
+  const cv = createCanvas(fill.width, fill.height);
+  const ctx = cv.getContext('2d');
+  if (fill.background !== undefined) {
+    ctx.fillStyle = fill.background;
+    ctx.fillRect(0, 0, fill.width, fill.height);
+  }
+  for (const s of fill.shapes ?? []) {
+    ctx.fillStyle = s.color ?? '#ffffff';
+    if (s.shape === 'rect') {
+      ctx.fillRect(s.x, s.y, s.width, s.height);
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(s.x + s.width / 2, s.y + s.height / 2, s.width / 2, s.height / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, cv.encodeSync('png'));
 }
 
 function applyOne(m: Manifest, op: Op, root: string): void {
@@ -56,7 +131,7 @@ function applyOne(m: Manifest, op: Op, root: string): void {
       }
       if (layer.kind === 'image') {
         if (op.imageSource) {
-          layer.imageFile = importImage(root, layer.id, op.imageSource);
+          layer.imageFile = importExternal(root, layer.id, op.imageSource);
         }
         if (!layer.imageFile) {
           throw new Error('addLayer: image layers need imageFile or imageSource');
@@ -86,14 +161,63 @@ function applyOne(m: Manifest, op: Op, root: string): void {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
+      const given = [op.file, op.source, op.fill].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill');
       let file = op.file;
-      if (op.source) file = importImage(root, `${op.id}.mask`, op.source);
-      if (!file) throw new Error('setMask: needs file (project-relative) or source (external path to import)');
-      layer.mask = { file, enabled: op.enabled ?? true, linked: true };
+      if (op.source) file = importExternal(root, `${op.id}.mask`, op.source);
+      if (op.fill) {
+        // mask canvas = document canvas, black hides; shape luma = reveal strength
+        op.fill.forEach((s, i) => checkShape(s, `setMask.fill[${i}]`));
+        const rel = `images/${op.id}.mask.png`;
+        synthesizePng(resolve(root, rel), {
+          width: m.canvas.width, height: m.canvas.height,
+          background: '#000000',
+          shapes: op.fill,
+        });
+        file = rel;
+      }
+      layer.mask = { file: file!, enabled: op.enabled ?? true, linked: true };
       break;
     }
     case 'clearMask': {
       delete m.layers[findIndex(m, op.id)].mask;
+      break;
+    }
+    case 'importImage': {
+      if (!op.as || /[\\/]/.test(op.as) || op.as.includes('..')) {
+        throw new Error('importImage: "as" must be a bare file name — no path separators or ".."');
+      }
+      if ((op.source ? 1 : 0) + (op.fill ? 1 : 0) !== 1) {
+        throw new Error('importImage: needs exactly one of source (external file to copy) or fill (procedural)');
+      }
+      if (op.fill) {
+        checkFill(op.fill, 'importImage.fill');
+        synthesizePng(resolve(root, `images/${op.as}.png`), op.fill);
+      } else {
+        importExternal(root, op.as, op.source!);
+      }
+      break;
+    }
+    case 'replaceImage': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) {
+        throw new Error(`replaceImage: "${op.id}" is not an image layer carrying pixels`);
+      }
+      if ((op.source ? 1 : 0) + (op.fill ? 1 : 0) !== 1) {
+        throw new Error('replaceImage: needs exactly one of source or fill');
+      }
+      // overwrites the file in place — every layer sharing it picks up the new pixels
+      const abs = resolve(root, layer.imageFile);
+      if (op.fill) {
+        checkFill(op.fill, 'replaceImage.fill');
+        synthesizePng(abs, op.fill);
+      } else {
+        const ext = extname(op.source!).toLowerCase();
+        if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp (got "${op.source}")`);
+        }
+        copyFileSync(resolve(op.source!), abs);
+      }
       break;
     }
     default:

@@ -71,6 +71,9 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] CLI: new / validate / render / probe / apply
 - [x] MCP server (5 tools)
 - [x] Pixel-level test suite
+- [x] Field hardening: shared pixel imports (`importImage`), procedural fills
+      (`fill` — masks & washes without external scripts), id-stable
+      `replaceImage`, multi-region probe
 - [ ] GUI (Tauri) with file-watch hot reload
 - [ ] Text layers, shape layers, layer effects
 - [ ] Gaussian/motion blur, noise, content-aware fill

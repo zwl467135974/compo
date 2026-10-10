@@ -103,9 +103,28 @@ difference · color-dodge · color-burn` — 标准可分离数学，与 SVG/can
   `..` 穿越——并且把*所有*问题一次列全，而不是只报第一个。
 - **原子写入。** 变更一律走 ops（`compo apply` / MCP `compo_apply`）：ops 先
   作用于内存副本，结果完整重验证，然后 `manifest.json` 经 tmp + rename 替换。
-  失败的批次绝不落盘。
+  失败的批次绝不写 `manifest.json`（验证失败前已拷入或已合成的像素文件可能
+  遗留为未引用状态——没有图层指向它们之前不具任何意义）。
 - **路径监狱。** 所有文件引用都是项目相对路径、相对项目根解析；任何东西都
   逃不出去。
+
+## Op 一览
+
+`compo apply` / MCP `compo_apply` 接受一个有序的 ops JSON 数组：
+
+| op | 作用 |
+|----|------|
+| `addLayer { layer, imageSource? \| imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素 |
+| `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更） |
+| `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
+| `setMask { id, file? \| source? \| fill?, enabled? }` | 挂载光栅蒙版 |
+| `clearMask { id }` | 摘掉蒙版 |
+| `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
+| `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
+
+`fill` 程序化合成 PNG——一个 `background` 十六进制底色加若干
+`rect`/`ellipse` 形状（十六进制颜色）——蒙版与纯色色罩从此不需要外部脚本。
+在蒙版上，luma 即显现强度：`#ffffff` 全量，`#808080` 减半。
 
 ## 版本策略
 

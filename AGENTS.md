@@ -15,8 +15,11 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    of removed layers within one session — they may live in undo/history of
    external editors.
 3. **Bring pixels in with `addLayer.imageSource`** (copies into
-   `images/<id>.png`), and masks with `setMask.source`. Never reference files
-   outside the project — the loader's path jail will reject them.
+   `images/<id>.png`). Share one asset across layers via `importImage` +
+   `imageFile`; swap a layer's pixels with `replaceImage` (its id survives).
+   Masks come from `setMask` — `source` to import, or `fill` to synthesize
+   rects/ellipses (luma = reveal strength). Never reference files outside the
+   project — the loader's path jail will reject them.
 4. **Adjustment-layer opacity = strength.** Prefer a masked adjustment layer
    over baking pixels; masks and strengths stay editable and reversible.
 

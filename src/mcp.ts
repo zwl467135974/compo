@@ -42,7 +42,7 @@ server.tool(
 
 server.tool(
   'compo_apply',
-  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask). Engine re-validates before saving; on failure nothing is written.',
+  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage). Engine re-validates before saving; on failure nothing is written.',
   { projectDir: z.string(), ops: z.array(z.record(z.any())) },
   async ({ projectDir, ops }) => {
     try {
@@ -69,16 +69,16 @@ server.tool(
 
 server.tool(
   'compo_probe',
-  'Objective verification without a vision model: exact RGBA at points, or region stats (mean/min/max/coverage) of the render',
+  'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render',
   {
     projectDir: z.string(),
     points: z.array(z.tuple([z.number(), z.number()])).optional(),
-    region: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+    regions: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional(),
   },
-  async ({ projectDir, points, region }) => {
+  async ({ projectDir, points, regions }) => {
     const result = await probeProject(projectDir, {
       points: points?.map(([x, y]) => ({ x, y })),
-      region: region ? { x: region[0], y: region[1], w: region[2], h: region[3] } : undefined,
+      regions: regions?.map(([x, y, w, h]) => ({ x, y, w, h })),
     });
     return text(JSON.stringify(result, null, 2));
   },

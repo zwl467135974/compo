@@ -12,8 +12,11 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    不会改变任何东西。MCP server 的 `compo_apply` 是同一回事。
 2. **按 id 引用图层。** id 在重命名后保持稳定。同一会话内不要复用已删除图层
    的 id——它们可能还活在其他编辑器的 undo/历史里。
-3. **像素经 `addLayer.imageSource` 带入**（拷贝进 `images/<id>.png`），蒙版经
-   `setMask.source`。绝不引用项目外的文件——加载器的路径监狱会拒绝。
+3. **像素经 `addLayer.imageSource` 带入**（拷贝进 `images/<id>.png`）。多图层
+   共享同一资产用 `importImage` + `imageFile`；换图层像素用 `replaceImage`
+   （id 保留）。蒙版走 `setMask`——`source` 导入，或 `fill` 程序化合成
+   矩形/椭圆（luma = 显现强度）。绝不引用项目外的文件——加载器的路径监狱
+   会拒绝。
 4. **调整图层 opacity = 强度。** 优先用带蒙版的调整层而不是烘焙像素；蒙版与
    强度保持可编辑、可回退。
 

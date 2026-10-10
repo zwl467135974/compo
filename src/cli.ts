@@ -4,8 +4,8 @@
  *   compo new <dir> --width W --height H      scaffold a project
  *   compo validate <dir>                      full validation report
  *   compo render <dir> [-o out.png]           composite to PNG
- *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h]
- *   compo apply  <dir> <ops.json | ->         apply an ops batch atomically
+ *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...]
+ *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -21,7 +21,7 @@ function usage(): never {
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
   compo render <dir> [-o out.png]            composite to PNG (default: <dir>/../out.png)
-  compo probe <dir> --at x,y [--at ...] [--region x,y,w,h]
+  compo probe <dir> --at x,y [--at ...] [--region x,y,w,h ...]
                                              exact pixels / region stats of the render
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically`);
   process.exit(1);
@@ -67,17 +67,17 @@ try {
     case 'probe': {
       const dir = rest[0] ?? usage();
       const points: Array<{ x: number; y: number }> = [];
-      let region: { x: number; y: number; w: number; h: number } | undefined;
+      const regions: Array<{ x: number; y: number; w: number; h: number }> = [];
       for (let i = 1; i < rest.length; i++) {
         if (rest[i] === '--at') {
           const [x, y] = rest[i + 1].split(',').map(Number);
           points.push({ x, y });
         } else if (rest[i] === '--region') {
           const [x, y, w, h] = rest[i + 1].split(',').map(Number);
-          region = { x, y, w, h };
+          regions.push({ x, y, w, h });
         }
       }
-      const result = await probeProject(dir, { points, region });
+      const result = await probeProject(dir, { points, regions });
       console.log(JSON.stringify(result, null, 2));
       break;
     }

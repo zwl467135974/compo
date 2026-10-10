@@ -65,22 +65,17 @@ touching any other layer or re-importing pixels.
 Both verified in the field: after the fix every variant cell returned to
 exactly 38.2% coverage and the locked cell became perfectly gray.
 
-## Open findings (roadmap candidates)
+## Findings — all four addressed in the follow-up commit
 
-- **Pixels import per layer.** `addLayer.imageSource` copies per layer id — the
-  variant sheet holds 4 copies of one 4 KB badge; a full-school strip project
-  would duplicate ~270 frame files (~580 KB here for 18). Candidate: let layers
-  share an imported file, or an `importOnce` op.
-- **No procedural pixels.** Masks and any solid wash must be authored by an
-  external script (`scripts/make-cell-masks.cjs` is the workaround). Candidate:
-  fill/shape layers or an op that synthesizes masks.
-- **probe takes one region per render.** Per-cell QA needed
-  `scripts/strip-qa.ts`, which renders once through the engine API. Candidate:
-  multi-region probe (CLI + MCP).
-- **Replacing a layer's pixels costs its id.** `updateLayer` refuses
-  `imageFile` (by design), so re-import means remove + re-add and a fresh id —
-  churning the stable-id contract for content-only changes. Candidate: a
-  `replaceImage` op that keeps the id.
+- **Pixels import per layer.** → `importImage` stages one file many layers share
+  via `imageFile`; `replaceImage` swaps a shared asset in place.
+- **No procedural pixels.** → `setMask.fill` / `importImage.fill` synthesize
+  masks and solid washes (rect/ellipse shapes, hex colors; mask luma = reveal
+  strength) — `scripts/make-cell-masks.cjs` is obsolete.
+- **probe takes one region per render.** → `regions[]`: repeatable `--region`
+  on the CLI, `regions` on the MCP tool, one render for all of them.
+- **Replacing a layer's pixels costs its id.** → `replaceImage` keeps the id,
+  transform, mask and blend settings.
 
 ## Files
 

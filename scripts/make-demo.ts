@@ -113,6 +113,6 @@ console.log(`render demo/sunset.png (${png.byteLength} bytes)`);
 
 const probed = await probeProject(projectDir, {
   points: [{ x: 256, y: 90 }, { x: 20, y: 20 }],
-  region: { x: 0, y: 0, w: 512, h: 512 },
+  regions: [{ x: 0, y: 0, w: 512, h: 512 }],
 });
 console.log('probe:', JSON.stringify(probed, null, 2));

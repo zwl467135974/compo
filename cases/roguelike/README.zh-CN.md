@@ -59,19 +59,17 @@ QA 输出（逐帧：覆盖率、内容边界、平均色）：
 两者都在实战中验证：修复后全部变体格回到恰好 38.2% 覆盖率，锁定格成为完美
 灰色。
 
-## 遗留发现（路线图候选）
+## 遗留发现 —— 四条已在后续提交中全部解决
 
-- **像素按层导入。** `addLayer.imageSource` 每层拷贝一份——变体表里同一张
-  4 KB 徽章存了 4 份；整流派条带项目会复制约 270 个帧文件（本次 18 帧
-  580 KB）。候选：允许图层共享导入文件，或 `importOnce` op。
-- **没有程序化像素。** 蒙版和任何纯色罩层必须由外部脚本生成
-  （`scripts/make-cell-masks.cjs` 即替代方案）。候选：填充/形状图层，或合成
-  蒙版的 op。
-- **probe 每次渲染只收一个 region。** 逐格 QA 需要借引擎 API 一次渲染的
-  `scripts/strip-qa.ts`。候选：多 region 探针（CLI + MCP）。
-- **换图层的像素要付出 id。** `updateLayer` 拒绝 `imageFile`（设计如此），
-  重导入即 remove + re-add、id 更换——纯内容变更却搅动稳定 id 契约。候选：
-  保 id 的 `replaceImage` op。
+- **像素按层导入。** → 已解决：`importImage` 一次备好像素、多图层经
+  `imageFile` 共享；`replaceImage` 可原位更换共享资产。
+- **没有程序化像素。** → 已解决：`setMask.fill` / `importImage.fill` 程序化
+  合成蒙版与纯色色罩（矩形/椭圆形状、十六进制颜色；蒙版 luma = 显现
+  强度）——`scripts/make-cell-masks.cjs` 已无必要。
+- **probe 每次渲染只收一个 region。** → 已解决：`regions[]`——CLI 可重复
+  `--region`、MCP 用 `regions`，一次渲染全量返回。
+- **换图层的像素要付出 id。** → 已解决：`replaceImage` 保留 id、变换、蒙版
+  与混合设置。
 
 ## 文件
 

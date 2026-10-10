@@ -337,9 +337,104 @@ await test('region stats: coverage and mean', async () => {
   const dir = await build({ dir: '', layers: [
     { id: 'l', kind: 'image', src: red, transform: { x: 16, y: 16, width: 32, height: 32 } },
   ] });
-  const r = await probeProject(dir, { region: { x: 0, y: 0, w: 64, h: 64 } });
-  assert.ok(approx(r.region!.coverage, 0.25, 0.01), `coverage=${r.region!.coverage}`);
-  assert.ok(approx(r.region!.mean[0], 200), `mean r=${r.region!.mean[0]}`);
+  const r = await probeProject(dir, { regions: [{ x: 0, y: 0, w: 64, h: 64 }] });
+  const region = r.regions[0];
+  assert.ok(approx(region.coverage, 0.25, 0.01), `coverage=${region.coverage}`);
+  assert.ok(approx(region.mean[0], 200), `mean r=${region.mean[0]}`);
+});
+
+await test('probe: multiple regions in one call', async () => {
+  const red = await solidPng(root, 'r8.png', 32, 32, [200, 10, 10, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 16, y: 16, width: 32, height: 32 } },
+  ] });
+  const r = await probeProject(dir, {
+    regions: [
+      { x: 0, y: 0, w: 32, h: 64 },
+      { x: 32, y: 0, w: 32, h: 64 },
+    ],
+  });
+  assert.equal(r.regions.length, 2);
+  for (const [i, region] of r.regions.entries()) {
+    assert.ok(approx(region.coverage, 0.25, 0.01), `region ${i} coverage=${region.coverage}`);
+    assert.ok(approx(region.mean[0], 200), `region ${i} mean r=${region.mean[0]}`);
+  }
+});
+
+// ------------------------------------------------- shared imports / fills / replace
+async function emptyProject(name: string): Promise<string> {
+  const dir = join(root, name);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 1, canvas: { width: 64, height: 64 }, layers: [],
+  }));
+  return dir;
+}
+
+await test('importImage: one file referenced by many layers', async () => {
+  const dir = await emptyProject('shared.compo');
+  const red = await solidPng(root, 'shared-red.png', 16, 16, [255, 0, 0, 255]);
+  applyOps(dir, [
+    { op: 'importImage', as: 'badge', source: red },
+    { op: 'addLayer', layer: { id: 'a', kind: 'image', imageFile: 'images/badge.png', transform: { x: 0, y: 0 } } },
+    { op: 'addLayer', layer: { id: 'b', kind: 'image', imageFile: 'images/badge.png', transform: { x: 32, y: 32 } } },
+  ]);
+  const p = loadProject(dir);
+  assert.equal(p.manifest.layers[0].imageFile, 'images/badge.png');
+  assert.equal(p.manifest.layers[1].imageFile, 'images/badge.png');
+  const a = await pixel(dir, 8, 8);
+  const b = await pixel(dir, 40, 40);
+  assert.ok(a[0] === 255 && a[3] === 255, `a rgba=${a}`);
+  assert.ok(b[0] === 255 && b[3] === 255, `b rgba=${b}`);
+});
+
+await test('setMask.fill: procedural mask, grayscale = partial strength', async () => {
+  const gray = await solidPng(root, 'g-fill.png', 64, 64, [128, 128, 128, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+  ] });
+  applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'adj', kind: 'adjustment', adjustment: { type: 'exposure', exposure: -1 } } },
+    { op: 'setMask', id: 'adj', fill: [
+      { shape: 'rect', x: 0, y: 0, width: 32, height: 64 },
+      { shape: 'rect', x: 32, y: 0, width: 32, height: 64, color: '#808080' },
+    ] },
+  ]);
+  const left = await pixel(dir, 10, 32);
+  const right = await pixel(dir, 54, 32);
+  assert.ok(approx(left[0], 64, 2), `left=${left[0]} expected 64 (full −1 stop)`);
+  assert.ok(approx(right[0], 96, 3), `right=${right[0]} expected ~96 (#808080 luma ≈ ½ strength)`);
+});
+
+await test('replaceImage: id survives, shared file updates every sharer', async () => {
+  const dir = await emptyProject('repl.compo');
+  const red = await solidPng(root, 'repl-red.png', 16, 16, [255, 0, 0, 255]);
+  const blue = await solidPng(root, 'repl-blue.png', 16, 16, [0, 0, 255, 255]);
+  applyOps(dir, [
+    { op: 'importImage', as: 'chip', source: red },
+    { op: 'addLayer', layer: { id: 'one', kind: 'image', imageFile: 'images/chip.png', transform: { x: 0, y: 0 } } },
+    { op: 'addLayer', layer: { id: 'two', kind: 'image', imageFile: 'images/chip.png', transform: { x: 32, y: 32 } } },
+  ]);
+  applyOps(dir, [{ op: 'replaceImage', id: 'two', source: blue }]);
+  const p = loadProject(dir);
+  assert.deepEqual(p.manifest.layers.map((l) => l.id), ['one', 'two'], 'ids must be stable');
+  const a = await pixel(dir, 8, 8);
+  const b = await pixel(dir, 40, 40);
+  assert.ok(a[2] === 255 && a[3] === 255, `layer one rgba=${a} — shared file must update`);
+  assert.ok(b[2] === 255 && b[3] === 255, `layer two rgba=${b}`);
+});
+
+await test('importImage.fill / replaceImage.fill: procedural solids', async () => {
+  const dir = await emptyProject('fill.compo');
+  applyOps(dir, [
+    { op: 'importImage', as: 'wash', fill: { width: 16, height: 16, background: '#00ff00' } },
+    { op: 'addLayer', layer: { id: 'w', kind: 'image', imageFile: 'images/wash.png' } },
+  ]);
+  const before = await pixel(dir, 8, 8);
+  assert.ok(before[1] === 255 && before[0] === 0 && before[2] === 0, `rgba=${before} — expected green`);
+  applyOps(dir, [{ op: 'replaceImage', id: 'w', fill: { width: 8, height: 8, background: '#ff00ff' } }]);
+  const after = await pixel(dir, 4, 4);
+  assert.ok(after[0] === 255 && after[2] === 255 && after[1] === 0, `rgba=${after} — expected magenta`);
 });
 
 // ----------------------------------------------------------------

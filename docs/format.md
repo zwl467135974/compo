@@ -108,9 +108,30 @@ Adjustments remap color only — **alpha is never touched**. With
 - **Atomic writes.** Mutation goes through ops (`compo apply` / MCP
   `compo_apply`): ops apply to an in-memory copy, the result is fully
   re-validated, then `manifest.json` is replaced via tmp + rename. A failed
-  batch never touches disk.
+  batch never writes `manifest.json` (pixel files it copied or synthesized
+  before validation failed may linger unreferenced — they mean nothing until
+  a layer points at them).
 - **Path jail.** All file references are project-relative and resolved against
   the project root; nothing escapes it.
+
+## The op surface
+
+`compo apply` / MCP `compo_apply` take an ordered JSON array of ops:
+
+| op | what it does |
+|----|--------------|
+| `addLayer { layer, imageSource? \| imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project |
+| `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops) |
+| `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
+| `setMask { id, file? \| source? \| fill?, enabled? }` | attach a raster mask |
+| `clearMask { id }` | drop the mask |
+| `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
+| `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
+
+`fill` synthesizes PNGs procedurally — a `background` hex color plus
+`rect`/`ellipse` shapes (hex colors) — so masks and solid washes need no
+external script. On masks, luma is the reveal strength: `#ffffff` full,
+`#808080` half.
 
 ## Versioning
 
