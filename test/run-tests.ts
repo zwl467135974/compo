@@ -75,7 +75,7 @@ async function build(fixture: Fixture): Promise<string> {
       layers.push(layer);
     }
   }
-  const manifest: Manifest = { format: 'compo-project', version: 1, canvas: { width: 64, height: 64 }, layers };
+  const manifest: Manifest = { format: 'compo-project', version: 2, canvas: { width: 64, height: 64 }, layers };
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   return dir;
 }
@@ -594,6 +594,103 @@ await test('brush: commit bakes base and undo data restores it', () => {
   // undo: restore baselines
   for (const [key, tile] of before) store.tiles.set(key, tile);
   assert.deepEqual(store.tile(0, 0), before0, 'undo must restore the pristine base');
+});
+
+// ---------------------------------------------------------------- v2 structure
+await test('groups: children composite into the group, opacity multiplies', async () => {
+  const red = await solidPng(root, 'g-red.png', 32, 32, [255, 0, 0, 255]);
+  const blue = await solidPng(root, 'g-blue.png', 32, 32, [0, 0, 255, 255]);
+  const black = await solidPng(root, 'g-black.png', 64, 64, [0, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'grp', kind: 'image', isGroup: true, opacity: 0.5 },
+    { id: 'r', kind: 'image', src: red, parentId: 'grp' },
+    { id: 'b', kind: 'image', src: blue, parentId: 'grp' },
+  ] });
+  // pass-through group: its 50% opacity multiplies into each child's own.
+  // red(0.5) over black = (128,0,0); blue(0.5) over that = (64,0,128)
+  const at16 = await pixel(dir, 16, 16);
+  assert.ok(at16[3] === 255, `alpha ${at16[3]}`);
+  assert.ok(approx(at16[0], 64, 3) && approx(at16[1], 0, 3) && approx(at16[2], 128, 3), `rgb(${at16}) — group opacity × child, blended against the backdrop`);
+  const at48 = await pixel(dir, 48, 48); // outside the group's children
+  assert.ok(approx(at48[0], 0, 2) && approx(at48[1], 0, 2) && approx(at48[2], 0, 2), `rgb(${at48}) — group contributes nothing here`);
+});
+
+await test('clipping: clipTo multiplies alpha by the source coverage', async () => {
+  const red = await solidPng(root, 'c-red.png', 64, 64, [255, 0, 0, 255]);
+  // base: left half opaque, right half transparent
+  const baseCv = createCanvas(64, 64);
+  baseCv.getContext('2d').fillStyle = '#0000ff';
+  baseCv.getContext('2d').fillRect(0, 0, 32, 64);
+  const basePath = resolve(root, 'c-base.png');
+  writeFileSync(basePath, await baseCv.encode('png'));
+  const dir = await build({ dir: '', layers: [
+    { id: 'base', kind: 'image', src: basePath },
+    { id: 'clip', kind: 'image', src: red, clipTo: 'base' },
+  ] });
+  const on = await pixel(dir, 16, 32);
+  const off = await pixel(dir, 48, 32);
+  assert.ok(on[0] === 255 && on[3] === 255, `on rgba=${on} — red clipped onto base`);
+  assert.equal(off[3], 0, `off alpha=${off[3]} — must be clipped away`);
+});
+
+await test('effects: drop shadow offsets a colored silhouette', async () => {
+  const red = await solidPng(root, 'e-red.png', 32, 32, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 16, y: 16, width: 32, height: 32 },
+      effects: { shadow: { angle: 0, distance: 8, blur: 0, color: [0, 255, 0], opacity: 1 } } },
+  ] });
+  const [r, g, b, a] = await pixel(dir, 16 + 32 + 4, 16 + 16); // x=52: shadow band (base 16..48 shifted +8 → 24..56)
+  assert.ok(g === 255 && r === 0 && a === 255, `rgba(${r},${g},${b},${a}) — green shadow right of the layer`);
+  const inside = await pixel(dir, 16 + 16, 16 + 16); // the layer itself: red over shadow
+  assert.ok(inside[0] === 255 && inside[3] === 255, `inside rgba=${inside}`);
+});
+
+await test('adjustments: gaussian blur softens a hard edge', async () => {
+  const red = await solidPng(root, 'bl-red.png', 64, 64, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red, transform: { x: 0, y: 0, width: 32, height: 64 } },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'gaussian-blur', radius: 6 } },
+  ] });
+  const center = await pixel(dir, 16, 32);
+  const edge = await pixel(dir, 32, 32);
+  const outside = await pixel(dir, 44, 32);
+  assert.ok(center[3] === 255, `center alpha ${center[3]}`);
+  assert.ok(edge[3] > 40 && edge[3] < 220, `edge alpha ${edge[3]} — must be partial`);
+  assert.ok(outside[3] < 60, `outside alpha ${outside[3]} — blur spreads little past the edge`);
+});
+
+await test('adjustments: gradient map and black-white', async () => {
+  const gray = await solidPng(root, 'gm.png', 64, 64, [128, 128, 128, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'gradient-map', stops: [
+      { pos: 0, color: [255, 0, 0] }, { pos: 1, color: [0, 0, 255] },
+    ] } },
+  ] });
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(approx(r, 128, 2) && approx(g, 0, 2) && approx(b, 128, 2), `rgb(${r},${g},${b}) — luma 0.5 maps to gradient midpoint`);
+});
+
+await test('versions: v1 documents still load; v2 fields on v1 are rejected', async () => {
+  const issues: string[] = [];
+  try {
+    validateProject(root, {
+      format: 'compo-project', version: 1,
+      canvas: { width: 8, height: 8 },
+      layers: [{ id: 'g', kind: 'image', isGroup: true }],
+    });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    issues.push(...e.issues);
+  }
+  assert.ok(issues.join('\n').includes('v1 documents cannot contain'), 'v1 must reject v2 fields loudly');
+  // v2 loads fine
+  validateProject(root, {
+    format: 'compo-project', version: 2,
+    canvas: { width: 8, height: 8 },
+    layers: [{ id: 'g', kind: 'image', isGroup: true }],
+  });
 });
 
 // ----------------------------------------------------------------

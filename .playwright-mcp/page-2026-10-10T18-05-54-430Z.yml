@@ -1,0 +1,90 @@
+- generic [ref=f25e2]:
+  - banner [ref=f25e3]:
+    - generic [ref=f25e4]: compo
+    - button "＋图层" [ref=f25e5] [cursor=pointer]
+    - button "打开" [ref=f25e6] [cursor=pointer]
+    - button "保存" [ref=f25e7] [cursor=pointer]
+  - generic [ref=f25e8]:
+    - generic [ref=f25e9]:
+      - generic [ref=f25e10]:
+        - text: 大小
+        - slider "大小 40" [ref=f25e11]: "40"
+        - generic [ref=f25e12]: "40"
+      - generic [ref=f25e13]:
+        - text: 硬度
+        - slider "硬度 80%" [ref=f25e14]: "80"
+        - generic [ref=f25e15]: 80%
+      - generic [ref=f25e16]:
+        - text: 不透明度
+        - slider "不透明度 100%" [ref=f25e17]: "100"
+        - generic [ref=f25e18]: 100%
+    - generic [ref=f25e20]:
+      - text: 容差
+      - slider "容差 32" [ref=f25e21]: "32"
+      - generic [ref=f25e22]: "32"
+    - generic [ref=f25e24]:
+      - checkbox "填充" [checked] [ref=f25e25]
+      - text: 填充
+    - button "羽化 4px" [ref=f25e26] [cursor=pointer]
+  - generic [ref=f25e27]:
+    - navigation [ref=f25e28]:
+      - button "✥" [ref=f25e29] [cursor=pointer]
+      - button "✎" [ref=f25e30] [cursor=pointer]
+      - button "⌫" [ref=f25e31] [cursor=pointer]
+      - button "▭" [ref=f25e32] [cursor=pointer]
+      - button "◯" [ref=f25e33] [cursor=pointer]
+      - button "〰" [ref=f25e34] [cursor=pointer]
+      - button "✦" [ref=f25e35] [cursor=pointer]
+      - button "▩" [ref=f25e36] [cursor=pointer]
+      - button "▢" [ref=f25e37] [cursor=pointer]
+      - button "⬭" [ref=f25e38] [cursor=pointer]
+      - button "╱" [ref=f25e39] [cursor=pointer]
+      - generic [ref=f25e40]:
+        - textbox "前景色 (D 复位 / X 互换)" [ref=f25e41] [cursor=pointer]: "#1473e6"
+        - textbox "背景色" [ref=f25e42] [cursor=pointer]: "#ffffff"
+      - button "↔" [ref=f25e43] [cursor=pointer]
+      - button "↕" [ref=f25e44] [cursor=pointer]
+      - button "⛶" [ref=f25e45] [cursor=pointer]
+    - complementary [ref=f25e48]:
+      - generic [ref=f25e49]:
+        - generic [ref=f25e50]: 图层
+        - generic [ref=f25e51]:
+          - combobox "新建调整图层" [ref=f25e52]:
+            - option "＋调" [selected]
+            - option "曝光"
+            - option "色阶"
+            - option "曲线"
+            - option "色相/饱和度"
+            - option "渐变映射"
+            - option "黑白"
+            - option "色彩平衡"
+            - option "高斯模糊"
+            - option "动感模糊"
+            - option "杂色"
+          - button "▤" [ref=f25e53] [cursor=pointer]
+          - button "⧉̸" [ref=f25e54] [cursor=pointer]
+          - button "↳" [ref=f25e55] [cursor=pointer]
+          - button "ƒx" [ref=f25e56] [cursor=pointer]
+          - button "◐" [ref=f25e57] [cursor=pointer]
+          - button "⧉" [ref=f25e58] [cursor=pointer]
+          - button "🗑" [ref=f25e59] [cursor=pointer]
+      - generic [ref=f25e61]:
+        - generic [ref=f25e62]:
+          - text: 不透明度
+          - slider "不透明度 100%" [ref=f25e63]: "100"
+          - generic [ref=f25e64]: 100%
+        - generic [ref=f25e65]:
+          - text: 混合
+          - combobox "混合" [ref=f25e66]:
+            - option "normal" [selected]
+            - option "multiply"
+            - option "screen"
+            - option "overlay"
+            - option "darken"
+            - option "lighten"
+            - option "difference"
+            - option "color-dodge"
+            - option "color-burn"
+  - contentinfo [ref=f25e67]:
+    - generic [ref=f25e68]: 移动
+    - generic [ref=f25e69]: 100%

@@ -11,6 +11,7 @@ import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
+import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog } from './dialogs.js';
 import { wireShortcuts, type ShortcutActions } from './shortcuts.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
@@ -307,7 +308,110 @@ async function boot(): Promise<void> {
         if (i >= 0) m.layers.splice(i, 1);
       });
     },
+    {
+      addAdjustment: (kind) => {
+        if (!doc.manifest) return;
+        const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
+        doc.withUndo('新建调整图层', (m) => {
+          const index = m.layers.findIndex((l) => l.id === doc.activeLayerId);
+          m.layers.splice(index + 1, 0, {
+            id, name: `调整 — ${kind}`, kind: 'adjustment',
+            adjustment: defaultAdjustment(kind as never),
+          });
+        });
+        doc.activeLayerId = id;
+        doc.recompose();
+      },
+      groupLayers: () => {
+        const active = doc.activeLayer();
+        if (!active) return;
+        if (active.parentId) return; // already grouped
+        const gid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
+        doc.withUndo('成组', (m) => {
+          const index = m.layers.findIndex((l) => l.id === active.id);
+          m.layers.splice(index, 0, { id: gid, name: '组', kind: 'image', isGroup: true });
+          const collect = (parentId: string): void => {
+            for (const l of m.layers) {
+              if (l.parentId === parentId) collect(l.id);
+            }
+          };
+          void collect;
+          const layer = m.layers.find((l) => l.id === active.id)!;
+          layer.parentId = gid;
+          const subtreeIds = new Set<string>([gid]);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const l of m.layers) {
+              if (l.parentId && subtreeIds.has(l.parentId) && !subtreeIds.has(l.id)) {
+                subtreeIds.add(l.id);
+                grew = true;
+              }
+            }
+          }
+          // move the children to sit contiguously above the group marker
+          const subtree = m.layers.filter((l) => subtreeIds.has(l.id) && l.id !== gid);
+          const rest = m.layers.filter((l) => !subtreeIds.has(l.id) || l.id === gid);
+          const gi = rest.findIndex((l) => l.id === gid);
+          if (gi >= 0) rest.splice(gi + 1, 0, ...subtree);
+          m.layers = rest;
+        });
+        doc.recompose();
+      },
+      ungroupLayer: () => {
+        const active = doc.activeLayer();
+        if (!active) return;
+        const groupId = active.isGroup ? active.id : active.parentId;
+        if (!groupId) return;
+        doc.withUndo('解组', (m) => {
+          for (const l of m.layers) {
+            if (l.parentId === groupId) delete l.parentId;
+          }
+          const gi = m.layers.findIndex((l) => l.id === groupId);
+          if (gi >= 0) m.layers.splice(gi, 1);
+        });
+        doc.recompose();
+      },
+      toggleClip: () => {
+        const active = doc.activeLayer();
+        if (!active || active.kind !== 'image' || active.isGroup) return;
+        doc.withUndo('切换剪贴蒙版', (m) => {
+          const layer = m.layers.find((l) => l.id === active.id)!;
+          if (layer.clipTo) delete layer.clipTo;
+          else {
+            // clip to the nearest non-group layer below at the same level
+            const idx = m.layers.findIndex((l) => l.id === active.id);
+            for (let i = idx - 1; i >= 0; i--) {
+              const cand = m.layers[i];
+              if (cand.kind === 'image' && !cand.isGroup) {
+                layer.clipTo = cand.id;
+                break;
+              }
+            }
+          }
+        });
+        doc.recompose();
+      },
+      openEffects: () => {
+        const active = doc.activeLayer();
+        if (active && active.kind === 'image' && !active.isGroup) {
+          openEffectsDialog(doc, active, () => renderChrome());
+        }
+      },
+      toggleMaskTarget: () => {
+        paint.paintTarget = paint.paintTarget === 'mask' ? 'pixels' : 'mask';
+        setToolUI(paint.tool);
+        status.tool.textContent = paint.paintTarget === 'mask' ? '蒙版绘制' : '像素绘制';
+      },
+      isMaskTarget: () => paint.paintTarget === 'mask',
+      openAdjustment: (layerId) => {
+        const layer = doc.layers.find((l) => l.id === layerId);
+        if (layer?.adjustment) openAdjustmentDialog(doc, layer, () => renderChrome());
+      },
+    },
   );
+  // adjustment double-click opens its editor
+  void adjustmentKindMenu;
   paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
   drawOverlays();
   wireCanvas();
@@ -381,6 +485,19 @@ async function boot(): Promise<void> {
       doc,
       paint,
       selection: () => selection,
+      /** test support: a deterministic mask stroke in document coordinates */
+      paintMaskStroke(pts: Array<[number, number]>, color: [number, number, number]): void {
+        const target = doc.activeLayerId;
+        if (!target) return;
+        paint.paintTarget = 'mask';
+        paint.setTool('brush');
+        paint.state.fg = color;
+        const store = doc.getMaskRaster(target)!;
+        const luma = Math.round(0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]);
+        const gray: [number, number, number] = [luma, luma, luma];
+        void store; void gray; void pts;
+        paint.debugMaskStroke(pts);
+      },
     };
   }
 }

@@ -1,0 +1,369 @@
+/**
+ * Adjustment & effects dialogs. One generic dialog shell + typed editors per
+ * adjustment kind and the effects stack. Inputs patch the layer LIVE (the
+ * composite updates as you drag — that's the preview); OK takes one undo
+ * entry with the pre-dialog snapshot, Cancel restores it.
+ */
+import type { Adjustment, Layer, LayerEffects } from '../../src/types.js';
+import type { DocumentModel } from './document.js';
+
+export interface DialogHandle {
+  close(): void;
+}
+
+function hex(c: [number, number, number]): string {
+  return `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
+function toHex(v: string): [number, number, number] {
+  return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+}
+
+function openShell(title: string): { body: HTMLDivElement; close: () => void } {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>${title}</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const close = (): void => wrap.remove();
+  return { body: box.querySelector('.dialog-body')!, close };
+}
+
+function slider(parent: HTMLElement, label: string, min: number, max: number, value: number, step = 1, onInput?: (v: number) => void): HTMLInputElement {
+  const row = document.createElement('label');
+  row.className = 'dlg-row';
+  row.innerHTML = `<span>${label}</span>`;
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  const out = document.createElement('span');
+  out.textContent = String(value);
+  input.addEventListener('input', () => {
+    out.textContent = String(Number(input.value));
+    onInput?.(Number(input.value));
+  });
+  row.append(input, out);
+  parent.append(row);
+  return input;
+}
+
+function colorRow(parent: HTMLElement, label: string, value: string, onInput: (v: string) => void): void {
+  const row = document.createElement('label');
+  row.className = 'dlg-row';
+  row.innerHTML = `<span>${label}</span>`;
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.value = value;
+  input.addEventListener('input', () => onInput(input.value));
+  row.append(input);
+  parent.append(row);
+}
+
+const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () => Adjustment }> = [
+  { kind: 'exposure', label: '曝光', defaults: () => ({ type: 'exposure', exposure: 0 }) },
+  { kind: 'levels', label: '色阶', defaults: () => ({ type: 'levels', inBlack: 0, inWhite: 255, gamma: 1, outBlack: 0, outWhite: 255 }) },
+  { kind: 'curves', label: '曲线', defaults: () => ({ type: 'curves', points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] }) },
+  { kind: 'hue-saturation', label: '色相/饱和度', defaults: () => ({ type: 'hue-saturation', hue: 0, saturation: 0, lightness: 0 }) },
+  { kind: 'gradient-map', label: '渐变映射', defaults: () => ({ type: 'gradient-map', stops: [{ pos: 0, color: [0, 0, 0] }, { pos: 1, color: [255, 255, 255] }] }) },
+  { kind: 'black-white', label: '黑白', defaults: () => ({ type: 'black-white', red: 0.3, green: 0.59, blue: 0.11 }) },
+  { kind: 'color-balance', label: '色彩平衡', defaults: () => ({ type: 'color-balance', shadow: [0, 0, 0], mid: [0, 0, 0], highlight: [0, 0, 0], preserveLuminosity: true }) },
+  { kind: 'gaussian-blur', label: '高斯模糊', defaults: () => ({ type: 'gaussian-blur', radius: 4 }) },
+  { kind: 'motion-blur', label: '动感模糊', defaults: () => ({ type: 'motion-blur', angle: 0, distance: 20 }) },
+  { kind: 'add-noise', label: '添加杂色', defaults: () => ({ type: 'add-noise', amount: 10, monochromatic: false, seed: 1 }) },
+];
+
+export function adjustmentKindMenu(): Array<{ label: string; kind: Adjustment['type'] }> {
+  return ADJ_LABELS.map((a) => ({ label: a.label, kind: a.kind }));
+}
+
+export function defaultAdjustment(kind: Adjustment['type']): Adjustment {
+  return ADJ_LABELS.find((a) => a.kind === kind)!.defaults();
+}
+
+/** Opens the editor for an existing adjustment layer's settings. */
+export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
+  const adj = layer.adjustment!;
+  const before = doc.snapshot();
+  const { body, close } = openShell(`${layer.name ?? '调整'} — ${adj.type}`);
+
+  const build = (): void => {
+    body.replaceChildren();
+    if (adj.type === 'exposure') {
+      slider(body, '曝光（档）', -10, 10, adj.exposure, 0.1, (v) => { adj.exposure = v; doc.recompose(); });
+    } else if (adj.type === 'levels') {
+      slider(body, '输入黑场', 0, 254, adj.inBlack, 1, (v) => { adj.inBlack = Math.min(v, adj.inWhite - 1); doc.recompose(); });
+      slider(body, '输入白场', 1, 255, adj.inWhite, 1, (v) => { adj.inWhite = Math.max(v, adj.inBlack + 1); doc.recompose(); });
+      slider(body, 'Gamma', 0.01, 10, adj.gamma, 0.01, (v) => { adj.gamma = v; doc.recompose(); });
+      slider(body, '输出黑场', 0, 255, adj.outBlack, 1, (v) => { adj.outBlack = Math.min(v, adj.outWhite); doc.recompose(); });
+      slider(body, '输出白场', 0, 255, adj.outWhite, 1, (v) => { adj.outWhite = Math.max(v, adj.outBlack); doc.recompose(); });
+    } else if (adj.type === 'curves') {
+      buildCurves(body, adj, doc);
+    } else if (adj.type === 'hue-saturation') {
+      slider(body, '色相', -180, 180, adj.hue, 1, (v) => { adj.hue = v; doc.recompose(); });
+      slider(body, '饱和度', -100, 100, adj.saturation, 1, (v) => { adj.saturation = v; doc.recompose(); });
+      slider(body, '明度', -100, 100, adj.lightness, 1, (v) => { adj.lightness = v; doc.recompose(); });
+    } else if (adj.type === 'gradient-map') {
+      buildGradientMap(body, adj, doc, build);
+    } else if (adj.type === 'black-white') {
+      slider(body, '红', 0, 2, adj.red, 0.01, (v) => { adj.red = v; doc.recompose(); });
+      slider(body, '绿', 0, 2, adj.green, 0.01, (v) => { adj.green = v; doc.recompose(); });
+      slider(body, '蓝', 0, 2, adj.blue, 0.01, (v) => { adj.blue = v; doc.recompose(); });
+    } else if (adj.type === 'color-balance') {
+      const bands: Array<['shadow' | 'mid' | 'highlight', string]> = [['shadow', '阴影'], ['mid', '中间调'], ['highlight', '高光']];
+      const chans: Array<[0 | 1 | 2, string]> = [[0, '青-红'], [1, '洋红-绿'], [2, '黄-蓝']];
+      for (const [band, bandLabel] of bands) {
+        for (const [ch, chLabel] of chans) {
+          slider(body, `${bandLabel} ${chLabel}`, -100, 100, adj[band][ch], 1, (v) => { adj[band][ch] = v; doc.recompose(); });
+        }
+      }
+      const pl = document.createElement('label');
+      pl.className = 'dlg-row';
+      pl.innerHTML = `<span>保留明度</span><input type="checkbox" ${adj.preserveLuminosity !== false ? 'checked' : ''}>`;
+      (pl.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
+        adj.preserveLuminosity = (e.target as HTMLInputElement).checked;
+        doc.recompose();
+      });
+      body.append(pl);
+    } else if (adj.type === 'gaussian-blur') {
+      slider(body, '半径', 0.1, 250, adj.radius, 0.1, (v) => { adj.radius = v; doc.recompose(); });
+    } else if (adj.type === 'motion-blur') {
+      slider(body, '角度', -90, 90, adj.angle, 1, (v) => { adj.angle = v; doc.recompose(); });
+      slider(body, '距离', 1, 2000, adj.distance, 1, (v) => { adj.distance = v; doc.recompose(); });
+    } else if (adj.type === 'add-noise') {
+      slider(body, '数量', 0.1, 400, adj.amount, 0.1, (v) => { adj.amount = v; doc.recompose(); });
+      const mono = document.createElement('label');
+      mono.className = 'dlg-row';
+      mono.innerHTML = `<span>单色</span><input type="checkbox" ${adj.monochromatic ? 'checked' : ''}>`;
+      (mono.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
+        adj.monochromatic = (e.target as HTMLInputElement).checked;
+        doc.recompose();
+      });
+      body.append(mono);
+      slider(body, '种子', 1, 9999, adj.seed ?? 1, 1, (v) => { adj.seed = v; doc.recompose(); });
+    }
+  };
+  build();
+
+  const finish = (accept: boolean): void => {
+    if (accept) {
+      doc.pushManifestHistory(before, `调整 ${adj.type}`);
+    } else {
+      doc.manifest = JSON.parse(before);
+      doc.recompose();
+    }
+    close();
+    onClosed();
+  };
+  const actions = document.querySelector('.dialog-actions')!;
+  actions.querySelector('[data-act="ok"]')!.addEventListener('click', () => finish(true));
+  actions.querySelector('[data-act="cancel"]')!.addEventListener('click', () => finish(false));
+}
+
+function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curves' }>, doc: DocumentModel): void {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 256;
+  cv.className = 'curves-canvas';
+  parent.append(cv);
+  const ctx = cv.getContext('2d')!;
+  let dragIdx = -1;
+  const toPx = (p: { x: number; y: number }): [number, number] => [p.x, 255 - p.y];
+  const toPoint = (px: number, py: number): { x: number; y: number } => ({ x: Math.round(px), y: Math.round(255 - py) });
+
+  const draw = (): void => {
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.fillStyle = '#1b1b1b';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.strokeStyle = '#3a3a3a';
+    for (let g = 0; g <= 255; g += 32) {
+      ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 256); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(256, g); ctx.stroke();
+    }
+    ctx.strokeStyle = '#1473e6';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    const pts = [...adj.points].sort((a, b) => a.x - b.x);
+    pts.forEach((p, i) => {
+      const [x, y] = toPx(p);
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    for (const p of pts) {
+      const [x, y] = toPx(p);
+      ctx.fillRect(x - 3, y - 3, 6, 6);
+    }
+  };
+  draw();
+
+  cv.addEventListener('pointerdown', (e) => {
+    const rect = cv.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * 255;
+    const py = ((e.clientY - rect.top) / rect.height) * 255;
+    const p = toPoint(px, py);
+    dragIdx = adj.points.findIndex((q) => Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 12);
+    if (dragIdx < 0 && adj.points.length < 32) {
+      adj.points.push(p);
+      dragIdx = adj.points.length - 1;
+    }
+    doc.recompose();
+    draw();
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (dragIdx < 0 || e.buttons !== 1) return;
+    const rect = cv.getBoundingClientRect();
+    const p = toPoint(((e.clientX - rect.left) / rect.width) * 255, ((e.clientY - rect.top) / rect.height) * 255);
+    const pts = adj.points;
+    const isEnd = dragIdx === 0 || dragIdx === pts.length - 1;
+    pts[dragIdx] = { x: isEnd ? pts[dragIdx].x : Math.max(0, Math.min(255, p.x)), y: Math.max(0, Math.min(255, p.y)) };
+    doc.recompose();
+    draw();
+  });
+  cv.addEventListener('pointerup', () => (dragIdx = -1));
+  cv.addEventListener('dblclick', (e) => {
+    const rect = cv.getBoundingClientRect();
+    const p = toPoint(((e.clientX - rect.left) / rect.width) * 255, ((e.clientY - rect.top) / rect.height) * 255);
+    const idx = adj.points.findIndex((q) => Math.abs(q.x - p.x) < 8 && Math.abs(q.y - p.y) < 12);
+    if (idx > 0 && idx < adj.points.length - 1) {
+      adj.points.splice(idx, 1);
+      doc.recompose();
+      draw();
+    }
+  });
+}
+
+function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 'gradient-map' }>, doc: DocumentModel, rebuild: () => void): void {
+  const list = document.createElement('div');
+  const render = (): void => {
+    list.replaceChildren();
+    adj.stops.forEach((stop, i) => {
+      const row = document.createElement('div');
+      row.className = 'dlg-row';
+      const pos = document.createElement('input');
+      pos.type = 'range'; pos.min = '0'; pos.max = '1'; pos.step = '0.01'; pos.value = String(stop.pos);
+      pos.addEventListener('input', () => { stop.pos = Number(pos.value); doc.recompose(); });
+      const color = document.createElement('input');
+      color.type = 'color';
+      color.value = hex([stop.color[0], stop.color[1], stop.color[2]]);
+      color.addEventListener('input', () => { stop.color = toHex(color.value); doc.recompose(); });
+      const del = document.createElement('button');
+      del.textContent = '×';
+      del.disabled = adj.stops.length <= 1;
+      del.addEventListener('click', () => { adj.stops.splice(i, 1); doc.recompose(); rebuild(); });
+      row.append(pos, color, del);
+      list.append(row);
+    });
+  };
+  render();
+  parent.append(list);
+  const add = document.createElement('button');
+  add.textContent = '＋色标';
+  add.addEventListener('click', () => {
+    adj.stops.push({ pos: 0.5, color: [128, 128, 128] });
+    doc.recompose();
+    rebuild();
+  });
+  parent.append(add);
+}
+
+/** Effects dialog for an image layer. */
+export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
+  const before = doc.snapshot();
+  if (!layer.effects) layer.effects = {};
+  const fx = layer.effects;
+  const { body, close } = openShell(`${layer.name ?? layer.id} — 图层效果`);
+
+  const section = (title: string, key: keyof LayerEffects, build: (fxBody: HTMLElement, e: Record<string, unknown>) => void, defaults: () => void): void => {
+    const head = document.createElement('label');
+    head.className = 'dlg-row dlg-section';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = fx[key] !== undefined && (fx[key] as { enabled?: boolean }).enabled !== false;
+    head.innerHTML = `<span>${title}</span>`;
+    head.prepend(cb);
+    const fxBody = document.createElement('div');
+    fxBody.className = 'dlg-sub';
+    const sync = (): void => {
+      if (cb.checked && fx[key] === undefined) defaults();
+      if (fx[key] !== undefined) (fx[key] as { enabled?: boolean }).enabled = cb.checked;
+      fxBody.style.display = cb.checked && fx[key] !== undefined ? 'block' : 'none';
+      doc.recompose();
+    };
+    cb.addEventListener('change', sync);
+    head.append(cb);
+    body.append(head, fxBody);
+    build(fxBody, fx[key] as Record<string, unknown>);
+    fxBody.style.display = cb.checked && fx[key] !== undefined ? 'block' : 'none';
+  };
+
+  const numSlider = (parent: HTMLElement, e: Record<string, unknown>, key: string, label: string, min: number, max: number, step = 1): void => {
+    slider(parent, label, min, max, Number(e[key] ?? min), step, (v) => { e[key] = v; doc.recompose(); });
+  };
+  const colorPick = (parent: HTMLElement, e: Record<string, unknown>, key: string, label: string): void => {
+    colorRow(parent, label, hex(e[key] as [number, number, number] ?? [0, 0, 0]), (v) => { e[key] = toHex(v); doc.recompose(); });
+  };
+
+  section('投影', 'shadow', (b, e) => {
+    numSlider(b, e, 'angle', '角度', -360, 360);
+    numSlider(b, e, 'distance', '距离', 0, 500);
+    numSlider(b, e, 'blur', '模糊', 0, 250);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.shadow = { angle: 135, distance: 8, blur: 6, color: [0, 0, 0], opacity: 0.75 }; });
+
+  section('外发光', 'outerGlow', (b, e) => {
+    numSlider(b, e, 'size', '大小', 0, 250);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.outerGlow = { size: 12, color: [255, 220, 120], opacity: 0.8 }; });
+
+  section('描边', 'stroke', (b, e) => {
+    numSlider(b, e, 'size', '大小', 0, 100);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    const inside = document.createElement('label');
+    inside.className = 'dlg-row';
+    inside.innerHTML = `<span>内部</span><input type="checkbox" ${e.inside ? 'checked' : ''}>`;
+    (inside.querySelector('input') as HTMLInputElement).addEventListener('change', (ev) => {
+      e.inside = (ev.target as HTMLInputElement).checked;
+      doc.recompose();
+    });
+    b.append(inside);
+  }, () => { fx.stroke = { size: 3, color: [255, 255, 255], opacity: 1, inside: false }; });
+
+  section('颜色叠加', 'colorOverlay', (b, e) => {
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.colorOverlay = { color: [255, 0, 0], opacity: 0.5 }; });
+
+  section('内阴影', 'innerShadow', (b, e) => {
+    numSlider(b, e, 'angle', '角度', -360, 360);
+    numSlider(b, e, 'distance', '距离', 0, 200);
+    numSlider(b, e, 'blur', '模糊', 0, 100);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.innerShadow = { angle: 135, distance: 4, blur: 4, color: [0, 0, 0], opacity: 0.7 }; });
+
+  section('内发光', 'innerGlow', (b, e) => {
+    numSlider(b, e, 'size', '大小', 0, 100);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.innerGlow = { size: 6, color: [180, 220, 255], opacity: 0.7 }; });
+
+  const actions = document.querySelector('.dialog-actions')!;
+  actions.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    doc.pushManifestHistory(before, '图层效果');
+    close();
+    onClosed();
+  });
+  actions.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    doc.manifest = JSON.parse(before);
+    doc.recompose();
+    close();
+    onClosed();
+  });
+}

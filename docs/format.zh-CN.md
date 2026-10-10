@@ -1,6 +1,9 @@
-# `.compo` 项目格式 — 版本 1
+# `.compo` 项目格式
 
 [English](format.md) | 中文
+
+版本 1–2。v2 新增图层组、剪贴蒙版与图层效果（全部为可选字段）；v1 文档仍然
+可读，v1 读取器对 v2 大声拒绝。
 
 一个 `.compo` 项目是一个**目录**：
 
@@ -82,8 +85,36 @@ difference · color-dodge · color-burn` — 标准可分离数学，与 SVG/can
 | `curves` | `points: [{x,y}]` | 2..32 个点，x/y 0..255，按 x 分段线性 |
 | `hue-saturation` | `hue`, `saturation`, `lightness` | ±180° / ±100 / ±100（HSL） |
 | `invert` | — | — |
+| `gradient-map` | `stops`（`pos` 0..1 升序，`color` [r,g,b]）、`reversed?` | 1..32 个色标 |
+| `black-white` | `red`, `green`, `blue` | 权重 0..2 |
+| `color-balance` | `shadow`, `mid`, `highlight`（各 [c-r, m-g, y-b]）、`preserveLuminosity?` | −100..100 |
+| `gaussian-blur` | `radius` | 0.1..250 文档像素 |
+| `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
+| `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400；有种子即稳定 |
 
-调整只重映射颜色——**alpha 永不被触碰**。`opacity < 1` 时结果与源按强度混合：
+模糊与动感模糊是仅有的会移动覆盖的调整；它们需要缓冲区尺寸，使用确定性的
+三趟盒式近似。`add-noise` 带种子（mulberry32），图案跨会话稳定。
+
+### 版本 2 —— 组、剪贴蒙版、图层效果
+
+v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必须为 `2`
+（带 v2 字段的 v1 文件会被拒绝）。
+
+- **图层组。** `isGroup: true` 的图层不携带 `imageFile`/`adjustment`。子图层
+  经 `parentId` 引用组，按数组顺序渲染，且**组是直通的**——组的 `opacity`
+  乘进每个后代自身的 opacity，子图层直接与组下方的背景混合（不做隔离）。
+  环与未知父级会被拒绝。
+- **剪贴蒙版。** `clipTo: "<layerId>"` 将图层 alpha 乘以所引用非组图层的覆盖
+  （其像素、变换、光栅蒙版与自身剪贴链——连同其 opacity——无论可见与否）。
+  自引用、环与超过 256 跳的链会被拒绝。
+- **图层效果。** `effects` 持有相互独立的 `stroke`（size 0..500、color、
+  opacity、`inside`）、`shadow` / `innerShadow`（angle、distance、blur、
+  color、opacity）、`colorOverlay`（color、opacity）与 `outerGlow` /
+  `innerGlow`（size 0..500、color、opacity）记录；每个都接受 `enabled: false`
+  ——隐藏但保留参数。效果在合成期渲染（模糊 = 三趟盒式近似），跨目标一致。
+
+调整只重映射颜色——**alpha 永不被触碰**（模糊类会在画布范围内重新分配既有
+覆盖）。`opacity < 1` 时结果与源按强度混合：
 `out = src + (adjusted − src) · strength`。
 
 **色彩空间。** 全程 sRGB，直通（非预乘）RGBA8。

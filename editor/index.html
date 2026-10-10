@@ -65,6 +65,24 @@
         <div class="panel-head">
           <span>图层</span>
           <span class="panel-actions">
+            <select id="btn-add-adjustment" title="新建调整图层">
+              <option value="">＋调</option>
+              <option value="exposure">曝光</option>
+              <option value="levels">色阶</option>
+              <option value="curves">曲线</option>
+              <option value="hue-saturation">色相/饱和度</option>
+              <option value="gradient-map">渐变映射</option>
+              <option value="black-white">黑白</option>
+              <option value="color-balance">色彩平衡</option>
+              <option value="gaussian-blur">高斯模糊</option>
+              <option value="motion-blur">动感模糊</option>
+              <option value="add-noise">杂色</option>
+            </select>
+            <button id="btn-group" title="成组">▤</button>
+            <button id="btn-ungroup" title="解组">⧉̸</button>
+            <button id="btn-clip" title="剪贴到下层">↳</button>
+            <button id="btn-fx" title="图层效果">ƒx</button>
+            <button id="btn-mask-paint" title="在蒙版上绘画">◐</button>
             <button id="btn-duplicate" title="复制图层 (Ctrl+J)">⧉</button>
             <button id="btn-delete" title="删除图层 (Del)">🗑</button>
           </span>

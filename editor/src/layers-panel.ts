@@ -6,6 +6,17 @@
 import { BLEND_MODES } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 
+export interface PanelActions {
+  addAdjustment(kind: string): void;
+  groupLayers(): void;
+  ungroupLayer(): void;
+  toggleClip(): void;
+  openEffects(): void;
+  openAdjustment(layerId: string): void;
+  toggleMaskTarget(): void;
+  isMaskTarget(): boolean;
+}
+
 export class LayersPanel {
   private readonly list: HTMLElement;
   private readonly opacityRange: HTMLInputElement;
@@ -17,6 +28,7 @@ export class LayersPanel {
     private readonly doc: DocumentModel,
     private readonly onDuplicate: (id: string) => void,
     private readonly onDelete: (id: string) => void,
+    private readonly actions: PanelActions,
   ) {
     this.list = document.getElementById('layer-list')!;
     this.opacityRange = document.getElementById('opacity-range') as HTMLInputElement;
@@ -55,6 +67,21 @@ export class LayersPanel {
     document.getElementById('btn-delete')!.addEventListener('click', () => {
       if (this.doc.activeLayerId) onDelete(this.doc.activeLayerId);
     });
+
+    // v2 structure actions
+    const adjSel = document.getElementById('btn-add-adjustment') as HTMLSelectElement;
+    adjSel.addEventListener('change', () => {
+      if (adjSel.value) {
+        this.actions.addAdjustment(adjSel.value);
+        adjSel.value = '';
+      }
+    });
+    document.getElementById('btn-group')!.addEventListener('click', () => this.actions.groupLayers());
+    document.getElementById('btn-ungroup')!.addEventListener('click', () => this.actions.ungroupLayer());
+    document.getElementById('btn-clip')!.addEventListener('click', () => this.actions.toggleClip());
+    document.getElementById('btn-fx')!.addEventListener('click', () => this.actions.openEffects());
+    const maskBtn = document.getElementById('btn-mask-paint')!;
+    maskBtn.addEventListener('click', () => this.actions.toggleMaskTarget());
   }
 
   private applyOpacity(): void {
@@ -81,6 +108,7 @@ export class LayersPanel {
       const layer = this.doc.layers[i];
       const row = document.createElement('div');
       row.className = 'layer-row';
+      if (layer.parentId) row.style.paddingLeft = '18px';
       if (layer.id === this.doc.activeLayerId) row.classList.add('selected');
       if (layer.visible === false) row.classList.add('hidden-layer');
       row.dataset.id = layer.id;
@@ -124,9 +152,13 @@ export class LayersPanel {
       const name = document.createElement('span');
       name.className = 'layer-name';
       name.textContent = layer.name ?? layer.id;
-      name.title = '双击重命名';
+      name.title = layer.kind === 'adjustment' ? '双击打开调整面板' : '双击重命名';
       name.addEventListener('dblclick', (e) => {
         e.stopPropagation();
+        if (layer.kind === 'adjustment') {
+          this.actions.openAdjustment(layer.id);
+          return;
+        }
         this.startRename(name, layer.id);
       });
       row.append(name);
@@ -164,6 +196,8 @@ export class LayersPanel {
       this.list.append(row);
     }
 
+    const maskBtn = document.getElementById('btn-mask-paint')!;
+    maskBtn.classList.toggle('active', this.actions.isMaskTarget());
     this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
     this.blendSelect.value = active?.blendMode ?? 'normal';

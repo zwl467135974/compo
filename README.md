@@ -96,9 +96,11 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       (Ctrl+T), undo/redo, PS keymap; browser and CLI renders verified
       bit-identical (`scripts/pixel-diff.cjs` over `cases/parity-opaque.compo`
       and the sunset demo — 0 differing bytes)
-- [ ] M2–M6 per the [roadmap](docs/ROADMAP.md): selections & painting →
-      adjustments & format v2 → file interchange (PSD) → polish & packaging →
-      agent re-integration
+- [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live
+      preview dialogs, mask painting, pass-through groups, clipping masks,
+      layer effects
+- [ ] M4–M6 per the [roadmap](docs/ROADMAP.md): file interchange (PSD) →
+      polish & packaging → agent re-integration
 
 ## References
 

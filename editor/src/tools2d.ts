@@ -33,7 +33,10 @@ interface ActiveStroke {
 
 export class PaintTools {
   tool: PixelTool = 'brush';
+  /** what brush/eraser strokes write into */
+  paintTarget: 'pixels' | 'mask' = 'pixels';
   private stroke: ActiveStroke | null = null;
+  private strokeIsMask = false;
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
   private cursorPos: { x: number; y: number } | null = null;
@@ -72,15 +75,22 @@ export class PaintTools {
       // Alt = eyedropper (PS habit)
       if (e.altKey) return this.pick(p.x, p.y);
       const layerId = this.doc.activeLayerId;
-      const store = layerId ? this.doc.getRaster(layerId) : null;
-      if (!layerId || !store) return false;
+      if (!layerId) return false;
+      const isMask = this.paintTarget === 'mask';
+      const store = isMask ? this.doc.getMaskRaster(layerId) : this.doc.getRaster(layerId);
+      if (!store) return false;
       const selMask = this.selection.active ? this.selection.mask : null;
+      // masks are grayscale: paint with the fg luma
+      const [fr, fgc, fb] = this.state.fg;
+      const luma = Math.round(0.2126 * fr + 0.7152 * fgc + 0.0722 * fb);
+      const color: [number, number, number] = isMask ? [luma, luma, luma] : this.state.fg;
       const stroke = new Stroke(
         store,
-        { opacity: this.state.opacity, eraser: t === 'eraser', color: this.state.fg, selection: selMask },
+        { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask },
         { diameter: this.state.size, hardness: this.state.hardness },
       );
       this.stroke = { stroke, layerId, store, display: new Map() };
+      this.strokeIsMask = isMask;
       this.applyStale(stroke.lineTo(p.x, p.y));
       return true;
     }
@@ -158,21 +168,22 @@ export class PaintTools {
     if (!this.stroke) return;
     const sub = this.stroke.stroke.lastSegmentBounds ?? undefined;
     for (const key of keys) {
-      const tile = this.stroke.stroke.renderTile(key ? Number(key.split(',')[0]) : 0, Number(key.split(',')[1]), sub);
+      const [tx, ty] = key.split(',').map(Number);
+      const tile = this.stroke.stroke.renderTile(tx, ty, sub);
       this.stroke.display.set(key, tile);
     }
-    this.doc.strokeTilesUpdated(this.stroke.layerId, keys, this.stroke.display);
+    this.doc.strokeTilesUpdated(this.stroke.layerId, keys, this.stroke.display, this.strokeIsMask ? 'mask' : 'pixels');
   }
 
   private finishStroke(label: string): void {
     if (!this.stroke) return;
-    const { stroke, layerId, store } = this.stroke;
+    const { stroke, layerId } = this.stroke;
     const { before, after, keys } = stroke.commit();
+    const wasMask = this.strokeIsMask;
     this.stroke = null;
-    this.doc.endStrokeVisual(layerId);
+    this.doc.endStrokeVisual(layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
-    this.doc.pushPaintHistory(layerId, label, before, after, keys);
-    void store;
+    this.doc.pushPaintHistory(layerId, label, before, after, keys, wasMask);
   }
 
   private pick(x: number, y: number): boolean {
@@ -387,8 +398,9 @@ export class PaintTools {
   cancelStroke(): void {
     if (this.stroke) {
       this.stroke.stroke.cancel();
+      const wasMask = this.strokeIsMask;
       this.stroke = null;
-      this.doc.endStrokeVisual(this.doc.activeLayerId ?? '');
+      this.doc.endStrokeVisual(this.doc.activeLayerId ?? '', wasMask ? 'mask' : 'pixels');
     }
     this.lassoPoints = [];
     this.dragStart = null;
@@ -396,6 +408,35 @@ export class PaintTools {
 
   get painting(): boolean {
     return this.stroke !== null;
+  }
+
+  /** Test support: run a full mask stroke through the normal pipeline using
+   *  document-space points (bypasses screen-event plumbing). */
+  debugMaskStroke(pts: Array<[number, number]>, diameter = 60): void {
+    const layerId = this.doc.activeLayerId;
+    if (!layerId) return;
+    const store = this.doc.getMaskRaster(layerId);
+    if (!store) return;
+    const luma = Math.round(0.2126 * this.state.fg[0] + 0.7152 * this.state.fg[1] + 0.0722 * this.state.fg[2]);
+    const gray: [number, number, number] = [luma, luma, luma];
+    const stroke = new Stroke(store, { opacity: 1, eraser: false, color: gray, selection: null }, { diameter, hardness: 0.8 });
+    const display = new Map<string, Uint8ClampedArray>();
+    this.stroke = { stroke, layerId, store, display };
+    this.strokeIsMask = true;
+    let last: string[] = [];
+    pts.forEach(([x, y], i) => {
+      last = i === 0 ? stroke.lineTo(x, y) : stroke.lineTo(x, y);
+      const sub = stroke.lastSegmentBounds ?? undefined;
+      for (const key of last) {
+        const [tx, ty] = key.split(',').map(Number);
+        display.set(key, stroke.renderTile(tx, ty, sub));
+      }
+      this.doc.strokeTilesUpdated(layerId, last, display, 'mask');
+    });
+    const { before, after, keys } = stroke.commit();
+    this.stroke = null;
+    this.doc.endStrokeVisual(layerId, 'mask');
+    if (keys.length) this.doc.pushPaintHistory(layerId, '蒙版笔刷', before, after, keys, true);
   }
 
   /** Fill helpers used by shortcuts (PS: Alt+Backspace / Ctrl+Delete). */

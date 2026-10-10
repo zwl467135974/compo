@@ -2,6 +2,8 @@
  * Per-pixel adjustment math. Pure functions over RGBA8 pixel buffers
  * (straight alpha, sRGB working space). Point operations build a 256-entry
  * LUT; hue-saturation works per pixel in HSL space (luma-preserving desat).
+ * Neighborhood operations (blur/motion blur) need buffer dimensions and run
+ * a 3-pass box blur ≈ gaussian — deterministic and dependency-free.
  *
  * `strength` (0..1) mixes the adjusted result with the source:
  *   out = src + (adjusted - src) * strength
@@ -9,6 +11,66 @@
 import type { Adjustment } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/** Seeded PRNG (mulberry32) — add-noise is stable between sessions. */
+function prng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** In-place 3-pass box blur on RGBA (straight alpha), radius r. O(n) slides. */
+function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): void {
+  if (r < 1) return;
+  const n = W * H;
+  const tmp = new Float32Array(n * 4);
+  const passes = 3;
+  const rr = Math.max(1, Math.round(r / Math.sqrt(passes)));
+  const win = 2 * rr + 1;
+  for (let pass = 0; pass < passes; pass++) {
+    // horizontal: data -> tmp
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let x = -rr; x <= rr; x++) {
+        const i = (row + clamp(x, 0, W - 1)) * 4;
+        sr += data[i]; sg += data[i + 1]; sb += data[i + 2]; sa += data[i + 3];
+      }
+      for (let x = 0; x < W; x++) {
+        const o = (row + x) * 4;
+        tmp[o] = sr / win; tmp[o + 1] = sg / win; tmp[o + 2] = sb / win; tmp[o + 3] = sa / win;
+        const iAdd = (row + Math.min(W - 1, x + rr + 1)) * 4;
+        const iSub = (row + Math.max(0, x - rr)) * 4;
+        sr += data[iAdd] - data[iSub];
+        sg += data[iAdd + 1] - data[iSub + 1];
+        sb += data[iAdd + 2] - data[iSub + 2];
+        sa += data[iAdd + 3] - data[iSub + 3];
+      }
+    }
+    // vertical: tmp -> data
+    for (let x = 0; x < W; x++) {
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let y = -rr; y <= rr; y++) {
+        const i = (clamp(y, 0, H - 1) * W + x) * 4;
+        sr += tmp[i]; sg += tmp[i + 1]; sb += tmp[i + 2]; sa += tmp[i + 3];
+      }
+      for (let y = 0; y < H; y++) {
+        const o = (y * W + x) * 4;
+        data[o] = sr / win; data[o + 1] = sg / win; data[o + 2] = sb / win; data[o + 3] = sa / win;
+        const iAdd = (Math.min(H - 1, y + rr + 1) * W + x) * 4;
+        const iSub = (Math.max(0, y - rr) * W + x) * 4;
+        sr += tmp[iAdd] - tmp[iSub];
+        sg += tmp[iAdd + 1] - tmp[iSub + 1];
+        sb += tmp[iAdd + 2] - tmp[iSub + 2];
+        sa += tmp[iAdd + 3] - tmp[iSub + 3];
+      }
+    }
+  }
+}
 
 function buildLut(adj: Adjustment): Uint8ClampedArray | null {
   const lut = new Uint8ClampedArray(256);
@@ -46,8 +108,8 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
     case 'invert':
       for (let i = 0; i < 256; i++) lut[i] = 255 - i;
       return lut;
-    case 'hue-saturation':
-      return null; // per-pixel path
+    default:
+      return null; // hue-saturation, gradient-map, black-white, blur family, noise: per-pixel paths
   }
 }
 
@@ -83,10 +145,59 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 
 /**
  * Applies `adj` to an RGBA8 buffer in place. Alpha is always preserved —
- * adjustments only remap color, never coverage.
+ * adjustments only remap color, never coverage — except the blur family,
+ * which redistributes existing coverage within the buffer's bounds.
+ * W/H are required for neighborhood adjustments, ignored otherwise.
  */
-export function applyAdjustment(data: Uint8ClampedArray, adj: Adjustment, strength: number): void {
+export function applyAdjustment(
+  data: Uint8ClampedArray,
+  adj: Adjustment,
+  strength: number,
+  W = 0,
+  H = 0,
+): void {
   if (strength <= 0) return;
+  // neighborhood ops cannot mix with a strength < 1 pixel-wise without
+  // double-blurring; they mix via a temp buffer
+  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur') {
+    const n = data.length;
+    const adjusted = new Uint8ClampedArray(data);
+    if (adj.type === 'gaussian-blur') {
+      boxBlur3(adjusted, W, H, adj.radius);
+    } else {
+      const rad = (adj.angle * Math.PI) / 180;
+      const dx = Math.cos(rad);
+      const dy = -Math.sin(rad); // screen y grows downward
+      const steps = Math.max(1, Math.round(adj.distance));
+      const acc = new Float32Array(n);
+      const w = 1 / steps;
+      for (let s = 0; s < steps; s++) {
+        const t = s - (steps - 1) / 2;
+        const ox = Math.round(dx * t);
+        const oy = Math.round(dy * t);
+        for (let y = 0; y < H; y++) {
+          const sy = clamp(y + oy, 0, H - 1);
+          for (let x = 0; x < W; x++) {
+            const sx = clamp(x + ox, 0, W - 1);
+            const si = (sy * W + sx) * 4;
+            const o = (y * W + x) * 4;
+            acc[o] += adjusted[si] * w;
+            acc[o + 1] += adjusted[si + 1] * w;
+            acc[o + 2] += adjusted[si + 2] * w;
+            acc[o + 3] += adjusted[si + 3] * w;
+          }
+        }
+      }
+      for (let i = 0; i < n; i++) adjusted[i] = acc[i];
+    }
+    if (strength >= 1) {
+      data.set(adjusted);
+    } else {
+      for (let i = 0; i < n; i++) data[i] += (adjusted[i] - data[i]) * strength;
+    }
+    return;
+  }
+
   const lut = buildLut(adj);
   if (lut) {
     if (strength >= 1) {
@@ -104,14 +215,105 @@ export function applyAdjustment(data: Uint8ClampedArray, adj: Adjustment, streng
     }
     return;
   }
-  // hue-saturation: per-pixel HSL round trip
-  const { hue, saturation, lightness } = adj as Extract<Adjustment, { type: 'hue-saturation' }>;
-  const ds = saturation / 100, dl = lightness / 100;
-  for (let i = 0; i < data.length; i += 4) {
-    const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-    const [r2, g2, b2] = hslToRgb(h + hue, clamp(s + ds, 0, 1), clamp(l + dl, 0, 1));
-    data[i] += (r2 - data[i]) * strength;
-    data[i + 1] += (g2 - data[i + 1]) * strength;
-    data[i + 2] += (b2 - data[i + 2]) * strength;
+  if (adj.type === 'hue-saturation') {
+    const { hue, saturation, lightness } = adj;
+    const ds = saturation / 100, dl = lightness / 100;
+    for (let i = 0; i < data.length; i += 4) {
+      const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+      const [r2, g2, b2] = hslToRgb(h + hue, clamp(s + ds, 0, 1), clamp(l + dl, 0, 1));
+      data[i] += (r2 - data[i]) * strength;
+      data[i + 1] += (g2 - data[i + 1]) * strength;
+      data[i + 2] += (b2 - data[i + 2]) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'gradient-map') {
+    const stops = [...adj.stops].sort((a, b) => a.pos - b.pos);
+    const mapLuma = (v: number): [number, number, number] => {
+      if (stops.length === 0) return [v, v, v];
+      if (v / 255 <= stops[0].pos) return stops[0].color;
+      const last = stops[stops.length - 1];
+      if (v / 255 >= last.pos) return last.color;
+      for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i], b = stops[i + 1];
+        if (v / 255 >= a.pos && v / 255 <= b.pos) {
+          const t = (v / 255 - a.pos) / Math.max(b.pos - a.pos, 1e-6);
+          return [
+            a.color[0] + (b.color[0] - a.color[0]) * t,
+            a.color[1] + (b.color[1] - a.color[1]) * t,
+            a.color[2] + (b.color[2] - a.color[2]) * t,
+          ];
+        }
+      }
+      return [v, v, v];
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      let [r2, g2, b2] = mapLuma(luma);
+      if (adj.reversed) {
+        const inv = mapLuma(255 - luma);
+        r2 = inv[0]; g2 = inv[1]; b2 = inv[2];
+      }
+      data[i] += (r2 - data[i]) * strength;
+      data[i + 1] += (g2 - data[i + 1]) * strength;
+      data[i + 2] += (b2 - data[i + 2]) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'black-white') {
+    const kr = adj.red, kg = adj.green, kb = adj.blue;
+    for (let i = 0; i < data.length; i += 4) {
+      const gray = clamp(data[i] * kr + data[i + 1] * kg + data[i + 2] * kb, 0, 255);
+      data[i] += (gray - data[i]) * strength;
+      data[i + 1] += (gray - data[i + 1]) * strength;
+      data[i + 2] += (gray - data[i + 2]) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'color-balance') {
+    const applyBand = (band: [number, number, number]) => band.map((v) => (v / 100) * 128) as [number, number, number];
+    const sh = applyBand(adj.shadow);
+    const md = applyBand(adj.mid);
+    const hl = applyBand(adj.highlight);
+    const pl = adj.preserveLuminosity ?? false;
+    const lumaOf = (i: number) => 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = lumaOf(i);
+      const bandW: [number, number, number] = [
+        luma < 128 ? (128 - luma) / 128 : 0,
+        1 - Math.abs(luma - 128) / 128,
+        luma >= 128 ? (luma - 128) / 127 : 0,
+      ];
+      const before = [data[i], data[i + 1], data[i + 2]];
+      for (let ch = 0; ch < 3; ch++) {
+        const shift = sh[ch] * bandW[0] + md[ch] * bandW[1] + hl[ch] * bandW[2];
+        data[i + ch] = clamp(before[ch] + shift * strength, 0, 255);
+      }
+      if (pl) {
+        const after = lumaOf(i);
+        const k = after > 0 ? luma / after : 1;
+        for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
+      }
+    }
+    return;
+  }
+  if (adj.type === 'add-noise') {
+    const rand = prng(adj.seed ?? 1);
+    const amt = adj.amount; // 0.1..400 — percent-ish of 255/2 swing
+    for (let i = 0; i < data.length; i += 4) {
+      if (adj.monochromatic) {
+        const nz = (rand() * 2 - 1) * (amt / 100) * 128;
+        const n = nz * strength;
+        data[i] = clamp(data[i] + n, 0, 255);
+        data[i + 1] = clamp(data[i + 1] + n, 0, 255);
+        data[i + 2] = clamp(data[i + 2] + n, 0, 255);
+      } else {
+        for (let ch = 0; ch < 3; ch++) {
+          const n = (rand() * 2 - 1) * (amt / 100) * 128 * strength;
+          data[i + ch] = clamp(data[i + ch] + n, 0, 255);
+        }
+      }
+    }
+    return;
   }
 }

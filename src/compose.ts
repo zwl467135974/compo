@@ -14,6 +14,7 @@
  * transform); adjustment-layer masks stretch to the full canvas.
  */
 import { applyAdjustment } from './adjustments.js';
+import { applyEffects } from './effects.js';
 import type { Layer, Manifest } from './types.js';
 
 /* Structural Canvas2D dialect both targets satisfy. The `any`s mark where
@@ -29,6 +30,7 @@ export interface Ctx2D {
   canvas: { width: number; height: number };
   getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray };
   putImageData(imageData: { data: Uint8ClampedArray }, x: number, y: number): void;
+  createImageData(w: number, h: number): { data: Uint8ClampedArray };
   clearRect(x: number, y: number, w: number, h: number): void;
   drawImage(image: any, dx: number, dy: number, dw?: number, dh?: number): void;
   save(): void;
@@ -67,19 +69,6 @@ const BLEND_TO_GCO: Record<string, string> = {
   'color-burn': 'color-burn',
 };
 
-/** luma → alpha, in place, on whatever is already drawn on the context. */
-function grayToAlphaMask(ctx: Ctx2D): void {
-  const { width: w, height: h } = ctx.canvas;
-  const id = ctx.getImageData(0, 0, w, h);
-  const d = id.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const luma = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-    d[i] = 255; d[i + 1] = 255; d[i + 2] = 255;
-    d[i + 3] = luma;
-  }
-  ctx.putImageData(id, 0, 0);
-}
-
 /** Luma plane (0..255 per pixel) from straight RGBA data. */
 function lumaPlane(data: Uint8ClampedArray): Uint8ClampedArray {
   const out = new Uint8ClampedArray(data.length / 4);
@@ -116,10 +105,20 @@ function drawWithTransform(
   ctx.restore();
 }
 
+/** Multiplies a surface's alpha channel by a 0..255 plane, in ImageData —
+ *  canvas destination-in rounds on GPU-premultiplied surfaces and diverges
+ *  across targets; straight-alpha math here is exact and identical. */
+function multiplyAlpha(ctx: Ctx2D, plane: Uint8ClampedArray | Float32Array, W: number, H: number): void {
+  const id = ctx.getImageData(0, 0, W, H);
+  const d = id.data;
+  for (let p = 0, i = 3; p < plane.length; p++, i += 4) {
+    d[i] = (d[i] * plane[p]) / 255;
+  }
+  ctx.putImageData(id as never, 0, 0);
+}
+
 /** Renders an image layer's pixels (transform + mask applied) onto a
- *  document-size surface. Shared by compose() and the editor's live
- *  compositor — the single definition of the per-layer raster path, so the
- *  two targets stay bit-identical. Returns null when the layer has no pixels. */
+ *  document-size surface. Returns null when the layer has no pixels. */
 export function flattenLayer(
   layer: Layer,
   assets: AssetMap,
@@ -140,13 +139,109 @@ export function flattenLayer(
       const mcv = platform.createCanvas(W, H);
       const mctx = mcv.getContext('2d');
       drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
-      grayToAlphaMask(mctx);
-      lctx.globalCompositeOperation = 'destination-in';
-      lctx.drawImage(mcv, 0, 0);
-      lctx.globalCompositeOperation = 'source-over';
+      // white = reveal: the mask's luma plane scales the layer's alpha
+      const mid = mctx.getImageData(0, 0, W, H).data;
+      const plane = new Uint8ClampedArray(W * H);
+      for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+        plane[p] = 0.2126 * mid[i] + 0.7152 * mid[i + 1] + 0.0722 * mid[i + 2];
+      }
+      multiplyAlpha(lctx, plane, W, H);
     }
   }
   return lcv;
+}
+
+interface FlattenCtx {
+  manifest: Manifest;
+  assets: AssetMap;
+  platform: ComposePlatform;
+  W: number;
+  H: number;
+  byId: Map<string, Layer>;
+  memo: Map<string, Surface | null>;
+}
+
+/** Flattens a layer including its effects and clipping chain (memoized).
+ *  Clipping sources contribute their coverage — pixels, transform, raster
+ *  mask, opacity and their own clip chains — regardless of visibility. */
+function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): Surface | null {
+  if (depth > 256) return null;
+  const memoHit = fx.memo.get(layer.id);
+  if (memoHit !== undefined) return memoHit;
+  fx.memo.set(layer.id, null); // cycle guard; replaced below
+
+  const surf = flattenLayer(layer, fx.assets, fx.platform, fx.W, fx.H);
+  let out: Surface | null = null;
+  if (surf) {
+    const ctx = surf.getContext('2d');
+    if (layer.effects) {
+      const id = ctx.getImageData(0, 0, fx.W, fx.H);
+      const withFx = applyEffects(id.data as unknown as Uint8ClampedArray, fx.W, fx.H, layer.effects);
+      const im = ctx.createImageData(fx.W, fx.H);
+      im.data.set(withFx);
+      ctx.putImageData(im as never, 0, 0);
+    }
+    if (layer.clipTo) {
+      const src = fx.byId.get(layer.clipTo);
+      if (src && src.kind === 'image') {
+        const srcSurf = flattenWithDeps(src, fx, depth + 1);
+        if (srcSurf) {
+          // coverage of the source (its own opacity included) scales alpha
+          const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+          const srcOpacity = src.opacity ?? 1;
+          const plane = new Uint8ClampedArray(fx.W * fx.H);
+          for (let p = 0, i = 3; p < plane.length; p++, i += 4) {
+            plane[p] = (sid[i] * srcOpacity * 255) / 255;
+          }
+          multiplyAlpha(ctx, plane, fx.W, fx.H);
+        }
+      }
+    }
+    out = surf;
+  }
+  fx.memo.set(layer.id, out);
+  return out;
+}
+
+/** Renders the subtree of `parentId` (null = root) onto ctx, in array order.
+ *  Groups are pass-through (like the source project's folders): their opacity
+ *  multiplies into every descendant's own opacity, and children blend against
+ *  the backdrop below the group — no isolation scratch. */
+function renderSubtree(
+  actx: Ctx2D,
+  fx: FlattenCtx,
+  parentId: string | null,
+  inheritedOpacity: number,
+  depth = 0,
+): void {
+  if (depth > 64) return;
+  for (const layer of fx.manifest.layers) {
+    if (layer.visible === false) continue;
+    if ((layer.parentId ?? null) !== parentId) continue;
+    if (layer.isGroup === true) {
+      renderSubtree(actx, fx, layer.id, inheritedOpacity * (layer.opacity ?? 1), depth + 1);
+      continue;
+    }
+    if (layer.kind === 'adjustment') {
+      const eff = inheritedOpacity * (layer.opacity ?? 1);
+      if (eff <= 0) continue;
+      if (eff === (layer.opacity ?? 1)) {
+        applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H);
+      } else {
+        // group opacity scales the adjustment strength
+        const scaled: Layer = { ...layer, opacity: eff };
+        applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H);
+      }
+      continue;
+    }
+    const flat = flattenWithDeps(layer, fx, depth);
+    if (!flat) continue;
+    actx.save();
+    actx.globalAlpha = inheritedOpacity * (layer.opacity ?? 1);
+    actx.globalCompositeOperation = BLEND_TO_GCO[layer.blendMode ?? 'normal'];
+    actx.drawImage(flat, 0, 0);
+    actx.restore();
+  }
 }
 
 /** Applies an adjustment layer to the accumulator in place (strength =
@@ -163,7 +258,7 @@ export function applyAdjustmentLayer(
   const opacity = layer.opacity ?? 1;
   const snapshot = actx.getImageData(0, 0, W, H);
   const orig = new Uint8ClampedArray(snapshot.data);
-  applyAdjustment(snapshot.data, layer.adjustment, 1);
+  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H);
 
   // Strength per pixel = layer opacity × mask luma. The mix happens in
   // ImageData and is put back directly: routing it through canvas
@@ -191,31 +286,68 @@ export function applyAdjustmentLayer(
   actx.putImageData(snapshot, 0, 0);
 }
 
-/** Composites the manifest onto a fresh canvas. Sync — both targets are sync. */
+/** Tree renderer: the shared compositing walk (groups, clipping, effects,
+ *  adjustments) over a persistent flatten cache. compose() uses a fresh
+ *  instance; the editor's live compositor reuses one and invalidates
+ *  targeted layers. */
+export class TreeRenderer {
+  private fx: FlattenCtx;
+  /** clipTo chain dependents, for targeted invalidation */
+  private clipDependents: Map<string, Set<string>>;
+
+  constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform) {
+    this.fx = {
+      manifest,
+      assets,
+      platform,
+      W: manifest.canvas.width,
+      H: manifest.canvas.height,
+      byId: new Map(manifest.layers.map((l) => [l.id, l])),
+      memo: new Map(),
+    };
+    this.clipDependents = new Map();
+    for (const layer of manifest.layers) {
+      if (layer.clipTo) {
+        const set = this.clipDependents.get(layer.clipTo) ?? new Set<string>();
+        set.add(layer.id);
+        this.clipDependents.set(layer.clipTo, set);
+      }
+    }
+  }
+
+  /** Drops flatten caches for a layer, its ancestors and its clip targets. */
+  invalidate(layerId?: string): void {
+    if (layerId === undefined) {
+      this.fx.memo.clear();
+      return;
+    }
+    const visited = new Set<string>();
+    const kill = (id: string, depth = 0): void => {
+      if (depth > 64 || visited.has(id)) return;
+      visited.add(id);
+      this.fx.memo.delete(id);
+      const layer = this.fx.byId.get(id);
+      if (layer?.parentId) kill(layer.parentId, depth + 1);
+      if (layer?.clipTo) kill(layer.clipTo, depth + 1);
+      const deps = this.clipDependents.get(id);
+      if (deps) for (const d of deps) kill(d, depth + 1);
+    };
+    kill(layerId);
+  }
+
+  renderTo(actx: Ctx2D): void {
+    renderSubtree(actx, this.fx, null, 1);
+  }
+}
+
+/** Composites the manifest onto a fresh canvas. Sync — both targets are sync.
+ *  Groups render their subtree into a scratch first; clipping and effects are
+ *  part of each layer's flatten (memoized across the document). */
 export function compose(manifest: Manifest, assets: AssetMap, platform: ComposePlatform): Surface {
-  const { canvas: c, layers } = manifest;
+  const { canvas: c } = manifest;
   const W = c.width, H = c.height;
   const acc = platform.createCanvas(W, H);
   const actx = acc.getContext('2d');
-
-  for (const layer of layers) {
-    if (layer.visible === false) continue;
-    const opacity = layer.opacity ?? 1;
-
-    // ---- adjustment layer: remap what's below, optionally through a mask ----
-    if (layer.kind === 'adjustment') {
-      applyAdjustmentLayer(actx, layer, assets, platform, W, H);
-      continue;
-    }
-
-    // ---- image layer: blend the flattened pixels ----
-    const lcv = flattenLayer(layer, assets, platform, W, H);
-    if (!lcv) continue;
-    actx.save();
-    actx.globalAlpha = opacity;
-    actx.globalCompositeOperation = BLEND_TO_GCO[layer.blendMode ?? 'normal'];
-    actx.drawImage(lcv, 0, 0);
-    actx.restore();
-  }
+  new TreeRenderer(manifest, assets, platform).renderTo(actx);
   return acc;
 }

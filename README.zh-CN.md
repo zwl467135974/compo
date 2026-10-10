@@ -90,8 +90,9 @@ npm run gui                                  # 同样内容，原生窗口（tau
       排序/重命名/Ctrl+J）、移动+变换（Ctrl+T）、撤销/重做、PS 快捷键层；
       浏览器与 CLI 渲染经 `scripts/pixel-diff.cjs` 对 `cases/parity-opaque.compo`
       与 sunset demo 验证逐位一致（0 差异字节）
-- [ ] 按路线图推进 M2–M6：选区与绘画 → 调整与格式 v2 → 文件互通（PSD）→
-      打磨与打包 → agent 回归
+- [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、
+      剪贴蒙版、图层效果
+- [ ] 按路线图推进 M4–M6：文件互通（PSD）→ 打磨与打包 → agent 回归
 
 ## 参考
 

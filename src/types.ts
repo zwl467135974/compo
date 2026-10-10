@@ -4,7 +4,9 @@
  */
 
 export const FORMAT_ID = 'compo-project' as const;
-export const FORMAT_VERSION = 1 as const;
+/** v2 adds groups, clipping masks and layer effects (all optional fields).
+ *  v1 documents remain readable; v1 readers reject v2 loudly. */
+export const FORMAT_VERSION = 2 as const;
 
 /** Limits — validate() rejects anything beyond these before render. */
 export const LIMITS = {
@@ -52,6 +54,17 @@ export interface LayerMask {
   linked: true;
 }
 
+/** Per-layer effects (v2, additive metadata). Each is independent and optional;
+ *  hidden effects keep their parameters. */
+export interface LayerEffects {
+  stroke?: { size: number; color: [number, number, number]; opacity: number; inside: boolean; enabled?: boolean }; // size 0..500 layer px
+  shadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
+  colorOverlay?: { color: [number, number, number]; opacity: number; enabled?: boolean };
+  innerShadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
+  outerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
+  innerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
+}
+
 export type Adjustment =
   | { type: 'exposure'; exposure: number } // stops, -10..10
   | {
@@ -69,12 +82,27 @@ export type Adjustment =
       saturation: number; // -100..100
       lightness: number; // -100..100
     }
-  | { type: 'invert' };
+  | { type: 'invert' }
+  | { type: 'gradient-map'; stops: Array<{ pos: number; color: [number, number, number] }>; reversed?: boolean } // pos 0..1 ascending
+  | { type: 'black-white'; red: number; green: number; blue: number } // channel weights 0..2
+  | {
+      type: 'color-balance';
+      shadow: [number, number, number]; // cyan-red, magenta-green, yellow-blue, -100..100
+      mid: [number, number, number];
+      highlight: [number, number, number];
+      preserveLuminosity?: boolean;
+    }
+  | { type: 'gaussian-blur'; radius: number } // 0.1..250 document px
+  | { type: 'motion-blur'; angle: number; distance: number } // -90..90 deg, 1..2000 px
+  | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number }; // 0.1..400
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.
  * - image layers carry pixels in `imageFile`
  * - adjustment layers carry a per-pixel operation in `adjustment`
+ * - group layers (v2) carry `isGroup`; their children form a contiguous
+ *   subtree directly above them in the array and composite into the group's
+ *   opacity (groups are pass-through for blend mode)
  * On an adjustment layer, `opacity` doubles as adjustment strength (0..1).
  */
 export interface Layer {
@@ -90,11 +118,21 @@ export interface Layer {
   blendMode?: BlendMode; // default 'normal'; rejected on adjustment layers
   transform?: Transform; // image layers; default = natural size at (0,0)
   mask?: LayerMask;
+  /** v2: group layer (no imageFile/adjustment). */
+  isGroup?: boolean;
+  /** v2: parent group id; children sit contiguously above their group. */
+  parentId?: string;
+  /** v2: clipping mask — alpha of the referenced non-group layer multiplies
+   *  this layer's coverage in document coordinates. */
+  clipTo?: string;
+  /** v2: non-destructive layer effects (image layers only). */
+  effects?: LayerEffects;
 }
 
 export interface Manifest {
   format: typeof FORMAT_ID;
-  version: typeof FORMAT_VERSION;
+  /** 1 = legacy (no groups/clipping/effects), 2 = current. Both readable. */
+  version: 1 | 2;
   canvas: { width: number; height: number };
   /** Bottom-to-top render order. */
   layers: Layer[];

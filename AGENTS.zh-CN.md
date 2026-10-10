@@ -40,7 +40,9 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   合成核心是双目标——`src/compose.ts` 里绝不 import node 专属模块。
 - 渲染一致性闸门：浏览器编辑器与 CLI 渲染必须在语料
   （`cases/parity-opaque.compo`、`demo/sunset.compo`）上逐位一致——用
-  `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。
+  `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。已知有界例外：
+  图像层蒙版软边在 GPU/CPU 光栅器间可能差 ≤2/255（预乘舍入）；以 CLI 渲染
+  为权威。
 - 引擎刻意保持轻依赖：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK。
   新增依赖要与价值成比例。
 - 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新

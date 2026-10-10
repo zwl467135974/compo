@@ -42,6 +42,8 @@ export type HistoryEntry =
       before: Map<string, Uint8ClampedArray>;
       after: Map<string, Uint8ClampedArray>;
       keys: string[];
+      /** true when the tiles belong to the layer's mask raster */
+      mask?: boolean;
     };
 
 export class DocumentModel {
@@ -72,6 +74,17 @@ export class DocumentModel {
       assets: this.assets,
       painted: this.painted,
     }));
+    this.live.provideMasks(
+      () => this.paintedMaskLayers,
+      (file) => {
+        for (const layer of this.layers) {
+          if (layer.mask?.file === file) return true;
+          // a mask created this session but not yet saved
+          if (file === `images/${layer.id}.mask.png`) return true;
+        }
+        return false;
+      },
+    );
   }
 
   async load(data: ProjectData): Promise<void> {
@@ -142,8 +155,9 @@ export class DocumentModel {
     before: Map<string, Uint8ClampedArray>,
     after: Map<string, Uint8ClampedArray>,
     keys: string[],
+    mask = false,
   ): void {
-    this.past.push({ type: 'paint', label, layerId, before, after, keys });
+    this.past.push({ type: 'paint', label, layerId, before, after, keys, mask });
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.dirty = true;
@@ -167,7 +181,8 @@ export class DocumentModel {
       this.future.push({ type: 'manifest', label: entry.label, before: entry.after, after: this.snapshot() });
       this.restoreManifest(entry.before);
     } else {
-      const p = this.painted.get(entry.layerId);
+      const isMask = (entry as { mask?: boolean }).mask === true;
+      const p = isMask ? this.paintedMaskLayers.get(entry.layerId) : this.painted.get(entry.layerId);
       if (p) {
         const current = new Map<string, Uint8ClampedArray>();
         for (const key of entry.keys) current.set(key, p.store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
@@ -177,7 +192,7 @@ export class DocumentModel {
           else p.store.tiles.delete(key);
           p.dirtyTiles.add(key);
         }
-        this.future.push({ type: 'paint', label: entry.label, layerId: entry.layerId, before: current, after: entry.after, keys: entry.keys });
+        this.future.push({ ...entry, before: current } as HistoryEntry);
         this.live.invalidateLayer(entry.layerId);
         this.dirty = true;
         this.recompose();
@@ -193,7 +208,8 @@ export class DocumentModel {
       this.past.push({ type: 'manifest', label: entry.label, before: this.snapshot(), after: entry.after });
       this.restoreManifest(entry.after);
     } else {
-      const p = this.painted.get(entry.layerId);
+      const isMask = (entry as { mask?: boolean }).mask === true;
+      const p = isMask ? this.paintedMaskLayers.get(entry.layerId) : this.painted.get(entry.layerId);
       if (p) {
         const current = new Map<string, Uint8ClampedArray>();
         for (const key of entry.keys) current.set(key, p.store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
@@ -203,7 +219,7 @@ export class DocumentModel {
           else p.store.tiles.delete(key);
           p.dirtyTiles.add(key);
         }
-        this.past.push({ type: 'paint', label: entry.label, layerId: entry.layerId, before: current, after: entry.after, keys: entry.keys });
+        this.past.push({ ...entry, before: current } as HistoryEntry);
         this.live.invalidateLayer(entry.layerId);
         this.dirty = true;
         this.recompose();
@@ -256,13 +272,73 @@ export class DocumentModel {
     return store;
   }
 
+  /** Masks being painted, keyed by layer id (grayscale luma = reveal). */
+  paintedMasks = new Map<string, RasterStore>();
+  /** Full paint-layer structs for masks (canvas + dirty tiles) for live view. */
+  paintedMaskLayers = new Map<string, PaintedLayer>();
+
+  /** The layer's mask tile store — rasterized from its mask PNG, or created
+   *  full-white (and attached to the manifest) on first mask paint. */
+  getMaskRaster(layerId: string): RasterStore | null {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image' || !this.manifest) return null;
+    let store = this.paintedMasks.get(layerId);
+    if (store) return store;
+    store = new RasterStore(this.manifest.canvas.width, this.manifest.canvas.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = this.manifest.canvas.width;
+    canvas.height = this.manifest.canvas.height;
+    const maskFile = layer.mask?.file;
+    if (maskFile) {
+      const bitmap = this.assets.get(maskFile);
+      if (bitmap) {
+        const cv = document.createElement('canvas');
+        cv.width = bitmap.width;
+        cv.height = bitmap.height;
+        const cx = cv.getContext('2d')!;
+        cx.drawImage(bitmap as CanvasImageSource, 0, 0);
+        store.loadFrom(cx.getImageData(0, 0, bitmap.width, bitmap.height).data, bitmap.width);
+        canvas.getContext('2d')!.drawImage(bitmap as CanvasImageSource, 0, 0);
+      }
+    } else {
+      // attach a full-white canvas-size mask — reveal everything, then paint
+      const white = new Uint8ClampedArray(TILE * TILE * 4);
+      for (let i = 0; i < white.length; i += 4) white[i] = white[i + 1] = white[i + 2] = white[i + 3] = 255;
+      for (const [tx, ty] of tileCoordsFor(0, 0, this.manifest.canvas.width, this.manifest.canvas.height)) {
+        store.tiles.set(tileKey(tx, ty), white.slice());
+      }
+      canvas.getContext('2d')!.fillStyle = '#fff';
+      canvas.getContext('2d')!.fillRect(0, 0, canvas.width, canvas.height);
+      this.withUndo('新建蒙版', (m) => {
+        const target = m.layers.find((l) => l.id === layerId)!;
+        target.mask = { file: `images/${layerId}.mask.png`, enabled: true, linked: true };
+      });
+    }
+    this.paintedMasks.set(layerId, store);
+    this.paintedMaskLayers.set(layerId, { store, strokeDisplay: null, canvas, dirtyTiles: new Set() });
+    return store;
+  }
+
+  /** Exports a painted mask as a PNG data URL (grayscale luma). */
+  exportMaskPng(layerId: string): string | null {
+    const store = this.paintedMasks.get(layerId);
+    if (!store || !this.manifest) return null;
+    const buffer = new Uint8ClampedArray(this.manifest.canvas.width * this.manifest.canvas.height * 4);
+    store.exportTo(buffer, this.manifest.canvas.width);
+    const cv = document.createElement('canvas');
+    cv.width = this.manifest.canvas.width;
+    cv.height = this.manifest.canvas.height;
+    cv.getContext('2d')!.putImageData(new ImageData(buffer, cv.width, cv.height), 0, 0);
+    return cv.toDataURL('image/png');
+  }
+
   paintedLayer(layerId: string): PaintedLayer | undefined {
     return this.painted.get(layerId);
   }
 
   /** Marks tiles changed by a live stroke and refreshes the composite. */
-  strokeTilesUpdated(layerId: string, keys: string[], display: Map<string, Uint8ClampedArray>): void {
-    const p = this.painted.get(layerId);
+  strokeTilesUpdated(layerId: string, keys: string[], display: Map<string, Uint8ClampedArray>, target: 'pixels' | 'mask' = 'pixels'): void {
+    const p = target === 'mask' ? this.paintedMaskLayers.get(layerId) : this.painted.get(layerId);
     if (!p) return;
     p.strokeDisplay = display;
     for (const key of keys) p.dirtyTiles.add(key);
@@ -271,8 +347,8 @@ export class DocumentModel {
   }
 
   /** Ends the visual stroke phase (display tiles merge at commit). */
-  endStrokeVisual(layerId: string): void {
-    const p = this.painted.get(layerId);
+  endStrokeVisual(layerId: string, target: 'pixels' | 'mask' = 'pixels'): void {
+    const p = target === 'mask' ? this.paintedMaskLayers.get(layerId) : this.painted.get(layerId);
     if (!p) return;
     p.strokeDisplay = null;
     // re-sync dirty tiles from the merged base
@@ -357,6 +433,12 @@ export class DocumentModel {
       if (!layer?.imageFile) continue;
       const dataUrl = this.exportPaintedPng(layerId);
       if (dataUrl) await this.backend.writeImage(this.dir, layer.imageFile, dataUrl);
+    }
+    for (const layerId of this.paintedMasks.keys()) {
+      const layer = this.layers.find((l) => l.id === layerId);
+      if (!layer?.mask) continue;
+      const dataUrl = this.exportMaskPng(layerId);
+      if (dataUrl) await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
     }
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;

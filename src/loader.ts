@@ -103,8 +103,71 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
     }
     case 'invert':
       break;
+    case 'gradient-map': {
+      const stops = a.stops as Array<Record<string, unknown>> | undefined;
+      if (!Array.isArray(stops) || stops.length < 1 || stops.length > 32) {
+        issues.push(`${label}: gradient-map.stops must contain 1..32 entries`);
+        break;
+      }
+      let prev = -1;
+      for (const s of stops) {
+        const pos = s.pos as unknown;
+        const color = s.color as unknown;
+        if (!isFiniteNumber(pos) || pos < 0 || pos > 1) issues.push(`${label}: gradient-map stop pos must be in [0, 1]`);
+        else if (pos < prev) issues.push(`${label}: gradient-map stops must ascend by pos`);
+        else prev = pos;
+        if (!Array.isArray(color) || color.length !== 3 || !color.every((c) => isFiniteNumber(c) && c >= 0 && c <= 255)) {
+          issues.push(`${label}: gradient-map stop color must be [r,g,b] in 0..255`);
+        }
+      }
+      if (a.reversed !== undefined && typeof a.reversed !== 'boolean') issues.push(`${label}: gradient-map.reversed must be boolean`);
+      break;
+    }
+    case 'black-white': {
+      for (const k of ['red', 'green', 'blue'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 2) {
+          issues.push(`${label}: black-white.${k} must be in [0, 2]`);
+        }
+      }
+      break;
+    }
+    case 'color-balance': {
+      for (const k of ['shadow', 'mid', 'highlight'] as const) {
+        const band = a[k] as unknown;
+        if (!Array.isArray(band) || band.length !== 3 || !band.every((v) => isFiniteNumber(v) && Math.abs(v as number) <= 100)) {
+          issues.push(`${label}: color-balance.${k} must be [c-r, m-g, y-b] each in [-100, 100]`);
+        }
+      }
+      if (a.preserveLuminosity !== undefined && typeof a.preserveLuminosity !== 'boolean') {
+        issues.push(`${label}: color-balance.preserveLuminosity must be boolean`);
+      }
+      break;
+    }
+    case 'gaussian-blur': {
+      if (!isFiniteNumber(a.radius) || (a.radius as number) < 0.1 || (a.radius as number) > 250) {
+        issues.push(`${label}: gaussian-blur.radius must be in [0.1, 250]`);
+      }
+      break;
+    }
+    case 'motion-blur': {
+      if (!isFiniteNumber(a.angle) || Math.abs(a.angle as number) > 90) issues.push(`${label}: motion-blur.angle must be in [-90, 90]`);
+      if (!isFiniteNumber(a.distance) || (a.distance as number) < 1 || (a.distance as number) > 2000) {
+        issues.push(`${label}: motion-blur.distance must be in [1, 2000]`);
+      }
+      break;
+    }
+    case 'add-noise': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0.1 || (a.amount as number) > 400) {
+        issues.push(`${label}: add-noise.amount must be in [0.1, 400]`);
+      }
+      for (const k of ['gaussian', 'monochromatic'] as const) {
+        if (a[k] !== undefined && typeof a[k] !== 'boolean') issues.push(`${label}: add-noise.${k} must be boolean`);
+      }
+      if (a.seed !== undefined && !Number.isInteger(a.seed)) issues.push(`${label}: add-noise.seed must be an integer`);
+      break;
+    }
     default:
-      issues.push(`${label}: adjustment.type must be exposure | levels | curves | hue-saturation | invert`);
+      issues.push(`${label}: adjustment.type must be exposure | levels | curves | hue-saturation | invert | gradient-map | black-white | color-balance | gaussian-blur | motion-blur | add-noise`);
   }
 }
 
@@ -113,7 +176,9 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== FORMAT_VERSION) issues.push(`version must be ${FORMAT_VERSION} (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2) {
+    issues.push(`version must be 1 or 2 (found ${String(doc.version)})`);
+  }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
   if (!canvas || !isFiniteNumber(canvas.width) || !isFiniteNumber(canvas.height)
@@ -129,6 +194,11 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   } else {
     if (layers.length > LIMITS.maxLayers) issues.push(`too many layers (max ${LIMITS.maxLayers})`);
     const seen = new Set<string>();
+    const seenGroups = new Set<string>();
+    for (const raw of layers) {
+      const layer = raw as Record<string, unknown>;
+      if (typeof layer?.id === 'string' && layer.isGroup === true) seenGroups.add(layer.id);
+    }
     layers.forEach((raw, i) => {
       const layer = raw as Record<string, unknown>;
       const label = `layers[${i}]`;
@@ -139,17 +209,21 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       if (seen.has(layer.id)) issues.push(`${label}: duplicate id "${layer.id}"`);
       seen.add(layer.id);
 
-      if (layer.kind === 'image') {
+      if (layer.kind === 'adjustment') {
+        if (typeof layer.imageFile !== 'undefined')
+          issues.push(`${label}: adjustment layers must not carry imageFile`);
+        validateAdjustment(layer.adjustment, `${label} (${layer.id})`, issues);
+      } else if (layer.kind === 'image' && layer.isGroup === true) {
+        // group layers carry no pixels of their own
+        if (typeof layer.imageFile !== 'undefined')
+          issues.push(`${label}: group layers must not carry imageFile (${layer.id})`);
+      } else if (layer.kind === 'image') {
         const ok = checkSafeFile(root, layer.imageFile, `${label} (${layer.id}) imageFile`, issues);
         if (ok) {
           const ext = String(layer.imageFile).toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
           if (!IMAGE_EXTS.has(ext))
             issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp (${String(layer.imageFile)})`);
         }
-      } else if (layer.kind === 'adjustment') {
-        if (typeof layer.imageFile !== 'undefined')
-          issues.push(`${label}: adjustment layers must not carry imageFile`);
-        validateAdjustment(layer.adjustment, `${label} (${layer.id})`, issues);
       } else {
         issues.push(`${label}: kind must be "image" or "adjustment"`);
       }
@@ -180,10 +254,119 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         checkSafeFile(root, mask.file, `${label} (${layer.id}) mask.file`, issues);
         if (typeof mask.enabled !== 'boolean') issues.push(`${label}: mask.enabled must be boolean`);
       }
+
+      // ---- v2 structure (rejected on v1 documents, which cannot hold it) ----
+      const version = doc.version as number;
+      const hasV2Fields = layer.isGroup !== undefined || layer.parentId !== undefined
+        || layer.clipTo !== undefined || layer.effects !== undefined;
+      if (version < 2 && hasV2Fields) {
+        issues.push(`${label}: v1 documents cannot contain groups, clipping or effects (${layer.id})`);
+      }
+      if (layer.isGroup !== undefined && typeof layer.isGroup !== 'boolean') {
+        issues.push(`${label}: isGroup must be boolean`);
+      }
+      if (layer.isGroup === true) {
+        if (layer.imageFile !== undefined) issues.push(`${label}: group layers must not carry imageFile (${layer.id})`);
+        if (layer.adjustment !== undefined) issues.push(`${label}: group layers must not carry adjustment (${layer.id})`);
+        if (layer.mask !== undefined) issues.push(`${label}: group masks are not supported in v2 (${layer.id})`);
+      }
+      if (layer.parentId !== undefined) {
+        if (typeof layer.parentId !== 'string' || layer.parentId.length === 0) {
+          issues.push(`${label}: parentId must be a non-empty string`);
+        } else if (!seenGroups.has(layer.parentId)) {
+          issues.push(`${label}: parentId references unknown or non-group layer "${layer.parentId}"`);
+        }
+      }
+      if (layer.clipTo !== undefined) {
+        if (typeof layer.clipTo !== 'string' || layer.clipTo.length === 0) {
+          issues.push(`${label}: clipTo must be a non-empty string`);
+        } else if (layer.clipTo === layer.id) {
+          issues.push(`${label}: clipTo must not reference the layer itself (${layer.id})`);
+        }
+      }
+      if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues);
     });
+
+    // clipTo targets must exist, be non-group, and chains must stay short
+    if (Array.isArray(layers)) {
+      const byId = new Map<string, Record<string, unknown>>();
+      layers.forEach((raw) => {
+        const layer = raw as Record<string, unknown>;
+        if (typeof layer.id === 'string') byId.set(layer.id, layer);
+      });
+      layers.forEach((raw, i) => {
+        const layer = raw as Record<string, unknown>;
+        if (typeof layer.clipTo !== 'string') return;
+        const target = byId.get(layer.clipTo);
+        if (!target) {
+          issues.push(`layers[${i}]: clipTo references missing layer "${layer.clipTo}"`);
+          return;
+        }
+        if (target.isGroup === true) issues.push(`layers[${i}]: clipTo must reference a non-group layer`);
+        // walk the chain up to 256 hops — cycles and long chains are rejected
+        let cur = layer as Record<string, unknown>;
+        for (let hop = 0; hop < 256 && typeof cur.clipTo === 'string'; hop++) {
+          const next = byId.get(cur.clipTo as string);
+          if (!next) break;
+          if (next === raw) {
+            issues.push(`layers[${i}]: clipTo chain forms a cycle at "${layer.id}"`);
+            break;
+          }
+          cur = next;
+        }
+      });
+    }
   }
 
   if (issues.length > 0) throw new CompoValidationError(issues);
+}
+
+function validateEffects(effects: unknown, label: string, issues: string[]): void {
+  if (typeof effects !== 'object' || effects === null) {
+    issues.push(`${label}: effects must be an object`);
+    return;
+  }
+  const e = effects as Record<string, unknown>;
+  const color = (v: unknown, what: string): void => {
+    if (!Array.isArray(v) || v.length !== 3 || !v.every((c) => isFiniteNumber(c) && c >= 0 && c <= 255)) {
+      issues.push(`${label}: ${what} must be [r,g,b] in 0..255`);
+    }
+  };
+  const num = (v: unknown, what: string, lo: number, hi: number): void => {
+    if (!isFiniteNumber(v) || (v as number) < lo || (v as number) > hi) {
+      issues.push(`${label}: ${what} must be in [${lo}, ${hi}]`);
+    }
+  };
+  if (e.stroke !== undefined) {
+    const s = e.stroke as Record<string, unknown>;
+    num(s.size, 'effects.stroke.size', 0, 500);
+    color(s.color, 'effects.stroke.color');
+    num(s.opacity, 'effects.stroke.opacity', 0, 1);
+    if (typeof s.inside !== 'boolean') issues.push(`${label}: effects.stroke.inside must be boolean`);
+  }
+  for (const k of ['shadow', 'innerShadow'] as const) {
+    if (e[k] !== undefined) {
+      const s = e[k] as Record<string, unknown>;
+      num(s.angle, `effects.${k}.angle`, -360, 360);
+      num(s.distance, `effects.${k}.distance`, 0, 2000);
+      num(s.blur, `effects.${k}.blur`, 0, 500);
+      color(s.color, `effects.${k}.color`);
+      num(s.opacity, `effects.${k}.opacity`, 0, 1);
+    }
+  }
+  if (e.colorOverlay !== undefined) {
+    const s = e.colorOverlay as Record<string, unknown>;
+    color(s.color, 'effects.colorOverlay.color');
+    num(s.opacity, 'effects.colorOverlay.opacity', 0, 1);
+  }
+  for (const k of ['outerGlow', 'innerGlow'] as const) {
+    if (e[k] !== undefined) {
+      const s = e[k] as Record<string, unknown>;
+      num(s.size, `effects.${k}.size`, 0, 500);
+      color(s.color, `effects.${k}.color`);
+      num(s.opacity, `effects.${k}.opacity`, 0, 1);
+    }
+  }
 }
 
 export function loadProject(root: string): LoadedProject {

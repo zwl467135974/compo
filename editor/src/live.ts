@@ -1,18 +1,13 @@
 /**
- * Live compositor — the editor's incremental path. Caches per-layer flatten
- * canvases (built by the SHARED flattenLayer, so bit-parity with compose() is
- * structural) and rebuilds the composite by blending the stack; only
- * invalidated layers re-flatten. Paint strokes invalidate one layer.
+ * Live compositor — a thin shell over the SHARED TreeRenderer (groups,
+ * clipping, effects, adjustments — bit-identical to compose() by
+ * construction). Keeps one renderer per manifest structure; targeted
+ * invalidation drops flatten caches for the changed layer's whole dependency
+ * cone. Paint strokes surface their tile canvas through a live asset view.
  */
-import {
-  applyAdjustmentLayer,
-  flattenLayer,
-  type ComposePlatform,
-  type Ctx2D,
-  type DrawableImage,
-} from '../../src/compose.js';
+import { TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { TILE, type RasterStore } from '../../src/paint/tiles.js';
-import type { Layer, Manifest } from '../../src/types.js';
+import type { Manifest } from '../../src/types.js';
 
 export interface PaintedLayer {
   store: RasterStore; // merged base pixels (after commit)
@@ -23,11 +18,33 @@ export interface PaintedLayer {
   dirtyTiles: Set<string>;
 }
 
+/** Map view where painted layers resolve to their live pixel (or mask) canvas. */
+class PaintedAssetView extends Map<string, DrawableImage> {
+  constructor(
+    base: Map<string, DrawableImage>,
+    private readonly resolve: () => Map<string, string>, // imageFile/maskFile -> layerId
+    private readonly painted: () => Map<string, PaintedLayer>,
+    private readonly maskLayers: () => Map<string, PaintedLayer>,
+    private readonly isMaskFile: (file: string) => boolean,
+  ) {
+    super(base);
+  }
+
+  override get(key: string): DrawableImage | undefined {
+    const layerId = this.resolve().get(key);
+    if (layerId) {
+      const p = this.isMaskFile(key)
+        ? this.maskLayers().get(layerId)
+        : this.painted().get(layerId);
+      if (p) return p.canvas;
+    }
+    return super.get(key);
+  }
+}
+
 export class LiveCompositor {
-  /** layer id → flattened doc-size canvas (transform + mask applied) */
-  private readonly flatten = new Map<string, HTMLCanvasElement>();
-  private readonly invalid = new Set<string>();
-  private allInvalid = true;
+  private renderer: TreeRenderer | null = null;
+  private rendererManifest: Manifest | null = null;
 
   constructor(
     private readonly platform: ComposePlatform,
@@ -39,12 +56,11 @@ export class LiveCompositor {
   ) {}
 
   invalidateLayer(id: string): void {
-    this.invalid.add(id);
+    this.renderer?.invalidate(id);
   }
 
   invalidateAll(): void {
-    this.allInvalid = true;
-    this.invalid.clear();
+    this.rendererManifest = null; // forces rebuild on next render
   }
 
   /** Copies dirty tiles (live stroke display first, merged base otherwise)
@@ -72,59 +88,55 @@ export class LiveCompositor {
     p.dirtyTiles.clear();
   }
 
-  private flattenOf(layer: Layer): HTMLCanvasElement | null {
-    const { manifest, assets, painted } = this.getState();
-    const cached = this.flatten.get(layer.id);
-    if (cached && !this.allInvalid && !this.invalid.has(layer.id)) return cached;
-
-    const W = manifest.canvas.width;
-    const H = manifest.canvas.height;
-    const p = painted.get(layer.id);
-    let effectiveAssets = assets;
-    if (p) {
-      this.syncPaintedCanvas(p, W, H);
-      effectiveAssets = new Map(assets);
-      effectiveAssets.set(layer.imageFile ?? '', p.canvas);
-    }
-    const surf = flattenLayer(layer, effectiveAssets, this.platform, W, H);
-    if (!surf) {
-      this.flatten.delete(layer.id);
-      return null;
-    }
-    this.flatten.set(layer.id, surf as HTMLCanvasElement);
-    return surf as HTMLCanvasElement;
-  }
-
   /** Rebuilds the composite canvas from the cached stack. */
   render(acc: HTMLCanvasElement): void {
-    const { manifest, assets } = this.getState();
+    const state = this.getState();
+    const { manifest, assets, painted } = state;
+    const maskLayers = this.getMaskLayers();
     const W = manifest.canvas.width;
     const H = manifest.canvas.height;
     if (acc.width !== W || acc.height !== H) {
       acc.width = W;
       acc.height = H;
-      this.allInvalid = true;
+      this.rendererManifest = null;
     }
-    const actx = acc.getContext('2d')! as unknown as Ctx2D;
+    if (!this.renderer || this.rendererManifest !== manifest) {
+      const resolve = (): Map<string, string> => {
+        const map = new Map<string, string>();
+        for (const layer of manifest.layers) {
+          if (painted.has(layer.id) || maskLayers.has(layer.id)) {
+            if (layer.imageFile) map.set(layer.imageFile, layer.id);
+            if (layer.mask) map.set(layer.mask.file, layer.id);
+          }
+        }
+        return map;
+      };
+      const view = new PaintedAssetView(assets, resolve, () => painted, () => maskLayers, this.isMaskFile());
+      this.renderer = new TreeRenderer(manifest, view, this.platform);
+      this.rendererManifest = manifest;
+    }
+    // sync dirty paint tiles into their canvases before rendering
+    for (const [, p] of painted) this.syncPaintedCanvas(p, W, H);
+    for (const [, p] of maskLayers) this.syncPaintedCanvas(p, W, H);
+    const actx = acc.getContext('2d')!;
     actx.clearRect(0, 0, W, H);
+    this.renderer.renderTo(actx as never);
+  }
 
-    for (const layer of manifest.layers) {
-      if (layer.visible === false) continue;
-      if (layer.kind === 'adjustment') {
-        applyAdjustmentLayer(actx, layer, assets, this.platform, W, H);
-        continue;
-      }
-      const flat = this.flattenOf(layer);
-      if (!flat) continue;
-      actx.save();
-      actx.globalAlpha = layer.opacity ?? 1;
-      actx.globalCompositeOperation = (layer.blendMode ?? 'normal') === 'normal'
-        ? 'source-over'
-        : (layer.blendMode as string);
-      actx.drawImage(flat, 0, 0);
-      actx.restore();
-    }
-    this.allInvalid = false;
-    this.invalid.clear();
+  private maskLayersProvider: () => Map<string, PaintedLayer> = () => new Map();
+  private maskFileChecker: (file: string) => boolean = () => false;
+
+  private getMaskLayers(): Map<string, PaintedLayer> {
+    return this.maskLayersProvider();
+  }
+
+  private isMaskFile(): (file: string) => boolean {
+    return this.maskFileChecker;
+  }
+
+  /** Registers the mask paint-layer provider (wired by DocumentModel). */
+  provideMasks(provider: () => Map<string, PaintedLayer>, isMaskFile: (file: string) => boolean): void {
+    this.maskLayersProvider = provider;
+    this.maskFileChecker = isMaskFile;
   }
 }

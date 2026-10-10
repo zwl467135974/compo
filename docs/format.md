@@ -1,6 +1,9 @@
-# The `.compo` project format — version 1
+# The `.compo` project format
 
 [English](format.md) | [中文](format.zh-CN.md)
+
+Versions 1–2. v2 adds groups, clipping masks and layer effects (all optional
+fields); v1 documents remain readable and v1 readers reject v2 loudly.
 
 A `.compo` project is a **directory**:
 
@@ -84,6 +87,38 @@ as the SVG/canvas compositing spec.
 | `curves` | `points: [{x,y}]` | 2..32 points, x/y 0..255, piecewise-linear in x |
 | `hue-saturation` | `hue`, `saturation`, `lightness` | ±180° / ±100 / ±100 (HSL) |
 | `invert` | — | — |
+| `gradient-map` | `stops` (`pos` 0..1 ascending, `color` [r,g,b]), `reversed?` | 1..32 stops |
+| `black-white` | `red`, `green`, `blue` | weights 0..2 |
+| `color-balance` | `shadow`, `mid`, `highlight` (each [c-r, m-g, y-b]), `preserveLuminosity?` | −100..100 |
+| `gaussian-blur` | `radius` | 0.1..250 document px |
+| `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 px |
+| `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400; seeded = stable |
+
+Blur and motion blur are the only adjustments that move coverage; they need
+the buffer dimensions and use a deterministic 3-pass box approximation.
+`add-noise` is seeded (mulberry32), so the pattern is stable across sessions.
+
+### Version 2 — groups, clipping, effects
+
+All v2 fields are optional; omitting them keeps a document v1-compatible in
+spirit, but the manifest version must be `2` when any is present (v1 files
+carrying v2 fields are rejected).
+
+- **Groups.** A layer with `isGroup: true` carries no `imageFile`/`adjustment`.
+  Children reference the group via `parentId`; they render in array order and
+  **the group is pass-through** — its `opacity` multiplies into every
+  descendant's own opacity, and children blend against the backdrop below the
+  group (no isolation scratch). Cycles and unknown parents are rejected.
+- **Clipping masks.** `clipTo: "<layerId>"` multiplies the layer's alpha by the
+  referenced non-group layer's coverage (its pixels, transform, raster mask and
+  own clip chain — its opacity too — regardless of visibility). Self-links,
+  cycles and chains beyond 256 hops are rejected.
+- **Layer effects.** `effects` holds independent `stroke` (size 0..500, color,
+  opacity, `inside`), `shadow` / `innerShadow` (angle, distance, blur, color,
+  opacity), `colorOverlay` (color, opacity) and `outerGlow` / `innerGlow`
+  (size 0..500, color, opacity) records; each accepts `enabled: false` which
+  hides it while keeping its parameters. Effects render during compositing
+  (blur = 3-pass box approximation) and are identical across targets.
 
 Adjustments remap color only — **alpha is never touched**. With
 `opacity < 1` the result mixes with the source:

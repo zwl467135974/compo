@@ -44,7 +44,9 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   import node-only modules from `src/compose.ts`.
 - Render parity gate: browser editor and CLI renders must stay bit-identical
   on the corpora (`cases/parity-opaque.compo`, `demo/sunset.compo`) — compare
-  with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`.
+  with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`. Known bounded
+  exception: image-layer-mask soft edges can differ ≤2/255 across GPU/CPU
+  rasterizers (premultiplied rounding); the CLI render is authoritative.
 - The engine is deliberately dependency-light: `@napi-rs/canvas` (Skia) for
   pixels, MCP SDK for the agent surface. Keep new deps proportional to value.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
