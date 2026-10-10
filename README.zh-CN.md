@@ -9,6 +9,12 @@ compo 是一个无头分层光栅图像合成引擎。一个项目就是一个�
 渲染它；probe 命令返回精确像素值，agent 无需视觉模型即可验证自己的工作。
 不需要 GPU、不需要服务端、没有锁定。
 
+**北极星：Windows 版 Compositor**——功能完整、轻便、快速、操作习惯与
+Photoshop 一致的图像编辑器。下面的引擎与 agent 循环是地基；编辑器是产品
+本体，agent 集成放在最后。规划见
+[docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
+（[English](docs/ROADMAP.md)）。
+
 ```
 engine (纯 TS) ──┬── CLI          compo render / probe / apply / validate
                  ├── MCP server   同一批调用，作为 agent 工具接口
@@ -74,14 +80,14 @@ npm run gui                                  # 同样内容，原生窗口（tau
 - [x] 像素级测试套件
 - [x] 实战加固：像素共享导入（`importImage`）、程序化填充（`fill`——蒙版与
       色罩不再依赖外部脚本）、保 id 的 `replaceImage`、多 region 探针
-- [ ] GUI（Tauri）+ 文件 watch 热加载
-- [ ] 文本图层、形状图层、图层效果
-- [ ] 高斯/运动模糊、噪点、内容感知填充
 - [x] 实时视图：`compo watch`——文件监听热加载，SSE 推送到浏览器（渲染耗时、
       图层数、中间态完整问题列表）；除引擎自身外零依赖
 - [x] 原生壳：`npm run gui`——Tauri 窗口拉起 watch 服务并常驻其 URL
       （`COMPO_PROJECT=<目录>` 或命令行参数指定项目）。引擎保持
       TypeScript——壳只管生命周期
+- [ ] 按路线图推进 M1–M6（[docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)）：
+      编辑器骨架 → 选区与绘画 → 调整与格式 v2 → 文件互通（PSD）→
+      打磨与打包 → agent 回归
 
 ## 参考
 

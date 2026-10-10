@@ -10,6 +10,12 @@ can read and write. The engine renders it deterministically; a probe command
 returns exact pixels so agents can verify their own work without a vision
 model. No GPU required, no server, no lock-in.
 
+**North star: a Windows Compositor** — a full-featured, lightweight, fast image
+editor with Photoshop-consistent habits. The engine and agent loop below are
+the foundation; the editor is the product, and agent integration comes last.
+The plan lives in [docs/ROADMAP.md](docs/ROADMAP.md)
+([中文](docs/ROADMAP.zh-CN.md)).
+
 ```
 engine (pure TS) ──┬── CLI          compo render / probe / apply / validate
                    ├── MCP server   the same calls as agent tool interfaces
@@ -78,15 +84,15 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] Field hardening: shared pixel imports (`importImage`), procedural fills
       (`fill` — masks & washes without external scripts), id-stable
       `replaceImage`, multi-region probe
-- [ ] GUI (Tauri) with file-watch hot reload
-- [ ] Text layers, shape layers, layer effects
-- [ ] Gaussian/motion blur, noise, content-aware fill
 - [x] Live view: `compo watch` — file-watch hot reload served to the browser
       over SSE (render timing, layer count, full issue list on mid-edit states);
       zero dependencies beyond the engine itself
 - [x] Native shell: `npm run gui` — a Tauri window that spawns the watch
       server and lives on its URL (`COMPO_PROJECT=<dir>` or an argument picks
       the project). The engine stays TypeScript — the shell is lifecycle only
+- [ ] M1–M6 per the [roadmap](docs/ROADMAP.md): editor shell → selections &
+      painting → adjustments & format v2 → file interchange (PSD) → polish &
+      packaging → agent re-integration
 
 ## References
 
