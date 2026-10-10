@@ -71,6 +71,55 @@ fn pick_save_dir(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
+fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
+    let files = app
+        .dialog()
+        .file()
+        .add_filter("图像与 PSD", &["png", "jpg", "jpeg", "webp", "psd"])
+        .blocking_pick_files();
+    let mut out = Vec::new();
+    if let Some(paths) = files {
+        for p in paths {
+            if let Some(path) = p.as_path() {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if let Ok(bytes) = fs::read(path) {
+                    out.push(ImportedFile { name, bytes: BASE64.encode(bytes) });
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(serde::Serialize)]
+struct ImportedFile {
+    name: String,
+    bytes: String,
+}
+
+#[tauri::command]
+fn export_file(app: AppHandle, name: String, data_url: String) -> Result<(), String> {
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_file_name(&name)
+        .blocking_pick_file()
+        .and_then(|p| p.as_path().map(|p| p.to_path_buf()))
+    else {
+        return Ok(()); // canceled
+    };
+    let Some((_, b64)) = data_url.split_once(',') else {
+        return Err("not a data URL".to_string());
+    };
+    let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 fn read_project(dir: String) -> Result<ProjectData, String> {
     let root = PathBuf::from(&dir);
     let manifest: serde_json::Value =
@@ -142,6 +191,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pick_project,
             pick_save_dir,
+            pick_import_files,
+            export_file,
             read_project,
             write_manifest,
             write_image,

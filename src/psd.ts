@@ -1,0 +1,105 @@
+/**
+ * PSD import — converts an ag-psd document into .compo layers. Dual-target:
+ * the caller decodes rasters (browser: layer canvases; node: napi canvases
+ * via ag-psd's initializeCanvas). The conversion report records everything
+ * that did not map 1:1 — the report is part of the contract.
+ */
+import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode } from 'ag-psd';
+import type { Layer, Manifest } from './types.js';
+
+export interface ConvertedRaster {
+  dataUrl: string;
+  width: number;
+  height: number;
+  /** mask raster (grayscale PNG) when the psd layer carries one */
+  maskDataUrl?: string;
+}
+
+export interface ConversionReport {
+  file: string;
+  layersCreated: number;
+  groupsCreated: number;
+  masksImported: number;
+  notes: string[];
+}
+
+const BLEND_MAP: Partial<Record<BlendMode, string>> = {
+  normal: 'normal',
+  multiply: 'multiply',
+  screen: 'screen',
+  overlay: 'overlay',
+  darken: 'darken',
+  lighten: 'lighten',
+  difference: 'difference',
+  'color dodge': 'color-dodge',
+  'color burn': 'color-burn',
+};
+
+export function parsePsd(buffer: ArrayBuffer | Uint8Array): Psd {
+  return readPsd(buffer, { skipLayerImageData: false, skipThumbnail: true });
+}
+
+/** Flattens an ag-psd tree into compo layers (bottom-to-top flat array with
+ *  parentId links). psd layer pixels are canvas-sized with offsets — the
+ *  offset becomes the compo transform. */
+export function convertPsd(
+  psd: Psd,
+  fileName: string,
+  rasterOf: (layer: PsdLayer) => ConvertedRaster | null,
+): { manifest: Manifest; layerAssets: Array<{ id: string; dataUrl: string; maskDataUrl?: string }>; report: ConversionReport } {
+  const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
+  const layerAssets: Array<{ id: string; dataUrl: string; maskDataUrl?: string }> = [];
+  const layers: Layer[] = [];
+  let counter = 0;
+
+  const walk = (children: PsdLayer[], parentId: string | null): void => {
+    // ag-psd trees are top-first; compo is bottom-to-top → reverse
+    for (const child of [...children].reverse()) {
+      const id = `psd${String(counter++).padStart(3, '0')}`;
+      if (child.children !== undefined) {
+        layers.push({ id, name: child.name || `组 ${id}`, kind: 'image', isGroup: true, parentId: parentId ?? undefined });
+        report.groupsCreated++;
+        walk(child.children, id);
+        continue;
+      }
+      const raster = child.canvas ? rasterOf(child) : null;
+      if (!raster) {
+        report.notes.push(`跳过空图层 "${child.name}"`);
+        continue;
+      }
+      const layer: Layer = {
+        id,
+        name: child.name || `图层 ${id}`,
+        kind: 'image',
+        imageFile: `images/${id}.png`,
+        visible: child.hidden !== true,
+        // ag-psd normalizes opacity to 0..1
+        opacity: child.opacity ?? 1,
+      };
+      const blend = BLEND_MAP[child.blendMode ?? 'normal'];
+      if (blend && blend !== 'normal') layer.blendMode = blend as never;
+      else if (child.blendMode && !blend) report.notes.push(`图层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
+      const left = child.left ?? 0;
+      const top = child.top ?? 0;
+      if (left !== 0 || top !== 0 || raster.width !== psd.width || raster.height !== psd.height) {
+        layer.transform = { x: left, y: top, width: raster.width, height: raster.height };
+      }
+      if (raster.maskDataUrl) {
+        layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+        report.masksImported++;
+      }
+      layers.push(layer);
+      layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
+      report.layersCreated++;
+    }
+  };
+  walk(psd.children ?? [], null);
+
+  const manifest: Manifest = {
+    format: 'compo-project',
+    version: 2,
+    canvas: { width: psd.width, height: psd.height },
+    layers,
+  };
+  return { manifest, layerAssets, report };
+}

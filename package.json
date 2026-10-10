@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "demo": "tsx scripts/make-demo.ts",
-    "test": "tsx test/run-tests.ts",
+    "test": "tsx test/run-tests.ts && tsx test/psd-import.test.ts",
     "typecheck": "tsc --noEmit && tsc -p editor/tsconfig.json",
     "mcp": "tsx src/mcp.ts",
     "editor:dev": "vite -c editor/vite.config.ts",
@@ -17,6 +17,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",
     "@napi-rs/canvas": "^0.1.65",
+    "ag-psd": "^31.0.3",
     "zod": "^3.25.0"
   },
   "devDependencies": {

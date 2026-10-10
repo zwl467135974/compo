@@ -11,6 +11,12 @@ export interface ProjectData {
   files: Record<string, string>;
 }
 
+export interface ImportedFile {
+  name: string;
+  /** base64 payload (no data-url prefix) */
+  bytes: string;
+}
+
 export interface Backend {
   pickProject(): Promise<string | null>;
   pickSaveDir(): Promise<string | null>;
@@ -19,6 +25,10 @@ export interface Backend {
   writeImage(dir: string, rel: string, dataUrl: string): Promise<void>;
   copyImage(dir: string, srcRel: string, dstRel: string): Promise<void>;
   saveProjectAs(dstDir: string, manifestJson: string, files: Record<string, string>): Promise<void>;
+  /** native open dialog for images/psd; empty in the browser (use <input type=file>) */
+  pickImportFiles(): Promise<ImportedFile[]>;
+  /** native save dialog + write; browser downloads instead */
+  exportFile(name: string, dataUrl: string): Promise<void>;
 }
 
 interface TauriGlobal {
@@ -38,6 +48,8 @@ function tauriBackend(): Backend {
     saveProjectAs: async (dstDir, manifestJson, files) => {
       await invoke('save_project_as', { dst: dstDir, json: manifestJson, files });
     },
+    pickImportFiles: () => invoke<ImportedFile[]>('pick_import_files'),
+    exportFile: (name, dataUrl) => invoke<void>('export_file', { name, dataUrl }),
   };
 }
 
@@ -54,6 +66,30 @@ function devBackend(): Backend {
     // no native dialogs in a browser — the start overlay asks for ?project=
     pickProject: async () => null,
     pickSaveDir: async () => null,
+    pickImportFiles: async () => {
+      // browser: file input
+      return new Promise((resolve) => {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.multiple = true;
+        input.accept = '.png,.jpg,.jpeg,.webp,.psd';
+        input.addEventListener('change', () => {
+          const files = Array.from(input.files ?? []);
+          Promise.all(files.map(async (f) => ({
+            name: f.name,
+            bytes: btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer()))),
+          }))).then(resolve);
+        });
+        input.click();
+      });
+    },
+    exportFile: (name, dataUrl) => {
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = name;
+      a.click();
+      return Promise.resolve();
+    },
     readProject: async (dir) => {
       const res = await fetch(`/dev-api/project?dir=${encodeURIComponent(dir)}`);
       if (!res.ok) throw new Error(`read: ${(await res.text()) || res.statusText}`);

@@ -12,6 +12,8 @@ import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog } from './dialogs.js';
+import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
+import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, type ShortcutActions } from './shortcuts.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
@@ -283,6 +285,132 @@ function showError(e: unknown): void {
   alert(e instanceof Error ? e.message : String(e));
 }
 
+let psdCanvasReady = false;
+function ensurePsdCanvas(): void {
+  if (psdCanvasReady) return;
+  initializeCanvas(() => document.createElement('canvas'));
+  psdCanvasReady = true;
+}
+
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+
+async function importFiles(): Promise<void> {
+  const files = await backend.pickImportFiles();
+  if (!files.length || !doc.manifest) return;
+  for (const file of files) {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (ext === 'psd') {
+      ensurePsdCanvas();
+      const bytes = Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0));
+      const psd = parsePsd(bytes.buffer as ArrayBuffer);
+      const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, file.name, (layer) => {
+        const cv = layer.canvas as HTMLCanvasElement | undefined;
+        if (!cv) return null;
+        const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
+        return {
+          dataUrl: cv.toDataURL('image/png'),
+          width: cv.width,
+          height: cv.height,
+          maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
+        };
+      });
+      const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
+      doc.withUndo(`导入 ${file.name}`, (m) => {
+        const idMap = new Map<string, string>();
+        for (const layer of psdManifest.layers) {
+          const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
+          idMap.set(layer.id, newId);
+          layer.id = newId;
+          if (layer.parentId) layer.parentId = idMap.get(layer.parentId);
+          if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
+          if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
+        }
+        m.layers.push(...psdManifest.layers);
+        for (const asset of layerAssets) {
+          const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
+          const rel = layer?.imageFile ?? `images/${asset.id}.png`;
+          assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
+          if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
+        }
+      });
+      for (const asset of assetsToLoad) {
+        await backend.writeImage(doc.dir!, asset.rel, asset.dataUrl);
+        doc.dataUrls.set(asset.rel, asset.dataUrl);
+        doc.assets.set(asset.rel, await (await fetch(asset.dataUrl)).blob().then((b) => createImageBitmap(b)));
+      }
+      doc.live.invalidateAll();
+      doc.recompose();
+      showReport(report);
+    } else if (MIME[ext]) {
+      const dataUrl = `data:${MIME[ext]};base64,${file.bytes}`;
+      const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
+      const rel = `images/${id}.${ext}`;
+      const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+      const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
+      await backend.writeImage(doc.dir!, rel, dataUrl);
+      doc.dataUrls.set(rel, dataUrl);
+      doc.assets.set(rel, bitmap);
+      doc.withUndo(`导入 ${file.name}`, (m) => {
+        m.layers.push({
+          id, name: file.name, kind: 'image', imageFile: rel,
+          transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
+        });
+      });
+      doc.activeLayerId = id;
+      doc.recompose();
+    }
+  }
+}
+
+function showReport(report: ConversionReport): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>转换报告 — ${report.file}</span><button data-act="ok">确定</button></div><div class="dialog-body"><p>${report.layersCreated} 个图层 · ${report.groupsCreated} 个组 · ${report.masksImported} 个蒙版</p><ul>${report.notes.map((n) => `<li>${n}</li>`).join('') || '<li>全部 1:1 映射</li>'}</ul></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
+}
+
+async function openExportDialog(): Promise<void> {
+  if (!doc.manifest || !doc.composite) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
+      <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
+      <p id="exp-size" class="hint"></p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const format = box.querySelector('#exp-format') as HTMLSelectElement;
+  const quality = box.querySelector('#exp-quality') as HTMLInputElement;
+  const sizeOut = box.querySelector('#exp-size') as HTMLElement;
+  const renderPreview = (): string => {
+    const jpeg = format.value === 'jpeg';
+    (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg ? 'flex' : 'none';
+    const url = doc.composite!.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
+    sizeOut.textContent = `约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
+    return url;
+  };
+  let current = renderPreview();
+  format.addEventListener('change', () => (current = renderPreview()));
+  quality.addEventListener('input', () => {
+    (box.querySelector('#exp-quality-v') as HTMLElement).textContent = quality.value;
+    current = renderPreview();
+  });
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + (format.value === 'jpeg' ? '.jpg' : '.png');
+    void backend.exportFile(name, current);
+    wrap.remove();
+  });
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+}
+
 function flip(axis: 'flipX' | 'flipY'): void {
   const layer = doc.activeLayer();
   if (!layer || !layer.transform) return;
@@ -420,6 +548,8 @@ async function boot(): Promise<void> {
 
   $('btn-open').addEventListener('click', () => void actions.open());
   $('btn-save').addEventListener('click', () => void doc.save().catch(showError));
+  $('btn-import').addEventListener('click', () => void importFiles().catch(showError));
+  $('btn-export').addEventListener('click', () => void openExportDialog().catch(showError));
   $('btn-new-layer').addEventListener('click', () => void actions.addEmptyLayer());
   $('btn-feather').addEventListener('click', () => actions.featherSelection());
   $('btn-flip-h').addEventListener('click', () => flip('flipX'));
