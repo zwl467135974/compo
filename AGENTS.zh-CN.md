@@ -32,7 +32,15 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 
 ## 开发 compo 本身
 
-- 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。
+- 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。typecheck 同时覆盖
+  `src/`（Node）与 `editor/`（DOM）——两边都要绿。
+- 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API
+  （监狱限定仓库根，见 `editor/vite.config.ts`）；`npm run editor:build` 产出到
+  `gui/`；`npm run gui` 跑 Tauri 壳（IPC 文件 IO 在 `src-tauri/src/main.rs`）。
+  合成核心是双目标——`src/compose.ts` 里绝不 import node 专属模块。
+- 渲染一致性闸门：浏览器编辑器与 CLI 渲染必须在语料
+  （`cases/parity-opaque.compo`、`demo/sunset.compo`）上逐位一致——用
+  `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。
 - 引擎刻意保持轻依赖：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK。
   新增依赖要与价值成比例。
 - 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新

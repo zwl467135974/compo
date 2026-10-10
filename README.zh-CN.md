@@ -85,8 +85,12 @@ npm run gui                                  # 同样内容，原生窗口（tau
 - [x] 原生壳：`npm run gui`——Tauri 窗口拉起 watch 服务并常驻其 URL
       （`COMPO_PROJECT=<目录>` 或命令行参数指定项目）。引擎保持
       TypeScript——壳只管生命周期
-- [ ] 按路线图推进 M1–M6（[docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)）：
-      编辑器骨架 → 选区与绘画 → 调整与格式 v2 → 文件互通（PSD）→
+- [x] M1 编辑器骨架——vite+TS 编辑器（无框架）跑在 Tauri 窗口：视口（缩放/
+      平移/空格拖拽、像素网格、棋盘底）、图层面板（可见性/不透明度/混合/
+      排序/重命名/Ctrl+J）、移动+变换（Ctrl+T）、撤销/重做、PS 快捷键层；
+      浏览器与 CLI 渲染经 `scripts/pixel-diff.cjs` 对 `cases/parity-opaque.compo`
+      与 sunset demo 验证逐位一致（0 差异字节）
+- [ ] 按路线图推进 M2–M6：选区与绘画 → 调整与格式 v2 → 文件互通（PSD）→
       打磨与打包 → agent 回归
 
 ## 参考

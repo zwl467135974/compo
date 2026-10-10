@@ -1,0 +1,32 @@
+{
+  "format": "compo-project",
+  "version": 1,
+  "canvas": {
+    "width": 128,
+    "height": 128
+  },
+  "layers": [
+    {
+      "id": "block",
+      "kind": "image",
+      "imageFile": "images/base.png",
+      "transform": {
+        "x": 48,
+        "y": 48
+      },
+      "name": "block"
+    },
+    {
+      "id": "grade",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "levels",
+        "inBlack": 10,
+        "inWhite": 240,
+        "gamma": 1.2,
+        "outBlack": 5,
+        "outWhite": 250
+      }
+    }
+  ]
+}

@@ -1,4 +1,62 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>compo — live</title>
-<style>body{margin:0;background:#111;color:#ddd;font:13px/1.5 system-ui,sans-serif;display:grid;place-items:center;height:100vh}</style>
-</head><body>starting engine…</body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" href="data:," />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>compo</title>
+  <script type="module" crossorigin src="/assets/index-D5HfePY_.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-BVvTD56P.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <span id="doc-title">compo</span>
+      <span id="doc-dirty"></span>
+      <span class="spacer"></span>
+      <button id="btn-open" title="打开 (Ctrl+O)">打开</button>
+      <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
+    </header>
+    <div id="main">
+      <nav id="toolbar">
+        <button data-tool="move" class="tool active" title="移动 (V)">✥</button>
+        <button id="btn-flip-h" title="水平翻转">↔</button>
+        <button id="btn-flip-v" title="垂直翻转">↕</button>
+        <button id="btn-fit" title="适配画布 (Ctrl+0)">⛶</button>
+      </nav>
+      <div id="canvas-host">
+        <canvas id="viewport"></canvas>
+        <div id="start-overlay" hidden>
+          <div>
+            <p>打开一个 .compo 项目开始编辑</p>
+            <p class="hint">浏览器开发模式：在 URL 加 <code>?project=demo/sunset.compo</code></p>
+          </div>
+        </div>
+      </div>
+      <aside id="layers-panel">
+        <div class="panel-head">
+          <span>图层</span>
+          <span class="panel-actions">
+            <button id="btn-duplicate" title="复制图层 (Ctrl+J)">⧉</button>
+            <button id="btn-delete" title="删除图层 (Del)">🗑</button>
+          </span>
+        </div>
+        <div id="layer-list"></div>
+        <div class="panel-foot">
+          <label>不透明度 <input id="opacity-range" type="range" min="0" max="100" value="100"><span id="opacity-value">100%</span></label>
+          <label>混合 <select id="blend-select"></select></label>
+        </div>
+      </aside>
+    </div>
+    <footer id="statusbar">
+      <span id="st-tool">移动</span>
+      <span id="st-zoom">100%</span>
+      <span id="st-doc"></span>
+      <span id="st-pos"></span>
+      <span class="spacer"></span>
+      <span id="st-history"></span>
+      <span id="st-project"></span>
+    </footer>
+  </div>
+</body>
+</html>

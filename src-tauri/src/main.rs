@@ -1,95 +1,137 @@
-// compo GUI — a thin native shell around the watch server.
-// The engine stays TypeScript (one renderer for CLI/MCP/GUI); this process
-// only spawns `npx tsx src/cli.ts watch <dir> --port 0`, reads the URL it
-// prints, navigates the window there, and kills it on exit.
+// compo editor — Tauri shell providing file IO for the WebView editor app.
+// The compositor core is TypeScript running in the webview (editor/); this
+// side is dialogs, project reading (manifest + referenced pixels as data
+// URLs), atomic manifest writes, image copies and save-as.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::io::{BufRead, BufReader};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use tauri::{Manager, Url};
+use tauri::AppHandle;
+use tauri_plugin_dialog::DialogExt;
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+#[derive(serde::Serialize)]
+struct ProjectData {
+    dir: String,
+    manifest: serde_json::Value,
+    /// relPath -> data URL, covering every layer image and mask */
+    files: HashMap<String, String>,
+}
 
-#[cfg(windows)]
-const NPX: &str = "npx.cmd";
-#[cfg(not(windows))]
-const NPX: &str = "npx";
-
-struct Engine(std::sync::Mutex<Child>);
-
-fn repo_root() -> PathBuf {
-    let cwd = std::env::current_dir().unwrap_or_default();
-    if cwd.join("src").join("cli.ts").is_file() {
-        return cwd;
+/// Mirrors the engine's path jail: project-relative, no `..`, no absolutes.
+fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    if rel.is_empty()
+        || Path::new(rel).is_absolute()
+        || rel.split(['/', '\\']).any(|s| s == "..")
+    {
+        return Err(format!("unsafe path: {rel}"));
     }
-    // where cargo compiled from — dev machines keep working after `tauri build`
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+    Ok(root.join(rel))
 }
 
-fn engine_command(root: &Path, project: &str) -> Command {
-    let mut c = Command::new(NPX);
-    c.args(["tsx", "src/cli.ts", "watch", project, "--port", "0"])
-        .current_dir(root)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW — the webview is the UI
-    c
-}
-
-fn spawn_engine(root: &Path, project: &str) -> Option<(Child, Url)> {
-    let project_dir = root.join(project);
-    let mut child = engine_command(root, &project_dir.to_string_lossy()).spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    for line in BufReader::new(stdout).lines() {
-        let Ok(line) = line else { break };
-        // the engine announces itself as: … live view at http://127.0.0.1:<port> …
-        if let Some((_, rest)) = line.split_once("http://") {
-            let host = rest.split_whitespace().next().unwrap_or_default();
-            if let Ok(url) = format!("http://{host}").parse::<Url>() {
-                return Some((child, url));
+fn collect_referenced(manifest: &serde_json::Value) -> Vec<String> {
+    let mut files = Vec::new();
+    if let Some(layers) = manifest.get("layers").and_then(|l| l.as_array()) {
+        for layer in layers {
+            if let Some(file) = layer.get("imageFile").and_then(|v| v.as_str()) {
+                files.push(file.to_string());
+            }
+            if let Some(file) = layer.pointer("/mask/file").and_then(|v| v.as_str()) {
+                files.push(file.to_string());
             }
         }
     }
-    let _ = child.kill();
-    None
+    files
+}
+
+fn read_dir_string(p: &Path) -> Result<String, String> {
+    fs::read_to_string(p).map_err(|e| format!("{p:?}: {e}"))
+}
+
+fn read_bytes(p: &Path) -> Result<Vec<u8>, String> {
+    fs::read(p).map_err(|e| format!("{p:?}: {e}"))
+}
+
+#[tauri::command]
+fn pick_project(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn pick_save_dir(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .blocking_pick_folder()
+        .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn read_project(dir: String) -> Result<ProjectData, String> {
+    let root = PathBuf::from(&dir);
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read_dir_string(&root.join("manifest.json"))?).map_err(|e| e.to_string())?;
+    let mut files = HashMap::new();
+    for rel in collect_referenced(&manifest) {
+        let bytes = read_bytes(&safe_join(&root, &rel)?)?;
+        files.insert(rel, format!("data:image/png;base64,{}", BASE64.encode(bytes)));
+    }
+    Ok(ProjectData { dir, manifest, files })
+}
+
+#[tauri::command]
+fn write_manifest(dir: String, json: String) -> Result<(), String> {
+    let root = PathBuf::from(&dir);
+    let abs = root.join("manifest.json");
+    let tmp = root.join("manifest.json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &abs).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_image(dir: String, src: String, dst: String) -> Result<(), String> {
+    let root = PathBuf::from(&dir);
+    let dst_abs = safe_join(&root, &dst)?;
+    if let Some(parent) = dst_abs.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(safe_join(&root, &src)?, dst_abs).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn save_project_as(dst: String, json: String, files: HashMap<String, String>) -> Result<(), String> {
+    let root = PathBuf::from(&dst);
+    fs::create_dir_all(root.join("images")).map_err(|e| e.to_string())?;
+    for (rel, data_url) in &files {
+        let Some((_, b64)) = data_url.split_once(',') else {
+            return Err(format!("{rel}: not a data URL"));
+        };
+        let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
+        fs::write(safe_join(&root, rel)?, bytes).map_err(|e| e.to_string())?;
+    }
+    let tmp = root.join("manifest.json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, root.join("manifest.json")).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn main() {
     tauri::Builder::default()
-        .setup(|app| {
-            let root = repo_root();
-            let project = std::env::args()
-                .nth(1)
-                .or_else(|| std::env::var("COMPO_PROJECT").ok())
-                .unwrap_or_else(|| "demo/sunset.compo".to_string());
-            let window = app.get_webview_window("main").expect("main window configured");
-            match spawn_engine(&root, &project) {
-                Some((child, url)) => {
-                    println!("compo gui — engine at {url} (project: {project})");
-                    app.manage(Engine(std::sync::Mutex::new(child)));
-                    let _ = window.navigate(url);
-                }
-                None => {
-                    let _ = window.eval(
-                        "document.body.innerText = 'engine failed to start — is Node/npx on PATH?'",
-                    );
-                }
-            }
-            Ok(())
-        })
-        .build(tauri::generate_context!())
-        .expect("error while running compo gui")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(engine) = app.try_state::<Engine>() {
-                    if let Ok(mut child) = engine.0.lock() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                }
-            }
-        });
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            pick_project,
+            pick_save_dir,
+            read_project,
+            write_manifest,
+            copy_image,
+            save_project_as
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running compo editor");
 }

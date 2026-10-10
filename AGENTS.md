@@ -35,7 +35,16 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 
 ## Working on compo itself
 
-- `npm run typecheck` before committing; `npm test` must stay green.
+- `npm run typecheck` before committing; `npm test` must stay green. Typecheck
+  covers both `src/` (Node) and `editor/` (DOM) — keep both green.
+- Editor: `npm run editor:dev` serves the editor in a browser with a dev-only
+  fs API jailed to the repo root (`editor/vite.config.ts`); `npm run
+  editor:build` emits to `gui/`; `npm run gui` runs the Tauri shell (IPC file
+  IO in `src-tauri/src/main.rs`). The compositor core is dual-target — never
+  import node-only modules from `src/compose.ts`.
+- Render parity gate: browser editor and CLI renders must stay bit-identical
+  on the corpora (`cases/parity-opaque.compo`, `demo/sunset.compo`) — compare
+  with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`.
 - The engine is deliberately dependency-light: `@napi-rs/canvas` (Skia) for
   pixels, MCP SDK for the agent surface. Keep new deps proportional to value.
 - Changes to what gets saved in `manifest.json` mean a format version bump and

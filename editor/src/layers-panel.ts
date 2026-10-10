@@ -1,0 +1,200 @@
+/**
+ * Layers panel — PS layout: topmost layer first (manifest stores bottom-to-top
+ * and the panel renders reversed). Selection, visibility, rename, drag
+ * reorder, opacity/blend for the active layer.
+ */
+import { BLEND_MODES } from '../../src/types.js';
+import type { DocumentModel } from './document.js';
+
+export class LayersPanel {
+  private readonly list: HTMLElement;
+  private readonly opacityRange: HTMLInputElement;
+  private readonly opacityValue: HTMLElement;
+  private readonly blendSelect: HTMLSelectElement;
+  private opacityBefore: string | null = null;
+
+  constructor(
+    private readonly doc: DocumentModel,
+    private readonly onDuplicate: (id: string) => void,
+    private readonly onDelete: (id: string) => void,
+  ) {
+    this.list = document.getElementById('layer-list')!;
+    this.opacityRange = document.getElementById('opacity-range') as HTMLInputElement;
+    this.opacityValue = document.getElementById('opacity-value')!;
+    this.blendSelect = document.getElementById('blend-select') as HTMLSelectElement;
+
+    for (const mode of BLEND_MODES) {
+      const option = document.createElement('option');
+      option.value = mode;
+      option.textContent = mode;
+      this.blendSelect.append(option);
+    }
+
+    this.opacityRange.addEventListener('pointerdown', () => {
+      this.opacityBefore = this.doc.snapshot();
+    });
+    this.opacityRange.addEventListener('input', () => this.applyOpacity());
+    this.opacityRange.addEventListener('change', () => {
+      // one history entry per slider interaction — PS never saves on its own
+      if (this.opacityBefore !== null) {
+        this.doc.pushHistory(this.opacityBefore, '调整不透明度');
+        this.opacityBefore = null;
+      }
+    });
+    this.blendSelect.addEventListener('change', () => {
+      const layer = this.doc.activeLayer();
+      if (!layer) return;
+      const before = this.doc.snapshot();
+      this.applyBlend();
+      this.doc.pushHistory(before, '切换混合模式');
+    });
+
+    document.getElementById('btn-duplicate')!.addEventListener('click', () => {
+      if (this.doc.activeLayerId) onDuplicate(this.doc.activeLayerId);
+    });
+    document.getElementById('btn-delete')!.addEventListener('click', () => {
+      if (this.doc.activeLayerId) onDelete(this.doc.activeLayerId);
+    });
+  }
+
+  private applyOpacity(): void {
+    const layer = this.doc.activeLayer();
+    if (!layer) return;
+    layer.opacity = Number(this.opacityRange.value) / 100;
+    this.opacityValue.textContent = `${this.opacityRange.value}%`;
+    this.doc.recompose();
+  }
+
+  private applyBlend(): void {
+    const layer = this.doc.activeLayer();
+    if (!layer) return;
+    layer.blendMode = this.blendSelect.value as typeof layer.blendMode;
+    this.doc.recompose();
+  }
+
+  render(): void {
+    const active = this.doc.activeLayer();
+    this.list.replaceChildren();
+
+    // top-first: walk the bottom-to-top array backwards
+    for (let i = this.doc.layers.length - 1; i >= 0; i--) {
+      const layer = this.doc.layers[i];
+      const row = document.createElement('div');
+      row.className = 'layer-row';
+      if (layer.id === this.doc.activeLayerId) row.classList.add('selected');
+      if (layer.visible === false) row.classList.add('hidden-layer');
+      row.dataset.id = layer.id;
+      row.draggable = true;
+
+      const eye = document.createElement('span');
+      eye.className = 'layer-eye';
+      eye.textContent = layer.visible === false ? '·' : '👁';
+      eye.title = '显示/隐藏';
+      eye.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.doc.withUndo('切换可见性', (m) => {
+          const target = m.layers.find((l) => l.id === layer.id)!;
+          target.visible = target.visible === false;
+        });
+      });
+      row.append(eye);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'layer-thumb';
+      if (layer.kind === 'image' && layer.imageFile) {
+        const img = this.doc.assets.get(layer.imageFile);
+        if (img) {
+          const cv = document.createElement('canvas');
+          cv.width = 34;
+          cv.height = 34;
+          const cx = cv.getContext('2d')!;
+          const scale = Math.min(34 / img.width, 34 / img.height);
+          const w = img.width * scale, h = img.height * scale;
+          cx.drawImage(img as CanvasImageSource, (34 - w) / 2, (34 - h) / 2, w, h);
+          thumb.append(cv);
+        }
+      } else {
+        thumb.textContent = '◐';
+        thumb.style.display = 'grid';
+        thumb.style.placeItems = 'center';
+        thumb.style.color = '#bbb';
+      }
+      row.append(thumb);
+
+      const name = document.createElement('span');
+      name.className = 'layer-name';
+      name.textContent = layer.name ?? layer.id;
+      name.title = '双击重命名';
+      name.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        this.startRename(name, layer.id);
+      });
+      row.append(name);
+
+      row.addEventListener('click', () => {
+        this.doc.activeLayerId = layer.id;
+        this.doc.notify();
+      });
+
+      row.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData('text/plain', layer.id);
+      });
+      row.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        row.classList.add('drag-over');
+      });
+      row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        row.classList.remove('drag-over');
+        const draggedId = e.dataTransfer?.getData('text/plain');
+        if (!draggedId || draggedId === layer.id) return;
+        // dropping ON a row places the dragged layer right above it (panel order)
+        this.doc.withUndo('重排图层', (m) => {
+          const from = m.layers.findIndex((l) => l.id === draggedId);
+          if (from < 0) return;
+          const [moved] = m.layers.splice(from, 1);
+          let to = m.layers.findIndex((l) => l.id === layer.id);
+          // panel shows reversed: "above layer" in panel = one closer to its top = higher index +1? panel-above = later in array
+          to = to + 1; // insert after the drop target (visually above it in the reversed list)
+          m.layers.splice(to, 0, moved);
+        });
+      });
+
+      this.list.append(row);
+    }
+
+    this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
+    this.opacityValue.textContent = `${this.opacityRange.value}%`;
+    this.blendSelect.value = active?.blendMode ?? 'normal';
+  }
+
+  private startRename(name: HTMLElement, id: string): void {
+    const layer = this.doc.layers.find((l) => l.id === id);
+    if (!layer) return;
+    const input = document.createElement('input');
+    input.value = layer.name ?? layer.id;
+    name.replaceChildren(input);
+    input.focus();
+    input.select();
+    const commit = (): void => {
+      const value = input.value.trim();
+      if (value && value !== layer.name) {
+        this.doc.withUndo('重命名图层', (m) => {
+          m.layers.find((l) => l.id === id)!.name = value;
+        });
+      } else {
+        this.doc.notify();
+      }
+    };
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') input.blur();
+      if (e.key === 'Escape') {
+        input.value = layer.name ?? layer.id;
+        input.blur();
+      }
+    });
+    input.addEventListener('blur', commit, { once: true });
+  }
+}

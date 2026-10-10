@@ -1,0 +1,109 @@
+/**
+ * Editor build. `npm run editor:dev` serves the app with a dev-only fs API
+ * (jail: repo root) so the editor runs and is testable in a plain browser;
+ * the Tauri shell swaps in real IPC. `npm run editor:build` emits to ../gui,
+ * which is the shell's frontendDist.
+ */
+import { defineConfig, type Plugin } from 'vite';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url)); // editor/
+const repo = resolve(root, '..');
+
+interface ProjectPayload {
+  dir: string;
+  manifest: unknown;
+  files: Record<string, string>; // relPath -> data URL
+}
+
+function collectReferencedFiles(manifest: unknown): string[] {
+  const layers = (manifest as { layers?: Array<Record<string, unknown>> }).layers ?? [];
+  const files = new Set<string>();
+  for (const layer of layers) {
+    if (typeof layer.imageFile === 'string') files.add(layer.imageFile);
+    const mask = layer.mask as { file?: unknown } | undefined;
+    if (mask && typeof mask.file === 'string') files.add(mask.file);
+  }
+  return [...files];
+}
+
+function readProject(dir: string): ProjectPayload {
+  const manifestText = readFileSync(resolve(repo, dir, 'manifest.json'), 'utf8');
+  const manifest = JSON.parse(manifestText);
+  const files: Record<string, string> = {};
+  for (const rel of collectReferencedFiles(manifest)) {
+    const bytes = readFileSync(resolve(repo, dir, rel));
+    files[rel] = `data:image/png;base64,${bytes.toString('base64')}`;
+  }
+  return { dir, manifest, files };
+}
+
+/** Dev-only stand-in for the Tauri IPC surface. Never compiled into builds. */
+function devApi(): Plugin {
+  return {
+    name: 'compo-dev-api',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/dev-api', (req, res) => {
+        const send = (code: number, body: unknown): void => {
+          res.statusCode = code;
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify(body));
+        };
+        const chunks: Buffer[] = [];
+        req.on('data', (c: Buffer) => chunks.push(c));
+        req.on('end', () => {
+          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+          try {
+            if (req.url?.startsWith('/project')) {
+              const dir = new URL(req.url, 'http://x').searchParams.get('dir');
+              if (!dir) return send(400, { error: 'dir required' });
+              return send(200, readProject(dir));
+            }
+            if (req.url === '/manifest') {
+              const abs = resolve(repo, body.dir, 'manifest.json');
+              const tmp = `${abs}.tmp`;
+              writeFileSync(tmp, body.json, 'utf8');
+              renameSync(tmp, abs);
+              return send(200, { ok: true });
+            }
+            if (req.url === '/copy-image') {
+              const abs = resolve(repo, body.dir, body.dst);
+              mkdirSync(dirname(abs), { recursive: true });
+              copyFileSync(resolve(repo, body.dir, body.src), abs);
+              return send(200, { ok: true });
+            }
+            if (req.url === '/save-as') {
+              mkdirSync(resolve(repo, body.dst, 'images'), { recursive: true });
+              for (const [rel, dataUrl] of Object.entries(body.files as Record<string, string>)) {
+                writeFileSync(resolve(repo, body.dst, rel), Buffer.from(dataUrl.split(',')[1], 'base64'));
+              }
+              const abs = resolve(repo, body.dst, 'manifest.json');
+              writeFileSync(abs, body.json, 'utf8');
+              return send(200, { ok: true, dir: body.dst });
+            }
+            if (req.url === '/dump') {
+              // test support: write a posted data URL to a repo-relative file
+              const abs = resolve(repo, body.path);
+              writeFileSync(abs, Buffer.from(String(body.dataUrl).split(',')[1], 'base64'));
+              return send(200, { ok: true, path: body.path });
+            }
+            send(404, { error: `unknown ${req.url}` });
+          } catch (e) {
+            send(500, { error: e instanceof Error ? e.message : String(e) });
+          }
+        });
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  root,
+  plugins: [devApi()],
+  clearScreen: false,
+  server: { port: 1421, strictPort: true },
+  build: { outDir: resolve(root, '../gui'), emptyOutDir: true },
+});

@@ -90,9 +90,15 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] Native shell: `npm run gui` — a Tauri window that spawns the watch
       server and lives on its URL (`COMPO_PROJECT=<dir>` or an argument picks
       the project). The engine stays TypeScript — the shell is lifecycle only
-- [ ] M1–M6 per the [roadmap](docs/ROADMAP.md): editor shell → selections &
-      painting → adjustments & format v2 → file interchange (PSD) → polish &
-      packaging → agent re-integration
+- [x] M1 editor shell — vite+TS editor (no framework) in the Tauri window:
+      viewport (zoom/pan/space-drag, pixel grid, checkerboard), layers panel
+      (visibility/opacity/blend/reorder/rename/Ctrl+J), Move + Transform
+      (Ctrl+T), undo/redo, PS keymap; browser and CLI renders verified
+      bit-identical (`scripts/pixel-diff.cjs` over `cases/parity-opaque.compo`
+      and the sunset demo — 0 differing bytes)
+- [ ] M2–M6 per the [roadmap](docs/ROADMAP.md): selections & painting →
+      adjustments & format v2 → file interchange (PSD) → polish & packaging →
+      agent re-integration
 
 ## References
 
