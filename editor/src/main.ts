@@ -94,6 +94,7 @@ async function openProject(dir: string): Promise<void> {
   viewport.fit();
   renderChrome();
   pushRecent(dir);
+  pushTab(dir);
 }
 
 function startExternalWatch(): void {
@@ -493,6 +494,7 @@ function wireActions(): ShortcutActions {
       openDirectFilterDialog(doc, selection?.active ? selection.mask : null, () => renderChrome());
     },
     rotateViewReset: () => viewport.resetRotation(),
+    closeActiveTab: () => { if (activeTabDir) void closeTab(activeTabDir); },
     get activeTool() {
       return paint.tool;
     },
@@ -572,6 +574,81 @@ function getRecents(): string[] {
   } catch {
     return [];
   }
+}
+
+// ---- project tabs -------------------------------------------------------
+// A tab remembers an open project; switching auto-saves the current one and
+// reloads the target from disk (the document is the truth — undo stacks are
+// per-view, not carried across switches).
+interface ProjectTab { dir: string }
+let openTabs: ProjectTab[] = [];
+let activeTabDir: string | null = null;
+
+function renderTabs(): void {
+  const host = document.getElementById('project-tabs')!;
+  host.replaceChildren();
+  for (const tab of openTabs) {
+    const el = document.createElement('div');
+    el.className = 'ptab' + (tab.dir === activeTabDir ? ' active' : '');
+    const name = document.createElement('span');
+    name.textContent = tab.dir.split(/[\/]/).pop() ?? tab.dir;
+    el.append(name);
+    const close = document.createElement('span');
+    close.className = 'close';
+    close.textContent = '×';
+    close.title = '关闭标签 (Ctrl+W)';
+    close.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void closeTab(tab.dir);
+    });
+    el.append(close);
+    el.addEventListener('click', () => void switchTab(tab.dir));
+    host.append(el);
+  }
+}
+
+async function switchTab(dir: string): Promise<void> {
+  if (dir === activeTabDir) return;
+  if (doc.dirty) await doc.save().catch(showError);
+  activeTabDir = dir;
+  await openProject(dir).catch(showError);
+}
+
+async function closeTab(dir: string): Promise<void> {
+  const i = openTabs.findIndex((t) => t.dir === dir);
+  if (i < 0) return;
+  if (doc.dirty && dir === activeTabDir) await doc.save().catch(showError);
+  openTabs.splice(i, 1);
+  if (dir === activeTabDir) {
+    const next = openTabs[i] ?? openTabs[i - 1];
+    if (next) {
+      activeTabDir = next.dir;
+      await openProject(next.dir).catch(showError);
+    } else {
+      activeTabDir = null;
+      document.getElementById('start-overlay')!.hidden = false;
+    }
+  }
+  try { localStorage.setItem('compo.tabs', JSON.stringify({ tabs: openTabs.map((t) => t.dir), active: activeTabDir })); } catch { /* best-effort */ }
+  renderTabs();
+}
+
+function pushTab(dir: string): void {
+  if (!openTabs.some((t) => t.dir === dir)) openTabs.push({ dir });
+  activeTabDir = dir;
+  try { localStorage.setItem('compo.tabs', JSON.stringify({ tabs: openTabs.map((t) => t.dir), active: activeTabDir })); } catch { /* best-effort */ }
+  renderTabs();
+}
+
+/** Restores the last session's tabs (PS remembers open documents too). */
+function restoreTabs(): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem('compo.tabs') ?? 'null') as { tabs?: string[]; active?: string } | null;
+    if (saved?.tabs?.length) {
+      openTabs = saved.tabs.map((dir) => ({ dir }));
+      renderTabs();
+    }
+  } catch { /* corrupted store → none */ }
 }
 
 function showError(e: unknown): void {
@@ -1137,6 +1214,7 @@ async function boot(): Promise<void> {
   }
 
   startExternalWatch();
+  restoreTabs();
   try {
     const g = JSON.parse(localStorage.getItem('compo.grid') ?? 'null') as { on?: boolean; spacing?: number } | null;
     if (g?.spacing) viewport.gridSpacing = Math.max(2, Math.min(1024, Math.round(g.spacing)));
@@ -1186,6 +1264,7 @@ async function boot(): Promise<void> {
       get actions() {
         return wireActionsCache;
       },
+      openProject: (dir: string) => openProject(dir),
     };
   }
 }

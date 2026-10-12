@@ -180,3 +180,18 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   resize: none; outline: none; font-family: inherit; overflow: hidden;
   padding: 0; margin: 0; background-clip: padding-box;
 }
+
+/* project tabs (topbar) */
+#project-tabs { display: flex; align-items: stretch; gap: 2px; height: 100%; }
+#project-tabs .ptab {
+  display: flex; align-items: center; gap: 6px;
+  padding: 0 10px; max-width: 180px;
+  color: var(--text-dim); cursor: pointer;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#project-tabs .ptab.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel-2); }
+#project-tabs .ptab .close {
+  color: var(--text-dim); padding: 0 3px; border-radius: 3px;
+}
+#project-tabs .ptab .close:hover { background: var(--line); color: var(--text); }

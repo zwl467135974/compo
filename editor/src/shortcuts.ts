@@ -54,6 +54,7 @@ export interface ShortcutActions {
   autoLevels(): void;
   openDirectFilter(): void;
   rotateViewReset(): void;
+  closeActiveTab(): void;
   get activeTool(): string;
 }
 
@@ -155,6 +156,7 @@ export function wireShortcuts(
       actions.setBlendMode(BLEND_KEYS[e.code]);
       return;
     }
+    if (ctrl && e.key.toLowerCase() === 'w') { e.preventDefault(); actions.closeActiveTab(); return; } // PS/browser habit
     if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
     if (!ctrl && !e.altKey) {

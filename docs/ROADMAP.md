@@ -115,7 +115,11 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   TextSpec), ✅ clone stamp + spot healing, ✅ object/subject select, ✅
   content-aware fill (greedy patch-match), ✅ Camera Raw panel (3 stacked
   adjustment layers), ✅ paint-in-layer-local-space architecture fix (found
-  by e2e on an offset layer). Remaining: multi-tab projects, ✅ multi-layer
+  by e2e on an offset layer). ✅ multi-tab projects (topbar tab strip;
+  switching auto-saves the dirty tab and reloads from disk — the document
+  is the truth; the open-tab set persists in localStorage and restores on
+  launch; Ctrl+W closes; e2e: paint → switch away → switch back, pixels
+  exact). ✅ multi-layer
   transform (panel Ctrl/Shift multi-select; V drags the whole set with one
   snap correction; Ctrl+T free-transforms the union box — per-layer scale
   factors around the shared center, synchronized rotation, one history entry
