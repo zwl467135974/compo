@@ -14,6 +14,7 @@ export interface PanelActions {
   openEffects(): void;
   openAdjustment(layerId: string): void;
   openTextEditor(layerId: string): void;
+  openShapeEditor(layerId: string): void;
   toggleMaskTarget(): void;
   isMaskTarget(): boolean;
 }
@@ -162,6 +163,10 @@ export class LayersPanel {
         }
         if (layer.text) {
           this.actions.openTextEditor(layer.id);
+          return;
+        }
+        if (layer.shape) {
+          this.actions.openShapeEditor(layer.id);
           return;
         }
         this.startRename(name, layer.id);

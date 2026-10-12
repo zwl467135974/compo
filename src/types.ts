@@ -172,6 +172,22 @@ export interface Layer {
   effects?: LayerEffects;
   /** additive: editable text spec (image layers whose pixels are its raster) */
   text?: TextSpec;
+  /** additive: shape-layer metadata — the pixels are a rasterization of this
+   *  spec (geometry in LAYER-LOCAL px), re-rasterized on edit */
+  shape?: LayerShape;
+}
+
+/** Editable shape metadata (additive, any version — text-spec precedent). */
+export interface LayerShape {
+  kind: 'rect' | 'roundrect' | 'ellipse' | 'line';
+  /** geometry in layer-local px — the rasterizer fills inside this */
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  color: [number, number, number];
+  /** roundrect corner radius (local px); default 12 */
+  radius?: number;
 }
 
 /** Alignment guide — optional additive field, session-editable. */

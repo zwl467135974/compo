@@ -106,6 +106,15 @@ An image layer may carry `text`: `{ content, font (CSS family), size (px,
 rasterization of the spec — editing re-rasterizes (the editor's type tool
 writes both). No runs yet (color/font runs are the follow-up).
 
+### Editable shapes (additive, any version)
+
+An image layer may carry `shape`: `{ kind: "rect" | "roundrect" |
+"ellipse" | "line", x0, y0, x1, y1 (layer-LOCAL px), color [r,g,b],
+radius? (roundrect) }`. Like text, the pixels are a rasterization of the
+spec — the shape tool writes both, and re-editing (color / size / corner
+radius) re-rasterizes through the same geometry code. `line` endpoints are
+the local segment; the stroke is 2px thick.
+
 ### Guides (additive, any version)
 
 An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",

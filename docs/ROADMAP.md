@@ -127,6 +127,13 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   metadata, text color/font runs,
   RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
   editability, 10× test thickness.
+- **T4b additions** — ✅ editable shape metadata (additive `shape` field,
+  any version per the text precedent): the shape tool now creates SHAPE
+  LAYERS like PS — pixels rasterized from LayerShape geometry (layer-local),
+  dbl-click re-opens the editor (color/size/corner radius) and
+  re-rasterizes through the SAME geometry code; loader-validates; 2 new
+  node tests (rasterizer geometry + validation); e2e: draw → edit → save
+  → CLI render bit-identical (0 diff).
 - **T4 (2026-10-10 file-by-file re-audit)** — the tiers above were audited
   against the README; a pass over the source tree found smaller features the
   README never lists. Now catalogued (✅ = done in this re-audit push):

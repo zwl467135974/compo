@@ -6,6 +6,7 @@
  */
 import type { Adjustment, Layer, LayerEffects } from '../../src/types.js';
 import { applyAdjustment } from '../../src/adjustments.js';
+import { rasterizeShapePixels } from './tools2d.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 
@@ -483,5 +484,75 @@ export function openColorRangeDialog(doc: DocumentModel, selection: Selection, f
   body.closest('.dialog')!.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
     close();
     onDone();
+  });
+}
+
+/** Shape-layer editor: re-rasterizes the LayerShape metadata into the
+ *  layer's pixels (same geometry code the shape tool draws with). */
+export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
+  const shape = { ...layer.shape!, color: [...layer.shape!.color] as [number, number, number] };
+  const t = layer.transform!;
+  const before = doc.snapshot();
+  const { body, close } = openShell(`形状 — ${shape.kind}`);
+  let color = shape.color;
+
+  colorRow(body, '颜色', hex(color), (v) => (color = toHex(v)));
+  const num = (label: string, value: number, apply: (v: number) => void): void => {
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = `<span>${label}</span>`;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = '1';
+    input.value = String(Math.round(value));
+    input.style.width = '90px';
+    input.addEventListener('input', () => {
+      const v = Number(input.value);
+      if (Number.isFinite(v) && v > 0) apply(v);
+    });
+    row.append(input);
+    body.append(row);
+  };
+  num('宽', t.width ?? 100, (v) => (t.width = Math.round(v)));
+  num('高', t.height ?? 100, (v) => (t.height = Math.round(v)));
+  if (shape.kind === 'roundrect') {
+    slider(body, '圆角半径', 0, 100, shape.radius ?? 12, 1, (v) => (shape.radius = v));
+  }
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '确定后按当前参数重新光栅化该形状图层。';
+  body.append(hint);
+
+  const recommit = async (): Promise<void> => {
+    const w = Math.max(1, Math.round(t.width ?? 100));
+    const h = Math.max(1, Math.round(t.height ?? 100));
+    if (shape.kind !== 'line') {
+      shape.x1 = w;
+      shape.y1 = h;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    rasterizeShapePixels(idata.data, w, h, { ...shape, color });
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    layer.shape = { ...shape, color };
+    await doc.writeLayerPixels(layer.id, cv.toDataURL('image/png'));
+  };
+
+  const dlg = body.closest('.dialog')!;
+  dlg.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    void recommit().then(() => {
+      doc.pushManifestHistory(before, '编辑形状');
+      doc.recompose();
+      close();
+      onClosed();
+    });
+  });
+  dlg.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    doc.manifest = JSON.parse(before);
+    doc.recompose();
+    close();
+    onClosed();
   });
 }

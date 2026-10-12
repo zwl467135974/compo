@@ -7,9 +7,50 @@
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { Stroke } from '../../src/paint/stroke.js';
+import type { LayerShape } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
+
+/** Rasterizes a LayerShape into straight RGBA at the given size — the single
+ *  source of shape geometry: the tool's first draw and the shape-edit dialog's
+ *  re-rasterization both go through here, so they can't drift apart. */
+export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: number, shape: LayerShape): void {
+  const [r, g, b] = shape.color;
+  const { kind, x0, y0, x1, y1 } = shape;
+  const radius = kind === 'roundrect' ? shape.radius ?? 12 : 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const dx = x + 0.5;
+      const dy = y + 0.5;
+      let inside = false;
+      if (kind === 'rect') {
+        inside = dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
+      } else if (kind === 'roundrect') {
+        const rr = Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2);
+        const cx = Math.min(Math.max(dx, x0 + rr), x1 - rr);
+        const cy = Math.min(Math.max(dy, y0 + rr), y1 - rr);
+        inside = (dx - cx) ** 2 + (dy - cy) ** 2 <= rr * rr || (dx >= x0 + rr && dx <= x1 - rr) || (dy >= y0 + rr && dy <= y1 - rr);
+      } else if (kind === 'ellipse') {
+        const nx = (dx - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
+        const ny = (dy - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
+        inside = nx * nx + ny * ny <= 1;
+      } else {
+        // line: 2px thickness around the segment
+        const vx = x1 - x0;
+        const vy = y1 - y0;
+        const l2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((dx - x0) * vx + (dy - y0) * vy) / l2));
+        const cx2 = x0 + vx * t;
+        const cy2 = y0 + vy * t;
+        inside = (dx - cx2) ** 2 + (dy - cy2) ** 2 <= 4;
+      }
+      if (!inside) continue;
+      const i = (y * W + x) * 4;
+      data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+    }
+  }
+}
 
 export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'rotate-view';
 
@@ -301,7 +342,7 @@ export class PaintTools {
     }
 
     if (t === 'gradient' && start) this.paintGradient(start, p);
-    if (t?.startsWith('shape-') && start) this.paintShape(t, start, p, e.shiftKey);
+    if (t?.startsWith('shape-') && start) void this.paintShapeLayer(t, start, p, e.shiftKey);
   }
 
   private applyStale(keys: string[]): void {
@@ -611,57 +652,56 @@ export class PaintTools {
     if (res) this.commitRasterOp(layerId, res, '渐变');
   }
 
-  private paintShape(tool: string, start: { x: number; y: number }, end: { x: number; y: number }, constrain: boolean): void {
-    const layerId = this.doc.activeLayerId;
-    if (!layerId || !this.doc.manifest) return;
-    const W = this.doc.manifest.canvas.width;
-    const H = this.doc.manifest.canvas.height;
-    const sel = this.selection.active ? this.selection.mask : null;
-    const selW = this.selection.width;
-    const kind = tool.slice(6); // rect | ellipse | line
-    const [r, g, b] = this.state.fg;
-
-    let x0 = Math.floor(Math.min(start.x, end.x));
-    let y0 = Math.floor(Math.min(start.y, end.y));
-    let x1 = Math.ceil(Math.max(start.x, end.x));
-    let y1 = Math.ceil(Math.max(start.y, end.y));
+  /** PS shape semantics: a drag creates a SHAPE LAYER — pixels rasterized
+   *  from LayerShape metadata (layer-local geometry), editable by re-opening
+   *  the dialog, exactly like text layers. */
+  private async paintShapeLayer(tool: string, start: { x: number; y: number }, end: { x: number; y: number }, constrain: boolean): Promise<void> {
+    const m = this.doc.manifest;
+    if (!m) return;
+    const kind = tool.slice(6) as LayerShape['kind'];
+    let bx0 = Math.floor(Math.min(start.x, end.x));
+    let by0 = Math.floor(Math.min(start.y, end.y));
+    let bx1 = Math.ceil(Math.max(start.x, end.x));
+    let by1 = Math.ceil(Math.max(start.y, end.y));
     if (constrain && kind !== 'line') {
-      const side = Math.max(x1 - x0, y1 - y0);
-      x1 = x0 + side;
-      y1 = y0 + side;
+      const side = Math.max(bx1 - bx0, by1 - by0);
+      bx1 = bx0 + side;
+      by1 = by0 + side;
     }
-    x0 = Math.max(0, x0); y0 = Math.max(0, y0);
-    x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+    bx0 = Math.max(0, bx0);
+    by0 = Math.max(0, by0);
+    bx1 = Math.min(m.canvas.width, bx1);
+    by1 = Math.min(m.canvas.height, by1);
+    const w = bx1 - bx0;
+    const h = by1 - by0;
+    if (w < 1 || h < 1) return;
 
-    const res = this.forEachDocPixel(layerId, { x0, y0, x1, y1 }, (out, i, _lx, _ly, dx, dy) => {
-      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
-      let inside = false;
-      if (kind === 'rect') inside = true;
-      else if (kind === 'roundrect') {
-        // rounded rect via corner exclusion: distance to corner centers
-        const rr = Math.min(12, (x1 - x0) / 2, (y1 - y0) / 2);
-        const cx = Math.min(Math.max(dx, x0 + rr), x1 - rr);
-        const cy = Math.min(Math.max(dy, y0 + rr), y1 - rr);
-        inside = (dx - cx) ** 2 + (dy - cy) ** 2 <= rr * rr || (dx >= x0 + rr && dx <= x1 - rr) || (dy >= y0 + rr && dy <= y1 - rr);
-      } else if (kind === 'ellipse') {
-        const nx = (dx - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
-        const ny = (dy - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
-        inside = nx * nx + ny * ny <= 1;
-      } else {
-        // line thickness 2px around the segment
-        const ax = start.x, ay = start.y, bx2 = end.x, by2 = end.y;
-        const vx = bx2 - ax, vy = by2 - ay;
-        const l2 = vx * vx + vy * vy || 1;
-        const tproj = Math.max(0, Math.min(1, ((dx - ax) * vx + (dy - ay) * vy) / l2));
-        const cx2 = ax + vx * tproj;
-        const cy2 = ay + vy * tproj;
-        inside = (dx - cx2) ** 2 + (dy - cy2) ** 2 <= 4;
-      }
-      if (!inside) return false;
-      out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
-      return true;
+    const shape: LayerShape = kind === 'line'
+      ? { kind, x0: start.x - bx0, y0: start.y - by0, x1: end.x - bx0, y1: end.y - by0, color: this.state.fg }
+      : { kind, x0: 0, y0: 0, x1: w, y1: h, color: this.state.fg, ...(kind === 'roundrect' ? { radius: 12 } : {}) };
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    rasterizeShapePixels(idata.data, w, h, shape);
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    const dataUrl = cv.toDataURL('image/png');
+
+    const dir = await this.doc.backendDir();
+    if (!dir) return;
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-s`).slice(0, 8);
+    const rel = `images/${id}.png`;
+    await this.doc.backendWriteImage(rel, dataUrl);
+    this.doc.attachAsset(rel, dataUrl);
+    const before = this.doc.snapshot();
+    m.layers.push({
+      id, name: `形状 — ${kind}`, kind: 'image', imageFile: rel,
+      transform: { x: bx0, y: by0, width: w, height: h },
+      shape,
     });
-    if (res) this.commitRasterOp(layerId, res, '形状');
+    this.doc.pushManifestHistory(before, '新建形状');
+    this.doc.activeLayerId = id;
+    this.doc.recompose();
   }
 
   private selectionChanged(): void {

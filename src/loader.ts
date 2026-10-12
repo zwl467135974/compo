@@ -342,6 +342,23 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         }
       }
       if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues);
+      if (layer.shape !== undefined) {
+        const s = layer.shape as Record<string, unknown>;
+        if (s.kind !== 'rect' && s.kind !== 'roundrect' && s.kind !== 'ellipse' && s.kind !== 'line') {
+          issues.push(`${label}: shape.kind must be rect | roundrect | ellipse | line`);
+        } else {
+          for (const k of ['x0', 'y0', 'x1', 'y1'] as const) {
+            if (!Number.isFinite(s[k])) issues.push(`${label}: shape.${k} must be finite`);
+          }
+          const col = s.color as unknown;
+          if (!Array.isArray(col) || col.length !== 3 || col.some((v) => !Number.isFinite(v) || v < 0 || v > 255)) {
+            issues.push(`${label}: shape.color must be [r,g,b] in 0..255`);
+          }
+          if (s.radius !== undefined && (typeof s.radius !== 'number' || !Number.isFinite(s.radius) || s.radius < 0)) {
+            issues.push(`${label}: shape.radius must be >= 0`);
+          }
+        }
+      }
     });
 
     // clipTo targets must exist, be non-group, and chains must stay short

@@ -105,6 +105,13 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 color [r,g,b], align, boxW?, boxH? }`。像素是该规格的光栅化——编辑即重栅
 （编辑器文字工具两者同写）。暂无着色/字体 run（后续项）。
 
+### 可编辑形状（加法字段，不限版本）
+
+图像图层可携带 `shape`：`{ kind: "rect" | "roundrect" | "ellipse" |
+"line", x0, y0, x1, y1（图层本地像素）, color [r,g,b], radius?（圆角） }`。
+与文本同理，像素是该规格的光栅化——形状工具两者同写，再编辑（颜色/尺寸/
+圆角半径）经同一几何代码重光栅化。`line` 的端点是本地线段，线宽 2px。
+
 ### 参考线（加法字段，不限版本）
 
 可选的顶层 `guides` 数组：`{ id, axis: "horizontal" | "vertical", position }`

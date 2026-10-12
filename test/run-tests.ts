@@ -1023,6 +1023,55 @@ await test('stroke: coverage integrates density (LUT) monotonically', () => {
   assert.ok(c1 > 0.5 && c2 > c1 && c2 <= 1, `monotone saturation (c1=${c1.toFixed(3)}, c2=${c2.toFixed(3)})`);
 });
 
+// ---------------------------------------------------- shape metadata
+import { rasterizeShapePixels } from '../editor/src/tools2d.js';
+import type { LayerShape } from '../src/types.js';
+
+await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => {
+  const W = 40, H = 40;
+  const draw = (shape: LayerShape): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    rasterizeShapePixels(d, W, H, shape);
+    return d;
+  };
+  const at = (d: Uint8ClampedArray, x: number, y: number): number => d[(y * W + x) * 4 + 3];
+  const red: [number, number, number] = [255, 0, 0];
+  const rect = draw({ kind: 'rect', x0: 0, y0: 0, x1: 20, y1: 20, color: red });
+  assert.equal(at(rect, 10, 10), 255, 'rect interior filled');
+  assert.equal(at(rect, 30, 30), 0, 'rect exterior blank');
+  assert.equal(rect[0], 255, 'rect color r');
+  const rr = draw({ kind: 'roundrect', x0: 0, y0: 0, x1: 40, y1: 40, color: red, radius: 12 });
+  assert.equal(at(rr, 20, 20), 255, 'roundrect center filled');
+  assert.equal(at(rr, 1, 1), 0, 'roundrect corner cut');
+  const ell = draw({ kind: 'ellipse', x0: 0, y0: 0, x1: 40, y1: 40, color: red });
+  assert.equal(at(ell, 20, 20), 255, 'ellipse center filled');
+  assert.equal(at(ell, 0, 0), 0, 'ellipse corner outside');
+  const line = draw({ kind: 'line', x0: 0, y0: 20, x1: 40, y1: 20, color: red });
+  assert.equal(at(line, 20, 20), 255, 'line body filled');
+  assert.equal(at(line, 20, 10), 0, 'off the line blank');
+});
+
+await test('shapes: loader validates kind/color/radius', async () => {
+  // a shape layer still carries its rasterized PNG — provide one on disk
+  await solidPng(root, 'images/shp-px.png', 32, 32, [255, 0, 0, 255]);
+  const good = (shape: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 's', kind: 'image', imageFile: 'images/shp-px.png', shape: shape as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.ok(good({ kind: 'rect', x0: 0, y0: 0, x1: 8, y1: 8, color: [10, 20, 30] }), 'valid shape passes');
+  assert.ok(!good({ kind: 'triangle', x0: 0, y0: 0, x1: 8, y1: 8, color: [10, 20, 30] }), 'bad kind rejected');
+  assert.ok(!good({ kind: 'rect', x0: 0, y0: 0, x1: 8, y1: 8, color: [10, 20] }), 'short color rejected');
+  assert.ok(!good({ kind: 'roundrect', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], radius: -1 }), 'negative radius rejected');
+});
+
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

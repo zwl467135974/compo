@@ -11,7 +11,7 @@ import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
-import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog } from './dialogs.js';
+import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
 import type { Layer } from '../../src/types.js';
@@ -914,6 +914,10 @@ async function boot(): Promise<void> {
           const t = layer.transform;
           textTool.open(t?.x ?? 32, t?.y ?? 32, layerId);
         }
+      },
+      openShapeEditor: (layerId) => {
+        const layer = doc.layers.find((l) => l.id === layerId);
+        if (layer?.shape) openShapeDialog(doc, layer, () => renderChrome());
       },
       openAdjustment: (layerId) => {
         const layer = doc.layers.find((l) => l.id === layerId);
