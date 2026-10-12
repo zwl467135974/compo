@@ -17,6 +17,7 @@ import { startWatch } from '../src/watch.js';
 import { RasterStore, TILE } from '../src/paint/tiles.js';
 import { Stroke, coverage } from '../src/paint/stroke.js';
 import type { Layer, Manifest } from '../src/types.js';
+import { patchFill } from '../editor/src/patchfill.js';
 
 const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
 let passed = 0, failed = 0;
@@ -1458,6 +1459,102 @@ await test('distort: folded (non-convex) shape warps as two triangles', () => {
   // the bowtie sliver spans 34 of the 256 bound pixels; every triangle-interior
   // point must map inside the source (alpha 255), everything else stays empty
   assert.ok(solid >= 30 && solid <= 38, `folded warp covers the sliver (${solid}/256)`);
+});
+
+// --- content-aware fill (multi-scale PatchMatch, patchfill.ts) ---
+
+await test('patch fill: hole in a gradient closes to the local gradient', () => {
+  const W = 96, H = 64;
+  const px = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      px[i] = Math.round(40 * t);
+      px[i + 1] = Math.round(160 * t);
+      px[i + 2] = Math.round(255 - 200 * t);
+      px[i + 3] = 255;
+    }
+  }
+  const hole = new Uint8Array(W * H);
+  for (let y = 20; y < 40; y++) for (let x = 40; x < 64; x++) hole[y * W + x] = 255;
+  const before = new Uint8ClampedArray(px);
+  assert.equal(patchFill(px, W, H, hole), true);
+  for (let p = 0; p < W * H; p++) {
+    if (hole[p]) continue;
+    const i = p * 4;
+    assert.equal(px[i], before[i], 'outside the hole nothing changes');
+    assert.equal(px[i + 1], before[i + 1], 'outside the hole nothing changes');
+    assert.equal(px[i + 2], before[i + 2], 'outside the hole nothing changes');
+    assert.equal(px[i + 3], before[i + 3], 'outside the hole nothing changes');
+  }
+  // hole center should land near the gradient value at its x
+  const i = (30 * W + 52) * 4;
+  const t = 52 / (W - 1);
+  assert.ok(approx(px[i], 40 * t, 22), `red ≈ ${Math.round(40 * t)}, got ${px[i]}`);
+  assert.ok(approx(px[i + 1], 160 * t, 22), `green ≈ ${Math.round(160 * t)}, got ${px[i + 1]}`);
+  assert.ok(approx(px[i + 2], 255 - 200 * t, 22), `blue ≈ ${Math.round(255 - 200 * t)}, got ${px[i + 2]}`);
+  assert.equal(px[i + 3], 255, 'filled pixels are opaque');
+});
+
+await test('patch fill: busy texture is not flattened', () => {
+  const W = 96, H = 96;
+  const px = new Uint8ClampedArray(W * H * 4);
+  // plaid with two incommensurate periods — no translation matches it everywhere
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const hStripe = (x % 16) < 8 ? 60 : 0;
+      const vStripe = (y % 24) < 12 ? 60 : 0;
+      px[i] = 110 + hStripe + vStripe;
+      px[i + 1] = 110 + hStripe + vStripe;
+      px[i + 2] = 130 + hStripe + vStripe;
+      px[i + 3] = 255;
+    }
+  }
+  const hole = new Uint8Array(W * H);
+  for (let y = 32; y < 60; y++) for (let x = 36; x < 62; x++) hole[y * W + x] = 255;
+  assert.equal(patchFill(px, W, H, hole), true);
+  // luma spread inside the hole: a flat fill (the greedy version's failure) has ~0
+  let min = 255, max = 0;
+  for (let y = 34; y < 58; y++) {
+    for (let x = 38; x < 60; x++) {
+      const i = (y * W + x) * 4;
+      const l = 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+      min = Math.min(min, l);
+      max = Math.max(max, l);
+    }
+  }
+  assert.ok(max - min > 40, `texture contrast survives (luma spread ${Math.round(max - min)})`);
+});
+
+await test('patch fill: deterministic in the seed, refuses an all-hole image', () => {
+  const W = 64, H = 48;
+  const mk = (): { px: Uint8ClampedArray; hole: Uint8Array } => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    let s = 12345;
+    const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] = 80 + Math.round(60 * rnd());
+      px[i + 1] = 90 + Math.round(60 * rnd());
+      px[i + 2] = 100 + Math.round(60 * rnd());
+      px[i + 3] = 255;
+    }
+    const hole = new Uint8Array(W * H);
+    for (let y = 12; y < 36; y++) for (let x = 24; x < 44; x++) hole[y * W + x] = 255;
+    return { px, hole };
+  };
+  const a = mk();
+  const b = mk();
+  assert.equal(patchFill(a.px, W, H, a.hole, 42), true);
+  patchFill(b.px, W, H, b.hole, 42);
+  assert.deepEqual(Buffer.from(a.px), Buffer.from(b.px), 'same seed → identical bytes');
+  // every pixel masked → no sources anywhere → refuse without touching pixels
+  const c = mk();
+  const allHole = new Uint8Array(W * H).fill(255);
+  const before = new Uint8ClampedArray(c.px);
+  assert.equal(patchFill(c.px, W, H, allHole), false);
+  assert.deepEqual(Buffer.from(c.px), Buffer.from(before), 'refused fill changes nothing');
 });
 
 // ----------------------------------------------------------------

@@ -428,12 +428,16 @@ function wireActions(): ShortcutActions {
       // the fill kernel runs in LOCAL space with a local-space target mask
       const mask = paint.localSelectionFor(layerId, store);
       if (!mask) return;
+      let ok = true;
       doc.applyPixelsToLayer(
         layerId,
         '内容感知填充',
-        (data, w, h) => contentAwareFill(data, w, h, mask),
+        (data, w, h) => {
+          ok = contentAwareFill(data, w, h, mask);
+        },
         null, // mask already gates the kernel; skip the doc-space strength gate
       );
+      if (!ok) showError(new Error('选区外没有可用的不透明像素——请缩小选区，或在周围保留一些图像。'));
     },
     openCanvasSize: () => promptSize('画布大小', (w, h) => doc.resizeCanvas(w, h, 0.5, 0.5)),
     openImageSize: () => promptSize('图像大小', (w, h) => void doc.resizeImage(w, h).catch(showError)),

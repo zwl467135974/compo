@@ -113,7 +113,11 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   scanlines/tonal filters, remappable keymap UI.
 - **T3 in progress** — ✅ type tool (rasterize-on-commit + re-edit, additive
   TextSpec), ✅ clone stamp + spot healing, ✅ object/subject select, ✅
-  content-aware fill (greedy patch-match), ✅ Camera Raw panel (3 stacked
+  content-aware fill (multi-scale PatchMatch — a TS port of Compositor's
+  PatchPixels.c: 7×7 patches on color+texture, coarse-to-fine pyramid,
+  match voting, membrane-solved color adaptation; gradients close
+  essentially exact, busy texture keeps its contrast, ~0.6 s for a
+  160×120 hole in 1200×900), ✅ Camera Raw panel (3 stacked
   adjustment layers), ✅ paint-in-layer-local-space architecture fix (found
   by e2e on an offset layer). ✅ multi-tab projects (topbar tab strip;
   switching auto-saves the dirty tab and reloads from disk — the document
@@ -251,8 +255,9 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
 
 Compositor is ~200 Swift files and ~100 test suites of native code. All six
 milestones above are now implemented on the shared TS engine — the remaining
-horizon is depth, not structure: content-aware fill quality, more effect
-fidelity, and real-world burn-in. Cross-target parity no longer needs a CPU
+horizon is depth, not structure: more effect fidelity and real-world burn-in
+(content-aware fill is now multi-scale PatchMatch, at Compositor's own
+quality). Cross-target parity no longer needs a CPU
 compositor: mask math is exact everywhere; the only residue is ±1/255 inside
 resampling kernels themselves (GPU vs Skia), which no CPU compositor would
 remove without also reimplementing resampling.

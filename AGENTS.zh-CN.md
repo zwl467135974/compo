@@ -34,8 +34,8 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 
 - **本地参考**：首要参考源码（robbietilton/Compositor，MIT）的完整副本在
   `D:\work\Compositor-ref`（本仓库之外）。自行设计 Photoshop 对齐行为前
-  先查它——其算法、UX 与命名即可执行规范（PSB 字段宽度与四角 DistortWarp
-  均出自它）。
+  先查它——其算法、UX 与命名即可执行规范（PSB 字段宽度、四角 DistortWarp、
+  `editor/src/patchfill.ts` 的多尺度 PatchMatch 填充均出自它）。
 - 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。typecheck 同时覆盖
   `src/`（Node）与 `editor/`（DOM）——两边都要绿。
 - 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API

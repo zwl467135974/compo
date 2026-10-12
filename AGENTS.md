@@ -39,7 +39,8 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   (robbietilton/Compositor, MIT) lives at `D:\work\Compositor-ref` (outside
   this repo). Consult it BEFORE hand-designing Photoshop-parity behavior —
   its algorithms, UX and naming are the executable spec (the PSB field
-  widths and the four-corner DistortWarp both came from it).
+  widths, the four-corner DistortWarp and the multi-scale PatchMatch fill
+  in `editor/src/patchfill.ts` all came from it).
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only
