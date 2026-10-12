@@ -195,10 +195,10 @@ function wireCanvas(): void {
       }
       return;
     }
-    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
+    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
-      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge') viewport.draw();
+      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp') viewport.draw();
       return;
     }
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
@@ -304,7 +304,7 @@ function drawOverlays(): void {
     }
 
     // brush cursor circle (paint-family tools)
-    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge')) {
+    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge' || ov.tool === 'warp')) {
       const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.beginPath();
@@ -1040,6 +1040,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
+    { label: '液化（向前变形笔刷）', run: () => actions.setPixelTool('warp') },
     { label: '旋转视图 (R 拖动 · Esc 复位)', run: () => actions.setPixelTool('rotate-view') },
     { label: '视图旋转复位', run: actions.rotateViewReset },
     { label: '成组 (Ctrl+G)', run: actions.groupLayers },

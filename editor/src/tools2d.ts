@@ -52,7 +52,7 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
   }
 }
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'rotate-view';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'rotate-view';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -80,7 +80,7 @@ interface ActiveStroke {
 /** Convolution-stroke state (blur brush / smudge): tiles mutate per stamp,
  *  display mirrors the store, history is captured manually per stroke. */
 interface ActiveConvolution {
-  kind: 'blur' | 'smudge';
+  kind: 'blur' | 'smudge' | 'warp';
   layerId: string;
   last: { x: number; y: number } | null;
   spacing: number;
@@ -178,7 +178,7 @@ export class PaintTools {
       return true;
     }
 
-    if (t === 'blur' || t === 'smudge') {
+    if (t === 'blur' || t === 'smudge' || t === 'warp') {
       const layerId = this.doc.activeLayerId;
       const store = layerId ? this.doc.getRaster(layerId) : null;
       if (!layerId || !store) return false;
@@ -265,7 +265,7 @@ export class PaintTools {
       this.lassoPoints.push(p);
       return;
     }
-    if ((t === 'blur' || t === 'smudge') && this.conv && e.buttons === 1) {
+    if ((t === 'blur' || t === 'smudge' || t === 'warp') && this.conv && e.buttons === 1) {
       const mapped = this.doc.docToLocal(this.conv.layerId, p.x, p.y);
       if (!mapped) return;
       // walk from the last stamp to the pointer in fixed spacing steps so
@@ -305,7 +305,7 @@ export class PaintTools {
       return;
     }
 
-    if ((t === 'blur' || t === 'smudge') && this.conv) {
+    if ((t === 'blur' || t === 'smudge' || t === 'warp') && this.conv) {
       const conv = this.conv;
       this.conv = null;
       this.doc.endStrokeVisual(conv.layerId, 'pixels');
@@ -313,7 +313,7 @@ export class PaintTools {
         const after = new Map<string, Uint8ClampedArray>();
         const store = this.doc.getRaster(conv.layerId)!;
         for (const key of conv.touched) after.set(key, store.tiles.get(key)!);
-        this.doc.pushPaintHistory(conv.layerId, conv.kind === 'blur' ? '模糊画笔' : '涂抹', conv.before, after, [...conv.touched]);
+        this.doc.pushPaintHistory(conv.layerId, conv.kind === 'blur' ? '模糊画笔' : conv.kind === 'warp' ? '液化' : '涂抹', conv.before, after, [...conv.touched]);
       }
       return;
     }
@@ -433,6 +433,69 @@ export class PaintTools {
       }
     }
 
+    if (conv.kind === 'warp') {
+      // forward warp (PS 液化/向前变形): pixels inside the brush move along
+      // the drag delta, weighted by the radial falloff. Backward-mapped with
+      // bilinear sampling so the result has no holes.
+      const dx = lx - (conv.last ? conv.last.x : lx);
+      const dy = ly - (conv.last ? conv.last.y : ly);
+      if (conv.last && (Math.abs(dx) > 1e-3 || Math.abs(dy) > 1e-3)) {
+        const m = Math.ceil(Math.hypot(dx, dy)) + 1;
+        const mx0 = Math.max(0, Math.floor(lx - r - m));
+        const my0 = Math.max(0, Math.floor(ly - r - m));
+        const mx1 = Math.min(store.width, Math.ceil(lx + r + m));
+        const my1 = Math.min(store.height, Math.ceil(ly + r + m));
+        const mw = mx1 - mx0;
+        const mh = my1 - my0;
+        if (mw > 0 && mh > 0) {
+          const buf = new Float32Array(mw * mh * 4);
+          for (let y = 0; y < mh; y++) {
+            for (let x = 0; x < mw; x++) {
+              const tile = store.tiles.get(tileKey(((mx0 + x) / TILE) | 0, ((my0 + y) / TILE) | 0));
+              const i = (y * mw + x) * 4;
+              if (!tile) continue;
+              const ti = (((my0 + y) % TILE) * TILE + ((mx0 + x) % TILE)) * 4;
+              buf[i] = tile[ti]; buf[i + 1] = tile[ti + 1]; buf[i + 2] = tile[ti + 2]; buf[i + 3] = tile[ti + 3];
+            }
+          }
+          const out = buf.slice();
+          const sample = (px: number, py: number, i: number): void => {
+            const cx = Math.min(mw - 1, Math.max(0, px - mx0));
+            const cy = Math.min(mh - 1, Math.max(0, py - my0));
+            const x0i = Math.floor(cx);
+            const y0i = Math.floor(cy);
+            const x1i = Math.min(mw - 1, x0i + 1);
+            const y1i = Math.min(mh - 1, y0i + 1);
+            const fx = cx - x0i;
+            const fy = cy - y0i;
+            for (let ch = 0; ch < 4; ch++) {
+              const a00 = buf[(y0i * mw + x0i) * 4 + ch];
+              const a10 = buf[(y0i * mw + x1i) * 4 + ch];
+              const a01 = buf[(y1i * mw + x0i) * 4 + ch];
+              const a11 = buf[(y1i * mw + x1i) * 4 + ch];
+              out[i + ch] = (a00 * (1 - fx) + a10 * fx) * (1 - fy) + (a01 * (1 - fx) + a11 * fx) * fy;
+            }
+          };
+          for (let y = Math.max(0, Math.ceil(ly - r)); y < Math.min(store.height, Math.ceil(ly + r)); y++) {
+            for (let x = Math.max(0, Math.ceil(lx - r)); x < Math.min(store.width, Math.ceil(lx + r)); x++) {
+              const fx = x + 0.5 - lx;
+              const fy = y + 0.5 - ly;
+              const dist = Math.hypot(fx, fy);
+              if (dist >= r) continue;
+              const falloff = Math.pow(Math.cos((dist / r) * (Math.PI / 2)), 1.5) * conv.strength;
+              const sel = conv.selLocal ? conv.selLocal[y * store.width + x] / 255 : 1;
+              if (sel <= 0) continue;
+              // out is laid out as the (mw×mh) region, not the store grid
+              const i = ((y - my0) * mw + (x - mx0)) * 4;
+              sample(x + 0.5 - dx * falloff * sel, y + 0.5 - dy * falloff * sel, i);
+            }
+          }
+          this.writeRegionDirect(store, p, conv, mx0, my0, mw, mh, out);
+        }
+      }
+      conv.last = { x: lx, y: ly };
+      return;
+    }
     if (conv.kind === 'blur') {
       // 3 passes of separable box blur ≈ gaussian (same trick as adjustments)
       const radius = Math.max(1, Math.round(r * 0.35));
@@ -488,6 +551,39 @@ export class PaintTools {
       this.convWriteBack(store, p, conv, x0, y0, w, h, tip, buf, lx, ly, r);
     }
     conv.last = { x: lx, y: ly };
+  }
+
+  /** Direct (unmixed) write-back for warp stamps: falloff already lives in
+   *  the displacement; display + history capture are shared with blur/smudge. */
+  private writeRegionDirect(
+    store: RasterStore,
+    p: { dirtyTiles: Set<string> },
+    conv: ActiveConvolution,
+    x0: number, y0: number, w: number, h: number,
+    src: Float32Array,
+  ): void {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        const tx = ((x0 + x) / TILE) | 0;
+        const ty = ((y0 + y) / TILE) | 0;
+        const key = tileKey(tx, ty);
+        let tile = store.tiles.get(key);
+        if (!tile) {
+          tile = new Uint8ClampedArray(TILE * TILE * 4);
+          store.tiles.set(key, tile);
+        }
+        if (!conv.before.has(key)) conv.before.set(key, tile.slice());
+        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
+        for (let ch = 0; ch < 4; ch++) tile[ti + ch] = src[i + ch];
+        conv.touched.add(key);
+        p.dirtyTiles.add(key);
+      }
+    }
+    const display = new Map<string, Uint8ClampedArray>();
+    for (const key of conv.touched) display.set(key, store.tiles.get(key)!);
+    this.doc.live.invalidateLayer(conv.layerId);
+    this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
   }
 
   /** Shared write-back for convolution stamps with before-capture. */
