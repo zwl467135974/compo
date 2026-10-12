@@ -1072,6 +1072,28 @@ await test('shapes: loader validates kind/color/radius', async () => {
   assert.ok(!good({ kind: 'roundrect', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], radius: -1 }), 'negative radius rejected');
 });
 
+await test('text runs: concatenation must equal content; valid runs pass', async () => {
+  await solidPng(root, 'images/tx-px.png', 32, 32, [0, 0, 0, 255]);
+  const textOf = (text: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 't', kind: 'image', imageFile: 'images/tx-px.png', text: text as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const base = { font: 'sans', size: 24, color: [0, 0, 0], align: 'left' as const };
+  assert.ok(textOf({ ...base, content: 'ab', runs: [{ text: 'a', color: [255, 0, 0] }, { text: 'b' }] }), 'aligned runs pass');
+  assert.ok(!textOf({ ...base, content: 'ab', runs: [{ text: 'a' }] }), 'short concatenation rejected');
+  assert.ok(!textOf({ ...base, content: 'ab', runs: [{ text: 'a', color: [255, 0, 0] }, { text: 'bx' }] }), 'long concatenation rejected');
+  assert.ok(!textOf({ ...base, content: 'ab', runs: [{ text: 'ab', size: 5000 }] }), 'run size out of range rejected');
+  assert.ok(!textOf({ ...base, content: 'ab', font: '' }), 'empty font rejected');
+});
+
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

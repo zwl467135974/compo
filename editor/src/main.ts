@@ -11,7 +11,7 @@ import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
-import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog } from './dialogs.js';
+import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
 import type { Layer } from '../../src/types.js';
@@ -815,6 +815,10 @@ function paletteCommands(): PaletteCommand[] {
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
     { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },
     { label: '色彩范围…（按前景色）', run: () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()) },
+    { label: '文字：按行着色…', run: () => {
+      const layer = doc.activeLayer();
+      if (layer?.text) openTextRunsDialog(doc, layer, () => renderChrome());
+    } },
     { label: '直接滤镜…（烘进像素）', run: actions.openDirectFilter },
     { label: '自动色阶 (Ctrl+Shift+L)', run: actions.autoLevels },
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },

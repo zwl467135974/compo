@@ -102,9 +102,16 @@ the buffer dimensions and use a deterministic 3-pass box approximation.
 ### Editable text (additive, any version)
 
 An image layer may carry `text`: `{ content, font (CSS family), size (px,
-1..1000), color [r,g,b], align, boxW?, boxH? }`. The pixels are a
-rasterization of the spec — editing re-rasterizes (the editor's type tool
-writes both). No runs yet (color/font runs are the follow-up).
+1..1000), color [r,g,b], align, boxW?, boxH?, runs?, originX?, originY? }`.
+The pixels are a rasterization of the spec — editing re-rasterizes (the
+editor's type tool writes both). `runs` is an array of styled segments
+`{ text, color?, font?, size? }` whose concatenation must equal `content`
+(validated); omitted fields inherit the spec level. The editor edits runs
+at line granularity (per-line color dialog); the format itself accepts any
+segmentation, so agents can write arbitrary styled text via ops/JSON.
+Readers without run support degrade to the spec-level style. `originX/Y`
+record where the block starts so re-editing re-rasterizes at the same
+spot.
 
 ### Editable shapes (additive, any version)
 

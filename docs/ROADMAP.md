@@ -126,7 +126,12 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   the editor bump the version automatically; 4 new tests), editable shape
   metadata, text color/font runs,
   RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
-  editability, 10× test thickness.
+  editability, 10× test thickness. ✅ text runs landed separately (T4c):
+  additive `TextSpec.runs` (any segmentation in the format; the editor
+  edits per-line colors via the palette dialog) + `originX/Y` so re-editing
+  re-rasterizes in place (also fixed the re-edit-jumps-to-0,0 bug);
+  loader now validates text specs at all (content/font/size/color + runs
+  concatenation); e2e: two-tone text layer, CLI render bit-identical.
 - **T4b additions** — ✅ editable shape metadata (additive `shape` field,
   any version per the text precedent): the shape tool now creates SHAPE
   LAYERS like PS — pixels rasterized from LayerShape geometry (layer-local),

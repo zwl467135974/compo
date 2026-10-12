@@ -89,6 +89,22 @@ export interface TextSpec {
   /** paragraph box in document px (wraps); omitted = wrap at canvas edge */
   boxW?: number;
   boxH?: number;
+  /** styled segments; concatenated they must equal `content`. Omitted fields
+   *  inherit the spec-level value. Pixels are the rasterization — readers
+   *  without run support degrade to the spec-level style. */
+  runs?: TextRun[];
+  /** where the text block starts (doc px); written on commit so re-editing
+   *  re-rasterizes at the same spot */
+  originX?: number;
+  originY?: number;
+}
+
+/** One styled text segment (additive, any version). */
+export interface TextRun {
+  text: string;
+  color?: [number, number, number];
+  font?: string;
+  size?: number;
 }
 
 /** Per-layer effects (v2, additive metadata). Each is independent and optional;

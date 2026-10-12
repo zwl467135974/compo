@@ -102,8 +102,12 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 ### 可编辑文本（加法字段，不限版本）
 
 图像图层可携带 `text`：`{ content, font（CSS 字体）, size（像素，1..1000）,
-color [r,g,b], align, boxW?, boxH? }`。像素是该规格的光栅化——编辑即重栅
-（编辑器文字工具两者同写）。暂无着色/字体 run（后续项）。
+color [r,g,b], align, boxW?, boxH?, runs?, originX?, originY? }`。像素是该
+规格的光栅化——编辑即重栅（编辑器文字工具两者同写）。`runs` 是带样式分段的
+数组 `{ text, color?, font?, size? }`，其拼接必须等于 `content`（会校验）；
+省略字段继承规格级取值。编辑器按行粒度编辑（逐行着色对话框）；格式本身接
+受任意分段，agent 可经 ops/JSON 写入任意样式文本。不支持 run 的读取器降级
+为规格级统一样式。`originX/Y` 记录文本块起点，保证再编辑时原地重光栅化。
 
 ### 可编辑形状（加法字段，不限版本）
 

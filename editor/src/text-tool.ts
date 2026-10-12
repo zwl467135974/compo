@@ -5,9 +5,110 @@
  * for re-editing), Esc cancels. Re-edit: double-click a text layer's row.
  * Rasterization happens once at commit — the engine just renders a PNG.
  */
-import type { TextSpec } from '../../src/types.js';
+import type { TextRun, TextSpec } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
+
+/** Resolved per-line style: run values falling back to the spec level. */
+export interface LineStyle {
+  color: [number, number, number];
+  font: string;
+  size: number;
+}
+
+/** Re-aligns a spec's runs to edited content, line by line: each new line
+ *  inherits the style of the old run covering the same line index's first
+ *  character; new lines fall back to `fallback`. Returns line-level runs. */
+export function alignRunsToContent(
+  old: TextSpec,
+  content: string,
+  fallback: [number, number, number],
+): TextRun[] {
+  const oldLines = old.content.split('\n');
+  const lineStart: number[] = [];
+  let acc = 0;
+  for (const l of oldLines) {
+    lineStart.push(acc);
+    acc += l.length + 1; // +1 newline
+  }
+  const runAt = (charIdx: number): TextRun | undefined => {
+    let idx = 0;
+    for (const run of old.runs ?? []) {
+      if (charIdx >= idx && charIdx < idx + run.text.length) return run;
+      idx += run.text.length;
+    }
+    return undefined;
+  };
+  return content.split('\n').map((line, i) => {
+    const run = i < oldLines.length ? runAt(lineStart[i]) : undefined;
+    return { text: line + (i < content.split('\n').length - 1 ? '\n' : ''), color: run?.color ?? fallback };
+  });
+}
+
+/** Shared text rasterizer — the type tool's live preview, its commit, and the
+ *  runs dialog's re-rasterization all draw through here. Lines wrap greedily
+ *  at the canvas edge; every display line carries its source line's style. */
+export function rasterizeTextToCanvas(
+  spec: TextSpec,
+  W: number,
+  H: number,
+  origin?: { x: number; y: number },
+): HTMLCanvasElement {
+  const ox = origin?.x ?? spec.originX ?? 32;
+  const oy = origin?.y ?? spec.originY ?? 32;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d')!;
+  ctx.textBaseline = 'top';
+  const styleOf = (lineIdx: number): LineStyle => {
+    const specStyle = { color: spec.color, font: spec.font, size: spec.size };
+    if (!spec.runs) return specStyle;
+    // find the run covering this line's first character in the content
+    const lines = spec.content.split('\n');
+    let charIdx = 0;
+    for (let i = 0; i < lineIdx; i++) charIdx += lines[i].length + 1;
+    let idx = 0;
+    for (const run of spec.runs) {
+      if (charIdx >= idx && charIdx < idx + run.text.length) {
+        return {
+          color: run.color ?? spec.color,
+          font: run.font ?? spec.font,
+          size: run.size ?? spec.size,
+        };
+      }
+      idx += run.text.length;
+    }
+    return specStyle;
+  };
+  const lines = spec.content.split('\n');
+  let y = oy;
+  for (let i = 0; i < lines.length; i++) {
+    const st = styleOf(i);
+    ctx.fillStyle = `rgb(${st.color.join(',')})`;
+    ctx.font = `${st.size}px ${st.font}`;
+    const maxW = W - ox;
+    let line = '';
+    const emit = (text: string): void => {
+      if (text) ctx.fillText(text, ox, y);
+      y += st.size * 1.25;
+    };
+    if (!lines[i]) {
+      emit('');
+      continue;
+    }
+    for (const ch of lines[i]) {
+      if (ctx.measureText(line + ch).width > maxW && line) {
+        emit(line);
+        line = ch;
+      } else {
+        line += ch;
+      }
+    }
+    emit(line);
+  }
+  return cv;
+}
 
 export class TextTool {
   active = false;
@@ -34,6 +135,15 @@ export class TextTool {
     this.close(false);
     this.active = true;
     this.editingLayerId = editingLayerId;
+    // re-editing opens at the committed origin, not the layer's transform
+    // origin (text layers are canvas-sized; the text itself sits at origin)
+    if (editingLayerId) {
+      const prev = this.doc.layers.find((l) => l.id === editingLayerId)?.text;
+      if (prev?.originX !== undefined) {
+        docX = prev.originX;
+        docY = prev.originY ?? 32;
+      }
+    }
     this.origin = { x: docX, y: docY };
 
     const host = this.viewport.canvas.parentElement!;
@@ -86,12 +196,16 @@ export class TextTool {
 
   private spec(): TextSpec {
     const editing = this.editingLayerId ? this.doc.layers.find((l) => l.id === this.editingLayerId)?.text : undefined;
+    const content = this.textarea?.value ?? '';
     return {
-      content: this.textarea?.value ?? '',
+      content,
       font: editing?.font ?? '"Microsoft YaHei", system-ui, sans-serif',
       size: editing?.size ?? 48,
       color: this.fg(),
       align: 'left',
+      originX: editing?.originX,
+      originY: editing?.originY,
+      runs: editing?.runs ? alignRunsToContent(editing, content, this.fg()) : undefined,
     };
   }
 
@@ -106,29 +220,7 @@ export class TextTool {
       pctx.clearRect(0, 0, this.preview!.width, this.preview!.height);
       return null;
     }
-    const cv = document.createElement('canvas');
-    cv.width = m.canvas.width;
-    cv.height = m.canvas.height;
-    const ctx = cv.getContext('2d')!;
-    ctx.fillStyle = `rgb(${spec.color.join(',')})`;
-    ctx.font = `${spec.size}px ${spec.font}`;
-    ctx.textBaseline = 'top';
-    // simple greedy wrap at canvas width
-    const maxW = m.canvas.width - this.origin.x;
-    const lines: string[] = [];
-    for (const para of spec.content.split('\n')) {
-      let line = '';
-      for (const ch of para) {
-        if (ctx.measureText(line + ch).width > maxW && line) {
-          lines.push(line);
-          line = ch;
-        } else {
-          line += ch;
-        }
-      }
-      lines.push(line);
-    }
-    lines.forEach((ln, i) => ctx.fillText(ln, this.origin.x, this.origin.y + i * spec.size * 1.25));
+    const cv = rasterizeTextToCanvas(spec, m.canvas.width, m.canvas.height, this.origin);
 
     // live preview: draw the raster into the overlay canvas at screen scale
     const p = this.preview!;
@@ -145,7 +237,7 @@ export class TextTool {
     // size the textarea to the text block
     const lineH = spec.size * 1.25 * this.viewport.zoom;
     ta.style.width = `${Math.max(200, p.width - 20)}px`;
-    ta.style.height = `${Math.max(28, lines.length * lineH)}px`;
+    ta.style.height = `${Math.max(28, spec.content.split('\n').length * lineH)}px`;
     return cv;
   }
 
@@ -153,6 +245,9 @@ export class TextTool {
     if (!this.active) return;
     const raster = commit ? this.rasterize() : null;
     const spec = this.spec();
+    // persist the origin so re-editing re-rasterizes at the same spot
+    spec.originX = Math.round(this.origin.x);
+    spec.originY = Math.round(this.origin.y);
     this.overlay?.remove();
     this.overlay = null;
     this.textarea = null;

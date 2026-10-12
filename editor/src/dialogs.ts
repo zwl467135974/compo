@@ -7,6 +7,7 @@
 import type { Adjustment, Layer, LayerEffects } from '../../src/types.js';
 import { applyAdjustment } from '../../src/adjustments.js';
 import { rasterizeShapePixels } from './tools2d.js';
+import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 
@@ -544,6 +545,56 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
   dlg.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
     void recommit().then(() => {
       doc.pushManifestHistory(before, '编辑形状');
+      doc.recompose();
+      close();
+      onClosed();
+    });
+  });
+  dlg.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    doc.manifest = JSON.parse(before);
+    doc.recompose();
+    close();
+    onClosed();
+  });
+}
+
+/** Line-level run editor for a text layer: each content line gets a color
+ *  swatch; OK re-rasterizes through the shared text rasterizer with the new
+ *  line-level runs (the format supports arbitrary segments — this UI edits
+ *  at line granularity; agents can write any runs via ops/JSON). */
+export function openTextRunsDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
+  const spec = layer.text!;
+  const before = doc.snapshot();
+  const { body, close } = openShell(`文字着色 — ${layer.name ?? layer.id}`);
+  const lines = spec.content.split('\n');
+  const colors: Array<[number, number, number]> = lines.map((line, i) => {
+    // inherit the existing run color covering this line's first char
+    let charIdx = 0;
+    for (let j = 0; j < i; j++) charIdx += lines[j].length + 1;
+    let idx = 0;
+    for (const run of spec.runs ?? []) {
+      if (charIdx >= idx && charIdx < idx + run.text.length) return run.color ?? spec.color;
+      idx += run.text.length;
+    }
+    return spec.color;
+  });
+  lines.forEach((line, i) => {
+    colorRow(body, line.slice(0, 10) || '(空行)', hex(colors[i]), (v) => (colors[i] = toHex(v)));
+  });
+
+  const recommit = async (): Promise<void> => {
+    const runs = lines.map((line, i) => ({
+      text: line + (i < lines.length - 1 ? '\n' : ''),
+      color: colors[i],
+    }));
+    layer.text = { ...spec, runs };
+    const cv = rasterizeTextToCanvas(layer.text, doc.manifest!.canvas.width, doc.manifest!.canvas.height);
+    await doc.writeLayerPixels(layer.id, cv.toDataURL('image/png'));
+  };
+  const dlg = body.closest('.dialog')!;
+  dlg.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    void recommit().then(() => {
+      doc.pushManifestHistory(before, '文字着色');
       doc.recompose();
       close();
       onClosed();

@@ -342,6 +342,43 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         }
       }
       if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues);
+      if (layer.text !== undefined) {
+        const t = layer.text as Record<string, unknown>;
+        if (typeof t.content !== 'string') issues.push(`${label}: text.content must be a string`);
+        if (typeof t.font !== 'string' || !t.font) issues.push(`${label}: text.font must be a non-empty string`);
+        if (typeof t.size !== 'number' || !Number.isFinite(t.size) || t.size < 1 || t.size > 1000) issues.push(`${label}: text.size must be in 1..1000`);
+        if (!Array.isArray(t.color) || t.color.length !== 3 || (t.color as unknown[]).some((v) => !Number.isFinite(v) || (v as number) < 0 || (v as number) > 255)) {
+          issues.push(`${label}: text.color must be [r,g,b] in 0..255`);
+        }
+        if (t.runs !== undefined) {
+          const runs = t.runs as Array<Record<string, unknown>>;
+          if (!Array.isArray(runs)) {
+            issues.push(`${label}: text.runs must be an array`);
+          } else {
+            let joined = '';
+            for (let ri = 0; ri < runs.length; ri++) {
+              const run = runs[ri];
+              if (typeof run.text !== 'string') {
+                issues.push(`${label}: text.runs[${ri}].text must be a string`);
+                continue;
+              }
+              joined += run.text;
+              if (run.color !== undefined && (!Array.isArray(run.color) || run.color.length !== 3 || (run.color as unknown[]).some((v) => !Number.isFinite(v) || (v as number) < 0 || (v as number) > 255))) {
+                issues.push(`${label}: text.runs[${ri}].color must be [r,g,b] in 0..255`);
+              }
+              if (run.size !== undefined && (typeof run.size !== 'number' || !Number.isFinite(run.size) || run.size < 1 || run.size > 1000)) {
+                issues.push(`${label}: text.runs[${ri}].size must be in 1..1000`);
+              }
+              if (run.font !== undefined && (typeof run.font !== 'string' || !run.font)) {
+                issues.push(`${label}: text.runs[${ri}].font must be a non-empty string`);
+              }
+            }
+            if (typeof t.content === 'string' && joined !== t.content) {
+              issues.push(`${label}: text.runs concatenated must equal text.content`);
+            }
+          }
+        }
+      }
       if (layer.shape !== undefined) {
         const s = layer.shape as Record<string, unknown>;
         if (s.kind !== 'rect' && s.kind !== 'roundrect' && s.kind !== 'ellipse' && s.kind !== 'line') {
