@@ -1153,6 +1153,41 @@ await test('denoise: median removes impulse noise, keeps the step edge', () => {
   assert.ok(Math.abs(edge - 130) > 10 || edge < 110 || edge > 150, `edge preserved-ish (got ${edge})`);
 });
 
+// ---------------------------------------------------------------- psd text
+import { convertPsd } from '../src/psd.js';
+
+await test('psd: text layers map to editable TextSpec', () => {
+  const fakePsd = {
+    width: 64,
+    height: 64,
+    children: [
+      {
+        name: 'headline',
+        left: 8,
+        top: 12,
+        canvas: { width: 100, height: 20 }, // raster stub — rasterOf fakes it
+        text: {
+          text: 'Hello PSD',
+          left: 8,
+          top: 12,
+          style: { font: { name: 'Arial-BoldMT' }, fontSize: 32, fillColor: { r: 200, g: 30, b: 30 } },
+        },
+      },
+    ],
+  } as never;
+  const { manifest, report } = convertPsd(fakePsd, 'x.psd', () => ({
+    dataUrl: 'data:image/png;base64,', width: 100, height: 20,
+  }));
+  const layer = manifest.layers.find((l) => l.name === 'headline')!;
+  assert.equal(layer.text?.content, 'Hello PSD');
+  assert.ok(String(layer.text?.font).includes('Arial-BoldMT'));
+  assert.equal(layer.text?.size, 32);
+  assert.deepEqual(layer.text?.color, [200, 30, 30]);
+  assert.equal(layer.text?.originX, 8);
+  assert.equal(layer.text?.originY, 12);
+  assert.ok(report.notes.some((n) => n.includes('headline')), 'report notes the mapping');
+});
+
 // ---------------------------------------------------------------- svg
 await test('svg: importImage with an svg source renders through Skia', async () => {
   const dir = await build({ dir: '', layers: [] });

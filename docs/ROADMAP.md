@@ -129,8 +129,14 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   and are bit-identical across targets, soft edges included; `setMask` and
   the editor bump the version automatically; 4 new tests), editable shape
   metadata, text color/font runs,
-  RAW/HEIC import, large-document tiled memory, PSD text/fill
-  editability, 10× test thickness. SVG import landed since: zero new
+  RAW/HEIC import (blocked pending a dependency call: WebView2 has no
+  system HEIC/RAW decoders we can rely on; wasm libheif/libraw are
+  1–3 MB each — deferred until the value justifies the weight),
+  large-document tiled memory, PSD fill editability, 10× test thickness.
+  PSD TEXT editability landed: text layers import as image layers that
+  also carry a TextSpec (content / font family / size / fill color /
+  origin from the PSD's own text data) — dbl-click reopens the type
+  editor like any text layer. SVG import landed since: zero new
   dependencies — Skia decodes SVG natively on the CLI/ops side (svg
   joined the accepted image extensions), and the editor rasterizes in-page
   via the browser decoder (viewBox fallback sizing) into a plain PNG layer;

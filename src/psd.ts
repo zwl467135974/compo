@@ -88,6 +88,28 @@ export function convertPsd(
         layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
         report.masksImported++;
       }
+      // text layers keep their spec: content/font/size/color/origin map into
+      // TextSpec so the layer re-opens in our type editor (pixels stay the
+      // PSD's own rasterization until re-edited)
+      const td = (child as { text?: { text?: string; left?: number; top?: number; style?: { font?: { name?: string }; fontSize?: number; fillColor?: { r?: number; g?: number; b?: number } } } }).text;
+      if (td && typeof td.text === 'string') {
+        const st = td.style ?? {};
+        const fill = st.fillColor;
+        layer.text = {
+          content: td.text,
+          font: st.font?.name ? `"${st.font.name}", system-ui, sans-serif` : '"Microsoft YaHei", system-ui, sans-serif',
+          size: Math.min(1000, Math.max(1, Math.round(st.fontSize ?? 48))),
+          color: [
+            Math.round(fill?.r ?? 0),
+            Math.round(fill?.g ?? 0),
+            Math.round(fill?.b ?? 0),
+          ],
+          align: 'left',
+          originX: td.left ?? left,
+          originY: td.top ?? top,
+        };
+        report.notes.push(`文本层 "${child.name}" 已映射为可编辑 TextSpec`);
+      }
       layers.push(layer);
       layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
       report.layersCreated++;
