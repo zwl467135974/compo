@@ -11,7 +11,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-ellipse' | 'shape-line';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -22,6 +22,8 @@ export interface PaintState {
   tolerance: number;
   featherRadius: number;
   shapeFill: boolean;
+  /** 0 = raw pointer, 0.9 = heavy smoothing */
+  smoothing: number;
 }
 
 interface ActiveStroke {
@@ -40,6 +42,8 @@ export class PaintTools {
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
   private cursorPos: { x: number; y: number } | null = null;
+  private smoothX: number | null = null;
+  private smoothY: number | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -91,11 +95,13 @@ export class PaintTools {
       );
       this.stroke = { stroke, layerId, store, display: new Map() };
       this.strokeIsMask = isMask;
+      this.smoothX = null;
+      this.smoothY = null;
       this.applyStale(stroke.lineTo(p.x, p.y, e.pressure > 0 ? e.pressure : 1));
       return true;
     }
 
-    if (t === 'marquee' || t === 'ellipse-marquee' || t === 'gradient' || t === 'shape-rect' || t === 'shape-ellipse' || t === 'shape-line') {
+    if (t === 'marquee' || t === 'ellipse-marquee' || t === 'gradient' || t === 'shape-rect' || t === 'shape-roundrect' || t === 'shape-ellipse' || t === 'shape-line') {
       this.dragStart = p;
       return true;
     }
@@ -133,7 +139,13 @@ export class PaintTools {
     const t = this.tool;
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
-        this.applyStale(this.stroke.stroke.lineTo(p.x, p.y, e.pressure > 0 ? e.pressure : 1));
+        // path smoothing: low-pass the pointer position (PS "smoothing")
+        const k = this.state.smoothing;
+        const lx = this.smoothX === null ? p.x : this.smoothX + (p.x - this.smoothX) * (1 - k);
+        const ly = this.smoothY === null ? p.y : this.smoothY + (p.y - this.smoothY) * (1 - k);
+        this.smoothX = lx;
+        this.smoothY = ly;
+        this.applyStale(this.stroke.stroke.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1));
       }
       return;
     }
@@ -361,6 +373,14 @@ export class PaintTools {
           if (sel && sel[dy0 * W + dx0] < 8) continue;
           let inside = false;
           if (kind === 'rect') inside = true;
+          else if (kind === 'roundrect') {
+            // rounded rect via corner exclusion: distance to corner centers
+            const rr = Math.min(12, (x1 - x0) / 2, (y1 - y0) / 2);
+            const lx = Math.min(Math.max(dx0 + 0.5, x0 + rr), x1 - rr);
+            const ly = Math.min(Math.max(dy0 + 0.5, y0 + rr), y1 - rr);
+            const nearCornerX = Math.min(Math.abs(dx0 + 0.5 - lx), Math.abs(dx0 + 0.5 - lx));
+            inside = (dx0 + 0.5 - lx) ** 2 + (dy0 + 0.5 - ly) ** 2 <= rr * rr || ((dx0 + 0.5 >= x0 + rr && dx0 + 0.5 <= x1 - rr) || (dy0 + 0.5 >= y0 + rr && dy0 + 0.5 <= y1 - rr));
+          }
           else if (kind === 'ellipse') {
             const nx = (dx0 + 0.5 - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
             const ny = (dy0 + 0.5 - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);

@@ -47,6 +47,7 @@ const paintState: PaintState = {
   tolerance: 32,
   featherRadius: 4,
   shapeFill: true,
+  smoothing: 0.5,
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -534,6 +535,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '图像大小…', run: actions.openImageSize },
     { label: '裁剪到选区', run: actions.cropToSelection },
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
+    { label: '变换精确值…', run: () => tools.openExactValues() },
   ];
 }
 
@@ -715,6 +717,7 @@ async function boot(): Promise<void> {
   bindSlider('opt-hardness', 'opt-hardness-v', (v) => (paintState.hardness = v / 100), (v) => `${v}%`);
   bindSlider('opt-opacity', 'opt-opacity-v', (v) => (paintState.opacity = v / 100), (v) => `${v}%`);
   bindSlider('opt-tolerance', 'opt-tolerance-v', (v) => (paintState.tolerance = v));
+  bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
   });

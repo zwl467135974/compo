@@ -78,6 +78,90 @@ export class Tools {
     this.doc.notify();
   }
 
+  /** Snap candidates: canvas bounds/center + other layers' edges/centers. */
+  private snapCandidates(axis: 'x' | 'y', ownOrigin: number, ownSize: number): number[] {
+    const m = this.doc.manifest;
+    if (!m) return [];
+    const extent = axis === 'x' ? m.canvas.width : m.canvas.height;
+    const cands = [0, extent, extent / 2];
+    for (const l of this.doc.layers) {
+      if (l.kind !== 'image' || !l.transform || l.id === this.doc.activeLayerId) continue;
+      const asset = this.doc.assets.get(l.imageFile ?? '');
+      const size = (axis === 'x' ? l.transform.width ?? asset?.width : l.transform.height ?? asset?.height) ?? 0;
+      const origin = axis === 'x' ? l.transform.x ?? 0 : l.transform.y ?? 0;
+      cands.push(origin, origin + size, origin + size / 2);
+    }
+    void ownOrigin; void ownSize;
+    return cands;
+  }
+
+  /** Snaps a moved layer's origin so any of [origin, center, far edge] lands
+   *  on a candidate within threshold. Returns the adjusted origin. */
+  snapMove(origin: number, size: number, axis: 'x' | 'y'): number {
+    const th = 6 / this.viewport.zoom;
+    const cands = this.snapCandidates(axis, origin, size);
+    let bestOrigin = origin;
+    let bestD = th;
+    for (const c of cands) {
+      for (const probe of [origin, origin + size / 2, origin + size]) {
+        const d = Math.abs(probe - c);
+        if (d < bestD) {
+          bestD = d;
+          bestOrigin = origin + (c - probe);
+        }
+      }
+    }
+    return bestOrigin;
+  }
+
+  /** Exact transform values dialog (position/size/angle). */
+  openExactValues(): void {
+    const layer = this.doc.activeLayer();
+    if (!layer || layer.kind !== 'image' || !layer.transform) return;
+    const t = layer.transform;
+    const before = this.doc.snapshot();
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span>变换（精确值）</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
+    const num = (label: string, value: number, step: number, apply: (v: number) => void): void => {
+      const row = document.createElement('label');
+      row.className = 'dlg-row';
+      row.innerHTML = `<span>${label}</span>`;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = String(step);
+      input.value = String(Math.round(value * 10) / 10);
+      input.style.width = '90px';
+      input.addEventListener('input', () => {
+        const v = Number(input.value);
+        if (Number.isFinite(v)) {
+          apply(v);
+          this.doc.recompose();
+        }
+      });
+      row.append(input);
+      box.querySelector('.dialog-body')!.append(row);
+    };
+    wrap.append(box);
+    document.body.append(wrap);
+    num('X', t.x ?? 0, 1, (v) => (t.x = v));
+    num('Y', t.y ?? 0, 1, (v) => (t.y = v));
+    num('宽', t.width ?? 0, 1, (v) => (t.width = v));
+    num('高', t.height ?? 0, 1, (v) => (t.height = v));
+    num('角度', t.rotation ?? 0, 0.1, (v) => (t.rotation = v));
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+      this.doc.pushManifestHistory(before, '变换精确值');
+      wrap.remove();
+    });
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+      this.doc.manifest = JSON.parse(before);
+      this.doc.recompose();
+      wrap.remove();
+    });
+  }
+
   private layerGeometry(): { w: number; h: number; cx: number; cy: number } | null {
     const layer = this.doc.activeLayer();
     if (!layer || layer.kind !== 'image' || !layer.transform) return null;
@@ -162,8 +246,13 @@ export class Tools {
     if (!layer || !layer.transform) return;
 
     if (d.mode === 'move-drag') {
-      layer.transform.x = Math.round(d.originX + docP.x - d.startX);
-      layer.transform.y = Math.round(d.originY + docP.y - d.startY);
+      const rawX = Math.round(d.originX + docP.x - d.startX);
+      const rawY = Math.round(d.originY + docP.y - d.startY);
+      const asset = this.doc.assets.get(layer.imageFile ?? '');
+      const w = layer.transform.width ?? asset?.width ?? 0;
+      const h = layer.transform.height ?? asset?.height ?? 0;
+      layer.transform.x = Math.round(this.snapMove(rawX, w, 'x'));
+      layer.transform.y = Math.round(this.snapMove(rawY, h, 'y'));
       this.doc.recompose();
       return;
     }
