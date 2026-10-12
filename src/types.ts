@@ -70,6 +70,10 @@ export interface LayerMask {
   enabled: boolean;
   /** v1: masks always follow the layer transform (linked). */
   linked: true;
+  /** Additive: an unlinked mask keeps its own transform (document-space rect)
+   *  and no longer follows the layer. Requires maskLinked === false. */
+  maskLinked?: boolean;
+  maskPlacement?: { x: number; y: number; width: number; height: number };
 }
 
 /** Per-layer effects (v2, additive metadata). Each is independent and optional;
@@ -113,7 +117,12 @@ export type Adjustment =
   | { type: 'gaussian-blur'; radius: number } // 0.1..250 document px
   | { type: 'motion-blur'; angle: number; distance: number } // -90..90 deg, 1..2000 px
   | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number } // 0.1..400
-  | { type: 'grain'; amount: number; size: number; seed?: number }; // amount 0..400, size 1..10 cell px
+  | { type: 'grain'; amount: number; size: number; seed?: number } // amount 0..400, size 1..10 cell px
+  | { type: 'vignette'; amount: number; feather: number } // amount 0..1 strength, feather 0..1
+  | { type: 'bloom'; size: number; threshold: number; intensity: number } // size 1..100, threshold 0..255, intensity 0..1
+  | { type: 'dither'; matrix: 'bayer2' | 'bayer4' | 'bayer8'; strength: number } // strength 0..1
+  | { type: 'scanlines'; spacing: number; thickness: number; opacity: number } // spacing 1..16 px
+  | { type: 'tonal-contrast'; highlight: number; mid: number; shadow: number } // -100..100 each
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

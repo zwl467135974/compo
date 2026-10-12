@@ -198,7 +198,15 @@ export function flattenLayer(
     if (mimg) {
       const mcv = platform.createCanvas(W, H);
       const mctx = mcv.getContext('2d');
-      drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
+      if (layer.mask.maskLinked === false && layer.mask.maskPlacement) {
+        // unlinked: the mask keeps its own document-space placement
+        const mp = layer.mask.maskPlacement;
+        mctx.imageSmoothingEnabled = mp.width !== mimg.width || mp.height !== mimg.height;
+        mctx.imageSmoothingQuality = 'high';
+        mctx.drawImage(mimg, mp.x, mp.y, mp.width, mp.height);
+      } else {
+        drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
+      }
       // white = reveal: the mask's luma plane scales the layer's alpha
       const mid = mctx.getImageData(0, 0, W, H).data;
       const plane = new Uint8ClampedArray(W * H);

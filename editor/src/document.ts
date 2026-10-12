@@ -561,6 +561,125 @@ export class DocumentModel {
     return new Promise((resolve) => this.composite!.toBlob((b) => resolve(b), 'image/png'));
   }
 
+  /** Canvas Size (PS semantics): resize the canvas around an anchor; layers
+   *  keep their pixels, transforms shift by the offset. */
+  resizeCanvas(newW: number, newH: number, anchorX: 0 | 0.5 | 1, anchorY: 0 | 0.5 | 1): void {
+    if (!this.manifest) return;
+    const oldW = this.manifest.canvas.width;
+    const oldH = this.manifest.canvas.height;
+    const dx = Math.round((oldW - newW) * anchorX);
+    const dy = Math.round((oldH - newH) * anchorY);
+    this.withUndo('画布大小', (m) => {
+      m.canvas = { width: newW, height: newH };
+      for (const layer of m.layers) {
+        if (layer.kind !== 'image' || !layer.transform) continue;
+        layer.transform.x = (layer.transform.x ?? 0) + dx;
+        layer.transform.y = (layer.transform.y ?? 0) + dy;
+      }
+    });
+  }
+
+  /** Crop: canvas becomes rect, layer transforms shift by -x0/-y0. */
+  crop(x0: number, y0: number, w: number, h: number): void {
+    if (!this.manifest) return;
+    this.withUndo('裁剪', (m) => {
+      m.canvas = { width: Math.max(1, Math.round(w)), height: Math.max(1, Math.round(h)) };
+      for (const layer of m.layers) {
+        if (layer.kind !== 'image' || !layer.transform) continue;
+        layer.transform.x = (layer.transform.x ?? 0) - x0;
+        layer.transform.y = (layer.transform.y ?? 0) - y0;
+      }
+      if (m.guides) {
+        for (const g of m.guides) g.position -= g.axis === 'vertical' ? x0 : y0;
+      }
+    });
+  }
+
+  /** Image Size: resample every layer's pixels (and masks) to a new scale. */
+  async resizeImage(newW: number, newH: number): Promise<void> {
+    if (!this.manifest || !this.dir) return;
+    const oldW = this.manifest.canvas.width;
+    const oldH = this.manifest.canvas.height;
+    const sx = newW / oldW;
+    const sy = newH / oldH;
+    const writes: Array<{ layerId: string; dataUrl: string; w: number; h: number }> = [];
+    this.withUndo('图像大小', (m) => {
+      m.canvas = { width: Math.round(newW), height: Math.round(newH) };
+    });
+    for (const layer of this.layers) {
+      if (layer.kind !== 'image' || layer.isGroup || !layer.imageFile || !layer.transform) continue;
+      const src = this.painted.get(layer.id)?.canvas
+        ?? (this.assets.get(layer.imageFile) as HTMLCanvasElement | ImageBitmap | undefined);
+      if (!src) continue;
+      const t = layer.transform;
+      const oldWl = t.width ?? (src as ImageBitmap).width;
+      const oldHl = t.height ?? (src as ImageBitmap).height;
+      const nw = Math.max(1, Math.round(oldWl * sx));
+      const nh = Math.max(1, Math.round(oldHl * sy));
+      const cv = document.createElement('canvas');
+      cv.width = nw;
+      cv.height = nh;
+      const c2 = cv.getContext('2d')!;
+      c2.imageSmoothingQuality = 'high';
+      c2.drawImage(src as CanvasImageSource, 0, 0, nw, nh);
+      writes.push({ layerId: layer.id, dataUrl: cv.toDataURL('image/png'), w: nw, h: nh });
+    }
+    for (const w of writes) {
+      const layer = this.layers.find((l) => l.id === w.layerId)!;
+      await this.backend.writeImage(this.dir, layer.imageFile!, w.dataUrl);
+      this.dataUrls.set(layer.imageFile!, w.dataUrl);
+      this.assets.set(layer.imageFile!, await loadBitmap(w.dataUrl));
+      layer.transform!.width = w.w;
+      layer.transform!.height = w.h;
+      layer.transform!.x = Math.round((layer.transform!.x ?? 0) * sx);
+      layer.transform!.y = Math.round((layer.transform!.y ?? 0) * sy);
+      this.painted.delete(w.layerId);
+      this.paintedMasks.delete(w.layerId);
+      this.paintedMaskLayers.delete(w.layerId);
+    }
+    for (const layer of this.layers) {
+      if (layer.kind !== 'image' || !layer.mask) continue;
+      const src = this.assets.get(layer.mask.file) as HTMLCanvasElement | ImageBitmap | undefined;
+      if (!src) continue;
+      const nw = Math.max(1, Math.round(newW));
+      const nh = Math.max(1, Math.round(newH));
+      const cv = document.createElement('canvas');
+      cv.width = nw;
+      cv.height = nh;
+      const c2 = cv.getContext('2d')!;
+      c2.imageSmoothingQuality = 'high';
+      c2.drawImage(src as CanvasImageSource, 0, 0, nw, nh);
+      const dataUrl = cv.toDataURL('image/png');
+      await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
+      this.dataUrls.set(layer.mask.file, dataUrl);
+      this.assets.set(layer.mask.file, await loadBitmap(dataUrl));
+    }
+    this.live.invalidateAll();
+    this.dirty = true;
+    await this.save();
+  }
+
+  /** Trim (PS): crop away transparent borders of the composite. */
+  trim(): void {
+    if (!this.composite || !this.manifest) return;
+    const W = this.manifest.canvas.width;
+    const H = this.manifest.canvas.height;
+    const d = this.composite.getContext('2d')!.getImageData(0, 0, W, H).data;
+    let minX = W, minY = H, maxX = -1, maxY = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (d[(y * W + x) * 4 + 3] > 8) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return; // fully transparent
+    this.crop(minX, minY, maxX - minX + 1, maxY - minY + 1);
+  }
+
   /** Adds an empty image layer above the active one; PNG materializes on save. */
   async addEmptyLayer(): Promise<void> {
     if (!this.manifest || !this.dir) return;

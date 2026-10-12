@@ -324,6 +324,30 @@ function wireActions(): ShortcutActions {
     expandSelection: (px: number) => { selection?.modify(px); renderChrome(); },
     contractSelection: (px: number) => { selection?.modify(-px); renderChrome(); },
     cycleLasso: () => paint.setTool(paint.tool === 'lasso' ? 'poly-lasso' : 'lasso'),
+    openCanvasSize: () => promptSize('画布大小', (w, h) => doc.resizeCanvas(w, h, 0.5, 0.5)),
+    openImageSize: () => promptSize('图像大小', (w, h) => void doc.resizeImage(w, h).catch(showError)),
+    cropToSelection: () => {
+      if (!selection?.active) return;
+      const m = selection.mask!;
+      const W = selection.width;
+      const H = selection.height;
+      let minX = W, minY = H, maxX = -1, maxY = -1;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          if (m[y * W + x] >= 128) {
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (maxX < 0) return;
+      doc.crop(minX, minY, maxX - minX + 1, maxY - minY + 1);
+      selection.none();
+      renderChrome();
+    },
+    trimCanvas: () => doc.trim(),
   };
 }
 
@@ -334,6 +358,14 @@ function isTypingTargetEvent(e: Event): boolean {
 function showError(e: unknown): void {
   console.error(e);
   alert(e instanceof Error ? e.message : String(e));
+}
+
+/** Small size-prompt helper (T2 stopgap; proper dialogs later). */
+function promptSize(title: string, onOk: (w: number, h: number) => void): void {
+  const v = window.prompt(`${title} — 宽x高`, `${doc.manifest?.canvas.width ?? 0}x${doc.manifest?.canvas.height ?? 0}`);
+  if (v === null) return;
+  const parts = v.split(/[^0-9.]+/).filter(Boolean).map(Number);
+  if (parts.length >= 2 && parts[0] > 0 && parts[1] > 0) onOk(Math.round(parts[0]), Math.round(parts[1]));
 }
 
 let psdCanvasReady = false;
@@ -498,6 +530,10 @@ function paletteCommands(): PaletteCommand[] {
     { label: '收缩选区 4px', run: () => actions.contractSelection(4) },
     { label: '多边形套索 (Shift+L)', run: actions.cycleLasso },
     { label: '羽化选区 4px', run: actions.featherSelection },
+    { label: '画布大小…', run: actions.openCanvasSize },
+    { label: '图像大小…', run: actions.openImageSize },
+    { label: '裁剪到选区', run: actions.cropToSelection },
+    { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
   ];
 }
 

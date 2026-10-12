@@ -156,6 +156,37 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'vignette': {
+      for (const k of ['amount', 'feather'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 1) {
+          issues.push(`${label}: vignette.${k} must be in [0, 1]`);
+        }
+      }
+      break;
+    }
+    case 'bloom': {
+      if (!isFiniteNumber(a.size) || (a.size as number) < 1 || (a.size as number) > 100) issues.push(`${label}: bloom.size must be in [1, 100]`);
+      if (!isFiniteNumber(a.threshold) || (a.threshold as number) < 0 || (a.threshold as number) > 255) issues.push(`${label}: bloom.threshold must be in [0, 255]`);
+      if (!isFiniteNumber(a.intensity) || (a.intensity as number) < 0 || (a.intensity as number) > 1) issues.push(`${label}: bloom.intensity must be in [0, 1]`);
+      break;
+    }
+    case 'dither': {
+      if (!['bayer2', 'bayer4', 'bayer8'].includes(String(a.matrix))) issues.push(`${label}: dither.matrix must be bayer2|bayer4|bayer8`);
+      if (!isFiniteNumber(a.strength) || (a.strength as number) < 0 || (a.strength as number) > 1) issues.push(`${label}: dither.strength must be in [0, 1]`);
+      break;
+    }
+    case 'scanlines': {
+      if (!Number.isInteger(a.spacing) || (a.spacing as number) < 1 || (a.spacing as number) > 16) issues.push(`${label}: scanlines.spacing must be an integer in [1, 16]`);
+      if (!Number.isInteger(a.thickness) || (a.thickness as number) < 1 || (a.thickness as number) > 16) issues.push(`${label}: scanlines.thickness must be an integer in [1, 16]`);
+      if (!isFiniteNumber(a.opacity) || (a.opacity as number) < 0 || (a.opacity as number) > 1) issues.push(`${label}: scanlines.opacity must be in [0, 1]`);
+      break;
+    }
+    case 'tonal-contrast': {
+      for (const k of ['highlight', 'mid', 'shadow'] as const) {
+        if (!isFiniteNumber(a[k]) || Math.abs(a[k] as number) > 100) issues.push(`${label}: tonal-contrast.${k} must be in [-100, 100]`);
+      }
+      break;
+    }
     case 'grain': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 400) {
         issues.push(`${label}: grain.amount must be in [0, 400]`);
@@ -177,7 +208,7 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       break;
     }
     default:
-      issues.push(`${label}: adjustment.type must be exposure | levels | curves | hue-saturation | invert | gradient-map | black-white | color-balance | gaussian-blur | motion-blur | add-noise | grain`);
+      issues.push(`${label}: adjustment.type must be one of the 17 adjustment kinds (see format.md)`);
   }
 }
 
@@ -263,6 +294,19 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       if (mask !== undefined) {
         checkSafeFile(root, mask.file, `${label} (${layer.id}) mask.file`, issues);
         if (typeof mask.enabled !== 'boolean') issues.push(`${label}: mask.enabled must be boolean`);
+        // additive unlink fields: maskLinked false requires a placement rect
+        if (mask.maskLinked !== undefined) {
+          if (typeof mask.maskLinked !== 'boolean') issues.push(`${label}: mask.maskLinked must be boolean`);
+          if (mask.maskLinked === false) {
+            const pl = mask.maskPlacement as Record<string, unknown> | undefined;
+            if (!pl || !isFiniteNumber(pl.x) || !isFiniteNumber(pl.y) || !isFiniteNumber(pl.width) || !isFiniteNumber(pl.height) || (pl.width as number) <= 0 || (pl.height as number) <= 0) {
+              issues.push(`${label}: an unlinked mask needs maskPlacement {x, y, width, height > 0}`);
+            }
+          }
+        }
+        if (mask.maskPlacement !== undefined && mask.maskLinked !== false) {
+          issues.push(`${label}: maskPlacement requires maskLinked: false`);
+        }
       }
 
       // ---- v2 structure (rejected on v1 documents, which cannot hold it) ----

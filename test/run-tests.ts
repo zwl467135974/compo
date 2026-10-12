@@ -674,6 +674,70 @@ await test('grain: deterministic seeded cells perturb midgray', async () => {
   assert.deepEqual(region2.regions[0].mean, stats.mean, 'same seed must render identically');
 });
 
+// ---------------------------------------------------------------- T2 filters + unlink
+await test('vignette darkens corners, keeps center', async () => {
+  const gray = await solidPng(root, 'vg-g.png', 64, 64, [200, 200, 200, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'vignette', amount: 1, feather: 0.4 } },
+  ] });
+  const center = await pixel(dir, 32, 32);
+  const corner = await pixel(dir, 1, 1);
+  assert.ok(center[0] > 190, `center ${center[0]} — nearly untouched`);
+  assert.ok(corner[0] < center[0] - 20, `corner ${corner[0]} < center ${center[0]} — darkened`);
+});
+
+await test('scanlines darken every Nth row', async () => {
+  const gray = await solidPng(root, 'sc-g.png', 64, 64, [200, 200, 200, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'scanlines', spacing: 4, thickness: 1, opacity: 0.5 } },
+  ] });
+  const row0 = await pixel(dir, 32, 0);
+  const row1 = await pixel(dir, 32, 1);
+  assert.ok(row0[0] < 150, `band row ${row0[0]} — darkened by 50%`);
+  assert.ok(row1[0] === 200, `off row ${row1[0]} — untouched`);
+});
+
+await test('bloom lifts bright areas only', async () => {
+  const cv = createCanvas(64, 64);
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#101010';
+  cx.fillRect(0, 0, 64, 64);
+  cx.fillStyle = '#ffffff';
+  cx.fillRect(24, 24, 16, 16);
+  const src = resolve(root, 'bl-src.png');
+  writeFileSync(src, await cv.encode('png'));
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'bloom', size: 8, threshold: 180, intensity: 1 } },
+  ] });
+  const halo = await pixel(dir, 20, 32); // just outside the white square
+  const far = await pixel(dir, 2, 2);
+  assert.ok(halo[0] > 16, `halo ${halo[0]} — bloom must spread beyond the bright square`);
+  assert.ok(far[0] <= 16, `far corner ${far[0]} — untouched`);
+});
+
+await test('unlinked mask keeps its own placement', async () => {
+  const red = await solidPng(root, 'um-r.png', 64, 64, [255, 0, 0, 255]);
+  // mask reveals only a left-anchored strip via its own placement
+  const maskCv = createCanvas(32, 64);
+  const mctx = maskCv.getContext('2d');
+  mctx.fillStyle = '#ffffff';
+  mctx.fillRect(0, 0, 32, 64);
+  const maskPath = resolve(root, 'um-m.png');
+  writeFileSync(maskPath, await maskCv.encode('png'));
+  const dir = await build({ dir: '', layers: [
+    { id: 'l', kind: 'image', src: red,
+      mask: { file: 'images/l0.mask.png', enabled: true, linked: true, maskLinked: false, maskPlacement: { x: 32, y: 0, width: 32, height: 64 } } },
+  ] });
+  writeFileSync(join(dir, 'images', 'l0.mask.png'), readBytes(maskPath));
+  const left = await pixel(dir, 10, 32);
+  const right = await pixel(dir, 50, 32);
+  assert.equal(left[3], 0, `left ${left[3]} — mask placement covers the RIGHT half`);
+  assert.equal(right[3], 255, `right ${right[3]} — revealed`);
+});
+
 // ---------------------------------------------------------------- v2 structure
 await test('groups: children composite into the group, opacity multiplies', async () => {
   const red = await solidPng(root, 'g-red.png', 32, 32, [255, 0, 0, 255]);

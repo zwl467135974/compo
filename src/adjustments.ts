@@ -297,6 +297,108 @@ export function applyAdjustment(
     }
     return;
   }
+  if (adj.type === 'vignette') {
+    // radial falloff darkening toward the corners, alpha untouched
+    const cx = W / 2;
+    const cy = H / 2;
+    const maxR = Math.sqrt(cx * cx + cy * cy);
+    const inner = (1 - adj.feather) * maxR;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const r = Math.sqrt((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2);
+        const t = r <= inner ? 0 : Math.min(1, (r - inner) / Math.max(1, maxR - inner));
+        const k = 1 - t * t * adj.amount * strength;
+        for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
+      }
+    }
+    return;
+  }
+  if (adj.type === 'bloom') {
+    // bright-pass (threshold) → blur → screen-add back
+    const bright = new Uint8ClampedArray(data.length);
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      if (luma >= adj.threshold) {
+        bright[i] = data[i]; bright[i + 1] = data[i + 1]; bright[i + 2] = data[i + 2]; bright[i + 3] = data[i + 3];
+      }
+    }
+    boxBlur3(bright, W, H, adj.size);
+    for (let i = 0; i < data.length; i += 4) {
+      for (let ch = 0; ch < 3; ch++) {
+        const screen = 255 - ((255 - data[i + ch]) * (255 - bright[i + ch])) / 255;
+        data[i + ch] += (screen - data[i + ch]) * adj.intensity * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'dither') {
+    const n = adj.matrix === 'bayer2' ? 2 : adj.matrix === 'bayer4' ? 4 : 8;
+    // canonical Bayer threshold matrix via bit-interleaving
+    const at = (x: number, y: number): number => {
+      let v = 0;
+      for (let bit = 0; bit < 3; bit++) {
+        const xb = (x >> (2 - bit)) & 1;
+        const yb = (y >> (2 - bit)) & 1;
+        v = (v << 2) | ((yb << 1) | xb);
+      }
+      return v / (n * n);
+    };
+    void at;
+    // simpler: recursive Bayer generation for n
+    const bayer = (size: number): number[] => {
+      if (size === 1) return [0];
+      const sub = bayer(size / 2);
+      const out: number[] = [];
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const q = sub[y % (size / 2) * (size / 2) + x % (size / 2)] * 4;
+          const ox = x < size / 2 ? 0 : 1;
+          const oy = y < size / 2 ? 0 : 1;
+          out.push(q + (oy * 2 + ox === 0 ? 0 : oy * 2 + ox === 3 ? 3 : oy * 2 + ox === 1 ? 2 : 1));
+        }
+      }
+      return out;
+    };
+    const mat = bayer(n);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const t = (mat[(y % n) * n + (x % n)] + 0.5) / (n * n) - 0.5;
+        for (let ch = 0; ch < 3; ch++) {
+          data[i + ch] = clamp(data[i + ch] + t * 255 * adj.strength * strength, 0, 255);
+        }
+      }
+    }
+    return;
+  }
+  if (adj.type === 'scanlines') {
+    for (let y = 0; y < H; y++) {
+      const inBand = (y % adj.spacing) < adj.thickness;
+      if (!inBand) continue;
+      const k = 1 - adj.opacity * strength;
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
+      }
+    }
+    return;
+  }
+  if (adj.type === 'tonal-contrast') {
+    // three luma bands, each pushed toward more contrast
+    const bands = (luma: number): [number, number, number] => [
+      luma < 85 ? (85 - luma) / 85 : 0,
+      1 - Math.abs(luma - 128) / 85 > 0 ? 1 - Math.abs(luma - 128) / 85 : 0,
+      luma > 170 ? (luma - 170) / 85 : 0,
+    ];
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+      const [wh, wm, ws] = bands(luma);
+      const gain = 1 + (adj.highlight / 100) * wh * strength + (adj.mid / 100) * wm * strength + (adj.shadow / 100) * ws * strength;
+      for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * gain, 0, 255);
+    }
+    return;
+  }
   if (adj.type === 'grain') {
     const rand = prng(adj.seed ?? 1);
     const size = Math.max(1, Math.round(adj.size));

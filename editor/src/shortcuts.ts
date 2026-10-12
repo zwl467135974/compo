@@ -40,6 +40,10 @@ export interface ShortcutActions {
   expandSelection(px: number): void;
   contractSelection(px: number): void;
   cycleLasso(): void;
+  openCanvasSize(): void;
+  openImageSize(): void;
+  cropToSelection(): void;
+  trimCanvas(): void;
 }
 
 export function isTypingTarget(e: Event): boolean {

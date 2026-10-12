@@ -74,6 +74,12 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'gaussian-blur', label: '高斯模糊', defaults: () => ({ type: 'gaussian-blur', radius: 4 }) },
   { kind: 'motion-blur', label: '动感模糊', defaults: () => ({ type: 'motion-blur', angle: 0, distance: 20 }) },
   { kind: 'add-noise', label: '添加杂色', defaults: () => ({ type: 'add-noise', amount: 10, monochromatic: false, seed: 1 }) },
+  { kind: 'grain', label: '颗粒', defaults: () => ({ type: 'grain', amount: 25, size: 3, seed: 1 }) },
+  { kind: 'vignette', label: '暗角', defaults: () => ({ type: 'vignette', amount: 0.6, feather: 0.5 }) },
+  { kind: 'bloom', label: '辉光', defaults: () => ({ type: 'bloom', size: 12, threshold: 160, intensity: 0.5 }) },
+  { kind: 'dither', label: '抖动', defaults: () => ({ type: 'dither', matrix: 'bayer4', strength: 0.5 }) },
+  { kind: 'scanlines', label: '扫描线', defaults: () => ({ type: 'scanlines', spacing: 3, thickness: 1, opacity: 0.4 }) },
+  { kind: 'tonal-contrast', label: '色调对比', defaults: () => ({ type: 'tonal-contrast', highlight: 20, mid: 10, shadow: 15 }) },
 ];
 
 export function adjustmentKindMenu(): Array<{ label: string; kind: Adjustment['type'] }> {
@@ -133,6 +139,40 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
     } else if (adj.type === 'motion-blur') {
       slider(body, '角度', -90, 90, adj.angle, 1, (v) => { adj.angle = v; doc.recompose(); });
       slider(body, '距离', 1, 2000, adj.distance, 1, (v) => { adj.distance = v; doc.recompose(); });
+    } else if (adj.type === 'grain') {
+      slider(body, '数量', 0, 400, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+      slider(body, '大小', 1, 10, adj.size, 1, (v) => { adj.size = v; doc.recompose(); });
+      slider(body, '种子', 1, 9999, adj.seed ?? 1, 1, (v) => { adj.seed = v; doc.recompose(); });
+    } else if (adj.type === 'vignette') {
+      slider(body, '数量', 0, 1, adj.amount, 0.01, (v) => { adj.amount = v; doc.recompose(); });
+      slider(body, '羽化', 0, 1, adj.feather, 0.01, (v) => { adj.feather = v; doc.recompose(); });
+    } else if (adj.type === 'bloom') {
+      slider(body, '大小', 1, 100, adj.size, 1, (v) => { adj.size = v; doc.recompose(); });
+      slider(body, '阈值', 0, 255, adj.threshold, 1, (v) => { adj.threshold = v; doc.recompose(); });
+      slider(body, '强度', 0, 1, adj.intensity, 0.01, (v) => { adj.intensity = v; doc.recompose(); });
+    } else if (adj.type === 'dither') {
+      const row = document.createElement('label');
+      row.className = 'dlg-row';
+      row.innerHTML = '<span>矩阵</span>';
+      const sel = document.createElement('select');
+      for (const m of ['bayer2', 'bayer4', 'bayer8'] as const) {
+        const o = document.createElement('option');
+        o.value = m; o.textContent = m;
+        if (adj.matrix === m) o.selected = true;
+        sel.append(o);
+      }
+      sel.addEventListener('change', () => { adj.matrix = sel.value as typeof adj.matrix; doc.recompose(); });
+      row.append(sel);
+      body.append(row);
+      slider(body, '强度', 0, 1, adj.strength, 0.01, (v) => { adj.strength = v; doc.recompose(); });
+    } else if (adj.type === 'scanlines') {
+      slider(body, '间距', 1, 16, adj.spacing, 1, (v) => { adj.spacing = v; doc.recompose(); });
+      slider(body, '粗细', 1, 16, adj.thickness, 1, (v) => { adj.thickness = v; doc.recompose(); });
+      slider(body, '不透明度', 0, 1, adj.opacity, 0.01, (v) => { adj.opacity = v; doc.recompose(); });
+    } else if (adj.type === 'tonal-contrast') {
+      slider(body, '高光', -100, 100, adj.highlight, 1, (v) => { adj.highlight = v; doc.recompose(); });
+      slider(body, '中间调', -100, 100, adj.mid, 1, (v) => { adj.mid = v; doc.recompose(); });
+      slider(body, '阴影', -100, 100, adj.shadow, 1, (v) => { adj.shadow = v; doc.recompose(); });
     } else if (adj.type === 'add-noise') {
       slider(body, '数量', 0.1, 400, adj.amount, 0.1, (v) => { adj.amount = v; doc.recompose(); });
       const mono = document.createElement('label');
