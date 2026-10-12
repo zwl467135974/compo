@@ -47,7 +47,37 @@ export interface ShortcutActions {
   openImageSize(): void;
   cropToSelection(): void;
   trimCanvas(): void;
+  groupLayers(): void;
+  ungroupLayer(): void;
+  setBlendMode(mode: string): void;
+  invertPixels(): void;
+  autoLevels(): void;
+  openDirectFilter(): void;
+  rotateViewReset(): void;
+  get activeTool(): string;
 }
+
+/** PS blend-mode shortcuts: Shift+Alt+letter. Matched on e.code so Windows
+ *  AltGr/dead-key layouts don't leak through e.key. */
+const BLEND_KEYS: Record<string, string> = {
+  KeyN: 'normal',
+  KeyM: 'multiply',
+  KeyS: 'screen',
+  KeyO: 'overlay',
+  KeyD: 'color-dodge',
+  KeyB: 'color-burn',
+  KeyK: 'darken',
+  KeyG: 'lighten',
+  KeyE: 'difference',
+  KeyX: 'exclusion',
+  KeyU: 'hue',
+  KeyT: 'saturation',
+  KeyC: 'color',
+  KeyY: 'luminosity',
+  KeyF: 'soft-light',
+  KeyH: 'hard-light',
+  KeyI: 'dissolve',
+};
 
 export function isTypingTarget(e: Event): boolean {
   const el = e.target as HTMLElement | null;
@@ -101,16 +131,30 @@ export function wireShortcuts(
         else actions.deleteLayer();
         return;
       }
-      if (e.key === 'Escape') { actions.setMoveTool(); return; }
+      if (e.key === 'Escape') {
+        // PS habit: Esc with Rotate View resets the angle
+        if (actions.activeTool === 'rotate-view') { actions.rotateViewReset(); return; }
+        actions.setMoveTool();
+        return;
+      }
     }
 
     if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); actions.selectAll(); return; }
     if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); actions.deselect(); return; }
     if (ctrl && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertSelection(); return; }
+    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertPixels(); return; } // PS: Ctrl+I inverts pixels
     if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); actions.addEmptyLayer(); return; }
     if (ctrl && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); void actions.copyMerged(); return; }
     if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); actions.mergeDown(); return; }
-    if (ctrl && e.key.toLowerCase() === 'i' && !e.shiftKey && false) return; // placeholder
+    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'g') { e.preventDefault(); actions.groupLayers(); return; } // PS: Ctrl+G
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'g') { e.preventDefault(); actions.ungroupLayer(); return; } // PS: Ctrl+Shift+G
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); actions.autoLevels(); return; } // PS: Ctrl+Shift+L
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); actions.openDirectFilter(); return; }
+    if (e.altKey && e.shiftKey && BLEND_KEYS[e.code]) {
+      e.preventDefault();
+      actions.setBlendMode(BLEND_KEYS[e.code]);
+      return;
+    }
     if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
     if (!ctrl && !e.altKey) {
@@ -126,6 +170,7 @@ export function wireShortcuts(
         case 't': actions.setPixelTool('type'); return;
         case 's': actions.setPixelTool('clone'); return;
         case 'j': actions.setPixelTool('heal'); return;
+        case 'r': actions.setPixelTool('rotate-view'); return; // PS Rotate View
         case '[': actions.brushSizeStep(1 / 1.25); return;
         case ']': actions.brushSizeStep(1.25); return;
         case 'd': actions.defaultColors(); return;

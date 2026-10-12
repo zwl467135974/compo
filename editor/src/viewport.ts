@@ -18,6 +18,9 @@ export class Viewport {
   zoom = 1;
   panX = 0;
   panY = 0;
+  /** view rotation in degrees — PS Rotate View rotates around the viewport
+   *  center; pan/zoom stay defined in the rotated frame. */
+  rotation = 0;
   spacePressed = false;
   /** extra overlays (selection ants, brush cursor, shape preview) */
   overlayDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
@@ -61,20 +64,37 @@ export class Viewport {
     this.draw();
   }
 
+  /** screen = C + R(a)·(doc·zoom + pan − C), C = viewport center. */
+  private rot(): { c: number; s: number; cx: number; cy: number } {
+    const a = (this.rotation * Math.PI) / 180;
+    return { c: Math.cos(a), s: Math.sin(a), cx: this.width / 2, cy: this.height / 2 };
+  }
+
   toScreen(docX: number, docY: number): { x: number; y: number } {
-    return { x: docX * this.zoom + this.panX, y: docY * this.zoom + this.panY };
+    const { c, s, cx, cy } = this.rot();
+    const u = docX * this.zoom + this.panX - cx;
+    const v = docY * this.zoom + this.panY - cy;
+    return { x: cx + u * c - v * s, y: cy + u * s + v * c };
   }
 
   toDoc(screenX: number, screenY: number): { x: number; y: number } {
-    return { x: (screenX - this.panX) / this.zoom, y: (screenY - this.panY) / this.zoom };
+    const { c, s, cx, cy } = this.rot();
+    const dx = screenX - cx;
+    const dy = screenY - cy;
+    const u = dx * c + dy * s;
+    const v = -dx * s + dy * c;
+    return { x: (u + cx - this.panX) / this.zoom, y: (v + cy - this.panY) / this.zoom };
   }
 
   zoomAt(factor: number, screenX: number, screenY: number): void {
     const before = this.toDoc(screenX, screenY);
     this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom * factor));
-    // keep the doc point under the cursor fixed
-    this.panX = screenX - before.x * this.zoom;
-    this.panY = screenY - before.y * this.zoom;
+    // keep the doc point under the cursor fixed (in the rotated frame)
+    const { c, s, cx, cy } = this.rot();
+    const dx = screenX - cx;
+    const dy = screenY - cy;
+    this.panX = cx + dx * c + dy * s - before.x * this.zoom;
+    this.panY = cy - dx * s + dy * c - before.y * this.zoom;
     this.events.onZoomChange();
     this.draw();
   }
@@ -99,9 +119,37 @@ export class Viewport {
   }
 
   panBy(dx: number, dy: number): void {
-    this.panX += dx;
-    this.panY += dy;
+    // the drag delta lives in screen space; pan lives in the rotated frame
+    const { c, s } = this.rot();
+    this.panX += dx * c + dy * s;
+    this.panY += -dx * s + dy * c;
     this.draw();
+  }
+
+  rotateBy(deg: number): void {
+    this.rotation = ((this.rotation + deg) % 360 + 360) % 360;
+    this.draw();
+  }
+
+  snapRotation(step = 15): void {
+    this.rotation = Math.round(this.rotation / step) * step % 360;
+    this.draw();
+  }
+
+  resetRotation(): void {
+    this.rotation = 0;
+    this.draw();
+  }
+
+  /** Full doc→screen transform for overlay drawing (caller restores). */
+  applyDocTransform(ctx: CanvasRenderingContext2D): void {
+    const { c, s, cx, cy } = this.rot();
+    ctx.translate(cx, cy);
+    ctx.rotate((this.rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+    ctx.translate(this.panX, this.panY);
+    ctx.scale(this.zoom, this.zoom);
+    void c; void s;
   }
 
   get widthHalf(): number {
@@ -165,6 +213,16 @@ export class Viewport {
     const W = m.canvas.width * this.zoom;
     const H = m.canvas.height * this.zoom;
 
+    // everything doc-space rotates with the view; overlays draw in screen
+    // space through toScreen() and stay outside this wrapper
+    ctx.save();
+    if (this.rotation) {
+      const { cx, cy } = this.rot();
+      ctx.translate(cx, cy);
+      ctx.rotate((this.rotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+    }
+
     // transparency checkerboard under the document
     const cell = 8;
     ctx.save();
@@ -207,6 +265,7 @@ export class Viewport {
       }
       ctx.stroke();
     }
+    ctx.restore();
 
     if (this.overlayDrawer) this.overlayDrawer(this.ctx);
 

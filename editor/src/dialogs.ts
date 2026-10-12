@@ -5,7 +5,9 @@
  * entry with the pre-dialog snapshot, Cancel restores it.
  */
 import type { Adjustment, Layer, LayerEffects } from '../../src/types.js';
+import { applyAdjustment } from '../../src/adjustments.js';
 import type { DocumentModel } from './document.js';
+import type { Selection } from './selection.js';
 
 export interface DialogHandle {
   close(): void;
@@ -405,5 +407,81 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     doc.recompose();
     close();
     onClosed();
+  });
+}
+
+/** Direct pixel filter: bakes an adjustment into the active layer's raster
+ *  (PS direct-filter territory) instead of stacking an adjustment layer.
+ *  Defaults per kind + one strength slider; parametric editing stays on
+ *  adjustment layers — that's the non-destructive home for it. */
+export function openDirectFilterDialog(doc: DocumentModel, selection: Uint8Array | null, onClosed: () => void): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || !doc.manifest) return;
+  const menu = adjustmentKindMenu();
+  const { body, close } = openShell('直接滤镜（烘进像素）');
+  let strength = 100;
+
+  const selRow = document.createElement('label');
+  selRow.className = 'dlg-row';
+  selRow.innerHTML = '<span>滤镜</span>';
+  const kindSel = document.createElement('select');
+  for (const m of menu) {
+    const o = document.createElement('option');
+    o.value = m.kind;
+    o.textContent = m.label;
+    kindSel.append(o);
+  }
+  kindSel.style.flex = '1';
+  selRow.append(kindSel);
+  body.append(selRow);
+  slider(body, '强度', 1, 100, strength, 1, (v) => (strength = v));
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '直接写进当前图层的像素（可撤销）；需要参数化/可逆时请用调整图层。';
+  body.append(hint);
+
+  const okBtn = body.closest('.dialog')!.querySelector('[data-act="ok"]')!;
+  okBtn.addEventListener('click', () => {
+    const label = menu.find((m) => m.kind === kindSel.value)!.label;
+    const adj = defaultAdjustment(kindSel.value as Adjustment['type']);
+    doc.applyPixelsToLayer(
+      layer.id,
+      `滤镜：${label}`,
+      (data, w, h) => applyAdjustment(data, adj, strength / 100, w, h),
+      selection,
+    );
+    close();
+    onClosed();
+  });
+  body.closest('.dialog')!.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    close();
+    onClosed();
+  });
+}
+
+/** Color Range (PS Select ▸ Color Range): samples the foreground color against
+ *  the composite with a fuzziness slider. Pick the sample with Alt-click
+ *  (eyedropper) before opening. */
+export function openColorRangeDialog(doc: DocumentModel, selection: Selection, fg: [number, number, number], onDone: () => void): void {
+  const comp = doc.composite;
+  if (!comp) return;
+  const rgba = comp.getContext('2d')!.getImageData(0, 0, comp.width, comp.height).data;
+  let sample: [number, number, number] = [...fg] as [number, number, number];
+  let fuzz = 40;
+  const { body, close } = openShell('色彩范围');
+  colorRow(body, '取样颜色', hex(sample), (v) => (sample = toHex(v)));
+  slider(body, '模糊度', 5, 100, fuzz, 1, (v) => (fuzz = v));
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '按前景色与合成结果的距离生成选区（Shift 加选 / Alt 减选仍可用）。';
+  body.append(hint);
+  body.closest('.dialog')!.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    selection.colorRange(rgba, sample, fuzz, 0);
+    close();
+    onDone();
+  });
+  body.closest('.dialog')!.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    close();
+    onDone();
   });
 }

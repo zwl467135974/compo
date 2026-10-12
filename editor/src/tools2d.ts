@@ -11,7 +11,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'rotate-view';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -36,11 +36,30 @@ interface ActiveStroke {
   scale: number;
 }
 
+/** Convolution-stroke state (blur brush / smudge): tiles mutate per stamp,
+ *  display mirrors the store, history is captured manually per stroke. */
+interface ActiveConvolution {
+  kind: 'blur' | 'smudge';
+  layerId: string;
+  last: { x: number; y: number } | null;
+  spacing: number;
+  radius: number;
+  strength: number;
+  selLocal: Uint8Array | null;
+  before: Map<string, Uint8ClampedArray>;
+  touched: Set<string>;
+  tip: Float32Array | null; // smudge color buffer (w*h*4), set on first stamp
+  tipW: number;
+  tipH: number;
+}
+
 export class PaintTools {
   tool: PixelTool = 'brush';
   /** what brush/eraser strokes write into */
   paintTarget: 'pixels' | 'mask' = 'pixels';
   private stroke: ActiveStroke | null = null;
+  private conv: ActiveConvolution | null = null;
+  private rotateDrag: { startX: number; startRotation: number } | null = null;
   private strokeIsMask = false;
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
@@ -91,14 +110,23 @@ export class PaintTools {
       const luma = Math.round(0.2126 * fr + 0.7152 * fgc + 0.0722 * fb);
       const color: [number, number, number] = isMask ? [luma, luma, luma] : this.state.fg;
       // paint in LAYER-LOCAL space for pixels (masks stay doc-space — they
-      // stretch with the layer); selection clipping applies to masks only
-      // this pass since local strokes left doc space
+      // stretch with the layer); the selection is remapped into the same frame
       const local = isMask ? { x: p.x, y: p.y, scale: 1 } : this.doc.docToLocal(layerId, p.x, p.y);
       if (!local) return false;
-      const selMask = isMask && this.selection.active ? this.selection.mask : null;
+      let selMask: Uint8Array | null = null;
+      let selW = 0;
+      if (this.selection.active) {
+        if (isMask) {
+          selMask = this.selection.mask;
+          selW = this.selection.width;
+        } else {
+          selMask = this.localSelectionFor(layerId, store);
+          selW = store.width;
+        }
+      }
       const stroke = new Stroke(
         store,
-        { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask },
+        { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW },
         { diameter: Math.max(1, this.state.size / Math.max(local.scale, 1e-6)), hardness: this.state.hardness },
       );
       this.stroke = { stroke, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
@@ -106,6 +134,35 @@ export class PaintTools {
       this.smoothX = null;
       this.smoothY = null;
       this.applyStale(stroke.lineTo(local.x, local.y, e.pressure > 0 ? e.pressure : 1));
+      return true;
+    }
+
+    if (t === 'blur' || t === 'smudge') {
+      const layerId = this.doc.activeLayerId;
+      const store = layerId ? this.doc.getRaster(layerId) : null;
+      if (!layerId || !store) return false;
+      const mapped = this.doc.docToLocal(layerId, p.x, p.y);
+      if (!mapped) return false;
+      this.conv = {
+        kind: t,
+        layerId,
+        last: null,
+        spacing: Math.max(2, (this.state.size / mapped.scale) * 0.15),
+        radius: this.state.size / 2 / mapped.scale,
+        strength: Math.max(0.05, this.state.opacity),
+        selLocal: this.selection.active ? this.localSelectionFor(layerId, store) : null,
+        before: new Map(),
+        touched: new Set(),
+        tip: null,
+        tipW: 0,
+        tipH: 0,
+      };
+      this.convolutionStamp(mapped.x, mapped.y);
+      return true;
+    }
+
+    if (t === 'rotate-view') {
+      this.rotateDrag = { startX: e.offsetX, startRotation: this.viewport.rotation };
       return true;
     }
 
@@ -167,6 +224,28 @@ export class PaintTools {
       this.lassoPoints.push(p);
       return;
     }
+    if ((t === 'blur' || t === 'smudge') && this.conv && e.buttons === 1) {
+      const mapped = this.doc.docToLocal(this.conv.layerId, p.x, p.y);
+      if (!mapped) return;
+      // walk from the last stamp to the pointer in fixed spacing steps so
+      // fast drags still lay down a continuous convolution trail
+      let { x, y } = this.conv.last ?? { x: mapped.x, y: mapped.y };
+      const dist = Math.hypot(mapped.x - x, mapped.y - y);
+      const steps = Math.max(1, Math.ceil(dist / this.conv.spacing));
+      for (let i = 1; i <= steps; i++) {
+        x += (mapped.x - x) / (steps - i + 1);
+        y += (mapped.y - y) / (steps - i + 1);
+        this.convolutionStamp(x, y);
+      }
+      return;
+    }
+    if (t === 'rotate-view' && this.rotateDrag && e.buttons === 1) {
+      const deg = this.rotateDrag.startRotation + (e.offsetX - this.rotateDrag.startX) * 0.4;
+      this.viewport.rotation = ((deg % 360) + 360) % 360;
+      if (e.shiftKey) this.viewport.snapRotation();
+      else this.viewport.draw();
+      return;
+    }
     if (t === 'poly-lasso') {
       this.cursorPos = p;
       return;
@@ -182,6 +261,25 @@ export class PaintTools {
 
     if (this.stroke && (t === 'brush' || t === 'eraser')) {
       this.finishStroke(t === 'eraser' ? '橡皮' : '笔刷');
+      return;
+    }
+
+    if ((t === 'blur' || t === 'smudge') && this.conv) {
+      const conv = this.conv;
+      this.conv = null;
+      this.doc.endStrokeVisual(conv.layerId, 'pixels');
+      if (conv.touched.size) {
+        const after = new Map<string, Uint8ClampedArray>();
+        const store = this.doc.getRaster(conv.layerId)!;
+        for (const key of conv.touched) after.set(key, store.tiles.get(key)!);
+        this.doc.pushPaintHistory(conv.layerId, conv.kind === 'blur' ? '模糊画笔' : '涂抹', conv.before, after, [...conv.touched]);
+      }
+      return;
+    }
+
+    if (t === 'rotate-view') {
+      if (e.shiftKey) this.viewport.snapRotation();
+      this.rotateDrag = null;
       return;
     }
 
@@ -240,56 +338,257 @@ export class PaintTools {
     return true;
   }
 
-  /** Fills the selection (or whole layer) with a solid color — one undo entry. */
-  fill(color: [number, number, number], label: string): void {
-    const layerId = this.doc.activeLayerId;
-    const store = layerId ? this.doc.getRaster(layerId) : null;
-    const p = layerId ? this.doc.paintedLayer(layerId) : null;
-    if (!layerId || !store || !p || !this.doc.manifest) return;
-    const W = this.doc.manifest.canvas.width;
-    const H = this.doc.manifest.canvas.height;
-    const sel = this.selection.active ? this.selection.mask : null;
-    const [r, g, b] = color;
-    const before = new Map<string, Uint8ClampedArray>();
-    const after = new Map<string, Uint8ClampedArray>();
+  /** The doc-space selection remapped into the layer's LOCAL frame — local
+   *  strokes clip against a mask that lives in the same coordinate frame. */
+  localSelectionFor(layerId: string, store: RasterStore): Uint8Array | null {
+    if (!this.selection.active) return null;
+    const sel = this.selection.mask!;
+    const docW = this.selection.width;
+    const docH = this.selection.height;
+    const out = new Uint8Array(store.width * store.height);
+    for (let y = 0; y < store.height; y++) {
+      for (let x = 0; x < store.width; x++) {
+        const d = this.doc.localToDoc(layerId, x + 0.5, y + 0.5);
+        if (!d || d.x < 0 || d.y < 0 || d.x >= docW || d.y >= docH) continue;
+        out[y * store.width + x] = sel[(d.y | 0) * docW + (d.x | 0)];
+      }
+    }
+    return out;
+  }
+
+  /** One blur/smudge stamp at layer-local (lx,ly): reads the tip region from
+   *  the tiles, convolves (3× separable box ≈ gaussian for blur; iterated
+   *  color drag for smudge), then writes back weighted by a radial falloff ×
+   *  strength × selection. Tiles mutate in place; history is captured by the
+   *  pointerUp handler. */
+  private convolutionStamp(lx: number, ly: number): void {
+    const conv = this.conv;
+    if (!conv) return;
+    const store = this.doc.getRaster(conv.layerId);
+    const p = this.doc.paintedLayer(conv.layerId);
+    if (!store || !p) return;
+    const r = Math.max(1, conv.radius);
+    const x0 = Math.max(0, Math.floor(lx - r));
+    const y0 = Math.max(0, Math.floor(ly - r));
+    const x1 = Math.min(store.width, Math.ceil(lx + r));
+    const y1 = Math.min(store.height, Math.ceil(ly + r));
+    if (x1 <= x0 || y1 <= y0) return;
+    const w = x1 - x0;
+    const h = y1 - y0;
+
+    // read the tip region
+    const buf = new Float32Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tile = store.tiles.get(tileKey((x0 + x) / TILE | 0, (y0 + y) / TILE | 0));
+        const i = (y * w + x) * 4;
+        if (!tile) continue;
+        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
+        buf[i] = tile[ti]; buf[i + 1] = tile[ti + 1]; buf[i + 2] = tile[ti + 2]; buf[i + 3] = tile[ti + 3];
+      }
+    }
+
+    if (conv.kind === 'blur') {
+      // 3 passes of separable box blur ≈ gaussian (same trick as adjustments)
+      const radius = Math.max(1, Math.round(r * 0.35));
+      let src = buf.slice();
+      const tmp = new Float32Array(w * h * 4);
+      for (let pass = 0; pass < 3; pass++) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            let a0 = 0, a1 = 0, a2 = 0, a3 = 0, n = 0;
+            for (let k = -radius; k <= radius; k++) {
+              const sx = Math.min(w - 1, Math.max(0, x + k));
+              const i = (y * w + sx) * 4;
+              a0 += src[i]; a1 += src[i + 1]; a2 += src[i + 2]; a3 += src[i + 3]; n++;
+            }
+            const i = (y * w + x) * 4;
+            tmp[i] = a0 / n; tmp[i + 1] = a1 / n; tmp[i + 2] = a2 / n; tmp[i + 3] = a3 / n;
+          }
+        }
+        for (let x = 0; x < w; x++) {
+          for (let y = 0; y < h; y++) {
+            let a0 = 0, a1 = 0, a2 = 0, a3 = 0, n = 0;
+            for (let k = -radius; k <= radius; k++) {
+              const sy = Math.min(h - 1, Math.max(0, y + k));
+              const i = (sy * w + x) * 4;
+              a0 += tmp[i]; a1 += tmp[i + 1]; a2 += tmp[i + 2]; a3 += tmp[i + 3]; n++;
+            }
+            const i = (y * w + x) * 4;
+            src[i] = a0 / n; src[i + 1] = a1 / n; src[i + 2] = a2 / n; src[i + 3] = a3 / n;
+          }
+        }
+      }
+      // write back: radial falloff × strength × selection
+      this.convWriteBack(store, p, conv, x0, y0, w, h, src, buf, lx, ly, r);
+    } else {
+      // smudge: the tip buffer DRAGS colors — deposit first (blend the
+      // carried colors over the fresh sample), then pick the written mix back
+      // up as the new tip. Converging the tip toward the sample before
+      // writing would just rewrite the current pixels (a no-op).
+      if (!conv.tip || conv.tipW !== w || conv.tipH !== h) {
+        conv.tip = buf.slice();
+        conv.tipW = w;
+        conv.tipH = h;
+      }
+      const tip = conv.tip;
+      const mix = Math.min(1, conv.strength * 0.85);
+      for (let i = 0; i < buf.length; i += 4) {
+        const ta = tip[i + 3] / 255; // transparent tip carries no color
+        for (let ch = 0; ch < 3; ch++) {
+          tip[i + ch] = buf[i + ch] + (tip[i + ch] - buf[i + ch]) * mix * ta;
+        }
+        tip[i + 3] = buf[i + 3] + (tip[i + 3] - buf[i + 3]) * mix;
+      }
+      this.convWriteBack(store, p, conv, x0, y0, w, h, tip, buf, lx, ly, r);
+    }
+    conv.last = { x: lx, y: ly };
+  }
+
+  /** Shared write-back for convolution stamps with before-capture. */
+  private convWriteBack(
+    store: RasterStore,
+    p: { dirtyTiles: Set<string> },
+    conv: ActiveConvolution,
+    x0: number, y0: number, w: number, h: number,
+    src: Float32Array,
+    orig: Float32Array,
+    lx: number, ly: number, r: number,
+  ): void {
+    const display = new Map<string, Uint8ClampedArray>();
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const dx = x0 + x + 0.5 - lx;
+        const dy = y0 + y + 0.5 - ly;
+        const d = Math.sqrt(dx * dx + dy * dy) / r;
+        if (d >= 1) continue;
+        const falloff = Math.pow(Math.cos(Math.min(1, d) * Math.PI / 2), 1.5);
+        const sel = conv.selLocal ? conv.selLocal[(y0 + y) * store.width + (x0 + x)] / 255 : 1;
+        const s = falloff * conv.strength * sel;
+        if (s <= 0) continue;
+        const i = (y * w + x) * 4;
+        const tx = (x0 + x) / TILE | 0;
+        const ty = (y0 + y) / TILE | 0;
+        const key = tileKey(tx, ty);
+        let tile = store.tiles.get(key);
+        if (!tile) {
+          tile = new Uint8ClampedArray(TILE * TILE * 4);
+          store.tiles.set(key, tile);
+        }
+        if (!conv.before.has(key)) conv.before.set(key, tile.slice());
+        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
+        for (let ch = 0; ch < 4; ch++) {
+          tile[ti + ch] = orig[i + ch] + (src[i + ch] - orig[i + ch]) * s;
+        }
+        conv.touched.add(key);
+        p.dirtyTiles.add(key);
+      }
+    }
+    for (const key of conv.touched) display.set(key, store.tiles.get(key)!);
+    this.doc.live.invalidateLayer(conv.layerId);
+    this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
+  }
+
+  /** Shared local-space pixel iterator for one-shot raster ops (fill /
+   *  gradient / shape). Walks the layer's LOCAL tiles over a doc-space rect;
+   *  the callback writes into the tile buffer and gets both frames so
+   *  selection and shape tests stay doc-space while writes land on the
+   *  natural-size raster. Returns touched keys + before snapshots, or null
+   *  when the layer isn't paintable (anisotropic transform). */
+  private forEachDocPixel(
+    layerId: string,
+    docRect: { x0: number; y0: number; x1: number; y1: number },
+    cb: (out: Uint8ClampedArray, i: number, localX: number, localY: number, docX: number, docY: number) => boolean,
+  ): { keys: string[]; before: Map<string, Uint8ClampedArray> } | null {
+    const store = this.doc.getRaster(layerId);
+    const p = this.doc.paintedLayer(layerId);
+    if (!store || !p) return null;
+    // doc rect → local rect via corner mapping (uniform scale + flips)
+    const corners: Array<[number, number]> = [
+      [docRect.x0, docRect.y0], [docRect.x1, docRect.y0],
+      [docRect.x0, docRect.y1], [docRect.x1, docRect.y1],
+    ];
+    let lx0 = Infinity, ly0 = Infinity, lx1 = -Infinity, ly1 = -Infinity;
+    for (const [cx, cy] of corners) {
+      const m = this.doc.docToLocal(layerId, cx, cy);
+      if (!m) return null;
+      lx0 = Math.min(lx0, m.x); lx1 = Math.max(lx1, m.x);
+      ly0 = Math.min(ly0, m.y); ly1 = Math.max(ly1, m.y);
+    }
+    // the raster ends at its natural size — walking past it would create
+    // out-of-grid tiles that break exportTo (and silently grow the layer)
+    lx0 = Math.max(0, Math.floor(lx0));
+    ly0 = Math.max(0, Math.floor(ly0));
+    lx1 = Math.min(store.width, Math.ceil(lx1));
+    ly1 = Math.min(store.height, Math.ceil(ly1));
+    if (lx1 <= lx0 || ly1 <= ly0) return { keys: [], before: new Map() };
+    const docW = this.doc.manifest!.canvas.width;
+    const docH = this.doc.manifest!.canvas.height;
     const touched = new Set<string>();
-    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+    const before = new Map<string, Uint8ClampedArray>();
+    const blank = new Uint8ClampedArray(TILE * TILE * 4);
+    for (const [tx, ty] of tileCoordsFor(lx0, ly0, lx1, ly1)) {
       const key = tileKey(tx, ty);
       const base = store.tiles.get(key);
       const out = new Uint8ClampedArray(TILE * TILE * 4);
       if (base) out.set(base);
+      const cols = Math.min(TILE, store.width - tx * TILE);
+      const rows = Math.min(TILE, store.height - ty * TILE);
       let changed = false;
-      for (let y = 0; y < TILE; y++) {
-        const dy0 = ty * TILE + y;
-        if (dy0 >= H) break;
-        for (let x = 0; x < TILE; x++) {
-          const dx0 = tx * TILE + x;
-          if (dx0 >= W) break;
-          if (sel && sel[dy0 * W + dx0] < 8) continue;
-          const i = (y * TILE + x) * 4;
-          out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
-          changed = true;
+      for (let y = 0; y < rows; y++) {
+        const ly = ty * TILE + y;
+        if (ly < ly0 || ly >= ly1) continue;
+        for (let x = 0; x < cols; x++) {
+          const lx = tx * TILE + x;
+          if (lx < lx0 || lx >= lx1) continue;
+          const d = this.doc.localToDoc(layerId, lx + 0.5, ly + 0.5);
+          if (!d || d.x < docRect.x0 || d.x >= docRect.x1 || d.y < docRect.y0 || d.y >= docRect.y1) continue;
+          if (d.x < 0 || d.y < 0 || d.x >= docW || d.y >= docH) continue;
+          if (cb(out, (y * TILE + x) * 4, lx, ly, d.x, d.y)) changed = true;
         }
       }
       if (changed) {
-        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
-        after.set(key, out);
+        before.set(key, base?.slice() ?? blank.slice());
         store.tiles.set(key, out);
-        touched.add(key);
         p.dirtyTiles.add(key);
+        touched.add(key);
       }
     }
-    if (touched.size) {
-      this.doc.live.invalidateLayer(layerId);
-      this.doc.pushPaintHistory(layerId, label, before, after, [...touched]);
-      this.doc.recompose();
-    }
+    return { keys: [...touched], before };
+  }
+
+  /** Captures before/after for the given tiles and pushes one paint-history
+   *  entry — shared tail of fill/gradient/shape. */
+  private commitRasterOp(layerId: string, res: { keys: string[]; before: Map<string, Uint8ClampedArray> }, label: string): void {
+    if (!res.keys.length) return;
+    const store = this.doc.getRaster(layerId)!;
+    const after = new Map<string, Uint8ClampedArray>();
+    for (const key of res.keys) after.set(key, store.tiles.get(key)!);
+    this.doc.live.invalidateLayer(layerId);
+    this.doc.pushPaintHistory(layerId, label, res.before, after, res.keys);
+    this.doc.recompose();
+  }
+
+  /** Fills the selection (or whole layer) with a solid color — one undo entry. */
+  fill(color: [number, number, number], label: string): void {
+    const layerId = this.doc.activeLayerId;
+    if (!layerId || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const selW = this.selection.width;
+    const [r, g, b] = color;
+    const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dx, dy) => {
+      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, label);
   }
 
   private paintGradient(start: { x: number; y: number }, end: { x: number; y: number }): void {
     const layerId = this.doc.activeLayerId;
-    const store = layerId ? this.doc.getRaster(layerId) : null;
-    if (!layerId || !store || !this.doc.manifest) return;
+    if (!layerId || !this.doc.manifest) return;
     const W = this.doc.manifest.canvas.width;
     const H = this.doc.manifest.canvas.height;
     const [r0, g0, b0] = this.state.fg;
@@ -298,69 +597,29 @@ export class PaintTools {
     const dy = end.y - start.y;
     const len2 = dx * dx + dy * dy || 1;
     const sel = this.selection.active ? this.selection.mask : null;
-    const stroke = new Stroke(store, { opacity: 1, eraser: false, color: this.state.fg, selection: sel }, { diameter: 2, hardness: 1 });
-    // gradient via per-pixel writes routed through one undo entry
-    const p = this.doc.paintedLayer(layerId)!;
-    const before = new Map<string, Uint8ClampedArray>();
-    const after = new Map<string, Uint8ClampedArray>();
-    const touched = new Set<string>();
-    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
-      const key = tileKey(tx, ty);
-      const base = store.tiles.get(key);
-      const out = new Uint8ClampedArray(TILE * TILE * 4);
-      if (base) out.set(base);
-      let changed = false;
-      for (let y = 0; y < TILE; y++) {
-        const dy0 = ty * TILE + y;
-        if (dy0 >= H) break;
-        for (let x = 0; x < TILE; x++) {
-          const dx0 = tx * TILE + x;
-          if (dx0 >= W) break;
-          if (sel && sel[dy0 * W + dx0] < 8) continue;
-          const tproj = ((dx0 - start.x) * dx + (dy0 - start.y) * dy) / len2;
-          const tt = Math.max(0, Math.min(1, tproj));
-          const i = (y * TILE + x) * 4;
-          const r = Math.round(r0 + (r1 - r0) * tt);
-          const g = Math.round(g0 + (g1 - g0) * tt);
-          const b = Math.round(b0 + (b1 - b0) * tt);
-          // source-over onto existing pixels
-          const ba = out[i + 3] / 255;
-          const na = 1 + ba * 0; // fg at opacity 1 → replaces color, keeps alpha
-          void na;
-          out[i] = r; out[i + 1] = g; out[i + 2] = b;
-          if (ba === 0 && !base) out[i + 3] = 255;
-          changed = true;
-        }
-      }
-      if (changed) {
-        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
-        after.set(key, out);
-        store.tiles.set(key, out);
-        touched.add(key);
-        p.dirtyTiles.add(key);
-      }
-    }
-    if (touched.size) {
-      this.doc.live.invalidateLayer(layerId);
-      this.doc.pushPaintHistory(layerId, '渐变', before, after, [...touched]);
-      this.doc.recompose();
-    }
-    void stroke;
+    const selW = this.selection.width;
+    const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dxc, dyc) => {
+      if (sel && sel[(dyc | 0) * selW + (dxc | 0)] < 8) return false;
+      const tproj = ((dxc - start.x) * dx + (dyc - start.y) * dy) / len2;
+      const tt = Math.max(0, Math.min(1, tproj));
+      out[i] = Math.round(r0 + (r1 - r0) * tt);
+      out[i + 1] = Math.round(g0 + (g1 - g0) * tt);
+      out[i + 2] = Math.round(b0 + (b1 - b0) * tt);
+      if (out[i + 3] === 0) out[i + 3] = 255;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, '渐变');
   }
 
   private paintShape(tool: string, start: { x: number; y: number }, end: { x: number; y: number }, constrain: boolean): void {
     const layerId = this.doc.activeLayerId;
-    const store = layerId ? this.doc.getRaster(layerId) : null;
-    if (!layerId || !store || !this.doc.manifest) return;
+    if (!layerId || !this.doc.manifest) return;
     const W = this.doc.manifest.canvas.width;
     const H = this.doc.manifest.canvas.height;
     const sel = this.selection.active ? this.selection.mask : null;
+    const selW = this.selection.width;
     const kind = tool.slice(6); // rect | ellipse | line
     const [r, g, b] = this.state.fg;
-    const p = this.doc.paintedLayer(layerId)!;
-    const before = new Map<string, Uint8ClampedArray>();
-    const after = new Map<string, Uint8ClampedArray>();
-    const touched = new Set<string>();
 
     let x0 = Math.floor(Math.min(start.x, end.x));
     let y0 = Math.floor(Math.min(start.y, end.y));
@@ -374,60 +633,35 @@ export class PaintTools {
     x0 = Math.max(0, x0); y0 = Math.max(0, y0);
     x1 = Math.min(W, x1); y1 = Math.min(H, y1);
 
-    for (const [tx, ty] of tileCoordsFor(x0, y0, x1, y1)) {
-      const key = tileKey(tx, ty);
-      const base = store.tiles.get(key);
-      const out = new Uint8ClampedArray(TILE * TILE * 4);
-      if (base) out.set(base);
-      let changed = false;
-      for (let py = Math.max(0, y0 - ty * TILE); py < Math.min(TILE, y1 - ty * TILE); py++) {
-        for (let px = Math.max(0, x0 - tx * TILE); px < Math.min(TILE, x1 - tx * TILE); px++) {
-          const dx0 = tx * TILE + px;
-          const dy0 = ty * TILE + py;
-          if (sel && sel[dy0 * W + dx0] < 8) continue;
-          let inside = false;
-          if (kind === 'rect') inside = true;
-          else if (kind === 'roundrect') {
-            // rounded rect via corner exclusion: distance to corner centers
-            const rr = Math.min(12, (x1 - x0) / 2, (y1 - y0) / 2);
-            const lx = Math.min(Math.max(dx0 + 0.5, x0 + rr), x1 - rr);
-            const ly = Math.min(Math.max(dy0 + 0.5, y0 + rr), y1 - rr);
-            const nearCornerX = Math.min(Math.abs(dx0 + 0.5 - lx), Math.abs(dx0 + 0.5 - lx));
-            inside = (dx0 + 0.5 - lx) ** 2 + (dy0 + 0.5 - ly) ** 2 <= rr * rr || ((dx0 + 0.5 >= x0 + rr && dx0 + 0.5 <= x1 - rr) || (dy0 + 0.5 >= y0 + rr && dy0 + 0.5 <= y1 - rr));
-          }
-          else if (kind === 'ellipse') {
-            const nx = (dx0 + 0.5 - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
-            const ny = (dy0 + 0.5 - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
-            inside = nx * nx + ny * ny <= 1;
-          } else {
-            // line thickness 2px around the segment
-            const ax = start.x, ay = start.y, bx2 = end.x, by2 = end.y;
-            const vx = bx2 - ax, vy = by2 - ay;
-            const l2 = vx * vx + vy * vy || 1;
-            const tproj = Math.max(0, Math.min(1, ((dx0 - ax) * vx + (dy0 - ay) * vy) / l2));
-            const cx2 = ax + vx * tproj;
-            const cy2 = ay + vy * tproj;
-            inside = (dx0 - cx2) ** 2 + (dy0 - cy2) ** 2 <= 4;
-          }
-          if (!inside) continue;
-          const i = (py * TILE + px) * 4;
-          out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
-          changed = true;
-        }
+    const res = this.forEachDocPixel(layerId, { x0, y0, x1, y1 }, (out, i, _lx, _ly, dx, dy) => {
+      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      let inside = false;
+      if (kind === 'rect') inside = true;
+      else if (kind === 'roundrect') {
+        // rounded rect via corner exclusion: distance to corner centers
+        const rr = Math.min(12, (x1 - x0) / 2, (y1 - y0) / 2);
+        const cx = Math.min(Math.max(dx, x0 + rr), x1 - rr);
+        const cy = Math.min(Math.max(dy, y0 + rr), y1 - rr);
+        inside = (dx - cx) ** 2 + (dy - cy) ** 2 <= rr * rr || (dx >= x0 + rr && dx <= x1 - rr) || (dy >= y0 + rr && dy <= y1 - rr);
+      } else if (kind === 'ellipse') {
+        const nx = (dx - (x0 + x1) / 2) / ((x1 - x0) / 2 || 1);
+        const ny = (dy - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
+        inside = nx * nx + ny * ny <= 1;
+      } else {
+        // line thickness 2px around the segment
+        const ax = start.x, ay = start.y, bx2 = end.x, by2 = end.y;
+        const vx = bx2 - ax, vy = by2 - ay;
+        const l2 = vx * vx + vy * vy || 1;
+        const tproj = Math.max(0, Math.min(1, ((dx - ax) * vx + (dy - ay) * vy) / l2));
+        const cx2 = ax + vx * tproj;
+        const cy2 = ay + vy * tproj;
+        inside = (dx - cx2) ** 2 + (dy - cy2) ** 2 <= 4;
       }
-      if (changed) {
-        before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
-        after.set(key, out);
-        store.tiles.set(key, out);
-        touched.add(key);
-        p.dirtyTiles.add(key);
-      }
-    }
-    if (touched.size) {
-      this.doc.live.invalidateLayer(layerId);
-      this.doc.pushPaintHistory(layerId, '形状', before, after, [...touched]);
-      this.doc.recompose();
-    }
+      if (!inside) return false;
+      out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, '形状');
   }
 
   private selectionChanged(): void {
@@ -446,18 +680,28 @@ export class PaintTools {
   }
 
   cancelStroke(): void {
+    if (this.conv) {
+      const conv = this.conv;
+      this.conv = null;
+      const store = this.doc.getRaster(conv.layerId);
+      if (store) for (const [key, tile] of conv.before) store.tiles.set(key, tile);
+      this.doc.endStrokeVisual(conv.layerId, 'pixels');
+      this.doc.live.invalidateLayer(conv.layerId);
+      this.doc.recompose();
+    }
     if (this.stroke) {
       this.stroke.stroke.cancel();
       const wasMask = this.strokeIsMask;
       this.stroke = null;
       this.doc.endStrokeVisual(this.doc.activeLayerId ?? '', wasMask ? 'mask' : 'pixels');
     }
+    this.rotateDrag = null;
     this.lassoPoints = [];
     this.dragStart = null;
   }
 
   get painting(): boolean {
-    return this.stroke !== null;
+    return this.stroke !== null || this.conv !== null;
   }
 
   /** Test support: run a full mask stroke through the normal pipeline using

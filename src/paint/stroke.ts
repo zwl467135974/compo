@@ -24,8 +24,11 @@ export interface StrokeParams {
   opacity: number; // 0..1 cap for the whole stroke
   eraser: boolean;
   color: [number, number, number];
-  /** document-size 0..255 selection mask (width = √length), or null */
+  /** 0..255 selection mask in the SAME frame as the stroke coordinates, or
+   *  null. selectionWidth is the mask's row width — required for non-square
+   *  masks (sqrt(length) guesses wrong the moment width ≠ height). */
   selection: Uint8Array | null;
+  selectionWidth?: number;
 }
 
 const SPACING_FRACTION = 0.025; // of diameter — the source project's soft-tip spacing
@@ -239,7 +242,7 @@ export class Stroke {
     const [r, g, bl] = this.params.color;
     const op = this.params.opacity;
     const sel = this.params.selection;
-    const selW = sel ? Math.sqrt(sel.length) | 0 : 0;
+    const selW = sel ? this.params.selectionWidth ?? Math.sqrt(sel.length) | 0 : 0;
     const bx = tx * TILE;
     const by = ty * TILE;
     // clamp the render window to the canvas — tiles at the edge are partial

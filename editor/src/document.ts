@@ -296,6 +296,335 @@ export class DocumentModel {
     return { x: lx, y: ly, scale: sx };
   }
 
+  /** Layer-local px → doc point (inverse of docToLocal; uniform scale + flips). */
+  localToDoc(layerId: string, lx: number, ly: number): { x: number; y: number } | null {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image') return null;
+    const p = this.painted.get(layerId);
+    const asset = layer.imageFile ? this.assets.get(layer.imageFile) : undefined;
+    const t = layer.transform;
+    const nw = p?.store.width ?? asset?.width ?? t?.width ?? this.manifest?.canvas.width ?? 1;
+    const nh = p?.store.height ?? asset?.height ?? t?.height ?? this.manifest?.canvas.height ?? 1;
+    const tw = t?.width ?? nw;
+    const th = t?.height ?? nh;
+    const sx = tw / nw;
+    const sy = th / nh;
+    if (Math.abs(sx - sy) > 1e-6) return null; // anisotropic: not paintable
+    const x = (t?.flipX ? nw - lx : lx) * sx + (t?.x ?? 0);
+    const y = (t?.flipY ? nh - ly : ly) * sy + (t?.y ?? 0);
+    return { x, y };
+  }
+
+  /** Bakes a pixel-space filter directly into the layer's raster (PS "direct
+   *  filter" / Ctrl+I / auto levels). The whole natural-size raster is
+   *  materialized once — blur-family kernels need cross-tile neighbors — then
+   *  re-tiled. One paint-history entry keeps it as undoable as a brush stroke.
+   *  A doc-space selection, when active, gates per-pixel mixing strength. */
+  applyPixelsToLayer(
+    layerId: string,
+    label: string,
+    fn: (data: Uint8ClampedArray, w: number, h: number) => void,
+    selection: Uint8Array | null = null,
+  ): boolean {
+    const store = this.getRaster(layerId);
+    const p = this.painted.get(layerId);
+    if (!store || !p) return false;
+    const W = store.width;
+    const H = store.height;
+    const buffer = new Uint8ClampedArray(W * H * 4);
+    store.exportTo(buffer, W);
+    const before = new Uint8ClampedArray(buffer);
+    fn(buffer, W, H);
+
+    // selection lives in doc space: map it into the local frame once
+    let selMix: Uint8Array | null = null;
+    let selA = 0, selB = 0, selC = 0, selD = 0, selW = 0, selH = 0; // doc = a*lx + b, c*ly + d
+    if (selection) {
+      const t = this.layers.find((l) => l.id === layerId)?.transform;
+      const sx = (t?.width ?? W) / W;
+      const sy = (t?.height ?? H) / H;
+      if (Math.abs(sx - sy) <= 1e-6) {
+        selMix = selection;
+        selW = this.manifest!.canvas.width;
+        selH = this.manifest!.canvas.height;
+        selA = t?.flipX ? -sx : sx;
+        selB = t?.flipX ? (t.x ?? 0) + (t?.width ?? W) : t?.x ?? 0;
+        selC = t?.flipY ? -sy : sy;
+        selD = t?.flipY ? (t.y ?? 0) + (t?.height ?? H) : t?.y ?? 0;
+      }
+    }
+
+    const beforeMap = new Map<string, Uint8ClampedArray>();
+    const afterMap = new Map<string, Uint8ClampedArray>();
+    const keys: string[] = [];
+    let changed = false;
+    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      if (base) out.set(base);
+      const cols = Math.min(TILE, W - tx * TILE);
+      const rows = Math.min(TILE, H - ty * TILE);
+      let tileChanged = false;
+      for (let y = 0; y < rows; y++) {
+        const ly = ty * TILE + y;
+        const rowOff = (ly * W + tx * TILE) * 4;
+        for (let x = 0; x < cols; x++) {
+          const lx = tx * TILE + x;
+          const i = (y * TILE + x) * 4;
+          const j = rowOff + x * 4;
+          let strength = 1;
+          if (selMix) {
+            const dx = selA * (lx + 0.5) + selB;
+            const dy = selC * (ly + 0.5) + selD;
+            if (dx < 0 || dy < 0 || dx >= selW || dy >= selH) strength = 0;
+            else strength = selMix[(dy | 0) * selW + (dx | 0)] / 255;
+          }
+          if (strength >= 1) {
+            out[i] = buffer[j]; out[i + 1] = buffer[j + 1]; out[i + 2] = buffer[j + 2]; out[i + 3] = buffer[j + 3];
+          } else if (strength > 0) {
+            out[i] = before[j] + (buffer[j] - before[j]) * strength;
+            out[i + 1] = before[j + 1] + (buffer[j + 1] - before[j + 1]) * strength;
+            out[i + 2] = before[j + 2] + (buffer[j + 2] - before[j + 2]) * strength;
+            out[i + 3] = before[j + 3] + (buffer[j + 3] - before[j + 3]) * strength;
+          } else {
+            continue;
+          }
+          tileChanged = true;
+          changed = true;
+        }
+      }
+      if (!tileChanged) continue; // untouched tile: no store or history entry
+      beforeMap.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+      afterMap.set(key, out);
+      store.tiles.set(key, out);
+      p.dirtyTiles.add(key);
+      keys.push(key);
+    }
+    if (!changed) return false;
+    this.live.invalidateLayer(layerId);
+    this.pushPaintHistory(layerId, label, beforeMap, afterMap, keys);
+    this.recompose();
+    return true;
+  }
+
+  /** PS Auto Levels: per-channel 0.1%..99.9% histogram stretch, baked in. */
+  autoLevels(layerId: string, selection: Uint8Array | null = null): boolean {
+    const store = this.getRaster(layerId);
+    if (!store) return false;
+    const W = store.width;
+    const H = store.height;
+    const buf = new Uint8ClampedArray(W * H * 4);
+    store.exportTo(buf, W);
+    const lo = [0, 0, 0];
+    const hi = [255, 255, 255];
+    for (let ch = 0; ch < 3; ch++) {
+      const hist = new Uint32Array(256);
+      let total = 0;
+      for (let i = ch; i < buf.length; i += 4) {
+        if (buf[i + 3] > 0) {
+          hist[buf[i]]++;
+          total++;
+        }
+      }
+      const clip = Math.max(1, Math.floor(total * 0.001));
+      let acc = 0;
+      let j = 0;
+      for (; j < 256; j++) {
+        acc += hist[j];
+        if (acc >= clip) break;
+      }
+      lo[ch] = j;
+      acc = 0;
+      j = 255;
+      for (; j >= 0; j--) {
+        acc += hist[j];
+        if (acc >= clip) break;
+      }
+      hi[ch] = j;
+      if (hi[ch] - lo[ch] < 2) {
+        lo[ch] = 0;
+        hi[ch] = 255;
+      }
+    }
+    return this.applyPixelsToLayer(layerId, '自动色阶', (data) => {
+      for (let i = 0; i < data.length; i += 4) {
+        for (let ch = 0; ch < 3; ch++) {
+          const l = lo[ch];
+          const h = hi[ch];
+          if (h > l) data[i + ch] = ((data[i + ch] - l) * 255) / (h - l);
+        }
+      }
+    }, selection);
+  }
+
+  /** Floating-selection cut: moves the (≥50% selected) pixels of the layer
+   *  into a doc-space canvas and clears them from the raster. No history yet —
+   *  pasteFloating merges cut+paste into one entry (before = pre-cut tiles,
+   *  after = post-paste tiles). Returns null when the layer isn't movable. */
+  cutSelectedPixels(layerId: string, sel: Uint8Array): { floating: HTMLCanvasElement; cutBefore: Map<string, Uint8ClampedArray> } | null {
+    const store = this.getRaster(layerId);
+    const p = this.painted.get(layerId);
+    if (!store || !p || !this.manifest) return null;
+    const docW = this.manifest.canvas.width;
+    const docH = this.manifest.canvas.height;
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer) return null;
+    const t = layer.transform;
+    const sx = (t?.width ?? store.width) / store.width;
+    const sy = (t?.height ?? store.height) / store.height;
+    if (Math.abs(sx - sy) > 1e-6) return null; // anisotropic: not movable
+
+    const floating = document.createElement('canvas');
+    floating.width = docW;
+    floating.height = docH;
+    const fctx = floating.getContext('2d')!;
+    const fimg = fctx.createImageData(docW, docH);
+    const cutBefore = new Map<string, Uint8ClampedArray>();
+
+    for (const [tx, ty] of tileCoordsFor(0, 0, store.width, store.height)) {
+      const key = tileKey(tx, ty);
+      const tile = store.tiles.get(key);
+      if (!tile) continue;
+      const cols = Math.min(TILE, store.width - tx * TILE);
+      const rows = Math.min(TILE, store.height - ty * TILE);
+      const snapshot = tile.slice();
+      let touched = false;
+      for (let y = 0; y < rows; y++) {
+        const ly = ty * TILE + y;
+        for (let x = 0; x < cols; x++) {
+          const lx = tx * TILE + x;
+          const i = (y * TILE + x) * 4;
+          if (tile[i + 3] === 0) continue;
+          // local → doc (uniform scale + flips, same affine as applyPixelsToLayer)
+          const dx = (t?.flipX ? store.width - lx - 1 : lx) * sx + (t?.x ?? 0);
+          const dy = (t?.flipY ? store.height - ly - 1 : ly) * sy + (t?.y ?? 0);
+          if (dx < 0 || dy < 0 || dx >= docW || dy >= docH) continue;
+          const di = ((dy | 0) * docW + (dx | 0)) * 4;
+          if (sel[(dy | 0) * docW + (dx | 0)] < 128) continue;
+          fimg.data[di] = tile[i];
+          fimg.data[di + 1] = tile[i + 1];
+          fimg.data[di + 2] = tile[i + 2];
+          fimg.data[di + 3] = tile[i + 3];
+          tile[i] = 0; tile[i + 1] = 0; tile[i + 2] = 0; tile[i + 3] = 0;
+          touched = true;
+        }
+      }
+      if (touched) {
+        cutBefore.set(key, snapshot);
+        p.dirtyTiles.add(key);
+      }
+    }
+    fctx.putImageData(fimg, 0, 0);
+    this.live.invalidateLayer(layerId);
+    this.recompose();
+    return { floating, cutBefore };
+  }
+
+  /** Pastes the floating canvas back at (dx,dy) doc px and pushes the single
+   *  paint-history entry covering cut+paste. */
+  pasteFloating(
+    layerId: string,
+    floating: HTMLCanvasElement,
+    dx: number,
+    dy: number,
+    label: string,
+    cutBefore: Map<string, Uint8ClampedArray> = new Map(),
+  ): void {
+    const store = this.getRaster(layerId);
+    const p = this.painted.get(layerId);
+    if (!store || !p || !this.manifest) return;
+    const docW = this.manifest.canvas.width;
+    const docH = this.manifest.canvas.height;
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer) return;
+    const t = layer.transform;
+    const sx = (t?.width ?? store.width) / store.width;
+    const sy = (t?.height ?? store.height) / store.height;
+    if (Math.abs(sx - sy) > 1e-6) return;
+
+    const fctx = floating.getContext('2d')!;
+    const src = fctx.getImageData(0, 0, docW, docH).data;
+    // merged history: before = pre-cut tiles (cut) ∪ pre-paste tiles (others),
+    // after = post-paste tiles — undo rewinds the whole move in one step
+    const beforeMap = new Map<string, Uint8ClampedArray>(cutBefore);
+    const afterMap = new Map<string, Uint8ClampedArray>();
+    const keys = new Set<string>(cutBefore.keys());
+    // paste footprint in doc space → local tiles
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let y = 0; y < docH; y++) {
+      for (let x = 0; x < docW; x++) {
+        if (src[(y * docW + x) * 4 + 3] === 0) continue;
+        const px = x + dx, py = y + dy;
+        if (px < 0 || py < 0 || px >= docW || py >= docH) continue;
+        minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+        minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+      }
+    }
+    if (minX === Infinity) {
+      // nothing pasteable: still record the cut so undo can rewind it
+      if (cutBefore.size) this.pushPaintHistory(layerId, label, beforeMap, new Map(cutBefore), [...cutBefore.keys()]);
+      return;
+    }
+    const toLocal = (dxp: number, dyp: number): { x: number; y: number } => ({
+      x: (t?.flipX ? store.width - (dxp - (t?.x ?? 0)) / sx : (dxp - (t?.x ?? 0)) / sx),
+      y: (t?.flipY ? store.height - (dyp - (t?.y ?? 0)) / sy : (dyp - (t?.y ?? 0)) / sy),
+    });
+    const a = toLocal(minX, minY);
+    const b = toLocal(maxX, maxY);
+    // clamp the paste footprint to the raster grid — out-of-grid tiles would
+    // corrupt exportTo and silently grow the layer
+    const lx0 = Math.max(0, Math.floor(Math.min(a.x, b.x)) - 1);
+    const ly0 = Math.max(0, Math.floor(Math.min(a.y, b.y)) - 1);
+    const lx1 = Math.min(store.width, Math.ceil(Math.max(a.x, b.x)) + 1);
+    const ly1 = Math.min(store.height, Math.ceil(Math.max(a.y, b.y)) + 1);
+    if (lx1 <= lx0 || ly1 <= ly0) return;
+    for (const [tx, ty] of tileCoordsFor(lx0, ly0, lx1, ly1)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      if (base) out.set(base);
+      const cols = Math.min(TILE, store.width - tx * TILE);
+      const rows = Math.min(TILE, store.height - ty * TILE);
+      let touched = false;
+      for (let y = 0; y < rows; y++) {
+        const ly = ty * TILE + y;
+        for (let x = 0; x < cols; x++) {
+          const lx = tx * TILE + x;
+          const i = (y * TILE + x) * 4;
+          // local → doc, then sample the floating canvas at (doc − offset)
+          const ddx = (t?.flipX ? store.width - lx - 1 : lx) * sx + (t?.x ?? 0) - dx;
+          const ddy = (t?.flipY ? store.height - ly - 1 : ly) * sy + (t?.y ?? 0) - dy;
+          if (ddx < 0 || ddy < 0 || ddx >= docW || ddy >= docH) continue;
+          const si = ((ddy | 0) * docW + (ddx | 0)) * 4;
+          const fa = src[si + 3];
+          if (fa === 0) continue;
+          // source-over the floating pixel onto the raster
+          const ba = out[i + 3] / 255;
+          const ao = fa / 255 + ba * (1 - fa / 255);
+          if (ao <= 0) continue;
+          for (let ch = 0; ch < 3; ch++) {
+            out[i + ch] = (src[si + ch] * (fa / 255) + out[i + ch] * ba * (1 - fa / 255)) / ao;
+          }
+          out[i + 3] = ao * 255;
+          touched = true;
+        }
+      }
+      if (touched) {
+        if (!beforeMap.has(key)) beforeMap.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+        afterMap.set(key, out);
+        store.tiles.set(key, out);
+        p.dirtyTiles.add(key);
+        keys.add(key);
+      }
+    }
+    // cut-only tiles (moved away from) keep their cleared state as "after"
+    for (const key of cutBefore.keys()) if (!afterMap.has(key)) afterMap.set(key, store.tiles.get(key)!);
+    this.live.invalidateLayer(layerId);
+    if (keys.size) this.pushPaintHistory(layerId, label, beforeMap, afterMap, [...keys]);
+    this.recompose();
+  }
+
   /** Masks being painted, keyed by layer id (grayscale luma = reveal). */
   paintedMasks = new Map<string, RasterStore>();
   /** Full paint-layer structs for masks (canvas + dirty tiles) for live view. */
@@ -392,11 +721,13 @@ export class DocumentModel {
     const p = this.painted.get(layerId);
     if (!p) return null;
     const store = p.store;
-    const buffer = new Uint8ClampedArray(this.manifest.canvas.width * this.manifest.canvas.height * 4);
-    store.exportTo(buffer, this.manifest.canvas.width);
+    // natural size — the raster IS the asset's resolution; exporting at
+    // canvas size would break the layer-local invariant on reload
+    const buffer = new Uint8ClampedArray(store.width * store.height * 4);
+    store.exportTo(buffer, store.width);
     const cv = document.createElement('canvas');
-    cv.width = this.manifest.canvas.width;
-    cv.height = this.manifest.canvas.height;
+    cv.width = store.width;
+    cv.height = store.height;
     cv.getContext('2d')!.putImageData(new ImageData(buffer, cv.width, cv.height), 0, 0);
     return cv.toDataURL('image/png');
   }

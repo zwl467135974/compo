@@ -119,6 +119,28 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   transform, folder masks, editable shape metadata, text color/font runs,
   RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
   editability, 10× test thickness.
+- **T4 (2026-10-10 file-by-file re-audit)** — the tiers above were audited
+  against the README; a pass over the source tree found smaller features the
+  README never lists. Now catalogued (✅ = done in this re-audit push):
+  ✅ Ctrl+G/Ctrl+Shift+G group-selected/ungroup shortcuts, ✅ PS blend-mode
+  shortcuts (Shift+Alt+N/M/S/O/D/B/F/H/K/G/E/X/U/T/C/Y/I), ✅ recent projects
+  (persisted, palette), ✅ window drag-drop import,
+  ✅ direct pixel filters (any adjustment baked into the active raster,
+  non-destructively undoable) + Ctrl+I pixel invert + auto levels,
+  ✅ blur brush, ✅ smudge tool (deposit-then-pickup tip), ✅ color-range
+  selection, ✅ canvas view rotation (R-drag / scrub, 15° snap, Esc reset),
+  ✅ floating selection (move the pixels inside a selection, one undo entry).
+  The same push fixed three latent bugs the new e2e flushed out:
+  one-shot raster ops (fill/gradient/shape) still wrote canvas-space coords
+  into natural-size local rasters; `exportPaintedPng` saved at canvas size,
+  breaking the layer-local invariant on reload (save → CLI render is
+  bit-identical again, 0 diff bytes); the stroke engine guessed selection
+  width as √length, wrong for non-square documents. Deferred: liquify/warp
+  (heavy GPU warp), guided matte / mask tracing (refine-edge tooling),
+  PDF export, PSB import (ag-psd has no PSB support — needs a hand-rolled
+  8BPB reader or a new dep), numeric scrub on fields, grid settings sheet,
+  eyedropper sample ring, canvas thumbnail in layers panel, one-shot subject
+  removal (selectSubject+delete composes today).
 
 ## Scale, honestly
 

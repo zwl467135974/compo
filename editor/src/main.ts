@@ -11,9 +11,10 @@ import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
-import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog } from './dialogs.js';
+import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
+import type { Layer } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { Keymap } from './keymap.js';
@@ -79,9 +80,11 @@ async function openProject(dir: string): Promise<void> {
   await doc.load(data);
   const canvas = (data.manifest as { canvas: { width: number; height: number } }).canvas;
   selection.resize(canvas.width, canvas.height);
+  viewport.resetRotation();
   lastKnownStat = await backend.statManifest(dir).catch(() => null);
   viewport.fit();
   renderChrome();
+  pushRecent(dir);
 }
 
 function startExternalWatch(): void {
@@ -171,10 +174,10 @@ function wireCanvas(): void {
       }
       return;
     }
-    const pixelTool = ['brush', 'eraser', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
+    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
-      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser') viewport.draw();
+      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge') viewport.draw();
       return;
     }
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
@@ -255,8 +258,8 @@ function drawOverlays(): void {
       ctx.setLineDash([]);
     }
 
-    // brush cursor circle
-    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser')) {
+    // brush cursor circle (paint-family tools)
+    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge')) {
       const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.beginPath();
@@ -374,35 +377,16 @@ function wireActions(): ShortcutActions {
     contentAwareFill: () => {
       const layerId = doc.activeLayerId;
       const store = layerId ? doc.getRaster(layerId) : null;
-      if (!layerId || !store || !selection.active || !doc.manifest) return;
-      const W = doc.manifest.canvas.width;
-      const H = doc.manifest.canvas.height;
-      const buf = new Uint8ClampedArray(W * H * 4);
-      store.exportTo(buf, W);
-      contentAwareFill(buf, W, H, selection.mask!);
-      // write back through tile store + one history entry
-      const before = new Map<string, Uint8ClampedArray>();
-      const after = new Map<string, Uint8ClampedArray>();
-      const keys: string[] = [];
-      for (let ty = 0; ty * 256 < H; ty++) {
-        for (let tx = 0; tx * 256 < W; tx++) {
-          const key = `${tx},${ty}`;
-          before.set(key, store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(256 * 256 * 4));
-          const tile = new Uint8ClampedArray(256 * 256 * 4);
-          for (let y = 0; y < 256 && ty * 256 + y < H; y++) {
-            const cols = Math.min(256, W - tx * 256);
-            tile.set(buf.subarray(((ty * 256 + y) * W + tx * 256) * 4, ((ty * 256 + y) * W + tx * 256 + cols) * 4), y * 256 * 4);
-          }
-          store.tiles.set(key, tile);
-          after.set(key, tile);
-          keys.push(key);
-        }
-      }
-      const p2 = doc.paintedLayer(layerId)!;
-      for (const k of keys) p2.dirtyTiles.add(k);
-      doc.live.invalidateLayer(layerId);
-      doc.pushPaintHistory(layerId, '内容感知填充', before, after, keys);
-      doc.recompose();
+      if (!layerId || !store || !selection.active) return;
+      // the fill kernel runs in LOCAL space with a local-space target mask
+      const mask = paint.localSelectionFor(layerId, store);
+      if (!mask) return;
+      doc.applyPixelsToLayer(
+        layerId,
+        '内容感知填充',
+        (data, w, h) => contentAwareFill(data, w, h, mask),
+        null, // mask already gates the kernel; skip the doc-space strength gate
+      );
     },
     openCanvasSize: () => promptSize('画布大小', (w, h) => doc.resizeCanvas(w, h, 0.5, 0.5)),
     openImageSize: () => promptSize('图像大小', (w, h) => void doc.resizeImage(w, h).catch(showError)),
@@ -428,11 +412,122 @@ function wireActions(): ShortcutActions {
       renderChrome();
     },
     trimCanvas: () => doc.trim(),
+    groupLayers: () => groupSelectedLayers(),
+    ungroupLayer: () => ungroupSelectedLayer(),
+    setBlendMode: (mode: string) => {
+      const layer = doc.activeLayer();
+      if (!layer || layer.isGroup) return;
+      doc.withUndo(`混合模式：${BLEND_LABELS[mode] ?? mode}`, (m) => {
+        const target = m.layers.find((l) => l.id === layer.id)!;
+        target.blendMode = mode as Layer['blendMode'];
+      });
+    },
+    invertPixels: () => {
+      const id = doc.activeLayerId;
+      if (!id) return;
+      doc.applyPixelsToLayer(
+        id,
+        '像素反相',
+        (d) => {
+          for (let i = 0; i < d.length; i += 4) {
+            d[i] = 255 - d[i];
+            d[i + 1] = 255 - d[i + 1];
+            d[i + 2] = 255 - d[i + 2];
+          }
+        },
+        selection?.active ? selection.mask : null,
+      );
+      renderChrome();
+    },
+    autoLevels: () => {
+      const id = doc.activeLayerId;
+      if (!id) return;
+      doc.autoLevels(id, selection?.active ? selection.mask : null);
+      renderChrome();
+    },
+    openDirectFilter: () => {
+      openDirectFilterDialog(doc, selection?.active ? selection.mask : null, () => renderChrome());
+    },
+    rotateViewReset: () => viewport.resetRotation(),
+    get activeTool() {
+      return paint.tool;
+    },
   };
 }
 
 function isTypingTargetEvent(e: Event): boolean {
   return isTypingTarget(e);
+}
+
+const BLEND_LABELS: Record<string, string> = {
+  normal: '正常', multiply: '正片叠底', screen: '滤色', overlay: '叠加',
+  darken: '变暗', lighten: '变亮', 'color-dodge': '颜色减淡', 'color-burn': '颜色加深',
+  'hard-light': '强光', 'soft-light': '柔光', difference: '差值', exclusion: '排除',
+  hue: '色相', saturation: '饱和度', color: '颜色', luminosity: '明度', dissolve: '溶解',
+};
+
+/** Group the active layer (with any children) under a new group marker. */
+function groupSelectedLayers(): void {
+  const active = doc.activeLayer();
+  if (!active) return;
+  if (active.parentId) return; // already grouped
+  const gid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
+  doc.withUndo('成组', (m) => {
+    const index = m.layers.findIndex((l) => l.id === active.id);
+    m.layers.splice(index, 0, { id: gid, name: '组', kind: 'image', isGroup: true });
+    const layer = m.layers.find((l) => l.id === active.id)!;
+    layer.parentId = gid;
+    const subtreeIds = new Set<string>([gid]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const l of m.layers) {
+        if (l.parentId && subtreeIds.has(l.parentId) && !subtreeIds.has(l.id)) {
+          subtreeIds.add(l.id);
+          grew = true;
+        }
+      }
+    }
+    // move the children to sit contiguously above the group marker
+    const subtree = m.layers.filter((l) => subtreeIds.has(l.id) && l.id !== gid);
+    const rest = m.layers.filter((l) => !subtreeIds.has(l.id) || l.id === gid);
+    const gi = rest.findIndex((l) => l.id === gid);
+    if (gi >= 0) rest.splice(gi + 1, 0, ...subtree);
+    m.layers = rest;
+  });
+  doc.recompose();
+}
+
+function ungroupSelectedLayer(): void {
+  const active = doc.activeLayer();
+  if (!active) return;
+  const groupId = active.isGroup ? active.id : active.parentId;
+  if (!groupId) return;
+  doc.withUndo('解组', (m) => {
+    for (const l of m.layers) {
+      if (l.parentId === groupId) delete l.parentId;
+    }
+    const gi = m.layers.findIndex((l) => l.id === groupId);
+    if (gi >= 0) m.layers.splice(gi, 1);
+  });
+  doc.recompose();
+}
+
+const RECENTS_KEY = 'compo.recents.v1';
+
+function pushRecent(dir: string): void {
+  try {
+    const list: string[] = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? '[]');
+    localStorage.setItem(RECENTS_KEY, JSON.stringify([dir, ...list.filter((d) => d !== dir)].slice(0, 10)));
+  } catch { /* storage unavailable — recents are best-effort */ }
+}
+
+function getRecents(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(RECENTS_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
 }
 
 function showError(e: unknown): void {
@@ -518,72 +613,95 @@ function ensurePsdCanvas(): void {
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 
+/** Imports one file (by name + base64 bytes) as layers — shared by the pick
+ *  dialog and window drag-drop. */
+async function importOne(name: string, bytes: string): Promise<void> {
+  if (!doc.manifest) return;
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'psd') {
+    ensurePsdCanvas();
+    const buf = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+    const psd = parsePsd(buf.buffer as ArrayBuffer);
+    const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {
+      const cv = layer.canvas as HTMLCanvasElement | undefined;
+      if (!cv) return null;
+      const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
+      return {
+        dataUrl: cv.toDataURL('image/png'),
+        width: cv.width,
+        height: cv.height,
+        maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
+      };
+    });
+    const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
+    doc.withUndo(`导入 ${name}`, (m) => {
+      const idMap = new Map<string, string>();
+      for (const layer of psdManifest.layers) {
+        const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
+        idMap.set(layer.id, newId);
+        layer.id = newId;
+        if (layer.parentId) layer.parentId = idMap.get(layer.parentId);
+        if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
+        if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
+      }
+      m.layers.push(...psdManifest.layers);
+      for (const asset of layerAssets) {
+        const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
+        const rel = layer?.imageFile ?? `images/${asset.id}.png`;
+        assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
+        if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
+      }
+    });
+    for (const asset of assetsToLoad) {
+      await backend.writeImage(doc.dir!, asset.rel, asset.dataUrl);
+      doc.dataUrls.set(asset.rel, asset.dataUrl);
+      doc.assets.set(asset.rel, await (await fetch(asset.dataUrl)).blob().then((b) => createImageBitmap(b)));
+    }
+    doc.live.invalidateAll();
+    doc.recompose();
+    showReport(report);
+  } else if (MIME[ext]) {
+    const dataUrl = `data:${MIME[ext]};base64,${bytes}`;
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
+    const rel = `images/${id}.${ext}`;
+    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
+    await backend.writeImage(doc.dir!, rel, dataUrl);
+    doc.dataUrls.set(rel, dataUrl);
+    doc.assets.set(rel, bitmap);
+    doc.withUndo(`导入 ${name}`, (m) => {
+      m.layers.push({
+        id, name, kind: 'image', imageFile: rel,
+        transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
+      });
+    });
+    doc.activeLayerId = id;
+    doc.recompose();
+  }
+}
+
 async function importFiles(): Promise<void> {
   const files = await backend.pickImportFiles();
   if (!files.length || !doc.manifest) return;
-  for (const file of files) {
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (ext === 'psd') {
-      ensurePsdCanvas();
-      const bytes = Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0));
-      const psd = parsePsd(bytes.buffer as ArrayBuffer);
-      const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, file.name, (layer) => {
-        const cv = layer.canvas as HTMLCanvasElement | undefined;
-        if (!cv) return null;
-        const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
-        return {
-          dataUrl: cv.toDataURL('image/png'),
-          width: cv.width,
-          height: cv.height,
-          maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
-        };
-      });
-      const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
-      doc.withUndo(`导入 ${file.name}`, (m) => {
-        const idMap = new Map<string, string>();
-        for (const layer of psdManifest.layers) {
-          const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
-          idMap.set(layer.id, newId);
-          layer.id = newId;
-          if (layer.parentId) layer.parentId = idMap.get(layer.parentId);
-          if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
-          if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
-        }
-        m.layers.push(...psdManifest.layers);
-        for (const asset of layerAssets) {
-          const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
-          const rel = layer?.imageFile ?? `images/${asset.id}.png`;
-          assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
-          if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
-        }
-      });
-      for (const asset of assetsToLoad) {
-        await backend.writeImage(doc.dir!, asset.rel, asset.dataUrl);
-        doc.dataUrls.set(asset.rel, asset.dataUrl);
-        doc.assets.set(asset.rel, await (await fetch(asset.dataUrl)).blob().then((b) => createImageBitmap(b)));
+  for (const file of files) await importOne(file.name, file.bytes);
+}
+
+/** Window-level drag-drop import (files land as layers, PSD included). */
+function wireDropImport(): void {
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = e.dataTransfer?.files;
+    if (!files?.length || !doc.manifest) return;
+    void (async () => {
+      for (const file of Array.from(files)) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        await importOne(file.name, btoa(bin)).catch(showError);
       }
-      doc.live.invalidateAll();
-      doc.recompose();
-      showReport(report);
-    } else if (MIME[ext]) {
-      const dataUrl = `data:${MIME[ext]};base64,${file.bytes}`;
-      const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
-      const rel = `images/${id}.${ext}`;
-      const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-      const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
-      await backend.writeImage(doc.dir!, rel, dataUrl);
-      doc.dataUrls.set(rel, dataUrl);
-      doc.assets.set(rel, bitmap);
-      doc.withUndo(`导入 ${file.name}`, (m) => {
-        m.layers.push({
-          id, name: file.name, kind: 'image', imageFile: rel,
-          transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
-        });
-      });
-      doc.activeLayerId = id;
-      doc.recompose();
-    }
-  }
+    })();
+  });
 }
 
 function showReport(report: ConversionReport): void {
@@ -680,6 +798,20 @@ function paletteCommands(): PaletteCommand[] {
     { label: '主体选择', run: actions.subjectSelect },
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
     { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },
+    { label: '色彩范围…（按前景色）', run: () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()) },
+    { label: '直接滤镜…（烘进像素）', run: actions.openDirectFilter },
+    { label: '自动色阶 (Ctrl+Shift+L)', run: actions.autoLevels },
+    { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
+    { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
+    { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
+    { label: '旋转视图 (R 拖动 · Esc 复位)', run: () => actions.setPixelTool('rotate-view') },
+    { label: '视图旋转复位', run: actions.rotateViewReset },
+    { label: '成组 (Ctrl+G)', run: actions.groupLayers },
+    { label: '解组 (Ctrl+Shift+G)', run: actions.ungroupLayer },
+    ...getRecents().map((dir) => ({
+      label: `打开最近：${dir.split(/[\\/]/).pop() ?? dir}`,
+      run: () => void openProject(dir).catch(showError),
+    })),
   ];
 }
 
@@ -701,7 +833,7 @@ async function boot(): Promise<void> {
     onZoomChange: () => (status.zoom.textContent = `${Math.round(viewport.zoom * 100)}%`),
   });
   selection = new Selection(1, 1); // resized on open; PaintTools keeps this reference
-  tools = new Tools(doc, viewport, (t) => (status.tool.textContent = t));
+  tools = new Tools(doc, viewport, (t) => (status.tool.textContent = t), selection);
   panel = new LayersPanel(
     doc,
     (id) => void doc.duplicateLayer(id).catch(showError),
@@ -725,56 +857,8 @@ async function boot(): Promise<void> {
         doc.activeLayerId = id;
         doc.recompose();
       },
-      groupLayers: () => {
-        const active = doc.activeLayer();
-        if (!active) return;
-        if (active.parentId) return; // already grouped
-        const gid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
-        doc.withUndo('成组', (m) => {
-          const index = m.layers.findIndex((l) => l.id === active.id);
-          m.layers.splice(index, 0, { id: gid, name: '组', kind: 'image', isGroup: true });
-          const collect = (parentId: string): void => {
-            for (const l of m.layers) {
-              if (l.parentId === parentId) collect(l.id);
-            }
-          };
-          void collect;
-          const layer = m.layers.find((l) => l.id === active.id)!;
-          layer.parentId = gid;
-          const subtreeIds = new Set<string>([gid]);
-          let grew = true;
-          while (grew) {
-            grew = false;
-            for (const l of m.layers) {
-              if (l.parentId && subtreeIds.has(l.parentId) && !subtreeIds.has(l.id)) {
-                subtreeIds.add(l.id);
-                grew = true;
-              }
-            }
-          }
-          // move the children to sit contiguously above the group marker
-          const subtree = m.layers.filter((l) => subtreeIds.has(l.id) && l.id !== gid);
-          const rest = m.layers.filter((l) => !subtreeIds.has(l.id) || l.id === gid);
-          const gi = rest.findIndex((l) => l.id === gid);
-          if (gi >= 0) rest.splice(gi + 1, 0, ...subtree);
-          m.layers = rest;
-        });
-        doc.recompose();
-      },
-      ungroupLayer: () => {
-        const active = doc.activeLayer();
-        if (!active) return;
-        const groupId = active.isGroup ? active.id : active.parentId;
-        if (!groupId) return;
-        doc.withUndo('解组', (m) => {
-          for (const l of m.layers) {
-            if (l.parentId === groupId) delete l.parentId;
-          }
-          const gi = m.layers.findIndex((l) => l.id === groupId);
-          if (gi >= 0) m.layers.splice(gi, 1);
-        });
-        doc.recompose();
-      },
+      groupLayers: () => groupSelectedLayers(),
+      ungroupLayer: () => ungroupSelectedLayer(),
       toggleClip: () => {
         const active = doc.activeLayer();
         if (!active || active.kind !== 'image' || active.isGroup) return;
@@ -826,6 +910,7 @@ async function boot(): Promise<void> {
   paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
   drawOverlays();
   wireCanvas();
+  wireDropImport();
 
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
@@ -973,6 +1058,15 @@ async function boot(): Promise<void> {
         const gray: [number, number, number] = [luma, luma, luma];
         void store; void gray; void pts;
         paint.debugMaskStroke(pts);
+      },
+      get viewport() {
+        return viewport;
+      },
+      get tools() {
+        return tools;
+      },
+      get actions() {
+        return wireActionsCache;
       },
     };
   }

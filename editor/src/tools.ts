@@ -6,6 +6,7 @@
  * restores the pre-transform snapshot.
  */
 import type { DocumentModel } from './document.js';
+import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
@@ -26,17 +27,31 @@ interface DragState {
   handle: number | null; // corner index 0..3, null = move/rotate
 }
 
+/** PS floating selection: Move-drag inside an active selection cuts the
+ *  selected pixels out and drags them as a floating buffer. */
+interface FloatState {
+  layerId: string;
+  canvas: HTMLCanvasElement;
+  cutBefore: Map<string, Uint8ClampedArray>;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+}
+
 const HANDLE_HIT = 7; // screen px around a corner handle
 
 export class Tools {
   mode: 'move' | 'transform' = 'move';
   private inTransform = false;
   private drag: DragState | null = null;
+  private float: FloatState | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
     private readonly viewport: Viewport,
     private readonly onStatus: (text: string) => void,
+    private readonly selection: Selection | null = null,
   ) {}
 
   setTool(tool: 'move' | 'transform'): void {
@@ -65,7 +80,19 @@ export class Tools {
     this.doc.notify();
   }
 
+  /** Drops a floating selection without moving it: put the cut baselines back. */
+  private restoreFloat(f: FloatState): void {
+    const store = this.doc.getRaster(f.layerId);
+    if (store) for (const [key, tile] of f.cutBefore) store.tiles.set(key, tile);
+    this.doc.live.invalidateLayer(f.layerId);
+    this.doc.recompose();
+  }
+
   cancelTransform(restore = true): void {
+    if (this.float) {
+      this.restoreFloat(this.float);
+      this.float = null;
+    }
     if (!this.inTransform) return;
     this.inTransform = false;
     this.mode = 'move';
@@ -177,6 +204,25 @@ export class Tools {
     const docP = this.viewport.toDoc(screenX, screenY);
 
     if (this.mode === 'move') {
+      // dragging inside an active selection floats the selected pixels (PS)
+      if (this.selection?.active && this.selection.valueAt(Math.floor(docP.x), Math.floor(docP.y)) >= 128) {
+        const layer = this.doc.activeLayer();
+        if (layer && layer.kind === 'image' && !layer.isGroup && this.doc.docToLocal(layer.id, docP.x, docP.y)) {
+          const cut = this.doc.cutSelectedPixels(layer.id, this.selection.mask!);
+          if (cut) {
+            this.float = {
+              layerId: layer.id,
+              canvas: cut.floating,
+              cutBefore: cut.cutBefore,
+              startX: docP.x,
+              startY: docP.y,
+              dx: 0,
+              dy: 0,
+            };
+            return;
+          }
+        }
+      }
       const hitId = this.viewport.layerAt(docP.x, docP.y);
       if (!hitId) return;
       this.doc.activeLayerId = hitId;
@@ -239,6 +285,13 @@ export class Tools {
   }
 
   pointerMove(screenX: number, screenY: number): void {
+    if (this.float) {
+      const docP = this.viewport.toDoc(screenX, screenY);
+      this.float.dx = Math.round(docP.x - this.float.startX);
+      this.float.dy = Math.round(docP.y - this.float.startY);
+      this.doc.notify();
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     const docP = this.viewport.toDoc(screenX, screenY);
@@ -285,6 +338,14 @@ export class Tools {
   }
 
   pointerUp(): void {
+    if (this.float) {
+      const f = this.float;
+      this.float = null;
+      if (f.dx === 0 && f.dy === 0) this.restoreFloat(f);
+      else this.doc.pasteFloating(f.layerId, f.canvas, f.dx, f.dy, '移动选区内容', f.cutBefore);
+      this.doc.notify();
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     const moved = JSON.stringify(this.doc.manifest) !== d.before;
@@ -299,8 +360,14 @@ export class Tools {
     else this.drag = { ...d, mode: 'transform', startX: d.startX, startY: d.startY }; // keep 'before' for further handle drags
   }
 
-  /** Transform overlay: bounding box + handles in screen space. */
+  /** Transform overlay: floating-selection preview + bounding box + handles. */
   drawOverlay(ctx: CanvasRenderingContext2D): void {
+    if (this.float) {
+      ctx.save();
+      this.viewport.applyDocTransform(ctx);
+      ctx.drawImage(this.float.canvas, this.float.dx, this.float.dy);
+      ctx.restore();
+    }
     if (this.mode !== 'transform') return;
     const corners = this.viewport.layerCornersScreen();
     if (!corners || corners.length !== 4) return;
