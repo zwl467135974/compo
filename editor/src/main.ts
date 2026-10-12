@@ -138,6 +138,12 @@ function wireCanvas(): void {
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers have none */ }
     if (viewport.spacePressed || e.button === 1) return; // pan
+    if (tools.transforming) {
+      // a live transform owns the canvas — PS disables other tools meanwhile
+      tools.pointerDown(e.offsetX, e.offsetY, e.button);
+      renderChrome();
+      return;
+    }
     if (paint.tool === 'type' && !textTool.active) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       textTool.open(p.x, p.y, null);
@@ -166,6 +172,11 @@ function wireCanvas(): void {
       return;
     }
     panLast = null;
+    if (tools.transforming) {
+      tools.pointerMove(e.offsetX, e.offsetY);
+      viewport.draw();
+      return;
+    }
     if (paint.tool === 'clone' || paint.tool === 'heal') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
@@ -185,6 +196,11 @@ function wireCanvas(): void {
 
   canvas.addEventListener('pointerup', (e) => {
     panLast = null;
+    if (tools.transforming) {
+      tools.pointerUp();
+      renderChrome();
+      return;
+    }
     if (paint.tool === 'clone' || paint.tool === 'heal') {
       cloneTools.pointerUp();
       renderChrome();

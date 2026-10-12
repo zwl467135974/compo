@@ -115,11 +115,15 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   TextSpec), ✅ clone stamp + spot healing, ✅ object/subject select, ✅
   content-aware fill (greedy patch-match), ✅ Camera Raw panel (3 stacked
   adjustment layers), ✅ paint-in-layer-local-space architecture fix (found
-  by e2e on an offset layer). Remaining: multi-tab projects, multi-layer
-  transform, ✅ folder masks (format **v3**: doc-space group masks with exact
-  luma-plane alpha — masked groups render through an isolation scratch and
-  are bit-identical across targets, soft edges included; `setMask` and the
-  editor bump the version automatically; 4 new tests), editable shape
+  by e2e on an offset layer). Remaining: multi-tab projects, ✅ multi-layer
+  transform (panel Ctrl/Shift multi-select; V drags the whole set with one
+  snap correction; Ctrl+T free-transforms the union box — per-layer scale
+  factors around the shared center, synchronized rotation, one history entry
+  per gesture; a live transform now owns the canvas so the brush can't paint
+  through it), ✅ folder masks (format **v3**: doc-space group masks with
+  exact luma-plane alpha — masked groups render through an isolation scratch
+  and are bit-identical across targets, soft edges included; `setMask` and
+  the editor bump the version automatically; 4 new tests), editable shape
   metadata, text color/font runs,
   RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
   editability, 10× test thickness.

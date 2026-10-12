@@ -110,7 +110,7 @@ export class LayersPanel {
       const row = document.createElement('div');
       row.className = 'layer-row';
       if (layer.parentId) row.style.paddingLeft = '18px';
-      if (layer.id === this.doc.activeLayerId) row.classList.add('selected');
+      if (layer.id === this.doc.activeLayerId || this.doc.selectedIds.has(layer.id)) row.classList.add('selected');
       if (layer.visible === false) row.classList.add('hidden-layer');
       row.dataset.id = layer.id;
       row.draggable = true;
@@ -168,9 +168,31 @@ export class LayersPanel {
       });
       row.append(name);
 
-      row.addEventListener('click', () => {
-        this.doc.activeLayerId = layer.id;
-        this.doc.notify();
+      row.addEventListener('click', (e) => {
+        const doc = this.doc;
+        if (e.ctrlKey || e.metaKey) {
+          // PS Ctrl-click: toggle membership; the active layer is already
+          // "selected" conceptually, so it joins the set before toggling
+          if (!doc.selectedIds.size && doc.activeLayerId) doc.selectedIds.add(doc.activeLayerId);
+          if (doc.selectedIds.has(layer.id)) doc.selectedIds.delete(layer.id);
+          else doc.selectedIds.add(layer.id);
+          doc.activeLayerId = layer.id;
+        } else if (e.shiftKey && doc.activeLayerId) {
+          if (!doc.selectedIds.size) doc.selectedIds.add(doc.activeLayerId);
+          // PS Shift-click: range over the panel's visual (top-first) order
+          const rows = [...this.list.children] as Array<HTMLElement>;
+          const ids = rows.map((r) => r.dataset.id!);
+          const a = ids.indexOf(doc.activeLayerId);
+          const b = ids.indexOf(layer.id);
+          if (a >= 0 && b >= 0) {
+            for (const id of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) doc.selectedIds.add(id);
+          }
+          doc.activeLayerId = layer.id;
+        } else {
+          doc.selectedIds.clear();
+          doc.activeLayerId = layer.id;
+        }
+        doc.notify();
       });
 
       row.addEventListener('dragstart', (e) => {

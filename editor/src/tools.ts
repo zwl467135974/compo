@@ -39,6 +39,33 @@ interface FloatState {
   dy: number;
 }
 
+/** One entry of a multi-layer transform: the layer's pre-transform rect. */
+interface TransformTarget {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+}
+
+/** Multi-layer move/transform (PS Shift/Ctrl multi-select + V / Ctrl+T). */
+interface MultiDrag {
+  targets: TransformTarget[];
+  startX: number;
+  startY: number;
+  before: string;
+  dx: number;
+  dy: number;
+}
+
+interface MultiTransform {
+  targets: TransformTarget[];
+  /** union box of all target rects (doc space) */
+  box: { x0: number; y0: number; x1: number; y1: number };
+  before: string;
+}
+
 const HANDLE_HIT = 7; // screen px around a corner handle
 
 export class Tools {
@@ -46,6 +73,10 @@ export class Tools {
   private inTransform = false;
   private drag: DragState | null = null;
   private float: FloatState | null = null;
+  private multiDrag: MultiDrag | null = null;
+  private multiDragKind: 'move' | 'scale' | 'rotate' | null = null;
+  private multiStart: { x: number; y: number; angle: number } | null = null;
+  private multi: MultiTransform | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -65,6 +96,16 @@ export class Tools {
   }
 
   enterTransform(): void {
+    const targets = this.selectionTargets();
+    if (!targets.length) return;
+    if (targets.length > 1) {
+      const box = this.unionBox(targets)!;
+      this.multi = { targets, box, before: this.doc.snapshot() };
+      this.mode = 'transform';
+      this.inTransform = true;
+      this.doc.notify();
+      return;
+    }
     const layer = this.doc.activeLayer();
     if (!layer || layer.kind !== 'image' || !layer.transform) return;
     this.mode = 'transform';
@@ -74,6 +115,13 @@ export class Tools {
 
   commitTransform(): void {
     if (!this.inTransform) return;
+    if (this.multi) {
+      const m = this.multi;
+      this.multi = null;
+      if (JSON.stringify(this.doc.manifest) !== m.before) {
+        this.doc.pushManifestHistory(m.before, '变换（多层）');
+      }
+    }
     this.inTransform = false;
     this.mode = 'move';
     this.onStatus('移动');
@@ -93,6 +141,15 @@ export class Tools {
       this.restoreFloat(this.float);
       this.float = null;
     }
+    if (this.multi) {
+      const m = this.multi;
+      this.multi = null;
+      if (restore) {
+        this.doc.manifest = JSON.parse(m.before);
+        this.doc.recompose();
+      }
+    }
+    this.multiDrag = null;
     if (!this.inTransform) return;
     this.inTransform = false;
     this.mode = 'move';
@@ -199,6 +256,93 @@ export class Tools {
     return { w, h, cx: (t.x ?? 0) + w / 2, cy: (t.y ?? 0) + h / 2 };
   }
 
+  /** Expand the selection into transformable targets: groups contribute
+   *  their whole subtree, each layer keeps its pre-op rect. */
+  private selectionTargets(): TransformTarget[] {
+    const wanted = new Set(this.doc.selectionIds());
+    if (!wanted.size) return [];
+    // groups selected → pull in every descendant image layer
+    const subtreeOf = (gid: string): string[] => {
+      const out: string[] = [];
+      let grew = true;
+      const ids = new Set<string>([gid]);
+      while (grew) {
+        grew = false;
+        for (const l of this.doc.layers) {
+          if (l.parentId && ids.has(l.parentId) && !ids.has(l.id)) {
+            ids.add(l.id);
+            grew = true;
+          }
+        }
+      }
+      for (const l of this.doc.layers) if (ids.has(l.id) && l.kind === 'image' && !l.isGroup) out.push(l.id);
+      return out;
+    };
+    for (const l of this.doc.layers) {
+      if (wanted.has(l.id) && l.isGroup) for (const id of subtreeOf(l.id)) wanted.add(id);
+    }
+    const out: TransformTarget[] = [];
+    for (const l of this.doc.layers) {
+      if (!wanted.has(l.id) || l.kind !== 'image' || l.isGroup) continue;
+      const asset = this.doc.assets.get(l.imageFile ?? '');
+      const t = l.transform;
+      if (!t) continue;
+      out.push({
+        id: l.id,
+        x: t.x ?? 0,
+        y: t.y ?? 0,
+        w: t.width ?? asset?.width ?? 0,
+        h: t.height ?? asset?.height ?? 0,
+        rot: t.rotation ?? 0,
+      });
+    }
+    return out;
+  }
+
+  /** Union box of the targets (doc space). */
+  private unionBox(targets: TransformTarget[]): { x0: number; y0: number; x1: number; y1: number } | null {
+    if (!targets.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const t of targets) {
+      x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y);
+      x1 = Math.max(x1, t.x + t.w); y1 = Math.max(y1, t.y + t.h);
+    }
+    return { x0, y0, x1, y1 };
+  }
+
+  /** Writes a scaled/rotated/moved target back onto its layer. */
+  private applyTarget(t: TransformTarget, kind: 'move', dx: number, dy: number): void;
+  private applyTarget(t: TransformTarget, kind: 'scale', ucx: number, ucy: number, sx: number, sy: number): void;
+  private applyTarget(t: TransformTarget, kind: 'rotate', ucx: number, ucy: number, deg: number): void;
+  private applyTarget(t: TransformTarget, kind: 'move' | 'scale' | 'rotate', a: number, b: number, c = 1, d = 1): void {
+    const layer = this.doc.layers.find((l) => l.id === t.id);
+    if (!layer || !layer.transform) return;
+    const tr = layer.transform;
+    if (kind === 'move') {
+      tr.x = Math.round(t.x + a);
+      tr.y = Math.round(t.y + b);
+    } else if (kind === 'scale') {
+      // free-transform factors around the union center (rotation ignored at
+      // the box level, applied to each layer's own frame)
+      tr.x = Math.round(a + (t.x - a) * c);
+      tr.y = Math.round(b + (t.y - b) * d);
+      tr.width = Math.max(1, Math.round(t.w * c));
+      tr.height = Math.max(1, Math.round(t.h * d));
+    } else {
+      // rotate the layer's center around (a,b) by deg; the layer's own
+      // rotation gains the same delta (PS multi-rotate semantics)
+      const ucx = a, ucy = b, deg = c;
+      const rad = (deg * Math.PI) / 180;
+      const cx = t.x + t.w / 2;
+      const cy = t.y + t.h / 2;
+      const nx = ucx + (cx - ucx) * Math.cos(rad) - (cy - ucy) * Math.sin(rad);
+      const ny = ucy + (cx - ucx) * Math.sin(rad) + (cy - ucy) * Math.cos(rad);
+      tr.x = Math.round(nx - t.w / 2);
+      tr.y = Math.round(ny - t.h / 2);
+      tr.rotation = Math.round((t.rot + deg) * 10) / 10;
+    }
+  }
+
   pointerDown(screenX: number, screenY: number, button: number): void {
     if (button !== 0 || !this.doc.manifest) return;
     const docP = this.viewport.toDoc(screenX, screenY);
@@ -222,6 +366,19 @@ export class Tools {
             return;
           }
         }
+      }
+      // multi-selection: dragging any selected layer moves the whole set
+      const targets = this.selectionTargets();
+      if (targets.length > 1) {
+        const hitId = this.viewport.layerAt(docP.x, docP.y);
+        if (hitId && targets.some((t) => t.id === hitId)) {
+          this.doc.activeLayerId = hitId;
+          this.multiDrag = { targets, startX: docP.x, startY: docP.y, before: this.doc.snapshot(), dx: 0, dy: 0 };
+          this.multiDragKind = 'move';
+          return;
+        }
+        // click outside the selection starts a fresh single-layer drag (PS)
+        this.doc.selectedIds.clear();
       }
       const hitId = this.viewport.layerAt(docP.x, docP.y);
       if (!hitId) return;
@@ -248,6 +405,27 @@ export class Tools {
     }
 
     if (this.mode === 'transform') {
+      if (this.multi) {
+        // multi-layer free transform: handles on the union box
+        const box = this.multi.box;
+        const screenCorners = [
+          this.viewport.toScreen(box.x0, box.y0),
+          this.viewport.toScreen(box.x1, box.y0),
+          this.viewport.toScreen(box.x0, box.y1),
+          this.viewport.toScreen(box.x1, box.y1),
+        ];
+        let handle: number | null = null;
+        screenCorners.forEach((c, i) => {
+          if (Math.abs(c.x - screenX) <= HANDLE_HIT && Math.abs(c.y - screenY) <= HANDLE_HIT) handle = i;
+        });
+        const inside = docP.x >= box.x0 && docP.x <= box.x1 && docP.y >= box.y0 && docP.y <= box.y1;
+        const ucx = (box.x0 + box.x1) / 2;
+        const ucy = (box.y0 + box.y1) / 2;
+        this.multiDrag = { targets: this.multi.targets, startX: docP.x, startY: docP.y, before: this.multi.before, dx: 0, dy: 0 };
+        this.multiDragKind = handle !== null ? 'scale' : inside ? 'move' : 'rotate';
+        this.multiStart = { x: docP.x, y: docP.y, angle: Math.atan2(docP.y - ucy, docP.x - ucx) };
+        return;
+      }
       const g = this.layerGeometry();
       if (!g) return;
       const corners = this.doc.activeLayer()!.transform!;
@@ -290,6 +468,37 @@ export class Tools {
       this.float.dx = Math.round(docP.x - this.float.startX);
       this.float.dy = Math.round(docP.y - this.float.startY);
       this.doc.notify();
+      return;
+    }
+    if (this.multiDrag && this.multiDragKind) {
+      const docP = this.viewport.toDoc(screenX, screenY);
+      const d = this.multiDrag;
+      if (this.multiDragKind === 'move') {
+        const dx = Math.round(docP.x - d.startX);
+        const dy = Math.round(docP.y - d.startY);
+        // snap correction measured once on the first target, applied to all
+        const t0 = d.targets[0];
+        const fixX = this.snapMove(t0.x + dx, t0.w, 'x') - (t0.x + dx);
+        const fixY = this.snapMove(t0.y + dy, t0.h, 'y') - (t0.y + dy);
+        for (const t of d.targets) this.applyTarget(t, 'move', dx + fixX, dy + fixY);
+        this.doc.recompose();
+        return;
+      }
+      if (!this.multi || !this.multiStart) return;
+      const box = this.multi.box;
+      const ucx = (box.x0 + box.x1) / 2;
+      const ucy = (box.y0 + box.y1) / 2;
+      if (this.multiDragKind === 'scale') {
+        const sx = Math.max(0.01, (docP.x - ucx) / (this.multiStart.x - ucx || 1));
+        const sy = Math.max(0.01, (docP.y - ucy) / (this.multiStart.y - ucy || 1));
+        for (const t of d.targets) this.applyTarget(t, 'scale', ucx, ucy, sx, sy);
+        this.doc.recompose();
+        return;
+      }
+      const angle = Math.atan2(docP.y - ucy, docP.x - ucx);
+      const deg = ((angle - this.multiStart.angle) * 180) / Math.PI;
+      for (const t of d.targets) this.applyTarget(t, 'rotate', ucx, ucy, deg);
+      this.doc.recompose();
       return;
     }
     const d = this.drag;
@@ -346,6 +555,19 @@ export class Tools {
       this.doc.notify();
       return;
     }
+    if (this.multiDrag) {
+      const d = this.multiDrag;
+      this.multiDrag = null;
+      this.multiDragKind = null;
+      this.multiStart = null;
+      const moved = JSON.stringify(this.doc.manifest) !== d.before;
+      if (moved) {
+        this.doc.pushManifestHistory(d.before, d.targets.length > 1 ? '移动（多层）' : '移动图层');
+      } else {
+        this.doc.notify();
+      }
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     const moved = JSON.stringify(this.doc.manifest) !== d.before;
@@ -367,6 +589,25 @@ export class Tools {
       this.viewport.applyDocTransform(ctx);
       ctx.drawImage(this.float.canvas, this.float.dx, this.float.dy);
       ctx.restore();
+    }
+    if (this.multi) {
+      // union box + handles around the whole multi-selection
+      const box = this.multi.box;
+      const corners = [
+        this.viewport.toScreen(box.x0, box.y0),
+        this.viewport.toScreen(box.x1, box.y0),
+        this.viewport.toScreen(box.x1, box.y1),
+        this.viewport.toScreen(box.x0, box.y1),
+      ];
+      ctx.strokeStyle = '#1473e6';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      corners.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      for (const c of corners) ctx.fillRect(c.x - 4, c.y - 4, 8, 8);
+      return;
     }
     if (this.mode !== 'transform') return;
     const corners = this.viewport.layerCornersScreen();

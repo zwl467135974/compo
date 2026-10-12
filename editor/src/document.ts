@@ -94,6 +94,7 @@ export class DocumentModel {
     this.assets.clear();
     this.dataUrls.clear();
     this.painted.clear();
+    this.selectedIds.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
       this.dataUrls.set(rel, dataUrl);
       this.assets.set(rel, await loadBitmap(dataUrl));
@@ -109,6 +110,23 @@ export class DocumentModel {
 
   get layers(): Layer[] {
     return this.manifest?.layers ?? [];
+  }
+
+  /** Multi-selection (PS Shift/Ctrl click in the layers panel). Empty =
+   *  single-selection: only activeLayerId. Consumers read selectionIds(). */
+  selectedIds = new Set<string>();
+
+  /** The layers a tool should act on: the explicit multi-selection when set,
+   *  otherwise just the active layer. Stale ids (deleted layers) drop out. */
+  selectionIds(): string[] {
+    if (!this.selectedIds.size) {
+      return this.activeLayerId && this.layers.some((l) => l.id === this.activeLayerId)
+        ? [this.activeLayerId]
+        : [];
+    }
+    const alive = [...this.selectedIds].filter((id) => this.layers.some((l) => l.id === id));
+    if (alive.length !== this.selectedIds.size) this.selectedIds = new Set(alive);
+    return alive;
   }
 
   activeLayer(): Layer | null {
