@@ -932,6 +932,97 @@ await test('ops: setMask on a group bumps the manifest to v3', async () => {
   validateProject(dir, m); // and it validates cleanly
 });
 
+// ------------------------------------------------- editor engine units
+// These modules are DOM-free by design (the dual-target constraint) and can
+// be tested in Node directly.
+import { Selection } from '../editor/src/selection.js';
+import { tileCoordsFor, tileKey } from '../src/paint/tiles.js';
+
+await test('selection: colorRange boundary and soft band', () => {
+  const W = 40, H = 30;
+  const sel = new Selection(W, H);
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W;
+    const v = x < 10 ? 0 : x < 20 ? 50 : 255; // near / transition / far
+    rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v;
+    rgba[i * 4 + 3] = 255;
+  }
+  sel.colorRange(rgba, [0, 0, 0], 10, 0); // sample black, tight
+  assert.equal(sel.valueAt(5, 15), 255, 'black band fully covered');
+  assert.equal(sel.valueAt(25, 15), 0, 'white band excluded at tight fuzziness');
+  const mid = sel.valueAt(15, 15); // distance 50 sits inside the soft band
+  assert.ok(mid > 0 && mid < 255, `transition band partial (got ${mid})`);
+});
+
+await test('selection: expand/contract are monotone; full contraction clears', () => {
+  const W = 20, H = 20;
+  const sel = new Selection(W, H);
+  sel.selectRect(8, 8, 12, 12, 0); // 4×4
+  const core = (s: Selection): boolean => s.valueAt(10, 10) === 255;
+  assert.ok(core(sel), 'base selected');
+  sel.modify(3); // expand
+  assert.equal(sel.valueAt(5, 10), 255, 'expanded left by 3');
+  sel.modify(-10); // contract past the original size
+  assert.ok(!sel.active, 'fully contracted selection drops to none');
+});
+
+await test('selection: feather stays bounded (clamp edges dilute slightly)', () => {
+  const W = 16, H = 16;
+  const sel = new Selection(W, H);
+  sel.selectRect(4, 4, 12, 12, 0); // 8×8 near the canvas edge
+  let mass0 = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) mass0 += sel.valueAt(x, y);
+  sel.feather(3);
+  let mass1 = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) mass1 += sel.valueAt(x, y);
+  // the box blur clamps at the canvas bounds, so a selection close to the
+  // edge dilutes a little mass into the clamped zeros — bounded, never grows
+  assert.ok(mass1 <= mass0 && mass1 > mass0 * 0.85, `mass ${mass0} → ${mass1} within the dilution bound`);
+});
+
+await test('stroke: selectionWidth gates non-square masks exactly', () => {
+  // 200×100 store, selection = only the left 100 columns (a non-square
+  // frame where the legacy sqrt(length) width guess would read wrong pixels)
+  const W = 200, H = 100;
+  const store = new RasterStore(W, H);
+  const mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) mask.fill(255, y * W, y * W + 100);
+  const stroke = new Stroke(
+    store,
+    { opacity: 1, eraser: false, color: [255, 0, 0], selection: mask, selectionWidth: W },
+    { diameter: 400, hardness: 1 }, // covers everything
+  );
+  stroke.lineTo(100, 50); // stroke centered exactly on the boundary column
+  const { before, after, keys } = stroke.commit();
+  void before;
+  const painted = after.get(keys[0])!;
+  // column 40 (inside): painted; column 160 (outside): untouched
+  const px = (tile: Uint8ClampedArray, x: number, y: number): number => tile[(y * TILE + x) * 4 + 3];
+  assert.ok(px(painted, 40, 50) > 200, `inside painted (a=${px(painted, 40, 50)})`);
+  assert.equal(px(painted, 160, 50), 0, 'outside selection stays blank');
+});
+
+await test('tiles: loadFrom/exportTo round-trip is bit-exact on non-square sizes', () => {
+  const W = 300, H = 170; // spans two tile columns, non-square
+  const store = new RasterStore(W, H);
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < src.length; i++) src[i] = (i * 7) % 256;
+  store.loadFrom(src, W);
+  const dst = new Uint8ClampedArray(W * H * 4);
+  store.exportTo(dst, W);
+  assert.ok(src.every((v, i) => v === dst[i]), 'round-trip identical');
+  void tileCoordsFor; void tileKey;
+});
+
+await test('stroke: coverage integrates density (LUT) monotonically', () => {
+  const c0 = coverage(0);
+  const c1 = coverage(2);
+  const c2 = coverage(5);
+  assert.equal(c0, 0, 'zero density paints nothing');
+  assert.ok(c1 > 0.5 && c2 > c1 && c2 <= 1, `monotone saturation (c1=${c1.toFixed(3)}, c2=${c2.toFixed(3)})`);
+});
+
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
