@@ -643,6 +643,48 @@ export class DocumentModel {
     this.recompose();
   }
 
+  /** Applies the current selection as the layer's mask (one entry): black
+   *  base, white inside the selection — the PS "make mask from selection"
+   *  path. Creates the mask if the layer has none. */
+  applySelectionAsMask(layerId: string, sel: Uint8Array): boolean {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image' || !this.manifest) return false;
+    const store = this.getMaskRaster(layerId); // attaches a full-white mask if missing
+    const p = this.paintedMaskLayers.get(layerId);
+    if (!store || !p) return false;
+    const W = this.manifest.canvas.width;
+    const H = this.manifest.canvas.height;
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const keys: string[] = [];
+    for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+      const key = tileKey(tx, ty);
+      const base = store.tiles.get(key);
+      const out = new Uint8ClampedArray(TILE * TILE * 4);
+      for (let y = 0; y < TILE; y++) {
+        const dy = ty * TILE + y;
+        if (dy >= H) break;
+        for (let x = 0; x < TILE; x++) {
+          const dx = tx * TILE + x;
+          if (dx >= W) break;
+          const v = sel[dy * W + dx];
+          const i = (y * TILE + x) * 4;
+          out[i] = out[i + 1] = out[i + 2] = v;
+          out[i + 3] = 255;
+        }
+      }
+      before.set(key, base?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+      after.set(key, out);
+      store.tiles.set(key, out);
+      p.dirtyTiles.add(key);
+      keys.push(key);
+    }
+    this.live.invalidateLayer(layerId);
+    this.pushPaintHistory(layerId, '选区 → 蒙版', before, after, keys, true);
+    this.recompose();
+    return true;
+  }
+
   /** Masks being painted, keyed by layer id (grayscale luma = reveal). */
   paintedMasks = new Map<string, RasterStore>();
   /** Full paint-layer structs for masks (canvas + dirty tiles) for live view. */

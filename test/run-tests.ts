@@ -1113,6 +1113,27 @@ await test('sharpen: unsharp mask steepens an edge', () => {
   assert.ok(light > 160, `light side overshoots (got ${light})`);
 });
 
+await test('selection.guidedFeather: edges stay hard, flats go soft', () => {
+  const W = 40, H = 24;
+  const sel = new Selection(W, H);
+  // composite: hard vertical edge at x=20 (dark | light)
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const v = x < 20 ? 40 : 220;
+    rgba[i] = rgba[i + 1] = rgba[i + 2] = v;
+    rgba[i + 3] = 255;
+  }
+  // selection: left half, boundary at x=20 sits exactly on the image edge
+  sel.selectRect(0, 0, 20, 24, 0);
+  sel.guidedFeather(rgba, 4, 120);
+  // on-edge pixels keep the hard 255; pixels a few px inside (flat area) blur
+  const atEdge = sel.valueAt(19, 12);
+  const flat = sel.valueAt(14, 12);
+  assert.ok(atEdge > 240, `boundary on the image edge stays hard (got ${atEdge})`);
+  assert.ok(flat < 250, `flat interior softens (got ${flat})`);
+});
+
 await test('denoise: median removes impulse noise, keeps the step edge', () => {
   const W = 16, H = 8;
   const d = new Uint8ClampedArray(W * H * 4);

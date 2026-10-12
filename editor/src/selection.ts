@@ -178,6 +178,51 @@ export class Selection {
     this.combine(next, mode);
   }
 
+  /** Edge-aware feather (guided matte, Select-and-Mask style): blur the
+   *  boundary like feather(), but pixels sitting ON a strong image edge keep
+   * their hard value — hair/foliage/building silhouettes stay crisp while
+   * flat areas go soft. `edgeThreshold` is a Sobel magnitude cutoff. */
+  guidedFeather(rgba: Uint8ClampedArray, radius: number, edgeThreshold = 120): void {
+    if (!this.mask || radius < 1) return;
+    const W = this.width;
+    const H = this.height;
+    // Sobel magnitude over composite luma
+    const lum = (p: number): number => {
+      const j = p * 4;
+      return 0.2126 * rgba[j] + 0.7152 * rgba[j + 1] + 0.0722 * rgba[j + 2];
+    };
+    const edge = new Uint8Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        const gx = lum(i - W + 1) + 2 * lum(i + 1) + lum(i + W + 1) - lum(i - W - 1) - 2 * lum(i - 1) - lum(i + W - 1);
+        const gy = lum(i + W - 1) + 2 * lum(i + W) + lum(i + W + 1) - lum(i - W - 1) - 2 * lum(i - W) - lum(i - W + 1);
+        edge[i] = Math.hypot(gx, gy) >= edgeThreshold ? 1 : 0;
+      }
+    }
+    const hard = this.mask.slice();
+    this.feather(radius);
+    // dilate the edge map a touch so antialiased edge pixels also stay hard
+    const hard2 = edge.slice();
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (edge[i]) continue;
+        for (let dy = -1; dy <= 1 && !hard2[i]; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (edge[i + dy * W + dx]) {
+              hard2[i] = 1;
+              break;
+            }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < this.mask.length; i++) {
+      if (hard2[i]) this.mask[i] = hard[i];
+    }
+  }
+
   /** 3× box blur ≈ gaussian feather with radius r (PS-style soft edge). */
   feather(radius: number): void {
     if (!this.mask || radius < 1) return;

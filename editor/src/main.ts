@@ -846,6 +846,26 @@ function paletteCommands(): PaletteCommand[] {
     { label: '收缩选区 4px', run: () => actions.contractSelection(4) },
     { label: '多边形套索 (Shift+L)', run: actions.cycleLasso },
     { label: '羽化选区 4px', run: actions.featherSelection },
+    { label: '羽化（边缘感知）…', run: () => {
+      if (!selection?.active) return;
+      const v = window.prompt('羽化半径（边缘处保持硬边）', '6');
+      const r = Number(v);
+      if (v === null || !Number.isFinite(r) || r < 1) return;
+      const c = doc.composite;
+      if (!c) return;
+      const rgba = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      selection.guidedFeather(rgba, Math.round(r));
+      renderChrome();
+    } },
+    { label: '选区 → 图层蒙版', run: () => {
+      const id = doc.activeLayerId;
+      if (!id || !selection?.active) return;
+      const layer = doc.layers.find((l) => l.id === id);
+      if (!layer || layer.kind !== 'image' || layer.isGroup) return;
+      doc.applySelectionAsMask(id, selection.mask!);
+      selection.none();
+      renderChrome();
+    } },
     { label: '画布大小…', run: actions.openCanvasSize },
     { label: '图像大小…', run: actions.openImageSize },
     { label: '裁剪到选区', run: actions.cropToSelection },

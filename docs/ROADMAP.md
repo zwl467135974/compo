@@ -156,7 +156,7 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   breaking the layer-local invariant on reload (save → CLI render is
   bit-identical again, 0 diff bytes); the stroke engine guessed selection
   width as √length, wrong for non-square documents. Deferred: liquify/warp
-  (heavy GPU warp), guided matte / mask tracing (refine-edge tooling), PSB
+  (heavy GPU warp), PSB
   import (ag-psd has no PSB support — needs a hand-rolled 8BPB reader or a
   new dep). Done since: ✅ PDF export (shared zero-dependency one-page PDF
   writer, src/pdf.ts — node deflates with zlib, the browser with
@@ -169,6 +169,10 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   adjustment kinds — loader-validated, dialog-editable, stacked as Camera
   Raw detail layers (noise below sharpen); kernel tests assert edge
   overshoot and impulse removal; e2e: save → CLI render bit-identical.
+  Guided matte landed: ✅ edge-aware feather (Sobel-guided — boundaries on
+  strong image edges keep their hard value while flat areas soften; the
+  hair/foliage/building case) and ✅ selection → layer mask (one entry,
+  creates the mask if missing).
 
 ## Scale, honestly
 
