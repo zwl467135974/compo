@@ -14,6 +14,7 @@ import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
+import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
@@ -766,6 +767,27 @@ async function rasterizeSvg(bytesB64: string): Promise<{ dataUrl: string; width:
   return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
 }
 
+/** Import tail shared by SVG rasterization and camera RAW / HEIF decode:
+ *  stage the PNG asset, add a fit-scaled image layer, one undo entry. */
+async function addPngLayer(name: string, dataUrl: string): Promise<void> {
+  if (!doc.manifest) return;
+  const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-v`).slice(0, 8);
+  const rel = `images/${id}.png`;
+  const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
+  await backend.writeImage(doc.dir!, rel, dataUrl);
+  doc.dataUrls.set(rel, dataUrl);
+  doc.assets.set(rel, bitmap);
+  doc.withUndo(`导入 ${name}`, (m) => {
+    m.layers.push({
+      id, name, kind: 'image', imageFile: rel,
+      transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
+    });
+  });
+  doc.activeLayerId = id;
+  doc.recompose();
+}
+
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
  *  dialog and window drag-drop. */
 async function importOne(name: string, bytes: string): Promise<void> {
@@ -816,21 +838,15 @@ async function importOne(name: string, bytes: string): Promise<void> {
   } else if (ext === 'svg') {
     const raster = await rasterizeSvg(bytes);
     if (!raster) return;
-    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-v`).slice(0, 8);
-    const rel = `images/${id}.png`;
-    const bitmap = await createImageBitmap(await (await fetch(raster.dataUrl)).blob());
-    const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
-    await backend.writeImage(doc.dir!, rel, raster.dataUrl);
-    doc.dataUrls.set(rel, raster.dataUrl);
-    doc.assets.set(rel, bitmap);
-    doc.withUndo(`导入 ${name}`, (m) => {
-      m.layers.push({
-        id, name, kind: 'image', imageFile: rel,
-        transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
-      });
-    });
-    doc.activeLayerId = id;
-    doc.recompose();
+    await addPngLayer(name, raster.dataUrl);
+  } else if (isDecodedImportExt(`.${ext}`)) {
+    const bin = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+    const decoded = await decodeCameraBytes(bin, `.${ext}`);
+    const cv = document.createElement('canvas');
+    cv.width = decoded.width;
+    cv.height = decoded.height;
+    cv.getContext('2d')!.putImageData(new ImageData(decoded.rgba, decoded.width, decoded.height), 0, 0);
+    await addPngLayer(name, cv.toDataURL('image/png'));
   } else if (MIME[ext]) {
     const dataUrl = `data:${MIME[ext]};base64,${bytes}`;
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);

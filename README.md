@@ -100,7 +100,9 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       preview dialogs, mask painting, pass-through groups, clipping masks,
       layer effects
 - [x] M4 file interchange: import images + SVG + PSD (ag-psd, text layers
-      arrive as editable TextSpec) with a conversion report; export
+      arrive as editable TextSpec) + camera RAW (LibRaw: CR2/CR3/NEF/ARW/DNG/…)
+      + HEIC (libheif) — RAW/HEIC decode via lazy wasm and land as PNG layers,
+      bit-identical across browser/CLI; conversion report for PSD; export
       PNG/JPEG/PDF with quality/size preview
 - [x] M5 polish: tablet pressure, rulers + draggable guides (persisted as
       `guides[]`), navigator minimap, Ctrl+K command palette, fullscreen,

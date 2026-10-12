@@ -8,6 +8,15 @@ export const FORMAT_ID = 'compo-project' as const;
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
 export const FORMAT_VERSION = 3 as const;
 
+/** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
+ *  never live inside a project — images/ only ever holds decodable rasters. */
+export const RAW_EXTS = [
+  '.cr2', '.cr3', '.nef', '.arw', '.dng', '.orf', '.rw2', '.raf', '.pef',
+  '.srw', '.x3f', '.erf', '.mrw', '.kdc', '.dcr', '.iiq', '.rwl', '.gpr', '.3fr',
+] as const;
+/** HEIF container extensions, decoded to PNG at import time (libheif). */
+export const HEIF_EXTS = ['.heic', '.heif', '.hif'] as const;
+
 /** Limits — validate() rejects anything beyond these before render. */
 export const LIMITS = {
   canvasSide: 30_000,

@@ -129,9 +129,15 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   and are bit-identical across targets, soft edges included; `setMask` and
   the editor bump the version automatically; 4 new tests), editable shape
   metadata, text color/font runs,
-  RAW/HEIC import (blocked pending a dependency call: WebView2 has no
-  system HEIC/RAW decoders we can rely on; wasm libheif/libraw are
-  1–3 MB each — deferred until the value justifies the weight),
+  ✅ RAW/HEIF import landed — the dependency call resolved in favor of wasm,
+  and it measured lighter than feared: libheif 1.43 MB + LibRaw 1.38 MB, both
+  LAZY chunks fetched on first use (the 445 KB startup bundle and the 2 MiB
+  installer shape are unchanged; ~1.5 MiB compressed installer delta). The
+  editor decodes on drop/import in-browser; ops/CLI decode server-side through
+  the SAME wasm builds — real samples verified bit-identical across targets
+  (Sony 26 MP ARW, Pentax DNG, a 4.6 KB lossy DNG, libheif's example HEIC).
+  Formats: CR2/CR3/NEF/ARW/DNG/ORF/RW2/RAF/PEF/SRW/X3F + HEIC/HEIF/HIF,
+  baked to PNG layers at import — images/ never stores undecodable formats.
   large-document tiled memory (viewport side landed: a per-composite mip
   chain — 6 levels of 2× minification, rebuilt only when the composite
   identity changes — serves every zoomed-out draw; a 12MP document pans at

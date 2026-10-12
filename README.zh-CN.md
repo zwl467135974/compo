@@ -97,7 +97,9 @@ npm run gui                                  # 同样内容，原生窗口（tau
       与 sunset demo 验证逐位一致（0 差异字节）
 - [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、
       剪贴蒙版、图层效果
-- [x] M4 文件互通：导入图像 + PSD（ag-psd，附转换报告）；导出 PNG/JPEG
+- [x] M4 文件互通：导入图像 + SVG + PSD（ag-psd，附转换报告）+ 相机 RAW
+      （LibRaw：CR2/CR3/NEF/ARW/DNG 等）+ HEIC（libheif）——RAW/HEIC 经懒加载
+      wasm 解码、落为 PNG 图层，浏览器/CLI 逐位一致；导出 PNG/JPEG
       （质量/大小预览）
 - [x] M5 打磨：数位板压感、标尺 + 可拖拽参考线（持久化为 `guides[]`）、
       导航器小地图、Ctrl+K 命令面板、全屏、`npm run gui:build` 产出

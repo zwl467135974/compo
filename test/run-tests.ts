@@ -5,7 +5,7 @@
  */
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
@@ -60,6 +60,8 @@ interface Fixture {
   dir: string;
   /** manifest version (default 2) */
   version?: number;
+  /** canvas size (default 64×64) */
+  canvas?: { width: number; height: number };
   /** layers bottom-to-top; imageFile will be auto-filled from src */
   layers: Array<Layer & { src?: string }>;
 }
@@ -78,7 +80,7 @@ async function build(fixture: Fixture): Promise<string> {
       layers.push(layer);
     }
   }
-  const manifest: Manifest = { format: 'compo-project', version: (fixture.version ?? 2) as Manifest['version'], canvas: { width: 64, height: 64 }, layers };
+  const manifest: Manifest = { format: 'compo-project', version: (fixture.version ?? 2) as Manifest['version'], canvas: fixture.canvas ?? { width: 64, height: 64 }, layers };
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   return dir;
 }
@@ -294,7 +296,7 @@ await test('ops: add → update → remove round-trip', async () => {
     format: 'compo-project', version: 1, canvas: { width: 64, height: 64 }, layers: [],
   }));
   const src = await solidPng(root, 'ops.png', 64, 64, [0, 0, 255, 255]);
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'addLayer', imageSource: src, layer: { id: 'bg', kind: 'image' } },
     { op: 'updateLayer', id: 'bg', patch: { opacity: 0.5 } },
   ]);
@@ -302,7 +304,7 @@ await test('ops: add → update → remove round-trip', async () => {
   assert.equal(p.manifest.layers.length, 1);
   assert.equal(p.manifest.layers[0].opacity, 0.5);
   assert.ok(p.manifest.layers[0].imageFile?.startsWith('images/'));
-  applyOps(dir, [{ op: 'removeLayer', id: 'bg' }]);
+  await applyOps(dir, [{ op: 'removeLayer', id: 'bg' }]);
   p = loadProject(dir);
   assert.equal(p.manifest.layers.length, 0);
 });
@@ -327,12 +329,12 @@ await test('validation rejects bad manifest (blendMode, opacity, traversal)', ()
     assert.ok(joined.includes(expect), `missing issue "${expect}" in:\n${joined}`);
 });
 
-await test('failed apply leaves manifest untouched', () => {
+await test('failed apply leaves manifest untouched', async () => {
   const dir = join(root, 'atomic.compo');
   mkdirSync(join(dir, 'images'), { recursive: true });
   const before = JSON.stringify({ format: 'compo-project', version: 1, canvas: { width: 8, height: 8 }, layers: [] });
   writeFileSync(join(dir, 'manifest.json'), before);
-  assert.throws(() => applyOps(dir, [
+  await assert.rejects(applyOps(dir, [
     { op: 'addLayer', layer: { id: 'x', kind: 'image', imageFile: 'nope.png' } },
   ]));
   assert.equal(readFileSync(join(dir, 'manifest.json'), 'utf8'), before);
@@ -380,7 +382,7 @@ async function emptyProject(name: string): Promise<string> {
 await test('importImage: one file referenced by many layers', async () => {
   const dir = await emptyProject('shared.compo');
   const red = await solidPng(root, 'shared-red.png', 16, 16, [255, 0, 0, 255]);
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'importImage', as: 'badge', source: red },
     { op: 'addLayer', layer: { id: 'a', kind: 'image', imageFile: 'images/badge.png', transform: { x: 0, y: 0 } } },
     { op: 'addLayer', layer: { id: 'b', kind: 'image', imageFile: 'images/badge.png', transform: { x: 32, y: 32 } } },
@@ -399,7 +401,7 @@ await test('setMask.fill: procedural mask, grayscale = partial strength', async 
   const dir = await build({ dir: '', layers: [
     { id: 'bg', kind: 'image', src: gray },
   ] });
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'addLayer', layer: { id: 'adj', kind: 'adjustment', adjustment: { type: 'exposure', exposure: -1 } } },
     { op: 'setMask', id: 'adj', fill: [
       { shape: 'rect', x: 0, y: 0, width: 32, height: 64 },
@@ -416,12 +418,12 @@ await test('replaceImage: id survives, shared file updates every sharer', async 
   const dir = await emptyProject('repl.compo');
   const red = await solidPng(root, 'repl-red.png', 16, 16, [255, 0, 0, 255]);
   const blue = await solidPng(root, 'repl-blue.png', 16, 16, [0, 0, 255, 255]);
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'importImage', as: 'chip', source: red },
     { op: 'addLayer', layer: { id: 'one', kind: 'image', imageFile: 'images/chip.png', transform: { x: 0, y: 0 } } },
     { op: 'addLayer', layer: { id: 'two', kind: 'image', imageFile: 'images/chip.png', transform: { x: 32, y: 32 } } },
   ]);
-  applyOps(dir, [{ op: 'replaceImage', id: 'two', source: blue }]);
+  await applyOps(dir, [{ op: 'replaceImage', id: 'two', source: blue }]);
   const p = loadProject(dir);
   assert.deepEqual(p.manifest.layers.map((l) => l.id), ['one', 'two'], 'ids must be stable');
   const a = await pixel(dir, 8, 8);
@@ -432,13 +434,13 @@ await test('replaceImage: id survives, shared file updates every sharer', async 
 
 await test('importImage.fill / replaceImage.fill: procedural solids', async () => {
   const dir = await emptyProject('fill.compo');
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'importImage', as: 'wash', fill: { width: 16, height: 16, background: '#00ff00' } },
     { op: 'addLayer', layer: { id: 'w', kind: 'image', imageFile: 'images/wash.png' } },
   ]);
   const before = await pixel(dir, 8, 8);
   assert.ok(before[1] === 255 && before[0] === 0 && before[2] === 0, `rgba=${before} — expected green`);
-  applyOps(dir, [{ op: 'replaceImage', id: 'w', fill: { width: 8, height: 8, background: '#ff00ff' } }]);
+  await applyOps(dir, [{ op: 'replaceImage', id: 'w', fill: { width: 8, height: 8, background: '#ff00ff' } }]);
   const after = await pixel(dir, 4, 4);
   assert.ok(after[0] === 255 && after[2] === 255 && after[1] === 0, `rgba=${after} — expected magenta`);
 });
@@ -509,7 +511,7 @@ await test('watch: SSE pushes changes; broken manifest surfaces error, keeps las
     assert.equal(d0.error, null);
     assert.equal(d0.layers, 1);
 
-    applyOps(dir, [{ op: 'updateLayer', id: 'l', patch: { opacity: 0.5 } }]);
+    await applyOps(dir, [{ op: 'updateLayer', id: 'l', patch: { opacity: 0.5 } }]);
     events.length = 0;
     await waitChange();
 
@@ -927,7 +929,7 @@ await test('ops: setMask on a group bumps the manifest to v3', async () => {
     { id: 'grp', kind: 'image', isGroup: true },
     { id: 'r', kind: 'image', src: red, parentId: 'grp' },
   ] });
-  applyOps(dir, [{ op: 'setMask', id: 'grp', fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }] }]);
+  await applyOps(dir, [{ op: 'setMask', id: 'grp', fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }] }]);
   const m = loadProject(dir).manifest;
   assert.equal(m.version, 3, 'masked group must bump the file to v3');
   validateProject(dir, m); // and it validates cleanly
@@ -1251,7 +1253,7 @@ await test('effects: colorOverlay tints, enabled:false hides', () => {
 await test('svg: importImage with an svg source renders through Skia', async () => {
   const dir = await build({ dir: '', layers: [] });
   writeFileSync(join(dir, 'vector.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#20d050"/><rect x="16" y="16" width="32" height="32" fill="#d02020"/></svg>`);
-  applyOps(dir, [
+  await applyOps(dir, [
     { op: 'importImage', as: 'vec', source: resolve(dir, 'vector.svg') },
     { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/vec.svg', transform: { x: 0, y: 0, width: 64, height: 64 } } },
   ]);
@@ -1259,6 +1261,48 @@ await test('svg: importImage with an svg source renders through Skia', async () 
   assert.ok(Math.abs(r - 208) < 8 && Math.abs(g - 32) < 8 && Math.abs(b - 32) < 8, `svg center rendered (${r},${g},${b})`);
   const [gr, gg] = await pixel(dir, 4, 4);
   assert.ok(Math.abs(gr - 32) < 8 && Math.abs(gg - 208) < 8, `svg border rendered (${gr},${gg})`);
+});
+
+// ------------------------------------------------------ camera RAW / HEIF
+import { decodeRawBytes, decodeHeifBytes } from '../src/rawheif.js';
+import { fileURLToPath } from 'node:url';
+const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures');
+
+await test('raw: DNG decodes and renders through ops as a PNG layer', async () => {
+  const direct = await decodeRawBytes(new Uint8Array(readFileSync(join(FIXTURES, 'lossy.dng'))));
+  assert.equal(direct.width, 256);
+  assert.equal(direct.height, 168);
+  for (let i = 3; i < direct.rgba.length; i += 4096) assert.equal(direct.rgba[i], 255, 'alpha filled');
+
+  const dir = await build({ dir: '', canvas: { width: 256, height: 168 }, layers: [] });
+  await applyOps(dir, [
+    { op: 'importImage', as: 'cam', source: join(FIXTURES, 'lossy.dng') },
+    { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/cam.png', transform: { x: 0, y: 0, width: 256, height: 168 } } },
+  ]);
+  assert.equal(readFileSync(join(dir, 'images/cam.png')).subarray(0, 8).toString('latin1').slice(1, 4), 'PNG', 'decoded asset baked as PNG');
+  const px = await pixel(dir, 100, 80);
+  const at = (80 * 256 + 100) * 4;
+  assert.ok(approx(px[0], direct.rgba[at], 1) && approx(px[1], direct.rgba[at + 1], 1) && approx(px[2], direct.rgba[at + 2], 1),
+    `identity render matches direct decode (${px.join(',')} vs ${direct.rgba[at]},${direct.rgba[at + 1]},${direct.rgba[at + 2]})`);
+});
+
+await test('heif: HEIC decodes and renders through ops as a PNG layer', async () => {
+  const direct = await decodeHeifBytes(new Uint8Array(readFileSync(join(FIXTURES, 'example.heic'))));
+  assert.equal(direct.width, 1280);
+  assert.equal(direct.height, 854);
+
+  const dir = await build({ dir: '', canvas: { width: 1280, height: 854 }, layers: [] });
+  await applyOps(dir, [
+    { op: 'importImage', as: 'shot', source: join(FIXTURES, 'example.heic') },
+    { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/shot.png', transform: { x: 0, y: 0, width: 1280, height: 854 } } },
+  ]);
+  const px = await pixel(dir, 640, 427);
+  const at = (427 * 1280 + 640) * 4;
+  assert.ok(approx(px[0], direct.rgba[at], 1) && approx(px[1], direct.rgba[at + 1], 1) && approx(px[2], direct.rgba[at + 2], 1),
+    `identity render matches direct decode (${px.join(',')})`);
+  // replaceImage with a RAW source must also decode in place
+  await applyOps(dir, [{ op: 'replaceImage', id: 'l', source: join(FIXTURES, 'lossy.dng') }]);
+  assert.equal(readFileSync(join(dir, 'images/shot.png')).subarray(0, 8).toString('latin1').slice(1, 4), 'PNG', 'replaceImage with .dng re-baked PNG');
 });
 
 // ---------------------------------------------------------------- pdf

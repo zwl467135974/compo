@@ -46,7 +46,7 @@ server.tool(
   { projectDir: z.string(), ops: z.array(z.record(z.any())) },
   async ({ projectDir, ops }) => {
     try {
-      const report = applyOps(projectDir, ops as Op[]);
+      const report = await applyOps(projectDir, ops as Op[]);
       return text(JSON.stringify(report, null, 2));
     } catch (e) {
       return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);

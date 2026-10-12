@@ -89,7 +89,7 @@ try {
       const src = rest[1] ?? usage();
       const raw = src === '-' ? readFileSync(0, 'utf8') : readFileSync(resolve(src), 'utf8');
       const ops = JSON.parse(raw) as Op[];
-      const report = applyOps(dir, ops);
+      const report = await applyOps(dir, ops);
       console.log(JSON.stringify(report, null, 2));
       break;
     }

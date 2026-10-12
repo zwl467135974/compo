@@ -18,6 +18,8 @@
     "@modelcontextprotocol/sdk": "^1.18.0",
     "@napi-rs/canvas": "^0.1.65",
     "ag-psd": "^31.0.3",
+    "libheif-js": "^1.23.5",
+    "libraw-wasm": "^1.6.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

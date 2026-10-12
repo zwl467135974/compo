@@ -4,13 +4,14 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { LIMITS } from './types.js';
+import { LIMITS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest } from './types.js';
+import { decodeToPng, isDecodedExt } from './rawheif.js';
 
 /** One procedural shape inside a `fill` spec. */
 export interface ShapeSpec {
@@ -54,11 +55,25 @@ function findIndex(m: Manifest, id: string): number {
   return i;
 }
 
-/** Copies an external image into the project as `images/<name><ext>` and returns the project-relative path. */
-function importExternal(root: string, name: string, source: string): string {
+const COPYABLE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
+const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.heif)';
+
+/** Stages an external image into the project as `images/<name>` and returns the
+ *  project-relative path. Raster formats copy verbatim; camera RAW / HEIF
+ *  decode once through LibRaw/libheif and bake to PNG — projects never store
+ *  undecodable formats. */
+async function importExternal(root: string, name: string, source: string): Promise<string> {
   const ext = extname(source).toLowerCase();
-  if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) {
-    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg (got "${source}")`);
+  if (isDecodedExt(ext)) {
+    const rel = `images/${name}.png`;
+    const abs = resolve(root, rel);
+    const { png } = await decodeToPng(readFileSync(resolve(source)), ext);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, png);
+    return rel;
+  }
+  if (!COPYABLE_IMAGE_EXTS.includes(ext)) {
+    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg or ${DECODED_EXTS_DOC} (got "${source}")`);
   }
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
@@ -118,7 +133,7 @@ function synthesizePng(abs: string, fill: FillSpec): void {
   writeFileSync(abs, cv.encodeSync('png'));
 }
 
-function applyOne(m: Manifest, op: Op, root: string): void {
+async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
   switch (op.op) {
     case 'addLayer': {
       const layer = structuredClone(op.layer);
@@ -131,7 +146,7 @@ function applyOne(m: Manifest, op: Op, root: string): void {
       }
       if (layer.kind === 'image') {
         if (op.imageSource) {
-          layer.imageFile = importExternal(root, layer.id, op.imageSource);
+          layer.imageFile = await importExternal(root, layer.id, op.imageSource);
         }
         if (!layer.imageFile) {
           throw new Error('addLayer: image layers need imageFile or imageSource');
@@ -164,7 +179,7 @@ function applyOne(m: Manifest, op: Op, root: string): void {
       const given = [op.file, op.source, op.fill].filter((v) => v !== undefined).length;
       if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill');
       let file = op.file;
-      if (op.source) file = importExternal(root, `${op.id}.mask`, op.source);
+      if (op.source) file = await importExternal(root, `${op.id}.mask`, op.source);
       if (op.fill) {
         // mask canvas = document canvas, black hides; shape luma = reveal strength
         op.fill.forEach((s, i) => checkShape(s, `setMask.fill[${i}]`));
@@ -197,7 +212,7 @@ function applyOne(m: Manifest, op: Op, root: string): void {
         checkFill(op.fill, 'importImage.fill');
         synthesizePng(resolve(root, `images/${op.as}.png`), op.fill);
       } else {
-        importExternal(root, op.as, op.source!);
+        await importExternal(root, op.as, op.source!);
       }
       break;
     }
@@ -216,10 +231,14 @@ function applyOne(m: Manifest, op: Op, root: string): void {
         synthesizePng(abs, op.fill);
       } else {
         const ext = extname(op.source!).toLowerCase();
-        if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) {
-          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg (got "${op.source}")`);
+        if (isDecodedExt(ext)) {
+          const { png } = await decodeToPng(readFileSync(resolve(op.source!)), ext);
+          writeFileSync(abs, png);
+        } else if (COPYABLE_IMAGE_EXTS.includes(ext)) {
+          copyFileSync(resolve(op.source!), abs);
+        } else {
+          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg or ${DECODED_EXTS_DOC} (got "${op.source}")`);
         }
-        copyFileSync(resolve(op.source!), abs);
       }
       break;
     }
@@ -228,11 +247,12 @@ function applyOne(m: Manifest, op: Op, root: string): void {
   }
 }
 
-/** Applies a batch of ops to the project on disk, atomically. Throws on any validation failure (nothing is written). */
-export function applyOps(root: string, ops: Op[]): ApplyReport {
+/** Applies a batch of ops to the project on disk, atomically. Throws on any validation failure (nothing is written).
+ *  Async because RAW/HEIF imports decode through wasm before the batch is validated. */
+export async function applyOps(root: string, ops: Op[]): Promise<ApplyReport> {
   const project = loadProject(root);
   const draft: Manifest = structuredClone(project.manifest);
-  for (const op of ops) applyOne(draft, op, project.root);
+  for (const op of ops) await applyOne(draft, op, project.root);
 
   validateProject(project.root, draft); // throws → disk state untouched
 

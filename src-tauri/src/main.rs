@@ -75,7 +75,7 @@ fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
     let files = app
         .dialog()
         .file()
-        .add_filter("图像/PSD/SVG", &["png", "jpg", "jpeg", "webp", "psd", "svg"])
+        .add_filter("图像/PSD/SVG/RAW/HEIC", &["png", "jpg", "jpeg", "webp", "psd", "svg", "heic", "heif", "hif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "pef", "srw", "x3f"])
         .blocking_pick_files();
     let mut out = Vec::new();
     if let Some(paths) = files {
