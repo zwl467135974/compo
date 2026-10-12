@@ -18,6 +18,7 @@ import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
+import { CloneTools } from './clone.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -40,6 +41,7 @@ let navigator: Navigator;
 let rulers: Rulers;
 let palette: CommandPalette;
 let textTool: TextTool;
+let cloneTools: CloneTools;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
@@ -136,6 +138,13 @@ function wireCanvas(): void {
       textTool.open(p.x, p.y, null);
       return;
     }
+    if ((paint.tool === 'clone' || paint.tool === 'heal') && e.button === 0) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      cloneTools.tool = paint.tool === 'heal' ? 'heal' : 'clone';
+      cloneTools.pointerDown(p.x, p.y, e.altKey, doc.activeLayerId);
+      renderChrome();
+      return;
+    }
     if (e.button === 0 && paint.pointerDown(e)) {
       renderChrome();
       return;
@@ -152,10 +161,17 @@ function wireCanvas(): void {
       return;
     }
     panLast = null;
+    if (paint.tool === 'clone' || paint.tool === 'heal') {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        cloneTools.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        viewport.draw();
+      }
+      return;
+    }
     const pixelTool = ['brush', 'eraser', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
-      // live redraw for stroke/preview updates
       if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser') viewport.draw();
       return;
     }
@@ -164,6 +180,11 @@ function wireCanvas(): void {
 
   canvas.addEventListener('pointerup', (e) => {
     panLast = null;
+    if (paint.tool === 'clone' || paint.tool === 'heal') {
+      cloneTools.pointerUp();
+      renderChrome();
+      return;
+    }
     if (paint.tool !== 'move' && paint.tool !== 'transform') {
       paint.pointerUp(e);
       renderChrome();
@@ -755,6 +776,7 @@ async function boot(): Promise<void> {
   wireCanvas();
 
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
+  cloneTools = new CloneTools(doc, viewport, selection, paintState);
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
   rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
   palette = new CommandPalette(() => paletteCommands());
@@ -825,6 +847,9 @@ async function boot(): Promise<void> {
         case 'toolGradient': return (actionsRef!.setPixelTool('gradient'), true);
         case 'toolShapeRect': return (actionsRef!.setPixelTool('shape-rect'), true);
         case 'toolShapeRoundrect': return (actionsRef!.setPixelTool('shape-roundrect'), true);
+        case 'toolType': return (actionsRef!.setPixelTool('type'), true);
+        case 'toolClone': return (actionsRef!.setPixelTool('clone'), true);
+        case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
         case 'colorsDefault': return (actionsRef!.defaultColors(), true);
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);

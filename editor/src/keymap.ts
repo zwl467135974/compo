@@ -41,6 +41,8 @@ const DEFAULTS: Binding[] = [
   { id: 'toolShapeRect', label: '工具：矩形', key: 'u' },
   { id: 'toolShapeRoundrect', label: '工具：圆角矩形', key: 'shift+u' },
   { id: 'toolType', label: '工具：文字', key: 't' },
+  { id: 'toolClone', label: '工具：仿制图章', key: 's' },
+  { id: 'toolHeal', label: '工具：修复画笔', key: 'j' },
   { id: 'colorsDefault', label: '默认前背景色', key: 'd' },
   { id: 'colorsSwap', label: '交换前背景色', key: 'x' },
   { id: 'brushSmaller', label: '缩小笔刷', key: '[' },
