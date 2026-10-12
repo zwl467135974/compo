@@ -32,6 +32,14 @@ export interface ShortcutActions {
   invertSelection(): void;
   featherSelection(): void;
   addEmptyLayer(): void;
+  flipCanvasH(): void;
+  flipCanvasV(): void;
+  mergeDown(): void;
+  invertMask(): void;
+  copyMerged(): Promise<void>;
+  expandSelection(px: number): void;
+  contractSelection(px: number): void;
+  cycleLasso(): void;
 }
 
 export function isTypingTarget(e: Event): boolean {
@@ -93,6 +101,9 @@ export function wireShortcuts(
     if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); actions.deselect(); return; }
     if (ctrl && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertSelection(); return; }
     if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); actions.addEmptyLayer(); return; }
+    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); void actions.copyMerged(); return; }
+    if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); actions.mergeDown(); return; }
+    if (ctrl && e.key.toLowerCase() === 'i' && !e.shiftKey && false) return; // placeholder
     if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
     if (!ctrl && !e.altKey) {
@@ -101,7 +112,7 @@ export function wireShortcuts(
         case 'b': actions.setPixelTool('brush'); return;
         case 'e': actions.setPixelTool('eraser'); return;
         case 'm': actions.setPixelTool(e.shiftKey ? 'ellipse-marquee' : 'marquee'); return;
-        case 'l': actions.setPixelTool('lasso'); return;
+        case 'l': actions.setPixelTool(e.shiftKey ? 'poly-lasso' : 'lasso'); return;
         case 'w': actions.setPixelTool('wand'); return;
         case 'g': actions.setPixelTool('gradient'); return;
         case 'u': actions.setPixelTool('shape-rect'); return;

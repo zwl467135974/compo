@@ -311,6 +311,19 @@ function wireActions(): ShortcutActions {
     invertSelection: () => { selection?.invert(); renderChrome(); },
     featherSelection: () => { selection?.feather(paintState.featherRadius); renderChrome(); },
     addEmptyLayer: () => void doc.addEmptyLayer().catch(showError),
+    flipCanvasH: () => doc.flipCanvas('x'),
+    flipCanvasV: () => doc.flipCanvas('y'),
+    mergeDown: () => void doc.mergeDown().catch(showError),
+    invertMask: () => void doc.invertMask().catch(showError),
+    copyMerged: async () => {
+      const blob = await doc.copyMergedBlob();
+      if (blob && (globalThis.navigator as unknown as { clipboard?: unknown }).clipboard && 'ClipboardItem' in window) {
+        await (globalThis.navigator as unknown as { clipboard: { write(items: unknown[]): Promise<void> } }).clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      }
+    },
+    expandSelection: (px: number) => { selection?.modify(px); renderChrome(); },
+    contractSelection: (px: number) => { selection?.modify(-px); renderChrome(); },
+    cycleLasso: () => paint.setTool(paint.tool === 'lasso' ? 'poly-lasso' : 'lasso'),
   };
 }
 
@@ -476,6 +489,15 @@ function paletteCommands(): PaletteCommand[] {
     { label: '重做 (Ctrl+Y)', run: actions.redo },
     { label: '标尺/参考线开关', run: () => rulers.toggle() },
     { label: '全屏 (F)', run: toggleFullscreen },
+    { label: '翻转画布 · 水平', run: actions.flipCanvasH },
+    { label: '翻转画布 · 垂直', run: actions.flipCanvasV },
+    { label: '向下合并', run: actions.mergeDown },
+    { label: '蒙版反相', run: actions.invertMask },
+    { label: '拷贝合并 (Ctrl+Shift+C)', run: () => void actions.copyMerged() },
+    { label: '扩展选区 4px', run: () => actions.expandSelection(4) },
+    { label: '收缩选区 4px', run: () => actions.contractSelection(4) },
+    { label: '多边形套索 (Shift+L)', run: actions.cycleLasso },
+    { label: '羽化选区 4px', run: actions.featherSelection },
   ];
 }
 

@@ -156,6 +156,16 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'grain': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 400) {
+        issues.push(`${label}: grain.amount must be in [0, 400]`);
+      }
+      if (!Number.isInteger(a.size) || (a.size as number) < 1 || (a.size as number) > 10) {
+        issues.push(`${label}: grain.size must be an integer in [1, 10]`);
+      }
+      if (a.seed !== undefined && !Number.isInteger(a.seed)) issues.push(`${label}: grain.seed must be an integer`);
+      break;
+    }
     case 'add-noise': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0.1 || (a.amount as number) > 400) {
         issues.push(`${label}: add-noise.amount must be in [0.1, 400]`);
@@ -167,7 +177,7 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       break;
     }
     default:
-      issues.push(`${label}: adjustment.type must be exposure | levels | curves | hue-saturation | invert | gradient-map | black-white | color-balance | gaussian-blur | motion-blur | add-noise`);
+      issues.push(`${label}: adjustment.type must be exposure | levels | curves | hue-saturation | invert | gradient-map | black-white | color-balance | gaussian-blur | motion-blur | add-noise | grain`);
   }
 }
 

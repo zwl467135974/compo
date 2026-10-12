@@ -297,6 +297,22 @@ export function applyAdjustment(
     }
     return;
   }
+  if (adj.type === 'grain') {
+    const rand = prng(adj.seed ?? 1);
+    const size = Math.max(1, Math.round(adj.size));
+    const amt = (adj.amount / 100) * 128;
+    const cells = new Float32Array(Math.ceil(W / size) * Math.ceil(H / size));
+    for (let c = 0; c < cells.length; c++) cells[c] = (rand() * 2 - 1) * amt;
+    for (let y = 0; y < H; y++) {
+      const cy = Math.floor(y / size);
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const n = cells[cy * Math.ceil(W / size) + Math.floor(x / size)] * strength;
+        for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] + n, 0, 255);
+      }
+    }
+    return;
+  }
   if (adj.type === 'add-noise') {
     const rand = prng(adj.seed ?? 1);
     const amt = adj.amount; // 0.1..400 — percent-ish of 255/2 swing

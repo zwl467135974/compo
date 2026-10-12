@@ -311,7 +311,7 @@ await test('validation rejects bad manifest (blendMode, opacity, traversal)', ()
       format: 'compo-project', version: 1,
       canvas: { width: 64, height: 64 },
       layers: [
-        { id: 'a', kind: 'image', imageFile: '../escape.png', blendMode: 'luminosity' },
+        { id: 'a', kind: 'image', imageFile: '../escape.png', blendMode: 'not-a-blend' },
         { id: 'b', kind: 'image', imageFile: 'missing.png', opacity: 1.5 },
       ],
     });
@@ -594,6 +594,84 @@ await test('brush: commit bakes base and undo data restores it', () => {
   // undo: restore baselines
   for (const [key, tile] of before) store.tiles.set(key, tile);
   assert.deepEqual(store.tile(0, 0), before0, 'undo must restore the pristine base');
+});
+
+// ---------------------------------------------------------------- T1 blend modes
+await test('blend: linear-dodge white over black → white', async () => {
+  const black = await solidPng(root, 'ld-k.png', 16, 16, [0, 0, 0, 255]);
+  const white = await solidPng(root, 'ld-w.png', 16, 16, [255, 255, 255, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'top', kind: 'image', src: white, blendMode: 'linear-dodge' as never },
+  ] });
+  const [r, g, b] = await pixel(dir, 8, 8);
+  assert.ok(r === 255 && g === 255 && b === 255, `rgb(${r},${g},${b})`);
+});
+
+await test('blend: subtract red over blue keeps blue, zeroes red', async () => {
+  const blue = await solidPng(root, 'sb-b.png', 16, 16, [0, 0, 255, 255]);
+  const red = await solidPng(root, 'sb-r.png', 16, 16, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: blue },
+    { id: 'top', kind: 'image', src: red, blendMode: 'subtract' as never },
+  ] });
+  const [r, , b] = await pixel(dir, 8, 8);
+  assert.ok(r === 0 && b === 255, `rgb(${r},*,${b}) — d−s = blue−red = blue`);
+});
+
+await test('blend: hard-mix threshold and pin-light extremes', async () => {
+  const midgray = await solidPng(root, 'hm-g.png', 16, 16, [128, 128, 128, 255]);
+  const white = await solidPng(root, 'hm-w.png', 16, 16, [255, 255, 255, 255]);
+  const black = await solidPng(root, 'hm-k.png', 16, 16, [0, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: midgray },
+    { id: 'w', kind: 'image', src: white, blendMode: 'hard-mix' as never },
+  ] });
+  const afterWhite = await pixel(dir, 4, 8);
+  assert.ok(afterWhite[0] === 255, `white hard-mix → 255, got ${afterWhite[0]}`);
+  // now black source over midgray: vivid(0,d)=colorBurn(d,0)=0 → <0.5 → 0
+  const dir2 = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: midgray },
+    { id: 'k', kind: 'image', src: black, blendMode: 'hard-mix' as never },
+  ] });
+  const afterBlack = await pixel(dir2, 4, 8);
+  assert.ok(afterBlack[0] === 0, `black hard-mix → 0, got ${afterBlack[0]}`);
+  // pin-light: white source (s=1) → max(d, 2s-1)=max(d,1)=1
+  const dir3 = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: midgray },
+    { id: 'p', kind: 'image', src: white, blendMode: 'pin-light' as never },
+  ] });
+  const afterPin = await pixel(dir3, 4, 8);
+  assert.ok(afterPin[0] === 255, `white pin-light → 255, got ${afterPin[0]}`);
+});
+
+await test('blend: soft-light native GCO renders (sanity)', async () => {
+  const gray = await solidPng(root, 'sl-g.png', 16, 16, [128, 128, 128, 255]);
+  const white = await solidPng(root, 'sl-w.png', 16, 16, [255, 255, 255, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'top', kind: 'image', src: white, blendMode: 'soft-light' as never },
+  ] });
+  const [r, g, b] = await pixel(dir, 8, 8);
+  assert.ok(Math.abs(r - g) <= 1 && Math.abs(g - b) <= 1, `rgb(${r},${g},${b}) — neutral result stays neutral`);
+});
+
+await test('grain: deterministic seeded cells perturb midgray', async () => {
+  const gray = await solidPng(root, 'gr-g.png', 64, 64, [128, 128, 128, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'grain', amount: 50, size: 4, seed: 7 } },
+  ] });
+  const region = await probeProject(dir, { regions: [{ x: 0, y: 0, w: 64, h: 64 }] });
+  const stats = region.regions[0];
+  assert.ok(stats.max[0] > 140 && stats.min[0] < 116, `min ${stats.min[0]} max ${stats.max[0]} — grain must spread values`);
+  // same seed twice → identical render
+  const dir2 = await build({ dir: '', layers: [
+    { id: 'bg', kind: 'image', src: gray },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'grain', amount: 50, size: 4, seed: 7 } },
+  ] });
+  const region2 = await probeProject(dir2, { regions: [{ x: 0, y: 0, w: 64, h: 64 }] });
+  assert.deepEqual(region2.regions[0].mean, stats.mean, 'same seed must render identically');
 });
 
 // ---------------------------------------------------------------- v2 structure

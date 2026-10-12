@@ -103,6 +103,21 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
 `replaceImage`), multi-region probe, `compo watch` SSE live view, Tauri shell,
 27-test pixel-exact suite, field-tested against real game assets.
 
+## Catch-up tiers (2026-10 gap audit vs the source project)
+
+- **T1 quick wins** — 15 missing blend modes (8 as exact per-pixel math), grain
+  adjustment, polygonal lasso, expand/contract selection, flip canvas, copy
+  merged, merge down, mask invert.
+- **T2 medium** — crop / canvas size / image size / trim, snapping + exact
+  transform values, multi-layer transform, mask unlink + unlinked placement,
+  folder masks, rounded-rect + editable shape metadata, brush smoothing,
+  blur-on-mask, vignette/bloom/dither/scanlines/tonal filters, shortcut
+  remap UI, tabbed projects.
+- **T3 heavy** — type tool (font runs, reflow), content-aware fill / healing /
+  clone stamp, object & subject select, Camera-Raw-class filter panel,
+  RAW/HEIC/SVG import, large-document tiled memory work, PSD text/fill
+  editability, 10× test thickness.
+
 ## Scale, honestly
 
 Compositor is ~200 Swift files and ~100 test suites of native code. All six

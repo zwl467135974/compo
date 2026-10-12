@@ -187,6 +187,55 @@ export class Selection {
     void dst;
   }
 
+  /** Expand (delta > 0) or contract (delta < 0) the selection by binary
+   *  morphology on the >=128 threshold (separable running max/min, O(n)).
+   *  Soft edges quantize — acceptable for T1; feather afterwards if needed. */
+  modify(delta: number): void {
+    if (!this.mask || delta === 0) return;
+    const W = this.width;
+    const H = this.height;
+    const bin = new Uint8Array(W * H);
+    for (let i = 0; i < bin.length; i++) bin[i] = this.mask[i] >= 128 ? 1 : 0;
+    const r = Math.abs(Math.round(delta));
+    const grow = delta > 0;
+    const window = (src: Uint8Array, pick: (a: number, b: number) => number): Uint8Array => {
+      const tmp = new Uint8Array(W * H);
+      // horizontal
+      for (let y = 0; y < H; y++) {
+        const row = y * W;
+        const deq: number[] = [];
+        for (let x = 0; x < W + r; x++) {
+          while (deq.length && (x - deq[0] > r || x >= W)) deq.shift();
+          if (x < W) {
+            while (deq.length && (grow ? src[row + deq[deq.length - 1]] <= src[row + x] : src[row + deq[deq.length - 1]] >= src[row + x])) deq.pop();
+            deq.push(x);
+          }
+          if (x >= r) tmp[row + x - r] = src[row + deq[0]];
+        }
+      }
+      // vertical
+      const out = new Uint8Array(W * H);
+      for (let x = 0; x < W; x++) {
+        const deq: number[] = [];
+        for (let y = 0; y < H + r; y++) {
+          while (deq.length && (y - deq[0] > r || y >= H)) deq.shift();
+          if (y < H) {
+            while (deq.length && (grow ? tmp[deq[deq.length - 1] * W + x] <= tmp[y * W + x] : tmp[deq[deq.length - 1] * W + x] >= tmp[y * W + x])) deq.pop();
+            deq.push(y);
+          }
+          if (y >= r) out[(y - r) * W + x] = tmp[deq[0] * W + x];
+        }
+      }
+      return out;
+    };
+    const result = window(bin, grow ? Math.max : Math.min);
+    for (let i = 0; i < this.mask.length; i++) this.mask[i] = result[i] ? 255 : 0;
+    // fully contracted away → no selection
+    let any = false;
+    for (let i = 0; i < this.mask.length; i++) if (this.mask[i] > 0) { any = true; break; }
+    if (!any) this.mask = null;
+  }
+
   /** Boundary path pixels for the ants overlay: mask segments where the
    *  selection crosses 0.5. Returns [x0,y0,x1,y1] segments in doc coords. */
   boundarySegments(): number[] {

@@ -67,7 +67,67 @@ const BLEND_TO_GCO: Record<string, string> = {
   difference: 'difference',
   'color-dodge': 'color-dodge',
   'color-burn': 'color-burn',
+  'soft-light': 'soft-light',
+  'hard-light': 'hard-light',
+  exclusion: 'exclusion',
+  hue: 'hue',
+  saturation: 'saturation',
+  color: 'color',
+  luminosity: 'luminosity',
 };
+
+/** Blend modes without a Canvas2D operator — exact per-pixel math (identical
+ *  across targets by construction; follows the W3C compositing formula). */
+const CUSTOM_BLEND = new Set(['linear-burn', 'linear-dodge', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix', 'subtract', 'divide']);
+
+const colorDodge = (d: number, s: number): number => (s >= 1 ? 1 : Math.min(1, d / (1 - s)));
+const colorBurn = (d: number, s: number): number => (s <= 0 ? 0 : 1 - Math.min(1, (1 - d) / s));
+
+function blendChannel(mode: string, d: number, s: number): number {
+  switch (mode) {
+    case 'linear-burn': return Math.max(0, s + d - 1);
+    case 'linear-dodge': return Math.min(1, s + d);
+    case 'vivid-light': return s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1);
+    case 'linear-light': return Math.min(1, Math.max(0, s + 2 * d - 1));
+    case 'pin-light': return s <= 0.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * s - 1);
+    case 'hard-mix': return (s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1)) >= 0.5 ? 1 : 0;
+    case 'subtract': return Math.max(0, d - s);
+    case 'divide': return s >= 1 ? (d > 0 ? 1 : 0) : Math.min(1, d / (1 - s));
+    default: return d;
+  }
+}
+
+/** Backdrop-blend compositing (W3C): αo = αs + αb(1−αs);
+ *  Co = ((1−αb)αs·Cs + (1−αs)αb·Cb + αs·αb·B(Cb,Cs)) / αo. */
+function blendCustom(
+  actx: Ctx2D,
+  flat: Surface,
+  mode: string,
+  layerAlpha: number,
+  W: number,
+  H: number,
+): void {
+  const back = actx.getImageData(0, 0, W, H);
+  const src = flat.getContext('2d').getImageData(0, 0, W, H).data;
+  const b = back.data;
+  for (let i = 0; i < b.length; i += 4) {
+    const as = (src[i + 3] / 255) * layerAlpha;
+    const ab = b[i + 3] / 255;
+    const ao = as + ab * (1 - as);
+    if (ao <= 0) {
+      b[i] = b[i + 1] = b[i + 2] = b[i + 3] = 0;
+      continue;
+    }
+    for (let ch = 0; ch < 3; ch++) {
+      const cs = src[i + ch] / 255;
+      const cb = b[i + ch] / 255;
+      const mixed = ((1 - ab) * as * cs + (1 - as) * ab * cb + as * ab * blendChannel(mode, cb, cs)) / ao;
+      b[i + ch] = mixed * 255;
+    }
+    b[i + 3] = ao * 255;
+  }
+  actx.putImageData(back as never, 0, 0);
+}
 
 /** Luma plane (0..255 per pixel) from straight RGBA data. */
 function lumaPlane(data: Uint8ClampedArray): Uint8ClampedArray {
@@ -236,9 +296,15 @@ function renderSubtree(
     }
     const flat = flattenWithDeps(layer, fx, depth);
     if (!flat) continue;
+    const alpha = inheritedOpacity * (layer.opacity ?? 1);
+    const mode = layer.blendMode ?? 'normal';
+    if (CUSTOM_BLEND.has(mode)) {
+      blendCustom(actx, flat, mode, alpha, fx.W, fx.H);
+      continue;
+    }
     actx.save();
-    actx.globalAlpha = inheritedOpacity * (layer.opacity ?? 1);
-    actx.globalCompositeOperation = BLEND_TO_GCO[layer.blendMode ?? 'normal'];
+    actx.globalAlpha = alpha;
+    actx.globalCompositeOperation = BLEND_TO_GCO[mode];
     actx.drawImage(flat, 0, 0);
     actx.restore();
   }

@@ -470,6 +470,97 @@ export class DocumentModel {
     this.recompose();
   }
 
+  /** Mirror the whole canvas horizontally (PS Flip Canvas): every layer's
+   *  transform flips and repositions around the canvas center. */
+  flipCanvas(axis: 'x' | 'y'): void {
+    if (!this.manifest) return;
+    const W = this.manifest.canvas.width;
+    const H = this.manifest.canvas.height;
+    this.withUndo(axis === 'x' ? '翻转画布(水平)' : '翻转画布(垂直)', (m) => {
+      for (const layer of m.layers) {
+        if (layer.kind !== 'image' || !layer.transform) continue;
+        const asset = this.assets.get(layer.imageFile ?? '');
+        const w = layer.transform.width ?? asset?.width ?? 0;
+        const h = layer.transform.height ?? asset?.height ?? 0;
+        if (axis === 'x') {
+          layer.transform.flipX = !layer.transform.flipX;
+          layer.transform.x = W - (layer.transform.x ?? 0) - w;
+        } else {
+          layer.transform.flipY = !layer.transform.flipY;
+          layer.transform.y = H - (layer.transform.y ?? 0) - h;
+        }
+      }
+    });
+  }
+
+  /** Snapshot of assets with painted layers resolved to their live canvases. */
+  snapshotAssets(): Map<string, DrawableImage> {
+    const view = new Map(this.assets);
+    for (const [id, p] of this.painted) {
+      const layer = this.layers.find((l) => l.id === id);
+      if (layer?.imageFile) view.set(layer.imageFile, p.canvas);
+    }
+    return view;
+  }
+
+  /** PS Merge Down: active image layer flattens into the image layer directly
+   *  below (their blend/opacity applied), replacing both with one layer. */
+  async mergeDown(): Promise<void> {
+    if (!this.manifest || !this.dir) return;
+    const active = this.activeLayer();
+    if (!active || active.kind !== 'image' || active.isGroup) return;
+    const idx = this.layers.findIndex((l) => l.id === active.id);
+    if (idx < 1) return;
+    const below = this.layers[idx - 1];
+    if (below.kind !== 'image' || below.isGroup) return;
+    const { compose } = await import('../../src/compose.js');
+    const sub = {
+      ...this.manifest,
+      layers: [below, active],
+    } as Manifest;
+    const flattened = compose(sub, this.snapshotAssets(), browserPlatform) as unknown as HTMLCanvasElement;
+    const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-m`).slice(0, 8);
+    const rel = `images/${newId}.png`;
+    const dataUrl = flattened.toDataURL('image/png');
+    await this.backend.writeImage(this.dir, rel, dataUrl);
+    this.dataUrls.set(rel, dataUrl);
+    this.assets.set(rel, await loadBitmap(dataUrl));
+    this.withUndo('向下合并', (m) => {
+      const i = m.layers.findIndex((l) => l.id === below.id);
+      m.layers.splice(i, 2, {
+        id: newId, name: below.name, kind: 'image', imageFile: rel,
+        transform: { x: 0, y: 0, width: m.canvas.width, height: m.canvas.height },
+      });
+    });
+    this.activeLayerId = newId;
+    this.recompose();
+  }
+
+  /** Inverts the active layer's mask pixels (creates a full-white mask if none). */
+  async invertMask(): Promise<void> {
+    const layer = this.activeLayer();
+    if (!layer || layer.kind !== 'image' || !this.manifest || !this.dir) return;
+    const store = this.getMaskRaster(layer.id); // attaches a mask if missing
+    if (!store) return;
+    for (const [, tile] of store.tiles) {
+      for (let i = 0; i < tile.length; i += 4) {
+        const luma = 255 - Math.round(0.2126 * tile[i] + 0.7152 * tile[i + 1] + 0.0722 * tile[i + 2]);
+        tile[i] = tile[i + 1] = tile[i + 2] = luma;
+      }
+    }
+    const p = this.paintedMaskLayers.get(layer.id)!;
+    for (const key of store.tiles.keys()) p.dirtyTiles.add(key);
+    this.live.invalidateLayer(layer.id);
+    this.dirty = true;
+    this.recompose();
+  }
+
+  /** Copy Merged: the flattened composite as a PNG blob (browser clipboard). */
+  copyMergedBlob(): Promise<Blob | null> | null {
+    if (!this.composite) return null;
+    return new Promise((resolve) => this.composite!.toBlob((b) => resolve(b), 'image/png'));
+  }
+
   /** Adds an empty image layer above the active one; PNG materializes on save. */
   async addEmptyLayer(): Promise<void> {
     if (!this.manifest || !this.dir) return;

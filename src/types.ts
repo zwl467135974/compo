@@ -18,18 +18,36 @@ export const LIMITS = {
 
 export type BlendMode =
   | 'normal'
-  | 'multiply'
-  | 'screen'
-  | 'overlay'
   | 'darken'
+  | 'multiply'
+  | 'color-burn'
+  | 'linear-burn'
   | 'lighten'
-  | 'difference'
+  | 'screen'
   | 'color-dodge'
-  | 'color-burn';
+  | 'linear-dodge'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'vivid-light'
+  | 'linear-light'
+  | 'pin-light'
+  | 'hard-mix'
+  | 'difference'
+  | 'exclusion'
+  | 'subtract'
+  | 'divide'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
 
 export const BLEND_MODES: readonly BlendMode[] = [
-  'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten',
-  'difference', 'color-dodge', 'color-burn',
+  'normal', 'darken', 'multiply', 'color-burn', 'linear-burn', 'lighten',
+  'screen', 'color-dodge', 'linear-dodge', 'overlay', 'soft-light',
+  'hard-light', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix',
+  'difference', 'exclusion', 'subtract', 'divide', 'hue', 'saturation',
+  'color', 'luminosity',
 ];
 
 /** Document-space placement of a layer's source rectangle. */
@@ -94,7 +112,8 @@ export type Adjustment =
     }
   | { type: 'gaussian-blur'; radius: number } // 0.1..250 document px
   | { type: 'motion-blur'; angle: number; distance: number } // -90..90 deg, 1..2000 px
-  | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number }; // 0.1..400
+  | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number } // 0.1..400
+  | { type: 'grain'; amount: number; size: number; seed?: number }; // amount 0..400, size 1..10 cell px
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

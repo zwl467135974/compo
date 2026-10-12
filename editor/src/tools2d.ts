@@ -11,7 +11,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-ellipse' | 'shape-line';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-ellipse' | 'shape-line';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -105,6 +105,16 @@ export class PaintTools {
       return true;
     }
 
+    if (t === 'poly-lasso') {
+      if (!this.lassoPoints.length) {
+        this.lassoPoints = [p];
+      } else {
+        const last = this.lassoPoints[this.lassoPoints.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) > 3) this.lassoPoints.push(p);
+      }
+      return true;
+    }
+
     if (t === 'wand') {
       const rgba = this.compositePixels();
       if (rgba) {
@@ -131,6 +141,10 @@ export class PaintTools {
       this.lassoPoints.push(p);
       return;
     }
+    if (t === 'poly-lasso') {
+      this.cursorPos = p;
+      return;
+    }
     // drag previews (marquee/shape/gradient) drawn by the viewport overlay
   }
 
@@ -155,7 +169,7 @@ export class PaintTools {
       this.selectionChanged();
       return;
     }
-    if (t === 'lasso' && this.lassoPoints.length >= 3) {
+    if ((t === 'lasso' || t === 'poly-lasso') && this.lassoPoints.length >= 3) {
       this.selection.selectPolygon(this.lassoPoints, e.shiftKey ? 1 : e.altKey ? 2 : 0);
       this.lassoPoints = [];
       this.selectionChanged();
