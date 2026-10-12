@@ -107,7 +107,7 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
 
 - **T1 ✅** — 24 blend modes (8 exact per-pixel), grain, polygonal lasso,
   expand/contract, flip canvas, copy merged, merge down, mask invert.
-- **T2 ✅ (multi-tab & multi-layer transform pending)** — crop / canvas size /
+- **T2 ✅** — crop / canvas size /
   image size / trim, snapping + exact transform values, mask unlink +
   unlinked placement, rounded-rect, brush smoothing, vignette/bloom/dither/
   scanlines/tonal filters, remappable keymap UI.
