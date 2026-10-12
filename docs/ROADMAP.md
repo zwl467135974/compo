@@ -132,7 +132,12 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   RAW/HEIC import (blocked pending a dependency call: WebView2 has no
   system HEIC/RAW decoders we can rely on; wasm libheif/libraw are
   1–3 MB each — deferred until the value justifies the weight),
-  large-document tiled memory, PSD fill editability, 10× test thickness.
+  large-document tiled memory (viewport side landed: a per-composite mip
+  chain — 6 levels of 2× minification, rebuilt only when the composite
+  identity changes — serves every zoomed-out draw; a 12MP document pans at
+  ~0.6 ms/frame at 14% zoom in the e2e. The engine's per-layer full-canvas
+  surfaces remain the honest limit for pathological 30k² documents),
+  PSD fill editability, 10× test thickness.
   PSD TEXT editability landed: text layers import as image layers that
   also carry a TextSpec (content / font family / size / fill color /
   origin from the PSD's own text data) — dbl-click reopens the type

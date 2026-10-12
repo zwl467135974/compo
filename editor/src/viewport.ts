@@ -145,6 +145,38 @@ export class Viewport {
     this.draw();
   }
 
+  /** Mip chain for zoomed-out drawing: mips[0] = composite/2, mips[1] = /4…
+   *  rebuilt only when the composite canvas identity changes. */
+  private mips: HTMLCanvasElement[] = [];
+  private mipsSource: HTMLCanvasElement | null = null;
+
+  private mipFor(zoom: number): HTMLCanvasElement | null {
+    const src = this.doc.composite;
+    if (!src) return null;
+    if (this.mipsSource !== src) {
+      this.mipsSource = src;
+      this.mips = [];
+      let prev = src;
+      // cap the chain at 6 levels — beyond that the border box dominates and
+      // any level looks identical
+      for (let i = 0; i < 6 && Math.max(prev.width, prev.height) > 64; i++) {
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.floor(prev.width / 2));
+        cv.height = Math.max(1, Math.floor(prev.height / 2));
+        const cx = cv.getContext('2d')!;
+        cx.imageSmoothingEnabled = true;
+        cx.imageSmoothingQuality = 'high';
+        cx.drawImage(prev, 0, 0, cv.width, cv.height);
+        this.mips.push(cv);
+        prev = cv;
+      }
+    }
+    if (!this.mips.length) return null;
+    // pick the level whose resolution still covers the on-screen size
+    const level = Math.min(this.mips.length - 1, Math.max(0, Math.floor(Math.log2(1 / zoom))));
+    return this.mips[level] ?? null;
+  }
+
   /** Full doc→screen transform for overlay drawing (caller restores). */
   applyDocTransform(ctx: CanvasRenderingContext2D): void {
     const { c, s, cx, cy } = this.rot();
@@ -243,10 +275,13 @@ export class Viewport {
     }
     ctx.restore();
 
-    // composite
+    // composite — zoomed-out draws go through the mip chain: successive 2×
+    // minifications cached per composite, so a 4000² document pans smoothly
+    // at 15% instead of re-minifying the full-res image every frame
     ctx.imageSmoothingEnabled = this.zoom < 4;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this.doc.composite, this.panX, this.panY, W, H);
+    const source = this.zoom < 0.5 ? this.mipFor(this.zoom) : null;
+    ctx.drawImage(source ?? this.doc.composite, this.panX, this.panY, W, H);
 
     // document border
     ctx.strokeStyle = '#000';
