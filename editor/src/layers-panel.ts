@@ -104,6 +104,7 @@ export class LayersPanel {
   render(): void {
     const active = this.doc.activeLayer();
     this.list.replaceChildren();
+    this.updateThumb();
 
     // top-first: walk the bottom-to-top array backwards
     for (let i = this.doc.layers.length - 1; i >= 0; i--) {
@@ -233,6 +234,21 @@ export class LayersPanel {
     this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
     this.blendSelect.value = active?.blendMode ?? 'normal';
+  }
+
+  /** Canvas thumbnail in the panel head: the live composite, contain-fit. */
+  private updateThumb(): void {
+    const thumb = document.getElementById('canvas-thumb') as HTMLCanvasElement | null;
+    const comp = this.doc.composite;
+    if (!thumb || !comp) return;
+    const ctx = thumb.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, thumb.width, thumb.height);
+    const scale = Math.min(thumb.width / comp.width, thumb.height / comp.height);
+    const w = comp.width * scale;
+    const h = comp.height * scale;
+    ctx.imageSmoothingQuality = 'low';
+    ctx.drawImage(comp, (thumb.width - w) / 2, (thumb.height - h) / 2, w, h);
   }
 
   private startRename(name: HTMLElement, id: string): void {

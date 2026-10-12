@@ -7,6 +7,7 @@
  */
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
+import { makeScrubbable } from './dialogs.js';
 import type { Viewport } from './viewport.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
@@ -225,6 +226,7 @@ export class Tools {
           this.doc.recompose();
         }
       });
+      makeScrubbable(input);
       row.append(input);
       box.querySelector('.dialog-body')!.append(row);
     };

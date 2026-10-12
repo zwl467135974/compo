@@ -274,6 +274,25 @@ function drawOverlays(): void {
       ctx.setLineDash([]);
     }
 
+    // eyedropper sample ring: a thick swatch ring at the last Alt-click pick
+    if (paint.sampleRing && W && H) {
+      const s = viewport.toScreen(paint.sampleRing.x, paint.sampleRing.y);
+      const [pr, pg, pb] = paint.sampleRing.color;
+      ctx.strokeStyle = `rgb(${pr},${pg},${pb})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 11, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 14.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // brush cursor circle (paint-family tools)
     if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge')) {
       const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
@@ -812,6 +831,34 @@ function paletteCommands(): PaletteCommand[] {
     { label: '变换精确值…', run: () => tools.openExactValues() },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
     { label: '主体选择', run: actions.subjectSelect },
+    { label: '移除主体（内容感知填充）', run: () => {
+      // pixel ops need a paintable target — fall back to the topmost image
+      // layer when the active layer is an adjustment/group
+      const paintable = [...doc.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+      if (!paintable) return;
+      doc.activeLayerId = paintable.id;
+      actions.subjectSelect();
+      if (selection?.active) {
+        actions.contentAwareFill();
+        selection.none();
+        renderChrome();
+      }
+    } },
+    { label: '网格 开/关', run: () => {
+      viewport.gridEnabled = !viewport.gridEnabled;
+      try { localStorage.setItem('compo.grid', JSON.stringify({ on: viewport.gridEnabled, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
+      viewport.draw();
+    } },
+    { label: '网格间距…', run: () => {
+      const v = window.prompt('网格间距（文档像素）', String(viewport.gridSpacing));
+      const n = Number(v);
+      if (v !== null && Number.isFinite(n) && n >= 2 && n <= 1024) {
+        viewport.gridSpacing = Math.round(n);
+        viewport.gridEnabled = true;
+        try { localStorage.setItem('compo.grid', JSON.stringify({ on: true, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
+        viewport.draw();
+      }
+    } },
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
     { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },
     { label: '色彩范围…（按前景色）', run: () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()) },
@@ -1048,6 +1095,11 @@ async function boot(): Promise<void> {
   }
 
   startExternalWatch();
+  try {
+    const g = JSON.parse(localStorage.getItem('compo.grid') ?? 'null') as { on?: boolean; spacing?: number } | null;
+    if (g?.spacing) viewport.gridSpacing = Math.max(2, Math.min(1024, Math.round(g.spacing)));
+    if (g?.on) viewport.gridEnabled = true;
+  } catch { /* corrupted store → defaults */ }
 
   if (import.meta.env.DEV) {
     (window as unknown as Record<string, unknown>).__compo = {

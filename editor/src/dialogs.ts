@@ -511,6 +511,7 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
       const v = Number(input.value);
       if (Number.isFinite(v) && v > 0) apply(v);
     });
+    makeScrubbable(input);
     row.append(input);
     body.append(row);
   };
@@ -605,5 +606,34 @@ export function openTextRunsDialog(doc: DocumentModel, layer: Layer, onClosed: (
     doc.recompose();
     close();
     onClosed();
+  });
+}
+
+/** Numeric scrub (PS habit): drag a number field horizontally to change its
+ *  value by `step` per pixel. Typing still wins — once the field has focus,
+ *  dragging is disabled until it blurs. */
+export function makeScrubbable(input: HTMLInputElement): void {
+  input.style.cursor = 'ew-resize';
+  input.addEventListener('pointerdown', (e) => {
+    if (document.activeElement === input) return; // typing wins
+    e.preventDefault();
+    try { input.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    const step = Number(input.step) || 1;
+    let acc = Number(input.value) || 0;
+    let last = e.clientX;
+    const move = (ev: PointerEvent): void => {
+      acc += (ev.clientX - last) * step;
+      last = ev.clientX;
+      input.value = String(Math.round(acc * 100) / 100);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const up = (): void => {
+      input.removeEventListener('pointermove', move);
+      input.removeEventListener('pointerup', up);
+      input.removeEventListener('pointercancel', up);
+    };
+    input.addEventListener('pointermove', move);
+    input.addEventListener('pointerup', up);
+    input.addEventListener('pointercancel', up);
   });
 }

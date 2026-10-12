@@ -21,6 +21,10 @@ export class Viewport {
   /** view rotation in degrees — PS Rotate View rotates around the viewport
    *  center; pan/zoom stay defined in the rotated frame. */
   rotation = 0;
+  /** editor grid at a fixed doc-px spacing, visible at any zoom (settings
+   *  persist in localStorage; PS View ▸ Show ▸ Grid). */
+  gridEnabled = false;
+  gridSpacing = 16;
   spacePressed = false;
   /** extra overlays (selection ants, brush cursor, shape preview) */
   overlayDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
@@ -259,6 +263,22 @@ export class Viewport {
         ctx.lineTo(sx, this.panY + H);
       }
       for (let y = 1; y < m.canvas.height; y++) {
+        const sy = Math.round(this.panY + y * this.zoom) + 0.5;
+        ctx.moveTo(this.panX, sy);
+        ctx.lineTo(this.panX + W, sy);
+      }
+      ctx.stroke();
+    }
+    // editor grid at a fixed doc-px spacing (independent of the pixel grid)
+    if (this.gridEnabled && this.gridSpacing > 0) {
+      ctx.strokeStyle = 'rgba(120,170,255,0.35)';
+      ctx.beginPath();
+      for (let x = this.gridSpacing; x < m.canvas.width; x += this.gridSpacing) {
+        const sx = Math.round(this.panX + x * this.zoom) + 0.5;
+        ctx.moveTo(sx, this.panY);
+        ctx.lineTo(sx, this.panY + H);
+      }
+      for (let y = this.gridSpacing; y < m.canvas.height; y += this.gridSpacing) {
         const sy = Math.round(this.panY + y * this.zoom) + 0.5;
         ctx.moveTo(this.panX, sy);
         ctx.lineTo(this.panX + W, sy);

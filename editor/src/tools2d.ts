@@ -367,6 +367,9 @@ export class PaintTools {
     this.doc.pushPaintHistory(layerId, label, before, after, keys, wasMask);
   }
 
+  /** Last eyedropper sample — the overlay draws a color ring here (PS habit). */
+  sampleRing: { x: number; y: number; color: [number, number, number] } | null = null;
+
   private pick(x: number, y: number): boolean {
     const rgba = this.compositePixels();
     if (!rgba) return false;
@@ -375,6 +378,7 @@ export class PaintTools {
     if (xi < 0 || yi < 0 || xi >= this.viewport.docWidth || yi >= this.viewport.docHeight) return false;
     const i = (yi * this.viewport.docWidth + xi) * 4;
     this.state.fg = [rgba[i], rgba[i + 1], rgba[i + 2]];
+    this.sampleRing = { x: xi + 0.5, y: yi + 0.5, color: this.state.fg };
     this.onStatus('吸管');
     return true;
   }
