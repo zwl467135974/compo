@@ -246,30 +246,54 @@ export class DocumentModel {
 
   // ---- paint infrastructure ----------------------------------------------
 
-  /** The layer's tile store, rasterized from its PNG on first paint. */
+  /** The layer's tile store in LAYER-LOCAL space (the asset's natural size) —
+   *  painted pixels live where the source pixels live; doc↔local mapping goes
+   *  through the layer transform (see docToLocal / localToDoc). */
   getRaster(layerId: string): RasterStore | null {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer || layer.kind !== 'image' || !layer.imageFile || !this.manifest) return null;
     let p = this.painted.get(layerId);
     if (p) return p.store;
     const bitmap = this.assets.get(layer.imageFile);
-    const store = new RasterStore(this.manifest.canvas.width, this.manifest.canvas.height);
+    const nw = bitmap?.width ?? layer.transform?.width ?? this.manifest.canvas.width;
+    const nh = bitmap?.height ?? layer.transform?.height ?? this.manifest.canvas.height;
+    const store = new RasterStore(nw, nh);
+    const canvas = document.createElement('canvas');
+    canvas.width = nw;
+    canvas.height = nh;
     if (bitmap) {
       const cv = document.createElement('canvas');
-      cv.width = bitmap.width;
-      cv.height = bitmap.height;
+      cv.width = nw;
+      cv.height = nh;
       const cx = cv.getContext('2d')!;
       cx.drawImage(bitmap as CanvasImageSource, 0, 0);
-      store.loadFrom(cx.getImageData(0, 0, bitmap.width, bitmap.height).data, bitmap.width);
+      store.loadFrom(cx.getImageData(0, 0, nw, nh).data, nw);
+      canvas.getContext('2d')!.drawImage(bitmap as CanvasImageSource, 0, 0);
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = this.manifest.canvas.width;
-    canvas.height = this.manifest.canvas.height;
-    // start from the full source pixels — tiles are overlaid as they change;
-    // a blank canvas here would render unpainted regions transparent
-    if (bitmap) canvas.getContext('2d')!.drawImage(bitmap as CanvasImageSource, 0, 0);
     this.painted.set(layerId, { store, strokeDisplay: null, canvas, dirtyTiles: new Set() });
     return store;
+  }
+
+  /** Doc point → layer-local px (translate + scale + flip; rotation ignored
+   *  for paint targeting — PS paints in the layer's unrotated frame too). */
+  docToLocal(layerId: string, x: number, y: number): { x: number; y: number; scale: number } | null {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image') return null;
+    const p = this.painted.get(layerId);
+    const asset = layer.imageFile ? this.assets.get(layer.imageFile) : undefined;
+    const t = layer.transform;
+    const nw = p?.store.width ?? asset?.width ?? t?.width ?? this.manifest?.canvas.width ?? 1;
+    const nh = p?.store.height ?? asset?.height ?? t?.height ?? this.manifest?.canvas.height ?? 1;
+    const tw = t?.width ?? nw;
+    const th = t?.height ?? nh;
+    const sx = tw / nw;
+    const sy = th / nh;
+    if (Math.abs(sx - sy) > 1e-6) return null; // anisotropic: not paint-targetable yet
+    let lx = (x - (t?.x ?? 0)) / sx;
+    let ly = (y - (t?.y ?? 0)) / sy;
+    if (t?.flipX) lx = nw - lx;
+    if (t?.flipY) ly = nh - ly;
+    return { x: lx, y: ly, scale: sx };
   }
 
   /** Masks being painted, keyed by layer id (grayscale luma = reveal). */

@@ -54,6 +54,11 @@ export class Selection {
     for (let i = 0; i < this.mask.length; i++) this.mask[i] = 255 - this.mask[i];
   }
 
+  /** public alias for smart-selection modules */
+  combinePublic(next: Uint8Array, mode: number): void {
+    this.combine(next, mode);
+  }
+
   /** mode: 0 replace, 1 add (shift), 2 subtract (alt) */
   private combine(next: Uint8Array, mode: number): void {
     if (mode === 2 && !this.mask) return; // subtract from nothing: no-op

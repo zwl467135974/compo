@@ -40,6 +40,9 @@ export interface ShortcutActions {
   expandSelection(px: number): void;
   contractSelection(px: number): void;
   cycleLasso(): void;
+  objectSelectAt(docX: number, docY: number): void;
+  subjectSelect(): void;
+  contentAwareFill(): void;
   openCanvasSize(): void;
   openImageSize(): void;
   cropToSelection(): void;

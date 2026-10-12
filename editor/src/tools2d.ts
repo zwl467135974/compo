@@ -31,6 +31,9 @@ interface ActiveStroke {
   layerId: string;
   store: RasterStore;
   display: Map<string, Uint8ClampedArray>;
+  /** true when coordinates are layer-local (mapped on move) */
+  local: boolean;
+  scale: number;
 }
 
 export class PaintTools {
@@ -83,21 +86,26 @@ export class PaintTools {
       const isMask = this.paintTarget === 'mask';
       const store = isMask ? this.doc.getMaskRaster(layerId) : this.doc.getRaster(layerId);
       if (!store) return false;
-      const selMask = this.selection.active ? this.selection.mask : null;
       // masks are grayscale: paint with the fg luma
       const [fr, fgc, fb] = this.state.fg;
       const luma = Math.round(0.2126 * fr + 0.7152 * fgc + 0.0722 * fb);
       const color: [number, number, number] = isMask ? [luma, luma, luma] : this.state.fg;
+      // paint in LAYER-LOCAL space for pixels (masks stay doc-space — they
+      // stretch with the layer); selection clipping applies to masks only
+      // this pass since local strokes left doc space
+      const local = isMask ? { x: p.x, y: p.y, scale: 1 } : this.doc.docToLocal(layerId, p.x, p.y);
+      if (!local) return false;
+      const selMask = isMask && this.selection.active ? this.selection.mask : null;
       const stroke = new Stroke(
         store,
         { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask },
-        { diameter: this.state.size, hardness: this.state.hardness },
+        { diameter: Math.max(1, this.state.size / Math.max(local.scale, 1e-6)), hardness: this.state.hardness },
       );
-      this.stroke = { stroke, layerId, store, display: new Map() };
+      this.stroke = { stroke, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
-      this.applyStale(stroke.lineTo(p.x, p.y, e.pressure > 0 ? e.pressure : 1));
+      this.applyStale(stroke.lineTo(local.x, local.y, e.pressure > 0 ? e.pressure : 1));
       return true;
     }
 
@@ -141,10 +149,16 @@ export class PaintTools {
       if (this.stroke && e.buttons === 1) {
         // path smoothing: low-pass the pointer position (PS "smoothing")
         const k = this.state.smoothing;
-        const lx = this.smoothX === null ? p.x : this.smoothX + (p.x - this.smoothX) * (1 - k);
-        const ly = this.smoothY === null ? p.y : this.smoothY + (p.y - this.smoothY) * (1 - k);
+        let lx = this.smoothX === null ? p.x : this.smoothX + (p.x - this.smoothX) * (1 - k);
+        let ly = this.smoothY === null ? p.y : this.smoothY + (p.y - this.smoothY) * (1 - k);
         this.smoothX = lx;
         this.smoothY = ly;
+        if (this.stroke.local) {
+          const mapped = this.doc.docToLocal(this.stroke.layerId, lx, ly);
+          if (!mapped) return;
+          lx = mapped.x;
+          ly = mapped.y;
+        }
         this.applyStale(this.stroke.stroke.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1));
       }
       return;
@@ -457,7 +471,7 @@ export class PaintTools {
     const gray: [number, number, number] = [luma, luma, luma];
     const stroke = new Stroke(store, { opacity: 1, eraser: false, color: gray, selection: null }, { diameter, hardness: 0.8 });
     const display = new Map<string, Uint8ClampedArray>();
-    this.stroke = { stroke, layerId, store, display };
+    this.stroke = { stroke, layerId, store, display, local: false, scale: 1 };
     this.strokeIsMask = true;
     let last: string[] = [];
     pts.forEach(([x, y], i) => {

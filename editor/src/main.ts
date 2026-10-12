@@ -19,6 +19,7 @@ import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
+import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -355,6 +356,53 @@ function wireActions(): ShortcutActions {
     expandSelection: (px: number) => { selection?.modify(px); renderChrome(); },
     contractSelection: (px: number) => { selection?.modify(-px); renderChrome(); },
     cycleLasso: () => paint.setTool(paint.tool === 'lasso' ? 'poly-lasso' : 'lasso'),
+    objectSelectAt: (docX: number, docY: number) => {
+      const c = doc.composite;
+      if (!c) return;
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      selectObject({ data: d, width: c.width, height: c.height }, selection, docX, docY, paintState.tolerance * 1.5, 0);
+      renderChrome();
+    },
+    subjectSelect: () => {
+      const c = doc.composite;
+      if (!c) return;
+      const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+      selectSubject({ data: d, width: c.width, height: c.height }, selection, paintState.tolerance);
+      renderChrome();
+    },
+    contentAwareFill: () => {
+      const layerId = doc.activeLayerId;
+      const store = layerId ? doc.getRaster(layerId) : null;
+      if (!layerId || !store || !selection.active || !doc.manifest) return;
+      const W = doc.manifest.canvas.width;
+      const H = doc.manifest.canvas.height;
+      const buf = new Uint8ClampedArray(W * H * 4);
+      store.exportTo(buf, W);
+      contentAwareFill(buf, W, H, selection.mask!);
+      // write back through tile store + one history entry
+      const before = new Map<string, Uint8ClampedArray>();
+      const after = new Map<string, Uint8ClampedArray>();
+      const keys: string[] = [];
+      for (let ty = 0; ty * 256 < H; ty++) {
+        for (let tx = 0; tx * 256 < W; tx++) {
+          const key = `${tx},${ty}`;
+          before.set(key, store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(256 * 256 * 4));
+          const tile = new Uint8ClampedArray(256 * 256 * 4);
+          for (let y = 0; y < 256 && ty * 256 + y < H; y++) {
+            const cols = Math.min(256, W - tx * 256);
+            tile.set(buf.subarray(((ty * 256 + y) * W + tx * 256) * 4, ((ty * 256 + y) * W + tx * 256 + cols) * 4), y * 256 * 4);
+          }
+          store.tiles.set(key, tile);
+          after.set(key, tile);
+          keys.push(key);
+        }
+      }
+      const p2 = doc.paintedLayer(layerId)!;
+      for (const k of keys) p2.dirtyTiles.add(k);
+      doc.live.invalidateLayer(layerId);
+      doc.pushPaintHistory(layerId, '内容感知填充', before, after, keys);
+      doc.recompose();
+    },
     openCanvasSize: () => promptSize('画布大小', (w, h) => doc.resizeCanvas(w, h, 0.5, 0.5)),
     openImageSize: () => promptSize('图像大小', (w, h) => void doc.resizeImage(w, h).catch(showError)),
     cropToSelection: () => {
@@ -628,6 +676,8 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
+    { label: '主体选择', run: actions.subjectSelect },
+    { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
   ];
 }
 
