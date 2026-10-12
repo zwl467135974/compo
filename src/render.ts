@@ -3,6 +3,7 @@
  * compositor core (compose.ts). The browser editor uses the same core with an
  * HTMLCanvasElement platform, so editor preview and this render agree.
  */
+import { deflateSync } from 'node:zlib';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import { resolve } from 'node:path';
 import { compose, type AssetMap } from './compose.js';
@@ -34,6 +35,16 @@ export async function renderProjectCanvas(project: LoadedProject): Promise<Canva
 export async function renderProjectPng(project: LoadedProject): Promise<Buffer> {
   const canvas = await renderProjectCanvas(project);
   return await canvas.encode('png');
+}
+
+/** Renders and encodes as a one-page PDF (pixels → points, 72 dpi). */
+export async function renderProjectPdf(project: LoadedProject): Promise<Buffer> {
+  const canvas = await renderProjectCanvas(project);
+  const { encodePdf } = await import('./pdf.js');
+  const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+  const bytes = await encodePdf(data, canvas.width, canvas.height, async (u8) =>
+    new Uint8Array(deflateSync(u8)));
+  return Buffer.from(bytes);
 }
 
 export type { Manifest };

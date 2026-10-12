@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng } from './render.js';
+import { renderProjectPng, renderProjectPdf } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
@@ -62,9 +62,9 @@ try {
       const p = loadProject(rest[0] ?? usage());
       const oIdx = rest.indexOf('-o');
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', 'out.png');
-      const png = await renderProjectPng(p);
-      writeFileSync(out, png);
-      console.log(`${out} (${png.byteLength} bytes)`);
+      const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p) : await renderProjectPng(p);
+      writeFileSync(out, bytes);
+      console.log(`${out} (${bytes.byteLength} bytes)`);
       break;
     }
     case 'probe': {

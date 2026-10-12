@@ -1094,6 +1094,43 @@ await test('text runs: concatenation must equal content; valid runs pass', async
   assert.ok(!textOf({ ...base, content: 'ab', font: '' }), 'empty font rejected');
 });
 
+// ---------------------------------------------------------------- pdf
+import { encodePdf } from '../src/pdf.js';
+import { deflateSync, inflateSync } from 'node:zlib';
+
+await test('pdf: one-page export round-trips pixels', async () => {
+  const W = 12, H = 8;
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    rgba[i * 4] = (i * 7) % 256;
+    rgba[i * 4 + 1] = (i * 13) % 256;
+    rgba[i * 4 + 2] = (i * 29) % 256;
+    rgba[i * 4 + 3] = 255;
+  }
+  const pdf = await encodePdf(rgba, W, H, async (u8) => new Uint8Array(deflateSync(u8)));
+  const text = Buffer.from(pdf).toString('latin1');
+  assert.ok(text.startsWith('%PDF-1.4'), 'PDF header');
+  assert.ok(text.trimEnd().endsWith('%%EOF'), 'PDF trailer');
+  assert.ok(text.includes(`/Width ${W}/Height ${H}`), 'image dimensions');
+  assert.ok(text.includes(`/MediaBox[0 0 ${W} ${H}]`), 'page media box');
+  // extract + inflate the image stream; PDF rows are bottom-up RGB
+  const s4 = text.indexOf('4 0 obj');
+  const st = text.indexOf('stream\n', s4) + 7;
+  const en = text.indexOf('\nendstream', st);
+  const rgb = inflateSync(pdf.subarray(st, en));
+  assert.equal(rgb.length, W * H * 3, 'inflated size');
+  let agree = true;
+  for (let y = 0; y < H && agree; y++) {
+    for (let x = 0; x < W && agree; x++) {
+      const py = H - 1 - y;
+      const pi = (py * W + x) * 3;
+      const gi = (y * W + x) * 4;
+      if (rgb[pi] !== rgba[gi] || rgb[pi + 1] !== rgba[gi + 1] || rgb[pi + 2] !== rgba[gi + 2]) agree = false;
+    }
+  }
+  assert.ok(agree, 'inflated RGB matches the source pixels (bottom-up)');
+});
+
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

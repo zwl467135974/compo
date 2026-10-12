@@ -21,6 +21,15 @@ import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
+import { encodePdf } from '../../src/pdf.js';
+
+/** CompressionStream('deflate') emits zlib-wrapped bytes — exactly what PDF
+ *  FlateDecode wants, matching node's deflateSync. */
+async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
+  const stream = new Blob([u8 as BlobPart]).stream().pipeThrough(new CompressionStream('deflate'));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
 import { openCameraRaw } from './camera-raw.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
@@ -758,7 +767,7 @@ async function openExportDialog(): Promise<void> {
   box.className = 'dialog';
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <p id="exp-size" class="hint"></p>
     </div>`;
@@ -767,9 +776,21 @@ async function openExportDialog(): Promise<void> {
   const format = box.querySelector('#exp-format') as HTMLSelectElement;
   const quality = box.querySelector('#exp-quality') as HTMLInputElement;
   const sizeOut = box.querySelector('#exp-size') as HTMLElement;
+  let pendingPdf: string | null = null;
   const renderPreview = (): string => {
     const jpeg = format.value === 'jpeg';
     (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg ? 'flex' : 'none';
+    if (format.value === 'pdf') {
+      const cv = doc.composite!;
+      const data = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
+      void encodePdf(data, cv.width, cv.height, browserDeflate).then((bytes) => {
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        pendingPdf = `data:application/pdf;base64,${btoa(bin)}`;
+        sizeOut.textContent = `约 ${(bytes.length / 1024).toFixed(0)} KB`;
+      });
+      return pendingPdf ?? '';
+    }
     const url = doc.composite!.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
     sizeOut.textContent = `约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
     return url;
@@ -781,8 +802,9 @@ async function openExportDialog(): Promise<void> {
     current = renderPreview();
   });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-    const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + (format.value === 'jpeg' ? '.jpg' : '.png');
-    void backend.exportFile(name, current);
+    const ext = format.value === 'jpeg' ? '.jpg' : format.value === 'pdf' ? '.pdf' : '.png';
+    const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + ext;
+    void backend.exportFile(name, format.value === 'pdf' ? (pendingPdf ?? current) : current);
     wrap.remove();
   });
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
