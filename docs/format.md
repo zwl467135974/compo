@@ -98,6 +98,13 @@ Blur and motion blur are the only adjustments that move coverage; they need
 the buffer dimensions and use a deterministic 3-pass box approximation.
 `add-noise` is seeded (mulberry32), so the pattern is stable across sessions.
 
+### Editable text (additive, any version)
+
+An image layer may carry `text`: `{ content, font (CSS family), size (px,
+1..1000), color [r,g,b], align, boxW?, boxH? }`. The pixels are a
+rasterization of the spec — editing re-rasterizes (the editor's type tool
+writes both). No runs yet (color/font runs are the follow-up).
+
 ### Guides (additive, any version)
 
 An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",

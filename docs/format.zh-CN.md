@@ -72,9 +72,13 @@ scene.compo/
 *链接*的：精确跟随图层变换。调整图层的蒙版拉伸至整个画布——蒙版与画布尺寸
 不一致，是 agent 不该被迫去 debug 的静默 bug。
 
-**混合模式。** `normal · multiply · screen · overlay · darken · lighten ·
-difference · color-dodge · color-burn` — 标准可分离数学，与 SVG/canvas 合成
-规范结果一致。
+**混合模式（24 种，PS 顺序）。** `normal · darken · multiply · color-burn ·
+linear-burn · lighten · screen · color-dodge · linear-dodge · overlay ·
+soft-light · hard-light · vivid-light · linear-light · pin-light · hard-mix ·
+difference · exclusion · subtract · divide · hue · saturation · color ·
+luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性减淡/加深、
+亮光/线性光/点光、实色混合、减去、除去）为精确的 W3C 背景混合逐像素数学，
+跨目标一致。
 
 **调整。**
 
@@ -94,6 +98,12 @@ difference · color-dodge · color-burn` — 标准可分离数学，与 SVG/can
 
 模糊与动感模糊是仅有的会移动覆盖的调整；它们需要缓冲区尺寸，使用确定性的
 三趟盒式近似。`add-noise` 带种子（mulberry32），图案跨会话稳定。
+
+### 可编辑文本（加法字段，不限版本）
+
+图像图层可携带 `text`：`{ content, font（CSS 字体）, size（像素，1..1000）,
+color [r,g,b], align, boxW?, boxH? }`。像素是该规格的光栅化——编辑即重栅
+（编辑器文字工具两者同写）。暂无着色/字体 run（后续项）。
 
 ### 参考线（加法字段，不限版本）
 
