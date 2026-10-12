@@ -11,14 +11,16 @@ compo 是一个无头分层光栅图像合成引擎。一个项目就是一个�
 
 **北极星：Windows 版 Compositor**——功能完整、轻便、快速、操作习惯与
 Photoshop 一致的图像编辑器。下面的引擎与 agent 循环是地基；编辑器是产品
-本体，agent 集成放在最后。规划见
+本体（M1–M6 与追赶批次均已落地）。规划——包括 2026-10 对照 Compositor 的
+全树差距审计与追赶顺序——见
 [docs/ROADMAP.zh-CN.md](docs/ROADMAP.zh-CN.md)
 （[English](docs/ROADMAP.md)）。
 
 ```
 engine (纯 TS) ──┬── CLI          compo render / probe / apply / validate
                  ├── MCP server   同一批调用，作为 agent 工具接口
-                 └── (路线图)      Tauri GUI + 实时热加载
+                 └── editor       Tauri 窗口或任意浏览器里的 vite/TS 编辑器：
+                                 绘画/选区/文字工具 + watch 实时热加载
 ```
 
 ## 为什么
@@ -73,7 +75,7 @@ npm run gui                                  # 同样内容，原生窗口（tau
 ——写入侧契约（原子 manifest 重命名、稳定 id、基于探针的验证）以及打开中
 的编辑器如何响应外部写入。
 
-## 状态 — P0（引擎 + 闭环）
+## 状态
 
 - [x] `.compo` 格式 v1：图像图层、调整图层、光栅蒙版、9 种混合模式、
       非破坏变换（移动/缩放/旋转/翻转）
@@ -97,13 +99,18 @@ npm run gui                                  # 同样内容，原生窗口（tau
       PS 快捷键层；
       浏览器与 CLI 渲染经 `scripts/pixel-diff.cjs` 对 `cases/parity-opaque.compo`
       与 sunset demo 验证逐位一致（0 差异字节）
-- [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、
-      剪贴蒙版、图层效果
+- [x] M2 选区与绘画：压感笔刷/橡皮（平滑、软边密度）、模糊/涂抹/液化
+      （向前变形）笔刷，矩形/椭圆/套索/多边形套索/魔棒 + Shift 加/Alt 减、
+      羽化/扩展/收缩、色彩范围选择、渐变工具、浮动选区、蒙版目标绘制、
+      填充/形状一笔式操作——每个手势一条撤销
+- [x] M3 调整与结构（格式 v2–v3）：19 种调整实时预览、蒙版绘制、直通
+      图层组、剪贴蒙版、组蒙版（v3）、Photoshop 十种图层效果中的九种
+      （图案叠加待图案解析）
 - [x] M4 文件互通：导入图像 + SVG + PSD/PSB（PSD 走 ag-psd——文本层入为
       可编辑 TextSpec、纯色填充层入为可改色形状图层；PSB 走自写零依赖
       8BPB 读取器、经同一转换器）+ 相机 RAW
       （LibRaw：CR2/CR3/NEF/ARW/DNG 等）+ HEIC（libheif）——RAW/HEIC 经懒加载
-      wasm 解码、落为 PNG 图层，浏览器/CLI 逐位一致；导出 PNG/JPEG
+      wasm 解码、落为 PNG 图层，浏览器/CLI 逐位一致；导出 PNG/JPEG/PDF
       （质量/大小预览）
 - [x] M5 打磨：数位板压感、标尺 + 可拖拽参考线（持久化为 `guides[]`）、
       导航器小地图、Ctrl+K 命令面板、全屏、`npm run gui:build` 产出
@@ -111,6 +118,12 @@ npm run gui                                  # 同样内容，原生窗口（tau
 - [x] M6 agent 回归：打开中的编辑器实时采纳外部 agent 写入；有未保存编辑时
       弹窗询问、绝不静默覆盖；写入侧契约见
       [docs/writing-compo-files.zh-CN.md](docs/writing-compo-files.zh-CN.md)
+- [x] 对照 Compositor 的追赶批次（2026-10 审计）：文字工具（可再编辑
+      TextSpec runs）、仿制图章+修复笔刷、对象/主体选择+边缘感知羽化、
+      内容感知填充（多尺度 PatchMatch——移植参考项目自己的 C 引擎）、
+      Camera Raw 智能滤镜面板、直接像素滤镜、多标签项目、多层变换、
+      画布视图旋转、可编辑形状图层、PDF 导出——完整清单与诚实的剩余
+      差距审计（深色深、GPU、ML、Camera Raw 深度、PSD 深度）见 ROADMAP
 
 ## 参考
 
@@ -119,7 +132,10 @@ npm run gui                                  # 同样内容，原生窗口（tau
   （PNG 图层目录 + manifest，AI agent 可直接写入，打开中的项目随之实时更新）
   正是 compo `.compo` 格式所延续的思路。我们同样沿用了它「渲染前全量验证、一次
   报出所有问题」的安全姿态、图层词汇表（调整层/蒙版/混合模式/非破坏变换），
-  规划中的 GUI 亦参考其文件监听实时更新模型。
+  以及其文件监听实时更新模型——我们的 `watch` 服务与编辑器的外部写入采纳
+  正循此实现。自 2026-10 起我们在本地保有它源码的完整检出，作为
+  Photoshop 对齐行为的可执行规范（见 AGENTS.md）；ROADMAP 载有对它的
+  逐文件差距审计。
 
 ## 许可
 

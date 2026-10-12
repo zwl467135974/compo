@@ -12,14 +12,17 @@ model. No GPU required, no server, no lock-in.
 
 **North star: a Windows Compositor** — a full-featured, lightweight, fast image
 editor with Photoshop-consistent habits. The engine and agent loop below are
-the foundation; the editor is the product, and agent integration comes last.
-The plan lives in [docs/ROADMAP.md](docs/ROADMAP.md)
+the foundation; the editor is the product (M1–M6 shipped, plus the catch-up
+tiers). The plan — including the 2026-10 full-tree gap audit against
+Compositor and the chase order — lives in
+[docs/ROADMAP.md](docs/ROADMAP.md)
 ([中文](docs/ROADMAP.zh-CN.md)).
 
 ```
 engine (pure TS) ──┬── CLI          compo render / probe / apply / validate
                    ├── MCP server   the same calls as agent tool interfaces
-                   └── (roadmap)    Tauri GUI with live hot-reload
+                   └── editor       vite/TS in a Tauri window or any browser:
+                                   paint/select/type tools + live hot-reload (watch)
 ```
 
 ## Why
@@ -71,7 +74,7 @@ A real-world case — sprite-strip QA and icon variants against a Phaser
 roguelike's shipped assets, including two engine bugs it surfaced — lives in
 [`cases/roguelike/`](cases/roguelike/).
 
-## Status — P0 (engine + loop)
+## Status
 
 - [x] `.compo` format v1: image layers, adjustment layers, raster masks,
       9 blend modes, non-destructive transforms (move/scale/rotate/flip)
@@ -98,9 +101,16 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       undo/redo, PS keymap; browser and CLI renders verified
       bit-identical (`scripts/pixel-diff.cjs` over `cases/parity-opaque.compo`
       and the sunset demo — 0 differing bytes)
-- [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live
-      preview dialogs, mask painting, pass-through groups, clipping masks,
-      layer effects
+- [x] M2 selections & painting: pressure-sensitive brush/eraser (smoothing,
+      soft-edge density), blur / smudge / liquify (forward-warp) brushes,
+      marquee/ellipse/lasso/poly-lasso/wand with Shift-add/Alt-subtract,
+      feather/expand/contract, color-range select, gradient tool, floating
+      selection, paint-on-mask target, fill/shape one-shots — every gesture
+      one undo entry
+- [x] M3 adjustments & structure (formats v2–v3): 19 adjustment kinds with
+      live preview dialogs, mask painting, pass-through groups, clipping
+      masks, group masks (v3), 9 of Photoshop's 10 layer effects
+      (pattern overlay pending pattern parsing)
 - [x] M4 file interchange: import images + SVG + PSD/PSB (PSD via ag-psd —
       text layers arrive as editable TextSpec, solid fill layers as
       re-colorable shape layers; PSB via a hand-rolled zero-dependency 8BPB
@@ -114,6 +124,14 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] M6 agent re-integration: the open editor adopts external agent writes
       live, and asks instead of ever silently replacing unsaved human edits;
       write-side contract in [docs/writing-compo-files.md](docs/writing-compo-files.md)
+- [x] Catch-up tiers vs Compositor (2026-10 audit): type tool (re-editable
+      TextSpec runs), clone stamp + spot healing, object/subject select with
+      edge-aware feather, content-aware fill (multi-scale PatchMatch — a TS
+      port of the reference's own C engine), smart-filter Camera Raw panel,
+      direct pixel filters, multi-tab projects, multi-layer transform,
+      canvas view rotation, editable shape layers, PDF export — the full
+      ledger and the honest remaining-gap audit (deep color, GPU, ML,
+      Camera Raw depth, PSD depth) live in the ROADMAP
 
 ## References
 
@@ -123,8 +141,11 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
   write directly, with open projects updating live — is the idea compo's `.compo`
   format follows. We also mirror its safety stance (validate everything before
   render, report every issue at once), its layer vocabulary (adjustment layers,
-  masks, blend modes, non-destructive transforms), and its file-watch live-update
-  model for the planned GUI.
+  masks, blend modes, non-destructive transforms), and its file-watch
+  live-update model — which our `watch` server and the editor's
+  external-write adoption follow. Since 2026-10 we keep a full local checkout
+  of its source as the executable spec for Photoshop-parity behavior (see
+  AGENTS.md); the ROADMAP carries a file-by-file gap audit against it.
 
 ## License
 

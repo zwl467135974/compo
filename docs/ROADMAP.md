@@ -90,7 +90,7 @@ Studied: [robbietilton/Compositor](https://github.com/robbietilton/Compositor)
 | M | Name | Ships | Acceptance highlights |
 |---|------|-------|----------------------|
 | M1 | Editor shell ✅ | vite+TS editor in the Tauri window; open/save `.compo`; viewport (pan/zoom/space-drag, pixel grid, fit/100%); layers panel (visibility/opacity/blend/reorder/rename/Ctrl+J); Move (V) + Transform (Ctrl+T) with handles; undo/redo; PS shortcut layer | full PS shortcut checklist for shipped tools; editor render === CLI render, bit-for-bit, on the test corpus — **achieved: 0 differing bytes on both the opaque corpus and the sunset demo** (this surfaced and fixed a real portability bug: smoothing must be enabled only when a draw resamples — Skia's high-quality kernel bled a row on identity copies where Chromium copied exactly) |
-| M2 | Selections & painting | tiled raster store; brush/eraser (continuous tip, density-integrated soft edges, stroke opacity cap, provisional tail); marquee/lasso/wand selections (add/sub/feather); paint-on-mask target; fill/gradient/shape | brush benchmark: ≤5ms median update, ≤15ms mouse-up on 4K/800px brush (their ballpark); undo correctness incl. tile sharing |
+| M2 ✅ | Selections & painting | tiled raster store; brush/eraser (continuous tip, density-integrated soft edges, stroke opacity cap, provisional tail); marquee/lasso/wand selections (add/sub/feather); paint-on-mask target; fill/gradient/shape | brush benchmark: ≤5ms median update, ≤15ms mouse-up on 4K/800px brush (their ballpark); undo correctness incl. tile sharing. Landed across the T2–T4 pushes (blur/smudge/liquify brushes, smart selection and the rest of the tool set arrived in the catch-up tiers; benchmark script: `scripts/bench-brush.ts`) |
 | M3 ✅ | Adjustments & structure | panels with live preview for all 11 adjustment kinds (incl. new gradient map, B&W, color balance, gaussian/motion blur, noise); adjustment layers + mask painting (mask rasters save like layer pixels); groups (pass-through, opacity multiplies into children), clipping masks, layer effects (shadow/glow/stroke/overlay, CPU box-blur) — format v2 (additive) | v1 files still load; v1 readers reject v2 loudly (tested); group/clip/effects/adjustment round-trip through the CLI; group at 100% opacity is bit-identical to ungrouped. Parity note (2026-10 re-measured): the old ≤2/255 mask-edge exception is GONE — identity-transform layers with soft masks are bit-identical across GPU/CPU (exact multiplyAlpha math). What remains is ±1/255 on RESAMPLED pixels (scaled layers): Chromium's and Skia's high-quality resampling kernels round differently — bounded, invisible, untested corpora keep 0 diff |
 | M4 ✅ | File interchange | import JPEG/PNG/WebP (fit-scaled new layers) + PSD via ag-psd (groups, offsets→transforms, blend mapping, opacity, raster masks as native `<id>.mask.png`, conversion report dialog); export PNG/JPEG with quality slider + live size estimate (native save dialog / browser download) | PSD fixture round-trips: ag-psd WRITES the fixture, converter reads it back, engine validates and renders — structure, blend mapping, mask import and final pixels asserted in `test/psd-import.test.ts` |
 | M5 ✅ | Polish & packaging | zh-CN UI first-class; tablet pressure (pointer pressure scales stamp density); rulers + Alt-drag guides persisted as `guides[]` (additive field, loader-validated); navigator minimap with draggable viewport rect; Ctrl+K command palette; fullscreen; brush cursor overlays | release bundles built: NSIS installer 2.02 MiB + MSI 2.98 MiB + portable exe (46 MB RAM in the smoke launch) — signed-ready by `npm run gui:build` once a certificate exists |
@@ -250,6 +250,74 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   the corner-distort design worth copying instead (the mesh-dialog variant
   stays deferred). e2e: Ctrl-drag a corner through the real tools path →
   commit → save → CLI render 0-diff.
+
+## 2026-10 full-tree gap audit vs Compositor
+
+A file-by-file pass over the local reference checkout (every Swift file
+enumerated, feature areas compared against our tree — not just the README).
+**Structure is aligned; the remaining gaps are depth, architecture and ML.**
+
+**Verified at parity** (checked in source, not assumed): the full tool set
+(brush/eraser/blur/smudge/warp-forward-brush, 5 selection tools + boolean
+ops + feather/expand/contract, gradient tool, 4 shapes, type, clone, heal,
+view rotation); floating selection; fill fg/bg; 19 adjustment kinds cover
+its filter list except lens correction; layer structure (groups, clipping,
+group masks, 9 of 10 PS effects, 24 blend modes); smart editing (object/
+subject select, spot heal, clone, content-aware fill — same engine since
+the PatchPixels port); free distort (same engine); engineering (watch/live,
+external-change adoption, tabs, command palette, guides, numeric scrub);
+import PSD/PSB/RAW/HEIC/SVG; export PNG/JPEG/PDF (Compositor also exports
+EXR + 16-bit PNG — both tied to deep color below). Neither side writes
+PSD/PSB.
+
+**Remaining gaps, ranked by size:**
+
+1. **Deep color & HDR** — Compositor keeps 16-bit "deep layers" inside
+   8-bit documents (ops that understand them propagate deep data, others
+   silently drop to 8-bit), plus HDR float16 extended-sRGB layers with
+   EXR export, plus dithered 8-bit quantization at RAW develop (no
+   banding). We are 8-bit end to end; heavy curves/exposure can band.
+   Format v4 + engine float pipeline — a project of its own.
+2. **GPU / throughput architecture** — its render path is Metal
+   (GPUCanvas, MetalWarp, MetalLayerEffects, MetalBrushCoverage) with
+   tiled layer rendering, a downsample cache and an effects preview
+   cache. We render canvas2d / Skia CPU. The gap shows on huge canvases,
+   huge brushes, live effect previews. (Our mip-chain viewport work
+   already covers zoomed-out panning; engine-side tiling stays
+   demand-gated.)
+3. **ML segmentation** — its remove-background / subject removal / object
+   select run Apple Vision's segmentation model, refined by GuidedMatte
+   (guided filter, He/Sun/Tang — pulls the matte back onto image edges,
+   recovers hair). Our subject select is region-grow heuristics. Catching
+   up needs a shipped model (onnxruntime-web + segmentation, ~10–30 MB —
+   conflicts with lightweight) **but GuidedMatte itself is pure math and
+   portable** — cheap, high-value.
+4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
+   chromatic aberration, defringe, lens-profile vignette)/Geometry
+   (upright + guided perspective)/Calibration/Tables. Us: one Basic panel
+   (13 sliders) + sharpen/denoise. Geometry can reuse our warp/homography;
+   LensPixels.c is ~40 lines of C.
+5. **PSD interchange depth** — it reads PSD adjustment layers (levels,
+   hue-sat, …) as live adjustment layers and vector masks (vmsk/vsms/vstk)
+   as live shape layers; we read text + SoCo fills (GFlO/patt remain
+   open). ag-psd exposes the adjustment data — pure workload.
+6. **Live masks** — a layer's mask can be another layer's pixels
+   (`maskSourceID`, DAG-validated). Ours are static PNGs. Medium; format
+   v4.
+7. **Small items** — selection border; lens-correction filter;
+   EXR/16-bit-PNG export (blocked on #1); DocumentLimits (30 kpx side /
+   200 MP surface with clean error copy); DPI/resolution metadata on
+   export; test thickness (~100 suites + UI screenshot tests vs our 85
+   pixel tests — the standing 10× goal).
+
+**Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
+the agent-native surface (manifest + ops + MCP + probe — no equivalent
+there); the zero-dependency PSB reader; the bit-parity loop
+(browser↔CLI 0-diff as a standing gate).
+
+**Chase order if we continue**: GuidedMatte port → PSD adjustment-layer
+import → lens correction + Raw geometry (reuse warp) → live masks →
+deep color as its own project. GPU and ML stay demand-gated.
 
 ## Scale, honestly
 
