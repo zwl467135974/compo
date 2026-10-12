@@ -93,7 +93,9 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] M1 editor shell — vite+TS editor (no framework) in the Tauri window:
       viewport (zoom/pan/space-drag, pixel grid, checkerboard), layers panel
       (visibility/opacity/blend/reorder/rename/Ctrl+J), Move + Transform
-      (Ctrl+T), undo/redo, PS keymap; browser and CLI renders verified
+      (Ctrl+T incl. Ctrl-drag-corner free distortion — perspective or
+      two-triangle folded warp, ported from Compositor's DistortWarp),
+      undo/redo, PS keymap; browser and CLI renders verified
       bit-identical (`scripts/pixel-diff.cjs` over `cases/parity-opaque.compo`
       and the sunset demo — 0 differing bytes)
 - [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live

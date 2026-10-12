@@ -1127,6 +1127,17 @@ export class DocumentModel {
     this.live.invalidateLayer(layerId);
   }
 
+  /** Replaces a painted layer mask's PNG outright (distort bake path). */
+  async writeMaskPixels(layerId: string, dataUrl: string): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer?.mask?.file || !this.dir) return;
+    await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
+    this.dataUrls.set(layer.mask.file, dataUrl);
+    this.assets.set(layer.mask.file, await loadBitmap(dataUrl));
+    this.paintedMaskLayers.delete(layerId);
+    this.live.invalidateAll();
+  }
+
   /** Adds an empty image layer above the active one; PNG materializes on save. */
   async addEmptyLayer(): Promise<void> {
     if (!this.manifest || !this.dir) return;

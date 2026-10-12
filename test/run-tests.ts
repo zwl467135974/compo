@@ -1398,6 +1398,68 @@ await test('pdf: one-page export round-trips pixels', async () => {
   assert.ok(agree, 'inflated RGB matches the source pixels (bottom-up)');
 });
 
+// ---------------------------------------------------------- distort warp
+import { warpPixels, isConvexCorners, isUsableCorners } from '../editor/src/distort.js';
+
+await test('distort: identity corners round-trip exactly', () => {
+  const W = 16, H = 10;
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    src[i * 4] = (i * 7) % 256;
+    src[i * 4 + 1] = (i * 13) % 256;
+    src[i * 4 + 2] = (i * 29) % 256;
+    src[i * 4 + 3] = 255;
+  }
+  const out = warpPixels(src, W, H, [{ x: 0, y: 0 }, { x: W, y: 0 }, { x: W, y: H }, { x: 0, y: H }]);
+  assert.ok(out, 'usable shape');
+  assert.equal(out.w, W);
+  assert.equal(out.h, H);
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] !== out.rgba[i]) {
+      // a half-pixel row/col at the right/bottom edge may clamp differently;
+      // everything interior must be exact
+      if (i % (W * 4) >= (W - 1) * 4 || Math.floor((i / 4) / W) === H - 1) continue;
+      assert.fail(`pixel ${i}: ${src[i]} !== ${out.rgba[i]}`);
+    }
+  }
+});
+
+await test('distort: perspective quad scales 2× and keeps corner colors', () => {
+  const W = 4, H = 4;
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      src[i] = x === 0 && y === 0 ? 255 : 30; // red top-left corner, gray rest
+      src[i + 3] = 255;
+    }
+  }
+  const out = warpPixels(src, W, H, [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 8 }, { x: 0, y: 8 }]);
+  assert.ok(out);
+  assert.equal(out.w, 8);
+  assert.equal(out.h, 8);
+  assert.ok(isConvexCorners([{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 8, y: 8 }, { x: 0, y: 8 }]));
+  assert.equal(out.rgba[0], 255, 'top-left stays the red corner');
+  assert.ok(out.rgba[(7 * 8 + 7) * 4] < 60, 'far corner stays gray');
+});
+
+await test('distort: folded (non-convex) shape warps as two triangles', () => {
+  const W = 8, H = 8;
+  const src = new Uint8ClampedArray(W * H * 4).fill(255, 0, W * H * 4);
+  for (let i = 3; i < src.length; i += 4) src[i] = 255;
+  // drag the bottom-right corner past its neighbours → folded
+  const folded = [{ x: 0, y: 0 }, { x: 16, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 16 }];
+  assert.ok(isUsableCorners(folded));
+  assert.ok(!isConvexCorners(folded));
+  const out = warpPixels(src, W, H, folded);
+  assert.ok(out, 'folded shape is usable');
+  let solid = 0;
+  for (let i = 3; i < out.rgba.length; i += 4) if (out.rgba[i] > 0) solid++;
+  // the bowtie sliver spans 34 of the 256 bound pixels; every triangle-interior
+  // point must map inside the source (alpha 255), everything else stays empty
+  assert.ok(solid >= 30 && solid <= 38, `folded warp covers the sliver (${solid}/256)`);
+});
+
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

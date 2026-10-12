@@ -92,7 +92,9 @@ npm run gui                                  # 同样内容，原生窗口（tau
       TypeScript——壳只管生命周期
 - [x] M1 编辑器骨架——vite+TS 编辑器（无框架）跑在 Tauri 窗口：视口（缩放/
       平移/空格拖拽、像素网格、棋盘底）、图层面板（可见性/不透明度/混合/
-      排序/重命名/Ctrl+J）、移动+变换（Ctrl+T）、撤销/重做、PS 快捷键层；
+      排序/重命名/Ctrl+J）、移动+变换（Ctrl+T，含 Ctrl 拖角的自由扭曲——
+      透视或对折双三角，移植自 Compositor 的 DistortWarp）、撤销/重做、
+      PS 快捷键层；
       浏览器与 CLI 渲染经 `scripts/pixel-diff.cjs` 对 `cases/parity-opaque.compo`
       与 sunset demo 验证逐位一致（0 差异字节）
 - [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、

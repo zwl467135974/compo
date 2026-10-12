@@ -235,6 +235,17 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   key is `'mul '` with a trailing space). Fixture writer + reader tests cover
   raw + RLE channels, pixel masks, lsct groups and luni unicode names;
   e2e drops a .psb through the real browser path → save → CLI render 0-diff.
+  ✅ Free distortion landed — a port of Compositor's DistortWarp
+  (editor/src/distort.ts): Ctrl-drag any transform-box corner in Ctrl+T to
+  move the four corners independently; live two-triangle preview, and on
+  commit the pixels (and a painted mask) resample through the shape — exact
+  perspective when convex, folded halves along the diagonal otherwise —
+  leaving an ordinary axis-aligned layer over the shape's bounds. The local
+  Compositor reference checkout (see AGENTS.md) drove this: hand-designing a
+  PS-style liquify mesh dialog was the original plan; the reference showed
+  the corner-distort design worth copying instead (the mesh-dialog variant
+  stays deferred). e2e: Ctrl-drag a corner through the real tools path →
+  commit → save → CLI render 0-diff.
 
 ## Scale, honestly
 

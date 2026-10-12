@@ -152,7 +152,7 @@ function wireCanvas(): void {
     if (viewport.spacePressed || e.button === 1) return; // pan
     if (tools.transforming) {
       // a live transform owns the canvas — PS disables other tools meanwhile
-      tools.pointerDown(e.offsetX, e.offsetY, e.button);
+      tools.pointerDown(e.offsetX, e.offsetY, e.button, { ctrl: e.ctrlKey });
       renderChrome();
       return;
     }

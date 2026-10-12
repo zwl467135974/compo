@@ -8,6 +8,7 @@
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import { makeScrubbable } from './dialogs.js';
+import { warpPixels, affineFrom3 } from './distort.js';
 import type { Viewport } from './viewport.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
@@ -67,6 +68,15 @@ interface MultiTransform {
   before: string;
 }
 
+/** Four-corner distortion (Ctrl-drag a handle): corners in doc space, handle
+ *  order TL,TR,BR,BL (Compositor's DistortWarp). Pixels bake on commit. */
+interface DistortState {
+  layerId: string;
+  corners: Array<{ x: number; y: number }>;
+  dragIdx: number;
+  before: string;
+}
+
 const HANDLE_HIT = 7; // screen px around a corner handle
 
 export class Tools {
@@ -78,6 +88,7 @@ export class Tools {
   private multiDragKind: 'move' | 'scale' | 'rotate' | null = null;
   private multiStart: { x: number; y: number; angle: number } | null = null;
   private multi: MultiTransform | null = null;
+  private distort: DistortState | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -116,6 +127,10 @@ export class Tools {
 
   commitTransform(): void {
     if (!this.inTransform) return;
+    if (this.distort) {
+      void this.commitDistort();
+      return;
+    }
     if (this.multi) {
       const m = this.multi;
       this.multi = null;
@@ -141,6 +156,14 @@ export class Tools {
     if (this.float) {
       this.restoreFloat(this.float);
       this.float = null;
+    }
+    if (this.distort) {
+      const d = this.distort;
+      this.distort = null;
+      if (restore) {
+        this.doc.manifest = JSON.parse(d.before);
+        this.doc.recompose();
+      }
     }
     if (this.multi) {
       const m = this.multi;
@@ -345,7 +368,7 @@ export class Tools {
     }
   }
 
-  pointerDown(screenX: number, screenY: number, button: number): void {
+  pointerDown(screenX: number, screenY: number, button: number, mods?: { ctrl: boolean }): void {
     if (button !== 0 || !this.doc.manifest) return;
     const docP = this.viewport.toDoc(screenX, screenY);
 
@@ -445,6 +468,23 @@ export class Tools {
         if (Math.abs(c.x - screenX) <= HANDLE_HIT && Math.abs(c.y - screenY) <= HANDLE_HIT) handle = i;
       });
       const insideDoc = this.viewport.layerAt(docP.x, docP.y) === this.doc.activeLayerId;
+      // Ctrl-drag a corner: free distortion (PS 变换→扭曲). The base layer
+      // hides while the warped preview is live; pixels bake on commit.
+      const active = this.doc.activeLayer()!;
+      if (handle !== null && mods?.ctrl && active.kind === 'image') {
+        const docCorners = [-1, 1].flatMap((sy) => [-1, 1].map((sx) => {
+          const lx = (sx * g.w * cos - sy * g.h * sin) / 2;
+          const ly = (sx * g.w * sin + sy * g.h * cos) / 2;
+          return { x: g.cx + lx, y: g.cy + ly };
+        }));
+        // screen order is TL,TR,BL,BR — distort wants TL,TR,BR,BL
+        const ordered = [docCorners[0], docCorners[1], docCorners[3], docCorners[2]].map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+        this.distort = { layerId: active.id, corners: ordered, dragIdx: handle > 1 ? (handle === 2 ? 3 : 2) : handle, before: this.doc.snapshot() };
+        active.visible = false;
+        this.doc.recompose();
+        this.onStatus('扭曲（Enter 应用 · Esc 取消）');
+        return;
+      }
       this.drag = {
         mode: 'transform',
         startX: docP.x,
@@ -465,6 +505,12 @@ export class Tools {
   }
 
   pointerMove(screenX: number, screenY: number): void {
+    if (this.distort) {
+      const docP = this.viewport.toDoc(screenX, screenY);
+      this.distort.corners[this.distort.dragIdx] = { x: Math.round(docP.x), y: Math.round(docP.y) };
+      this.doc.notify();
+      return;
+    }
     if (this.float) {
       const docP = this.viewport.toDoc(screenX, screenY);
       this.float.dx = Math.round(docP.x - this.float.startX);
@@ -611,6 +657,62 @@ export class Tools {
       for (const c of corners) ctx.fillRect(c.x - 4, c.y - 4, 8, 8);
       return;
     }
+    if (this.distort) {
+      // warped preview: the layer drawn as two triangles between its own
+      // pixel corners and the dragged shape (the commit path swaps in an
+      // exact perspective when the shape is convex)
+      const layer = this.doc.layers.find((l) => l.id === this.distort!.layerId);
+      const img = layer?.imageFile ? this.doc.assets.get(layer.imageFile) : undefined;
+      const t = layer?.transform;
+      const screen = this.distort.corners.map((p) => this.viewport.toScreen(p.x, p.y));
+      if (img && t) {
+        const flipX = t.flipX === true;
+        const flipY = t.flipY === true;
+        const target: Array<{ x: number; y: number }> = [];
+        for (const [cx, cy] of [[0, 0], [1, 0], [1, 1], [0, 1]] as const) {
+          const u = flipX ? 1 - cx : cx;
+          const v = flipY ? 1 - cy : cy;
+          target.push(screen[[0, 1, 3, 2][v * 2 + u]]);
+        }
+        const w = (img as CanvasImageSource & { width: number }).width;
+        const h = (img as CanvasImageSource & { height: number }).height;
+        const srcC = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+        const halves: Array<[[number, number, number], [number, number, number]]> = [
+          [[0, 1, 2], [0, 1, 2]],
+          [[0, 2, 3], [0, 2, 3]],
+        ];
+        ctx.save();
+        for (const [si, ti] of halves) {
+          const m = affineFrom3(
+            [srcC[si[0]], srcC[si[1]], srcC[si[2]]],
+            [target[ti[0]], target[ti[1]], target[ti[2]]],
+          );
+          if (!m) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(target[ti[0]].x, target[ti[0]].y);
+          ctx.lineTo(target[ti[1]].x, target[ti[1]].y);
+          ctx.lineTo(target[ti[2]].x, target[ti[2]].y);
+          ctx.closePath();
+          ctx.clip();
+          ctx.setTransform(m[0], m[3], m[1], m[4], m[2], m[5]);
+          ctx.drawImage(img as CanvasImageSource, 0, 0);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.strokeStyle = '#1473e6';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      screen.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      for (const c of screen) ctx.fillRect(c.x - 4, c.y - 4, 8, 8);
+      ctx.restore();
+      return;
+    }
     if (this.mode !== 'transform') return;
     const corners = this.viewport.layerCornersScreen();
     if (!corners || corners.length !== 4) return;
@@ -628,5 +730,64 @@ export class Tools {
 
   get transforming(): boolean {
     return this.mode === 'transform';
+  }
+
+  /** Bakes the distortion: pixels (and a painted mask) resample through the
+   *  corner shape, leaving an ordinary axis-aligned layer over the shape's
+   *  whole-pixel bounds — Compositor's DistortWarp commit semantics. Undo
+   *  restores the transform; like shape/text re-rasterize, the baked PNG
+   *  itself is the new baseline. */
+  private async commitDistort(): Promise<void> {
+    const d = this.distort;
+    if (!d) return;
+    this.distort = null;
+    this.inTransform = false;
+    this.mode = 'move';
+    this.onStatus('移动');
+    const layer = this.doc.layers.find((l) => l.id === d.layerId);
+    const store = this.doc.getRaster(d.layerId);
+    if (!layer || layer.kind !== 'image' || !layer.transform || !store) {
+      this.doc.manifest = JSON.parse(d.before);
+      this.doc.recompose();
+      return;
+    }
+    const t = layer.transform;
+    const W = store.width;
+    const H = store.height;
+    const buf = new Uint8ClampedArray(W * H * 4);
+    store.exportTo(buf, W);
+    const warped = warpPixels(buf, W, H, d.corners, t.flipX === true, t.flipY === true);
+    if (!warped) {
+      this.doc.manifest = JSON.parse(d.before);
+      this.doc.recompose();
+      return;
+    }
+    // mask (when painted) follows through the same shape
+    let maskDataUrl: string | null = null;
+    const mp = this.doc.paintedMaskLayers.get(d.layerId);
+    if (mp && layer.mask?.file) {
+      const mb = new Uint8ClampedArray(mp.store.width * mp.store.height * 4);
+      mp.store.exportTo(mb, mp.store.width);
+      const mw = warpPixels(mb, mp.store.width, mp.store.height, d.corners, t.flipX === true, t.flipY === true);
+      if (mw) {
+        const cv = document.createElement('canvas');
+        cv.width = mw.w;
+        cv.height = mw.h;
+        cv.getContext('2d')!.putImageData(new ImageData(mw.rgba, mw.w, mw.h), 0, 0);
+        maskDataUrl = cv.toDataURL('image/png');
+      }
+    }
+    layer.transform = { x: warped.x, y: warped.y, width: warped.w, height: warped.h };
+    layer.visible = true;
+    this.doc.pushManifestHistory(d.before, '扭曲');
+    const cv = document.createElement('canvas');
+    cv.width = warped.w;
+    cv.height = warped.h;
+    cv.getContext('2d')!.putImageData(new ImageData(warped.rgba, warped.w, warped.h), 0, 0);
+    await this.doc.writeLayerPixels(d.layerId, cv.toDataURL('image/png'));
+    if (maskDataUrl) await this.doc.writeMaskPixels(d.layerId, maskDataUrl);
+    this.doc.live.invalidateAll();
+    this.doc.recompose();
+    this.doc.notify();
   }
 }
