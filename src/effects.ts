@@ -60,6 +60,38 @@ function offsetPlane(plane: Float32Array, W: number, H: number, dx: number, dy: 
   return out;
 }
 
+/** Exact binary dilation of the silhouette by `px` pixels — a separable
+ *  sliding-window presence counter (O(n)). Blur+level approximations lose
+ *  small radii entirely: a box blur's neighbor values fall below any useful
+ *  threshold once the stroke size drops under ~4px. */
+function dilateSilhouette(sil: Float32Array, W: number, H: number, px: number): Float32Array {
+  if (px < 1) return sil.slice();
+  const r = Math.round(px);
+  const pass = (src: Uint8Array, w: number, h: number): Uint8Array => {
+    const dst = new Uint8Array(src.length);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let count = 0;
+      for (let x = 0; x < w + r; x++) {
+        if (x < w && src[row + x]) count++;
+        if (x - r - 1 >= 0 && src[row + x - r - 1]) count--;
+        if (x >= r && count > 0) dst[row + x - r] = 1;
+      }
+    }
+    return dst;
+  };
+  const bin = new Uint8Array(W * H);
+  for (let i = 0; i < bin.length; i++) bin[i] = sil[i] >= 128 ? 1 : 0;
+  const horiz = pass(bin, W, H);
+  // transpose the second pass by running `pass` on the column-major view
+  const colMajor = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) colMajor[x * H + y] = horiz[y * W + x];
+  const vertCol = pass(colMajor, H, W);
+  const out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) out[y * W + x] = vertCol[x * H + y] ? 255 : 0;
+  return out;
+}
+
 /** Colorizes an alpha plane into an RGBA buffer (straight alpha). */
 function colorize(plane: Float32Array, color: [number, number, number], opacity: number, out: Uint8ClampedArray): void {
   for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
@@ -111,27 +143,25 @@ export function applyEffects(
     const plane = alphaPlaneOf(base);
     blurPlane(plane, W, H, e.blur);
     const shifted = offsetPlane(plane, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
-    under.push({ plane: shifted, color: e.color, opacity: e.opacity * 255 });
+    under.push({ plane: shifted, color: e.color, opacity: e.opacity });
   }
   if (on(effects.outerGlow)) {
     const e = effects.outerGlow!;
     const plane = alphaPlaneOf(base);
     blurPlane(plane, W, H, e.size / 2);
     levelPlane(plane, 0, 1.6); // re-solidify the blurred silhouette
-    under.push({ plane, color: e.color, opacity: e.opacity * 255 });
+    under.push({ plane, color: e.color, opacity: e.opacity });
   }
   if (on(effects.stroke) && !effects.stroke!.inside) {
     const e = effects.stroke!;
-    const dil = alphaPlaneOf(base);
-    blurPlane(dil, W, H, e.size / 2);
-    levelPlane(dil, 255 - 255 / (1 + e.size / 3), 1 + e.size / 3); // ≈ dilation
+    const dil = dilateSilhouette(sil, W, H, e.size);
     for (let i = 0; i < dil.length; i++) dil[i] = clamp(dil[i] - sil[i], 0, 255); // outside only
-    under.push({ plane: dil, color: e.color, opacity: e.opacity * 255 });
+    under.push({ plane: dil, color: e.color, opacity: e.opacity });
   }
 
   if (on(effects.colorOverlay)) {
     const e = effects.colorOverlay!;
-    over.push({ plane: sil, color: e.color, opacity: e.opacity * 255 });
+    over.push({ plane: sil, color: e.color, opacity: e.opacity });
   }
   if (on(effects.innerShadow)) {
     const e = effects.innerShadow!;
@@ -140,7 +170,7 @@ export function applyEffects(
     blurPlane(occ, W, H, e.blur);
     const shifted = offsetPlane(occ, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
     for (let i = 0; i < shifted.length; i++) shifted[i] = clamp(sil[i] - shifted[i], 0, 255); // inside, unoccluded
-    over.push({ plane: shifted, color: e.color, opacity: e.opacity * 255 });
+    over.push({ plane: shifted, color: e.color, opacity: e.opacity });
   }
   if (on(effects.innerGlow)) {
     const e = effects.innerGlow!;
@@ -148,20 +178,20 @@ export function applyEffects(
     blurPlane(eroded, W, H, e.size / 2);
     levelPlane(eroded, 255 / (1 + e.size / 3), 1 + e.size / 3); // ≈ erosion
     for (let i = 0; i < eroded.length; i++) eroded[i] = clamp(sil[i] - eroded[i], 0, 255);
-    over.push({ plane: eroded, color: e.color, opacity: e.opacity * 255 });
+    over.push({ plane: eroded, color: e.color, opacity: e.opacity });
   }
   if (on(effects.stroke) && effects.stroke!.inside) {
     const e = effects.stroke!;
-    const dil = alphaPlaneOf(base);
-    blurPlane(dil, W, H, e.size / 2);
-    levelPlane(dil, 255 - 255 / (1 + e.size / 3), 1 + e.size / 3);
-    // inner stroke = the base edge band: dilated ∩ base, minus the deep core
-    const band = new Float32Array(dil.length);
-    const core = Math.max(0, e.size * 4);
+    // inner stroke = the base edge band: erode the silhouette by `size` px
+    // (invert-dilate-invert) and keep the shell
+    const inv = new Float32Array(sil.length);
+    for (let i = 0; i < sil.length; i++) inv[i] = sil[i] >= 128 ? 0 : 255;
+    const erodedInv = dilateSilhouette(inv, W, H, e.size);
+    const band = new Float32Array(sil.length);
     for (let i = 0; i < band.length; i++) {
-      band[i] = clamp(Math.min(dil[i], sil[i]) - Math.max(0, sil[i] - core), 0, 255);
+      band[i] = sil[i] >= 128 && erodedInv[i] === 0 ? 255 : 0;
     }
-    over.push({ plane: band, color: e.color, opacity: e.opacity * 255 });
+    over.push({ plane: band, color: e.color, opacity: e.opacity });
   }
 
   const out = new Uint8ClampedArray(base.length);

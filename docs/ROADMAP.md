@@ -137,7 +137,15 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   identity changes — serves every zoomed-out draw; a 12MP document pans at
   ~0.6 ms/frame at 14% zoom in the e2e. The engine's per-layer full-canvas
   surfaces remain the honest limit for pathological 30k² documents),
-  PSD fill editability, 10× test thickness.
+  PSD fill editability, 10× test thickness (effects kernels now covered:
+  glow halo, inner-shadow direction, stroke growth, overlay mix + enabled
+  gating — and that coverage FLUSHED OUT TWO REAL BUGS: every effect's
+  opacity was double-scaled (any non-zero value rendered at full strength),
+  and strokes under ~4px vanished entirely (the blur+level dilation
+  approximation's threshold cut the whole ring). Strokes now use exact
+  separable morphological dilation/erosion; the opacity fix changes how
+  previously-saved partial-opacity effects render — toward what the
+  author asked for).
   PSD TEXT editability landed: text layers import as image layers that
   also carry a TextSpec (content / font family / size / fill color /
   origin from the PSD's own text data) — dbl-click reopens the type

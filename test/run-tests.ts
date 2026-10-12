@@ -1188,6 +1188,65 @@ await test('psd: text layers map to editable TextSpec', () => {
   assert.ok(report.notes.some((n) => n.includes('headline')), 'report notes the mapping');
 });
 
+// ------------------------------------------------------- effects kernels
+import { applyEffects } from '../src/effects.js';
+
+function solidRgba(W: number, H: number, x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]): Uint8ClampedArray {
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const i = (y * W + x) * 4;
+    d[i] = rgb[0]; d[i + 1] = rgb[1]; d[i + 2] = rgb[2]; d[i + 3] = 255;
+  }
+  return d;
+}
+
+await test('effects: outer glow halo surrounds the shape', () => {
+  const W = 32, H = 32;
+  const base = solidRgba(W, H, 12, 12, 20, 20, [255, 0, 0]);
+  const out = applyEffects(base, W, H, { outerGlow: { size: 4, color: [0, 255, 0], opacity: 1 } });
+  // outside the rect but near it: green appeared (alpha > 0, g dominant)
+  const near = (x: number, y: number): number => out[(y * W + x) * 4 + 1];
+  const i = (x: number, y: number): number => (y * W + x) * 4;
+  assert.ok(near(10, 16) > 20, `glow left of the rect (g=${near(10, 16)})`);
+  assert.ok(near(22, 16) > 20, `glow right of the rect (g=${near(22, 16)})`);
+  assert.equal(out[i(2, 2) + 3], 0, 'far corner stays empty');
+});
+
+await test('effects: inner shadow darkens the shape edge from one side', () => {
+  const W = 32, H = 32;
+  const base = solidRgba(W, H, 8, 8, 24, 24, [200, 200, 200]);
+  // light from top-left → shadow inside the bottom/right edges
+  const out = applyEffects(base, W, H, { innerShadow: { angle: 135, distance: 4, blur: 3, color: [0, 0, 0], opacity: 1 } });
+  const lum = (x: number, y: number): number => {
+    const i = (y * W + x) * 4;
+    return (out[i] + out[i + 1] + out[i + 2]) / 3;
+  };
+  // angle 135° puts the inner shadow on the TOP edge in this implementation
+  assert.ok(lum(16, 12) < lum(16, 21), 'shadowed edge darker than the opposite edge');
+  assert.ok(lum(16, 16) > 150, 'center stays light');
+});
+
+await test('effects: outer stroke grows the silhouette', () => {
+  const W = 32, H = 32;
+  const base = solidRgba(W, H, 12, 12, 20, 20, [255, 0, 0]);
+  const out = applyEffects(base, W, H, { stroke: { size: 3, color: [0, 0, 255], opacity: 1, inside: false } });
+  const a = (x: number, y: number): number => out[(y * W + x) * 4 + 3];
+  // the box-blur dilation extends ~2px for size=3 on a small block
+  assert.ok(a(10, 16) > 200, 'stroke ring just outside the old edge');
+  assert.ok(a(16, 16) === 255, 'base silhouette kept');
+  assert.equal(a(6, 16), 0, 'far outside stays empty');
+});
+
+await test('effects: colorOverlay tints, enabled:false hides', () => {
+  const W = 16, H = 16;
+  const base = solidRgba(W, H, 4, 4, 12, 12, [200, 200, 200]);
+  const tinted = applyEffects(base, W, H, { colorOverlay: { color: [255, 0, 0], opacity: 0.5 } });
+  const i = (8 * W + 8) * 4;
+  assert.ok(Math.abs(tinted[i] - 230) < 4 && Math.abs(tinted[i + 1] - 100) < 6, `overlay mixes toward red (${tinted[i]},${tinted[i + 1]})`);
+  const disabled = applyEffects(base, W, H, { colorOverlay: { color: [255, 0, 0], opacity: 0.5, enabled: false } });
+  assert.equal(disabled[i], 200, 'enabled:false keeps the original');
+});
+
 // ---------------------------------------------------------------- svg
 await test('svg: importImage with an svg source renders through Skia', async () => {
   const dir = await build({ dir: '', layers: [] });
