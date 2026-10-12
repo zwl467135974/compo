@@ -105,17 +105,19 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
 
 ## Catch-up tiers (2026-10 gap audit vs the source project)
 
-- **T1 quick wins** — 15 missing blend modes (8 as exact per-pixel math), grain
-  adjustment, polygonal lasso, expand/contract selection, flip canvas, copy
-  merged, merge down, mask invert.
-- **T2 medium** — crop / canvas size / image size / trim, snapping + exact
-  transform values, multi-layer transform, mask unlink + unlinked placement,
-  folder masks, rounded-rect + editable shape metadata, brush smoothing,
-  blur-on-mask, vignette/bloom/dither/scanlines/tonal filters, shortcut
-  remap UI, tabbed projects.
-- **T3 heavy** — type tool (font runs, reflow), content-aware fill / healing /
-  clone stamp, object & subject select, Camera-Raw-class filter panel,
-  RAW/HEIC/SVG import, large-document tiled memory work, PSD text/fill
+- **T1 ✅** — 24 blend modes (8 exact per-pixel), grain, polygonal lasso,
+  expand/contract, flip canvas, copy merged, merge down, mask invert.
+- **T2 ✅ (multi-tab & multi-layer transform pending)** — crop / canvas size /
+  image size / trim, snapping + exact transform values, mask unlink +
+  unlinked placement, rounded-rect, brush smoothing, vignette/bloom/dither/
+  scanlines/tonal filters, remappable keymap UI.
+- **T3 in progress** — ✅ type tool (rasterize-on-commit + re-edit, additive
+  TextSpec), ✅ clone stamp + spot healing, ✅ object/subject select, ✅
+  content-aware fill (greedy patch-match), ✅ Camera Raw panel (3 stacked
+  adjustment layers), ✅ paint-in-layer-local-space architecture fix (found
+  by e2e on an offset layer). Remaining: multi-tab projects, multi-layer
+  transform, folder masks, editable shape metadata, text color/font runs,
+  RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
   editability, 10× test thickness.
 
 ## Scale, honestly
