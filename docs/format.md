@@ -2,8 +2,9 @@
 
 [English](format.md) | [中文](format.zh-CN.md)
 
-Versions 1–2. v2 adds groups, clipping masks and layer effects (all optional
-fields); v1 documents remain readable and v1 readers reject v2 loudly.
+Versions 1–3. v2 adds groups, clipping masks and layer effects; v3 adds folder
+masks (all optional fields); v1 documents remain readable and older readers
+reject newer versions loudly.
 
 A `.compo` project is a **directory**:
 
@@ -132,6 +133,24 @@ carrying v2 fields are rejected).
   (size 0..500, color, opacity) records; each accepts `enabled: false` which
   hides it while keeping its parameters. Effects render during compositing
   (blur = 3-pass box approximation) and are identical across targets.
+
+### Version 3 — folder masks
+
+A group may carry the same `mask` record as an image layer. The manifest
+version must be `3` when any group has a mask (a `2` file with a group mask is
+rejected loudly, so v2 readers never misrender one; `compo apply`'s `setMask`
+and the editor's mask painting bump the version automatically).
+
+- **Folder masks are document-space**: the mask PNG stretches to the canvas
+  (like adjustment-layer masks), not to any child's transform. White reveals,
+  black hides — the mask's luma plane scales the group subtree's alpha with
+  exact ImageData math, so masked groups stay bit-identical across targets,
+  soft edges included.
+- **Rendering.** A masked group isolates: the subtree renders to a scratch
+  surface (each child at its own opacity), the mask scales that surface's
+  alpha, then the group's `opacity` applies to the whole. An unmasked group
+  remains pass-through — a 100% group is still bit-identical to the same
+  layers ungrouped.
 
 Adjustments remap color only — **alpha is never touched**. With
 `opacity < 1` the result mixes with the source:

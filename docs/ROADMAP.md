@@ -116,7 +116,11 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   content-aware fill (greedy patch-match), ✅ Camera Raw panel (3 stacked
   adjustment layers), ✅ paint-in-layer-local-space architecture fix (found
   by e2e on an offset layer). Remaining: multi-tab projects, multi-layer
-  transform, folder masks, editable shape metadata, text color/font runs,
+  transform, ✅ folder masks (format **v3**: doc-space group masks with exact
+  luma-plane alpha — masked groups render through an isolation scratch and
+  are bit-identical across targets, soft edges included; `setMask` and the
+  editor bump the version automatically; 4 new tests), editable shape
+  metadata, text color/font runs,
   RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
   editability, 10× test thickness.
 - **T4 (2026-10-10 file-by-file re-audit)** — the tiers above were audited

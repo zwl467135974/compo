@@ -287,7 +287,36 @@ function renderSubtree(
     if (layer.visible === false) continue;
     if ((layer.parentId ?? null) !== parentId) continue;
     if (layer.isGroup === true) {
-      renderSubtree(actx, fx, layer.id, inheritedOpacity * (layer.opacity ?? 1), depth + 1);
+      const groupOpacity = inheritedOpacity * (layer.opacity ?? 1);
+      const mimg = layer.mask?.enabled ? fx.assets.get(layer.mask.file) : undefined;
+      if (!mimg) {
+        // pass-through: no isolation scratch — a 100% group is bit-identical
+        // to the same layers ungrouped
+        renderSubtree(actx, fx, layer.id, groupOpacity, depth + 1);
+        continue;
+      }
+      // masked group (v3): isolate the subtree onto a scratch surface, then
+      // let the mask's luma plane scale the group's alpha (exact ImageData
+      // math, same as image-layer masks). Group masks are doc-space — they
+      // stretch to the canvas like adjustment-layer masks.
+      const scratch = fx.platform.createCanvas(fx.W, fx.H);
+      const sctx = scratch.getContext('2d');
+      renderSubtree(sctx, fx, layer.id, 1, depth + 1);
+      const mcv = fx.platform.createCanvas(fx.W, fx.H);
+      const mctx = mcv.getContext('2d');
+      mctx.imageSmoothingEnabled = mimg.width !== fx.W || mimg.height !== fx.H;
+      mctx.imageSmoothingQuality = 'high';
+      mctx.drawImage(mimg, 0, 0, fx.W, fx.H);
+      const mid = mctx.getImageData(0, 0, fx.W, fx.H).data;
+      const plane = new Uint8ClampedArray(fx.W * fx.H);
+      for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+        plane[p] = 0.2126 * mid[i] + 0.7152 * mid[i + 1] + 0.0722 * mid[i + 2];
+      }
+      multiplyAlpha(sctx, plane, fx.W, fx.H);
+      actx.save();
+      actx.globalAlpha = groupOpacity;
+      actx.drawImage(scratch, 0, 0);
+      actx.restore();
       continue;
     }
     if (layer.kind === 'adjustment') {

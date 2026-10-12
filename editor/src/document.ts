@@ -665,6 +665,8 @@ export class DocumentModel {
       this.withUndo('新建蒙版', (m) => {
         const target = m.layers.find((l) => l.id === layerId)!;
         target.mask = { file: `images/${layerId}.mask.png`, enabled: true, linked: true };
+        // folder masks are the v3 addition — masking a group bumps the file
+        if (target.isGroup === true && m.version < 3) m.version = 3;
       });
     }
     this.paintedMasks.set(layerId, store);

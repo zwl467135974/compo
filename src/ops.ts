@@ -177,6 +177,9 @@ function applyOne(m: Manifest, op: Op, root: string): void {
         file = rel;
       }
       layer.mask = { file: file!, enabled: op.enabled ?? true, linked: true };
+      // folder masks are the v3 addition — a masked group bumps the file so
+      // v2 readers reject it loudly instead of misrendering
+      if (layer.isGroup === true && m.version < 3) m.version = 3;
       break;
     }
     case 'clearMask': {

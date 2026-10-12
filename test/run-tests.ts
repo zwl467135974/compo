@@ -3,7 +3,7 @@
  * math is asserted against exact rendered pixels — the same standard the
  * agent loop applies to itself.
  */
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -57,6 +57,8 @@ async function splitMaskPng(dir: string, name: string, w: number, h: number): Pr
 
 interface Fixture {
   dir: string;
+  /** manifest version (default 2) */
+  version?: number;
   /** layers bottom-to-top; imageFile will be auto-filled from src */
   layers: Array<Layer & { src?: string }>;
 }
@@ -75,7 +77,7 @@ async function build(fixture: Fixture): Promise<string> {
       layers.push(layer);
     }
   }
-  const manifest: Manifest = { format: 'compo-project', version: 2, canvas: { width: 64, height: 64 }, layers };
+  const manifest: Manifest = { format: 'compo-project', version: (fixture.version ?? 2) as Manifest['version'], canvas: { width: 64, height: 64 }, layers };
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   return dir;
 }
@@ -833,6 +835,101 @@ await test('versions: v1 documents still load; v2 fields on v1 are rejected', as
     canvas: { width: 8, height: 8 },
     layers: [{ id: 'g', kind: 'image', isGroup: true }],
   });
+});
+
+await test('folder mask (v3): clips the whole group in doc space', async () => {
+  const red = await solidPng(root, 'fm-red.png', 32, 32, [255, 0, 0, 255]);
+  const blue = await solidPng(root, 'fm-blue.png', 32, 32, [0, 0, 255, 255]);
+  const black = await solidPng(root, 'fm-black.png', 64, 64, [0, 0, 0, 255]);
+  // mask: left half white (reveal), right half black (hide) — doc space
+  const maskCv = createCanvas(64, 64);
+  const mx = maskCv.getContext('2d');
+  mx.fillStyle = '#ffffff';
+  mx.fillRect(0, 0, 32, 64);
+  const maskPath = resolve(root, 'fm-mask.png');
+  writeFileSync(maskPath, await maskCv.encode('png'));
+  const dir = await build({ dir: '', version: 3, layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'grp', kind: 'image', isGroup: true, mask: { file: 'images/mask.png', enabled: true, linked: true } },
+    { id: 'r', kind: 'image', src: red, parentId: 'grp' },
+    { id: 'b', kind: 'image', src: blue, parentId: 'grp' },
+  ] });
+  writeFileSync(join(dir, 'images', 'mask.png'), readBytes(maskPath));
+  // left: blue (top child) over black, fully revealed
+  const left = await pixel(dir, 16, 16);
+  assert.ok(approx(left[0], 0, 2) && approx(left[2], 255, 2) && left[3] === 255, `left rgba=${left} — revealed through the white mask half`);
+  // right: the whole group is hidden, only bg shows
+  const right = await pixel(dir, 48, 16);
+  assert.ok(approx(right[0], 0, 2) && approx(right[2], 0, 2) && right[3] === 255, `right rgba=${right} — group hidden by the black mask half`);
+});
+
+await test('folder mask: group opacity multiplies through the mask', async () => {
+  const red = await solidPng(root, 'fmo-red.png', 32, 32, [255, 0, 0, 255]);
+  const black = await solidPng(root, 'fmo-black.png', 64, 64, [0, 0, 0, 255]);
+  const maskCv = createCanvas(64, 64);
+  maskCv.getContext('2d').fillStyle = '#ffffff';
+  maskCv.getContext('2d').fillRect(0, 0, 64, 64);
+  const maskPath = resolve(root, 'fmo-mask.png');
+  writeFileSync(maskPath, await maskCv.encode('png'));
+  const dir = await build({ dir: '', version: 3, layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'grp', kind: 'image', isGroup: true, opacity: 0.5, mask: { file: 'images/mask.png', enabled: true, linked: true } },
+    { id: 'r', kind: 'image', src: red, parentId: 'grp' },
+  ] });
+  writeFileSync(join(dir, 'images', 'mask.png'), readBytes(maskPath));
+  const at = await pixel(dir, 16, 16);
+  assert.ok(approx(at[0], 128, 3) && approx(at[1], 0, 3) && approx(at[2], 0, 3), `rgba=${at} — 0.5 group opacity × full mask, over black`);
+});
+
+await test('versions: group masks require v3; v3 loads; v4 is rejected', async () => {
+  // validateProject checks mask files exist on disk — provide a real one
+  mkdirSync(join(root, 'images'), { recursive: true });
+  const probeMask = resolve(root, 'images', 'm.png');
+  if (!existsSync(probeMask)) {
+    const cvm = createCanvas(1, 1);
+    cvm.getContext('2d').fillStyle = '#ffffff';
+    cvm.getContext('2d').fillRect(0, 0, 1, 1);
+    writeFileSync(probeMask, await cvm.encode('png'));
+  }
+  const issues: string[] = [];
+  try {
+    validateProject(root, {
+      format: 'compo-project', version: 2,
+      canvas: { width: 8, height: 8 },
+      layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
+    });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    issues.push(...e.issues);
+  }
+  assert.ok(issues.join('\n').includes('group masks require version 3'), 'v2 + folder mask must be rejected loudly');
+  // v3 + folder mask validates
+  validateProject(root, {
+    format: 'compo-project', version: 3,
+    canvas: { width: 8, height: 8 },
+    layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
+  });
+  // v4 is a future version — rejected
+  let v4issues: string[] = [];
+  try {
+    validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    v4issues = e.issues;
+  }
+  assert.ok(v4issues.join('\n').includes('version must be 1, 2 or 3'), 'v4 must be rejected loudly');
+});
+
+await test('ops: setMask on a group bumps the manifest to v3', async () => {
+  const red = await solidPng(root, 'opsm-red.png', 32, 32, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'grp', kind: 'image', isGroup: true },
+    { id: 'r', kind: 'image', src: red, parentId: 'grp' },
+  ] });
+  applyOps(dir, [{ op: 'setMask', id: 'grp', fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }] }]);
+  const m = loadProject(dir).manifest;
+  assert.equal(m.version, 3, 'masked group must bump the file to v3');
+  validateProject(dir, m); // and it validates cleanly
 });
 
 // ----------------------------------------------------------------

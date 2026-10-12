@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 2 as const;
+export const FORMAT_VERSION = 3 as const;
 
 /** Limits — validate() rejects anything beyond these before render. */
 export const LIMITS = {
@@ -184,7 +184,7 @@ export interface Guide {
 export interface Manifest {
   format: typeof FORMAT_ID;
   /** 1 = legacy (no groups/clipping/effects), 2 = current. Both readable. */
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   canvas: { width: number; height: number };
   /** Bottom-to-top render order. */
   layers: Layer[];

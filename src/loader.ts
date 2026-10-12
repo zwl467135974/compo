@@ -217,8 +217,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2) {
-    issues.push(`version must be 1 or 2 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3) {
+    issues.push(`version must be 1, 2 or 3 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -322,7 +322,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       if (layer.isGroup === true) {
         if (layer.imageFile !== undefined) issues.push(`${label}: group layers must not carry imageFile (${layer.id})`);
         if (layer.adjustment !== undefined) issues.push(`${label}: group layers must not carry adjustment (${layer.id})`);
-        if (layer.mask !== undefined) issues.push(`${label}: group masks are not supported in v2 (${layer.id})`);
+        // folder masks are the v3 addition — a v2 reader must reject loudly
+        if (layer.mask !== undefined && doc.version !== 3) {
+          issues.push(`${label}: group masks require version 3 (${layer.id})`);
+        }
       }
       if (layer.parentId !== undefined) {
         if (typeof layer.parentId !== 'string' || layer.parentId.length === 0) {
