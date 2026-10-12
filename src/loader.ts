@@ -187,6 +187,21 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'sharpen': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 100) {
+        issues.push(`${label}: sharpen.amount must be in [0, 100]`);
+      }
+      if (!isFiniteNumber(a.radius) || (a.radius as number) < 1 || (a.radius as number) > 10) {
+        issues.push(`${label}: sharpen.radius must be in [1, 10]`);
+      }
+      break;
+    }
+    case 'denoise': {
+      if (!isFiniteNumber(a.strength) || (a.strength as number) < 0 || (a.strength as number) > 100) {
+        issues.push(`${label}: denoise.strength must be in [0, 100]`);
+      }
+      break;
+    }
     case 'grain': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 400) {
         issues.push(`${label}: grain.amount must be in [0, 400]`);

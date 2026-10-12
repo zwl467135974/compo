@@ -399,6 +399,56 @@ export function applyAdjustment(
     }
     return;
   }
+  if (adj.type === 'sharpen') {
+    // unsharp mask: orig + amount·(orig − blurred); neighborhood op, so it
+    // mixes through a temp buffer exactly like the blur family
+    const blurred = new Uint8ClampedArray(data);
+    boxBlur3(blurred, W, H, Math.max(1, Math.round(adj.radius)));
+    const k = (adj.amount / 100) * strength;
+    for (let i = 0; i < data.length; i += 4) {
+      for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] + (data[i + ch] - blurred[i + ch]) * k, 0, 255);
+    }
+    return;
+  }
+  if (adj.type === 'denoise') {
+    // 3×3 per-channel median — removes impulse noise, keeps edges far better
+    // than a mean filter; strength mixes toward the median result
+    const src = new Uint8ClampedArray(data);
+    const med = new Uint8ClampedArray(data.length);
+    const win = new Uint8Array(9);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          let n = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const sy = clamp(y + dy, 0, H - 1);
+            for (let dx = -1; dx <= 1; dx++) {
+              const sx = clamp(x + dx, 0, W - 1);
+              win[n++] = src[(sy * W + sx) * 4 + ch];
+            }
+          }
+          // insertion-sort the 9 values — median at index 4
+          for (let a = 1; a < 9; a++) {
+            const v = win[a];
+            let b = a - 1;
+            while (b >= 0 && win[b] > v) {
+              win[b + 1] = win[b];
+              b--;
+            }
+            win[b + 1] = v;
+          }
+          med[i + ch] = win[4];
+        }
+        med[i + 3] = src[i + 3];
+      }
+    }
+    const k = (adj.strength / 100) * strength;
+    for (let i = 0; i < data.length; i += 4) {
+      for (let ch = 0; ch < 3; ch++) data[i + ch] += (med[i + ch] - data[i + ch]) * k;
+    }
+    return;
+  }
   if (adj.type === 'grain') {
     const rand = prng(adj.seed ?? 1);
     const size = Math.max(1, Math.round(adj.size));

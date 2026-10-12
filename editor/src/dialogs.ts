@@ -84,6 +84,8 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'dither', label: '抖动', defaults: () => ({ type: 'dither', matrix: 'bayer4', strength: 0.5 }) },
   { kind: 'scanlines', label: '扫描线', defaults: () => ({ type: 'scanlines', spacing: 3, thickness: 1, opacity: 0.4 }) },
   { kind: 'tonal-contrast', label: '色调对比', defaults: () => ({ type: 'tonal-contrast', highlight: 20, mid: 10, shadow: 15 }) },
+  { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
+  { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
 ];
 
 export function adjustmentKindMenu(): Array<{ label: string; kind: Adjustment['type'] }> {
@@ -173,6 +175,11 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '间距', 1, 16, adj.spacing, 1, (v) => { adj.spacing = v; doc.recompose(); });
       slider(body, '粗细', 1, 16, adj.thickness, 1, (v) => { adj.thickness = v; doc.recompose(); });
       slider(body, '不透明度', 0, 1, adj.opacity, 0.01, (v) => { adj.opacity = v; doc.recompose(); });
+    } else if (adj.type === 'sharpen') {
+      slider(body, '数量', 0, 100, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+      slider(body, '半径', 1, 10, adj.radius, 1, (v) => { adj.radius = v; doc.recompose(); });
+    } else if (adj.type === 'denoise') {
+      slider(body, '强度', 0, 100, adj.strength, 1, (v) => { adj.strength = v; doc.recompose(); });
     } else if (adj.type === 'tonal-contrast') {
       slider(body, '高光', -100, 100, adj.highlight, 1, (v) => { adj.highlight = v; doc.recompose(); });
       slider(body, '中间调', -100, 100, adj.mid, 1, (v) => { adj.mid = v; doc.recompose(); });

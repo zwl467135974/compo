@@ -154,6 +154,8 @@ export type Adjustment =
   | { type: 'dither'; matrix: 'bayer2' | 'bayer4' | 'bayer8'; strength: number } // strength 0..1
   | { type: 'scanlines'; spacing: number; thickness: number; opacity: number } // spacing 1..16 px
   | { type: 'tonal-contrast'; highlight: number; mid: number; shadow: number } // -100..100 each
+  | { type: 'sharpen'; amount: number; radius: number } // unsharp mask; amount 0..100, radius 1..10 px
+  | { type: 'denoise'; strength: number } // 3x3 median; 0..100
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

@@ -20,14 +20,16 @@ interface PanelSpec {
   saturation: number; // -100..100
   vibrance: number; // -100..100 → saturation weighted (approx: sat*0.5)
   clarity: number; // -100..100 → local contrast (curves S)
+  sharpen: number; // 0..100 → unsharp mask amount (radius 2)
+  denoise: number; // 0..100 → 3×3 median strength
 }
 
 const DEFAULTS: PanelSpec = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
-  temperature: 0, saturation: 0, vibrance: 0, clarity: 0,
+  temperature: 0, saturation: 0, vibrance: 0, clarity: 0, sharpen: 0, denoise: 0,
 };
 
-function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure: number }; curves: { type: 'curves'; points: Array<{ x: number; y: number }> }; hueSat: { type: 'hue-saturation'; hue: number; saturation: number; lightness: number } } {
+function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure: number }; curves: { type: 'curves'; points: Array<{ x: number; y: number }> }; hueSat: { type: 'hue-saturation'; hue: number; saturation: number; lightness: number }; sharp: { type: 'sharpen'; amount: number; radius: number } | null; noise: { type: 'denoise'; strength: number } | null } {
   // curves: toe/shadow lift, shoulder/highlight rolloff, clarity S-curve
   const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
   const toe = 64 + (spec.shadows / 100) * 24;
@@ -51,6 +53,8 @@ function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure
     exposure: { type: 'exposure', exposure: spec.exposure },
     curves: { type: 'curves', points: pts.sort((a, b) => a.x - b.x) },
     hueSat: { type: 'hue-saturation', hue: 0, saturation: spec.saturation + spec.vibrance * 0.5, lightness: 0 },
+    sharp: spec.sharpen > 0 ? { type: 'sharpen', amount: spec.sharpen, radius: 2 } : null,
+    noise: spec.denoise > 0 ? { type: 'denoise', strength: spec.denoise } : null,
   };
 }
 
@@ -60,6 +64,8 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   const idExp = 'camraw-exp';
   const idCurves = 'camraw-curves';
   const idHs = 'camraw-hs';
+  const idSharp = 'camraw-sharp';
+  const idNoise = 'camraw-noise';
   let expLayer = doc.layers.find((l) => l.id === idExp);
   const created = !expLayer;
   if (created) {
@@ -67,6 +73,8 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     doc.manifest!.layers.push({ id: idExp, name: 'Camera Raw · 曝光', kind: 'adjustment', adjustment: { type: 'exposure', exposure: 0 } });
     doc.manifest!.layers.push({ id: idCurves, name: 'Camera Raw · 曲线', kind: 'adjustment', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 255, y: 255 }] } });
     doc.manifest!.layers.push({ id: idHs, name: 'Camera Raw · 色彩', kind: 'adjustment', adjustment: { type: 'hue-saturation', hue: 0, saturation: 0, lightness: 0 } });
+    doc.manifest!.layers.push({ id: idNoise, name: 'Camera Raw · 降噪', kind: 'adjustment', adjustment: { type: 'denoise', strength: 0 } });
+    doc.manifest!.layers.push({ id: idSharp, name: 'Camera Raw · 锐化', kind: 'adjustment', adjustment: { type: 'sharpen', amount: 0, radius: 2 } });
     expLayer = doc.layers.find((l) => l.id === idExp);
   }
   const spec: PanelSpec = { ...DEFAULTS };
@@ -84,6 +92,11 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     (doc.layers.find((l) => l.id === idExp) as Layer).adjustment = layers.exposure;
     (doc.layers.find((l) => l.id === idCurves) as Layer).adjustment = layers.curves;
     (doc.layers.find((l) => l.id === idHs) as Layer).adjustment = layers.hueSat;
+    // detail sliders: null = reset the layer to a no-op (kept for re-opening)
+    const sharpLayer = doc.layers.find((l) => l.id === idSharp) as Layer | undefined;
+    if (sharpLayer) sharpLayer.adjustment = layers.sharp ?? { type: 'sharpen', amount: 0, radius: 2 };
+    const noiseLayer = doc.layers.find((l) => l.id === idNoise) as Layer | undefined;
+    if (noiseLayer) noiseLayer.adjustment = layers.noise ?? { type: 'denoise', strength: 0 };
     doc.recompose();
   };
 
@@ -98,6 +111,8 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     ['saturation', '饱和度'],
     ['vibrance', '自然饱和度'],
     ['clarity', '清晰度'],
+    ['sharpen', '锐化'],
+    ['denoise', '降噪'],
   ];
   for (const [key, label] of rows) {
     const row = document.createElement('label');
@@ -105,7 +120,8 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     row.innerHTML = `<span>${label}</span>`;
     const input = document.createElement('input');
     input.type = 'range';
-    input.min = key === 'exposure' ? '-5' : '-100';
+    const zeroBased = key === 'sharpen' || key === 'denoise';
+    input.min = key === 'exposure' ? '-5' : zeroBased ? '0' : '-100';
     input.max = key === 'exposure' ? '5' : '100';
     input.step = key === 'exposure' ? '0.1' : '1';
     input.value = '0';

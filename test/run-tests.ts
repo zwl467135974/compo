@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
+import { applyAdjustment } from '../src/adjustments.js';
 import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
 import { renderProjectCanvas } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
@@ -1092,6 +1093,43 @@ await test('text runs: concatenation must equal content; valid runs pass', async
   assert.ok(!textOf({ ...base, content: 'ab', runs: [{ text: 'a', color: [255, 0, 0] }, { text: 'bx' }] }), 'long concatenation rejected');
   assert.ok(!textOf({ ...base, content: 'ab', runs: [{ text: 'ab', size: 5000 }] }), 'run size out of range rejected');
   assert.ok(!textOf({ ...base, content: 'ab', font: '' }), 'empty font rejected');
+});
+
+// ------------------------------------------------------ sharpen / denoise
+await test('sharpen: unsharp mask steepens an edge', () => {
+  const W = 16, H = 8;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const v = x < 8 ? 100 : 160;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  // the edge step at x=7→8 is 60; sharpening must overshoot both sides
+  applyAdjustment(d, { type: 'sharpen', amount: 100, radius: 2 }, 1, W, H);
+  const dark = d[(3 * W + 6) * 4]; // just left of the edge
+  const light = d[(3 * W + 9) * 4]; // just right of the edge
+  assert.ok(dark < 100, `dark side undershoots (got ${dark})`);
+  assert.ok(light > 160, `light side overshoots (got ${light})`);
+});
+
+await test('denoise: median removes impulse noise, keeps the step edge', () => {
+  const W = 16, H = 8;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const v = x < 8 ? 100 : 160;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  // one white impulse in the dark field
+  const spike = (4 * W + 4) * 4;
+  d[spike] = d[spike + 1] = d[spike + 2] = 255;
+  applyAdjustment(d, { type: 'denoise', strength: 100 }, 1, W, H);
+  const after = d[spike];
+  assert.ok(Math.abs(after - 100) <= 2, `impulse removed (got ${after})`);
+  const edge = d[(4 * W + 7) * 4];
+  assert.ok(Math.abs(edge - 130) > 10 || edge < 110 || edge > 150, `edge preserved-ish (got ${edge})`);
 });
 
 // ---------------------------------------------------------------- pdf
