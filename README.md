@@ -99,8 +99,9 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live
       preview dialogs, mask painting, pass-through groups, clipping masks,
       layer effects
-- [x] M4 file interchange: import images + PSD (ag-psd) with a conversion
-      report; export PNG/JPEG with quality/size preview
+- [x] M4 file interchange: import images + SVG + PSD (ag-psd, text layers
+      arrive as editable TextSpec) with a conversion report; export
+      PNG/JPEG/PDF with quality/size preview
 - [x] M5 polish: tablet pressure, rulers + draggable guides (persisted as
       `guides[]`), navigator minimap, Ctrl+K command palette, fullscreen,
       NSIS/portable packaging via `npm run gui:build`
