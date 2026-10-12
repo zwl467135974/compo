@@ -5,7 +5,7 @@
  * that did not map 1:1 — the report is part of the contract.
  */
 import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode } from 'ag-psd';
-import type { Layer, Manifest } from './types.js';
+import type { Layer, LayerShape, Manifest } from './types.js';
 
 export interface ConvertedRaster {
   dataUrl: string;
@@ -46,6 +46,7 @@ export function convertPsd(
   psd: Psd,
   fileName: string,
   rasterOf: (layer: PsdLayer) => ConvertedRaster | null,
+  shapeRasterOf?: (shape: LayerShape, width: number, height: number) => string,
 ): { manifest: Manifest; layerAssets: Array<{ id: string; dataUrl: string; maskDataUrl?: string }>; report: ConversionReport } {
   const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
   const layerAssets: Array<{ id: string; dataUrl: string; maskDataUrl?: string }> = [];
@@ -60,6 +61,36 @@ export function convertPsd(
         layers.push({ id, name: child.name || `组 ${id}`, kind: 'image', isGroup: true, parentId: parentId ?? undefined });
         report.groupsCreated++;
         walk(child.children, id);
+        continue;
+      }
+      // solid fill layers: ag-psd exposes the SoCo color as vectorFill — map
+      // to a compo SHAPE layer covering the layer's own bounds so dbl-click
+      // re-colors it like a shape-tool layer. Presence of vectorFill drives
+      // the mapping; the raster ag-psd synthesizes for canvas-less layers is
+      // a transparent placeholder, not pixels worth keeping.
+      const vf = (child as { vectorFill?: { type?: string; color?: { r: number; g: number; b: number } } }).vectorFill;
+      if (vf?.type === 'color' && shapeRasterOf) {
+        const left = child.left ?? 0;
+        const top = child.top ?? 0;
+        // degenerate bounds (some writers collapse canvas-less layers) fall
+        // back to covering the whole canvas
+        const w = Math.max(1, (child.right ?? psd.width) - left) || psd.width;
+        const h = Math.max(1, (child.bottom ?? psd.height) - top) || psd.height;
+        const color: [number, number, number] = [Math.round(vf.color?.r ?? 0), Math.round(vf.color?.g ?? 0), Math.round(vf.color?.b ?? 0)];
+        const shape: LayerShape = { kind: 'rect', x0: 0, y0: 0, x1: w, y1: h, color };
+        layers.push({
+          id,
+          name: child.name || `填充 ${id}`,
+          kind: 'image',
+          imageFile: `images/${id}.png`,
+          visible: child.hidden !== true,
+          opacity: child.opacity ?? 1,
+          transform: { x: left, y: top, width: w, height: h },
+          shape,
+        });
+        layerAssets.push({ id, dataUrl: shapeRasterOf(shape, w, h) });
+        report.layersCreated++;
+        report.notes.push(`填充层 "${child.name}" → 可编辑形状图层`);
         continue;
       }
       const raster = child.canvas ? rasterOf(child) : null;

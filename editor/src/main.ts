@@ -9,7 +9,7 @@ import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
-import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
+import { PaintTools, rasterizeShapePixels, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
@@ -807,6 +807,15 @@ async function importOne(name: string, bytes: string): Promise<void> {
         height: cv.height,
         maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
       };
+    }, (shape, w, h) => {
+      // fill layers rasterize through the SAME geometry code as the shape tool
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      const data = new Uint8ClampedArray(w * h * 4);
+      rasterizeShapePixels(data, w, h, shape);
+      cv.getContext('2d')!.putImageData(new ImageData(data, w, h), 0, 0);
+      return cv.toDataURL('image/png');
     });
     const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
     doc.withUndo(`导入 ${name}`, (m) => {

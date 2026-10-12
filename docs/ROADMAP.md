@@ -143,7 +143,16 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   identity changes — serves every zoomed-out draw; a 12MP document pans at
   ~0.6 ms/frame at 14% zoom in the e2e. The engine's per-layer full-canvas
   surfaces remain the honest limit for pathological 30k² documents),
-  PSD fill editability, 10× test thickness (effects kernels now covered:
+  ✅ PSD fill editability landed — the "ag-psd doesn't expose fill data"
+  premise was STALE: ag-psd 31.x reads Photoshop's SoCo records into
+  `layer.vectorFill`. Solid fill layers now import as compo SHAPE layers
+  (rect over the layer's own bounds, color preserved) rasterized through the
+  same geometry code as the shape tool — dbl-click re-colors. The fixture
+  taught us ag-psd's WRITER collapses canvas-less layer bounds, so the test
+  patches the layer-record rect back in and the converter carries a
+  degenerate-bounds fallback. Gradient/pattern fills (GFlO/patt) still map
+  nothing — future work, now a pure-workload item. 10× test thickness
+  (effects kernels now covered:
   glow halo, inner-shadow direction, stroke growth, overlay mix + enabled
   gating — and that coverage FLUSHED OUT TWO REAL BUGS: every effect's
   opacity was double-scaled (any non-zero value rendered at full strength),

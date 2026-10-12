@@ -107,6 +107,57 @@ await test('psd: fixture round-trips into a valid v2 project', async () => {
   if (!approx(maskedOut.b, 255, 3)) throw new Error(`maskedOut rgb(${maskedOut.r},${maskedOut.g},${maskedOut.b}) — mask must hide the square there`);
 });
 
+await test('psd: solid fill layer maps to an editable shape layer', async () => {
+  // ag-psd writes vectorFill color layers as real SoCo records — exactly what
+  // Photoshop emits for solid fill layers. Its WRITER collapses bounds on
+  // canvas-less layers, so patch the layer-record rect back in at its fixed
+  // offset (top,left,bottom,right) — the reader honors whatever the file says.
+  const psd = {
+    width: 32,
+    height: 32,
+    children: [
+      { name: 'Fill', vectorFill: { type: 'color', color: { r: 20, g: 160, b: 40 } } },
+    ],
+  } as never;
+  const buffer = Buffer.from(writePsd(psd, { generateThumbnail: false, psb: false }));
+  // walk to the first layer record: header + colormode + resources +
+  // layer&mask lens + layer-info len + count → rect (top,left,bottom,right)
+  let o = 26;
+  o += 4 + buffer.readUInt32BE(o); // color mode data
+  o += 4 + buffer.readUInt32BE(o); // image resources
+  o += 4;                          // layer & mask info length
+  o += 4;                          // layer info length
+  o += 2;                          // layer count
+  buffer.writeUInt32BE(8, o);        // top
+  buffer.writeUInt32BE(8, o + 4);    // left
+  buffer.writeUInt32BE(24, o + 8);   // bottom
+  buffer.writeUInt32BE(24, o + 12);  // right
+  const parsed = parsePsd(buffer);
+  const fillBack = (parsed.children ?? [])[0] as unknown as { vectorFill?: { type?: string; color?: { r: number; g: number; b: number } }; left?: number; top?: number; right?: number; bottom?: number };
+  if (fillBack?.vectorFill?.type !== 'color') throw new Error('fixture must round-trip a SoCo fill');
+  if (fillBack.left !== 8 || fillBack.right !== 24) throw new Error(`fixture bounds ${fillBack.left},${fillBack.top},${fillBack.right},${fillBack.bottom}`);
+
+  const { manifest, layerAssets, report } = convertPsd(parsed, 'fill.psd', () => null, (shape, w, h) => {
+    const cv = createCanvas(w, h);
+    const ctx = cv.getContext('2d')!;
+    ctx.fillStyle = `rgb(${shape.color.join(',')})`;
+    ctx.fillRect(shape.x0, shape.y0, shape.x1 - shape.x0, shape.y1 - shape.y0);
+    return `data:image/png;base64,${cv.toBuffer('image/png').toString('base64')}`;
+  });
+
+  const fill = manifest.layers.find((l) => l.name === 'Fill');
+  if (!fill) throw new Error('fill layer missing');
+  if (fill.shape?.kind !== 'rect') throw new Error('fill layer must carry rect shape metadata');
+  if (fill.shape.color[0] !== 20 || fill.shape.color[1] !== 160 || fill.shape.color[2] !== 40) {
+    throw new Error(`shape color ${fill.shape.color.join(',')}`);
+  }
+  if (fill.transform?.x !== 8 || fill.transform?.y !== 8 || fill.transform.width !== 16 || fill.transform.height !== 16) {
+    throw new Error(`fill bounds ${JSON.stringify(fill.transform)}`);
+  }
+  if (!report.notes.some((n) => n.includes('填充层'))) throw new Error('report must note the fill mapping');
+  if (layerAssets.length !== 1) throw new Error(`assets ${layerAssets.length}`);
+});
+
 rmSync('tmp-psd-fixture.compo', { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
