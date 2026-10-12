@@ -75,7 +75,7 @@ function devBackend(): Backend {
         const input = document.createElement('input');
         input.type = 'file';
         input.multiple = true;
-        input.accept = '.png,.jpg,.jpeg,.webp,.svg,.psd,.heic,.heif,.hif,.cr2,.cr3,.nef,.arw,.dng,.orf,.rw2,.raf,.pef,.srw,.x3f';
+        input.accept = '.png,.jpg,.jpeg,.webp,.svg,.psd,.psb,.heic,.heif,.hif,.cr2,.cr3,.nef,.arw,.dng,.orf,.rw2,.raf,.pef,.srw,.x3f';
         input.addEventListener('change', () => {
           const files = Array.from(input.files ?? []);
           Promise.all(files.map(async (f) => ({

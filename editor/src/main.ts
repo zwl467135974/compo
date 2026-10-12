@@ -14,6 +14,7 @@ import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
+import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
@@ -793,10 +794,17 @@ async function addPngLayer(name: string, dataUrl: string): Promise<void> {
 async function importOne(name: string, bytes: string): Promise<void> {
   if (!doc.manifest) return;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  if (ext === 'psd') {
+  if (ext === 'psd' || ext === 'psb') {
     ensurePsdCanvas();
     const buf = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
-    const psd = parsePsd(buf.buffer as ArrayBuffer);
+    const psd = ext === 'psb'
+      ? parsePsb(buf, (w, h) => {
+          const cv = document.createElement('canvas');
+          cv.width = w;
+          cv.height = h;
+          return cv as unknown as PsbCanvas;
+        })
+      : parsePsd(buf.buffer as ArrayBuffer);
     const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {
       const cv = layer.canvas as HTMLCanvasElement | undefined;
       if (!cv) return null;

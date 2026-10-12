@@ -99,9 +99,10 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
 - [x] M3 adjustments & structure (format v2): 11 adjustment kinds with live
       preview dialogs, mask painting, pass-through groups, clipping masks,
       layer effects
-- [x] M4 file interchange: import images + SVG + PSD (ag-psd, text layers
-      arrive as editable TextSpec, solid fill layers as re-colorable shape
-      layers) + camera RAW (LibRaw: CR2/CR3/NEF/ARW/DNG/…)
+- [x] M4 file interchange: import images + SVG + PSD/PSB (PSD via ag-psd —
+      text layers arrive as editable TextSpec, solid fill layers as
+      re-colorable shape layers; PSB via a hand-rolled zero-dependency 8BPB
+      reader through the same converter) + camera RAW (LibRaw: CR2/CR3/NEF/ARW/DNG/…)
       + HEIC (libheif) — RAW/HEIC decode via lazy wasm and land as PNG layers,
       bit-identical across browser/CLI; conversion report for PSD; export
       PNG/JPEG/PDF with quality/size preview

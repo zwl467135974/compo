@@ -97,8 +97,9 @@ npm run gui                                  # 同样内容，原生窗口（tau
       与 sunset demo 验证逐位一致（0 差异字节）
 - [x] M3 调整与结构（格式 v2）：11 种调整实时预览、蒙版绘制、直通图层组、
       剪贴蒙版、图层效果
-- [x] M4 文件互通：导入图像 + SVG + PSD（ag-psd，文本层入为可编辑
-      TextSpec、纯色填充层入为可改色形状图层）+ 相机 RAW
+- [x] M4 文件互通：导入图像 + SVG + PSD/PSB（PSD 走 ag-psd——文本层入为
+      可编辑 TextSpec、纯色填充层入为可改色形状图层；PSB 走自写零依赖
+      8BPB 读取器、经同一转换器）+ 相机 RAW
       （LibRaw：CR2/CR3/NEF/ARW/DNG 等）+ HEIC（libheif）——RAW/HEIC 经懒加载
       wasm 解码、落为 PNG 图层，浏览器/CLI 逐位一致；导出 PNG/JPEG
       （质量/大小预览）

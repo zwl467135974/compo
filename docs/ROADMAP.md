@@ -198,9 +198,8 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   breaking the layer-local invariant on reload (save → CLI render is
   bit-identical again, 0 diff bytes); the stroke engine guessed selection
   width as √length, wrong for non-square documents. Deferred: liquify/warp
-  (heavy GPU warp), PSB
-  import (ag-psd has no PSB support — needs a hand-rolled 8BPB reader or a
-  new dep). Done since: ✅ PDF export (shared zero-dependency one-page PDF
+  (heavy GPU warp — the forward-warp brush landed later, see below). Done
+  since: ✅ PDF export (shared zero-dependency one-page PDF
   writer, src/pdf.ts — node deflates with zlib, the browser with
   CompressionStream; CLI `render -o out.pdf` + editor export dialog; both
   paths byte-identical; round-trip test inflates the image stream back to
@@ -223,6 +222,19 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   out two latent bugs: opening the effects dialog on an effect-less layer
   crashed it (rows built against undefined), and saving effects onto a v1
   project never bumped the version — the CLI then rejected the file.
+  ✅ PSD solid fill layers import as editable shape layers (the "ag-psd
+  doesn't expose fill data" premise was stale — 31.x reads SoCo into
+  `vectorFill`; gradient/pattern fills remain a pure-workload follow-up), and
+  ✅ PSB import landed: a hand-rolled `src/psb.ts` reader (zero new deps)
+  producing the same document shape ag-psd yields, so convertPsd and the
+  whole downstream serve PSB unchanged. The field-width deltas were verified
+  against Compositor's own Swift reader — the executable spec — which
+  corrected a costly assumption: layer-record rects, extra-data lengths and
+  additional-info keys stay 4-byte in PSB; only section lengths, header
+  width/height and per-channel data lengths widen (and the multiply blend
+  key is `'mul '` with a trailing space). Fixture writer + reader tests cover
+  raw + RLE channels, pixel masks, lsct groups and luni unicode names;
+  e2e drops a .psb through the real browser path → save → CLI render 0-diff.
 
 ## Scale, honestly
 

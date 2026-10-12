@@ -87,6 +87,7 @@ export function convertPsd(
           opacity: child.opacity ?? 1,
           transform: { x: left, y: top, width: w, height: h },
           shape,
+          parentId: parentId ?? undefined,
         });
         layerAssets.push({ id, dataUrl: shapeRasterOf(shape, w, h) });
         report.layersCreated++;
@@ -106,6 +107,7 @@ export function convertPsd(
         visible: child.hidden !== true,
         // ag-psd normalizes opacity to 0..1
         opacity: child.opacity ?? 1,
+        parentId: parentId ?? undefined,
       };
       const blend = BLEND_MAP[child.blendMode ?? 'normal'];
       if (blend && blend !== 'normal') layer.blendMode = blend as never;
