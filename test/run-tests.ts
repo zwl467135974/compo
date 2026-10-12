@@ -1249,6 +1249,62 @@ await test('effects: colorOverlay tints, enabled:false hides', () => {
   assert.equal(disabled[i], 200, 'enabled:false keeps the original');
 });
 
+await test('effects: gradientOverlay sweeps stop colors across the layer', () => {
+  const W = 32, H = 16;
+  const base = solidRgba(W, H, 4, 4, 28, 12, [128, 128, 128]);
+  const out = applyEffects(base, W, H, {
+    gradientOverlay: { angle: 0, stops: [{ pos: 0, color: [255, 0, 0] }, { pos: 1, color: [0, 0, 255] }], opacity: 1 },
+  });
+  const px = (x: number): [number, number] => [out[(8 * W + x) * 4], out[(8 * W + x) * 4 + 2]];
+  const [lR, lB] = px(6);
+  const [rR, rB] = px(25);
+  assert.ok(lR > 180 && lB < 80, `left of center is red-leaning (${lR},${lB})`);
+  assert.ok(rR < 80 && rB > 180, `right of center is blue-leaning (${rR},${rB})`);
+  const mid = (out[(8 * W + 16) * 4] + out[(8 * W + 16) * 4 + 2]) / 2;
+  assert.ok(Math.abs(out[(8 * W + 16) * 4] - mid) < 24, `midpoint is the violet mix (r=${out[(8 * W + 16) * 4]}, b=${out[(8 * W + 16) * 4 + 2]})`);
+  assert.equal(out[3], 0, 'outside the silhouette stays empty');
+});
+
+await test('effects: satin lays symmetric interior bands', () => {
+  const W = 32, H = 32;
+  const base = solidRgba(W, H, 4, 4, 28, 28, [200, 200, 200]);
+  const out = applyEffects(base, W, H, { satin: { color: [0, 0, 255], opacity: 1, angle: 0, distance: 8, blur: 4 } });
+  // the |offsetA − offsetB| band is strongest at the vertical edges, absent at center
+  const blue = (x: number, y: number): number => out[(y * W + x) * 4 + 2];
+  const center = blue(16, 16);
+  const edgeBand = blue(7, 16);
+  assert.ok(edgeBand > center + 20, `edge band bluer than center (edge=${edgeBand}, center=${center})`);
+  const far = applyEffects(base, W, H, { satin: { color: [0, 0, 255], opacity: 1, angle: 0, distance: 0, blur: 4 } });
+  assert.ok(Math.abs(far[(16 * W + 7) * 4 + 2] - 200) < 2, 'zero distance cancels the bands');
+});
+
+await test('effects: inner bevel lights one side, shades the other', () => {
+  const W = 32, H = 32;
+  const base = solidRgba(W, H, 8, 8, 24, 24, [128, 128, 128]);
+  const out = applyEffects(base, W, H, {
+    bevelEmboss: { style: 'inner', size: 4, depth: 100, angle: 90, highlightColor: [255, 255, 255], shadowColor: [0, 0, 0], opacity: 1 },
+  });
+  const px = (x: number, y: number): [number, number, number] => {
+    const i = (y * W + x) * 4;
+    return [out[i], out[i + 1], out[i + 2]];
+  };
+  // angle 90 follows the drop-shadow convention (shadow falls below): the
+  // highlight sits at the top rim, the shading at the bottom rim
+  const [hr, hg] = px(16, 9);
+  const [sr, sg] = px(16, 22);
+  assert.ok(hr > 140 && hg > 140, `top rim lit (${hr},${hg})`);
+  assert.ok(sr < 110 && sg < 110, `bottom rim shaded (${sr},${sg})`);
+  const mid = px(16, 16);
+  assert.ok(Math.abs(mid[0] - 128) < 6, `flat center untouched (${mid[0]})`);
+  // outer style keeps the outside rim clean and moves the shading outside
+  const outer = applyEffects(base, W, H, {
+    bevelEmboss: { style: 'outer', size: 4, depth: 100, angle: 90, highlightColor: [255, 255, 255], shadowColor: [0, 0, 255], opacity: 1 },
+  });
+  const oi = (x: number, y: number): number => (y * W + x) * 4;
+  assert.ok(Math.abs(outer[oi(16, 22)] - 128) < 6, 'outer bevel leaves the interior pixels at base color');
+  assert.ok(outer[oi(16, 26) + 2] > 40, `outer shadow color appears below the shape (b=${outer[oi(16, 26) + 2]})`);
+});
+
 // ---------------------------------------------------------------- svg
 await test('svg: importImage with an svg source renders through Skia', async () => {
   const dir = await build({ dir: '', layers: [] });

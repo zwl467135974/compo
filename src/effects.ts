@@ -1,9 +1,10 @@
 /**
- * Layer effects — stroke, drop/inner shadow, color overlay, outer/inner glow.
- * Pure CPU pixel ops over the layer's flattened doc-size RGBA (straight
- * alpha): silhouettes are the alpha plane; blur is the shared 3-pass box
- * blur; dilation/erosion are blur + levels approximations. Deterministic and
- * identical across Node and browser — same contract as the compositor core.
+ * Layer effects — stroke, drop/inner shadow, color overlay, gradient overlay,
+ * satin, bevel & emboss, outer/inner glow. Pure CPU pixel ops over the layer's
+ * flattened doc-size RGBA (straight alpha): silhouettes are the alpha plane;
+ * blur is the shared 3-pass box blur; dilation/erosion are blur + levels
+ * approximations. Deterministic and identical across Node and browser — same
+ * contract as the compositor core.
  */
 import type { LayerEffects } from './types.js';
 
@@ -93,11 +94,33 @@ function dilateSilhouette(sil: Float32Array, W: number, H: number, px: number): 
 }
 
 /** Colorizes an alpha plane into an RGBA buffer (straight alpha). */
-function colorize(plane: Float32Array, color: [number, number, number], opacity: number, out: Uint8ClampedArray): void {
+function colorize(plane: Float32Array, color: [number, number, number], opacity: number, out: Uint8ClampedArray, colors?: Uint8Array): void {
   for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
-    out[i] = color[0]; out[i + 1] = color[1]; out[i + 2] = color[2];
+    if (colors) {
+      out[i] = colors[p * 3];
+      out[i + 1] = colors[p * 3 + 1];
+      out[i + 2] = colors[p * 3 + 2];
+    } else {
+      out[i] = color[0]; out[i + 1] = color[1]; out[i + 2] = color[2];
+    }
     out[i + 3] = clamp(plane[p] * opacity, 0, 255);
   }
+}
+
+/** Linear-gradient sample of sorted stops (pos 0..1) — gradient-map's convention. */
+function sampleStops(stops: Array<{ pos: number; color: [number, number, number] }>, t: number): [number, number, number] {
+  if (t <= stops[0].pos) return stops[0].color;
+  const last = stops[stops.length - 1];
+  if (t >= last.pos) return last.color;
+  for (let s = 1; s < stops.length; s++) {
+    if (t <= stops[s].pos) {
+      const a = stops[s - 1];
+      const b = stops[s];
+      const k = b.pos === a.pos ? 0 : (t - a.pos) / (b.pos - a.pos);
+      return [a.color[0] + (b.color[0] - a.color[0]) * k, a.color[1] + (b.color[1] - a.color[1]) * k, a.color[2] + (b.color[2] - a.color[2]) * k];
+    }
+  }
+  return last.color;
 }
 
 /** Straight-alpha source-over of `src` onto `target`, in place. */
@@ -119,6 +142,9 @@ interface PlaneEffect {
   plane: Float32Array;
   color: [number, number, number];
   opacity: number;
+  /** Per-pixel RGB (plane.length × 3), overriding `color` when present —
+   *  used by gradient overlay, whose color varies across the layer. */
+  colors?: Uint8Array;
 }
 
 /**
@@ -163,6 +189,86 @@ export function applyEffects(
     const e = effects.colorOverlay!;
     over.push({ plane: sil, color: e.color, opacity: e.opacity });
   }
+  if (on(effects.gradientOverlay)) {
+    const e = effects.gradientOverlay!;
+    // gradient axis across the layer bounds: 0° runs left→right
+    const rad = (e.angle * Math.PI) / 180;
+    const ux = Math.cos(rad);
+    const uy = -Math.sin(rad);
+    const extent = W * Math.abs(ux) + H * Math.abs(uy);
+    const cx = W / 2;
+    const cy = H / 2;
+    const colors = new Uint8Array(sil.length * 3);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const t = extent > 0 ? clamp(((x - cx) * ux + (y - cy) * uy) / extent + 0.5, 0, 1) : 0;
+        const [r, g, b] = sampleStops(e.stops, t);
+        const p3 = (y * W + x) * 3;
+        colors[p3] = r;
+        colors[p3 + 1] = g;
+        colors[p3 + 2] = b;
+      }
+    }
+    over.push({ plane: sil, color: e.stops[0].color, opacity: e.opacity, colors });
+  }
+  if (on(effects.satin)) {
+    // two offset copies of the blurred silhouette, subtracted: smooth glossy
+    // bands across the interior (PS satin's cheap cousin)
+    const e = effects.satin!;
+    const rad = (e.angle * Math.PI) / 180;
+    const soft = alphaPlaneOf(base);
+    blurPlane(soft, W, H, Math.max(1, e.blur));
+    const dx = Math.round(Math.cos(rad) * e.distance);
+    const dy = Math.round(-Math.sin(rad) * e.distance);
+    const a = offsetPlane(soft, W, H, dx, dy);
+    const b = offsetPlane(soft, W, H, -dx, -dy);
+    const bands = new Float32Array(sil.length);
+    for (let i = 0; i < bands.length; i++) bands[i] = clamp(Math.abs(a[i] - b[i]), 0, 255);
+    over.push({ plane: bands, color: e.color, opacity: e.opacity });
+  }
+  if (on(effects.bevelEmboss)) {
+    const e = effects.bevelEmboss!;
+    const rad = (e.angle * Math.PI) / 180;
+    const height = alphaPlaneOf(base);
+    blurPlane(height, W, H, e.size);
+    const step = Math.max(1, Math.round(e.size / 2));
+    // A = the drop-shadow displacement direction at this angle; slopes facing
+    // -A face the light, so the highlight lands opposite the shadow
+    const A = offsetPlane(height, W, H, Math.round(Math.cos(rad) * step), -Math.round(Math.sin(rad) * step)); // A(x) = h(x - d)
+    const k = (e.depth / 100) * 2.5;
+    const hi = new Float32Array(sil.length);
+    const sh = new Float32Array(sil.length);
+    for (let i = 0; i < sil.length; i++) {
+      hi[i] = clamp((height[i] - A[i]) * k, 0, 255);
+      sh[i] = clamp((A[i] - height[i]) * k, 0, 255);
+    }
+    const outside = e.style === 'outer' || e.style === 'emboss';
+    const inside = e.style === 'inner' || e.style === 'emboss';
+    if (outside) {
+      const hiOut = new Float32Array(sil.length);
+      const shOut = new Float32Array(sil.length);
+      for (let i = 0; i < sil.length; i++) {
+        if (sil[i] < 128) {
+          hiOut[i] = hi[i];
+          shOut[i] = sh[i];
+        }
+      }
+      under.push({ plane: shOut, color: e.shadowColor, opacity: e.opacity });
+      under.push({ plane: hiOut, color: e.highlightColor, opacity: e.opacity });
+    }
+    if (inside) {
+      const hiIn = new Float32Array(sil.length);
+      const shIn = new Float32Array(sil.length);
+      for (let i = 0; i < sil.length; i++) {
+        if (sil[i] >= 128) {
+          hiIn[i] = hi[i];
+          shIn[i] = sh[i];
+        }
+      }
+      over.push({ plane: hiIn, color: e.highlightColor, opacity: e.opacity });
+      over.push({ plane: shIn, color: e.shadowColor, opacity: e.opacity });
+    }
+  }
   if (on(effects.innerShadow)) {
     const e = effects.innerShadow!;
     const rad = (e.angle * Math.PI) / 180;
@@ -197,7 +303,7 @@ export function applyEffects(
   const out = new Uint8ClampedArray(base.length);
   const tmp = new Uint8ClampedArray(base.length);
   for (const u of under) {
-    colorize(u.plane, u.color, u.opacity, tmp);
+    colorize(u.plane, u.color, u.opacity, tmp, u.colors);
     overInPlace(out, tmp);
   }
   overInPlace(out, base);
@@ -205,7 +311,7 @@ export function applyEffects(
   for (const o of over) {
     const clipped = new Float32Array(o.plane.length);
     for (let i = 0; i < o.plane.length; i++) clipped[i] = Math.min(o.plane[i], baseAlpha[i]);
-    colorize(clipped, o.color, o.opacity, tmp);
+    colorize(clipped, o.color, o.opacity, tmp, o.colors);
     overInPlace(out, tmp);
   }
   return out;

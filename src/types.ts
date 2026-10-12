@@ -122,9 +122,26 @@ export interface LayerEffects {
   stroke?: { size: number; color: [number, number, number]; opacity: number; inside: boolean; enabled?: boolean }; // size 0..500 layer px
   shadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
   colorOverlay?: { color: [number, number, number]; opacity: number; enabled?: boolean };
+  gradientOverlay?: {
+    angle: number; // 0° = left→right, PS-style clockwise from the +x axis
+    stops: Array<{ pos: number; color: [number, number, number] }>; // pos 0..1 ascending, ≥2 stops (gradient-map convention)
+    opacity: number;
+    enabled?: boolean;
+  };
   innerShadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
   outerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
   innerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
+  satin?: { color: [number, number, number]; opacity: number; angle: number; distance: number; blur: number; enabled?: boolean };
+  bevelEmboss?: {
+    style: 'outer' | 'inner' | 'emboss';
+    size: number; // 0..500 — bevel edge width
+    depth: number; // 0..100 — highlight/shadow strength
+    angle: number; // light azimuth; the highlight lands opposite the drop-shadow at the same angle
+    highlightColor: [number, number, number];
+    shadowColor: [number, number, number];
+    opacity: number;
+    enabled?: boolean;
+  };
 }
 
 export type Adjustment =

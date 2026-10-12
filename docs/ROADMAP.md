@@ -206,6 +206,14 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   strong image edges keep their hard value while flat areas soften; the
   hair/foliage/building case) and ✅ selection → layer mask (one entry,
   creates the mask if missing).
+  Effect fidelity landed: ✅ gradient overlay (any-stop linear sweep across
+  the layer), ✅ satin (offset-copy interior bands) and ✅ bevel & emboss
+  (outer/inner/emboss from a blurred height field; the highlight sits
+  opposite the drop-shadow at the same angle) — nine of PS's ten effects now
+  ship (pattern overlay waits on pattern parsing). The batch's e2e flushed
+  out two latent bugs: opening the effects dialog on an effect-less layer
+  crashed it (rows built against undefined), and saving effects onto a v1
+  project never bumped the version — the CLI then rejected the file.
 
 ## Scale, honestly
 

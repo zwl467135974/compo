@@ -338,8 +338,13 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     head.prepend(cb);
     const fxBody = document.createElement('div');
     fxBody.className = 'dlg-sub';
+    // materialize defaults for untouched effects so the rows render values
+    // instead of crashing on undefined — kept disabled until checked
+    if (fx[key] === undefined) {
+      defaults();
+      (fx[key] as unknown as { enabled?: boolean }).enabled = false;
+    }
     const sync = (): void => {
-      if (cb.checked && fx[key] === undefined) defaults();
       if (fx[key] !== undefined) (fx[key] as { enabled?: boolean }).enabled = cb.checked;
       fxBody.style.display = cb.checked && fx[key] !== undefined ? 'block' : 'none';
       doc.recompose();
@@ -391,6 +396,60 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
   }, () => { fx.colorOverlay = { color: [255, 0, 0], opacity: 0.5 }; });
 
+  section('渐变叠加', 'gradientOverlay', (b, e) => {
+    numSlider(b, e, 'angle', '角度', -360, 360);
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    const stops = e.stops as Array<{ pos: number; color: [number, number, number] }>;
+    const rebuild = (): void => {
+      b.querySelectorAll('.fx-stop').forEach((el) => el.remove());
+      stops.forEach((st, i) => {
+        const row = document.createElement('label');
+        row.className = 'dlg-row fx-stop';
+        row.innerHTML = `<span>色标 ${i + 1}</span>`;
+        const pos = document.createElement('input');
+        pos.type = 'number';
+        pos.min = '0';
+        pos.max = '1';
+        pos.step = '0.01';
+        pos.value = String(st.pos);
+        pos.style.width = '64px';
+        pos.addEventListener('change', () => {
+          st.pos = Math.max(0, Math.min(1, Number(pos.value) || 0));
+          stops.sort((x, y) => x.pos - y.pos);
+          doc.recompose();
+          rebuild();
+        });
+        row.append(pos);
+        colorRow(row, '颜色', hex(st.color), (v) => { st.color = toHex(v); doc.recompose(); });
+        if (stops.length > 2) {
+          const del = document.createElement('button');
+          del.textContent = '删';
+          del.addEventListener('click', () => { stops.splice(i, 1); doc.recompose(); rebuild(); });
+          row.append(del);
+        }
+        b.append(row);
+      });
+    };
+    rebuild();
+    const add = document.createElement('button');
+    add.textContent = '＋ 色标';
+    add.addEventListener('click', () => {
+      stops.push({ pos: 0.5, color: [128, 128, 128] });
+      stops.sort((x, y) => x.pos - y.pos);
+      doc.recompose();
+      rebuild();
+    });
+    b.append(add);
+  }, () => { fx.gradientOverlay = { angle: 90, stops: [{ pos: 0, color: [255, 0, 0] }, { pos: 1, color: [0, 0, 255] }], opacity: 1 }; });
+
+  section('光泽', 'satin', (b, e) => {
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'angle', '角度', -360, 360);
+    numSlider(b, e, 'distance', '距离', 0, 100);
+    numSlider(b, e, 'blur', '模糊', 0, 50);
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.satin = { color: [0, 0, 0], opacity: 0.5, angle: 19, distance: 11, blur: 10 }; });
+
   section('内阴影', 'innerShadow', (b, e) => {
     numSlider(b, e, 'angle', '角度', -360, 360);
     numSlider(b, e, 'distance', '距离', 0, 200);
@@ -405,8 +464,38 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
   }, () => { fx.innerGlow = { size: 6, color: [180, 220, 255], opacity: 0.7 }; });
 
+  section('斜面和浮雕', 'bevelEmboss', (b, e) => {
+    const styleRow = document.createElement('label');
+    styleRow.className = 'dlg-row';
+    styleRow.innerHTML = '<span>样式</span>';
+    const styleSel = document.createElement('select');
+    for (const [v, label] of [['outer', '外斜面'], ['inner', '内斜面'], ['emboss', '浮雕效果']] as const) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = label;
+      o.selected = e.style === v;
+      styleSel.append(o);
+    }
+    styleSel.style.flex = '1';
+    styleSel.addEventListener('change', () => { e.style = styleSel.value; doc.recompose(); });
+    styleRow.append(styleSel);
+    b.append(styleRow);
+    numSlider(b, e, 'size', '大小', 0, 100);
+    numSlider(b, e, 'depth', '深度', 0, 100);
+    numSlider(b, e, 'angle', '角度', -360, 360);
+    colorPick(b, e, 'highlightColor', '高光');
+    colorPick(b, e, 'shadowColor', '阴影');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.bevelEmboss = { style: 'inner', size: 5, depth: 100, angle: 90, highlightColor: [255, 255, 255], shadowColor: [0, 0, 0], opacity: 1 }; });
+
   const actions = document.querySelector('.dialog-actions')!;
   actions.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    // prune never-enabled sections the open materialized with defaults
+    for (const key of Object.keys(fx) as Array<keyof LayerEffects>) {
+      if ((fx[key] as { enabled?: boolean }).enabled === false) delete fx[key];
+    }
+    // effects are a v2 feature — a v1 project gaining them bumps the version
+    if (Object.keys(fx).length > 0 && (doc.manifest!.version ?? 1) < 2) doc.manifest!.version = 2;
     doc.pushManifestHistory(before, '图层效果');
     close();
     onClosed();

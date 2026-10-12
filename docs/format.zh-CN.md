@@ -136,9 +136,14 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   自引用、环与超过 256 跳的链会被拒绝。
 - **图层效果。** `effects` 持有相互独立的 `stroke`（size 0..500、color、
   opacity、`inside`）、`shadow` / `innerShadow`（angle、distance、blur、
-  color、opacity）、`colorOverlay`（color、opacity）与 `outerGlow` /
-  `innerGlow`（size 0..500、color、opacity）记录；每个都接受 `enabled: false`
-  ——隐藏但保留参数。效果在合成期渲染（模糊 = 三趟盒式近似），跨目标一致。
+  color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
+  （angle、`stops: [{pos 0..1, color}]` 升序、≥2 个——沿用渐变映射的约定）、
+  `satin`（color、opacity、angle、distance、blur）、`bevelEmboss`
+  （`style: "outer" | "inner" | "emboss"`、size、depth 0..100、angle、
+  highlightColor、shadowColor、opacity——同角度下高光落在投影的对侧）与
+  `outerGlow` / `innerGlow`（size 0..500、color、opacity）记录；每个都接受
+  `enabled: false`——隐藏但保留参数。效果在合成期渲染（模糊 = 三趟盒式
+  近似），跨目标一致。
 
 调整只重映射颜色——**alpha 永不被触碰**（模糊类会在画布范围内重新分配既有
 覆盖）。`opacity < 1` 时结果与源按强度混合：

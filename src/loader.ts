@@ -507,6 +507,45 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
       num(s.opacity, `effects.${k}.opacity`, 0, 1);
     }
   }
+  if (e.gradientOverlay !== undefined) {
+    const s = e.gradientOverlay as Record<string, unknown>;
+    num(s.angle, 'effects.gradientOverlay.angle', -360, 360);
+    num(s.opacity, 'effects.gradientOverlay.opacity', 0, 1);
+    const stops = s.stops;
+    if (!Array.isArray(stops) || stops.length < 2) {
+      issues.push(`${label}: effects.gradientOverlay.stops needs ≥2 stops`);
+    } else {
+      let prev = -1;
+      for (const st of stops as Array<Record<string, unknown>>) {
+        num(st.pos, 'effects.gradientOverlay.stops[].pos', 0, 1);
+        color(st.color, 'effects.gradientOverlay.stops[].color');
+        if (isFiniteNumber(st.pos) && (st.pos as number) < prev) {
+          issues.push(`${label}: effects.gradientOverlay.stops must be ascending by pos`);
+        }
+        if (isFiniteNumber(st.pos)) prev = st.pos as number;
+      }
+    }
+  }
+  if (e.satin !== undefined) {
+    const s = e.satin as Record<string, unknown>;
+    num(s.angle, 'effects.satin.angle', -360, 360);
+    num(s.distance, 'effects.satin.distance', 0, 2000);
+    num(s.blur, 'effects.satin.blur', 0, 500);
+    color(s.color, 'effects.satin.color');
+    num(s.opacity, 'effects.satin.opacity', 0, 1);
+  }
+  if (e.bevelEmboss !== undefined) {
+    const s = e.bevelEmboss as Record<string, unknown>;
+    if (s.style !== 'outer' && s.style !== 'inner' && s.style !== 'emboss') {
+      issues.push(`${label}: effects.bevelEmboss.style must be "outer" | "inner" | "emboss"`);
+    }
+    num(s.size, 'effects.bevelEmboss.size', 0, 500);
+    num(s.depth, 'effects.bevelEmboss.depth', 0, 100);
+    num(s.angle, 'effects.bevelEmboss.angle', -360, 360);
+    color(s.highlightColor, 'effects.bevelEmboss.highlightColor');
+    color(s.shadowColor, 'effects.bevelEmboss.shadowColor');
+    num(s.opacity, 'effects.bevelEmboss.opacity', 0, 1);
+  }
 }
 
 export function loadProject(root: string): LoadedProject {

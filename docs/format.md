@@ -145,7 +145,12 @@ carrying v2 fields are rejected).
   cycles and chains beyond 256 hops are rejected.
 - **Layer effects.** `effects` holds independent `stroke` (size 0..500, color,
   opacity, `inside`), `shadow` / `innerShadow` (angle, distance, blur, color,
-  opacity), `colorOverlay` (color, opacity) and `outerGlow` / `innerGlow`
+  opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
+  `stops: [{pos 0..1, color}]` ascending, ≥2 stops — gradient-map's
+  convention), `satin` (color, opacity, angle, distance, blur), `bevelEmboss`
+  (`style: "outer" | "inner" | "emboss"`, size, depth 0..100, angle,
+  highlightColor, shadowColor, opacity — the highlight lands opposite the
+  drop-shadow at the same angle) and `outerGlow` / `innerGlow`
   (size 0..500, color, opacity) records; each accepts `enabled: false` which
   hides it while keeping its parameters. Effects render during compositing
   (blur = 3-pass box approximation) and are identical across targets.
