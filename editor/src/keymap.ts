@@ -1,0 +1,95 @@
+/**
+ * Remappable keymap (localStorage-persisted). The shortcut dispatcher reads
+ * bindings from here; the editor's 设置 > 快捷键 dialog rebinds them.
+ */
+export interface Binding {
+  id: string;
+  label: string;
+  /** e.g. 'ctrl+s', 'ctrl+shift+z', 'v', '[' */
+  key: string;
+}
+
+const DEFAULTS: Binding[] = [
+  { id: 'open', label: '打开项目', key: 'ctrl+o' },
+  { id: 'save', label: '保存', key: 'ctrl+s' },
+  { id: 'saveAs', label: '另存为', key: 'ctrl+shift+s' },
+  { id: 'undo', label: '撤销', key: 'ctrl+z' },
+  { id: 'redo', label: '重做', key: 'ctrl+shift+z' },
+  { id: 'duplicate', label: '复制图层', key: 'ctrl+j' },
+  { id: 'deleteLayer', label: '删除图层', key: 'delete' },
+  { id: 'transform', label: '自由变换', key: 'ctrl+t' },
+  { id: 'fit', label: '适配画布', key: 'ctrl+0' },
+  { id: 'zoom100', label: '实际像素', key: 'ctrl+1' },
+  { id: 'zoomIn', label: '放大', key: 'ctrl+=' },
+  { id: 'zoomOut', label: '缩小', key: 'ctrl+-' },
+  { id: 'selectAll', label: '全选', key: 'ctrl+a' },
+  { id: 'deselect', label: '取消选择', key: 'ctrl+d' },
+  { id: 'invertSelection', label: '反选', key: 'ctrl+shift+i' },
+  { id: 'addLayer', label: '新建图层', key: 'ctrl+n' },
+  { id: 'copyMerged', label: '拷贝合并', key: 'ctrl+shift+c' },
+  { id: 'mergeDown', label: '向下合并', key: 'ctrl+e' },
+  { id: 'palette', label: '命令面板', key: 'ctrl+k' },
+  { id: 'toolMove', label: '工具：移动', key: 'v' },
+  { id: 'toolBrush', label: '工具：画笔', key: 'b' },
+  { id: 'toolEraser', label: '工具：橡皮', key: 'e' },
+  { id: 'toolMarquee', label: '工具：矩形选框', key: 'm' },
+  { id: 'toolEllipseMarquee', label: '工具：椭圆选框', key: 'shift+m' },
+  { id: 'toolLasso', label: '工具：套索', key: 'l' },
+  { id: 'toolPolyLasso', label: '工具：多边形套索', key: 'shift+l' },
+  { id: 'toolWand', label: '工具：魔棒', key: 'w' },
+  { id: 'toolGradient', label: '工具：渐变', key: 'g' },
+  { id: 'toolShapeRect', label: '工具：矩形', key: 'u' },
+  { id: 'toolShapeRoundrect', label: '工具：圆角矩形', key: 'shift+u' },
+  { id: 'colorsDefault', label: '默认前背景色', key: 'd' },
+  { id: 'colorsSwap', label: '交换前背景色', key: 'x' },
+  { id: 'brushSmaller', label: '缩小笔刷', key: '[' },
+  { id: 'brushBigger', label: '放大笔刷', key: ']' },
+];
+
+const STORAGE_KEY = 'compo.keymap.v1';
+
+function load(): Map<string, string> {
+  const map = new Map<string, string>();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) for (const [id, key] of Object.entries(JSON.parse(raw) as Record<string, string>)) map.set(id, key);
+  } catch { /* corrupted store → defaults */ }
+  return map;
+}
+
+export class Keymap {
+  private overrides = load();
+
+  binding(id: string): Binding {
+    const def = DEFAULTS.find((b) => b.id === id)!;
+    return { ...def, key: this.overrides.get(id) ?? def.key };
+  }
+
+  all(): Binding[] {
+    return DEFAULTS.map((b) => this.binding(b.id));
+  }
+
+  rebind(id: string, key: string): void {
+    this.overrides.set(id, key);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(this.overrides)));
+  }
+
+  reset(): void {
+    this.overrides.clear();
+    localStorage.removeItem(STORAGE_KEY);
+  }
+
+  /** Finds the binding id whose key matches the event, null if none. */
+  match(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; key: string }): string | null {
+    const parts: string[] = [];
+    if (e.ctrlKey || e.metaKey) parts.push('ctrl');
+    if (e.shiftKey) parts.push('shift');
+    const k = e.key.toLowerCase();
+    if (k !== 'shift' && k !== 'control' && k !== 'meta' && k !== 'alt') parts.push(k);
+    const combo = parts.join('+');
+    for (const b of this.all()) {
+      if (b.key === combo) return b.id;
+    }
+    return null;
+  }
+}

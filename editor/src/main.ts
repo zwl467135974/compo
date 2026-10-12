@@ -16,6 +16,7 @@ import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteComman
 import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
+import { Keymap } from './keymap.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -37,6 +38,7 @@ let selection: Selection;
 let navigator: Navigator;
 let rulers: Rulers;
 let palette: CommandPalette;
+const keymap = new Keymap();
 
 const paintState: PaintState = {
   fg: [20, 115, 230],
@@ -362,6 +364,67 @@ function showError(e: unknown): void {
 }
 
 /** Small size-prompt helper (T2 stopgap; proper dialogs later). */
+/** Remappable keymap dialog: click a row, press a new combo, saved to localStorage. */
+function openKeymapDialog(): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>快捷键</span><span class="dialog-actions"><button data-act="reset">重置全部</button><button data-act="ok">关闭</button></span></div><div class="dialog-body keymap-list"></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const list = box.querySelector('.keymap-list')!;
+  let listening: string | null = null;
+  const render = (): void => {
+    list.replaceChildren();
+    for (const b of keymap.all()) {
+      const row = document.createElement('div');
+      row.className = 'dlg-row';
+      const label = document.createElement('span');
+      label.textContent = b.label;
+      const keyBtn = document.createElement('button');
+      keyBtn.textContent = listening === b.id ? '按下新组合…' : b.key;
+      if (keymap.binding(b.id).key !== keymap.binding(b.id).key) keyBtn.style.fontWeight = 'bold';
+      keyBtn.addEventListener('click', () => {
+        listening = b.id;
+        render();
+      });
+      row.append(label, keyBtn);
+      list.append(row);
+    }
+  };
+  render();
+  const onKey = (e: KeyboardEvent): void => {
+    if (!listening) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') {
+      listening = null;
+      render();
+      return;
+    }
+    const parts: string[] = [];
+    if (e.ctrlKey || e.metaKey) parts.push('ctrl');
+    if (e.shiftKey) parts.push('shift');
+    const k = e.key.toLowerCase();
+    if (k !== 'shift' && k !== 'control' && k !== 'meta' && k !== 'alt') parts.push(k);
+    if (parts.length) {
+      keymap.rebind(listening, parts.join('+'));
+      listening = null;
+      render();
+    }
+  };
+  window.addEventListener('keydown', onKey, { capture: true });
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    window.removeEventListener('keydown', onKey, { capture: true } as EventListenerOptions);
+    wrap.remove();
+  });
+  box.querySelector('[data-act="reset"]')!.addEventListener('click', () => {
+    keymap.reset();
+    render();
+  });
+}
+
 function promptSize(title: string, onOk: (w: number, h: number) => void): void {
   const v = window.prompt(`${title} — 宽x高`, `${doc.manifest?.canvas.width ?? 0}x${doc.manifest?.canvas.height ?? 0}`);
   if (v === null) return;
@@ -536,10 +599,12 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁剪到选区', run: actions.cropToSelection },
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
+    { label: '快捷键设置…', run: () => openKeymapDialog() },
   ];
 }
 
 let wireActionsCache: ShortcutActions | null = null;
+const actionsRef = { get setMoveTool() { return wireActionsCache!.setMoveTool; }, get setPixelTool() { return wireActionsCache!.setPixelTool; }, get defaultColors() { return wireActionsCache!.defaultColors; }, get swapColors() { return wireActionsCache!.swapColors; }, get brushSizeStep() { return wireActionsCache!.brushSizeStep; }, get zoomStep() { return wireActionsCache!.zoomStep; } } as const;
 
 function flip(axis: 'flipX' | 'flipY'): void {
   const layer = doc.activeLayer();
@@ -724,6 +789,37 @@ async function boot(): Promise<void> {
 
   wireActionsCache = actions;
   wireShortcuts(doc, viewport, tools, actions);
+  // remappable bindings (设置 > 快捷键) take priority over the defaults
+  window.addEventListener('keydown', (e) => {
+    if (isTypingTarget(e)) return;
+    const id = keymap.match(e);
+    if (!id) return;
+    const a = wireActionsCache!;
+    const consumed = (() => {
+      switch (id) {
+        case 'open': return (e.preventDefault(), true);
+        case 'toolMove': return (actionsRef!.setMoveTool(), true);
+        case 'toolBrush': return (actionsRef!.setPixelTool('brush'), true);
+        case 'toolEraser': return (actionsRef!.setPixelTool('eraser'), true);
+        case 'toolMarquee': return (actionsRef!.setPixelTool('marquee'), true);
+        case 'toolEllipseMarquee': return (actionsRef!.setPixelTool('ellipse-marquee'), true);
+        case 'toolLasso': return (actionsRef!.setPixelTool('lasso'), true);
+        case 'toolPolyLasso': return (actionsRef!.setPixelTool('poly-lasso'), true);
+        case 'toolWand': return (actionsRef!.setPixelTool('wand'), true);
+        case 'toolGradient': return (actionsRef!.setPixelTool('gradient'), true);
+        case 'toolShapeRect': return (actionsRef!.setPixelTool('shape-rect'), true);
+        case 'toolShapeRoundrect': return (actionsRef!.setPixelTool('shape-roundrect'), true);
+        case 'colorsDefault': return (actionsRef!.defaultColors(), true);
+        case 'colorsSwap': return (actionsRef!.swapColors(), true);
+        case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);
+        case 'brushBigger': return (actionsRef!.brushSizeStep(1.25), true);
+        case 'zoomIn': return (actionsRef!.zoomStep(1.25), true);
+        case 'zoomOut': return (actionsRef!.zoomStep(0.8), true);
+        default: return false;
+      }
+    })();
+    void consumed;
+  });
   window.addEventListener('keydown', (e) => {
     if (isTypingTargetEvent(e)) return;
     if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {

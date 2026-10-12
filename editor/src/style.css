@@ -168,3 +168,6 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 }
 .palette-row { padding: 6px 10px; cursor: pointer; }
 .palette-row:hover, .palette-row.active { background: var(--panel-2); }
+
+.keymap-list { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.keymap-list .dlg-row span:first-child { width: 140px; color: var(--text-dim); }
