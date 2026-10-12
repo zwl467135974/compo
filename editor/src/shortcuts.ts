@@ -120,6 +120,7 @@ export function wireShortcuts(
         case 'w': actions.setPixelTool('wand'); return;
         case 'g': actions.setPixelTool('gradient'); return;
         case 'u': actions.setPixelTool(e.shiftKey ? 'shape-roundrect' : 'shape-rect'); return;
+        case 't': actions.setPixelTool('type'); return;
         case '[': actions.brushSizeStep(1 / 1.25); return;
         case ']': actions.brushSizeStep(1.25); return;
         case 'd': actions.defaultColors(); return;

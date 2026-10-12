@@ -76,6 +76,21 @@ export interface LayerMask {
   maskPlacement?: { x: number; y: number; width: number; height: number };
 }
 
+/** Editable text (additive metadata): the layer's pixels are a rasterization
+ *  of this spec; editing re-rasterizes. */
+export interface TextSpec {
+  content: string;
+  /** CSS font family */
+  font: string;
+  /** px in document space */
+  size: number;
+  color: [number, number, number];
+  align: 'left' | 'center' | 'right';
+  /** paragraph box in document px (wraps); omitted = wrap at canvas edge */
+  boxW?: number;
+  boxH?: number;
+}
+
 /** Per-layer effects (v2, additive metadata). Each is independent and optional;
  *  hidden effects keep their parameters. */
 export interface LayerEffects {
@@ -155,6 +170,8 @@ export interface Layer {
   clipTo?: string;
   /** v2: non-destructive layer effects (image layers only). */
   effects?: LayerEffects;
+  /** additive: editable text spec (image layers whose pixels are its raster) */
+  text?: TextSpec;
 }
 
 /** Alignment guide — optional additive field, session-editable. */

@@ -680,6 +680,36 @@ export class DocumentModel {
     this.crop(minX, minY, maxX - minX + 1, maxY - minY + 1);
   }
 
+  async backendDir(): Promise<string | null> {
+    return this.dir;
+  }
+
+  async backendWriteImage(rel: string, dataUrl: string): Promise<void> {
+    if (!this.dir) return;
+    await this.backend.writeImage(this.dir, rel, dataUrl);
+  }
+
+  attachAsset(rel: string, dataUrl: string): void {
+    this.dataUrls.set(rel, dataUrl);
+    void (async () => {
+      this.assets.set(rel, await loadBitmap(dataUrl));
+      this.live.invalidateAll();
+      this.recompose();
+    })();
+  }
+
+  /** Overwrites a layer's pixels from a doc-size PNG data URL (text re-raster). */
+  async writeLayerPixels(layerId: string, docSizeDataUrl: string): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer?.imageFile || !this.dir) return;
+    await this.backend.writeImage(this.dir, layer.imageFile, docSizeDataUrl);
+    this.dataUrls.set(layer.imageFile, docSizeDataUrl);
+    this.assets.set(layer.imageFile, await loadBitmap(docSizeDataUrl));
+    // any paint tiles are stale now — pixels live in the saved PNG
+    this.painted.delete(layerId);
+    this.live.invalidateLayer(layerId);
+  }
+
   /** Adds an empty image layer above the active one; PNG materializes on save. */
   async addEmptyLayer(): Promise<void> {
     if (!this.manifest || !this.dir) return;

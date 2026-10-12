@@ -11,7 +11,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type';
 
 export interface PaintState {
   fg: [number, number, number];

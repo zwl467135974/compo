@@ -17,6 +17,7 @@ import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { Keymap } from './keymap.js';
+import { TextTool } from './text-tool.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -38,6 +39,7 @@ let selection: Selection;
 let navigator: Navigator;
 let rulers: Rulers;
 let palette: CommandPalette;
+let textTool: TextTool;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
@@ -129,6 +131,11 @@ function wireCanvas(): void {
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers have none */ }
     if (viewport.spacePressed || e.button === 1) return; // pan
+    if (paint.tool === 'type' && !textTool.active) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      textTool.open(p.x, p.y, null);
+      return;
+    }
     if (e.button === 0 && paint.pointerDown(e)) {
       renderChrome();
       return;
@@ -727,6 +734,14 @@ async function boot(): Promise<void> {
         status.tool.textContent = paint.paintTarget === 'mask' ? '蒙版绘制' : '像素绘制';
       },
       isMaskTarget: () => paint.paintTarget === 'mask',
+      openTextEditor: (layerId) => {
+        const layer = doc.layers.find((l) => l.id === layerId);
+        if (layer?.text) {
+          // open at the text's visual origin (use the layer transform origin)
+          const t = layer.transform;
+          textTool.open(t?.x ?? 32, t?.y ?? 32, layerId);
+        }
+      },
       openAdjustment: (layerId) => {
         const layer = doc.layers.find((l) => l.id === layerId);
         if (layer?.adjustment) openAdjustmentDialog(doc, layer, () => renderChrome());
@@ -739,6 +754,7 @@ async function boot(): Promise<void> {
   drawOverlays();
   wireCanvas();
 
+  textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
   rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
   palette = new CommandPalette(() => paletteCommands());

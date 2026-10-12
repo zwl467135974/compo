@@ -13,6 +13,7 @@ export interface PanelActions {
   toggleClip(): void;
   openEffects(): void;
   openAdjustment(layerId: string): void;
+  openTextEditor(layerId: string): void;
   toggleMaskTarget(): void;
   isMaskTarget(): boolean;
 }
@@ -157,6 +158,10 @@ export class LayersPanel {
         e.stopPropagation();
         if (layer.kind === 'adjustment') {
           this.actions.openAdjustment(layer.id);
+          return;
+        }
+        if (layer.text) {
+          this.actions.openTextEditor(layer.id);
           return;
         }
         this.startRename(name, layer.id);

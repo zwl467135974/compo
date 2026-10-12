@@ -171,3 +171,12 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 
 .keymap-list { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .keymap-list .dlg-row span:first-child { width: 140px; color: var(--text-dim); }
+
+.text-editor { position: absolute; z-index: 6; }
+.text-preview { position: absolute; left: 0; top: 0; pointer-events: none; }
+.text-input {
+  position: relative; background: rgba(20,115,230,0.12);
+  border: 1px dashed var(--accent); color: transparent; caret-color: #fff;
+  resize: none; outline: none; font-family: inherit; overflow: hidden;
+  padding: 0; margin: 0; background-clip: padding-box;
+}

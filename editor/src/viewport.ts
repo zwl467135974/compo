@@ -28,7 +28,7 @@ export class Viewport {
   private ro: ResizeObserver;
 
   constructor(
-    private readonly canvas: HTMLCanvasElement,
+    public readonly canvas: HTMLCanvasElement,
     private readonly doc: DocumentModel,
     private readonly events: ViewportEvents,
   ) {
