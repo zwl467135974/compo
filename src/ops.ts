@@ -57,8 +57,8 @@ function findIndex(m: Manifest, id: string): number {
 /** Copies an external image into the project as `images/<name><ext>` and returns the project-relative path. */
 function importExternal(root: string, name: string, source: string): string {
   const ext = extname(source).toLowerCase();
-  if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
-    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp (got "${source}")`);
+  if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) {
+    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg (got "${source}")`);
   }
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
@@ -216,8 +216,8 @@ function applyOne(m: Manifest, op: Op, root: string): void {
         synthesizePng(abs, op.fill);
       } else {
         const ext = extname(op.source!).toLowerCase();
-        if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
-          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp (got "${op.source}")`);
+        if (!['.png', '.jpg', '.jpeg', '.webp', '.svg'].includes(ext)) {
+          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg (got "${op.source}")`);
         }
         copyFileSync(resolve(op.source!), abs);
       }

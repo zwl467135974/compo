@@ -22,7 +22,7 @@ export interface LoadedProject {
   manifest: Manifest;
 }
 
-const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.svg']); // svg decodes via Skia on both targets
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -278,7 +278,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (ok) {
           const ext = String(layer.imageFile).toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
           if (!IMAGE_EXTS.has(ext))
-            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp (${String(layer.imageFile)})`);
+            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg (${String(layer.imageFile)})`);
         }
       } else {
         issues.push(`${label}: kind must be "image" or "adjustment"`);

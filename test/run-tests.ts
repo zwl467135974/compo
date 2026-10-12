@@ -1153,6 +1153,20 @@ await test('denoise: median removes impulse noise, keeps the step edge', () => {
   assert.ok(Math.abs(edge - 130) > 10 || edge < 110 || edge > 150, `edge preserved-ish (got ${edge})`);
 });
 
+// ---------------------------------------------------------------- svg
+await test('svg: importImage with an svg source renders through Skia', async () => {
+  const dir = await build({ dir: '', layers: [] });
+  writeFileSync(join(dir, 'vector.svg'), `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#20d050"/><rect x="16" y="16" width="32" height="32" fill="#d02020"/></svg>`);
+  applyOps(dir, [
+    { op: 'importImage', as: 'vec', source: resolve(dir, 'vector.svg') },
+    { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/vec.svg', transform: { x: 0, y: 0, width: 64, height: 64 } } },
+  ]);
+  const [r, g, b] = await pixel(dir, 32, 32);
+  assert.ok(Math.abs(r - 208) < 8 && Math.abs(g - 32) < 8 && Math.abs(b - 32) < 8, `svg center rendered (${r},${g},${b})`);
+  const [gr, gg] = await pixel(dir, 4, 4);
+  assert.ok(Math.abs(gr - 32) < 8 && Math.abs(gg - 208) < 8, `svg border rendered (${gr},${gg})`);
+});
+
 // ---------------------------------------------------------------- pdf
 import { encodePdf } from '../src/pdf.js';
 import { deflateSync, inflateSync } from 'node:zlib';

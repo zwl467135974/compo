@@ -734,6 +734,38 @@ function ensurePsdCanvas(): void {
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
 
+/** Rasterizes an SVG in-page (browser-native decoder): the imported layer
+ *  is a plain PNG from here on, identical to any other image layer. Falls
+ *  back to the viewBox when width/height are missing. */
+async function rasterizeSvg(bytesB64: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  const text = atob(bytesB64);
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== 'svg') return null;
+  const num = (v: string | null): number => (v ? Number(v) : NaN);
+  let w = num(svg.getAttribute('width'));
+  let h = num(svg.getAttribute('height'));
+  if ((!Number.isFinite(w) || !Number.isFinite(h)) && svg.getAttribute('viewBox')) {
+    const vb = svg.getAttribute('viewBox')!.split(/[ ,]+/).map(Number);
+    if (vb.length === 4 && Number.isFinite(vb[2]) && Number.isFinite(vb[3])) {
+      w = vb[2];
+      h = vb[3];
+    }
+  }
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    w = 512;
+    h = 512;
+  }
+  const img = new Image();
+  img.src = `data:image/svg+xml;base64,${bytesB64}`;
+  await img.decode();
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(w);
+  cv.height = Math.round(h);
+  cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height);
+  return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
+}
+
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
  *  dialog and window drag-drop. */
 async function importOne(name: string, bytes: string): Promise<void> {
@@ -781,6 +813,24 @@ async function importOne(name: string, bytes: string): Promise<void> {
     doc.live.invalidateAll();
     doc.recompose();
     showReport(report);
+  } else if (ext === 'svg') {
+    const raster = await rasterizeSvg(bytes);
+    if (!raster) return;
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-v`).slice(0, 8);
+    const rel = `images/${id}.png`;
+    const bitmap = await createImageBitmap(await (await fetch(raster.dataUrl)).blob());
+    const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
+    await backend.writeImage(doc.dir!, rel, raster.dataUrl);
+    doc.dataUrls.set(rel, raster.dataUrl);
+    doc.assets.set(rel, bitmap);
+    doc.withUndo(`导入 ${name}`, (m) => {
+      m.layers.push({
+        id, name, kind: 'image', imageFile: rel,
+        transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
+      });
+    });
+    doc.activeLayerId = id;
+    doc.recompose();
   } else if (MIME[ext]) {
     const dataUrl = `data:${MIME[ext]};base64,${bytes}`;
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);

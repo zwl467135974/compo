@@ -129,8 +129,12 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   and are bit-identical across targets, soft edges included; `setMask` and
   the editor bump the version automatically; 4 new tests), editable shape
   metadata, text color/font runs,
-  RAW/HEIC/SVG import, large-document tiled memory, PSD text/fill
-  editability, 10× test thickness. ✅ text runs landed separately (T4c):
+  RAW/HEIC import, large-document tiled memory, PSD text/fill
+  editability, 10× test thickness. SVG import landed since: zero new
+  dependencies — Skia decodes SVG natively on the CLI/ops side (svg
+  joined the accepted image extensions), and the editor rasterizes in-page
+  via the browser decoder (viewBox fallback sizing) into a plain PNG layer;
+  ops test asserts rendered pixels, e2e drops an SVG through the real path. ✅ text runs landed separately (T4c):
   additive `TextSpec.runs` (any segmentation in the format; the editor
   edits per-line colors via the palette dialog) + `originX/Y` so re-editing
   re-rasterizes in place (also fixed the re-edit-jumps-to-0,0 bug);
