@@ -20,6 +20,7 @@ import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
+import { openCameraRaw } from './camera-raw.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -678,6 +679,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '快捷键设置…', run: () => openKeymapDialog() },
     { label: '主体选择', run: actions.subjectSelect },
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
+    { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },
   ];
 }
 
