@@ -288,6 +288,27 @@ documents. `compo probe --deep` / MCP `compo_probe { deep: true }` read the
 float composite directly — 0..1 values with HDR above 1, five-decimal
 precision.
 
+### CMYK (print)
+
+Documents stay RGB; printing happens through an ICC output profile at export
+or probe time — the profile is never part of the manifest. `compo cmyk list`
+shows the CMYK output profiles on the machine (Windows ships SWOP —
+RSWOP.icm — in System32/spool/drivers/color on every install; more folders
+via `COMPO_CMYK_PROFILES`, `;`-separated). The engine reads ICC v2 profiles
+with lut16Type (`mft2`) A2B/B2A pipelines itself — no OS color service, no
+downloads. Conversion is media-relative colorimetric (Photoshop's default):
+the PCS white scales onto the profile's paper white on the way in, and back
+on the way out (so paper shows as screen white in proofs).
+
+- `compo render <dir> --cmyk [profile]` — flattened over paper white, then
+  separated to ink percentages and written as an uncompressed CMYK8 TIFF;
+- `compo probe <dir> --at x,y --cmyk [profile]` — each point additionally
+  reports `{c, m, y, k}` ink percentages;
+- MCP `compo_render { format: "cmyk", cmykProfile? }`;
+- proofing lookups (33³ lattice: proof / gamut-warning / marked, out-of-
+  gamut = the roundtrip moves a channel more than 10 grays — the reference's
+  rule) are built by the engine for callers that show the print on screen.
+
 ### Limits
 
 | limit | value |

@@ -134,6 +134,32 @@ export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> 
   return Buffer.from(writeHdr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
 }
 
+/** Renders flattened (over white) and separates to CMYK ink percentages
+ *  through the profile — the print export (relative colorimetric). */
+export async function renderProjectCmyk(project: LoadedProject, profilePathOrName: string): Promise<{ bytes: Buffer; profile: string; inks: Uint8Array }> {
+  const { loadCmykProfile, rgbToInks } = await import('./cmyk.js');
+  const { writeTiffCmyk } = await import('./tiff.js');
+  const { name, profile } = loadCmykProfile(profilePathOrName);
+  const canvas = await renderProjectCanvas(project);
+  const w = canvas.width, h = canvas.height;
+  const ctx = canvas.getContext('2d');
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const inks = new Uint8Array(w * h * 4);
+  for (let i = 0; i < w * h; i++) {
+    // flatten over paper white: ink has no transparency
+    const a = d[i * 4 + 3] / 255;
+    const r = d[i * 4] * a + 255 * (1 - a);
+    const g = d[i * 4 + 1] * a + 255 * (1 - a);
+    const b = d[i * 4 + 2] * a + 255 * (1 - a);
+    const [c, m, y, k] = rgbToInks(profile, r, g, b);
+    inks[i * 4] = Math.round(c * 2.55);
+    inks[i * 4 + 1] = Math.round(m * 2.55);
+    inks[i * 4 + 2] = Math.round(y * 2.55);
+    inks[i * 4 + 3] = Math.round(k * 2.55);
+  }
+  return { bytes: Buffer.from(writeTiffCmyk(inks, w, h)), profile: name, inks };
+}
+
 /** Renders and encodes as a one-page PDF (pixels → points, 72 dpi). */
 export async function renderProjectPdf(project: LoadedProject): Promise<Buffer> {
   const canvas = await renderProjectCanvas(project);

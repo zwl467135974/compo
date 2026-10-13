@@ -30,13 +30,15 @@ function usage(): never {
 
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
-  compo render <dir> [-o out] [--depth 16] [--exr | --hdr]
+  compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --cmyk [profile]]
                                              composite (8-bit PNG default; --depth 16 = PNG-16,
                                              --exr = linear half-float EXR, --hdr = Radiance HDR,
-                                             both keep HDR values)
-  compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep]
+                                             --cmyk = flattened CMYK TIFF through the output profile)
+  compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep] [--cmyk [profile]]
                                              exact pixels / region stats of the render
-                                             (--deep: float composite, 0..1, HDR > 1)
+                                             (--deep: float composite, 0..1, HDR > 1;
+                                             --cmyk: also the ink percentages at each point)
+  compo cmyk [list]                          CMYK output profiles installed on this machine
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
   compo cut-subject <dir> [--layer id]       ML subject matte → layer mask (bundled u2netp)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
@@ -77,14 +79,41 @@ try {
       const deep16 = rest.includes('--depth') && rest[rest.indexOf('--depth') + 1] === '16';
       const asExr = rest.includes('--exr');
       const asHdr = rest.includes('--hdr');
-      const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr' : deep16 ? 'out-16.png' : 'out.png';
+      const cmykIdx = rest.indexOf('--cmyk');
+      const asCmyk = cmykIdx >= 0;
+      const cmykProfile = cmykIdx >= 0 && rest[cmykIdx + 1] && !/^--/.test(rest[cmykIdx + 1])
+        ? rest[cmykIdx + 1]
+        : undefined;
+      const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr' : asCmyk ? 'out-cmyk.tif' : deep16 ? 'out-16.png' : 'out.png';
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
+      if (asCmyk) {
+        const { renderProjectCmyk } = await import('./render.js');
+        const { listCmykProfiles } = await import('./cmyk.js');
+        const which = cmykProfile ?? listCmykProfiles()[0]?.name;
+        if (!which) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');
+        const { bytes, profile } = await renderProjectCmyk(p, which);
+        writeFileSync(out, bytes);
+        console.log(`${out} (${bytes.byteLength} bytes, profile: ${profile})`);
+        break;
+      }
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
         : asExr ? await renderProjectExr(p)
         : asHdr ? await renderProjectHdr(p)
         : await renderProjectPng(p, deep16 ? 16 : 8);
       writeFileSync(out, bytes);
       console.log(`${out} (${bytes.byteLength} bytes)`);
+      break;
+    }
+    case 'cmyk': {
+      const { listCmykProfiles } = await import('./cmyk.js');
+      const list = listCmykProfiles();
+      if (list.length === 0) {
+        console.log('no CMYK output profiles found (Windows ships them in System32/spool/drivers/color; add folders via COMPO_CMYK_PROFILES)');
+        break;
+      }
+      for (const p of list) {
+        console.log(`${p.name}${p.description ? ` — ${p.description}` : ''}\n    ${p.path}`);
+      }
       break;
     }
     case 'probe': {
@@ -101,6 +130,24 @@ try {
         }
       }
       const result = await probeProject(dir, { points, regions, deep: rest.includes('--deep') });
+      // --cmyk [profile]: ink percentages at each probe point
+      const cmykIdx = rest.indexOf('--cmyk');
+      if (cmykIdx >= 0 && points.length > 0) {
+        const { loadCmykProfile, rgbToInks } = await import('./cmyk.js');
+        const which = rest[cmykIdx + 1] && !/^--/.test(rest[cmykIdx + 1]) ? rest[cmykIdx + 1] : undefined;
+        const { listCmykProfiles } = await import('./cmyk.js');
+        const name = which ?? listCmykProfiles()[0]?.name;
+        if (!name) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');
+        const { profile, name: loadedName } = loadCmykProfile(name);
+        for (const pt of result.points as Array<{ x: number; y: number; r: number; g: number; b: number }>) {
+          const [c, m, y, k] = rgbToInks(profile, pt.r, pt.g, pt.b);
+          (pt as Record<string, unknown>).cmyk = {
+            profile: loadedName,
+            c: Math.round(c * 10) / 10, m: Math.round(m * 10) / 10,
+            y: Math.round(y * 10) / 10, k: Math.round(k * 10) / 10,
+          };
+        }
+      }
       console.log(JSON.stringify(result, null, 2));
       break;
     }

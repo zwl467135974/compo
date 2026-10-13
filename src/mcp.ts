@@ -88,16 +88,27 @@ server.tool(
 
 server.tool(
   'compo_render',
-  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values.',
+  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values; "cmyk" writes a flattened CMYK TIFF through an ICC output profile (cmykProfile: name from compo cmyk list, default the first installed).',
   {
     projectDir: z.string(),
     out: z.string().optional(),
     depth: z.union([z.literal(8), z.literal(16)]).default(8),
-    format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr')]).default('png'),
+    format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr'), z.literal('cmyk')]).default('png'),
+    cmykProfile: z.string().optional(),
   },
-  async ({ projectDir, out, depth, format }) => {
+  async ({ projectDir, out, depth, format, cmykProfile }) => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'render';
+    if (format === 'cmyk') {
+      const { renderProjectCmyk } = await import('./render.js');
+      const { listCmykProfiles } = await import('./cmyk.js');
+      const which = cmykProfile ?? listCmykProfiles()[0]?.name;
+      if (!which) return text('FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)');
+      const { bytes, profile } = await renderProjectCmyk(p, which);
+      const target = out ? resolve(out) : resolve(p.root, '..', `${name}-cmyk.tif`);
+      writeFileSync(target, bytes);
+      return text(`${target} (${bytes.byteLength} bytes, profile: ${profile})`);
+    }
     const suffix = format === 'exr' ? '.exr' : format === 'hdr' ? '.hdr' : depth === 16 ? '-16.png' : '.png';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
     const bytes = format === 'exr' ? await renderProjectExr(p) : format === 'hdr' ? await renderProjectHdr(p) : await renderProjectPng(p, depth);

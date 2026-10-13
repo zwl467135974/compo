@@ -254,6 +254,25 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 深文档上提供三者。`compo probe --deep` / MCP `compo_probe { deep: true }`
 直读 float 合成——0..1、HDR 可超 1、五位小数。
 
+### CMYK（印刷）
+
+文档保持 RGB；印刷在导出或探针时经 ICC 输出 profile 发生——profile
+永远不进 manifest。`compo cmyk list` 列出本机的 CMYK 输出 profile
+（Windows 每台机器都在 System32/spool/drivers/color 自带 SWOP——
+RSWOP.icm；更多目录用 `COMPO_CMYK_PROFILES`，`;` 分隔）。引擎自己读带
+lut16Type（`mft2`）A2B/B2A 管线的 ICC v2 profile——不依赖系统色彩服务、
+无下载。转换为介质相对色度（Photoshop 默认）：PCS 白在入口缩放到
+profile 的纸白、出口再缩回（校样里纸白即屏上白）。
+
+- `compo render <dir> --cmyk [profile]` ——先按纸白平展，再分离成油墨
+  百分比写出无压缩 CMYK8 TIFF；
+- `compo probe <dir> --at x,y --cmyk [profile]` ——每个点额外给出
+  `{c, m, y, k}` 油墨百分比；
+- MCP `compo_render { format: "cmyk", cmykProfile? }`；
+- 校样查表（33³ 点阵：proof / 溢色警告 / 标记，溢色 = 往返后某通道偏移
+  超过 10 个灰阶——参考端的规则）由引擎构建，供在屏幕上显示印刷效果
+  的调用方使用。
+
 ### 限制
 
 | 限制 | 值 |

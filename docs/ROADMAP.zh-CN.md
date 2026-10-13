@@ -393,9 +393,16 @@ D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
    识别填充，按羽化覆盖度混回（笔画中有加深涂抹预览、单步撤销）。
    仿制式修复（J）保留为第二模式；参考端的第三模式（近邻匹配）以后
    可挂进同一笔画骨架；
-5. **CMYK 独立立项**（差距 #8）：ICC 变换核心 + 内置公共 profile +
-   打样 LUT + CMYK 导出 + `probe --cmyk`——在 Windows 上这是我们
-   能真正领先的点（Compositor 根本没有 Windows 版）；
+5. ~~CMYK 独立立项~~ **引擎 + CLI 已于 2026-10-13 落地**：
+   src/icc.ts 自读带 lut16Type（mft2）A2B/B2A 管线的 ICC v2 profile
+   （多线性 CLUT、v2 的 16-bit Lab 编码）——不依赖系统色彩服务；
+   src/cmyk.ts 做介质相对色度（纸白双向缩放，Photoshop 默认），从
+   Windows 颜色目录（每台机器自带 SWOP）+ COMPO_CMYK_PROFILES 发现
+   profile，并按参考的 10 灰阶溢色规则构建 33³ proof/warning/marked
+   校样查表；导出为无压缩 CMYK8 TIFF（`render --cmyk`、MCP format
+   "cmyk"），probe 报油墨百分比（`--cmyk`）。**尚未完成：**编辑器画布
+   软打样开关（需要应用内打开 profile 的通路）、CMYK JPEG/PDF 变体、
+   mAB 类 profile。
 6. 性能诚实化：先立笔刷基准（对照它公开的 4K/800px ≈2.6ms）再优化；
    之后随 RAM 缩放文档预算（800 MP 级）；
 7. 常设：测试厚度向约 300 走（对方 613）、BiRefNet 级升级模型、

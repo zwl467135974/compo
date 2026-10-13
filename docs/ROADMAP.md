@@ -524,10 +524,18 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    step). The clone-based heal (J) stays as the second mode; the
    reference's third (proximity-match) can slot into the same stroke
    shape later;
-5. **CMYK as its own project** (gap #8): ICC transform core + bundled
-   public profiles + proof LUT + CMYK export + `probe --cmyk` — on
-   Windows this is a place we can genuinely lead (Compositor has no
-   Windows build at all);
+5. ~~CMYK as its own project~~ **engine + CLI landed 2026-10-13**:
+   src/icc.ts reads ICC v2 profiles with lut16Type (mft2) A2B/B2A
+   pipelines (multilinear CLUT, the v2 16-bit Lab encoding) in our own
+   code — no OS color service; src/cmyk.ts does media-relative
+   colorimetric (paper-white scaling both ways, Photoshop's default),
+   discovers profiles from the Windows color folder (SWOP ships on every
+   machine) + COMPO_CMYK_PROFILES, and builds the 33³ proof/warning/marked
+   lookups with the reference's 10-gray out-of-gamut rule; export is an
+   uncompressed CMYK8 TIFF (`render --cmyk`, MCP format "cmyk"), probe
+   reports ink percentages (`--cmyk`). **Still open on it:** the editor's
+   on-canvas soft-proof toggle (needs a profile-open path inside the
+   app), JPEG/PDF CMYK variants, mAB-class profiles.
 6. performance honesty: a brush benchmark against its published 4K/800px
    ≈2.6 ms figure before optimizing; RAM-scaled document budget (800 MP
    class) after;
