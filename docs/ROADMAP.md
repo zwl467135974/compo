@@ -408,10 +408,16 @@ PSD/PSB.
    loader DAG validation, a `setMaskSource` op and editor palette commands.
    Compositor's remaining edge: linking masks to adjustments-driven sources
    in its UI.
-7. **Small items** — selection border; EXR/16-bit-PNG export (blocked on
-   #1); DocumentLimits (30 kpx side / 200 MP surface with clean error
-   copy); DPI/resolution metadata on export; test thickness (~100 suites +
-   UI screenshot tests vs our 94 pixel tests — the standing 10× goal).
+7. **Small items** — **Landed 2026-10-13**: selection border (PS 编辑 >
+   描边: dilation−erosion band at half the width, palette command, one
+   undo entry); DocumentLimits (30 kpx side + 200 MP surface cap with
+   clean copy, loader + ops); DPI/resolution metadata on export (PNG pHYs
+   chunk surgery in the export dialog — pixels untouched, src/png-dpi.ts).
+   The old PS-style liquify-mesh dialog is closed as covered: the
+   warp-forward brush plus free distort already deliver that interaction.
+   Remaining: EXR/16-bit-PNG export (blocked on #1), the pattern-overlay
+   effect (9/10), test thickness (~100 suites + UI screenshot tests vs our
+   99 pixel tests — the standing 10× goal).
 
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
@@ -420,10 +426,10 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next, the medium/small remainder: the small-items bundle (PSD
-vector masks + gradient/pattern fills landed 2026-10-13) →
-pattern/gradient fills → the small-items bundle, with the older deferred
-liquify-mesh dialog and pattern-overlay effect folded in where natural.
+complete. Next: ML segmentation (the medium/small remainder — optics,
+auto-Upright, PSD vector masks + fills, and the small-items bundle
+selection-border/DocumentLimits/DPI all landed 2026-10-13; the
+pattern-overlay effect folds into that batch).
 **Deep color is green-lit as its own project and runs last** (format v5 +
 float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated as
 optional acceleration — the CPU baseline is the hard floor; **ML is

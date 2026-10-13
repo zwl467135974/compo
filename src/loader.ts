@@ -285,6 +285,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     || canvas.width > LIMITS.canvasSide || canvas.height > LIMITS.canvasSide) {
     issues.push(`canvas.width/height must be integers in [1, ${LIMITS.canvasSide}]`);
   }
+  if (canvas && Number.isInteger(canvas.width) && Number.isInteger(canvas.height)
+    && (canvas.width as number) * (canvas.height as number) > LIMITS.canvasPixels) {
+    issues.push(`canvas is ${canvas.width}×${canvas.height} = ${((canvas.width as number) * (canvas.height as number) / 1e6).toFixed(0)} MP; the surface cap is ${LIMITS.canvasPixels / 1e6} MP`);
+  }
 
   const layers = doc.layers;
   if (!Array.isArray(layers)) {

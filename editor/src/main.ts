@@ -35,6 +35,7 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
 import { openCameraRaw } from './camera-raw.js';
 import { openGeometryDialog } from './dialogs.js';
 import { detectUpright } from './upright.js';
+import { pngWithDpi } from '../../src/png-dpi.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -948,6 +949,7 @@ async function openExportDialog(): Promise<void> {
     <div class="dialog-body">
       <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
+      <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
       <p id="exp-size" class="hint"></p>
     </div>`;
   wrap.append(box);
@@ -955,10 +957,12 @@ async function openExportDialog(): Promise<void> {
   const format = box.querySelector('#exp-format') as HTMLSelectElement;
   const quality = box.querySelector('#exp-quality') as HTMLInputElement;
   const sizeOut = box.querySelector('#exp-size') as HTMLElement;
+  const dpiInput = box.querySelector('#exp-dpi') as HTMLInputElement;
   let pendingPdf: string | null = null;
   const renderPreview = (): string => {
     const jpeg = format.value === 'jpeg';
     (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg ? 'flex' : 'none';
+    (box.querySelector('#exp-dpi-row') as HTMLElement).style.display = format.value === 'png' ? 'flex' : 'none';
     if (format.value === 'pdf') {
       const cv = doc.composite!;
       const data = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
@@ -983,7 +987,19 @@ async function openExportDialog(): Promise<void> {
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
     const ext = format.value === 'jpeg' ? '.jpg' : format.value === 'pdf' ? '.pdf' : '.png';
     const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + ext;
-    void backend.exportFile(name, format.value === 'pdf' ? (pendingPdf ?? current) : current);
+    let payload = format.value === 'pdf' ? (pendingPdf ?? current) : current;
+    // PNG only: bake the DPI into a pHYs chunk (pixels untouched)
+    const dpi = Math.round(Number(dpiInput.value) || 72);
+    if (format.value === 'png' && dpi !== 72) {
+      const bin = atob(payload.slice(payload.indexOf(',') + 1));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const tagged = pngWithDpi(bytes, dpi);
+      let s = '';
+      for (let i = 0; i < tagged.length; i += 0x8000) s += String.fromCharCode(...tagged.subarray(i, i + 0x8000));
+      payload = `data:image/png;base64,${btoa(s)}`;
+    }
+    void backend.exportFile(name, payload);
     wrap.remove();
   });
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
@@ -1010,6 +1026,12 @@ function paletteCommands(): PaletteCommand[] {
     { label: '反选 (Ctrl+Shift+I)', run: actions.invertSelection },
     { label: '填充前景色 (Alt+Backspace)', run: actions.fillFg },
     { label: '填充背景色 (Ctrl+Delete)', run: actions.fillBg },
+    { label: '描边选区…（前景色）', run: () => {
+      if (!selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒）')); return; }
+      const v = window.prompt('描边宽度（像素，居中于选区边界）', '3');
+      const w = Number(v);
+      if (v !== null && Number.isFinite(w) && w >= 1 && w <= 200) paint.strokeSelection(Math.round(w));
+    } },
     { label: '适配画布 (Ctrl+0)', run: actions.fit },
     { label: '100% 缩放 (Ctrl+1)', run: actions.zoom100 },
     { label: '撤销 (Ctrl+Z)', run: actions.undo },

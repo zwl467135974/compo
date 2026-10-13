@@ -710,6 +710,29 @@ export class PaintTools {
     this.doc.recompose();
   }
 
+  /** Strokes the selection border with the foreground color (PS: 编辑 >
+   *  描边). The band is dilation minus erosion of the ≥128 mask at half
+   *  the requested width, so the stroke centers on the border. */
+  strokeSelection(width: number): void {
+    const layerId = this.doc.activeLayerId;
+    if (!layerId || !this.doc.manifest) return;
+    if (!this.selection.active || !this.selection.mask) return;
+    const sel = this.selection.mask;
+    const selW = this.selection.width;
+    const selH = this.selection.height;
+    const half = Math.max(1, Math.round(width / 2));
+    const band = borderBand(sel, selW, selH, half);
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const [r, g, b] = this.state.fg;
+    const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dx, dy) => {
+      if (!band[(dy | 0) * selW + (dx | 0)]) return false;
+      out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, `描边 ${width}px`);
+  }
+
   /** Fills the selection (or whole layer) with a solid color — one undo entry. */
   fill(color: [number, number, number], label: string): void {
     const layerId = this.doc.activeLayerId;
@@ -881,4 +904,50 @@ export class PaintTools {
   fillBg(): void {
     this.fill(this.state.bg, '填充背景色');
   }
+}
+
+/** Selection-border band at radius r: dilate(≥128) − erode(≥128), as 0/1.
+ *  Separable box morphology (O(n·r), fine for a one-shot stroke op). */
+function borderBand(mask: Uint8Array, W: number, H: number, r: number): Uint8Array {
+  const bin = new Uint8Array(W * H);
+  for (let i = 0; i < bin.length; i++) bin[i] = mask[i] >= 128 ? 1 : 0;
+  const pass = (src: Uint8Array, grow: boolean): Uint8Array => {
+    const tmp = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        let acc = grow ? 0 : 1;
+        for (let k = -r; k <= r; k++) {
+          const xx = x + k;
+          if (xx < 0 || xx >= W) {
+            if (!grow) { acc = 0; break; }
+            continue;
+          }
+          acc = grow ? Math.max(acc, src[row + xx]) : Math.min(acc, src[row + xx]);
+        }
+        tmp[row + x] = acc;
+      }
+    }
+    const out = new Uint8Array(W * H);
+    for (let x = 0; x < W; x++) {
+      for (let y = 0; y < H; y++) {
+        let acc = grow ? 0 : 1;
+        for (let k = -r; k <= r; k++) {
+          const yy = y + k;
+          if (yy < 0 || yy >= H) {
+            if (!grow) { acc = 0; break; }
+            continue;
+          }
+          acc = grow ? Math.max(acc, tmp[yy * W + x]) : Math.min(acc, tmp[yy * W + x]);
+        }
+        out[y * W + x] = acc;
+      }
+    }
+    return out;
+  };
+  const dil = pass(bin, true);
+  const ero = pass(bin, false);
+  const band = new Uint8Array(W * H);
+  for (let i = 0; i < band.length; i++) band[i] = dil[i] !== ero[i] ? 1 : 0;
+  return band;
 }

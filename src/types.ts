@@ -20,6 +20,9 @@ export const HEIF_EXTS = ['.heic', '.heif', '.hif'] as const;
 /** Limits — validate() rejects anything beyond these before render. */
 export const LIMITS = {
   canvasSide: 30_000,
+  /** whole-surface cap: 30k × 30k would be 900 MP — 200 MP keeps a raster
+   *  inside a browser tab's memory while still covering A0 @ 300dpi */
+  canvasPixels: 200_000_000,
   maxLayers: 10_000,
   manifestBytes: 4 * 1024 * 1024,
   maxCurvePoints: 32,

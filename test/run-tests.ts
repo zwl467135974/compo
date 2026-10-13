@@ -6,7 +6,8 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { pngWithDpi, pngDpi } from '../src/png-dpi.js';
 import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
 import { applyAdjustment } from '../src/adjustments.js';
@@ -1951,5 +1952,49 @@ await test('geometry corners: keystone math + rotate quarter-turn through warpPi
 
 // ----------------------------------------------------------------
 rmSync(root, { recursive: true, force: true });
+// --- small items: document surface cap + PNG DPI metadata ---
+
+await test('document limits: 200 MP surface cap rejects loudly, 100 MP passes', () => {
+  const base = {
+    format: 'compo-project', version: 4,
+    layers: [] as Array<Record<string, unknown>>,
+  };
+  let issues: string[] = [];
+  try {
+    validateProject(root, { ...base, canvas: { width: 20_000, height: 20_000 } });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    issues = e.issues;
+  }
+  assert.ok(issues.join('\n').includes('400 MP') && issues.join('\n').includes('200 MP'),
+    'oversized surface must name both sizes');
+  validateProject(root, { ...base, canvas: { width: 10_000, height: 10_000 } });
+});
+
+await test('png dpi: pHYs round-trips and leaves pixels untouched', async () => {
+  const cv = createCanvas(8, 6);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#3366aa';
+  ctx.fillRect(0, 0, 8, 6);
+  ctx.fillStyle = '#ff0000';
+  ctx.fillRect(2, 2, 2, 1);
+  const raw = new Uint8Array(await cv.encode('png'));
+  assert.equal(pngDpi(raw), null, 'canvas PNGs carry no pHYs by default');
+  const tagged = pngWithDpi(raw, 300);
+  assert.equal(pngDpi(tagged), 300, '300 dpi round-trips');
+  assert.equal(pngDpi(pngWithDpi(tagged, 144)), 144, 're-tagging replaces, not appends');
+  // pixels survive the surgery: decode and compare
+  const img = await loadImage(tagged);
+  const cv2 = createCanvas(img.width, img.height);
+  const c2 = cv2.getContext('2d');
+  c2.drawImage(img, 0, 0);
+  const px = c2.getImageData(0, 0, 8, 6).data;
+  assert.equal(img.width, 8);
+  assert.equal(img.height, 6);
+  assert.ok(px[0] === 0x33 && px[1] === 0x66 && px[2] === 0xaa && px[3] === 255, `corner px ${px[0]},${px[1]},${px[2]}`);
+  const spot = (x: number, y: number) => (y * 8 + x) * 4;
+  assert.ok(px[spot(2, 2)] === 255 && px[spot(2, 2) + 1] === 0, 'red mark intact');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -108,6 +108,9 @@ function checkFill(f: FillSpec, label: string): void {
       throw new Error(`${label}.${k} must be an integer in [1, ${LIMITS.canvasSide}]`);
     }
   }
+  if (f.width * f.height > LIMITS.canvasPixels) {
+    throw new Error(`${label} is ${(Number(f.width) * Number(f.height) / 1e6).toFixed(0)} MP; the surface cap is ${LIMITS.canvasPixels / 1e6} MP`);
+  }
   if (f.background !== undefined) checkHexColor(f.background, `${label}.background`);
   (f.shapes ?? []).forEach((s, i) => checkShape(s, `${label}.shapes[${i}]`));
 }
