@@ -503,11 +503,20 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    pipelines (deep runs full float, past the reference's 16-bit); the ramp
    line draws and drags on-canvas with the move tool (solid = sharp end,
    ringed = blurred end);
-3. Camera Raw depth: HSL 8-color mixer, 3-way color grading, parametric
-   curve, per-section reset — and reuse the reference's MIT-licensed
-   `CameraRawTables.bin` (763 measured 17³ LUTs, 1.2 MB) so slider-for-
-   slider color matches Photoshop's own Camera Raw (our lens-vignette
-   currently rides compo's own curve);
+3. ~~Camera Raw depth~~ **landed 2026-10-13**: the `camera-raw`
+   adjustment kind rides the reference's MIT-licensed measured tables
+   (763 17³ LUTs, shipped as `assets/camera-raw-tables.gz`) — exposure,
+   temperature/tint, contrast/highlights/shadows (adaptive by image
+   brightness), whites/blacks, saturation/vibrance, the 8-band HSL mixer,
+   calibration primaries, parametric curve and grading wheels compose into
+   one 33³ LUT (bytes on 8-bit, float-coordinates on deep, HDR through
+   normalize→LUT→restore); the panel rebuilds as one live layer with
+   sections (光/颜色/混色器/参数曲线/校准/颜色分级/效果/细节/光学) and
+   upgrades old panel sessions in place. Slider-for-slider Photoshop's own
+   colors — the one place the reference could claim color depth over us,
+   closed (grading wheels use the measured blending-block tables with our
+   reading of the interpolation; PS-exactness there is unverified against
+   the app, noted below);
 4. spot healing brush (content-aware mode first; the reference has 3
    modes);
 5. **CMYK as its own project** (gap #8): ICC transform core + bundled

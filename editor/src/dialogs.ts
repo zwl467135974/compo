@@ -79,6 +79,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'gaussian-blur', label: '高斯模糊', defaults: () => ({ type: 'gaussian-blur', radius: 4 }) },
   { kind: 'motion-blur', label: '动感模糊', defaults: () => ({ type: 'motion-blur', angle: 0, distance: 20 }) },
   { kind: 'progressive-blur', label: '渐进模糊', defaults: () => ({ type: 'progressive-blur', from: 0, to: 20 }) },
+  { kind: 'camera-raw', label: 'Camera Raw', defaults: () => ({ type: 'camera-raw' }) },
   { kind: 'add-noise', label: '添加杂色', defaults: () => ({ type: 'add-noise', amount: 10, monochromatic: false, seed: 1 }) },
   { kind: 'grain', label: '颗粒', defaults: () => ({ type: 'grain', amount: 25, size: 3, seed: 1 }) },
   { kind: 'vignette', label: '暗角', defaults: () => ({ type: 'vignette', amount: 0.6, feather: 0.5 }) },

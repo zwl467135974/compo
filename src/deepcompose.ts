@@ -20,6 +20,7 @@
 import type { Layer, Manifest } from './types.js';
 import { applyAdjustment } from './adjustments.js';
 import { progressiveBlurPlane } from './pblur.js';
+import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { applyEffects } from './effects.js';
 import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
 import {
@@ -377,6 +378,31 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     progressiveBlurPlane(adjusted, W, H, adj);
   } else if (adj.type === 'exposure') {
     applyExposureDeep(adjusted, adj.exposure);
+  } else if (adj.type === 'camera-raw') {
+    // the composed measured-table LUT evaluated at float coordinates — the
+    // same 33³ bytes the 8-bit path reads, at full precision; HDR wraps in
+    // normalize → LUT → restore so >1 ratios survive the 0..255 tables
+    const n = W * H;
+    const straight = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const a = adjusted[p + 3];
+      for (let c = 0; c < 3; c++) straight[p + c] = a > 0 ? (adjusted[p + c] / a) * 255 : 0;
+      straight[p + 3] = a * 255;
+    }
+    const stats: CrtStats = crtStatistics(straight);
+    const lut = crtLutFor(adj as CrtSettings, stats);
+    const scales = planeIsHdr(adjusted) ? hdrNormalize(adjusted, W, H) : null;
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const a = adjusted[p + 3];
+      if (!(a > 0)) continue;
+      const [r, g, b] = crtLookup(lut, (adjusted[p] / a) * 255, (adjusted[p + 1] / a) * 255, (adjusted[p + 2] / a) * 255);
+      adjusted[p] = (r / 255) * a;
+      adjusted[p + 1] = (g / 255) * a;
+      adjusted[p + 2] = (b / 255) * a;
+    }
+    if (scales) hdrRestore(adjusted, W, H, scales);
   } else {
     const hdr = planeIsHdr(adjusted);
     const scales = hdr ? hdrNormalize(adjusted, W, H) : null;

@@ -190,6 +190,26 @@ export type Adjustment =
       radial?: boolean; // ramp outwards from the start to the circle through the end
       inverted?: boolean; // From and To the other way round
     }
+  | {
+      /** Photoshop's Camera Raw slider colors, from the measured tables
+       *  (assets/camera-raw-tables.gz). All optional; 0/absent = off. */
+      type: 'camera-raw';
+      exposure?: number; // stops, -5..5
+      contrast?: number; highlights?: number; shadows?: number; // -100..100, adaptive by image brightness
+      whites?: number; blacks?: number; // -100..100
+      temperature?: number; tint?: number; saturation?: number; vibrance?: number; // ±100
+      calibration?: { redHue?: number; redSaturation?: number; greenHue?: number; greenSaturation?: number; blueHue?: number; blueSaturation?: number }; // ±100 each
+      mixer?: { hue?: number[]; saturation?: number[]; luminance?: number[] }; // 8 bands each (Reds..Magentas), -100..100
+      parametric?: { shadows?: number; darks?: number; lights?: number; highlights?: number }; // -100..100
+      grading?: {
+        shadows?: { hue?: number; saturation?: number; luminance?: number };
+        midtones?: { hue?: number; saturation?: number; luminance?: number };
+        highlights?: { hue?: number; saturation?: number; luminance?: number };
+        global?: { hue?: number; saturation?: number; luminance?: number };
+        blending?: number; // 0..100
+        balance?: number; // -100..100
+      };
+    }
   | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number } // 0.1..400
   | { type: 'grain'; amount: number; size: number; seed?: number } // amount 0..400, size 1..10 cell px
   | { type: 'vignette'; amount: number; feather: number } // amount 0..1 strength, feather 0..1

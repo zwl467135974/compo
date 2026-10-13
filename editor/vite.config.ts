@@ -117,19 +117,24 @@ function devApi(): Plugin {
   };
 }
 
-/** Dev + build asset route for the bundled ML model: /models/u2netp.onnx is
- *  served from the repo's models/ in dev, and the build copies it into gui/
- *  (the Tauri frontendDist) so the desktop shell ships it verbatim — no
- *  runtime downloads. The onnxruntime-web wasm binary is emitted by vite
- *  itself as a code-split asset; nothing to configure. */
+/** Dev + build asset routes for bundled binaries (ML model, Camera Raw
+ *  tables): each is served from the repo in dev, and the build copies it
+ *  into gui/ (the Tauri frontendDist) so the desktop shell ships it
+ *  verbatim — no runtime downloads. The onnxruntime-web wasm binary is
+ *  emitted by vite itself as a code-split asset; nothing to configure. */
 function mlAssets(): Plugin {
+  const bundled: Array<[string, string]> = [
+    ['/models/u2netp.onnx', 'models/u2netp.onnx'],
+    ['/assets/camera-raw-tables.gz', 'assets/camera-raw-tables.gz'],
+  ];
   return {
     name: 'compo-ml-assets',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        if (req.url === '/models/u2netp.onnx') {
+        const hit = bundled.find(([route]) => req.url === route);
+        if (hit) {
           try {
-            const bytes = readFileSync(resolve(repo, 'models/u2netp.onnx'));
+            const bytes = readFileSync(resolve(repo, hit[1]));
             res.statusCode = 200;
             res.setHeader('content-type', 'application/octet-stream');
             res.setHeader('content-length', String(bytes.byteLength));
@@ -144,8 +149,11 @@ function mlAssets(): Plugin {
       });
     },
     closeBundle() {
-      mkdirSync(resolve(repo, 'gui/models'), { recursive: true });
-      copyFileSync(resolve(repo, 'models/u2netp.onnx'), resolve(repo, 'gui/models/u2netp.onnx'));
+      for (const [, file] of bundled) {
+        const dest = resolve(repo, 'gui', file);
+        mkdirSync(dirname(dest), { recursive: true });
+        copyFileSync(resolve(repo, file), dest);
+      }
     },
   };
 }

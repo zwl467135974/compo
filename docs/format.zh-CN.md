@@ -99,6 +99,7 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
 | `progressive-blur` | `from`、`to`、`startX?`、`startY?`、`endX?`、`endY?`、`radial?`、`inverted?` | 渐变线起点/终点的模糊像素 0..250；线默认从画布 35% 高度到画底，编辑器里在画布上直接拖动；`radial` 从起点向外圈渐变到过终点的圆 |
+| `camera-raw` | `exposure?`（±5 档）、`contrast?`/`highlights?`/`shadows?`/`whites?`/`blacks?`/`temperature?`/`tint?`/`saturation?`/`vibrance?`（±100）、`calibration?`（6 原色）、`mixer?`（8 色带 hue/saturation/luminance 数组）、`parametric?`（阴影/暗调/亮调/高光）、`grading?`（4 轮 + 混合 0..100 + 平衡 ±100） | Photoshop 自家 Camera Raw 的实测滑杆颜色（见下方实测表说明）；对比度/高光/阴影按图像自身亮度选表 |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400；有种子即稳定 |
 | `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 单元像素；有种子 |
 | `vignette` | `amount`, `feather` | 0..1 强度，0..1 衰减 |
@@ -118,6 +119,16 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 （模糊：确定性三趟盒式；镜头：绕中心的后向映射双线性；去色差：
 逐通道径向重采样）。`add-noise`/`grain` 带种子（mulberry32），
 图案跨会话稳定。
+
+`camera-raw` 走 **Photoshop 实测的 Camera Raw 表**：763 条 17³ RGB
+LUT（曝光 −5..5、白平衡 9×9、各 ±100 档位、按图像亮度自适应的
+对比度/高光/阴影、8 色带 HSL 混色器、校准原色、参数曲线、颜色分级
+轮），以 `assets/camera-raw-tables.gz` 内置（由 Compositor 的 MIT
+许可 `CameraRawTables.bin` 重新打包——© Wonder Assembly LLC，从
+Photoshop 实测）。每个非零滑杆成为一个混合 stage；全部 stage 按设置
++图像合成进一条 33³ LUT 后逐像素应用——8-bit 路径按字节三线性，深路径
+在 float 坐标上查值（HDR 走 normalize → LUT → restore）。使用该类型
+的渲染需要表已加载；缺表时大声拒绝而不是近似。
 
 ### 可编辑文本（加法字段，不限版本）
 

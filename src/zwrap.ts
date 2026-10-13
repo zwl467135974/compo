@@ -15,13 +15,14 @@ interface PipeCodec {
 interface WebStreams {
   ReadableStream: new (src: { start(c: { enqueue(v: Uint8Array): void; close(): void }): void }) => unknown;
   WritableStream: new (sink: { write(chunk: Uint8Array): void }) => unknown;
-  CompressionStream: new (f: 'deflate') => PipeCodec;
-  DecompressionStream: new (f: 'deflate') => PipeCodec;
+  CompressionStream: new (f: 'deflate' | 'gzip') => PipeCodec;
+  DecompressionStream: new (f: 'deflate' | 'gzip') => PipeCodec;
 }
 
 type Zlib = {
   deflateSync: (u8: Uint8Array) => Uint8Array;
   inflateSync: (u8: Uint8Array) => Uint8Array;
+  gunzipSync: (u8: Uint8Array) => Uint8Array;
 };
 
 let node: Zlib | null = null;
@@ -79,4 +80,13 @@ export async function zlibInflate(u8: Uint8Array): Promise<Uint8Array> {
   const g = globalThis as unknown as WebStreams;
   if (!g.DecompressionStream) throw new Error('no zlib available (neither node:zlib nor DecompressionStream)');
   return streamThrough(u8, new g.DecompressionStream('deflate'), g);
+}
+
+/** gzip-decompress (the bundled Camera Raw tables asset). */
+export async function gzipInflate(u8: Uint8Array): Promise<Uint8Array> {
+  const z = await loadNode();
+  if (z) return z.gunzipSync(u8);
+  const g = globalThis as unknown as WebStreams;
+  if (!g.DecompressionStream) throw new Error('no gzip available (neither node:zlib nor DecompressionStream)');
+  return streamThrough(u8, new g.DecompressionStream('gzip'), g);
 }

@@ -98,6 +98,7 @@ as the SVG/canvas compositing spec.
 | `gaussian-blur` | `radius` | 0.1..250 document px |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 px |
 | `progressive-blur` | `from`, `to`, `startX?`, `startY?`, `endX?`, `endY?`, `radial?`, `inverted?` | blur px 0..250 at the ramp line's start/end; the line defaults to 35%-down → foot of the canvas and is dragged on-canvas in the editor; `radial` ramps outwards from the start to the circle through the end |
+| `camera-raw` | `exposure?` (±5 stops), `contrast?`/`highlights?`/`shadows?`/`whites?`/`blacks?`/`temperature?`/`tint?`/`saturation?`/`vibrance?` (±100), `calibration?` (6 primaries), `mixer?` (8-band hue/saturation/luminance arrays), `parametric?` (shadows/darks/lights/highlights), `grading?` (4 wheels + blending 0..100 + balance ±100) | Photoshop's own Camera Raw slider colors, from the measured tables below; contrast/highlights/shadows pick their tables by the image's own brightness |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400; seeded = stable |
 | `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 cell px; seeded |
 | `vignette` | `amount`, `feather` | 0..1 strength, 0..1 falloff |
@@ -118,6 +119,18 @@ they need the buffer dimensions (blur: deterministic 3-pass box; lens:
 backward-mapped bilinear around the center; CA: per-channel radial
 resampling). `add-noise`/`grain` are seeded (mulberry32), so the pattern is
 stable across sessions.
+
+`camera-raw` rides **Photoshop's measured Camera Raw tables**: 763 17³ RGB
+LUTs (exposure −5..5, white balance 9×9, the ±100 stops, adaptive
+contrast/highlights/shadows by image brightness, the 8-band HSL mixer,
+calibration primaries, parametric curve, grading wheels), shipped as
+`assets/camera-raw-tables.gz` (re-bundled from Compositor's MIT-licensed
+`CameraRawTables.bin` — © Wonder Assembly LLC, measured from Photoshop).
+Each nonzero slider becomes one blended stage; all stages compose into one
+33³ LUT per settings+image, applied per pixel — trilinear over bytes on the
+8-bit path, at float coordinates on the deep path (HDR wraps in
+normalize → LUT → restore). Renders that use the kind need the tables
+loaded; they refuse loudly instead of approximating.
 
 ### Editable text (additive, any version)
 

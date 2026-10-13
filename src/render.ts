@@ -77,10 +77,19 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
   return { assets, deepAssets };
 }
 
+/** Loads the Camera Raw measured tables when the document uses them (the
+ *  8-bit path's adjustment kernel reads them synchronously). */
+async function ensureCrt(manifest: Manifest): Promise<void> {
+  if (!manifest.layers.some((l) => l.kind === 'adjustment' && l.adjustment?.type === 'camera-raw')) return;
+  const { ensureCrtTables } = await import('./crt-node.js');
+  ensureCrtTables();
+}
+
 /** Renders to a live canvas (probe/stats callers want pixels, not PNG).
  *  Deep documents land on the canvas through the dithered quantizer — the
  *  8-bit view of the float composite. */
 export async function renderProjectCanvas(project: LoadedProject): Promise<Canvas> {
+  await ensureCrt(project.manifest);
   const { assets, deepAssets } = await preloadAssetsDeep(project);
   if (deepAssets.size > 0) {
     const plane = composeDeep(project.manifest, assets, deepAssets, platform);
@@ -97,6 +106,7 @@ export async function renderProjectCanvas(project: LoadedProject): Promise<Canva
 /** The full-precision float composite of a deep document (premultiplied,
  *  sRGB-encoded, HDR > 1) — probe's deep readout and deep export read here. */
 export async function renderProjectDeep(project: LoadedProject): Promise<Float32Array> {
+  await ensureCrt(project.manifest);
   const { assets, deepAssets } = await preloadAssetsDeep(project);
   return composeDeep(project.manifest, assets, deepAssets, platform);
 }

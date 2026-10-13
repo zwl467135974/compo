@@ -1386,7 +1386,13 @@ async function boot(): Promise<void> {
       },
       openAdjustment: (layerId) => {
         const layer = doc.layers.find((l) => l.id === layerId);
-        if (layer?.adjustment) openAdjustmentDialog(doc, layer, () => renderChrome());
+        if (!layer?.adjustment) return;
+        // the Camera Raw kind opens its full panel (tables + sections)
+        if (layer.adjustment.type === 'camera-raw') {
+          openCameraRaw(doc, () => renderChrome());
+          return;
+        }
+        openAdjustmentDialog(doc, layer, () => renderChrome());
       },
     },
   );
@@ -1396,6 +1402,20 @@ async function boot(): Promise<void> {
   drawOverlays();
   wireCanvas();
   wireDropImport();
+
+  // Camera Raw measured tables (Photoshop-exact slider colors): fetch +
+  // gunzip + reconstruct once at startup; a document already using them
+  // recomposes when the tables land
+  void (async () => {
+    try {
+      const res = await fetch('/assets/camera-raw-tables.gz');
+      if (!res.ok) return;
+      const { gzipInflate } = await import('../../src/zwrap.js');
+      const { reconstructCrtTables, setCrtTables } = await import('../../src/crt.js');
+      setCrtTables(reconstructCrtTables(await gzipInflate(new Uint8Array(await res.arrayBuffer()))));
+      if (doc.manifest?.layers.some((l) => l.adjustment?.type === 'camera-raw')) doc.recompose();
+    } catch { /* camera-raw layers refuse loudly when tables are missing */ }
+  })();
 
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   cloneTools = new CloneTools(doc, viewport, selection, paintState);

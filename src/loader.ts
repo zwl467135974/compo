@@ -163,6 +163,60 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'camera-raw': {
+      const pct = (v: unknown, what: string): void => {
+        if (v !== undefined && (!isFiniteNumber(v) || Math.abs(v as number) > 100)) {
+          issues.push(`${label}: camera-raw.${what} must be in [-100, 100]`);
+        }
+      };
+      if (a.exposure !== undefined && (!isFiniteNumber(a.exposure) || Math.abs(a.exposure as number) > 5)) {
+        issues.push(`${label}: camera-raw.exposure must be in [-5, 5]`);
+      }
+      for (const k of ['contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temperature', 'tint', 'saturation', 'vibrance'] as const) {
+        pct(a[k], k);
+      }
+      const cal = a.calibration as Record<string, unknown> | undefined;
+      if (cal !== undefined) {
+        for (const k of ['redHue', 'redSaturation', 'greenHue', 'greenSaturation', 'blueHue', 'blueSaturation'] as const) {
+          pct(cal[k], `calibration.${k}`);
+        }
+      }
+      const mixer = a.mixer as Record<string, unknown> | undefined;
+      if (mixer !== undefined) {
+        for (const k of ['hue', 'saturation', 'luminance'] as const) {
+          const list = mixer[k];
+          if (list === undefined) continue;
+          if (!Array.isArray(list) || list.length !== 8 || !list.every((v) => isFiniteNumber(v) && Math.abs(v as number) <= 100)) {
+            issues.push(`${label}: camera-raw.mixer.${k} must be 8 numbers in [-100, 100]`);
+          }
+        }
+      }
+      const param = a.parametric as Record<string, unknown> | undefined;
+      if (param !== undefined) {
+        for (const k of ['shadows', 'darks', 'lights', 'highlights'] as const) {
+          pct(param[k], `parametric.${k}`);
+        }
+      }
+      const grading = a.grading as Record<string, unknown> | undefined;
+      if (grading !== undefined) {
+        for (const k of ['shadows', 'midtones', 'highlights', 'global'] as const) {
+          const wheel = grading[k] as Record<string, unknown> | undefined;
+          if (wheel === undefined) continue;
+          if (wheel.hue !== undefined && (!isFiniteNumber(wheel.hue) || (wheel.hue as number) < 0 || (wheel.hue as number) > 360)) {
+            issues.push(`${label}: camera-raw.grading.${k}.hue must be in [0, 360]`);
+          }
+          if (wheel.saturation !== undefined && (!isFiniteNumber(wheel.saturation) || (wheel.saturation as number) < 0 || (wheel.saturation as number) > 100)) {
+            issues.push(`${label}: camera-raw.grading.${k}.saturation must be in [0, 100]`);
+          }
+          pct(wheel.luminance, `grading.${k}.luminance`);
+        }
+        if (grading.blending !== undefined && (!isFiniteNumber(grading.blending) || (grading.blending as number) < 0 || (grading.blending as number) > 100)) {
+          issues.push(`${label}: camera-raw.grading.blending must be in [0, 100]`);
+        }
+        pct(grading.balance, 'grading.balance');
+      }
+      break;
+    }
     case 'motion-blur': {
       if (!isFiniteNumber(a.angle) || Math.abs(a.angle as number) > 90) issues.push(`${label}: motion-blur.angle must be in [-90, 90]`);
       if (!isFiniteNumber(a.distance) || (a.distance as number) < 1 || (a.distance as number) > 2000) {

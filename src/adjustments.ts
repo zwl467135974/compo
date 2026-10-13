@@ -10,6 +10,7 @@
  */
 import type { Adjustment } from './types.js';
 import { progressiveBlurPlane } from './pblur.js';
+import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -313,6 +314,21 @@ export function applyAdjustment(
       data.set(adjusted);
     } else {
       for (let i = 0; i < n; i++) data[i] += (adjusted[i] - data[i]) * strength;
+    }
+    return;
+  }
+
+  if (adj.type === 'camera-raw') {
+    // Photoshop's own Camera Raw colors: one composed 33³ LUT from the
+    // measured tables, evaluated trilinearly per pixel
+    const stats: CrtStats = crtStatistics(data);
+    const lut = crtLutFor(adj as CrtSettings, stats);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      const [r, g, b] = crtLookup(lut, data[i], data[i + 1], data[i + 2]);
+      data[i] += (r - data[i]) * strength;
+      data[i + 1] += (g - data[i + 1]) * strength;
+      data[i + 2] += (b - data[i + 2]) * strength;
     }
     return;
   }
