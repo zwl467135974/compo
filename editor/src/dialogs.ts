@@ -78,6 +78,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'color-balance', label: '色彩平衡', defaults: () => ({ type: 'color-balance', shadow: [0, 0, 0], mid: [0, 0, 0], highlight: [0, 0, 0], preserveLuminosity: true }) },
   { kind: 'gaussian-blur', label: '高斯模糊', defaults: () => ({ type: 'gaussian-blur', radius: 4 }) },
   { kind: 'motion-blur', label: '动感模糊', defaults: () => ({ type: 'motion-blur', angle: 0, distance: 20 }) },
+  { kind: 'progressive-blur', label: '渐进模糊', defaults: () => ({ type: 'progressive-blur', from: 0, to: 20 }) },
   { kind: 'add-noise', label: '添加杂色', defaults: () => ({ type: 'add-noise', amount: 10, monochromatic: false, seed: 1 }) },
   { kind: 'grain', label: '颗粒', defaults: () => ({ type: 'grain', amount: 25, size: 3, seed: 1 }) },
   { kind: 'vignette', label: '暗角', defaults: () => ({ type: 'vignette', amount: 0.6, feather: 0.5 }) },
@@ -148,6 +149,51 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       body.append(pl);
     } else if (adj.type === 'gaussian-blur') {
       slider(body, '半径', 0.1, 250, adj.radius, 0.1, (v) => { adj.radius = v; doc.recompose(); });
+    } else if (adj.type === 'progressive-blur') {
+      slider(body, '起点模糊 (px)', 0, 250, adj.from, 1, (v) => { adj.from = v; doc.recompose(); });
+      slider(body, '终点模糊 (px)', 0, 250, adj.to, 1, (v) => { adj.to = v; doc.recompose(); });
+      const hint = document.createElement('p');
+      hint.className = 'hint';
+      hint.textContent = '渐变线在画布上用移动工具拖动两端（实心=清晰端，空心=模糊端）；坐标留空走默认线。';
+      body.append(hint);
+      for (const [kx, ky, label] of [
+        ['startX', 'startY', '起点'], ['endX', 'endY', '终点'],
+      ] as Array<['startX' | 'endX', 'startY' | 'endY', string]>) {
+        const row = document.createElement('label');
+        row.className = 'dlg-row';
+        row.innerHTML = `<span>${label} x,y</span>`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.placeholder = '默认';
+        const cx = adj[kx];
+        const cy = adj[ky];
+        if (cx !== undefined && cy !== undefined) input.value = `${Math.round(cx)},${Math.round(cy)}`;
+        input.addEventListener('change', () => {
+          const parts = input.value.split(/[^0-9.-]+/).filter(Boolean).map(Number);
+          if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+            adj[kx] = Math.round(parts[0]);
+            adj[ky] = Math.round(parts[1]);
+            doc.recompose();
+          } else {
+            adj[kx] = undefined;
+            adj[ky] = undefined;
+            input.value = '';
+            doc.recompose();
+          }
+        });
+        row.append(input);
+        body.append(row);
+      }
+      for (const [key, label] of [['radial', '径向（从起点向外圈渐变）'], ['inverted', '反转（起点/终点互换）']] as Array<['radial' | 'inverted', string]>) {
+        const row = document.createElement('label');
+        row.className = 'dlg-row';
+        row.innerHTML = `<span>${label}</span><input type="checkbox" ${adj[key] ? 'checked' : ''}>`;
+        (row.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
+          adj[key] = (e.target as HTMLInputElement).checked;
+          doc.recompose();
+        });
+        body.append(row);
+      }
     } else if (adj.type === 'motion-blur') {
       slider(body, '角度', -90, 90, adj.angle, 1, (v) => { adj.angle = v; doc.recompose(); });
       slider(body, '距离', 1, 2000, adj.distance, 1, (v) => { adj.distance = v; doc.recompose(); });

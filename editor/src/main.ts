@@ -321,6 +321,57 @@ function drawOverlays(): void {
       ctx.arc(c.x, c.y, (ov.brushSize * viewport.zoom) / 2 + 1, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    // progressive-blur ramp line of the active adjustment (move tool):
+    // solid handle marks the sharp end, ringed the blurred one
+    if (tools?.mode === 'move' && doc.manifest) {
+      const layer = doc.activeLayer();
+      if (layer?.kind === 'adjustment' && layer.adjustment?.type === 'progressive-blur') {
+        const adj = layer.adjustment;
+        const cv = doc.manifest.canvas;
+        const a = viewport.toScreen(adj.startX ?? cv.width / 2, adj.startY ?? cv.height * 0.35);
+        const b = viewport.toScreen(adj.endX ?? cv.width / 2, adj.endY ?? cv.height);
+        if (adj.radial) {
+          ctx.setLineDash([4, 4]);
+          ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, Math.hypot(b.x - a.x, b.y - a.y), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.6)';
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
     ctx.restore();
   };
 }

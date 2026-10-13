@@ -9,6 +9,7 @@
  *   out = src + (adjusted - src) * strength
  */
 import type { Adjustment } from './types.js';
+import { progressiveBlurPlane } from './pblur.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -250,7 +251,7 @@ export function applyAdjustment(
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
-    || adj.type === 'chromatic-aberration') {
+    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
     if (adj.type === 'lens-correction') {
@@ -259,6 +260,29 @@ export function applyAdjustment(
       chromaticShift(adjusted, W, H, adj.amount);
     } else if (adj.type === 'gaussian-blur') {
       boxBlur3(adjusted, W, H, adj.radius);
+    } else if (adj.type === 'progressive-blur') {
+      // through the shared premultiplied float core — the same code the deep
+      // pipeline runs, so 8-bit and deep documents blur identically
+      const plane = new Float32Array(n);
+      for (let p = 0; p < n; p += 4) {
+        const a = adjusted[p + 3] / 255;
+        plane[p] = adjusted[p] * a;
+        plane[p + 1] = adjusted[p + 1] * a;
+        plane[p + 2] = adjusted[p + 2] * a;
+        plane[p + 3] = adjusted[p + 3];
+      }
+      progressiveBlurPlane(plane, W, H, adj);
+      for (let p = 0; p < n; p += 4) {
+        const a = plane[p + 3];
+        if (a <= 0) {
+          adjusted[p] = adjusted[p + 1] = adjusted[p + 2] = adjusted[p + 3] = 0;
+        } else {
+          adjusted[p] = (plane[p] * 255) / a;
+          adjusted[p + 1] = (plane[p + 1] * 255) / a;
+          adjusted[p + 2] = (plane[p + 2] * 255) / a;
+          adjusted[p + 3] = a;
+        }
+      }
     } else {
       const rad = (adj.angle * Math.PI) / 180;
       const dx = Math.cos(rad);

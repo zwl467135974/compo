@@ -495,8 +495,14 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    skip-lattice rule (tones already on an 8-bit level skip the noise and
    stay byte-exact — 8-bit content promoted into a deep document
    round-trips exactly);
-2. Progressive Blur as a live adjustment kind (non-destructive — past the
-   reference's destructive filter);
+2. ~~Progressive Blur as a live adjustment kind~~ **landed 2026-10-13**:
+   `progressive-blur` adjustment (from/to 0..250 px, draggable line, radial,
+   inverted) — non-destructive and re-editable, past the reference's
+   destructive filter; one masked-variable-blur port (per-pixel radius from
+   the ramp, 3 box passes over prefix sums) shared by the 8-bit and deep
+   pipelines (deep runs full float, past the reference's 16-bit); the ramp
+   line draws and drags on-canvas with the move tool (solid = sharp end,
+   ringed = blurred end);
 3. Camera Raw depth: HSL 8-color mixer, 3-way color grading, parametric
    curve, per-section reset — and reuse the reference's MIT-licensed
    `CameraRawTables.bin` (763 measured 17³ LUTs, 1.2 MB) so slider-for-

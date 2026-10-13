@@ -89,6 +89,9 @@ export class Tools {
   private multiStart: { x: number; y: number; angle: number } | null = null;
   private multi: MultiTransform | null = null;
   private distort: DistortState | null = null;
+  /** progressive-blur line drag: which endpoint the pointer holds */
+  private pbDrag: 'start' | 'end' | null = null;
+  private pbBefore: string | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -373,6 +376,22 @@ export class Tools {
     const docP = this.viewport.toDoc(screenX, screenY);
 
     if (this.mode === 'move') {
+      // the active progressive-blur adjustment's ramp line is edited in
+      // place: grab an endpoint handle (10 px, like the reference); anything
+      // else falls through to normal layer selection
+      const pbActive = this.doc.activeLayer();
+      if (pbActive?.kind === 'adjustment' && pbActive.adjustment?.type === 'progressive-blur') {
+        const adj = pbActive.adjustment;
+        const cv = this.doc.manifest.canvas;
+        const startS = this.viewport.toScreen(adj.startX ?? cv.width / 2, adj.startY ?? cv.height * 0.35);
+        const endS = this.viewport.toScreen(adj.endX ?? cv.width / 2, adj.endY ?? cv.height);
+        if (Math.hypot(endS.x - screenX, endS.y - screenY) <= 10) this.pbDrag = 'end';
+        else if (Math.hypot(startS.x - screenX, startS.y - screenY) <= 10) this.pbDrag = 'start';
+      }
+      if (this.pbDrag) {
+        this.pbBefore = this.doc.snapshot();
+        return;
+      }
       // dragging inside an active selection floats the selected pixels (PS)
       if (this.selection?.active && this.selection.valueAt(Math.floor(docP.x), Math.floor(docP.y)) >= 128) {
         const layer = this.doc.activeLayer();
@@ -505,6 +524,22 @@ export class Tools {
   }
 
   pointerMove(screenX: number, screenY: number): void {
+    if (this.pbDrag) {
+      const layer = this.doc.activeLayer();
+      const adj = layer?.kind === 'adjustment' && layer.adjustment?.type === 'progressive-blur' ? layer.adjustment : null;
+      if (adj) {
+        const docP = this.viewport.toDoc(screenX, screenY);
+        if (this.pbDrag === 'end') {
+          adj.endX = Math.round(docP.x);
+          adj.endY = Math.round(docP.y);
+        } else {
+          adj.startX = Math.round(docP.x);
+          adj.startY = Math.round(docP.y);
+        }
+        this.doc.recompose();
+      }
+      return;
+    }
     if (this.distort) {
       const docP = this.viewport.toDoc(screenX, screenY);
       this.distort.corners[this.distort.dragIdx] = { x: Math.round(docP.x), y: Math.round(docP.y) };
@@ -595,6 +630,17 @@ export class Tools {
   }
 
   pointerUp(): void {
+    if (this.pbDrag) {
+      const before = this.pbBefore;
+      this.pbDrag = null;
+      this.pbBefore = null;
+      if (before !== null && JSON.stringify(this.doc.manifest) !== before) {
+        this.doc.pushManifestHistory(before, '调整渐进模糊线');
+      } else {
+        this.doc.notify();
+      }
+      return;
+    }
     if (this.float) {
       const f = this.float;
       this.float = null;
@@ -630,7 +676,9 @@ export class Tools {
     else this.drag = { ...d, mode: 'transform', startX: d.startX, startY: d.startY }; // keep 'before' for further handle drags
   }
 
-  /** Transform overlay: floating-selection preview + bounding box + handles. */
+  /** Transform overlay: floating-selection preview + bounding box + handles.
+   *  (Not wired — the live overlay lives in main.ts drawOverlays; the
+   *  progressive-blur ramp line draws there too.) */
   drawOverlay(ctx: CanvasRenderingContext2D): void {
     if (this.float) {
       ctx.save();

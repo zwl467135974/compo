@@ -19,6 +19,7 @@
  */
 import type { Layer, Manifest } from './types.js';
 import { applyAdjustment } from './adjustments.js';
+import { progressiveBlurPlane } from './pblur.js';
 import { applyEffects } from './effects.js';
 import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
 import {
@@ -369,7 +370,12 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
 
   const adj = layer.adjustment;
   const adjusted = new Float32Array(acc); // snapshot
-  if (adj.type === 'exposure') {
+  if (adj.type === 'progressive-blur') {
+    // spatial: the masked variable blur runs on the premultiplied plane
+    // directly — full float precision, no 8-bit probe round-trip (the probe
+    // trick only reconstructs pointwise kernels)
+    progressiveBlurPlane(adjusted, W, H, adj);
+  } else if (adj.type === 'exposure') {
     applyExposureDeep(adjusted, adj.exposure);
   } else {
     const hdr = planeIsHdr(adjusted);
@@ -380,13 +386,18 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
 
   for (let p = 0, q = 0; p < acc.length; p += 4, q++) {
     const s = opacity * (maskLuma ? maskLuma[q] : 1);
+    // alpha follows the adjusted result (blur family redistributes coverage)
+    // exactly as the 8-bit path's putImageData does; pointwise ops never
+    // touch alpha so this is a no-op for them
     if (s >= 1) {
       acc[p] = adjusted[p];
       acc[p + 1] = adjusted[p + 1];
       acc[p + 2] = adjusted[p + 2];
+      acc[p + 3] = adjusted[p + 3];
       continue;
     }
     for (let ch = 0; ch < 3; ch++) acc[p + ch] = acc[p + ch] + (adjusted[p + ch] - acc[p + ch]) * s;
+    acc[p + 3] = acc[p + 3] + (adjusted[p + 3] - acc[p + 3]) * s;
   }
 }
 

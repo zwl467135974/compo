@@ -97,6 +97,7 @@ as the SVG/canvas compositing spec.
 | `color-balance` | `shadow`, `mid`, `highlight` (each [c-r, m-g, y-b]), `preserveLuminosity?` | −100..100 |
 | `gaussian-blur` | `radius` | 0.1..250 document px |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 px |
+| `progressive-blur` | `from`, `to`, `startX?`, `startY?`, `endX?`, `endY?`, `radial?`, `inverted?` | blur px 0..250 at the ramp line's start/end; the line defaults to 35%-down → foot of the canvas and is dragged on-canvas in the editor; `radial` ramps outwards from the start to the circle through the end |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400; seeded = stable |
 | `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 cell px; seeded |
 | `vignette` | `amount`, `feather` | 0..1 strength, 0..1 falloff |

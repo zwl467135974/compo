@@ -182,6 +182,14 @@ export type Adjustment =
     }
   | { type: 'gaussian-blur'; radius: number } // 0.1..250 document px
   | { type: 'motion-blur'; angle: number; distance: number } // -90..90 deg, 1..2000 px
+  | {
+      type: 'progressive-blur';
+      from: number; // blur px at the line's start, 0..250
+      to: number; // blur px at the end and past it, 0..250
+      startX?: number; startY?: number; endX?: number; endY?: number; // the ramp line, document px; default 35% down → foot of the canvas
+      radial?: boolean; // ramp outwards from the start to the circle through the end
+      inverted?: boolean; // From and To the other way round
+    }
   | { type: 'add-noise'; amount: number; gaussian?: boolean; monochromatic?: boolean; seed?: number } // 0.1..400
   | { type: 'grain'; amount: number; size: number; seed?: number } // amount 0..400, size 1..10 cell px
   | { type: 'vignette'; amount: number; feather: number } // amount 0..1 strength, feather 0..1

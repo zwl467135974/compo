@@ -149,6 +149,20 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'progressive-blur': {
+      for (const k of ['from', 'to'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 250) {
+          issues.push(`${label}: progressive-blur.${k} must be in [0, 250]`);
+        }
+      }
+      for (const k of ['startX', 'startY', 'endX', 'endY'] as const) {
+        if (a[k] !== undefined && !isFiniteNumber(a[k])) issues.push(`${label}: progressive-blur.${k} must be a finite number (document px)`);
+      }
+      for (const k of ['radial', 'inverted'] as const) {
+        if (a[k] !== undefined && typeof a[k] !== 'boolean') issues.push(`${label}: progressive-blur.${k} must be boolean`);
+      }
+      break;
+    }
     case 'motion-blur': {
       if (!isFiniteNumber(a.angle) || Math.abs(a.angle as number) > 90) issues.push(`${label}: motion-blur.angle must be in [-90, 90]`);
       if (!isFiniteNumber(a.distance) || (a.distance as number) < 1 || (a.distance as number) > 2000) {

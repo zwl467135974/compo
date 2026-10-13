@@ -98,6 +98,7 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `color-balance` | `shadow`, `mid`, `highlight`（各 [c-r, m-g, y-b]）、`preserveLuminosity?` | −100..100 |
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
+| `progressive-blur` | `from`、`to`、`startX?`、`startY?`、`endX?`、`endY?`、`radial?`、`inverted?` | 渐变线起点/终点的模糊像素 0..250；线默认从画布 35% 高度到画底，编辑器里在画布上直接拖动；`radial` 从起点向外圈渐变到过终点的圆 |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400；有种子即稳定 |
 | `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 单元像素；有种子 |
 | `vignette` | `amount`, `feather` | 0..1 强度，0..1 衰减 |
