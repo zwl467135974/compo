@@ -165,9 +165,9 @@ function wireCanvas(): void {
       textTool.open(p.x, p.y, null);
       return;
     }
-    if ((paint.tool === 'clone' || paint.tool === 'heal') && e.button === 0) {
+    if ((paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
-      cloneTools.tool = paint.tool === 'heal' ? 'heal' : 'clone';
+      cloneTools.tool = paint.tool === 'heal' ? 'heal' : paint.tool === 'spot-heal' ? 'spot-heal' : 'clone';
       cloneTools.pointerDown(p.x, p.y, e.altKey, doc.activeLayerId);
       renderChrome();
       return;
@@ -193,7 +193,7 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
-    if (paint.tool === 'clone' || paint.tool === 'heal') {
+    if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         cloneTools.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
@@ -217,7 +217,7 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
-    if (paint.tool === 'clone' || paint.tool === 'heal') {
+    if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       cloneTools.pointerUp();
       renderChrome();
       return;
@@ -310,7 +310,7 @@ function drawOverlays(): void {
     }
 
     // brush cursor circle (paint-family tools)
-    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge' || ov.tool === 'warp')) {
+    if (ov.cursor && (ov.tool === 'brush' || ov.tool === 'eraser' || ov.tool === 'blur' || ov.tool === 'smudge' || ov.tool === 'warp' || ov.tool === 'spot-heal')) {
       const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.beginPath();
@@ -320,6 +320,17 @@ function drawOverlays(): void {
       ctx.beginPath();
       ctx.arc(c.x, c.y, (ov.brushSize * viewport.zoom) / 2 + 1, 0, Math.PI * 2);
       ctx.stroke();
+    }
+
+    // a live spot-heal stroke shows its region (PS's darkened smear)
+    if (cloneTools?.spotPreview) {
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      for (const d of cloneTools.spotPreview) {
+        const c = viewport.toScreen(d.x, d.y);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, d.r * viewport.zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // progressive-blur ramp line of the active adjustment (move tool):
@@ -1232,6 +1243,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
+    { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
     { label: '液化（向前变形笔刷）', run: () => actions.setPixelTool('warp') },
     { label: '旋转视图 (R 拖动 · Esc 复位)', run: () => actions.setPixelTool('rotate-view') },
     { label: '视图旋转复位', run: actions.rotateViewReset },
@@ -1492,6 +1504,7 @@ async function boot(): Promise<void> {
         case 'toolType': return (actionsRef!.setPixelTool('type'), true);
         case 'toolClone': return (actionsRef!.setPixelTool('clone'), true);
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
+        case 'toolSpotHeal': return (actionsRef!.setPixelTool('spot-heal'), true);
         case 'colorsDefault': return (actionsRef!.defaultColors(), true);
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);

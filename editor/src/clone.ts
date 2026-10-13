@@ -1,13 +1,17 @@
 /**
- * Clone stamp (S) and spot healing (J) — stamp-based tools over the tile
- * store. Clone: Alt-click sets the source offset; strokes stamp SOURCE pixels
- * (aligned) into the active layer through the density engine's coverage
- * model — each stamp writes the sampled color, so soft edges and opacity
- * caps keep working. Healing: same stamps, but the sampled neighborhood's
- * low-frequency luma is replaced by the destination's (a classic patch-based
- * approximation: stamp source, then blend luma toward surroundings).
+ * Clone stamp (S), spot healing (J) and content-aware spot healing
+ * (Shift+J) — stamp-based tools over the tile store. Clone: Alt-click sets
+ * the source offset; strokes stamp SOURCE pixels (aligned) into the active
+ * layer through the density engine's coverage model — each stamp writes the
+ * sampled color, so soft edges and opacity caps keep working. Healing: same
+ * stamps, but the sampled neighborhood's low-frequency luma is replaced by
+ * the destination's. Spot healing: sourceless — the stroke's dab region is
+ * content-aware-filled from the surrounding texture on release (the shared
+ * multi-scale PatchMatch), blended back through the dabs' feathered
+ * coverage.
  */
 import { TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
+import { patchFill } from './patchfill.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
@@ -19,12 +23,22 @@ interface CloneStroke {
   touched: Set<string>;
 }
 
+/** A spot-heal dab, in layer-local px (r already scaled). */
+interface SpotDab {
+  x: number;
+  y: number;
+  r: number;
+  a: number;
+}
+
 export class CloneTools {
-  tool: 'clone' | 'heal' = 'clone';
+  tool: 'clone' | 'heal' | 'spot-heal' = 'clone';
   /** aligned source offset (source = dest + offset); null until Alt-click */
   private offset: { dx: number; dy: number } | null = null;
   private active: CloneStroke | null = null;
   private lastDoc: { x: number; y: number } | null = null;
+  /** a live spot-heal stroke: dabs accumulate until pointer-up fills */
+  private spot: { layerId: string; dabs: SpotDab[]; preview: Array<{ x: number; y: number; r: number }>; last: { x: number; y: number } | null; lastDoc?: { x: number; y: number } } | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -37,10 +51,29 @@ export class CloneTools {
     return this.offset !== null;
   }
 
+  /** The live spot-heal stroke's dabs (layer-local), for the canvas overlay. */
+  get spotPreview(): Array<{ x: number; y: number; r: number }> | null {
+    return this.spot?.preview ?? null;
+  }
+
   pointerDown(docX: number, docY: number, altKey: boolean, layerId: string | null): boolean {
     if (!layerId) return false;
     const store = this.doc.getRaster(layerId);
     if (!store) return false;
+    if (this.tool === 'spot-heal') {
+      // sourceless: collect the stroke, content-aware fill on release
+      const local = this.doc.docToLocal(layerId, docX, docY);
+      if (!local) return false;
+      this.spot = {
+        layerId,
+        dabs: [],
+        preview: [],
+        last: { x: local.x, y: local.y },
+        lastDoc: { x: docX, y: docY },
+      };
+      this.addSpotDab(local.x, local.y, local.scale, 1, { x: docX, y: docY }, 1);
+      return true;
+    }
     if (altKey || !this.offset) {
       this.offset = null; // sampling mode until next stroke
       this.sampleAt = { x: docX, y: docY };
@@ -59,7 +92,35 @@ export class CloneTools {
 
   private sampleAt: { x: number; y: number } | null = null;
 
+  private addSpotDab(lx: number, ly: number, scale: number, pressure: number, doc?: { x: number; y: number }, docScale = 1): void {
+    if (!this.spot) return;
+    const r = (this.state.size / 2) * scale;
+    const a = Math.max(0.05, Math.min(1, pressure * Math.max(0.05, this.state.opacity)));
+    this.spot.dabs.push({ x: lx, y: ly, r, a });
+    if (doc) this.spot.preview.push({ x: doc.x, y: doc.y, r: r / (docScale || 1) });
+  }
+
   pointerMove(docX: number, docY: number, pressure = 1): void {
+    if (this.spot) {
+      const local = this.doc.docToLocal(this.spot.layerId, docX, docY);
+      if (local) {
+        const from = this.spot.last ?? { x: local.x, y: local.y };
+        const dist = Math.hypot(local.x - from.x, local.y - from.y);
+        const spacing = Math.max(1, this.state.size * 0.15 * local.scale);
+        const steps = Math.max(1, Math.ceil(dist / spacing));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          this.addSpotDab(
+            from.x + (local.x - from.x) * t, from.y + (local.y - from.y) * t, local.scale, pressure,
+            { x: docX + (docX - (this.spot.lastDoc?.x ?? docX)) * (t - 1), y: docY + (docY - (this.spot.lastDoc?.y ?? docY)) * (t - 1) },
+            local.scale,
+          );
+        }
+        this.spot.last = { x: local.x, y: local.y };
+        this.spot.lastDoc = { x: docX, y: docY };
+      }
+      return;
+    }
     if (!this.active || !this.offset) return;
     const store = this.doc.getRaster(this.active.layerId);
     if (!store) return;
@@ -147,6 +208,10 @@ export class CloneTools {
   }
 
   pointerUp(): void {
+    if (this.spot) {
+      this.finishSpotHeal();
+      return;
+    }
     if (!this.active) return;
     const { layerId, before, display, touched } = this.active;
     const store = this.doc.getRaster(layerId);
@@ -167,9 +232,106 @@ export class CloneTools {
   }
 
   cancel(): void {
+    if (this.spot) {
+      this.spot = null;
+      return;
+    }
     if (!this.active) return;
     this.doc.endStrokeVisual(this.active.layerId, 'pixels');
     this.active = null;
     this.lastDoc = null;
+  }
+
+  /** The spot-heal commit: coverage from the dabs, PatchMatch fill of the
+   *  covered region from the surrounding texture, blended back feathered. */
+  private finishSpotHeal(): void {
+    const stroke = this.spot;
+    this.spot = null;
+    if (!stroke || stroke.dabs.length === 0) return;
+    const store = this.doc.getRaster(stroke.layerId);
+    if (!store) return;
+    const W = store.width;
+    const H = store.height;
+    // stroke bounds in layer px
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const d of stroke.dabs) {
+      x0 = Math.min(x0, d.x - d.r);
+      y0 = Math.min(y0, d.y - d.r);
+      x1 = Math.max(x1, d.x + d.r);
+      y1 = Math.max(y1, d.y + d.r);
+    }
+    x0 = Math.max(0, Math.floor(x0) - 2);
+    y0 = Math.max(0, Math.floor(y0) - 2);
+    x1 = Math.min(W, Math.ceil(x1) + 2);
+    y1 = Math.min(H, Math.ceil(y1) + 2);
+    if (x1 <= x0 || y1 <= y0) return;
+    const bw = x1 - x0;
+    const bh = y1 - y0;
+
+    // feathered coverage (max over dabs) + the fill hole (its solid core)
+    const cov = new Float32Array(bw * bh);
+    const hardness = this.state.hardness;
+    for (const d of stroke.dabs) {
+      const core = hardness * d.r;
+      const rx0 = Math.max(0, Math.floor(d.x - d.r - x0));
+      const rx1 = Math.min(bw, Math.ceil(d.x + d.r - x0));
+      const ry0 = Math.max(0, Math.floor(d.y - d.r - y0));
+      const ry1 = Math.min(bh, Math.ceil(d.y + d.r - y0));
+      for (let py = ry0; py < ry1; py++) {
+        for (let px = rx0; px < rx1; px++) {
+          const dist = Math.hypot(px + x0 + 0.5 - d.x, py + y0 + 0.5 - d.y);
+          if (dist >= d.r) continue;
+          const f = dist <= core ? 1 : 1 - (dist - core) / Math.max(d.r - core, 0.5);
+          const a = f * d.a;
+          const i = py * bw + px;
+          if (a > cov[i]) cov[i] = a;
+        }
+      }
+    }
+
+    // full-layer buffer: fill the hole, keep the original for blending
+    const buf = new Uint8ClampedArray(W * H * 4);
+    store.exportTo(buf, W);
+    const orig = new Uint8ClampedArray(buf);
+    const hole = new Uint8Array(W * H);
+    let any = false;
+    for (let py = 0; py < bh; py++) {
+      for (let px = 0; px < bw; px++) {
+        if (cov[py * bw + px] > 0.4) {
+          hole[(py + y0) * W + (px + x0)] = 255;
+          any = true;
+        }
+      }
+    }
+    if (!any) return;
+    if (!patchFill(buf, W, H, hole)) return;
+
+    // write the filled pixels back through the feathered coverage
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const touched: string[] = [];
+    for (const [tx, ty] of tileCoordsFor(x0, y0, x1, y1)) {
+      if (tx < 0 || ty < 0 || tx * TILE >= W || ty * TILE >= H) continue;
+      const key = tileKey(tx, ty);
+      before.set(key, store.peek(tx, ty)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
+      const dest = store.peek(tx, ty)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4);
+      for (let py = Math.max(0, y0 - ty * TILE); py < Math.min(TILE, y1 - ty * TILE); py++) {
+        for (let px = Math.max(0, x0 - tx * TILE); px < Math.min(TILE, x1 - tx * TILE); px++) {
+          const w = cov[(py + ty * TILE - y0) * bw + (px + tx * TILE - x0)];
+          if (w <= 0.004) continue;
+          const i = ((py + ty * TILE) * W + (px + tx * TILE)) * 4;
+          const di = (py * TILE + px) * 4;
+          for (let c = 0; c < 4; c++) {
+            dest[di + c] = orig[i + c] + (buf[i + c] - orig[i + c]) * w;
+          }
+        }
+      }
+      store.tiles.set(key, dest);
+      after.set(key, dest);
+      touched.push(key);
+    }
+    if (touched.length) {
+      this.doc.pushPaintHistory(stroke.layerId, '斑点修复', before, after, touched);
+    }
   }
 }

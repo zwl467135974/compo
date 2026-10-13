@@ -517,8 +517,13 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    closed (grading wheels use the measured blending-block tables with our
    reading of the interpolation; PS-exactness there is unverified against
    the app, noted below);
-4. spot healing brush (content-aware mode first; the reference has 3
-   modes);
+4. ~~spot healing brush~~ **landed 2026-10-13** (content-aware mode):
+   Shift+J — sourceless; the stroke's dab region is content-aware filled
+   on release through the shared multi-scale PatchMatch and blended back
+   through feathered coverage (live darkened-smear preview, one undo
+   step). The clone-based heal (J) stays as the second mode; the
+   reference's third (proximity-match) can slot into the same stroke
+   shape later;
 5. **CMYK as its own project** (gap #8): ICC transform core + bundled
    public profiles + proof LUT + CMYK export + `probe --cmyk` — on
    Windows this is a place we can genuinely lead (Compositor has no
