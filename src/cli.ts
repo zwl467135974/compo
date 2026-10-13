@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
@@ -30,9 +30,12 @@ function usage(): never {
 
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
-  compo render <dir> [-o out.png]            composite to PNG (default: <dir>/../out.png)
-  compo probe <dir> --at x,y [--at ...] [--region x,y,w,h ...]
+  compo render <dir> [-o out] [--depth 16] [--exr]
+                                             composite (8-bit PNG default; --depth 16 = PNG-16,
+                                             --exr = linear half-float EXR, HDR preserved)
+  compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep]
                                              exact pixels / region stats of the render
+                                             (--deep: float composite, 0..1, HDR > 1)
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
   compo cut-subject <dir> [--layer id]       ML subject matte → layer mask (bundled u2netp)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
@@ -70,8 +73,13 @@ try {
     case 'render': {
       const p = loadProject(rest[0] ?? usage());
       const oIdx = rest.indexOf('-o');
-      const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', 'out.png');
-      const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p) : await renderProjectPng(p);
+      const deep16 = rest.includes('--depth') && rest[rest.indexOf('--depth') + 1] === '16';
+      const asExr = rest.includes('--exr');
+      const defaultName = asExr ? 'out.exr' : deep16 ? 'out-16.png' : 'out.png';
+      const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
+      const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
+        : asExr ? await renderProjectExr(p)
+        : await renderProjectPng(p, deep16 ? 16 : 8);
       writeFileSync(out, bytes);
       console.log(`${out} (${bytes.byteLength} bytes)`);
       break;
@@ -89,7 +97,7 @@ try {
           regions.push({ x, y, w, h });
         }
       }
-      const result = await probeProject(dir, { points, regions });
+      const result = await probeProject(dir, { points, regions, deep: rest.includes('--deep') });
       console.log(JSON.stringify(result, null, 2));
       break;
     }

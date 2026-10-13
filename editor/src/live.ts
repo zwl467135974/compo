@@ -6,6 +6,8 @@
  * cone. Paint strokes surface their tile canvas through a live asset view.
  */
 import { TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { composeDeep, type DeepAsset } from '../../src/deepcompose.js';
+import { ditherQuantize, takePainted } from '../../src/deepcore.js';
 import { TILE, type RasterStore } from '../../src/paint/tiles.js';
 import type { Manifest } from '../../src/types.js';
 
@@ -52,6 +54,8 @@ export class LiveCompositor {
       manifest: Manifest;
       assets: Map<string, DrawableImage>;
       painted: Map<string, PaintedLayer>;
+      deepAssets: Map<string, DeepAsset>;
+      deepBases: Map<string, Uint8ClampedArray>;
     },
   ) {}
 
@@ -100,18 +104,18 @@ export class LiveCompositor {
       acc.height = H;
       this.rendererManifest = null;
     }
-    if (!this.renderer || this.rendererManifest !== manifest) {
-      const resolve = (): Map<string, string> => {
-        const map = new Map<string, string>();
-        for (const layer of manifest.layers) {
-          if (painted.has(layer.id) || maskLayers.has(layer.id)) {
-            if (layer.imageFile) map.set(layer.imageFile, layer.id);
-            if (layer.mask) map.set(layer.mask.file, layer.id);
-          }
+    const resolve = (): Map<string, string> => {
+      const map = new Map<string, string>();
+      for (const layer of manifest.layers) {
+        if (painted.has(layer.id) || maskLayers.has(layer.id)) {
+          if (layer.imageFile) map.set(layer.imageFile, layer.id);
+          if (layer.mask) map.set(layer.mask.file, layer.id);
         }
-        return map;
-      };
-      const view = new PaintedAssetView(assets, resolve, () => painted, () => maskLayers, this.isMaskFile());
+      }
+      return map;
+    };
+    const view = new PaintedAssetView(assets, resolve, () => painted, () => maskLayers, this.isMaskFile());
+    if (!this.renderer || this.rendererManifest !== manifest) {
       this.renderer = new TreeRenderer(manifest, view, this.platform);
       this.rendererManifest = manifest;
     }
@@ -120,7 +124,49 @@ export class LiveCompositor {
     for (const [, p] of maskLayers) this.syncPaintedCanvas(p, W, H);
     const actx = acc.getContext('2d')!;
     actx.clearRect(0, 0, W, H);
+    if (state.deepAssets.size > 0) {
+      this.renderDeep(actx, manifest, view, W, H);
+      return;
+    }
     this.renderer.renderTo(actx as never);
+  }
+
+  /** The session's deep assets with painted strokes merged in (8-bit
+   *  patches over the float base) — the input both the live deep render and
+   *  the editor's deep export read. */
+  effectiveDeepAssets(): Map<string, DeepAsset> {
+    const state = this.getState();
+    const { manifest, painted, deepAssets, deepBases } = state;
+    const effective = new Map(deepAssets);
+    for (const [layerId, p] of painted) {
+      const layer = manifest.layers.find((l) => l.id === layerId);
+      const file = layer?.imageFile;
+      const base = file ? deepAssets.get(file) : undefined;
+      const base8 = file ? deepBases.get(file) : undefined;
+      if (!file || !base || !base8 || p.store.width !== base.width || p.store.height !== base.height) continue;
+      const raster = new Uint8ClampedArray(p.store.width * p.store.height * 4);
+      p.store.exportTo(raster, p.store.width);
+      const merged = new Float32Array(base.rgba);
+      takePainted(merged, raster, base8);
+      effective.set(file, { width: base.width, height: base.height, rgba: merged });
+    }
+    return effective;
+  }
+
+  /** Deep documents composite through the shared float walk (identical to
+   *  composeDeep in Node by construction) and land on the canvas through the
+   *  dithered quantizer. */
+  private renderDeep(
+    actx: CanvasRenderingContext2D,
+    manifest: Manifest,
+    view: Map<string, DrawableImage>,
+    W: number,
+    H: number,
+  ): void {
+    const plane = composeDeep(manifest, view, this.effectiveDeepAssets(), this.platform);
+    const id = actx.createImageData(W, H);
+    id.data.set(ditherQuantize(plane, W, H));
+    actx.putImageData(id, 0, 0);
   }
 
   private maskLayersProvider: () => Map<string, PaintedLayer> = () => new Map();

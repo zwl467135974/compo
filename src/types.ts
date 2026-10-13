@@ -262,8 +262,11 @@ export interface Guide {
 
 export interface Manifest {
   format: typeof FORMAT_ID;
-  /** 1 = legacy (no groups/clipping/effects), 2 = current. Both readable. */
-  version: 1 | 2 | 3 | 4;
+  /** 1 = legacy (no groups/clipping/effects), 2 = groups/effects,
+   *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
+   *  layer images — detected from the files themselves, not manifest
+   *  fields). All readable; writers bump on first use of a feature. */
+  version: 1 | 2 | 3 | 4 | 5;
   canvas: { width: number; height: number };
   /** Bottom-to-top render order. */
   layers: Layer[];

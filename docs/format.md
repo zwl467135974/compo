@@ -2,9 +2,10 @@
 
 [English](format.md) | [中文](format.zh-CN.md)
 
-Versions 1–4. v2 adds groups, clipping masks and layer effects; v3 adds folder
-masks (all optional fields); v1 documents remain readable and older readers
-reject newer versions loudly.
+Versions 1–5. v2 adds groups, clipping masks and layer effects; v3 adds folder
+masks; v5 adds deep pixels (16-bit PNG / EXR layer images) — all optional
+fields. v1 documents remain readable and older readers reject newer versions
+loudly.
 
 A `.compo` project is a **directory**:
 
@@ -12,8 +13,9 @@ A `.compo` project is a **directory**:
 scene.compo/
   manifest.json          ← the whole document (layers, order, settings)
   images/
-    <layerId>.png        ← layer pixels (straight RGBA8)
-    <layerId>.mask.png   ← optional raster masks (grayscale)
+    <layerId>.png        ← layer pixels (straight RGBA8 — or RGBA16: deep)
+    <layerId>.exr        ← HDR layer pixels (linear-light half-float, v5)
+    <layerId>.mask.png   ← optional raster masks (grayscale, always 8-bit)
 ```
 
 Everything except pixels lives in the manifest. Agents edit the manifest;
@@ -195,7 +197,9 @@ Adjustments remap color only — **alpha is never touched**. With
 `opacity < 1` the result mixes with the source:
 `out = src + (adjusted − src) · strength`.
 
-**Color space.** sRGB throughout, straight (non-premultiplied) RGBA8.
+**Color space.** sRGB throughout, straight (non-premultiplied) RGBA8 — or,
+when the document carries deep pixels (below), float planes where the same
+sRGB encoding simply continues past 1.0 (extended sRGB, HDR highlights).
 
 ### Version 4 — live masks
 
@@ -216,6 +220,51 @@ rejected loudly).
 - **Op surface.** `{ op: "setMaskSource", id, sourceLayerId: "…" | null }`
   links or clears; unknown sources, self-references and cycles throw, and the
   batch stays atomic.
+
+### Version 5 — deep color (16-bit / HDR pixels)
+
+The PNG's own bit depth (or the `.exr` extension) says which kind of layer it
+is — no manifest field changes. Deep files require `version: 5`; ops that
+bring deep pixels in bump the version automatically, and a v4 document
+referencing one is rejected loudly (a v4 reader would silently drop it to 8
+bits).
+
+- **16-bit PNG** (`images/<id>.png`, RGBA16): a deep layer. sRGB-encoded,
+  values 0..65535 per sample.
+- **EXR** (`images/<id>.exr`): an HDR layer. Linear-light half-float RGBA
+  (EXR's own convention); the loader encodes to extended sRGB for the float
+  pipeline, so values above 1.0 survive as HDR highlights.
+- **Camera RAW imports develop at 16 bits** (LibRaw `-4`) — the latitude
+  stays for later Levels/Curves/Camera Raw instead of baking 8-bit banding
+  in at import. HEIF stays 8-bit.
+- **Masks are always 8-bit grayscale PNG**, deep or not.
+
+**Rendering.** A document with any deep layer composites through the shared
+float pipeline (pure TypeScript, identical in Node and the editor): the same
+tree walk as 8-bit documents (groups, clipping, live masks, effects), with
+all 24 blend modes per-pixel in float and Catmull-Rom resampling for
+transforms. Adjustment layers over deep data:
+
+- run at ~16-bit precision through the probe trick — the 8-bit kernel is
+  evaluated on shifted probes (a dithered base plus steps 0/1/2/4) and the
+  result reconstructed by line fit, with a bend fallback where the op is not
+  straight (steep curves);
+- `exposure` is exact on HDR: linear-light · 2^stops through the mirrored
+  extended-sRGB curve, so highlights above white scale in proportion and are
+  never clipped to it;
+- other tonal ops on HDR planes run normalize → op → restore (per-pixel
+  brightest-channel scale), preserving >1 ratios through 0..1-bound kernels;
+- layer effects render on the dithered 8-bit copy and come back as float
+  (effects pass through 8 bits on the way).
+
+**Output.** 8-bit output (default render, JPEG/PDF) lands through a
+deterministic triangular-noise dither — a deep band quantizes onto scattered
+single-step values instead of visible steps. `compo render --depth 16`
+writes a 16-bit PNG (HDR clips to white); `--exr` writes linear half-float
+EXR with HDR preserved; the editor's export dialog offers both on deep
+documents. `compo probe --deep` / MCP `compo_probe { deep: true }` read the
+float composite directly — 0..1 values with HDR above 1, five-decimal
+precision.
 
 ### Limits
 
@@ -253,6 +302,12 @@ rejected loudly).
 | `clearMask { id }` | drop the mask |
 | `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
 | `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
+
+`imageSource` / `source` accept 16-bit PNGs and EXR files verbatim (a full
+decode validates them before anything is written; the project bumps to
+version 5). A `replaceImage` whose source changes the container (`.png` →
+`.exr` or the reverse) keeps the file stem, repoints every layer sharing
+the old asset, and drops the old file.
 
 `fill` synthesizes PNGs procedurally — a `background` hex color plus
 `rect`/`ellipse` shapes (hex colors) — so masks and solid washes need no

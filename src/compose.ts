@@ -141,8 +141,10 @@ function lumaPlane(data: Uint8ClampedArray): Uint8ClampedArray {
 /** Draws a source onto ctx using the layer's document-space transform.
  *  Smoothing is enabled only when the draw actually resamples (scale/rotate);
  *  filtered identity copies diverge across Canvas2D implementations — Skia's
- *  high-quality kernel bleeds a row where Chromium copies exactly. */
-function drawWithTransform(
+ *  high-quality kernel bleeds a row where Chromium copies exactly.
+ *  Exported for the deep compositor, which reuses the placement math for
+ *  8-bit assets (masks, patterns, effect inputs). */
+export function drawWithTransform(
   ctx: Ctx2D,
   source: DrawableImage,
   layer: Layer,

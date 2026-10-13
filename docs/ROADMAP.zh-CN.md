@@ -246,9 +246,18 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
 1. **深色深与 HDR**——Compositor 在 8 位文档里保 16 位"deep layer"
    （懂的算子传播深数据、不懂的静默落回 8 位），外加 HDR float16
    扩展 sRGB 图层与 EXR 导出，RAW 显影时带抖动的 8 位量化（不出
-   条带）。我们全管线 8 位；重曲线/曝光会条带。格式 v5 + 引擎
-   float 管线——值得单独立项（2026-10-13 已拍板立项，排在中小项
-   收尾之后最后做）。
+   条带）。**已于 2026-10-13 作为格式 v5 落地**：16-bit PNG / EXR
+   图层图像（文件自身深度/扩展名标明种类——v4 读取器大声拒绝）、
+   深文档走共享纯 TS float 管线（Node 与编辑器按构造一致，浏览器↔CLI
+   0-diff 实测）、深数据上的调整层走移植的探针法（8-bit 内核跑出约
+   16-bit 精度）、HDR 上精确线性光曝光（镜像扩展 sRGB）、其他色调 op
+   走 normalize→op→restore、一切 8-bit 输出经确定性三角噪声抖动、
+   RAW 按 16-bit 显影（LibRaw `-4`）、`render --depth 16` / `--exr`、
+   `probe --deep`、编辑器导出对话框深度选项，以及手写双目标编解码器
+   （PNG-16，EXR 读 NONE/RLE/ZIPS/ZIP + 写 ZIPS half——与独立 Python
+   实现双向交叉验证）。已知边界：图层效果仍在途中经过 8 位（参考实现
+   亦然），EXR 的 PIZ/PXR/B44 变体大声拒绝，tiled/multipart EXR 不在
+   范围内。
 2. **GPU/吞吐架构**——其渲染路径是 Metal（GPUCanvas、MetalWarp、
    MetalLayerEffects、MetalBrushCoverage），配分块图层渲染、降采样
    缓存、效果预览缓存。我们是 canvas2d / Skia CPU。差距显现在特大
@@ -330,13 +339,12 @@ agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）
 零依赖 PSB 读取器；位级等价闭环（浏览器↔CLI 0 差异作为常设门槛）。
 
 **追赶顺序（2026-10-13 拍板）**：2026-10 的顺序（GuidedMatte →
-PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成。接下来：
-深色深独立项目（其余中小项——光学余项、自动 Upright、PSD 矢量蒙版+填充、
-小项打包、Node 与编辑器侧 ML 抠图、图案叠加效果（10/10）——均已于
-2026-10-13 落地）。**深色深已拍板单独立项、最后做**（格式 v5 + float 管线，
-顺带解锁 EXR/16-bit PNG 导出）。
-GPU 维持按需、仅作可选加速——CPU 基线是硬底线；**ML 已拍板上马**——
-按差距 #3 的决定内置分割模型，插在深色深之前。
+PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成；中小项轨道
+（光学余项、自动 Upright、PSD 矢量蒙版+填充、小项打包、Node 与编辑器侧
+ML 抠图、图案叠加效果（10/10））均已于 2026-10-13 落地。**深色深已于
+2026-10-13 作为独立项目落地**（见差距 #1）——追赶顺序至此全链路完成。
+GPU 维持按需、仅作可选加速——CPU 基线是硬底线；ML 已拍板上马并内置
+（u2netp，见差距 #3 的决定注记）。
 
 ## 关于体量，说实话
 

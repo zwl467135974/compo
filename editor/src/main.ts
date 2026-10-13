@@ -958,9 +958,10 @@ async function openExportDialog(): Promise<void> {
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');
   box.className = 'dialog';
+  const deepDoc = doc.deepAssets.size > 0;
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option></select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
       <p id="exp-size" class="hint"></p>
@@ -972,6 +973,7 @@ async function openExportDialog(): Promise<void> {
   const sizeOut = box.querySelector('#exp-size') as HTMLElement;
   const dpiInput = box.querySelector('#exp-dpi') as HTMLInputElement;
   let pendingPdf: string | null = null;
+  let pendingDeep: { bytes: Uint8Array; ext: string } | null = null;
   const renderPreview = (): string => {
     const jpeg = format.value === 'jpeg';
     (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg ? 'flex' : 'none';
@@ -987,6 +989,17 @@ async function openExportDialog(): Promise<void> {
       });
       return pendingPdf ?? '';
     }
+    if (format.value === 'png16' || format.value === 'exr') {
+      // deep formats come from the float composite (async encode)
+      pendingDeep = null;
+      sizeOut.textContent = '编码中…';
+      void doc.exportDeep(format.value).then((out) => {
+        if (!out) return;
+        pendingDeep = out;
+        sizeOut.textContent = `约 ${(out.bytes.length / 1024).toFixed(0)} KB`;
+      });
+      return '';
+    }
     const url = doc.composite!.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
     sizeOut.textContent = `约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
     return url;
@@ -998,6 +1011,17 @@ async function openExportDialog(): Promise<void> {
     current = renderPreview();
   });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    if (format.value === 'png16' || format.value === 'exr') {
+      if (pendingDeep) {
+        const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + (format.value === 'exr' ? '.exr' : '-16.png');
+        let s = '';
+        const b = pendingDeep.bytes;
+        for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        void backend.exportFile(name, `data:application/octet-stream;base64,${btoa(s)}`);
+      }
+      wrap.remove();
+      return;
+    }
     const ext = format.value === 'jpeg' ? '.jpg' : format.value === 'pdf' ? '.pdf' : '.png';
     const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + ext;
     let payload = format.value === 'pdf' ? (pendingPdf ?? current) : current;

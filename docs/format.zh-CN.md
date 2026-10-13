@@ -2,8 +2,9 @@
 
 [English](format.md) | 中文
 
-版本 1–4。v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版（全部为可选
-字段）；v1 文档仍然可读，旧读取器对新版本大声拒绝。
+版本 1–5。v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
+v5 新增深色深像素（16-bit PNG / EXR 图层图像）——全部为可选字段。v1 文档仍然
+可读，旧读取器对新版本大声拒绝。
 
 一个 `.compo` 项目是一个**目录**：
 
@@ -11,8 +12,9 @@
 scene.compo/
   manifest.json          ← 整个文档（图层、顺序、设置）
   images/
-    <layerId>.png        ← 图层像素（直通 RGBA8）
-    <layerId>.mask.png   ← 可选的光栅蒙版（灰度）
+    <layerId>.png        ← 图层像素（直通 RGBA8——或 RGBA16：深层）
+    <layerId>.exr        ← HDR 图层像素（线性光半浮点，v5）
+    <layerId>.mask.png   ← 可选的光栅蒙版（灰度，恒为 8-bit）
 ```
 
 除像素外的一切都住在 manifest 里。Agent 编辑 manifest；像素以 PNG 文件形式
@@ -180,7 +182,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   opacity），蒙版缩放该面的 alpha，然后组的 `opacity` 作用于整体。无蒙版
   的组保持直通——100% 不透明度的组仍与未分组逐位一致。
 
-**色彩空间。** 全程 sRGB，直通（非预乘）RGBA8。
+**色彩空间。** 全程 sRGB，直通（非预乘）RGBA8——当文档携带深色深像素
+（见下）时为 float 平面，同一 sRGB 编码简单地延续到 1.0 之外（扩展 sRGB，
+HDR 高光）。
 
 ### 版本 4 —— 活蒙版
 
@@ -196,6 +200,40 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   即时生效。组图层不可携带；源必须是像素图层（不能是调整层）。
 - **Op 接口。** `{ op: "setMaskSource", id, sourceLayerId: "…" | null }`
   建链或清除；未知源、自引用与环会抛错，批次保持原子。
+
+### 版本 5 —— 深色深（16-bit / HDR 像素）
+
+PNG 自身的位深（或 `.exr` 扩展名）标明图层的种类——manifest 字段不变。
+深文件要求 `version: 5`；引入深像素的 ops 自动升级版本，引用深文件的 v4
+文档会被大声拒绝（v4 读取器会悄悄把它降到 8-bit）。
+
+- **16-bit PNG**（`images/<id>.png`，RGBA16）：深层。sRGB 编码，每样本
+  0..65535。
+- **EXR**（`images/<id>.exr`）：HDR 层。线性光半浮点 RGBA（EXR 自身的
+  约定）；加载器为 float 管线编码为扩展 sRGB，1.0 以上的值作为 HDR 高光
+  存活。
+- **相机 RAW 导入按 16-bit 显影**（LibRaw `-4`）——宽容度留给之后的
+  色阶/曲线/Camera Raw，而不是在导入时烤进 8-bit 色带。HEIF 保持 8-bit。
+- **蒙版恒为 8-bit 灰度 PNG**，与深层无关。
+
+**渲染。** 携带任意深图层的文档经共享 float 管线合成（纯 TypeScript，
+Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组、剪贴、活蒙版、
+效果），全部 24 种混合模式为逐像素 float，变换用 Catmull-Rom 重采样。
+深数据上的调整层：
+
+- 以约 16-bit 精度经探针法运行——8-bit 内核在移位探针上（抖动基底加
+  0/1/2/4 步）求值后按直线拟合重建，非线性处（陡峭曲线）回退到折线；
+- `exposure` 在 HDR 上是精确的：线性光 · 2^档位，经镜像扩展 sRGB 曲线，
+  白以上的高光按比例缩放、永不削到白；
+- 其他色调 op 在 HDR 平面上走 normalize → op → restore（逐像素最亮通道
+  缩放），让 >1 的比值穿过 0..1 有界内核；
+- 图层效果在抖动 8-bit 副本上渲染后回叠为 float（效果在途中经过 8-bit）。
+
+**输出。** 8-bit 输出（默认渲染、JPEG/PDF）经确定性三角噪声抖动落
+盘——深色带被量化成散布的单步值而非可见阶梯。`compo render --depth 16`
+写 16-bit PNG（HDR 削到白）；`--exr` 写保留 HDR 的线性半浮点 EXR；编辑器
+导出对话框在深文档上提供两者。`compo probe --deep` / MCP
+`compo_probe { deep: true }` 直读 float 合成——0..1、HDR 可超 1、五位小数。
 
 ### 限制
 
@@ -230,6 +268,10 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
 | `clearMask { id }` | 摘掉蒙版 |
 | `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
 | `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
+
+`imageSource` / `source` 原样接受 16-bit PNG 与 EXR 文件（写入前完整解码
+验证；项目自动升到版本 5）。`replaceImage` 的源改变容器（`.png` → `.exr`
+或反向）时保留文件词干、重指向共享旧资产的所有图层、删除旧文件。
 
 `fill` 程序化合成 PNG——一个 `background` 十六进制底色加若干
 `rect`/`ellipse` 形状（十六进制颜色）——蒙版与纯色色罩从此不需要外部脚本。

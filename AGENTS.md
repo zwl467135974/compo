@@ -19,7 +19,10 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    `imageFile`; swap a layer's pixels with `replaceImage` (its id survives).
    Masks come from `setMask` — `source` to import, or `fill` to synthesize
    rects/ellipses (luma = reveal strength). Never reference files outside the
-   project — the loader's path jail will reject them.
+   project — the loader's path jail will reject them. 16-bit PNG / EXR
+   sources stage as deep layers (format v5, bumped for you); verify HDR and
+   precision work with `compo probe --deep` (float readout, values may
+   exceed 1).
 4. **Adjustment-layer opacity = strength.** Prefer a masked adjustment layer
    over baking pixels; masks and strengths stay editable and reversible.
 
@@ -54,6 +57,9 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`. Known bounded
   exception: image-layer-mask soft edges can differ ≤2/255 across GPU/CPU
   rasterizers (premultiplied rounding); the CLI render is authoritative.
+  Deep (16-bit/EXR) documents never touch canvas compositing — they run the
+  shared pure-TS float walk (`src/deepcompose.ts`), so their parity holds by
+  construction (verified 0-diff on the dithered output).
 - **Priorities (settled 2026-10-13): capability & performance first, then
   lightweight, with "runs for everyone" as the hard floor.** Capability
   parity is the mission — lightweight is meaningless without it. Hard floor:
@@ -63,7 +69,9 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   prefers native inference over wasm. Engine today: `@napi-rs/canvas`
   (Skia) for pixels, MCP SDK for the agent surface, ML subject matting via
   `onnxruntime-node` (CLI/MCP) and `onnxruntime-web`'s /wasm entry (editor)
-  over the bundled `models/u2netp.onnx` (4.6 MB) — new deps
+  over the bundled `models/u2netp.onnx` (4.6 MB), and deep color (16-bit
+  PNG / EXR codecs, half-float math, the float compositor) hand-rolled
+  dual-target with zero image-library deps — new deps
   are welcome when they buy real capability.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.

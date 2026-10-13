@@ -1,0 +1,536 @@
+/**
+ * Deep compositor — the float-domain layer walk for documents that carry
+ * deep pixels (16-bit PNG / EXR layers). Pure TypeScript, shared verbatim
+ * by Node and the editor, so cross-target parity holds by construction:
+ * the 8-bit canvas path (compose.ts) is untouched and stays bit-identical
+ * on 8-bit documents; deep documents never touch canvas compositing.
+ *
+ * Semantics mirror renderSubtree: groups are pass-through (a masked group
+ * isolates onto a scratch first), clipping chains contribute coverage,
+ * live masks gate alpha, adjustment layers remap color with opacity × mask
+ * luma strength. Differences by design, ports of Compositor's deep model:
+ *   - adjustments over deep data run through the probe trick (run8) at
+ *     ~16-bit precision; exposure is exact in linear light and HDR planes
+ *     run normalize → op → restore so >1 ratios survive 0..1-bound kernels
+ *   - layer effects render on the dithered 8-bit copy and come back as
+ *     float — effects pass through 8 bits on the way (as they do in the
+ *     reference for blend modes without deep surfaces)
+ *   - transforms resample with Catmull-Rom bicubic in straight-alpha float
+ */
+import type { Layer, Manifest } from './types.js';
+import { applyAdjustment } from './adjustments.js';
+import { applyEffects } from './effects.js';
+import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
+import {
+  applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear,
+} from './deepcore.js';
+
+/** A layer's source pixels: straight alpha, sRGB-encoded float (HDR >1). */
+export interface DeepAsset {
+  width: number;
+  height: number;
+  rgba: Float32Array;
+}
+
+export interface DeepComposeCtx {
+  manifest: Manifest;
+  assets: AssetMap; // 8-bit drawables (masks, patterns, promoted layers)
+  deepAssets: Map<string, DeepAsset>; // by imageFile
+  platform: ComposePlatform;
+  W: number;
+  H: number;
+  byId: Map<string, Layer>;
+  promoteCache: Map<string, DeepAsset>;
+  patternCache?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+}
+
+/** Promotes an 8-bit drawable to a DeepAsset (exact — v/255). */
+export function promoteDrawable(draw: DrawableImage, ctx: DeepComposeCtx): DeepAsset {
+  const cv = ctx.platform.createCanvas(draw.width, draw.height);
+  const c = cv.getContext('2d');
+  c.drawImage(draw as never, 0, 0);
+  const id = c.getImageData(0, 0, draw.width, draw.height);
+  const rgba = new Float32Array(draw.width * draw.height * 4);
+  for (let i = 0; i < id.data.length; i++) rgba[i] = id.data[i] / 255;
+  return { width: draw.width, height: draw.height, rgba };
+}
+
+function layerAsset(layer: Layer, ctx: DeepComposeCtx): DeepAsset | null {
+  if (layer.kind !== 'image' || !layer.imageFile) return null;
+  const deep = ctx.deepAssets.get(layer.imageFile);
+  if (deep) return deep;
+  const cached = ctx.promoteCache.get(layer.imageFile);
+  if (cached) return cached;
+  const draw = ctx.assets.get(layer.imageFile);
+  if (!draw) return null;
+  const promoted = promoteDrawable(draw, ctx);
+  ctx.promoteCache.set(layer.imageFile, promoted);
+  return promoted;
+}
+
+/* ---------- Catmull-Rom resampling ---------- */
+
+function crSample(src: Float32Array, sw: number, sh: number, x: number, y: number, ch: number): number {
+  // bicubic (a = -0.5); outside the source = transparent black
+  const x0 = Math.floor(x) - 1, y0 = Math.floor(y) - 1;
+  const fx = x - (x0 + 1), fy = y - (y0 + 1);
+  const wx = [crTap(fx + 1), crTap(fx), crTap(1 - fx), crTap(2 - fx)];
+  const wy = [crTap(fy + 1), crTap(fy), crTap(1 - fy), crTap(2 - fy)];
+  let acc = 0;
+  for (let j = 0; j < 4; j++) {
+    const sy = y0 + j;
+    if (sy < 0 || sy >= sh) continue;
+    let row = 0;
+    for (let i = 0; i < 4; i++) {
+      const sx = x0 + i;
+      if (sx < 0 || sx >= sw) continue;
+      row += wx[i] * src[(sy * sw + sx) * 4 + ch];
+    }
+    acc += wy[j] * row;
+  }
+  return acc;
+}
+
+function crTap(t: number): number {
+  const at = Math.abs(t);
+  if (at <= 1) return 1.5 * at * at * at - 2.5 * at * at + 1;
+  if (at < 2) return -0.5 * at * at * at + 2.5 * at * at - 4 * at + 2;
+  return 0;
+}
+
+/** Renders a layer's straight-alpha float pixels into a document-size
+ *  premultiplied plane (null when the layer has no pixels). */
+export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Array | null {
+  const asset = layerAsset(layer, ctx);
+  if (!asset) return null;
+  const { W, H } = ctx;
+  const t = layer.transform;
+  const lw = t?.width ?? asset.width;
+  const lh = t?.height ?? asset.height;
+  const plane = new Float32Array(W * H * 4);
+  const rot = ((t?.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(-rot), sin = Math.sin(-rot); // inverse rotation
+  const fx = t?.flipX ? -1 : 1, fy = t?.flipY ? -1 : 1;
+  const cx = (t?.x ?? 0) + lw / 2, cy = (t?.y ?? 0) + lh / 2;
+
+  // dest bounding box of the rotated rect (clamped to canvas)
+  const corners: Array<[number, number]> = [[-lw / 2, -lh / 2], [lw / 2, -lh / 2], [lw / 2, lh / 2], [-lw / 2, lh / 2]];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const rc = Math.cos(rot), rs = Math.sin(rot);
+  for (const [ux, uy] of corners) {
+    const dx = ux * rc - uy * rs, dy = ux * rs + uy * rc;
+    const px = cx + dx, py = cy + dy;
+    minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+    minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+  }
+  const xStart = Math.max(0, Math.floor(minX)), xEnd = Math.min(W - 1, Math.ceil(maxX));
+  const yStart = Math.max(0, Math.floor(minY)), yEnd = Math.min(H - 1, Math.ceil(maxY));
+  if (xEnd < xStart || yEnd < yStart) return plane;
+
+  const identity = lw === asset.width && lh === asset.height && rot === 0 && !t?.flipX && !t?.flipY
+    && Number.isInteger(t?.x ?? 0) && Number.isInteger(t?.y ?? 0);
+  for (let y = yStart; y <= yEnd; y++) {
+    for (let x = xStart; x <= xEnd; x++) {
+      // dest → layer-local unit square → source pixels (inverse transform)
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      const lx = (dx * cos - dy * sin) * fx / lw + 0.5;
+      const ly = (dx * sin + dy * cos) * fy / lh + 0.5;
+      if (lx < 0 || ly < 0 || lx > 1 || ly > 1) continue;
+      const p = (y * W + x) * 4;
+      if (identity) {
+        const sx = Math.min(asset.width - 1, Math.floor(lx * asset.width));
+        const sy = Math.min(asset.height - 1, Math.floor(ly * asset.height));
+        const s = (sy * asset.width + sx) * 4;
+        const a = asset.rgba[s + 3];
+        plane[p] = asset.rgba[s] * a;
+        plane[p + 1] = asset.rgba[s + 1] * a;
+        plane[p + 2] = asset.rgba[s + 2] * a;
+        plane[p + 3] = a;
+      } else {
+        const sx = lx * asset.width - 0.5, sy = ly * asset.height - 0.5;
+        const a = crSample(asset.rgba, asset.width, asset.height, sx, sy, 3);
+        if (a <= 0) continue;
+        plane[p] = Math.max(0, crSample(asset.rgba, asset.width, asset.height, sx, sy, 0)) * a;
+        plane[p + 1] = Math.max(0, crSample(asset.rgba, asset.width, asset.height, sx, sy, 1)) * a;
+        plane[p + 2] = Math.max(0, crSample(asset.rgba, asset.width, asset.height, sx, sy, 2)) * a;
+        plane[p + 3] = Math.min(1, a);
+      }
+    }
+  }
+  return plane;
+}
+
+/* ---------- blending (W3C, all 24 modes, straight domain) ---------- */
+
+const colorDodge = (d: number, s: number): number => (s >= 1 ? 1 : Math.min(1, d / (1 - s)));
+const colorBurn = (d: number, s: number): number => (s <= 0 ? 0 : 1 - Math.min(1, (1 - d) / s));
+
+function blendChannel(mode: string, d: number, s: number): number {
+  switch (mode) {
+    case 'normal': return s;
+    case 'multiply': return d * s;
+    case 'screen': return d + s - d * s;
+    case 'darken': return Math.min(d, s);
+    case 'lighten': return Math.max(d, s);
+    case 'difference': return Math.abs(d - s);
+    case 'exclusion': return d + s - 2 * d * s;
+    case 'overlay': return d <= 0.5 ? 2 * d * s : 1 - 2 * (1 - d) * (1 - s);
+    case 'hard-light': return s <= 0.5 ? 2 * d * s : 1 - 2 * (1 - d) * (1 - s);
+    case 'soft-light': return d <= 0.5 ? d - (1 - 2 * s) * d * (1 - d) : d + (2 * s - 1) * ((d <= 0.25 ? ((16 * d - 12) * d + 4) * d : Math.sqrt(d)) - d);
+    case 'color-dodge': return colorDodge(d, s);
+    case 'color-burn': return colorBurn(d, s);
+    case 'linear-burn': return Math.max(0, s + d - 1);
+    case 'linear-dodge': return Math.min(1, s + d);
+    case 'vivid-light': return s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1);
+    case 'linear-light': return Math.min(1, Math.max(0, s + 2 * d - 1));
+    case 'pin-light': return s <= 0.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * s - 1);
+    case 'hard-mix': return (s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1)) >= 0.5 ? 1 : 0;
+    case 'subtract': return Math.max(0, d - s);
+    case 'divide': return s >= 1 ? (d > 0 ? 1 : 0) : Math.min(1, d / (1 - s));
+    default: return d; // non-separable handled by the caller
+  }
+}
+
+/* W3C non-separable blend helpers (Rec.601 luma, per the compositing spec) */
+const lum = (r: number, g: number, b: number): number => 0.3 * r + 0.59 * g + 0.11 * b;
+function clipColor(r: number, g: number, b: number): [number, number, number] {
+  const l = lum(r, g, b);
+  const n = Math.min(r, g, b), c = Math.max(r, g, b);
+  if (n < 0) { r = l + ((r - l) * l) / (l - n); g = l + ((g - l) * l) / (l - n); b = l + ((b - l) * l) / (l - n); }
+  if (c > 1 && c > l) { r = l + ((r - l) * (1 - l)) / (c - l); g = l + ((g - l) * (1 - l)) / (c - l); b = l + ((b - l) * (1 - l)) / (c - l); }
+  return [Math.min(1, Math.max(0, r)), Math.min(1, Math.max(0, g)), Math.min(1, Math.max(0, b))];
+}
+function setLum(r: number, g: number, b: number, l: number): [number, number, number] {
+  const d = l - lum(r, g, b);
+  return clipColor(r + d, g + d, b + d);
+}
+function sat(r: number, g: number, b: number): number {
+  return Math.max(r, g, b) - Math.min(r, g, b);
+}
+function setSat(r: number, g: number, b: number, s: number): [number, number, number] {
+  const out = [r, g, b];
+  const idx = [0, 1, 2].sort((a, b2) => out[a] - out[b2]);
+  const min = idx[0], mid = idx[1], max = idx[2];
+  if (out[max] > out[min]) {
+    out[mid] = ((out[mid] - out[min]) * s) / (out[max] - out[min]);
+    out[max] = s;
+  } else {
+    out[mid] = 0;
+    out[max] = 0;
+  }
+  out[min] = 0;
+  return [out[0], out[1], out[2]];
+}
+
+const NON_SEPARABLE = new Set(['hue', 'saturation', 'color', 'luminosity']);
+
+/** Composites `src` over `dst` (premultiplied planes) with mode and opacity. */
+export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, opacity: number): void {
+  const nonSep = NON_SEPARABLE.has(mode);
+  for (let p = 0; p < dst.length; p += 4) {
+    const as = src[p + 3] * opacity;
+    const ab = dst[p + 3];
+    const ao = as + ab * (1 - as);
+    if (ao <= 0) {
+      dst[p] = dst[p + 1] = dst[p + 2] = dst[p + 3] = 0;
+      continue;
+    }
+    if (nonSep) {
+      // unpremultiply by the SOURCE'S OWN alpha (opacity scales coverage,
+      // not color), blend in straight space, re-premultiply
+      const sa = src[p + 3];
+      const cs = [sa > 0 ? src[p] / sa : 0, sa > 0 ? src[p + 1] / sa : 0, sa > 0 ? src[p + 2] / sa : 0];
+      const cb = [ab > 0 ? dst[p] / ab : 0, ab > 0 ? dst[p + 1] / ab : 0, ab > 0 ? dst[p + 2] / ab : 0];
+      let mixed: [number, number, number];
+      switch (mode) {
+        case 'hue': mixed = setLum(...setSat(cs[0], cs[1], cs[2], sat(cb[0], cb[1], cb[2])), lum(cb[0], cb[1], cb[2])); break;
+        case 'saturation': mixed = setLum(...setSat(cb[0], cb[1], cb[2], sat(cs[0], cs[1], cs[2])), lum(cb[0], cb[1], cb[2])); break;
+        case 'color': mixed = setLum(cs[0], cs[1], cs[2], lum(cb[0], cb[1], cb[2])); break;
+        default: mixed = setLum(cb[0], cb[1], cb[2], lum(cs[0], cs[1], cs[2])); break;
+      }
+      for (let ch = 0; ch < 3; ch++) {
+        const straight = ((1 - ab) * as * cs[ch] + (1 - as) * ab * cb[ch] + as * ab * mixed[ch]) / ao;
+        dst[p + ch] = straight * ao;
+      }
+    } else {
+      const sa = src[p + 3];
+      for (let ch = 0; ch < 3; ch++) {
+        const cs = sa > 0 ? src[p + ch] / sa : 0;
+        const cb = ab > 0 ? dst[p + ch] / ab : 0;
+        const b = blendChannel(mode, cb, cs);
+        const straight = ((1 - ab) * as * cs + (1 - as) * ab * cb + as * ab * b) / ao;
+        dst[p + ch] = straight * ao;
+      }
+    }
+    dst[p + 3] = ao;
+  }
+}
+
+/* ---------- alpha planes (masks, clipping, live masks) ---------- */
+
+/** Luma plane 0..1 of an 8-bit drawable placed like compose.ts would. */
+function drawableLumaPlane(draw: DrawableImage, place: (c: Ctx2D) => void, W: number, H: number, ctx: DeepComposeCtx): Float32Array {
+  const cv = ctx.platform.createCanvas(W, H);
+  const c = cv.getContext('2d');
+  place(c);
+  const id = c.getImageData(0, 0, W, H);
+  const plane = new Float32Array(W * H);
+  for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+    plane[p] = (0.2126 * id.data[i] + 0.7152 * id.data[i + 1] + 0.0722 * id.data[i + 2]) / 255;
+  }
+  return plane;
+}
+
+/** Multiplies a plane's premultiplied pixels by a 0..1 coverage plane. */
+function multiplyAlphaPlane(plane: Float32Array, coverage: Float32Array): void {
+  for (let p = 0, i = 0; p < coverage.length; p++, i += 4) {
+    const cover = coverage[p];
+    plane[i] *= cover;
+    plane[i + 1] *= cover;
+    plane[i + 2] *= cover;
+    plane[i + 3] *= cover;
+  }
+}
+
+/** The layer's raster mask as a coverage plane (white = reveal). */
+function maskCoverage(layer: Layer, ctx: DeepComposeCtx): Float32Array | null {
+  if (!layer.mask?.enabled) return null;
+  const mimg = ctx.assets.get(layer.mask.file);
+  if (!mimg) return null;
+  if (layer.mask.maskLinked === false && layer.mask.maskPlacement) {
+    const mp = layer.mask.maskPlacement;
+    return drawableLumaPlane(
+      mimg,
+      (c) => {
+        c.imageSmoothingEnabled = mp.width !== mimg.width || mp.height !== mimg.height;
+        c.imageSmoothingQuality = 'high';
+        c.drawImage(mimg as never, mp.x, mp.y, mp.width, mp.height);
+      },
+      ctx.W, ctx.H, ctx,
+    );
+  }
+  return drawableLumaPlane(mimg, (c) => drawWithTransform(c, mimg, layer, mimg.width, mimg.height), ctx.W, ctx.H, ctx);
+}
+
+function patternPixelsDeep(effects: Layer['effects'], ctx: DeepComposeCtx): { data: Uint8ClampedArray; width: number; height: number } | undefined {
+  const file = effects?.patternOverlay?.patternFile;
+  if (!file || effects.patternOverlay?.enabled === false) return undefined;
+  const cached = ctx.patternCache?.get(file);
+  if (cached) return cached;
+  const draw = ctx.assets.get(file);
+  if (!draw) return undefined;
+  const cv = ctx.platform.createCanvas(draw.width, draw.height);
+  const c = cv.getContext('2d');
+  c.drawImage(draw as never, 0, 0);
+  const id = c.getImageData(0, 0, draw.width, draw.height);
+  const pixels = { data: id.data, width: draw.width, height: draw.height };
+  if (!ctx.patternCache) ctx.patternCache = new Map();
+  ctx.patternCache.set(file, pixels);
+  return pixels;
+}
+
+/* ---------- effects (8-bit pass-through, then back to float) ---------- */
+
+function applyEffectsToPlane(plane: Float32Array, layer: Layer, ctx: DeepComposeCtx): void {
+  if (!layer.effects) return;
+  const dithered = ditherQuantize(plane, ctx.W, ctx.H);
+  const withFx = applyEffects(dithered, ctx.W, ctx.H, layer.effects, patternPixelsDeep(layer.effects, ctx));
+  for (let p = 0; p < plane.length; p += 4) {
+    const a = withFx[p + 3] / 255;
+    plane[p + 3] = a;
+    for (let c = 0; c < 3; c++) plane[p + c] = (withFx[p + c] / 255) * a;
+  }
+}
+
+/* ---------- adjustment layers ---------- */
+
+/** Applies an adjustment layer to the accumulator plane (alpha untouched). */
+export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: DeepComposeCtx): void {
+  if (layer.kind !== 'adjustment' || !layer.adjustment) return;
+  const W = ctx.W, H = ctx.H;
+  const opacity = layer.opacity ?? 1;
+  if (opacity <= 0) return;
+
+  let maskLuma: Float32Array | null = null;
+  if (layer.mask?.enabled) {
+    const mimg = ctx.assets.get(layer.mask.file);
+    if (mimg) {
+      maskLuma = drawableLumaPlane(
+        mimg,
+        (c) => {
+          c.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
+          c.imageSmoothingQuality = 'high';
+          c.drawImage(mimg as never, 0, 0, W, H);
+        },
+        W, H, ctx,
+      );
+    }
+  }
+
+  const adj = layer.adjustment;
+  const adjusted = new Float32Array(acc); // snapshot
+  if (adj.type === 'exposure') {
+    applyExposureDeep(adjusted, adj.exposure);
+  } else {
+    const hdr = planeIsHdr(adjusted);
+    const scales = hdr ? hdrNormalize(adjusted, W, H) : null;
+    run8(adjusted, W, H, adj);
+    if (scales) hdrRestore(adjusted, W, H, scales);
+  }
+
+  for (let p = 0, q = 0; p < acc.length; p += 4, q++) {
+    const s = opacity * (maskLuma ? maskLuma[q] : 1);
+    if (s >= 1) {
+      acc[p] = adjusted[p];
+      acc[p + 1] = adjusted[p + 1];
+      acc[p + 2] = adjusted[p + 2];
+      continue;
+    }
+    for (let ch = 0; ch < 3; ch++) acc[p + ch] = acc[p + ch] + (adjusted[p + ch] - acc[p + ch]) * s;
+  }
+}
+
+/* ---------- the walk ---------- */
+
+interface WalkCtx extends DeepComposeCtx {
+  memo: Map<string, Float32Array | null>;
+}
+
+/** Flattens a layer including effects and clipping chain (memoized). */
+function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Array | null {
+  if (depth > 256) return null;
+  const hit = ctx.memo.get(layer.id);
+  if (hit !== undefined) return hit;
+  ctx.memo.set(layer.id, null); // cycle guard; replaced below
+
+  const base = flattenLayerDeep(layer, ctx);
+  let out: Float32Array | null = null;
+  if (base) {
+    applyEffectsToPlane(base, layer, ctx);
+    if (layer.clipTo) {
+      const src = ctx.byId.get(layer.clipTo);
+      if (src && src.kind === 'image') {
+        const srcPlane = flattenWithDepsDeep(src, ctx, depth + 1);
+        if (srcPlane) {
+          const srcOpacity = src.opacity ?? 1;
+          for (let p = 0, i = 3; p < base.length; p += 4, i += 4) {
+            const cover = srcPlane[i] * srcOpacity;
+            base[i] *= cover;
+            base[i - 1] *= cover;
+            base[i - 2] *= cover;
+            base[i - 3] *= cover;
+          }
+        }
+      }
+    }
+    if (layer.maskSourceId) {
+      const src = ctx.byId.get(layer.maskSourceId);
+      if (src && src.kind === 'image' && src.id !== layer.id) {
+        const srcPlane = flattenWithDepsDeep(src, ctx, depth + 1);
+        if (srcPlane) {
+          // premultiplied luma of the source gates alpha (white = reveal)
+          for (let p = 0, i = 0; p < base.length; p += 4, i += 4) {
+            const gate = (0.2126 * srcPlane[i] + 0.7152 * srcPlane[i + 1] + 0.0722 * srcPlane[i + 2]) * srcPlane[i + 3];
+            base[p + 3] *= gate;
+            base[p] *= gate;
+            base[p + 1] *= gate;
+            base[p + 2] *= gate;
+          }
+        }
+      }
+    }
+    const coverage = maskCoverage(layer, ctx);
+    if (coverage) multiplyAlphaPlane(base, coverage);
+    out = base;
+  }
+  ctx.memo.set(layer.id, out);
+  return out;
+}
+
+function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | null, inheritedOpacity: number, depth = 0): void {
+  if (depth > 64) return;
+  for (const layer of ctx.manifest.layers) {
+    if (layer.visible === false) continue;
+    if ((layer.parentId ?? null) !== parentId) continue;
+    if (layer.isGroup === true) {
+      const groupOpacity = inheritedOpacity * (layer.opacity ?? 1);
+      const mimg = layer.mask?.enabled ? ctx.assets.get(layer.mask.file) : undefined;
+      if (!mimg) {
+        renderSubtreeDeep(acc, ctx, layer.id, groupOpacity, depth + 1);
+        continue;
+      }
+      const scratch = new Float32Array(ctx.W * ctx.H * 4);
+      renderSubtreeDeep(scratch, ctx, layer.id, 1, depth + 1);
+      const coverage = drawableLumaPlane(
+        mimg,
+        (c) => {
+          c.imageSmoothingEnabled = mimg.width !== ctx.W || mimg.height !== ctx.H;
+          c.imageSmoothingQuality = 'high';
+          c.drawImage(mimg as never, 0, 0, ctx.W, ctx.H);
+        },
+        ctx.W, ctx.H, ctx,
+      );
+      multiplyAlphaPlane(scratch, coverage);
+      blendDeep(acc, scratch, 'normal', groupOpacity);
+      continue;
+    }
+    if (layer.kind === 'adjustment') {
+      const eff = inheritedOpacity * (layer.opacity ?? 1);
+      if (eff <= 0) continue;
+      if (eff === (layer.opacity ?? 1)) {
+        applyAdjustmentLayerDeep(acc, layer, ctx);
+      } else {
+        applyAdjustmentLayerDeep(acc, { ...layer, opacity: eff }, ctx);
+      }
+      continue;
+    }
+    const flat = flattenWithDepsDeep(layer, ctx, depth);
+    if (!flat) continue;
+    blendDeep(acc, flat, layer.blendMode ?? 'normal', inheritedOpacity * (layer.opacity ?? 1));
+  }
+}
+
+/** Composites a deep document to a premultiplied float plane. */
+export function composeDeep(manifest: Manifest, assets: AssetMap, deepAssets: Map<string, DeepAsset>, platform: ComposePlatform): Float32Array {
+  const ctx: WalkCtx = {
+    manifest,
+    assets,
+    deepAssets,
+    platform,
+    W: manifest.canvas.width,
+    H: manifest.canvas.height,
+    byId: new Map(manifest.layers.map((l) => [l.id, l])),
+    promoteCache: new Map(),
+    memo: new Map(),
+  };
+  const acc = new Float32Array(ctx.W * ctx.H * 4);
+  renderSubtreeDeep(acc, ctx, null, 1);
+  return acc;
+}
+
+/** Deep plane → straight-alpha uint16 (PNG-16 container; HDR clips to white). */
+export function planeToUint16(plane: Float32Array): Uint16Array {
+  const out = new Uint16Array(plane.length);
+  for (let p = 0; p < plane.length; p += 4) {
+    const a = Math.min(1, plane[p + 3]);
+    out[p + 3] = Math.round(a * 65535);
+    for (let c = 0; c < 3; c++) {
+      const straight = a > 0 ? Math.min(1, Math.max(0, plane[p + c] / a)) : 0;
+      out[p + c] = Math.round(straight * 65535);
+    }
+  }
+  return out;
+}
+
+/** Deep plane → straight-alpha linear-light float (EXR container). */
+export function planeToLinearFloat(plane: Float32Array): Float32Array {
+  const out = new Float32Array(plane.length);
+  for (let p = 0; p < plane.length; p += 4) {
+    const a = Math.min(1, plane[p + 3]);
+    out[p + 3] = a;
+    for (let c = 0; c < 3; c++) {
+      out[p + c] = srgbLinear(a > 0 ? plane[p + c] / a : 0);
+    }
+  }
+  return out;
+}

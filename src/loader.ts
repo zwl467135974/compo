@@ -3,7 +3,7 @@
  * Mirrors Compositor's safety stance: invalid data is rejected BEFORE render,
  * with every issue collected in one pass (agents fix faster with full lists).
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import {
   BLEND_MODES, FORMAT_ID, FORMAT_VERSION, LIMITS,
@@ -274,8 +274,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4) {
-    issues.push(`version must be 1, 2, 3 or 4 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5) {
+    issues.push(`version must be 1, 2, 3, 4 or 5 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -322,9 +322,26 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       } else if (layer.kind === 'image') {
         const ok = checkSafeFile(root, layer.imageFile, `${label} (${layer.id}) imageFile`, issues);
         if (ok) {
-          const ext = String(layer.imageFile).toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
-          if (!IMAGE_EXTS.has(ext))
-            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg (${String(layer.imageFile)})`);
+          const file = String(layer.imageFile);
+          const ext = file.toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
+          if (ext === '.exr') {
+            if (doc.version !== 5) {
+              issues.push(`${label}: EXR layer images require version 5 (${file})`);
+            }
+          } else if (!IMAGE_EXTS.has(ext)) {
+            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr (${file})`);
+          } else if (ext === '.png' && (doc.version as number) < 5) {
+            // a 16-bit PNG is a deep layer — v4 readers would silently drop to 8 bits
+            const fd = openSync(resolve(root, file), 'r');
+            try {
+              const head = Buffer.alloc(26);
+              if (readSync(fd, head, 0, 26, 0) === 26 && head[24] === 16) {
+                issues.push(`${label}: 16-bit PNG layer images require version 5 (${file})`);
+              }
+            } finally {
+              closeSync(fd);
+            }
+          }
         }
         const pf = (layer.effects as { patternOverlay?: { patternFile?: unknown } } | undefined)?.patternOverlay?.patternFile;
         if (pf !== undefined) {

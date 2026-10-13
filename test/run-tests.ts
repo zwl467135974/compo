@@ -945,7 +945,7 @@ await test('folder mask: group opacity multiplies through the mask', async () =>
   assert.ok(approx(at[0], 128, 3) && approx(at[1], 0, 3) && approx(at[2], 0, 3), `rgba=${at} — 0.5 group opacity × full mask, over black`);
 });
 
-await test('versions: group masks require v3; live masks require v4; v5 rejected', async () => {
+await test('versions: group masks require v3; live masks require v4; deep pixels require v5', async () => {
   // validateProject checks mask files exist on disk — provide a real one
   mkdirSync(join(root, 'images'), { recursive: true });
   const probeMask = resolve(root, 'images', 'm.png');
@@ -973,16 +973,42 @@ await test('versions: group masks require v3; live masks require v4; v5 rejected
     canvas: { width: 8, height: 8 },
     layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
   });
-  // v4 (live masks) validates; v5 is a future version — rejected
+  // v4 (live masks) and v5 (deep pixels) validate; v6 is a future version — rejected
   validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
-  let v4issues: string[] = [];
+  validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [] });
+  let v6issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 6, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
-    v4issues = e.issues;
+    v6issues = e.issues;
   }
-  assert.ok(v4issues.join('\n').includes('version must be 1, 2, 3 or 4'), 'v5 must be rejected loudly');
+  assert.ok(v6issues.join('\n').includes('version must be 1, 2, 3, 4 or 5'), 'v6 must be rejected loudly');
+  // a 16-bit PNG layer at v4 is deep data — v4 readers would silently drop to 8 bits
+  const { encodePng16 } = await import('../src/png16.js');
+  writeFileSync(join(root, 'images', 'deep16.png'), await encodePng16(new Uint16Array(16).fill(0xffff), 2, 2));
+  let deepIssues: string[] = [];
+  try {
+    validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [{ id: 'd', kind: 'image', imageFile: 'images/deep16.png' }] });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    deepIssues = e.issues;
+  }
+  assert.ok(deepIssues.join('\n').includes('16-bit PNG layer images require version 5'), '16-bit PNG at v4 must be rejected loudly');
+  // the same project at v5 validates
+  validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [{ id: 'd', kind: 'image', imageFile: 'images/deep16.png' }] });
+  // EXR at v4 rejected; at v5 accepted
+  const { writeExr } = await import('../src/exr.js');
+  writeFileSync(join(root, 'images', 'hdr.exr'), await writeExr(new Float32Array([1, 2, 3, 1]), 1, 1));
+  let exrIssues: string[] = [];
+  try {
+    validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [{ id: 'h', kind: 'image', imageFile: 'images/hdr.exr' }] });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    exrIssues = e.issues;
+  }
+  assert.ok(exrIssues.join('\n').includes('EXR layer images require version 5'), 'EXR at v4 must be rejected loudly');
+  validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [{ id: 'h', kind: 'image', imageFile: 'images/hdr.exr' }] });
 });
 
 await test('ops: setMask on a group bumps the manifest to v3', async () => {
@@ -1493,9 +1519,15 @@ await test('raw: DNG decodes and renders through ops as a PNG layer', async () =
     { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/cam.png', transform: { x: 0, y: 0, width: 256, height: 168 } } },
   ]);
   assert.equal(readFileSync(join(dir, 'images/cam.png')).subarray(0, 8).toString('latin1').slice(1, 4), 'PNG', 'decoded asset baked as PNG');
+  // RAW develops at 16 bits now — the latitude survives for later adjustments
+  const { decodeRawDeep } = await import('../src/rawheif.js');
+  const deep = await decodeRawDeep(new Uint8Array(readFileSync(join(FIXTURES, 'lossy.dng'))));
+  assert.equal(deep.rgba16.length, 256 * 168 * 4, '16-bit develop shape');
+  assert.equal(readFileSync(join(dir, 'images/cam.png'))[24], 16, 'staged as 16-bit PNG');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).version, 5, 'deep RAW bumps v5');
   const px = await pixel(dir, 100, 80);
   const at = (80 * 256 + 100) * 4;
-  assert.ok(approx(px[0], direct.rgba[at], 1) && approx(px[1], direct.rgba[at + 1], 1) && approx(px[2], direct.rgba[at + 2], 1),
+  assert.ok(approx(px[0], direct.rgba[at], 2) && approx(px[1], direct.rgba[at + 1], 2) && approx(px[2], direct.rgba[at + 2], 2),
     `identity render matches direct decode (${px.join(',')} vs ${direct.rgba[at]},${direct.rgba[at + 1]},${direct.rgba[at + 2]})`);
 });
 

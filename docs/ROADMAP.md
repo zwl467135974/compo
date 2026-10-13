@@ -331,9 +331,21 @@ PSD/PSB.
    8-bit documents (ops that understand them propagate deep data, others
    silently drop to 8-bit), plus HDR float16 extended-sRGB layers with
    EXR export, plus dithered 8-bit quantization at RAW develop (no
-   banding). We are 8-bit end to end; heavy curves/exposure can band.
-   Format v5 + engine float pipeline — a project of its own
-   (green-lit 2026-10-13, scheduled after the medium/small remainder).
+   banding). **Landed 2026-10-13 as format v5**: 16-bit PNG / EXR layer
+   images (the file's own depth/extension says which — v4 readers reject
+   them loudly), a shared pure-TS float pipeline for deep documents
+   (identical in Node and the editor by construction; browser↔CLI
+   0-diff verified), adjustments over deep data via the ported probe
+   trick (~16-bit precision through the 8-bit kernels), exact linear-light
+   exposure on HDR with mirrored extended-sRGB, normalize→op→restore for
+   other tonal ops, deterministic triangular-noise dither on every 8-bit
+   output, RAW developing at 16 bits (LibRaw `-4`), `render --depth 16` /
+   `--exr`, `probe --deep`, editor export dialog depth options, and
+   hand-rolled dual-target codecs (PNG-16, EXR read NONE/RLE/ZIPS/ZIP +
+   write ZIPS half — cross-validated against an independent Python
+   implementation). Known bounds: layer effects still pass through 8 bits
+   on the way (as they do in the reference), PIZ/PXR/B44 EXR variants are
+   rejected loudly, and tiled/multipart EXR is out of scope.
 2. **GPU / throughput architecture** — its render path is Metal
    (GPUCanvas, MetalWarp, MetalLayerEffects, MetalBrushCoverage) with
    tiled layer rendering, a downsample cache and an effects preview
@@ -441,15 +453,14 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next: deep color as its own project (everything else on the
-medium/small track — optics, auto-Upright, PSD vector masks + fills, the
-small-items bundle, node- and editor-side ML matte, and the pattern-overlay
-effect (10/10) — landed 2026-10-13).
-**Deep color is green-lit as its own project and runs last** (format v5 +
-float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated as
-optional acceleration — the CPU baseline is the hard floor; **ML is
-green-lit**: bundled segmentation model per gap #3's decision note, slotted
-before deep color.
+complete, and the medium/small track (optics, auto-Upright, PSD vector
+masks + fills, the small-items bundle, node- and editor-side ML matte, and
+the pattern-overlay effect (10/10)) landed 2026-10-13. **Deep color landed
+2026-10-13 as its own project** (see gap #1 below) — the chase order is now
+complete end to end.
+GPU stays demand-gated as optional acceleration — the CPU baseline is the
+hard floor; ML is green-lit and bundled (u2netp, see gap #3's decision
+note).
 
 ## Scale, honestly
 

@@ -11,6 +11,48 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import type { Layer, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
+import { decodePng16, pngInfo, encodePng16 } from '../../src/png16.js';
+import { readExr, writeExr } from '../../src/exr.js';
+import { ditherQuantize, premultiply, srgbLinear, takePainted } from '../../src/deepcore.js';
+import type { DeepAsset } from '../../src/deepcompose.js';
+
+/** Loads a file's raw bytes from its data URL. */
+async function dataUrlBytes(dataUrl: string): Promise<Uint8Array> {
+  const blob = await (await fetch(dataUrl)).blob();
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+/** Decodes deep container bytes (16-bit PNG / EXR) to a straight sRGB float
+ *  asset (EXR arrives linear — encoded to extended sRGB here). */
+async function decodeDeepAsset(bytes: Uint8Array, isExr: boolean): Promise<DeepAsset> {
+  if (isExr) {
+    const { rgba, width, height } = await readExr(bytes);
+    const enc = new Float32Array(rgba.length);
+    for (let i = 0; i < rgba.length; i++) {
+      const v = rgba[i];
+      const m = Math.abs(v);
+      const e = m <= 0.0031308 ? m * 12.92 : 1.055 * Math.pow(m, 1 / 2.4) - 0.055;
+      enc[i] = v < 0 ? -e : e;
+    }
+    return { width, height, rgba: enc };
+  }
+  const { rgba16, width, height } = await decodePng16(bytes);
+  const rgba = new Float32Array(rgba16.length);
+  for (let i = 0; i < rgba16.length; i++) rgba[i] = rgba16[i] / 65535;
+  return { width, height, rgba };
+}
+
+/** The dithered 8-bit view of a deep asset, as an editable canvas (the
+ *  reference's "dithered copy" — every tool works on it unchanged). */
+function ditheredViewCanvas(asset: DeepAsset): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = asset.width;
+  cv.height = asset.height;
+  const id = new ImageData(asset.width, asset.height);
+  id.data.set(ditherQuantize(premultiply(asset.rgba), asset.width, asset.height));
+  cv.getContext('2d')!.putImageData(id, 0, 0);
+  return cv as unknown as HTMLCanvasElement;
+}
 
 /* The browser platform: canvas elements satisfy the core's structural Canvas2D
  * dialect at runtime; the cast covers the type-level getContext-nullability
@@ -33,6 +75,12 @@ async function loadBitmap(dataUrl: string): Promise<DrawableImage> {
   return createImageBitmap(blob);
 }
 
+function toBase64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
 export type HistoryEntry =
   | { type: 'manifest'; label: string; before: string; after: string }
   | {
@@ -52,6 +100,10 @@ export class DocumentModel {
   assets = new Map<string, DrawableImage>();
   /** raw data URLs, kept so save-as can rewrite every referenced file */
   dataUrls = new Map<string, string>();
+  /** deep layer planes (16-bit PNG / EXR sources), straight sRGB float */
+  deepAssets = new Map<string, DeepAsset>();
+  /** their dithered 8-bit base copies — paint merges diff against these */
+  deepBases = new Map<string, Uint8ClampedArray>();
   /** layers with baked-in paint pixels, keyed by layer id */
   painted = new Map<string, PaintedLayer>();
   composite: HTMLCanvasElement | null = null;
@@ -73,6 +125,8 @@ export class DocumentModel {
       manifest: this.manifest!,
       assets: this.assets,
       painted: this.painted,
+      deepAssets: this.deepAssets,
+      deepBases: this.deepBases,
     }));
     this.live.provideMasks(
       () => this.paintedMaskLayers,
@@ -93,10 +147,23 @@ export class DocumentModel {
     this.manifest = manifest;
     this.assets.clear();
     this.dataUrls.clear();
+    this.deepAssets.clear();
+    this.deepBases.clear();
     this.painted.clear();
     this.selectedIds.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
       this.dataUrls.set(rel, dataUrl);
+      const isExr = rel.toLowerCase().endsWith('.exr');
+      const info = isExr ? null : pngInfo(await dataUrlBytes(dataUrl));
+      if (isExr || (info && info.bitDepth === 16)) {
+        // deep layer: float plane + dithered 8-bit view for the tools
+        const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), isExr);
+        this.deepAssets.set(rel, asset);
+        const dithered = ditherQuantize(premultiply(asset.rgba), asset.width, asset.height);
+        this.deepBases.set(rel, dithered);
+        this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
+        continue;
+      }
       this.assets.set(rel, await loadBitmap(dataUrl));
     }
     this.activeLayerId = manifest.layers.at(-1)?.id ?? null;
@@ -842,12 +909,36 @@ export class DocumentModel {
     return compose(this.manifest!, this.assets, browserPlatform) as unknown as HTMLCanvasElement;
   }
 
+  /** Float-plane export of a deep document (the export dialog's PNG-16 and
+   *  EXR formats). Returns null for 8-bit documents. */
+  async exportDeep(kind: 'png16' | 'exr'): Promise<{ bytes: Uint8Array; ext: string } | null> {
+    if (!this.manifest || this.deepAssets.size === 0) return null;
+    const { composeDeep, planeToUint16, planeToLinearFloat } = await import('../../src/deepcompose.js');
+    const plane = composeDeep(this.manifest, this.assets, this.live.effectiveDeepAssets(), browserPlatform);
+    if (kind === 'exr') {
+      return { bytes: await writeExr(planeToLinearFloat(plane), this.manifest.canvas.width, this.manifest.canvas.height), ext: 'exr' };
+    }
+    return {
+      bytes: await encodePng16(planeToUint16(plane), this.manifest.canvas.width, this.manifest.canvas.height),
+      ext: 'png',
+    };
+  }
+
   async save(): Promise<void> {
     if (!this.manifest || !this.dir) return;
     // pixels first, manifest last — a reader never sees a torn state
     for (const layerId of this.painted.keys()) {
       const layer = this.layers.find((l) => l.id === layerId);
       if (!layer?.imageFile) continue;
+      const deep = this.deepAssets.get(layer.imageFile);
+      if (deep) {
+        // deep layer: 8-bit paint patches merge onto the float base
+        // (takePainted — untouched pixels keep deep precision), and the
+        // container round-trips (PNG-16 / EXR) instead of flattening to 8
+        const dataUrl = await this.exportPaintedDeep(layerId);
+        if (dataUrl) await this.backend.writeImage(this.dir, layer.imageFile, dataUrl);
+        continue;
+      }
       const dataUrl = this.exportPaintedPng(layerId);
       if (dataUrl) await this.backend.writeImage(this.dir, layer.imageFile, dataUrl);
     }
@@ -860,6 +951,43 @@ export class DocumentModel {
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;
     this.onChange();
+  }
+
+  /** A painted deep layer saved back to its container (PNG-16 / EXR). */
+  async exportPaintedDeep(layerId: string): Promise<string | null> {    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer?.imageFile) return null;
+    const base = this.deepAssets.get(layer.imageFile);
+    const base8 = this.deepBases.get(layer.imageFile);
+    const p = this.painted.get(layerId);
+    if (!base || !p) return null;
+    const painted = new Uint8ClampedArray(p.store.width * p.store.height * 4);
+    p.store.exportTo(painted, p.store.width);
+    let rgba: Float32Array;
+    if (p.store.width === base.width && p.store.height === base.height && base8) {
+      rgba = new Float32Array(base.rgba); // copy — untouched pixels keep deep values
+      takePainted(rgba, painted, base8);
+    } else {
+      // geometry changed under the paint (rare): the raster becomes the layer
+      rgba = new Float32Array(painted.length);
+      for (let i = 0; i < painted.length; i++) rgba[i] = painted[i] / 255;
+    }
+    const isExr = layer.imageFile.toLowerCase().endsWith('.exr');
+    let bytes: Uint8Array;
+    if (isExr) {
+      const lin = new Float32Array(rgba.length);
+      for (let i = 0; i < rgba.length; i++) lin[i] = srgbLinear(rgba[i]);
+      bytes = await writeExr(lin, base.width, base.height);
+    } else {
+      const u16 = new Uint16Array(rgba.length);
+      for (let i = 0; i < rgba.length; i++) u16[i] = Math.round(Math.min(1, Math.max(0, rgba[i])) * 65535);
+      bytes = await encodePng16(u16, base.width, base.height);
+    }
+    // refresh the session state so the next save diffs against the new base
+    this.deepAssets.set(layer.imageFile, { width: base.width, height: base.height, rgba });
+    const dithered = ditherQuantize(premultiply(rgba), base.width, base.height);
+    this.deepBases.set(layer.imageFile, dithered);
+    this.dataUrls.set(layer.imageFile, `data:application/octet-stream;base64,${toBase64(bytes)}`);
+    return this.dataUrls.get(layer.imageFile)!;
   }
 
   async duplicateLayer(id: string): Promise<void> {
@@ -1109,7 +1237,16 @@ export class DocumentModel {
   attachAsset(rel: string, dataUrl: string): void {
     this.dataUrls.set(rel, dataUrl);
     void (async () => {
-      this.assets.set(rel, await loadBitmap(dataUrl));
+      const isExr = rel.toLowerCase().endsWith('.exr');
+      const info = isExr ? null : pngInfo(await dataUrlBytes(dataUrl));
+      if (isExr || (info && info.bitDepth === 16)) {
+        const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), isExr);
+        this.deepAssets.set(rel, asset);
+        this.deepBases.set(rel, ditherQuantize(premultiply(asset.rgba), asset.width, asset.height));
+        this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
+      } else {
+        this.assets.set(rel, await loadBitmap(dataUrl));
+      }
       this.live.invalidateAll();
       this.recompose();
     })();

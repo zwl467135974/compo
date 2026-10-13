@@ -4,7 +4,7 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -12,6 +12,8 @@ import { loadProject, validateProject } from './loader.js';
 import { LIMITS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest } from './types.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
+import { pngInfo } from './png16.js';
+import { readExr } from './exr.js';
 
 /** One procedural shape inside a `fill` spec. */
 export interface ShapeSpec {
@@ -57,30 +59,56 @@ function findIndex(m: Manifest, id: string): number {
 }
 
 const COPYABLE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
-const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.heif)';
+const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…), HEIF (.heic/.heif) or EXR (.exr)';
 
-/** Stages an external image into the project as `images/<name>` and returns the
- *  project-relative path. Raster formats copy verbatim; camera RAW / HEIF
- *  decode once through LibRaw/libheif and bake to PNG — projects never store
- *  undecodable formats. */
-async function importExternal(root: string, name: string, source: string): Promise<string> {
+/** Stages an external image into the project as `images/<name>` and returns
+ *  the project-relative path plus whether the pixels are deep (16-bit PNG or
+ *  EXR — copied verbatim after a full decode validates them; raster formats
+ *  copy verbatim; camera RAW / HEIF decode once and bake to PNG). Projects
+ *  never store undecodable formats. */
+async function importExternal(root: string, name: string, source: string): Promise<{ rel: string; deep: boolean }> {
   const ext = extname(source).toLowerCase();
+  const bytes = new Uint8Array(readFileSync(resolve(source)));
+  if (ext === '.exr') {
+    await readExr(bytes); // full decode validates before anything is written
+    const rel = `images/${name}.exr`;
+    const abs = resolve(root, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes);
+    return { rel, deep: true };
+  }
+  const info = pngInfo(bytes);
+  if (info && info.bitDepth === 16) {
+    const { decodePng16 } = await import('./png16.js');
+    await decodePng16(bytes); // validate
+    const rel = `images/${name}.png`;
+    const abs = resolve(root, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, bytes);
+    return { rel, deep: true };
+  }
   if (isDecodedExt(ext)) {
     const rel = `images/${name}.png`;
     const abs = resolve(root, rel);
-    const { png } = await decodeToPng(readFileSync(resolve(source)), ext);
+    const { png, deep } = await decodeToPng(bytes, ext);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, png);
-    return rel;
+    return { rel, deep };
   }
   if (!COPYABLE_IMAGE_EXTS.includes(ext)) {
-    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg or ${DECODED_EXTS_DOC} (got "${source}")`);
+    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg/.exr or ${DECODED_EXTS_DOC} (got "${source}")`);
   }
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
   mkdirSync(dirname(abs), { recursive: true });
   copyFileSync(resolve(source), abs);
-  return rel;
+  return { rel, deep: false };
+}
+
+/** Deep pixels in images/ are the v5 addition — v4 readers would render them
+ *  at 8 bits silently. */
+function bumpDeep(m: Manifest): void {
+  if (m.version < 5) m.version = 5;
 }
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -150,7 +178,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       }
       if (layer.kind === 'image') {
         if (op.imageSource) {
-          layer.imageFile = await importExternal(root, layer.id, op.imageSource);
+          const staged = await importExternal(root, layer.id, op.imageSource);
+          layer.imageFile = staged.rel;
+          if (staged.deep) bumpDeep(m);
         }
         if (!layer.imageFile) {
           throw new Error('addLayer: image layers need imageFile or imageSource');
@@ -183,7 +213,11 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const given = [op.file, op.source, op.fill].filter((v) => v !== undefined).length;
       if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill');
       let file = op.file;
-      if (op.source) file = await importExternal(root, `${op.id}.mask`, op.source);
+      if (op.source) {
+        const staged = await importExternal(root, `${op.id}.mask`, op.source);
+        if (staged.deep) throw new Error('setMask: masks are 8-bit grayscale PNG — downsample/deep-convert the source first');
+        file = staged.rel;
+      }
       if (op.fill) {
         // mask canvas = document canvas, black hides; shape luma = reveal strength
         op.fill.forEach((s, i) => checkShape(s, `setMask.fill[${i}]`));
@@ -242,7 +276,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         checkFill(op.fill, 'importImage.fill');
         synthesizePng(resolve(root, `images/${op.as}.png`), op.fill);
       } else {
-        await importExternal(root, op.as, op.source!);
+        const staged = await importExternal(root, op.as, op.source!);
+        if (staged.deep) bumpDeep(m);
       }
       break;
     }
@@ -261,13 +296,34 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         synthesizePng(abs, op.fill);
       } else {
         const ext = extname(op.source!).toLowerCase();
-        if (isDecodedExt(ext)) {
-          const { png } = await decodeToPng(readFileSync(resolve(op.source!)), ext);
+        const bytes = new Uint8Array(readFileSync(resolve(op.source!)));
+        const info = pngInfo(bytes);
+        const deep = ext === '.exr' || (info?.bitDepth === 16);
+        if (deep) {
+          if (ext === '.exr') await readExr(bytes);
+          else await (await import('./png16.js')).decodePng16(bytes); // validate before writing
+          // keep the file stem; the container may change with the depth
+          const dir = layer.imageFile.slice(0, layer.imageFile.lastIndexOf('/') + 1);
+          const base = layer.imageFile.slice(dir.length).replace(/\.[^.]+$/, '');
+          const rel = `${dir}${base}${ext === '.exr' ? '.exr' : '.png'}`;
+          if (rel !== layer.imageFile) {
+            // container changed: repoint every layer sharing the old asset, drop the old file
+            for (const l of m.layers) {
+              if (l.kind === 'image' && l.imageFile === layer.imageFile) l.imageFile = rel;
+            }
+            rmSync(abs, { force: true });
+          }
+          mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+          writeFileSync(resolve(root, rel), bytes);
+          bumpDeep(m);
+        } else if (isDecodedExt(ext)) {
+          const { png, deep } = await decodeToPng(bytes, ext);
           writeFileSync(abs, png);
+          if (deep) bumpDeep(m);
         } else if (COPYABLE_IMAGE_EXTS.includes(ext)) {
           copyFileSync(resolve(op.source!), abs);
         } else {
-          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg or ${DECODED_EXTS_DOC} (got "${op.source}")`);
+          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg/.exr or ${DECODED_EXTS_DOC} (got "${op.source}")`);
         }
       }
       break;

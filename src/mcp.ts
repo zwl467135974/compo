@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { loadProject } from './loader.js';
-import { renderProjectPng } from './render.js';
+import { renderProjectPng, renderProjectExr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
@@ -88,29 +88,37 @@ server.tool(
 
 server.tool(
   'compo_render',
-  'Composite the project and write a flattened PNG',
-  { projectDir: z.string(), out: z.string().optional() },
-  async ({ projectDir, out }) => {
+  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR with HDR values preserved.',
+  {
+    projectDir: z.string(),
+    out: z.string().optional(),
+    depth: z.union([z.literal(8), z.literal(16)]).default(8),
+    format: z.union([z.literal('png'), z.literal('exr')]).default('png'),
+  },
+  async ({ projectDir, out, depth, format }) => {
     const p = loadProject(projectDir);
-    const png = await renderProjectPng(p);
-    const target = out ? resolve(out) : resolve(p.root, '..', `${p.root.split(/[\\/]/).pop() ?? 'render'}.png`);
-    writeFileSync(target, png);
-    return text(`${target} (${png.byteLength} bytes)`);
+    const name = p.root.split(/[\\/]/).pop() ?? 'render';
+    const target = out ? resolve(out) : resolve(p.root, '..', format === 'exr' ? `${name}.exr` : depth === 16 ? `${name}-16.png` : `${name}.png`);
+    const bytes = format === 'exr' ? await renderProjectExr(p) : await renderProjectPng(p, depth);
+    writeFileSync(target, bytes);
+    return text(`${target} (${bytes.byteLength} bytes)`);
   },
 );
 
 server.tool(
   'compo_probe',
-  'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render',
+  'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render. deep: true reads the float composite instead of the dithered 8-bit view — 0..1 floats, HDR above 1.',
   {
     projectDir: z.string(),
     points: z.array(z.tuple([z.number(), z.number()])).optional(),
     regions: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional(),
+    deep: z.boolean().default(false),
   },
-  async ({ projectDir, points, regions }) => {
+  async ({ projectDir, points, regions, deep }) => {
     const result = await probeProject(projectDir, {
       points: points?.map(([x, y]) => ({ x, y })),
       regions: regions?.map(([x, y, w, h]) => ({ x, y, w, h })),
+      deep,
     });
     return text(JSON.stringify(result, null, 2));
   },

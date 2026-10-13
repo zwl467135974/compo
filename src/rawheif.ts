@@ -94,10 +94,50 @@ export async function decodeHeifBytes(bytes: Uint8Array): Promise<DecodedImage> 
   return { rgba, width, height };
 }
 
-/** Decode by extension and encode to PNG — the one import-time step for RAW/HEIF. */
-export async function decodeToPng(bytes: Uint8Array, ext: string): Promise<{ png: Buffer; width: number; height: number }> {
-  const decoded = (RAW_EXTS as readonly string[]).includes(ext) ? await decodeRawBytes(bytes) : await decodeHeifBytes(bytes);
+/** Decode by extension and encode to PNG. RAW files develop at 16 bits —
+ *  the latitude stays for later Levels/Curves/Camera Raw (LibRaw's own
+ *  dithered 8-bit develop would bake banding in) — HEIF stays 8-bit. */
+export async function decodeToPng(bytes: Uint8Array, ext: string): Promise<{ png: Buffer; width: number; height: number; deep: boolean }> {
+  if ((RAW_EXTS as readonly string[]).includes(ext)) {
+    const { rgba16, width, height } = await decodeRawDeep(bytes);
+    const { encodePng16 } = await import('./png16.js');
+    return { png: Buffer.from(await encodePng16(rgba16, width, height)), width, height, deep: true };
+  }
+  const decoded = await decodeHeifBytes(bytes);
   const cv = createCanvas(decoded.width, decoded.height);
   cv.getContext('2d')!.putImageData(new ImageData(decoded.rgba, decoded.width, decoded.height), 0, 0);
-  return { png: cv.toBuffer('image/png'), width: decoded.width, height: decoded.height };
+  return { png: cv.toBuffer('image/png'), width: decoded.width, height: decoded.height, deep: false };
+}
+
+/** RAW develop at full 16-bit depth (LibRaw `-4`): straight RGBA uint16. */
+export async function decodeRawDeep(bytes: Uint8Array): Promise<{ rgba16: Uint16Array; width: number; height: number }> {
+  const mod = await libraw();
+  const lr = new mod.LibRaw();
+  let img: { width: number; height: number; colors: number; bits: number; data: Uint8Array | Uint16Array };
+  try {
+    lr.open(bytes, { outputBps: 16 } as Record<string, unknown>);
+    img = lr.imageData() as typeof img;
+  } catch (e) {
+    throw new Error(`RAW decode failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (img.bits !== 16 || !(img.data instanceof Uint16Array)) {
+    throw new Error(`RAW decode: expected 16-bit output (got bits=${String(img.bits)})`);
+  }
+  const colors = img.colors === 4 ? 3 : img.colors; // LibRaw's 4th channel is green2
+  const px = img.width * img.height;
+  const rgba16 = new Uint16Array(px * 4);
+  for (let s = 0, d = 0; s < px * colors; s += colors, d += 4) {
+    if (colors === 3) {
+      rgba16[d] = img.data[s];
+      rgba16[d + 1] = img.data[s + 1];
+      rgba16[d + 2] = img.data[s + 2];
+    } else {
+      const g = img.data[s];
+      rgba16[d] = g;
+      rgba16[d + 1] = g;
+      rgba16[d + 2] = g;
+    }
+    rgba16[d + 3] = 65535;
+  }
+  return { rgba16, width: img.width, height: img.height };
 }

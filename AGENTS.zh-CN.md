@@ -16,7 +16,8 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    共享同一资产用 `importImage` + `imageFile`；换图层像素用 `replaceImage`
    （id 保留）。蒙版走 `setMask`——`source` 导入，或 `fill` 程序化合成
    矩形/椭圆（luma = 显现强度）。绝不引用项目外的文件——加载器的路径监狱
-   会拒绝。
+   会拒绝。16-bit PNG / EXR 源备为深图层（格式 v5，自动升级）；HDR 与
+   精度工作用 `compo probe --deep` 验证（float 读数，数值可超 1）。
 4. **调整图层 opacity = 强度。** 优先用带蒙版的调整层而不是烘焙像素；蒙版与
    强度保持可编辑、可回退。
 
@@ -47,15 +48,17 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   （`cases/parity-opaque.compo`、`demo/sunset.compo`）上逐位一致——用
   `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。已知有界例外：
   图像层蒙版软边在 GPU/CPU 光栅器间可能差 ≤2/255（预乘舍入）；以 CLI 渲染
-  为权威。
+  为权威。深色深（16-bit/EXR）文档不经 canvas 合成——走共享纯 TS float
+  遍历（`src/deepcompose.ts`），一致性按构造成立（抖动输出实测 0-diff）。
 - **优先级（2026-10-13 拍板）：性能与功能优先，轻量其次，"人人装了就能用"
   是硬底线。** 能力追平是使命——能力不追平，轻量没有意义。硬底线：普通电脑
   安装即用——CPU 基线永远可用，不要求 GPU/驱动，无运行时下载、不依赖外部
   服务；重资产（模型等）随安装包内置，Tauri 壳内优先原生推理而非 wasm。
   引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK，ML 主体
   抠图经 `onnxruntime-node`（CLI/MCP）与 `onnxruntime-web` 的 /wasm 入口
-  （编辑器）跑内置 `models/u2netp.onnx`（4.6 MB）——能买到
-  真能力的新依赖欢迎加入。
+  （编辑器）跑内置 `models/u2netp.onnx`（4.6 MB），深色深（16-bit PNG /
+  EXR 编解码、半浮点数学、float 合成器）为手写双目标、零图像库依赖——
+  能买到真能力的新依赖欢迎加入。
 - 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新
   `docs/format.md` 与 `docs/format.zh-CN.md`。
 - **文档双语**：英文文件是正本，旁边放 `*.zh-CN.md` 中文版（README、docs/、
