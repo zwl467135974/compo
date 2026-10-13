@@ -4,11 +4,26 @@
  * with every issue collected in one pass (agents fix faster with full lists).
  */
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { totalmem } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import {
   BLEND_MODES, FORMAT_ID, FORMAT_VERSION, LIMITS,
   type Adjustment, type Manifest,
 } from './types.js';
+
+/** The document surface budget, scaled by the machine's RAM: the working
+ *  set is ~20 bytes/pixel (layer tiles + composite + mips), and we allow
+ *  half of installed memory for it — floor 200 MP, ceiling 800 MP (the
+ *  reference's class). */
+export function canvasPixelBudget(): number {
+  const BASE = LIMITS.canvasPixels; // 200 MP floor
+  try {
+    const byRam = Math.floor((totalmem() * 0.5) / 20);
+    return Math.max(BASE, Math.min(800_000_000, byRam));
+  } catch {
+    return BASE;
+  }
+}
 
 export class CompoValidationError extends Error {
   constructor(public readonly issues: string[]) {
@@ -353,9 +368,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     || canvas.width > LIMITS.canvasSide || canvas.height > LIMITS.canvasSide) {
     issues.push(`canvas.width/height must be integers in [1, ${LIMITS.canvasSide}]`);
   }
+  const budget = canvasPixelBudget();
   if (canvas && Number.isInteger(canvas.width) && Number.isInteger(canvas.height)
-    && (canvas.width as number) * (canvas.height as number) > LIMITS.canvasPixels) {
-    issues.push(`canvas is ${canvas.width}×${canvas.height} = ${((canvas.width as number) * (canvas.height as number) / 1e6).toFixed(0)} MP; the surface cap is ${LIMITS.canvasPixels / 1e6} MP`);
+    && (canvas.width as number) * (canvas.height as number) > budget) {
+    issues.push(`canvas is ${canvas.width}×${canvas.height} = ${((canvas.width as number) * (canvas.height as number) / 1e6).toFixed(0)} MP; the surface cap is ${(budget / 1e6).toFixed(0)} MP on this machine (${(totalmem() / 2 ** 30).toFixed(0)} GB RAM)`);
   }
 
   const layers = doc.layers;

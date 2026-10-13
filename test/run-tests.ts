@@ -2055,20 +2055,21 @@ await test('geometry corners: keystone math + rotate quarter-turn through warpPi
 rmSync(root, { recursive: true, force: true });
 // --- small items: document surface cap + PNG DPI metadata ---
 
-await test('document limits: 200 MP surface cap rejects loudly, 100 MP passes', () => {
+await test('document limits: RAM-scaled surface cap rejects loudly, 100 MP passes', () => {
   const base = {
     format: 'compo-project', version: 4,
     layers: [] as Array<Record<string, unknown>>,
   };
   let issues: string[] = [];
   try {
-    validateProject(root, { ...base, canvas: { width: 20_000, height: 20_000 } });
+    // 30000² = 900 MP — over the ceiling even on the largest budget (800 MP)
+    validateProject(root, { ...base, canvas: { width: 30_000, height: 30_000 } });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
     issues = e.issues;
   }
-  assert.ok(issues.join('\n').includes('400 MP') && issues.join('\n').includes('200 MP'),
-    'oversized surface must name both sizes');
+  assert.ok(issues.join('\n').includes('900 MP'),
+    'oversized surface must name the size');
   validateProject(root, { ...base, canvas: { width: 10_000, height: 10_000 } });
 });
 

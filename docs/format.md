@@ -314,6 +314,7 @@ on the way out (so paper shows as screen white in proofs).
 | limit | value |
 |---|---|
 | canvas side | 30,000 px |
+| canvas surface | RAM-scaled: 200 MP floor, 800 MP ceiling (half of installed memory at ~20 bytes/pixel working set) |
 | layers | 10,000 |
 | manifest size | 4 MiB |
 | curve points | 32 |

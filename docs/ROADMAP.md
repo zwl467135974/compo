@@ -536,9 +536,16 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    reports ink percentages (`--cmyk`). **Still open on it:** the editor's
    on-canvas soft-proof toggle (needs a profile-open path inside the
    app), JPEG/PDF CMYK variants, mAB-class profiles.
-6. performance honesty: a brush benchmark against its published 4K/800px
-   ≈2.6 ms figure before optimizing; RAM-scaled document budget (800 MP
-   class) after;
+6. ~~performance honesty~~ **landed 2026-10-13**: the brush benchmark ran
+   and the numbers are recorded, not promised — 4000×4000 / 800 px brush /
+   120 updates: CPU median **5.0 ms** per pointer update (p95 7.4 ms),
+   mouse-up commit 0.27 ms, versus the reference's published ≈2.6 ms on
+   Metal — we are ~2× off a GPU rasterizer while staying CPU-only and
+   inside a 60 fps frame budget; the coverage loop + tile writes are the
+   known target if it ever needs closing. The document surface budget now
+   scales with RAM (half of installed memory at ~20 B/px: 200 MP floor,
+   800 MP ceiling — the reference's class; 64 GB machines get the full
+   800 MP), replacing the fixed 200 MP cap;
 7. standing: test thickness toward ~300 (613 there), BiRefNet-class
    upgrade model, WebGPU as optional acceleration.
 
