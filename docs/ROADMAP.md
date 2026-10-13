@@ -363,10 +363,17 @@ PSD/PSB.
    320² inference with rembg-style min-max normalization → bilinear upscale
    → the GuidedMatte refinement at full resolution, installed as a layer
    mask via the atomic `setMask` op. Surfaces: `compo cut-subject <dir>
-   [--layer id]` and MCP `compo_cut_subject`. Remaining: editor-side
-   inference (Tauri Rust ort bridge or onnxruntime-web — the browser
-   heuristic subject-select stands until then) and the BiRefNet upgrade
-   model.
+   [--layer id]` and MCP `compo_cut_subject`. **Editor side landed
+   2026-10-13 too**: 主体选择 is ML-first in the browser and the Tauri
+   WebView2 — onnxruntime-web's `/wasm` bundle entry (single thread, no
+   COOP/COEP requirements; vite emits the wasm binary as a code-split
+   asset, the build carries the model into gui/models), pre/post-processing
+   shared verbatim with node through ml-matte-core so both surfaces produce
+   identical mattes (8.9% coverage agreement verified on the demo); any
+   failure falls back to the region-grow heuristic. Warm inference ≈ 2.7 s
+   WASM vs 289 ms native — a Tauri Rust ort bridge stays on the table as
+   the accelerator when a heavier (BiRefNet-class) model lands; the
+   upgrade model itself remains the open remainder.
 4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
    chromatic aberration, defringe, lens-profile vignette)/Geometry
    (upright + guided perspective)/Calibration/Tables. Us: Basic panel +
@@ -434,10 +441,10 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next: editor-side ML inference (the medium/small remainder —
-optics, auto-Upright, PSD vector masks + fills, the small-items bundle, the
-node-side ML matte, and the pattern-overlay effect (10/10) all landed
-2026-10-13).
+complete. Next: deep color as its own project (everything else on the
+medium/small track — optics, auto-Upright, PSD vector masks + fills, the
+small-items bundle, node- and editor-side ML matte, and the pattern-overlay
+effect (10/10) — landed 2026-10-13).
 **Deep color is green-lit as its own project and runs last** (format v5 +
 float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated as
 optional acceleration — the CPU baseline is the hard floor; **ML is

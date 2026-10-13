@@ -21,6 +21,7 @@
     "libheif-js": "^1.23.5",
     "libraw-wasm": "^1.6.0",
     "onnxruntime-node": "^1.30.0",
+    "onnxruntime-web": "^1.30.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

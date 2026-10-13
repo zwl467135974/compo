@@ -36,6 +36,7 @@ import { openCameraRaw } from './camera-raw.js';
 import { openGeometryDialog } from './dialogs.js';
 import { detectUpright } from './upright.js';
 import { pngWithDpi } from '../../src/png-dpi.js';
+import { mlSubjectMask } from './ml-subject.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -421,8 +422,20 @@ function wireActions(): ShortcutActions {
       const c = doc.composite;
       if (!c) return;
       const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-      selectSubject({ data: d, width: c.width, height: c.height }, selection, paintState.tolerance);
-      renderChrome();
+      const heuristic = (): void => {
+        selectSubject({ data: d, width: c.width, height: c.height }, selection, paintState.tolerance);
+        renderChrome();
+      };
+      // ML-first with heuristic fallback: the bundled u2netp runs on WASM
+      // (see ml-subject.ts); null = unavailable/offline → region-grow
+      void mlSubjectMask(d, c.width, c.height).then((mask) => {
+        if (mask) {
+          selection.combinePublic(mask, 0);
+          renderChrome();
+        } else {
+          heuristic();
+        }
+      });
     },
     contentAwareFill: () => {
       const layerId = doc.activeLayerId;
@@ -1080,12 +1093,15 @@ function paletteCommands(): PaletteCommand[] {
       const paintable = [...doc.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
       if (!paintable) return;
       doc.activeLayerId = paintable.id;
-      actions.subjectSelect();
-      if (selection?.active) {
-        actions.contentAwareFill();
-        selection.none();
-        renderChrome();
-      }
+      void (async () => {
+        actions.subjectSelect(); // ML path is async — wait for the selection
+        for (let i = 0; i < 600 && !selection?.active; i++) await new Promise((r) => setTimeout(r, 50));
+        if (selection?.active) {
+          actions.contentAwareFill();
+          selection.none();
+          renderChrome();
+        }
+      })();
     } },
     { label: '网格 开/关', run: () => {
       viewport.gridEnabled = !viewport.gridEnabled;

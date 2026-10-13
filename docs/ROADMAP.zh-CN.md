@@ -270,9 +270,14 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    文件日后经同一管线换入）经 onnxruntime-node 推理：320² 输入 +
    rembg 式 min-max 归一化 → 双线性放大 → 全分辨率 GuidedMatte 精修，
    经原子 `setMask` op 装为图层蒙版。入口：`compo cut-subject <dir>
-   [--layer id]` 与 MCP `compo_cut_subject`。剩余：编辑器侧推理
-   （Tauri Rust ort 桥或 onnxruntime-web——落地前浏览器内仍用启发式
-   主体选择）与 BiRefNet 升级模型。
+   [--layer id]` 与 MCP `compo_cut_subject`。**编辑器侧也已于 2026-10-13
+   落地**：浏览器与 Tauri WebView2 内"主体选择"ML 优先——走
+   onnxruntime-web 的 `/wasm` bundle 入口（单线程，无 COOP/COEP 要求；
+   vite 把 wasm 二进制作为分包资产产出，构建把模型带进 gui/models），
+   前后处理经 ml-matte-core 与 node 侧逐字共享，两侧蒙版完全一致
+   （demo 上 8.9% 覆盖率双方吻合）；任何失败自动回退区域生长启发式。
+   热推理约 2.7s（WASM）对 289ms（原生）——Tauri Rust ort 桥留作将来
+   更重模型（BiRefNet 级）落地时的加速位；升级模型本身仍是余项。
 4. **Camera Raw 深度**——Compositor 分 Color/Detail/Optics（畸变、
    色差、去紫边、镜头档案暗角）/Geometry（Upright+引导线透视）/
    Calibration/Tables 六块。我们是基本面板+锐化/降噪，**2026-10 起
@@ -326,8 +331,8 @@ agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）
 
 **追赶顺序（2026-10-13 拍板）**：2026-10 的顺序（GuidedMatte →
 PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成。接下来：
-编辑器侧 ML 推理（光学余项、自动 Upright、PSD 矢量蒙版+填充、小项打包
-描边/DocumentLimits/DPI、Node 侧 ML 抠图与图案叠加效果（10/10）均已于
+深色深独立项目（其余中小项——光学余项、自动 Upright、PSD 矢量蒙版+填充、
+小项打包、Node 与编辑器侧 ML 抠图、图案叠加效果（10/10）——均已于
 2026-10-13 落地）。**深色深已拍板单独立项、最后做**（格式 v5 + float 管线，
 顺带解锁 EXR/16-bit PNG 导出）。
 GPU 维持按需、仅作可选加速——CPU 基线是硬底线；**ML 已拍板上马**——
