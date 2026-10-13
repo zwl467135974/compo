@@ -250,6 +250,16 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   the corner-distort design worth copying instead (the mesh-dialog variant
   stays deferred). e2e: Ctrl-drag a corner through the real tools path →
   commit → save → CLI render 0-diff.
+  ✅ Guided matte landed — a TS port of Compositor's GuidedMatte.swift
+  (guided filter, He/Sun/Tang): the box means run as two running-sum
+  passes, slope = cov/(var+ε) against the composite luma. Object- and
+  subject-select masks now come out edge-aligned instead of binary blobs
+  (radius auto-scales with the document, 2..8 px; the first port read the
+  original plane instead of the horizontal pass's output — the Swift
+  closure renames `pass` to `src`, which the TS translation missed; caught
+  by a variance-must-be-nonzero spike). 3 kernel/integration tests; e2e:
+  subject select on the demo → 435 ms, 21k soft-valued rim pixels where
+  the old grow produced pure 0/255.
 
 ## 2026-10 full-tree gap audit vs Compositor
 
@@ -290,8 +300,11 @@ PSD/PSB.
    (guided filter, He/Sun/Tang — pulls the matte back onto image edges,
    recovers hair). Our subject select is region-grow heuristics. Catching
    up needs a shipped model (onnxruntime-web + segmentation, ~10–30 MB —
-   conflicts with lightweight) **but GuidedMatte itself is pure math and
-   portable** — cheap, high-value.
+   conflicts with lightweight). **GuidedMatte itself is ported since** —
+   subject/object select now run the guided filter against the composite
+   luma (a 2026-10 port of GuidedMatte.swift; object- and subject-select
+   masks land edge-aligned and soft at the rim; the remaining gap is the
+   model-quality segmentation itself).
 4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
    chromatic aberration, defringe, lens-profile vignette)/Geometry
    (upright + guided perspective)/Calibration/Tables. Us: one Basic panel

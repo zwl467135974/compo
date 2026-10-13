@@ -18,6 +18,8 @@ import { RasterStore, TILE } from '../src/paint/tiles.js';
 import { Stroke, coverage } from '../src/paint/stroke.js';
 import type { Layer, Manifest } from '../src/types.js';
 import { patchFill } from '../editor/src/patchfill.js';
+import { guidedRefine, selectObject } from '../editor/src/smart.js';
+import { Selection as EditorSelection } from '../editor/src/selection.js';
 
 const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
 let passed = 0, failed = 0;
@@ -1555,6 +1557,72 @@ await test('patch fill: deterministic in the seed, refuses an all-hole image', (
   const before = new Uint8ClampedArray(c.px);
   assert.equal(patchFill(c.px, W, H, allHole), false);
   assert.deepEqual(Buffer.from(c.px), Buffer.from(before), 'refused fill changes nothing');
+});
+
+// --- guided matte refine (port of Compositor's GuidedMatte.swift) ---
+
+await test('guided refine: pulls a soft mask onto the guide image\'s edge', () => {
+  const W = 64, H = 32;
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const l = x < 32 ? 25 : 230; // sharp luma edge at x=32
+      src[i] = l; src[i + 1] = l; src[i + 2] = l; src[i + 3] = 255;
+    }
+  }
+  // a soft, misaligned ramp mask (transition spread over x=24..40)
+  const mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 24; x <= 40; x++) mask[y * W + x] = Math.round(Math.min(1, Math.max(0, (x - 24) / 16)) * 255);
+  }
+  const out = guidedRefine(mask, { data: src, width: W, height: H }, 6);
+  const row = 16;
+  const p = (x: number): number => out[row * W + x] / 255;
+  const pIn = (x: number): number => mask[row * W + x] / 255;
+  // the transition concentrates AT the guide's edge: a steeper jump across
+  // x=28→36 than the input ramp had, dark side pulled down, values in range
+  assert.ok(p(32) - p(28) > 0.4, `edge snap steepens (${(p(28) * 100) | 0}%→${(p(32) * 100) | 0}%)`);
+  assert.ok(p(28) < pIn(28), 'dark side of the ramp pulls down');
+  let ok = true;
+  for (let i = 0; i < out.length; i++) if (out[i] > 255) ok = false;
+  assert.ok(ok, 'output stays within 0..255');
+});
+
+await test('guided refine: flat guide degrades to a box blur of the mask', () => {
+  const W = 48, H = 16;
+  const src = new Uint8ClampedArray(W * H * 4).fill(128, 0, W * H * 4);
+  for (let i = 3; i < src.length; i += 4) src[i] = 255;
+  const mask = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 24; x < W; x++) mask[y * W + x] = 255; // step at 24
+  const out = guidedRefine(mask, { data: src, width: W, height: H }, 4);
+  const p = (x: number): number => out[8 * W + x] / 255;
+  // no guide structure → slope 0 → output = local mean of the mask
+  // window [20..28] at x=24: five of nine ones (mask steps at 24)
+  assert.ok(approx(p(24), 5 / 9, 0.04), `step center ≈ box mean (${(p(24) * 100) | 0}%)`);
+  assert.equal(out[8 * W + 4], 0, 'far outside stays 0');
+  assert.equal(out[8 * W + 44], 255, 'far inside stays 255');
+});
+
+await test('object select: guided refine keeps the blob and softens only the rim', () => {
+  const W = 64, H = 64;
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const inside = x >= 16 && x < 48 && y >= 16 && y < 48;
+      const l = inside ? 40 : 220;
+      src[i] = l; src[i + 1] = l; src[i + 2] = l; src[i + 3] = 255;
+    }
+  }
+  const sel = new EditorSelection(W, H);
+  selectObject({ data: src, width: W, height: H }, sel, 32, 32, 20, 0);
+  assert.ok(sel.mask, 'grew a selection');
+  assert.equal(sel.valueAt(32, 32), 255, 'blob interior fully selected');
+  assert.equal(sel.valueAt(4, 4), 0, 'background untouched');
+  let soft = false;
+  for (let y = 13; y <= 18 && !soft; y++) if (sel.valueAt(32, y) > 1 && sel.valueAt(32, y) < 254) soft = true;
+  assert.ok(soft, 'the rim carries partial values (edge-aligned matte)');
 });
 
 // ----------------------------------------------------------------

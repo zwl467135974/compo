@@ -183,6 +183,13 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
   （见 AGENTS.md）直接驱动了本批：原计划是自造 PS 式液化网格对话框，
   参考代码表明角点扭曲才是值得抄的设计（网格对话框继续暂缓）。
   e2e：真实工具路径 Ctrl 拖角 → 确认 → 保存 → CLI 渲染 0 差异。
+  ✅ 引导蒙版已落地——移植 Compositor 的 GuidedMatte.swift（引导
+  滤波，He/Sun/Tang）：盒均值两趟滑窗求和，斜率 = 协方差/（方差+ε），
+  以合成图亮度为引导。对象/主体选择的蒙版现在落在图像边缘上而非
+  二值色块（半径随文档自适应 2..8px；移植初版垂直趟误读了原始平面
+  而非水平趟输出——Swift 闭包把 `pass` 重命名为 `src`，TS 转译漏了
+  这层；由"方差必须非零"的 spike 抓出）。3 个内核/集成测试；e2e：
+  demo 主体选择 435ms，边缘软值像素 2.1 万个（旧版纯 0/255）。
 
 ## 2026-10 对照 Compositor 全树差距审计
 
@@ -217,8 +224,9 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    的分割模型，再经 GuidedMatte（引导滤波，He/Sun/Tang——把蒙版
    拉回图像边缘、找回发丝）精修。我们的主体选择是区域生长启发式。
    追平需要带模型（onnxruntime-web + 分割模型约 10–30 MB——与
-   轻量原则冲突）**但 GuidedMatte 本身是纯数学、可移植**——便宜
-   且高价值。
+   轻量原则冲突）。**GuidedMatte 本身已移植**——对象/主体选择现在
+   针对合成图亮度跑引导滤波（2026-10 移植 GuidedMatte.swift；选择
+   蒙版落在图像边缘、边缘带软值；剩余差距只在模型级分割本身）。
 4. **Camera Raw 深度**——Compositor 分 Color/Detail/Optics（畸变、
    色差、去紫边、镜头档案暗角）/Geometry（Upright+引导线透视）/
    Calibration/Tables 六块。我们是基本面板（13 滑块）+锐化/降噪。

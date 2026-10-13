@@ -126,7 +126,8 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       write-side contract in [docs/writing-compo-files.md](docs/writing-compo-files.md)
 - [x] Catch-up tiers vs Compositor (2026-10 audit): type tool (re-editable
       TextSpec runs), clone stamp + spot healing, object/subject select with
-      edge-aware feather, content-aware fill (multi-scale PatchMatch — a TS
+      guided-matte refinement (edge-aligned, hair-aware), content-aware fill
+      (multi-scale PatchMatch — a TS
       port of the reference's own C engine), smart-filter Camera Raw panel,
       direct pixel filters, multi-tab projects, multi-layer transform,
       canvas view rotation, editable shape layers, PDF export — the full

@@ -119,8 +119,9 @@ npm run gui                                  # 同样内容，原生窗口（tau
       弹窗询问、绝不静默覆盖；写入侧契约见
       [docs/writing-compo-files.zh-CN.md](docs/writing-compo-files.zh-CN.md)
 - [x] 对照 Compositor 的追赶批次（2026-10 审计）：文字工具（可再编辑
-      TextSpec runs）、仿制图章+修复笔刷、对象/主体选择+边缘感知羽化、
-      内容感知填充（多尺度 PatchMatch——移植参考项目自己的 C 引擎）、
+      TextSpec runs）、仿制图章+修复笔刷、对象/主体选择+引导蒙版精修
+      （贴合图像边缘、找回发丝）、内容感知填充（多尺度 PatchMatch——
+      移植参考项目自己的 C 引擎）、
       Camera Raw 智能滤镜面板、直接像素滤镜、多标签项目、多层变换、
       画布视图旋转、可编辑形状图层、PDF 导出——完整清单与诚实的剩余
       差距审计（深色深、GPU、ML、Camera Raw 深度、PSD 深度）见 ROADMAP
