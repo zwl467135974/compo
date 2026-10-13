@@ -354,10 +354,14 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
 **compo 反超的方面**：跨平台（Compositor 仅 macOS/AppKit）；
 agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）；
 零依赖 PSB 读取器；位级等价闭环（浏览器↔CLI 0 差异作为常设门槛）。
-**Compositor 1.5.1 仍领先的**：原生 Metal 性能（4K/800px 笔刷约
-2.6ms——我们连基准都还没有）；修复画笔（斑点修复 3 模式）；Camera Raw
-深度（HSL 混合器、颜色分级、参数曲线、PS 实测表）；CMYK 印刷；613 个
-测试；随 RAM 缩放的文档预算。本地参考已刷新到 1.5.1（git clone 于
+**Compositor 1.5.1 仍领先的**（2026-10-13 追赶之后）：原生 Metal 性能
+（它 2.6ms 的笔刷对照我们已记录的 CPU 中位 5.0ms——同量级，GPU 加速
+仍是开放差距）；测试厚度（613 对我们 150）；第三种斑点修复模式（近邻
+匹配）；画布上的 CMYK 软打样开关（我们的打样引擎与导出已在，编辑器
+开关需要打开 profile 的通路）与 CMYK JPEG/PDF 变体；mAB 类 ICC
+profile；Radiance 导出反而是我们领先（读写对它只读）；它的 Camera
+Raw 色彩深度已被同一套实测表追平——而且我们的落在可反复编辑的调整
+层里，它的滤镜提交即烘死。本地参考已刷新到 1.5.1（git clone 于
 D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
 ——此后对照以它为准。
 

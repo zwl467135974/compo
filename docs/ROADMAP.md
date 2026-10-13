@@ -472,14 +472,19 @@ PSD/PSB.
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
 there); the zero-dependency PSB reader; the bit-parity loop
-(browser↔CLI 0-diff as a standing gate). **Where Compositor 1.5.1 leads**:
-native Metal performance (4K/800px brush ≈2.6 ms — no benchmark of ours
-exists yet); healing brushes (3 spot-heal modes); Camera Raw depth (HSL
-mixer, color grading, parametric curve, PS-measured tables); CMYK print;
-613 tests; RAM-scaled document budget. The local reference was refreshed
-to 1.5.1 (git clone at D:\work\Compositor-ref, 2026-10-13; the old 1.4-era
-snapshot moved to Compositor-ref-1.4) — comparisons from 2026-10-13 on are
-against that.
+(browser↔CLI 0-diff as a standing gate). **Where Compositor 1.5.1 still
+leads** (after the 2026-10-13 chase): native Metal performance (its 2.6 ms
+brush vs our recorded CPU 5.0 ms median — same order of magnitude, GPU
+acceleration remains the open gap); test thickness (613 vs our 150); the
+third spot-heal mode (proximity-match); on-canvas CMYK soft-proof toggle
+(our proof engine + export exist, the editor toggle needs a profile-open
+path) and CMYK JPEG/PDF variants; mAB-class ICC profiles; Radiance export
+parity is ours (read+write vs its read-only); its Camera Raw color depth is
+matched by the same measured tables — ours live in a re-editable
+adjustment layer while its filter bakes on commit. The local reference was
+refreshed to 1.5.1 (git clone at D:\work\Compositor-ref, 2026-10-13; the
+old 1.4-era snapshot moved to Compositor-ref-1.4) — comparisons from
+2026-10-13 on are against that.
 
 **Chase order (refreshed 2026-10-13 against Compositor 1.5.1)**: the
 2026-10 order and the medium/small track through deep color are all landed.
