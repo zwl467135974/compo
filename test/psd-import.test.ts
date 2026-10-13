@@ -267,8 +267,149 @@ await test('psd: masked black-white adjustment renders over the right half only'
   }
 });
 
+await test('psd: vector mask (vmsk) clips a pixel layer to its subpath', async () => {
+  const red = createCanvas(64, 64);
+  const rx = red.getContext('2d')!;
+  rx.fillStyle = '#ff0000';
+  rx.fillRect(0, 0, 64, 64);
+  const blue = createCanvas(64, 64);
+  const bx = blue.getContext('2d')!;
+  bx.fillStyle = '#0000ff';
+  bx.fillRect(0, 0, 64, 64);
+  // closed sharp rectangle over the LEFT half (ag-psd knot units: canvas px)
+  const k = (x: number, y: number) => ({ points: [x, y, x, y, x, y] });
+  const psd = {
+    width: 64,
+    height: 64,
+    children: [
+      { name: 'Red', canvas: red, vectorMask: { paths: [{ open: false, knots: [k(0, 0), k(32, 0), k(32, 64), k(0, 64)], fillRule: 'even-odd' }] } },
+      { name: 'Bg', blendMode: 'normal', opacity: 1, canvas: blue },
+    ],
+  } as never;
+  const { manifest, layerAssets, report } = convertPsd(psd, 'vm.psd', (layer) => {
+    const cv = layer.canvas as HTMLCanvasElement;
+    return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
+  }, undefined, undefined, (rgba, w, h) => {
+    const cv = createCanvas(w, h);
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    idata.data.set(rgba);
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    return cv.toDataURL('image/png');
+  });
+  const redLayer = manifest.layers.find((l) => l.name === 'Red');
+  if (!redLayer?.mask?.file) throw new Error('vector mask must import as a layer mask');
+  if (report.masksImported !== 1) throw new Error(`masksImported=${report.masksImported}`);
+  const dir = 'tmp-psd-vm.compo';
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  for (const asset of layerAssets) {
+    if (asset.dataUrl) writeFileSync(join(dir, `images/${asset.id}.png`), Buffer.from(asset.dataUrl.split(',')[1], 'base64'));
+    if (asset.maskDataUrl) writeFileSync(join(dir, `images/${asset.id}.mask.png`), Buffer.from(asset.maskDataUrl.split(',')[1], 'base64'));
+  }
+  loadProject(dir);
+  const probe = await probeProject(dir, { points: [{ x: 16, y: 32 }, { x: 48, y: 32 }] });
+  const [left, right] = probe.points;
+  if (!approx(left.r, 255, 3) || left.b > 5) throw new Error(`left rgb(${left.r},${left.g},${left.b}) — vector mask must reveal the left half`);
+  if (!approx(right.b, 255, 3) || right.r > 5) throw new Error(`right rgb(${right.r},${right.g},${right.b}) — vector mask must hide the right half`);
+});
+
+await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async () => {
+  const psd = {
+    width: 64,
+    height: 64,
+    children: [
+      {
+        name: 'Grad', left: 0, top: 0, right: 64, bottom: 64,
+        vectorFill: {
+          type: 'solid', angle: 0,
+          colorStops: [
+            { color: { r: 0, g: 0, b: 0 }, location: 0, midpoint: 50 },
+            { color: { r: 255, g: 255, b: 255 }, location: 100, midpoint: 50 },
+          ],
+          opacityStops: [],
+        },
+      },
+    ],
+  } as never;
+  const { manifest, layerAssets, report } = convertPsd(psd, 'grad.psd', () => null, undefined, undefined, (rgba, w, h) => {
+    const cv = createCanvas(w, h);
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    idata.data.set(rgba);
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    return cv.toDataURL('image/png');
+  });
+  const grad = manifest.layers.find((l) => l.name === 'Grad');
+  if (!grad || grad.kind !== 'image' || !grad.imageFile) throw new Error('gradient fill must become an image layer');
+  if (!report.notes.some((n) => n.includes('渐变'))) throw new Error('gradient rasterization must be noted');
+  const dir = 'tmp-psd-grad.compo';
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  for (const asset of layerAssets) {
+    if (asset.dataUrl) writeFileSync(join(dir, `images/${asset.id}.png`), Buffer.from(asset.dataUrl.split(',')[1], 'base64'));
+  }
+  loadProject(dir);
+  const probe = await probeProject(dir, { points: [{ x: 0, y: 32 }, { x: 32, y: 32 }, { x: 63, y: 32 }] });
+  const [dark, mid, bright] = probe.points;
+  if (dark.r > 12) throw new Error(`left edge rgb(${dark.r}) — gradient must start black`);
+  if (!approx(mid.r, 127, 10)) throw new Error(`center rgb(${mid.r}) — gradient midpoint ≈ 127`);
+  if (bright.r < 243) throw new Error(`right edge rgb(${bright.r}) — gradient must end white`);
+});
+
+await test('psd: pattern fill layer (PtFl) tiles the document pattern', async () => {
+  // 2×2 checker pattern: red / blue / blue / red
+  const data = new Uint8Array(2 * 2 * 4);
+  const put = (px: number, py: number, r: number, g: number, b: number) => {
+    const i = (py * 2 + px) * 4;
+    data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+  };
+  put(0, 0, 255, 0, 0); put(1, 0, 0, 0, 255); put(0, 1, 0, 0, 255); put(1, 1, 255, 0, 0);
+  const psd = {
+    width: 64,
+    height: 64,
+    patterns: [{ name: 'checker', id: 'p1', x: 0, y: 0, bounds: { x: 0, y: 0, w: 2, h: 2 }, data }],
+    children: [
+      {
+        name: 'Pat', left: 0, top: 0, right: 64, bottom: 64,
+        vectorFill: { type: 'pattern', pattern: { id: 'p1', name: 'checker' }, scale: 100 },
+      },
+    ],
+  } as never;
+  const { manifest, layerAssets } = convertPsd(psd, 'pat.psd', () => null, undefined, undefined, (rgba, w, h) => {
+    const cv = createCanvas(w, h);
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    idata.data.set(rgba);
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    return cv.toDataURL('image/png');
+  });
+  const pat = manifest.layers.find((l) => l.name === 'Pat');
+  if (!pat || pat.kind !== 'image') throw new Error('pattern fill must become an image layer');
+  const dir = 'tmp-psd-pat.compo';
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  for (const asset of layerAssets) {
+    if (asset.dataUrl) writeFileSync(join(dir, `images/${asset.id}.png`), Buffer.from(asset.dataUrl.split(',')[1], 'base64'));
+  }
+  loadProject(dir);
+  const probe = await probeProject(dir, { points: [{ x: 0, y: 0 }, { x: 2, y: 1 }, { x: 63, y: 63 }] });
+  const at = (i: number): { r: number; g: number; b: number } => probe.points[i];
+  const a = at(0), b = at(1), c = at(2);
+  if (!approx(a.r, 255, 3) || a.b > 5) throw new Error(`(0,0) rgb(${a.r},${a.g},${a.b}) — tile origin must be red`);
+  if (!approx(b.b, 255, 3) || b.r > 5) throw new Error(`(2,1) rgb(${b.r},${b.g},${b.b}) — second tile column must be blue`);
+  if (!approx(c.r, 255, 3) || c.b > 5) throw new Error(`(63,62) rgb(${c.r},${c.g},${c.b}) — 2px checker must repeat (odd,odd → red)`);
+});
+
 rmSync('tmp-psd-fixture.compo', { recursive: true, force: true });
 rmSync('tmp-psd-adj.compo', { recursive: true, force: true });
 rmSync('tmp-psd-bw.compo', { recursive: true, force: true });
-console.log(`\n${passed} passed, ${failed} failed`);
+rmSync('tmp-psd-vm.compo', { recursive: true, force: true });
+rmSync('tmp-psd-grad.compo', { recursive: true, force: true });
+rmSync('tmp-psd-pat.compo', { recursive: true, force: true });
+console.log(`
+${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

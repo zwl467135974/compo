@@ -6,6 +6,7 @@
  */
 import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type AdjustmentLayer as PsdAdjustment } from 'ag-psd';
 import type { Adjustment, Layer, LayerShape, Manifest } from './types.js';
+import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 
 export interface ConvertedRaster {
   dataUrl: string;
@@ -146,6 +147,7 @@ export function convertPsd(
   rasterOf: (layer: PsdLayer) => ConvertedRaster | null,
   shapeRasterOf?: (shape: LayerShape, width: number, height: number) => string,
   maskOf?: (layer: PsdLayer) => string | null,
+  assetOf?: (rgba: Uint8ClampedArray, w: number, h: number) => string | null,
 ): {
   manifest: Manifest;
   layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }>;
@@ -155,6 +157,33 @@ export function convertPsd(
   const layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }> = [];
   const layers: Layer[] = [];
   let counter = 0;
+
+  // vector masks (vmsk/vsms) rasterize against the whole canvas — the loader
+  // treats masks as document-space, and PSD paths are canvas-fractional
+  const attachVectorMask = (child: PsdLayer, id: string): void => {
+    const vm = (child as { vectorMask?: { disable?: boolean; paths?: MaskPath[] } }).vectorMask;
+    if (!assetOf || !vm || vm.disable || !vm.paths || vm.paths.length === 0) return;
+    const rgba = rasterizeVectorMask(vm.paths, psd.width, psd.height);
+    if (!rgba) return;
+    const dataUrl = assetOf(rgba, psd.width, psd.height);
+    if (!dataUrl) return;
+    const layer = layers[layers.length - 1];
+    if (layer.mask) {
+      // a pixel mask already imported on this layer — combining the two is
+      // out of scope for import; the report says so instead of dropping it
+      // silently
+      report.notes.push(`图层 "${child.name}" 同时带有像素与矢量蒙版，仅导入像素蒙版`);
+      return;
+    }
+    layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+    const entry = layerAssets.find((a) => a.id === id);
+    if (entry) entry.maskDataUrl = dataUrl;
+    else layerAssets.push({ id, maskDataUrl: dataUrl });
+    report.masksImported++;
+    if ((child as { vectorStroke?: unknown }).vectorStroke) {
+      report.notes.push(`图层 "${child.name}" 的矢量描边未随矢量蒙版导入`);
+    }
+  };
 
   const walk = (children: PsdLayer[], parentId: string | null): void => {
     // ag-psd trees are top-first; compo is bottom-to-top → reverse
@@ -198,6 +227,7 @@ export function convertPsd(
           layers.push(layer);
           layerAssets.push({ id, ...(maskDataUrl ? { maskDataUrl } : {}) });
           report.layersCreated++;
+          attachVectorMask(child, id);
         } else {
           report.notes.push(`跳过调整层 "${child.name}"（类型 "${adj.type}" 无对应调整）`);
         }
@@ -227,7 +257,52 @@ export function convertPsd(
         layerAssets.push({ id, dataUrl: shapeRasterOf(shape, w, h) });
         report.layersCreated++;
         report.notes.push(`填充层 "${child.name}" → 可编辑形状图层`);
+        attachVectorMask(child, id);
         continue;
+      }
+      // gradient (GdFl) and pattern (PtFl) fill layers: rasterized into their
+      // bounds as plain image layers — editable via paint, noted in the report
+      if (vf && vf.type !== 'color' && assetOf) {
+        const left = child.left ?? 0;
+        const top = child.top ?? 0;
+        const w = Math.max(1, (child.right ?? psd.width) - left) || psd.width;
+        const h = Math.max(1, (child.bottom ?? psd.height) - top) || psd.height;
+        let rgba: Uint8ClampedArray | null = null;
+        let kindNote = '';
+        if (vf.type === 'solid') {
+          const g = child.vectorFill as { angle?: number; reverse?: boolean; colorStops?: GradientStopLike[] };
+          rgba = rasterizeLinearGradient(g.colorStops ?? [], g.angle ?? 0, g.reverse === true, w, h);
+          kindNote = '渐变';
+        } else if (vf.type === 'pattern') {
+          const p = child.vectorFill as { pattern?: { id?: string }; scale?: number };
+          const info = (psd as { patterns?: Array<{ id: string; data: Uint8Array; bounds?: { w?: number; h?: number } }> }).patterns
+            ?.find((pt) => pt.id === p.pattern?.id);
+          const pw = info?.bounds?.w ?? 0;
+          const ph = info?.bounds?.h ?? 0;
+          if (info && pw > 0 && ph > 0) {
+            rgba = rasterizePatternTiles(info.data, pw, ph, p.scale ?? 100, w, h);
+            kindNote = '图案';
+          }
+        }
+        const dataUrl = rgba ? assetOf(rgba, w, h) : null;
+        if (dataUrl) {
+          layers.push({
+            id,
+            name: child.name || `填充 ${id}`,
+            kind: 'image',
+            imageFile: `images/${id}.png`,
+            visible: child.hidden !== true,
+            opacity: child.opacity ?? 1,
+            transform: { x: left, y: top, width: w, height: h },
+            parentId: parentId ?? undefined,
+          });
+          layerAssets.push({ id, dataUrl });
+          report.layersCreated++;
+          report.notes.push(`填充层 "${child.name}" → ${kindNote}栅格化像素图层`);
+          attachVectorMask(child, id);
+          continue;
+        }
+        if (rgba) report.notes.push(`填充层 "${child.name}" 的${kindNote}无法编码，已跳过`);
       }
       const raster = child.canvas ? rasterOf(child) : null;
       if (!raster) {
@@ -281,6 +356,7 @@ export function convertPsd(
       layers.push(layer);
       layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
       report.layersCreated++;
+      attachVectorMask(child, id);
     }
   };
   walk(psd.children ?? [], null);

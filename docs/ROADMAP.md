@@ -392,8 +392,16 @@ PSD/PSB.
    and gradient map map onto compo's live adjustment kinds — per-channel
    /per-range parts and the kinds without equivalents are noted in the
    conversion report; adjustment-layer masks import through a new
-   mask-extraction callback). Remaining: vector masks, GFlO/patt pattern
-   fills, gradient fills.
+   mask-extraction callback). **Vector masks and gradient/pattern fills
+   landed 2026-10-13**: `vmsk`/`vsms` bezier paths rasterize through a pure
+   dual-target scanline filler (src/vectormask.ts — even-odd/non-zero per
+   subpath, Photoshop boolean ops combine/subtract/intersect/exclude) into
+   document-space layer masks; GdFl gradient and PtFl pattern fill layers
+   rasterize into their bounds as image layers (linear gradient along the
+   PS angle, patterns tiled from ag-psd's parsed bitmaps), each noted in
+   the conversion report. Vector strokes (vstk) on masked layers are noted
+   as omitted, and a layer carrying both a pixel and a vector mask keeps
+   the pixel one (noted) — matching the reference's scope choices.
 6. **Live masks** — **landed as format v4 (2026-10)**: a layer may carry
    `maskSourceId`; the source's document-space premultiplied luma gates the
    target's alpha (exact ImageData math, re-evaluated every compose), with
@@ -412,9 +420,8 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next, the medium/small remainder: PSD vector masks +
-pattern/gradient fills (the Camera Raw optics remainder and auto-Upright
-both landed 2026-10-13) →
+complete. Next, the medium/small remainder: the small-items bundle (PSD
+vector masks + gradient/pattern fills landed 2026-10-13) →
 pattern/gradient fills → the small-items bundle, with the older deferred
 liquify-mesh dialog and pattern-overlay effect folded in where natural.
 **Deep color is green-lit as its own project and runs last** (format v5 +

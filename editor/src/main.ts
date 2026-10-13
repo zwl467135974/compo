@@ -834,6 +834,13 @@ async function importOne(name: string, bytes: string): Promise<void> {
       // adjustment layers carry no canvas — masks come from the mask channel
       const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
       return maskCanvas ? maskCanvas.toDataURL('image/png') : null;
+    }, (rgba, w, h) => {
+      // vector masks / gradient / pattern fills rasterize in psd.ts — encode here
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      cv.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+      return cv.toDataURL('image/png');
     });
     const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
     doc.withUndo(`导入 ${name}`, (m) => {
