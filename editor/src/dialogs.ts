@@ -88,6 +88,10 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
   { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
   { kind: 'lens-correction', label: '镜头校正', defaults: () => ({ type: 'lens-correction', distortion: 0 }) },
+  { kind: 'chromatic-aberration', label: '去色差', defaults: () => ({ type: 'chromatic-aberration', amount: 100 }) },
+  { kind: 'defringe', label: '去紫边/绿边', defaults: () => ({ type: 'defringe', purpleAmount: 50, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 }) },
+  { kind: 'lens-vignette', label: '暗角校正', defaults: () => ({ type: 'lens-vignette', amount: 50, midpoint: 50 }) },
+  { kind: 'calibration', label: '校准', defaults: () => ({ type: 'calibration', shadowTint: 0, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }) },
 ];
 
 export function adjustmentKindMenu(): Array<{ label: string; kind: Adjustment['type'] }> {
@@ -184,6 +188,26 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '强度', 0, 100, adj.strength, 1, (v) => { adj.strength = v; doc.recompose(); });
     } else if (adj.type === 'lens-correction') {
       slider(body, '移去扭曲（左桶形 右枕形）', -100, 100, adj.distortion, 1, (v) => { adj.distortion = v; doc.recompose(); });
+    } else if (adj.type === 'chromatic-aberration') {
+      slider(body, '数量', 0, 100, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+    } else if (adj.type === 'defringe') {
+      slider(body, '紫边数量', 0, 100, adj.purpleAmount, 1, (v) => { adj.purpleAmount = v; doc.recompose(); });
+      slider(body, '紫边色相下限', 0, 360, adj.purpleHueLow, 1, (v) => { adj.purpleHueLow = v; doc.recompose(); });
+      slider(body, '紫边色相上限', 0, 360, adj.purpleHueHigh, 1, (v) => { adj.purpleHueHigh = v; doc.recompose(); });
+      slider(body, '绿边数量', 0, 100, adj.greenAmount, 1, (v) => { adj.greenAmount = v; doc.recompose(); });
+      slider(body, '绿边色相下限', 0, 360, adj.greenHueLow, 1, (v) => { adj.greenHueLow = v; doc.recompose(); });
+      slider(body, '绿边色相上限', 0, 360, adj.greenHueHigh, 1, (v) => { adj.greenHueHigh = v; doc.recompose(); });
+    } else if (adj.type === 'lens-vignette') {
+      slider(body, '数量（左压暗 右提亮）', -100, 100, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+      slider(body, '中点（小=更靠内）', 0, 100, adj.midpoint, 1, (v) => { adj.midpoint = v; doc.recompose(); });
+    } else if (adj.type === 'calibration') {
+      slider(body, '阴影色调（左绿 右洋红）', -100, 100, adj.shadowTint, 1, (v) => { adj.shadowTint = v; doc.recompose(); });
+      slider(body, '红原色 色相', -100, 100, adj.redHue, 1, (v) => { adj.redHue = v; doc.recompose(); });
+      slider(body, '红原色 饱和度', -100, 100, adj.redSaturation, 1, (v) => { adj.redSaturation = v; doc.recompose(); });
+      slider(body, '绿原色 色相', -100, 100, adj.greenHue, 1, (v) => { adj.greenHue = v; doc.recompose(); });
+      slider(body, '绿原色 饱和度', -100, 100, adj.greenSaturation, 1, (v) => { adj.greenSaturation = v; doc.recompose(); });
+      slider(body, '蓝原色 色相', -100, 100, adj.blueHue, 1, (v) => { adj.blueHue = v; doc.recompose(); });
+      slider(body, '蓝原色 饱和度', -100, 100, adj.blueSaturation, 1, (v) => { adj.blueSaturation = v; doc.recompose(); });
     } else if (adj.type === 'tonal-contrast') {
       slider(body, '高光', -100, 100, adj.highlight, 1, (v) => { adj.highlight = v; doc.recompose(); });
       slider(body, '中间调', -100, 100, adj.mid, 1, (v) => { adj.mid = v; doc.recompose(); });

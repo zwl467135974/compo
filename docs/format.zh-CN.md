@@ -104,10 +104,15 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `sharpen` | `amount`, `radius` | 0..100；1..10 像素反锐化蒙版 |
 | `denoise` | `strength` | 0..100；3×3 中值 |
 | `lens-correction` | `distortion` | −100..100；±100 让角点移动其到中心距离的 35%（桶形 ↔ 枕形） |
+| `chromatic-aberration` | `amount` | 0..100；红通道向心采样、蓝通道离心（偏移随 r² 增长，100 时角部约 1.1 px） |
+| `defringe` | `purpleAmount`、`purpleHueLow`、`purpleHueHigh`、`greenAmount`、`greenHueLow`、`greenHueHigh` | 数量 0..100，色相范围 0..360°（下限 > 上限表示穿过红色回绕）；范围内像素按 数量×饱和度 向其亮度收拢 |
+| `lens-vignette` | `amount`、`midpoint` | −100..100 / 0..100；校正型——±100 为角部 ±1.98 档曝光（distance^4.3 衰减；中点 < 50 更向内延伸） |
+| `calibration` | `shadowTint`、`redHue`、`redSaturation`、`greenHue`、`greenSaturation`、`blueHue`、`blueSaturation` | 各 −100..100；阴影（l < 0.35）在色相环上偏移 ±21.6°，三原色各自旋转 ±15°、缩放饱和度 ±45% |
 
-模糊、动感模糊与镜头校正会移动覆盖；它们需要缓冲区尺寸（模糊：确定性三趟
-盒式；镜头：绕中心的后向映射双线性）。`add-noise`/`grain` 带种子
-（mulberry32），图案跨会话稳定。
+模糊、动感模糊、镜头校正与去色差会移动覆盖；它们需要缓冲区尺寸
+（模糊：确定性三趟盒式；镜头：绕中心的后向映射双线性；去色差：
+逐通道径向重采样）。`add-noise`/`grain` 带种子（mulberry32），
+图案跨会话稳定。
 
 ### 可编辑文本（加法字段，不限版本）
 

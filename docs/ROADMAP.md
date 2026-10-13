@@ -315,8 +315,8 @@ enumerated, feature areas compared against our tree — not just the README).
 **Verified at parity** (checked in source, not assumed): the full tool set
 (brush/eraser/blur/smudge/warp-forward-brush, 5 selection tools + boolean
 ops + feather/expand/contract, gradient tool, 4 shapes, type, clone, heal,
-view rotation); floating selection; fill fg/bg; 19 adjustment kinds cover
-its filter list except lens correction; layer structure (groups, clipping,
+view rotation); floating selection; fill fg/bg; 24 adjustment kinds cover
+its filter list (lens correction and CA removal included since 2026-10); layer structure (groups, clipping,
 group masks, 9 of 10 PS effects, 24 blend modes); smart editing (object/
 subject select, spot heal, clone, content-aware fill — same engine since
 the PatchPixels port); free distort (same engine); engineering (watch/live,
@@ -367,8 +367,16 @@ PSD/PSB.
    stacks a live layer below the tonal stack) **and Raw geometry sliders**
    (vertical/horizontal/rotate/aspect/scale/offsets on the active layer,
    Compositor's outputCorners math fed through the free-distort warp
-   commit). Remaining: chromatic aberration/defringe/lens profiles,
-   auto-Upright (line detection) and calibration.
+   commit). Remaining: auto-Upright (line detection) and a per-lens profile
+   database (without measured profile data the profile toggle is a generic
+   strength scaler — the optics sliders express it directly). **The optics
+   remainder landed 2026-10-13**: CA removal, purple/green defringe,
+   lens-vignette correction and calibration as four live adjustment kinds —
+   ports of Compositor's `optics_chromatic` / `optics_defringe` /
+   `optics_vignette_correct` / `adjust_camera_raw_calibration` (the
+   vignette applies exposure through compo's own curve instead of the
+   PS-measured 17³ tables), each with an adjustment dialog and Camera Raw
+   panel rows that read their values back on reopen.
 5. **PSD interchange depth** — it reads PSD adjustment layers (levels,
    hue-sat, …) as live adjustment layers and vector masks (vmsk/vsms/vstk)
    as live shape layers; we read text + SoCo fills (GFlO/patt remain
@@ -397,8 +405,9 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next, the medium/small remainder: Camera Raw optics
-(CA/defringe/lens profiles) → auto-Upright → PSD vector masks +
+complete. Next, the medium/small remainder: auto-Upright (the Camera Raw
+optics remainder — CA/defringe/vignette/calibration — landed 2026-10-13) →
+PSD vector masks +
 pattern/gradient fills → the small-items bundle, with the older deferred
 liquify-mesh dialog and pattern-overlay effect folded in where natural.
 **Deep color is green-lit as its own project and runs last** (format v5 +

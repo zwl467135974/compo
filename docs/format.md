@@ -103,11 +103,16 @@ as the SVG/canvas compositing spec.
 | `sharpen` | `amount`, `radius` | 0..100; 1..10 px unsharp mask |
 | `denoise` | `strength` | 0..100; 3×3 median |
 | `lens-correction` | `distortion` | −100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion) |
+| `chromatic-aberration` | `amount` | 0..100; red samples radially inward, blue outward (shift grows with r², ~1.1 px at the corners at 100) |
+| `defringe` | `purpleAmount`, `purpleHueLow`, `purpleHueHigh`, `greenAmount`, `greenHueLow`, `greenHueHigh` | amounts 0..100, hue ranges 0..360° (low > high wraps through red); in-band pixels pull toward their luma by amount × saturation |
+| `lens-vignette` | `amount`, `midpoint` | −100..100 / 0..100; correction — ±100 is ±1.98 exposure stops at the corners (distance^4.3 falloff; midpoint < 50 reaches further in) |
+| `calibration` | `shadowTint`, `redHue`, `redSaturation`, `greenHue`, `greenSaturation`, `blueHue`, `blueSaturation` | −100..100 each; shadows (l < 0.35) tint ±21.6° on the hue wheel, primaries rotate ±15° and scale saturation ±45% |
 
-Blur, motion blur and lens correction move coverage; they need
-the buffer dimensions (blur: deterministic 3-pass box; lens: backward-mapped
-bilinear around the center). `add-noise`/`grain` are seeded (mulberry32), so
-the pattern is stable across sessions.
+Blur, motion blur, lens correction and chromatic aberration move coverage;
+they need the buffer dimensions (blur: deterministic 3-pass box; lens:
+backward-mapped bilinear around the center; CA: per-channel radial
+resampling). `add-noise`/`grain` are seeded (mulberry32), so the pattern is
+stable across sessions.
 
 ### Editable text (additive, any version)
 

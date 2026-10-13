@@ -68,6 +68,52 @@ function lensDistort(data: Uint8ClampedArray, W: number, H: number, k: number): 
   }
 }
 
+/** Hue in degrees of an rgb triple normalized to 0..1 (port of Compositor's
+ *  pixel_hue_deg); achromatic input yields 0. */
+function pixelHueDeg(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const chroma = max - min;
+  if (chroma < 1e-6) return 0;
+  let hue: number;
+  if (max === r) hue = ((g - b) / chroma) % 6;
+  else if (max === g) hue = (b - r) / chroma + 2;
+  else hue = (r - g) / chroma + 4;
+  hue *= 60;
+  return hue < 0 ? hue + 360 : hue;
+}
+
+/** Inclusive hue range test; low > high wraps through red (e.g. 300..30). */
+function hueInRange(hue: number, low: number, high: number): boolean {
+  return low <= high ? hue >= low && hue <= high : hue >= low || hue <= high;
+}
+
+/** CA removal in place (port of Compositor's optics_chromatic): red samples
+ *  radially inward, blue outward, green untouched — the shift grows with the
+ *  squared distance from the center, 0.45×2.5 px at the corners at 100.
+ *  Straight alpha: only red/blue channels move, coverage never changes. */
+function chromaticShift(data: Uint8ClampedArray, W: number, H: number, amount: number): void {
+  const strength = (amount / 100) * 0.45;
+  if (strength <= 0 || W < 2 || H < 2) return;
+  const src = new Uint8ClampedArray(data);
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+  const maxR = Math.hypot(cx, cy);
+  for (let y = 0; y < H; y++) {
+    const dy = y + 0.5 - cy;
+    for (let x = 0; x < W; x++) {
+      const dx = x + 0.5 - cx;
+      const radial = Math.hypot(dx, dy) / maxR;
+      const shift = strength * radial * radial * 2.5;
+      const i = (y * W + x) * 4;
+      if (shift < 0.5) continue;
+      const rx = clamp(Math.round(x - shift), 0, W - 1);
+      const bx = clamp(Math.round(x + shift), 0, W - 1);
+      data[i] = src[(y * W + rx) * 4];
+      data[i + 2] = src[(y * W + bx) * 4 + 2];
+    }
+  }
+}
+
 function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): void {
   if (r < 1) return;
   const n = W * H;
@@ -203,11 +249,14 @@ export function applyAdjustment(
   if (strength <= 0) return;
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
-  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction') {
+  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
+    || adj.type === 'chromatic-aberration') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
     if (adj.type === 'lens-correction') {
       lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
+    } else if (adj.type === 'chromatic-aberration') {
+      chromaticShift(adjusted, W, H, adj.amount);
     } else if (adj.type === 'gaussian-blur') {
       boxBlur3(adjusted, W, H, adj.radius);
     } else {
@@ -340,6 +389,83 @@ export function applyAdjustment(
         const k = after > 0 ? luma / after : 1;
         for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
       }
+    }
+    return;
+  }
+  if (adj.type === 'defringe') {
+    // port of Compositor's optics_defringe: purple/green-range pixels get
+    // pulled toward their luma, weighted by amount × saturation
+    const pAmt = adj.purpleAmount / 100, gAmt = adj.greenAmount / 100;
+    if (pAmt <= 0 && gAmt <= 0) return;
+    for (let i = 0; i < data.length; i += 4) {
+      const rn = data[i] / 255, gn = data[i + 1] / 255, bn = data[i + 2] / 255;
+      const max = Math.max(rn, gn, bn);
+      const chroma = max - Math.min(rn, gn, bn);
+      if (chroma < 1e-6) continue;
+      const hue = pixelHueDeg(rn, gn, bn);
+      let reduce = 0;
+      if (pAmt > 0 && hueInRange(hue, adj.purpleHueLow, adj.purpleHueHigh)) reduce = Math.max(reduce, pAmt);
+      if (gAmt > 0 && hueInRange(hue, adj.greenHueLow, adj.greenHueHigh)) reduce = Math.max(reduce, gAmt);
+      if (reduce <= 0) continue;
+      const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+      const factor = 1 - reduce * (chroma / max);
+      for (let ch = 0; ch < 3; ch++) {
+        const v = data[i + ch] / 255;
+        const out = clamp(lum + (v - lum) * factor, 0, 1) * 255;
+        data[i + ch] += (out - data[i + ch]) * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'lens-vignette') {
+    // port of Compositor's optics_vignette_correct, exposure through this
+    // engine's own curve (the reference looks up PS-measured tables): stops
+    // grow with distance⁴·³ — ±1.98 stops at the corners at ±100, and the
+    // falloff reaches further in as midpoint drops below 50
+    if (adj.amount === 0 || W < 1 || H < 1) return;
+    const hw = W / 2, hh = H / 2;
+    const halfDiag = Math.hypot(hw, hh);
+    const reach = 1 + (50 - adj.midpoint) / 100;
+    const mag = Math.pow(Math.abs(adj.amount) / 100, 1.15) * 1.98;
+    const sign = adj.amount > 0 ? 1 : -1;
+    for (let y = 0; y < H; y++) {
+      const dy = y + 0.5 - hh;
+      for (let x = 0; x < W; x++) {
+        const dx = x + 0.5 - hw;
+        const distance = Math.hypot(dx, dy) / halfDiag * reach;
+        const stops = sign * mag * Math.pow(distance, 4.3);
+        const k = Math.pow(2, stops);
+        const i = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) data[i + ch] += (clamp(data[i + ch] * k, 0, 255) - data[i + ch]) * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'calibration') {
+    // port of Compositor's adjust_camera_raw_calibration (current process
+    // version): shadows tint on the hue wheel, then hue/saturation nudges on
+    // whichever primary dominates the pixel
+    const tint = adj.shadowTint / 100;
+    const prim: Array<[number, number]> = [
+      [adj.redHue / 100 * 15, adj.redSaturation / 100 * 0.45],
+      [adj.greenHue / 100 * 15, adj.greenSaturation / 100 * 0.45],
+      [adj.blueHue / 100 * 15, adj.blueSaturation / 100 * 0.45],
+    ];
+    for (let i = 0; i < data.length; i += 4) {
+      const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+      let hue = h;
+      let sat = s;
+      if (l < 0.35 && tint !== 0 && s > 0) hue = ((hue + tint * 21.6) % 360 + 360) % 360;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 0.00255) {
+        const p = r >= g && r >= b ? prim[0] : g >= r && g >= b ? prim[1] : prim[2];
+        hue = ((hue + p[0]) % 360 + 360) % 360;
+        sat = clamp(sat * (1 + p[1]), 0, 1);
+      }
+      const [r2, g2, b2] = hslToRgb(hue, sat, l);
+      data[i] += (r2 - data[i]) * strength;
+      data[i + 1] += (g2 - data[i + 1]) * strength;
+      data[i + 2] += (b2 - data[i + 2]) * strength;
     }
     return;
   }

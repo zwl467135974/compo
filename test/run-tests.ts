@@ -1753,6 +1753,104 @@ await test('lens-correction: identity at 0, corners pull inward at +100', () => 
   assert.ok(changed > 30, `corner region re-phases (${changed}/100 pixels changed)`);
 });
 
+// --- camera raw optics remainder: CA removal / defringe / lens vignette / calibration ---
+
+await test('chromatic-aberration: center untouched, corner red samples inward', () => {
+  const W = 64, H = 64;
+  const buf = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      buf[i] = x; buf[i + 1] = 100; buf[i + 2] = 100; buf[i + 3] = 255; // red ramps rightward
+    }
+  }
+  const zero = new Uint8ClampedArray(buf);
+  applyAdjustment(zero, { type: 'chromatic-aberration', amount: 0 }, 1, W, H);
+  assert.deepEqual(Buffer.from(zero), Buffer.from(buf), 'amount 0 is an exact no-op');
+  const fixed = new Uint8ClampedArray(buf);
+  applyAdjustment(fixed, { type: 'chromatic-aberration', amount: 100 }, 1, W, H);
+  const red = (b: Uint8ClampedArray, x: number, y: number): number => b[(y * W + x) * 4];
+  assert.equal(red(fixed, 32, 32), 32, 'center shift is sub-pixel — untouched');
+  // corner: shift ≈ 1.09 px → red reads x−1; blue would read x+1 but clamps at the edge
+  assert.equal(red(fixed, 63, 63), 62, 'corner red samples one pixel inward');
+  assert.equal(fixed[(63 * W + 63) * 4 + 1], 100, 'green never moves');
+});
+
+await test('defringe: purple pulled toward luma, out-of-range hues untouched', () => {
+  const px = (r: number, g: number, b: number): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(4);
+    d[0] = r; d[1] = g; d[2] = b; d[3] = 255;
+    return d;
+  };
+  const purple = px(160, 60, 255); // hue ≈ 271° — inside the default purple band
+  applyAdjustment(purple, { type: 'defringe', purpleAmount: 100, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 }, 1, 0, 0);
+  assert.ok(approx(purple[0], 111, 1) && approx(purple[1], 87, 1) && approx(purple[2], 133, 1),
+    `purple → (${purple[0]},${purple[1]},${purple[2]}), pulled toward its luma`);
+  const red = px(255, 0, 0); // hue 0 — outside both bands
+  applyAdjustment(red, { type: 'defringe', purpleAmount: 100, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 100, greenHueLow: 60, greenHueHigh: 120 }, 1, 0, 0);
+  assert.equal(red[0], 255, 'out-of-band hues are untouched');
+  const half = px(160, 60, 255);
+  applyAdjustment(half, { type: 'defringe', purpleAmount: 100, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 }, 0.5, 0, 0);
+  assert.ok(approx(half[0], 135, 2), `layer opacity halves the pull (${half[0]})`);
+});
+
+await test('lens-vignette: ±100 is ±1.98 stops at the corners, midpoint pulls the falloff in', () => {
+  const W = 100, H = 100;
+  const gray = (): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < d.length; i += 4) { d[i] = 100; d[i + 1] = 100; d[i + 2] = 100; d[i + 3] = 255; }
+    return d;
+  };
+  const lift = gray();
+  applyAdjustment(lift, { type: 'lens-vignette', amount: 100, midpoint: 50 }, 1, W, H);
+  assert.equal(lift[(50 * W + 50) * 4], 100, 'center untouched');
+  assert.equal(lift[(99 * W + 99) * 4], 255, '+100 corners lift to clip (100 × 2^1.90)');
+  const drop = gray();
+  applyAdjustment(drop, { type: 'lens-vignette', amount: -100, midpoint: 50 }, 1, W, H);
+  assert.ok(approx(drop[(99 * W + 99) * 4], 27, 1), `−100 corner ≈ 100/3.72 (${drop[(99 * W + 99) * 4]})`);
+  assert.equal(drop[(50 * W + 50) * 4], 100, 'center untouched on darken too');
+  const tight = gray();
+  applyAdjustment(tight, { type: 'lens-vignette', amount: 100, midpoint: 100 }, 1, W, H);
+  assert.ok(approx(tight[(99 * W + 99) * 4], 107, 1), 'midpoint 100 halves the corner reach → ~+0.10 stops');
+});
+
+await test('calibration: primaries rotate hue ±15° at ±100, shadows tint by 21.6°', () => {
+  const red = new Uint8ClampedArray([255, 0, 0, 255]);
+  applyAdjustment(red, { type: 'calibration', shadowTint: 0, redHue: 100, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }, 1, 0, 0);
+  assert.equal(red[0], 255, 'red stays red-dominant');
+  assert.ok(approx(red[1], 64, 1), `+15° hue → orange, g=${red[1]}`);
+  assert.equal(red[2], 0);
+  const shadow = new Uint8ClampedArray([20, 20, 80, 255]); // l ≈ 0.20 — inside the shadow band
+  applyAdjustment(shadow, { type: 'calibration', shadowTint: 100, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }, 1, 0, 0);
+  assert.ok(shadow[0] >= 38 && shadow[0] <= 46, `shadow blue tinted toward violet, r=${shadow[0]}`);
+  assert.ok(approx(shadow[1], 20, 1) && approx(shadow[2], 80, 1));
+  const bright = new Uint8ClampedArray([200, 200, 255, 255]); // l ≈ 0.89 — outside the band
+  applyAdjustment(bright, { type: 'calibration', shadowTint: 100, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }, 1, 0, 0);
+  assert.ok(approx(bright[0], 200, 1) && approx(bright[1], 200, 1) && approx(bright[2], 255, 1), 'highlights are not tinted');
+});
+
+await test('optics kinds: loader rejects out-of-range values', () => {
+  const base = {
+    format: 'compo-project', version: 4, canvas: { width: 8, height: 8 },
+    layers: [] as Array<Record<string, unknown>>,
+  };
+  const bad = (adjustment: Record<string, unknown>): string => {
+    try {
+      validateProject(root, { ...base, layers: [{ id: 'a', kind: 'adjustment', adjustment }] });
+    } catch (e) {
+      assert.ok(e instanceof CompoValidationError);
+      return e.issues.join('\n');
+    }
+    return '';
+  };
+  assert.ok(bad({ type: 'chromatic-aberration', amount: -1 }).includes('chromatic-aberration.amount'));
+  assert.ok(bad({ type: 'defringe', purpleAmount: 0, purpleHueLow: 400, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 }).includes('defringe.purpleHueLow'));
+  assert.ok(bad({ type: 'lens-vignette', amount: 0, midpoint: 101 }).includes('lens-vignette.midpoint'));
+  assert.ok(bad({ type: 'calibration', shadowTint: 101, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }).includes('calibration.shadowTint'));
+  // a valid optics stack loads cleanly
+  validateProject(root, { ...base, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'defringe', purpleAmount: 40, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 } }] });
+});
+
 await test('geometry corners: keystone math + rotate quarter-turn through warpPixels', () => {
   const zero = geometryCorners(100, 50, { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 });
   assert.deepEqual(zero, [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }], 'zero spec = the box itself');

@@ -183,6 +183,10 @@ export type Adjustment =
   | { type: 'sharpen'; amount: number; radius: number } // unsharp mask; amount 0..100, radius 1..10 px
   | { type: 'denoise'; strength: number } // 3x3 median; 0..100
   | { type: 'lens-correction'; distortion: number } // -100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion), a port of Compositor's lens_distort
+  | { type: 'chromatic-aberration'; amount: number } // 0..100; red samples radially inward, blue outward (port of Compositor's optics_chromatic)
+  | { type: 'defringe'; purpleAmount: number; purpleHueLow: number; purpleHueHigh: number; greenAmount: number; greenHueLow: number; greenHueHigh: number } // amounts 0..100, hue ranges 0..360 deg (low > high wraps through red)
+  | { type: 'lens-vignette'; amount: number; midpoint: number } // correction, -100..100 = ∓1.98 exposure stops at the corners; midpoint 0..100 pulls the falloff inward
+  | { type: 'calibration'; shadowTint: number; redHue: number; redSaturation: number; greenHue: number; greenSaturation: number; blueHue: number; blueSaturation: number } // all -100..100 (port of Compositor's adjust_camera_raw_calibration)
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

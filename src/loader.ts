@@ -208,6 +208,42 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'chromatic-aberration': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 100) {
+        issues.push(`${label}: chromatic-aberration.amount must be in [0, 100]`);
+      }
+      break;
+    }
+    case 'defringe': {
+      for (const k of ['purpleAmount', 'greenAmount'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 100) {
+          issues.push(`${label}: defringe.${k} must be in [0, 100]`);
+        }
+      }
+      for (const k of ['purpleHueLow', 'purpleHueHigh', 'greenHueLow', 'greenHueHigh'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 360) {
+          issues.push(`${label}: defringe.${k} must be in [0, 360]`);
+        }
+      }
+      break;
+    }
+    case 'lens-vignette': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < -100 || (a.amount as number) > 100) {
+        issues.push(`${label}: lens-vignette.amount must be in [-100, 100]`);
+      }
+      if (!isFiniteNumber(a.midpoint) || (a.midpoint as number) < 0 || (a.midpoint as number) > 100) {
+        issues.push(`${label}: lens-vignette.midpoint must be in [0, 100]`);
+      }
+      break;
+    }
+    case 'calibration': {
+      for (const k of ['shadowTint', 'redHue', 'redSaturation', 'greenHue', 'greenSaturation', 'blueHue', 'blueSaturation'] as const) {
+        if (!isFiniteNumber(a[k]) || Math.abs(a[k] as number) > 100) {
+          issues.push(`${label}: calibration.${k} must be in [-100, 100]`);
+        }
+      }
+      break;
+    }
     case 'grain': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 400) {
         issues.push(`${label}: grain.amount must be in [0, 400]`);
@@ -229,7 +265,7 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       break;
     }
     default:
-      issues.push(`${label}: adjustment.type must be one of the 17 adjustment kinds (see format.md)`);
+      issues.push(`${label}: adjustment.type must be a known adjustment kind (see format.md)`);
   }
 }
 
