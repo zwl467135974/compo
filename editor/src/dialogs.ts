@@ -767,13 +767,13 @@ export function makeScrubbable(input: HTMLInputElement): void {
  *  scale, offsets — computed corners go through the same warp commit as the
  *  free distort tool (pixels + painted mask bake into one history entry).
  *  Auto-Upright (line detection) is deliberately not attempted. */
-export function openGeometryDialog(doc: DocumentModel, onClosed: () => void): void {
+export function openGeometryDialog(doc: DocumentModel, onClosed: () => void, initial?: Partial<GeometrySpec>): void {
   const layer = doc.activeLayer();
   if (!layer || layer.kind !== 'image' || !layer.transform || !doc.getRaster(layer.id)) {
     onClosed();
     return;
   }
-  const spec: GeometrySpec = { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 };
+  const spec: GeometrySpec = { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0, ...initial };
   const wrap = document.createElement('div');
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');
@@ -784,7 +784,7 @@ export function openGeometryDialog(doc: DocumentModel, onClosed: () => void): vo
   const body = box.querySelector('.dialog-body')!;
   const note = document.createElement('div');
   note.className = 'dlg-note';
-  note.textContent = '作用于活动图层的像素（可撤销）。自动 Upright 未实现——手动透视可用 Ctrl+T 拖角。';
+  note.textContent = '作用于活动图层的像素（可撤销）。“自动 Upright”在命令面板（Ctrl+K）——检测结果预填本对话框。';
   body.append(note);
   const rows: Array<[keyof GeometrySpec, string, number, number]> = [
     ['vertical', '垂直（梯形）', -100, 100],
@@ -804,9 +804,9 @@ export function openGeometryDialog(doc: DocumentModel, onClosed: () => void): vo
     input.min = String(min);
     input.max = String(max);
     input.step = '1';
-    input.value = '0';
+    input.value = String(spec[key]);
     const out = document.createElement('span');
-    out.textContent = '0';
+    out.textContent = String(spec[key]);
     input.addEventListener('input', () => {
       spec[key] = Number(input.value);
       out.textContent = input.value;

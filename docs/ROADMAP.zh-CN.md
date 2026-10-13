@@ -280,7 +280,12 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    `optics_defringe` / `optics_vignette_correct` /
    `adjust_camera_raw_calibration`（暗角校正经 compo 自家曝光曲线施加，
    不带 PS 实测的 17³ 表），各配调整对话框；Camera Raw 面板新增对应行，
-   重开时回读已有值。
+   重开时回读已有值。**自动 Upright 已于 2026-10-13 落地**
+   （editor/src/upright.ts）：按幅值加权的 Hough 峰线分近垂直/近水平两族，
+   垂直线族两两交点取中位得消失点，再按几何滑杆同款 0.18·边长 换算——
+   面板命令在合成图上检测并预填几何对话框。参考项目只有 Guided Upright
+   （手画参考线），自动检测是我们超过它的部分。剩余：仅按镜头型号的
+   档案库。
 5. **PSD 互通深度**——它把 PSD 调整层（levels、hue-sat 等）读成
    活调整层、矢量蒙版（vmsk/vsms/vstk）读成活形状层；我们读文本 +
    SoCo 填充（GFlO/patt 仍开放）。**调整层已导入**（2026-10：色阶、
@@ -304,8 +309,8 @@ agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）
 
 **追赶顺序（2026-10-13 拍板）**：2026-10 的顺序（GuidedMatte →
 PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成。接下
-来清中小项余量：自动 Upright（Camera Raw 光学余项——色差/去边/暗角
-校正/校准——已于 2026-10-13 落地）→ PSD 矢量蒙版 + 图案/渐变填充 → 小项打包，更早推迟的液
+来清中小项余量：PSD 矢量蒙版 + 图案/渐变填充（Camera Raw 光学余项与自动
+Upright 均已于 2026-10-13 落地）→ 小项打包，更早推迟的液
 化网格对话框与图案叠加效果顺手穿插。**深色深已拍板单独立项、
 最后做**（格式 v5 + float 管线，顺带解锁 EXR/16-bit PNG 导出）。
 GPU 维持按需、仅作可选加速——CPU 基线是硬底线；**ML 已拍板上马**——

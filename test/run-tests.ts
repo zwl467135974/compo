@@ -1499,6 +1499,7 @@ await test('pdf: one-page export round-trips pixels', async () => {
 
 // ---------------------------------------------------------- distort warp
 import { warpPixels, isConvexCorners, isUsableCorners, geometryCorners } from '../editor/src/distort.js';
+import { detectUpright } from '../editor/src/upright.js';
 
 await test('distort: identity corners round-trip exactly', () => {
   const W = 16, H = 10;
@@ -1849,6 +1850,74 @@ await test('optics kinds: loader rejects out-of-range values', () => {
   assert.ok(bad({ type: 'calibration', shadowTint: 101, redHue: 0, redSaturation: 0, greenHue: 0, greenSaturation: 0, blueHue: 0, blueSaturation: 0 }).includes('calibration.shadowTint'));
   // a valid optics stack loads cleanly
   validateProject(root, { ...base, layers: [{ id: 'a', kind: 'adjustment', adjustment: { type: 'defringe', purpleAmount: 40, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 } }] });
+});
+
+// --- auto-upright: perspective detection feeds the geometry sliders ---
+
+await test('auto-upright: recovers keystone and rotation from a warped grid', () => {
+  const W = 240, H = 180;
+  const grid = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const l = (Math.floor(x / 20) + Math.floor(y / 20)) % 2 === 0 ? 60 : 190;
+      grid[i] = l; grid[i + 1] = l; grid[i + 2] = l; grid[i + 3] = 255;
+    }
+  }
+  const zero = { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 };
+  const warpTo = (spec: Partial<typeof zero>) => {
+    const out = warpPixels(grid, W, H, geometryCorners(W, H, { ...zero, ...spec }));
+    if (!out) throw new Error('warp failed');
+    return detectUpright(out.rgba, out.w, out.h);
+  };
+  const flat = detectUpright(grid, W, H);
+  assert.ok(flat.vertical === 0 && flat.horizontal === 0 && Math.abs(flat.rotate) < 1,
+    `parallel grid → no correction (${JSON.stringify(flat)})`);
+  // true-perspective fan (soft edges, known VP above at −600): 64 expected
+  const fan = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < fan.length; i += 4) { fan[i] = 40; fan[i + 1] = 40; fan[i + 2] = 40; fan[i + 3] = 255; }
+  const bands = [0, 30, 60, 90, 120, 150, 180, 210, 240];
+  for (let y = 0; y < H; y++) {
+    const tFan = (y - H) / (-600 - H);
+    for (let x = 0; x < W; x++) {
+      let cov = 0;
+      for (const bx of bands) {
+        const c = bx + (120 - bx) * tFan;
+        cov = Math.max(cov, Math.min(1, Math.max(0, 1.5 - Math.abs(x + 0.5 - c))));
+      }
+      const l = 40 + 180 * cov;
+      const i = (y * W + x) * 4;
+      fan[i] = l; fan[i + 1] = l; fan[i + 2] = l;
+    }
+  }
+  const fanDet = detectUpright(fan, W, H);
+  assert.ok(fanDet.vertical >= 50 && fanDet.vertical <= 78,
+    `fan recovers ≈64 vertical (${JSON.stringify(fanDet)})`);
+  assert.equal(fanDet.horizontal, 0);
+  // warped checker (AA by the perspective warp): suggestion lands in the
+  // right neighborhood — the dialog previews live, so ±20% is the goal
+  const topSqueezed = warpTo({ vertical: -40 });
+  assert.ok(topSqueezed.vertical >= 55, `recovered vertical ≥ 55 (${JSON.stringify(topSqueezed)})`);
+  assert.equal(topSqueezed.horizontal, 0, 'bottom edge is the wide one — no bottom flare');
+  assert.ok(Math.abs(topSqueezed.rotate) <= 3, 'no rotation mixed in');
+  // top flared (vertical +40): verticals converge below → flare the bottom
+  const topFlared = warpTo({ vertical: 40 });
+  assert.ok(topFlared.horizontal >= 45, `recovered horizontal ≥ 45 (${JSON.stringify(topFlared)})`);
+  assert.equal(topFlared.vertical, 0);
+  // pure rotation: correction is the opposite sign, no keystone
+  const rotated = warpTo({ rotate: 7 });
+  assert.ok(rotated.rotate <= -1 && rotated.rotate >= -6,
+    `recovered rotate ≈ −3 (${JSON.stringify(rotated)})`);
+  assert.equal(rotated.vertical, 0, 'rotated verticals stay parallel');
+  assert.equal(rotated.horizontal, 0);
+});
+
+await test('auto-upright: flat and quiet images suggest nothing', () => {
+  const W = 64, H = 64;
+  const flat = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < flat.length; i += 4) { flat[i] = 128; flat[i + 1] = 128; flat[i + 2] = 128; flat[i + 3] = 255; }
+  const none = detectUpright(flat, W, H);
+  assert.deepEqual(none, { vertical: 0, horizontal: 0, rotate: 0 }, 'no edges → no suggestion');
 });
 
 await test('geometry corners: keystone math + rotate quarter-turn through warpPixels', () => {

@@ -367,8 +367,8 @@ PSD/PSB.
    stacks a live layer below the tonal stack) **and Raw geometry sliders**
    (vertical/horizontal/rotate/aspect/scale/offsets on the active layer,
    Compositor's outputCorners math fed through the free-distort warp
-   commit). Remaining: auto-Upright (line detection) and a per-lens profile
-   database (without measured profile data the profile toggle is a generic
+   commit). Remaining: a per-lens profile database only (without measured
+   profile data the profile toggle is a generic
    strength scaler — the optics sliders express it directly). **The optics
    remainder landed 2026-10-13**: CA removal, purple/green defringe,
    lens-vignette correction and calibration as four live adjustment kinds —
@@ -376,7 +376,14 @@ PSD/PSB.
    `optics_vignette_correct` / `adjust_camera_raw_calibration` (the
    vignette applies exposure through compo's own curve instead of the
    PS-measured 17³ tables), each with an adjustment dialog and Camera Raw
-   panel rows that read their values back on reopen.
+   panel rows that read their values back on reopen. **Auto-Upright landed
+   2026-10-13** (editor/src/upright.ts): magnitude-weighted Hough peak lines
+   in the near-vertical/near-horizontal families, the vertical family's
+   vanishing point by median pairwise intersection, then slider values
+   through the same 0.18·side scale — a palette command detects on the
+   composite and pre-fills the geometry dialog. Compositor only ships Guided
+   upright (hand-drawn guides); the automatic detection goes past it.
+   Remaining: a per-lens profile database only.
 5. **PSD interchange depth** — it reads PSD adjustment layers (levels,
    hue-sat, …) as live adjustment layers and vector masks (vmsk/vsms/vstk)
    as live shape layers; we read text + SoCo fills (GFlO/patt remain
@@ -405,9 +412,9 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next, the medium/small remainder: auto-Upright (the Camera Raw
-optics remainder — CA/defringe/vignette/calibration — landed 2026-10-13) →
-PSD vector masks +
+complete. Next, the medium/small remainder: PSD vector masks +
+pattern/gradient fills (the Camera Raw optics remainder and auto-Upright
+both landed 2026-10-13) →
 pattern/gradient fills → the small-items bundle, with the older deferred
 liquify-mesh dialog and pattern-overlay effect folded in where natural.
 **Deep color is green-lit as its own project and runs last** (format v5 +
