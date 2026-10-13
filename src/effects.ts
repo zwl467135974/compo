@@ -157,6 +157,9 @@ export function applyEffects(
   W: number,
   H: number,
   effects: LayerEffects,
+  /** decoded pixels of effects.patternOverlay.patternFile (compose supplies;
+   *  absent → the effect silently skips, matching a missing asset) */
+  pattern?: { data: Uint8ClampedArray; width: number; height: number },
 ): Uint8ClampedArray {
   const on = (e?: { enabled?: boolean }): boolean => !!e && e.enabled !== false;
   const sil = alphaPlaneOf(base);
@@ -210,6 +213,27 @@ export function applyEffects(
       }
     }
     over.push({ plane: sil, color: e.stops[0].color, opacity: e.opacity, colors });
+  }
+  if (on(effects.patternOverlay) && pattern) {
+    // PS pattern overlay: the tile fills the layer's coverage, clipped to
+    // the silhouette, at `scale` percent of its native pixel size
+    const e = effects.patternOverlay!;
+    const s = Math.max(0.05, e.scale / 100);
+    const pw = Math.max(1, pattern.width);
+    const ph = Math.max(1, pattern.height);
+    const colors = new Uint8Array(sil.length * 3);
+    for (let y = 0; y < H; y++) {
+      const py = Math.floor((((y / s) % ph) + ph) % ph);
+      for (let x = 0; x < W; x++) {
+        const px = Math.floor((((x / s) % pw) + pw) % pw);
+        const si = (py * pw + px) * 4;
+        const p3 = (y * W + x) * 3;
+        colors[p3] = pattern.data[si];
+        colors[p3 + 1] = pattern.data[si + 1];
+        colors[p3 + 2] = pattern.data[si + 2];
+      }
+    }
+    over.push({ plane: sil, color: [0, 0, 0], opacity: e.opacity, colors });
   }
   if (on(effects.satin)) {
     // two offset copies of the blurred silhouette, subtracted: smooth glossy

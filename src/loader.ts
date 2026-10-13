@@ -326,6 +326,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           if (!IMAGE_EXTS.has(ext))
             issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg (${String(layer.imageFile)})`);
         }
+        const pf = (layer.effects as { patternOverlay?: { patternFile?: unknown } } | undefined)?.patternOverlay?.patternFile;
+        if (pf !== undefined) {
+          checkSafeFile(root, pf, `${label} (${layer.id}) effects.patternOverlay.patternFile`, issues);
+        }
       } else {
         issues.push(`${label}: kind must be "image" or "adjustment"`);
       }
@@ -588,6 +592,14 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
       color(s.color, `effects.${k}.color`);
       num(s.opacity, `effects.${k}.opacity`, 0, 1);
     }
+  }
+  if (e.patternOverlay !== undefined) {
+    const s = e.patternOverlay as Record<string, unknown>;
+    if (typeof s.patternFile !== 'string' || s.patternFile.length === 0) {
+      issues.push(`${label}: effects.patternOverlay.patternFile must be a non-empty string`);
+    }
+    num(s.scale, 'effects.patternOverlay.scale', 1, 1000);
+    num(s.opacity, 'effects.patternOverlay.opacity', 0, 1);
   }
   if (e.gradientOverlay !== undefined) {
     const s = e.gradientOverlay as Record<string, unknown>;

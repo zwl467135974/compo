@@ -17,6 +17,7 @@ async function preloadAssets(project: LoadedProject): Promise<AssetMap> {
   for (const layer of project.manifest.layers) {
     if (layer.kind === 'image' && layer.imageFile) wanted.add(layer.imageFile);
     if (layer.mask?.enabled && layer.mask.file) wanted.add(layer.mask.file);
+    if (layer.effects?.patternOverlay?.patternFile) wanted.add(layer.effects.patternOverlay.patternFile);
   }
   const map: AssetMap = new Map();
   for (const file of wanted) {

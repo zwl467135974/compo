@@ -131,6 +131,12 @@ export interface LayerEffects {
     opacity: number;
     enabled?: boolean;
   };
+  patternOverlay?: {
+    patternFile: string; // project-relative PNG (path jail), tiled in document space
+    scale: number; // percent of the pattern's native pixel size, 1..1000
+    opacity: number;
+    enabled?: boolean;
+  };
   innerShadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
   outerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
   innerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500

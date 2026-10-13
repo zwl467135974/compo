@@ -153,7 +153,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   opacity、`inside`）、`shadow` / `innerShadow`（angle、distance、blur、
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color}]` 升序、≥2 个——沿用渐变映射的约定）、
-  `satin`（color、opacity、angle、distance、blur）、`bevelEmboss`
+  `patternOverlay`（`patternFile`——路径监狱内的项目相对 PNG，按 `scale`
+  1..1000% 于其原生像素尺寸在文档空间平铺，`opacity`；图案填满图层的
+  覆盖范围）、`satin`（color、opacity、angle、distance、blur）、`bevelEmboss`
   （`style: "outer" | "inner" | "emboss"`、size、depth 0..100、angle、
   highlightColor、shadowColor、opacity——同角度下高光落在投影的对侧）与
   `outerGlow` / `innerGlow`（size 0..500、color、opacity）记录；每个都接受

@@ -797,6 +797,63 @@ await test('effects: drop shadow offsets a colored silhouette', async () => {
   assert.ok(inside[0] === 255 && inside[3] === 255, `inside rgba=${inside}`);
 });
 
+await test('effects: pattern overlay tiles the layer coverage in doc space', async () => {
+  const red = await solidPng(root, 'po-red.png', 32, 32, [255, 0, 0, 255]);
+  // 2×2 checker tile: white at (0,0)/(1,1), red at (1,0)/(0,1)
+  const patCv = createCanvas(2, 2);
+  const pctx = patCv.getContext('2d');
+  pctx.fillStyle = '#ffffff';
+  pctx.fillRect(0, 0, 2, 2);
+  pctx.fillStyle = '#ff0000';
+  pctx.fillRect(1, 0, 1, 1);
+  pctx.fillRect(0, 1, 1, 1);
+  const patPath = resolve(root, 'po-pat.png');
+  writeFileSync(patPath, await patCv.encode('png'));
+  const mk = async (opacity: number) => {
+    const dir = await build({ dir: '', layers: [
+      { id: 'l', kind: 'image', src: red, transform: { x: 16, y: 16, width: 32, height: 32 },
+        effects: { patternOverlay: { patternFile: 'images/pat.png', scale: 100, opacity } } },
+    ] });
+    writeFileSync(join(dir, 'images', 'pat.png'), readBytes(patPath));
+    return dir;
+  };
+  const full = await mk(1);
+  const w = await pixel(full, 17, 17); // doc (17,17) → checker cell (1,1) = white
+  assert.ok(w[0] > 250 && w[1] > 250 && w[3] === 255, `rgba(${w}) — odd/odd doc px maps to the white cell`);
+  const r2 = await pixel(full, 18, 17); // cell (0,1) = red
+  assert.ok(r2[0] === 255 && r2[1] === 0, `rgba(${r2}) — even x maps to the red cell`);
+  const out = await pixel(full, 4, 4);
+  assert.ok(out[3] === 0, `outside rgba=${out} — the pattern stays clipped to the layer silhouette`);
+  const half = await mk(0.5);
+  const blended = await pixel(half, 17, 17); // white 0.5 over red base → (255,128,128)
+  assert.ok(blended[0] === 255 && approx(blended[1], 128, 2) && approx(blended[2], 128, 2),
+    `rgba(${blended}) — opacity halves the overlay toward the base`);
+});
+
+await test('effects: pattern overlay validation (path jail, ranges, existence)', () => {
+  const base = {
+    format: 'compo-project', version: 4, canvas: { width: 8, height: 8 },
+    layers: [{ id: 'l', kind: 'image', imageFile: 'images/m.png',
+      effects: { patternOverlay: { patternFile: '../outside.png', scale: 100, opacity: 1 } } }] as Array<Record<string, unknown>>,
+  };
+  let issues: string[] = [];
+  try {
+    validateProject(root, JSON.parse(JSON.stringify(base)));
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    issues = e.issues;
+  }
+  assert.ok(issues.join('\n').includes('patternOverlay.patternFile'), 'jail escape rejected');
+  const badScale = JSON.parse(JSON.stringify(base));
+  (badScale.layers[0].effects as Record<string, { scale: number }>).patternOverlay.scale = 0;
+  try {
+    validateProject(root, badScale);
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    assert.ok(e.issues.join('\n').includes('patternOverlay.scale'), 'scale range rejected');
+  }
+});
+
 await test('adjustments: gaussian blur softens a hard edge', async () => {
   const red = await solidPng(root, 'bl-red.png', 64, 64, [255, 0, 0, 255]);
   const dir = await build({ dir: '', layers: [

@@ -424,6 +424,25 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
   }, () => { fx.colorOverlay = { color: [255, 0, 0], opacity: 0.5 }; });
 
+  section('图案叠加', 'patternOverlay', (b, e) => {
+    const fileRow = document.createElement('label');
+    fileRow.className = 'dlg-row';
+    fileRow.innerHTML = `<span>图案文件（项目内路径）</span>`;
+    const file = document.createElement('input');
+    file.type = 'text';
+    file.style.width = '150px';
+    file.value = String(e.patternFile ?? '');
+    file.placeholder = 'images/pattern.png';
+    file.addEventListener('change', () => {
+      e.patternFile = file.value.trim();
+      doc.recompose();
+    });
+    fileRow.append(file);
+    b.append(fileRow);
+    numSlider(b, e, 'scale', '缩放 %', 1, 1000);
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+  }, () => { fx.patternOverlay = { patternFile: '', scale: 100, opacity: 1 }; });
+
   section('渐变叠加', 'gradientOverlay', (b, e) => {
     numSlider(b, e, 'angle', '角度', -360, 360);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);

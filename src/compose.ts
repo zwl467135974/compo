@@ -227,6 +227,26 @@ interface FlattenCtx {
   H: number;
   byId: Map<string, Layer>;
   memo: Map<string, Surface | null>;
+  /** pattern-overlay tile cache (path → decoded pixels) */
+  patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+}
+
+/** Decodes the pattern-overlay tile (cached by file path on the ctx). */
+function patternPixels(effects: Layer['effects'], fx: FlattenCtx): { data: Uint8ClampedArray; width: number; height: number } | undefined {
+  const file = effects?.patternOverlay?.patternFile;
+  if (!file || effects.patternOverlay?.enabled === false) return undefined;
+  const cached = fx.patterns?.get(file);
+  if (cached) return cached;
+  const draw = fx.assets.get(file);
+  if (!draw) return undefined;
+  const cv = fx.platform.createCanvas(draw.width, draw.height);
+  const cctx = cv.getContext('2d');
+  cctx.drawImage(draw as CanvasImageSource, 0, 0);
+  const id = cctx.getImageData(0, 0, draw.width, draw.height);
+  const pixels = { data: id.data as unknown as Uint8ClampedArray, width: draw.width, height: draw.height };
+  if (!fx.patterns) fx.patterns = new Map();
+  fx.patterns.set(file, pixels);
+  return pixels;
 }
 
 /** Flattens a layer including its effects and clipping chain (memoized).
@@ -244,7 +264,8 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): Surface | nul
     const ctx = surf.getContext('2d');
     if (layer.effects) {
       const id = ctx.getImageData(0, 0, fx.W, fx.H);
-      const withFx = applyEffects(id.data as unknown as Uint8ClampedArray, fx.W, fx.H, layer.effects);
+      const withFx = applyEffects(id.data as unknown as Uint8ClampedArray, fx.W, fx.H, layer.effects,
+        patternPixels(layer.effects, fx));
       const im = ctx.createImageData(fx.W, fx.H);
       im.data.set(withFx);
       ctx.putImageData(im as never, 0, 0);

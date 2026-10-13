@@ -317,7 +317,7 @@ enumerated, feature areas compared against our tree — not just the README).
 ops + feather/expand/contract, gradient tool, 4 shapes, type, clone, heal,
 view rotation); floating selection; fill fg/bg; 24 adjustment kinds cover
 its filter list (lens correction and CA removal included since 2026-10); layer structure (groups, clipping,
-group masks, 9 of 10 PS effects, 24 blend modes); smart editing (object/
+group masks, 10 of 10 PS effects, 24 blend modes); smart editing (object/
 subject select, spot heal, clone, content-aware fill — same engine since
 the PatchPixels port); free distort (same engine); engineering (watch/live,
 external-change adoption, tabs, command palette, guides, numeric scrub);
@@ -424,8 +424,7 @@ PSD/PSB.
    chunk surgery in the export dialog — pixels untouched, src/png-dpi.ts).
    The old PS-style liquify-mesh dialog is closed as covered: the
    warp-forward brush plus free distort already deliver that interaction.
-   Remaining: EXR/16-bit-PNG export (blocked on #1), the pattern-overlay
-   effect (9/10), test thickness (~100 suites + UI screenshot tests vs our
+   Remaining: EXR/16-bit-PNG export (blocked on #1) and test thickness (~100 suites + UI screenshot tests vs our
    99 pixel tests — the standing 10× goal).
 
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
@@ -435,10 +434,10 @@ there); the zero-dependency PSB reader; the bit-parity loop
 
 **Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
 PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete. Next: ML segmentation (the medium/small remainder — optics,
-auto-Upright, PSD vector masks + fills, and the small-items bundle
-selection-border/DocumentLimits/DPI all landed 2026-10-13; the
-pattern-overlay effect folds into that batch).
+complete. Next: editor-side ML inference (the medium/small remainder —
+optics, auto-Upright, PSD vector masks + fills, the small-items bundle, the
+node-side ML matte, and the pattern-overlay effect (10/10) all landed
+2026-10-13).
 **Deep color is green-lit as its own project and runs last** (format v5 +
 float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated as
 optional acceleration — the CPU baseline is the hard floor; **ML is
