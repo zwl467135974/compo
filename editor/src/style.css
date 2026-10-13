@@ -153,6 +153,8 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .dlg-row > span:first-child { width: 92px; color: var(--text-dim); flex: none; }
 .dlg-row input[type="range"] { flex: 1; }
 .dlg-section { font-weight: 600; color: var(--text); margin-top: 4px; }
+.cr-section { font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.cr-section button { margin-left: auto; padding: 0 8px; line-height: 18px; }
 .dlg-sub { padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .curves-canvas { width: 256px; height: 256px; align-self: center; border: 1px solid var(--line); cursor: crosshair; }
 

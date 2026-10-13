@@ -324,12 +324,12 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (ok) {
           const file = String(layer.imageFile);
           const ext = file.toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
-          if (ext === '.exr') {
+          if (ext === '.exr' || ext === '.hdr') {
             if (doc.version !== 5) {
-              issues.push(`${label}: EXR layer images require version 5 (${file})`);
+              issues.push(`${label}: EXR/HDR layer images require version 5 (${file})`);
             }
           } else if (!IMAGE_EXTS.has(ext)) {
-            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr (${file})`);
+            issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr (${file})`);
           } else if (ext === '.png' && (doc.version as number) < 5) {
             // a 16-bit PNG is a deep layer — v4 readers would silently drop to 8 bits
             const fd = openSync(resolve(root, file), 'r');

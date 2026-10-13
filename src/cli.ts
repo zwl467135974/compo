@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf, renderProjectExr } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
@@ -30,9 +30,10 @@ function usage(): never {
 
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
-  compo render <dir> [-o out] [--depth 16] [--exr]
+  compo render <dir> [-o out] [--depth 16] [--exr | --hdr]
                                              composite (8-bit PNG default; --depth 16 = PNG-16,
-                                             --exr = linear half-float EXR, HDR preserved)
+                                             --exr = linear half-float EXR, --hdr = Radiance HDR,
+                                             both keep HDR values)
   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep]
                                              exact pixels / region stats of the render
                                              (--deep: float composite, 0..1, HDR > 1)
@@ -75,10 +76,12 @@ try {
       const oIdx = rest.indexOf('-o');
       const deep16 = rest.includes('--depth') && rest[rest.indexOf('--depth') + 1] === '16';
       const asExr = rest.includes('--exr');
-      const defaultName = asExr ? 'out.exr' : deep16 ? 'out-16.png' : 'out.png';
+      const asHdr = rest.includes('--hdr');
+      const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr' : deep16 ? 'out-16.png' : 'out.png';
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
         : asExr ? await renderProjectExr(p)
+        : asHdr ? await renderProjectHdr(p)
         : await renderProjectPng(p, deep16 ? 16 : 8);
       writeFileSync(out, bytes);
       console.log(`${out} (${bytes.byteLength} bytes)`);

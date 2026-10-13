@@ -77,8 +77,17 @@ export function ditherQuantize(plane: Float32Array, width: number, height: numbe
       if (alpha <= 0) continue;
       for (let c = 0; c < 3; c++) {
         const premult = plane[p + c] * 255;
-        const value = premult + hashNoise(x, y, c) + hashNoise(x, y, c + 3) - 1;
-        let rounded = Math.round(value);
+        // a tone already on an 8-bit level (8-bit content promoted into a deep
+        // document) is left exactly as it is — noise can never move it (the
+        // reference caps its noise under half a level for the same guarantee)
+        const exact = Math.round(premult);
+        let rounded: number;
+        if (Math.abs(premult - exact) <= 1 / 1024) {
+          rounded = exact;
+        } else {
+          const value = premult + hashNoise(x, y, c) + hashNoise(x, y, c + 3) - 1;
+          rounded = Math.round(value);
+        }
         if (rounded < 0) rounded = 0;
         if (rounded > alpha) rounded = alpha;
         // back to straight color, clamped like a PNG would

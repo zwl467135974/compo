@@ -1007,8 +1007,20 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
     assert.ok(e instanceof CompoValidationError);
     exrIssues = e.issues;
   }
-  assert.ok(exrIssues.join('\n').includes('EXR layer images require version 5'), 'EXR at v4 must be rejected loudly');
+  assert.ok(exrIssues.join('\n').includes('EXR/HDR layer images require version 5'), 'EXR at v4 must be rejected loudly');
   validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [{ id: 'h', kind: 'image', imageFile: 'images/hdr.exr' }] });
+  // .hdr is deep like EXR — v4 rejected, v5 accepted
+  const { writeHdr } = await import('../src/hdr.js');
+  writeFileSync(join(root, 'images', 'sky.hdr'), writeHdr(new Float32Array([1, 0.5, 0.2, 1]), 1, 1));
+  let hdrIssues: string[] = [];
+  try {
+    validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [{ id: 's', kind: 'image', imageFile: 'images/sky.hdr' }] });
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError);
+    hdrIssues = e.issues;
+  }
+  assert.ok(hdrIssues.join('\n').includes('EXR/HDR layer images require version 5'), '.hdr at v4 must be rejected loudly');
+  validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [{ id: 's', kind: 'image', imageFile: 'images/sky.hdr' }] });
 });
 
 await test('ops: setMask on a group bumps the manifest to v3', async () => {

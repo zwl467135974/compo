@@ -74,12 +74,24 @@ export class Keymap {
     return { ...def, key: this.overrides.get(id) ?? def.key };
   }
 
+  /** The factory key for a binding (the dialog bolds rows that differ). */
+  defaultKey(id: string): string {
+    return DEFAULTS.find((b) => b.id === id)?.key ?? '';
+  }
+
   all(): Binding[] {
     return DEFAULTS.map((b) => this.binding(b.id));
   }
 
   rebind(id: string, key: string): void {
     this.overrides.set(id, key);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(this.overrides)));
+  }
+
+  /** Clears a binding: the command stays but matches no key — an explicit
+   *  empty override, not a fallback to the default (Camera Raw's ⊗). */
+  clear(id: string): void {
+    this.overrides.set(id, '');
     localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(this.overrides)));
   }
 
@@ -97,7 +109,7 @@ export class Keymap {
     if (k !== 'shift' && k !== 'control' && k !== 'meta' && k !== 'alt') parts.push(k);
     const combo = parts.join('+');
     for (const b of this.all()) {
-      if (b.key === combo) return b.id;
+      if (combo && b.key === combo) return b.id;
     }
     return null;
   }

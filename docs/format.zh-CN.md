@@ -3,7 +3,8 @@
 [English](format.md) | 中文
 
 版本 1–5。v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
-v5 新增深色深像素（16-bit PNG / EXR 图层图像）——全部为可选字段。v1 文档仍然
+v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）——全部为
+可选字段。v1 文档仍然
 可读，旧读取器对新版本大声拒绝。
 
 一个 `.compo` 项目是一个**目录**：
@@ -14,6 +15,7 @@ scene.compo/
   images/
     <layerId>.png        ← 图层像素（直通 RGBA8——或 RGBA16：深层）
     <layerId>.exr        ← HDR 图层像素（线性光半浮点，v5）
+    <layerId>.hdr        ← HDR 图层像素（Radiance RGBE，v5）
     <layerId>.mask.png   ← 可选的光栅蒙版（灰度，恒为 8-bit）
 ```
 
@@ -203,15 +205,18 @@ HDR 高光）。
 
 ### 版本 5 —— 深色深（16-bit / HDR 像素）
 
-PNG 自身的位深（或 `.exr` 扩展名）标明图层的种类——manifest 字段不变。
-深文件要求 `version: 5`；引入深像素的 ops 自动升级版本，引用深文件的 v4
-文档会被大声拒绝（v4 读取器会悄悄把它降到 8-bit）。
+PNG 自身的位深（或 `.exr` / `.hdr` 扩展名）标明图层的种类——manifest 字段
+不变。深文件要求 `version: 5`；引入深像素的 ops 自动升级版本，引用深文件的
+v4 文档会被大声拒绝（v4 读取器会悄悄把它降到 8-bit）。
 
 - **16-bit PNG**（`images/<id>.png`，RGBA16）：深层。sRGB 编码，每样本
   0..65535。
 - **EXR**（`images/<id>.exr`）：HDR 层。线性光半浮点 RGBA（EXR 自身的
   约定）；加载器为 float 管线编码为扩展 sRGB，1.0 以上的值作为 HDR 高光
   存活。
+- **Radiance HDR**（`images/<id>.hdr`）：HDR 层，32-bit RLE RGBE。线性光
+  共享指数尾数；加载器与 EXR 完全同路转换。旧式扁平行与标准 RLE 布局都能
+  解码；此处写出的文件一律用 RLE。
 - **相机 RAW 导入按 16-bit 显影**（LibRaw `-4`）——宽容度留给之后的
   色阶/曲线/Camera Raw，而不是在导入时烤进 8-bit 色带。HEIF 保持 8-bit。
 - **蒙版恒为 8-bit 灰度 PNG**，与深层无关。
@@ -230,10 +235,12 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 - 图层效果在抖动 8-bit 副本上渲染后回叠为 float（效果在途中经过 8-bit）。
 
 **输出。** 8-bit 输出（默认渲染、JPEG/PDF）经确定性三角噪声抖动落
-盘——深色带被量化成散布的单步值而非可见阶梯。`compo render --depth 16`
-写 16-bit PNG（HDR 削到白）；`--exr` 写保留 HDR 的线性半浮点 EXR；编辑器
-导出对话框在深文档上提供两者。`compo probe --deep` / MCP
-`compo_probe { deep: true }` 直读 float 合成——0..1、HDR 可超 1、五位小数。
+盘——深色带被量化成散布的单步值而非可见阶梯。已经落在 8-bit 台阶上的
+色调（提升进深文档的 8-bit 内容）跳过噪声、逐字节保持原样。
+`compo render --depth 16` 写 16-bit PNG（HDR 削到白）；`--exr` 写线性半
+浮点 EXR、`--hdr` 写 Radiance RGBE，两者都保留 HDR；编辑器导出对话框在
+深文档上提供三者。`compo probe --deep` / MCP `compo_probe { deep: true }`
+直读 float 合成——0..1、HDR 可超 1、五位小数。
 
 ### 限制
 
@@ -269,9 +276,10 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 | `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
 | `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
 
-`imageSource` / `source` 原样接受 16-bit PNG 与 EXR 文件（写入前完整解码
-验证；项目自动升到版本 5）。`replaceImage` 的源改变容器（`.png` → `.exr`
-或反向）时保留文件词干、重指向共享旧资产的所有图层、删除旧文件。
+`imageSource` / `source` 原样接受 16-bit PNG、EXR 与 Radiance `.hdr` 文件
+（写入前完整解码验证；项目自动升到版本 5）。`replaceImage` 的源改变容器
+（`.png` → `.exr` → `.hdr` 或反向）时保留文件词干、重指向共享旧资产的所有
+图层、删除旧文件。
 
 `fill` 程序化合成 PNG——一个 `background` 十六进制底色加若干
 `rect`/`ellipse` 形状（十六进制颜色）——蒙版与纯色色罩从此不需要外部脚本。

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { loadProject } from './loader.js';
-import { renderProjectPng, renderProjectExr } from './render.js';
+import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
@@ -88,18 +88,19 @@ server.tool(
 
 server.tool(
   'compo_render',
-  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR with HDR values preserved.',
+  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values.',
   {
     projectDir: z.string(),
     out: z.string().optional(),
     depth: z.union([z.literal(8), z.literal(16)]).default(8),
-    format: z.union([z.literal('png'), z.literal('exr')]).default('png'),
+    format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr')]).default('png'),
   },
   async ({ projectDir, out, depth, format }) => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'render';
-    const target = out ? resolve(out) : resolve(p.root, '..', format === 'exr' ? `${name}.exr` : depth === 16 ? `${name}-16.png` : `${name}.png`);
-    const bytes = format === 'exr' ? await renderProjectExr(p) : await renderProjectPng(p, depth);
+    const suffix = format === 'exr' ? '.exr' : format === 'hdr' ? '.hdr' : depth === 16 ? '-16.png' : '.png';
+    const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
+    const bytes = format === 'exr' ? await renderProjectExr(p) : format === 'hdr' ? await renderProjectHdr(p) : await renderProjectPng(p, depth);
     writeFileSync(target, bytes);
     return text(`${target} (${bytes.byteLength} bytes)`);
   },

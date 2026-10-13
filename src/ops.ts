@@ -14,6 +14,7 @@ import type { Layer, Manifest } from './types.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
+import { readHdr } from './hdr.js';
 
 /** One procedural shape inside a `fill` spec. */
 export interface ShapeSpec {
@@ -59,19 +60,21 @@ function findIndex(m: Manifest, id: string): number {
 }
 
 const COPYABLE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
-const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…), HEIF (.heic/.heif) or EXR (.exr)';
+const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.heif)';
 
 /** Stages an external image into the project as `images/<name>` and returns
- *  the project-relative path plus whether the pixels are deep (16-bit PNG or
- *  EXR — copied verbatim after a full decode validates them; raster formats
- *  copy verbatim; camera RAW / HEIF decode once and bake to PNG). Projects
- *  never store undecodable formats. */
+ *  the project-relative path plus whether the pixels are deep (16-bit PNG,
+ *  EXR or .hdr — copied verbatim after a full decode validates them; raster
+ *  formats copy verbatim; camera RAW / HEIF decode once and bake to PNG).
+ *  Projects never store undecodable formats. */
 async function importExternal(root: string, name: string, source: string): Promise<{ rel: string; deep: boolean }> {
   const ext = extname(source).toLowerCase();
   const bytes = new Uint8Array(readFileSync(resolve(source)));
-  if (ext === '.exr') {
-    await readExr(bytes); // full decode validates before anything is written
-    const rel = `images/${name}.exr`;
+  if (ext === '.exr' || ext === '.hdr') {
+    // full decode validates before anything is written
+    if (ext === '.exr') await readExr(bytes);
+    else readHdr(bytes);
+    const rel = `images/${name}${ext}`;
     const abs = resolve(root, rel);
     mkdirSync(dirname(abs), { recursive: true });
     writeFileSync(abs, bytes);
@@ -96,7 +99,7 @@ async function importExternal(root: string, name: string, source: string): Promi
     return { rel, deep };
   }
   if (!COPYABLE_IMAGE_EXTS.includes(ext)) {
-    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg/.exr or ${DECODED_EXTS_DOC} (got "${source}")`);
+    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr or ${DECODED_EXTS_DOC} (got "${source}")`);
   }
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
@@ -298,14 +301,15 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         const ext = extname(op.source!).toLowerCase();
         const bytes = new Uint8Array(readFileSync(resolve(op.source!)));
         const info = pngInfo(bytes);
-        const deep = ext === '.exr' || (info?.bitDepth === 16);
+        const deep = ext === '.exr' || ext === '.hdr' || (info?.bitDepth === 16);
         if (deep) {
           if (ext === '.exr') await readExr(bytes);
+          else if (ext === '.hdr') readHdr(bytes);
           else await (await import('./png16.js')).decodePng16(bytes); // validate before writing
           // keep the file stem; the container may change with the depth
           const dir = layer.imageFile.slice(0, layer.imageFile.lastIndexOf('/') + 1);
           const base = layer.imageFile.slice(dir.length).replace(/\.[^.]+$/, '');
-          const rel = `${dir}${base}${ext === '.exr' ? '.exr' : '.png'}`;
+          const rel = `${dir}${base}${ext === '.exr' || ext === '.hdr' ? ext : '.png'}`;
           if (rel !== layer.imageFile) {
             // container changed: repoint every layer sharing the old asset, drop the old file
             for (const l of m.layers) {
@@ -323,7 +327,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         } else if (COPYABLE_IMAGE_EXTS.includes(ext)) {
           copyFileSync(resolve(op.source!), abs);
         } else {
-          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg/.exr or ${DECODED_EXTS_DOC} (got "${op.source}")`);
+          throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr or ${DECODED_EXTS_DOC} (got "${op.source}")`);
         }
       }
       break;

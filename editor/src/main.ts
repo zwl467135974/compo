@@ -689,6 +689,10 @@ function openKeymapDialog(): void {
   wrap.append(box);
   document.body.append(wrap);
   const list = box.querySelector('.keymap-list')!;
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '点击某行的快捷键，再按新组合；点 ⊗ 清除该快捷键。';
+  list.before(hint);
   let listening: string | null = null;
   const render = (): void => {
     list.replaceChildren();
@@ -698,13 +702,26 @@ function openKeymapDialog(): void {
       const label = document.createElement('span');
       label.textContent = b.label;
       const keyBtn = document.createElement('button');
-      keyBtn.textContent = listening === b.id ? '按下新组合…' : b.key;
-      if (keymap.binding(b.id).key !== keymap.binding(b.id).key) keyBtn.style.fontWeight = 'bold';
+      keyBtn.textContent = listening === b.id ? '按下新组合…' : b.key || '（无）';
+      const def = keymap.binding(b.id);
+      if (def.key !== keymap.defaultKey(b.id)) keyBtn.style.fontWeight = 'bold';
       keyBtn.addEventListener('click', () => {
         listening = b.id;
         render();
       });
       row.append(label, keyBtn);
+      // while recording a row that still has a chord, ⊗ removes it outright
+      if (listening === b.id && b.key) {
+        const clearBtn = document.createElement('button');
+        clearBtn.textContent = '⊗';
+        clearBtn.title = '清除该快捷键';
+        clearBtn.addEventListener('click', () => {
+          keymap.clear(listening!);
+          listening = null;
+          render();
+        });
+        row.append(clearBtn);
+      }
       list.append(row);
     }
   };
@@ -961,7 +978,7 @@ async function openExportDialog(): Promise<void> {
   const deepDoc = doc.deepAssets.size > 0;
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option>' : ''}</select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
       <p id="exp-size" class="hint"></p>
@@ -989,7 +1006,7 @@ async function openExportDialog(): Promise<void> {
       });
       return pendingPdf ?? '';
     }
-    if (format.value === 'png16' || format.value === 'exr') {
+    if (format.value === 'png16' || format.value === 'exr' || format.value === 'hdr') {
       // deep formats come from the float composite (async encode)
       pendingDeep = null;
       sizeOut.textContent = '编码中…';
@@ -1011,9 +1028,10 @@ async function openExportDialog(): Promise<void> {
     current = renderPreview();
   });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-    if (format.value === 'png16' || format.value === 'exr') {
+    if (format.value === 'png16' || format.value === 'exr' || format.value === 'hdr') {
       if (pendingDeep) {
-        const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + (format.value === 'exr' ? '.exr' : '-16.png');
+        const suffix = format.value === 'exr' ? '.exr' : format.value === 'hdr' ? '.hdr' : '-16.png';
+        const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + suffix;
         let s = '';
         const b = pendingDeep.bytes;
         for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));

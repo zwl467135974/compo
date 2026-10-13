@@ -16,6 +16,7 @@ import { compose, type AssetMap } from './compose.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
 import { readExr, writeExr } from './exr.js';
+import { readHdr, writeHdr } from './hdr.js';
 import { ditherQuantize, srgbEncoded } from './deepcore.js';
 import type { Manifest } from './types.js';
 import type { LoadedProject } from './loader.js';
@@ -33,6 +34,14 @@ async function png16ToAsset(png: Uint8Array): Promise<DeepAsset> {
 /** EXR bytes → deep asset: linear-light half floats → extended sRGB. */
 async function exrToAsset(bytes: Uint8Array): Promise<DeepAsset> {
   const { rgba, width, height } = await readExr(bytes);
+  const out = new Float32Array(rgba.length);
+  for (let i = 0; i < rgba.length; i++) out[i] = srgbEncoded(rgba[i]);
+  return { width, height, rgba: out };
+}
+
+/** Radiance .hdr bytes → deep asset: linear RGBE → extended sRGB. */
+function hdrToAsset(bytes: Uint8Array): DeepAsset {
+  const { rgba, width, height } = readHdr(bytes);
   const out = new Float32Array(rgba.length);
   for (let i = 0; i < rgba.length; i++) out[i] = srgbEncoded(rgba[i]);
   return { width, height, rgba: out };
@@ -57,6 +66,10 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
     }
     if (file.toLowerCase().endsWith('.exr')) {
       deepAssets.set(file, await exrToAsset(new Uint8Array(bytes)));
+      continue;
+    }
+    if (file.toLowerCase().endsWith('.hdr')) {
+      deepAssets.set(file, hdrToAsset(new Uint8Array(bytes)));
       continue;
     }
     assets.set(file, await loadImage(bytes));
@@ -103,6 +116,12 @@ export async function renderProjectPng(project: LoadedProject, depth: 8 | 16 = 8
 export async function renderProjectExr(project: LoadedProject): Promise<Buffer> {
   const plane = await renderProjectDeep(project);
   return Buffer.from(await writeExr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
+}
+
+/** Renders and encodes as Radiance .hdr (linear RGBE, HDR preserved). */
+export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> {
+  const plane = await renderProjectDeep(project);
+  return Buffer.from(writeHdr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
 }
 
 /** Renders and encodes as a one-page PDF (pixels → points, 72 dpi). */

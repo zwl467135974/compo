@@ -138,7 +138,7 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');
   box.className = 'dialog';
-  box.innerHTML = `<div class="dialog-head"><span>调整（Camera Raw）</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
+  box.innerHTML = `<div class="dialog-head"><span>调整（Camera Raw）</span><span class="dialog-actions"><button data-act="reset">全部重置</button><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
   wrap.append(box);
   document.body.append(wrap);
   const body = box.querySelector('.dialog-body')!;
@@ -170,49 +170,87 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     doc.recompose();
   };
 
-  const rows: Array<[keyof PanelSpec, string]> = [
-    ['exposure', '曝光（档）'],
-    ['contrast', '对比度'],
-    ['highlights', '高光'],
-    ['shadows', '阴影'],
-    ['whites', '白色'],
-    ['blacks', '黑色'],
-    ['temperature', '色温'],
-    ['saturation', '饱和度'],
-    ['vibrance', '自然饱和度'],
-    ['clarity', '清晰度'],
-    ['sharpen', '锐化'],
-    ['denoise', '降噪'],
-    ['distortion', '移去扭曲'],
-    ['ca', '去色差'],
-    ['purple', '去紫边'],
-    ['green', '去绿边'],
-    ['vignette', '暗角校正'],
-    ['vignetteMid', '暗角中点'],
-    ['shadowTint', '阴影色调'],
+  // the panel's rows, grouped the way Camera Raw groups them; a section's
+  // reset arrow puts just that section back to its defaults (Camera Raw's
+  // resetting(_:), shown only while the section actually adjusts something)
+  const sections: Array<{ title: string; keys: Array<[keyof PanelSpec, string]> }> = [
+    { title: '光', keys: [['exposure', '曝光（档）'], ['contrast', '对比度'], ['highlights', '高光'], ['shadows', '阴影'], ['whites', '白色'], ['blacks', '黑色']] },
+    { title: '颜色', keys: [['temperature', '色温'], ['saturation', '饱和度'], ['vibrance', '自然饱和度']] },
+    { title: '效果', keys: [['clarity', '清晰度']] },
+    { title: '细节', keys: [['sharpen', '锐化'], ['denoise', '降噪']] },
+    { title: '光学', keys: [['distortion', '移去扭曲'], ['ca', '去色差'], ['purple', '去紫边'], ['green', '去绿边'], ['vignette', '暗角校正'], ['vignetteMid', '暗角中点']] },
+    { title: '校准', keys: [['shadowTint', '阴影色调']] },
   ];
-  for (const [key, label] of rows) {
-    const row = document.createElement('label');
-    row.className = 'dlg-row';
-    row.innerHTML = `<span>${label}</span>`;
-    const input = document.createElement('input');
-    input.type = 'range';
-    const zeroBased = key === 'sharpen' || key === 'denoise' || key === 'ca' || key === 'purple' || key === 'green' || key === 'vignetteMid';
-    input.min = key === 'exposure' ? '-5' : zeroBased ? '0' : '-100';
-    input.max = key === 'exposure' ? '5' : '100';
-    input.step = key === 'exposure' ? '0.1' : '1';
-    input.value = String(spec[key]);
-    const out = document.createElement('span');
-    out.textContent = '0';
-    input.addEventListener('input', () => {
-      spec[key] = Number(input.value);
-      out.textContent = input.value;
+  const inputs = new Map<keyof PanelSpec, { input: HTMLInputElement; out: HTMLElement }>();
+  const resetButtons: Array<{ btn: HTMLElement; keys: Array<keyof PanelSpec> }> = [];
+  const refreshResetButtons = (): void => {
+    for (const { btn, keys } of resetButtons) {
+      btn.style.visibility = keys.some((k) => spec[k] !== DEFAULTS[k]) ? 'visible' : 'hidden';
+    }
+  };
+  const setSlider = (key: keyof PanelSpec, value: number): void => {
+    spec[key] = value;
+    const pair = inputs.get(key);
+    if (pair) {
+      pair.input.value = String(value);
+      pair.out.textContent = String(value);
+    }
+  };
+  for (const section of sections) {
+    const head = document.createElement('div');
+    head.className = 'dlg-row cr-section';
+    const title = document.createElement('span');
+    title.textContent = section.title;
+    const reset = document.createElement('button');
+    reset.textContent = '↺';
+    reset.title = `重置${section.title}`;
+    reset.addEventListener('click', () => {
+      for (const key of section.keys.map(([k]) => k)) setSlider(key, DEFAULTS[key]);
       apply();
+      refreshResetButtons();
     });
-    row.append(input, out);
-    body.append(row);
+    head.append(title, reset);
+    body.append(head);
+    resetButtons.push({ btn: reset, keys: section.keys.map(([k]) => k) });
+    for (const [key, label] of section.keys) {
+      const row = document.createElement('label');
+      row.className = 'dlg-row';
+      const name = document.createElement('span');
+      name.textContent = label;
+      name.title = '双击重置';
+      name.addEventListener('dblclick', () => {
+        setSlider(key, DEFAULTS[key]);
+        apply();
+        refreshResetButtons();
+      });
+      const input = document.createElement('input');
+      input.type = 'range';
+      const zeroBased = key === 'sharpen' || key === 'denoise' || key === 'ca' || key === 'purple' || key === 'green' || key === 'vignetteMid';
+      input.min = key === 'exposure' ? '-5' : zeroBased ? '0' : '-100';
+      input.max = key === 'exposure' ? '5' : '100';
+      input.step = key === 'exposure' ? '0.1' : '1';
+      input.value = String(spec[key]);
+      const out = document.createElement('span');
+      out.textContent = String(spec[key]);
+      input.addEventListener('input', () => {
+        spec[key] = Number(input.value);
+        out.textContent = input.value;
+        apply();
+        refreshResetButtons();
+      });
+      inputs.set(key, { input, out });
+      row.append(name, input, out);
+      body.append(row);
+    }
   }
+  refreshResetButtons();
   apply(); // ensure the layers exist with defaults
+
+  box.querySelector('[data-act="reset"]')!.addEventListener('click', () => {
+    for (const key of Object.keys(DEFAULTS) as Array<keyof PanelSpec>) setSlider(key, DEFAULTS[key]);
+    apply();
+    refreshResetButtons();
+  });
 
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
     doc.pushManifestHistory(before, 'Camera Raw 调整');

@@ -465,10 +465,9 @@ PSD/PSB.
    going past the reference's destructive filter); 16-bit canvas drawing
    (it now draws 16-bit textures and dithers the frame to the screen,
    leaving already-8-bit tones exact — our deep path composites in float,
-   which is deeper, but our dither re-noises exact 8-bit tones; adopt the
-   skip-lattice rule); Radiance HDR (.hdr) import (ours: read and write —
-   the format is simple RGBE); Camera Raw per-section reset; shortcut
-   clearing; drag-to-tab polish.
+   which is deeper; the skip-lattice rule, .hdr read+write, per-section
+   reset and shortcut clearing landed 2026-10-13, see the chase order);
+   drag-to-tab polish.
 
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
@@ -487,9 +486,15 @@ against that.
 The reference moved under us (1.5 shipped CMYK, Progressive Blur, 16-bit
 canvas, .hdr) — the refreshed order to full parity and past it:
 
-1. quick wins: Radiance HDR read (+write, past it), Camera Raw
-   per-section reset, shortcut clearing, and the dither skip-lattice rule
-   (exact 8-bit tones stay exact on deep docs' screen output);
+1. ~~quick wins~~ **landed 2026-10-13**: Radiance HDR read **and** write
+   (`.hdr` layer images + `render --hdr` + editor export — the reference is
+   read-only), Camera Raw per-section reset (sections grouped Light/Color/
+   Effects/Detail/Optics/Calibration, ↺ per section while it adjusts
+   something, double-click label resets one slider), shortcut clearing (⊗
+   stores an explicit empty binding, no fallback), and the dither
+   skip-lattice rule (tones already on an 8-bit level skip the noise and
+   stay byte-exact — 8-bit content promoted into a deep document
+   round-trips exactly);
 2. Progressive Blur as a live adjustment kind (non-destructive — past the
    reference's destructive filter);
 3. Camera Raw depth: HSL 8-color mixer, 3-way color grading, parametric

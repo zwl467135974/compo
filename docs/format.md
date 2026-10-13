@@ -3,7 +3,8 @@
 [English](format.md) | [中文](format.zh-CN.md)
 
 Versions 1–5. v2 adds groups, clipping masks and layer effects; v3 adds folder
-masks; v5 adds deep pixels (16-bit PNG / EXR layer images) — all optional
+masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images) —
+all optional
 fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
@@ -15,6 +16,7 @@ scene.compo/
   images/
     <layerId>.png        ← layer pixels (straight RGBA8 — or RGBA16: deep)
     <layerId>.exr        ← HDR layer pixels (linear-light half-float, v5)
+    <layerId>.hdr        ← HDR layer pixels (Radiance RGBE, v5)
     <layerId>.mask.png   ← optional raster masks (grayscale, always 8-bit)
 ```
 
@@ -223,9 +225,9 @@ rejected loudly).
 
 ### Version 5 — deep color (16-bit / HDR pixels)
 
-The PNG's own bit depth (or the `.exr` extension) says which kind of layer it
-is — no manifest field changes. Deep files require `version: 5`; ops that
-bring deep pixels in bump the version automatically, and a v4 document
+The PNG's own bit depth (or the `.exr` / `.hdr` extension) says which kind of
+layer it is — no manifest field changes. Deep files require `version: 5`; ops
+that bring deep pixels in bump the version automatically, and a v4 document
 referencing one is rejected loudly (a v4 reader would silently drop it to 8
 bits).
 
@@ -234,6 +236,10 @@ bits).
 - **EXR** (`images/<id>.exr`): an HDR layer. Linear-light half-float RGBA
   (EXR's own convention); the loader encodes to extended sRGB for the float
   pipeline, so values above 1.0 survive as HDR highlights.
+- **Radiance HDR** (`images/<id>.hdr`): an HDR layer, 32-bit RLE RGBE.
+  Linear-light shared-exponent mantissas; the loader converts exactly like
+  EXR. Both legacy flat scanlines and the standard RLE layout decode; files
+  written here always use RLE.
 - **Camera RAW imports develop at 16 bits** (LibRaw `-4`) — the latitude
   stays for later Levels/Curves/Camera Raw instead of baking 8-bit banding
   in at import. HEIF stays 8-bit.
@@ -259,9 +265,11 @@ transforms. Adjustment layers over deep data:
 
 **Output.** 8-bit output (default render, JPEG/PDF) lands through a
 deterministic triangular-noise dither — a deep band quantizes onto scattered
-single-step values instead of visible steps. `compo render --depth 16`
-writes a 16-bit PNG (HDR clips to white); `--exr` writes linear half-float
-EXR with HDR preserved; the editor's export dialog offers both on deep
+single-step values instead of visible steps. Tones already on an 8-bit level
+(8-bit content promoted into a deep document) skip the noise and stay
+byte-exact. `compo render --depth 16` writes a 16-bit PNG (HDR clips to
+white); `--exr` writes linear half-float EXR and `--hdr` Radiance RGBE, both
+with HDR preserved; the editor's export dialog offers all three on deep
 documents. `compo probe --deep` / MCP `compo_probe { deep: true }` read the
 float composite directly — 0..1 values with HDR above 1, five-decimal
 precision.
@@ -303,11 +311,11 @@ precision.
 | `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
 | `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
 
-`imageSource` / `source` accept 16-bit PNGs and EXR files verbatim (a full
-decode validates them before anything is written; the project bumps to
-version 5). A `replaceImage` whose source changes the container (`.png` →
-`.exr` or the reverse) keeps the file stem, repoints every layer sharing
-the old asset, and drops the old file.
+`imageSource` / `source` accept 16-bit PNGs, EXR and Radiance `.hdr` files
+verbatim (a full decode validates them before anything is written; the
+project bumps to version 5). A `replaceImage` whose source changes the
+container (`.png` → `.exr` → `.hdr` or the reverse) keeps the file stem,
+repoints every layer sharing the old asset, and drops the old file.
 
 `fill` synthesizes PNGs procedurally — a `background` hex color plus
 `rect`/`ellipse` shapes (hex colors) — so masks and solid washes need no
