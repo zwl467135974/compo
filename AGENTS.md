@@ -61,8 +61,9 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   no GPU/driver prerequisites, no runtime downloads or external services;
   heavy assets (models etc.) ship inside the installer, and the Tauri shell
   prefers native inference over wasm. Engine today: `@napi-rs/canvas`
-  (Skia) for pixels, MCP SDK for the agent surface — new deps are welcome
-  when they buy real capability.
+  (Skia) for pixels, MCP SDK for the agent surface, `onnxruntime-node` plus
+  the bundled `models/u2netp.onnx` (4.6 MB) for ML subject matting — new
+  deps are welcome when they buy real capability.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.
 - Docs are bilingual: the English file is canonical, each with a `*.zh-CN.md`

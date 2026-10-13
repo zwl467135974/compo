@@ -265,7 +265,14 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    安装包内置 BiRefNet 级 lite ONNX 模型（无运行时下载——装了就能用），
    ~512² 推理后用已移植的引导滤波在全分辨率精修；CPU 基线必须可用
    （量化权重），Tauri 壳内走原生 onnxruntime，GPU 仅作可选加速。
-   排期：中小项收尾之后、深色深之前。
+   排期：中小项收尾之后、深色深之前。**Node 侧已于 2026-10-13 落地**：
+   models/u2netp.onnx（4.6 MB，Apache-2.0——CPU 快速基线；BiRefNet 级
+   文件日后经同一管线换入）经 onnxruntime-node 推理：320² 输入 +
+   rembg 式 min-max 归一化 → 双线性放大 → 全分辨率 GuidedMatte 精修，
+   经原子 `setMask` op 装为图层蒙版。入口：`compo cut-subject <dir>
+   [--layer id]` 与 MCP `compo_cut_subject`。剩余：编辑器侧推理
+   （Tauri Rust ort 桥或 onnxruntime-web——落地前浏览器内仍用启发式
+   主体选择）与 BiRefNet 升级模型。
 4. **Camera Raw 深度**——Compositor 分 Color/Detail/Optics（畸变、
    色差、去紫边、镜头档案暗角）/Geometry（Upright+引导线透视）/
    Calibration/Tables 六块。我们是基本面板+锐化/降噪，**2026-10 起

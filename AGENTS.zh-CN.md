@@ -52,7 +52,8 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   是硬底线。** 能力追平是使命——能力不追平，轻量没有意义。硬底线：普通电脑
   安装即用——CPU 基线永远可用，不要求 GPU/驱动，无运行时下载、不依赖外部
   服务；重资产（模型等）随安装包内置，Tauri 壳内优先原生推理而非 wasm。
-  引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK——能买到
+  引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK，ML 主体
+  抠图用 `onnxruntime-node` 加内置 `models/u2netp.onnx`（4.6 MB）——能买到
   真能力的新依赖欢迎加入。
 - 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新
   `docs/format.md` 与 `docs/format.zh-CN.md`。

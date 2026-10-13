@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "demo": "tsx scripts/make-demo.ts",
-    "test": "tsx test/run-tests.ts && tsx test/psd-import.test.ts && tsx test/psb-import.test.ts",
+    "test": "tsx test/run-tests.ts && tsx test/psd-import.test.ts && tsx test/psb-import.test.ts && tsx test/ml-matte.test.ts",
     "typecheck": "tsc --noEmit && tsc -p editor/tsconfig.json",
     "mcp": "tsx src/mcp.ts",
     "editor:dev": "vite -c editor/vite.config.ts",
@@ -20,6 +20,7 @@
     "ag-psd": "^31.0.3",
     "libheif-js": "^1.23.5",
     "libraw-wasm": "^1.6.0",
+    "onnxruntime-node": "^1.30.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

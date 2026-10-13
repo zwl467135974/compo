@@ -5,13 +5,15 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { loadProject } from './loader.js';
 import { renderProjectPng } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
+import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
 
 const server = new McpServer({ name: 'compo', version: '0.1.0' });
 
@@ -48,6 +50,36 @@ server.tool(
     try {
       const report = await applyOps(projectDir, ops as Op[]);
       return text(JSON.stringify(report, null, 2));
+    } catch (e) {
+      return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);
+    }
+  },
+);
+
+server.tool(
+  'compo_cut_subject',
+  'ML subject matte (bundled u2netp, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. Combine with compo_probe to verify coverage.',
+  { projectDir: z.string(), layerId: z.string().optional() },
+  async ({ projectDir, layerId }) => {
+    try {
+      const dir = resolve(projectDir);
+      const models = process.env.COMPO_MODELS ?? resolve('models');
+      if (!mlModelAvailable(models)) return text(`FAILED: no bundled model at ${models} — expected models/u2netp.onnx`);
+      const p = loadProject(dir);
+      const layer = layerId
+        ? p.manifest.layers.find((l) => l.id === layerId)
+        : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+      if (!layer || layer.kind !== 'image' || !layer.imageFile) {
+        return text(`FAILED: ${layerId ? `layer "${layerId}" is not a pixel layer` : 'no pixel layer to matte'}`);
+      }
+      const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), models);
+      if (!matte) return text('FAILED: matte inference failed');
+      const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
+      writeFileSync(tmp, matte);
+      await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp } as Op]);
+      rmSync(tmp, { force: true });
+      const after = loadProject(dir);
+      return text(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' }));
     } catch (e) {
       return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);
     }

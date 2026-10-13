@@ -6,16 +6,24 @@
  *   compo render <dir> [-o out.png]           composite to PNG
  *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...]
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
+ *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (bundled u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
 import { renderProjectPng, renderProjectPdf } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
+import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
+
+/** Where bundled models live: beside the package root (repo dev + installed). */
+function modelsRoot(): string {
+  return process.env.COMPO_MODELS ?? resolve('models');
+}
 
 function usage(): never {
   console.log(`compo — agent-native image editor (engine v${FORMAT_VERSION})
@@ -26,6 +34,7 @@ function usage(): never {
   compo probe <dir> --at x,y [--at ...] [--region x,y,w,h ...]
                                              exact pixels / region stats of the render
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
+  compo cut-subject <dir> [--layer id]       ML subject matte → layer mask (bundled u2netp)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
   process.exit(1);
 }
@@ -91,6 +100,32 @@ try {
       const ops = JSON.parse(raw) as Op[];
       const report = await applyOps(dir, ops);
       console.log(JSON.stringify(report, null, 2));
+      break;
+    }
+    case 'cut-subject': {
+      const dir = resolve(rest[0] ?? usage());
+      const p = loadProject(dir);
+      if (!mlModelAvailable(modelsRoot())) {
+        throw new Error(`no bundled model at ${modelsRoot()} — expected models/u2netp.onnx`);
+      }
+      const lIdx = rest.indexOf('--layer');
+      const wanted = lIdx >= 0 ? rest[lIdx + 1] : undefined;
+      const layer = wanted
+        ? p.manifest.layers.find((l) => l.id === wanted)
+        : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+      if (!layer || layer.kind !== 'image' || !layer.imageFile) {
+        throw new Error(wanted ? `layer "${wanted}" is not a pixel layer` : 'no pixel layer to matte');
+      }
+      const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), modelsRoot());
+      if (!matte) throw new Error('matte inference failed');
+      const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
+      writeFileSync(tmp, matte);
+      const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmp }];
+      await applyOps(dir, ops); // copies into images/<id>.mask.png, validates, saves
+      const { rmSync } = await import('node:fs');
+      rmSync(tmp, { force: true });
+      const after = loadProject(dir);
+      console.log(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' }));
       break;
     }
     case 'watch': {

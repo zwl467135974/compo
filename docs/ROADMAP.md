@@ -357,7 +357,16 @@ PSD/PSB.
    already-ported guided filter at full resolution; CPU baseline mandatory
    (quantized weights), native onnxruntime in the Tauri shell, GPU only as
    optional acceleration. Slot: after the medium/small remainder, before
-   deep color.
+   deep color. **Landed on the node side 2026-10-13**: models/u2netp.onnx
+   (4.6 MB, Apache-2.0 — the CPU-fast baseline; a BiRefNet-class file swaps
+   in later through the same pipeline) runs through onnxruntime-node:
+   320² inference with rembg-style min-max normalization → bilinear upscale
+   → the GuidedMatte refinement at full resolution, installed as a layer
+   mask via the atomic `setMask` op. Surfaces: `compo cut-subject <dir>
+   [--layer id]` and MCP `compo_cut_subject`. Remaining: editor-side
+   inference (Tauri Rust ort bridge or onnxruntime-web — the browser
+   heuristic subject-select stands until then) and the BiRefNet upgrade
+   model.
 4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
    chromatic aberration, defringe, lens-profile vignette)/Geometry
    (upright + guided perspective)/Calibration/Tables. Us: Basic panel +
