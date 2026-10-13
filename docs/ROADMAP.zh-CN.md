@@ -190,6 +190,17 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
   而非水平趟输出——Swift 闭包把 `pass` 重命名为 `src`，TS 转译漏了
   这层；由"方差必须非零"的 spike 抓出）。3 个内核/集成测试；e2e：
   demo 主体选择 435ms，边缘软值像素 2.1 万个（旧版纯 0/255）。
+  ✅ PSD 调整层入为活调整——ag-psd 31.x 把 Photoshop 记录（`levl`/
+  `curv`/`expA`/`nvrt`/`hue2`/`blnc`/`blwh`/`grdm`）暴露在
+  `layer.adjustment`；convertPsd 现把其中八种映射为 compo 调整
+  （色阶含 gamma ÷100、曲线复合通道、曝光档位钳制、反相、色相/
+  饱和度主通道、带 preserveLuminosity 的色彩平衡、黑白——PS 百分数
+  权重归一化为和 1、渐变映射实色色标）。无对应的类型（自然饱和度、
+  亮度/对比度、照片滤镜、通道混合器、可选颜色、阈值、色调分离）与
+  逐通道/按范围部分都写进转换报告而非静默丢弃；调整层蒙版经新的
+  `maskOf` 回调导入（无画布的层走不了 `rasterOf`）。夹具往返 +
+  带蒙版黑白仅作用于右半（红底上出灰 85）；e2e：带色相/饱和度层的
+  PSD 走真实浏览器路径导入 → 活调整层 → 保存 → CLI 渲染 0 差异。
 
 ## 2026-10 对照 Compositor 全树差距审计
 
@@ -233,8 +244,11 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    几何可复用已有的 warp/homography；LensPixels.c 约 40 行 C。
 5. **PSD 互通深度**——它把 PSD 调整层（levels、hue-sat 等）读成
    活调整层、矢量蒙版（vmsk/vsms/vstk）读成活形状层；我们读文本 +
-   SoCo 填充（GFlO/patt 仍开放）。ag-psd 暴露了调整层数据——纯
-   工作量。
+   SoCo 填充（GFlO/patt 仍开放）。**调整层已导入**（2026-10：色阶、
+   曲线、曝光、反相、色相/饱和度、色彩平衡、黑白、渐变映射映射为
+   compo 活调整——逐通道/按范围部分与无对应的类型记入转换报告；
+   调整层蒙版经新的蒙版提取回调导入）。剩余：矢量蒙版、GFlO/patt
+   图案填充、渐变填充。
 6. **活蒙版**——图层的蒙版可以是另一图层的像素（`maskSourceID`，
    DAG 校验）。我们是静态 PNG。中等；格式 v4。
 7. **小项**——选区描边；镜头校正滤镜；EXR/16-bit PNG 导出（被 #1

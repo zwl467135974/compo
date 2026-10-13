@@ -107,7 +107,8 @@ npm run gui                                  # 同样内容，原生窗口（tau
       图层组、剪贴蒙版、组蒙版（v3）、Photoshop 十种图层效果中的九种
       （图案叠加待图案解析）
 - [x] M4 文件互通：导入图像 + SVG + PSD/PSB（PSD 走 ag-psd——文本层入为
-      可编辑 TextSpec、纯色填充层入为可改色形状图层；PSB 走自写零依赖
+      可编辑 TextSpec、纯色填充层入为可改色形状图层、调整层入为 compo
+      活调整层；PSB 走自写零依赖
       8BPB 读取器、经同一转换器）+ 相机 RAW
       （LibRaw：CR2/CR3/NEF/ARW/DNG 等）+ HEIC（libheif）——RAW/HEIC 经懒加载
       wasm 解码、落为 PNG 图层，浏览器/CLI 逐位一致；导出 PNG/JPEG/PDF

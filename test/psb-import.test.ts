@@ -219,7 +219,7 @@ await test('psb: fixture → psd shape → convertPsd → rendered pixels', asyn
   mkdirSync(join(dir, 'images'), { recursive: true });
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   for (const asset of layerAssets) {
-    writeFileSync(join(dir, `images/${asset.id}.png`), Buffer.from(asset.dataUrl.split(',')[1], 'base64'));
+    if (asset.dataUrl) writeFileSync(join(dir, `images/${asset.id}.png`), Buffer.from(asset.dataUrl.split(',')[1], 'base64'));
     if (asset.maskDataUrl) writeFileSync(join(dir, `images/${asset.id}.mask.png`), Buffer.from(asset.maskDataUrl.split(',')[1], 'base64'));
   }
   loadProject(dir); // validation = structural round-trip

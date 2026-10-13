@@ -260,6 +260,21 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   by a variance-must-be-nonzero spike). 3 kernel/integration tests; e2e:
   subject select on the demo → 435 ms, 21k soft-valued rim pixels where
   the old grow produced pure 0/255.
+  ✅ PSD adjustment layers import as live adjustments — ag-psd 31.x
+  exposes the Photoshop records (`levl`/`curv`/`expA`/`nvrt`/`hue2`/
+  `blnc`/`blwh`/`grdm`) in `layer.adjustment`; convertPsd now maps eight
+  of them onto compo's adjustment kinds (levels incl. gamma ÷100,
+  curves' composite channel, exposure stops clamped, invert,
+  hue-saturation master, color balance with preserveLuminosity,
+  black & white — PS percent weights normalized to sum 1, gradient map
+  solid stops). Kinds without equivalents (vibrance, brightness/contrast,
+  photo filter, channel mixer, selective color, threshold, posterize)
+  and per-channel/per-range parts are reported, not silently dropped;
+  adjustment-layer masks import via a new `maskOf` callback (canvas-less
+  layers can't go through `rasterOf`). Fixture round-trips + a masked
+  black-white renders right-half-only (gray 85 over red); e2e: drop a PSD
+  with a hue/saturation layer through the real browser path → live
+  adjustment layer → save → CLI render 0-diff.
 
 ## 2026-10 full-tree gap audit vs Compositor
 
@@ -313,7 +328,13 @@ PSD/PSB.
 5. **PSD interchange depth** — it reads PSD adjustment layers (levels,
    hue-sat, …) as live adjustment layers and vector masks (vmsk/vsms/vstk)
    as live shape layers; we read text + SoCo fills (GFlO/patt remain
-   open). ag-psd exposes the adjustment data — pure workload.
+   open). **Adjustment layers are imported since** (2026-10: levels,
+   curves, exposure, invert, hue-saturation, color balance, black & white
+   and gradient map map onto compo's live adjustment kinds — per-channel
+   /per-range parts and the kinds without equivalents are noted in the
+   conversion report; adjustment-layer masks import through a new
+   mask-extraction callback). Remaining: vector masks, GFlO/patt pattern
+   fills, gradient fills.
 6. **Live masks** — a layer's mask can be another layer's pixels
    (`maskSourceID`, DAG-validated). Ours are static PNGs. Medium; format
    v4.

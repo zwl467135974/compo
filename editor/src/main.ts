@@ -828,6 +828,10 @@ async function importOne(name: string, bytes: string): Promise<void> {
       rasterizeShapePixels(data, w, h, shape);
       cv.getContext('2d')!.putImageData(new ImageData(data, w, h), 0, 0);
       return cv.toDataURL('image/png');
+    }, (layer) => {
+      // adjustment layers carry no canvas — masks come from the mask channel
+      const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
+      return maskCanvas ? maskCanvas.toDataURL('image/png') : null;
     });
     const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
     doc.withUndo(`导入 ${name}`, (m) => {
@@ -843,8 +847,10 @@ async function importOne(name: string, bytes: string): Promise<void> {
       m.layers.push(...psdManifest.layers);
       for (const asset of layerAssets) {
         const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
-        const rel = layer?.imageFile ?? `images/${asset.id}.png`;
-        assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
+        if (asset.dataUrl) {
+          const rel = layer?.imageFile ?? `images/${asset.id}.png`;
+          assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
+        }
         if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
       }
     });
