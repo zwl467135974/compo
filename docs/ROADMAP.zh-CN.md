@@ -246,8 +246,9 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
 1. **深色深与 HDR**——Compositor 在 8 位文档里保 16 位"deep layer"
    （懂的算子传播深数据、不懂的静默落回 8 位），外加 HDR float16
    扩展 sRGB 图层与 EXR 导出，RAW 显影时带抖动的 8 位量化（不出
-   条带）。我们全管线 8 位；重曲线/曝光会条带。格式 v4 + 引擎
-   float 管线——值得单独立项。
+   条带）。我们全管线 8 位；重曲线/曝光会条带。格式 v5 + 引擎
+   float 管线——值得单独立项（2026-10-13 已拍板立项，排在中小项
+   收尾之后最后做）。
 2. **GPU/吞吐架构**——其渲染路径是 Metal（GPUCanvas、MetalWarp、
    MetalLayerEffects、MetalBrushCoverage），配分块图层渲染、降采样
    缓存、效果预览缓存。我们是 canvas2d / Skia CPU。差距显现在特大
@@ -280,18 +281,22 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    ImageData 数学，每次合成重估），loader 做 DAG 校验，配套
    `setMaskSource` op 与编辑器命令面板命令。Compositor 仍多出的边：
    其 UI 可把蒙版链到调整驱动的源。
-7. **小项**——选区描边；镜头校正滤镜；EXR/16-bit PNG 导出（被 #1
-   挡住）；DocumentLimits（3 万像素边/2 亿像素面，配清晰报错）；
-   导出携带 DPI/分辨率元数据；测试厚度（约 100 套件+UI 截图测试
-   对我们 85 个像素级测试——即长期坚持的 10× 目标）。
+7. **小项**——选区描边；EXR/16-bit PNG 导出（被 #1 挡住）；
+   DocumentLimits（3 万像素边/2 亿像素面，配清晰报错）；导出携带
+   DPI/分辨率元数据；测试厚度（约 100 套件+UI 截图测试对我们 94
+   个像素级测试——即长期坚持的 10× 目标）。
 
 **compo 反超的方面**：跨平台（Compositor 仅 macOS/AppKit）；
 agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）；
 零依赖 PSB 读取器；位级等价闭环（浏览器↔CLI 0 差异作为常设门槛）。
 
-**若继续追的顺序**：GuidedMatte 移植 → PSD 调整层导入 → 镜头校正
-+ Raw 几何（复用 warp）→ 活蒙版 → 深色深单独立项。GPU 与 ML 维持
-按需决策。
+**追赶顺序（2026-10-13 拍板）**：2026-10 的顺序（GuidedMatte →
+PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成。接下
+来清中小项余量：Camera Raw 光学（色差/去紫边/镜头档案）→ 自动
+Upright → PSD 矢量蒙版 + 图案/渐变填充 → 小项打包，更早推迟的液
+化网格对话框与图案叠加效果顺手穿插。**深色深已拍板单独立项、
+最后做**（格式 v5 + float 管线，顺带解锁 EXR/16-bit PNG 导出）。
+GPU 维持按需；ML 维持启发式优先——是否携带分割模型仍待拍板。
 
 ## 关于体量，说实话
 

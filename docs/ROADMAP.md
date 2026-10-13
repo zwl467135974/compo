@@ -332,7 +332,8 @@ PSD/PSB.
    silently drop to 8-bit), plus HDR float16 extended-sRGB layers with
    EXR export, plus dithered 8-bit quantization at RAW develop (no
    banding). We are 8-bit end to end; heavy curves/exposure can band.
-   Format v4 + engine float pipeline — a project of its own.
+   Format v5 + engine float pipeline — a project of its own
+   (green-lit 2026-10-13, scheduled after the medium/small remainder).
 2. **GPU / throughput architecture** — its render path is Metal
    (GPUCanvas, MetalWarp, MetalLayerEffects, MetalBrushCoverage) with
    tiled layer rendering, a downsample cache and an effects preview
@@ -377,20 +378,26 @@ PSD/PSB.
    loader DAG validation, a `setMaskSource` op and editor palette commands.
    Compositor's remaining edge: linking masks to adjustments-driven sources
    in its UI.
-7. **Small items** — selection border; lens-correction filter;
-   EXR/16-bit-PNG export (blocked on #1); DocumentLimits (30 kpx side /
-   200 MP surface with clean error copy); DPI/resolution metadata on
-   export; test thickness (~100 suites + UI screenshot tests vs our 85
-   pixel tests — the standing 10× goal).
+7. **Small items** — selection border; EXR/16-bit-PNG export (blocked on
+   #1); DocumentLimits (30 kpx side / 200 MP surface with clean error
+   copy); DPI/resolution metadata on export; test thickness (~100 suites +
+   UI screenshot tests vs our 94 pixel tests — the standing 10× goal).
 
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
 there); the zero-dependency PSB reader; the bit-parity loop
 (browser↔CLI 0-diff as a standing gate).
 
-**Chase order if we continue**: GuidedMatte port → PSD adjustment-layer
-import → lens correction + Raw geometry (reuse warp) → live masks →
-deep color as its own project. GPU and ML stay demand-gated.
+**Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
+PSD adjustment import → lens correction + Raw geometry → live masks) is
+complete. Next, the medium/small remainder: Camera Raw optics
+(CA/defringe/lens profiles) → auto-Upright → PSD vector masks +
+pattern/gradient fills → the small-items bundle, with the older deferred
+liquify-mesh dialog and pattern-overlay effect folded in where natural.
+**Deep color is green-lit as its own project and runs last** (format v5 +
+float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated;
+ML stays heuristic-first — whether to ship a segmentation model is still
+an open call.
 
 ## Scale, honestly
 
