@@ -440,24 +440,75 @@ PSD/PSB.
    描边: dilation−erosion band at half the width, palette command, one
    undo entry); DocumentLimits (30 kpx side + 200 MP surface cap with
    clean copy, loader + ops); DPI/resolution metadata on export (PNG pHYs
-   chunk surgery in the export dialog — pixels untouched, src/png-dpi.ts).
-   The old PS-style liquify-mesh dialog is closed as covered: the
-   warp-forward brush plus free distort already deliver that interaction.
-   Remaining: EXR/16-bit-PNG export (blocked on #1) and test thickness (~100 suites + UI screenshot tests vs our
-   99 pixel tests — the standing 10× goal).
+   chunk surgery in the export dialog — pixels untouched, src/png-dpi.ts);
+   EXR/16-bit-PNG export (with deep color, gap #1). The old PS-style
+   liquify-mesh dialog is closed as covered: the warp-forward brush plus
+   free distort already deliver that interaction. Remaining: test
+   thickness (613 Swift tests vs our 121 — the standing 10× goal's first
+   milestone is ~300).
+8. **CMYK for print (new in Compositor 1.5, 2026-10-12)** — proof colors
+   on the canvas (View › CMYK: a 33³ proof LUT per profile, out-of-gamut
+   grays), CMYK export through the chosen profile (relative colorimetric),
+   and opening CMYK PSDs with their embedded profile kept. Its engine is
+   the OS: ColorSync/CGColorSpace(iccData:) over macOS's profile folders —
+   Windows and the browser have no such system service, so for us this is
+   a real project: an ICC transform core (parse lut16Type/A2B-B2A tables,
+   tetrahedral interpolation), public-domain profiles bundled (FOGRA39 /
+   CGATS21 class — install-and-run, no system ICC dependency; Compositor
+   itself has nothing to read on Windows), proof LUTs per profile, CMYK
+   TIFF/JPEG/PDF export, and `probe --cmyk` so agents can verify printed
+   colors numerically. No ink editing — RGB documents that print through a
+   profile, exactly its model.
+9. **The rest of Compositor 1.5.1 (2026-10-12)** — Progressive Blur (a
+   blur ramping along a dragged line, linear or radial, Core Image,
+   16-bit-true; ours should land as a non-destructive adjustment kind —
+   going past the reference's destructive filter); 16-bit canvas drawing
+   (it now draws 16-bit textures and dithers the frame to the screen,
+   leaving already-8-bit tones exact — our deep path composites in float,
+   which is deeper, but our dither re-noises exact 8-bit tones; adopt the
+   skip-lattice rule); Radiance HDR (.hdr) import (ours: read and write —
+   the format is simple RGBE); Camera Raw per-section reset; shortcut
+   clearing; drag-to-tab polish.
 
 **Where compo leads**: cross-platform (Compositor is macOS/AppKit-only);
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
 there); the zero-dependency PSB reader; the bit-parity loop
-(browser↔CLI 0-diff as a standing gate).
+(browser↔CLI 0-diff as a standing gate). **Where Compositor 1.5.1 leads**:
+native Metal performance (4K/800px brush ≈2.6 ms — no benchmark of ours
+exists yet); healing brushes (3 spot-heal modes); Camera Raw depth (HSL
+mixer, color grading, parametric curve, PS-measured tables); CMYK print;
+613 tests; RAM-scaled document budget. The local reference was refreshed
+to 1.5.1 (git clone at D:\work\Compositor-ref, 2026-10-13; the old 1.4-era
+snapshot moved to Compositor-ref-1.4) — comparisons from 2026-10-13 on are
+against that.
 
-**Chase order (settled 2026-10-13)**: the 2026-10 order (GuidedMatte →
-PSD adjustment import → lens correction + Raw geometry → live masks) is
-complete, and the medium/small track (optics, auto-Upright, PSD vector
-masks + fills, the small-items bundle, node- and editor-side ML matte, and
-the pattern-overlay effect (10/10)) landed 2026-10-13. **Deep color landed
-2026-10-13 as its own project** (see gap #1 below) — the chase order is now
-complete end to end.
+**Chase order (refreshed 2026-10-13 against Compositor 1.5.1)**: the
+2026-10 order and the medium/small track through deep color are all landed.
+The reference moved under us (1.5 shipped CMYK, Progressive Blur, 16-bit
+canvas, .hdr) — the refreshed order to full parity and past it:
+
+1. quick wins: Radiance HDR read (+write, past it), Camera Raw
+   per-section reset, shortcut clearing, and the dither skip-lattice rule
+   (exact 8-bit tones stay exact on deep docs' screen output);
+2. Progressive Blur as a live adjustment kind (non-destructive — past the
+   reference's destructive filter);
+3. Camera Raw depth: HSL 8-color mixer, 3-way color grading, parametric
+   curve, per-section reset — and reuse the reference's MIT-licensed
+   `CameraRawTables.bin` (763 measured 17³ LUTs, 1.2 MB) so slider-for-
+   slider color matches Photoshop's own Camera Raw (our lens-vignette
+   currently rides compo's own curve);
+4. spot healing brush (content-aware mode first; the reference has 3
+   modes);
+5. **CMYK as its own project** (gap #8): ICC transform core + bundled
+   public profiles + proof LUT + CMYK export + `probe --cmyk` — on
+   Windows this is a place we can genuinely lead (Compositor has no
+   Windows build at all);
+6. performance honesty: a brush benchmark against its published 4K/800px
+   ≈2.6 ms figure before optimizing; RAM-scaled document budget (800 MP
+   class) after;
+7. standing: test thickness toward ~300 (613 there), BiRefNet-class
+   upgrade model, WebGPU as optional acceleration.
+
 GPU stays demand-gated as optional acceleration — the CPU baseline is the
 hard floor; ML is green-lit and bundled (u2netp, see gap #3's decision
 note).

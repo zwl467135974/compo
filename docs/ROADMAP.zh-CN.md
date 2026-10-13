@@ -329,20 +329,59 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    的膨胀−腐蚀边界带，面板命令、单一撤销条目）；DocumentLimits（3 万
    像素边 + 2 亿像素面双上限、清晰报错，loader 与 ops 双侧）；导出携带
    DPI/分辨率元数据（导出对话框内做 PNG pHYs 块手术——像素不动，
-   src/png-dpi.ts）。旧的 PS 式液化网格对话框按"已覆盖"关闭：液化前推
-   笔刷 + 自由扭曲已交付该交互。剩余：EXR/16-bit PNG 导出（被 #1 挡
-   住）、测试厚度（约 100 套件+UI 截图测试对我们
-   99 个像素级测试——即长期坚持的 10× 目标）。
+   src/png-dpi.ts）；EXR/16-bit PNG 导出（随深色深 #1 落地）。旧的
+   PS 式液化网格对话框按"已覆盖"关闭：液化前推笔刷 + 自由扭曲已交付该
+   交互。剩余：测试厚度（对方 613 个 Swift 测试对我们 121——10× 目标的
+   第一阶段约 300）。
+8. **CMYK 印刷（Compositor 1.5 新增，2026-10-12）**——画布打样
+   （View › CMYK：每 profile 一张 33³ 打样 LUT，色域外标灰）、按所选
+   profile 的 CMYK 导出（relative colorimetric）、打开 CMYK PSD 并保留
+   嵌入 profile。它的引擎是操作系统：ColorSync/CGColorSpace(iccData:)
+   加 macOS 的 profile 目录——Windows 与浏览器没有这样的系统服务，所以
+   对我们这是一个真项目：ICC 变换核心（解析 lut16Type/A2B-B2A 表、
+   四面体插值）、内置公共 profile（FOGRA39 / CGATS21 级——安装即用、
+   不依赖系统 ICC；Compositor 自己在 Windows 上根本没法跑）、每
+   profile 打样 LUT、CMYK TIFF/JPEG/PDF 导出，以及 `probe --cmyk` 让
+   agent 数值验证印刷色。不做墨量编辑——RGB 文档经 profile 印刷，正是
+   它的模型。
+9. **Compositor 1.5.1 其余（2026-10-12）**——渐进模糊（沿画布拖线渐变
+   的模糊，线性/径向，Core Image，16-bit 保真；我们应落成非破坏调整
+   类型——越过参考的破坏性滤镜）；16-bit 画布直绘（它现在从 16-bit
+   纹理绘制、整帧抖动上屏且已是 8-bit 的色调保持原样——我们的深路径
+   以 float 合成、比它更深，但抖动会给精确 8-bit 色调再加噪声；应采用
+   跳格点规则）；Radiance HDR（.hdr）导入（我们做读+写——超越，格式
+   就是简单 RGBE）；Camera Raw 每节重置；快捷键清除；拖放标签页打磨。
 
 **compo 反超的方面**：跨平台（Compositor 仅 macOS/AppKit）；
 agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）；
 零依赖 PSB 读取器；位级等价闭环（浏览器↔CLI 0 差异作为常设门槛）。
+**Compositor 1.5.1 仍领先的**：原生 Metal 性能（4K/800px 笔刷约
+2.6ms——我们连基准都还没有）；修复画笔（斑点修复 3 模式）；Camera Raw
+深度（HSL 混合器、颜色分级、参数曲线、PS 实测表）；CMYK 印刷；613 个
+测试；随 RAM 缩放的文档预算。本地参考已刷新到 1.5.1（git clone 于
+D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
+——此后对照以它为准。
 
-**追赶顺序（2026-10-13 拍板）**：2026-10 的顺序（GuidedMatte →
-PSD 调整层导入 → 镜头校正 + Raw 几何 → 活蒙版）已全部完成；中小项轨道
-（光学余项、自动 Upright、PSD 矢量蒙版+填充、小项打包、Node 与编辑器侧
-ML 抠图、图案叠加效果（10/10））均已于 2026-10-13 落地。**深色深已于
-2026-10-13 作为独立项目落地**（见差距 #1）——追赶顺序至此全链路完成。
+**追赶顺序（2026-10-13 对照 Compositor 1.5.1 重刷）**：2026-10 顺序与
+中小项轨道直到深色深已全部落地。参考在我们脚下前进了（1.5 发了 CMYK、
+渐进模糊、16-bit 画布、.hdr）——通往完全追平并超越的刷新顺序：
+
+1. 快赢包：Radiance HDR 读取（+写入，反超）、Camera Raw 每节重置、
+   快捷键清除、显示抖动的跳格点规则（深文档上屏时精确 8-bit 色调保持
+   精确）；
+2. 渐进模糊落成实时调整类型（非破坏——越过参考的破坏性滤镜）；
+3. Camera Raw 深度：HSL 8 色混合器、三轮颜色分级、参数曲线、每节
+   重置——并复用参考 MIT 许可的 `CameraRawTables.bin`（763 条实测
+   17³ LUT、1.2 MB），让滑杆逐级对齐 Photoshop 自家 Camera Raw 的颜色
+   （我们的镜头暗角目前走 compo 自建曲线）；
+4. 斑点修复画笔（先做内容识别模式；参考有 3 模式）；
+5. **CMYK 独立立项**（差距 #8）：ICC 变换核心 + 内置公共 profile +
+   打样 LUT + CMYK 导出 + `probe --cmyk`——在 Windows 上这是我们
+   能真正领先的点（Compositor 根本没有 Windows 版）；
+6. 性能诚实化：先立笔刷基准（对照它公开的 4K/800px ≈2.6ms）再优化；
+   之后随 RAM 缩放文档预算（800 MP 级）；
+7. 常设：测试厚度向约 300 走（对方 613）、BiRefNet 级升级模型、
+   WebGPU 可选加速。
 GPU 维持按需、仅作可选加速——CPU 基线是硬底线；ML 已拍板上马并内置
 （u2netp，见差距 #3 的决定注记）。
 
