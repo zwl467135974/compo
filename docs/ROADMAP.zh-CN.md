@@ -201,6 +201,17 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
   `maskOf` 回调导入（无画布的层走不了 `rasterOf`）。夹具往返 +
   带蒙版黑白仅作用于右半（红底上出灰 85）；e2e：带色相/饱和度层的
   PSD 走真实浏览器路径导入 → 活调整层 → 保存 → CLI 渲染 0 差异。
+  ✅ 镜头校正 + Raw 几何落地——`lens-correction` 移植自 Compositor 的
+  LensPixels.c（后向径向映射、双线性、像素中心；distortion −100..100，
+  ±100 让角点移动到中心距离的 35%），是引擎调整类型：可作图层、直接
+  对话框、Camera Raw"移去扭曲"行（在面板栈底堆活层——光学先于色调）。
+  Raw 几何落为活动图层对话框——Compositor 的 outputCorners 数学
+  （垂直/水平梯形、旋转 ±45°、长宽、缩放、偏移）在盒框内计算、经
+  图层旋转映射，走与自由扭曲相同的 warp 提交路径（提交逻辑抽出为
+  applyLayerWarp，扭曲工具同样改调它）。自动 Upright 继续暂缓（需要
+  线检测）。测试：0 值恒等/同心环角区重相位；梯形角点数学与经
+  warpPixels 的四分之一转标记位移；e2e：命令面板 → 对话框 → 滑杆 →
+  应用 → 保存 → CLI 渲染 0 差异（同一轮还覆盖 Camera Raw 镜头行）。
 
 ## 2026-10 对照 Compositor 全树差距审计
 
@@ -240,8 +251,12 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    蒙版落在图像边缘、边缘带软值；剩余差距只在模型级分割本身）。
 4. **Camera Raw 深度**——Compositor 分 Color/Detail/Optics（畸变、
    色差、去紫边、镜头档案暗角）/Geometry（Upright+引导线透视）/
-   Calibration/Tables 六块。我们是基本面板（13 滑块）+锐化/降噪。
-   几何可复用已有的 warp/homography；LensPixels.c 约 40 行 C。
+   Calibration/Tables 六块。我们是基本面板+锐化/降噪，**2026-10 起
+   另有镜头畸变**（移植 LensPixels.c 为 `lens-correction` 调整类型——
+   引擎、校验、调整对话框，及 Camera Raw"移去扭曲"行，在色调栈下方
+   堆叠活层）**与 Raw 几何滑杆**（活动图层的垂直/水平/旋转/长宽/
+   缩放/偏移，Compositor 的 outputCorners 数学走自由扭曲的 warp 提交
+   路径）。剩余：色差/去紫边/镜头档案、自动 Upright（线检测）与校准。
 5. **PSD 互通深度**——它把 PSD 调整层（levels、hue-sat 等）读成
    活调整层、矢量蒙版（vmsk/vsms/vstk）读成活形状层；我们读文本 +
    SoCo 填充（GFlO/patt 仍开放）。**调整层已导入**（2026-10：色阶、

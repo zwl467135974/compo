@@ -94,10 +94,20 @@ as the SVG/canvas compositing spec.
 | `gaussian-blur` | `radius` | 0.1..250 document px |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 px |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400; seeded = stable |
+| `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 cell px; seeded |
+| `vignette` | `amount`, `feather` | 0..1 strength, 0..1 falloff |
+| `bloom` | `size`, `threshold`, `intensity` | 1..100 / 0..255 / 0..1 |
+| `dither` | `matrix` (`bayer2`/`bayer4`/`bayer8`), `strength` | 0..1 |
+| `scanlines` | `spacing`, `thickness`, `opacity` | 1..16 px / 1..spacing / 0..1 |
+| `tonal-contrast` | `highlight`, `mid`, `shadow` | −100..100 each |
+| `sharpen` | `amount`, `radius` | 0..100; 1..10 px unsharp mask |
+| `denoise` | `strength` | 0..100; 3×3 median |
+| `lens-correction` | `distortion` | −100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion) |
 
-Blur and motion blur are the only adjustments that move coverage; they need
-the buffer dimensions and use a deterministic 3-pass box approximation.
-`add-noise` is seeded (mulberry32), so the pattern is stable across sessions.
+Blur, motion blur and lens correction move coverage; they need
+the buffer dimensions (blur: deterministic 3-pass box; lens: backward-mapped
+bilinear around the center). `add-noise`/`grain` are seeded (mulberry32), so
+the pattern is stable across sessions.
 
 ### Editable text (additive, any version)
 

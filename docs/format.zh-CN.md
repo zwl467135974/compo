@@ -95,9 +95,19 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400；有种子即稳定 |
+| `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 单元像素；有种子 |
+| `vignette` | `amount`, `feather` | 0..1 强度，0..1 衰减 |
+| `bloom` | `size`, `threshold`, `intensity` | 1..100 / 0..255 / 0..1 |
+| `dither` | `matrix`（`bayer2`/`bayer4`/`bayer8`），`strength` | 0..1 |
+| `scanlines` | `spacing`, `thickness`, `opacity` | 1..16 像素 / 1..spacing / 0..1 |
+| `tonal-contrast` | `highlight`, `mid`, `shadow` | 各 −100..100 |
+| `sharpen` | `amount`, `radius` | 0..100；1..10 像素反锐化蒙版 |
+| `denoise` | `strength` | 0..100；3×3 中值 |
+| `lens-correction` | `distortion` | −100..100；±100 让角点移动其到中心距离的 35%（桶形 ↔ 枕形） |
 
-模糊与动感模糊是仅有的会移动覆盖的调整；它们需要缓冲区尺寸，使用确定性的
-三趟盒式近似。`add-noise` 带种子（mulberry32），图案跨会话稳定。
+模糊、动感模糊与镜头校正会移动覆盖；它们需要缓冲区尺寸（模糊：确定性三趟
+盒式；镜头：绕中心的后向映射双线性）。`add-noise`/`grain` 带种子
+（mulberry32），图案跨会话稳定。
 
 ### 可编辑文本（加法字段，不限版本）
 

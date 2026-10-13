@@ -40,8 +40,8 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   this repo). Consult it BEFORE hand-designing Photoshop-parity behavior —
   its algorithms, UX and naming are the executable spec (the PSB field
   widths, the four-corner DistortWarp, the multi-scale PatchMatch fill in
-  `editor/src/patchfill.ts` and the guided-matte refine in
-  `editor/src/smart.ts` all came from it).
+  `editor/src/patchfill.ts`, the guided-matte refine in `editor/src/smart.ts`
+  and the lens-distortion kernel in `src/adjustments.ts` all came from it).
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only

@@ -33,6 +33,7 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 import { openCameraRaw } from './camera-raw.js';
+import { openGeometryDialog } from './dialogs.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -1073,6 +1074,7 @@ function paletteCommands(): PaletteCommand[] {
     } },
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
     { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },
+    { label: '几何校正（活动图层）…', run: () => openGeometryDialog(doc, () => renderChrome()) },
     { label: '色彩范围…（按前景色）', run: () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()) },
     { label: '文字：按行着色…', run: () => {
       const layer = doc.activeLayer();

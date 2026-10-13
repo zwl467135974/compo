@@ -24,6 +24,50 @@ function prng(seed: number): () => number {
 }
 
 /** In-place 3-pass box blur on RGBA (straight alpha), radius r. O(n) slides. */
+/** Radial lens distortion in place (port of Compositor's LensPixels.c):
+ *  backward-mapped bilinear around the image center; at ±k the corner
+ *  sample point moves k of its distance from the center (k > 0 pulls
+ *  corners inward = removes barrel). Pixel centers; identical weights on
+ *  all four channels keep straight alpha straight. */
+function lensDistort(data: Uint8ClampedArray, W: number, H: number, k: number): void {
+  if (k === 0 || W < 2 || H < 2) return;
+  const src = new Uint8ClampedArray(data);
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+  const halfDiagonal2 = cx * cx + cy * cy;
+  for (let y = 0; y < H; y++) {
+    const dy = y + 0.5 - cy;
+    for (let x = 0; x < W; x++) {
+      const dx = x + 0.5 - cx;
+      const scale = 1 - (k * (dx * dx + dy * dy)) / halfDiagonal2;
+      // source position in pixel-center coordinates
+      const sx = cx + dx * scale - 0.5;
+      const sy = cy + dy * scale - 0.5;
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const fx = sx - x0;
+      const fy = sy - y0;
+      const sums = [0, 0, 0, 0];
+      for (let j = 0; j < 2; j++) {
+        const row = y0 + j;
+        if (row < 0 || row >= H) continue;
+        const wy = j ? fy : 1 - fy;
+        if (wy === 0) continue;
+        for (let i = 0; i < 2; i++) {
+          const column = x0 + i;
+          if (column < 0 || column >= W) continue;
+          const weight = wy * (i ? fx : 1 - fx);
+          if (weight === 0) continue;
+          const si = (row * W + column) * 4;
+          for (let c = 0; c < 4; c++) sums[c] += weight * src[si + c];
+        }
+      }
+      const di = (y * W + x) * 4;
+      for (let c = 0; c < 4; c++) data[di + c] = Math.round(sums[c]);
+    }
+  }
+}
+
 function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): void {
   if (r < 1) return;
   const n = W * H;
@@ -159,10 +203,12 @@ export function applyAdjustment(
   if (strength <= 0) return;
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
-  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur') {
+  if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
-    if (adj.type === 'gaussian-blur') {
+    if (adj.type === 'lens-correction') {
+      lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
+    } else if (adj.type === 'gaussian-blur') {
       boxBlur3(adjusted, W, H, adj.radius);
     } else {
       const rad = (adj.angle * Math.PI) / 180;

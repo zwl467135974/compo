@@ -182,6 +182,7 @@ export type Adjustment =
   | { type: 'tonal-contrast'; highlight: number; mid: number; shadow: number } // -100..100 each
   | { type: 'sharpen'; amount: number; radius: number } // unsharp mask; amount 0..100, radius 1..10 px
   | { type: 'denoise'; strength: number } // 3x3 median; 0..100
+  | { type: 'lens-correction'; distortion: number } // -100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion), a port of Compositor's lens_distort
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

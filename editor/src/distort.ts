@@ -8,6 +8,7 @@
  * dragged past its neighbours — warps as two triangles meeting along the
  * diagonal, each carried by its own affine map.
  */
+import type { DocumentModel } from './document.js';
 
 export type Pt = { x: number; y: number };
 
@@ -235,4 +236,104 @@ export function warpPixels(
     }
   }
   return { rgba: out, x: minX, y: minY, w, h };
+}
+
+/** Camera-Raw-style geometry corrections, in the layer box's own frame
+ *  (0..w × 0..h, y down): Compositor's outputCorners math with the
+ *  perspective strength and the y-axis flip baked in. vertical narrows the
+ *  top edge, horizontal narrows the bottom; rotate/aspect/scale/offset
+ *  follow its slider ranges (-100..100, rotate -45..45). */
+export interface GeometrySpec {
+  vertical: number;
+  horizontal: number;
+  rotate: number;
+  aspect: number;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export function geometryCorners(w: number, h: number, s: GeometrySpec): Pt[] {
+  const v = (s.vertical / 100) * w * 0.18;
+  const hz = (s.horizontal / 100) * h * 0.18;
+  const shiftX = (s.offsetX / 100) * w * 0.15;
+  const shiftY = (s.offsetY / 100) * h * 0.15;
+  // Compositor computes in Core Image's y-up frame; flipping y gives the
+  // top edge the vertical keystone and keeps screen orientation
+  let tl: Pt = { x: -v + shiftX, y: -shiftY };
+  let tr: Pt = { x: w + v + shiftX, y: -shiftY };
+  let br: Pt = { x: w + hz + shiftX, y: h + shiftY };
+  let bl: Pt = { x: -hz + shiftX, y: h + shiftY };
+  const center: Pt = { x: w / 2 + shiftX, y: h / 2 + shiftY };
+  const map = (f: (p: Pt) => Pt): void => {
+    [tl, tr, br, bl] = [f(tl), f(tr), f(br), f(bl)];
+  };
+  const radians = (s.rotate * Math.PI) / 180; // positive = clockwise on screen, like the transform tool
+  const cos = Math.cos(radians), sin = Math.sin(radians);
+  map((p) => {
+    const dx = p.x - center.x, dy = p.y - center.y;
+    return { x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos };
+  });
+  const aspectScale = 1 + s.aspect / 200;
+  if (aspectScale !== 1) {
+    map((p) => ({ x: center.x + (p.x - center.x) * aspectScale, y: center.y + (p.y - center.y) / aspectScale }));
+  }
+  const zoom = 1 + s.scale / 100;
+  if (zoom !== 1) {
+    map((p) => ({ x: center.x + (p.x - center.x) * zoom, y: center.y + (p.y - center.y) * zoom }));
+  }
+  return [tl, tr, br, bl];
+}
+
+/** Commits a four-corner warp of the layer's pixels (and painted mask):
+ *  bakes into an axis-aligned layer over the shape's bounds, one history
+ *  entry under `label`. Corners are doc-space TL,TR,BR,BL. Returns false
+ *  (manifest untouched) when the layer can't be warped — the caller
+ *  restores its own snapshot in that case. Shared by the distort tool and
+ *  the geometry dialog. */
+export async function applyLayerWarp(
+  doc: DocumentModel,
+  layerId: string,
+  corners: Pt[],
+  label: string,
+): Promise<boolean> {
+  const layer = doc.layers.find((l) => l.id === layerId);
+  const store = doc.getRaster(layerId);
+  if (!layer || layer.kind !== 'image' || !layer.transform || !store) return false;
+  const before = doc.snapshot();
+  const t = layer.transform;
+  const W = store.width;
+  const H = store.height;
+  const buf = new Uint8ClampedArray(W * H * 4);
+  store.exportTo(buf, W);
+  const warped = warpPixels(buf, W, H, corners, t.flipX === true, t.flipY === true);
+  if (!warped) return false;
+  // mask (when painted) follows through the same shape
+  let maskDataUrl: string | null = null;
+  const mp = doc.paintedMaskLayers.get(layerId);
+  if (mp && layer.mask?.file) {
+    const mb = new Uint8ClampedArray(mp.store.width * mp.store.height * 4);
+    mp.store.exportTo(mb, mp.store.width);
+    const mw = warpPixels(mb, mp.store.width, mp.store.height, corners, t.flipX === true, t.flipY === true);
+    if (mw) {
+      const cv = document.createElement('canvas');
+      cv.width = mw.w;
+      cv.height = mw.h;
+      cv.getContext('2d')!.putImageData(new ImageData(mw.rgba, mw.w, mw.h), 0, 0);
+      maskDataUrl = cv.toDataURL('image/png');
+    }
+  }
+  layer.transform = { x: warped.x, y: warped.y, width: warped.w, height: warped.h };
+  layer.visible = true;
+  doc.pushManifestHistory(before, label);
+  const cv = document.createElement('canvas');
+  cv.width = warped.w;
+  cv.height = warped.h;
+  cv.getContext('2d')!.putImageData(new ImageData(warped.rgba, warped.w, warped.h), 0, 0);
+  await doc.writeLayerPixels(layerId, cv.toDataURL('image/png'));
+  if (maskDataUrl) await doc.writeMaskPixels(layerId, maskDataUrl);
+  doc.live.invalidateAll();
+  doc.recompose();
+  doc.notify();
+  return true;
 }

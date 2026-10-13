@@ -10,6 +10,7 @@ import { rasterizeShapePixels } from './tools2d.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
+import { applyLayerWarp, geometryCorners, type GeometrySpec } from './distort.js';
 
 export interface DialogHandle {
   close(): void;
@@ -86,6 +87,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'tonal-contrast', label: '色调对比', defaults: () => ({ type: 'tonal-contrast', highlight: 20, mid: 10, shadow: 15 }) },
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
   { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
+  { kind: 'lens-correction', label: '镜头校正', defaults: () => ({ type: 'lens-correction', distortion: 0 }) },
 ];
 
 export function adjustmentKindMenu(): Array<{ label: string; kind: Adjustment['type'] }> {
@@ -180,6 +182,8 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '半径', 1, 10, adj.radius, 1, (v) => { adj.radius = v; doc.recompose(); });
     } else if (adj.type === 'denoise') {
       slider(body, '强度', 0, 100, adj.strength, 1, (v) => { adj.strength = v; doc.recompose(); });
+    } else if (adj.type === 'lens-correction') {
+      slider(body, '移去扭曲（左桶形 右枕形）', -100, 100, adj.distortion, 1, (v) => { adj.distortion = v; doc.recompose(); });
     } else if (adj.type === 'tonal-contrast') {
       slider(body, '高光', -100, 100, adj.highlight, 1, (v) => { adj.highlight = v; doc.recompose(); });
       slider(body, '中间调', -100, 100, adj.mid, 1, (v) => { adj.mid = v; doc.recompose(); });
@@ -731,5 +735,92 @@ export function makeScrubbable(input: HTMLInputElement): void {
     input.addEventListener('pointermove', move);
     input.addEventListener('pointerup', up);
     input.addEventListener('pointercancel', up);
+  });
+}
+
+/** Camera-Raw-style geometry corrections for the active layer (Compositor's
+ *  Raw geometry sliders): vertical/horizontal keystone, rotate, aspect,
+ *  scale, offsets — computed corners go through the same warp commit as the
+ *  free distort tool (pixels + painted mask bake into one history entry).
+ *  Auto-Upright (line detection) is deliberately not attempted. */
+export function openGeometryDialog(doc: DocumentModel, onClosed: () => void): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || !layer.transform || !doc.getRaster(layer.id)) {
+    onClosed();
+    return;
+  }
+  const spec: GeometrySpec = { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 };
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>几何校正 — ${layer.name ?? '图层'}</span><span class="dialog-actions"><button data-act="ok">应用</button><button data-act="cancel">取消</button></span></div><div class="dialog-body"></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const body = box.querySelector('.dialog-body')!;
+  const note = document.createElement('div');
+  note.className = 'dlg-note';
+  note.textContent = '作用于活动图层的像素（可撤销）。自动 Upright 未实现——手动透视可用 Ctrl+T 拖角。';
+  body.append(note);
+  const rows: Array<[keyof GeometrySpec, string, number, number]> = [
+    ['vertical', '垂直（梯形）', -100, 100],
+    ['horizontal', '水平（梯形）', -100, 100],
+    ['rotate', '旋转', -45, 45],
+    ['aspect', '长宽', -100, 100],
+    ['scale', '缩放', -100, 100],
+    ['offsetX', '偏移 X', -100, 100],
+    ['offsetY', '偏移 Y', -100, 100],
+  ];
+  for (const [key, label, min, max] of rows) {
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = `<span>${label}</span>`;
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = '1';
+    input.value = '0';
+    const out = document.createElement('span');
+    out.textContent = '0';
+    input.addEventListener('input', () => {
+      spec[key] = Number(input.value);
+      out.textContent = input.value;
+    });
+    row.append(input, out);
+    body.append(row);
+  }
+  const adjusted = (): { x: number; y: number }[] => {
+    const t = layer.transform!;
+    const asset = doc.assets.get(layer.imageFile ?? '');
+    const w = t.width ?? asset?.width ?? 0;
+    const h = t.height ?? asset?.height ?? 0;
+    // corner math runs in the box's own frame; map into doc space through
+    // the layer's rotation around the box center (the transform overlay's quad)
+    const cx = (t.x ?? 0) + w / 2;
+    const cy = (t.y ?? 0) + h / 2;
+    const a = ((t.rotation ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(a), sin = Math.sin(a);
+    return geometryCorners(w, h, spec).map((p) => {
+      const bx = p.x - w / 2, by = p.y - h / 2;
+      return { x: cx + bx * cos - by * sin, y: cy + bx * sin + by * cos };
+    });
+  };
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    wrap.remove();
+    void (async () => {
+      const before = doc.snapshot();
+      const corners = adjusted();
+      const ok = (await applyLayerWarp(doc, layer.id, corners, '几何校正')) || false;
+      if (!ok) {
+        doc.manifest = JSON.parse(before);
+        doc.recompose();
+      }
+      onClosed();
+    })();
+  });
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    wrap.remove();
+    onClosed();
   });
 }

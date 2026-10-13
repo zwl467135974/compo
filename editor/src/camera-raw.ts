@@ -22,14 +22,15 @@ interface PanelSpec {
   clarity: number; // -100..100 → local contrast (curves S)
   sharpen: number; // 0..100 → unsharp mask amount (radius 2)
   denoise: number; // 0..100 → 3×3 median strength
+  distortion: number; // -100..100 → lens-correction (barrel ↔ pincushion)
 }
 
 const DEFAULTS: PanelSpec = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
-  temperature: 0, saturation: 0, vibrance: 0, clarity: 0, sharpen: 0, denoise: 0,
+  temperature: 0, saturation: 0, vibrance: 0, clarity: 0, sharpen: 0, denoise: 0, distortion: 0,
 };
 
-function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure: number }; curves: { type: 'curves'; points: Array<{ x: number; y: number }> }; hueSat: { type: 'hue-saturation'; hue: number; saturation: number; lightness: number }; sharp: { type: 'sharpen'; amount: number; radius: number } | null; noise: { type: 'denoise'; strength: number } | null } {
+function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure: number }; curves: { type: 'curves'; points: Array<{ x: number; y: number }> }; hueSat: { type: 'hue-saturation'; hue: number; saturation: number; lightness: number }; sharp: { type: 'sharpen'; amount: number; radius: number } | null; noise: { type: 'denoise'; strength: number } | null; lens: { type: 'lens-correction'; distortion: number } | null } {
   // curves: toe/shadow lift, shoulder/highlight rolloff, clarity S-curve
   const pts: Array<{ x: number; y: number }> = [{ x: 0, y: 0 }];
   const toe = 64 + (spec.shadows / 100) * 24;
@@ -55,6 +56,7 @@ function specToLayers(spec: PanelSpec): { exposure: { type: 'exposure'; exposure
     hueSat: { type: 'hue-saturation', hue: 0, saturation: spec.saturation + spec.vibrance * 0.5, lightness: 0 },
     sharp: spec.sharpen > 0 ? { type: 'sharpen', amount: spec.sharpen, radius: 2 } : null,
     noise: spec.denoise > 0 ? { type: 'denoise', strength: spec.denoise } : null,
+    lens: spec.distortion !== 0 ? { type: 'lens-correction', distortion: spec.distortion } : null,
   };
 }
 
@@ -66,6 +68,7 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
   const idHs = 'camraw-hs';
   const idSharp = 'camraw-sharp';
   const idNoise = 'camraw-noise';
+  const idLens = 'camraw-lens';
   let expLayer = doc.layers.find((l) => l.id === idExp);
   const created = !expLayer;
   if (created) {
@@ -76,6 +79,12 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     doc.manifest!.layers.push({ id: idNoise, name: 'Camera Raw · 降噪', kind: 'adjustment', adjustment: { type: 'denoise', strength: 0 } });
     doc.manifest!.layers.push({ id: idSharp, name: 'Camera Raw · 锐化', kind: 'adjustment', adjustment: { type: 'sharpen', amount: 0, radius: 2 } });
     expLayer = doc.layers.find((l) => l.id === idExp);
+  }
+  if (!doc.layers.some((l) => l.id === idLens)) {
+    // optics run before tonal: the lens layer sits at the panel stack's bottom
+    const at = doc.manifest!.layers.findIndex((l) => l.id === idExp);
+    doc.manifest!.layers.splice(at < 0 ? doc.manifest!.layers.length : at, 0,
+      { id: idLens, name: 'Camera Raw · 镜头校正', kind: 'adjustment', adjustment: { type: 'lens-correction', distortion: 0 } });
   }
   const spec: PanelSpec = { ...DEFAULTS };
   const wrap = document.createElement('div');
@@ -97,6 +106,8 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     if (sharpLayer) sharpLayer.adjustment = layers.sharp ?? { type: 'sharpen', amount: 0, radius: 2 };
     const noiseLayer = doc.layers.find((l) => l.id === idNoise) as Layer | undefined;
     if (noiseLayer) noiseLayer.adjustment = layers.noise ?? { type: 'denoise', strength: 0 };
+    const lensLayer = doc.layers.find((l) => l.id === idLens) as Layer | undefined;
+    if (lensLayer) lensLayer.adjustment = layers.lens ?? { type: 'lens-correction', distortion: 0 };
     doc.recompose();
   };
 
@@ -113,6 +124,7 @@ export function openCameraRaw(doc: DocumentModel, onClosed: () => void): void {
     ['clarity', '清晰度'],
     ['sharpen', '锐化'],
     ['denoise', '降噪'],
+    ['distortion', '移去扭曲'],
   ];
   for (const [key, label] of rows) {
     const row = document.createElement('label');

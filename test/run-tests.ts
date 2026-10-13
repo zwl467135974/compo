@@ -1402,7 +1402,7 @@ await test('pdf: one-page export round-trips pixels', async () => {
 });
 
 // ---------------------------------------------------------- distort warp
-import { warpPixels, isConvexCorners, isUsableCorners } from '../editor/src/distort.js';
+import { warpPixels, isConvexCorners, isUsableCorners, geometryCorners } from '../editor/src/distort.js';
 
 await test('distort: identity corners round-trip exactly', () => {
   const W = 16, H = 10;
@@ -1623,6 +1623,67 @@ await test('object select: guided refine keeps the blob and softens only the rim
   let soft = false;
   for (let y = 13; y <= 18 && !soft; y++) if (sel.valueAt(32, y) > 1 && sel.valueAt(32, y) < 254) soft = true;
   assert.ok(soft, 'the rim carries partial values (edge-aligned matte)');
+});
+
+// --- lens correction (port of Compositor's LensPixels.c) + raw geometry ---
+
+await test('lens-correction: identity at 0, corners pull inward at +100', () => {
+  const W = 64, H = 64;
+  const rings = new Uint8ClampedArray(W * H * 4);
+  const cx = W / 2, cy = H / 2;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      const l = Math.floor(d / 6) % 2 === 0 ? 60 : 200; // concentric rings, 6px wide
+      rings[i] = l; rings[i + 1] = l; rings[i + 2] = l; rings[i + 3] = 255;
+    }
+  }
+  const zero = new Uint8ClampedArray(rings);
+  applyAdjustment(zero, { type: 'lens-correction', distortion: 0 }, 1, W, H);
+  assert.deepEqual(Buffer.from(zero), Buffer.from(rings), 'distortion 0 is an exact no-op');
+  const bent = new Uint8ClampedArray(rings);
+  applyAdjustment(bent, { type: 'lens-correction', distortion: 100 }, 1, W, H);
+  // center patch: sample offsets are sub-pixel and rings are locally constant
+  const at = (buf: Uint8ClampedArray, x: number, y: number): number => buf[(y * W + x) * 4];
+  for (let y = 31; y <= 33; y++) {
+    for (let x = 31; x <= 33; x++) assert.equal(at(bent, x, y), at(rings, x, y), `center (${x},${y}) unchanged`);
+  }
+  // corner region: samples move 35% toward the center → ring phase shifts
+  let changed = 0;
+  for (let y = 52; y < 62; y++) {
+    for (let x = 52; x < 62; x++) if (at(bent, x, y) !== at(rings, x, y)) changed++;
+  }
+  assert.ok(changed > 30, `corner region re-phases (${changed}/100 pixels changed)`);
+});
+
+await test('geometry corners: keystone math + rotate quarter-turn through warpPixels', () => {
+  const zero = geometryCorners(100, 50, { vertical: 0, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(zero, [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 50 }, { x: 0, y: 50 }], 'zero spec = the box itself');
+  const v = geometryCorners(100, 50, { vertical: 100, horizontal: 0, rotate: 0, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(v.map((p) => [p.x, p.y]), [[-18, 0], [118, 0], [100, 50], [0, 50]], 'vertical 100 narrows the top edge by 18% of width');
+  const r = geometryCorners(100, 100, { vertical: 0, horizontal: 0, rotate: 90, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 });
+  assert.deepEqual(r.map((p) => [Math.round(p.x) || 0, Math.round(p.y) || 0]), [[100, 0], [100, 100], [0, 100], [0, 0]], 'rotate 90 spins the box clockwise');
+
+  // through the warp kernel: a 6×6 marker at (2,2) lands at (58,2) after CW 90
+  const W = 64, H = 64;
+  const src = new Uint8ClampedArray(W * H * 4);
+  for (let i = 3; i < src.length; i += 4) src[i] = 255;
+  for (let y = 2; y < 8; y++) {
+    for (let x = 2; x < 8; x++) {
+      const i = (y * W + x) * 4;
+      src[i] = 255; src[i + 1] = 255; src[i + 2] = 255;
+    }
+  }
+  const corners = geometryCorners(W, H, { vertical: 0, horizontal: 0, rotate: 90, aspect: 0, scale: 0, offsetX: 0, offsetY: 0 });
+  const out = warpPixels(src, W, H, corners);
+  assert.ok(out, 'rotated quad warps');
+  const p = out.rgba[(5 * out.w + 60) * 4];
+  const a = out.rgba[(5 * out.w + 60) * 4 + 3];
+  assert.equal(a, 255, 'marker target is opaque');
+  assert.ok(p > 250, `marker moves to (60,5) — rgb[0]=${p}`);
+  const bg = out.rgba[(32 * out.w + 10) * 4];
+  assert.equal(bg, 0, 'non-marker area stays transparent');
 });
 
 // ----------------------------------------------------------------

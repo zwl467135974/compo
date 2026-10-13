@@ -202,6 +202,12 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'lens-correction': {
+      if (!isFiniteNumber(a.distortion) || (a.distortion as number) < -100 || (a.distortion as number) > 100) {
+        issues.push(`${label}: lens-correction.distortion must be in [-100, 100]`);
+      }
+      break;
+    }
     case 'grain': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 400) {
         issues.push(`${label}: grain.amount must be in [0, 400]`);

@@ -8,7 +8,7 @@
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import { makeScrubbable } from './dialogs.js';
-import { warpPixels, affineFrom3 } from './distort.js';
+import { applyLayerWarp, warpPixels, affineFrom3 } from './distort.js';
 import type { Viewport } from './viewport.js';
 
 type Mode = 'idle' | 'move-drag' | 'transform';
@@ -744,50 +744,13 @@ export class Tools {
     this.inTransform = false;
     this.mode = 'move';
     this.onStatus('移动');
-    const layer = this.doc.layers.find((l) => l.id === d.layerId);
-    const store = this.doc.getRaster(d.layerId);
-    if (!layer || layer.kind !== 'image' || !layer.transform || !store) {
+    // end the preview-hide before the warp's history snapshot
+    const active = this.doc.layers.find((l) => l.id === d.layerId);
+    if (active) active.visible = true;
+    const ok = await applyLayerWarp(this.doc, d.layerId, d.corners, '扭曲');
+    if (!ok) {
       this.doc.manifest = JSON.parse(d.before);
       this.doc.recompose();
-      return;
     }
-    const t = layer.transform;
-    const W = store.width;
-    const H = store.height;
-    const buf = new Uint8ClampedArray(W * H * 4);
-    store.exportTo(buf, W);
-    const warped = warpPixels(buf, W, H, d.corners, t.flipX === true, t.flipY === true);
-    if (!warped) {
-      this.doc.manifest = JSON.parse(d.before);
-      this.doc.recompose();
-      return;
-    }
-    // mask (when painted) follows through the same shape
-    let maskDataUrl: string | null = null;
-    const mp = this.doc.paintedMaskLayers.get(d.layerId);
-    if (mp && layer.mask?.file) {
-      const mb = new Uint8ClampedArray(mp.store.width * mp.store.height * 4);
-      mp.store.exportTo(mb, mp.store.width);
-      const mw = warpPixels(mb, mp.store.width, mp.store.height, d.corners, t.flipX === true, t.flipY === true);
-      if (mw) {
-        const cv = document.createElement('canvas');
-        cv.width = mw.w;
-        cv.height = mw.h;
-        cv.getContext('2d')!.putImageData(new ImageData(mw.rgba, mw.w, mw.h), 0, 0);
-        maskDataUrl = cv.toDataURL('image/png');
-      }
-    }
-    layer.transform = { x: warped.x, y: warped.y, width: warped.w, height: warped.h };
-    layer.visible = true;
-    this.doc.pushManifestHistory(d.before, '扭曲');
-    const cv = document.createElement('canvas');
-    cv.width = warped.w;
-    cv.height = warped.h;
-    cv.getContext('2d')!.putImageData(new ImageData(warped.rgba, warped.w, warped.h), 0, 0);
-    await this.doc.writeLayerPixels(d.layerId, cv.toDataURL('image/png'));
-    if (maskDataUrl) await this.doc.writeMaskPixels(d.layerId, maskDataUrl);
-    this.doc.live.invalidateAll();
-    this.doc.recompose();
-    this.doc.notify();
   }
 }

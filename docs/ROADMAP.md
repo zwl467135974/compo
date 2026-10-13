@@ -275,6 +275,22 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   black-white renders right-half-only (gray 85 over red); e2e: drop a PSD
   with a hue/saturation layer through the real browser path → live
   adjustment layer → save → CLI render 0-diff.
+  ✅ Lens correction + Raw geometry landed — `lens-correction` is a port
+  of Compositor's LensPixels.c (backward radial map, bilinear, pixel
+  centers; distortion −100..100 with ±100 moving corners 35% of their
+  center distance), an engine adjustment kind usable as a layer, a
+  direct dialog and a Camera Raw "移去扭曲" row stacking a live layer at
+  the panel stack's bottom (optics before tonal). Raw geometry arrived
+  as a dialog on the active layer — Compositor's outputCorners math
+  (vertical/horizontal keystone, rotate ±45°, aspect, scale, offsets)
+  computed in the box frame, mapped through the layer rotation, and
+  committed through the SAME warp path as free distort (the commit was
+  extracted into applyLayerWarp; the distort tool now calls it too).
+  Auto-Upright stays deferred (needs line detection). Tests: identity at
+  0 / corner re-phasing on concentric rings; keystone corner math and a
+  quarter-turn marker move through warpPixels; e2e: palette → dialog →
+  sliders → apply → save → CLI render 0-diff (plus the Camera Raw lens
+  row in the same pass).
 
 ## 2026-10 full-tree gap audit vs Compositor
 
@@ -322,9 +338,15 @@ PSD/PSB.
    model-quality segmentation itself).
 4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
    chromatic aberration, defringe, lens-profile vignette)/Geometry
-   (upright + guided perspective)/Calibration/Tables. Us: one Basic panel
-   (13 sliders) + sharpen/denoise. Geometry can reuse our warp/homography;
-   LensPixels.c is ~40 lines of C.
+   (upright + guided perspective)/Calibration/Tables. Us: Basic panel +
+   sharpen/denoise, **plus since 2026-10: lens distortion** (a port of
+   LensPixels.c as the `lens-correction` adjustment kind — engine,
+   validation, adjustment dialog, and a Camera Raw 移去扭曲 row that
+   stacks a live layer below the tonal stack) **and Raw geometry sliders**
+   (vertical/horizontal/rotate/aspect/scale/offsets on the active layer,
+   Compositor's outputCorners math fed through the free-distort warp
+   commit). Remaining: chromatic aberration/defringe/lens profiles,
+   auto-Upright (line detection) and calibration.
 5. **PSD interchange depth** — it reads PSD adjustment layers (levels,
    hue-sat, …) as live adjustment layers and vector masks (vmsk/vsms/vstk)
    as live shape layers; we read text + SoCo fills (GFlO/patt remain
