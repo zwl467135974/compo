@@ -48,8 +48,12 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。已知有界例外：
   图像层蒙版软边在 GPU/CPU 光栅器间可能差 ≤2/255（预乘舍入）；以 CLI 渲染
   为权威。
-- 引擎刻意保持轻依赖：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK。
-  新增依赖要与价值成比例。
+- **优先级（2026-10-13 拍板）：性能与功能优先，轻量其次，"人人装了就能用"
+  是硬底线。** 能力追平是使命——能力不追平，轻量没有意义。硬底线：普通电脑
+  安装即用——CPU 基线永远可用，不要求 GPU/驱动，无运行时下载、不依赖外部
+  服务；重资产（模型等）随安装包内置，Tauri 壳内优先原生推理而非 wasm。
+  引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK——能买到
+  真能力的新依赖欢迎加入。
 - 修改 `manifest.json` 的保存内容意味着格式版本号提升，且同一提交内更新
   `docs/format.md` 与 `docs/format.zh-CN.md`。
 - **文档双语**：英文文件是正本，旁边放 `*.zh-CN.md` 中文版（README、docs/、

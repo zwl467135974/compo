@@ -350,7 +350,14 @@ PSD/PSB.
    subject/object select now run the guided filter against the composite
    luma (a 2026-10 port of GuidedMatte.swift; object- and subject-select
    masks land edge-aligned and soft at the rim; the remaining gap is the
-   model-quality segmentation itself).
+   model-quality segmentation itself). **Decision (2026-10-13, under the
+   settled priorities — capability before lightweight): ship a model.**
+   Bundle a BiRefNet-class lite ONNX model inside the installer (no runtime
+   downloads — install-and-run), infer at ~512² and refine with our
+   already-ported guided filter at full resolution; CPU baseline mandatory
+   (quantized weights), native onnxruntime in the Tauri shell, GPU only as
+   optional acceleration. Slot: after the medium/small remainder, before
+   deep color.
 4. **Camera Raw depth** — Compositor: Color/Detail/Optics (distortion,
    chromatic aberration, defringe, lens-profile vignette)/Geometry
    (upright + guided perspective)/Calibration/Tables. Us: Basic panel +
@@ -395,9 +402,10 @@ complete. Next, the medium/small remainder: Camera Raw optics
 pattern/gradient fills → the small-items bundle, with the older deferred
 liquify-mesh dialog and pattern-overlay effect folded in where natural.
 **Deep color is green-lit as its own project and runs last** (format v5 +
-float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated;
-ML stays heuristic-first — whether to ship a segmentation model is still
-an open call.
+float pipeline, unlocks EXR/16-bit PNG export). GPU stays demand-gated as
+optional acceleration — the CPU baseline is the hard floor; **ML is
+green-lit**: bundled segmentation model per gap #3's decision note, slotted
+before deep color.
 
 ## Scale, honestly
 

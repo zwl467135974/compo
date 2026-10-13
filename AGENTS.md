@@ -54,8 +54,15 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`. Known bounded
   exception: image-layer-mask soft edges can differ ≤2/255 across GPU/CPU
   rasterizers (premultiplied rounding); the CLI render is authoritative.
-- The engine is deliberately dependency-light: `@napi-rs/canvas` (Skia) for
-  pixels, MCP SDK for the agent surface. Keep new deps proportional to value.
+- **Priorities (settled 2026-10-13): capability & performance first, then
+  lightweight, with "runs for everyone" as the hard floor.** Capability
+  parity is the mission — lightweight is meaningless without it. Hard floor:
+  install-and-run on an ordinary machine — CPU-only baseline always works,
+  no GPU/driver prerequisites, no runtime downloads or external services;
+  heavy assets (models etc.) ship inside the installer, and the Tauri shell
+  prefers native inference over wasm. Engine today: `@napi-rs/canvas`
+  (Skia) for pixels, MCP SDK for the agent surface — new deps are welcome
+  when they buy real capability.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.
 - Docs are bilingual: the English file is canonical, each with a `*.zh-CN.md`
