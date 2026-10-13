@@ -265,6 +265,23 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): Surface | nul
         }
       }
     }
+    if (layer.maskSourceId) {
+      const src = fx.byId.get(layer.maskSourceId);
+      if (src && src.kind === 'image' && src.id !== layer.id) {
+        // live mask (v4): the source's document-space premultiplied luma
+        // (white = reveal) scales this layer's alpha — exact ImageData math,
+        // re-evaluated on every compose so source edits flow through live
+        const srcSurf = flattenWithDeps(src, fx, depth + 1);
+        if (srcSurf) {
+          const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+          const plane = new Uint8ClampedArray(fx.W * fx.H);
+          for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+            plane[p] = ((0.2126 * sid[i] + 0.7152 * sid[i + 1] + 0.0722 * sid[i + 2]) * sid[i + 3]) / 255;
+          }
+          multiplyAlpha(ctx, plane, fx.W, fx.H);
+        }
+      }
+    }
     out = surf;
   }
   fx.memo.set(layer.id, out);

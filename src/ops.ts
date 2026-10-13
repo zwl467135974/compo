@@ -40,6 +40,7 @@ export type Op =
   | { op: 'reorderLayer'; id: string; above?: string | null } // above=null → bottom
   | { op: 'setMask'; id: string; file?: string; source?: string; fill?: ShapeSpec[]; enabled?: boolean }
   | { op: 'clearMask'; id: string }
+  | { op: 'setMaskSource'; id: string; sourceLayerId?: string | null } // live mask (v4): null clears
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
 
@@ -199,6 +200,32 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'clearMask': {
       delete m.layers[findIndex(m, op.id)].mask;
+      break;
+    }
+    case 'setMaskSource': {
+      // live mask (v4): another layer's pixels gate this layer's alpha
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.isGroup === true) throw new Error('setMaskSource: group layers cannot carry a live mask');
+      if (op.sourceLayerId === null || op.sourceLayerId === undefined) {
+        delete layer.maskSourceId;
+        break;
+      }
+      if (op.sourceLayerId === op.id) throw new Error('setMaskSource: a layer cannot mask itself');
+      const source = m.layers.find((l) => l.id === op.sourceLayerId);
+      if (!source) throw new Error(`setMaskSource: unknown source layer "${op.sourceLayerId}"`);
+      if (source.isGroup === true || source.kind !== 'image') {
+        throw new Error('setMaskSource: the source must be a pixel layer');
+      }
+      // break any chain that would close a cycle through this link
+      let cur = source;
+      for (let hop = 0; hop < 256; hop++) {
+        if (cur.maskSourceId === op.id) throw new Error('setMaskSource: this link would form a mask cycle');
+        const next = cur.maskSourceId ? m.layers.find((l) => l.id === cur.maskSourceId) : undefined;
+        if (!next) break;
+        cur = next;
+      }
+      layer.maskSourceId = op.sourceLayerId;
+      if (m.version < 4) m.version = 4; // live masks are the v4 addition
       break;
     }
     case 'importImage': {

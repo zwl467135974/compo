@@ -238,8 +238,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3) {
-    issues.push(`version must be 1, 2 or 3 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4) {
+    issues.push(`version must be 1, 2, 3 or 4 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -362,6 +362,20 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${label}: clipTo must not reference the layer itself (${layer.id})`);
         }
       }
+      // live masks are the v4 addition — a v3 reader must reject loudly
+      if (layer.maskSourceId !== undefined) {
+        if (doc.version !== 4) {
+          issues.push(`${label}: live masks (maskSourceId) require version 4 (${layer.id})`);
+        }
+        if (layer.isGroup === true) {
+          issues.push(`${label}: group layers cannot carry a live mask (${layer.id})`);
+        }
+        if (typeof layer.maskSourceId !== 'string' || layer.maskSourceId.length === 0) {
+          issues.push(`${label}: maskSourceId must be a non-empty string`);
+        } else if (layer.maskSourceId === layer.id) {
+          issues.push(`${label}: maskSourceId must not reference the layer itself (${layer.id})`);
+        }
+      }
       if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues);
       if (layer.text !== undefined) {
         const t = layer.text as Record<string, unknown>;
@@ -442,6 +456,28 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           if (!next) break;
           if (next === raw) {
             issues.push(`layers[${i}]: clipTo chain forms a cycle at "${layer.id}"`);
+            break;
+          }
+          cur = next;
+        }
+      });
+      // live-mask sources must be real pixel layers and the chain must be a DAG
+      layers.forEach((raw, i) => {
+        const layer = raw as Record<string, unknown>;
+        if (typeof layer.maskSourceId !== 'string') return;
+        const source = byId.get(layer.maskSourceId);
+        if (!source) {
+          issues.push(`layers[${i}]: maskSourceId references missing layer "${layer.maskSourceId}"`);
+          return;
+        }
+        if (source.isGroup === true) issues.push(`layers[${i}]: maskSourceId must reference a non-group layer`);
+        if (source.kind === 'adjustment') issues.push(`layers[${i}]: maskSourceId must reference a pixel layer`);
+        let cur = layer as Record<string, unknown>;
+        for (let hop = 0; hop < 256 && typeof cur.maskSourceId === 'string'; hop++) {
+          const next = byId.get(cur.maskSourceId as string);
+          if (!next) break;
+          if (next === raw) {
+            issues.push(`layers[${i}]: maskSourceId chain forms a cycle at "${layer.id}"`);
             break;
           }
           cur = next;

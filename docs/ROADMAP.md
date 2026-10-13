@@ -291,6 +291,20 @@ validated `.compo` v1 + atomic ops (incl. shared imports, procedural fills,
   quarter-turn marker move through warpPixels; e2e: palette → dialog →
   sliders → apply → save → CLI render 0-diff (plus the Camera Raw lens
   row in the same pass).
+  ✅ Live masks landed — format **v4**: `maskSourceId` on a layer gates its
+  alpha by another layer's document-space premultiplied luma (white =
+  reveal, transparent = hide), computed in flattenWithDeps beside the
+  clipTo machinery — exact ImageData math through the shared dual-target
+  composer, so browser and CLI stay bit-identical. Loader checks: v4
+  required, no groups, source must be a pixel layer, no self-references,
+  no cycles (256-hop walk). Op surface: `setMaskSource` (link/clear, throws
+  on bad refs and would-be cycles, bumps version); editor: dynamic
+  command-palette entries per eligible source + a clear command.
+  Tests: gating by a disc's luma + re-gating when the source pixels
+  change (liveness at compose level), loader rejections, ops
+  round-trip/atomicity. e2e: palette link on the demo → 20k gated pixels
+  through the real recompose → save → `compo validate` OK → CLI render
+  0-diff.
 
 ## 2026-10 full-tree gap audit vs Compositor
 
@@ -357,9 +371,12 @@ PSD/PSB.
    conversion report; adjustment-layer masks import through a new
    mask-extraction callback). Remaining: vector masks, GFlO/patt pattern
    fills, gradient fills.
-6. **Live masks** — a layer's mask can be another layer's pixels
-   (`maskSourceID`, DAG-validated). Ours are static PNGs. Medium; format
-   v4.
+6. **Live masks** — **landed as format v4 (2026-10)**: a layer may carry
+   `maskSourceId`; the source's document-space premultiplied luma gates the
+   target's alpha (exact ImageData math, re-evaluated every compose), with
+   loader DAG validation, a `setMaskSource` op and editor palette commands.
+   Compositor's remaining edge: linking masks to adjustments-driven sources
+   in its UI.
 7. **Small items** — selection border; lens-correction filter;
    EXR/16-bit-PNG export (blocked on #1); DocumentLimits (30 kpx side /
    200 MP surface with clean error copy); DPI/resolution metadata on

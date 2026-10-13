@@ -107,9 +107,10 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       feather/expand/contract, color-range select, gradient tool, floating
       selection, paint-on-mask target, fill/shape one-shots — every gesture
       one undo entry
-- [x] M3 adjustments & structure (formats v2–v3): 20 adjustment kinds with
+- [x] M3 adjustments & structure (formats v2–v4): 20 adjustment kinds with
       live preview dialogs, mask painting, pass-through groups, clipping
-      masks, group masks (v3), 9 of Photoshop's 10 layer effects
+      masks, group masks (v3), live masks — a layer gated by another
+      layer's pixels (v4) — and 9 of Photoshop's 10 layer effects
       (pattern overlay pending pattern parsing)
 - [x] M4 file interchange: import images + SVG + PSD/PSB (PSD via ag-psd —
       text layers arrive as editable TextSpec, solid fill layers as

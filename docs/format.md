@@ -2,7 +2,7 @@
 
 [English](format.md) | [中文](format.zh-CN.md)
 
-Versions 1–3. v2 adds groups, clipping masks and layer effects; v3 adds folder
+Versions 1–4. v2 adds groups, clipping masks and layer effects; v3 adds folder
 masks (all optional fields); v1 documents remain readable and older readers
 reject newer versions loudly.
 
@@ -188,6 +188,26 @@ Adjustments remap color only — **alpha is never touched**. With
 `out = src + (adjusted − src) · strength`.
 
 **Color space.** sRGB throughout, straight (non-premultiplied) RGBA8.
+
+### Version 4 — live masks
+
+A layer may carry `maskSourceId`: the id of another image layer whose pixels
+gate this layer's alpha, live. The manifest version must be `4` when any
+layer carries it (`compo apply`'s `setMaskSource` and the editor's palette
+command bump the version automatically; a `3` file with a live mask is
+rejected loudly).
+
+- **Semantics.** The source layer renders into document space (its own
+  transform, raster mask and live-mask chain included — the loader keeps the
+  chain a DAG, rejecting cycles and chains beyond 256 hops), and its
+  premultiplied luma (white = reveal, transparent = hide) scales the target
+  layer's alpha with the same exact ImageData math as raster masks. The gate
+  re-evaluates on every compose, so editing, moving or re-masking the source
+  flows through immediately. Not valid on group layers; the source must be a
+  pixel layer (not an adjustment).
+- **Op surface.** `{ op: "setMaskSource", id, sourceLayerId: "…" | null }`
+  links or clears; unknown sources, self-references and cycles throw, and the
+  batch stays atomic.
 
 ### Limits
 

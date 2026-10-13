@@ -212,6 +212,17 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
   线检测）。测试：0 值恒等/同心环角区重相位；梯形角点数学与经
   warpPixels 的四分之一转标记位移；e2e：命令面板 → 对话框 → 滑杆 →
   应用 → 保存 → CLI 渲染 0 差异（同一轮还覆盖 Camera Raw 镜头行）。
+  ✅ 活蒙版落地——格式 **v4**：图层上的 `maskSourceId` 以另一图层的
+  文档空间预乘 luma（白 = 显现、透明 = 遮挡）门控其 alpha，计算挂在
+  flattenWithDeps 的 clipTo 机制旁边——共享双目标合成器里的精确
+  ImageData 数学，浏览器与 CLI 保持逐位一致。loader 校验：要求 v4、
+  组不可携带、源必须是像素层、不可自引用、无环（256 跳游走）。Op
+  接口：`setMaskSource`（建链/清除，坏引用与将成环即抛错，自动升
+  版本）；编辑器：按合格源动态生成的命令面板条目 + 清除命令。
+  测试：圆盘 luma 门控 + 源像素变化后的重门控（合成层的活性）、
+  loader 拒绝、ops 往返/原子性。e2e：demo 上命令面板建链 → 真实
+  recompose 门控 2 万像素 → 保存 → `compo validate` 通过 → CLI 渲染
+  0 差异。
 
 ## 2026-10 对照 Compositor 全树差距审计
 
@@ -264,8 +275,11 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
    compo 活调整——逐通道/按范围部分与无对应的类型记入转换报告；
    调整层蒙版经新的蒙版提取回调导入）。剩余：矢量蒙版、GFlO/patt
    图案填充、渐变填充。
-6. **活蒙版**——图层的蒙版可以是另一图层的像素（`maskSourceID`，
-   DAG 校验）。我们是静态 PNG。中等；格式 v4。
+6. **活蒙版**——**已落地为格式 v4（2026-10）**：图层可携带
+   `maskSourceId`；源的文档空间预乘 luma 门控目标的 alpha（精确
+   ImageData 数学，每次合成重估），loader 做 DAG 校验，配套
+   `setMaskSource` op 与编辑器命令面板命令。Compositor 仍多出的边：
+   其 UI 可把蒙版链到调整驱动的源。
 7. **小项**——选区描边；镜头校正滤镜；EXR/16-bit PNG 导出（被 #1
    挡住）；DocumentLimits（3 万像素边/2 亿像素面，配清晰报错）；
    导出携带 DPI/分辨率元数据；测试厚度（约 100 套件+UI 截图测试

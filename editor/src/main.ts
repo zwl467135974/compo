@@ -1090,11 +1090,63 @@ function paletteCommands(): PaletteCommand[] {
     { label: '视图旋转复位', run: actions.rotateViewReset },
     { label: '成组 (Ctrl+G)', run: actions.groupLayers },
     { label: '解组 (Ctrl+Shift+G)', run: actions.ungroupLayer },
+    // live masks (v4): dynamic entries — one per eligible source layer
+    ...liveMaskCommands(),
     ...getRecents().map((dir) => ({
       label: `打开最近：${dir.split(/[\\/]/).pop() ?? dir}`,
       run: () => void openProject(dir).catch(showError),
     })),
   ];
+}
+
+/** Live-mask palette entries for the active layer: one "mask by layer X"
+ *  command per eligible pixel layer, plus a clear command when linked.
+ *  Cycles are checked here the same way the ops path checks them. */
+function liveMaskCommands(): PaletteCommand[] {
+  const active = doc.layers.find((l) => l.id === doc.activeLayerId);
+  if (!active || active.isGroup === true) return [];
+  const out: PaletteCommand[] = [];
+  const activeName = active.name ?? active.id;
+  for (const cand of doc.layers) {
+    if (cand.id === active.id || cand.kind !== 'image' || cand.isGroup === true) continue;
+    const candName = cand.name ?? cand.id;
+    out.push({
+      label: `活蒙版：用 "${candName}" 作为 "${activeName}" 的蒙版`,
+      run: () => {
+        let cur = cand;
+        for (let hop = 0; hop < 256; hop++) {
+          if (cur.maskSourceId === active.id) {
+            showError(new Error('会形成活蒙版循环——先取消链上的其他活蒙版。'));
+            return;
+          }
+          const next = cur.maskSourceId ? doc.layers.find((l) => l.id === cur.maskSourceId) : undefined;
+          if (!next) break;
+          cur = next;
+        }
+        doc.withUndo('设置活蒙版', (m) => {
+          const target = m.layers.find((l) => l.id === active.id)!;
+          target.maskSourceId = cand.id;
+          if (m.version < 4) m.version = 4;
+        });
+        doc.recompose();
+        renderChrome();
+      },
+    });
+  }
+  if (active.maskSourceId) {
+    out.push({
+      label: `取消活蒙版（${activeName}）`,
+      run: () => {
+        doc.withUndo('取消活蒙版', (m) => {
+          const target = m.layers.find((l) => l.id === active.id)!;
+          delete target.maskSourceId;
+        });
+        doc.recompose();
+        renderChrome();
+      },
+    });
+  }
+  return out;
 }
 
 let wireActionsCache: ShortcutActions | null = null;

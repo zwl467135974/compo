@@ -213,6 +213,11 @@ export interface Layer {
   /** v2: clipping mask — alpha of the referenced non-group layer multiplies
    *  this layer's coverage in document coordinates. */
   clipTo?: string;
+  /** v4: live mask — the referenced image layer's document-space pixels
+   *  (premultiplied luma, white = reveal) gate this layer's alpha. The gate
+   *  re-evaluates whenever the source layer changes. Not on group layers;
+   *  no cycles (loader-checked). */
+  maskSourceId?: string;
   /** v2: non-destructive layer effects (image layers only). */
   effects?: LayerEffects;
   /** additive: editable text spec (image layers whose pixels are its raster) */
@@ -245,7 +250,7 @@ export interface Guide {
 export interface Manifest {
   format: typeof FORMAT_ID;
   /** 1 = legacy (no groups/clipping/effects), 2 = current. Both readable. */
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   canvas: { width: number; height: number };
   /** Bottom-to-top render order. */
   layers: Layer[];

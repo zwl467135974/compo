@@ -887,7 +887,7 @@ await test('folder mask: group opacity multiplies through the mask', async () =>
   assert.ok(approx(at[0], 128, 3) && approx(at[1], 0, 3) && approx(at[2], 0, 3), `rgba=${at} — 0.5 group opacity × full mask, over black`);
 });
 
-await test('versions: group masks require v3; v3 loads; v4 is rejected', async () => {
+await test('versions: group masks require v3; live masks require v4; v5 rejected', async () => {
   // validateProject checks mask files exist on disk — provide a real one
   mkdirSync(join(root, 'images'), { recursive: true });
   const probeMask = resolve(root, 'images', 'm.png');
@@ -915,15 +915,16 @@ await test('versions: group masks require v3; v3 loads; v4 is rejected', async (
     canvas: { width: 8, height: 8 },
     layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
   });
-  // v4 is a future version — rejected
+  // v4 (live masks) validates; v5 is a future version — rejected
+  validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
   let v4issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
     v4issues = e.issues;
   }
-  assert.ok(v4issues.join('\n').includes('version must be 1, 2 or 3'), 'v4 must be rejected loudly');
+  assert.ok(v4issues.join('\n').includes('version must be 1, 2, 3 or 4'), 'v5 must be rejected loudly');
 });
 
 await test('ops: setMask on a group bumps the manifest to v3', async () => {
@@ -936,6 +937,101 @@ await test('ops: setMask on a group bumps the manifest to v3', async () => {
   const m = loadProject(dir).manifest;
   assert.equal(m.version, 3, 'masked group must bump the file to v3');
   validateProject(dir, m); // and it validates cleanly
+});
+
+await test('live mask (v4): gates by the source layer luma, live on source edits', async () => {
+  const red = await solidPng(root, 'lm-red.png', 64, 64, [255, 0, 0, 255]);
+  const black = await solidPng(root, 'lm-black.png', 64, 64, [0, 0, 0, 255]);
+  const discCv = createCanvas(64, 64);
+  const dx = discCv.getContext('2d');
+  dx.fillStyle = '#000000';
+  dx.fillRect(0, 0, 64, 64);
+  dx.fillStyle = '#ffffff';
+  dx.beginPath();
+  dx.arc(32, 32, 16, 0, Math.PI * 2);
+  dx.fill();
+  const discPath = resolve(root, 'lm-disc.png');
+  writeFileSync(discPath, await discCv.encode('png'));
+  const dir = await build({ dir: '', version: 4, layers: [
+    { id: 'bg', kind: 'image', src: black },
+    { id: 'disc', kind: 'image', src: red }, // placeholder src; real disc written below
+    { id: 'r', kind: 'image', src: red, maskSourceId: 'disc' },
+  ] });
+  const m0 = loadProject(dir);
+  const disc = m0.manifest.layers[1] as { imageFile?: string; visible?: boolean };
+  disc.imageFile = 'images/disc.png';
+  disc.visible = false; // a mask source is usually hidden — probes read cleanly
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(m0.manifest, null, 2));
+  writeFileSync(join(dir, 'images', 'disc.png'), readBytes(discPath));
+
+  const center = await pixel(dir, 32, 32);
+  assert.ok(approx(center[0], 255, 2) && center[1] === 0, `center rgba=${center} — disc luma 255 reveals red`);
+  const corner = await pixel(dir, 4, 4);
+  assert.ok(approx(corner[0], 0, 2) && approx(corner[2], 0, 2), `corner rgba=${corner} — disc luma 0 hides red over black bg`);
+
+  // liveness: invert the disc → gating flips on the next compose
+  dx.fillStyle = '#ffffff';
+  dx.fillRect(0, 0, 64, 64);
+  dx.fillStyle = '#000000';
+  dx.beginPath();
+  dx.arc(32, 32, 16, 0, Math.PI * 2);
+  dx.fill();
+  writeFileSync(join(dir, 'images', 'disc.png'), await discCv.encode('png'));
+  const center2 = await pixel(dir, 32, 32);
+  assert.ok(approx(center2[0], 0, 2) && approx(center2[2], 0, 2), `center rgba=${center2} — inverted disc re-gates on the next compose`);
+  const corner2 = await pixel(dir, 4, 4);
+  assert.ok(approx(corner2[0], 255, 2), `corner rgba=${corner2} — white rim now reveals red`);
+});
+
+await test('live mask: loader rejects bad references and cycles; ops set/clear round-trip', async () => {
+  const red = await solidPng(root, 'lme-red.png', 32, 32, [255, 0, 0, 255]);
+  const dir = await build({ dir: '', layers: [
+    { id: 'a', kind: 'image', src: red },
+    { id: 'b', kind: 'image', src: red },
+  ] });
+  await applyOps(dir, [{ op: 'setMaskSource', id: 'a', sourceLayerId: 'b' }]);
+  let m = loadProject(dir).manifest;
+  assert.equal(m.version, 4, 'setting a live mask bumps the file to v4');
+  validateProject(dir, m);
+
+  await assert.rejects(applyOps(dir, [{ op: 'setMaskSource', id: 'a', sourceLayerId: 'nope' }]));
+  await assert.rejects(applyOps(dir, [{ op: 'setMaskSource', id: 'a', sourceLayerId: 'a' }]));
+  await assert.rejects(applyOps(dir, [{ op: 'setMaskSource', id: 'b', sourceLayerId: 'a' }]), /cycle/);
+  m = loadProject(dir).manifest;
+  assert.ok((m.layers[0] as { maskSourceId?: string }).maskSourceId === 'b', 'failed ops leave the manifest untouched');
+
+  await applyOps(dir, [{ op: 'setMaskSource', id: 'a', sourceLayerId: null }]);
+  m = loadProject(dir).manifest;
+  assert.ok((m.layers[0] as { maskSourceId?: string }).maskSourceId === undefined, 'null clears the live mask');
+  validateProject(dir, m);
+
+  const bad = (layers: unknown[], version = 4): string => {
+    try {
+      validateProject(root, { format: 'compo-project', version, canvas: { width: 8, height: 8 }, layers } as never);
+      return '';
+    } catch (e) {
+      assert.ok(e instanceof CompoValidationError);
+      return e.issues.join(' | ');
+    }
+  };
+  assert.ok(bad([{ id: 'a', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'zzz' }]).includes('references missing layer'));
+  assert.ok(bad([{ id: 'a', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'a' }]).includes('itself'));
+  assert.ok(bad([
+    { id: 'a', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'b' },
+    { id: 'b', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'a' },
+  ]).includes('cycle'));
+  assert.ok(bad([
+    { id: 'g', kind: 'image', isGroup: true, maskSourceId: 'a' },
+    { id: 'a', kind: 'image', imageFile: 'images/lme-red.png' },
+  ]).includes('group layers cannot carry a live mask'));
+  assert.ok(bad([
+    { id: 'a', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'adj' },
+    { id: 'adj', kind: 'adjustment', adjustment: { type: 'invert' } },
+  ]).includes('pixel layer'));
+  assert.ok(bad([
+    { id: 'a', kind: 'image', imageFile: 'images/lme-red.png', maskSourceId: 'b' },
+    { id: 'b', kind: 'image', imageFile: 'images/lme-red.png' },
+  ], 3).includes('require version 4'));
 });
 
 // ------------------------------------------------- editor engine units
