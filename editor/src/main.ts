@@ -94,7 +94,15 @@ function renderChrome(): void {
 let lastKnownStat: { mtimeMs: number; size: number } | null = null;
 
 async function openProject(dir: string): Promise<void> {
-  const data = await backend.readProject(dir);
+  const data = await backend.readProject(dir).catch((e: unknown) => {
+    const s = e instanceof Error ? e.message : String(e);
+    // the raw Rust error ("…manifest.json: 系统找不到指定的文件") reads like
+    // an app bug to artists — explain what a project folder is instead
+    if (s.includes('manifest.json')) {
+      throw new Error(`「${dir.split(/[\\/]/).pop() ?? dir}」不是 compo 项目：文件夹里缺少 manifest.json。\n打开 PSD / 图片请用「打开图片 / PSD…」，或从欢迎页「新建」。`);
+    }
+    throw e;
+  });
   await doc.load(data);
   const canvas = (data.manifest as { canvas: { width: number; height: number } }).canvas;
   selection.resize(canvas.width, canvas.height);
@@ -102,6 +110,7 @@ async function openProject(dir: string): Promise<void> {
   lastKnownStat = await backend.statManifest(dir).catch(() => null);
   viewport.fit();
   renderChrome();
+  $('start-overlay').hidden = true;
   pushRecent(dir);
   pushTab(dir);
 }
@@ -738,6 +747,30 @@ function getRecents(): string[] {
   }
 }
 
+/** Welcome screen (PS home): real buttons + recents, shown whenever no
+ *  document is open. Rendered fresh on every show so the recents list is
+ *  never stale. */
+function renderWelcome(): void {
+  const isTauri = !!(window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  ($('wc-devhint') as HTMLElement).hidden = isTauri;
+  const recents = getRecents();
+  ($('wc-recents') as HTMLElement).hidden = !recents.length;
+  const host = $('wc-recent-list');
+  host.replaceChildren();
+  for (const dir of recents) {
+    const b = document.createElement('button');
+    b.textContent = dir;
+    b.title = dir;
+    b.addEventListener('click', () => void openProject(dir).catch(showError));
+    host.append(b);
+  }
+}
+
+function showWelcome(): void {
+  $('start-overlay').hidden = false;
+  renderWelcome();
+}
+
 // ---- project tabs -------------------------------------------------------
 // A tab remembers an open project; switching auto-saves the current one and
 // reloads the target from disk (the document is the truth — undo stacks are
@@ -788,7 +821,7 @@ async function closeTab(dir: string): Promise<void> {
       await openProject(next.dir).catch(showError);
     } else {
       activeTabDir = null;
-      document.getElementById('start-overlay')!.hidden = false;
+      showWelcome();
     }
   }
   try { localStorage.setItem('compo.tabs', JSON.stringify({ tabs: openTabs.map((t) => t.dir), active: activeTabDir })); } catch { /* best-effort */ }
@@ -1149,9 +1182,44 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
 }
 
 async function importFiles(): Promise<void> {
+  // artists hit 导入 with no project open (cold start) — route them through
+  // the file-opening flow instead of silently doing nothing
+  if (!doc.manifest) return openImagesAsProject();
   const files = await backend.pickImportFiles();
-  if (!files.length || !doc.manifest) return;
+  if (!files.length) return;
   for (const file of files) await importOne(file.name, file.bytes);
+}
+
+/** PS-style 文件→打开 for images/PSD: works with no project open. Sizes an
+ *  untitled project from the first file (PSD header peek / bitmap decode),
+ *  then imports everything as layers. */
+async function openImagesAsProject(): Promise<void> {
+  const files = await backend.pickImportFiles();
+  if (!files.length) return;
+  if (!doc.manifest) {
+    const first = decodeImportBytes(files[0].bytes);
+    const ext = files[0].name.split('.').pop()?.toLowerCase() ?? '';
+    let w = 1920;
+    let h = 1080;
+    if ((ext === 'psd' || ext === 'psb') && first.length >= 26 && first[0] === 0x38 && first[1] === 0x42 && first[2] === 0x50 && first[3] === 0x53) {
+      const dv = new DataView(first.buffer, first.byteOffset, first.byteLength);
+      h = dv.getUint32(14); // PSD header: height @14, width @18 (both BE)
+      w = dv.getUint32(18);
+    } else {
+      const bmp = await createImageBitmap(new Blob([first as unknown as BlobPart]));
+      w = bmp.width;
+      h = bmp.height;
+      bmp.close();
+    }
+    w = Math.max(1, Math.min(30000, w));
+    h = Math.max(1, Math.min(30000, h));
+    const manifest = { format: 'compo-project', version: 5, canvas: { width: w, height: h }, layers: [] as unknown[] };
+    let dst: string | null = await backend.pickSaveDir();
+    if (!dst) dst = `scratch/untitled-${Date.now()}`;
+    await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), {});
+    await openProject(dst).catch(showError);
+  }
+  for (const file of files) await importOne(file.name, file.bytes).catch(showError);
 }
 
 /** Window-level drag-drop import (files land as layers, PSD included). */
@@ -1425,7 +1493,10 @@ function openNewDocDialog(): void {
     </div>`;
   wrap.append(box);
   document.body.append(wrap);
-  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    wrap.remove();
+    if (!doc.manifest) showWelcome(); // cancelled at the welcome screen → stay there
+  });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => void (async () => {
     const W = Math.max(1, Math.min(30000, Number(($('nd-w') as HTMLInputElement).value) || 1920));
     const H = Math.max(1, Math.min(30000, Number(($('nd-h') as HTMLInputElement).value) || 1080));
@@ -1466,6 +1537,7 @@ function buildMenuBar(): void {
     { title: '文件', items: [
       ['新建…', () => void openNewDocDialog(), 'newDoc'],
       ['打开…', () => void actions.open(), 'open'],
+      ['打开图片 / PSD…', () => void openImagesAsProject(), undefined],
       ['保存', () => void actions.save(), 'save'],
       ['另存为…', () => void actions.saveAs(), 'saveAs'],
       ['sep', undefined],
@@ -2019,6 +2091,9 @@ async function boot(): Promise<void> {
   $('btn-open').addEventListener('click', () => void actions.open());
   $('btn-save').addEventListener('click', () => void doc.save().catch(showError));
   $('btn-import').addEventListener('click', () => void importFiles().catch(showError));
+  $('wc-new').addEventListener('click', () => { $('start-overlay').hidden = true; openNewDocDialog(); });
+  $('wc-open').addEventListener('click', () => void actions.open());
+  $('wc-import').addEventListener('click', () => void openImagesAsProject().catch(showError));
   $('btn-export').addEventListener('click', () => void openExportDialog().catch(showError));
   $('btn-cmyk').addEventListener('click', () => openCmykProofDialog(doc, backend, () => renderChrome()));
   $('btn-new-layer').addEventListener('click', () => void actions.addEmptyLayer());
@@ -2178,12 +2253,23 @@ async function boot(): Promise<void> {
   if (param) {
     await openProject(param).catch((e) => {
       showError(e);
-      $('start-overlay').hidden = false;
+      showWelcome();
     });
-  } else if (!(window as unknown as { __TAURI__?: unknown }).__TAURI__) {
-    $('start-overlay').hidden = false;
+  } else if ((window as unknown as { __TAURI__?: unknown }).__TAURI__) {
+    // PS habit: reopen the last session's active document. First run (or the
+    // folder is gone) lands on the welcome screen — never a bare folder
+    // picker, where an artist's PSD/images are all grayed out
+    let lastActive: string | null = null;
+    try {
+      lastActive = (JSON.parse(localStorage.getItem('compo.tabs') ?? 'null') as { active?: string } | null)?.active ?? null;
+    } catch { /* corrupted store → welcome */ }
+    if (lastActive && await backend.statManifest(lastActive).catch(() => null)) {
+      await openProject(lastActive).catch(() => showWelcome());
+    } else {
+      showWelcome();
+    }
   } else {
-    void actions.open();
+    showWelcome();
   }
 
   startExternalWatch();

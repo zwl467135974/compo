@@ -76,6 +76,13 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 #start-overlay[hidden] { display: none; }
 #start-overlay .hint { color: var(--text-dim); }
 #start-overlay code { background: var(--panel-2); padding: 1px 5px; border-radius: 3px; }
+.welcome { display: flex; flex-direction: column; align-items: center; gap: 16px; width: min(480px, 80vw); }
+.welcome-logo { font-size: 42px; font-weight: 700; letter-spacing: 8px; margin: 0 0 8px 8px; }
+.welcome-actions { display: flex; gap: 10px; }
+.welcome-actions button { padding: 10px 20px; font-size: 14px; }
+.welcome-recents { width: 100%; text-align: left; color: var(--text-dim); border-top: 1px solid var(--line); padding-top: 10px; }
+.welcome-recents p { margin: 0 0 2px; font-size: 12px; }
+#wc-recent-list button { display: block; width: 100%; text-align: left; padding: 6px 10px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #layers-panel {
   display: flex; flex-direction: column;

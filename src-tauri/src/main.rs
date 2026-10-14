@@ -62,6 +62,7 @@ async fn pick_project(app: AppHandle) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
+            .set_title("打开项目 — 选择一个 .compo 项目文件夹")
             .blocking_pick_folder()
             .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
     })
@@ -74,6 +75,7 @@ async fn pick_save_dir(app: AppHandle) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
+            .set_title("选择保存位置 — 新建一个项目文件夹")
             .blocking_pick_folder()
             .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
     })

@@ -86,9 +86,18 @@
       <div id="canvas-host">
         <canvas id="viewport"></canvas>
         <div id="start-overlay" hidden>
-          <div>
-            <p>打开一个 .compo 项目开始编辑</p>
-            <p class="hint">浏览器开发模式：在 URL 加 <code>?project=demo/sunset.compo</code></p>
+          <div class="welcome">
+            <p class="welcome-logo">compo</p>
+            <div class="welcome-actions">
+              <button id="wc-new">新建…</button>
+              <button id="wc-open">打开项目…</button>
+              <button id="wc-import">打开图片 / PSD…</button>
+            </div>
+            <div id="wc-recents" class="welcome-recents" hidden>
+              <p>最近的项目</p>
+              <div id="wc-recent-list"></div>
+            </div>
+            <p class="hint" id="wc-devhint" hidden>浏览器开发模式：在 URL 加 <code>?project=demo/sunset.compo</code></p>
           </div>
         </div>
       </div>
