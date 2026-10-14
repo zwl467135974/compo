@@ -1010,6 +1010,14 @@ function decodeImportBytes(bytes: Uint8Array | string): Uint8Array {
   return out;
 }
 
+/** Chunked bytes→base64 (a spread or per-char concat blows the arg/string
+ *  limits on multi-MB files — SVG is the only caller today). */
+function bytesToB64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 /** Very large PSD/PSB: importing every layer can outgrow the webview's
  *  memory (all decoded canvases exist at once). Ask which mode to use. */
 function askBigPsdImport(name: string, sizeBytes: number): Promise<'full' | 'flatten' | 'cancel'> {
@@ -1045,33 +1053,49 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'psd' || ext === 'psb') {
     ensurePsdCanvas();
+    const psbCanvasFactory = (w: number, h: number): PsbCanvas => {
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      return cv as unknown as PsbCanvas;
+    };
+    /** Flatten to a single PNG layer — the huge-file choice AND the fallback
+     *  for files saved without a layer section. */
+    const importFlattenedLayer = async (flat: { width: number; height: number; canvas?: HTMLCanvasElement | null }): Promise<void> => {
+      const cv = (flat as { canvas?: HTMLCanvasElement | null }).canvas;
+      if (!cv) throw new Error(`${name}: 文件里既没有图层也没有合成图，无法导入`);
+      const dataUrl = cv.toDataURL('image/png');
+      (flat as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
+      cv.width = 0;
+      await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+    };
     // huge documents can hold dozens of full-size layer canvases at once —
     // more than a webview process survives. Ask BEFORE decoding anything:
     // the base64 decode itself is seconds of main-thread time at this size.
     const sizeHint = typeof bytes === 'string' ? bytes.length * 0.75 : bytes.length;
-    if (sizeHint > 120 * 1024 * 1024 && ext === 'psd') {
+    if (sizeHint > 120 * 1024 * 1024) {
       const choice = await askBigPsdImport(name, sizeHint);
       if (choice === 'cancel') return;
       if (choice === 'flatten') {
         const buf0 = decodeImportBytes(bytes);
-        const flat = parsePsdFlattened(buf0.buffer as ArrayBuffer);
-        const cv = flat.canvas as HTMLCanvasElement | undefined;
-        if (!cv) throw new Error(`${name}: PSD 内没有合成图像`);
-        const dataUrl = cv.toDataURL('image/png');
-        flat.canvas = undefined;
-        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+        await importFlattenedLayer(ext === 'psb'
+          ? parsePsb(buf0, psbCanvasFactory, { flattenOnly: true })
+          : parsePsdFlattened(buf0.buffer as ArrayBuffer));
         return;
       }
     }
     const buf = decodeImportBytes(bytes);
     const psd = ext === 'psb'
-      ? parsePsb(buf, (w, h) => {
-          const cv = document.createElement('canvas');
-          cv.width = w;
-          cv.height = h;
-          return cv as unknown as PsbCanvas;
-        })
+      ? parsePsb(buf, psbCanvasFactory)
       : parsePsd(buf.buffer as ArrayBuffer);
+    // saved without a layer section (flattened file) — convertPsd would map
+    // it to zero layers; take the merged image instead, like PS does
+    if (!(psd as { children?: unknown[] }).children?.length) {
+      await importFlattenedLayer(ext === 'psb'
+        ? psd
+        : parsePsdFlattened(buf.buffer as ArrayBuffer));
+      return;
+    }
     const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {
       const cv = layer.canvas as HTMLCanvasElement | undefined;
       if (!cv) return null;
@@ -1140,8 +1164,8 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
     doc.recompose();
     showReport(report);
   } else if (ext === 'svg') {
-    const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : '');
-    if (!raster) return;
+    const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : bytesToB64(bytes));
+    if (!raster) throw new Error(`${name}: 不是有效的 SVG 文件`);
     await addPngLayer(name, raster.dataUrl);
   } else if (isDecodedImportExt(`.${ext}`)) {
     const bin = decodeImportBytes(bytes);
@@ -1178,6 +1202,9 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
     });
     doc.activeLayerId = id;
     doc.recompose();
+  } else {
+    // silent no-ops read as "the app ignored me" — say what IS supported
+    throw new Error(`暂不支持导入 ${name}。支持 PNG / JPEG / WebP / GIF / BMP / SVG / PSD / PSB 及常见相机 RAW。`);
   }
 }
 
@@ -1187,7 +1214,8 @@ async function importFiles(): Promise<void> {
   if (!doc.manifest) return openImagesAsProject();
   const files = await backend.pickImportFiles();
   if (!files.length) return;
-  for (const file of files) await importOne(file.name, file.bytes);
+  // per-file isolation: one bad/unusable file must not abort the rest
+  for (const file of files) await importOne(file.name, file.bytes).catch(showError);
 }
 
 /** PS-style 文件→打开 for images/PSD: works with no project open. Sizes an

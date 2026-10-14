@@ -156,27 +156,66 @@ function channelsToCanvas(create: PsbCanvasFactory, planes: Map<number, Plane>, 
   return cv;
 }
 
-export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory): Psd {
+/** Merged-preview section that follows the layer & mask section. One
+ *  compression field for the whole document, then the channels planar;
+ *  the RLE row table covers every row of every channel (unlike layer
+ *  channel blocks, which each carry their own table). */
+function readComposite(r: Reader, create: PsbCanvasFactory, w: number, h: number, chCount: number): PsbCanvas {
+  const compression = r.u16();
+  const planes = new Map<number, Plane>();
+  if (compression === 0) {
+    for (let c = 0; c < chCount; c++) {
+      const out = new Uint8Array(w * h);
+      for (let i = 0; i < out.length; i++) out[i] = r.u8();
+      planes.set(c, { w, h, data: out });
+    }
+  } else if (compression === 1) {
+    const rowBytes: number[] = [];
+    for (let i = 0; i < h * chCount; i++) rowBytes.push(r.u32());
+    for (let c = 0; c < chCount; c++) {
+      const out = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const packed = r.peek(rowBytes[c * h + y], r.off);
+        r.off += rowBytes[c * h + y];
+        unpackBits(packed, out, y * w);
+      }
+      planes.set(c, { w, h, data: out });
+    }
+  } else {
+    throw new Error(`PSB 拼合图使用了不支持的压缩方式（${compression}）`);
+  }
+  return channelsToCanvas(create, planes, w, h);
+}
+
+export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opts?: { flattenOnly?: boolean }): Psd {
   const r = new Reader(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));
   const signature = r.ascii(4);
   const adobe = signature === '8BPB';
-  if (!adobe && signature !== '8BPS') throw new Error("PSB: not a PSB file (signature is neither '8BPB' nor '8BPS')");
+  if (!adobe && signature !== '8BPS') throw new Error('不是有效的 PSB 文件（签名既不是 8BPB 也不是 8BPS）');
   const version = r.u16();
-  if (version !== 2) throw new Error(`PSB: unexpected version ${version}`);
+  if (version !== 2) throw new Error(`PSB 版本异常：${version}`);
   r.skip(adobe ? 8 : 6); // Adobe reserves 8 bytes; Compositor's variant keeps PSD's 6
-  r.u16(); // channel count (document level)
+  const docChannels = r.u16(); // channel count (document level)
   const height = adobe ? r.i64() : r.u32();
   const width = adobe ? r.i64() : r.u32();
   const depth = r.u16();
   const colorMode = r.u16();
-  if (depth !== 8) throw new Error(`PSB: only 8-bit depth is supported (got ${depth})`);
-  if (colorMode !== 3) throw new Error(`PSB: only RGB documents are supported (color mode ${colorMode})`);
+  if (depth !== 8) throw new Error(`此 PSB 为 ${depth}-bit 深度，暂只支持 8-bit（可先在 PS 中转换）`);
+  if (colorMode !== 3) throw new Error(`此 PSB 不是 RGB 文档（颜色模式 ${colorMode}），暂不支持`);
   // Adobe's variant widens these section lengths to 8; Compositor's keeps 4
   r.skip(adobe ? r.u64() : r.u32()); // color mode data
   r.skip(adobe ? r.u64() : r.u32()); // image resources
 
   const sectionLen = r.u64(); // layer & mask info
   const sectionEnd = r.off + sectionLen;
+  if (opts?.flattenOnly) {
+    // huge-file choice: skip the whole layer section, read just the merged
+    // preview (sectionEnd already bounds what we are jumping over)
+    const out: Psd = { width, height, children: [] };
+    r.off = sectionEnd;
+    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels) as unknown as HTMLCanvasElement;
+    return out;
+  }
   r.u64(); // layer info length (bounds the records + channel data)
   const count = Math.abs(adobe ? r.i32() : r.i16());
 
@@ -296,5 +335,12 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory): Ps
     if (l.children) l.children = l.children.reverse().map(flip);
     return l;
   };
-  return { width, height, children: roots.reverse().map(flip) };
+  const children = roots.reverse().map(flip);
+  const out: Psd = { width, height, children };
+  // flattened-only PSB (no layer section): expose the merged preview so the
+  // import falls back to a single image layer, like a flattened PSD
+  if (children.length === 0 && width > 0 && height > 0) {
+    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels) as unknown as HTMLCanvasElement;
+  }
+  return out;
 }

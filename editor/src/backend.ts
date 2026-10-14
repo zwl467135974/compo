@@ -13,8 +13,8 @@ export interface ProjectData {
 
 export interface ImportedFile {
   name: string;
-  /** base64 payload (no data-url prefix) */
-  bytes: string;
+  /** base64 payload (Tauri IPC) or raw bytes (browser input) */
+  bytes: string | Uint8Array;
 }
 
 export interface Backend {
@@ -84,9 +84,11 @@ function devBackend(): Backend {
         input.accept = '.png,.jpg,.jpeg,.webp,.svg,.psd,.psb,.heic,.heif,.hif,.cr2,.cr3,.nef,.arw,.dng,.orf,.rw2,.raf,.pef,.srw,.x3f';
         input.addEventListener('change', () => {
           const files = Array.from(input.files ?? []);
+          // raw bytes — base64-encoding hundreds of MB here blocks/kills the
+          // renderer (and a spread-based encoder throws above ~64 KB anyway)
           Promise.all(files.map(async (f) => ({
             name: f.name,
-            bytes: btoa(String.fromCharCode(...new Uint8Array(await f.arrayBuffer()))),
+            bytes: new Uint8Array(await f.arrayBuffer()),
           }))).then(resolve);
         });
         input.click();
