@@ -59,13 +59,30 @@ export class Viewport {
 
   private resize(): void {
     const host = this.canvas.parentElement!;
+    // remember whether the view sat at fit scale — a maximized/grown window
+    // should reveal the doc at fit scale again (artists read an unchanged
+    // small view as "resize doesn't work")
+    const wasFit = this.doc.manifest ? Math.abs(this.zoom - this.fitZoom()) < 0.02 : false;
     this.width = host.clientWidth;
     this.height = host.clientHeight;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.max(1, Math.round(this.width * dpr));
     this.canvas.height = Math.max(1, Math.round(this.height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (wasFit) this.fit();
     this.draw();
+  }
+
+  /** The zoom fit() would pick for the current host size. */
+  private fitZoom(): number {
+    const m = this.doc.manifest;
+    if (!m || !this.width || !this.height) return 1;
+    const pad = 40;
+    return Math.min(
+      (this.width - pad * 2) / m.canvas.width,
+      (this.height - pad * 2) / m.canvas.height,
+      MAX_ZOOM,
+    );
   }
 
   /** screen = C + R(a)·(doc·zoom + pan − C), C = viewport center. */
@@ -149,12 +166,17 @@ export class Viewport {
    *  rebuilt only when the composite canvas identity changes. */
   private mips: HTMLCanvasElement[] = [];
   private mipsSource: HTMLCanvasElement | null = null;
+  private mipsVersion = -1;
 
   private mipFor(zoom: number): HTMLCanvasElement | null {
     const src = this.doc.displayComposite; // proofed while a soft proof is on
     if (!src) return null;
-    if (this.mipsSource !== src) {
+    // identity alone can't detect updates — the accumulator canvas is reused
+    // in place, so key off the composite version too (stale mips kept the
+    // viewport showing the first render forever at zoomed-out fit views)
+    if (this.mipsSource !== src || this.mipsVersion !== this.doc.compositeVersion) {
       this.mipsSource = src;
+      this.mipsVersion = this.doc.compositeVersion;
       this.mips = [];
       let prev = src;
       // cap the chain at 6 levels — beyond that the border box dominates and

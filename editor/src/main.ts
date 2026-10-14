@@ -92,6 +92,18 @@ function renderChrome(): void {
 }
 
 let lastKnownStat: { mtimeMs: number; size: number } | null = null;
+// our own saves race the external watcher: it polls every 1.5s and can see
+// the new mtime BEFORE lastKnownStat catches up, read it as an agent's write
+// and reload the doc mid-edit (undo stack wiped, view reset — artists saw
+// the canvas flick to unexpected content). Saves claim a guard window the
+// watcher must silently adopt through.
+let selfSaveGuardUntil = 0;
+
+async function saveAndSync(): Promise<void> {
+  selfSaveGuardUntil = Date.now() + 4000;
+  await doc.save();
+  if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
+}
 
 async function openProject(dir: string): Promise<void> {
   const data = await backend.readProject(dir).catch((e: unknown) => {
@@ -121,14 +133,11 @@ async function openProject(dir: string): Promise<void> {
 function startAutosave(): void {
   setInterval(() => {
     if (!doc.dirty || !doc.manifest) return;
-    void (async () => {
-      await doc.save().catch(() => {});
-      if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
-    })();
+    void saveAndSync().catch(() => {});
   }, 3000);
   // best-effort flush on window close — the interval is the real net
   window.addEventListener('beforeunload', () => {
-    if (doc.dirty && doc.manifest) void doc.save().catch(() => {});
+    if (doc.dirty && doc.manifest) void saveAndSync().catch(() => {});
   });
 }
 
@@ -142,6 +151,8 @@ function startExternalWatch(): void {
       return;
     }
     if (stat.mtimeMs === lastKnownStat.mtimeMs && stat.size === lastKnownStat.size) return;
+    lastKnownStat = stat;
+    if (Date.now() < selfSaveGuardUntil) return; // our own write — adopt silently
     if (!doc.dirty) {
       // no unsaved work — adopt the agent's version silently
       lastKnownStat = stat;
@@ -460,7 +471,7 @@ function wireActions(): ShortcutActions {
       const dir = await backend.pickProject();
       if (dir) await openProject(dir).catch(showError);
     },
-    save: () => doc.save().catch(showError) as Promise<void>,
+    save: () => saveAndSync().catch(showError) as Promise<void>,
     saveAs: async () => {
       if (!doc.manifest) return;
       const dst = await backend.pickSaveDir();
@@ -821,7 +832,7 @@ function renderTabs(): void {
 
 async function switchTab(dir: string): Promise<void> {
   if (dir === activeTabDir) return;
-  if (doc.dirty) await doc.save().catch(showError);
+  if (doc.dirty) await saveAndSync().catch(showError);
   activeTabDir = dir;
   await openProject(dir).catch(showError);
 }
@@ -829,7 +840,7 @@ async function switchTab(dir: string): Promise<void> {
 async function closeTab(dir: string): Promise<void> {
   const i = openTabs.findIndex((t) => t.dir === dir);
   if (i < 0) return;
-  if (doc.dirty && dir === activeTabDir) await doc.save().catch(showError);
+  if (doc.dirty && dir === activeTabDir) await saveAndSync().catch(showError);
   openTabs.splice(i, 1);
   if (dir === activeTabDir) {
     const next = openTabs[i] ?? openTabs[i - 1];
@@ -1327,7 +1338,7 @@ async function importPicked(file: ImportedFile): Promise<void> {
   }
   // persist immediately — imported layers lived only in memory before, and
   // closing the window (or a crash) silently discarded the whole import
-  await doc.save().catch(showError);
+  await saveAndSync().catch(showError);
 }
 
 async function importFiles(): Promise<void> {
@@ -1403,7 +1414,7 @@ function wireDropImport(): void {
         // (string concat or atob) blocks or kills the renderer
         await importOne(file.name, new Uint8Array(await file.arrayBuffer())).catch(showError);
       }
-      await doc.save().catch(showError); // imports must survive the window closing
+      await saveAndSync().catch(showError); // imports must survive the window closing
     })();
   });
 }
@@ -2258,7 +2269,7 @@ async function boot(): Promise<void> {
   const actions = wireActions();
 
   $('btn-open').addEventListener('click', () => void actions.open());
-  $('btn-save').addEventListener('click', () => void doc.save().catch(showError));
+  $('btn-save').addEventListener('click', () => void saveAndSync().catch(showError));
   $('btn-import').addEventListener('click', () => void importFiles().catch(showError));
   $('wc-new').addEventListener('click', () => { $('start-overlay').hidden = true; openNewDocDialog(); });
   $('wc-open').addEventListener('click', () => void actions.open());

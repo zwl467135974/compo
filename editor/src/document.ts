@@ -917,9 +917,15 @@ export class DocumentModel {
     const acc = this.accumulator();
     this.live.render(acc);
     this.composite = acc;
+    // the accumulator canvas is reused in place, so identity-based caches
+    // (the viewport's zoom-out mips) can't detect changes — bump the version
+    this.compositeVersion++;
     this.refreshProof();
     this.onChange();
   }
+
+  /** Increments on every recompose — mip/zoom caches key off this. */
+  compositeVersion = 0;
 
   /** What the viewport draws: the proofed composite while a soft proof is
    *  on, the composite itself otherwise (and while a stroke is live, whose

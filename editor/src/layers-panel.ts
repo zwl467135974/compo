@@ -129,23 +129,18 @@ export class LayersPanel {
           const target = m.layers.find((l) => l.id === layer.id)!;
           target.visible = target.visible === false;
           // anchored-PSD linkage: the composite anchor covers the editable
-          // stack, so revealing any of the stack must dismiss it (and hide
-          // the group restores it) — one click, like PS toggling visibility
+          // stack, so revealing stack content dismisses it — one click. The
+          // reverse direction is deliberately NOT automatic: force-restoring
+          // the anchor when the group hides fought artists who had hidden it
+          // on purpose (they toggle it back with its own eye).
           const isStackGroup = (l: { isGroup?: boolean; name?: string }): boolean =>
             l.isGroup === true && (l.name ?? '').startsWith('PSD 图层');
           const anchorOf = (): { visible?: boolean } | undefined =>
             m.layers.find((l) => !l.parentId && (l.name ?? '').startsWith('PS 合成图'));
           const showing = target.visible !== false;
-          if (isStackGroup(target)) {
-            const anchor = anchorOf();
-            if (anchor) anchor.visible = !showing;
-            return;
-          }
           if (showing) {
-            // a layer inside the stack: light up its ancestor chain so the
-            // layer is actually reachable, then drop the anchor
             let p = target.parentId;
-            let inStack = false;
+            let inStack = isStackGroup(target);
             while (p) {
               const g = m.layers.find((l) => l.id === p);
               if (!g) break;
