@@ -5,7 +5,7 @@
  * that did not map 1:1 — the report is part of the contract.
  */
 import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type AdjustmentLayer as PsdAdjustment } from 'ag-psd';
-import type { Adjustment, Layer, LayerShape, Manifest } from './types.js';
+import type { Adjustment, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 
 export interface ConvertedRaster {
@@ -35,6 +35,86 @@ const BLEND_MAP: Partial<Record<BlendMode, string>> = {
   'color dodge': 'color-dodge',
   'color burn': 'color-burn',
 };
+
+/** ag-psd effect record → compo LayerEffects (format v2). Only visually
+ *  meaningful, exactly-mappable effects convert; unmappable ones are counted
+ *  so the report can summarize what was dropped. */
+function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects | undefined {
+  const e = (child as { effects?: Record<string, unknown> }).effects;
+  if (!e) return undefined;
+  const out: LayerEffects = {};
+  const rgb = (c: unknown): [number, number, number] => {
+    const k = c as { r?: number; g?: number; b?: number } | undefined;
+    return [Math.round(k?.r ?? 0), Math.round(k?.g ?? 0), Math.round(k?.b ?? 0)];
+  };
+  const uv = (v: unknown): number => (typeof v === 'number' ? v : ((v as { value?: number })?.value ?? 0));
+  const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+  const first = <T,>(a: unknown): T | undefined => {
+    const arr = a as Array<T & { enabled?: boolean }> | undefined;
+    if (!Array.isArray(arr) || arr.length === 0) return undefined;
+    return arr.find((x) => x.enabled !== false) ?? arr[0];
+  };
+  interface ShadowLike { enabled?: boolean; size?: unknown; angle?: number; distance?: unknown; color?: unknown; opacity?: number }
+  const shadowOf = (s: ShadowLike | undefined, kind: 'shadow' | 'innerShadow'): void => {
+    if (!s || s.enabled === false) return;
+    if (s.size === undefined && s.distance === undefined) return;
+    out[kind] = {
+      angle: Math.round(s.angle ?? 90),
+      distance: clamp(uv(s.distance), 0, 5000),
+      blur: clamp(uv(s.size), 0, 5000),
+      color: rgb(s.color),
+      opacity: s.opacity ?? 1,
+    };
+  };
+  shadowOf(first<ShadowLike>(e.dropShadow), 'shadow');
+  shadowOf(first<ShadowLike>(e.innerShadow), 'innerShadow');
+  const st = first<{ enabled?: boolean; size?: unknown; position?: string; fillType?: string; color?: unknown; opacity?: number }>(e.stroke);
+  if (st && st.enabled !== false && uv(st.size) > 0) {
+    if (st.fillType && st.fillType !== 'color') dropped.count++;
+    out.stroke = {
+      size: clamp(uv(st.size), 0, 500),
+      color: rgb(st.color),
+      opacity: st.opacity ?? 1,
+      inside: st.position === 'inside',
+    };
+  }
+  const fill = first<{ enabled?: boolean; color?: unknown; opacity?: number }>(e.solidFill);
+  if (fill && fill.enabled !== false && fill.color) {
+    out.colorOverlay = { color: rgb(fill.color), opacity: fill.opacity ?? 1 };
+  }
+  const glowOf = (g: { enabled?: boolean; size?: unknown; color?: unknown; opacity?: number } | undefined, kind: 'outerGlow' | 'innerGlow'): void => {
+    if (!g || g.enabled === false) return;
+    if (uv(g.size) <= 0 && g.opacity === undefined) return;
+    out[kind] = { size: clamp(uv(g.size), 0, 500), color: rgb(g.color), opacity: g.opacity ?? 1 };
+  };
+  glowOf(e.outerGlow as never, 'outerGlow');
+  glowOf(e.innerGlow as never, 'innerGlow');
+  const go = first<{ enabled?: boolean; angle?: number; opacity?: number; gradient?: { stops?: Array<{ color?: unknown; location?: number }> } }>(e.gradientOverlay);
+  if (go && go.enabled !== false && (go.gradient?.stops?.length ?? 0) >= 2) {
+    const stops = go.gradient!.stops!
+      .map((s) => ({ pos: clamp((s.location ?? 0) / 4096, 0, 1), color: rgb(s.color) }))
+      .sort((a, b) => a.pos - b.pos);
+    out.gradientOverlay = { angle: Math.round(go.angle ?? 0), stops, opacity: go.opacity ?? 1 };
+  }
+  const sat = e.satin as { enabled?: boolean; color?: unknown; opacity?: number; angle?: number; distance?: unknown; size?: unknown } | undefined;
+  if (sat && sat.enabled !== false && sat.color) {
+    out.satin = { color: rgb(sat.color), opacity: sat.opacity ?? 1, angle: Math.round(sat.angle ?? 0), distance: clamp(uv(sat.distance), 0, 5000), blur: clamp(uv(sat.size), 0, 5000) };
+  }
+  const bev = e.bevel as { enabled?: boolean; size?: unknown; angle?: number; strength?: number; style?: string; highlightColor?: unknown; shadowColor?: unknown; highlightOpacity?: number; shadowOpacity?: number } | undefined;
+  if (bev && bev.enabled !== false) {
+    out.bevelEmboss = {
+      style: bev.style === 'outer bevel' ? 'outer' : bev.style === 'emboss' || bev.style === 'pillow emboss' ? 'emboss' : 'inner',
+      size: clamp(uv(bev.size), 0, 500),
+      depth: clamp(bev.strength ?? 50, 0, 100),
+      angle: Math.round(bev.angle ?? 90),
+      highlightColor: rgb(bev.highlightColor),
+      shadowColor: rgb(bev.shadowColor),
+      opacity: Math.max(bev.highlightOpacity ?? 1, bev.shadowOpacity ?? 1),
+    };
+  }
+  if (e.patternOverlay) dropped.count++;
+  return Object.keys(out).length ? out : undefined;
+}
 
 export function parsePsd(buffer: ArrayBuffer | Uint8Array): Psd {
   return readPsd(buffer, {
@@ -170,6 +250,24 @@ export function convertPsd(
   const layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }> = [];
   const layers: Layer[] = [];
   let counter = 0;
+  const droppedEffects = { count: 0 };
+  // PS clipping resolves on the flattened stack: a clipped layer attaches to
+  // the nearest non-clipped pixel layer below it, THROUGH pass-through group
+  // boundaries (component groups whose children are all clipped base on the
+  // layer below the group — skipping them paints the whole canvas). One
+  // shared cell across the walk reproduces that. Adjustments never serve as
+  // bases (Compositor spec).
+  const clipScope = { base: null as string | null };
+  const noteClip = (child: PsdLayer, id: string, scope: { base: string | null }, canBeBase = true): void => {
+    const layer = layers[layers.length - 1];
+    if (!layer || layer.id !== id) return;
+    if (child.clipping) {
+      if (scope.base) layer.clipTo = scope.base;
+      else report.notes.push(`图层 "${child.name}" 的剪贴蒙版基底不支持，已忽略`);
+    } else {
+      scope.base = canBeBase ? id : null;
+    }
+  };
 
   // vector masks (vmsk/vsms) rasterize against the whole canvas — the loader
   // treats masks as document-space, and PSD paths are canvas-fractional
@@ -199,13 +297,26 @@ export function convertPsd(
   };
 
   const walk = (children: PsdLayer[], parentId: string | null): void => {
-    // ag-psd trees are top-first; compo is bottom-to-top → reverse
+    // ag-psd trees are top-first; compo is bottom-to-top → reverse. The clip
+    // cell is shared (clipScope above): groups are pass-through, not chain
+    // breakers.
     for (const child of [...children].reverse()) {
       const id = `psd${String(counter++).padStart(3, '0')}`;
       if (child.children !== undefined) {
-        layers.push({ id, name: child.name || `组 ${id}`, kind: 'image', isGroup: true, parentId: parentId ?? undefined });
+        layers.push({
+          id,
+          name: child.name || `组 ${id}`,
+          kind: 'image',
+          isGroup: true,
+          parentId: parentId ?? undefined,
+          // a hidden group hides its whole subtree (compositor skips it) —
+          // dropping the flag here rendered 168 invisible layers
+          visible: child.hidden !== true,
+          opacity: child.opacity ?? 1,
+        });
         report.groupsCreated++;
         walk(child.children, id);
+        // pass-through groups do not break the clip chain
         continue;
       }
       // solid fill layers: ag-psd exposes the SoCo color as vectorFill — map
@@ -241,6 +352,7 @@ export function convertPsd(
           layerAssets.push({ id, ...(maskDataUrl ? { maskDataUrl } : {}) });
           report.layersCreated++;
           attachVectorMask(child, id);
+          noteClip(child, id, clipScope, false); // adjustments never serve as clip bases
         } else {
           report.notes.push(`跳过调整层 "${child.name}"（类型 "${adj.type}" 无对应调整）`);
         }
@@ -270,7 +382,9 @@ export function convertPsd(
         layerAssets.push({ id, dataUrl: shapeRasterOf(shape, w, h) });
         report.layersCreated++;
         report.notes.push(`填充层 "${child.name}" → 可编辑形状图层`);
+        layers[layers.length - 1].effects = mapEffects(child, droppedEffects);
         attachVectorMask(child, id);
+        noteClip(child, id, clipScope);
         continue;
       }
       // gradient (GdFl) and pattern (PtFl) fill layers: rasterized into their
@@ -313,6 +427,7 @@ export function convertPsd(
           report.layersCreated++;
           report.notes.push(`填充层 "${child.name}" → ${kindNote}栅格化像素图层`);
           attachVectorMask(child, id);
+          noteClip(child, id, clipScope);
           continue;
         }
         if (rgba) report.notes.push(`填充层 "${child.name}" 的${kindNote}无法编码，已跳过`);
@@ -335,6 +450,7 @@ export function convertPsd(
       const blend = BLEND_MAP[child.blendMode ?? 'normal'];
       if (blend && blend !== 'normal') layer.blendMode = blend as never;
       else if (child.blendMode && !blend) report.notes.push(`图层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
+      layer.effects = mapEffects(child, droppedEffects);
       const left = child.left ?? 0;
       const top = child.top ?? 0;
       if (left !== 0 || top !== 0 || raster.width !== psd.width || raster.height !== psd.height) {
@@ -370,9 +486,13 @@ export function convertPsd(
       layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
       report.layersCreated++;
       attachVectorMask(child, id);
+      noteClip(child, id, clipScope);
     }
   };
   walk(psd.children ?? [], null);
+  if (droppedEffects.count > 0) {
+    report.notes.push(`${droppedEffects.count} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过`);
+  }
 
   const manifest: Manifest = {
     format: 'compo-project',

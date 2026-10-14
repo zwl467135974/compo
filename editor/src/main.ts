@@ -115,6 +115,23 @@ async function openProject(dir: string): Promise<void> {
   pushTab(dir);
 }
 
+/** The project directory is the truth — never let edits live only in memory.
+ *  Autosaves dirty docs every few seconds and re-syncs the external-watch
+ *  baseline so our own writes don't look like an agent's change. */
+function startAutosave(): void {
+  setInterval(() => {
+    if (!doc.dirty || !doc.manifest) return;
+    void (async () => {
+      await doc.save().catch(() => {});
+      if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
+    })();
+  }, 3000);
+  // best-effort flush on window close — the interval is the real net
+  window.addEventListener('beforeunload', () => {
+    if (doc.dirty && doc.manifest) void doc.save().catch(() => {});
+  });
+}
+
 function startExternalWatch(): void {
   setInterval(async () => {
     if (!doc.dir) return;
@@ -940,7 +957,14 @@ function promptSize(title: string, onOk: (w: number, h: number) => void): void {
 let psdCanvasReady = false;
 function ensurePsdCanvas(): void {
   if (psdCanvasReady) return;
-  initializeCanvas(() => document.createElement('canvas'));
+  // the factory receives the canvas dims ag-psd needs — ignoring them leaves
+  // every layer canvas at the DOM default 300×150 (garbage pixels, wrong transforms)
+  initializeCanvas((w: number, h: number) => {
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    return cv;
+  });
   psdCanvasReady = true;
 }
 
@@ -1184,6 +1208,7 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
         idMap.set(layer.id, newId);
         layer.id = newId;
         if (layer.parentId) layer.parentId = idMap.get(layer.parentId);
+        if (layer.clipTo) layer.clipTo = idMap.get(layer.clipTo); // else dangling after remap
         if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
         if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
       }
@@ -1260,14 +1285,19 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
 async function importPicked(file: ImportedFile): Promise<void> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const size = file.bytes?.length ?? file.size ?? 0;
+  let r: void;
   if ((ext === 'psd' || ext === 'psb') && size > 120 * 1024 * 1024) {
     const choice = await askBigPsdImport(file.name, size);
     if (choice === 'cancel') return;
     const bytes = await resolveImportBytes(file);
-    if (choice === 'flatten') return importFlattenedOf(file.name, bytes, ext);
-    return importOne(file.name, bytes, { guard: false });
+    if (choice === 'flatten') r = await importFlattenedOf(file.name, bytes, ext);
+    else r = await importOne(file.name, bytes, { guard: false });
+  } else {
+    r = await importOne(file.name, await resolveImportBytes(file));
   }
-  return importOne(file.name, await resolveImportBytes(file));
+  // persist immediately — imported layers lived only in memory before, and
+  // closing the window (or a crash) silently discarded the whole import
+  await doc.save().catch(showError);
 }
 
 async function importFiles(): Promise<void> {
@@ -1343,6 +1373,7 @@ function wireDropImport(): void {
         // (string concat or atob) blocks or kills the renderer
         await importOne(file.name, new Uint8Array(await file.arrayBuffer())).catch(showError);
       }
+      await doc.save().catch(showError); // imports must survive the window closing
     })();
   });
 }
@@ -2380,6 +2411,7 @@ async function boot(): Promise<void> {
     showWelcome();
   }
 
+  startAutosave();
   startExternalWatch();
   restoreTabs();
   buildMenuBar();
