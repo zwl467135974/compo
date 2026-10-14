@@ -1427,9 +1427,9 @@ function openNewDocDialog(): void {
   document.body.append(wrap);
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => void (async () => {
-    const W = Math.max(1, Math.min(30000, Number(($('#nd-w') as HTMLInputElement).value) || 1920));
-    const H = Math.max(1, Math.min(30000, Number(($('#nd-h') as HTMLInputElement).value) || 1080));
-    const white = ($('#nd-bg') as HTMLSelectElement).value === 'white';
+    const W = Math.max(1, Math.min(30000, Number(($('nd-w') as HTMLInputElement).value) || 1920));
+    const H = Math.max(1, Math.min(30000, Number(($('nd-h') as HTMLInputElement).value) || 1080));
+    const white = ($('nd-bg') as HTMLSelectElement).value === 'white';
     const manifest = { format: 'compo-project', version: 5, canvas: { width: W, height: H }, layers: [] as unknown[] };
     let dst: string | null = await backend.pickSaveDir();
     if (!dst) dst = `scratch/untitled-${Date.now()}`;
