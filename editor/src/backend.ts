@@ -13,8 +13,11 @@ export interface ProjectData {
 
 export interface ImportedFile {
   name: string;
-  /** base64 payload (Tauri IPC) or raw bytes (browser input) */
-  bytes: string | Uint8Array;
+  /** browser picker: bytes in hand already */
+  bytes?: Uint8Array;
+  /** tauri picker: the file stays on disk, pulled in chunks via readBytesChunk */
+  path?: string;
+  size?: number;
 }
 
 export interface Backend {
@@ -23,10 +26,15 @@ export interface Backend {
   readProject(dir: string): Promise<ProjectData>;
   writeManifest(dir: string, manifestJson: string): Promise<void>;
   writeImage(dir: string, rel: string, dataUrl: string): Promise<void>;
+  /** batched writeImage — big imports otherwise pay one IPC round-trip per layer PNG */
+  writeImages(dir: string, items: Array<{ rel: string; dataUrl: string }>): Promise<void>;
   copyImage(dir: string, srcRel: string, dstRel: string): Promise<void>;
   saveProjectAs(dstDir: string, manifestJson: string, files: Record<string, string>): Promise<void>;
   /** native open dialog for images/psd; empty in the browser (use <input type=file>) */
   pickImportFiles(): Promise<ImportedFile[]>;
+  /** one bounded base64 chunk of a picked file (tauri only) — multi-GB files
+   *  must never ride a single IPC message */
+  readBytesChunk(path: string, offset: number, len: number): Promise<string>;
   /** native save dialog + write; browser downloads instead */
   exportFile(name: string, dataUrl: string): Promise<void>;
   /** manifest file stats for external-change detection */
@@ -50,11 +58,13 @@ function tauriBackend(): Backend {
     readProject: (dir) => invoke<ProjectData>('read_project', { dir }),
     writeManifest: (dir, manifestJson) => invoke<void>('write_manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => invoke<void>('write_image', { dir, rel, dataUrl }),
+    writeImages: (dir, items) => invoke<void>('write_images', { dir, items }),
     copyImage: (dir, srcRel, dstRel) => invoke<void>('copy_image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => {
       await invoke('save_project_as', { dst: dstDir, json: manifestJson, files });
     },
     pickImportFiles: () => invoke<ImportedFile[]>('pick_import_files'),
+    readBytesChunk: (path, offset, len) => invoke<string>('read_bytes_chunk', { path, offset, len }),
     exportFile: (name, dataUrl) => invoke<void>('export_file', { name, dataUrl }),
     statManifest: (dir) => invoke<{ mtimeMs: number; size: number } | null>('manifest_stat', { dir }),
     cmykProfiles: () => invoke<Array<{ name: string; size: number }>>('cmyk_profile_list'),
@@ -94,6 +104,9 @@ function devBackend(): Backend {
         input.click();
       });
     },
+    readBytesChunk: async () => {
+      throw new Error('readBytesChunk 仅桌面版可用');
+    },
     exportFile: (name, dataUrl) => {
       const a = document.createElement('a');
       a.href = dataUrl;
@@ -113,6 +126,9 @@ function devBackend(): Backend {
     },
     writeManifest: (dir, manifestJson) => post('/manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),
+    writeImages: async (dir, items) => {
+      for (const it of items) await post('/write-image', { dir, rel: it.rel, dataUrl: it.dataUrl });
+    },
     copyImage: (dir, srcRel, dstRel) => post('/copy-image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => post('/save-as', { dst: dstDir, json: manifestJson, files }),
     cmykProfiles: async () => {

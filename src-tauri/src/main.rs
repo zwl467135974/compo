@@ -9,7 +9,7 @@ use base64::Engine;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(serde::Serialize)]
@@ -99,9 +99,20 @@ async fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    if let Ok(bytes) = fs::read(path) {
-                        out.push(ImportedFile { name, bytes: BASE64.encode(bytes) });
+                    // The CONTENT must never ride this IPC call: a multi-GB
+                    // base64 string exceeds the webview's max string length
+                    // and dies before the page sees anything. Return metadata
+                    // only; the page pulls bytes in bounded chunks.
+                    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                    if let Ok(mut allow) = app.state::<PickedPaths>().0.lock() {
+                        allow.insert(canonical);
                     }
+                    out.push(ImportedFile {
+                        name,
+                        path: path.to_string_lossy().to_string(),
+                        size,
+                    });
                 }
             }
         }
@@ -114,7 +125,32 @@ async fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
 #[derive(serde::Serialize)]
 struct ImportedFile {
     name: String,
-    bytes: String,
+    path: String,
+    size: u64,
+}
+
+/// Reads must stay jailed to files the picker handed out this session —
+/// otherwise any script in the page could read arbitrary disk locations.
+#[derive(Default)]
+struct PickedPaths(std::sync::Mutex<std::collections::HashSet<PathBuf>>);
+
+#[tauri::command]
+fn read_bytes_chunk(state: tauri::State<PickedPaths>, path: String, offset: u64, len: u32) -> Result<String, String> {
+    let canonical = PathBuf::from(&path).canonicalize().map_err(|e| e.to_string())?;
+    let allowed = state
+        .0
+        .lock()
+        .map_err(|_| "state poisoned".to_string())?
+        .contains(&canonical);
+    if !allowed {
+        return Err(format!("{path}: 未通过文件选择器授权，拒绝读取"));
+    }
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(&canonical).map_err(|e| format!("{path}: {e}"))?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; len as usize];
+    f.read_exact(&mut buf).map_err(|e| format!("{path} 偏移 {offset}: {e}"))?;
+    Ok(BASE64.encode(buf))
 }
 
 #[tauri::command]
@@ -275,6 +311,32 @@ fn write_image(dir: String, rel: String, data_url: String) -> Result<(), String>
     Ok(())
 }
 
+/// Batched write_image — big PSD imports push hundreds of layer PNGs; one
+/// IPC round-trip per image dominates the import time.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteImageItem {
+    rel: String,
+    data_url: String,
+}
+
+#[tauri::command]
+fn write_images(dir: String, items: Vec<WriteImageItem>) -> Result<(), String> {
+    for item in &items {
+        let root = PathBuf::from(&dir);
+        let abs = safe_join(&root, &item.rel)?;
+        if let Some(parent) = abs.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let Some((_, b64)) = item.data_url.split_once(',') else {
+            return Err(format!("{}: not a data URL", item.rel));
+        };
+        let bytes = BASE64.decode(b64).map_err(|e| e.to_string())?;
+        fs::write(abs, bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn copy_image(dir: String, src: String, dst: String) -> Result<(), String> {
     let root = PathBuf::from(&dir);
@@ -306,15 +368,18 @@ fn save_project_as(dst: String, json: String, files: HashMap<String, String>) ->
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(PickedPaths::default())
         .invoke_handler(tauri::generate_handler![
             pick_project,
             pick_save_dir,
             pick_import_files,
+            read_bytes_chunk,
             export_file,
             manifest_stat,
             read_project,
             write_manifest,
             write_image,
+            write_images,
             copy_image,
             save_project_as,
             cmyk_profile_list,

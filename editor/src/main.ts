@@ -4,7 +4,7 @@
  * and the raw composite for tests.
  */
 import './style.css';
-import { detectBackend } from './backend.js';
+import { detectBackend, type ImportedFile } from './backend.js';
 import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel } from './layers-panel.js';
@@ -1003,11 +1003,7 @@ async function addPngLayer(name: string, dataUrl: string): Promise<void> {
  *  (IPC), drag-drop hands raw bytes. The tight loop (not Uint8Array.from's
  *  per-char callback) keeps a 100 MB decode under a couple of seconds. */
 function decodeImportBytes(bytes: Uint8Array | string): Uint8Array {
-  if (typeof bytes !== 'string') return bytes;
-  const bin = atob(bytes);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return typeof bytes !== 'string' ? bytes : b64ToBytes(bytes);
 }
 
 /** Chunked bytes→base64 (a spread or per-char concat blows the arg/string
@@ -1016,6 +1012,13 @@ function bytesToB64(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
 /** Very large PSD/PSB: importing every layer can outgrow the webview's
@@ -1046,6 +1049,56 @@ function askBigPsdImport(name: string, sizeBytes: number): Promise<'full' | 'fla
   });
 }
 
+const psbCanvasFactory = (w: number, h: number): PsbCanvas => {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  return cv as unknown as PsbCanvas;
+};
+
+/** Flatten a PSD/PSB to a single PNG layer — the huge-file choice AND the
+ *  fallback for files saved without a layer section. */
+async function importFlattenedOf(name: string, buf: Uint8Array, ext: string): Promise<void> {
+  const flat = ext === 'psb'
+    ? parsePsb(buf, psbCanvasFactory, { flattenOnly: true })
+    : parsePsdFlattened(buf.buffer as ArrayBuffer);
+  const cv = (flat as { canvas?: HTMLCanvasElement | null }).canvas;
+  if (!cv) throw new Error(`${name}: 文件里既没有图层也没有合成图，无法导入`);
+  const dataUrl = cv.toDataURL('image/png');
+  (flat as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
+  cv.width = 0;
+  await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+}
+
+/** Materializes a picked file's bytes. Browser pickers already hold them;
+ *  the desktop picker returns disk paths — pull the content in bounded
+ *  chunks so a multi-GB file never becomes one IPC string (the webview's
+ *  max string length is far below what big PSDs need). */
+async function resolveImportBytes(file: ImportedFile, label = file.name): Promise<Uint8Array> {
+  if (file.bytes) return file.bytes;
+  if (!file.path) throw new Error(`${file.name}: 没有文件内容`);
+  const total = file.size ?? 0;
+  const out = new Uint8Array(total);
+  const CH = 8 * 1024 * 1024;
+  const progress = document.createElement('div');
+  progress.id = 'read-progress';
+  progress.textContent = `读取 ${label}… 0%`;
+  document.body.append(progress);
+  try {
+    for (let off = 0; off < total; off += CH) {
+      const len = Math.min(CH, total - off);
+      const b64 = await backend.readBytesChunk(file.path, off, len);
+      const bin = atob(b64);
+      if (bin.length !== len) throw new Error(`${file.name}: 分块读取长度不符`);
+      for (let i = 0; i < bin.length; i++) out[off + i] = bin.charCodeAt(i);
+      progress.textContent = `读取 ${label}… ${Math.round(((off + len) / total) * 100)}%`;
+    }
+  } finally {
+    progress.remove();
+  }
+  return out;
+}
+
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
  *  dialog and window drag-drop. */
 async function importOne(name: string, bytes: Uint8Array | string): Promise<void> {
@@ -1053,22 +1106,6 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'psd' || ext === 'psb') {
     ensurePsdCanvas();
-    const psbCanvasFactory = (w: number, h: number): PsbCanvas => {
-      const cv = document.createElement('canvas');
-      cv.width = w;
-      cv.height = h;
-      return cv as unknown as PsbCanvas;
-    };
-    /** Flatten to a single PNG layer — the huge-file choice AND the fallback
-     *  for files saved without a layer section. */
-    const importFlattenedLayer = async (flat: { width: number; height: number; canvas?: HTMLCanvasElement | null }): Promise<void> => {
-      const cv = (flat as { canvas?: HTMLCanvasElement | null }).canvas;
-      if (!cv) throw new Error(`${name}: 文件里既没有图层也没有合成图，无法导入`);
-      const dataUrl = cv.toDataURL('image/png');
-      (flat as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
-      cv.width = 0;
-      await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
-    };
     // huge documents can hold dozens of full-size layer canvases at once —
     // more than a webview process survives. Ask BEFORE decoding anything:
     // the base64 decode itself is seconds of main-thread time at this size.
@@ -1077,10 +1114,7 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
       const choice = await askBigPsdImport(name, sizeHint);
       if (choice === 'cancel') return;
       if (choice === 'flatten') {
-        const buf0 = decodeImportBytes(bytes);
-        await importFlattenedLayer(ext === 'psb'
-          ? parsePsb(buf0, psbCanvasFactory, { flattenOnly: true })
-          : parsePsdFlattened(buf0.buffer as ArrayBuffer));
+        await importFlattenedOf(name, decodeImportBytes(bytes), ext);
         return;
       }
     }
@@ -1091,9 +1125,16 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
     // saved without a layer section (flattened file) — convertPsd would map
     // it to zero layers; take the merged image instead, like PS does
     if (!(psd as { children?: unknown[] }).children?.length) {
-      await importFlattenedLayer(ext === 'psb'
-        ? psd
-        : parsePsdFlattened(buf.buffer as ArrayBuffer));
+      if (ext === 'psb') {
+        const cv = (psd as { canvas?: HTMLCanvasElement | null }).canvas;
+        if (!cv) throw new Error(`${name}: 文件里既没有图层也没有合成图，无法导入`);
+        const dataUrl = cv.toDataURL('image/png');
+        (psd as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
+        cv.width = 0;
+        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+      } else {
+        await importFlattenedOf(name, buf, ext);
+      }
       return;
     }
     const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {
@@ -1155,8 +1196,12 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
         if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
       }
     });
+    // disk writes go in batches — one IPC call per image made large PSD
+    // imports minutes slower than the work itself
+    for (let i = 0; i < assetsToLoad.length; i += 32) {
+      await backend.writeImages(doc.dir!, assetsToLoad.slice(i, i + 32));
+    }
     for (const asset of assetsToLoad) {
-      await backend.writeImage(doc.dir!, asset.rel, asset.dataUrl);
       doc.dataUrls.set(asset.rel, asset.dataUrl);
       doc.assets.set(asset.rel, await (await fetch(asset.dataUrl)).blob().then((b) => createImageBitmap(b)));
     }
@@ -1208,6 +1253,21 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
   }
 }
 
+/** Picker-path import: the desktop picker knows the file SIZE up front, so
+ *  the big-file guard fires before a single byte is pulled off disk. */
+async function importPicked(file: ImportedFile): Promise<void> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const size = file.bytes?.length ?? file.size ?? 0;
+  if ((ext === 'psd' || ext === 'psb') && size > 120 * 1024 * 1024) {
+    const choice = await askBigPsdImport(file.name, size);
+    if (choice === 'cancel') return;
+    const bytes = await resolveImportBytes(file);
+    if (choice === 'flatten') return importFlattenedOf(file.name, bytes, ext);
+    return importOne(file.name, bytes);
+  }
+  return importOne(file.name, await resolveImportBytes(file));
+}
+
 async function importFiles(): Promise<void> {
   // artists hit 导入 with no project open (cold start) — route them through
   // the file-opening flow instead of silently doing nothing
@@ -1215,7 +1275,7 @@ async function importFiles(): Promise<void> {
   const files = await backend.pickImportFiles();
   if (!files.length) return;
   // per-file isolation: one bad/unusable file must not abort the rest
-  for (const file of files) await importOne(file.name, file.bytes).catch(showError);
+  for (const file of files) await importPicked(file).catch(showError);
 }
 
 /** PS-style 文件→打开 for images/PSD: works with no project open. Sizes an
@@ -1225,16 +1285,27 @@ async function openImagesAsProject(): Promise<void> {
   const files = await backend.pickImportFiles();
   if (!files.length) return;
   if (!doc.manifest) {
-    const first = decodeImportBytes(files[0].bytes);
     const ext = files[0].name.split('.').pop()?.toLowerCase() ?? '';
     let w = 1920;
     let h = 1080;
-    if ((ext === 'psd' || ext === 'psb') && first.length >= 26 && first[0] === 0x38 && first[1] === 0x42 && first[2] === 0x50 && first[3] === 0x53) {
-      const dv = new DataView(first.buffer, first.byteOffset, first.byteLength);
-      h = dv.getUint32(14); // PSD header: height @14, width @18 (both BE)
-      w = dv.getUint32(18);
+    if (ext === 'psd' || ext === 'psb') {
+      // 64 bytes is the whole header — never pull the file just to size the doc
+      const head = files[0].bytes
+        ? files[0].bytes.subarray(0, 64)
+        : b64ToBytes(await backend.readBytesChunk(files[0].path!, 0, 64));
+      if (head.length >= 36 && head[0] === 0x38 && head[1] === 0x42 && head[2] === 0x50) {
+        const dv = new DataView(head.buffer, head.byteOffset, head.byteLength);
+        if (head[3] === 0x42) {
+          h = dv.getUint32(20); // '8BPB': 8-byte fields — low words at +4
+          w = dv.getUint32(28);
+        } else {
+          h = dv.getUint32(14); // PSD header: height @14, width @18 (both BE)
+          w = dv.getUint32(18);
+        }
+      }
     } else {
-      const bmp = await createImageBitmap(new Blob([first as unknown as BlobPart]));
+      files[0].bytes = await resolveImportBytes(files[0]); // reused by importPicked below
+      const bmp = await createImageBitmap(new Blob([files[0].bytes as unknown as BlobPart]));
       w = bmp.width;
       h = bmp.height;
       bmp.close();
@@ -1247,7 +1318,7 @@ async function openImagesAsProject(): Promise<void> {
     await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), {});
     await openProject(dst).catch(showError);
   }
-  for (const file of files) await importOne(file.name, file.bytes).catch(showError);
+  for (const file of files) await importPicked(file).catch(showError);
 }
 
 /** Window-level drag-drop import (files land as layers, PSD included). */

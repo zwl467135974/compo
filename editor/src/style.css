@@ -83,6 +83,11 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .welcome-recents { width: 100%; text-align: left; color: var(--text-dim); border-top: 1px solid var(--line); padding-top: 10px; }
 .welcome-recents p { margin: 0 0 2px; font-size: 12px; }
 #wc-recent-list button { display: block; width: 100%; text-align: left; padding: 6px 10px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#read-progress {
+  position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%);
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+  padding: 8px 16px; border-radius: 4px; z-index: 999; pointer-events: none;
+}
 
 #layers-panel {
   display: flex; flex-direction: column;
