@@ -1162,8 +1162,21 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
       }
       return;
     }
-    const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {
-      const cv = layer.canvas as HTMLCanvasElement | undefined;
+    // anchored import: the embedded composite IS what Photoshop shows on
+    // open. Rendering it as the visible layer makes on-open parity exact by
+    // construction — no guessing the file's variant/visibility state. The
+    // editable stack tucks into a hidden group below it.
+    const anchor = ext === 'psb'
+      ? parsePsb(buf, psbCanvasFactory, { flattenOnly: true })
+      : parsePsdFlattened(buf.buffer as ArrayBuffer);
+    const anchorCv = (anchor as { canvas?: HTMLCanvasElement | null }).canvas;
+    let anchorDataUrl: string | null = null;
+    if (anchorCv) {
+      anchorDataUrl = anchorCv.toDataURL('image/png');
+      (anchor as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
+      anchorCv.width = 0;
+    }
+    const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {      const cv = layer.canvas as HTMLCanvasElement | undefined;
       if (!cv) return null;
       const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
       const out = {
@@ -1212,7 +1225,24 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
         if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
         if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
       }
-      m.layers.push(...psdManifest.layers);
+      if (anchorDataUrl) {
+        const groupId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
+        const anchorId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
+        for (const layer of psdManifest.layers) {
+          if (!layer.parentId) layer.parentId = groupId; // tuck roots under the hidden group
+        }
+        m.layers.push({ id: groupId, name: `PSD 图层 — ${name}`, kind: 'image', isGroup: true, visible: false }, ...psdManifest.layers);
+        m.layers.push({
+          id: anchorId,
+          name: 'PS 合成图（编辑图层时请隐藏此层）',
+          kind: 'image',
+          imageFile: `images/${anchorId}.png`,
+        });
+        assetsToLoad.push({ rel: `images/${anchorId}.png`, dataUrl: anchorDataUrl });
+        report.notes.push('默认显示 PS 合成图（与 Photoshop 打开所见一致）；编辑分层请显示「PSD 图层」组并隐藏合成图');
+      } else {
+        m.layers.push(...psdManifest.layers);
+      }
       for (const asset of layerAssets) {
         const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
         if (asset.dataUrl) {
