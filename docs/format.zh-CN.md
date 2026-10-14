@@ -267,12 +267,19 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 
 - `compo render <dir> --cmyk [profile]` ——先按纸白平展，再分离成油墨
   百分比写出无压缩 CMYK8 TIFF；
+- `compo render <dir> --cmyk-jpeg [profile] [--quality 1-100]` ——同样的
+  油墨写成 Adobe CMYK JPEG（APP14、transform 0；分量反存，255 = 无墨——
+  Photoshop/InDesign 和所有 PDF 阅读器都认的形态）；
+- `compo render <dir> --pdf-cmyk [profile]` ——单页印刷 PDF，内嵌该
+  JPEG 作为 DCTDecode DeviceCMYK 图像；
 - `compo probe <dir> --at x,y --cmyk [profile]` ——每个点额外给出
   `{c, m, y, k}` 油墨百分比；
-- MCP `compo_render { format: "cmyk", cmykProfile? }`；
-- 校样查表（33³ 点阵：proof / 溢色警告 / 标记，溢色 = 往返后某通道偏移
-  超过 10 个灰阶——参考端的规则）由引擎构建，供在屏幕上显示印刷效果
-  的调用方使用。
+- MCP `compo_render { format: "cmyk" | "cmyk-jpeg" | "pdf" | "pdf-cmyk",
+  cmykProfile?, quality? }`；
+- 编辑器导出对话框同样提供 CMYK TIFF/JPEG/PDF（任选本机已装的
+  profile），CMYK 面板（校样颜色 / 溢色警告）在画布上实时软打样——
+  33³ 点阵的 proof / 溢色警告 / 标记三张表，溢色 = 往返后某通道偏移
+  超过 10 个灰阶（参考端的规则）。软打样只影响显示，文档像素不变。
 
 ### 限制
 

@@ -473,12 +473,12 @@ PSD/PSB.
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
 there); the zero-dependency PSB reader; the bit-parity loop
 (browser↔CLI 0-diff as a standing gate). **Where Compositor 1.5.1 still
-leads** (after the 2026-10-13 chase): native Metal performance (its 2.6 ms
+leads** (after the 2026-10-14 chase): native Metal performance (its 2.6 ms
 brush vs our recorded CPU 5.0 ms median — same order of magnitude, GPU
-acceleration remains the open gap); test thickness (613 vs our 150); the
-third spot-heal mode (proximity-match); on-canvas CMYK soft-proof toggle
-(our proof engine + export exist, the editor toggle needs a profile-open
-path) and CMYK JPEG/PDF variants; mAB-class ICC profiles; Radiance export
+acceleration remains the open gap) — and nothing else on the feature list:
+the third spot-heal mode, the on-canvas CMYK soft proof, CMYK JPEG/PDF
+variants and mAB-class ICC profiles all landed 2026-10-14 (test count is
+kept to what the code actually needs, not chased). Radiance export
 parity is ours (read+write vs its read-only); its Camera Raw color depth is
 matched by the same measured tables — ours live in a re-editable
 adjustment layer while its filter bakes on commit. The local reference was
@@ -522,13 +522,17 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    closed (grading wheels use the measured blending-block tables with our
    reading of the interpolation; PS-exactness there is unverified against
    the app, noted below);
-4. ~~spot healing brush~~ **landed 2026-10-13** (content-aware mode):
-   Shift+J — sourceless; the stroke's dab region is content-aware filled
-   on release through the shared multi-scale PatchMatch and blended back
-   through feathered coverage (live darkened-smear preview, one undo
-   step). The clone-based heal (J) stays as the second mode; the
-   reference's third (proximity-match) can slot into the same stroke
-   shape later;
+4. ~~spot healing brush~~ **landed 2026-10-13, all three modes
+   2026-10-14**: Shift+J — sourceless; the stroke's dab region is filled on
+   release and blended back through feathered coverage (live
+   darkened-smear preview, one undo step). Modes: 内容识别 (content-aware,
+   the shared multi-scale PatchMatch, falling back to a smooth fill when
+   there is no image around it), 创建纹理 (create texture: membrane-solved
+   smooth fill + grain matched to the surrounding detail) and 邻近匹配
+   (proximity match: the nearby patch whose ring best matches the spot's,
+   fine-tuned ±3 px) — a port of HealPixels.c (editor/src/heal.ts); the
+   mode picker rides the options bar. The clone-based heal (J) stays as
+   the fourth, stamp-based tool;
 5. ~~CMYK as its own project~~ **engine + CLI landed 2026-10-13**:
    src/icc.ts reads ICC v2 profiles with lut16Type (mft2) A2B/B2A
    pipelines (multilinear CLUT, the v2 16-bit Lab encoding) in our own
@@ -538,9 +542,17 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    machine) + COMPO_CMYK_PROFILES, and builds the 33³ proof/warning/marked
    lookups with the reference's 10-gray out-of-gamut rule; export is an
    uncompressed CMYK8 TIFF (`render --cmyk`, MCP format "cmyk"), probe
-   reports ink percentages (`--cmyk`). **Still open on it:** the editor's
-   on-canvas soft-proof toggle (needs a profile-open path inside the
-   app), JPEG/PDF CMYK variants, mAB-class profiles.
+   reports ink percentages (`--cmyk`). **Completed 2026-10-14:** the
+   editor's on-canvas soft proof (a CMYK panel — 校样颜色 / 溢色警告 —
+   over the 33³ tables, profiles loaded through a Backend surface with
+   dev-server routes and Tauri commands that read only the OS color
+   folders; live strokes keep the unproofed view until commit), CMYK
+   JPEG/PDF (`render --cmyk-jpeg` / `--pdf-cmyk`, MCP formats, and the
+   export dialog — our own baseline Adobe CMYK JPEG encoder, APP14
+   transform 0, verified byte-exact through Skia's decoder), and mAB-class
+   ICC profiles (src/icc.ts reads v4 lutAToBType/lutBtoAType: curv/para/
+   gamma/table curves, 3×4 matrix, per-axis-grid CLUT at 1/2/4 bytes —
+   pure typed-array reads, so the browser editor runs the same parser).
 6. ~~performance honesty~~ **landed 2026-10-13**: the brush benchmark ran
    and the numbers are recorded, not promised — 4000×4000 / 800 px brush /
    120 updates: CPU median **5.0 ms** per pointer update (p95 7.4 ms),

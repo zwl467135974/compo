@@ -1054,7 +1054,8 @@ async function openExportDialog(): Promise<void> {
   const deepDoc = doc.deepAssets.size > 0;
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
+      <label class="dlg-row" id="exp-cmyk-row" style="display:none"><span>配置文件</span><select id="exp-cmyk-profile"><option value="">（加载中…）</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
       <p id="exp-size" class="hint"></p>
@@ -1065,12 +1066,93 @@ async function openExportDialog(): Promise<void> {
   const quality = box.querySelector('#exp-quality') as HTMLInputElement;
   const sizeOut = box.querySelector('#exp-size') as HTMLElement;
   const dpiInput = box.querySelector('#exp-dpi') as HTMLInputElement;
+  const cmykRow = box.querySelector('#exp-cmyk-row') as HTMLElement;
+  const cmykProfile = box.querySelector('#exp-cmyk-profile') as HTMLSelectElement;
+  const isCmyk = (): boolean => format.value.startsWith('cmyk');
+  let cmykListed = false;
+  void backend.cmykProfiles().then((list) => {
+    if (!document.body.contains(box)) return; // dialog closed meanwhile
+    if (!list.length) {
+      cmykProfile.innerHTML = '<option value="">（未找到 CMYK 配置文件）</option>';
+      return;
+    }
+    cmykProfile.innerHTML = '';
+    for (const p of list) {
+      const o = document.createElement('option');
+      o.value = p.name;
+      o.textContent = `${p.name} (${(p.size / 1024).toFixed(0)} KB)`;
+      cmykProfile.append(o);
+    }
+    if (!list.some((p) => p.name === 'RSWOP') && list.length) cmykProfile.value = list[0].name;
+    cmykListed = true;
+    if (isCmyk()) current = renderPreview(); // a CMYK format was picked while loading
+  }).catch((e) => { cmykProfile.innerHTML = `<option value="">${String(e)}</option>`; });
+  const cmykProfileCache = new Map<string, import('../../src/icc.js').IccProfile>();
+  /** Separates the composite to ink bytes through the chosen profile. */
+  const separateInks = async (name: string): Promise<{ inks: Uint8Array; w: number; h: number } | null> => {
+    let profile = cmykProfileCache.get(name);
+    if (!profile) {
+      try {
+        const b64 = await backend.cmykProfileBytes(name);
+        const { parseIcc } = await import('../../src/cmyk.js');
+        profile = parseIcc(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+      } catch {
+        return null;
+      }
+      cmykProfileCache.set(name, profile);
+    }
+    const { rgbToInks } = await import('../../src/cmyk.js');
+    const cv = doc.composite!;
+    const w = cv.width, h = cv.height;
+    const d = cv.getContext('2d')!.getImageData(0, 0, w, h).data;
+    const inks = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      const a = d[i * 4 + 3] / 255;
+      const [c, m, y, k] = rgbToInks(profile,
+        d[i * 4] * a + 255 * (1 - a), d[i * 4 + 1] * a + 255 * (1 - a), d[i * 4 + 2] * a + 255 * (1 - a));
+      inks[i * 4] = Math.round(c * 2.55);
+      inks[i * 4 + 1] = Math.round(m * 2.55);
+      inks[i * 4 + 2] = Math.round(y * 2.55);
+      inks[i * 4 + 3] = Math.round(k * 2.55);
+    }
+    return { inks, w, h };
+  };
   let pendingPdf: string | null = null;
   let pendingDeep: { bytes: Uint8Array; ext: string } | null = null;
+  let pendingCmyk: { bytes: Uint8Array; ext: string } | null = null;
   const renderPreview = (): string => {
     const jpeg = format.value === 'jpeg';
-    (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg ? 'flex' : 'none';
+    (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg || format.value === 'cmyk-jpeg' || format.value === 'cmyk-pdf' ? 'flex' : 'none';
     (box.querySelector('#exp-dpi-row') as HTMLElement).style.display = format.value === 'png' ? 'flex' : 'none';
+    cmykRow.style.display = isCmyk() ? 'flex' : 'none';
+    if (isCmyk()) {
+      // ink separation runs the ICC pipeline per pixel — async, like deep
+      pendingCmyk = null;
+      if (!cmykProfile.value) {
+        sizeOut.textContent = '加载配置文件…';
+        return '';
+      }
+      sizeOut.textContent = cmykListed ? '分离油墨中…' : '加载配置文件…';
+      void separateInks(cmykProfile.value).then(async (out) => {
+        if (!isCmyk()) return;
+        if (!out) { sizeOut.textContent = '配置文件加载失败'; return; }
+        const q = Number(quality.value);
+        if (format.value === 'cmyk-tiff') {
+          const { writeTiffCmyk } = await import('../../src/tiff.js');
+          pendingCmyk = { bytes: writeTiffCmyk(out.inks, out.w, out.h), ext: '-cmyk.tif' };
+        } else {
+          const { encodeCmykJpeg } = await import('../../src/jpeg.js');
+          const jpg = encodeCmykJpeg(out.inks, out.w, out.h, q);
+          if (format.value === 'cmyk-jpeg') pendingCmyk = { bytes: jpg, ext: '-cmyk.jpg' };
+          else {
+            const { encodePdfDct } = await import('../../src/pdf.js');
+            pendingCmyk = { bytes: encodePdfDct(jpg, out.w, out.h, true), ext: '-cmyk.pdf' };
+          }
+        }
+        sizeOut.textContent = `约 ${(pendingCmyk.bytes.length / 1024).toFixed(0)} KB`;
+      });
+      return '';
+    }
     if (format.value === 'pdf') {
       const cv = doc.composite!;
       const data = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
@@ -1099,6 +1181,7 @@ async function openExportDialog(): Promise<void> {
   };
   let current = renderPreview();
   format.addEventListener('change', () => (current = renderPreview()));
+  cmykProfile.addEventListener('change', () => (current = renderPreview()));
   quality.addEventListener('input', () => {
     (box.querySelector('#exp-quality-v') as HTMLElement).textContent = quality.value;
     current = renderPreview();
@@ -1110,6 +1193,17 @@ async function openExportDialog(): Promise<void> {
         const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + suffix;
         let s = '';
         const b = pendingDeep.bytes;
+        for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+        void backend.exportFile(name, `data:application/octet-stream;base64,${btoa(s)}`);
+      }
+      wrap.remove();
+      return;
+    }
+    if (isCmyk()) {
+      if (pendingCmyk) {
+        const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + pendingCmyk.ext;
+        let s = '';
+        const b = pendingCmyk.bytes;
         for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
         void backend.exportFile(name, `data:application/octet-stream;base64,${btoa(s)}`);
       }

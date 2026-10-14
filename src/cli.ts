@@ -30,10 +30,13 @@ function usage(): never {
 
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
-  compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --cmyk [profile]]
+  compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --cmyk [profile]
+                    | --cmyk-jpeg [profile] | --pdf-cmyk [profile]] [--quality 1-100]
                                              composite (8-bit PNG default; --depth 16 = PNG-16,
                                              --exr = linear half-float EXR, --hdr = Radiance HDR,
-                                             --cmyk = flattened CMYK TIFF through the output profile)
+                                             --cmyk = flattened CMYK TIFF through the output profile,
+                                             --cmyk-jpeg / --pdf-cmyk = the same inks as an Adobe
+                                             CMYK JPEG / a print PDF; -o out.pdf = RGB PDF)
   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep] [--cmyk [profile]]
                                              exact pixels / region stats of the render
                                              (--deep: float composite, 0..1, HDR > 1;
@@ -80,20 +83,31 @@ try {
       const asExr = rest.includes('--exr');
       const asHdr = rest.includes('--hdr');
       const cmykIdx = rest.indexOf('--cmyk');
+      const cmykJpegIdx = rest.indexOf('--cmyk-jpeg');
+      const pdfCmykIdx = rest.indexOf('--pdf-cmyk');
       const asCmyk = cmykIdx >= 0;
-      const cmykProfile = cmykIdx >= 0 && rest[cmykIdx + 1] && !/^--/.test(rest[cmykIdx + 1])
-        ? rest[cmykIdx + 1]
+      const asCmykJpeg = cmykJpegIdx >= 0;
+      const asPdfCmyk = pdfCmykIdx >= 0;
+      const profileFlagIdx = cmykIdx >= 0 ? cmykIdx : cmykJpegIdx >= 0 ? cmykJpegIdx : pdfCmykIdx;
+      const cmykProfile = profileFlagIdx >= 0 && rest[profileFlagIdx + 1] && !/^-/.test(rest[profileFlagIdx + 1])
+        ? rest[profileFlagIdx + 1]
         : undefined;
-      const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr' : asCmyk ? 'out-cmyk.tif' : deep16 ? 'out-16.png' : 'out.png';
+      const qualityIdx = rest.indexOf('--quality');
+      const quality = qualityIdx >= 0 ? Number(rest[qualityIdx + 1]) || 90 : 90;
+      const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr'
+        : asPdfCmyk ? 'out-cmyk.pdf' : asCmykJpeg ? 'out-cmyk.jpg' : asCmyk ? 'out-cmyk.tif'
+        : deep16 ? 'out-16.png' : 'out.png';
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
-      if (asCmyk) {
-        const { renderProjectCmyk } = await import('./render.js');
+      if (asCmyk || asCmykJpeg || asPdfCmyk) {
+        const { renderProjectCmyk, renderProjectCmykJpeg, renderProjectPdfCmyk } = await import('./render.js');
         const { listCmykProfiles } = await import('./cmyk-node.js');
         const which = cmykProfile ?? listCmykProfiles()[0]?.name;
         if (!which) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');
-        const { bytes, profile } = await renderProjectCmyk(p, which);
+        const { bytes, profile } = asCmyk ? await renderProjectCmyk(p, which)
+          : asCmykJpeg ? await renderProjectCmykJpeg(p, which, quality)
+          : await renderProjectPdfCmyk(p, which, quality);
         writeFileSync(out, bytes);
-        console.log(`${out} (${bytes.byteLength} bytes, profile: ${profile})`);
+        console.log(`${out} (${bytes.byteLength} bytes, profile: ${profile}${asCmyk ? '' : `, quality ${quality}`})`);
         break;
       }
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
@@ -135,7 +149,7 @@ try {
       if (cmykIdx >= 0 && points.length > 0) {
         const { loadCmykProfile } = await import('./cmyk-node.js');
         const { rgbToInks } = await import('./cmyk.js');
-        const which = rest[cmykIdx + 1] && !/^--/.test(rest[cmykIdx + 1]) ? rest[cmykIdx + 1] : undefined;
+        const which = rest[cmykIdx + 1] && !/^-/.test(rest[cmykIdx + 1]) ? rest[cmykIdx + 1] : undefined;
         const { listCmykProfiles } = await import('./cmyk-node.js');
         const name = which ?? listCmykProfiles()[0]?.name;
         if (!name) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');

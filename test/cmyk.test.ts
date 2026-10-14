@@ -292,4 +292,99 @@ await test('mAB matrix and parametric curves apply in pipeline order', () => {
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
+
+/* ---- CMYK JPEG (Adobe APP14, transform 0) + print PDF ---- */
+
+await test('CMYK JPEG: Adobe markers, and Skia decodes the inks back to color', async () => {
+  const { encodeCmykJpeg } = await import('../src/jpeg.js');
+  const W = 64, H = 64;
+  const inks = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (x < 16) inks[i + 3] = 255;                             // K black
+      else if (x < 32) inks[i] = 255;                            // C cyan
+      else if (x < 48) { inks[i + 1] = 255; inks[i + 2] = 255; } // M+Y red
+      // else paper (no ink)
+    }
+  }
+  const jpg = encodeCmykJpeg(inks, W, H, 95);
+  assert(jpg[0] === 0xff && jpg[1] === 0xd8 && jpg[jpg.length - 2] === 0xff && jpg[jpg.length - 1] === 0xd9, 'SOI/EOI');
+  const adobeAt = Buffer.from(jpg).indexOf(Buffer.from('Adobe'));
+  assert(adobeAt > 0 && jpg[adobeAt + 7] === 0, `Adobe APP14 transform ${jpg[adobeAt + 7]}`);
+  const sof = Buffer.from(jpg).indexOf(Buffer.from([0xff, 0xc0]));
+  assert(sof > 0 && jpg[sof + 9] === 4, `SOF0 components ${jpg[sof + 9]}`);
+  // decode through Skia: it must come back as color, not raw components
+  const img = await loadImage(Buffer.from(jpg));
+  const cv = createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const px = (x: number, y: number): number[] => [d[(y * W + x) * 4], d[(y * W + x) * 4 + 1], d[(y * W + x) * 4 + 2]];
+  const near = (a: number[], b: number[], tol: number): boolean => a.every((v, i) => Math.abs(v - b[i]) <= tol);
+  assert(near(px(8, 32), [0, 0, 0], 12), `K black → ${px(8, 32)}`);
+  assert(near(px(24, 32), [0, 255, 255], 12), `C cyan → ${px(24, 32)}`);
+  assert(near(px(40, 32), [255, 0, 0], 12), `M+Y red → ${px(40, 32)}`);
+  assert(near(px(56, 32), [255, 255, 255], 8), `paper white → ${px(56, 32)}`);
+});
+
+if (RSWOP) {
+  await test('render --cmyk-jpeg and the print PDF: structure and roundtrip color', async () => {
+    const TMP2 = join(tmpdir(), `compo-cmykjpeg-test-${Date.now()}`);
+    mkdirSync(join(TMP2, 'proj', 'images'), { recursive: true });
+    writeFileSync(join(TMP2, 'proj', 'manifest.json'), JSON.stringify({
+      format: 'compo-project', version: 3, canvas: { width: 8, height: 4 }, layers: [],
+    }));
+    const cv = createCanvas(8, 4);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 4, 4);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(4, 0, 4, 4);
+    writeFileSync(join(TMP2, 'half.png'), await cv.encode('png'));
+    await applyOps(join(TMP2, 'proj'), [
+      { op: 'addLayer', layer: { id: 'half', kind: 'image' }, imageSource: join(TMP2, 'half.png') },
+    ]);
+    const { renderProjectCmykJpeg, renderProjectPdfCmyk, separateCmykInks } = await import('../src/render.js');
+    const { inksToRgb } = await import('../src/cmyk.js');
+    const { loadCmykProfile } = await import('../src/cmyk-node.js');
+    const { profile } = loadCmykProfile('RSWOP');
+    const proj = loadProject(join(TMP2, 'proj'));
+    // the baseline is what the actual separated inks print as — white is not
+    // zero ink through SWOP
+    const { inks, w, h } = await separateCmykInks(proj, 'RSWOP');
+    const { bytes } = await renderProjectCmykJpeg(proj, 'RSWOP', 95);
+    const img = await loadImage(bytes);
+    const cv2 = createCanvas(img.width, img.height);
+    const ctx2 = cv2.getContext('2d');
+    ctx2.drawImage(img, 0, 0);
+    const d = ctx2.getImageData(0, 0, cv2.width, cv2.height).data;
+    assert(cv2.width === w && cv2.height === h, 'decode size');
+    let worst = 0, sum = 0, n = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4;
+        // what a reader shows: the naive CMYK→RGB every decoder applies
+        // (Skia/libjpeg) — the profile's own print color is the soft proof's
+        // job, not the JPEG's
+        for (let c = 0; c < 3; c++) {
+          const expected = Math.round((255 - inks[i + c]) * (255 - inks[i + 3]) / 255);
+          const err = Math.abs(d[i + c] - expected);
+          worst = Math.max(worst, err);
+          sum += err;
+          n++;
+        }
+      }
+    }
+    assert(worst < 20 && sum / n < 6, `jpeg roundtrip worst ${worst}, mean ${sum / n}`);
+    const pdf = (await renderProjectPdfCmyk(proj, 'RSWOP', 95)).bytes;
+    const text = pdf.subarray(0, 4096).toString('latin1');
+    assert(text.startsWith('%PDF-1.4'), 'PDF header');
+    assert(text.includes('/DeviceCMYK') && text.includes('/DCTDecode'), 'CMYK DCT image object');
+    assert(text.includes('/MediaBox[0 0 8 4]'), 'page at pixel size');
+    const jpegAt = pdf.indexOf(Buffer.from([0xff, 0xd8]));
+    assert(jpegAt > 0 && pdf.indexOf(Buffer.from('Adobe'), jpegAt) > 0, 'embedded Adobe JPEG');
+    rmSync(TMP2, { recursive: true, force: true });
+  });
+}
 process.exit(failed ? 1 : 0);

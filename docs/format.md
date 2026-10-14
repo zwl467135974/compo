@@ -303,12 +303,21 @@ and back on the way out (so paper shows as screen white in proofs).
 
 - `compo render <dir> --cmyk [profile]` — flattened over paper white, then
   separated to ink percentages and written as an uncompressed CMYK8 TIFF;
+- `compo render <dir> --cmyk-jpeg [profile] [--quality 1-100]` — the same
+  inks as an Adobe CMYK JPEG (APP14, transform 0; components inverted, 255
+  = no ink — the shape Photoshop/InDesign and every PDF reader take);
+- `compo render <dir> --pdf-cmyk [profile]` — a one-page print PDF holding
+  that JPEG as a DCTDecode DeviceCMYK image;
 - `compo probe <dir> --at x,y --cmyk [profile]` — each point additionally
   reports `{c, m, y, k}` ink percentages;
-- MCP `compo_render { format: "cmyk", cmykProfile? }`;
-- proofing lookups (33³ lattice: proof / gamut-warning / marked, out-of-
-  gamut = the roundtrip moves a channel more than 10 grays — the reference's
-  rule) are built by the engine for callers that show the print on screen.
+- MCP `compo_render { format: "cmyk" | "cmyk-jpeg" | "pdf" | "pdf-cmyk",
+  cmykProfile?, quality? }`;
+- the editor's export dialog offers the same CMYK TIFF/JPEG/PDF through
+  the installed profile of your choice, and its CMYK panel (校样颜色 /
+  溢色警告) soft-proofs the canvas live over the 33³ lattice: proof /
+  gamut-warning / marked, out-of-gamut = the roundtrip moves a channel more
+  than 10 grays (the reference's rule). Proofing is display-only — the
+  document's pixels never change.
 
 ### Limits
 

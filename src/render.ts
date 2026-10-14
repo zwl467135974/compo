@@ -134,12 +134,11 @@ export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> 
   return Buffer.from(writeHdr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
 }
 
-/** Renders flattened (over white) and separates to CMYK ink percentages
- *  through the profile — the print export (relative colorimetric). */
-export async function renderProjectCmyk(project: LoadedProject, profilePathOrName: string): Promise<{ bytes: Buffer; profile: string; inks: Uint8Array }> {
+/** Renders flattened (over white) and separates to ink bytes (4 per pixel,
+ *  0 = no ink) — the shared step of every CMYK export. */
+export async function separateCmykInks(project: LoadedProject, profilePathOrName: string): Promise<{ inks: Uint8Array; w: number; h: number; profile: string }> {
   const { loadCmykProfile } = await import('./cmyk-node.js');
   const { rgbToInks } = await import('./cmyk.js');
-  const { writeTiffCmyk } = await import('./tiff.js');
   const { name, profile } = loadCmykProfile(profilePathOrName);
   const canvas = await renderProjectCanvas(project);
   const w = canvas.width, h = canvas.height;
@@ -158,7 +157,31 @@ export async function renderProjectCmyk(project: LoadedProject, profilePathOrNam
     inks[i * 4 + 2] = Math.round(y * 2.55);
     inks[i * 4 + 3] = Math.round(k * 2.55);
   }
-  return { bytes: Buffer.from(writeTiffCmyk(inks, w, h)), profile: name, inks };
+  return { inks, w, h, profile: name };
+}
+
+/** Renders flattened (over white) and separates to CMYK ink percentages
+ *  through the profile — the print export (relative colorimetric). */
+export async function renderProjectCmyk(project: LoadedProject, profilePathOrName: string): Promise<{ bytes: Buffer; profile: string; inks: Uint8Array }> {
+  const { writeTiffCmyk } = await import('./tiff.js');
+  const { inks, w, h, profile } = await separateCmykInks(project, profilePathOrName);
+  return { bytes: Buffer.from(writeTiffCmyk(inks, w, h)), profile, inks };
+}
+
+/** The CMYK JPEG export: ink bytes through the Adobe CMYK encoder. */
+export async function renderProjectCmykJpeg(project: LoadedProject, profilePathOrName: string, quality = 90): Promise<{ bytes: Buffer; profile: string }> {
+  const { encodeCmykJpeg } = await import('./jpeg.js');
+  const { inks, w, h, profile } = await separateCmykInks(project, profilePathOrName);
+  return { bytes: Buffer.from(encodeCmykJpeg(inks, w, h, quality)), profile };
+}
+
+/** The print PDF: one page holding the separated image as a DCTDecode
+ *  DeviceCMYK JPEG, exactly the bytes `render --cmyk-jpeg` writes. */
+export async function renderProjectPdfCmyk(project: LoadedProject, profilePathOrName: string, quality = 90): Promise<{ bytes: Buffer; profile: string }> {
+  const { encodeCmykJpeg } = await import('./jpeg.js');
+  const { encodePdfDct } = await import('./pdf.js');
+  const { inks, w, h, profile } = await separateCmykInks(project, profilePathOrName);
+  return { bytes: Buffer.from(encodePdfDct(encodeCmykJpeg(inks, w, h, quality), w, h, true)), profile };
 }
 
 /** Renders and encodes as a one-page PDF (pixels → points, 72 dpi). */

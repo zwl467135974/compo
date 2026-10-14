@@ -354,12 +354,12 @@ PSD/PSB/RAW/HEIC/SVG；导出 PNG/JPEG/PDF（Compositor 另有 EXR 与
 **compo 反超的方面**：跨平台（Compositor 仅 macOS/AppKit）；
 agent-native 体系（manifest + ops + MCP + probe——对方没有等价物）；
 零依赖 PSB 读取器；位级等价闭环（浏览器↔CLI 0 差异作为常设门槛）。
-**Compositor 1.5.1 仍领先的**（2026-10-13 追赶之后）：原生 Metal 性能
-（它 2.6ms 的笔刷对照我们已记录的 CPU 中位 5.0ms——同量级，GPU 加速
-仍是开放差距）；测试厚度（613 对我们 150）；第三种斑点修复模式（近邻
-匹配）；画布上的 CMYK 软打样开关（我们的打样引擎与导出已在，编辑器
-开关需要打开 profile 的通路）与 CMYK JPEG/PDF 变体；mAB 类 ICC
-profile；Radiance 导出反而是我们领先（读写对它只读）；它的 Camera
+**Compositor 1.5.1 仍领先的**（2026-10-14 追赶之后）：只剩原生 Metal
+性能（它 2.6ms 的笔刷对照我们已记录的 CPU 中位 5.0ms——同量级，GPU
+加速仍是开放差距）——功能清单上已无其他：第三种斑点修复模式、画布
+CMYK 软打样、CMYK JPEG/PDF 变体、mAB 类 ICC profile 均于 2026-10-14
+落地（测试数量按代码实际需要保持，不刻意追数）。Radiance
+导出反而是我们领先（读写对它只读）；它的 Camera
 Raw 色彩深度已被同一套实测表追平——而且我们的落在可反复编辑的调整
 层里，它的滤镜提交即烘死。本地参考已刷新到 1.5.1（git clone 于
 D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
@@ -392,11 +392,13 @@ D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
    颜色——参考端唯一能在色彩深度上压我们的点，已关闭（分级轮用的是
    实测 blending 分块表 + 我们对插值的解读；该处的 PS 完全一致性未对
    照验证，见注）；
-4. ~~斑点修复画笔~~ **已于 2026-10-13 落地**（内容识别模式）：Shift+J
-   ——无需取样源；抬笔时笔划的 dab 区域经共享多尺度 PatchMatch 做内容
-   识别填充，按羽化覆盖度混回（笔画中有加深涂抹预览、单步撤销）。
-   仿制式修复（J）保留为第二模式；参考端的第三模式（近邻匹配）以后
-   可挂进同一笔画骨架；
+4. ~~斑点修复画笔~~ **已于 2026-10-13 落地，三模式齐全于 2026-10-14**：
+   Shift+J——无需取样源；抬笔时笔划的 dab 区域填充后按羽化覆盖度混回
+   （笔画中有加深涂抹预览、单步撤销）。模式：内容识别（共享多尺度
+   PatchMatch，四周无图可用时回退为平滑填充）、创建纹理（膜解平滑
+   填充 + 匹配四周细节的颗粒）、邻近匹配（环形最匹配的邻近补丁，±3px
+   精修）——HealPixels.c 的移植（editor/src/heal.ts）；模式选择挂在
+   选项栏。仿制式修复（J）保留为第四种基于图章的工具；
 5. ~~CMYK 独立立项~~ **引擎 + CLI 已于 2026-10-13 落地**：
    src/icc.ts 自读带 lut16Type（mft2）A2B/B2A 管线的 ICC v2 profile
    （多线性 CLUT、v2 的 16-bit Lab 编码）——不依赖系统色彩服务；
@@ -404,9 +406,16 @@ D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
    Windows 颜色目录（每台机器自带 SWOP）+ COMPO_CMYK_PROFILES 发现
    profile，并按参考的 10 灰阶溢色规则构建 33³ proof/warning/marked
    校样查表；导出为无压缩 CMYK8 TIFF（`render --cmyk`、MCP format
-   "cmyk"），probe 报油墨百分比（`--cmyk`）。**尚未完成：**编辑器画布
-   软打样开关（需要应用内打开 profile 的通路）、CMYK JPEG/PDF 变体、
-   mAB 类 profile。
+   "cmyk"），probe 报油墨百分比（`--cmyk`）。**已于 2026-10-14 补齐：**
+   编辑器画布软打样（CMYK 面板——校样颜色 / 溢色警告——走 33³ 表，
+   profile 经 Backend 通路加载：dev 路由与只读系统颜色目录的 Tauri
+   命令；活动笔画期间显示未打样视图，提交即恢复）、CMYK JPEG/PDF
+   （`render --cmyk-jpeg` / `--pdf-cmyk`、MCP 格式与导出对话框——
+   自研 baseline Adobe CMYK JPEG 编码器，APP14 transform 0，经 Skia
+   解码器逐字节验证）、mAB 类 ICC profile（src/icc.ts 读 v4
+   lutAToBType/lutBtoAType：curv/para/伽马/表曲线、3×4 矩阵、逐轴
+   网格 CLUT（1/2/4 字节）——纯类型数组读取，浏览器编辑器跑同一个
+   解析器）。
 6. ~~性能诚实化~~ **已于 2026-10-13 落地**：画笔基准已跑、数字已记录
    而不是许诺——4000×4000 / 800px 笔刷 / 120 次更新：CPU 每次指针更新
    中位 **5.0 ms**（p95 7.4 ms），抬笔提交 0.27 ms，对照参考公布的

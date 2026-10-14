@@ -93,21 +93,32 @@ server.tool(
     projectDir: z.string(),
     out: z.string().optional(),
     depth: z.union([z.literal(8), z.literal(16)]).default(8),
-    format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr'), z.literal('cmyk')]).default('png'),
+    format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr'), z.literal('cmyk'), z.literal('cmyk-jpeg'), z.literal('pdf'), z.literal('pdf-cmyk')]).default('png'),
+    quality: z.number().min(1).max(100).default(90),
     cmykProfile: z.string().optional(),
   },
-  async ({ projectDir, out, depth, format, cmykProfile }) => {
+  async ({ projectDir, out, depth, format, quality, cmykProfile }) => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'render';
-    if (format === 'cmyk') {
-      const { renderProjectCmyk } = await import('./render.js');
+    if (format === 'cmyk' || format === 'cmyk-jpeg' || format === 'pdf-cmyk') {
+      const { renderProjectCmyk, renderProjectCmykJpeg, renderProjectPdfCmyk } = await import('./render.js');
       const { listCmykProfiles } = await import('./cmyk-node.js');
       const which = cmykProfile ?? listCmykProfiles()[0]?.name;
       if (!which) return text('FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)');
-      const { bytes, profile } = await renderProjectCmyk(p, which);
-      const target = out ? resolve(out) : resolve(p.root, '..', `${name}-cmyk.tif`);
+      const { bytes, profile } = format === 'cmyk' ? await renderProjectCmyk(p, which)
+        : format === 'cmyk-jpeg' ? await renderProjectCmykJpeg(p, which, quality)
+        : await renderProjectPdfCmyk(p, which, quality);
+      const suffix = format === 'cmyk' ? '-cmyk.tif' : format === 'cmyk-jpeg' ? '-cmyk.jpg' : '-cmyk.pdf';
+      const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
       writeFileSync(target, bytes);
       return text(`${target} (${bytes.byteLength} bytes, profile: ${profile})`);
+    }
+    if (format === 'pdf') {
+      const { renderProjectPdf } = await import('./render.js');
+      const target = out ? resolve(out) : resolve(p.root, '..', `${name}.pdf`);
+      const bytes = await renderProjectPdf(p);
+      writeFileSync(target, bytes);
+      return text(`${target} (${bytes.byteLength} bytes)`);
     }
     const suffix = format === 'exr' ? '.exr' : format === 'hdr' ? '.hdr' : depth === 16 ? '-16.png' : '.png';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);

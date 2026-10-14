@@ -82,3 +82,28 @@ export async function encodePdf(
     { head: `<</Length ${content.length}>>`, stream: new Uint8Array([...content].map((c) => c.charCodeAt(0) & 0xff)) },
   ]);
 }
+
+/** Encodes an already-made JPEG as a one-page PDF (image fills the page).
+ *  CMYK JPEGs go in as DCTDecode DeviceCMYK — the print PDF; RGB JPEGs as
+ *  DeviceRGB, a much smaller lossy sibling of the Flate page. JPEG data
+ *  carries its own orientation, so no row flip happens here. */
+export function encodePdfDct(
+  jpeg: Uint8Array,
+  W: number,
+  H: number,
+  cmyk: boolean,
+): Uint8Array {
+  const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  return assemble([
+    { head: '<</Type/Catalog/Pages 2 0 R>>' },
+    { head: '<</Type/Pages/Kids[3 0 R]/Count 1>>' },
+    {
+      head: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</Im0 4 0 R>>>>/Contents 5 0 R>>`,
+    },
+    {
+      head: `<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/${cmyk ? 'DeviceCMYK' : 'DeviceRGB'}/BitsPerComponent 8/Filter/DCTDecode/Length ${jpeg.length}>>`,
+      stream: jpeg,
+    },
+    { head: `<</Length ${content.length}>>`, stream: new Uint8Array([...content].map((c) => c.charCodeAt(0) & 0xff)) },
+  ]);
+}
