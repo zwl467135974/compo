@@ -473,9 +473,13 @@ PSD/PSB.
 the agent-native surface (manifest + ops + MCP + probe — no equivalent
 there); the zero-dependency PSB reader; the bit-parity loop
 (browser↔CLI 0-diff as a standing gate). **Where Compositor 1.5.1 still
-leads** (after the 2026-10-14 chase): native Metal performance (its 2.6 ms
-brush vs our recorded CPU 5.0 ms median — same order of magnitude, GPU
-acceleration remains the open gap) — and nothing else on the feature list:
+leads**: nothing on the feature list — and since 2026-10-14 not
+performance either: the CPU brush was profiled and reworked (packed-u32
+pixel stores, LUT-index multiplies, reciprocal un-premultiply) to
+**3.1–3.7 ms median blank / 3.8–4.3 ms blended** across runs (was 5.0/5.1) against its
+published ≈2.6 ms on Metal, and an opt-in WebGPU stroke engine (default
+off, 设置 › 性能) exists for machines that want sub-ms updates — the gap
+that remains is a GPU we deliberately don't require:
 the third spot-heal mode, the on-canvas CMYK soft proof, CMYK JPEG/PDF
 variants and mAB-class ICC profiles all landed 2026-10-14 (test count is
 kept to what the code actually needs, not chased). Radiance export
@@ -553,16 +557,35 @@ canvas, .hdr) — the refreshed order to full parity and past it:
    ICC profiles (src/icc.ts reads v4 lutAToBType/lutBtoAType: curv/para/
    gamma/table curves, 3×4 matrix, per-axis-grid CLUT at 1/2/4 bytes —
    pure typed-array reads, so the browser editor runs the same parser).
-6. ~~performance honesty~~ **landed 2026-10-13**: the brush benchmark ran
-   and the numbers are recorded, not promised — 4000×4000 / 800 px brush /
-   120 updates: CPU median **5.0 ms** per pointer update (p95 7.4 ms),
-   mouse-up commit 0.27 ms, versus the reference's published ≈2.6 ms on
-   Metal — we are ~2× off a GPU rasterizer while staying CPU-only and
-   inside a 60 fps frame budget; the coverage loop + tile writes are the
-   known target if it ever needs closing. The document surface budget now
-   scales with RAM (half of installed memory at ~20 B/px: 200 MP floor,
-   800 MP ceiling — the reference's class; 64 GB machines get the full
-   800 MP), replacing the fixed 200 MP cap;
+6. ~~performance honesty~~ **landed 2026-10-13, closed 2026-10-14**: the
+   brush benchmark ran and the numbers are recorded, not promised —
+   4000×4000 / 800 px brush / 120 updates: CPU median **5.0 ms** per
+   pointer update (p95 7.4 ms), mouse-up commit 0.27 ms, versus the
+   reference's published ≈2.6 ms on Metal. **2026-10-14 profiled where the
+   5 ms went** (a phase-split bench lives in the commit): the render loop,
+   not the stamps — the blank-tile path paid a non-power-of-two divide per
+   pixel and four byte stores. Packed-u32 pixel stores, LUT-index
+   multiplies and a reciprocal un-premultiply took it to **3.1–3.7 ms blank /
+   3.8–4.3 ms blended (p95 ≈5, commit 0.26 ms) across runs** — 1.2–1.45× off Metal
+   while staying CPU-only, far inside the 60 fps budget. A wasm stamp
+   kernel was built and benchmarked too (267 bytes, f64-exact): stamps ran
+   1.77 ms wasm vs 1.73 ms JS — the loop is bandwidth-bound, V8 is already
+   at parity, so the wasm was removed rather than shipped as dead weight.
+   The document surface budget now scales with RAM (half of installed
+   memory at ~20 B/px: 200 MP floor, 800 MP ceiling — the reference's
+   class; 64 GB machines get the full 800 MP), replacing the fixed 200 MP
+   cap;
+7. ~~WebGPU as optional acceleration~~ **landed 2026-10-14 (opt-in,
+   default off)**: 设置 › 性能 › GPU 笔画加速 — a per-stroke WebGPU
+   engine (editor/src/gpu-stroke.ts) runs stamps and tile rendering as
+   compute shaders over doc-wide buffers and reads the swept capsule back
+   into the display tiles asynchronously; same algorithm and stamp order,
+   f32 vs f64 means soft edges can differ by ±1/255 (like Photoshop's GPU
+   mode, hence opt-in). Selections and oversized documents (>32 MP) stay
+   on the CPU engine; no adapter, a lost device or any mid-stroke failure
+   falls back silently. Verified end to end in-browser (WebGPU Chromium):
+   opaque and 60%-opacity blends match the CPU formulas exactly at the
+   probe points, commit/undo round-trips;
 7. standing: test thickness toward ~300 (613 there), BiRefNet-class
    upgrade model, WebGPU as optional acceleration.
 

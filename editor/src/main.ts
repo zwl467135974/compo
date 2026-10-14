@@ -34,6 +34,7 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
 }
 import { openCameraRaw } from './camera-raw.js';
 import { openGeometryDialog, openCmykProofDialog } from './dialogs.js';
+import { gpuPaintEnabled, setGpuPaintEnabled, warmGpu } from './gpu-stroke.js';
 import { detectUpright } from './upright.js';
 import { pngWithDpi } from '../../src/png-dpi.js';
 import { mlSubjectMask } from './ml-subject.js';
@@ -1230,6 +1231,38 @@ async function openExportDialog(): Promise<void> {
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
 }
 
+/** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the
+ *  CPU engine is the baseline everywhere; this only speeds live strokes on
+ *  machines with a working WebGPU stack. */
+function openPerformanceDialog(): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>性能</span><span class="dialog-actions"><button data-act="ok">关闭</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>GPU 笔画加速</span><input type="checkbox" id="perf-gpu"></label>
+      <p class="hint">实验性。开启后画笔/橡皮的实时笔画经 WebGPU 计算（默认关闭；无 GPU 或驱动异常时自动回退 CPU，笔画不受影响）。软边透明度与 CPU 路径可能有 ±1/255 的差异。</p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const input = box.querySelector('#perf-gpu') as HTMLInputElement;
+  input.checked = gpuPaintEnabled();
+  input.addEventListener('change', () => {
+    setGpuPaintEnabled(input.checked);
+    if (input.checked) {
+      void warmGpu().then((g) => {
+        if (!g) {
+          input.checked = false;
+          setGpuPaintEnabled(false);
+          (box.querySelector('.hint') as HTMLElement).textContent = '未检测到可用的 WebGPU——保持 CPU 路径。';
+        }
+      });
+    }
+  });
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
+}
+
 function paletteCommands(): PaletteCommand[] {
   const actions = wireActionsCache!;
   return [
@@ -1298,6 +1331,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
+    { label: '性能设置…', run: () => openPerformanceDialog() },
     { label: '主体选择', run: actions.subjectSelect },
     { label: '移除主体（内容感知填充）', run: () => {
       // pixel ops need a paintable target — fall back to the topmost image
@@ -1524,6 +1558,9 @@ async function boot(): Promise<void> {
   wireDropImport();
 
   // Camera Raw measured tables (Photoshop-exact slider colors): fetch +
+  // warm the GPU engine at startup when the user opted in (设置 › 性能)
+  if (gpuPaintEnabled()) void warmGpu();
+
   // gunzip + reconstruct once at startup; a document already using them
   // recomposes when the tables land
   void (async () => {

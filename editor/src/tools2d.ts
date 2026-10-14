@@ -7,6 +7,7 @@
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { Stroke } from '../../src/paint/stroke.js';
+import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
 import type { LayerShape } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
@@ -69,6 +70,8 @@ export interface PaintState {
 
 interface ActiveStroke {
   stroke: Stroke;
+  /** the opt-in WebGPU engine running this stroke instead (设置 › 性能) */
+  gpu: GpuStrokeEngine | null;
   layerId: string;
   store: RasterStore;
   display: Map<string, Uint8ClampedArray>;
@@ -165,12 +168,27 @@ export class PaintTools {
           selW = store.width;
         }
       }
+      const diameter = Math.max(1, this.state.size / Math.max(local.scale, 1e-6));
+      // the GPU engine takes plain brush/eraser strokes with no selection;
+      // everything else runs the CPU engine as always
+      const gpu = !isMask && !selMask && gpuPaintEnabled()
+        ? GpuStrokeEngine.tryCreate(store, { opacity: this.state.opacity, eraser: t === 'eraser', color }, diameter, this.state.hardness)
+        : null;
+      if (gpu) {
+        gpu.onTiles = (tiles) => this.gpuTilesLanded(tiles);
+        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
+        this.strokeIsMask = isMask;
+        this.smoothX = null;
+        this.smoothY = null;
+        gpu.lineTo(local.x, local.y, e.pressure > 0 ? e.pressure : 1);
+        return true;
+      }
       const stroke = new Stroke(
         store,
         { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW },
-        { diameter: Math.max(1, this.state.size / Math.max(local.scale, 1e-6)), hardness: this.state.hardness },
+        { diameter, hardness: this.state.hardness },
       );
-      this.stroke = { stroke, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
+      this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
@@ -257,7 +275,11 @@ export class PaintTools {
           lx = mapped.x;
           ly = mapped.y;
         }
-        this.applyStale(this.stroke.stroke.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1));
+        if (this.stroke.gpu) {
+          this.stroke.gpu.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1);
+        } else {
+          this.applyStale(this.stroke.stroke.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1));
+        }
       }
       return;
     }
@@ -346,7 +368,7 @@ export class PaintTools {
   }
 
   private applyStale(keys: string[]): void {
-    if (!this.stroke) return;
+    if (!this.stroke || this.stroke.gpu) return;
     const sub = this.stroke.stroke.lastSegmentBounds ?? undefined;
     for (const key of keys) {
       const [tx, ty] = key.split(',').map(Number);
@@ -356,15 +378,34 @@ export class PaintTools {
     this.doc.strokeTilesUpdated(this.stroke.layerId, keys, this.stroke.display, this.strokeIsMask ? 'mask' : 'pixels');
   }
 
+  /** GPU readbacks landing: the display tiles arrive a beat after the
+   *  pointer update that rendered them. */
+  private gpuTilesLanded(tiles: Array<{ key: string; tile: Uint8ClampedArray }>): void {
+    if (!this.stroke?.gpu) return;
+    for (const { key, tile } of tiles) this.stroke.display.set(key, tile);
+    this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
+  }
+
   private finishStroke(label: string): void {
     if (!this.stroke) return;
-    const { stroke, layerId } = this.stroke;
-    const { before, after, keys } = stroke.commit();
+    const active = this.stroke;
     const wasMask = this.strokeIsMask;
     this.stroke = null;
-    this.doc.endStrokeVisual(layerId, wasMask ? 'mask' : 'pixels');
+    if (active.gpu) {
+      const gpu = active.gpu;
+      gpu.onTiles = null;
+      void gpu.settle().then(() => {
+        const { before, after, keys } = gpu.commit();
+        this.doc.endStrokeVisual(active.layerId, 'pixels');
+        if (keys.length === 0) return;
+        this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
+      });
+      return;
+    }
+    const { before, after, keys } = active.stroke.commit();
+    this.doc.endStrokeVisual(active.layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
-    this.doc.pushPaintHistory(layerId, label, before, after, keys, wasMask);
+    this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask);
   }
 
   /** Last eyedropper sample — the overlay draws a color ring here (PS habit). */
@@ -878,7 +919,7 @@ export class PaintTools {
     const gray: [number, number, number] = [luma, luma, luma];
     const stroke = new Stroke(store, { opacity: 1, eraser: false, color: gray, selection: null }, { diameter, hardness: 0.8 });
     const display = new Map<string, Uint8ClampedArray>();
-    this.stroke = { stroke, layerId, store, display, local: false, scale: 1 };
+    this.stroke = { stroke, gpu: null, layerId, store, display, local: false, scale: 1 };
     this.strokeIsMask = true;
     let last: string[] = [];
     pts.forEach(([x, y], i) => {
