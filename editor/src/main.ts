@@ -33,7 +33,8 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 import { openCameraRaw } from './camera-raw.js';
-import { openGeometryDialog, openCmykProofDialog } from './dialogs.js';
+import { openGeometryDialog, openCmykProofDialog, makeScrubbable } from './dialogs.js';
+import { showContextMenu, closeContextMenu, type MenuItem } from './context-menu.js';
 import { gpuPaintEnabled, setGpuPaintEnabled, warmGpu } from './gpu-stroke.js';
 import { detectUpright } from './upright.js';
 import { pngWithDpi } from '../../src/png-dpi.js';
@@ -73,6 +74,7 @@ const paintState: PaintState = {
   featherRadius: 4,
   shapeFill: true,
   smoothing: 0.5,
+  selectionMode: 0,
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -139,6 +141,7 @@ function setToolUI(tool: string): void {
   ($('opt-brush') as HTMLElement).hidden = !(tool === 'brush' || tool === 'eraser');
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
+  ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
 }
 
@@ -203,7 +206,7 @@ function wireCanvas(): void {
       }
       return;
     }
-    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line'];
+    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
       if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp') viewport.draw();
@@ -386,6 +389,29 @@ function drawOverlays(): void {
       }
     }
 
+    // the crop tool's committed rect: darkened outside, rule-of-thirds
+    // guides inside, Enter/Esc affordance (PS crop)
+    if (paint.cropRect && W && H) {
+      const c = paint.cropRect;
+      const a = viewport.toScreen(c.x, c.y);
+      const b = viewport.toScreen(c.x + c.w, c.y + c.h);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.beginPath();
+      ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.rect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.fill('evenodd');
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      for (let i = 1; i < 3; i++) {
+        const gx = a.x + ((b.x - a.x) * i) / 3;
+        const gy = a.y + ((b.y - a.y) * i) / 3;
+        ctx.beginPath(); ctx.moveTo(gx, a.y); ctx.lineTo(gx, b.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(a.x, gy); ctx.lineTo(b.x, gy); ctx.stroke();
+      }
+    }
+
     // soft proof badge (the reference's ProofBadge): what the view proofs
     if (doc.proof && W && H) {
       const label = `${doc.proof.proofsColors ? 'CMYK 校样' : '溢色警告'} · ${doc.proof.name}`;
@@ -453,9 +479,23 @@ function wireActions(): ShortcutActions {
       setToolUI(tool);
     },
     brushSizeStep: (factor) => {
-      paintState.size = Math.max(1, Math.min(800, Math.round(paintState.size * factor)));
+      // PS's preset ladder: brackets step through familiar sizes, not raw
+      // multiples — 40 goes to 45, not 63
+      const ladder = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 120, 140, 160, 180, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800];
+      let next: number;
+      if (factor > 1) {
+        next = ladder.find((v) => v > paintState.size) ?? Math.min(800, Math.round(paintState.size * 1.25));
+      } else {
+        next = [...ladder].reverse().find((v) => v < paintState.size) ?? Math.max(1, Math.round(paintState.size * 0.8));
+      }
+      paintState.size = next;
       ($('opt-size') as HTMLInputElement).value = String(paintState.size);
       $('opt-size-v').textContent = String(paintState.size);
+    },
+    brushHardnessStep: (delta) => {
+      paintState.hardness = Math.max(0, Math.min(1, Math.round((paintState.hardness + delta) * 20) / 20));
+      ($('opt-hardness') as HTMLInputElement).value = String(Math.round(paintState.hardness * 100));
+      $('opt-hardness-v').textContent = `${Math.round(paintState.hardness * 100)}%`;
     },
     swapColors: () => {
       [paintState.fg, paintState.bg] = [paintState.bg, paintState.fg];
@@ -594,6 +634,29 @@ function wireActions(): ShortcutActions {
     },
     rotateViewReset: () => viewport.resetRotation(),
     closeActiveTab: () => { if (activeTabDir) void closeTab(activeTabDir); },
+    newDoc: () => void openNewDocDialog(),
+    clearPixels: () => {
+      if (selection?.active) {
+        paint.clearSelection();
+        renderChrome();
+      } else {
+        status.history.textContent = 'Delete：先建立选区（清除选区内像素）';
+      }
+    },
+    openSettings: () => openSettingsHub(),
+    toggleZen: () => {
+      document.getElementById('app')!.classList.toggle('zen');
+      document.getElementById('app')!.classList.remove('zen-right');
+      viewport.draw();
+    },
+    cycleScreenMode: () => cycleScreenMode(),
+    setSelectionMode: (mode) => {
+      paintState.selectionMode = mode;
+      syncSelmodeButtons();
+    },
+    get selectionMode() {
+      return paintState.selectionMode;
+    },
     get activeTool() {
       return paint.tool;
     },
@@ -1231,6 +1294,296 @@ async function openExportDialog(): Promise<void> {
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
 }
 
+/** Digit→opacity input state (PS: type 5 then 5 again within a second = 55). */
+const digitState = { buffer: '', ts: 0 };
+
+/** PS screen modes on F: standard → panels hidden → panels hidden + full
+ *  screen → back to standard. */
+let screenMode = 0;
+function cycleScreenMode(): void {
+  screenMode = (screenMode + 1) % 3;
+  const app = document.getElementById('app')!;
+  app.classList.toggle('zen', screenMode >= 1);
+  if (screenMode === 2) void document.documentElement.requestFullscreen?.().catch(() => { /* denied: stay two-state */ });
+  else if (document.fullscreenElement) void document.exitFullscreen?.();
+  viewport.draw();
+}
+
+function syncSelmodeButtons(): void {
+  const ids = ['sel-new', 'sel-add', 'sel-sub', 'sel-xor'];
+  ids.forEach((id, i) => {
+    document.getElementById(id)?.classList.toggle('active', paintState.selectionMode === i);
+  });
+}
+
+/** 设置 (Ctrl+K, PS's preferences slot): the hub for the editor's settings. */
+function openSettingsHub(): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>设置</span><span class="dialog-actions"><button data-act="ok">关闭</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>快捷键</span><button data-act="keys">自定义…</button></label>
+      <label class="dlg-row"><span>性能</span><button data-act="perf">GPU 笔画加速等…</button></label>
+      <label class="dlg-row"><span>命令面板</span><button data-act="pal">打开 (Ctrl+Shift+P)</button></label>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  box.querySelector('[data-act="keys"]')!.addEventListener('click', () => { wrap.remove(); openKeymapDialog(); });
+  box.querySelector('[data-act="perf"]')!.addEventListener('click', () => { wrap.remove(); openPerformanceDialog(); });
+  box.querySelector('[data-act="pal"]')!.addEventListener('click', () => { wrap.remove(); palette.open(); });
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => wrap.remove());
+}
+
+/** 文件 › 新建 (Ctrl+N): blank document at a chosen folder (Tauri) or a
+ *  repo-local scratch folder in browser dev. */
+function openNewDocDialog(): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>新建文档</span><span class="dialog-actions"><button data-act="ok">创建</button><button data-act="cancel">取消</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>宽度</span><input id="nd-w" type="number" min="1" max="30000" value="1920"></label>
+      <label class="dlg-row"><span>高度</span><input id="nd-h" type="number" min="1" max="30000" value="1080"></label>
+      <label class="dlg-row"><span>背景</span><select id="nd-bg"><option value="transparent">透明</option><option value="white">白色</option></select></label>
+      <p class="hint">浏览器开发模式将创建到仓库 scratch/ 目录。</p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => void (async () => {
+    const W = Math.max(1, Math.min(30000, Number(($('#nd-w') as HTMLInputElement).value) || 1920));
+    const H = Math.max(1, Math.min(30000, Number(($('#nd-h') as HTMLInputElement).value) || 1080));
+    const white = ($('#nd-bg') as HTMLSelectElement).value === 'white';
+    const manifest = { format: 'compo-project', version: 5, canvas: { width: W, height: H }, layers: [] as unknown[] };
+    let dst: string | null = await backend.pickSaveDir();
+    if (!dst) dst = `scratch/untitled-${Date.now()}`;
+    const files: Record<string, string> = {};
+    if (white) {
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const cx = cv.getContext('2d')!;
+      cx.fillStyle = '#fff';
+      cx.fillRect(0, 0, W, H);
+      files['images/background.png'] = cv.toDataURL('image/png');
+      (manifest.layers as Array<Record<string, unknown>>).push({ id: 'background', kind: 'image', imageFile: 'images/background.png' });
+    }
+    await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), files);
+    wrap.remove();
+    await openProject(dst).catch(showError);
+  })());
+}
+
+/** PS-style menu bar: every entry is an existing action; keys shown match
+ *  the remappable keymap. */
+function buildMenuBar(): void {
+  const bar = $('menubar');
+  const actions = wireActionsCache!;
+  const hintOf = (id: string): string => {
+    const key = keymap.binding(id)?.key ?? '';
+    if (!key) return '';
+    // single letters display uppercase, PS menu style (Ctrl+N)
+    const parts = key.split('+').map((part, i) => i === key.split('+').length - 1 && part.length === 1 ? part.toUpperCase() : part);
+    return parts.map((part) => part.replace('ctrl', 'Ctrl').replace('shift', 'Shift').replace('alt', 'Alt')).join('+');
+  };
+  type Entry = [string, (() => void) | undefined, string?];
+  const menus: Array<{ title: string; items: Entry[] }> = [
+    { title: '文件', items: [
+      ['新建…', () => void openNewDocDialog(), 'newDoc'],
+      ['打开…', () => void actions.open(), 'open'],
+      ['保存', () => void actions.save(), 'save'],
+      ['另存为…', () => void actions.saveAs(), 'saveAs'],
+      ['sep', undefined],
+      ['导入图像…', () => void importFiles(), undefined],
+      ['导出…', () => void openExportDialog(), undefined],
+    ] },
+    { title: '编辑', items: [
+      ['撤销', () => actions.undo(), 'undo'],
+      ['重做', () => actions.redo(), 'redo'],
+      ['sep', undefined],
+      ['填充前景色', () => actions.fillFg(), undefined],
+      ['填充背景色', () => actions.fillBg(), undefined],
+      ['清除（选区）', () => actions.clearPixels(), 'clearPixels'],
+      ['sep', undefined],
+      ['自由变换', () => actions.enterTransform(), 'transform'],
+      ['像素反相', () => actions.invertPixels(), 'invertPixels'],
+    ] },
+    { title: '图像', items: [
+      ['图像大小…', () => actions.openImageSize(), undefined],
+      ['画布大小…', () => actions.openCanvasSize(), undefined],
+      ['裁剪到选区', () => actions.cropToSelection(), undefined],
+      ['裁掉透明边', () => actions.trimCanvas(), undefined],
+      ['sep', undefined],
+      ['水平翻转画布', () => actions.flipCanvasH(), undefined],
+      ['垂直翻转画布', () => actions.flipCanvasV(), undefined],
+    ] },
+    { title: '图层', items: [
+      ['新建图层', () => void actions.addEmptyLayer(), 'addLayer'],
+      ['复制图层', () => actions.duplicate(), 'duplicate'],
+      ['删除图层', () => actions.deleteLayer(), undefined],
+      ['sep', undefined],
+      ['成组', () => actions.groupLayers(), 'groupLayers'],
+      ['解组', () => actions.ungroupLayer(), undefined],
+      ['合并向下', () => actions.mergeDown(), 'mergeDown'],
+    ] },
+    { title: '选择', items: [
+      ['全选', () => actions.selectAll(), 'selectAll'],
+      ['取消选择', () => actions.deselect(), 'deselect'],
+      ['反选', () => actions.invertSelection(), 'invertSelection'],
+      ['sep', undefined],
+      ['羽化 4px', () => actions.featherSelection(), undefined],
+      ['扩展 4px', () => actions.expandSelection(4), undefined],
+      ['收缩 4px', () => actions.contractSelection(4), undefined],
+      ['sep', undefined],
+      ['选择主体', () => actions.subjectSelect(), undefined],
+    ] },
+    { title: '视图', items: [
+      ['放大', () => actions.zoomStep(1.25), 'zoomIn'],
+      ['缩小', () => actions.zoomStep(0.8), 'zoomOut'],
+      ['适配画布', () => actions.fit(), 'fit'],
+      ['实际像素', () => actions.zoom100(), 'zoom100'],
+      ['sep', undefined],
+      ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined],
+    ] },
+    { title: '设置', items: [
+      ['快捷键…', () => openKeymapDialog(), 'settings'],
+      ['性能（GPU 加速）…', () => openPerformanceDialog(), undefined],
+      ['命令面板', () => palette.open(), 'palette'],
+    ] },
+  ];
+  let openDrop: HTMLDivElement | null = null;
+  const closeDrop = (): void => { openDrop?.remove(); openDrop = null; bar.querySelectorAll('.menu-title').forEach((t) => t.classList.remove('open')); };
+  const openMenu = (title: HTMLElement, menu: { title: string; items: Entry[] }): void => {
+    closeDrop();
+    closeContextMenu();
+    const drop = document.createElement('div');
+    drop.className = 'menu-drop';
+    for (const [label, run, id] of menu.items) {
+      if (label === 'sep') {
+        const sep = document.createElement('div');
+        sep.className = 'ctx-sep';
+        drop.append(sep);
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.className = 'ctx-item';
+      const name = document.createElement('span');
+      name.textContent = label;
+      btn.append(name);
+      const hint = id ? hintOf(id) : '';
+      if (hint) {
+        const h = document.createElement('span');
+        h.className = 'ctx-hint';
+        h.textContent = hint;
+        btn.append(h);
+      }
+      btn.addEventListener('click', () => { closeDrop(); run?.(); });
+      drop.append(btn);
+    }
+    document.body.append(drop);
+    const r = title.getBoundingClientRect();
+    drop.style.left = `${r.left}px`;
+    drop.style.top = `${r.bottom}px`;
+    title.classList.add('open');
+    openDrop = drop;
+  };
+  for (const menu of menus) {
+    const title = document.createElement('span');
+    title.className = 'menu-title';
+    title.textContent = menu.title;
+    title.addEventListener('click', () => {
+      if (openDrop && title.classList.contains('open')) closeDrop();
+      else openMenu(title, menu);
+    });
+    title.addEventListener('pointerenter', () => {
+      if (openDrop && !title.classList.contains('open')) openMenu(title, menu);
+    });
+    bar.append(title);
+  }
+  window.addEventListener('pointerdown', (e) => {
+    if (openDrop && !openDrop.contains(e.target as Node) && !bar.contains(e.target as Node)) closeDrop();
+  }, { capture: true });
+}
+
+/** Canvas right-click (PS habit): selection/fill ops plus layer picking. */
+function wireCanvasContextMenu(): void {
+  const canvas = $('viewport') as HTMLCanvasElement;
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const actions = wireActionsCache!;
+    const p = viewport.toDoc(e.offsetX, e.offsetY);
+    const items: MenuItem[] = [];
+    if (doc.activeLayer()) {
+      items.push(
+        { label: '填充前景色', hint: 'Alt+Backspace', run: actions.fillFg },
+        { label: '填充背景色', hint: 'Ctrl+Delete', run: actions.fillBg },
+      );
+      if (selection?.active) items.push({ label: '清除选区像素', hint: 'Delete', run: () => actions.clearPixels() });
+      items.push({ label: '', sep: true });
+    }
+    if (selection?.active) {
+      items.push(
+        { label: '取消选择', hint: 'Ctrl+D', run: actions.deselect },
+        { label: '反选', hint: 'Ctrl+Shift+I', run: actions.invertSelection },
+      );
+    } else {
+      items.push(
+        { label: '全选', hint: 'Ctrl+A', run: actions.selectAll },
+        { label: '选择主体', run: actions.subjectSelect },
+      );
+    }
+    items.push({ label: '', sep: true });
+    items.push({ label: '选择此处的图层', run: () => actions.objectSelectAt(p.x, p.y) });
+    items.push({ label: '剪贴到下层', run: () => document.getElementById('btn-clip')!.click() });
+    showContextMenu(e.clientX, e.clientY, items);
+  });
+}
+
+/** Options-bar numeric fields: scrub the slider (PS) or double-click the
+ *  value to type an exact number. */
+function wireScrubbableOptions(): void {
+  const specs: Array<[string, string, number, number, number, (v: number) => void]> = [
+    ['opt-size', 'opt-size-v', 1, 1, 800, (v) => { paintState.size = v; }],
+    ['opt-hardness', 'opt-hardness-v', 1, 0, 100, (v) => { paintState.hardness = v / 100; }],
+    ['opt-opacity', 'opt-opacity-v', 1, 1, 100, (v) => { paintState.opacity = v / 100; }],
+    ['opt-smoothing', 'opt-smoothing-v', 1, 0, 100, (v) => { paintState.smoothing = v / 100; }],
+  ];
+  for (const [inputId, valueId, step, min, max, apply] of specs) {
+    const input = document.getElementById(inputId) as HTMLInputElement | null;
+    const value = document.getElementById(valueId);
+    if (!input || !value) continue;
+    makeScrubbable(input);
+    value.addEventListener('dblclick', () => {
+      const edit = document.createElement('input');
+      edit.type = 'number';
+      edit.min = String(min);
+      edit.max = String(max);
+      edit.value = input.value;
+      edit.style.width = '56px';
+      value.replaceWith(edit);
+      edit.focus();
+      edit.select();
+      let done = false; // Enter commits, then blur fires again — once only
+      const commit = (): void => {
+        if (done) return;
+        done = true;
+        const v = Math.max(min, Math.min(max, Number(edit.value) || min));
+        input.value = String(v);
+        apply(v);
+        edit.replaceWith(value);
+      };
+      edit.addEventListener('blur', commit);
+      edit.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') commit();
+        if (ev.key === 'Escape') edit.replaceWith(value);
+        ev.stopPropagation();
+      });
+    });
+  }
+}
+
 /** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the
  *  CPU engine is the baseline everywhere; this only speeds live strokes on
  *  machines with a working WebGPU stack. */
@@ -1494,6 +1847,7 @@ async function boot(): Promise<void> {
       },
       groupLayers: () => groupSelectedLayers(),
       ungroupLayer: () => ungroupSelectedLayer(),
+      mergeDown: () => wireActionsCache!.mergeDown(),
       toggleClip: () => {
         const active = doc.activeLayer();
         if (!active || active.kind !== 'image' || active.isGroup) return;
@@ -1658,8 +2012,38 @@ async function boot(): Promise<void> {
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);
         case 'brushBigger': return (actionsRef!.brushSizeStep(1.25), true);
+        case 'brushSofter': return (wireActionsCache!.brushHardnessStep(-0.05), true);
+        case 'brushHarder': return (wireActionsCache!.brushHardnessStep(0.05), true);
+        case 'toolEyedropper': return (actionsRef!.setPixelTool('eyedropper'), true);
+        case 'toolHand': return (actionsRef!.setPixelTool('hand'), true);
+        case 'toolZoom': return (actionsRef!.setPixelTool('zoom'), true);
+        case 'toolCrop': return (actionsRef!.setPixelTool('crop'), true);
+        case 'palette': return (palette.open(), true);
+        case 'settings': return (openSettingsHub(), true);
+        case 'newDoc': return (void openNewDocDialog(), true);
+        case 'clearPixels': return (wireActionsCache!.clearPixels(), true);
         case 'zoomIn': return (actionsRef!.zoomStep(1.25), true);
         case 'zoomOut': return (actionsRef!.zoomStep(0.8), true);
+        case 'save': return (e.preventDefault(), void a.save(), true);
+        case 'saveAs': return (e.preventDefault(), void a.saveAs(), true);
+        case 'undo': return (a.undo(), true);
+        case 'redo': return (a.redo(), true);
+        case 'duplicate': return (a.duplicate(), true);
+        case 'deleteLayer': return (a.deleteLayer(), true);
+        case 'transform': return (a.enterTransform(), true);
+        case 'fit': return (a.fit(), true);
+        case 'zoom100': return (a.zoom100(), true);
+        case 'selectAll': return (a.selectAll(), true);
+        case 'deselect': return (a.deselect(), true);
+        case 'invertSelection': return (a.invertSelection(), true);
+        case 'addLayer': return (void a.addEmptyLayer(), true);
+        case 'copyMerged': return (e.preventDefault(), void a.copyMerged(), true);
+        case 'mergeDown': return (a.mergeDown(), true);
+        case 'groupLayers': return (a.groupLayers(), true);
+        case 'ungroupLayers': return (a.ungroupLayer(), true);
+        case 'invertPixels': return (a.invertPixels(), true);
+        case 'autoLevels': return (a.autoLevels(), true);
+        case 'directFilter': return (a.openDirectFilter(), true);
         default: return false;
       }
     })();
@@ -1667,12 +2051,51 @@ async function boot(): Promise<void> {
   });
   window.addEventListener('keydown', (e) => {
     if (isTypingTargetEvent(e)) return;
-    if (e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey)) {
+    // PS: digits set the paint tools' opacity (5 = 50%, two digits = exact)
+    if (/^[0-9]$/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey
+      && ['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'blur', 'smudge'].includes(paint.tool)) {
       e.preventDefault();
-      palette.open();
+      const now = performance.now();
+      if (now - digitState.ts > 1000) digitState.buffer = '';
+      digitState.ts = now;
+      // PS: the first digit stands for tens (5 = 50%), a second digit
+      // within a second refines it (5 then 5 = 55%), 0 = 100%
+      let value: number;
+      if (digitState.buffer === '') value = e.key === '0' ? 100 : Number(e.key) * 10;
+      else {
+        value = Number(digitState.buffer + e.key);
+        if (value > 100) value = e.key === '0' ? 100 : Number(e.key) * 10; // restart
+      }
+      digitState.buffer = value > 9 ? digitState.buffer + e.key : e.key;
+      paintState.opacity = Math.max(0.01, Math.min(1, value / 100));
+      ($('opt-opacity') as HTMLInputElement).value = String(Math.round(paintState.opacity * 100));
+      $('opt-opacity-v').textContent = `${Math.round(paintState.opacity * 100)}%`;
+      return;
+    }
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
+      // PS: Tab hides all chrome, Shift+Tab only the right panels
+      e.preventDefault();
+      const app = document.getElementById('app')!;
+      if (e.shiftKey) app.classList.toggle('zen-right');
+      else app.classList.toggle('zen');
+      app.classList.remove(e.shiftKey ? 'zen' : 'zen-right');
+      viewport.draw();
+      return;
     }
     if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.altKey && !paint.painting) {
-      toggleFullscreen();
+      e.preventDefault();
+      cycleScreenMode();
+      return;
+    }
+    if (paint.tool === 'crop') {
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        if (e.key === 'Escape') paint.cancelCrop();
+        else paint.applyCrop();
+        selection?.none();
+        renderChrome();
+        return;
+      }
     }
   });
 
@@ -1692,6 +2115,16 @@ async function boot(): Promise<void> {
 
   startExternalWatch();
   restoreTabs();
+  buildMenuBar();
+  wireCanvasContextMenu();
+  wireScrubbableOptions();
+  for (const [id, mode] of [['sel-new', 0], ['sel-add', 1], ['sel-sub', 2], ['sel-xor', 3]] as const) {
+    document.getElementById(id)?.addEventListener('click', () => {
+      paintState.selectionMode = mode;
+      syncSelmodeButtons();
+    });
+  }
+  syncSelmodeButtons();
   try {
     const g = JSON.parse(localStorage.getItem('compo.grid') ?? 'null') as { on?: boolean; spacing?: number } | null;
     if (g?.spacing) viewport.gridSpacing = Math.max(2, Math.min(1024, Math.round(g.spacing)));

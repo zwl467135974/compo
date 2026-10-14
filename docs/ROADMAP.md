@@ -593,6 +593,24 @@ GPU stays demand-gated as optional acceleration — the CPU baseline is the
 hard floor; ML is green-lit and bundled (u2netp, see gap #3's decision
 note).
 
+## 2026-10-14 UI parity pass (vs Photoshop usage habits)
+
+With feature parity closed, the editor was audited against Photoshop
+muscle memory (layout ✓ five-region, tool letters ✓, colors/navigation/
+undo/selections already PS-shaped). The landmines and gaps found were all
+fixed, browser-verified per item: Delete clears selection pixels instead
+of deleting layers; a menu bar (文件…设置) now maps every existing action
+into PS menu paths; right-click menus exist on canvas and layers; Ctrl+N
+is a new document (layers: Ctrl+Shift+N), Ctrl+K the settings hub and the
+command palette moved to Ctrl+Shift+P; digit keys set opacity; marquee
+Shift/Alt do constrain/center with four options-bar boolean buttons
+(intersect included); Tab/F screen modes; the PS preset ladder on [ ] plus
+Shift+[ ] hardness; option fields scrub and accept typed values; the
+toolbar gains the eyedropper/hand/zoom/crop PS slots; Alt+click on a layer
+row toggles clipping. The dispatcher was also consolidated: the hardcoded
+shortcut layer shrank to what the remappable keymap cannot express, so
+rebinding keys in 设置 › 快捷键 now actually takes effect for every action.
+
 ## Scale, honestly
 
 Compositor is ~200 Swift files and ~100 test suites of native code. All six

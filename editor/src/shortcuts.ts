@@ -55,6 +55,14 @@ export interface ShortcutActions {
   openDirectFilter(): void;
   rotateViewReset(): void;
   closeActiveTab(): void;
+  newDoc(): void;
+  clearPixels(): void;
+  openSettings(): void;
+  toggleZen(): void;
+  cycleScreenMode(): void;
+  brushHardnessStep(delta: number): void;
+  setSelectionMode(mode: number): void;
+  get selectionMode(): number;
   get activeTool(): string;
 }
 
@@ -100,26 +108,7 @@ export function wireShortcuts(
       return;
     }
 
-    if (ctrl && e.key.toLowerCase() === 'o') { e.preventDefault(); actions.open(); return; }
-    if (ctrl && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      if (e.shiftKey) void actions.saveAs();
-      else void actions.save();
-      return;
-    }
-    if (ctrl && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      if (e.shiftKey) actions.redo();
-      else actions.undo();
-      return;
-    }
-    if (ctrl && e.key.toLowerCase() === 'y') { e.preventDefault(); actions.redo(); return; }
-    if (ctrl && e.key.toLowerCase() === 'j') { e.preventDefault(); actions.duplicate(); return; }
-    if (ctrl && e.key.toLowerCase() === 't') { e.preventDefault(); actions.enterTransform(); return; }
-    if (ctrl && e.key === '0') { e.preventDefault(); actions.fit(); return; }
-    if (ctrl && e.key === '1') { e.preventDefault(); actions.zoom100(); return; }
-    if (ctrl && (e.key === '=' || e.key === '+')) { e.preventDefault(); actions.zoomStep(1.25); return; }
-    if (ctrl && e.key === '-') { e.preventDefault(); actions.zoomStep(0.8); return; }
+    if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
     if (tools.transforming) {
       if (e.key === 'Enter') { e.preventDefault(); actions.commitTransform(); return; }
@@ -129,7 +118,7 @@ export function wireShortcuts(
         e.preventDefault();
         if (e.altKey) actions.fillFg();
         else if (e.ctrlKey) actions.fillBg();
-        else actions.deleteLayer();
+        else actions.clearPixels(); // PS: clear selection pixels, never the layer
         return;
       }
       if (e.key === 'Escape') {
@@ -140,45 +129,13 @@ export function wireShortcuts(
       }
     }
 
-    if (ctrl && e.key.toLowerCase() === 'a') { e.preventDefault(); actions.selectAll(); return; }
-    if (ctrl && e.key.toLowerCase() === 'd') { e.preventDefault(); actions.deselect(); return; }
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertSelection(); return; }
-    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'i') { e.preventDefault(); actions.invertPixels(); return; } // PS: Ctrl+I inverts pixels
-    if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); actions.addEmptyLayer(); return; }
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); void actions.copyMerged(); return; }
-    if (ctrl && e.key.toLowerCase() === 'e') { e.preventDefault(); actions.mergeDown(); return; }
-    if (ctrl && !e.shiftKey && e.key.toLowerCase() === 'g') { e.preventDefault(); actions.groupLayers(); return; } // PS: Ctrl+G
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'g') { e.preventDefault(); actions.ungroupLayer(); return; } // PS: Ctrl+Shift+G
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); actions.autoLevels(); return; } // PS: Ctrl+Shift+L
-    if (ctrl && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); actions.openDirectFilter(); return; }
+    // everything else lives in the remappable keymap (main.ts's dispatcher
+    // runs after this handler); only modifier-chord behaviors keymap can't
+    // express stay here
     if (e.altKey && e.shiftKey && BLEND_KEYS[e.code]) {
       e.preventDefault();
       actions.setBlendMode(BLEND_KEYS[e.code]);
       return;
-    }
-    if (ctrl && e.key.toLowerCase() === 'w') { e.preventDefault(); actions.closeActiveTab(); return; } // PS/browser habit
-    if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
-
-    if (!ctrl && !e.altKey) {
-      switch (e.key.toLowerCase()) {
-        case 'v': actions.setMoveTool(); return;
-        case 'b': actions.setPixelTool('brush'); return;
-        case 'e': actions.setPixelTool('eraser'); return;
-        case 'm': actions.setPixelTool(e.shiftKey ? 'ellipse-marquee' : 'marquee'); return;
-        case 'l': actions.setPixelTool(e.shiftKey ? 'poly-lasso' : 'lasso'); return;
-        case 'w': actions.setPixelTool('wand'); return;
-        case 'g': actions.setPixelTool('gradient'); return;
-        case 'u': actions.setPixelTool(e.shiftKey ? 'shape-roundrect' : 'shape-rect'); return;
-        case 't': actions.setPixelTool('type'); return;
-        case 's': actions.setPixelTool('clone'); return;
-        case 'j': actions.setPixelTool('heal'); return;
-        case 'r': actions.setPixelTool('rotate-view'); return; // PS Rotate View
-        case '[': actions.brushSizeStep(1 / 1.25); return;
-        case ']': actions.brushSizeStep(1.25); return;
-        case 'd': actions.defaultColors(); return;
-        case 'x': actions.swapColors(); return;
-        default: return;
-      }
     }
   });
 

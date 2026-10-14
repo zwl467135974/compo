@@ -4,12 +4,14 @@
  * reorder, opacity/blend for the active layer.
  */
 import { BLEND_MODES } from '../../src/types.js';
+import { showContextMenu } from './context-menu.js';
 import type { DocumentModel } from './document.js';
 
 export interface PanelActions {
   addAdjustment(kind: string): void;
   groupLayers(): void;
   ungroupLayer(): void;
+  mergeDown(): void;
   toggleClip(): void;
   openEffects(): void;
   openAdjustment(layerId: string): void;
@@ -176,6 +178,15 @@ export class LayersPanel {
 
       row.addEventListener('click', (e) => {
         const doc = this.doc;
+        // PS: Alt+click between two layers toggles the clipping mask — here
+        // Alt+click on a row toggles its clip to the layer below
+        if (e.altKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          doc.activeLayerId = layer.id;
+          this.actions.toggleClip();
+          return;
+        }
         if (e.ctrlKey || e.metaKey) {
           // PS Ctrl-click: toggle membership; the active layer is already
           // "selected" conceptually, so it joins the set before toggling
@@ -199,6 +210,24 @@ export class LayersPanel {
           doc.activeLayerId = layer.id;
         }
         doc.notify();
+      });
+
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.doc.activeLayerId = layer.id;
+        this.doc.selectedIds.clear();
+        this.doc.notify();
+        showContextMenu(e.clientX, e.clientY, [
+          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id) },
+          { label: '删除图层', danger: true, run: () => this.onDelete(layer.id) },
+          { label: '', sep: true },
+          { label: '重命名', run: () => this.startRename(row.querySelector('.layer-name') as HTMLElement, layer.id) },
+          { label: '剪贴到下层', run: () => this.actions.toggleClip() },
+          { label: '', sep: true },
+          { label: '成组', hint: 'Ctrl+G', run: () => this.actions.groupLayers() },
+          { label: '合并向下', hint: 'Ctrl+E', run: () => this.actions.mergeDown() },
+        ]);
       });
 
       row.addEventListener('dragstart', (e) => {

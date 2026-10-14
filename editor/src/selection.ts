@@ -59,9 +59,9 @@ export class Selection {
     this.combine(next, mode);
   }
 
-  /** mode: 0 replace, 1 add (shift), 2 subtract (alt) */
+  /** mode: 0 replace, 1 add (shift), 2 subtract (alt), 3 intersect (alt+shift) */
   private combine(next: Uint8Array, mode: number): void {
-    if (mode === 2 && !this.mask) return; // subtract from nothing: no-op
+    if ((mode === 2 || mode === 3) && !this.mask) return; // subtract/intersect nothing: no-op
     if (mode === 0 || !this.mask) {
       this.mask = next;
       return;
@@ -69,6 +69,8 @@ export class Selection {
     const cur = this.mask;
     if (mode === 1) {
       for (let i = 0; i < cur.length; i++) cur[i] = Math.max(cur[i], next[i]); // add
+    } else if (mode === 3) {
+      for (let i = 0; i < cur.length; i++) cur[i] = Math.min(cur[i], next[i]); // intersect
     } else {
       for (let i = 0; i < cur.length; i++) cur[i] = Math.min(cur[i], 255 - next[i]); // subtract
     }

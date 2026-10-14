@@ -53,7 +53,7 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
   }
 }
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'rotate-view';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -66,6 +66,9 @@ export interface PaintState {
   shapeFill: boolean;
   /** 0 = raw pointer, 0.9 = heavy smoothing */
   smoothing: number;
+  /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
+   *  3 intersect (the options-bar mode buttons; modifiers override) */
+  selectionMode: number;
 }
 
 interface ActiveStroke {
@@ -107,6 +110,12 @@ export class PaintTools {
   private strokeIsMask = false;
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
+  /** marquee drag state: resolved boolean mode + live PS modifiers */
+  private marqueeMode = 0;
+  private marqueeConstrain = false;
+  private marqueeCenter = false;
+  /** the crop tool's committed rect (doc space); null while none */
+  cropRect: { x: number; y: number; w: number; h: number } | null = null;
   private cursorPos: { x: number; y: number } | null = null;
   private smoothX: number | null = null;
   private smoothY: number | null = null;
@@ -140,6 +149,24 @@ export class PaintTools {
     const p = this.docPoint(e);
     const mode = e.shiftKey ? 1 : e.altKey ? 2 : 0;
     const t = this.tool;
+
+    if (t === 'eyedropper') {
+      return this.pick(p.x, p.y, e.altKey ? 'bg' : 'fg');
+    }
+    if (t === 'zoom') {
+      // click = in, Alt+click = out, anchored at the cursor (PS habit)
+      this.viewport.zoomAt(e.altKey ? 1 / 1.5 : 1.5, e.offsetX, e.offsetY);
+      return true;
+    }
+    if (t === 'hand') {
+      // anchor the pan; the move handler pans by the delta
+      this.handLast = { x: e.offsetX, y: e.offsetY };
+      return true;
+    }
+    if (t === 'crop') {
+      this.cropRect = null; // a new drag replaces any committed rect; the
+      // generic dragStart branch below picks the gesture up
+    }
 
     if (t === 'brush' || t === 'eraser') {
       // Alt = eyedropper (PS habit)
@@ -225,7 +252,7 @@ export class PaintTools {
       return true;
     }
 
-    if (t === 'marquee' || t === 'ellipse-marquee' || t === 'gradient' || t === 'shape-rect' || t === 'shape-roundrect' || t === 'shape-ellipse' || t === 'shape-line') {
+    if (t === 'marquee' || t === 'ellipse-marquee' || t === 'gradient' || t === 'shape-rect' || t === 'shape-roundrect' || t === 'shape-ellipse' || t === 'shape-line' || t === 'crop') {
       this.dragStart = p;
       return true;
     }
@@ -248,7 +275,7 @@ export class PaintTools {
     if (t === 'wand') {
       const rgba = this.compositePixels();
       if (rgba) {
-        this.selection.wandFrom(Math.floor(p.x), Math.floor(p.y), rgba, this.state.tolerance, mode);
+        this.selection.wandFrom(Math.floor(p.x), Math.floor(p.y), rgba, this.state.tolerance, this.selectionBoolean(e));
         this.selectionChanged();
       }
       return true;
@@ -313,14 +340,30 @@ export class PaintTools {
       this.cursorPos = p;
       return;
     }
+    if (t === 'hand' && e.buttons === 1) {
+      // the hand tool pans exactly like space-drag does
+      if (this.handLast) this.viewport.panBy(e.offsetX - this.handLast.x, e.offsetY - this.handLast.y);
+      this.handLast = { x: e.offsetX, y: e.offsetY };
+      this.viewport.draw();
+      return;
+    }
+    if ((t === 'marquee' || t === 'ellipse-marquee') && this.marqueeMode === 0 && e.buttons === 1) {
+      // PS: Shift constrains to square/circle, Alt draws from the center —
+      // live, decided while dragging, only in "new selection" mode
+      this.marqueeConstrain = e.shiftKey;
+      this.marqueeCenter = e.altKey;
+    }
     // drag previews (marquee/shape/gradient) drawn by the viewport overlay
   }
+
+  private handLast: { x: number; y: number } | null = null;
 
   pointerUp(e: PointerEvent): void {
     const p = this.docPoint(e);
     const t = this.tool;
     const start = this.dragStart;
     this.dragStart = null;
+    this.handLast = null;
 
     if (this.stroke && (t === 'brush' || t === 'eraser')) {
       this.finishStroke(t === 'eraser' ? '橡皮' : '笔刷');
@@ -346,20 +389,25 @@ export class PaintTools {
       return;
     }
 
-    if (t === 'marquee' && start) {
-      this.selection.selectRect(start.x, start.y, p.x, p.y, e.shiftKey ? 1 : e.altKey ? 2 : 0);
-      this.selectionChanged();
-      return;
-    }
-    if (t === 'ellipse-marquee' && start) {
-      this.selection.selectEllipse(start.x, start.y, p.x, p.y, e.shiftKey ? 1 : e.altKey ? 2 : 0);
+    if ((t === 'marquee' || t === 'ellipse-marquee') && start) {
+      const [ax, ay, bx, by] = this.marqueeRect(start, p, e);
+      if (t === 'marquee') this.selection.selectRect(ax, ay, bx, by, this.marqueeMode);
+      else this.selection.selectEllipse(ax, ay, bx, by, this.marqueeMode);
       this.selectionChanged();
       return;
     }
     if ((t === 'lasso' || t === 'poly-lasso') && this.lassoPoints.length >= 3) {
-      this.selection.selectPolygon(this.lassoPoints, e.shiftKey ? 1 : e.altKey ? 2 : 0);
+      this.selection.selectPolygon(this.lassoPoints, this.selectionBoolean(e));
       this.lassoPoints = [];
       this.selectionChanged();
+      return;
+    }
+    if (t === 'crop' && start) {
+      const x0 = Math.min(start.x, p.x), y0 = Math.min(start.y, p.y);
+      const x1 = Math.max(start.x, p.x), y1 = Math.max(start.y, p.y);
+      if (x1 - x0 >= 2 && y1 - y0 >= 2) {
+        this.cropRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      }
       return;
     }
 
@@ -411,16 +459,22 @@ export class PaintTools {
   /** Last eyedropper sample — the overlay draws a color ring here (PS habit). */
   sampleRing: { x: number; y: number; color: [number, number, number] } | null = null;
 
-  private pick(x: number, y: number): boolean {
+  private pick(x: number, y: number, target: 'fg' | 'bg' = 'fg'): boolean {
     const rgba = this.compositePixels();
     if (!rgba) return false;
     const xi = Math.floor(x);
     const yi = Math.floor(y);
     if (xi < 0 || yi < 0 || xi >= this.viewport.docWidth || yi >= this.viewport.docHeight) return false;
     const i = (yi * this.viewport.docWidth + xi) * 4;
-    this.state.fg = [rgba[i], rgba[i + 1], rgba[i + 2]];
-    this.sampleRing = { x: xi + 0.5, y: yi + 0.5, color: this.state.fg };
-    this.onStatus('吸管');
+    const color: [number, number, number] = [rgba[i], rgba[i + 1], rgba[i + 2]];
+    if (target === 'bg') this.state.bg = color;
+    else this.state.fg = color;
+    this.sampleRing = { x: xi + 0.5, y: yi + 0.5, color };
+    this.onStatus(target === 'bg' ? '吸管 → 背景' : '吸管');
+    // keep the toolbar swatches in step with what was picked
+    const hex = `#${color.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    const el = document.getElementById(target === 'bg' ? 'bg-color' : 'fg-color') as HTMLInputElement | null;
+    if (el && el.value !== hex) el.value = hex;
     return true;
   }
 
@@ -944,6 +998,67 @@ export class PaintTools {
 
   fillBg(): void {
     this.fill(this.state.bg, '填充背景色');
+  }
+
+  /** PS booleans for selection tools: the options-bar mode, overridden by
+   *  modifiers while a selection exists (Shift add, Alt subtract, both
+   *  intersect); without one, Shift/Alt keep their constrain/center meaning. */
+  private selectionBoolean(e: { shiftKey: boolean; altKey: boolean }): number {
+    let mode = this.state.selectionMode ?? 0;
+    if (mode === 0 && this.selection.active) {
+      if (e.shiftKey && e.altKey) mode = 3;
+      else if (e.shiftKey) mode = 1;
+      else if (e.altKey) mode = 2;
+    }
+    return mode;
+  }
+
+  /** Final marquee rect with the live PS modifiers applied: Shift squares
+   *  the drag up, Alt mirrors it around the start point (center-out). */
+  private marqueeRect(start: { x: number; y: number }, p: { x: number; y: number }, e: { shiftKey: boolean; altKey: boolean }): [number, number, number, number] {
+    this.marqueeMode = this.selectionBoolean(e);
+    let ax = start.x, ay = start.y, bx = p.x, by = p.y;
+    if (this.marqueeMode === 0) {
+      const constrain = this.marqueeConstrain || e.shiftKey;
+      const center = this.marqueeCenter || e.altKey;
+      if (constrain) {
+        const side = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+        const sx = bx >= ax ? 1 : -1, sy = by >= ay ? 1 : -1;
+        bx = ax + sx * side;
+        by = ay + sy * side;
+      }
+      if (center) return [2 * ax - bx, 2 * ay - by, bx, by];
+    }
+    return [ax, ay, bx, by];
+  }
+
+  /** PS Delete: clear the selection (or the whole active layer) to nothing. */
+  clearSelection(): void {
+    const layerId = this.doc.activeLayerId;
+    if (!layerId || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const selW = this.selection.width;
+    const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dx, dy) => {
+      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      out[i] = out[i + 1] = out[i + 2] = out[i + 3] = 0;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, '清除');
+  }
+
+  /** Applies the crop tool's rect (Enter / double-click). */
+  applyCrop(): boolean {
+    if (!this.cropRect) return false;
+    const { x, y, w, h } = this.cropRect;
+    this.cropRect = null;
+    this.doc.crop(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    return true;
+  }
+
+  cancelCrop(): void {
+    this.cropRect = null;
   }
 }
 

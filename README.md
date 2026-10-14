@@ -101,6 +101,16 @@ roguelike's shipped assets, including two engine bugs it surfaced — lives in
       undo/redo, PS keymap; browser and CLI renders verified
       bit-identical (`scripts/pixel-diff.cjs` over `cases/parity-opaque.compo`
       and the sunset demo — 0 differing bytes)
+- [x] PS-parity UI pass (2026-10-14): menu bar (文件/编辑/图像/图层/选择/视图/
+      设置), right-click menus on canvas and layers, Delete clears selection
+      pixels (never deletes a layer), Ctrl+N new document / Ctrl+Shift+N new
+      layer, Ctrl+K settings hub, Ctrl+Shift+P command palette, digit keys
+      set tool opacity, marquee Shift=square / Alt=center-out with the four
+      boolean buttons in the options bar, Tab hides chrome and F cycles
+      screen modes, [ ] steps the PS preset ladder with Shift+[ ] hardness,
+      option fields are scrubbable and double-click-to-type, eyedropper (I) /
+      hand (H) / zoom (Z) / crop (C) tools fill their PS toolbar slots,
+      Alt+click a layer row toggles its clipping mask
 - [x] M2 selections & painting: pressure-sensitive brush/eraser (smoothing,
       soft-edge density), blur / smudge / liquify (forward-warp) brushes,
       marquee/ellipse/lasso/poly-lasso/wand with Shift-add/Alt-subtract,
