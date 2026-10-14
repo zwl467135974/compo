@@ -81,6 +81,11 @@ interface ActiveStroke {
   /** true when coordinates are layer-local (mapped on move) */
   local: boolean;
   scale: number;
+  /** every local point fed to the stroke, with pressure — the CPU-replay
+   *  source when the GPU engine breaks mid-stroke */
+  points: Array<{ x: number; y: number; p: number }>;
+  tip: { diameter: number; hardness: number };
+  params: { opacity: number; eraser: boolean; color: [number, number, number]; selection: Uint8Array | null; selectionWidth: number };
 }
 
 /** Convolution-stroke state (blur brush / smudge): tiles mutate per stamp,
@@ -171,9 +176,11 @@ export class PaintTools {
     if (t === 'brush' || t === 'eraser') {
       // Alt = eyedropper (PS habit)
       if (e.altKey) return this.pick(p.x, p.y);
-      const layerId = this.doc.activeLayerId;
-      if (!layerId) return false;
       const isMask = this.paintTarget === 'mask';
+      // pixels: a group/adjustment/absent target auto-creates a paintable
+      // layer instead of erroring (PS blocks; the stroke must simply land)
+      const layerId = isMask ? this.doc.activeLayerId : this.doc.ensurePaintTarget();
+      if (!layerId) return false;
       const store = isMask ? this.doc.getMaskRaster(layerId) : this.doc.getRaster(layerId);
       if (!store) return false;
       // masks are grayscale: paint with the fg luma
@@ -196,35 +203,36 @@ export class PaintTools {
         }
       }
       const diameter = Math.max(1, this.state.size / Math.max(local.scale, 1e-6));
+      const params = { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW };
+      const tip = { diameter, hardness: this.state.hardness };
+      const pressure = e.pressure > 0 ? e.pressure : 1;
       // the GPU engine takes plain brush/eraser strokes with no selection;
       // everything else runs the CPU engine as always
       const gpu = !isMask && !selMask && gpuPaintEnabled()
-        ? GpuStrokeEngine.tryCreate(store, { opacity: this.state.opacity, eraser: t === 'eraser', color }, diameter, this.state.hardness)
+        ? GpuStrokeEngine.tryCreate(store, { opacity: params.opacity, eraser: params.eraser, color }, diameter, tip.hardness)
         : null;
       if (gpu) {
         gpu.onTiles = (tiles) => this.gpuTilesLanded(tiles);
-        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
+        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
         this.strokeIsMask = isMask;
         this.smoothX = null;
         this.smoothY = null;
-        gpu.lineTo(local.x, local.y, e.pressure > 0 ? e.pressure : 1);
+        this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
+        gpu.lineTo(local.x, local.y, pressure);
         return true;
       }
-      const stroke = new Stroke(
-        store,
-        { opacity: this.state.opacity, eraser: t === 'eraser', color, selection: selMask, selectionWidth: selW },
-        { diameter, hardness: this.state.hardness },
-      );
-      this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale };
+      const stroke = new Stroke(store, params, tip);
+      this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
-      this.applyStale(stroke.lineTo(local.x, local.y, e.pressure > 0 ? e.pressure : 1));
+      this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
+      this.applyStale(stroke.lineTo(local.x, local.y, pressure));
       return true;
     }
 
     if (t === 'blur' || t === 'smudge' || t === 'warp') {
-      const layerId = this.doc.activeLayerId;
+      const layerId = this.doc.ensurePaintTarget();
       const store = layerId ? this.doc.getRaster(layerId) : null;
       if (!layerId || !store) return false;
       const mapped = this.doc.docToLocal(layerId, p.x, p.y);
@@ -302,11 +310,16 @@ export class PaintTools {
           lx = mapped.x;
           ly = mapped.y;
         }
+        const pressure = e.pressure > 0 ? e.pressure : 1;
+        this.stroke.points.push({ x: lx, y: ly, p: pressure });
         if (this.stroke.gpu) {
-          this.stroke.gpu.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1);
-        } else {
-          this.applyStale(this.stroke.stroke.lineTo(lx, ly, e.pressure > 0 ? e.pressure : 1));
+          this.stroke.gpu.lineTo(lx, ly, pressure);
+          // the GPU engine died on this segment (device loss, degenerate
+          // dispatch) — continue the stroke on the CPU, replaying so far
+          if (this.stroke.gpu.broken) this.cpuReplay(this.stroke);
+          return;
         }
+        this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));
       }
       return;
     }
@@ -434,6 +447,22 @@ export class PaintTools {
     this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
   }
 
+  /** Rebuilds a live stroke record on the CPU engine, replaying every recorded
+   *  point — the recovery path when the GPU engine breaks mid-stroke: the
+   *  artist's stroke must land, not vanish. */
+  private cpuReplay(rec: ActiveStroke): void {
+    if (!rec.gpu) return;
+    rec.gpu.onTiles = null;
+    const gpu = rec.gpu;
+    rec.gpu = null;
+    rec.stroke = new Stroke(rec.store, rec.params, rec.tip);
+    const saved = this.stroke;
+    this.stroke = rec;
+    for (const q of rec.points) this.applyStale(rec.stroke.lineTo(q.x, q.y, q.p));
+    this.stroke = saved;
+    gpu.destroy();
+  }
+
   private finishStroke(label: string): void {
     if (!this.stroke) return;
     const active = this.stroke;
@@ -445,8 +474,25 @@ export class PaintTools {
       void gpu.settle().then(() => {
         const { before, after, keys } = gpu.commit();
         this.doc.endStrokeVisual(active.layerId, 'pixels');
-        if (keys.length === 0) return;
-        this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
+        if (keys.length > 0) {
+          this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
+          return;
+        }
+        if (gpu.broken && active.points.length > 0) {
+          // the engine died before landing anything — replay on the CPU
+          this.cpuReplay(active);
+          const c = active.stroke.commit();
+          if (c.keys.length === 0) return;
+          this.doc.pushPaintHistory(active.layerId, label, c.before, c.after, c.keys);
+        }
+      }).catch(() => {
+        this.doc.endStrokeVisual(active.layerId, 'pixels');
+        if (active.points.length > 0) {
+          this.cpuReplay(active);
+          const c = active.stroke.commit();
+          if (c.keys.length === 0) return;
+          this.doc.pushPaintHistory(active.layerId, label, c.before, c.after, c.keys);
+        }
       });
       return;
     }
@@ -948,7 +994,8 @@ export class PaintTools {
       this.doc.recompose();
     }
     if (this.stroke) {
-      this.stroke.stroke.cancel();
+      if (this.stroke.gpu) this.stroke.gpu.destroy();
+      else this.stroke.stroke.cancel();
       const wasMask = this.strokeIsMask;
       this.stroke = null;
       this.doc.endStrokeVisual(this.doc.activeLayerId ?? '', wasMask ? 'mask' : 'pixels');
@@ -973,7 +1020,7 @@ export class PaintTools {
     const gray: [number, number, number] = [luma, luma, luma];
     const stroke = new Stroke(store, { opacity: 1, eraser: false, color: gray, selection: null }, { diameter, hardness: 0.8 });
     const display = new Map<string, Uint8ClampedArray>();
-    this.stroke = { stroke, gpu: null, layerId, store, display, local: false, scale: 1 };
+    this.stroke = { stroke, gpu: null, layerId, store, display, local: false, scale: 1, points: [], tip: { diameter, hardness: 0.8 }, params: { opacity: 1, eraser: false, color: gray, selection: null, selectionWidth: 0 } };
     this.strokeIsMask = true;
     let last: string[] = [];
     pts.forEach(([x, y], i) => {

@@ -183,15 +183,26 @@ export class TextTool {
         this.close(false);
       }
     });
-    // click outside commits
+    // click outside commits — attached after this click's own mousedown has
+    // fired (pointerdown runs first), or the overlay would close instantly
     const outside = (ev: MouseEvent): void => {
       if (!overlay.contains(ev.target as Node)) {
         this.close(true);
-        window.removeEventListener('mousedown', outside);
+        this.removeOutside();
       }
     };
-    window.addEventListener('mousedown', outside);
+    setTimeout(() => window.addEventListener('mousedown', outside), 0);
+    this.outsideHandler = outside;
     setTimeout(() => ta.focus(), 0);
+  }
+
+  private outsideHandler: ((ev: MouseEvent) => void) | null = null;
+
+  private removeOutside(): void {
+    if (this.outsideHandler) {
+      window.removeEventListener('mousedown', this.outsideHandler);
+      this.outsideHandler = null;
+    }
   }
 
   private spec(): TextSpec {
@@ -243,6 +254,7 @@ export class TextTool {
 
   close(commit: boolean): void {
     if (!this.active) return;
+    this.removeOutside();
     const raster = commit ? this.rasterize() : null;
     const spec = this.spec();
     // persist the origin so re-editing re-rasterizes at the same spot

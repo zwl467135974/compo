@@ -236,6 +236,10 @@ export class GpuStrokeEngine {
    *  it back into display tiles. Mirrors Stroke.lineTo + applyStale. */
   lineTo(x: number, y: number, pressure = 1): string[] {
     if (this.broken) return [];
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(this.kernelSize)) {
+      this.broken = true;
+      return [];
+    }
     try {
       if (this.lastX === null || this.lastY === null) {
         this.stamp(x, y, pressure);
@@ -269,6 +273,9 @@ export class GpuStrokeEngine {
     const y1 = Math.min(this.store.height, y0 + k);
     if (x1 <= 0 || y1 <= 0) return;
     const rx0 = Math.max(0, x0), ry0 = Math.max(0, y0);
+    const gx = Math.ceil((x1 - rx0) / 8), gy = Math.ceil((y1 - ry0) / 8);
+    // fully outside the raster or degenerate (NaN guards the dispatch call)
+    if (!(gx > 0) || !(gy > 0)) return;
     const u = new Int32Array([rx0, ry0, k, this.store.width, 0, 0, 0, 0]);
     const f = new Float32Array(u.buffer);
     f[4] = pressure; f[5] = this.store.height; // the misc vec4 starts at byte 16
@@ -285,7 +292,7 @@ export class GpuStrokeEngine {
     const pass = encoder.beginComputePass();
     pass.setPipeline(this.g.stampPipe);
     pass.setBindGroup(0, bind);
-    pass.dispatchWorkgroups(Math.ceil((x1 - rx0) / 8), Math.ceil((y1 - ry0) / 8));
+    pass.dispatchWorkgroups(gx, gy);
     pass.end();
     this.g.device.queue.submit([encoder.finish()]);
   }
@@ -298,6 +305,8 @@ export class GpuStrokeEngine {
     const cy0 = Math.max(0, Math.floor(Math.min(sy0, this.lastSegmentBounds?.y0 ?? sy0) - r));
     const cx1 = Math.min(this.store.width, Math.ceil(Math.max(sx1, this.lastSegmentBounds?.x1 ?? sx1) + r));
     const cy1 = Math.min(this.store.height, Math.ceil(Math.max(sy1, this.lastSegmentBounds?.y1 ?? sy1) + r));
+    // the whole capsule sits outside the raster (clamped empty) — nothing to render
+    if (cx1 <= cx0 || cy1 <= cy0) return;
     this.lastSegmentBounds = { x0: cx0, y0: cy0, x1: cx1, y1: cy1 };
     // newly swept base rows: previous capsule's columns can widen too, so
     // re-upload the widened bands — v1 keeps it simple and correct

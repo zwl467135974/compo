@@ -216,6 +216,62 @@ export class DocumentModel {
     return this.layers.find((l) => l.id === this.activeLayerId) ?? null;
   }
 
+  /** Anchored-PSD layer-name prefixes (composite-anchor import). */
+  static readonly STACK_GROUP_PREFIX = 'PSD 图层';
+  static readonly ANCHOR_PREFIX = 'PS 合成图';
+
+  /** Anchored-PSD linkage, shared by the panel eye and paint targeting:
+   *  revealing stack content lights its ancestor chain and dismisses the
+   *  composite anchor (the anchor covers the editable stack), so what the
+   *  artist just revealed is actually what they see. */
+  revealChain(m: { layers: Array<{ id?: string; parentId?: string; isGroup?: boolean; name?: string; visible?: boolean }> }, layerId: string): void {
+    const isStackGroup = (l: { isGroup?: boolean; name?: string }): boolean =>
+      l.isGroup === true && (l.name ?? '').startsWith(DocumentModel.STACK_GROUP_PREFIX);
+    const self = m.layers.find((l) => l.id === layerId);
+    let inStack = self ? isStackGroup(self) : false;
+    let p = self?.parentId;
+    while (p) {
+      const g = m.layers.find((l) => l.id === p);
+      if (!g) break;
+      if (isStackGroup(g)) inStack = true;
+      g.visible = true;
+      p = g.parentId;
+    }
+    if (inStack) {
+      const anchor = m.layers.find((l) => !l.parentId && (l.name ?? '').startsWith(DocumentModel.ANCHOR_PREFIX));
+      if (anchor && anchor.visible !== false) anchor.visible = false;
+    }
+  }
+
+  /** A paintable raster for the pixel tools: the active layer when it is one,
+   *  otherwise (group/adjustment/none selected, or hidden layer) a fresh
+   *  doc-sized layer on top — PS parity without PS's blocking error dialog:
+   *  the first stroke simply has somewhere to land. Returns the layer id. */
+  ensurePaintTarget(): string | null {
+    if (!this.manifest) return null;
+    const active = this.activeLayer();
+    if (active && active.kind === 'image' && (active.imageFile || this.painted.has(active.id))) {
+      if (active.visible === false) {
+        // painting a hidden layer is invisible — reveal it (and the chain)
+        this.withUndo('显示图层', (m) => {
+          const target = m.layers.find((l) => l.id === active.id);
+          if (!target) return;
+          target.visible = true;
+          this.revealChain(m, target.id);
+        });
+      }
+      return active.id;
+    }
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-l`).slice(0, 8);
+    const rel = `images/${id}.png`;
+    this.withUndo('新建图层', (m) => {
+      m.layers.push({ id, name: `图层 ${id}`, kind: 'image', imageFile: rel });
+    });
+    this.registerEmptyLayer(id);
+    this.activeLayerId = id;
+    return id;
+  }
+
   /** The compositor accumulator — created once per document size. */
   accumulator(): HTMLCanvasElement {
     if (!this.acc) {
