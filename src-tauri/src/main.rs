@@ -131,6 +131,88 @@ fn manifest_stat(dir: String) -> Option<serde_json::Value> {
     }))
 }
 
+/// The OS color folders CMYK profiles come from — Windows' own spool folder
+/// plus COMPO_CMYK_PROFILES (os-separated), mirroring src/cmyk-node.ts.
+fn cmyk_profile_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    dirs.push(PathBuf::from(root).join("System32").join("spool").join("drivers").join("color"));
+    if let Ok(extra) = std::env::var("COMPO_CMYK_PROFILES") {
+        for p in extra.split(';').filter(|s| !s.is_empty()) {
+            dirs.push(PathBuf::from(p));
+        }
+    }
+    dirs
+}
+
+/// CMYK output profiles installed here (name = file stem, for soft proofing).
+/// The CMYK check reads the ICC header's data color space (offset 16).
+#[tauri::command]
+fn cmyk_profile_list() -> Vec<CmykProfileEntry> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in cmyk_profile_dirs() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if !ext.eq_ignore_ascii_case("icc") && !ext.eq_ignore_ascii_case("icm") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            if !seen.insert(stem.to_lowercase()) {
+                continue;
+            }
+            let is_cmyk = fs::read(&path).ok().and_then(|bytes| {
+                if bytes.len() >= 132 && &bytes[16..20] == b"CMYK" { Some(()) } else { None }
+            });
+            if is_cmyk.is_none() {
+                seen.remove(&stem.to_lowercase()); // let a same-named file elsewhere win
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                out.push(CmykProfileEntry { name: stem.to_string(), size: meta.len() });
+            }
+        }
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+#[derive(serde::Serialize)]
+struct CmykProfileEntry {
+    name: String,
+    size: u64,
+}
+
+/// One installed CMYK profile's bytes, base64. Only ever reads from the
+/// profile folders — the project path jail stays closed to it.
+#[tauri::command]
+fn cmyk_profile_bytes(name: String) -> Result<String, String> {
+    for dir in cmyk_profile_dirs() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            if !stem.eq_ignore_ascii_case(&name) {
+                continue;
+            }
+            let bytes = read_bytes(&path)?;
+            if bytes.len() < 132 || &bytes[16..20] != b"CMYK" {
+                return Err(format!("{stem} is not a CMYK profile"));
+            }
+            return Ok(BASE64.encode(bytes));
+        }
+    }
+    Err(format!("no CMYK profile named {name}"))
+}
+
 #[tauri::command]
 fn read_project(dir: String) -> Result<ProjectData, String> {
     let root = PathBuf::from(&dir);
@@ -210,7 +292,9 @@ fn main() {
             write_manifest,
             write_image,
             copy_image,
-            save_project_as
+            save_project_as,
+            cmyk_profile_list,
+            cmyk_profile_bytes
         ])
         .run(tauri::generate_context!())
         .expect("error while running compo editor");

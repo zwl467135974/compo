@@ -6,12 +6,13 @@
  * sampled color, so soft edges and opacity caps keep working. Healing: same
  * stamps, but the sampled neighborhood's low-frequency luma is replaced by
  * the destination's. Spot healing: sourceless — the stroke's dab region is
- * content-aware-filled from the surrounding texture on release (the shared
- * multi-scale PatchMatch), blended back through the dabs' feathered
- * coverage.
+ * filled on release in one of PS's three modes (Content-Aware via the
+ * shared multi-scale PatchMatch, Create Texture or Proximity Match via
+ * heal.ts), blended back through the dabs' feathered coverage.
  */
 import { TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { patchFill } from './patchfill.js';
+import { spotHeal } from './heal.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
@@ -33,6 +34,8 @@ interface SpotDab {
 
 export class CloneTools {
   tool: 'clone' | 'heal' | 'spot-heal' = 'clone';
+  /** spot-heal type, PS's three: 0 Content-Aware, 1 Create Texture, 2 Proximity Match */
+  spotMode = 0;
   /** aligned source offset (source = dest + offset); null until Alt-click */
   private offset: { dx: number; dy: number } | null = null;
   private active: CloneStroke | null = null;
@@ -242,8 +245,11 @@ export class CloneTools {
     this.lastDoc = null;
   }
 
-  /** The spot-heal commit: coverage from the dabs, PatchMatch fill of the
-   *  covered region from the surrounding texture, blended back feathered. */
+  /** The spot-heal commit: coverage from the dabs, the hole filled by the
+   *  stroke's mode — Content-Aware (multi-scale PatchMatch, falling back to
+   *  a smooth fill when there is no image around to rebuild from), Create
+   *  Texture or Proximity Match (heal.ts) — blended back through the dabs'
+   *  feathered coverage. */
   private finishSpotHeal(): void {
     const stroke = this.spot;
     this.spot = null;
@@ -293,20 +299,46 @@ export class CloneTools {
     const buf = new Uint8ClampedArray(W * H * 4);
     store.exportTo(buf, W);
     const orig = new Uint8ClampedArray(buf);
+    const covByte = new Uint8Array(W * H); // heal.ts works on the whole layer
     const hole = new Uint8Array(W * H);
     let any = false;
     for (let py = 0; py < bh; py++) {
       for (let px = 0; px < bw; px++) {
-        if (cov[py * bw + px] > 0.4) {
-          hole[(py + y0) * W + (px + x0)] = 255;
+        const v = cov[py * bw + px];
+        const i = (py + y0) * W + (px + x0);
+        covByte[i] = Math.round(Math.min(1, v) * 255);
+        if (v > 0.4) {
+          hole[i] = 255;
           any = true;
         }
       }
     }
     if (!any) return;
-    if (!patchFill(buf, W, H, hole)) return;
 
-    // write the filled pixels back through the feathered coverage
+    let healed: Uint8ClampedArray | null = null; // straight RGBA
+    let healedPremultiplied = false;
+    if (this.spotMode === 0) {
+      const filled = new Uint8ClampedArray(buf);
+      if (patchFill(filled, W, H, hole)) healed = filled;
+    }
+    if (!healed) {
+      // Create Texture / Proximity Match — and Content-Aware's fallback when
+      // its fill had no image around to rebuild from. heal.ts is
+      // premultiplied; the stroke's opacity is already in the coverage.
+      const prem = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0, n = W * H; i < n; i++) {
+        const a = buf[i * 4 + 3] / 255;
+        prem[i * 4] = buf[i * 4] * a;
+        prem[i * 4 + 1] = buf[i * 4 + 1] * a;
+        prem[i * 4 + 2] = buf[i * 4 + 2] * a;
+        prem[i * 4 + 3] = buf[i * 4 + 3];
+      }
+      if (!spotHeal(prem, covByte, W, H, 1, this.spotMode, (Math.random() * 0x100000000) >>> 0)) return;
+      healed = prem;
+      healedPremultiplied = true;
+    }
+
+    // write the healed pixels back through the feathered coverage
     const before = new Map<string, Uint8ClampedArray>();
     const after = new Map<string, Uint8ClampedArray>();
     const touched: string[] = [];
@@ -321,9 +353,13 @@ export class CloneTools {
           if (w <= 0.004) continue;
           const i = ((py + ty * TILE) * W + (px + tx * TILE)) * 4;
           const di = (py * TILE + px) * 4;
-          for (let c = 0; c < 4; c++) {
-            dest[di + c] = orig[i + c] + (buf[i + c] - orig[i + c]) * w;
+          const ha = healed[i + 3];
+          for (let c = 0; c < 3; c++) {
+            // heal.ts's result is premultiplied; unpremultiply it back
+            const hv = healedPremultiplied ? (ha > 0 ? Math.min(255, healed[i + c] * 255 / ha) : 0) : healed[i + c];
+            dest[di + c] = orig[i + c] + (hv - orig[i + c]) * w;
           }
+          dest[di + 3] = orig[i + 3] + (healed[i + 3] - orig[i + 3]) * w;
         }
       }
       store.tiles.set(key, dest);

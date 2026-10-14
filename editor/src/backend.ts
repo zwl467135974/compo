@@ -31,6 +31,10 @@ export interface Backend {
   exportFile(name: string, dataUrl: string): Promise<void>;
   /** manifest file stats for external-change detection */
   statManifest(dir: string): Promise<{ mtimeMs: number; size: number } | null>;
+  /** CMYK output profiles installed on this machine (for soft proofing). */
+  cmykProfiles(): Promise<Array<{ name: string; size: number }>>;
+  /** One installed CMYK profile's bytes, base64 (name from cmykProfiles). */
+  cmykProfileBytes(name: string): Promise<string>;
 }
 
 interface TauriGlobal {
@@ -53,6 +57,8 @@ function tauriBackend(): Backend {
     pickImportFiles: () => invoke<ImportedFile[]>('pick_import_files'),
     exportFile: (name, dataUrl) => invoke<void>('export_file', { name, dataUrl }),
     statManifest: (dir) => invoke<{ mtimeMs: number; size: number } | null>('manifest_stat', { dir }),
+    cmykProfiles: () => invoke<Array<{ name: string; size: number }>>('cmyk_profile_list'),
+    cmykProfileBytes: (name) => invoke<string>('cmyk_profile_bytes', { name }),
   };
 }
 
@@ -107,6 +113,16 @@ function devBackend(): Backend {
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),
     copyImage: (dir, srcRel, dstRel) => post('/copy-image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => post('/save-as', { dst: dstDir, json: manifestJson, files }),
+    cmykProfiles: async () => {
+      const res = await fetch('/dev-api/cmyk-profiles');
+      if (!res.ok) throw new Error(`cmyk-profiles: ${(await res.text()) || res.statusText}`);
+      return (await res.json()) as Array<{ name: string; size: number }>;
+    },
+    cmykProfileBytes: async (name) => {
+      const res = await fetch(`/dev-api/cmyk-profile?name=${encodeURIComponent(name)}`);
+      if (!res.ok) throw new Error(`cmyk-profile: ${(await res.text()) || res.statusText}`);
+      return ((await res.json()) as { bytes: string }).bytes;
+    },
   };
 }
 

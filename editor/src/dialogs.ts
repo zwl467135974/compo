@@ -9,6 +9,7 @@ import { applyAdjustment } from '../../src/adjustments.js';
 import { rasterizeShapePixels } from './tools2d.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
+import type { Backend } from './backend.js';
 import type { Selection } from './selection.js';
 import { applyLayerWarp, geometryCorners, type GeometrySpec } from './distort.js';
 
@@ -911,6 +912,111 @@ export function openGeometryDialog(doc: DocumentModel, onClosed: () => void, ini
   });
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
     wrap.remove();
+    onClosed();
+  });
+}
+
+/** Profile name → proof lookups, so re-enabling a soft proof is instant. */
+const proofLookupCache = new Map<string, import('../../src/cmyk.js').ProofLookups>();
+
+/** View › CMYK, as a panel: pick the output profile, proof the canvas with
+ *  it (校样颜色), gray what the press can't hold (溢色警告). Applies live;
+ *  取消 restores the state the dialog opened with. */
+export function openCmykProofDialog(doc: DocumentModel, backend: Backend, onClosed: () => void): void {
+  const { body, close } = openShell('CMYK 软打样');
+  const openedWith = doc.proof ? { ...doc.proof } : null;
+  const state = {
+    name: doc.proof?.name ?? '',
+    lookups: doc.proof?.lookups ?? null,
+    proofsColors: doc.proof?.proofsColors ?? true,
+    warnsGamut: doc.proof?.warnsGamut ?? false,
+  };
+
+  const apply = (): void => {
+    doc.proof = state.lookups && (state.proofsColors || state.warnsGamut)
+      ? { name: state.name, lookups: state.lookups, proofsColors: state.proofsColors, warnsGamut: state.warnsGamut }
+      : null;
+    doc.recompose();
+  };
+
+  const row = document.createElement('label');
+  row.className = 'dlg-row';
+  row.innerHTML = '<span>配置文件</span>';
+  const select = document.createElement('select');
+  select.innerHTML = '<option value="">（加载中…）</option>';
+  select.disabled = true;
+  row.append(select);
+  body.append(row);
+  void backend.cmykProfiles().then((list) => {
+    select.disabled = false;
+    if (!list.length) {
+      select.innerHTML = '<option value="">（未找到 CMYK 配置文件）</option>';
+      return;
+    }
+    select.innerHTML = '';
+    for (const p of list) {
+      const option = document.createElement('option');
+      option.value = p.name;
+      option.textContent = `${p.name} (${(p.size / 1024).toFixed(0)} KB)`;
+      select.append(option);
+    }
+    if (!state.name) state.name = list.some((p) => /rswop/i.test(p.name)) ? 'RSWOP' : list[0].name;
+    if (!list.some((p) => p.name === state.name)) state.name = list[0].name;
+    select.value = state.name;
+    void loadProfile(state.name);
+  }).catch((e) => { select.innerHTML = `<option value="">${String(e)}</option>`; });
+
+  const loadProfile = (name: string): void => {
+    const cached = proofLookupCache.get(name);
+    if (cached) { state.name = name; state.lookups = cached; apply(); return; }
+    select.disabled = true;
+    void backend.cmykProfileBytes(name).then(async (b64) => {
+      const { parseIcc, buildProofLookups } = await import('../../src/cmyk.js');
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const lookups = buildProofLookups(parseIcc(bytes));
+      proofLookupCache.set(name, lookups);
+      state.name = name;
+      state.lookups = lookups;
+      select.disabled = false;
+      apply();
+    }).catch((e) => {
+      select.disabled = false;
+      select.innerHTML = `<option value="${name}">${name} — ${String(e)}</option>`;
+    });
+  };
+  select.addEventListener('change', () => {
+    if (select.value) void loadProfile(select.value);
+  });
+
+  const checkbox = (label: string, key: 'proofsColors' | 'warnsGamut'): void => {
+    const el = document.createElement('label');
+    el.className = 'dlg-row';
+    el.innerHTML = `<span>${label}</span>`;
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = state[key];
+    input.addEventListener('change', () => { state[key] = input.checked; apply(); });
+    el.append(input);
+    body.append(el);
+  };
+  checkbox('校样颜色（印刷效果）', 'proofsColors');
+  checkbox('溢色警告（灰色 = 印不出）', 'warnsGamut');
+
+  const hint = document.createElement('p');
+  hint.className = 'dlg-sub';
+  hint.style.color = 'var(--text-dim)';
+  hint.textContent = '只影响画布显示（打样），不改动文档像素；导出 CMYK 时用同一配置文件。';
+  body.append(hint);
+
+  const wrap = body.closest('.dialog-wrap')!;
+  wrap.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    close();
+    onClosed();
+  });
+  wrap.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    close();
+    doc.proof = openedWith;
+    doc.recompose();
     onClosed();
   });
 }

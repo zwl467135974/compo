@@ -16,6 +16,7 @@ import { readExr, writeExr } from '../../src/exr.js';
 import { readHdr, writeHdr } from '../../src/hdr.js';
 import { ditherQuantize, premultiply, srgbLinear, takePainted } from '../../src/deepcore.js';
 import type { DeepAsset } from '../../src/deepcompose.js';
+import { proofLookup, type ProofLookups } from '../../src/cmyk.js';
 
 /** Loads a file's raw bytes from its data URL. */
 async function dataUrlBytes(dataUrl: string): Promise<Uint8Array> {
@@ -119,6 +120,10 @@ export class DocumentModel {
   /** layers with baked-in paint pixels, keyed by layer id */
   painted = new Map<string, PaintedLayer>();
   composite: HTMLCanvasElement | null = null;
+  /** soft proof (View › CMYK): when set, the viewport shows the composite
+   *  printed through this profile instead of its own colors */
+  proof: { name: string; lookups: ProofLookups; proofsColors: boolean; warnsGamut: boolean } | null = null;
+  private compositeProof: HTMLCanvasElement | null = null;
   activeLayerId: string | null = null;
   dirty = false;
   readonly live: LiveCompositor;
@@ -912,7 +917,48 @@ export class DocumentModel {
     const acc = this.accumulator();
     this.live.render(acc);
     this.composite = acc;
+    this.refreshProof();
     this.onChange();
+  }
+
+  /** What the viewport draws: the proofed composite while a soft proof is
+   *  on, the composite itself otherwise (and while a stroke is live, whose
+   *  pixels haven't been proofed yet). */
+  get displayComposite(): HTMLCanvasElement | null {
+    return this.proof && this.compositeProof && !this.strokeLive() ? this.compositeProof : this.composite;
+  }
+
+  private strokeLive(): boolean {
+    for (const p of this.painted.values()) if (p.strokeDisplay) return true;
+    for (const p of this.paintedMaskLayers.values()) if (p.strokeDisplay) return true;
+    return false;
+  }
+
+  /** Rebuilds the proofed view of the composite: printed through the
+   *  profile on white paper, with gray where the profile can't hold a
+   *  color when the gamut warning is on (the reference's three tables). */
+  private refreshProof(): void {
+    if (!this.proof || !this.composite) { this.compositeProof = null; return; }
+    if (this.strokeLive()) return;
+    const { proofsColors, warnsGamut, lookups } = this.proof;
+    const table = proofsColors ? (warnsGamut ? lookups.warning : lookups.proof) : lookups.marked;
+    const W = this.composite.width, H = this.composite.height;
+    if (!this.compositeProof || this.compositeProof.width !== W || this.compositeProof.height !== H) {
+      this.compositeProof = document.createElement('canvas');
+      this.compositeProof.width = W;
+      this.compositeProof.height = H;
+    }
+    const ctx = this.compositeProof.getContext('2d')!;
+    ctx.fillStyle = '#fff'; // the press prints on paper: proof over white
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(this.composite, 0, 0);
+    const img = ctx.getImageData(0, 0, W, H);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, g, b] = proofLookup(table, d[i], d[i + 1], d[i + 2]);
+      d[i] = r; d[i + 1] = g; d[i + 2] = b;
+    }
+    ctx.putImageData(img, 0, 0);
   }
 
   /** Legacy single-shot compose (used for the parity corpus check). */

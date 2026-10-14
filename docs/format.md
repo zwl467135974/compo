@@ -294,11 +294,12 @@ Documents stay RGB; printing happens through an ICC output profile at export
 or probe time — the profile is never part of the manifest. `compo cmyk list`
 shows the CMYK output profiles on the machine (Windows ships SWOP —
 RSWOP.icm — in System32/spool/drivers/color on every install; more folders
-via `COMPO_CMYK_PROFILES`, `;`-separated). The engine reads ICC v2 profiles
-with lut16Type (`mft2`) A2B/B2A pipelines itself — no OS color service, no
-downloads. Conversion is media-relative colorimetric (Photoshop's default):
-the PCS white scales onto the profile's paper white on the way in, and back
-on the way out (so paper shows as screen white in proofs).
+via `COMPO_CMYK_PROFILES`, `;`-separated). The engine reads ICC profiles
+itself — v2 lut16Type (`mft2`) and v4 `mAB `/`mBA ` pipelines (curve,
+parametric, gamma and table curves, matrix, multilinear CLUT) — no OS color
+service, no downloads. Conversion is media-relative colorimetric (Photoshop's
+default): the PCS white scales onto the profile's paper white on the way in,
+and back on the way out (so paper shows as screen white in proofs).
 
 - `compo render <dir> --cmyk [profile]` — flattened over paper white, then
   separated to ink percentages and written as an uncompressed CMYK8 TIFF;

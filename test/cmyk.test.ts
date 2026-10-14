@@ -7,7 +7,9 @@ import { existsSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'node
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { parseIcc, lut16Apply, labToLut16, lut16ToLab, type IccLut16 } from '../src/icc.js';
-import { loadCmykProfile, listCmykProfiles, rgbToInks, inksToRgb, buildProofLookups, proofLookup } from '../src/cmyk.js';
+import { loadCmykProfile, listCmykProfiles } from '../src/cmyk-node.js';
+import { rgbToInks, inksToRgb, buildProofLookups, proofLookup } from '../src/cmyk.js';
+import { iccApply } from '../src/icc.js';
 import { writeTiffCmyk } from '../src/tiff.js';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
@@ -51,6 +53,7 @@ function identityLut16(inCh: number, outCh: number, grid: number): IccLut16 {
     for (let o = 0; o < outCh; o++) clut[cell * outCh + o] = Math.round(coords[o] * 65535);
   }
   return {
+    kind: 'mft2',
     inputChannels: inCh, outputChannels: outCh, grid,
     matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     inputEntries, outputEntries, inputTables, clut, outputTables,
@@ -150,6 +153,143 @@ if (existsSync(RSWOP)) {
 } else {
   console.log('  --  RSWOP.icm not present on this machine; real-profile tests skipped');
 }
+
+/* ---- ICC v4 mAB / mBA pipelines (synthetic profile: no installed
+ * profile on a stock machine uses them) ---- */
+
+/** One 'curv' tag: the identity (count 0) or a gamma (count 1). */
+function curvTag(gamma?: number): number[] {
+  const out = [0x63, 0x75, 0x72, 0x76, 0, 0, 0, 0, 0, 0, 0, gamma === undefined ? 0 : 1];
+  if (gamma !== undefined) out.push((gamma * 256) >> 8, Math.round(gamma * 256) & 255);
+  return out;
+}
+
+/** A CLUT element: per-axis grid points, precision, samples. */
+function clutElement(grid: number[], precision: number, samples: number[]): number[] {
+  const out = [...grid];
+  while (out.length % 4 !== 0) out.push(0);
+  out.push(precision, 0, 0, 0);
+  for (const s of samples) {
+    const max = precision === 1 ? 255 : 65535;
+    const v = Math.round(Math.min(max, Math.max(0, s * max)));
+    if (precision === 1) out.push(v & 255);
+    else out.push((v >> 8) & 255, v & 255);
+  }
+  return out;
+}
+
+/** An mAB/mBA tag body around its elements. */
+function mabTag(kind: 'mAB ' | 'mBA ', inCh: number, outCh: number,
+                elements: { b?: number[][]; matrix?: number[]; m?: number[][]; clut?: number[]; a?: number[][] }): number[] {
+  const head = [...kind].map((c) => c.charCodeAt(0)).concat([0, 0, 0, 0, inCh, outCh]);
+  let body: number[] = [];
+  const offsets: Record<string, number> = {};
+  const place = (key: 'b' | 'matrix' | 'm' | 'clut' | 'a', bytes: number[][] | number[] | undefined): void => {
+    if (!bytes) { offsets[key] = 0; return; }
+    offsets[key] = 30 + body.length;
+    const flat = (bytes as number[][]).flat?.() ?? bytes;
+    body = body.concat(flat as number[]);
+  };
+  place('b', elements.b);
+  place('matrix', elements.matrix);
+  place('m', elements.m);
+  place('clut', elements.clut);
+  place('a', elements.a);
+  const o = [offsets.b, offsets.matrix, offsets.m, offsets.clut, offsets.a].flatMap((v) => [v >>> 24, (v >> 16) & 255, (v >> 8) & 255, v & 255]);
+  return head.concat(o, body);
+}
+
+/** A minimal v4 CMYK/Lab profile with the given A2B0/B2A0 tags. */
+function v4Profile(a2b: number[], b2a: number[]): Uint8Array {
+  const header = new Uint8Array(128);
+  header[8] = 4;
+  header.set([0x70, 0x72, 0x74, 0x72], 12); // prtr
+  header.set([0x43, 0x4d, 0x59, 0x4b], 16); // CMYK
+  header.set([0x4c, 0x61, 0x62, 0x20], 20); // Lab
+  header.set([0x61, 0x63, 0x73, 0x70], 36); // acsp
+  let at = 132 + 2 * 12;
+  const a2bAt = at; at += a2b.length;
+  const b2aAt = at; at += b2a.length;
+  const out = new Uint8Array(at);
+  out.set(header);
+  out.set([0, 0, 0, 2], 128); // 2 tags
+  out.set([0x41, 0x32, 0x42, 0x30], 132); // A2B0
+  out.set([a2bAt >>> 24, (a2bAt >> 16) & 255, (a2bAt >> 8) & 255, a2bAt & 255], 136);
+  out.set([a2b.length >>> 24, (a2b.length >> 16) & 255, (a2b.length >> 8) & 255, a2b.length & 255], 140);
+  out.set([0x42, 0x32, 0x41, 0x30], 144); // B2A0
+  out.set([b2aAt >>> 24, (b2aAt >> 16) & 255, (b2aAt >> 8) & 255, b2aAt & 255], 148);
+  out.set([b2a.length >>> 24, (b2a.length >> 16) & 255, (b2a.length >> 8) & 255, b2a.length & 255], 152);
+  out.set(a2b, a2bAt);
+  out.set(b2a, b2aAt);
+  return out;
+}
+
+await test('mAB/mBA parse: curves, matrix, clut offsets all resolve', () => {
+  // A2B0: CMYK(4)→Lab(3) — gamma A curves, 2³·2 clut (precision 1), matrix, para-free B identity
+  const a2b = mabTag('mAB ', 4, 3, {
+    a: [curvTag(1), curvTag(1), curvTag(1), curvTag(1)],
+    clut: clutElement([2, 2, 2, 2], 1, [
+      0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1, 0.2, 0.3, 0.1, 0.2, 0.3,
+      0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7, 0.9, 0.8, 0.7,
+      0.4, 0.5, 0.6, 0.4, 0.5, 0.6, 0.4, 0.5, 0.6, 0.4, 0.5, 0.6,
+      0.1, 0.9, 0.5, 0.1, 0.9, 0.5, 0.1, 0.9, 0.5, 0.1, 0.9, 0.5,
+    ]),
+    b: [curvTag(), curvTag(), curvTag()],
+  });
+  // B2A0: Lab(3)→CMYK(4) — B identity curves, 2³ clut (precision 2), A identity
+  const corners = 8 * 4;
+  const samples: number[] = [];
+  for (let i = 0; i < corners; i++) samples.push((i + 1) / (corners + 1));
+  const b2a = mabTag('mBA ', 3, 4, {
+    b: [curvTag(), curvTag(), curvTag()],
+    clut: clutElement([2, 2, 2], 2, samples),
+    a: [curvTag(), curvTag(), curvTag(), curvTag()],
+  });
+  const profile = parseIcc(v4Profile(a2b, b2a));
+  assert(profile.version === 4 && profile.colorSpace === 'CMYK', 'header fields');
+  const fwd = profile.a2b.get(0)!;
+  const rev = profile.b2a.get(0)!;
+  assert(fwd.kind === 'mAB' && rev.kind === 'mBA', `kinds ${fwd.kind}/${rev.kind}`);
+  if (fwd.kind !== 'mAB' || rev.kind !== 'mBA') return;
+  assert(fwd.aCurves?.length === 4 && fwd.aCurves[0].kind === 'gamma', 'A curves parsed');
+  assert(fwd.clut?.precision === 1 && fwd.clut.grid.length === 4, 'clut parsed');
+  // B2A lattice corners come through exactly: [0,0,0] → first cell
+  const corner = iccApply(rev, [0, 0, 0]);
+  assert(Math.abs(corner[0] - samples[0]) < 1e-3 && Math.abs(corner[3] - samples[3]) < 1e-3,
+    `corner ${corner.slice(0, 4)} vs ${samples.slice(0, 4)}`);
+  // the cube center is the mean of all corners
+  const center = iccApply(rev, [0.5, 0.5, 0.5]);
+  const meanCh0 = samples.filter((_, i) => i % 4 === 0).reduce((a, b2) => a + b2, 0) / (corners / 4);
+  assert(Math.abs(center[0] - meanCh0) < 1e-3, `center ${center[0]} vs mean ${meanCh0}`);
+  // A2B: white CMYK ([0,0,0,0] — no ink) lands on the clut's low corner
+  const white = iccApply(fwd, [0, 0, 0, 0]);
+  assert(Math.abs(white[0] - 0.1) < 1e-2 && Math.abs(white[2] - 0.3) < 1e-2, `a2b corner ${white}`);
+});
+
+await test('mAB matrix and parametric curves apply in pipeline order', () => {
+  // 3→3 mAB with a constant-shift matrix and para type-0 (g=1, identity) B curves
+  const matrix = [
+    1, 0, 0, 0.1,
+    0, 1, 0, -0.05,
+    0, 0, 1, 0,
+  ].flatMap((v) => {
+    const x = Math.round(v * 65536);
+    return [(x >> 24) & 255, (x >> 16) & 255, (x >> 8) & 255, x & 255];
+  });
+  // 'para', reserved, fn=0 (u16 at 8) + reserved (10), then g=1.0 s15.16 at 12
+  const g1 = [0x00, 0x01, 0x00, 0x00];
+  const para0 = [0x70, 0x61, 0x72, 0x61, 0, 0, 0, 0, 0, 0, 0, 0, ...g1];
+  const mab = mabTag('mAB ', 3, 3, {
+    matrix,
+    b: [para0, para0, para0],
+  });
+  const profile = parseIcc(v4Profile(mab, mab));
+  const t = profile.a2b.get(0)!;
+  assert(t.kind === 'mAB' && t.matrix?.length === 12 && t.bCurves?.[0].kind === 'para', 'elements parsed');
+  const out = iccApply(t, [0.5, 0.2, 0.9]);
+  assert(Math.abs(out[0] - 0.6) < 1e-3 && Math.abs(out[1] - 0.15) < 1e-3 && Math.abs(out[2] - 0.9) < 1e-3,
+    `matrix+offset through identity para: ${out}`);
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

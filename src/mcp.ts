@@ -101,7 +101,7 @@ server.tool(
     const name = p.root.split(/[\\/]/).pop() ?? 'render';
     if (format === 'cmyk') {
       const { renderProjectCmyk } = await import('./render.js');
-      const { listCmykProfiles } = await import('./cmyk.js');
+      const { listCmykProfiles } = await import('./cmyk-node.js');
       const which = cmykProfile ?? listCmykProfiles()[0]?.name;
       if (!which) return text('FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)');
       const { bytes, profile } = await renderProjectCmyk(p, which);

@@ -8,11 +8,11 @@
  * Profiles come from the OS: every Windows machine ships SWOP
  * (RSWOP.icm) in System32/spool/drivers/color — no downloads. The
  * reference leans on macOS ColorSync; here the ICC lut16 pipeline runs in
- * our own code (src/icc.ts), which is what makes it cross-platform.
+ * our own code (src/icc.ts), which is what makes it cross-platform. This
+ * file is pure so the browser editor can run it too; discovery over the
+ * fs lives in src/cmyk-node.ts.
  */
-import { lut16Apply, lut16ToLab, labToLut16, parseIcc, type IccProfile } from './icc.js';
-import { readdirSync, readFileSync } from 'node:fs';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { iccApply, lut16ToLab, labToLut16, parseIcc, type IccProfile } from './icc.js';
 
 export { parseIcc };
 export type { IccProfile };
@@ -64,58 +64,6 @@ export function labD50ToSrgb(l: number, a: number, bb: number): [number, number,
   return [cl(R), cl(G), cl(B)];
 }
 
-/* ---- profile discovery (node fs) ---- */
-
-/** Lists CMYK output profiles found on this machine: Windows' own color
- *  folder (SWOP ships there) plus COMPO_CMYK_PROFILES paths (os-separated). */
-export function listCmykProfiles(): Array<{ name: string; path: string; description: string }> {
-  const dirs = [
-    join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'spool', 'drivers', 'color'),
-    ...(process.env.COMPO_CMYK_PROFILES ?? '').split(';').filter(Boolean).map((p) => resolve(p)),
-  ];
-  const out: Array<{ name: string; path: string; description: string }> = [];
-  const seen = new Set<string>();
-  for (const dir of dirs) {
-    let files: string[] = [];
-    try {
-      files = readdirSync(dir);
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      if (!/\.(icc|icm)$/i.test(file)) continue;
-      const path = join(dir, file);
-      const key = file.toLowerCase();
-      if (seen.has(key)) continue;
-      try {
-        const bytes = readFileSync(path);
-        if (bytes.length < 132) continue;
-        if (bytes.toString('latin1', 16, 20).trim() !== 'CMYK') continue;
-        const profile = parseIcc(new Uint8Array(bytes));
-        seen.add(key);
-        out.push({ name: file.replace(/\.(icc|icm)$/i, ''), path, description: profile.description });
-      } catch {
-        // non-CMYK or unreadable — not a candidate
-      }
-    }
-  }
-  out.sort((a, b) => a.name.localeCompare(b.name));
-  return out;
-}
-
-/** Loads a CMYK profile by name (from listCmykProfiles) or path. */
-export function loadCmykProfile(nameOrPath: string): { name: string; path: string; profile: IccProfile } {
-  let path = nameOrPath;
-  if (!isAbsolute(path)) {
-    const hit = listCmykProfiles().find((p) => p.name.toLowerCase() === nameOrPath.toLowerCase());
-    if (!hit) throw new Error(`no CMYK profile named "${nameOrPath}" (compo cmyk list shows what's installed)`);
-    path = hit.path;
-  }
-  const profile = parseIcc(new Uint8Array(readFileSync(path)));
-  if (profile.colorSpace !== 'CMYK') throw new Error(`${path} is not a CMYK output profile`);
-  return { name: basename(path).replace(/\.(icc|icm)$/i, ''), path, profile };
-}
-
 /* ---- Lab(D50) ↔ XYZ(D50) ---- */
 
 function labToXyzD50(l: number, a: number, b: number): [number, number, number] {
@@ -161,7 +109,7 @@ export function rgbToInks(profile: IccProfile, r: number, g: number, b: number):
   const s = mediaScale(profile);
   const [l, a, bb] = xyzToLabD50(X * s[0], Y * s[1], Z * s[2]);
   const lutIn = labToLut16(l, a, bb);
-  const ink = lut16Apply(b2a, [lutIn[0], lutIn[1], lutIn[2]]);
+  const ink = iccApply(b2a, [lutIn[0], lutIn[1], lutIn[2]]);
   return [ink[0] * 100, ink[1] * 100, ink[2] * 100, ink[3] * 100];
 }
 
@@ -171,7 +119,7 @@ export function rgbToInks(profile: IccProfile, r: number, g: number, b: number):
 export function inksToRgb(profile: IccProfile, c: number, m: number, y: number, k: number): [number, number, number] {
   const a2b = profile.a2b.get(intentSlot(profile, 'a2b'));
   if (!a2b) throw new Error('profile has no A2B pipeline');
-  const lab = lut16Apply(a2b, [c / 100, m / 100, y / 100, k / 100]);
+  const lab = iccApply(a2b, [c / 100, m / 100, y / 100, k / 100]);
   const [l, a, bb] = lut16ToLab(lab[0], lab[1], lab[2]);
   const [X, Y, Z] = labToXyzD50(l, a, bb);
   const s = mediaScale(profile);

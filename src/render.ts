@@ -137,7 +137,8 @@ export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> 
 /** Renders flattened (over white) and separates to CMYK ink percentages
  *  through the profile — the print export (relative colorimetric). */
 export async function renderProjectCmyk(project: LoadedProject, profilePathOrName: string): Promise<{ bytes: Buffer; profile: string; inks: Uint8Array }> {
-  const { loadCmykProfile, rgbToInks } = await import('./cmyk.js');
+  const { loadCmykProfile } = await import('./cmyk-node.js');
+  const { rgbToInks } = await import('./cmyk.js');
   const { writeTiffCmyk } = await import('./tiff.js');
   const { name, profile } = loadCmykProfile(profilePathOrName);
   const canvas = await renderProjectCanvas(project);

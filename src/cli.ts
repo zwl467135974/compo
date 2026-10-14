@@ -88,7 +88,7 @@ try {
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
       if (asCmyk) {
         const { renderProjectCmyk } = await import('./render.js');
-        const { listCmykProfiles } = await import('./cmyk.js');
+        const { listCmykProfiles } = await import('./cmyk-node.js');
         const which = cmykProfile ?? listCmykProfiles()[0]?.name;
         if (!which) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');
         const { bytes, profile } = await renderProjectCmyk(p, which);
@@ -105,7 +105,7 @@ try {
       break;
     }
     case 'cmyk': {
-      const { listCmykProfiles } = await import('./cmyk.js');
+      const { listCmykProfiles } = await import('./cmyk-node.js');
       const list = listCmykProfiles();
       if (list.length === 0) {
         console.log('no CMYK output profiles found (Windows ships them in System32/spool/drivers/color; add folders via COMPO_CMYK_PROFILES)');
@@ -133,9 +133,10 @@ try {
       // --cmyk [profile]: ink percentages at each probe point
       const cmykIdx = rest.indexOf('--cmyk');
       if (cmykIdx >= 0 && points.length > 0) {
-        const { loadCmykProfile, rgbToInks } = await import('./cmyk.js');
+        const { loadCmykProfile } = await import('./cmyk-node.js');
+        const { rgbToInks } = await import('./cmyk.js');
         const which = rest[cmykIdx + 1] && !/^--/.test(rest[cmykIdx + 1]) ? rest[cmykIdx + 1] : undefined;
-        const { listCmykProfiles } = await import('./cmyk.js');
+        const { listCmykProfiles } = await import('./cmyk-node.js');
         const name = which ?? listCmykProfiles()[0]?.name;
         if (!name) throw new Error('no CMYK profiles found (compo cmyk list shows what is installed)');
         const { profile, name: loadedName } = loadCmykProfile(name);

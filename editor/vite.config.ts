@@ -8,6 +8,7 @@ import { defineConfig, type Plugin } from 'vite';
 import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { listCmykProfiles } from '../src/cmyk-node.js';
 
 const root = dirname(fileURLToPath(import.meta.url)); // editor/
 const repo = resolve(root, '..');
@@ -100,6 +101,18 @@ function devApi(): Plugin {
               } catch {
                 return send(200, null);
               }
+            }
+            if (req.url?.startsWith('/cmyk-profiles')) {
+              // CMYK soft proofing: the OS-installed profiles (name + size);
+              // bytes come separately so listing stays small
+              return send(200, listCmykProfiles().map((p) => ({ name: p.name, size: statSync(p.path).size })));
+            }
+            if (req.url?.startsWith('/cmyk-profile?')) {
+              const name = new URL(req.url, 'http://x').searchParams.get('name');
+              if (!name) return send(400, { error: 'name required' });
+              const hit = listCmykProfiles().find((p) => p.name.toLowerCase() === name.toLowerCase());
+              if (!hit) return send(404, { error: `no CMYK profile named ${name}` });
+              return send(200, { bytes: readFileSync(hit.path).toString('base64') });
             }
             if (req.url === '/dump') {
               // test support: write a posted data URL to a repo-relative file

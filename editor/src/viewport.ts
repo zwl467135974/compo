@@ -151,7 +151,7 @@ export class Viewport {
   private mipsSource: HTMLCanvasElement | null = null;
 
   private mipFor(zoom: number): HTMLCanvasElement | null {
-    const src = this.doc.composite;
+    const src = this.doc.displayComposite; // proofed while a soft proof is on
     if (!src) return null;
     if (this.mipsSource !== src) {
       this.mipsSource = src;
@@ -244,7 +244,8 @@ export class Viewport {
     const { ctx } = this;
     ctx.clearRect(0, 0, this.width, this.height);
     const m = this.doc.manifest;
-    if (!m || !this.doc.composite) return;
+    const picture = this.doc.displayComposite;
+    if (!m || !picture) return;
 
     const W = m.canvas.width * this.zoom;
     const H = m.canvas.height * this.zoom;
@@ -281,7 +282,7 @@ export class Viewport {
     ctx.imageSmoothingEnabled = this.zoom < 4;
     ctx.imageSmoothingQuality = 'high';
     const source = this.zoom < 0.5 ? this.mipFor(this.zoom) : null;
-    ctx.drawImage(source ?? this.doc.composite, this.panX, this.panY, W, H);
+    ctx.drawImage(source ?? picture, this.panX, this.panY, W, H);
 
     // document border
     ctx.strokeStyle = '#000';

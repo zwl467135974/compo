@@ -33,7 +33,7 @@ async function browserDeflate(u8: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 import { openCameraRaw } from './camera-raw.js';
-import { openGeometryDialog } from './dialogs.js';
+import { openGeometryDialog, openCmykProofDialog } from './dialogs.js';
 import { detectUpright } from './upright.js';
 import { pngWithDpi } from '../../src/png-dpi.js';
 import { mlSubjectMask } from './ml-subject.js';
@@ -137,6 +137,7 @@ function setToolUI(tool: string): void {
   status.tool.textContent = tool;
   ($('opt-brush') as HTMLElement).hidden = !(tool === 'brush' || tool === 'eraser');
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
+  ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
 }
 
@@ -382,6 +383,19 @@ function drawOverlays(): void {
         ctx.arc(b.x, b.y, 6, 0, Math.PI * 2);
         ctx.stroke();
       }
+    }
+
+    // soft proof badge (the reference's ProofBadge): what the view proofs
+    if (doc.proof && W && H) {
+      const label = `${doc.proof.proofsColors ? 'CMYK 校样' : '溢色警告'} · ${doc.proof.name}`;
+      ctx.font = '12px system-ui, sans-serif';
+      const tw = ctx.measureText(label).width;
+      const a = viewport.toScreen(0, 0);
+      const bx = Math.max(a.x, 8), by = Math.max(a.y - 22, 8);
+      ctx.fillStyle = 'rgba(20,20,20,0.75)';
+      ctx.fillRect(bx, by, tw + 16, 20);
+      ctx.fillStyle = '#ffd60a';
+      ctx.fillText(label, bx + 8, by + 14);
     }
     ctx.restore();
   };
@@ -1448,6 +1462,7 @@ async function boot(): Promise<void> {
   $('btn-save').addEventListener('click', () => void doc.save().catch(showError));
   $('btn-import').addEventListener('click', () => void importFiles().catch(showError));
   $('btn-export').addEventListener('click', () => void openExportDialog().catch(showError));
+  $('btn-cmyk').addEventListener('click', () => openCmykProofDialog(doc, backend, () => renderChrome()));
   $('btn-new-layer').addEventListener('click', () => void actions.addEmptyLayer());
   $('btn-feather').addEventListener('click', () => actions.featherSelection());
   $('btn-flip-h').addEventListener('click', () => flip('flipX'));
@@ -1477,6 +1492,9 @@ async function boot(): Promise<void> {
   bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
+  });
+  ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
+    cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
   });
 
   wireActionsCache = actions;

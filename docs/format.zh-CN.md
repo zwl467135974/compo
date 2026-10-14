@@ -259,9 +259,10 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 文档保持 RGB；印刷在导出或探针时经 ICC 输出 profile 发生——profile
 永远不进 manifest。`compo cmyk list` 列出本机的 CMYK 输出 profile
 （Windows 每台机器都在 System32/spool/drivers/color 自带 SWOP——
-RSWOP.icm；更多目录用 `COMPO_CMYK_PROFILES`，`;` 分隔）。引擎自己读带
-lut16Type（`mft2`）A2B/B2A 管线的 ICC v2 profile——不依赖系统色彩服务、
-无下载。转换为介质相对色度（Photoshop 默认）：PCS 白在入口缩放到
+RSWOP.icm；更多目录用 `COMPO_CMYK_PROFILES`，`;` 分隔）。引擎自己读
+ICC profile——v2 的 lut16Type（`mft2`）与 v4 的 `mAB `/`mBA ` 管线
+（曲线、参数曲线、伽马、查找表、矩阵、多线性 CLUT）——不依赖系统色彩
+服务、无下载。转换为介质相对色度（Photoshop 默认）：PCS 白在入口缩放到
 profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 
 - `compo render <dir> --cmyk [profile]` ——先按纸白平展，再分离成油墨
