@@ -54,44 +54,59 @@ fn read_bytes(p: &Path) -> Result<Vec<u8>, String> {
     fs::read(p).map_err(|e| format!("{p:?}: {e}"))
 }
 
+// The blocking pickers must never share a thread with the event loop
+// (deadlock — the dialog cannot pump while the caller waits), so every
+// dialog command offloads to the blocking pool and awaits the result.
 #[tauri::command]
-fn pick_project(app: AppHandle) -> Option<String> {
-    app.dialog()
-        .file()
-        .blocking_pick_folder()
-        .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+async fn pick_project(app: AppHandle) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .blocking_pick_folder()
+            .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .unwrap_or(None)
 }
 
 #[tauri::command]
-fn pick_save_dir(app: AppHandle) -> Option<String> {
-    app.dialog()
-        .file()
-        .blocking_pick_folder()
-        .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+async fn pick_save_dir(app: AppHandle) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .blocking_pick_folder()
+            .and_then(|p| p.as_path().map(|p| p.to_string_lossy().to_string()))
+    })
+    .await
+    .unwrap_or(None)
 }
 
 #[tauri::command]
-fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
-    let files = app
-        .dialog()
-        .file()
-        .add_filter("图像/PSD/PSB/SVG/RAW/HEIC", &["png", "jpg", "jpeg", "webp", "psd", "psb", "svg", "heic", "heif", "hif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "pef", "srw", "x3f"])
-        .blocking_pick_files();
-    let mut out = Vec::new();
-    if let Some(paths) = files {
-        for p in paths {
-            if let Some(path) = p.as_path() {
-                let name = path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                if let Ok(bytes) = fs::read(path) {
-                    out.push(ImportedFile { name, bytes: BASE64.encode(bytes) });
+async fn pick_import_files(app: AppHandle) -> Vec<ImportedFile> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = app
+            .dialog()
+            .file()
+            .add_filter("图像/PSD/PSB/SVG/RAW/HEIC", &["png", "jpg", "jpeg", "webp", "psd", "psb", "svg", "heic", "heif", "hif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf", "pef", "srw", "x3f"])
+            .blocking_pick_files();
+        let mut out = Vec::new();
+        if let Some(paths) = files {
+            for p in paths {
+                if let Some(path) = p.as_path() {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if let Ok(bytes) = fs::read(path) {
+                        out.push(ImportedFile { name, bytes: BASE64.encode(bytes) });
+                    }
                 }
             }
         }
-    }
-    out
+        out
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[derive(serde::Serialize)]
@@ -101,7 +116,14 @@ struct ImportedFile {
 }
 
 #[tauri::command]
-fn export_file(app: AppHandle, name: String, data_url: String) -> Result<(), String> {
+async fn export_file(app: AppHandle, name: String, data_url: String) -> Result<(), String> {
+    let (app2, name2) = (app.clone(), name.clone());
+    tauri::async_runtime::spawn_blocking(move || export_file_impl(app2, name2, data_url))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn export_file_impl(app: AppHandle, name: String, data_url: String) -> Result<(), String> {
     let Some(path) = app
         .dialog()
         .file()

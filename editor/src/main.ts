@@ -13,7 +13,7 @@ import { PaintTools, rasterizeShapePixels, type PaintState, type PixelTool } fro
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
-import { parsePsd, convertPsd, type ConversionReport } from '../../src/psd.js';
+import { parsePsd, parsePsdFlattened, convertPsd, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
@@ -966,14 +966,71 @@ async function addPngLayer(name: string, dataUrl: string): Promise<void> {
   doc.recompose();
 }
 
+/** One decode for both input kinds — the Tauri pick hands over base64
+ *  (IPC), drag-drop hands raw bytes. The tight loop (not Uint8Array.from's
+ *  per-char callback) keeps a 100 MB decode under a couple of seconds. */
+function decodeImportBytes(bytes: Uint8Array | string): Uint8Array {
+  if (typeof bytes !== 'string') return bytes;
+  const bin = atob(bytes);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** Very large PSD/PSB: importing every layer can outgrow the webview's
+ *  memory (all decoded canvases exist at once). Ask which mode to use. */
+function askBigPsdImport(name: string, sizeBytes: number): Promise<'full' | 'flatten' | 'cancel'> {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    const mb = (sizeBytes / 1024 / 1024).toFixed(0);
+    box.innerHTML = `<div class="dialog-head"><span>大文件导入 — ${name}</span></div>
+      <div class="dialog-body">
+        <p>文件约 ${mb} MB：完整导入所有图层需要大量内存，可能在导入中途崩溃。</p>
+        <label class="dlg-row"><span>模式</span>
+          <select id="big-psd-mode">
+            <option value="flatten">拼合为单层（安全，保留合成外观）</option>
+            <option value="full">完整导入所有图层（有崩溃风险）</option>
+          </select></label>
+        <p class="hint">拼合后的文档仍可正常编辑，只是没有分层。</p>
+      </div>
+      <div class="dialog-actions"><button data-act="ok">导入</button><button data-act="cancel">取消</button></div>`;
+    wrap.append(box);
+    document.body.append(wrap);
+    const sel = box.querySelector('#big-psd-mode') as HTMLSelectElement;
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => { wrap.remove(); resolve(sel.value as 'full' | 'flatten'); });
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => { wrap.remove(); resolve('cancel'); });
+  });
+}
+
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
  *  dialog and window drag-drop. */
-async function importOne(name: string, bytes: string): Promise<void> {
+async function importOne(name: string, bytes: Uint8Array | string): Promise<void> {
   if (!doc.manifest) return;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'psd' || ext === 'psb') {
     ensurePsdCanvas();
-    const buf = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+    // huge documents can hold dozens of full-size layer canvases at once —
+    // more than a webview process survives. Ask BEFORE decoding anything:
+    // the base64 decode itself is seconds of main-thread time at this size.
+    const sizeHint = typeof bytes === 'string' ? bytes.length * 0.75 : bytes.length;
+    if (sizeHint > 120 * 1024 * 1024 && ext === 'psd') {
+      const choice = await askBigPsdImport(name, sizeHint);
+      if (choice === 'cancel') return;
+      if (choice === 'flatten') {
+        const buf0 = decodeImportBytes(bytes);
+        const flat = parsePsdFlattened(buf0.buffer as ArrayBuffer);
+        const cv = flat.canvas as HTMLCanvasElement | undefined;
+        if (!cv) throw new Error(`${name}: PSD 内没有合成图像`);
+        const dataUrl = cv.toDataURL('image/png');
+        flat.canvas = undefined;
+        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+        return;
+      }
+    }
+    const buf = decodeImportBytes(bytes);
     const psd = ext === 'psb'
       ? parsePsb(buf, (w, h) => {
           const cv = document.createElement('canvas');
@@ -986,12 +1043,19 @@ async function importOne(name: string, bytes: string): Promise<void> {
       const cv = layer.canvas as HTMLCanvasElement | undefined;
       if (!cv) return null;
       const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
-      return {
+      const out = {
         dataUrl: cv.toDataURL('image/png'),
         width: cv.width,
         height: cv.height,
         maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
       };
+      // release the decoded canvases as soon as they are encoded — peak
+      // memory is what kills large imports
+      layer.canvas = undefined;
+      if (maskCanvas) (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask = undefined;
+      cv.width = 0;
+      if (maskCanvas) maskCanvas.width = 0;
+      return out;
     }, (shape, w, h) => {
       // fill layers rasterize through the SAME geometry code as the shape tool
       const cv = document.createElement('canvas');
@@ -1043,11 +1107,11 @@ async function importOne(name: string, bytes: string): Promise<void> {
     doc.recompose();
     showReport(report);
   } else if (ext === 'svg') {
-    const raster = await rasterizeSvg(bytes);
+    const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : '');
     if (!raster) return;
     await addPngLayer(name, raster.dataUrl);
   } else if (isDecodedImportExt(`.${ext}`)) {
-    const bin = Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0));
+    const bin = decodeImportBytes(bytes);
     const decoded = await decodeCameraBytes(bin, `.${ext}`);
     const cv = document.createElement('canvas');
     cv.width = decoded.width;
@@ -1055,7 +1119,17 @@ async function importOne(name: string, bytes: string): Promise<void> {
     cv.getContext('2d')!.putImageData(new ImageData(decoded.rgba, decoded.width, decoded.height), 0, 0);
     await addPngLayer(name, cv.toDataURL('image/png'));
   } else if (MIME[ext]) {
-    const dataUrl = `data:${MIME[ext]};base64,${bytes}`;
+    // normal images arrive as base64 from the Tauri pick or raw from
+    // drag-drop — build the blob from whichever we got
+    const blob = typeof bytes === 'string'
+      ? await (await fetch(`data:${MIME[ext]};base64,${bytes}`)).blob()
+      : new Blob([bytes as unknown as BlobPart], { type: MIME[ext] });
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
     const rel = `images/${id}.${ext}`;
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
@@ -1089,10 +1163,9 @@ function wireDropImport(): void {
     if (!files?.length || !doc.manifest) return;
     void (async () => {
       for (const file of Array.from(files)) {
-        const buf = new Uint8Array(await file.arrayBuffer());
-        let bin = '';
-        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-        await importOne(file.name, btoa(bin)).catch(showError);
+        // straight to bytes — any base64 round-trip of ~100 MB files
+        // (string concat or atob) blocks or kills the renderer
+        await importOne(file.name, new Uint8Array(await file.arrayBuffer())).catch(showError);
       }
     })();
   });

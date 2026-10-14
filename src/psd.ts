@@ -37,7 +37,20 @@ const BLEND_MAP: Partial<Record<BlendMode, string>> = {
 };
 
 export function parsePsd(buffer: ArrayBuffer | Uint8Array): Psd {
-  return readPsd(buffer, { skipLayerImageData: false, skipThumbnail: true });
+  return readPsd(buffer, {
+    skipLayerImageData: false,
+    skipThumbnail: true,
+    // we compose layers ourselves — the embedded composite would be one
+    // more full-size canvas in memory, which is what tips huge files over
+    skipCompositeImageData: true,
+    skipLinkedFilesData: true,
+  });
+}
+
+/** Composite-only read for very large documents: skip every layer's pixels
+ *  and keep the flattened composite — one canvas instead of dozens. */
+export function parsePsdFlattened(buffer: ArrayBuffer | Uint8Array): Psd {
+  return readPsd(buffer, { skipLayerImageData: true, skipThumbnail: true, skipLinkedFilesData: true });
 }
 
 /** Maps an ag-psd adjustment (levl/curv/hue2/… descriptors) onto the compo

@@ -5,11 +5,12 @@
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>compo</title>
-  <script type="module" crossorigin src="/assets/index-BVqM83LF.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-LuDizmdA.css">
+  <script type="module" crossorigin src="/assets/index-CudfKJUm.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-D1QM6H3w.css">
 </head>
 <body>
   <div id="app">
+    <nav id="menubar" aria-label="菜单"></nav>
     <header id="topbar">
       <div id="project-tabs"></div>
       <span id="doc-title">compo</span>
@@ -18,8 +19,9 @@
       <button id="btn-new-layer" title="新建图层 (Ctrl+N)">＋图层</button>
       <button id="btn-import" title="导入图像 / PSD">导入</button>
       <button id="btn-open" title="打开 (Ctrl+O)">打开</button>
-      <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
-      <button id="btn-export" title="导出 PNG / JPEG">导出</button>
+        <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
+        <button id="btn-cmyk" title="CMYK 软打样（校样颜色 / 溢色警告）">CMYK</button>
+        <button id="btn-export" title="导出 PNG / JPEG">导出</button>
     </header>
     <div id="options-bar">
       <span id="opt-brush" class="opt-group">
@@ -31,6 +33,21 @@
       <span id="opt-wand" class="opt-group" hidden>
         <label>容差 <input id="opt-tolerance" type="range" min="0" max="255" value="32"><span id="opt-tolerance-v">32</span></label>
       </span>
+      <span id="opt-selmode" class="opt-group" hidden>
+        <span class="selmode-buttons">
+          <button id="sel-new" class="selmode active" title="新选区">▭</button>
+          <button id="sel-add" class="selmode" title="添加到选区 (Shift)">➕▭</button>
+          <button id="sel-sub" class="selmode" title="从选区减去 (Alt)">➖▭</button>
+          <button id="sel-xor" class="selmode" title="与选区交叉 (Shift+Alt)">⨯▭</button>
+        </span>
+      </span>
+      <span id="opt-spot" class="opt-group" hidden>
+        <label>模式 <select id="opt-spot-mode" title="斑点修复类型">
+          <option value="0">内容识别</option>
+          <option value="1">创建纹理</option>
+          <option value="2">邻近匹配</option>
+        </select></label>
+      </span>
       <span id="opt-shape" class="opt-group" hidden>
         <label><input id="opt-shape-fill" type="checkbox" checked> 填充</label>
       </span>
@@ -40,6 +57,10 @@
     <div id="main">
       <nav id="toolbar">
         <button data-tool="move" class="tool active" title="移动 (V)">✥</button>
+        <button data-tool="eyedropper" class="tool" title="吸管 (I · Alt+点击=背景色)">⌖</button>
+        <button data-tool="hand" class="tool" title="抓手 (H · 空格同效)">✋</button>
+        <button data-tool="zoom" class="tool" title="缩放 (Z · 点击放大 / Alt+点击缩小)">🔍</button>
+        <button data-tool="crop" class="tool" title="裁剪 (C · 拖出区域，Enter 应用 / Esc 取消)">⌗</button>
         <button data-tool="brush" class="tool" title="画笔 (B)">✎</button>
         <button data-tool="eraser" class="tool" title="橡皮 (E)">⌫</button>
         <button data-tool="blur" class="tool" title="模糊画笔">◍</button>
@@ -89,6 +110,8 @@
               <option value="color-balance">色彩平衡</option>
               <option value="gaussian-blur">高斯模糊</option>
               <option value="motion-blur">动感模糊</option>
+              <option value="progressive-blur">渐进模糊</option>
+              <option value="camera-raw">Camera Raw</option>
               <option value="add-noise">杂色</option>
               <option value="grain">颗粒</option>
               <option value="vignette">暗角</option>
@@ -122,6 +145,6 @@
       <span id="st-history"></span>
       <span id="st-project"></span>
     </footer>
-  </div>
+  </div>
 </body>
 </html>
