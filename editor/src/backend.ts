@@ -35,6 +35,8 @@ export interface Backend {
   /** one bounded base64 chunk of a picked file (tauri only) — multi-GB files
    *  must never ride a single IPC message */
   readBytesChunk(path: string, offset: number, len: number): Promise<string>;
+  /** silent home for cold-start untitled projects (文档/compo; tauri only) */
+  defaultProjectsDir(): Promise<string | null>;
   /** native save dialog + write; browser downloads instead */
   exportFile(name: string, dataUrl: string): Promise<void>;
   /** manifest file stats for external-change detection */
@@ -65,6 +67,7 @@ function tauriBackend(): Backend {
     },
     pickImportFiles: () => invoke<ImportedFile[]>('pick_import_files'),
     readBytesChunk: (path, offset, len) => invoke<string>('read_bytes_chunk', { path, offset, len }),
+    defaultProjectsDir: () => invoke<string | null>('default_projects_dir'),
     exportFile: (name, dataUrl) => invoke<void>('export_file', { name, dataUrl }),
     statManifest: (dir) => invoke<{ mtimeMs: number; size: number } | null>('manifest_stat', { dir }),
     cmykProfiles: () => invoke<Array<{ name: string; size: number }>>('cmyk_profile_list'),
@@ -107,6 +110,7 @@ function devBackend(): Backend {
     readBytesChunk: async () => {
       throw new Error('readBytesChunk 仅桌面版可用');
     },
+    defaultProjectsDir: async () => null,
     exportFile: (name, dataUrl) => {
       const a = document.createElement('a');
       a.href = dataUrl;

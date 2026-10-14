@@ -1038,7 +1038,7 @@ function askBigPsdImport(name: string, sizeBytes: number): Promise<'full' | 'fla
             <option value="flatten">拼合为单层（安全，保留合成外观）</option>
             <option value="full">完整导入所有图层（有崩溃风险）</option>
           </select></label>
-        <p class="hint">拼合后的文档仍可正常编辑，只是没有分层。</p>
+        <p class="hint">拼合后的文档仍可正常编辑，只是没有分层。大文件导入期间界面可能短暂无响应，请耐心等待。</p>
       </div>
       <div class="dialog-actions"><button data-act="ok">导入</button><button data-act="cancel">取消</button></div>`;
     wrap.append(box);
@@ -1100,8 +1100,9 @@ async function resolveImportBytes(file: ImportedFile, label = file.name): Promis
 }
 
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
- *  dialog and window drag-drop. */
-async function importOne(name: string, bytes: Uint8Array | string): Promise<void> {
+ *  dialog and window drag-drop. `guard:false` when the caller already asked
+ *  the big-file question — asking twice reads as a bug to users. */
+async function importOne(name: string, bytes: Uint8Array | string, opts?: { guard?: boolean }): Promise<void> {
   if (!doc.manifest) return;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'psd' || ext === 'psb') {
@@ -1110,7 +1111,7 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
     // more than a webview process survives. Ask BEFORE decoding anything:
     // the base64 decode itself is seconds of main-thread time at this size.
     const sizeHint = typeof bytes === 'string' ? bytes.length * 0.75 : bytes.length;
-    if (sizeHint > 120 * 1024 * 1024) {
+    if (opts?.guard !== false && sizeHint > 120 * 1024 * 1024) {
       const choice = await askBigPsdImport(name, sizeHint);
       if (choice === 'cancel') return;
       if (choice === 'flatten') {
@@ -1254,7 +1255,8 @@ async function importOne(name: string, bytes: Uint8Array | string): Promise<void
 }
 
 /** Picker-path import: the desktop picker knows the file SIZE up front, so
- *  the big-file guard fires before a single byte is pulled off disk. */
+ *  the big-file guard fires before a single byte is pulled off disk (and
+ *  only here — importOne must not ask again). */
 async function importPicked(file: ImportedFile): Promise<void> {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const size = file.bytes?.length ?? file.size ?? 0;
@@ -1263,7 +1265,7 @@ async function importPicked(file: ImportedFile): Promise<void> {
     if (choice === 'cancel') return;
     const bytes = await resolveImportBytes(file);
     if (choice === 'flatten') return importFlattenedOf(file.name, bytes, ext);
-    return importOne(file.name, bytes);
+    return importOne(file.name, bytes, { guard: false });
   }
   return importOne(file.name, await resolveImportBytes(file));
 }
@@ -1284,7 +1286,8 @@ async function importFiles(): Promise<void> {
 async function openImagesAsProject(): Promise<void> {
   const files = await backend.pickImportFiles();
   if (!files.length) return;
-  if (!doc.manifest) {
+  const createdHere = !doc.manifest;
+  if (createdHere) {
     const ext = files[0].name.split('.').pop()?.toLowerCase() ?? '';
     let w = 1920;
     let h = 1080;
@@ -1313,12 +1316,18 @@ async function openImagesAsProject(): Promise<void> {
     w = Math.max(1, Math.min(30000, w));
     h = Math.max(1, Math.min(30000, h));
     const manifest = { format: 'compo-project', version: 5, canvas: { width: w, height: h }, layers: [] as unknown[] };
-    let dst: string | null = await backend.pickSaveDir();
-    if (!dst) dst = `scratch/untitled-${Date.now()}`;
+    // never interrupt with a save-folder dialog mid-open — park the untitled
+    // project under 文档/compo silently (另存为 moves it later)
+    let dst: string | null = await backend.defaultProjectsDir().catch(() => null);
+    if (dst) dst = `${dst.replace(/[\\/]$/, '')}/untitled-${Date.now()}`;
+    else dst = `scratch/untitled-${Date.now()}`;
     await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), {});
     await openProject(dst).catch(showError);
   }
   for (const file of files) await importPicked(file).catch(showError);
+  // every import cancelled/failed — don't strand the user in an empty
+  // untitled document that also litters 文档/compo and the recents list
+  if (createdHere && doc.layers.length === 0 && doc.dir) await closeTab(doc.dir).catch(() => {});
 }
 
 /** Window-level drag-drop import (files land as layers, PSD included). */

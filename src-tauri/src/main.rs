@@ -134,6 +134,17 @@ struct ImportedFile {
 #[derive(Default)]
 struct PickedPaths(std::sync::Mutex<std::collections::HashSet<PathBuf>>);
 
+/// Where cold-start image opens put their untitled project. Asking the user
+/// for a folder right after they picked an image reads as the app stalling
+/// (PS never asks) — 文档/compo is created silently instead.
+#[tauri::command]
+fn default_projects_dir(app: AppHandle) -> Option<String> {
+    let docs = app.path().document_dir().ok()?;
+    let dir = docs.join("compo");
+    fs::create_dir_all(&dir).ok()?;
+    Some(dir.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 fn read_bytes_chunk(state: tauri::State<PickedPaths>, path: String, offset: u64, len: u32) -> Result<String, String> {
     let canonical = PathBuf::from(&path).canonicalize().map_err(|e| e.to_string())?;
@@ -374,6 +385,7 @@ fn main() {
             pick_save_dir,
             pick_import_files,
             read_bytes_chunk,
+            default_projects_dir,
             export_file,
             manifest_stat,
             read_project,
