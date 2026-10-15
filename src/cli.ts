@@ -4,12 +4,13 @@
  *   compo new <dir> --width W --height H      scaffold a project
  *   compo validate <dir>                      full validation report
  *   compo render <dir> [-o out.png]           composite to PNG
- *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...]
+ *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject]
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
+ *   compo batch  <script.json>                in-process pipeline: [{new},{apply},{render}...]
  *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (bundled u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
@@ -37,12 +38,15 @@ function usage(): never {
                                              --cmyk = flattened CMYK TIFF through the output profile,
                                              --cmyk-jpeg / --pdf-cmyk = the same inks as an Adobe
                                              CMYK JPEG / a print PDF; -o out.pdf = RGB PDF)
-  compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--deep] [--cmyk [profile]]
+  compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject] [--deep] [--cmyk [profile]]
                                              exact pixels / region stats of the render
-                                             (--deep: float composite, 0..1, HDR > 1;
+                                             (--subject: bbox, feet anchor, core height, color;
+                                             --deep: float composite, 0..1, HDR > 1;
                                              --cmyk: also the ink percentages at each point)
   compo cmyk [list]                          CMYK output profiles installed on this machine
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
+  compo batch <script.json>                  in-process pipeline: JSON array of
+                                             {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
   compo cut-subject <dir> [--layer id]       ML subject matte → layer mask (bundled u2netp)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
   process.exit(1);
@@ -143,7 +147,7 @@ try {
           regions.push({ x, y, w, h });
         }
       }
-      const result = await probeProject(dir, { points, regions, deep: rest.includes('--deep') });
+      const result = await probeProject(dir, { points, regions, deep: rest.includes('--deep'), subject: rest.includes('--subject') });
       // --cmyk [profile]: ink percentages at each probe point
       const cmykIdx = rest.indexOf('--cmyk');
       if (cmykIdx >= 0 && points.length > 0) {
@@ -199,6 +203,42 @@ try {
       rmSync(tmp, { force: true });
       const after = loadProject(dir);
       console.log(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' }));
+      break;
+    }
+    case 'batch': {
+      // One process, many steps: a JSON array of {new|apply|render} commands
+      // against a single project — the sprite-pipeline fast path (no per-step
+      // process spawn / tsx warmup).
+      const file = rest[0] ?? usage();
+      const script = JSON.parse(readFileSync(resolve(file), 'utf8')) as Array<{
+        new?: { width: number; height: number };
+        apply?: Op[];
+        render?: string;
+      }>;
+      let dir: string = '';
+      const outs: string[] = [];
+      for (const step of script) {
+        if (step.new) {
+          dir = resolve(file, '..', `.compo-batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+          const manifest = { format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: step.new.width, height: step.new.height }, layers: [] };
+          mkdirSync(resolve(dir, 'images'), { recursive: true });
+          writeFileSync(resolve(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+        } else if (step.apply) {
+          if (!dir) throw new Error('batch: apply before new');
+          await applyOps(dir, step.apply);
+        } else if (step.render) {
+          if (!dir) throw new Error('batch: render before new');
+          const p = loadProject(dir);
+          const bytes = await renderProjectPng(p, 8);
+          const out = resolve(step.render);
+          writeFileSync(out, bytes);
+          outs.push(out);
+        } else {
+          throw new Error('batch step must be { new } | { apply } | { render }');
+        }
+      }
+      if (dir) rmSync(dir, { recursive: true, force: true });
+      console.log(JSON.stringify({ steps: script.length, rendered: outs.length, outs }, null, 1));
       break;
     }
     case 'watch': {
