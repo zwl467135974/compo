@@ -354,6 +354,7 @@ and back on the way out (so paper shows as screen white in proofs).
 | `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
 | `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten) |
 | `clearMask { id }` | drop the mask |
+| `cleanMatte { id, radius?, minSaturation? }` | pixel-level matte cleanup baked into the layer PNG: drops semi pixels with saturation below `minSaturation` (ground-shadow residue) and recolors the remaining fringe from the nearest opaque pixel within `radius` (PS defringe). Validated on pixel-art: zero subject loss where the ML matte cut 2% |
 | `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
 | `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
 

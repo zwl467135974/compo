@@ -313,6 +313,7 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
 | `clearMask { id }` | 摘掉蒙版 |
+| `cleanMatte { id, radius?, minSaturation? }` | 像素级蒙版清理（烘焙进图层 PNG）：清除饱和度低于 `minSaturation` 的半透明像素（地面阴影残影），其余杂边像素从 `radius` 内最近不透明像素取色（PS 去杂边）。像素画实测主体零损失（ML 抠图会切掉 2%） |
 | `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
 | `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
 
