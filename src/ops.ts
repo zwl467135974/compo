@@ -59,7 +59,11 @@ export type Op =
       radius?: number;
       /** drop semi pixels whose color saturation is below this fraction 0..1 —
        *  kills desaturated ground-shadow residue without touching colored glow */
-      minSaturation?: number }
+      minSaturation?: number;
+      /** with minSaturation: also require the pixel be darker than this
+       *  luminance fraction 0..1 — pale glow falloff (low-sat but bright)
+       *  survives; only dark desaturated residue is dropped */
+      maxLuminance?: number }
   | { op: 'setMaskSource'; id: string; sourceLayerId?: string | null } // live mask (v4): null clears
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
@@ -332,14 +336,20 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const d = id.data;
       const W = img.width, H = img.height;
       const minSat = op.minSaturation ?? 0.25;
+      const maxLum = op.maxLuminance ?? 0.45;
       const radius = Math.max(1, op.radius ?? 3);
       const satAt = (i: number): number => {
         const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
         return mx > 0 ? (mx - mn) / mx : 0;
       };
+      const lumAt = (i: number): number =>
+        (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
       let killed = 0, defringed = 0;
       for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] > 8 && d[i + 3] <= 200 && satAt(i) < minSat) { d[i + 3] = 0; killed++; }
+        if (d[i + 3] > 8 && d[i + 3] <= 200 && satAt(i) < minSat && lumAt(i) < maxLum) {
+          d[i + 3] = 0;
+          killed++;
+        }
       }
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
