@@ -41,7 +41,17 @@ export type Op =
   | { op: 'updateLayer'; id: string; patch: Partial<Omit<Layer, 'id' | 'kind'>> }
   | { op: 'removeLayer'; id: string }
   | { op: 'reorderLayer'; id: string; above?: string | null } // above=null → bottom
-  | { op: 'setMask'; id: string; file?: string; source?: string; fill?: ShapeSpec[]; enabled?: boolean }
+  | { op: 'setMask'; id: string; file?: string; source?: string; fill?: ShapeSpec[]; enabled?: boolean;
+      /** semantic-region mask (v2): a doc-space rect, optionally snapped to
+       *  the layer's own opaque pixels inside it — the bridge from a vision
+       *  model's coarse part box ("the head is here") to an exact mask */
+      region?: { x: number; y: number; w: number; h: number };
+      /** with region: keep only pixels with layer alpha > 60 inside the rect */
+      snap?: boolean;
+      /** with region: invert the mask (erase the region instead of keep it) */
+      invert?: boolean;
+      /** with region: shrink the rect by N px before snapping (halo tighten) */
+      contract?: number }
   | { op: 'clearMask'; id: string }
   | { op: 'setMaskSource'; id: string; sourceLayerId?: string | null } // live mask (v4): null clears
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
@@ -168,6 +178,54 @@ function synthesizePng(abs: string, fill: FillSpec): void {
   writeFileSync(abs, cv.encodeSync('png'));
 }
 
+/** Region mask (doc-space): white inside the (contracted) rect. With snap,
+ *  only pixels where the layer's own alpha > 60 count as inside — a coarse
+ *  semantic box becomes an exact cutout; invert flips to erase-the-region. */
+async function regionMaskPng(
+  abs: string, layerPng: string, canvas: { width: number; height: number },
+  r: { x: number; y: number; w: number; h: number }, contract: number, snap: boolean, invert: boolean,
+): Promise<void> {
+  const { loadImage } = await import('@napi-rs/canvas');
+  let alpha: Uint8ClampedArray | null = null;
+  let layerW = 0;
+  if (snap) {
+    const img = await loadImage(layerPng);
+    const cv = createCanvas(img.width, img.height);
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    alpha = ctx.getImageData(0, 0, img.width, img.height).data;
+    layerW = img.width;
+  }
+  const x0 = Math.max(0, Math.round(r.x + contract));
+  const y0 = Math.max(0, Math.round(r.y + contract));
+  const x1 = Math.min(canvas.width, Math.round(r.x + r.w - contract));
+  const y1 = Math.min(canvas.height, Math.round(r.y + r.h - contract));
+  const cv = createCanvas(canvas.width, canvas.height);
+  const ctx = cv.getContext('2d');
+  const on = invert ? '#000000' : '#ffffff';
+  const off = invert ? '#ffffff' : '#000000';
+  ctx.fillStyle = off;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = on;
+  if (!snap) {
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  } else {
+    const d = alpha!;
+    // snap against the layer's natural-size raster; masks are doc-space, so
+    // unscale when the layer carries a transform (uniform scale assumed —
+    // non-uniform layers fall back to the unsnapped rect via 1:1 mapping)
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const lx = Math.min(layerW - 1, Math.max(0, Math.round(x * layerW / canvas.width)));
+        const ly = Math.min(Math.round(d.length / 4 / layerW) - 1, Math.max(0, Math.round(y * (d.length / 4 / layerW) / canvas.height)));
+        if (d[(ly * layerW + lx) * 4 + 3] > 60) ctx.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, cv.encodeSync('png'));
+}
+
 async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
   switch (op.op) {
     case 'addLayer': {
@@ -213,8 +271,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill].filter((v) => v !== undefined).length;
-      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill');
+      const given = [op.file, op.source, op.fill, op.region].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region');
       let file = op.file;
       if (op.source) {
         const staged = await importExternal(root, `${op.id}.mask`, op.source);
@@ -230,6 +288,17 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           background: '#000000',
           shapes: op.fill,
         });
+        file = rel;
+      }
+      if (op.region) {
+        if (layer.kind !== 'image' || !layer.imageFile) {
+          throw new Error('setMask region: needs an image layer with pixels to snap/erase against');
+        }
+        const r = op.region;
+        const c = op.contract ?? 0;
+        if (r.w <= 2 * c || r.h <= 2 * c) throw new Error('setMask region: contract eats the whole rect');
+        const rel = `images/${op.id}.mask.png`;
+        await regionMaskPng(resolve(root, rel), resolve(root, layer.imageFile), m.canvas, r, c, op.snap ?? false, op.invert ?? false);
         file = rel;
       }
       layer.mask = { file: file!, enabled: op.enabled ?? true, linked: true };

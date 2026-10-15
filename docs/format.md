@@ -352,7 +352,7 @@ and back on the way out (so paper shows as screen white in proofs).
 | `addLayer { layer, imageSource? \| imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project |
 | `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops) |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
-| `setMask { id, file? \| source? \| fill?, enabled? }` | attach a raster mask |
+| `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten) |
 | `clearMask { id }` | drop the mask |
 | `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
 | `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
