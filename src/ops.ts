@@ -53,6 +53,13 @@ export type Op =
       /** with region: shrink the rect by N px before snapping (halo tighten) */
       contract?: number }
   | { op: 'clearMask'; id: string }
+  | { op: 'cleanMatte'; id: string;
+      /** recolor semi-transparent pixels from the nearest opaque pixel
+       *  within this radius (PS Layer > Matting > Defringe) */
+      radius?: number;
+      /** drop semi pixels whose color saturation is below this fraction 0..1 —
+       *  kills desaturated ground-shadow residue without touching colored glow */
+      minSaturation?: number }
   | { op: 'setMaskSource'; id: string; sourceLayerId?: string | null } // live mask (v4): null clears
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
@@ -309,6 +316,53 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'clearMask': {
       delete m.layers[findIndex(m, op.id)].mask;
+      break;
+    }
+    case 'cleanMatte': {
+      // pixel-level matte cleanup, baked into the layer's PNG in place
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('cleanMatte: needs an image layer');
+      const abs = resolve(root, layer.imageFile);
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(abs);
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const W = img.width, H = img.height;
+      const minSat = op.minSaturation ?? 0.25;
+      const radius = Math.max(1, op.radius ?? 3);
+      const satAt = (i: number): number => {
+        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
+        return mx > 0 ? (mx - mn) / mx : 0;
+      };
+      let killed = 0, defringed = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 8 && d[i + 3] <= 200 && satAt(i) < minSat) { d[i + 3] = 0; killed++; }
+      }
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          if (d[i + 3] > 8 && d[i + 3] <= 200) {
+            let found = -1;
+            search: for (let r = 1; r <= radius; r++) {
+              for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                  const nx = x + dx, ny = y + dy;
+                  if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+                  const j = (ny * W + nx) * 4;
+                  if (d[j + 3] > 200) { found = j; break search; }
+                }
+              }
+            }
+            if (found >= 0) { d[i] = d[found]; d[i + 1] = d[found + 1]; d[i + 2] = d[found + 2]; defringed++; }
+          }
+        }
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(abs, cv.encodeSync('png'));
+      console.log(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
       break;
     }
     case 'setMaskSource': {
