@@ -855,7 +855,7 @@ export class PaintTools {
    *  描边). The band is dilation minus erosion of the ≥128 mask at half
    *  the requested width, so the stroke centers on the border. */
   strokeSelection(width: number): void {
-    const layerId = this.doc.activeLayerId;
+    const layerId = this.doc.ensurePaintTarget();
     if (!layerId || !this.doc.manifest) return;
     if (!this.selection.active || !this.selection.mask) return;
     const sel = this.selection.mask;
@@ -874,9 +874,11 @@ export class PaintTools {
     if (res) this.commitRasterOp(layerId, res, `描边 ${width}px`);
   }
 
-  /** Fills the selection (or whole layer) with a solid color — one undo entry. */
+  /** Fills the selection (or whole layer) with a solid color — one undo entry.
+   *  A non-raster target (adjustment/group/none) auto-creates a layer, same
+   *  as the brush: the fill the artist asked for has to appear. */
   fill(color: [number, number, number], label: string): void {
-    const layerId = this.doc.activeLayerId;
+    const layerId = this.doc.ensurePaintTarget();
     if (!layerId || !this.doc.manifest) return;
     const W = this.doc.manifest.canvas.width;
     const H = this.doc.manifest.canvas.height;
@@ -892,7 +894,7 @@ export class PaintTools {
   }
 
   private paintGradient(start: { x: number; y: number }, end: { x: number; y: number }): void {
-    const layerId = this.doc.activeLayerId;
+    const layerId = this.doc.ensurePaintTarget();
     if (!layerId || !this.doc.manifest) return;
     const W = this.doc.manifest.canvas.width;
     const H = this.doc.manifest.canvas.height;
@@ -1079,10 +1081,17 @@ export class PaintTools {
     return [ax, ay, bx, by];
   }
 
-  /** PS Delete: clear the selection (or the whole active layer) to nothing. */
+  /** PS Delete: clear the selection (or the whole active layer) to nothing.
+   *  Clearing an auto-created empty layer would be invisible noise — a
+   *  non-raster target instead gets an honest status hint. */
   clearSelection(): void {
     const layerId = this.doc.activeLayerId;
     if (!layerId || !this.doc.manifest) return;
+    const target = this.doc.layers.find((l) => l.id === layerId);
+    if (!target || target.kind !== 'image' || !(target.imageFile || this.doc.painted.has(target.id))) {
+      this.onStatus('删除：当前图层没有可清除的像素（调整/编组）——请选择图像图层');
+      return;
+    }
     const W = this.doc.manifest.canvas.width;
     const H = this.doc.manifest.canvas.height;
     const sel = this.selection.active ? this.selection.mask : null;

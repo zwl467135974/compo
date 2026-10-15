@@ -116,6 +116,10 @@ export function wireShortcuts(
     } else {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
+        // the keymap dispatcher below this handler binds Delete too — without
+        // this stop it runs the clear twice (two undo entries, the second a
+        // content-identical no-op)
+        e.stopImmediatePropagation();
         if (e.altKey) actions.fillFg();
         else if (e.ctrlKey) actions.fillBg();
         else actions.clearPixels(); // PS: clear selection pixels, never the layer

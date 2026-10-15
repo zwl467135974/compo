@@ -362,12 +362,32 @@ function renderSubtree(
     if (layer.kind === 'adjustment') {
       const eff = inheritedOpacity * (layer.opacity ?? 1);
       if (eff <= 0) continue;
-      if (eff === (layer.opacity ?? 1)) {
-        applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H);
+      const adjMode = layer.blendMode ?? 'normal';
+      if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
+        if (eff === (layer.opacity ?? 1)) {
+          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H);
+        } else {
+          // group opacity scales the adjustment strength
+          const scaled: Layer = { ...layer, opacity: eff };
+          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H);
+        }
+        continue;
+      }
+      // blended adjustment (PS): adjust a snapshot of the current backdrop,
+      // then composite it back through the shared blend paths — opacity
+      // doubles as the adjustment strength, so it bakes into the snapshot
+      const adjusted = fx.platform.createCanvas(fx.W, fx.H);
+      const adjctx = adjusted.getContext('2d');
+      adjctx.drawImage(actx.canvas, 0, 0);
+      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H);
+      if (CUSTOM_BLEND.has(adjMode)) {
+        blendCustom(actx, adjusted, adjMode, eff, fx.W, fx.H);
       } else {
-        // group opacity scales the adjustment strength
-        const scaled: Layer = { ...layer, opacity: eff };
-        applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H);
+        actx.save();
+        actx.globalAlpha = eff;
+        actx.globalCompositeOperation = BLEND_TO_GCO[adjMode];
+        actx.drawImage(adjusted, 0, 0);
+        actx.restore();
       }
       continue;
     }

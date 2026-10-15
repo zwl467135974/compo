@@ -2133,10 +2133,22 @@ const actionsRef = { get setMoveTool() { return wireActionsCache!.setMoveTool; }
 
 function flip(axis: 'flipX' | 'flipY'): void {
   const layer = doc.activeLayer();
-  if (!layer || !layer.transform) return;
+  if (!layer || !doc.manifest) return;
+  if (layer.kind !== 'image' || !layer.imageFile) {
+    status.tool.textContent = '翻转：当前图层没有可翻转的像素（调整层）——请选择图像图层';
+    return;
+  }
   doc.withUndo(axis === 'flipX' ? '水平翻转' : '垂直翻转', (m) => {
-    const t = m.layers.find((l) => l.id === layer.id)!.transform!;
-    t[axis] = !t[axis];
+    const t = m.layers.find((l) => l.id === layer.id)!;
+    if (!t.transform) {
+      // unttransformed layers draw at natural size — pin that geometry so the
+      // flip has an axis to mirror around (display is unchanged before the bit)
+      const a = doc.assets.get(t.imageFile!);
+      const w = a?.width ?? m.canvas.width;
+      const h = a?.height ?? m.canvas.height;
+      t.transform = { x: 0, y: 0, width: w, height: h };
+    }
+    t.transform![axis] = !t.transform![axis];
   });
 }
 
