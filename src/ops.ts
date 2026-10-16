@@ -65,6 +65,15 @@ export type Op =
        *  survives; only dark desaturated residue is dropped */
       maxLuminance?: number }
   | { op: 'setMaskSource'; id: string; sourceLayerId?: string | null } // live mask (v4): null clears
+  | { op: 'heal'; id: string;
+      /** hole to rebuild: doc-space rect on the layer (clip to layer bounds) */
+      region: { x: number; y: number; w: number; h: number };
+      /** 'content-aware' (multi-scale PatchMatch, default) rebuilds surrounding
+       *  texture; 'texture' (Create Texture) smooth-fills from the hole's own
+       *  edges; 'proximity' copies the best-matching nearby patch */
+      mode?: 'content-aware' | 'texture' | 'proximity';
+      /** deterministic seed for the fill search */
+      seed?: number }
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
 
@@ -373,6 +382,65 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(abs, cv.encodeSync('png'));
       console.log(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
+      break;
+    }
+    case 'heal': {
+      // content-aware fill baked into the layer PNG in place — the same
+      // engines the editor's spot-heal brush uses (patchfill.ts / heal.ts)
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('heal: needs an image layer');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const W = img.width, H = img.height;
+      const x0 = Math.max(0, Math.round(op.region.x)), y0 = Math.max(0, Math.round(op.region.y));
+      const x1 = Math.min(W, Math.round(op.region.x + op.region.w)), y1 = Math.min(H, Math.round(op.region.y + op.region.h));
+      if (x1 <= x0 || y1 <= y0) throw new Error('heal: region does not intersect the layer');
+      const seed = op.seed ?? 7;
+      const coverage = new Uint8Array(W * H);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) coverage[y * W + x] = 255;
+      const n = (x1 - x0) * (y1 - y0);
+      const mode = op.mode ?? 'content-aware';
+      let healed = false;
+      if (mode === 'content-aware') {
+        const { patchFill } = await import('../editor/src/patchfill.js');
+        healed = patchFill(d, W, H, coverage, seed);
+      }
+      if (!healed) {
+        // Create Texture / Proximity Match — and Content-Aware's fallback when
+        // its fill had no image around to rebuild from. heal.ts is
+        // premultiplied; coverage carries the full-strength rect.
+        const { spotHeal } = await import('../editor/src/heal.js');
+        const prem = new Uint8ClampedArray(W * H * 4);
+        for (let i = 0, px = W * H; i < px; i++) {
+          const a = d[i * 4 + 3] / 255;
+          prem[i * 4] = d[i * 4] * a;
+          prem[i * 4 + 1] = d[i * 4 + 1] * a;
+          prem[i * 4 + 2] = d[i * 4 + 2] * a;
+          prem[i * 4 + 3] = d[i * 4 + 3];
+        }
+        const sm = mode === 'texture' ? 1 : mode === 'proximity' ? 2 : 0;
+        if (spotHeal(prem, coverage, W, H, 1, sm, seed)) {
+          for (let i = 0, px = W * H; i < px; i++) {
+            const a = prem[i * 4 + 3];
+            d[i * 4] = a > 0 ? Math.min(255, prem[i * 4] * 255 / a) : 0;
+            d[i * 4 + 1] = a > 0 ? Math.min(255, prem[i * 4 + 1] * 255 / a) : 0;
+            d[i * 4 + 2] = a > 0 ? Math.min(255, prem[i * 4 + 2] * 255 / a) : 0;
+            d[i * 4 + 3] = a;
+          }
+          healed = true;
+        }
+      }
+      if (!healed) {
+        throw new Error('heal: no usable context around the region (nothing opaque to rebuild from) — erase instead');
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`heal ${op.id}: rebuilt ${n} px (${mode})`);
       break;
     }
     case 'setMaskSource': {
