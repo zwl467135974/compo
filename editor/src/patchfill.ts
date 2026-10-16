@@ -30,11 +30,20 @@ const CH = 6; // channels per pixel: RGBA + texture across/down
 const TEXTURE_WEIGHT = 6.0;
 const SHARP_FINISH = 8.0;
 const MAX_LEVELS = 12;
+/** Structure-guide weight: a 1-label mismatch costs like a ~63-level color
+ *  difference per pixel — strong enough to steer patches to the analogous
+ *  part of the source (lit side matches lit side, sleeve matches sleeve)
+ *  without overriding color entirely. */
+const GUIDE_WEIGHT = 4000;
 
 class Level {
   w = 0;
   h = 0;
   color = new Float32Array(0); // RGBA 0–255 premultiplied + texture; the hole holds its current estimate
+  /** optional structure labels (analogy synthesis): when present, patch
+   *  matching also compares them, so a hole pixel declared "lit side of a
+   *  sleeve" pulls its texture from pixels labeled the same way */
+  guide: Float32Array | null = null;
   hole = new Uint8Array(0); // to fill
   known = new Uint8Array(0); // opaque and outside the hole: matched against and copied from
   source = new Uint8Array(0); // a patch centered here lies wholly on known pixels
@@ -112,7 +121,7 @@ function levelClassify(L: Level): void {
 // Mean squared difference between the target patch at p and the source patch at q, over the target's
 // pixels that count. Gives up, returning Infinity, once it can't beat `best`.
 function patchDistance(L: Level, p: number, q: number, best: number): number {
-  const { w, h, color, hole, known, counts } = L;
+  const { w, h, color, hole, known, counts, guide } = L;
   const px = p % w;
   const py = (p / w) | 0;
   const qx = q % w;
@@ -133,6 +142,10 @@ function patchDistance(L: Level, p: number, q: number, best: number): number {
       for (let c = 0; c < CH; c++) {
         const d = color[ti + c] - color[si + c];
         sum += d * d;
+      }
+      if (guide) {
+        const g = guide[a] - guide[qrow + qx + dx];
+        sum += g * g * GUIDE_WEIGHT;
       }
     }
     if (sum >= limit) return Infinity;
@@ -515,6 +528,23 @@ function downsample(F: Level, C: Level): void {
       for (let c = 0; c < CH; c++) C.color[p * CH + c] = known ? sure[c] / known : all[c] / present;
     }
   }
+  if (F.guide) {
+    C.guide = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let g = 0, n = 0;
+        for (let j = 0; j < 2; j++) {
+          for (let i = 0; i < 2; i++) {
+            const fx = 2 * x + i, fy = 2 * y + j;
+            if (fx >= F.w || fy >= F.h) continue;
+            g += F.guide[fy * F.w + fx];
+            n++;
+          }
+        }
+        C.guide[y * w + x] = n ? g / n : 0;
+      }
+    }
+  }
   // Texture stays as measured at full size, averaged down, rather than measured again here: shrunk,
   // busy texture blurs to a plain mid-tone, which would match the plainest parts of the image and
   // fill the hole flat.
@@ -623,6 +653,7 @@ export function patchFill(
   H: number,
   hole: Uint8Array,
   seed = 7,
+  guide?: Float32Array,
 ): boolean {
   // Work on the hole and the image around it: room to find texture, without a whole large layer at
   // every size.
@@ -660,6 +691,14 @@ export function patchFill(
   }
   levelClassify(fine);
   measureTexture(fine);
+  if (guide) {
+    fine.guide = new Float32Array(fine.w * fine.h);
+    for (let y = 0; y < fine.h; y++) {
+      for (let x = 0; x < fine.w; x++) {
+        fine.guide[y * fine.w + x] = guide[(by0 + y) * W + bx0 + x] ?? 0;
+      }
+    }
+  }
   let count = 1;
   if (!fine.sourceCount) return false;
   // Halved until the hole is a couple of patches across, or the image too small to hold sources.
