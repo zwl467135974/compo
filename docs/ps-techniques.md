@@ -1,107 +1,143 @@
-# The Photoshop technique universe vs. compo today
+# PS at its human ceiling ↔ compo desktop ↔ compo agent
 
-A gap analysis, written after a production arc that repaired 78 GPT-generated
-sprite sheets end-to-end with compo ops alone (structure → matte → color →
-content surgery). Sources: Adobe Helpx user-guide structure, professional
-retouching curricula (frequency separation, dodge & burn, luminosity masks,
-blend-if — EN and CN traditions alike: 双曲线 / 中性灰 / 高低频), and the 2026
-AI feature set (Generative Fill, Remove Tool, Neural Filters).
+Three layers, one invariant. The analysis framework:
 
-The point of this document: know the whole map, know exactly where we stand,
-and know what "parity" means for an agent-native editor.
+- **Layer 1** — everything PS *is* (features, techniques) and everything a
+  human has proven it can do with it (the ceiling).
+- **Layer 2** — what a human can do in the compo desktop app today.
+- **Layer 3** — what an agent can do through compo ops/CLI/MCP today.
+- **The invariant** — desktop and agent must expose the *same* capabilities;
+  only efficiency may differ. Violations are roadmap, not philosophy.
 
-## 1. The taxonomy — what "knowing PS" decomposes into
+Sources: Adobe Helpx guide structure + feature pages; professional retouching
+curricula (frequency separation, D&B, luminosity masks, blend-if; CN
+traditions: 双曲线 / 中性灰 / 高低频); 2026 AI surface (Firefly Generative
+Fill/Expand, Remove Tool, Neural Filters); published masterwork categories
+(movie-poster compositing, beauty-campaign retouching, digital matte
+painting, photo restoration, focus/astro stacking, batch e-commerce).
 
-Nine domains. Every PS course, book and masterclass is a walk through these:
+## Layer 1 — what PS is, and the human ceiling per domain
 
-1. **Selection** — marquee / lasso / magic wand / quick selection / object &
-   subject select / Select-and-Mask refine / color range / focus range /
-   channels-as-selection / pen paths.
-2. **Layers & blending** — the layer stack, groups (pass-through), 27 blend
-   modes, clipping masks, smart objects, layer styles, blend-if.
-3. **Masks & channels** — raster masks, vector masks, channel masks,
-   Calculations / Apply Image, luminosity masks.
-4. **Tone & color** — curves, levels, exposure, vibrance, hue/saturation,
-   color balance, photo filter, gradient map, B&W convert, LUTs, Camera RAW,
-   LAB techniques, CMYK soft proofing.
-5. **Retouch & repair** — spot healing, healing brush, patch, content-aware
-   fill/move, clone stamp, dodge & burn (双曲线 dual-curve, 中性灰 neutral-gray
-   are D&B disciplines), frequency separation (高低频), defringe /
-   decontaminate, liquify, puppet warp, perspective warp, free-transform
-   distort.
-6. **Drawing & creation** — brush engine with dynamics, shapes & vector,
-   gradients, type, patterns, painter workflows.
-7. **Filters & effects** — blur family (gaussian / motion / field / iris /
-   tilt-shift), sharpening, noise, pixelate, distort (wave / twirl / ripple),
-   render (clouds), lens & camera corrections, filter gallery, plugins.
-8. **Automation** — actions, scripts (JSX), batch, droplets, variables.
-9. **AI (2026)** — Generative Fill / Expand (Firefly), Remove Tool,
-   Neural Filters (skin smoothing, colorize, super-resolution, style
-   transfer), sky replacement, subject selection.
-
-## 2. Domain-by-domain: PS ↔ compo
-
-Legend: **op** = agent-drivable via ops/MCP · **gui** = editor feature ·
-**recipe** = composable from existing pieces · **gap** = absent.
-
-| Domain | Photoshop | compo today | Verdict |
+| # | Domain | PS features & core techniques | The proven human ceiling |
 |---|---|---|---|
-| Selection | interactive tools + Select-and-Mask | gui: marquee/lasso/magic-wand, add/sub, feather. op: probe-driven regions, `setMask{region,snap,invert,contract}` bridges semantic boxes, live masks (`maskSourceId`), ML subject matte | parity for agent flows; interactive Select-and-Mask refinement = gui gap (guided matte in `smart.ts` covers hair edges) |
-| Layers & blending | 27 modes, pass-through, clipping, smart objects, styles, blend-if | op+gui: 24 blend modes, pass-through groups, clipping masks (v2), adjustment layers, groups masks (v3); ops are atomic & auditable — the whole manifest *is* the smart object | near-parity; missing Dissolve / Darker-Color / Lighter-Color / blend-if / layer styles; our doctrine: non-destructive by construction, bake only on explicit ops (`cleanMatte`/`heal`/`warp`) |
-| Masks & channels | raster/vector/channel masks, Calculations, luminosity masks | op+gui: raster masks (file/source/fill/region+snap), vector masks, live masks (v4). Channel math: **recipe** via adjustment + live mask, no named op | strong; luminosity-mask recipes unergonomic — candidate ops |
-| Tone & color | full panel incl. vibrance, LUT, LAB, ACR, CMYK pipeline | op: 27 adjustment types (curves, levels, exposure, hue-saturation, color-balance, gradient-map, B&W, camera-raw, lens-correction…), deep color (16-bit PNG / EXR float compositor), CMYK core (`cmyk.ts`) | core parity incl. deep color PS charges a premium for; vibrance/LUT/LAB = gap |
-| Retouch & repair | the full tool family | op: `heal` (3 modes, PatchMatch engine), `cleanMatte` (defringe + shadow-kill; beat ML matte on pixel art), `warp` (four-corner, convex=perspective / folded=triangles). gui: clone stamp, healing brush, spot heal. recipe: D&B and frequency separation compose from curves + gaussian + masks | deterministic parity; D&B / 高低频 deserve one-click ops; liquify / puppet warp = gap |
-| Drawing & creation | brush engine, shapes, gradients, type, patterns | gui: brush/eraser/fill/gradient/stroke + text tool; op: rect/ellipse/line/roundrect fills, gradient-map | creation side is the declared next phase; no pattern fill, no brush dynamics |
-| Filters & effects | deep catalog + plugins | op: gaussian/motion/progressive blur, bloom, vignette ×2, grain/noise/dither, scanlines, CRT, tonal-contrast, sharpen, denoise, defringe, chromatic-aberration | good coverage for game-asset/photo-retouch work; wave/twirl/field/iris = gap |
-| Automation | actions / JSX / batch | **op streams**: `compo apply/batch`, MCP server, probe measurement loop, `.orig` rename protocol, deterministic replays | **we win here**: PS automation is a bolt-on scripting layer; ours is the primary interface — auditable, diffable, replayable |
-| AI | Firefly generative fill/expand, Remove Tool, Neural Filters | ML subject matte (u2net, bundled, offline, dual-target). No generation yet | deliberate: "runs for everyone" floor is CPU-offline; generation = creation-side roadmap |
+| 1 | Selection | 12+ tools, Select-and-Mask refine, color/focus range, channels-as-selection, pen paths, AI subject/object select | hair-level extraction (channel masks + refine edge) used daily in high-end composites |
+| 2 | Layers & blending | stack, groups (pass-through), 27 blend modes, clipping, smart objects, layer styles, blend-if | seamless movie-poster composites: dozens of plates matched in light/color/grain via masks + blend modes + blend-if |
+| 3 | Masks & channels | raster/vector/channel masks, Calculations, Apply Image, luminosity masks | zone-based landscape grading driven entirely by luminosity-mask chains |
+| 4 | Tone & color | curves, levels, exposure, vibrance, HSL, color balance, photo filter, gradient map, B&W, LUTs, Camera RAW, LAB, CMYK proofing | commercial color grading: split-tone curves per channel, LAB amplification, ACR-parametric batches |
+| 5 | Retouch & repair | spot/healing brush, patch, content-aware fill/move, clone stamp, dodge & burn (双曲线, 中性灰), frequency separation (高低频), defringe, liquify, puppet/perspective warp | campaign-grade beauty: pixel-by-pixel D&B sculpting + frequency-separated skin; damaged-photo reconstruction |
+| 6 | Drawing & creation | brush engine w/ dynamics, shapes, gradients, type (warp text), patterns | digital matte painting for film (Dune / GOT backdrops), concept art painted start-to-finish |
+| 7 | Filters & effects | blur family (gaussian/motion/field/iris/tilt-shift), sharpen, noise, pixelate, distort, render, lens corrections, plugins | astro/focus stacking (image stacks → star trails, macro extension of DOF) |
+| 8 | Automation | actions, JSX scripts, batch, droplets, variables | thousand-image e-commerce pipelines; one action file = one factory line |
+| 9 | AI (2026) | Firefly Generative Fill/Expand, Remove Tool, Neural Filters (restore, skin, colorize, super-res), sky replacement | one-prompt scene extension & object removal — the current frontier |
 
-## 3. compo-native patterns (validated in production)
+## Layer 2 — what a human can do in compo desktop today
 
-Recipes that have no one-command PS equivalent because they are *measurement
-closed loops*, not tools:
+Audited from the editor source (tools.ts / tools2d.ts / selection.ts /
+smart.ts / clone.ts / heal.ts / distort.ts / text-tool.ts / camera-raw.ts /
+ml-subject.ts / live.ts / effects):
 
-- **Semantic-region transplant** (head/prop consistency across frames):
-  vision or probe localizes → `setMask{region,snap,invert:true}` erases the
-  bad region on the base layer → donor frame imported as a layer, aligned by
-  region centroids, `setMask{region,snap:true}` → render → verify with
-  `probe --subject` + vision. Reference implementation:
+- **Pointer**: move, free transform (scale/rotate/commit), four-corner warp.
+- **Selection**: rect/ellipse marquee, lasso, polygon lasso, magic wand
+  (flood over the live composite), add/subtract, feather; smart object select
+  (click-seeded edge-stopped grow), subject select, guided matte refine
+  (hair edges).
+- **Paint family**: brush, eraser, blur tool, smudge, clone stamp, healing
+  brush, spot heal (Create Texture / Proximity / Content-Aware).
+- **Fill/shape**: bucket fill, gradient, rect/ellipse/line/roundrect shapes.
+- **Other tools**: crop, type (basic), eyedropper, palette, Camera RAW panel,
+  auto upright, ML subject matte (u2net, offline).
+- **Layers panel**: groups + pass-through, clipping masks, adjustment layers
+  (27 types), 24 blend modes, raster masks, live masks, layer effects;
+  undo/redo.
+- **Files**: compo project, PSD/PSB import (vector masks import as such),
+  RAW/HEIF decode, 16-bit/EXR deep documents; renders bit-identical to CLI.
+
+## Layer 3 — what an agent can do through compo today
+
+Ops: layer stack ops (add/update/remove/reorder), masks (`setMask`
+file/source/fill/**region+snap+invert+contract**, `setMaskSource` live),
+pixel ops (`cleanMatte`, `heal` 3-mode, `warp` 4-corner), `importImage` /
+`replaceImage`, 27 adjustments, 24 blend modes, groups; CLI `apply` /
+`batch` (single-process pipelines) / `probe` (points/regions/**subject**/
+deep float) / `render`; MCP server exposing the same surface.
+Production evidence: 78 GPT sprite sheets repaired end-to-end (structure →
+matte → color → content surgery), 13-sheet structural pass ≈ 20 min vs 6–9 h
+by hand; 33-sheet iterative saturation calibration ≈ 10 min, fully gated.
+
+## The invariant audit — where desktop and agent diverge
+
+Rendering is already unified: the editor's live compositor *is* the CLI
+TreeRenderer (bit-identical by construction). The divergence is in editing
+primitives:
+
+| Capability | Desktop | Agent | Verdict |
+|---|---|---|---|
+| brush/eraser/blur/smudge strokes | ✔ | ✘ no stroke op | **violation** — editor already records `ActiveStroke{points,tip,params}` for GPU→CPU replay; a `stroke` op is half-designed |
+| clone stamp | ✔ | ✘ | **violation** — needs a `clone` op |
+| gradient paint / bucket fill | ✔ | fill via `importImage{fill}` shapes only | **partial violation** |
+| type authoring | ✔ | ✘ rasterized text, no text op | **violation** |
+| smart object/subject select | ✔ | ✘ (ML matte only) | **violation** — needs select→mask op |
+| heal rect | spot-heal brush | ✔ `heal` op | same engine, both surfaces ✔ |
+| four-corner warp | ✔ tool | ✔ op | both ✔ |
+| cleanMatte | ✘ no GUI entry | ✔ op | reverse violation |
+| measurement (probe) | ✘ | ✔ | by design (agent's eyes) |
+| batch/replay | ✘ | ✔ | by design |
+
+## Goal 1 — the gaps
+
+**Software gap to PS, by domain** (desktop ∧ agent combined):
+
+| Domain | Status | What's missing |
+|---|---|---|
+| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; missing: color-range op, pen/vector authoring |
+| Layers & blending | 🟡 near | Dissolve/Darker-Color/Lighter-Color modes, blend-if, layer styles |
+| Masks & channels | 🟡 near | luminosity-mask ergonomics, Calculations/Apply-Image named ops; vector masks are import-only |
+| Tone & color | ✅ core parity | vibrance, LUT, LAB; print-managed CMYK depth |
+| Retouch & repair | ✅ core parity | one-click D&B / frequency-separation ops; liquify, puppet warp |
+| Drawing & creation | 🟡 | brush dynamics, patterns, warp text; **agent surface missing entirely (violations above)** |
+| Filters | 🟡 | field/iris/tilt-shift (progressive-blur approximates), wave/twirl |
+| Automation | ✅ **exceeds** | — (ops/batch/MCP beat actions/JSX for agents) |
+| AI / generation | ❌ | Firefly-class fill/expand — the big one, deliberately scheduled for the creation phase |
+
+**Agent skill gap to top-tier humans:**
+
+- Deterministic retouching (B-layer): **efficiency already ahead by ~2 orders
+  of magnitude; skill level ≈ journeyman-to-senior** on anything
+  metric-verifiable (alignment, consistency, color matching — our gated
+  loops converge where a human eyeballs). Top-tier *aesthetic judgment*
+  (campaign-grade D&B sculpting, brand-level color taste) is not yet
+  proxyable by our metrics — we verify against measurements + sampled
+  vision, not against a master's eye.
+- Generative work (A-layer): **zero vs top-tier** — no generation in compo
+  yet; this is the creation phase's job.
+
+## Goal 2 — the catch-up direction (priority order)
+
+1. **Close the invariant violations** — one capability, two surfaces:
+   `stroke`, `clone`, `text`, `select→mask` ops (the editor already has the
+   replay structures; this is the cheapest large win).
+2. **One-click the classic disciplines** — D&B, frequency separation,
+   luminosity masks, blend-if as ops (recipes already compose; ergonomics is
+   what makes them PS-class).
+3. **Creation phase with generation** — the Firefly-class gap; decide
+   bundled-offline vs. service model per the "runs for everyone" floor.
+4. **Skill-level closing** — encode top-retoucher acceptance criteria as
+   probe metrics + vision gates (the saturation-calibration pattern
+   generalizes: probe → interpolate → gate → replace).
+
+## Goal 3 — technique distillation (compo-native patterns)
+
+- **Semantic-region transplant** — localize (vision/probe) →
+  `setMask{region,snap,invert}` erase → donor layer centroid-aligned →
+  `setMask{region,snap}` → probe+vision verify. Ref:
   `scratch/sheet-repair-v2.cjs`.
-- **Iterative color anchoring**: exposure is linear (log₂ of luminance ratio);
-  saturation units are perceptual — probe the real response per frame (render
-  5 levels, interpolate the crossing of the reference value), and re-correct
-  luminance after saturation because the perceptual space couples into Y.
-  Validated: 78/78 sheets converged with a "strictly better or don't replace"
-  gate.
-- **Matte discipline**: ML mattes are photo-grade; pixel art needs
-  deterministic passes (`cleanMatte` with the luminance gate — dark
-  desaturated residue dies, pale glow falloff survives).
-
-## 4. The derivation
-
-**Where compo already matches or exceeds PS (2026) for its target user —
-an agent:**
-
-- The deterministic retouch core (layers/masks/adjustments/blending/heal/
-  warp/clone) is at functional parity, and every step is *measurable*
-  (`probe` gives exact numbers; PS has no equivalent of reading back truth)
-  and *replayable* (deterministic ops + backups; PS history is ephemeral).
-- At scale we are two orders of magnitude faster on batch consistency work:
-  13 sheets ≈ 20 min agent vs 6–9 h by hand; 33-sheet saturation calibration
-  ≈ 10 min, fully gated.
-- Deep color and CMYK cores exist without image-library dependencies.
-
-**Where PS is ahead and stays ahead for now:**
-
-- **Generative AI** (Firefly fill/expand, Remove Tool, Neural Filters) — the
-  biggest gap, and the one our priorities consciously deferred to the
-  creation phase.
-- Tactile breadth for humans: brush dynamics, liquify/puppet warp, layer
-  styles, blend-if, Select-and-Mask interactivity, LUT/LAB/vibrance.
-- The ecosystem: plugins, fonts, print-managed CMYK pipeline depth.
-
-**The honest one-line conclusion:** for B-layer (deterministic) retouching,
-compo is a credible PS replacement *for agents* — not because it has every
-tool, but because its measurement loop + op discipline beat eyeballing; for
-A-layer (generative) work and human-first tactile editing, PS keeps the crown
-today, and our roadmap (creation phase) decides how much of it we take.
+- **Iterative color anchoring** — exposure is linear (log₂ ratio);
+  saturation is perceptual: probe 5 response levels per frame, interpolate
+  the crossing, then re-correct luminance (perceptual space couples into Y).
+  78/78 sheets converged under a strictly-better gate.
+- **Matte discipline** — ML mattes are photo-grade; pixel art wants
+  deterministic passes (`cleanMatte` luminance gate: dark desaturated
+  residue dies, pale glow survives).
+- **Batch safety protocol** — `.orig` rename backups, deterministic replays,
+  gated replacement ("not measurably better → don't ship"), audits never
+  truncated.
