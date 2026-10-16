@@ -115,13 +115,23 @@ primitives:
 
 1. **Close the invariant violations** — one capability, two surfaces:
    `stroke`, `clone`, `text`, `select→mask` ops (the editor already has the
-   replay structures; this is the cheapest large win).
+   replay structures; this is the cheapest large win). The reverse entries
+   (cleanMatte / rect-heal buttons) land on the desktop in the same pass.
 2. **One-click the classic disciplines** — D&B, frequency separation,
    luminosity masks, blend-if as ops (recipes already compose; ergonomics is
-   what makes them PS-class).
+   what makes them PS-class). Ops and GUI buttons ship together.
 3. **Creation phase with generation** — the Firefly-class gap; decide
    bundled-offline vs. service model per the "runs for everyone" floor.
-4. **Skill-level closing** — encode top-retoucher acceptance criteria as
+   Driver: the battle-frame corpus (12 schools × 270 attack frames).
+4. **Desktop adoption gate — artist validation.** The desktop side is not
+   excluded and not an afterthought; it is the LAST major gate and it must be
+   passed with evidence: first an agent-driven real-task pass in the GUI
+   (browser automation on real jobs, catalog every friction), then a pilot
+   with real artists on real work — "did they put PS down?" is the only
+   acceptance metric. Tactile-breadth work (brush dynamics, liquify, layer
+   styles) is built *from the friction list artists actually report*, not
+   from a feature checklist.
+5. **Skill-level closing** — encode top-retoucher acceptance criteria as
    probe metrics + vision gates (the saturation-calibration pattern
    generalizes: probe → interpolate → gate → replace).
 
