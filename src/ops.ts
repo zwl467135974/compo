@@ -74,6 +74,14 @@ export type Op =
       mode?: 'content-aware' | 'texture' | 'proximity';
       /** deterministic seed for the fill search */
       seed?: number }
+  | { op: 'warp'; id: string;
+      /** where the layer rect's four corners should land, doc space,
+       *  handle order top-left, top-right, bottom-right, bottom-left.
+       *  Convex quad = exact perspective; folded = two triangles along the
+       *  TL-BR diagonal (PS Ctrl-drag free-transform distort). Pixels are
+       *  resampled and baked into the layer PNG; the transform moves to the
+       *  warped shape's whole-pixel bounds. Layer rotation must be 0. */
+      corners: Array<{ x: number; y: number }> }
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
 
@@ -441,6 +449,44 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`heal ${op.id}: rebuilt ${n} px (${mode})`);
+      break;
+    }
+    case 'warp': {
+      // four-corner free distortion, baked into the layer PNG (same warp the
+      // editor's Ctrl-drag transform-box corner runs, editor/src/distort.ts)
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('warp: needs an image layer');
+      if (layer.transform?.rotation) throw new Error('warp: layer rotation must be 0 — bake the rotation first');
+      if (/\.(exr|hdr)$/i.test(layer.imageFile)) throw new Error('warp: deep layers are not supported');
+      if (op.corners.length !== 4) throw new Error('warp: needs exactly 4 corners (TL, TR, BR, BL)');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const abs = resolve(root, layer.imageFile);
+      const raw = readFileSync(abs);
+      const img = await loadImage(raw);
+      const { pngInfo } = await import('./png16.js');
+      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
+        throw new Error('warp: deep layers are not supported');
+      }
+      const icv = createCanvas(img.width, img.height);
+      const ictx = icv.getContext('2d');
+      ictx.drawImage(img, 0, 0);
+      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
+      const t = layer.transform ?? {};
+      const x0 = t.x ?? 0, y0 = t.y ?? 0;
+      const w0 = t.width ?? img.width, h0 = t.height ?? img.height;
+      const target = op.corners.map((c) => ({ x: c.x - x0, y: c.y - y0 }));
+      const { warpPixels } = await import('../editor/src/distort.js');
+      const warped = warpPixels(src, img.width, img.height, target, t.flipX === true, t.flipY === true);
+      if (!warped) throw new Error('warp: corners are degenerate (zero area or non-finite)');
+      const cv = createCanvas(warped.w, warped.h);
+      const ctx = cv.getContext('2d');
+      const { ImageData } = await import('@napi-rs/canvas');
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(warped.rgba), warped.w, warped.h), 0, 0);
+      const rel = layer.imageFile.replace(/\.png$/i, '.warped.png');
+      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      layer.imageFile = rel;
+      layer.transform = { x: x0 + warped.x, y: y0 + warped.y, width: warped.w, height: warped.h };
+      console.log(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
       break;
     }
     case 'setMaskSource': {
