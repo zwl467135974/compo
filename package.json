@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "demo": "tsx scripts/make-demo.ts",
-    "test": "tsx test/run-tests.ts && tsx test/psd-import.test.ts && tsx test/psb-import.test.ts && tsx test/ml-matte.test.ts && tsx test/deep-color.test.ts && tsx test/hdr.test.ts && tsx test/progressive-blur.test.ts && tsx test/crt.test.ts && tsx test/cmyk.test.ts && tsx test/heal.test.ts",
+    "test": "tsx test/run-tests.ts && tsx test/psd-import.test.ts && tsx test/psb-import.test.ts && tsx test/ml-matte.test.ts && tsx test/deep-color.test.ts && tsx test/hdr.test.ts && tsx test/progressive-blur.test.ts && tsx test/crt.test.ts && tsx test/cmyk.test.ts && tsx test/heal.test.ts && tsx test/shape.test.ts",
     "typecheck": "tsc --noEmit && tsc -p editor/tsconfig.json",
     "mcp": "tsx src/mcp.ts",
     "editor:dev": "vite -c editor/vite.config.ts",

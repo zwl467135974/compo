@@ -150,9 +150,12 @@ spot.
 
 An image layer may carry `shape`: `{ kind: "rect" | "roundrect" |
 "ellipse" | "line", x0, y0, x1, y1 (layer-LOCAL px), color [r,g,b],
-radius? (roundrect) }`. Like text, the pixels are a rasterization of the
-spec — the shape tool writes both, and re-editing (color / size / corner
-radius) re-rasterizes through the same geometry code. `line` endpoints are
+radius? (roundrect), smooth? (roundrect) }`. Like text, the pixels are a
+rasterization of the spec — the shape tool writes both, and re-editing
+(color / size / corner radius / corner smoothing) re-rasterizes through the
+same geometry code. `smooth: true` draws Figma-style 60% smoothed corners
+(cubic–arc–cubic construction; the transition spans 1.6× the radius along
+each edge); nil/false keeps ordinary circular corners. `line` endpoints are
 the local segment; the stroke is 2px thick.
 
 ### Guides (additive, any version)

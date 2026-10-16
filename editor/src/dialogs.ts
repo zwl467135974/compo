@@ -710,6 +710,15 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
   num('高', t.height ?? 100, (v) => (t.height = Math.round(v)));
   if (shape.kind === 'roundrect') {
     slider(body, '圆角半径', 0, 100, shape.radius ?? 12, 1, (v) => (shape.radius = v));
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = '<span>平滑圆角</span>';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = shape.smooth === true;
+    input.addEventListener('change', () => (shape.smooth = input.checked ? true : undefined));
+    row.append(input);
+    body.append(row);
   }
   const hint = document.createElement('p');
   hint.className = 'hint';

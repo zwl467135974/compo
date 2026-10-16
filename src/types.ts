@@ -279,6 +279,9 @@ export interface LayerShape {
   color: [number, number, number];
   /** roundrect corner radius (local px); default 12 */
   radius?: number;
+  /** roundrect only (additive): 60% smoothed corners — Figma's cubic–arc–cubic
+   *  squircle construction (Compositor 1.5.3); nil/false = circular corners */
+  smooth?: boolean;
 }
 
 /** Alignment guide — optional additive field, session-editable. */
