@@ -11,6 +11,7 @@
 import type { Adjustment } from './types.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
+import { crtShadowsApply8 } from './crt-shadows.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -319,16 +320,39 @@ export function applyAdjustment(
   }
 
   if (adj.type === 'camera-raw') {
-    // Photoshop's own Camera Raw colors: one composed 33³ LUT from the
-    // measured tables, evaluated trilinearly per pixel
+    // Photoshop's own Camera Raw colors: composed 33³ LUTs from the measured
+    // tables, evaluated trilinearly per pixel. Shadows adapts region by
+    // region, so when it is set the stages split around its own pass:
+    // before-LUT → crt-shadows → after-LUT (Compositor 1.5.3's model)
     const stats: CrtStats = crtStatistics(data);
-    const lut = crtLutFor(adj as CrtSettings, stats);
+    const s = adj as CrtSettings;
+    const amount = s.shadows ?? 0;
+    if (amount !== 0 && W * H * 4 !== data.length) {
+      throw new Error('camera-raw shadows needs the raster dimensions (W, H)');
+    }
+    let original: Uint8ClampedArray | null = null;
+    if (strength < 1) original = new Uint8ClampedArray(data);
+    const before = crtLutFor(s, stats, amount !== 0 ? 'beforeShadows' : undefined);
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] === 0) continue;
-      const [r, g, b] = crtLookup(lut, data[i], data[i + 1], data[i + 2]);
-      data[i] += (r - data[i]) * strength;
-      data[i + 1] += (g - data[i + 1]) * strength;
-      data[i + 2] += (b - data[i + 2]) * strength;
+      const [r, g, b] = crtLookup(before, data[i], data[i + 1], data[i + 2]);
+      data[i] = r; data[i + 1] = g; data[i + 2] = b;
+    }
+    if (amount !== 0) {
+      crtShadowsApply8(amount, data, W, H);
+      const after = crtLutFor(s, stats, 'afterShadows');
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3] === 0) continue;
+        const [r, g, b] = crtLookup(after, data[i], data[i + 1], data[i + 2]);
+        data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      }
+    }
+    if (original) {
+      for (let i = 0; i < data.length; i += 4) {
+        data[i] += (original[i] - data[i]) * (1 - strength);
+        data[i + 1] += (original[i + 1] - data[i + 1]) * (1 - strength);
+        data[i + 2] += (original[i + 2] - data[i + 2]) * (1 - strength);
+      }
     }
     return;
   }

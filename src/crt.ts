@@ -63,7 +63,9 @@ const SATURATION_START = 120;
 const VIBRANCE_START = 129;
 const CONTRAST_START = 138; // 49: 7 brightnesses × 7 values
 const HIGHLIGHTS_START = 187;
-const SHADOWS_START = 236;
+// (Shadows' table start 236 is gone: Shadows adapts region by region and
+//  lives in crt-shadows.ts as a pass of its own — Compositor 1.5.3)
+
 const MIXER_START = 285; // (kind·8 + color)·5, kind luminance/saturation/hue
 const CALIBRATION_START = 405; // red hue, red sat, green hue, green sat, blue hue, blue sat
 const PARAMETRIC_START = 435; // shadows, darks, lights, highlights
@@ -175,10 +177,14 @@ const BETWEEN_POINTS_SAFE = (value: number, points: number[]): [number, number] 
 
 /** Every stage for `settings`, in application order (CameraRawTables'
  *  stages(for:brightness:)): calibration, exposure, white balance, adaptive
- *  contrast/highlights/shadows, whites, blacks, saturation, vibrance,
- *  parametric curve, color mixer (luminance, saturation, hue), grading
- *  luminance then wheels (global → midtones → highlights → shadows). */
-export function crtStages(settings: CrtSettings, stats: CrtStats): CrtStage[] {
+ *  contrast/highlights, whites, blacks, saturation, vibrance, parametric
+ *  curve, color mixer (luminance, saturation, hue), grading luminance then
+ *  wheels (global → midtones → highlights → shadows).
+ *
+ *  Shadows is NOT among them: it adapts region by region, so it runs as a
+ *  pass of its own (crt-shadows.ts) between the stages before it and the
+ *  rest — pass `part` to get either half (Compositor 1.5.3). */
+export function crtStages(settings: CrtSettings, stats: CrtStats, part?: 'beforeShadows' | 'afterShadows'): CrtStage[] {
   const stages: CrtStage[] = [];
   const cal = settings.calibration;
   if (cal) {
@@ -204,7 +210,6 @@ export function crtStages(settings: CrtSettings, stats: CrtStats): CrtStage[] {
   }
   if (settings.contrast) stages.push(adaptive(CONTRAST_START, settings.contrast, stats.contrast));
   if (settings.highlights) stages.push(adaptive(HIGHLIGHTS_START, settings.highlights, stats.highlights));
-  if (settings.shadows) stages.push(adaptive(SHADOWS_START, settings.shadows, stats.shadows));
   if (settings.whites) stages.push(stage(WHITES_START, settings.whites, -100, 25, 9));
   if (settings.blacks) stages.push(stage(BLACKS_START, settings.blacks, -100, 25, 9));
   if (settings.saturation) stages.push(stage(SATURATION_START, settings.saturation, -100, 25, 9));
@@ -296,6 +301,17 @@ export function crtStages(settings: CrtSettings, stats: CrtStats): CrtStage[] {
       }
     }
   }
+  if (part) {
+    // how many stages precede Shadows: calibration, exposure, white balance,
+    // contrast, highlights (CameraRawTables' beforeShadowsCount)
+    const cal = settings.calibration;
+    let before = (settings.exposure ? 1 : 0) + ((settings.temperature || settings.tint) ? 1 : 0)
+      + (settings.contrast ? 1 : 0) + (settings.highlights ? 1 : 0);
+    if (cal) for (const k of ['redHue', 'redSaturation', 'greenHue', 'greenSaturation', 'blueHue', 'blueSaturation'] as const) {
+      if (cal[k]) before++;
+    }
+    return part === 'beforeShadows' ? stages.slice(0, before) : stages.slice(before);
+  }
   return stages;
 }
 
@@ -318,13 +334,13 @@ export function getCrtTables(): Uint8Array | null {
 /** Composed 33³ LUTs keyed by settings+stats (slider drags hit the cache). */
 const lutCache = new Map<string, Uint8Array>();
 
-export function crtLutFor(settings: CrtSettings, stats: CrtStats): Uint8Array {
+export function crtLutFor(settings: CrtSettings, stats: CrtStats, part?: 'beforeShadows' | 'afterShadows'): Uint8Array {
   const tables = currentTables;
   if (!tables) throw new Error('camera-raw: measured tables not loaded (assets/camera-raw-tables.gz)');
-  const key = JSON.stringify([settings, { contrast: stats.contrast.toFixed(1), highlights: stats.highlights.toFixed(1), shadows: stats.shadows.toFixed(1) }]);
+  const key = JSON.stringify([settings, { contrast: stats.contrast.toFixed(1), highlights: stats.highlights.toFixed(1), shadows: stats.shadows.toFixed(1) }, part ?? '']);
   const hit = lutCache.get(key);
   if (hit) return hit;
-  const lut = composeCrtLut(tables, crtStages(settings, stats));
+  const lut = composeCrtLut(tables, crtStages(settings, stats, part));
   if (lutCache.size > 64) lutCache.clear();
   lutCache.set(key, lut);
   return lut;

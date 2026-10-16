@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { ensureCrtTables } from '../src/crt-node.js';
+import { applyAdjustment } from '../src/adjustments.js';
 import { getCrtTables, crtStages, composeCrtLut, crtLookup, crtStatistics, CRT_SIZE } from '../src/crt.js';
 import { encodePng16 } from '../src/png16.js';
 import { applyOps } from '../src/ops.js';
@@ -188,6 +189,79 @@ await test('validation: ranges and array shapes enforced', () => {
     assert(threw, `must reject: ${why}`);
   }
   validateProject(TMP, mk({ exposure: 1, mixer: { hue: [0, 0, 0, 0, 0, 0, 0, 0] }, grading: { blending: 50 } }));
+});
+
+await test('shadows adapts to the picture as Photoshop\'s does', () => {
+  // Port of Compositor 1.5.3's test: a made-up landscape (value noise over
+  // seven octaves from a fixed seed — cloudy sky brightening upward over
+  // dark textured ground) against Photoshop's own renders of exactly these
+  // pictures. Under ~1020 px on the long side Photoshop is gentler on small
+  // pictures, which ours follows less closely (wider tolerance).
+  let state = 0n;
+  const unit = (): number => {
+    state = (state * 6364136223846793005n + 1442695040888963407n) & 0xffffffffffffffffn;
+    return Number(state >> 11n) / 2 ** 53;
+  };
+  const field = (width: number, height: number, seed: bigint): number[] => {
+    const out = new Array<number>(width * height).fill(0);
+    state = seed;
+    let amplitude = 1, total = 0;
+    for (let octave = 0; octave < 7; octave++) {
+      const cell = Math.max(1, Math.max(width, height) >> (octave + 2));
+      const gw = Math.floor(width / cell) + 2, gh = Math.floor(height / cell) + 2;
+      const grid = new Array<number>(gw * gh);
+      for (let i = 0; i < grid.length; i++) grid[i] = unit();
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const fx = x / cell, fy = y / cell, x0 = fx | 0, y0 = fy | 0;
+        const tx = fx - x0, ty = fy - y0;
+        const top = grid[y0 * gw + x0] * (1 - tx) + grid[y0 * gw + x0 + 1] * tx;
+        const bottom = grid[(y0 + 1) * gw + x0] * (1 - tx) + grid[(y0 + 1) * gw + x0 + 1] * tx;
+        out[y * width + x] += amplitude * (top * (1 - ty) + bottom * ty);
+      }
+      total += amplitude;
+      amplitude *= 0.6;
+    }
+    return out.map((v) => v / total);
+  };
+  const landscape = (width: number): { data: Uint8ClampedArray; w: number; h: number } => {
+    const height = Math.floor(width * 2 / 3);
+    const clouds = field(width, height, 1n), lay = field(width, height, 2n);
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const horizon = height * (0.5 + 0.25 * (lay[x] - 0.5));
+      const sky = 140 + 80 * (1 - y / horizon) + 60 * (clouds[i] - 0.5);
+      const ground = 4 + 70 * Math.pow(clouds[i], 2.2) + 20 * (lay[i] - 0.5);
+      const value = Math.max(0, Math.min(255, Math.round(y < horizon ? sky : ground)));
+      const p = i * 4;
+      data[p] = value; data[p + 1] = value; data[p + 2] = value; data[p + 3] = 255;
+    }
+    return { data, w: width, h: height };
+  };
+  const means = (d: Uint8ClampedArray, w: number, h: number): { ground: number; sky: number } => {
+    const mean = (from: number, to: number): number => {
+      let sum = 0;
+      for (let y = from; y < to; y++) for (let x = 0; x < w; x++) sum += d[(y * w + x) * 4 + 1];
+      return sum / ((to - from) * w);
+    };
+    return { ground: mean(Math.floor(h * 4 / 5), h), sky: mean(0, Math.floor(h / 5)) };
+  };
+  // width, shadows, Photoshop's ground and sky, tolerance; unchanged: 19.7 / 204.7
+  const cases: Array<[number, number, number, number, number]> = [
+    [1200, 100, 59.0, 205.9, 4], [1200, 50, 34.9, 205.3, 4], [1200, -100, 4.2, 203.6, 4],
+    [600, 100, 51.0, 205.8, 10], [600, 50, 32.2, 205.2, 4], [600, -100, 5.5, 203.6, 4],
+  ];
+  const unchanged = landscape(1200);
+  const unchangedMeans = means(unchanged.data, unchanged.w, unchanged.h);
+  near(unchangedMeans.ground, 19.7, 2, 'unchanged ground');
+  near(unchangedMeans.sky, 204.7, 2, 'unchanged sky');
+  for (const [width, amount, ground, sky, tol] of cases) {
+    const pic = landscape(width);
+    applyAdjustment(pic.data, { type: 'camera-raw', shadows: amount } as never, 1, pic.w, pic.h);
+    const result = means(pic.data, pic.w, pic.h);
+    near(result.ground, ground, tol, `${width} wide, shadows ${amount}: ground`);
+    near(result.sky, sky, 2, `${width} wide, shadows ${amount}: sky`);
+  }
 });
 
 rmSync(TMP, { recursive: true, force: true });
