@@ -654,6 +654,11 @@ export function patchFill(
   hole: Uint8Array,
   seed = 7,
   guide?: Float32Array,
+  /** the final blend's sharpness: higher = the best patch alone nearly
+   *  decides each pixel (flat, crisp copies) instead of averaging several
+   *  (soft, ghosted). Pixel art wants it high: averaging mid-tones that the
+   *  palette never contained reads as blur. Default keeps photo behavior. */
+  finishSharpness = SHARP_FINISH,
 ): boolean {
   // Work on the hole and the image around it: room to find texture, without a whole large layer at
   // every size.
@@ -721,7 +726,7 @@ export function patchFill(
     measure(levels[i]);
     settle(levels[i], i === 0 ? 4 : 6, (seed + 0x1000 * (i + 1)) | 0);
   }
-  vote(fine, SHARP_FINISH);
+  vote(fine, finishSharpness);
   adaptColor(fine);
   for (let y = 0; y < fine.h; y++) {
     for (let x = 0; x < fine.w; x++) {
