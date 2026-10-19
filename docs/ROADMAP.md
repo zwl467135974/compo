@@ -7,6 +7,57 @@ Photoshop-consistent habits — a Windows Compositor.** The project file stays a
 open folder agents can edit, but human editing is the product; agent-side
 optimization comes last.
 
+## 2026-10-19 direction — the two hot projects' problems are our opening
+
+Settled conclusion (production-tested, see ps-techniques.md's battle-frame
+campaign): agents already win **deterministic, metric-verifiable work**
+(probe → gate → replace converges where humans eyeball) and lose at
+**from-scratch drawing**; an AI-codegen project can win **breadth** but not
+quickly win **verified quality and trust**. Both leaders are exposed exactly
+there:
+
+- **Compositor** (our reference, macOS/AppKit-only): solo pace, not
+  agent-native, not on Windows. Feature parity is already closed (audit
+  below); its enduring value is the executable spec. Nothing to race —
+  keep porting.
+- **PhotoCraft / ArtCraft** (67.5k stars, Rust, MIT): breadth-first
+  AI-generated volume. Their own honest numbers: ~45% ready-for-real-work,
+  oracle floor 145/258, 953 open issues; field reports say interaction-level
+  quality lags badly (sluggish brushes, broken smart-object PSDs). Their
+  agent surface wraps UI automation. What they ARE great for: the
+  photocraft-corpus oracle PSDs, the control-protocol spec, and format
+  codecs as second opinions (registered as our second reference).
+
+**The hole neither fills: a Windows, runs-for-everyone editor that is
+agent-native by construction and trustworthy where professionals actually
+get burned — file exchange and pixel-exact, verified quality.** Iteration
+order from here:
+
+1. **File-interchange trust (PSD/PSB).** Gate our import/render against the
+   258 Photoshop-authored oracle PSDs (smart filters, effects, text incl.
+   CJK, adjustments × RGB/Gray/CMYK/Lab × 8/16/32-bit). Where PhotoCraft
+   demonstrably breaks (smart objects in practice), we publish verified
+   numbers. Then a PSD **writer** — neither leader has one; round-trip
+   back to Photoshop is the professional trust gate.
+2. **Agent reliability semantics.** Port the control-protocol lessons into
+   MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
+   surface; screenshot-in-loop), and keep leaning into what only we have:
+   measurement-first (probe/audit/gates) — the surface where agents
+   provably beat humans.
+3. **The 640 MB class.** Real-work trust: bounded-memory imports, progress,
+   engine surfaces for pathological documents (the canvas-grow bug was the
+   first of a family — memory blowups and latency on huge-layer files are
+   next).
+4. **Invariant closure + one-click disciplines.** stroke/clone/text/
+   select→mask ops and D&B / frequency-separation / luminosity-mask /
+   blend-if as ops — cheap large wins, both surfaces ship together.
+5. **Artist pilot gate stays last** ("did they put PS down?" — unchanged).
+
+Explicitly not racing: menu-count breadth against an AI codegen machine,
+and Firefly-class generation (capital-intensive, model-dependent; the
+battle-frame evidence says from-scratch drawing isn't the agent's win
+condition — assist it via part libraries and structural ops instead).
+
 ## What the source project teaches
 
 Studied: [robbietilton/Compositor](https://github.com/robbietilton/Compositor)
