@@ -261,19 +261,14 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       };
     }
     case 'black & white': {
-      if ((adj.yellows ?? 0) || (adj.cyans ?? 0) || (adj.magentas ?? 0)) {
-        notes.push(`调整层 "${name}"：黑白调整的副色权重（黄/青/洋红）并入 RGB 权重`);
-      }
-      // PS 的百分数权重归一化为和 1（compo 的黑白是加权和；PS 默认
-      // reds 40/greens 60/blues 20 ≈ 0.33/0.5/0.17，接近亮度权重）
-      const reds = adj.reds ?? 40;
-      const greens = adj.greens ?? 60;
-      const blues = adj.blues ?? 20;
-      const sum = reds + greens + blues;
-      const [r, g, b] = sum > 0 ? [reds / sum, greens / sum, blues / sum] : [0.3, 0.59, 0.11];
+      // PS's six hue-band weights import verbatim (the 6-band kernel); the
+      // legacy 3-weight form stays for hand-made compo layers
       const tint = adj.useTint ? (adj as { tintColor?: { r?: number; g?: number; b?: number } }).tintColor : undefined;
       return {
-        type: 'black-white', red: r, green: g, blue: b,
+        type: 'black-white',
+        red: (adj.reds ?? 40) / 100, green: (adj.greens ?? 60) / 100, blue: (adj.blues ?? 20) / 100,
+        reds: adj.reds, yellows: adj.yellows, greens: adj.greens,
+        cyans: adj.cyans, blues: adj.blues, magentas: adj.magentas,
         tintColor: tint && tint.r !== undefined ? [Math.round(tint.r), Math.round(tint.g ?? 0), Math.round(tint.b ?? 0)] : undefined,
       };
     }

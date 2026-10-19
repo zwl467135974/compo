@@ -248,8 +248,9 @@ await test('psd: masked black-white adjustment renders over the right half only'
   });
   const bw = manifest.layers.find((l) => l.name === 'BW');
   if (bw?.kind !== 'adjustment' || bw.adjustment?.type !== 'black-white') throw new Error('bw layer kind');
-  if (bw.adjustment.type === 'black-white' && (!approx(bw.adjustment.red, 1 / 3, 0.01) || !approx(bw.adjustment.green, 1 / 3, 0.01) || !approx(bw.adjustment.blue, 1 / 3, 0.01))) {
-    throw new Error(`bw weights must normalize to thirds: ${JSON.stringify(bw.adjustment)}`);
+  // the six hue-band weights import verbatim now (percent); red/green/blue keep percent/100
+  if (bw.adjustment.type === 'black-white' && (bw.adjustment.red !== 1 || bw.adjustment.reds !== 100 || bw.adjustment.blues !== 100)) {
+    throw new Error(`bw weights must import verbatim: ${JSON.stringify(bw.adjustment)}`);
   }
   if (!bw.mask?.file) throw new Error('adjustment layer mask must import');
 
@@ -263,12 +264,13 @@ await test('psd: masked black-white adjustment renders over the right half only'
     if (asset.maskDataUrl) writeFileSync(join(dir, `images/${asset.id}.mask.png`), Buffer.from(asset.maskDataUrl.split(',')[1], 'base64'));
   }
   loadProject(dir);
-  // left half keeps pure red, right half becomes equal-weight gray ≈ 85
+  // left half keeps pure red; right half = 6-band equal weights on red:
+  // min 0 + (mid-min)·0 + (max-mid)·w[reds=100%] = 1.0 → white
   const probe = await probeProject(dir, { points: [{ x: 16, y: 32 }, { x: 48, y: 32 }] });
   const [left, right] = probe.points;
   if (!approx(left.r, 255, 3) || left.b > 5) throw new Error(`left rgb(${left.r},${left.g},${left.b}) — mask must hide the adjustment`);
-  if (!approx(right.r, 85, 6) || !approx(right.g, 85, 6) || !approx(right.b, 85, 6)) {
-    throw new Error(`right rgb(${right.r},${right.g},${right.b}) — expected equal-weight gray`);
+  if (!approx(right.r, 255, 6) || !approx(right.g, 255, 6) || !approx(right.b, 255, 6)) {
+    throw new Error(`right rgb(${right.r},${right.g},${right.b}) — expected 6-band equal-weight white on red`);
   }
 });
 

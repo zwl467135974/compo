@@ -39,6 +39,10 @@ type Cv = { width: number; height: number; toDataURL: (f: string) => string };
 
 import { readPsdPlanes, labToSrgb, cmykToRgbNaive, decodeChannelPlane, setPsdInflate } from '../src/psd-planes.js';
 import { inflateSync } from 'node:zlib';
+import { loadCmykProfile } from '../src/cmyk-node.js';
+import { inksToRgb } from '../src/cmyk.js';
+let cmykProfile: ReturnType<typeof loadCmykProfile> | null = null;
+try { cmykProfile = loadCmykProfile('RSWOP'); } catch { cmykProfile = null; }
 setPsdInflate(inflateSync as unknown as (b: Uint8Array) => Uint8Array);
 import helpersModule from 'ag-psd/dist/helpers.js';
 // raw layer bytes: ag-psd stuffs Lab planes into RGB unconverted — we redecode
@@ -54,6 +58,7 @@ function planesToCanvas(planes: Float32Array[], mode: number, w: number, h: numb
     let rgb: [number, number, number];
     if (mode === 9) rgb = labToSrgb(planes[0][i], planes[1][i], planes[2][i]);
     else if (inkOrdered) rgb = cmykToRgbNaive(1 - planes[0][i], 1 - planes[1][i], 1 - planes[2][i], 1 - planes[3][i]);
+    else if (cmykProfile) rgb = inksToRgb(cmykProfile.profile, (1 - planes[0][i]) * 100, (1 - planes[1][i]) * 100, (1 - planes[2][i]) * 100, (1 - planes[3][i]) * 100);
     else rgb = cmykToRgbNaive(planes[0][i], planes[1][i], planes[2][i], planes[3][i]);
     im.data[i*4] = rgb[0]; im.data[i*4+1] = rgb[1]; im.data[i*4+2] = rgb[2]; im.data[i*4+3] = alpha ? Math.round(alpha[i] * 255) : 255;
   }

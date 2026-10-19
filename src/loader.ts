@@ -150,6 +150,11 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
           issues.push(`${label}: black-white.${k} must be in [0, 2]`);
         }
       }
+      for (const k of ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'] as const) {
+        if (a[k] !== undefined && (!isFiniteNumber(a[k]) || (a[k] as number) < -200 || (a[k] as number) > 300)) {
+          issues.push(`${label}: black-white.${k} must be in [-200, 300]`);
+        }
+      }
       if (a.tintColor !== undefined) {
         const t = a.tintColor;
         if (!Array.isArray(t) || t.length !== 3 || !t.every((v) => isFiniteNumber(v) && v >= 0 && v <= 255)) { issues.push(`${label}: black-white.tintColor must be [r, g, b] in [0, 255]`); }

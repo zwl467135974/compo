@@ -186,7 +186,8 @@ export type Adjustment =
   | { type: 'brightness-contrast'; brightness: number; contrast: number; legacy?: boolean } // -150..150, -50..100
   | { type: 'invert' }
   | { type: 'gradient-map'; stops: Array<{ pos: number; color: [number, number, number] }>; reversed?: boolean } // pos 0..1 ascending
-  | { type: 'black-white'; red: number; green: number; blue: number; tintColor?: [number, number, number] } // channel weights 0..2; tintColor = PS 调色 (uniform luma shift at the tint's hue)
+  | { type: 'black-white'; red: number; green: number; blue: number; tintColor?: [number, number, number]; // channel weights 0..2; tintColor = PS 调色 (uniform luma shift at the tint's hue)
+      reds?: number; yellows?: number; greens?: number; cyans?: number; blues?: number; magentas?: number } // PS's 6 hue-band weights -200..300 (%); present = the 6-band kernel, absent = the 3-weight kernel
   | {
       type: 'color-balance';
       shadow: [number, number, number]; // cyan-red, magenta-green, yellow-blue, -100..100

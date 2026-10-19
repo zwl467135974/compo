@@ -620,10 +620,25 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'black-white') {
-    const kr = adj.red, kg = adj.green, kb = adj.blue;
     const tint = (adj as { tintColor?: [number, number, number] }).tintColor;
+    const six = (adj as { reds?: number }).reds !== undefined
+      ? (['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'] as const).map(k => ((adj as unknown as Record<string, number>)[k] ?? 0) / 100)
+      : null;
     for (let i = 0; i < data.length; i += 4) {
-      const gray = clamp(data[i] * kr + data[i + 1] * kg + data[i + 2] * kb, 0, 255);
+      let gray: number;
+      if (six) {
+        // PS's 6-band kernel (clean-room port): primary band = the largest
+        // channel's, secondary = between the two largest; gray interpolates
+        // by the band weights
+        const r = data[i] / 255, g = data[i + 1] / 255, b = data[i + 2] / 255;
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const mid = r + g + b - max - min;
+        const primary = r >= g && r >= b ? 0 : g >= b ? 2 : 4;
+        const secondary = b <= r && b <= g ? 1 : r <= g ? 3 : 5;
+        gray = clamp((min + (mid - min) * six[secondary] + (max - mid) * six[primary]) * 255, 0, 255);
+      } else {
+        gray = clamp(data[i] * adj.red + data[i + 1] * adj.green + data[i + 2] * adj.blue, 0, 255);
+      }
       let r2 = gray, g2 = gray, b2 = gray;
       if (tint) {
         // corpus-fit: the tint shifts the WHOLE gray uniformly — the hue is
