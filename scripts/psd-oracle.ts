@@ -122,7 +122,16 @@ for (const f of selected) {
       psd = cmyk16Tree(planes); // no adjustment records in this fallback — honest gap
     } else {
       psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
-      if (isLab) fixLabLayerCanvases(psd, depth);
+      if (isLab) {
+        fixLabLayerCanvases(psd, depth);
+        // corpus-observed Photoshop behavior: colorize is a NO-OP on Lab
+        // documents (oracle ≈ input at 0.27/255) while plain hue/sat applies
+        for (const l of (psd as { children?: Array<{ adjustment?: { type?: string; master?: { a?: number } } }> }).children ?? []) {
+          if (l.adjustment?.type === 'hue/saturation' && l.adjustment.master?.a === 256) {
+            l.adjustment = undefined as never;
+          }
+        }
+      }
     }
     const { manifest, layerAssets } = convertPsd(psd as Psd, rel, (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;

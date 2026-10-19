@@ -377,12 +377,28 @@ export function applyAdjustment(
   if (adj.type === 'hue-saturation') {
     const { hue, saturation, lightness, colorize } = adj;
     const ds = saturation / 100, dl = lightness / 100;
+    if (colorize) {
+      // colorize sets hue/saturation absolutely (PS 着色) in HSL terms —
+      // this path is corpus-verified (rgb8/16 pass at mean ≤1)
+      for (let i = 0; i < data.length; i += 4) {
+        const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+        const h2 = hue < 0 ? hue + 360 : hue;
+        const [r2, g2, b2] = hslToRgb(h2, clamp(ds, 0, 1), clamp(l + dl, 0, 1));
+        data[i] += (r2 - data[i]) * strength;
+        data[i + 1] += (g2 - data[i + 1]) * strength;
+        data[i + 2] += (b2 - data[i + 2]) * strength;
+      }
+      return;
+    }
+    // Photoshop's Hue/Saturation: hue rotates, saturation adds (HSB-family
+    // S), lightness MULTIPLIES (corpus-fit: −10 slider takes L 0.5 → 0.45,
+    // not the additive 0.4; ±100 → black / clipped-white extremes)
     for (let i = 0; i < data.length; i += 4) {
       const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-      // colorize sets hue/saturation absolutely (PS 着色); otherwise additive
-      const h2 = colorize ? ((hue < 0 ? hue + 360 : hue)) : h + hue;
-      const s2 = colorize ? ds : clamp(s + ds, 0, 1);
-      const [r2, g2, b2] = hslToRgb(h2, clamp(s2, 0, 1), clamp(l + dl, 0, 1));
+      const h2 = h + hue;
+      const s2 = clamp(s + ds, 0, 1);
+      const l2 = clamp(l * (1 + dl), 0, 1);
+      const [r2, g2, b2] = hslToRgb(h2, s2, l2);
       data[i] += (r2 - data[i]) * strength;
       data[i + 1] += (g2 - data[i + 1]) * strength;
       data[i + 2] += (b2 - data[i + 2]) * strength;

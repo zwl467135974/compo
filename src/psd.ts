@@ -193,6 +193,20 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
     case 'hue/saturation': {
       const m = adj.master;
       if (!m) return null;
+      // colorize mode: Photoshop parks the flag in master.a (=256) and the
+      // params in b/c/d — hue stored in the -180..180 convention (>180 wraps
+      // negative), H/S/L fields left at zero (verified against the corpus
+      // generator's Clrz/H/Strt/Lght values)
+      if (m.a === 256) {
+        // the colorize kernel reads negative hue as +360 (absolute 0..360)
+        return {
+          type: 'hue-saturation',
+          hue: Math.max(-180, Math.min(180, m.b)),
+          saturation: Math.max(-100, Math.min(100, m.c)),
+          lightness: Math.max(-100, Math.min(100, m.d)),
+          colorize: true,
+        };
+      }
       if (adj.reds || adj.yellows || adj.greens || adj.cyans || adj.blues || adj.magentas) {
         notes.push(`调整层 "${name}"：色相/饱和度的按色相范围设置未导入（仅主通道）`);
       }
