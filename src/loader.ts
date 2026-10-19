@@ -455,6 +455,9 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   if (canvas && canvas.linear !== undefined && typeof canvas.linear !== 'boolean') {
     issues.push('canvas.linear must be boolean when present');
   }
+  if (canvas && canvas.gray !== undefined && typeof canvas.gray !== 'boolean') {
+    issues.push('canvas.gray must be boolean when present');
+  }
   const budget = canvasPixelBudget();
   if (canvas && Number.isInteger(canvas.width) && Number.isInteger(canvas.height)
     && (canvas.width as number) * (canvas.height as number) > budget) {

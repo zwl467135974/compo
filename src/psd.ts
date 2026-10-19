@@ -692,7 +692,12 @@ export function convertPsd(
     version: 2,
     // 32-bit documents keep linear samples: Photoshop evaluates their
     // adjustments in linear light (unclipped), and so do we
-    canvas: { width: psd.width, height: psd.height, ...(psd.bitsPerChannel === 32 ? { linear: true } : {}) },
+    canvas: {
+      width: psd.width,
+      height: psd.height,
+      ...(psd.bitsPerChannel === 32 ? { linear: true } : {}),
+      ...(psd.colorMode === 1 ? { gray: true } : {}),
+    },
     layers,
   };
   return { manifest, layerAssets, report };

@@ -378,14 +378,15 @@ function renderSubtree(
         }
       }
       const docLinear = fx.manifest.canvas.linear === true;
+      const docGray = fx.manifest.canvas.gray === true;
       const adjMode = layer.blendMode ?? 'normal';
       if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
         if (eff === (layer.opacity ?? 1)) {
-          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
+          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
         } else {
           // group opacity scales the adjustment strength
           const scaled: Layer = { ...layer, opacity: eff };
-          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
+          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
         }
         continue;
       }
@@ -395,7 +396,7 @@ function renderSubtree(
       const adjusted = fx.platform.createCanvas(fx.W, fx.H);
       const adjctx = adjusted.getContext('2d');
       adjctx.drawImage(actx.canvas, 0, 0);
-      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
+      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
       if (CUSTOM_BLEND.has(adjMode)) {
         blendCustom(actx, adjusted, adjMode, eff, fx.W, fx.H);
       } else {
@@ -437,12 +438,14 @@ export function applyAdjustmentLayer(
   clipCoverage?: Uint8ClampedArray | null,
   /** the document's samples are linear (32-bit import) */
   linear = false,
+  /** the document is GRAYSCALE (its samples live in the gray working space) */
+  gray = false,
 ): void {
   if (layer.kind !== 'adjustment' || !layer.adjustment) return;
   const opacity = layer.opacity ?? 1;
   const snapshot = actx.getImageData(0, 0, W, H);
   const orig = new Uint8ClampedArray(snapshot.data);
-  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H, linear);
+  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H, linear, gray);
 
   // Strength per pixel = layer opacity × mask luma. The mix happens in
   // ImageData and is put back directly: routing it through canvas

@@ -347,7 +347,10 @@ export interface Manifest {
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */
-  canvas: { width: number; height: number; linear?: boolean };
+  /** `gray: true` marks a GRAYSCALE document: its samples live in the gray
+   *  working space (Dot Gain 20%), whose tone curve is a ~1.73 power rather
+   *  than 2.2 — Exposure linearizes through it. */
+  canvas: { width: number; height: number; linear?: boolean; gray?: boolean };
   /** Bottom-to-top render order. */
   layers: Layer[];
   /** Optional alignment guides (additive, not gated on version). */

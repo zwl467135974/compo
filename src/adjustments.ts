@@ -488,7 +488,7 @@ function lutForLinearKernel(g: (lin: number) => number): Uint8ClampedArray {
   return lut;
 }
 
-function buildLut(adj: Adjustment, linear = false): Uint8ClampedArray | null {
+function buildLut(adj: Adjustment, linear = false, gray = false): Uint8ClampedArray | null {
   const lut = new Uint8ClampedArray(256);
   switch (adj.type) {    case 'exposure': {
       // PS's Exposure linearizes through a pure 2.2 power (not the sRGB
@@ -509,9 +509,12 @@ function buildLut(adj: Adjustment, linear = false): Uint8ClampedArray | null {
         // (corpus-exact: mean 0.57 on exposure.psd)
         return lutForLinearKernel((lin) => Math.pow(Math.max(0, lin * m + o), g));
       }
+      // the document's own tone curve: 2.2 for RGB, ~1.73 for a grayscale
+      // working space (Dot Gain 20%) — corpus-fitted on gray8/gray16 exposure
+      const trc = gray ? 1.73 : 2.2;
       for (let i = 0; i < 256; i++) {
-        const lin = Math.pow(i / 255, 2.2) * m + o;
-        lut[i] = Math.max(0, Math.min(255, Math.pow(Math.max(0, lin), g * (1 / 2.2)) * 255));
+        const lin = Math.pow(i / 255, trc) * m + o;
+        lut[i] = Math.max(0, Math.min(255, Math.pow(Math.max(0, lin), g * (1 / trc)) * 255));
       }
       return lut;
     }
@@ -604,6 +607,9 @@ export function applyAdjustment(
    *  run the kernel there, encode back — Photoshop evaluates a 32-bit
    *  document's adjustments on its linear samples, unclipped */
   linear = false,
+  /** a GRAYSCALE document: its samples live in the gray working space
+   *  (Dot Gain 20%), whose tone curve is a ~1.73 power, not 2.2 */
+  gray = false,
 ): void {
   if (strength <= 0) return;
   if (linear) {
@@ -613,19 +619,19 @@ export function applyAdjustment(
     const encodedLut = adj.type === 'exposure' || adj.type === 'levels'
       || adj.type === 'brightness-contrast' || (adj.type === 'curves' && !adj.channels);
     if (encodedLut) {
-      applyKernel(data, adj, strength, W, H, true);
+      applyKernel(data, adj, strength, W, H, true, gray);
       return;
     }
     for (let i = 0; i < data.length; i += 4) {
       for (let c = 0; c < 3; c++) data[i + c] = Math.round(viewToLin(data[i + c] / 255) * 255);
     }
-    applyKernel(data, adj, strength, W, H, true);
+    applyKernel(data, adj, strength, W, H, true, gray);
     for (let i = 0; i < data.length; i += 4) {
       for (let c = 0; c < 3; c++) data[i + c] = Math.round(linToView(data[i + c] / 255) * 255);
     }
     return;
   }
-  applyKernel(data, adj, strength, W, H, false);
+  applyKernel(data, adj, strength, W, H, false, gray);
 }
 
 /** 32-bit documents: ag-psd turns the linear float channels into our 8-bit
@@ -643,6 +649,7 @@ function applyKernel(
   W: number,
   H: number,
   linear: boolean,
+  gray: boolean,
 ): void {
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
@@ -751,7 +758,7 @@ function applyKernel(
     return;
   }
 
-  const lut = buildLut(adj, linear);
+  const lut = buildLut(adj, linear, gray);
   if (lut) {
     if (strength >= 1) {
       for (let i = 0; i < data.length; i += 4) {
