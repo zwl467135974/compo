@@ -107,14 +107,35 @@ for (const f of selected) {
     const mode = (buf[24] << 8) | buf[25];
     const depth = ((buf[22] << 8) | buf[23]) as 8 | 16 | 32;
     const isLab = mode === 9;
-    const isCmyk16 = mode === 4 && depth === 16;
+    const isCmyk = mode === 4;
+    const isCmyk16 = isCmyk && depth === 16;
+    // native-bake kinds: adjustments Photoshop evaluates on the document's own
+    // channels (clean-room semantics table + corpus-verified exact)
+    const nativeKinds = new Set(['invert', 'threshold', 'posterize']);
+    const needsNative = isLab || isCmyk;
+    let nativePlanes: ReturnType<typeof readPsdPlanes> | null = null;
+    let nativeKind: string | null = null;
+    let nativeParams: { thresholdLevel?: number; posterizeLevels?: number } = {};
+    if (needsNative) {
+      // peek the adjustment kinds via ag-psd (tree only)
+      const peek = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
+      const adj = (peek as { children?: Array<{ adjustment?: { type?: string; level?: number; levels?: number } }> }).children?.find(c => c.adjustment);
+      const adjType = adj?.adjustment?.type;
+      if (adjType && nativeKinds.has(adjType)) {
+        nativeKind = adjType;
+        nativeParams = { thresholdLevel: adj?.adjustment?.level, posterizeLevels: adj?.adjustment?.levels };
+        nativePlanes = readPsdPlanes(buf);
+      }
+    }
     // oracle: Photoshop's stored composite (saved with Maximize Compatibility).
     // Lab has no ag-psd composite; 16-bit CMYK throws too — our walker decodes
     // those, converted with the SAME formulas our import side uses.
     let oc: Cv | null;
     let planes: ReturnType<typeof readPsdPlanes> | null = null;
-    if (isLab || isCmyk16) {
-      planes = readPsdPlanes(buf);
+    if (isLab || isCmyk16 || nativePlanes) {
+      // walker path: Lab/CMYK have no ag-psd composite, and native-baked CMYK
+      // must compare through the SAME conversion its bake used
+      planes = nativePlanes ?? readPsdPlanes(buf);
       oc = planesToCanvas(planes.composite, mode, planes.width, planes.height);
     } else {
       const oracle = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipLinkedFilesData: true });
@@ -123,7 +144,45 @@ for (const f of selected) {
     if (!oc) { results.push({ file: rel, cat, mean: -1, max: -1, p98: -1, note: 'no composite' }); continue; }
     // our import: the layered path the editor uses (with the Lab/CMYK16 fallbacks)
     let psd: unknown;
-    if (isCmyk16 && planes) {
+    if (nativePlanes && nativeKind) {
+      // native bake: apply the channel-native adjustment on the ink/Lab planes
+      // at import (Photoshop's own semantics — corpus-exact), then convert the
+      // result as a single raster; the live adjustment is consumed by the bake
+      const p = nativePlanes;
+      const bg = p.layerRecords[p.layerRecords.length - 1];
+      const n = p.width * p.height;
+      const planes = bg.planes.map(pl => Float32Array.from(pl));
+      if (nativeKind === 'invert') {
+        for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = 1 - pl[i];
+      } else if (nativeKind === 'posterize') {
+        const steps = Math.max(2, nativeParams.posterizeLevels ?? 4) - 1;
+        for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = Math.round(Math.round(pl[i] * steps) / steps * 255) / 255;
+      } else if (nativeKind === 'threshold') {
+        const lvl = nativeParams.thresholdLevel ?? 128;
+        for (let i = 0; i < n; i++) {
+          let white: boolean;
+          if (isCmyk) {
+            // split on the raw stored bytes' luminosity, integer arithmetic
+            // exactly as the clean-room spec measured (30R+59G+11B > 100t-50)
+            const rr = Math.round(planes[0][i] * 255), gg = Math.round(planes[1][i] * 255), bb = Math.round(planes[2][i] * 255);
+            {
+            white = 30 * rr + 59 * gg + 11 * bb > 100 * lvl - 50; // the spec-measured rule
+          }
+            planes[0][i] = planes[1][i] = planes[2][i] = 1;
+            planes[3][i] = white ? 1 : 0;
+          } else {
+            white = planes[0][i] >= lvl / 255;
+            planes[0][i] = white ? 1 : 0;
+            planes[1][i] = planes[2][i] = 0.5;
+          }
+        }
+      }
+      const cv = planesToCanvas(planes, mode, p.width, p.height);
+      psd = {
+        width: p.width, height: p.height,
+        children: [{ name: `native-baked ${nativeKind}`, canvas: cv, blendMode: 'normal', opacity: 1 }],
+      };
+    } else if (isCmyk16 && planes) {
       psd = cmyk16Tree(planes); // no adjustment records in this fallback — honest gap
     } else {
       psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
