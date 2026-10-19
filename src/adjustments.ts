@@ -199,17 +199,36 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
       return lut;
     }
     case 'curves': {
+      // Photoshop's curve is a NATURAL CUBIC SPLINE through the points (it
+      // may overshoot between nodes, clamped 0..255), constant outside the
+      // first/last node — not the piecewise-linear fit (clean-room spec)
       const pts = [...adj.points].sort((a, b) => a.x - b.x);
+      const n = pts.length;
+      if (n < 2) { for (let i = 0; i < 256; i++) lut[i] = i; return lut; }
+      const m2 = new Float64Array(n);
+      if (n > 2) {
+        // second derivatives of the natural spline — tridiagonal solve
+        const c = new Float64Array(n), d = new Float64Array(n);
+        for (let i = 1; i < n - 1; i++) {
+          const h0 = pts[i].x - pts[i - 1].x, h1 = pts[i + 1].x - pts[i].x;
+          const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
+          const rhs = (pts[i + 1].y - pts[i].y) / h1 - (pts[i].y - pts[i - 1].y) / h0;
+          const denom = b - (h0 / 6) * c[i - 1];
+          c[i] = cc / denom;
+          d[i] = (rhs - (h0 / 6) * d[i - 1]) / denom;
+        }
+        for (let i = n - 2; i >= 1; i--) m2[i] = d[i] - c[i] * m2[i + 1];
+      }
+      let j = 0;
       for (let i = 0; i < 256; i++) {
-        if (i <= pts[0].x) { lut[i] = pts[0].y; continue; }
-        const last = pts[pts.length - 1];
-        if (i >= last.x) { lut[i] = last.y; continue; }
-        // linear interpolation between the bracketing points
-        let j = 0;
-        while (j < pts.length - 2 && pts[j + 1].x < i) j++;
-        const a = pts[j], b = pts[j + 1];
-        const t = (i - a.x) / (b.x - a.x);
-        lut[i] = a.y + (b.y - a.y) * t;
+        if (i <= pts[0].x) { lut[i] = Math.max(0, Math.min(255, pts[0].y)); continue; }
+        if (i >= pts[n - 1].x) { lut[i] = Math.max(0, Math.min(255, pts[n - 1].y)); continue; }
+        while (j < n - 2 && pts[j + 1].x < i) j++;
+        const x0 = pts[j].x, y0 = pts[j].y, x1 = pts[j + 1].x, y1 = pts[j + 1].y;
+        const h = x1 - x0;
+        const A = (x1 - i) / h, B = (i - x0) / h;
+        const y = A * y0 + B * y1 + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
+        lut[i] = Math.max(0, Math.min(255, y));
       }
       return lut;
     }
