@@ -147,6 +147,34 @@ for (const mode of [4, 7, 9] as const) {
   if (!(agColorModes as number[]).includes(mode)) (agColorModes as number[]).push(mode);
 }
 
+/**
+ * Photoshop's text-raster alpha → effective coverage curve, measured on the
+ * oracle corpus (all antialias modes share it; the stored alpha is a coarse
+ * ~16-level grid and the composite applies this non-linear mapping). Without
+ * the remap, every AA edge pixel lands 23-40/255 off (51 corpus files).
+ */
+const TEXT_COVERAGE: Array<[number, number]> = [
+  [0, 0], [16, 0.039], [32, 0.082], [48, 0.125], [64, 0.169], [80, 0.216],
+  [96, 0.263], [112, 0.310], [128, 0.361], [144, 0.414], [160, 0.473],
+  [176, 0.531], [192, 0.598], [208, 0.673], [224, 0.757], [240, 0.861], [255, 1],
+];
+export function remapTextCoverage(canvas: { width: number; height: number; getContext: (id: '2d') => CanvasRenderingContext2D | null }): void {
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0 || d[i + 3] === 255) continue;
+    const a = d[i + 3];
+    let j = 1;
+    while (j < TEXT_COVERAGE.length - 1 && TEXT_COVERAGE[j][0] < a) j++;
+    const [a0, f0] = TEXT_COVERAGE[j - 1];
+    const [a1, f1] = TEXT_COVERAGE[j];
+    const t = (a - a0) / Math.max(1, a1 - a0);
+    d[i + 3] = Math.round((f0 + (f1 - f0) * t) * 255);
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 /** Maps an ag-psd adjustment (levl/curv/hue2/… descriptors) onto the compo
  *  adjustment kinds, or null with a note when there is no equivalent.
  *  Units come from ag-psd's own readers: levels gamma is /100, color balance

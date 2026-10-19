@@ -13,7 +13,7 @@ import { PaintTools, rasterizeShapePixels, type PaintState, type PixelTool } fro
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
-import { parsePsd, parsePsdFlattened, convertPsd, type ConversionReport } from '../../src/psd.js';
+import { parsePsd, parsePsdFlattened, convertPsd, remapTextCoverage, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
@@ -1190,6 +1190,9 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
       anchorCv.width = 0;
     }
     const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {      const cv = layer.canvas as HTMLCanvasElement | undefined;
+      // Photoshop's text-raster alpha carries a coarse coverage grid; the
+      // composite applies a non-linear mapping (measured on the oracle corpus)
+      if (cv && (layer as { text?: unknown }).text) remapTextCoverage(cv);
       if (!cv) return null;
       const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
       const out = {
