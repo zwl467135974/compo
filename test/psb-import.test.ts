@@ -172,34 +172,35 @@ await test('psb: reader rejects a PSD signature loudly', () => {
 
 await test('psb: fixture → psd shape → convertPsd → rendered pixels', async () => {
   const buffer = writePsbFixture(32, 32, [
-    // bottom: full-canvas solid red, raw channels
+    // file order is bottom-to-top: base, square, then the group as real
+    // files store it — closer first, child, folder record (the group's top)
     { name: 'Base', top: 0, left: 0, right: 32, bottom: 32, blend: 'norm', opacity: 1,
       channels: [{ id: 0, value: 255 }, { id: 1, value: 0 }, { id: 2, value: 0 }] },
-    // middle: green square, RLE channels + alpha + pixel mask (channel −2)
     { name: 'Square', top: 8, left: 8, right: 24, bottom: 24, blend: 'mul', opacity: 1,
       channels: [
         { id: 0, value: 0, rle: true }, { id: 1, value: 255, rle: true }, { id: 2, value: 0, rle: true },
         { id: -1, value: 255, rle: true }, { id: -2, value: 255, rle: true },
       ],
       maskRect: { t: 8, l: 8, b: 24, r: 24 } },
-    // group opener + child + closer (child carries a luni name that must win)
-    { name: 'G', top: 0, left: 0, right: 0, bottom: 0, blend: 'norm', opacity: 1, channels: [], lsct: 1 },
+    { name: '</Layer group>', top: 0, left: 0, right: 0, bottom: 0, blend: 'norm', opacity: 1, channels: [], lsct: 3 },
     { name: 'pascal-name', unicodeName: 'Inner·层', top: 4, left: 4, right: 10, bottom: 10, blend: 'norm', opacity: 1,
       channels: [{ id: 0, value: 0 }, { id: 1, value: 0 }, { id: 2, value: 255 }] },
-    { name: 'end', top: 0, left: 0, right: 0, bottom: 0, blend: 'norm', opacity: 1, channels: [], lsct: 3 },
+    { name: 'G', top: 0, left: 0, right: 0, bottom: 0, blend: 'norm', opacity: 1, channels: [], lsct: 1 },
   ]);
 
   const doc = parsePsb(buffer, createPsbCanvas);
   if (doc.width !== 32 || doc.height !== 32) throw new Error(`canvas ${doc.width}x${doc.height}`);
   const kids = doc.children ?? [];
   if (kids.length !== 3) throw new Error(`top children ${kids.length}`);
-  const group = kids[0];
-  if (!group.children || group.children.length !== 1) throw new Error('group must hold one child');
-  if (group.children[0].name !== 'Inner·层') throw new Error(`luni name lost: "${group.children[0].name}"`);
+  // children are bottom-first: Base on the bottom, group on top
+  if (kids[0].name !== 'Base') throw new Error(`bottom must be Base, got "${kids[0].name}"`);
   const square = kids[1];
   if (square.blendMode !== 'multiply') throw new Error(`blend ${square.blendMode}`);
   if (!square.mask || !(square.mask as { canvas?: unknown }).canvas) throw new Error('square must carry a mask canvas');
   if (!(square as { canvas?: unknown }).canvas) throw new Error('square must carry pixels');
+  const group = kids[2];
+  if (!group.children || group.children.length !== 1) throw new Error('group must hold one child');
+  if (group.children[0].name !== 'Inner·层') throw new Error(`luni name lost: "${group.children[0].name}"`);
 
   const { manifest, layerAssets } = convertPsd(doc, 'fixture.psb', (layer) => {
     const cv = layer.canvas as { width: number; height: number; toDataURL: (t: string) => string } | undefined;

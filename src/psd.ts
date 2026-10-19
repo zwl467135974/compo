@@ -213,6 +213,42 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       const [r, g, b] = sum > 0 ? [reds / sum, greens / sum, blues / sum] : [0.3, 0.59, 0.11];
       return { type: 'black-white', red: r, green: g, blue: b };
     }
+    case 'threshold':
+      return { type: 'threshold', level: Math.max(1, Math.min(255, Math.round(adj.level ?? 128))) };
+    case 'posterize':
+      return { type: 'posterize', levels: Math.max(2, Math.min(255, Math.round(adj.levels ?? 4))) };
+    case 'channel mixer': {
+      const row = (r: { red?: number; green?: number; blue?: number; constant?: number } | undefined) =>
+        r ? { red: r.red ?? 0, green: r.green ?? 0, blue: r.blue ?? 0, const: r.constant ?? 0 } : undefined;
+      return {
+        type: 'channel-mixer',
+        monochrome: adj.monochrome || undefined,
+        red: row(adj.red), green: row(adj.green), blue: row(adj.blue), gray: row(adj.gray),
+      };
+    }
+    case 'photo filter': {
+      const c = (adj as { color?: { r?: number; g?: number; b?: number } }).color;
+      if (!c || c.r === undefined || c.g === undefined || c.b === undefined) return null;
+      return {
+        type: 'photo-filter',
+        color: [Math.round(c.r), Math.round(c.g), Math.round(c.b)],
+        density: Math.max(0, Math.min(100, adj.density ?? 25)),
+        preserveLuminosity: adj.preserveLuminosity,
+      };
+    }
+    case 'vibrance':
+      return {
+        type: 'vibrance',
+        vibrance: Math.max(-100, Math.min(100, adj.vibrance ?? 0)),
+        saturation: adj.saturation ? Math.max(-100, Math.min(100, adj.saturation)) : undefined,
+      };
+    case 'brightness/contrast':
+      return {
+        type: 'brightness-contrast',
+        brightness: Math.max(-255, Math.min(255, Math.round(adj.brightness ?? 0))),
+        contrast: Math.max(-100, Math.min(100, Math.round(adj.contrast ?? 0))),
+        legacy: ((adj as { legacy?: boolean }).legacy) || undefined,
+      };
     case 'gradient map': {
       if (adj.gradientType === 'noise') {
         notes.push(`调整层 "${name}"：杂色渐变映射未导入（仅实色渐变）`);
@@ -297,10 +333,12 @@ export function convertPsd(
   };
 
   const walk = (children: PsdLayer[], parentId: string | null): void => {
-    // ag-psd trees are top-first; compo is bottom-to-top → reverse. The clip
-    // cell is shared (clipScope above): groups are pass-through, not chain
-    // breakers.
-    for (const child of [...children].reverse()) {
+    // ag-psd trees are BOTTOM-first (its reader iterates the file's
+    // bottom-to-top records in reverse, unshifting) and compo layers are
+    // bottom-to-top too — keep the order. Reversing here inverted every
+    // multi-layer stack (top layer sank under the background); the oracle
+    // corpus caught it (adjustments/smart-filters/text all failed at once).
+    for (const child of children) {
       const id = `psd${String(counter++).padStart(3, '0')}`;
       if (child.children !== undefined) {
         layers.push({

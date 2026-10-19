@@ -90,7 +90,13 @@ as the SVG/canvas compositing spec.
 | `exposure` | `exposure` (stops) | −10..10 |
 | `levels` | `inBlack`, `inWhite`, `gamma`, `outBlack`, `outWhite` | 0..254 / 1..255 / 0.01..10 / 0..255 / 0..255 |
 | `curves` | `points: [{x,y}]` | 2..32 points, x/y 0..255, piecewise-linear in x |
-| `hue-saturation` | `hue`, `saturation`, `lightness` | ±180° / ±100 / ±100 (HSL) |
+| `hue-saturation` | `hue`, `saturation`, `lightness`, `colorize?` | ±180° / ±100 / ±100 (HSL); `colorize` makes hue/saturation absolute (PS 着色) |
+| `threshold` | `level` | 1..255; PS grayscale luma below → black, at/above → white |
+| `posterize` | `levels` | 2..255 tonal steps per channel |
+| `channel-mixer` | `monochrome?`, `red?`/`green?`/`blue?`/`gray?` (each `{red, green, blue, const}`) | % weights −200..200; absent rows pass through untouched |
+| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100; luminance-normalized filter scaling |
+| `vibrance` | `vibrance`, `saturation?` | −100..100; boosts low-saturation pixels most; `saturation` is PS's paired slider applied first |
+| `brightness-contrast` | `brightness`, `contrast`, `legacy?` | −255..255 / −100..100; `legacy` uses the classic 259-slope formula |
 | `invert` | — | — |
 | `gradient-map` | `stops` (`pos` 0..1 ascending, `color` [r,g,b]), `reversed?` | 1..32 stops |
 | `black-white` | `red`, `green`, `blue` | weights 0..2 |

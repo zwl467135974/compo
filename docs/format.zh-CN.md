@@ -91,7 +91,13 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `exposure` | `exposure`（档） | −10..10 |
 | `levels` | `inBlack`, `inWhite`, `gamma`, `outBlack`, `outWhite` | 0..254 / 1..255 / 0.01..10 / 0..255 / 0..255 |
 | `curves` | `points: [{x,y}]` | 2..32 个点，x/y 0..255，按 x 分段线性 |
-| `hue-saturation` | `hue`, `saturation`, `lightness` | ±180° / ±100 / ±100（HSL） |
+| `hue-saturation` | `hue`, `saturation`, `lightness`, `colorize?` | ±180° / ±100 / ±100（HSL）；`colorize` 时色相/饱和度为绝对值（PS 着色） |
+| `threshold` | `level` | 1..255；PS 灰度亮度低于阈值→黑，≥阈值→白 |
+| `posterize` | `levels` | 2..255 每通道色阶数 |
+| `channel-mixer` | `monochrome?`,`red?`/`green?`/`blue?`/`gray?`（各为 `{red, green, blue, const}`） | 百分比权重 −200..200；缺省的行原样直通 |
+| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100；亮度归一化的滤镜缩放 |
+| `vibrance` | `vibrance`, `saturation?` | −100..100；低饱和像素提升最多；`saturation` 是 PS 同面板的饱和度滑块，先行生效 |
+| `brightness-contrast` | `brightness`, `contrast`, `legacy?` | −255..255 / −100..100；`legacy` 用经典 259 斜率公式 |
 | `invert` | — | — |
 | `gradient-map` | `stops`（`pos` 0..1 升序，`color` [r,g,b]）、`reversed?` | 1..32 个色标 |
 | `black-white` | `red`, `green`, `blue` | 权重 0..2 |

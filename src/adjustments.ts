@@ -375,13 +375,141 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'hue-saturation') {
-    const { hue, saturation, lightness } = adj;
+    const { hue, saturation, lightness, colorize } = adj;
     const ds = saturation / 100, dl = lightness / 100;
     for (let i = 0; i < data.length; i += 4) {
       const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-      const [r2, g2, b2] = hslToRgb(h + hue, clamp(s + ds, 0, 1), clamp(l + dl, 0, 1));
+      // colorize sets hue/saturation absolutely (PS 着色); otherwise additive
+      const h2 = colorize ? ((hue < 0 ? hue + 360 : hue)) : h + hue;
+      const s2 = colorize ? ds : clamp(s + ds, 0, 1);
+      const [r2, g2, b2] = hslToRgb(h2, clamp(s2, 0, 1), clamp(l + dl, 0, 1));
       data[i] += (r2 - data[i]) * strength;
       data[i + 1] += (g2 - data[i + 1]) * strength;
+      data[i + 2] += (b2 - data[i + 2]) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'threshold') {
+    // PS's Threshold converts to its grayscale (601 luma) then binary-cuts
+    for (let i = 0; i < data.length; i += 4) {
+      const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const v = gray < adj.level ? 0 : 255;
+      data[i] += (v - data[i]) * strength;
+      data[i + 1] += (v - data[i + 1]) * strength;
+      data[i + 2] += (v - data[i + 2]) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'posterize') {
+    const steps = Math.max(2, adj.levels) - 1;
+    for (let i = 0; i < data.length; i += 4) {
+      for (let ch = 0; ch < 3; ch++) {
+        const v = data[i + ch];
+        const q = Math.round(Math.round((v / 255) * steps) / steps * 255);
+        data[i + ch] += (q - v) * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'channel-mixer') {
+    // absent rows are identity (an untouched output channel passes through)
+    const idRow = (n: 'red' | 'green' | 'blue') => ({ red: n === 'red' ? 100 : 0, green: n === 'green' ? 100 : 0, blue: n === 'blue' ? 100 : 0, const: 0 });
+    const rr = adj.red ?? idRow('red');
+    const gg = adj.green ?? idRow('green');
+    const bb = adj.blue ?? idRow('blue');
+    const gy = adj.gray ?? { red: 0, green: 0, blue: 0, const: 0 };
+    const touched = (m: { red: number; green: number; blue: number; const: number }) => m.red !== 0 || m.green !== 0 || m.blue !== 0 || m.const !== 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const mix = (m: { red: number; green: number; blue: number; const: number }): number =>
+        (r * m.red + g * m.green + b * m.blue) / 100 + m.const * 255 / 100;
+      let r2: number, g2: number, b2: number;
+      if (adj.monochrome) {
+        const y = mix(touched(gy) ? gy : { red: 100, green: 0, blue: 0, const: 0 });
+        r2 = g2 = b2 = y;
+      } else {
+        r2 = mix(touched(rr) ? rr : idRow('red'));
+        g2 = mix(touched(gg) ? gg : idRow('green'));
+        b2 = mix(touched(bb) ? bb : idRow('blue'));
+      }
+      data[i] += (clamp(r2, 0, 255) - r) * strength;
+      data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
+      data[i + 2] += (clamp(b2, 0, 255) - b) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'photo-filter') {
+    // the filter color scales each channel by its luminance-normalized value,
+    // weighted by density; Preserve Luminosity re-balances the result
+    const [fr, fg, fb] = adj.color;
+    const lum = Math.max(0.299 * fr + 0.587 * fg + 0.114 * fb, 1e-3);
+    const t = adj.density / 100;
+    const wr = 1 + ((fr / lum) - 1) * t;
+    const wg = 1 + ((fg / lum) - 1) * t;
+    const wb = 1 + ((fb / lum) - 1) * t;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      let r2 = r * wr, g2 = g * wg, b2 = b * wb;
+      if (adj.preserveLuminosity !== false) {
+        const l0 = 0.299 * r + 0.587 * g + 0.114 * b;
+        const l1 = 0.299 * r2 + 0.587 * g2 + 0.114 * b2;
+        const k = l1 > 0 ? l0 / l1 : 1;
+        r2 *= k; g2 *= k; b2 *= k;
+      }
+      data[i] += (clamp(r2, 0, 255) - r) * strength;
+      data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
+      data[i + 2] += (clamp(b2, 0, 255) - b) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'vibrance') {
+    const v = adj.vibrance / 100;
+    const ksat = 1 + (adj.saturation ?? 0) / 100; // PS's paired Saturation slider, applied first
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+      const avg = (r + g + b) / 3;
+      const sat = max > 0 ? (max - min) / max : 0;
+      const boost = v >= 0 ? v * (1 - sat) : v; // negatives desaturate evenly
+      const k = ksat * (1 + boost);
+      const r2 = avg + (r - avg) * k;
+      const g2 = avg + (g - avg) * k;
+      const b2 = avg + (b - avg) * k;
+      data[i] += (clamp(r2, 0, 255) - r) * strength;
+      data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
+      data[i + 2] += (clamp(b2, 0, 255) - b) * strength;
+    }
+    return;
+  }
+  if (adj.type === 'brightness-contrast') {
+    const b = adj.brightness, c = adj.contrast;
+    const lut = new Uint8ClampedArray(256);
+    if (adj.legacy) {
+      // classic formulas: additive brightness, the 259-factor contrast slope
+      for (let i = 0; i < 256; i++) {
+        const v = i + b;
+        const cc = c * 2.55;
+        const f = (259 * (cc + 255)) / (255 * (259 - cc));
+        lut[i] = clamp(f * (v - 128) + 128, 0, 255);
+      }
+    } else {
+      // modern: brightness peaks mid-tone (zero at the ends), contrast is a
+      // tan-slope around mid-gray — PS's exact spline is unpublished; the
+      // oracle corpus quantifies the residual
+      const bn = b / 150;
+      const cn = c / 100;
+      for (let i = 0; i < 256; i++) {
+        const x = i / 255;
+        const v = x + bn * (x * (1 - x) * 2);
+        const slope = Math.tan((Math.PI / 4) * (1 + cn * 0.99));
+        const y = (v - 0.5) * slope + 0.5;
+        lut[i] = clamp(y * 255, 0, 255);
+      }
+    }
+    for (let i = 0; i < data.length; i += 4) {
+      const r = lut[data[i]], g = lut[data[i + 1]], b2 = lut[data[i + 2]];
+      data[i] += (r - data[i]) * strength;
+      data[i + 1] += (g - data[i + 1]) * strength;
       data[i + 2] += (b2 - data[i + 2]) * strength;
     }
     return;

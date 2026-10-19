@@ -169,7 +169,21 @@ export type Adjustment =
       hue: number; // -180..180 degrees
       saturation: number; // -100..100
       lightness: number; // -100..100
+      colorize?: boolean; // PS's 着色: hue/sat become ABSOLUTE, lightness stays additive
     }
+  | { type: 'threshold'; level: number } // 1..255; below→black, at/above→white (PS's grayscale luma)
+  | { type: 'posterize'; levels: number } // 2..255 tonal steps per channel
+  | {
+      type: 'channel-mixer';
+      monochrome?: boolean; // one gray output
+      red?: { red: number; green: number; blue: number; const: number }; // % weights, -200..200
+      green?: { red: number; green: number; blue: number; const: number };
+      blue?: { red: number; green: number; blue: number; const: number };
+      gray?: { red: number; green: number; blue: number; const: number }; // used when monochrome
+    }
+  | { type: 'photo-filter'; color: [number, number, number]; density: number; preserveLuminosity?: boolean } // density 0..100
+  | { type: 'vibrance'; vibrance: number; saturation?: number } // -100..100; boosts low-saturation pixels most; saturation is PS's paired slider
+  | { type: 'brightness-contrast'; brightness: number; contrast: number; legacy?: boolean } // -150..150, -50..100
   | { type: 'invert' }
   | { type: 'gradient-map'; stops: Array<{ pos: number; color: [number, number, number] }>; reversed?: boolean } // pos 0..1 ascending
   | { type: 'black-white'; red: number; green: number; blue: number } // channel weights 0..2

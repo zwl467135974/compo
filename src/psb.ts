@@ -296,22 +296,28 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     return { planes, mask };
   });
 
-  // assemble the ag-psd tree: file order is bottom-to-top; groups via lsct
+  // assemble the ag-psd-shaped tree. Real files store, bottom-to-top:
+  // [closer(lsct3), children…, folder(lsct1)] — the folder record is the
+  // group's TOP. Mirror ag-psd's reader exactly: iterate top-first, unshift
+  // every layer and push/pop the group stack, which lands children[0] on the
+  // bottom at every level (the order convertPsd expects).
   const roots: PsdLayer[] = [];
-  const stack: PsdLayer[] = [];
-  records.forEach((rec, i) => {
+  const parentStack: Array<{ children?: PsdLayer[] }> = [{ children: roots }];
+  const pushLayer = (l: PsdLayer): void => {
+    const p = parentStack[parentStack.length - 1];
+    (p.children ??= []).unshift(l);
+  };
+  for (let i = records.length - 1; i >= 0; i--) {
+    const rec = records[i];
     if (rec.lsct === 1 || rec.lsct === 2) {
       const group: PsdLayer = { name: rec.name || 'Group', hidden: rec.hidden, opacity: rec.opacity, children: [] };
-      (stack.length ? stack[stack.length - 1].children! : roots).push(group);
-      stack.push(group);
-      return;
+      pushLayer(group);
+      parentStack.push(group);
+      continue;
     }
-    if (rec.name === '</Layer group>' || rec.lsct === 3) {
-      stack.pop();
-      return;
-    }
+    if (rec.lsct === 3 || rec.name === '</Layer group>') { parentStack.pop(); continue; }
     const { planes, mask } = decoded[i];
-    if (planes.size === 0 && !mask) return; // pure boundary/empty record
+    if (planes.size === 0 && !mask) continue; // pure boundary/empty record
     const w = Math.max(0, rec.right - rec.left);
     const h = Math.max(0, rec.bottom - rec.top);
     const layer = {
@@ -326,16 +332,13 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     };
     if (planes.size > 0) setPixels(channelsToCanvas(createCanvas, planes, w, h));
     if (mask) (layer as { mask?: { canvas?: HTMLCanvasElement } }).mask = { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
-    (stack.length ? stack[stack.length - 1].children! : roots).push(layer);
-  });
+    pushLayer(layer);
+  }
 
   r.off = sectionEnd;
-  // file order is bottom-to-top; ag-psd wants top-first at EVERY level
-  const flip = (l: PsdLayer): PsdLayer => {
-    if (l.children) l.children = l.children.reverse().map(flip);
-    return l;
-  };
-  const children = roots.reverse().map(flip);
+  // records arrive bottom-to-top and push in order — roots and every group's
+  // children are already bottom-first, the order convertPsd expects
+  const children = roots;
   const out: Psd = { width, height, children };
   // flattened-only PSB (no layer section): expose the merged preview so the
   // import falls back to a single image layer, like a flattened PSD

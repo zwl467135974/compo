@@ -32,6 +32,17 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
    8/16/32 位）给我们 的导入/渲染立闸门。PhotoCraft 实测打不开的地方
    （智能对象），我们发布已验证的数字。然后是 PSD **写出器**——两个
    领先者都没有；能往返回 Photoshop 才是专业信任的通关牌。
+   **首轮战役 2026-10-19 落地**（`scripts/psd-oracle.ts`，语料钉定
+   b2e1dcba）：基线 **7/258**——闸门立刻抓到一个所有夹具都没发现的
+   合成级 bug：**PSD/PSB 导入的图层栈是倒的**（ag-psd children 是
+   自底向上，我们多反转了一次）。修复 + 新增 7 种调整层
+   （threshold/posterize/channel-mixer/photo-filter/vibrance 含同面板
+   饱和度/brightness-contrast，hue-sat 着色已铺管路）后：
+   **49/258**，智能滤镜 32/35，已过类目 mean≤1。剩余地图：54 个
+   错误 = CMYK/Lab 被 ag-psd 拒读（需要自有通道 reader）；colorize
+   ×3（ag-psd 丢 hue2 根级参数）；rgb32 系统性偏差（浮点解码色调
+   映射待对证 PS 合成图）；effects ×37 保真度；文字 AA 边缘像素
+   （5/56，非 AA 文字通过）；vibrance/明暗对比公式拟合。
 2. **agent 可靠性语义。** 把 control-protocol 的经验移进 MCP/CLI（超时
    幂等：未执行 vs 已执行需查态；inspect 面；截图进环），并继续加码
    我们独有的东西：测量优先（probe/审计/闸门）——agent 被证明胜过

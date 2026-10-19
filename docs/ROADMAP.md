@@ -39,6 +39,19 @@ order from here:
    demonstrably breaks (smart objects in practice), we publish verified
    numbers. Then a PSD **writer** — neither leader has one; round-trip
    back to Photoshop is the professional trust gate.
+   **First campaign landed 2026-10-19** (`scripts/psd-oracle.ts`, corpus
+   pinned at b2e1dcba): baseline was **7/258** — and the gate immediately
+   caught a composition-breaking bug no fixture had: **PSD/PSB imports had
+   the layer stack inverted** (ag-psd children are bottom-first; we
+   reversed them). After the fix + 7 new adjustment kinds
+   (threshold/posterize/channel-mixer/photo-filter/vibrance with its
+   paired saturation/brightness-contrast, plus hue-sat colorize plumbed):
+   **49/258**, with smart-filters 32/35 and all now-passing categories
+   at mean ≤1. Residual map: 54 errors = CMYK/Lab refused by ag-psd
+   (needs our own channel reader), colorize ×3 (ag-psd loses the hue2
+   root params), rgb32 systematically worse (float decode tone-mapping
+   to verify against PS composites), effects ×37 fidelity, text AA-edge
+   pixels (5/56 pass — non-AA text passes), vibrance/B&C formula fits.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

@@ -114,6 +114,8 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
         issues.push(`${label}: hue-saturation.saturation must be in [-100, 100]`);
       if (!isFiniteNumber(lightness) || Math.abs(lightness as number) > 100)
         issues.push(`${label}: hue-saturation.lightness must be in [-100, 100]`);
+      if (a.colorize !== undefined && typeof a.colorize !== 'boolean')
+        issues.push(`${label}: hue-saturation.colorize must be boolean`);
       break;
     }
     case 'invert':
@@ -316,6 +318,59 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       if (!isFiniteNumber(a.midpoint) || (a.midpoint as number) < 0 || (a.midpoint as number) > 100) {
         issues.push(`${label}: lens-vignette.midpoint must be in [0, 100]`);
+      }
+      break;
+    }
+    case 'threshold': {
+      if (!Number.isInteger(a.level) || (a.level as number) < 1 || (a.level as number) > 255) {
+        issues.push(`${label}: threshold.level must be an integer in [1, 255]`);
+      }
+      break;
+    }
+    case 'posterize': {
+      if (!Number.isInteger(a.levels) || (a.levels as number) < 2 || (a.levels as number) > 255) {
+        issues.push(`${label}: posterize.levels must be an integer in [2, 255]`);
+      }
+      break;
+    }
+    case 'channel-mixer': {
+      if (a.monochrome !== undefined && typeof a.monochrome !== 'boolean') issues.push(`${label}: channel-mixer.monochrome must be boolean`);
+      for (const k of ['red', 'green', 'blue', 'gray'] as const) {
+        const row = a[k] as Record<string, unknown> | undefined;
+        if (row === undefined) continue;
+        for (const f of ['red', 'green', 'blue', 'const'] as const) {
+          if (!isFiniteNumber(row[f]) || Math.abs(row[f] as number) > 200) {
+            issues.push(`${label}: channel-mixer.${k}.${f} must be in [-200, 200]`);
+          }
+        }
+      }
+      break;
+    }
+    case 'photo-filter': {
+      const c = a.color;
+      if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNumber(v) && v >= 0 && v <= 255)) {
+        issues.push(`${label}: photo-filter.color must be [r, g, b] in [0, 255]`);
+      }
+      if (!isFiniteNumber(a.density) || (a.density as number) < 0 || (a.density as number) > 100) {
+        issues.push(`${label}: photo-filter.density must be in [0, 100]`);
+      }
+      break;
+    }
+    case 'vibrance': {
+      if (!isFiniteNumber(a.vibrance) || Math.abs(a.vibrance as number) > 100) {
+        issues.push(`${label}: vibrance.vibrance must be in [-100, 100]`);
+      }
+      if (a.saturation !== undefined && (!isFiniteNumber(a.saturation) || Math.abs(a.saturation as number) > 100)) {
+        issues.push(`${label}: vibrance.saturation must be in [-100, 100]`);
+      }
+      break;
+    }
+    case 'brightness-contrast': {
+      if (!isFiniteNumber(a.brightness) || Math.abs(a.brightness as number) > 255) {
+        issues.push(`${label}: brightness-contrast.brightness must be in [-255, 255]`);
+      }
+      if (!isFiniteNumber(a.contrast) || (a.contrast as number) < -100 || (a.contrast as number) > 100) {
+        issues.push(`${label}: brightness-contrast.contrast must be in [-100, 100]`);
       }
       break;
     }

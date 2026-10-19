@@ -51,9 +51,10 @@ await test('psd: fixture round-trips into a valid v2 project', async () => {
   const psd = {
     width: 64,
     height: 64,
+    // ag-psd children are bottom-first — Background below, Square on top
     children: [
-      { name: 'Square', blendMode: 'multiply', opacity: 255, canvas: square, mask: { canvas: mask } },
       { name: 'Background', blendMode: 'normal', opacity: 255, canvas: bg },
+      { name: 'Square', blendMode: 'multiply', opacity: 255, canvas: square, mask: { canvas: mask } },
     ],
   } as never;
   const buffer = writePsd(psd, { generateThumbnail: false, psb: false });
@@ -167,8 +168,8 @@ await test('psd: adjustment layers map onto live compo adjustments', async () =>
     width: 64,
     height: 64,
     children: [
-      // no compo equivalent — must be noted and skipped
-      { name: 'Vib', adjustment: { type: 'vibrance', vibrance: 30 } } as never,
+      // vibrance maps since the oracle-corpus work (with its paired slider)
+      { name: 'Vib', adjustment: { type: 'vibrance', vibrance: 30, saturation: -10 } } as never,
       { name: 'Hue', adjustment: { type: 'hue/saturation', master: { a: 0, b: 0, c: 0, d: 0, hue: 12, saturation: 25, lightness: -5 } } as never },
       { name: 'Lvl', adjustment: { type: 'levels', rgb: { shadowInput: 16, highlightInput: 200, shadowOutput: 0, highlightOutput: 255, midtoneInput: 1.3 }, red: { shadowInput: 0, highlightInput: 255, shadowOutput: 0, highlightOutput: 255, midtoneInput: 1 } } as never },
       { name: 'Bg', blendMode: 'normal', opacity: 255, canvas: bg },
@@ -184,7 +185,11 @@ await test('psd: adjustment layers map onto live compo adjustments', async () =>
     return mc ? mc.toDataURL('image/png') : null;
   });
   const adjs = manifest.layers.filter((l) => l.kind === 'adjustment');
-  if (adjs.length !== 2) throw new Error(`expected 2 adjustment layers, got ${adjs.length}`);
+  if (adjs.length !== 3) throw new Error(`expected 3 adjustment layers, got ${adjs.length}`);
+  const vib = adjs.find((l) => l.name === 'Vib');
+  if (vib?.adjustment?.type !== 'vibrance' || vib.adjustment.vibrance !== 30 || vib.adjustment.saturation !== -10) {
+    throw new Error(`vibrance values ${JSON.stringify(vib?.adjustment)}`);
+  }
   const hue = adjs.find((l) => l.name === 'Hue');
   const lvl = adjs.find((l) => l.name === 'Lvl');
   if (hue?.adjustment?.type !== 'hue-saturation') throw new Error('hue layer kind');
@@ -195,7 +200,6 @@ await test('psd: adjustment layers map onto live compo adjustments', async () =>
   if (lvl.adjustment.type === 'levels' && (lvl.adjustment.inBlack !== 16 || lvl.adjustment.inWhite !== 200 || !approx(lvl.adjustment.gamma, 1.3, 0.01))) {
     throw new Error(`levels values ${JSON.stringify(lvl.adjustment)}`);
   }
-  if (!report.notes.some((n) => n.includes('vibrance') && n.includes('Vib'))) throw new Error('vibrance must be noted as skipped');
   if (!report.notes.some((n) => n.includes('逐通道'))) throw new Error('per-channel note missing');
   // adjustment layers carry no pixel asset
   if (layerAssets.some((a) => a.id === lvl.id && a.dataUrl)) throw new Error('levels layer must not carry pixels');
@@ -227,9 +231,10 @@ await test('psd: masked black-white adjustment renders over the right half only'
   const psd = {
     width: 64,
     height: 64,
+    // bottom-first: Bg below, masked B&W adjustment on top
     children: [
-      { name: 'BW', adjustment: { type: 'black & white', reds: 100, greens: 100, blues: 100 }, mask: { canvas: mask } } as never,
       { name: 'Bg', blendMode: 'normal', opacity: 255, canvas: bg },
+      { name: 'BW', adjustment: { type: 'black & white', reds: 100, greens: 100, blues: 100 }, mask: { canvas: mask } } as never,
     ],
   } as never;
   const buffer = writePsd(psd, { generateThumbnail: false, psb: false });
@@ -281,9 +286,10 @@ await test('psd: vector mask (vmsk) clips a pixel layer to its subpath', async (
   const psd = {
     width: 64,
     height: 64,
+    // bottom-first: blue Bg below, red with vector mask on top
     children: [
-      { name: 'Red', canvas: red, vectorMask: { paths: [{ open: false, knots: [k(0, 0), k(32, 0), k(32, 64), k(0, 64)], fillRule: 'even-odd' }] } },
       { name: 'Bg', blendMode: 'normal', opacity: 1, canvas: blue },
+      { name: 'Red', canvas: red, vectorMask: { paths: [{ open: false, knots: [k(0, 0), k(32, 0), k(32, 64), k(0, 64)], fillRule: 'even-odd' }] } },
     ],
   } as never;
   const { manifest, layerAssets, report } = convertPsd(psd, 'vm.psd', (layer) => {
