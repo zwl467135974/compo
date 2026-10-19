@@ -45,6 +45,19 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   widths, the four-corner DistortWarp, the multi-scale PatchMatch fill in
   `editor/src/patchfill.ts`, the guided-matte refine in `editor/src/smart.ts`
   and the lens-distortion kernel in `src/adjustments.ts` all came from it).
+- **Second reference — PhotoCraft** (`D:\work\photocraft-ref`, sparse clone
+  of storytold/photocraft, MIT/Apache-2.0, Rust): an AI-generated clean-room
+  Photoshop clone, alpha quality — read it as a *spec*, never as a
+  dependency, and verify against real files before trusting a behavior.
+  Uniquely useful: `crates/psd` (full PSD-ecosystem codecs — abr/atn/aco/
+  grd/patterns — plus a PSD/PSB writer; second opinion next to Compositor),
+  `crates/compose` (33 blend modes incl. Reflect/Glow/Negation/Xor; 16
+  adjustment layers), `docs/control-protocol.md` (the most complete
+  "agents drive an editor" spec — note its timeout-idempotency semantics
+  and dialog-driving model), and the separate **photocraft-corpus** repo
+  (258 Photoshop-authored oracle PSDs: smart filters, layer effects, text
+  incl. CJK, adjustments × RGB·Gray·CMYK·Lab × 8/16/32-bit; sha256-pinned)
+  — our PSD-import parity corpus when that work starts.
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only

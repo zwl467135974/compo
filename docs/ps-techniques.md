@@ -63,6 +63,10 @@ deep float) / `render`; MCP server exposing the same surface.
 Production evidence: 78 GPT sprite sheets repaired end-to-end (structure →
 matte → color → content surgery), 13-sheet structural pass ≈ 20 min vs 6–9 h
 by hand; 33-sheet iterative saturation calibration ≈ 10 min, fully gated.
+Second campaign (battle-frame composition from a part library, no image
+generation): 90 frames of one school composed from 6 clean parts (head /
+torso / arm / ring weapon / legs) — route validated, finish quality below
+production bar after N refinement rounds (see the A-layer note below).
 
 ## The invariant audit — where desktop and agent diverge
 
@@ -99,6 +103,35 @@ primitives:
 | Automation | ✅ **exceeds** | — (ops/batch/MCP beat actions/JSX for agents) |
 | AI / generation | ❌ | Firefly-class fill/expand — the big one, deliberately scheduled for the creation phase |
 
+**Gaps found in production (battle-frame campaign)** — all of these were
+hand-rolled in scratch scripts; none exist as ops, which means every future
+job re-derives them:
+
+- **Occlusion-aware part extraction (z-decompose)** — cutting a part that
+  floats over/behind others (the ring weapon behind the sleeve, over the
+  black backing) requires subtracting every layer above/below in the cut
+  region. Today: manual envelope masks. Needed: a `cut part` op that takes
+  the layer stack and returns a decontaminated part + the holes it leaves.
+- **Silhouette-constrained texture continuation** — filling the hole a
+  removed part leaves behind must respect the body's silhouette edge and
+  tile *only local same-garment* texture; unconstrained patchFill grabs
+  foreign texture (a cape block where background belonged) and fills past
+  the edge. Needed: heal with a boundary oracle + donor-class constraint.
+- **Structure-aware refinement** — pixel-art strokes along circles want
+  polar-space smoothing; along lines, axial. Generic majority filters
+  can't express this. Needed: heal/finish with a structural prior
+  (radial/symmetric/axial), plus no-growth refinement (clean strokes,
+  never thicken).
+- **Part-library workflow as a first-class concept** — measured extents,
+  pivots, per-part provenance and pixel-exact audits vs source; today it's
+  ad-hoc JSON + scripts.
+- **Color-key isolation** — lifting a subject that never sits on
+  transparency (weapon on a painted black backing) needs measured color
+  families + geometry envelopes, not just alpha.
+- **Pixel-art finishing built into heal** — flat tone clusters
+  (histogram-match → ramp-snap → majority) after any synthesis; heal output
+  that doesn't finish this way reads as gray mosaic.
+
 **Agent skill gap to top-tier humans:**
 
 - Deterministic retouching (B-layer): **efficiency already ahead by ~2 orders
@@ -109,7 +142,17 @@ primitives:
   proxyable by our metrics — we verify against measurements + sampled
   vision, not against a master's eye.
 - Generative work (A-layer): **zero vs top-tier** — no generation in compo
-  yet; this is the creation phase's job.
+  yet; this is the creation phase's job. The battle-frame campaign sharpened
+  the split: composing **from clean measured parts** (cut → decontaminate →
+  complete → refine → place) is agent-feasible but converges slowly — each
+  refinement round needs vision-gated iteration, and the finish never crossed
+  the production bar. True 从无到有 stroke authoring (paint a new limb, a new
+  emblem at art-director quality) remains far beyond both our ops and the
+  models' judgment. Conversely, **parameter adjustment under a fixed
+  standard** (probe → interpolate → gate) is fast, exact and repeatable —
+  an agent strength, but not the scarce skill. The scarce skills are exactly
+  the ones with no fixed metric: silhouette taste, texture rhythm, finish
+  quality under occlusion and overlap.
 
 ## Goal 2 — the catch-up direction (priority order)
 
@@ -151,3 +194,12 @@ primitives:
 - **Batch safety protocol** — `.orig` rename backups, deterministic replays,
   gated replacement ("not measurably better → don't ship"), audits never
   truncated.
+- **Part-library composition** (battle frames) — cut each part with its
+  occlusion subtracted (envelope mask from the part's color family); rebuild
+  the donor body's silhouette edge from visible anchor rows and fill holes
+  by same-row fold continuation with jitter (foreign texture cannot leak
+  in); complete a symmetric artifact (a talisman ring) by central symmetry
+  under a per-angle radial envelope; refine in the artifact's own geometry
+  (polar majority for tone, no-growth) so stroke density stays that of the
+  source; compose per frame with explicit z-order (body → weapon → sleeve →
+  head) and keep probe points stable across iterations.

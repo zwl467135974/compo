@@ -38,6 +38,17 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   先查它——其算法、UX 与命名即可执行规范（PSB 字段宽度、四角 DistortWarp、
   `editor/src/patchfill.ts` 的多尺度 PatchMatch 填充、`editor/src/smart.ts`
   的引导蒙版精修、`src/adjustments.ts` 的镜头畸变核均出自它）。
+- **第二参考——PhotoCraft**（`D:\work\photocraft-ref`，storytold/photocraft
+  的稀疏克隆，MIT/Apache-2.0，Rust）：AI 生成的净室 Photoshop 复刻，
+  alpha 品质——当**规范**读，绝不当依赖用，信任任何行为前先对真实文
+  件验证。独特价值：`crates/psd`（完整 PSD 生态编解码——abr/atn/aco/
+  grd/patterns——外加 PSD/PSB 写出器；是 Compositor 之外的第二意见）、
+  `crates/compose`（33 种混合模式含 Reflect/Glow/Negation/Xor；16 种调整
+  层）、`docs/control-protocol.md`（迄今最完整的"agent 驱动编辑器"规范
+  ——注意其超时幂等语义与对话框驱动模型）、以及独立的
+  **photocraft-corpus** 仓库（258 张真 Photoshop 生成的 oracle PSD：智能
+  滤镜、图层样式、文字含 CJK、调整层 × RGB·Gray·CMYK·Lab × 8/16/32 位；
+  sha256 钉定）——是我们启动 PSD 导入对齐工作时的语料。
 - 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。typecheck 同时覆盖
   `src/`（Node）与 `editor/`（DOM）——两边都要绿。
 - 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API
