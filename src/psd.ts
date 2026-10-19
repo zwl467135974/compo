@@ -690,7 +690,9 @@ export function convertPsd(
   const manifest: Manifest = {
     format: 'compo-project',
     version: 2,
-    canvas: { width: psd.width, height: psd.height },
+    // 32-bit documents keep linear samples: Photoshop evaluates their
+    // adjustments in linear light (unclipped), and so do we
+    canvas: { width: psd.width, height: psd.height, ...(psd.bitsPerChannel === 32 ? { linear: true } : {}) },
     layers,
   };
   return { manifest, layerAssets, report };

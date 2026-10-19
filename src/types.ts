@@ -344,7 +344,10 @@ export interface Manifest {
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
   version: 1 | 2 | 3 | 4 | 5;
-  canvas: { width: number; height: number };
+  /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
+   *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
+   *  does on 32-bit documents. */
+  canvas: { width: number; height: number; linear?: boolean };
   /** Bottom-to-top render order. */
   layers: Layer[];
   /** Optional alignment guides (additive, not gated on version). */

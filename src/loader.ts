@@ -452,6 +452,9 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     || canvas.width > LIMITS.canvasSide || canvas.height > LIMITS.canvasSide) {
     issues.push(`canvas.width/height must be integers in [1, ${LIMITS.canvasSide}]`);
   }
+  if (canvas && canvas.linear !== undefined && typeof canvas.linear !== 'boolean') {
+    issues.push('canvas.linear must be boolean when present');
+  }
   const budget = canvasPixelBudget();
   if (canvas && Number.isInteger(canvas.width) && Number.isInteger(canvas.height)
     && (canvas.width as number) * (canvas.height as number) > budget) {

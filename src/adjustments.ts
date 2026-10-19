@@ -355,9 +355,17 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
  */
 function curveLut(input: Array<{ x: number; y: number }>): Uint8ClampedArray {
   const lut = new Uint8ClampedArray(256);
+  const at = curveAt(input);
+  for (let i = 0; i < 256; i++) lut[i] = at(i);
+  return lut;
+}
+
+/** The natural cubic spline through `input` as a function of the 0..255
+ *  sample (the LUT body, shared with the 32-bit linear-domain path). */
+function curveAt(input: Array<{ x: number; y: number }>): (i: number) => number {
   const pts = [...input].sort((a, b) => a.x - b.x);
   const n = pts.length;
-  if (n < 2) { for (let i = 0; i < 256; i++) lut[i] = i; return lut; }
+  if (n < 2) return (i: number) => i;
   const m2 = new Float64Array(n);
   if (n > 2) {
     // second derivatives of the natural spline — tridiagonal solve
@@ -372,18 +380,19 @@ function curveLut(input: Array<{ x: number; y: number }>): Uint8ClampedArray {
     }
     for (let i = n - 2; i >= 1; i--) m2[i] = d[i] - c[i] * m2[i + 1];
   }
-  let j = 0;
-  for (let i = 0; i < 256; i++) {
-    if (i <= pts[0].x) { lut[i] = Math.max(0, Math.min(255, pts[0].y)); continue; }
-    if (i >= pts[n - 1].x) { lut[i] = Math.max(0, Math.min(255, pts[n - 1].y)); continue; }
+  let j = 0, last = -1;
+  return (i: number): number => {
+    if (i < last) j = 0; // the segment cursor assumes a monotone scan
+    last = i;
+    if (i <= pts[0].x) return Math.max(0, Math.min(255, pts[0].y));
+    if (i >= pts[n - 1].x) return Math.max(0, Math.min(255, pts[n - 1].y));
     while (j < n - 2 && pts[j + 1].x < i) j++;
     const x0 = pts[j].x, y0 = pts[j].y, x1 = pts[j + 1].x, y1 = pts[j + 1].y;
     const h = x1 - x0;
     const A = (x1 - i) / h, B = (i - x0) / h;
     const y = A * y0 + B * y1 + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
-    lut[i] = Math.max(0, Math.min(255, y));
-  }
-  return lut;
+    return Math.max(0, Math.min(255, y));
+  };
 }
 
 function identityLut(): Uint8ClampedArray {
@@ -404,7 +413,14 @@ export function toneLut(adj: Adjustment): Uint8ClampedArray | null {
 /** Brightness/Contrast as one 256-entry tone table (both modes are pointwise
  *  curves). Shared by the RGB path and the CMYK ink-space bake. */
 function bcLut(b: number, c: number, legacy: boolean): Uint8ClampedArray {
+  const at = bcAt(b, c, legacy);
   const lut = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) lut[i] = Math.round(at(i) * 255);
+  return lut;
+}
+
+/** Brightness/contrast as a function of the 0..255 sample (the LUT body). */
+function bcAt(b: number, c: number, legacy: boolean): (i: number) => number {
   const at = (i: number): number => {
     const v = i / 255;
     if (legacy) {
@@ -459,11 +475,20 @@ function bcLut(b: number, c: number, legacy: boolean): Uint8ClampedArray {
     }
     return x;
   };
-  for (let i = 0; i < 256; i++) lut[i] = Math.round(at(i) * 255);
+  return at;
+}
+
+/** Byte LUT for a kernel that lives on LINEAR samples (32-bit documents):
+ *  entry i is the encoded byte, so the decode/encode happens per entry at
+ *  full precision. Indexing a linear 0..255 table instead would quantize the
+ *  shadows to 1/255 linear steps — up to 5 codes of error after re-encoding. */
+function lutForLinearKernel(g: (lin: number) => number): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) lut[i] = Math.round(clamp(linToView(g(viewToLin(i / 255))) * 255, 0, 255));
   return lut;
 }
 
-function buildLut(adj: Adjustment): Uint8ClampedArray | null {
+function buildLut(adj: Adjustment, linear = false): Uint8ClampedArray | null {
   const lut = new Uint8ClampedArray(256);
   switch (adj.type) {    case 'exposure': {
       // PS's Exposure linearizes through a pure 2.2 power (not the sRGB
@@ -479,6 +504,11 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
       const m = Math.pow(2, adj.exposure);
       const o = off ?? 0;
       const g = gam && gam !== 1 ? 1 / gam : 1;
+      if (linear) {
+        // 32-bit: stops/offset/gamma evaluate on the linear sample directly
+        // (corpus-exact: mean 0.57 on exposure.psd)
+        return lutForLinearKernel((lin) => Math.pow(Math.max(0, lin * m + o), g));
+      }
       for (let i = 0; i < 256; i++) {
         const lin = Math.pow(i / 255, 2.2) * m + o;
         lut[i] = Math.max(0, Math.min(255, Math.pow(Math.max(0, lin), g * (1 / 2.2)) * 255));
@@ -489,16 +519,36 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
       const { inBlack, inWhite, gamma, outBlack, outWhite } = adj;
       const range = inWhite - inBlack;
       const outRange = outWhite - outBlack;
+      if (linear) {
+        // 32-bit: the black/white points are linear coordinates and progress
+        // is NOT clamped — the power keeps the sign, so a sample below the
+        // black point lands NEGATIVE (Photoshop stores -0.0796 for input 0
+        // under inBlack 15; the canvas clips it to 0)
+        return lutForLinearKernel((lin) => {
+          const t = (lin * 255 - inBlack) / range;
+          const p = Math.sign(t) * Math.pow(Math.abs(t), 1 / gamma);
+          return clamp(outBlack + p * outRange, 0, 255) / 255;
+        });
+      }
       for (let i = 0; i < 256; i++) {
         const t = clamp((i - inBlack) / range, 0, 1);
         lut[i] = outBlack + Math.pow(t, 1 / gamma) * outRange;
       }
       return lut;
     }
-    case 'curves':
+    case 'curves': {
       // per-channel curves need three LUTs — handled below in the per-pixel path
-      return adj.channels ? null : curveLut(adj.points);
+      if (adj.channels) return null;
+      if (!linear) return curveLut(adj.points);
+      // 32-bit: the spline is evaluated on the linear sample
+      const at = curveAt(adj.points ?? []);
+      return lutForLinearKernel((lin) => at(lin * 255) / 255);
+    }
     case 'brightness-contrast':
+      if (linear) {
+        const at = bcAt(adj.brightness, adj.contrast, adj.legacy ?? false);
+        return lutForLinearKernel((lin) => at(lin * 255));
+      }
       return bcLut(adj.brightness, adj.contrast, adj.legacy ?? false);
     case 'invert':
       for (let i = 0; i < 256; i++) lut[i] = 255 - i;
@@ -550,8 +600,50 @@ export function applyAdjustment(
   strength: number,
   W = 0,
   H = 0,
+  /** the document's samples are LINEAR (32-bit PSDs): decode to linear,
+   *  run the kernel there, encode back — Photoshop evaluates a 32-bit
+   *  document's adjustments on its linear samples, unclipped */
+  linear = false,
 ): void {
   if (strength <= 0) return;
+  if (linear) {
+    // point ops that are pure LUTs keep the samples ENCODED — their LUT is
+    // built per entry (decode → kernel → encode), which is exact; decoding
+    // the whole buffer to 8-bit linear first would lose the shadows
+    const encodedLut = adj.type === 'exposure' || adj.type === 'levels'
+      || adj.type === 'brightness-contrast' || (adj.type === 'curves' && !adj.channels);
+    if (encodedLut) {
+      applyKernel(data, adj, strength, W, H, true);
+      return;
+    }
+    for (let i = 0; i < data.length; i += 4) {
+      for (let c = 0; c < 3; c++) data[i + c] = Math.round(viewToLin(data[i + c] / 255) * 255);
+    }
+    applyKernel(data, adj, strength, W, H, true);
+    for (let i = 0; i < data.length; i += 4) {
+      for (let c = 0; c < 3; c++) data[i + c] = Math.round(linToView(data[i + c] / 255) * 255);
+    }
+    return;
+  }
+  applyKernel(data, adj, strength, W, H, false);
+}
+
+/** 32-bit documents: ag-psd turns the linear float channels into our 8-bit
+ *  view with a plain 1/2.2 power (helpers.imageDataToCanvas — NOT the sRGB
+ *  piecewise), and the stored composite we are measured against went through
+ *  the same power. Decoding with that same power keeps the round trip exact;
+ *  using the sRGB curve instead leaves a systematic 1-3/255 bias. */
+const viewToLin = (v: number): number => (v <= 0 ? 0 : Math.pow(v, 2.2));
+const linToView = (c: number): number => (c <= 0 ? 0 : Math.pow(c, 1 / 2.2));
+
+function applyKernel(
+  data: Uint8ClampedArray,
+  adj: Adjustment,
+  strength: number,
+  W: number,
+  H: number,
+  linear: boolean,
+): void {
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
@@ -659,7 +751,7 @@ export function applyAdjustment(
     return;
   }
 
-  const lut = buildLut(adj);
+  const lut = buildLut(adj, linear);
   if (lut) {
     if (strength >= 1) {
       for (let i = 0; i < data.length; i += 4) {
@@ -763,6 +855,28 @@ export function applyAdjustment(
     const bb = adj.blue ?? idRow('blue');
     const gy = adj.gray ?? { red: 0, green: 0, blue: 0, const: 0 };
     const touched = (m: { red: number; green: number; blue: number; const: number }) => m.red !== 0 || m.green !== 0 || m.blue !== 0 || m.const !== 0;
+    if (linear) {
+      // 32-bit: rows are percent of the linear sample (÷100) and the constant
+      // is percent of half the linear range (×255/200) — corpus-fitted on
+      // channel-mixer.psd (mean 114 → 0.75)
+      const m2 = (m: { red: number; green: number; blue: number; const: number }) =>
+        ({ red: m.red / 100, green: m.green / 100, blue: m.blue / 100, const: (m.const * 255) / 200 });
+      const rr2 = m2(touched(rr) ? rr : idRow('red'));
+      const gg2 = m2(touched(gg) ? gg : idRow('green'));
+      const bb2 = m2(touched(bb) ? bb : idRow('blue'));
+      const gy2 = m2(touched(gy) ? gy : { red: 100, green: 0, blue: 0, const: 0 });
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        const mix = (m: { red: number; green: number; blue: number; const: number }): number => r * m.red + g * m.green + b * m.blue + m.const;
+        const r2 = mix(adj.monochrome ? gy2 : rr2);
+        const g2 = adj.monochrome ? r2 : mix(gg2);
+        const b2 = adj.monochrome ? r2 : mix(bb2);
+        data[i] += (r2 - r) * strength;
+        data[i + 1] += (g2 - g) * strength;
+        data[i + 2] += (b2 - b) * strength;
+      }
+      return;
+    }
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i], g = data[i + 1], b = data[i + 2];
       const mix = (m: { red: number; green: number; blue: number; const: number }): number =>
@@ -809,6 +923,19 @@ export function applyAdjustment(
       for (let ch = 0; ch < 3; ch++) {
         const v = clamp(c[ch] - delta[ch], 0, 1) * 255;
         data[i + ch] += (v - data[i + ch]) * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'photo-filter' && linear) {
+    // 32-bit: the matrix runs on the linear samples, preserve-luminosity
+    // normalizes Y instead of restoring the encoded luminosity, no clipping
+    const m = photoFilterMatrix(adj.color.map((v) => v / 255), adj.density / 100, adj.preserveLuminosity !== false);
+    for (let i = 0; i < data.length; i += 4) {
+      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+      for (let r = 0; r < 3; r++) {
+        const v = clamp(m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2], 0, 1) * 255;
+        data[i + r] += (v - data[i + r]) * strength;
       }
     }
     return;

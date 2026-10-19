@@ -377,14 +377,15 @@ function renderSubtree(
           }
         }
       }
+      const docLinear = fx.manifest.canvas.linear === true;
       const adjMode = layer.blendMode ?? 'normal';
       if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
         if (eff === (layer.opacity ?? 1)) {
-          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip);
+          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
         } else {
           // group opacity scales the adjustment strength
           const scaled: Layer = { ...layer, opacity: eff };
-          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip);
+          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
         }
         continue;
       }
@@ -394,7 +395,7 @@ function renderSubtree(
       const adjusted = fx.platform.createCanvas(fx.W, fx.H);
       const adjctx = adjusted.getContext('2d');
       adjctx.drawImage(actx.canvas, 0, 0);
-      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip);
+      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear);
       if (CUSTOM_BLEND.has(adjMode)) {
         blendCustom(actx, adjusted, adjMode, eff, fx.W, fx.H);
       } else {
@@ -434,12 +435,14 @@ export function applyAdjustmentLayer(
   /** clip-mask coverage (0..255 per pixel) — PS clips an adjustment to its
    *  base layer's pixels, which scales the strength exactly like a mask */
   clipCoverage?: Uint8ClampedArray | null,
+  /** the document's samples are linear (32-bit import) */
+  linear = false,
 ): void {
   if (layer.kind !== 'adjustment' || !layer.adjustment) return;
   const opacity = layer.opacity ?? 1;
   const snapshot = actx.getImageData(0, 0, W, H);
   const orig = new Uint8ClampedArray(snapshot.data);
-  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H);
+  applyAdjustment(snapshot.data, layer.adjustment, 1, W, H, linear);
 
   // Strength per pixel = layer opacity × mask luma. The mix happens in
   // ImageData and is put back directly: routing it through canvas
