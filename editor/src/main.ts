@@ -1102,7 +1102,7 @@ async function importFlattenedOf(name: string, buf: Uint8Array, ext: string): Pr
   const dataUrl = cv.toDataURL('image/png');
   (flat as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
   cv.width = 0;
-  await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+  await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1), { grow: true });
 }
 
 /** Materializes a picked file's bytes. Browser pickers already hold them;
@@ -1136,8 +1136,10 @@ async function resolveImportBytes(file: ImportedFile, label = file.name): Promis
 
 /** Imports one file (by name + base64 bytes) as layers — shared by the pick
  *  dialog and window drag-drop. `guard:false` when the caller already asked
- *  the big-file question — asking twice reads as a bug to users. */
-async function importOne(name: string, bytes: Uint8Array | string, opts?: { guard?: boolean }): Promise<void> {
+ *  the big-file question — asking twice reads as a bug to users. `grow` places
+ *  raster imports at 1:1 and expands the canvas to contain them (the
+ *  flattened-PSD path: the composite IS the document, PS sizing rules). */
+async function importOne(name: string, bytes: Uint8Array | string, opts?: { guard?: boolean; grow?: boolean }): Promise<void> {
   if (!doc.manifest) return;
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'psd' || ext === 'psb') {
@@ -1167,7 +1169,7 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
         const dataUrl = cv.toDataURL('image/png');
         (psd as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
         cv.width = 0;
-        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1));
+        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1), { grow: true });
       } else {
         await importFlattenedOf(name, buf, ext);
       }
@@ -1226,6 +1228,13 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     });
     const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
     doc.withUndo(`导入 ${name}`, (m) => {
+      // the PSD's own canvas is the frame Photoshop shows — an import into a
+      // smaller document must grow the canvas, not clip the content
+      if (psdManifest.canvas.width > m.canvas.width || psdManifest.canvas.height > m.canvas.height) {
+        m.canvas.width = Math.max(m.canvas.width, psdManifest.canvas.width);
+        m.canvas.height = Math.max(m.canvas.height, psdManifest.canvas.height);
+        report.notes.push(`画布已扩展到 ${m.canvas.width}×${m.canvas.height}（PSD 画幅）`);
+      }
       const idMap = new Map<string, string>();
       for (const layer of psdManifest.layers) {
         const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
@@ -1302,11 +1311,15 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
     const rel = `images/${id}.${ext}`;
     const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
-    const scale = Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
+    const scale = opts?.grow ? 1 : Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
     await backend.writeImage(doc.dir!, rel, dataUrl);
     doc.dataUrls.set(rel, dataUrl);
     doc.assets.set(rel, bitmap);
     doc.withUndo(`导入 ${name}`, (m) => {
+      if (opts?.grow && (bitmap.width > m.canvas.width || bitmap.height > m.canvas.height)) {
+        m.canvas.width = Math.max(m.canvas.width, bitmap.width);
+        m.canvas.height = Math.max(m.canvas.height, bitmap.height);
+      }
       m.layers.push({
         id, name, kind: 'image', imageFile: rel,
         transform: { x: 0, y: 0, width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) },
