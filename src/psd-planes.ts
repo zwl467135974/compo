@@ -94,7 +94,10 @@ function decodeRawPlane(r: R, w: number, h: number, depth: 8 | 16 | 32): Float32
 }
 export function decodeChannelPlane(bytes: Uint8Array, compression: number, w: number, h: number, depth: 8 | 16 | 32): Float32Array {
   const r = new R(bytes);
-  return compression === 1 ? decodeRlePlane(r, w, h, depth) : decodeRawPlane(r, w, h, depth);
+  if (compression === 1) return decodeRlePlane(r, w, h, depth);
+  if (compression === 2) return decodeZipPlane(r, bytes.length + 2, w, h, depth, false); // +2: the mc prefix lives in the caller (2 = plain ZIP)
+  if (compression === 3) return decodeZipPlane(r, bytes.length + 2, w, h, depth, true); // 3 = ZIP + horizontal deltas
+  return decodeRawPlane(r, w, h, depth);
 }
 
 /** Composite RLE: ONE shared count table (nCh×h entries) precedes all
@@ -123,32 +126,48 @@ function decodeRleComposite(r: R, w: number, h: number, nCh: number, depth: 8 | 
 let inflateFn: ((b: Uint8Array) => Uint8Array) | null = null;
 export function setPsdInflate(fn: ((b: Uint8Array) => Uint8Array) | null): void { inflateFn = fn; }
 
-/** Undo PSD's ZIP-with-prediction (PNG-style per-row filters, bpp-wide). */
-function unpredict(bytes: Uint8Array, w: number, h: number, bpp: number): Uint8Array {
-  const rowBytes = w * bpp;
-  const out = new Uint8Array(bytes.length);
-  for (let y = 0; y < h; y++) {
-    const f = bytes[y * (rowBytes + 1)];
-    const src = y * (rowBytes + 1) + 1;
-    const dst = y * rowBytes;
-    const prior = (y > 0 ? dst - rowBytes : -1);
-    for (let x = 0; x < rowBytes; x++) {
-      const raw = bytes[src + x];
-      const a = x >= bpp ? out[dst + x - bpp] : 0;
-      const b = prior >= 0 ? out[prior + x] : 0;
-      const c = x >= bpp && prior >= 0 ? out[prior + x - bpp] : 0;
-      let v = raw;
-      if (f === 1) v = raw + a;
-      else if (f === 2) v = raw + b;
-      else if (f === 3) v = raw + ((a + b) >> 1);
-      else if (f === 4) {
-        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
-        v = raw + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
-      }
-      out[dst + x] = v;
-    }
+/** Undo PSD's ZIP-with-prediction (compression 3), exactly as Photoshop does
+ *  (per the clean-room spec): 8-bit = byte deltas per row; 16-bit = big-endian
+ *  u16 sample deltas per row; 32-bit = the row's samples split into four byte
+ *  planes (MSB plane first), each plane byte-delta coded. */
+function unpredict(bytes: Uint8Array, w: number, h: number, depth: 8 | 16 | 32): Uint8Array {
+  const rb = w * (depth === 8 ? 1 : depth === 16 ? 2 : 4);
+  const n = rb * h;
+  if (bytes.length < n) {
+    const grown = new Uint8Array(n);
+    grown.set(bytes.subarray(0, Math.min(bytes.length, n)));
+    bytes = grown;
   }
-  return out;
+  if (depth === 8) {
+    for (let y = 0; y < h; y++) {
+      const row = y * rb;
+      for (let x = 1; x < rb; x++) bytes[row + x] = (bytes[row + x] + bytes[row + x - 1]) & 0xff;
+    }
+  } else if (depth === 16) {
+    for (let y = 0; y < h; y++) {
+      const row = y * rb;
+      for (let i = 1; i < w; i++) {
+        const a = (bytes[row + 2 * i] << 8) | bytes[row + 2 * i + 1];
+        const b = (bytes[row + 2 * i - 2] << 8) | bytes[row + 2 * i - 1];
+        const v = (a + b) & 0xffff;
+        bytes[row + 2 * i] = v >> 8;
+        bytes[row + 2 * i + 1] = v & 0xff;
+      }
+    }
+  } else {
+    const planes = [new Uint8Array(w), new Uint8Array(w), new Uint8Array(w), new Uint8Array(w)];
+    const out = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      const row = y * rb;
+      for (let k = 0; k < 4; k++) {
+        for (let i = 0; i < w; i++) planes[k][i] = bytes[row + i * 4 + k];
+        for (let i = 1; i < w; i++) planes[k][i] = (planes[k][i] + planes[k][i - 1]) & 0xff;
+        for (let i = 0; i < w; i++) out[row + i * 4 + k] = planes[k][i];
+      }
+    }
+    return out;
+  }
+  return bytes;
 }
 
 function decodeZipPlane(r: R, len: number, w: number, h: number, depth: 8 | 16 | 32, predicted: boolean): Float32Array {
@@ -158,7 +177,7 @@ function decodeZipPlane(r: R, len: number, w: number, h: number, depth: 8 | 16 |
   if (!inflateFn) throw new Error('ZIP-compressed PSD channel data needs an inflate (setPsdInflate)');
   let raw = inflateFn(zbuf);
   const bpp = depth === 8 ? 1 : depth === 16 ? 2 : 4;
-  if (predicted) raw = unpredict(raw, w, h, bpp);
+  if (predicted) raw = unpredict(raw, w, h, depth);
   return bytesToPlane(raw, depth);
 }
 
@@ -232,15 +251,15 @@ function parseLayerInfo(r: R, end: number, depth: 8 | 16 | 32, mode: number, lay
         const mc = r.u16();
         if (mc === 1) raw.rec.alpha = decodeRlePlane(r, w, h, depth);
         else if (mc === 0) raw.rec.alpha = decodeRawPlane(r, w, h, depth);
-        else if (mc === 2) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, true);
-        else if (mc === 3) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, false);
+        else if (mc === 2) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, false);
+        else if (mc === 3) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, true);
         else r.skip(ch.len - 2);
       } else if (ch.id >= 0 && w > 0 && h > 0) {
         const mc = r.u16();
         if (mc === 1) chansById.set(ch.id, decodeRlePlane(r, w, h, depth));
         else if (mc === 0) chansById.set(ch.id, decodeRawPlane(r, w, h, depth));
-        else if (mc === 2) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, true));
-        else if (mc === 3) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, false));
+        else if (mc === 2) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, false));
+        else if (mc === 3) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, true));
         else r.skip(ch.len - 2);
       } else {
         r.skip(ch.len);
@@ -322,9 +341,17 @@ export function readPsdPlanes(buf: Uint8Array): Planes {
     const zbuf = new Uint8Array(Math.max(0, buf.length - r.off));
     for (let i = 0; i < zbuf.length; i++) zbuf[i] = r.u8();
     let raw = inflateFn(zbuf);
-    const bpp = depth === 8 ? 1 : depth === 16 ? 2 : 4;
-    const planeLen = width * height * bpp;
-    if (comp === 2) raw = unpredict(raw, width, height * nComp, bpp);
+    const planeLen = width * height * (depth === 8 ? 1 : depth === 16 ? 2 : 4);
+    if (comp === 3) {
+      // prediction runs per CHANNEL row (each plane decoded separately, as
+      // Photoshop encodes them independently)
+      const chSize = planeLen;
+      const fixed = new Uint8Array(nComp * chSize);
+      for (let c = 0; c < nComp; c++) {
+        fixed.set(unpredict(raw.subarray(c * chSize, (c + 1) * chSize), width, height, depth), c * chSize);
+      }
+      raw = fixed;
+    }
     composite = [];
     for (let c = 0; c < nComp; c++) composite.push(bytesToPlane(raw.subarray(c * planeLen, (c + 1) * planeLen), depth));
   } else composite = [];

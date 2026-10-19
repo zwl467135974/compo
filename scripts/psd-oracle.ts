@@ -46,13 +46,14 @@ import helpersModule from 'ag-psd/dist/helpers.js';
 
 /** Lab/16-bit-CMYK paths: oracle composite from our own section walker, and
  *  Lab layer canvases rebuilt from ag-psd's raw channel data. */
-function planesToCanvas(planes: Float32Array[], mode: number, w: number, h: number, alpha?: Float32Array | null): Cv {
+function planesToCanvas(planes: Float32Array[], mode: number, w: number, h: number, alpha?: Float32Array | null, inkOrdered = false): Cv {
   const cv = createCanvas(w, h);
   const x = cv.getContext('2d');
   const im = x.createImageData(w, h);
   for (let i = 0; i < w * h; i++) {
     let rgb: [number, number, number];
     if (mode === 9) rgb = labToSrgb(planes[0][i], planes[1][i], planes[2][i]);
+    else if (inkOrdered) rgb = cmykToRgbNaive(1 - planes[0][i], 1 - planes[1][i], 1 - planes[2][i], 1 - planes[3][i]);
     else rgb = cmykToRgbNaive(planes[0][i], planes[1][i], planes[2][i], planes[3][i]);
     im.data[i*4] = rgb[0]; im.data[i*4+1] = rgb[1]; im.data[i*4+2] = rgb[2]; im.data[i*4+3] = alpha ? Math.round(alpha[i] * 255) : 255;
   }
