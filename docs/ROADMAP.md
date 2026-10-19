@@ -47,11 +47,33 @@ order from here:
    (threshold/posterize/channel-mixer/photo-filter/vibrance with its
    paired saturation/brightness-contrast, plus hue-sat colorize plumbed):
    **49/258**, with smart-filters 32/35 and all now-passing categories
-   at mean ≤1. Residual map: 54 errors = CMYK/Lab refused by ag-psd
-   (needs our own channel reader), colorize ×3 (ag-psd loses the hue2
-   root params), rgb32 systematically worse (float decode tone-mapping
-   to verify against PS composites), effects ×37 fidelity, text AA-edge
-   pixels (5/56 pass — non-AA text passes), vibrance/B&C formula fits.
+   at mean ≤1. Rounds 2–16 (same gate) took it to **187/258**: text
+   54/56 (coverage curve measured off the corpus), Lab 24/24, rgb8 20/22,
+   rgb16 18/19, gray8/16 9/10, cmyk8/16 11/15, smart-filters 27/30.
+   What the gate taught us, in order of how much it moved the number:
+   the layer stack order; the adjustment-layer kinds and their exact
+   kernels (PS curves are a natural cubic spline; posterize splits the
+   range into equal bands; threshold cuts with `30R+59G+11B > 100t−50`;
+   hue-sat lightens first then scales saturation multiplicatively; color
+   balance folds to one per-channel Levels; photo filter is one D50
+   linear-light matrix; black&white tint blends like the Color mode);
+   gradient maps are driven by Rec.601 luma with Photoshop's own
+   interpolation (classic=sRGB, perceptual=Oklab, smooth=Oklab+ease
+   table, smoothness = Catmull-Rom blend); CMYK documents evaluate
+   levels/curves/B&C/threshold/hue-sat/color-balance/selective-color on
+   their STORED channel values (1 − ink), K included where the tool is
+   channel-wise; adjustment layers carry blend modes (the adjusted
+   backdrop blends back through the mode) and clipping masks scale the
+   adjustment strength by the base layer's coverage. Two ag-psd bugs
+   were found and patched locally (color-mode allowlist;
+   gradient-interpolation enum decoding into the wrong variable).
+   Residual map: **effects ×37** (bevel/emboss/contour/satin/glow
+   fidelity — the one big cluster left), rgb32 ×12 + gray32 ×4 (32-bit
+   documents are linear and unclipped; our pipeline is 8-bit sRGB),
+   cmyk channel-mixer ×2 + photo-filter ×2 (the import still converts
+   CMYK through ag-psd's naive formula instead of the ICC profile),
+   hue-sat colorize on CMYK ×2 (PS separates through its own profile
+   again), selective-color ×5 (one weight-model case, mean 1.1–1.4).
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

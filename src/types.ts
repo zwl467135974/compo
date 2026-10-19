@@ -163,7 +163,12 @@ export type Adjustment =
       outBlack: number; // 0..255
       outWhite: number; // 0..255, >= outBlack
     }
-  | { type: 'curves'; points: Array<{ x: number; y: number }> } // 0..255, 2..32 points
+  | {
+      type: 'curves';
+      points: Array<{ x: number; y: number }>; // composite curve, 0..255, 2..32 points
+      /** per-channel curves, applied BEFORE the composite one (PS's order) */
+      channels?: { red?: Array<{ x: number; y: number }>; green?: Array<{ x: number; y: number }>; blue?: Array<{ x: number; y: number }> };
+    }
   | {
       type: 'hue-saturation';
       hue: number; // -180..180 degrees
@@ -181,11 +186,37 @@ export type Adjustment =
       blue?: { red: number; green: number; blue: number; const: number };
       gray?: { red: number; green: number; blue: number; const: number }; // used when monochrome
     }
+  | {
+      type: 'selective-color';
+      /** PS's Relative mode (scales by the ink present); false = Absolute */
+      relative: boolean;
+      /** cyan / magenta / yellow / black percentages (−100..100) per range */
+      ranges: {
+        reds: [number, number, number, number];
+        yellows: [number, number, number, number];
+        greens: [number, number, number, number];
+        cyans: [number, number, number, number];
+        blues: [number, number, number, number];
+        magentas: [number, number, number, number];
+        whites: [number, number, number, number];
+        neutrals: [number, number, number, number];
+        blacks: [number, number, number, number];
+      };
+    }
   | { type: 'photo-filter'; color: [number, number, number]; density: number; preserveLuminosity?: boolean } // density 0..100
   | { type: 'vibrance'; vibrance: number; saturation?: number } // -100..100; boosts low-saturation pixels most; saturation is PS's paired slider
   | { type: 'brightness-contrast'; brightness: number; contrast: number; legacy?: boolean } // -150..150, -50..100
   | { type: 'invert' }
-  | { type: 'gradient-map'; stops: Array<{ pos: number; color: [number, number, number] }>; reversed?: boolean } // pos 0..1 ascending
+  | {
+      type: 'gradient-map';
+      stops: Array<{ pos: number; color: [number, number, number] }>; // pos 0..1 ascending
+      reversed?: boolean;
+      // Photoshop's gradient interpolation (2023+). Absent = the pre-2023
+      // behaviour (straight sRGB lines), so older manifests keep their look.
+      midpoints?: number[]; // per segment, 0.5 = even progress
+      smoothness?: number; // 0..1: straight line ↔ Catmull-Rom spline
+      method?: 'classic' | 'perceptual' | 'linear' | 'smooth';
+    }
   | { type: 'black-white'; red: number; green: number; blue: number; tintColor?: [number, number, number]; // channel weights 0..2; tintColor = PS 调色 (uniform luma shift at the tint's hue)
       reds?: number; yellows?: number; greens?: number; cyans?: number; blues?: number; magentas?: number } // PS's 6 hue-band weights -200..300 (%); present = the 6-band kernel, absent = the 3-weight kernel
   | {

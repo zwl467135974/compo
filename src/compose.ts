@@ -362,14 +362,29 @@ function renderSubtree(
     if (layer.kind === 'adjustment') {
       const eff = inheritedOpacity * (layer.opacity ?? 1);
       if (eff <= 0) continue;
+      // clip coverage: PS clips the adjustment to the base layer's pixels —
+      // the base's own opacity is part of the coverage
+      let clip: Uint8ClampedArray | null = null;
+      if (layer.clipTo) {
+        const src = fx.byId.get(layer.clipTo);
+        if (src && src.kind === 'image') {
+          const srcSurf = flattenWithDeps(src, fx, depth + 1);
+          if (srcSurf) {
+            const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+            const srcOpacity = src.opacity ?? 1;
+            clip = new Uint8ClampedArray(fx.W * fx.H);
+            for (let p = 0, i = 3; p < clip.length; p++, i += 4) clip[p] = sid[i] * srcOpacity;
+          }
+        }
+      }
       const adjMode = layer.blendMode ?? 'normal';
       if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
         if (eff === (layer.opacity ?? 1)) {
-          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H);
+          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip);
         } else {
           // group opacity scales the adjustment strength
           const scaled: Layer = { ...layer, opacity: eff };
-          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H);
+          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip);
         }
         continue;
       }
@@ -379,7 +394,7 @@ function renderSubtree(
       const adjusted = fx.platform.createCanvas(fx.W, fx.H);
       const adjctx = adjusted.getContext('2d');
       adjctx.drawImage(actx.canvas, 0, 0);
-      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H);
+      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip);
       if (CUSTOM_BLEND.has(adjMode)) {
         blendCustom(actx, adjusted, adjMode, eff, fx.W, fx.H);
       } else {
@@ -416,6 +431,9 @@ export function applyAdjustmentLayer(
   platform: ComposePlatform,
   W: number,
   H: number,
+  /** clip-mask coverage (0..255 per pixel) — PS clips an adjustment to its
+   *  base layer's pixels, which scales the strength exactly like a mask */
+  clipCoverage?: Uint8ClampedArray | null,
 ): void {
   if (layer.kind !== 'adjustment' || !layer.adjustment) return;
   const opacity = layer.opacity ?? 1;
@@ -441,8 +459,9 @@ export function applyAdjustmentLayer(
   }
 
   const d = snapshot.data;
+  const clip = clipCoverage ?? null;
   for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-    const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1);
+    const s = opacity * (maskLuma ? maskLuma[p] / 255 : 1) * (clip ? clip[p] / 255 : 1);
     if (s >= 1) continue; // full-strength pixel already holds the adjusted color
     for (let ch = 0; ch < 3; ch++) d[i + ch] = orig[i + ch] + (d[i + ch] - orig[i + ch]) * s;
   }

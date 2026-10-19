@@ -15,6 +15,189 @@ import { crtShadowsApply8 } from './crt-shadows.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
+/* ── Photoshop's gradient interpolation ─────────────────────────────────────
+ * The 2023+ Gradient editor interpolates per *method*: Classic in sRGB,
+ * Linear in linear light, Perceptual in Oklab; Smooth is Oklab with a measured
+ * easing. Smoothness (0..1) blends the straight line with a Catmull-Rom spline
+ * through the stops (end tangents at half the chord slope), and each segment's
+ * midpoint remaps progress piecewise-linearly. All of it is corpus-verified —
+ * ignoring smoothness alone costs 16/255 on a gradient map. */
+export type GradientMethod = 'classic' | 'perceptual' | 'linear' | 'smooth';
+export interface GradientOptions {
+  midpoints?: number[]; // per segment, 0.5 = linear progress
+  smoothness?: number; // 0..1
+  method?: GradientMethod;
+}
+const srgbToLin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const linToSrgb = (c: number) => {
+  const v = clamp(c, 0, 1);
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+};
+function rgbToOklab(rgb: number[]): number[] {
+  const [r, g, b] = rgb.map(srgbToLin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+function oklabToRgb(p: number[]): number[] {
+  const l = (p[0] + 0.3963377774 * p[1] + 0.2158037573 * p[2]) ** 3;
+  const m = (p[0] - 0.1055613458 * p[1] - 0.0638541728 * p[2]) ** 3;
+  const s = (p[0] - 0.0894841775 * p[1] - 1.291485548 * p[2]) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map(linToSrgb);
+}
+/** Smooth's progress at u = 0, 1/16 … 1 (Photoshop 27.11, measured). */
+const SMOOTH_EASE = [0, 0.0438, 0.099, 0.1644, 0.2303, 0.2988, 0.3667, 0.433, 0.4974, 0.5642, 0.6302, 0.6985, 0.7656, 0.8333, 0.8945, 0.9517, 1];
+function smoothEase(u: number): number {
+  const x = clamp(u, 0, 1) * 16;
+  const i = Math.min(15, Math.floor(x));
+  return SMOOTH_EASE[i] + (SMOOTH_EASE[i + 1] - SMOOTH_EASE[i]) * (x - i);
+}
+
+/** Colour at `t` (0..1) for sorted stops, in the method's space. */
+export function sampleGradient(
+  stops: Array<{ pos: number; color: [number, number, number] }>,
+  t: number,
+  opts: GradientOptions = {},
+): [number, number, number] {
+  const n = stops.length;
+  if (n === 0) return [0, 0, 0];
+  if (n === 1 || t <= stops[0].pos) return stops[0].color;
+  if (t >= stops[n - 1].pos) return stops[n - 1].color;
+  const method = opts.method ?? 'classic';
+  const smooth = clamp(opts.smoothness ?? 0, 0, 1);
+  const toSpace = (c: [number, number, number]): number[] => {
+    const v = c.map((x) => x / 255);
+    return method === 'classic' ? v : method === 'linear' ? v.map(srgbToLin) : rgbToOklab(v);
+  };
+  const fromSpace = (v: number[]): [number, number, number] =>
+    (method === 'classic'
+      ? v.map((x) => clamp(x, 0, 1))
+      : method === 'linear'
+        ? v.map(linToSrgb)
+        : oklabToRgb(v)).map((x) => x * 255) as [number, number, number];
+  let i = 0;
+  while (i < n - 2 && t > stops[i + 1].pos) i++;
+  const [t0, t1] = [stops[i].pos, stops[i + 1].pos];
+  const p0 = toSpace(stops[i].color);
+  const p1 = toSpace(stops[i + 1].color);
+  let u = (t - t0) / Math.max(t1 - t0, 1e-6);
+  const mid = clamp(opts.midpoints?.[i] ?? 0.5, 0.05, 0.95);
+  u = u <= mid ? (0.5 * u) / mid : 0.5 + (0.5 * (u - mid)) / (1 - mid);
+  if (method === 'smooth') {
+    const e = smoothEase(u);
+    return fromSpace(p0.map((v, c) => v + (p1[c] - v) * e));
+  }
+  // Catmull-Rom tangents per unit t; the ends use half the chord slope.
+  const tangent = (k: number): number[] => {
+    let a: number, b: number;
+    if (k === 0) { a = 0; b = 1; } else if (k === n - 1) { a = n - 2; b = n - 1; } else { a = k - 1; b = k + 1; }
+    const d = Math.max(1e-6, stops[b].pos - stops[a].pos);
+    const half = k === 0 || k === n - 1 ? 0.5 : 1;
+    return stops[b].color.map((_, c) => (toSpace(stops[b].color)[c] - toSpace(stops[a].color)[c]) / d * half);
+  };
+  const m0 = tangent(i), m1 = tangent(i + 1);
+  const h = Math.max(1e-6, t1 - t0);
+  const [u2, u3] = [u * u, u * u * u];
+  const [h00, h10, h01, h11] = [2 * u3 - 3 * u2 + 1, u3 - 2 * u2 + u, -2 * u3 + 3 * u2, u3 - u2];
+  return fromSpace(p0.map((v, c) => {
+    const linear = v + (p1[c] - v) * u;
+    const spline = h00 * v + h10 * h * m0[c] + h01 * p1[c] + h11 * h * m1[c];
+    const value = linear + (spline - linear) * smooth;
+    // the spline may overshoot the segment's own two colours — never invent them
+    return clamp(value, Math.min(v, p1[c]), Math.max(v, p1[c]));
+  }));
+}
+
+
+/* ── Photo Filter / Selective Color / Vibrance ──────────────────────────────
+ * Ports of the clean-room, corpus-measured specs (PhotoCraft's adjust.rs). */
+const D50_WHITE = [0.96422, 1, 0.82521];
+const SRGB_TO_XYZ_D50 = [[0.436074, 0.385064, 0.14308], [0.222504, 0.716878, 0.060618], [0.013932, 0.097104, 0.714173]];
+const XYZ_D50_TO_SRGB = [[3.133856, -1.616867, -0.490615], [-0.978768, 1.916142, 0.033454], [0.071945, -0.228991, 1.405243]];
+const lum601 = (c: number[]): number => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+/** ClipColor: move toward the grey until every channel is in 0..top, keeping luminosity. */
+function clipColor(c: number[], top: number): number[] {
+  const l = lum601(c);
+  const n = Math.min(c[0], c[1], c[2]);
+  const x = Math.max(c[0], c[1], c[2]);
+  let out = [...c];
+  if (n < 0) {
+    const d = l - n;
+    out = out.map((v) => (l > 0 && d > 0 ? l + ((v - l) * l) / d : l));
+  }
+  if (x > top) {
+    const d = x - l;
+    out = out.map((v) => (l < top && d > 0 ? l + ((v - l) * (top - l)) / d : l));
+  }
+  return out;
+}
+/** Luminosity blend's SetLum: give `c` the luminosity `l`. */
+function setLum(c: number[], l: number): number[] {
+  const d = l - lum601(c);
+  return clipColor([c[0] + d, c[1] + d, c[2] + d], 1);
+}
+/** Photo Filter as one linear-light matrix: the pixel's D50 XYZ scaled by the
+ *  filter colour's, mixed in by `density`. */
+function photoFilterMatrix(color: number[], density: number, normalizeY: boolean): number[][] {
+  const d = clamp(density, 0, 1);
+  const lin = color.map((v) => srgbToLin(clamp(v, 0, 1)));
+  const xyz = SRGB_TO_XYZ_D50.map((row) => row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]);
+  let s = [0, 1, 2].map((i) => 1 - d + (d * xyz[i]) / D50_WHITE[i]);
+  if (normalizeY && s[1] > 1e-6) s = s.map((v) => v / s[1]);
+  return [0, 1, 2].map((r) => [0, 1, 2].map((c) => [0, 1, 2].reduce((sum, k) => sum + XYZ_D50_TO_SRGB[r][k] * s[k] * SRGB_TO_XYZ_D50[k][c], 0)));
+}
+/** How much a colour belongs to each Selective Color range: reds, yellows,
+ *  greens, cyans, blues, magentas, whites, neutrals, blacks. */
+function selectiveWeights(c: number[]): number[] {
+  const max = Math.max(c[0], c[1], c[2]);
+  const min = Math.min(c[0], c[1], c[2]);
+  const mid = c[0] + c[1] + c[2] - max - min;
+  const top = (i: number) => (c[i] >= max ? max - mid : 0);
+  const bottom = (i: number) => (c[i] <= min ? mid - min : 0);
+  return [
+    top(0), bottom(2), top(1), bottom(0), top(2), bottom(1),
+    Math.max((min - 0.5) * 2, 0),
+    clamp(1 - Math.abs(max - 0.5) - Math.abs(min - 0.5), 0, 1),
+    Math.max((0.5 - max) * 2, 0),
+  ];
+}
+/** Positive Vibrance's saturation boost, fitted to Photoshop measurements. */
+const VIBRANCE_BOOST = [0.5001, 0.0887, 0.4374, 0.7573, -0.8113, 0.5154, 2.8026];
+function vibranceLin(c: number[], v: number): number[] {
+  const mx = Math.max(c[0], c[1], c[2]);
+  const mn = Math.min(c[0], c[1], c[2]);
+  if (mx <= 0 || mx - mn <= 1e-9) return c;
+  const t = 1 - mn / mx;
+  const shape = t * (1 - t) * (2 - t + t * t) * mx * Math.max(1 - mx, 0);
+  let t2: number, v2: number;
+  if (v < 0) {
+    const a = -v;
+    t2 = t * (1 - a / 4) * (1 - a + (a * t * (1 + t)) / 2);
+    v2 = mx - a * shape;
+  } else {
+    const [c0, c1, p, q, r0, ra, rt] = VIBRANCE_BOOST;
+    const d = mx - mn;
+    const h = (mx === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4) * 60;
+    const skin = h <= 30 ? 1 : h < 45 ? (45 - h) / 15 : h < 300 ? 0 : (h - 300) / 60;
+    const a = v * (1 - skin) + 0.64 * v ** 1.6 * skin;
+    const boost = (c0 * a + c1 * a * a) * t ** p * (1 - t) ** q * Math.exp((r0 + ra * a + rt * (1 - t)) * Math.max(1 - mx, 0));
+    t2 = Math.min(t * (1 + boost), 1);
+    v2 = mx + (v / 4) * shape;
+  }
+  const m2 = v2 * (1 - t2);
+  const k = (v2 - m2) / (mx - mn);
+  return c.map((x) => m2 + (x - mn) * k);
+}
+
 /** Seeded PRNG (mulberry32) — add-noise is stable between sessions. */
 function prng(seed: number): () => number {
   let a = seed >>> 0;
@@ -165,10 +348,124 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
   }
 }
 
+/**
+ * Photoshop's curve is a NATURAL CUBIC SPLINE through the points (it may
+ * overshoot between nodes, clamped 0..255), constant outside the first/last
+ * node — not the piecewise-linear fit (clean-room spec).
+ */
+function curveLut(input: Array<{ x: number; y: number }>): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256);
+  const pts = [...input].sort((a, b) => a.x - b.x);
+  const n = pts.length;
+  if (n < 2) { for (let i = 0; i < 256; i++) lut[i] = i; return lut; }
+  const m2 = new Float64Array(n);
+  if (n > 2) {
+    // second derivatives of the natural spline — tridiagonal solve
+    const c = new Float64Array(n), d = new Float64Array(n);
+    for (let i = 1; i < n - 1; i++) {
+      const h0 = pts[i].x - pts[i - 1].x, h1 = pts[i + 1].x - pts[i].x;
+      const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
+      const rhs = (pts[i + 1].y - pts[i].y) / h1 - (pts[i].y - pts[i - 1].y) / h0;
+      const denom = b - (h0 / 6) * c[i - 1];
+      c[i] = cc / denom;
+      d[i] = (rhs - (h0 / 6) * d[i - 1]) / denom;
+    }
+    for (let i = n - 2; i >= 1; i--) m2[i] = d[i] - c[i] * m2[i + 1];
+  }
+  let j = 0;
+  for (let i = 0; i < 256; i++) {
+    if (i <= pts[0].x) { lut[i] = Math.max(0, Math.min(255, pts[0].y)); continue; }
+    if (i >= pts[n - 1].x) { lut[i] = Math.max(0, Math.min(255, pts[n - 1].y)); continue; }
+    while (j < n - 2 && pts[j + 1].x < i) j++;
+    const x0 = pts[j].x, y0 = pts[j].y, x1 = pts[j + 1].x, y1 = pts[j + 1].y;
+    const h = x1 - x0;
+    const A = (x1 - i) / h, B = (i - x0) / h;
+    const y = A * y0 + B * y1 + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
+    lut[i] = Math.max(0, Math.min(255, y));
+  }
+  return lut;
+}
+
+function identityLut(): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256);
+  for (let i = 0; i < 256; i++) lut[i] = i;
+  return lut;
+}
+
+/** The per-channel tone table an adjustment collapses to (levels / curves /
+ *  brightness-contrast), or null for kinds that are not a pointwise curve.
+ *  Exported for the PSD oracle's ink-space bakes: Photoshop applies those
+ *  three to a CMYK document's STORED channel values (1 − ink), which is the
+ *  same table read on the stored byte. */
+export function toneLut(adj: Adjustment): Uint8ClampedArray | null {
+  return buildLut(adj);
+}
+
+/** Brightness/Contrast as one 256-entry tone table (both modes are pointwise
+ *  curves). Shared by the RGB path and the CMYK ink-space bake. */
+function bcLut(b: number, c: number, legacy: boolean): Uint8ClampedArray {
+  const lut = new Uint8ClampedArray(256);
+  const at = (i: number): number => {
+    const v = i / 255;
+    if (legacy) {
+      // legacy (Photoshop-measured, port of the clean-room spec): contrast
+      // scales around 128/255; brightness applies BEFORE contrast when
+      // contrast >= 0 and AFTER when < 0
+      const bv = b / 255;
+      const cc = Math.max(-100, Math.min(99, c));
+      const k = cc >= 0 ? 1 / (1 - cc / 100) : 1 + cc / 100;
+      const [pre, post] = cc >= 0 ? [bv, 0] : [0, bv];
+      const PIVOT = 128 / 255;
+      return Math.max(0, Math.min(1, (v + pre - PIVOT) * k + PIVOT + post));
+    }
+    // modern (CS3+): brightness curve (knee at 126/255, power s, roll-off
+    // to 1 with slope e; negative brightness = the inverse), then a
+    // mirrored cubic-Hermite contrast around 0.5
+    let x = v;
+    if (b !== 0) {
+      const ab = Math.abs(b);
+      const s = Math.pow(1.375, ab / 50);
+      const e = 1 / (1 + 0.084 * ab);
+      const knee = 126 / 255;
+      const x0 = Math.min(knee / s, 1);
+      const raised = (t: number): number => {
+        if (t <= x0) return Math.min(knee, s * t);
+        const h = Math.max(1 - x0, 1e-6);
+        const tt = Math.max(0, Math.min(1, (t - x0) / h));
+        const t2 = tt * tt, t3 = t2 * tt;
+        return (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + tt) * h * s + (-2 * t3 + 3 * t2) + (t3 - t2) * h * e;
+      };
+      if (b > 0) {
+        x = raised(v);
+      } else {
+        // inverse by bisection (the curve is monotone on [0,1])
+        let lo = 0, hi = 1;
+        for (let it = 0; it < 32; it++) {
+          const mid = (lo + hi) / 2;
+          if (raised(mid) < v) lo = mid; else hi = mid;
+        }
+        x = (lo + hi) / 2;
+      }
+    }
+    if (c !== 0) {
+      const k = c / 128;
+      const end = 1 - k, mid = 1 + k;
+      const half = (t: number): number => {
+        const t2 = t * t, t3 = t2 * t;
+        return end * 0.5 * (t3 - 2 * t2 + t) + (-2 * t3 + 3 * t2) * 0.5 + mid * 0.5 * (t3 - t2);
+      };
+      const y = x <= 0.5 ? half(x / 0.5) : 1 - half((1 - x) / 0.5);
+      x = Math.max(0, Math.min(1, y));
+    }
+    return x;
+  };
+  for (let i = 0; i < 256; i++) lut[i] = Math.round(at(i) * 255);
+  return lut;
+}
+
 function buildLut(adj: Adjustment): Uint8ClampedArray | null {
   const lut = new Uint8ClampedArray(256);
-  switch (adj.type) {
-    case 'exposure': {
+  switch (adj.type) {    case 'exposure': {
       // PS's Exposure linearizes through a pure 2.2 power (not the sRGB
       // piecewise — corpus-verified), applies stops/offset/gamma in linear,
       // re-encodes. No offset/gamma = the plain multiplicative LUT.
@@ -198,40 +495,11 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
       }
       return lut;
     }
-    case 'curves': {
-      // Photoshop's curve is a NATURAL CUBIC SPLINE through the points (it
-      // may overshoot between nodes, clamped 0..255), constant outside the
-      // first/last node — not the piecewise-linear fit (clean-room spec)
-      const pts = [...adj.points].sort((a, b) => a.x - b.x);
-      const n = pts.length;
-      if (n < 2) { for (let i = 0; i < 256; i++) lut[i] = i; return lut; }
-      const m2 = new Float64Array(n);
-      if (n > 2) {
-        // second derivatives of the natural spline — tridiagonal solve
-        const c = new Float64Array(n), d = new Float64Array(n);
-        for (let i = 1; i < n - 1; i++) {
-          const h0 = pts[i].x - pts[i - 1].x, h1 = pts[i + 1].x - pts[i].x;
-          const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
-          const rhs = (pts[i + 1].y - pts[i].y) / h1 - (pts[i].y - pts[i - 1].y) / h0;
-          const denom = b - (h0 / 6) * c[i - 1];
-          c[i] = cc / denom;
-          d[i] = (rhs - (h0 / 6) * d[i - 1]) / denom;
-        }
-        for (let i = n - 2; i >= 1; i--) m2[i] = d[i] - c[i] * m2[i + 1];
-      }
-      let j = 0;
-      for (let i = 0; i < 256; i++) {
-        if (i <= pts[0].x) { lut[i] = Math.max(0, Math.min(255, pts[0].y)); continue; }
-        if (i >= pts[n - 1].x) { lut[i] = Math.max(0, Math.min(255, pts[n - 1].y)); continue; }
-        while (j < n - 2 && pts[j + 1].x < i) j++;
-        const x0 = pts[j].x, y0 = pts[j].y, x1 = pts[j + 1].x, y1 = pts[j + 1].y;
-        const h = x1 - x0;
-        const A = (x1 - i) / h, B = (i - x0) / h;
-        const y = A * y0 + B * y1 + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
-        lut[i] = Math.max(0, Math.min(255, y));
-      }
-      return lut;
-    }
+    case 'curves':
+      // per-channel curves need three LUTs — handled below in the per-pixel path
+      return adj.channels ? null : curveLut(adj.points);
+    case 'brightness-contrast':
+      return bcLut(adj.brightness, adj.contrast, adj.legacy ?? false);
     case 'invert':
       for (let i = 0; i < 256; i++) lut[i] = 255 - i;
       return lut;
@@ -408,31 +676,49 @@ export function applyAdjustment(
     }
     return;
   }
+  if (adj.type === 'curves' && adj.channels) {
+    // per-channel curves run FIRST, then the composite curve on top (PS order).
+    // A missing channel curve is identity, so an absent entry is skipped.
+    const chLuts: Array<Uint8ClampedArray | null> = [adj.channels.red, adj.channels.green, adj.channels.blue]
+      .map(p => (p && p.length >= 2 ? curveLut(p) : null));
+    const master = adj.points && adj.points.length >= 2 ? curveLut(adj.points) : null;
+    if (chLuts.some(l => l) || master) {
+      const luts = chLuts.map((l, i) => l ?? identityLut());
+      for (let i = 0; i < data.length; i += 4) {
+        for (let ch = 0; ch < 3; ch++) {
+          let v: number = luts[ch][data[i + ch]];
+          if (master) v = master[v];
+          data[i + ch] += (v - data[i + ch]) * strength;
+        }
+      }
+      return;
+    }
+  }
   if (adj.type === 'hue-saturation') {
     const { hue, saturation, lightness, colorize } = adj;
-    const ds = saturation / 100, dl = lightness / 100;
+    const ds = clamp(saturation / 100, -1, 1), dl = clamp(lightness / 100, -1, 1);
+    // Photoshop's Hue/Saturation (clean-room spec, corpus-verified):
+    //  1. Lightness moves each channel toward white (+) / black (−) FIRST.
+    //  2. Then the hue rotates and saturation SCALES (s/(1−s) up, s·(1+s) down),
+    //     so +50 % doubles saturation and +100 % fully saturates.
+    //  Colorize sets hue/saturation absolutely at the lightened lightness.
+    const lighten = (v: number): number => (dl > 0 ? v + (255 - v) * dl : v * (1 + dl));
     if (colorize) {
-      // colorize sets hue/saturation absolutely (PS 着色) in HSL terms —
-      // this path is corpus-verified (rgb8/16 pass at mean ≤1)
       for (let i = 0; i < data.length; i += 4) {
-        const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+        const [h, , l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
         const h2 = hue < 0 ? hue + 360 : hue;
-        const [r2, g2, b2] = hslToRgb(h2, clamp(ds, 0, 1), clamp(l + dl, 0, 1));
+        const l2 = l + (dl > 0 ? (1 - l) * dl : l * dl);
+        const [r2, g2, b2] = hslToRgb(h2, clamp(Math.abs(ds), 0, 1), clamp(l2, 0, 1));
         data[i] += (r2 - data[i]) * strength;
         data[i + 1] += (g2 - data[i + 1]) * strength;
         data[i + 2] += (b2 - data[i + 2]) * strength;
       }
       return;
     }
-    // Photoshop's Hue/Saturation: hue rotates, saturation adds (HSB-family
-    // S), lightness MULTIPLIES (corpus-fit: −10 slider takes L 0.5 → 0.45,
-    // not the additive 0.4; ±100 → black / clipped-white extremes)
     for (let i = 0; i < data.length; i += 4) {
-      const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-      const h2 = h + hue;
-      const s2 = clamp(s + ds, 0, 1);
-      const l2 = clamp(l * (1 + dl), 0, 1);
-      const [r2, g2, b2] = hslToRgb(h2, s2, l2);
+      const [h, s, l] = rgbToHsl(lighten(data[i]), lighten(data[i + 1]), lighten(data[i + 2]));
+      const s2 = clamp(ds > 0 ? s / Math.max(1 - ds, 1 / 512) : s * (1 + ds), 0, 1);
+      const [r2, g2, b2] = hslToRgb(h + hue, s2, l);
       data[i] += (r2 - data[i]) * strength;
       data[i + 1] += (g2 - data[i + 1]) * strength;
       data[i + 2] += (b2 - data[i + 2]) * strength;
@@ -440,10 +726,13 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'threshold') {
-    // PS's Threshold converts to its grayscale (601 luma) then binary-cuts
+    // PS's Threshold converts to its grayscale then binary-cuts. The cut is
+    // the integer rule 30R+59G+11B > 100·level−50 (clean-room measured on the
+    // corpus: float luma puts the boundary half a level off)
+    const cut = 100 * adj.level - 50;
     for (let i = 0; i < data.length; i += 4) {
-      const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-      const v = gray < adj.level ? 0 : 255;
+      const white = 30 * data[i] + 59 * data[i + 1] + 11 * data[i + 2] > cut;
+      const v = white ? 255 : 0;
       data[i] += (v - data[i]) * strength;
       data[i + 1] += (v - data[i + 1]) * strength;
       data[i + 2] += (v - data[i + 2]) * strength;
@@ -451,12 +740,17 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'posterize') {
-    const steps = Math.max(2, adj.levels) - 1;
+    // Photoshop splits the 0..255 range into `levels` EQUAL bands and sends
+    // each band to an evenly spaced output: band = ⌊v·levels/256⌋, out =
+    // band·255/(levels−1) (corpus-exact: thresholds at 64/128/192 for 4 levels,
+    // not at the round-half points)
+    const levels = Math.max(2, adj.levels);
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) lut[v] = Math.round(Math.floor((v * levels) / 256) * (255 / (levels - 1)));
     for (let i = 0; i < data.length; i += 4) {
       for (let ch = 0; ch < 3; ch++) {
         const v = data[i + ch];
-        const q = Math.round(Math.round((v / 255) * steps) / steps * 255);
-        data[i + ch] += (q - v) * strength;
+        data[i + ch] += (lut[v] - v) * strength;
       }
     }
     return;
@@ -488,115 +782,69 @@ export function applyAdjustment(
     }
     return;
   }
-  if (adj.type === 'photo-filter') {
-    // PS's Photo Filter scales channels in XYZ(D50): s_i = 1-d + d·xyz(c)_i/D50_i
-    // (port of the clean-room spec; preserve-luminosity re-balances luma for
-    // tone-encoded docs)
-    const M1 = [[0.4360, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7141]];
-    const M2 = [[3.1343, -1.6172, -0.4907], [-0.9788, 1.9160, 0.0334], [0.0720, -0.2290, 1.4057]];
-    const D50 = [0.9642, 1.0, 0.8249];
-    const lin = (v: number) => { const t = v / 255; return t <= 0.04045 ? t / 12.92 : Math.pow((t + 0.055) / 1.055, 2.4); };
-    const enc = (v: number) => { const t = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; return Math.max(0, Math.min(255, t * 255)); };
-    const d = Math.max(0, Math.min(1, adj.density / 100));
-    const xyzc = [0, 1, 2].map(i => M1[i][0] * lin(adj.color[0]) + M1[i][1] * lin(adj.color[1]) + M1[i][2] * lin(adj.color[2]));
-    const sv = [0, 1, 2].map(i => 1 - d + (d * xyzc[i]) / D50[i]);
-    const m = [[0, 1, 2].map(r => [0, 1, 2].map(c => [0, 1, 2].reduce((sum, k) => sum + M2[r][k] * sv[k] * M1[k][c], 0)))][0];
+  if (adj.type === 'selective-color') {
+    // Photoshop shifts the cyan/magenta/yellow ink (1 − R, G, B) per range,
+    // weighted by how much the colour belongs to it. Relative scales the
+    // shift by the ink already present (so pure white can't be tinted);
+    // absolute scales by the room the ink has (clean-room spec, corpus-exact).
+    const order = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas', 'whites', 'neutrals', 'blacks'] as const;
+    const table = order.map((k) => (adj.ranges[k] ?? [0, 0, 0, 0]).map((v) => clamp(v, -100, 100) / 100));
     for (let i = 0; i < data.length; i += 4) {
-      const l0 = lin(data[i]), l1 = lin(data[i + 1]), l2 = lin(data[i + 2]);
-      let r2 = m[0][0] * l0 + m[0][1] * l1 + m[0][2] * l2;
-      let g2 = m[1][0] * l0 + m[1][1] * l1 + m[1][2] * l2;
-      let b2 = m[2][0] * l0 + m[2][1] * l1 + m[2][2] * l2;
-      if (adj.preserveLuminosity !== false) {
-        const lumIn = 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
-        const pr = enc(r2), pg = enc(g2), pb = enc(b2);
-        const lumOut = 0.3 * pr + 0.59 * pg + 0.11 * pb;
-        const k2 = lumOut > 0 ? lumIn / lumOut : 1;
-        r2 = lin(pr * k2); g2 = lin(pg * k2); b2 = lin(pb * k2);
+      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+      const w = selectiveWeights(c);
+      const delta = [0, 0, 0];
+      for (let r = 0; r < 9; r++) {
+        const wr = w[r];
+        if (wr <= 0) continue;
+        const a = table[r];
+        for (let ch = 0; ch < 3; ch++) {
+          const ink = 1 - c[ch];
+          const raw = a[ch] + a[3];
+          const d = adj.relative
+            ? raw * ink
+            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          delta[ch] += d * wr;
+        }
       }
-      const R = enc(r2), G = enc(g2), B = enc(b2);
-      data[i] += (R - data[i]) * strength;
-      data[i + 1] += (G - data[i + 1]) * strength;
-      data[i + 2] += (B - data[i + 2]) * strength;
+      for (let ch = 0; ch < 3; ch++) {
+        const v = clamp(c[ch] - delta[ch], 0, 1) * 255;
+        data[i + ch] += (v - data[i + ch]) * strength;
+      }
+    }
+    return;
+  }
+  if (adj.type === 'photo-filter') {
+    // one linear-light matrix (see photoFilterMatrix); preserve-luminosity
+    // restores the encoded luminosity like the Luminosity blend mode
+    const m = photoFilterMatrix(adj.color.map((v) => v / 255), adj.density / 100, false);
+    const pl = adj.preserveLuminosity !== false;
+    for (let i = 0; i < data.length; i += 4) {
+      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
+      const lin = c.map(srgbToLin);
+      let out = [0, 1, 2].map((r) => linToSrgb(m[r][0] * lin[0] + m[r][1] * lin[1] + m[r][2] * lin[2]));
+      if (pl) out = setLum(out, lum601(c));
+      for (let ch = 0; ch < 3; ch++) data[i + ch] += (clamp(out[ch], 0, 1) * 255 - data[i + ch]) * strength;
     }
     return;
   }
   if (adj.type === 'vibrance') {
-    const v = adj.vibrance / 100;
-    const ksat = 1 + (adj.saturation ?? 0) / 100; // PS's paired Saturation slider, applied first
+    // both sliders work in linear light; Vibrance first, then Saturation
+    // (which moves away from the grey 0.288 R + 0.712 G — blue has no weight)
+    const v = clamp(adj.vibrance / 100, -1, 1);
+    const s = clamp((adj.saturation ?? 0) / 100, -1, 1);
     for (let i = 0; i < data.length; i += 4) {
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      const max = Math.max(r, g, b), min = Math.min(r, g, b);
-      const avg = (r + g + b) / 3;
-      const sat = max > 0 ? (max - min) / max : 0;
-      const boost = v >= 0 ? v * (1 - sat) : v; // negatives desaturate evenly
-      const k = ksat * (1 + boost);
-      const r2 = avg + (r - avg) * k;
-      const g2 = avg + (g - avg) * k;
-      const b2 = avg + (b - avg) * k;
-      data[i] += (clamp(r2, 0, 255) - r) * strength;
-      data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
-      data[i + 2] += (clamp(b2, 0, 255) - b) * strength;
+      let l = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255].map(srgbToLin);
+      if (v !== 0) l = vibranceLin(l, v);
+      if (s !== 0) {
+        const g = 0.288 * l[0] + 0.712 * l[1];
+        l = l.map((x) => clamp(g + (1 + s) * (x - g), 0, 1));
+      }
+      for (let ch = 0; ch < 3; ch++) data[i + ch] += (linToSrgb(l[ch]) * 255 - data[i + ch]) * strength;
     }
     return;
   }
   if (adj.type === 'brightness-contrast') {
-    const b = adj.brightness, c = adj.contrast;
-    const lut = new Uint8ClampedArray(256);
-    const at = (i: number): number => {
-      const v = i / 255;
-      if (adj.legacy) {
-        // legacy (Photoshop-measured, port of the clean-room spec): contrast
-        // scales around 128/255; brightness applies BEFORE contrast when
-        // contrast >= 0 and AFTER when < 0
-        const bv = b / 255;
-        const cc = Math.max(-100, Math.min(99, c));
-        const k = cc >= 0 ? 1 / (1 - cc / 100) : 1 + cc / 100;
-        const [pre, post] = cc >= 0 ? [bv, 0] : [0, bv];
-        const PIVOT = 128 / 255;
-        return Math.max(0, Math.min(1, (v + pre - PIVOT) * k + PIVOT + post));
-      }
-      // modern (CS3+): brightness curve (knee at 126/255, power s, roll-off
-      // to 1 with slope e; negative brightness = the inverse), then a
-      // mirrored cubic-Hermite contrast with slopes 1∓k around 0.5
-      let x = v;
-      if (b !== 0) {
-        const ab = Math.abs(b);
-        const s = Math.pow(1.375, ab / 50);
-        const e = 1 / (1 + 0.084 * ab);
-        const knee = 126 / 255;
-        const x0 = Math.min(knee / s, 1);
-        const raised = (t: number): number => {
-          if (t <= x0) return Math.min(knee, s * t);
-          const h = Math.max(1 - x0, 1e-6);
-          const tt = Math.max(0, Math.min(1, (t - x0) / h));
-          const t2 = tt * tt, t3 = t2 * tt;
-          return (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + tt) * h * s + (-2 * t3 + 3 * t2) + (t3 - t2) * h * e;
-        };
-        if (b > 0) {
-          x = raised(v);
-        } else {
-          // inverse by bisection (the curve is monotone on [0,1])
-          let lo = 0, hi = 1;
-          for (let it = 0; it < 32; it++) {
-            const mid = (lo + hi) / 2;
-            if (raised(mid) < v) lo = mid; else hi = mid;
-          }
-          x = (lo + hi) / 2;
-        }
-      }
-      if (c !== 0) {
-        const k = c / 128;
-        const end = 1 - k, mid = 1 + k;
-        const half = (t: number): number => {
-          const t2 = t * t, t3 = t2 * t;
-          return end * 0.5 * (t3 - 2 * t2 + t) + (-2 * t3 + 3 * t2) * 0.5 + mid * 0.5 * (t3 - t2);
-        };
-        const y = x <= 0.5 ? half(x / 0.5) : 1 - half((1 - x) / 0.5);
-        x = Math.max(0, Math.min(1, y));
-      }
-      return x;
-    };
-    for (let i = 0; i < 256; i++) lut[i] = Math.round(at(i) * 255);
+    const lut = bcLut(adj.brightness, adj.contrast, adj.legacy ?? false);
     for (let i = 0; i < data.length; i += 4) {
       const r = lut[data[i]], g = lut[data[i + 1]], b2 = lut[data[i + 2]];
       data[i] += (r - data[i]) * strength;
@@ -607,34 +855,21 @@ export function applyAdjustment(
   }
   if (adj.type === 'gradient-map') {
     const stops = [...adj.stops].sort((a, b) => a.pos - b.pos);
-    const mapLuma = (v: number): [number, number, number] => {
-      if (stops.length === 0) return [v, v, v];
-      if (v / 255 <= stops[0].pos) return stops[0].color;
-      const last = stops[stops.length - 1];
-      if (v / 255 >= last.pos) return last.color;
-      for (let i = 0; i < stops.length - 1; i++) {
-        const a = stops[i], b = stops[i + 1];
-        if (v / 255 >= a.pos && v / 255 <= b.pos) {
-          const t = (v / 255 - a.pos) / Math.max(b.pos - a.pos, 1e-6);
-          return [
-            a.color[0] + (b.color[0] - a.color[0]) * t,
-            a.color[1] + (b.color[1] - a.color[1]) * t,
-            a.color[2] + (b.color[2] - a.color[2]) * t,
-          ];
-        }
-      }
-      return [v, v, v];
-    };
+    const opts: GradientOptions = { midpoints: adj.midpoints, smoothness: adj.smoothness, method: adj.method };
+    // 256-entry LUT on the driver (Photoshop maps the 8-bit gray channel)
+    const lut = new Float32Array(256 * 3);
+    for (let v = 0; v < 256; v++) {
+      const [r2, g2, b2] = sampleGradient(stops, adj.reversed ? (255 - v) / 255 : v / 255, opts);
+      lut[v * 3] = r2; lut[v * 3 + 1] = g2; lut[v * 3 + 2] = b2;
+    }
     for (let i = 0; i < data.length; i += 4) {
-      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-      let [r2, g2, b2] = mapLuma(luma);
-      if (adj.reversed) {
-        const inv = mapLuma(255 - luma);
-        r2 = inv[0]; g2 = inv[1]; b2 = inv[2];
-      }
-      data[i] += (r2 - data[i]) * strength;
-      data[i + 1] += (g2 - data[i + 1]) * strength;
-      data[i + 2] += (b2 - data[i + 2]) * strength;
+      // Photoshop's gradient map runs on the document's GRAY channel, whose
+      // conversion is Rec.601 luma (corpus-fit: rmse 0.7 vs 21 for Rec.709)
+      const luma = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      const k = clamp(luma, 0, 255) * 3;
+      data[i] += (lut[k] - data[i]) * strength;
+      data[i + 1] += (lut[k + 1] - data[i + 1]) * strength;
+      data[i + 2] += (lut[k + 2] - data[i + 2]) * strength;
     }
     return;
   }
@@ -660,13 +895,13 @@ export function applyAdjustment(
       }
       let r2 = gray, g2 = gray, b2 = gray;
       if (tint) {
-        // corpus-fit: the tint shifts the WHOLE gray uniformly — the hue is
-        // exactly the tint's, out_c = tint_c + (gray - luma601(tint))
-        const lumaTint = 0.299 * tint[0] + 0.587 * tint[1] + 0.114 * tint[2];
-        const delta = gray - lumaTint;
-        r2 = clamp(tint[0] + delta, 0, 255);
-        g2 = clamp(tint[1] + delta, 0, 255);
-        b2 = clamp(tint[2] + delta, 0, 255);
+        // PS tints like the COLOR blend mode: the tint's hue/saturation at the
+        // grey's luminosity (SetLum + ClipColor), NOT an additive shift —
+        // corpus-verified against the clean-room measurement table
+        const [tr, tg, tb] = setLum([tint[0] / 255, tint[1] / 255, tint[2] / 255], gray / 255);
+        r2 = clamp(tr * 255, 0, 255);
+        g2 = clamp(tg * 255, 0, 255);
+        b2 = clamp(tb * 255, 0, 255);
       }
       data[i] += (r2 - data[i]) * strength;
       data[i + 1] += (g2 - data[i + 1]) * strength;
@@ -675,28 +910,39 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'color-balance') {
-    const applyBand = (band: [number, number, number]) => band.map((v) => (v / 100) * 128) as [number, number, number];
-    const sh = applyBand(adj.shadow);
-    const md = applyBand(adj.mid);
-    const hl = applyBand(adj.highlight);
+    // Photoshop's Color Balance folds its three tone sliders into ONE per-channel
+    // Levels: a black point, a white point and a midtone gamma (clean-room spec
+    // measured over every tone at ±10..±100, pairs, and all nine sliders). The
+    // fold matters — a lowered shadows and a raised highlights cancel gamma.
+    const tones = [adj.shadow, adj.mid, adj.highlight].map((t) => t.map((v) => clamp(v, -100, 100))) as [number[], number[], number[]];
+    const own = (t: number[], ch: number) => t[ch] ?? 0;
+    const maxOf = (t: number[]) => Math.max(t[0], t[1], t[2]);
+    const minOf = (t: number[]) => Math.min(t[0], t[1], t[2]);
     const pl = adj.preserveLuminosity ?? false;
-    const lumaOf = (i: number) => 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    for (let i = 0; i < data.length; i += 4) {
-      const luma = lumaOf(i);
-      const bandW: [number, number, number] = [
-        luma < 128 ? (128 - luma) / 128 : 0,
-        1 - Math.abs(luma - 128) / 128,
-        luma >= 128 ? (luma - 128) / 127 : 0,
-      ];
-      const before = [data[i], data[i + 1], data[i + 2]];
-      for (let ch = 0; ch < 3; ch++) {
-        const shift = sh[ch] * bandW[0] + md[ch] * bandW[1] + hl[ch] * bandW[2];
-        data[i + ch] = clamp(before[ch] + shift * strength, 0, 255);
-      }
-      if (pl) {
-        const after = lumaOf(i);
-        const k = after > 0 ? luma / after : 1;
-        for (let ch = 0; ch < 3; ch++) data[i + ch] = clamp(data[i + ch] * k, 0, 255);
+    // gamma > 1 would start with infinite slope; PS starts at slope 2^gamma and
+    // joins the power curve in a cubic Hermite at twice the input where they meet
+    const balanceGamma = (u: number, gamma: number): number => {
+      const e = 1 / Math.max(gamma, 0.01);
+      const power = u ** e;
+      if (gamma <= 1) return power;
+      const s0 = 2 ** gamma;
+      const u0 = Math.min(2 * s0 ** (1 / (e - 1)), 1);
+      if (!(u0 > 0) || Number.isNaN(u0) || u >= u0) return power;
+      const p = u0 ** e, d = e * u0 ** (e - 1), t = u / u0;
+      const t2 = t * t, t3 = t2 * t;
+      return clamp((t3 - 2 * t2 + t) * u0 * s0 + (3 * t2 - 2 * t3) * p + (t3 - t2) * u0 * d, 0, 1);
+    };
+    for (let ch = 0; ch < 3; ch++) {
+      const [sh, md, hl] = tones;
+      const black = pl ? maxOf(sh) - own(sh, ch) : Math.max(-own(sh, ch), 0);
+      const white = pl ? own(hl, ch) - minOf(hl) : Math.max(own(hl, ch), 0);
+      const m = pl ? own(md, ch) - (maxOf(md) + minOf(md)) / 2 : own(md, ch) + (own(sh, ch) + own(hl, ch)) / 2;
+      const b = black / 255, w = 1 - white / 255;
+      const gamma = 2 ** (m / 100);
+      for (let i = ch; i < data.length; i += 4) {
+        const v = data[i] / 255;
+        const out = v >= w ? 1 : v <= b ? 0 : balanceGamma((v - b) / Math.max(w - b, 1e-6), gamma);
+        data[i] += (clamp(out * 255, 0, 255) - data[i]) * strength;
       }
     }
     return;

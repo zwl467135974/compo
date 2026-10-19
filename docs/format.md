@@ -79,9 +79,14 @@ Image-layer masks are *linked*: they follow the layer transform exactly.
 Adjustment-layer masks stretch to the full canvas — a mask and the canvas
 disagreeing on size is a silent bug agents shouldn't have to debug.
 
-**Blend modes.** `normal · multiply · screen · overlay · darken · lighten ·
-difference · color-dodge · color-burn` — standard separable math, same results
-as the SVG/canvas compositing spec.
+**Blend modes.** `normal · darken · multiply · color-burn · linear-burn ·
+lighten · screen · color-dodge · linear-dodge · overlay · soft-light ·
+hard-light · vivid-light · linear-light · pin-light · hard-mix · difference ·
+exclusion · subtract · divide · hue · saturation · color · luminosity` — the
+separable ones follow the SVG/canvas compositing spec (the last four are the
+non-separable hue/sat/color/lum operators). Adjustment layers take any of them:
+the adjusted backdrop is blended back through the mode, with the layer opacity
+acting as the adjustment strength.
 
 **Adjustments.**
 
@@ -89,17 +94,18 @@ as the SVG/canvas compositing spec.
 |------|--------|--------|
 | `exposure` | `exposure` (stops) | −10..10 |
 | `levels` | `inBlack`, `inWhite`, `gamma`, `outBlack`, `outWhite` | 0..254 / 1..255 / 0.01..10 / 0..255 / 0..255 |
-| `curves` | `points: [{x,y}]` | 2..32 points, x/y 0..255, piecewise-linear in x |
+| `curves` | `points: [{x,y}]`, `channels?: {red?, green?, blue?}` (each a point list) | 2..32 points, x/y 0..255; a natural cubic spline through the points (Photoshop's own curve). Per-channel curves run first, the composite one on top |
 | `hue-saturation` | `hue`, `saturation`, `lightness`, `colorize?` | ±180° / ±100 / ±100 (HSL); `colorize` makes hue/saturation absolute (PS 着色) |
 | `threshold` | `level` | 1..255; PS grayscale luma below → black, at/above → white |
 | `posterize` | `levels` | 2..255 tonal steps per channel |
 | `channel-mixer` | `monochrome?`, `red?`/`green?`/`blue?`/`gray?` (each `{red, green, blue, const}`) | % weights −200..200; absent rows pass through untouched |
-| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100; luminance-normalized filter scaling |
+| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100; one linear-light D50 matrix, luminance-normalized when `preserveLuminosity` |
+| `selective-color` | `relative`, `ranges: {reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks}` (each `[c, m, y, k]` percent) | −100..100; `relative` scales the ink shift by the ink present, otherwise by the room it has |
 | `vibrance` | `vibrance`, `saturation?` | −100..100; boosts low-saturation pixels most; `saturation` is PS's paired slider applied first |
 | `brightness-contrast` | `brightness`, `contrast`, `legacy?` | −255..255 / −100..100; `legacy` uses the classic 259-slope formula |
 | `invert` | — | — |
 | `gradient-map` | `stops` (`pos` 0..1 ascending, `color` [r,g,b]), `reversed?` | 1..32 stops |
-| `black-white` | `red`, `green`, `blue` | weights 0..2 |
+| `black-white` | `red`, `green`, `blue` (legacy 3-band) or `reds`, `yellows`, `greens`, `cyans`, `blues`, `magentas` (PS's six bands, percent), `tintColor?` [r,g,b] | weights 0..2 / 0..300 %; the tint blends like the Color mode (tint hue+sat at the grey's luminosity) |
 | `color-balance` | `shadow`, `mid`, `highlight` (each [c-r, m-g, y-b]), `preserveLuminosity?` | −100..100 |
 | `gaussian-blur` | `radius` | 0.1..250 document px |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 px |

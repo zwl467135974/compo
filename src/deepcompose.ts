@@ -524,11 +524,21 @@ function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | n
     if (layer.kind === 'adjustment') {
       const eff = inheritedOpacity * (layer.opacity ?? 1);
       if (eff <= 0) continue;
-      if (eff === (layer.opacity ?? 1)) {
-        applyAdjustmentLayerDeep(acc, layer, ctx);
-      } else {
-        applyAdjustmentLayerDeep(acc, { ...layer, opacity: eff }, ctx);
+      const mode = layer.blendMode ?? 'normal';
+      if (mode === 'normal') {
+        if (eff === (layer.opacity ?? 1)) {
+          applyAdjustmentLayerDeep(acc, layer, ctx);
+        } else {
+          applyAdjustmentLayerDeep(acc, { ...layer, opacity: eff }, ctx);
+        }
+        continue;
       }
+      // blended adjustment (PS): adjust a snapshot, blend it back through the
+      // mode — same model as the 8-bit path, opacity already baked in
+      const backdrop = new Float32Array(acc);
+      applyAdjustmentLayerDeep(acc, eff === (layer.opacity ?? 1) ? layer : { ...layer, opacity: eff }, ctx);
+      blendDeep(backdrop, acc, mode, 1);
+      acc.set(backdrop);
       continue;
     }
     const flat = flattenWithDepsDeep(layer, ctx, depth);

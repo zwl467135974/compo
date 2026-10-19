@@ -9,8 +9,10 @@ import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type Adjustm
 // root package re-exports only a subset of it. No "exports" map on ag-psd, so
 // Node and vite both resolve this to the SAME module instance the root uses.
 import { supportedColorModes as agColorModes } from 'ag-psd/dist/psdReader.js';
+import { gradientInterpolationMethodType as agGradientMethod } from 'ag-psd/dist/descriptor.js';
 import type { Adjustment, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
+import { labD50ToSrgb } from './cmyk.js';
 
 export interface ConvertedRaster {
   dataUrl: string;
@@ -36,8 +38,23 @@ const BLEND_MAP: Partial<Record<BlendMode, string>> = {
   darken: 'darken',
   lighten: 'lighten',
   difference: 'difference',
+  exclusion: 'exclusion',
   'color dodge': 'color-dodge',
   'color burn': 'color-burn',
+  'linear dodge': 'linear-dodge',
+  'linear burn': 'linear-burn',
+  'soft light': 'soft-light',
+  'hard light': 'hard-light',
+  'vivid light': 'vivid-light',
+  'linear light': 'linear-light',
+  'pin light': 'pin-light',
+  'hard mix': 'hard-mix',
+  subtract: 'subtract',
+  divide: 'divide',
+  hue: 'hue',
+  saturation: 'saturation',
+  color: 'color',
+  luminosity: 'luminosity',
 };
 
 /** ag-psd effect record → compo LayerEffects (format v2). Only visually
@@ -147,6 +164,18 @@ for (const mode of [4, 7, 9] as const) {
   if (!(agColorModes as number[]).includes(mode)) (agColorModes as number[]).push(mode);
 }
 
+/** ag-psd's enum decoder looks the code up in the wrong variable (`value`,
+ *  the dotted suffix, instead of `val`), so every historical 4-char code falls
+ *  back to the enum's DEFAULT — gradient maps then always report "perceptual"
+ *  no matter what the file stores ("Gcls"/"Perc"/"Lnr "/"Smoo"). Patch the one
+ *  enum we consume; the rest of ag-psd is unaffected. */
+{
+  const table = agGradientMethod as unknown as { decode: (v: string) => string };
+  const orig = table.decode.bind(table);
+  const codes: Record<string, string> = { Gcls: 'classic', Perc: 'perceptual', 'Lnr ': 'linear', Smoo: 'smooth' };
+  table.decode = (v: string) => codes[v] ?? orig(v);
+}
+
 /**
  * Photoshop's text-raster alpha → effective coverage curve, measured on the
  * oracle corpus (all antialias modes share it; the stored alpha is a coarse
@@ -179,14 +208,19 @@ export function remapTextCoverage(canvas: { width: number; height: number; getCo
  *  adjustment kinds, or null with a note when there is no equivalent.
  *  Units come from ag-psd's own readers: levels gamma is /100, color balance
  *  is −100..100 ints, gradient-map stop locations are already 0..1. */
-function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Adjustment | null {
-  const rgbOf = (c: { r?: number; g?: number; b?: number } | undefined): [number, number, number] | null =>
+/** Raw ag-psd adjustment record → compo Adjustment. Exported for the PSD
+ *  oracle's ink-space bakes, which need the mapped kind before conversion. */
+export function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[], grayDoc = false): Adjustment | null {
+  const rgbOf = (c: { r?: number; g?: number; b?: number; k?: number } | undefined): [number, number, number] | null =>
     c && c.r !== undefined && c.g !== undefined && c.b !== undefined
       ? [Math.round(c.r), Math.round(c.g), Math.round(c.b)]
-      : null;
+      : c && c.k !== undefined // gray documents: gradient stops come as 'Gry ', stored inverted (255-k)
+        ? [Math.round(255 - c.k), Math.round(255 - c.k), Math.round(255 - c.k)]
+        : null;
   switch (adj.type) {
     case 'levels': {
-      const ch = adj.rgb;
+      // grayscale documents carry their single channel record in the RED slot
+      const ch = grayDoc && adj.red ? adj.red : adj.rgb;
       if (!ch) return null;
       const result: Adjustment = {
         type: 'levels',
@@ -196,19 +230,32 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
         outBlack: Math.max(0, Math.min(255, ch.shadowOutput)),
         outWhite: Math.max(0, Math.min(255, ch.highlightOutput)),
       };
-      if (adj.red || adj.green || adj.blue) notes.push(`调整层 "${name}"：色阶的逐通道设置未导入（仅 RGB 主通道）`);
+      if (!grayDoc && (adj.red || adj.green || adj.blue)) notes.push(`调整层 "${name}"：色阶的逐通道设置未导入（仅 RGB 主通道）`);
       return result;
     }
     case 'curves': {
-      const ch = adj.rgb;
-      if (!ch || ch.length < 2) return null;
-      const points = [...ch]
-        .sort((a, b) => a.input - b.input)
-        .map((p) => ({ x: Math.max(0, Math.min(255, p.input)), y: Math.max(0, Math.min(255, p.output)) }));
-      const deduped = points.filter((p, i) => i === 0 || p.x !== points[i - 1].x);
-      if (deduped.length < 2) return null;
-      if (adj.red || adj.green || adj.blue) notes.push(`调整层 "${name}"：曲线的逐通道设置未导入（仅 RGB 主通道）`);
-      return { type: 'curves', points: deduped.slice(0, 32) };
+      const norm = (ch: Array<{ input: number; output: number }> | undefined) => {
+        if (!ch || ch.length < 2) return undefined;
+        const points = [...ch]
+          .sort((a, b) => a.input - b.input)
+          .map((p) => ({ x: Math.max(0, Math.min(255, p.input)), y: Math.max(0, Math.min(255, p.output)) }));
+        const deduped = points.filter((p, i) => i === 0 || p.x !== points[i - 1].x);
+        return deduped.length >= 2 ? deduped.slice(0, 32) : undefined;
+      };
+      const ch = grayDoc && adj.red ? adj.red : adj.rgb;
+      // per-channel curves (PS stores them alongside the composite one)
+      const channels = grayDoc ? undefined : {
+        red: norm(adj.red), green: norm(adj.green), blue: norm(adj.blue),
+      };
+      const hasChannels = !!(channels && (channels.red || channels.green || channels.blue));
+      const master = norm(ch);
+      if (!master && !hasChannels) return null;
+      const identity = [{ x: 0, y: 0 }, { x: 255, y: 255 }];
+      return {
+        type: 'curves',
+        points: master ?? identity,
+        channels: hasChannels ? channels : undefined,
+      };
     }
     case 'exposure': {
       const offset = (adj as { offset?: number }).offset;
@@ -272,6 +319,23 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
         tintColor: tint && tint.r !== undefined ? [Math.round(tint.r), Math.round(tint.g ?? 0), Math.round(tint.b ?? 0)] : undefined,
       };
     }
+    case 'selective color': {
+      // nine ranges, each with cyan/magenta/yellow/black percentages
+      const band = (v: unknown): [number, number, number, number] => {
+        const k = v as { c?: number; m?: number; y?: number; k?: number } | undefined;
+        return [k?.c ?? 0, k?.m ?? 0, k?.y ?? 0, k?.k ?? 0];
+      };
+      const a = adj as unknown as Record<string, unknown>;
+      return {
+        type: 'selective-color',
+        relative: (a.mode as string | undefined) !== 'absolute',
+        ranges: {
+          reds: band(a.reds), yellows: band(a.yellows), greens: band(a.greens),
+          cyans: band(a.cyans), blues: band(a.blues), magentas: band(a.magentas),
+          whites: band(a.whites), neutrals: band(a.neutrals), blacks: band(a.blacks),
+        },
+      };
+    }
     case 'threshold':
       return { type: 'threshold', level: Math.max(1, Math.min(255, Math.round(adj.level ?? 128))) };
     case 'posterize':
@@ -286,12 +350,27 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       };
     }
     case 'photo filter': {
-      const c = (adj as { color?: { r?: number; g?: number; b?: number } }).color;
-      if (!c || c.r === undefined || c.g === undefined || c.b === undefined) return null;
+      // ag-psd gives the filter colour in the document's own model: RGB for
+      // RGB documents, Lab for others. The Lab descriptor stores L in 1/100
+      // units and a/b in 1/100 units too, but the reader divides a/b by 12700
+      // (not 10000) — so the a*/b* pair is recovered by multiplying by 127,
+      // NOT by the usual (a - 0.5) * 255 neutral-centred mapping. Verified
+      // against the raw descriptor bytes of a Warm Filter (75) layer:
+      // L=6719 a=3314 b=7279 -> L*=67.19 a*=33.14 b*=72.79.
+      const c = (adj as { color?: { r?: number; g?: number; b?: number; l?: number; a?: number } & { b?: number } }).color;
+      let rgb: [number, number, number] | null = null;
+      if (c && c.r !== undefined && c.g !== undefined && c.b !== undefined) rgb = [Math.round(c.r), Math.round(c.g), Math.round(c.b)];
+      else if (c && c.l !== undefined && c.a !== undefined && c.b !== undefined) {
+        const [r2, g2, b2] = labD50ToSrgb(c.l * 100, c.a * 127, c.b * 127);
+        rgb = [Math.round(r2 * 255), Math.round(g2 * 255), Math.round(b2 * 255)];
+      }
+      if (!rgb) return null;
+      // density is stored 0..1 (the UI's 0..100 %)
+      const density = adj.density ?? 0.25;
       return {
         type: 'photo-filter',
-        color: [Math.round(c.r), Math.round(c.g), Math.round(c.b)],
-        density: Math.max(0, Math.min(100, adj.density ?? 25)),
+        color: rgb,
+        density: Math.max(0, Math.min(100, density <= 1 ? density * 100 : density)),
         preserveLuminosity: adj.preserveLuminosity,
       };
     }
@@ -314,17 +393,31 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
         return null;
       }
       const stops = (adj.colorStops ?? [])
-        .map((s) => ({ pos: Math.max(0, Math.min(1, s.location)), color: rgbOf(s.color as { r?: number; g?: number; b?: number }) }))
+        .map((s) => ({ pos: Math.max(0, Math.min(1, s.location)), color: rgbOf(s.color as { r?: number; g?: number; b?: number; k?: number }) }))
         .filter((s): s is { pos: number; color: [number, number, number] } => s.color !== null)
         .sort((a, b) => a.pos - b.pos)
         .filter((s, i, arr) => i === 0 || s.pos !== arr[i - 1].pos);
       if (stops.length < 2) return null;
-      return { type: 'gradient-map', stops, reversed: adj.reverse || undefined };
+      // interpolation: Photoshop stores midpoints per stop and a smoothness
+      // 0..1 (its gradient editor's default is 100% = fully splined)
+      const midpoints = (adj.colorStops ?? [])
+        .slice()
+        .sort((a, b) => (a.location ?? 0) - (b.location ?? 0))
+        .slice(0, -1)
+        .map((s) => clamp01((s.midpoint ?? 0.5)));
+      const smoothness = adj.smoothness === undefined ? 0 : clamp01(adj.smoothness);
+      const method = (adj.method as 'classic' | 'perceptual' | 'linear' | 'smooth' | undefined) ?? 'classic';
+      const interpolation = smoothness > 0 || method !== 'classic' || midpoints.some((m) => Math.abs(m - 0.5) > 1e-3)
+        ? { midpoints, smoothness, method }
+        : undefined;
+      return { type: 'gradient-map', stops, reversed: adj.reverse || undefined, ...interpolation };
     }
     default:
       return null; // caller notes the unmapped type
   }
 }
+
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
 /** Flattens an ag-psd tree into compo layers (bottom-to-top flat array with
  *  parentId links). psd layer pixels are canvas-sized with offsets — the
@@ -426,7 +519,7 @@ export function convertPsd(
       // kinds; anything without an equivalent is noted and skipped.
       const adj = (child as { adjustment?: PsdAdjustment }).adjustment;
       if (adj) {
-        const mapped = mapPsdAdjustment(adj, child.name ?? id, report.notes);
+        const mapped = mapPsdAdjustment(adj, child.name ?? id, report.notes, psd.colorMode === 1);
         if (mapped) {
           const layer: Layer = {
             id,
@@ -439,6 +532,9 @@ export function convertPsd(
             parentId: parentId ?? undefined,
           };
           const maskDataUrl = maskOf?.(child) ?? null;
+          const adjBlend = BLEND_MAP[child.blendMode ?? 'normal'];
+          if (adjBlend && adjBlend !== 'normal') layer.blendMode = adjBlend as never;
+          else if (child.blendMode && !adjBlend) report.notes.push(`调整层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
           if (maskDataUrl) {
             layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
             report.masksImported++;

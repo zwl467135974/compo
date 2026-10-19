@@ -38,11 +38,27 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
    自底向上，我们多反转了一次）。修复 + 新增 7 种调整层
    （threshold/posterize/channel-mixer/photo-filter/vibrance 含同面板
    饱和度/brightness-contrast，hue-sat 着色已铺管路）后：
-   **49/258**，智能滤镜 32/35，已过类目 mean≤1。剩余地图：54 个
-   错误 = CMYK/Lab 被 ag-psd 拒读（需要自有通道 reader）；colorize
-   ×3（ag-psd 丢 hue2 根级参数）；rgb32 系统性偏差（浮点解码色调
-   映射待对证 PS 合成图）；effects ×37 保真度；文字 AA 边缘像素
-   （5/56，非 AA 文字通过）；vibrance/明暗对比公式拟合。
+   **49/258**，智能滤镜 32/35，已过类目 mean≤1。第 2–16 轮（同一闸门）
+   推到 **187/258**：文字 54/56（覆盖曲线从语料实测）、Lab 24/24、
+   rgb8 20/22、rgb16 18/19、gray8/16 9/10、cmyk8/16 11/15、智能滤镜
+   27/30。闸门教给我们的（按拉动的幅度排序）：图层栈顺序；调整层的
+   各类精确内核（PS 曲线是自然三次样条；posterize 按等分带切；threshold
+   用 `30R+59G+11B > 100t−50` 判定；色相饱和度先提亮再乘性缩放饱和度；
+   色彩平衡折叠成逐通道 Levels；照片滤镜是单个 D50 线性光矩阵；黑白
+   着色按「颜色」混合模式）；渐变映射由 Rec.601 亮度驱动，插值走
+   Photoshop 自己的规范（classic=sRGB、perceptual=Oklab、smooth=Oklab+
+   缓动表、Smoothness = Catmull-Rom 混合）；CMYK 文档的
+   levels/curves/明暗对比/threshold/色相饱和度/色彩平衡/选择性颜色在
+   **存储通道值**（1 − ink）上求值，逐通道的工具连 K 一起；调整层可以
+   带混合模式（调整后的背景按该模式混回），剪贴蒙版按基图层覆盖度缩放
+   调整强度。顺带发现并本地修补了两个 ag-psd bug（色彩模式白名单；
+   渐变插值枚举解码取错变量）。
+   剩余地图：**effects ×37**（斜面/浮雕/轮廓/缎面/辉光的保真度——最后
+   一个大簇）、rgb32 ×12 + gray32 ×4（32 位文档是线性且不裁剪的，我们
+   的管线是 8 位 sRGB）、cmyk channel-mixer ×2 + photo-filter ×2（导入
+   仍走 ag-psd 的朴素 CMYK→RGB 而非 ICC 配置）、CMYK 上的色相饱和度
+   着色 ×2（PS 会用自己的 profile 再分色）、selective-color ×5（一处
+   权重模型，mean 1.1–1.4）。
 2. **agent 可靠性语义。** 把 control-protocol 的经验移进 MCP/CLI（超时
    幂等：未执行 vs 已执行需查态；inspect 面；截图进环），并继续加码
    我们独有的东西：测量优先（probe/审计/闸门）——agent 被证明胜过

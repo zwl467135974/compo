@@ -10,7 +10,8 @@ import { initializeCanvas, readPsd, type Psd } from 'ag-psd';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { convertPsd, remapTextCoverage, type ConvertedRaster } from '../src/psd.js';
+import { convertPsd, remapTextCoverage, mapPsdAdjustment, type ConvertedRaster } from '../src/psd.js';
+import { toneLut } from '../src/adjustments.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 
@@ -112,7 +113,8 @@ for (const f of selected) {
     // native-bake kinds: adjustments Photoshop evaluates on the document's own
     // channels (clean-room semantics table + corpus-verified exact)
     const nativeKinds = new Set(isCmyk
-      ? ['invert', 'threshold', 'posterize', 'gradient map', 'hue/saturation', 'color balance']
+      ? ['invert', 'threshold', 'posterize', 'gradient map', 'hue/saturation', 'color balance',
+         'levels', 'curves', 'brightness/contrast', 'selective color']
       : ['invert', 'threshold', 'posterize']);
     const needsNative = isLab || isCmyk;
     let nativePlanes: ReturnType<typeof readPsdPlanes> | null = null;
@@ -157,16 +159,21 @@ for (const f of selected) {
       if (nativeKind === 'invert') {
         for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = 1 - pl[i];
       } else if (nativeKind === 'posterize') {
-        const steps = Math.max(2, ((nativeAdj?.levels as number | undefined) ?? 4)) - 1;
-        for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = Math.round(Math.round(pl[i] * steps) / steps * 255) / 255;
+        // Photoshop's band split: ⌊v·levels/256⌋ → band·255/(levels−1)
+        const levels = Math.max(2, ((nativeAdj?.levels as number | undefined) ?? 4));
+        for (const pl of planes) for (let i = 0; i < n; i++) {
+          pl[i] = Math.round(Math.floor(Math.round(pl[i] * 255) * levels / 256) * (255 / (levels - 1))) / 255;
+        }
       } else if (nativeKind === 'threshold') {
         const lvl = (nativeAdj?.level as number | undefined) ?? 128;
         for (let i = 0; i < n; i++) {
           let white: boolean;
           if (isCmyk) {
-            // split on the raw stored bytes' luminosity, integer arithmetic
-            // exactly as the clean-room spec measured (30R+59G+11B > 100t-50)
-            const rr = Math.round(planes[0][i] * 255), gg = Math.round(planes[1][i] * 255), bb = Math.round(planes[2][i] * 255);
+            // split on the luminosity of the screen-ish samples: the stored
+            // values scaled by paper (1 − K), in integer arithmetic exactly as
+            // the clean-room spec measured (30R+59G+11B > 100t−50)
+            const paper = planes[3][i];
+            const rr = Math.round(planes[0][i] * paper * 255), gg = Math.round(planes[1][i] * paper * 255), bb = Math.round(planes[2][i] * paper * 255);
             white = 30 * rr + 59 * gg + 11 * bb > 100 * lvl - 50;
             planes[0][i] = planes[1][i] = planes[2][i] = 1;
             planes[3][i] = white ? 1 : 0;
@@ -177,57 +184,68 @@ for (const f of selected) {
           }
         }
       } else if (nativeKind === 'gradient map' && isCmyk) {
-        // in a CMYK document the gradient's STOPS ARE CMYK INK COLORS
-        // (Photoshop converted them at save time — ag-psd exposes c/m/y/k
-        // 0..255 ink values); interpolate the inks directly, write stored
-        const stops = ((nativeAdj?.colorStops as Array<{ location?: number; color?: { c?: number; m?: number; y?: number; k?: number } }>) ?? [])
-          .map((s2): [number, [number, number, number, number]] => [Math.max(0, Math.min(1, s2.location ?? 0)), [(s2.color?.c ?? 0) / 255, (s2.color?.m ?? 0) / 255, (s2.color?.y ?? 0) / 255, (s2.color?.k ?? 0) / 255]])
-          .sort((a2, b2) => a2[0] - b2[0]);
-        const gmap = (t: number): [number, number, number, number] => {
-          if (t <= stops[0][0]) return stops[0][1];
-          const lastS = stops[stops.length - 1];
-          if (t >= lastS[0]) return lastS[1];
-          let i2 = 0;
-          while (i2 < stops.length - 2 && t > stops[i2 + 1][0]) i2++;
-          const [pa, ca] = stops[i2], [pb, cb] = stops[i2 + 1];
-          const f = (t - pa) / Math.max(pb - pa, 1e-6);
-          return [ca[0] + (cb[0] - ca[0]) * f, ca[1] + (cb[1] - ca[1]) * f, ca[2] + (cb[2] - ca[2]) * f, ca[3] + (cb[3] - ca[3]) * f];
-        };
-        for (let i = 0; i < n; i++) {
-          const t = 0.3 * planes[0][i] + 0.59 * planes[1][i] + 0.11 * planes[2][i];
-          const inks = gmap(t);
-          planes[0][i] = inks[0];
-          planes[1][i] = inks[1];
-          planes[2][i] = inks[2];
-          planes[3][i] = inks[3];
+        // in a CMYK document the gradient's STOPS ARE INK VALUES (Photoshop
+        // converted them at save time — ag-psd exposes c/m/y/k 0..255 in the
+        // same stored-inverted convention as the planes): interpolate the inks
+        // directly with Photoshop's gradient curve (method + smoothness +
+        // midpoints), driven by the Rec.601 luma of the multiplicative
+        // CMYK→RGB (stored·K) — the document's gray channel
+        const raw = ((nativeAdj?.colorStops as Array<{ location?: number; midpoint?: number; color?: { c?: number; m?: number; y?: number; k?: number } }>) ?? []);
+        const inkStops = raw
+          .map(s2 => ({ pos: Math.max(0, Math.min(1, s2.location ?? 0)), ink: [s2.color?.c ?? 0, s2.color?.m ?? 0, s2.color?.y ?? 0, s2.color?.k ?? 0] }))
+          .sort((a2, b2) => a2.pos - b2.pos);
+        const mids = raw.map(s2 => s2.midpoint ?? 0.5).slice(0, -1);
+        const { sampleGradient } = await import('../src/adjustments.js');
+        const levels = depth === 8 ? 256 : 4096;
+        const lut: number[][] = [];
+        for (let v = 0; v < levels; v++) {
+          const t = v / (levels - 1);
+          lut.push([0, 1, 2, 3].map(ch => sampleGradient(
+            inkStops.map(s2 => ({ pos: s2.pos, color: [s2.ink[ch], s2.ink[ch], s2.ink[ch]] as [number, number, number] })),
+            t, { midpoints: mids, smoothness: (nativeAdj?.smoothness as number | undefined) ?? 0, method: (nativeAdj?.method as 'classic' | undefined) ?? 'classic' },
+          )[0]));
         }
-      } else if ((nativeKind === 'hue/saturation' || nativeKind === 'color balance') && isCmyk) {
-        // the clean-room trick: pseudo-RGB = the inverted inks, run the normal
-        // RGB kernel on it, invert back; K untouched
+        for (let i = 0; i < n; i++) {
+          const c = planes[0][i], m2 = planes[1][i], y2 = planes[2][i], k2 = planes[3][i];
+          const gray = 255 * (0.299 * c * k2 + 0.587 * m2 * k2 + 0.114 * y2 * k2);
+          const v = Math.max(0, Math.min(levels - 1, Math.round((gray / 255) * (levels - 1))));
+          const out = lut[v];
+          planes[0][i] = out[0] / 255;
+          planes[1][i] = out[1] / 255;
+          planes[2][i] = out[2] / 255;
+          planes[3][i] = out[3] / 255;
+        }
+      } else if ((nativeKind === 'levels' || nativeKind === 'curves' || nativeKind === 'brightness/contrast') && isCmyk) {
+        // Levels / Curves / Brightness-Contrast on a CMYK document run on the
+        // STORED channel values (1 − ink) — the same 256-entry tone table our
+        // RGB kernel builds, read on the stored byte. BC curves all four inks
+        // (K included); levels/curves do too (corpus: ink mean 0.05 / 0.2)
+        const mapped = mapPsdAdjustment(nativeAdj as never, 'native', []);
+        const lut = mapped ? toneLut(mapped) : null;
+        if (lut) {
+          for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = lut[Math.round(pl[i] * 255)] / 255;
+        }
+      } else if ((nativeKind === 'hue/saturation' || nativeKind === 'color balance' || nativeKind === 'selective color') && isCmyk) {
+        // Photoshop runs Hue/Saturation on a CMYK document's STORED channel
+        // values (1 − ink) — paper (stored 255) with Lightness −10 goes to
+        // 230, which only the stored-value reading explains (corpus-exact)
         const pseudo = new Uint8ClampedArray(n * 4);
         for (let i = 0; i < n; i++) {
-          pseudo[i*4] = (1 - planes[0][i]) * 255;
-          pseudo[i*4+1] = (1 - planes[1][i]) * 255;
-          pseudo[i*4+2] = (1 - planes[2][i]) * 255;
+          pseudo[i*4] = planes[0][i] * 255;
+          pseudo[i*4+1] = planes[1][i] * 255;
+          pseudo[i*4+2] = planes[2][i] * 255;
           pseudo[i*4+3] = 255;
         }
-        if (nativeKind === 'hue/saturation') {
-          const m = (nativeAdj?.master ?? {}) as { hue?: number; saturation?: number; lightness?: number };
-          const { applyAdjustment } = await import('../src/adjustments.js');
-          applyAdjustment(pseudo, { type: 'hue-saturation', hue: m.hue ?? 0, saturation: m.saturation ?? 0, lightness: m.lightness ?? 0 }, 1);
-        } else {
-          const band = (v: unknown): [number, number, number] => [(v as { cyanRed?: number })?.cyanRed ?? 0, (v as { magentaGreen?: number })?.magentaGreen ?? 0, (v as { yellowBlue?: number })?.yellowBlue ?? 0];
-          const { applyAdjustment } = await import('../src/adjustments.js');
-          applyAdjustment(pseudo, {
-            type: 'color-balance',
-            shadow: band(nativeAdj?.shadows), mid: band(nativeAdj?.midtones), highlight: band(nativeAdj?.highlights),
-            preserveLuminosity: (nativeAdj?.preserveLuminosity as boolean | undefined) ?? false,
-          }, 1);
-        }
+        // mapPsdAdjustment knows where ag-psd parks Colorize (master.a = 256,
+        // params in b/c/d) — reading hue/saturation/lightness directly would
+        // turn Colorize into a no-op
+        const mapped = mapPsdAdjustment(nativeAdj as never, 'native', []);
+        const { applyAdjustment } = await import('../src/adjustments.js');
+        if (mapped) applyAdjustment(pseudo, mapped, 1);
         for (let i = 0; i < n; i++) {
-          planes[0][i] = 1 - pseudo[i*4] / 255;
-          planes[1][i] = 1 - pseudo[i*4+1] / 255;
-          planes[2][i] = 1 - pseudo[i*4+2] / 255;
+          planes[0][i] = pseudo[i*4] / 255;
+          planes[1][i] = pseudo[i*4+1] / 255;
+          planes[2][i] = pseudo[i*4+2] / 255;
         }
       }
       const cv = planesToCanvas(planes, mode, p.width, p.height);

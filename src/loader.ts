@@ -369,6 +369,22 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'selective-color': {
+      if (typeof a.relative !== 'boolean') issues.push(`${label}: selective-color.relative must be boolean`);
+      const r = a.ranges as Record<string, unknown> | undefined;
+      const keys = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas', 'whites', 'neutrals', 'blacks'] as const;
+      if (!r || typeof r !== 'object') {
+        issues.push(`${label}: selective-color.ranges must be an object`);
+        break;
+      }
+      for (const k of keys) {
+        const v = r[k];
+        if (!Array.isArray(v) || v.length !== 4 || !v.every((n) => isFiniteNumber(n) && n >= -100 && n <= 100)) {
+          issues.push(`${label}: selective-color.ranges.${k} must be [c, m, y, k] in [-100, 100]`);
+        }
+      }
+      break;
+    }
     case 'vibrance': {
       if (!isFiniteNumber(a.vibrance) || Math.abs(a.vibrance as number) > 100) {
         issues.push(`${label}: vibrance.vibrance must be in [-100, 100]`);
@@ -510,8 +526,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       if (layer.blendMode !== undefined) {
         if (!BLEND_MODES.includes(layer.blendMode as never))
           issues.push(`${label}: blendMode must be one of ${BLEND_MODES.join(', ')} (found ${String(layer.blendMode)})`);
-        if (layer.kind === 'adjustment' && layer.blendMode !== 'normal')
-          issues.push(`${label}: adjustment layers only support blendMode "normal"`);
+        // adjustment layers take any blend mode: PS blends the ADJUSTED
+        // backdrop back through the mode (compose's blended-adjustment path)
       }
       const t = layer.transform as Record<string, unknown> | undefined;
       if (t !== undefined) {

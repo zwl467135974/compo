@@ -90,17 +90,18 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 |------|------|------|
 | `exposure` | `exposure`（档） | −10..10 |
 | `levels` | `inBlack`, `inWhite`, `gamma`, `outBlack`, `outWhite` | 0..254 / 1..255 / 0.01..10 / 0..255 / 0..255 |
-| `curves` | `points: [{x,y}]` | 2..32 个点，x/y 0..255，按 x 分段线性 |
+| `curves` | `points: [{x,y}]`，`channels?: {red?, green?, blue?}`（各为点列表） | 2..32 个点，x/y 0..255；穿过控制点的自然三次样条（Photoshop 的曲线）；逐通道曲线先跑，合成曲线在其上 |
 | `hue-saturation` | `hue`, `saturation`, `lightness`, `colorize?` | ±180° / ±100 / ±100（HSL）；`colorize` 时色相/饱和度为绝对值（PS 着色） |
 | `threshold` | `level` | 1..255；PS 灰度亮度低于阈值→黑，≥阈值→白 |
 | `posterize` | `levels` | 2..255 每通道色阶数 |
 | `channel-mixer` | `monochrome?`,`red?`/`green?`/`blue?`/`gray?`（各为 `{red, green, blue, const}`） | 百分比权重 −200..200；缺省的行原样直通 |
-| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100；亮度归一化的滤镜缩放 |
+| `photo-filter` | `color` [r,g,b], `density`, `preserveLuminosity?` | 0..100；单个线性光 D50 矩阵，`preserveLuminosity` 时按亮度归一 |
+| `selective-color` | `relative`、`ranges: {reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks}`（各为 `[c, m, y, k]` 百分比） | −100..100；`relative` 按已有墨量缩放改动，否则按剩余空间缩放 |
 | `vibrance` | `vibrance`, `saturation?` | −100..100；低饱和像素提升最多；`saturation` 是 PS 同面板的饱和度滑块，先行生效 |
 | `brightness-contrast` | `brightness`, `contrast`, `legacy?` | −255..255 / −100..100；`legacy` 用经典 259 斜率公式 |
 | `invert` | — | — |
 | `gradient-map` | `stops`（`pos` 0..1 升序，`color` [r,g,b]）、`reversed?` | 1..32 个色标 |
-| `black-white` | `red`, `green`, `blue` | 权重 0..2 |
+| `black-white` | `red`、`green`、`blue`（旧三带）或 `reds`、`yellows`、`greens`、`cyans`、`blues`、`magentas`（PS 六带，百分比），`tintColor?` [r,g,b] | 权重 0..2 / 0..300 %；着色按「颜色」混合模式混合（色调取 tint 的、明度取灰阶的） |
 | `color-balance` | `shadow`, `mid`, `highlight`（各 [c-r, m-g, y-b]）、`preserveLuminosity?` | −100..100 |
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
