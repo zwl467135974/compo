@@ -5,6 +5,10 @@
  * that did not map 1:1 — the report is part of the contract.
  */
 import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type AdjustmentLayer as PsdAdjustment } from 'ag-psd';
+// deep import is deliberate: the allowlist lives on the reader module and the
+// root package re-exports only a subset of it. No "exports" map on ag-psd, so
+// Node and vite both resolve this to the SAME module instance the root uses.
+import { supportedColorModes as agColorModes } from 'ag-psd/dist/psdReader.js';
 import type { Adjustment, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 
@@ -127,10 +131,20 @@ export function parsePsd(buffer: ArrayBuffer | Uint8Array): Psd {
   });
 }
 
-/** Composite-only read for very large documents: skip every layer's pixels
- *  and keep the flattened composite — one canvas instead of dozens. */
+/** Flattened composite read (oracle side + no-layer-section files): skip
+ *  every layer's pixels and keep the flattened composite — one canvas
+ *  instead of dozens. */
 export function parsePsdFlattened(buffer: ArrayBuffer | Uint8Array): Psd {
   return readPsd(buffer, { skipLayerImageData: true, skipThumbnail: true, skipLinkedFilesData: true });
+}
+
+/** ag-psd hard-rejects CMYK/Multichannel/Lab at the header via its exported
+ *  allowlist, but its channel decode + cmyk/lab→rgb conversion actually
+ *  handle them (verified on the photocraft-corpus CMYK/Lab files). Widen the
+ *  list once at module load — the conversion is naive vs Photoshop's profile
+ *  pipeline, which the oracle gate measures separately. */
+for (const mode of [4, 7, 9] as const) {
+  if (!(agColorModes as number[]).includes(mode)) (agColorModes as number[]).push(mode);
 }
 
 /** Maps an ag-psd adjustment (levl/curv/hue2/… descriptors) onto the compo
