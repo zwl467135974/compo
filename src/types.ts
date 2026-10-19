@@ -154,7 +154,7 @@ export interface LayerEffects {
 }
 
 export type Adjustment =
-  | { type: 'exposure'; exposure: number } // stops, -10..10
+  | { type: 'exposure'; exposure: number; offset?: number; gamma?: number } // stops -10..10; offset/gamma as PS's Exposure sliders
   | {
       type: 'levels';
       inBlack: number; // 0..254
@@ -186,7 +186,7 @@ export type Adjustment =
   | { type: 'brightness-contrast'; brightness: number; contrast: number; legacy?: boolean } // -150..150, -50..100
   | { type: 'invert' }
   | { type: 'gradient-map'; stops: Array<{ pos: number; color: [number, number, number] }>; reversed?: boolean } // pos 0..1 ascending
-  | { type: 'black-white'; red: number; green: number; blue: number } // channel weights 0..2
+  | { type: 'black-white'; red: number; green: number; blue: number; tintColor?: [number, number, number] } // channel weights 0..2; tintColor = PS 调色 (uniform luma shift at the tint's hue)
   | {
       type: 'color-balance';
       shadow: [number, number, number]; // cyan-red, magenta-green, yellow-blue, -100..100

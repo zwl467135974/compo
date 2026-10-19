@@ -76,6 +76,10 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
     case 'exposure':
       if (!isFiniteNumber(a.exposure) || Math.abs(a.exposure as number) > 10)
         issues.push(`${label}: exposure.exposure must be a finite number in [-10, 10]`);
+      if (a.offset !== undefined && (!isFiniteNumber(a.offset) || Math.abs(a.offset as number) > 0.5))
+        issues.push(`${label}: exposure.offset must be in [-0.5, 0.5]`);
+      if (a.gamma !== undefined && (!isFiniteNumber(a.gamma) || (a.gamma as number) < 0.1 || (a.gamma as number) > 9.99))
+        issues.push(`${label}: exposure.gamma must be in [0.1, 9.99]`);
       break;
     case 'levels': {
       const { inBlack, inWhite, gamma, outBlack, outWhite } = a;
@@ -145,6 +149,10 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
         if (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 2) {
           issues.push(`${label}: black-white.${k} must be in [0, 2]`);
         }
+      }
+      if (a.tintColor !== undefined) {
+        const t = a.tintColor;
+        if (!Array.isArray(t) || t.length !== 3 || !t.every((v) => isFiniteNumber(v) && v >= 0 && v <= 255)) { issues.push(`${label}: black-white.tintColor must be [r, g, b] in [0, 255]`); }
       }
       break;
     }

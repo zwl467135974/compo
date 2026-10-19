@@ -183,10 +183,14 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       return { type: 'curves', points: deduped.slice(0, 32) };
     }
     case 'exposure': {
-      if (adj.offset || (adj.gamma && adj.gamma !== 1)) {
-        notes.push(`调整层 "${name}"：曝光的偏移/灰度系数未导入（仅曝光档位）`);
-      }
-      return { type: 'exposure', exposure: Math.max(-10, Math.min(10, adj.exposure ?? 0)) };
+      const offset = (adj as { offset?: number }).offset;
+      const gamma = (adj as { gamma?: number }).gamma;
+      return {
+        type: 'exposure',
+        exposure: Math.max(-10, Math.min(10, adj.exposure ?? 0)),
+        offset: offset ? Math.max(-0.5, Math.min(0.5, offset)) : undefined,
+        gamma: gamma && gamma !== 1 ? Math.max(0.1, Math.min(9.99, gamma)) : undefined,
+      };
     }
     case 'invert':
       return { type: 'invert' };
@@ -229,8 +233,8 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       };
     }
     case 'black & white': {
-      if ((adj.yellows ?? 0) || (adj.cyans ?? 0) || (adj.magentas ?? 0) || adj.useTint) {
-        notes.push(`调整层 "${name}"：黑白调整的副色（黄/青/洋红）与色调未导入`);
+      if ((adj.yellows ?? 0) || (adj.cyans ?? 0) || (adj.magentas ?? 0)) {
+        notes.push(`调整层 "${name}"：黑白调整的副色权重（黄/青/洋红）并入 RGB 权重`);
       }
       // PS 的百分数权重归一化为和 1（compo 的黑白是加权和；PS 默认
       // reds 40/greens 60/blues 20 ≈ 0.33/0.5/0.17，接近亮度权重）
@@ -239,7 +243,11 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
       const blues = adj.blues ?? 20;
       const sum = reds + greens + blues;
       const [r, g, b] = sum > 0 ? [reds / sum, greens / sum, blues / sum] : [0.3, 0.59, 0.11];
-      return { type: 'black-white', red: r, green: g, blue: b };
+      const tint = adj.useTint ? (adj as { tintColor?: { r?: number; g?: number; b?: number } }).tintColor : undefined;
+      return {
+        type: 'black-white', red: r, green: g, blue: b,
+        tintColor: tint && tint.r !== undefined ? [Math.round(tint.r), Math.round(tint.g ?? 0), Math.round(tint.b ?? 0)] : undefined,
+      };
     }
     case 'threshold':
       return { type: 'threshold', level: Math.max(1, Math.min(255, Math.round(adj.level ?? 128))) };
@@ -275,7 +283,7 @@ function mapPsdAdjustment(adj: PsdAdjustment, name: string, notes: string[]): Ad
         type: 'brightness-contrast',
         brightness: Math.max(-255, Math.min(255, Math.round(adj.brightness ?? 0))),
         contrast: Math.max(-100, Math.min(100, Math.round(adj.contrast ?? 0))),
-        legacy: ((adj as { legacy?: boolean }).legacy) || undefined,
+        legacy: ((adj as { useLegacy?: boolean }).useLegacy) || undefined,
       };
     case 'gradient map': {
       if (adj.gradientType === 'noise') {

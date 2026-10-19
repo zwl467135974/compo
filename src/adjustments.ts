@@ -169,8 +169,23 @@ function buildLut(adj: Adjustment): Uint8ClampedArray | null {
   const lut = new Uint8ClampedArray(256);
   switch (adj.type) {
     case 'exposure': {
-      const k = Math.pow(2, adj.exposure);
-      for (let i = 0; i < 256; i++) lut[i] = i * k;
+      // PS's Exposure linearizes through a pure 2.2 power (not the sRGB
+      // piecewise — corpus-verified), applies stops/offset/gamma in linear,
+      // re-encodes. No offset/gamma = the plain multiplicative LUT.
+      const off = (adj as { offset?: number }).offset;
+      const gam = (adj as { gamma?: number }).gamma;
+      if (off === undefined && gam === undefined) {
+        const k = Math.pow(2, adj.exposure);
+        for (let i = 0; i < 256; i++) lut[i] = i * k;
+        return lut;
+      }
+      const m = Math.pow(2, adj.exposure);
+      const o = off ?? 0;
+      const g = gam && gam !== 1 ? 1 / gam : 1;
+      for (let i = 0; i < 256; i++) {
+        const lin = Math.pow(i / 255, 2.2) * m + o;
+        lut[i] = Math.max(0, Math.min(255, Math.pow(Math.max(0, lin), g * (1 / 2.2)) * 255));
+      }
       return lut;
     }
     case 'levels': {
@@ -455,26 +470,34 @@ export function applyAdjustment(
     return;
   }
   if (adj.type === 'photo-filter') {
-    // the filter color scales each channel by its luminance-normalized value,
-    // weighted by density; Preserve Luminosity re-balances the result
-    const [fr, fg, fb] = adj.color;
-    const lum = Math.max(0.299 * fr + 0.587 * fg + 0.114 * fb, 1e-3);
-    const t = adj.density / 100;
-    const wr = 1 + ((fr / lum) - 1) * t;
-    const wg = 1 + ((fg / lum) - 1) * t;
-    const wb = 1 + ((fb / lum) - 1) * t;
+    // PS's Photo Filter scales channels in XYZ(D50): s_i = 1-d + d·xyz(c)_i/D50_i
+    // (port of the clean-room spec; preserve-luminosity re-balances luma for
+    // tone-encoded docs)
+    const M1 = [[0.4360, 0.3851, 0.1431], [0.2225, 0.7169, 0.0606], [0.0139, 0.0971, 0.7141]];
+    const M2 = [[3.1343, -1.6172, -0.4907], [-0.9788, 1.9160, 0.0334], [0.0720, -0.2290, 1.4057]];
+    const D50 = [0.9642, 1.0, 0.8249];
+    const lin = (v: number) => { const t = v / 255; return t <= 0.04045 ? t / 12.92 : Math.pow((t + 0.055) / 1.055, 2.4); };
+    const enc = (v: number) => { const t = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; return Math.max(0, Math.min(255, t * 255)); };
+    const d = Math.max(0, Math.min(1, adj.density / 100));
+    const xyzc = [0, 1, 2].map(i => M1[i][0] * lin(adj.color[0]) + M1[i][1] * lin(adj.color[1]) + M1[i][2] * lin(adj.color[2]));
+    const sv = [0, 1, 2].map(i => 1 - d + (d * xyzc[i]) / D50[i]);
+    const m = [[0, 1, 2].map(r => [0, 1, 2].map(c => [0, 1, 2].reduce((sum, k) => sum + M2[r][k] * sv[k] * M1[k][c], 0)))][0];
     for (let i = 0; i < data.length; i += 4) {
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      let r2 = r * wr, g2 = g * wg, b2 = b * wb;
+      const l0 = lin(data[i]), l1 = lin(data[i + 1]), l2 = lin(data[i + 2]);
+      let r2 = m[0][0] * l0 + m[0][1] * l1 + m[0][2] * l2;
+      let g2 = m[1][0] * l0 + m[1][1] * l1 + m[1][2] * l2;
+      let b2 = m[2][0] * l0 + m[2][1] * l1 + m[2][2] * l2;
       if (adj.preserveLuminosity !== false) {
-        const l0 = 0.299 * r + 0.587 * g + 0.114 * b;
-        const l1 = 0.299 * r2 + 0.587 * g2 + 0.114 * b2;
-        const k = l1 > 0 ? l0 / l1 : 1;
-        r2 *= k; g2 *= k; b2 *= k;
+        const lumIn = 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
+        const pr = enc(r2), pg = enc(g2), pb = enc(b2);
+        const lumOut = 0.3 * pr + 0.59 * pg + 0.11 * pb;
+        const k2 = lumOut > 0 ? lumIn / lumOut : 1;
+        r2 = lin(pr * k2); g2 = lin(pg * k2); b2 = lin(pb * k2);
       }
-      data[i] += (clamp(r2, 0, 255) - r) * strength;
-      data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
-      data[i + 2] += (clamp(b2, 0, 255) - b) * strength;
+      const R = enc(r2), G = enc(g2), B = enc(b2);
+      data[i] += (R - data[i]) * strength;
+      data[i + 1] += (G - data[i + 1]) * strength;
+      data[i + 2] += (B - data[i + 2]) * strength;
     }
     return;
   }
@@ -500,28 +523,61 @@ export function applyAdjustment(
   if (adj.type === 'brightness-contrast') {
     const b = adj.brightness, c = adj.contrast;
     const lut = new Uint8ClampedArray(256);
-    if (adj.legacy) {
-      // classic formulas: additive brightness, the 259-factor contrast slope
-      for (let i = 0; i < 256; i++) {
-        const v = i + b;
-        const cc = c * 2.55;
-        const f = (259 * (cc + 255)) / (255 * (259 - cc));
-        lut[i] = clamp(f * (v - 128) + 128, 0, 255);
+    const at = (i: number): number => {
+      const v = i / 255;
+      if (adj.legacy) {
+        // legacy (Photoshop-measured, port of the clean-room spec): contrast
+        // scales around 128/255; brightness applies BEFORE contrast when
+        // contrast >= 0 and AFTER when < 0
+        const bv = b / 255;
+        const cc = Math.max(-100, Math.min(99, c));
+        const k = cc >= 0 ? 1 / (1 - cc / 100) : 1 + cc / 100;
+        const [pre, post] = cc >= 0 ? [bv, 0] : [0, bv];
+        const PIVOT = 128 / 255;
+        return Math.max(0, Math.min(1, (v + pre - PIVOT) * k + PIVOT + post));
       }
-    } else {
-      // modern: brightness peaks mid-tone (zero at the ends), contrast is a
-      // tan-slope around mid-gray — PS's exact spline is unpublished; the
-      // oracle corpus quantifies the residual
-      const bn = b / 150;
-      const cn = c / 100;
-      for (let i = 0; i < 256; i++) {
-        const x = i / 255;
-        const v = x + bn * (x * (1 - x) * 2);
-        const slope = Math.tan((Math.PI / 4) * (1 + cn * 0.99));
-        const y = (v - 0.5) * slope + 0.5;
-        lut[i] = clamp(y * 255, 0, 255);
+      // modern (CS3+): brightness curve (knee at 126/255, power s, roll-off
+      // to 1 with slope e; negative brightness = the inverse), then a
+      // mirrored cubic-Hermite contrast with slopes 1∓k around 0.5
+      let x = v;
+      if (b !== 0) {
+        const ab = Math.abs(b);
+        const s = Math.pow(1.375, ab / 50);
+        const e = 1 / (1 + 0.084 * ab);
+        const knee = 126 / 255;
+        const x0 = Math.min(knee / s, 1);
+        const raised = (t: number): number => {
+          if (t <= x0) return Math.min(knee, s * t);
+          const h = Math.max(1 - x0, 1e-6);
+          const tt = Math.max(0, Math.min(1, (t - x0) / h));
+          const t2 = tt * tt, t3 = t2 * tt;
+          return (2 * t3 - 3 * t2 + 1) * knee + (t3 - 2 * t2 + tt) * h * s + (-2 * t3 + 3 * t2) + (t3 - t2) * h * e;
+        };
+        if (b > 0) {
+          x = raised(v);
+        } else {
+          // inverse by bisection (the curve is monotone on [0,1])
+          let lo = 0, hi = 1;
+          for (let it = 0; it < 32; it++) {
+            const mid = (lo + hi) / 2;
+            if (raised(mid) < v) lo = mid; else hi = mid;
+          }
+          x = (lo + hi) / 2;
+        }
       }
-    }
+      if (c !== 0) {
+        const k = c / 128;
+        const end = 1 - k, mid = 1 + k;
+        const half = (t: number): number => {
+          const t2 = t * t, t3 = t2 * t;
+          return end * 0.5 * (t3 - 2 * t2 + t) + (-2 * t3 + 3 * t2) * 0.5 + mid * 0.5 * (t3 - t2);
+        };
+        const y = x <= 0.5 ? half(x / 0.5) : 1 - half((1 - x) / 0.5);
+        x = Math.max(0, Math.min(1, y));
+      }
+      return x;
+    };
+    for (let i = 0; i < 256; i++) lut[i] = Math.round(at(i) * 255);
     for (let i = 0; i < data.length; i += 4) {
       const r = lut[data[i]], g = lut[data[i + 1]], b2 = lut[data[i + 2]];
       data[i] += (r - data[i]) * strength;
@@ -565,11 +621,22 @@ export function applyAdjustment(
   }
   if (adj.type === 'black-white') {
     const kr = adj.red, kg = adj.green, kb = adj.blue;
+    const tint = (adj as { tintColor?: [number, number, number] }).tintColor;
     for (let i = 0; i < data.length; i += 4) {
       const gray = clamp(data[i] * kr + data[i + 1] * kg + data[i + 2] * kb, 0, 255);
-      data[i] += (gray - data[i]) * strength;
-      data[i + 1] += (gray - data[i + 1]) * strength;
-      data[i + 2] += (gray - data[i + 2]) * strength;
+      let r2 = gray, g2 = gray, b2 = gray;
+      if (tint) {
+        // corpus-fit: the tint shifts the WHOLE gray uniformly — the hue is
+        // exactly the tint's, out_c = tint_c + (gray - luma601(tint))
+        const lumaTint = 0.299 * tint[0] + 0.587 * tint[1] + 0.114 * tint[2];
+        const delta = gray - lumaTint;
+        r2 = clamp(tint[0] + delta, 0, 255);
+        g2 = clamp(tint[1] + delta, 0, 255);
+        b2 = clamp(tint[2] + delta, 0, 255);
+      }
+      data[i] += (r2 - data[i]) * strength;
+      data[i + 1] += (g2 - data[i + 1]) * strength;
+      data[i + 2] += (b2 - data[i + 2]) * strength;
     }
     return;
   }
