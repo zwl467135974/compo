@@ -1,0 +1,365 @@
+/**
+ * Low-level PSD plane reader for the color modes ag-psd cannot decode:
+ * Lab (its layer path stuffs L/a/b into RGB unconverted) and 16-bit CMYK
+ * (throws). Walks the PSD sections directly (the psb.ts pattern at PSD
+ * widths), decodes raw/RLE channel planes at 8/16/32-bit, and converts:
+ * Lab → sRGB (D50 white, Bradford chromatic adaptation — the standard
+ * Photoshop round-trip), CMYK → the same naive formula ag-psd uses so the
+ * two readers agree byte-for-byte on 8-bit CMYK.
+ */
+
+export interface Planes {
+  width: number;
+  height: number;
+  depth: 8 | 16 | 32;
+  mode: number; // PSD color mode: 1 gray, 3 rgb, 4 cmyk, 9 lab
+  /** composite planes in file order, 0..1 normalized per channel */
+  composite: Float32Array[];
+  layerRecords: Array<{
+    name: string;
+    top: number; left: number; bottom: number; right: number;
+    opacity: number; hidden: boolean; blend: string;
+    planes: Float32Array[]; // normalized color channel data in the layer rect
+    alpha: Float32Array | null; // transparency plane (channel -1), null = opaque
+    mask: Float32Array | null; // normalized user mask in the mask rect
+    maskRect: { top: number; left: number; bottom: number; right: number } | null;
+  }>;
+}
+
+class R {
+  view: DataView;
+  off = 0;
+  le = false;
+  constructor(public buf: Uint8Array) { this.view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength); }
+  u8(): number { return this.view.getUint8(this.off++); }
+  i8(): number { return this.view.getInt8(this.off++); }
+  u16(): number { const v = this.view.getUint16(this.off, this.le); this.off += 2; return v; }
+  i16(): number { const v = this.view.getInt16(this.off, this.le); this.off += 2; return v; }
+  u32(): number { const v = this.view.getUint32(this.off, this.le); this.off += 4; return v; }
+  i32(): number { const v = this.view.getInt32(this.off, this.le); this.off += 4; return v; }
+  i64(): number { const v = this.view.getBigInt64(this.off, this.le); this.off += 8; return Number(v); }
+  ascii(n: number): string { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(this.u8()); return s; }
+  skip(n: number): void { this.off += n; }
+}
+
+/** PackBits row: literal/repeat units are BYTES (a 16/32-bit sample can be
+ *  split across pack runs) — decode to bytes, regroup into samples after. */
+function decodeRleRowBytes(r: R, w: number, h: number, depth: 8 | 16 | 32, rowBytes: number): Uint8Array {
+  void w; void h;
+  const out = new Uint8Array(rowBytes);
+  let o = 0;
+  while (o < rowBytes) {
+    const n = r.i8();
+    if (n >= 0) {
+      const cnt = Math.min(n + 1, rowBytes - o);
+      for (let i = 0; i < cnt; i++) out[o++] = r.u8();
+    } else if (n > -128) {
+      const cnt = Math.min(1 - n, rowBytes - o);
+      const v = r.u8();
+      for (let i = 0; i < cnt; i++) out[o++] = v;
+    }
+  }
+  return out;
+}
+function bytesToPlane(bytes: Uint8Array, depth: 8 | 16 | 32): Float32Array {
+  const n = depth === 8 ? bytes.length : depth === 16 ? bytes.length >> 1 : bytes.length >> 2;
+  const out = new Float32Array(n);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let i = 0; i < n; i++) {
+    out[i] = depth === 8 ? bytes[i] / 255 : depth === 16 ? dv.getUint16(i * 2) / 65535 : dv.getFloat32(i * 4);
+  }
+  return out;
+}
+
+/** Layer channel data: each channel's RLE block carries its OWN count table. */
+function decodeRlePlane(r: R, w: number, h: number, depth: 8 | 16 | 32): Float32Array {
+  const bytesPer = depth === 8 ? 1 : depth === 16 ? 2 : 4;
+  const rowBytes = w * bytesPer;
+  const counts = new Array(h);
+  for (let i = 0; i < h; i++) counts[i] = r.u16();
+  const all = new Uint8Array(rowBytes * h);
+  for (let y = 0; y < h; y++) {
+    const save = r.off;
+    const row = decodeRleRowBytes(r, w, h, depth, rowBytes);
+    all.set(row, y * rowBytes);
+    r.off = save + counts[y];
+  }
+  return bytesToPlane(all, depth);
+}
+function decodeRawPlane(r: R, w: number, h: number, depth: 8 | 16 | 32): Float32Array {
+  const bytesPer = depth === 8 ? 1 : depth === 16 ? 2 : 4;
+  const all = new Uint8Array(w * h * bytesPer);
+  for (let i = 0; i < all.length; i++) all[i] = r.u8();
+  return bytesToPlane(all, depth);
+}
+export function decodeChannelPlane(bytes: Uint8Array, compression: number, w: number, h: number, depth: 8 | 16 | 32): Float32Array {
+  const r = new R(bytes);
+  return compression === 1 ? decodeRlePlane(r, w, h, depth) : decodeRawPlane(r, w, h, depth);
+}
+
+/** Composite RLE: ONE shared count table (nCh×h entries) precedes all
+ *  channels' packed rows — decode the whole section at once. */
+function decodeRleComposite(r: R, w: number, h: number, nCh: number, depth: 8 | 16 | 32): Float32Array[] {
+  const bytesPer = depth === 8 ? 1 : depth === 16 ? 2 : 4;
+  const rowBytes = w * bytesPer;
+  const counts = new Array(nCh * h);
+  for (let i = 0; i < nCh * h; i++) counts[i] = r.u16();
+  const out: Float32Array[] = [];
+  for (let c = 0; c < nCh; c++) {
+    const all = new Uint8Array(rowBytes * h);
+    for (let y = 0; y < h; y++) {
+      const save = r.off;
+      const row = decodeRleRowBytes(r, w, h, depth, rowBytes);
+      all.set(row, y * rowBytes);
+      r.off = save + counts[c * h + y];
+    }
+    out.push(bytesToPlane(all, depth));
+  }
+  return out;
+}
+
+/** ZIP-compressed channel data needs an inflate. Node callers inject
+ *  zlib.inflateSync; the browser wires fflate when it adopts this reader. */
+let inflateFn: ((b: Uint8Array) => Uint8Array) | null = null;
+export function setPsdInflate(fn: ((b: Uint8Array) => Uint8Array) | null): void { inflateFn = fn; }
+
+/** Undo PSD's ZIP-with-prediction (PNG-style per-row filters, bpp-wide). */
+function unpredict(bytes: Uint8Array, w: number, h: number, bpp: number): Uint8Array {
+  const rowBytes = w * bpp;
+  const out = new Uint8Array(bytes.length);
+  for (let y = 0; y < h; y++) {
+    const f = bytes[y * (rowBytes + 1)];
+    const src = y * (rowBytes + 1) + 1;
+    const dst = y * rowBytes;
+    const prior = (y > 0 ? dst - rowBytes : -1);
+    for (let x = 0; x < rowBytes; x++) {
+      const raw = bytes[src + x];
+      const a = x >= bpp ? out[dst + x - bpp] : 0;
+      const b = prior >= 0 ? out[prior + x] : 0;
+      const c = x >= bpp && prior >= 0 ? out[prior + x - bpp] : 0;
+      let v = raw;
+      if (f === 1) v = raw + a;
+      else if (f === 2) v = raw + b;
+      else if (f === 3) v = raw + ((a + b) >> 1);
+      else if (f === 4) {
+        const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+        v = raw + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+      }
+      out[dst + x] = v;
+    }
+  }
+  return out;
+}
+
+function decodeZipPlane(r: R, len: number, w: number, h: number, depth: 8 | 16 | 32, predicted: boolean): Float32Array {
+  const zlen = len - 2;
+  const zbuf = new Uint8Array(zlen);
+  for (let i = 0; i < zlen; i++) zbuf[i] = r.u8();
+  if (!inflateFn) throw new Error('ZIP-compressed PSD channel data needs an inflate (setPsdInflate)');
+  let raw = inflateFn(zbuf);
+  const bpp = depth === 8 ? 1 : depth === 16 ? 2 : 4;
+  if (predicted) raw = unpredict(raw, w, h, bpp);
+  return bytesToPlane(raw, depth);
+}
+
+/** Layer info section: count, records, then channel data in record order.
+ *  Shared by the main section and nested-Lr16 content. */
+function parseLayerInfo(r: R, end: number, depth: 8 | 16 | 32, mode: number, layerRecords: Planes['layerRecords']): void {
+  if (r.off >= end - 2) return;
+  const layerCount = r.i16();
+  const count = Math.abs(layerCount);
+  interface RawRec { rec: Planes['layerRecords'][number]; chans: Array<{ id: number; len: number }>; lsct: number }
+  const raws: RawRec[] = [];
+  for (let i = 0; i < count && r.off < end; i++) {
+    const top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
+    const nch = r.u16();
+    const chans: Array<{ id: number; len: number }> = [];
+    for (let c = 0; c < nch; c++) chans.push({ id: r.i16(), len: r.u32() });
+    r.ascii(4); // signature
+    const blend = r.ascii(4).trim();
+    const opacity = r.u8() / 255;
+    r.u8(); r.u8(); // clipping, flags
+    r.u8(); // filler
+    const extraLen = r.u32();
+    const extraEnd = r.off + extraLen;
+    let maskRect: Planes['layerRecords'][number]['maskRect'] = null;
+    const maskLen = r.u32();
+    if (maskLen > 0) {
+      const mt = r.i32(), ml = r.i32(), mb = r.i32(), mr = r.i32();
+      maskRect = { top: mt, left: ml, bottom: mb, right: mr };
+      r.skip(maskLen - 16);
+    }
+    const brLen = r.u32(); r.skip(brLen);
+    const nameLen = r.u8();
+    let name = r.ascii(nameLen);
+    r.skip((4 - ((nameLen + 1) % 4)) % 4); // pascal name pads to a multiple of 4
+    let lsct = 0;
+    let unicodeName: string | undefined;
+    while (r.off < extraEnd - 8) {
+      r.ascii(4); // signature
+      const key = r.ascii(4);
+      const len = r.u32();
+      const keyEnd = r.off + len;
+      if (key === 'luni') {
+        let s2 = '';
+        const n2 = r.u32();
+        for (let k = 0; k < n2; k++) s2 += String.fromCharCode(r.u16());
+        unicodeName = s2;
+      } else if (key === 'lsct') {
+        lsct = r.u32();
+      }
+      r.off = keyEnd;
+      if ((len & 1) !== 0) r.off += 1; // PSD keys pad to even
+    }
+    r.off = extraEnd;
+    if (unicodeName) name = unicodeName;
+    raws.push({ rec: { name, top, left, bottom, right, opacity, hidden: false, blend, planes: [], alpha: null, mask: null, maskRect }, chans, lsct });
+  }
+  // channel image data follows in record order
+  for (const raw of raws) {
+    const w = Math.max(0, raw.rec.right - raw.rec.left);
+    const h = Math.max(0, raw.rec.bottom - raw.rec.top);
+    const chansById = new Map<number, Float32Array>();
+    for (const ch of raw.chans) {
+      if (ch.id === -2 && raw.rec.maskRect) {
+        const mw = raw.rec.maskRect.right - raw.rec.maskRect.left;
+        const mh = raw.rec.maskRect.bottom - raw.rec.maskRect.top;
+        const mc = r.u16();
+        const plane = mc === 1 ? decodeRlePlane(r, Math.max(1, mw), Math.max(1, mh), depth) : null;
+        if (plane) raw.rec.mask = plane;
+        if (mc !== 1) r.skip(ch.len - 2);
+      } else if (ch.id === -1 && w > 0 && h > 0) {
+        const mc = r.u16();
+        if (mc === 1) raw.rec.alpha = decodeRlePlane(r, w, h, depth);
+        else if (mc === 0) raw.rec.alpha = decodeRawPlane(r, w, h, depth);
+        else if (mc === 2) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, true);
+        else if (mc === 3) raw.rec.alpha = decodeZipPlane(r, ch.len, w, h, depth, false);
+        else r.skip(ch.len - 2);
+      } else if (ch.id >= 0 && w > 0 && h > 0) {
+        const mc = r.u16();
+        if (mc === 1) chansById.set(ch.id, decodeRlePlane(r, w, h, depth));
+        else if (mc === 0) chansById.set(ch.id, decodeRawPlane(r, w, h, depth));
+        else if (mc === 2) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, true));
+        else if (mc === 3) chansById.set(ch.id, decodeZipPlane(r, ch.len, w, h, depth, false));
+        else r.skip(ch.len - 2);
+      } else {
+        r.skip(ch.len);
+      }
+    }
+    const order = mode === 4 ? [0, 1, 2, 3] : [0, 1, 2];
+    for (const id of order) if (chansById.has(id)) raw.rec.planes.push(chansById.get(id)!);
+    if (raw.rec.maskRect && raw.rec.mask === null && raw.rec.maskRect.top === raw.rec.maskRect.bottom) raw.rec.maskRect = null;
+  }
+  // bottom-first file order; group markers and pixel-less records drop out
+  for (const raw of raws) {
+    if (raw.lsct === 1 || raw.lsct === 2 || raw.lsct === 3) continue;
+    if (raw.rec.planes.length === 0 && !raw.rec.mask) continue;
+    layerRecords.push(raw.rec);
+  }
+}
+
+export function readPsdPlanes(buf: Uint8Array): Planes {
+  const r = new R(buf);
+  if (r.ascii(4) !== '8BPS') throw new Error('not a PSD (8BPS)');
+  const version = r.u16();
+  if (version !== 1) throw new Error('not a PSD v1 (PSB uses psb.ts)');
+  r.skip(6);
+  const channels = r.u16();
+  const height = r.u32();
+  const width = r.u32();
+  const depth = r.u16() as 8 | 16 | 32;
+  const mode = r.u16();
+  // color mode data
+  r.skip(r.u32());
+  // image resources
+  r.skip(r.u32());
+  // layer and mask information (shared by the outer file and the nested
+  // PSD inside Lr16/Lr32 blocks)
+  const layerRecords: Planes['layerRecords'] = [];
+  const layerLen = r.u32();
+  const layerEnd = r.off + layerLen;
+  if (layerLen > 0) {
+    const layerInfoLen = r.u32();
+    if (layerInfoLen > 0) {
+      parseLayerInfo(r, Math.min(r.off + layerInfoLen, layerEnd), depth, mode, layerRecords);
+    } else {
+      // deep documents (16/32-bit): the main layer info is EMPTY; after it
+      // come the global-layer-mask length field (+data) and then the
+      // additional-info blocks, where 'Lr16'/'Lr32' carries a NESTED
+      // complete PSD (own 8BPS header) — recurse into it
+      const glmLen = r.u32();
+      r.skip(glmLen);
+      while (r.off < layerEnd - 12) {
+        r.ascii(4); // signature (8BIM)
+        const key = r.ascii(4);
+        const len = r.u32();
+        const blockEnd = Math.min(r.off + len, layerEnd);
+        if (key === 'Lr16' || key === 'Lr32') {
+          // the block content IS a plain layer-info section (count +
+          // records + channel data) — parse directly
+          parseLayerInfo(r, blockEnd, depth, mode, layerRecords);
+          break;
+        }
+        r.off = blockEnd;
+        if ((len & 1) !== 0 && r.off < layerEnd) r.off += 1;
+      }
+    }
+    r.off = layerEnd;
+  }
+  // composite (image data section)
+  const comp = r.u16();
+  const nComp = mode === 4 ? 4 : mode === 9 ? 3 : mode === 1 ? 1 : channels;
+  let composite: Float32Array[];
+  if (comp === 1) composite = decodeRleComposite(r, width, height, nComp, depth);
+  else if (comp === 0) {
+    composite = [];
+    for (let c = 0; c < nComp; c++) composite.push(decodeRawPlane(r, width, height, depth));
+  } else if (comp === 2 || comp === 3) {
+    // deep files often ZIP the composite too — the whole remaining payload
+    // (all channels) is one stream per channel, lengths unknown up front:
+    // inflate everything and split into equal channels
+    if (!inflateFn) throw new Error('ZIP composite needs an inflate (setPsdInflate)');
+    const zbuf = new Uint8Array(Math.max(0, buf.length - r.off));
+    for (let i = 0; i < zbuf.length; i++) zbuf[i] = r.u8();
+    let raw = inflateFn(zbuf);
+    const bpp = depth === 8 ? 1 : depth === 16 ? 2 : 4;
+    const planeLen = width * height * bpp;
+    if (comp === 2) raw = unpredict(raw, width, height * nComp, bpp);
+    composite = [];
+    for (let c = 0; c < nComp; c++) composite.push(bytesToPlane(raw.subarray(c * planeLen, (c + 1) * planeLen), depth));
+  } else composite = [];
+  return { width, height, depth, mode, composite, layerRecords };
+}
+
+/** Lab → sRGB. Inputs are NORMALIZED planes as stored: L 0..1 (→ 0..100
+ *  Lab units), a/b 0..1 (0.5 = 0 → −128..127). D50 white, Bradford to sRGB
+ *  D65, sRGB gamma — the standard Photoshop round-trip. */
+export function labToSrgb(L01: number, a01: number, b01: number): [number, number, number] {
+  const fy = (L01 * 100 + 16) / 116;
+  const fy255 = fy;
+  const fx = fy255 + ((a01 - 0.5) * 255) / 500;
+  const fz = fy255 - ((b01 - 0.5) * 255) / 500;
+  const d = 6 / 29;
+  const fInv = (t: number) => (t > d ? t * t * t : 3 * d * d * (t - 4 / 29));
+  const x = fInv(fx) * 0.9642;
+  const y = fInv(fy);
+  const z = fInv(fz) * 0.8249; // D50 white
+  // Bradford D50 → sRGB (D65)
+  const r0 = 3.1338561 * x - 1.6168667 * y - 0.4906146 * z;
+  const g0 = -0.9787684 * x + 1.9161415 * y + 0.0334540 * z;
+  const b0 = 0.0719453 * x - 0.2289914 * y + 1.4052427 * z;
+  const gamma = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  return [gamma(Math.max(0, r0)), gamma(Math.max(0, g0)), gamma(Math.max(0, b0))];
+}
+
+/** CMYK planes (0..1 normalized from raw bytes) → RGB, EXACTLY ag-psd's
+ *  active formula (r = Cb·Kb/255 on raw bytes; Photoshop stores CMYK
+ *  inverted, so this is the multiplicative ink model) — byte-consistency
+ *  with the reader our 8-bit CMYK path uses, on both layers and composite. */
+export function cmykToRgbNaive(c: number, m: number, y: number, k: number): [number, number, number] {
+  return [
+    Math.min(255, (c * 255 * k * 255) / 255),
+    Math.min(255, (m * 255 * k * 255) / 255),
+    Math.min(255, (y * 255 * k * 255) / 255),
+  ];
+}

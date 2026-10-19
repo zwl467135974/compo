@@ -6,7 +6,7 @@
  * Run: npx tsx scripts/psd-oracle.ts [--cat adjustments/rgb8] [--limit 20]
  */
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { initializeCanvas, readPsd } from 'ag-psd';
+import { initializeCanvas, readPsd, type Psd } from 'ag-psd';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -37,19 +37,93 @@ console.log('oracle files:', selected.length, catFilter ? `(filter: ${catFilter}
 const toPng = (cv: { toDataURL: (f: string) => string }): string => cv.toDataURL('image/png');
 type Cv = { width: number; height: number; toDataURL: (f: string) => string };
 
+import { readPsdPlanes, labToSrgb, cmykToRgbNaive, decodeChannelPlane, setPsdInflate } from '../src/psd-planes.js';
+import { inflateSync } from 'node:zlib';
+setPsdInflate(inflateSync as unknown as (b: Uint8Array) => Uint8Array);
+import helpersModule from 'ag-psd/dist/helpers.js';
+// raw layer bytes: ag-psd stuffs Lab planes into RGB unconverted — we redecode
+(helpersModule as unknown as { RAW_IMAGE_DATA: boolean }).RAW_IMAGE_DATA = true;
+
+/** Lab/16-bit-CMYK paths: oracle composite from our own section walker, and
+ *  Lab layer canvases rebuilt from ag-psd's raw channel data. */
+function planesToCanvas(planes: Float32Array[], mode: number, w: number, h: number, alpha?: Float32Array | null): Cv {
+  const cv = createCanvas(w, h);
+  const x = cv.getContext('2d');
+  const im = x.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    let rgb: [number, number, number];
+    if (mode === 9) rgb = labToSrgb(planes[0][i], planes[1][i], planes[2][i]);
+    else rgb = cmykToRgbNaive(planes[0][i], planes[1][i], planes[2][i], planes[3][i]);
+    im.data[i*4] = rgb[0]; im.data[i*4+1] = rgb[1]; im.data[i*4+2] = rgb[2]; im.data[i*4+3] = alpha ? Math.round(alpha[i] * 255) : 255;
+  }
+  x.putImageData(im, 0, 0);
+  return cv as unknown as Cv;
+}
+
+function fixLabLayerCanvases(psd: unknown, depth: 8 | 16 | 32): void {
+  const walk = (kids: unknown[]): void => {
+    for (const layer of kids as Array<Record<string, unknown>>) {
+      if (Array.isArray(layer.children)) { walk(layer.children); continue; }
+      const raw = layer.imageDataRaw as Record<number, Uint8Array> | undefined;
+      const rawComp = layer.imageDataRawCompression as Record<number, number> | undefined;
+      const left = layer.left as number, top = layer.top as number;
+      const w = (layer.right as number) - left, h = (layer.bottom as number) - top;
+      if (raw && w > 0 && h > 0 && raw[0] && raw[1] && raw[2]) {
+        const planes = [0, 1, 2].map(id => decodeChannelPlane(raw[id], rawComp?.[id] ?? 1, w, h, depth));
+        layer.canvas = planesToCanvas(planes, 9, w, h);
+      }
+    }
+  };
+  walk(((psd as { children?: unknown[] }).children ?? []) as unknown[]);
+}
+
+const BLEND_KEYS: Record<string, string> = { norm: 'normal', mul: 'multiply', diss: 'dissolve', dark: 'darken', lite: 'lighten', scrn: 'screen', over: 'overlay', hLit: 'hard-light', sLit: 'soft-light', diff: 'difference', divi: 'divide' };
+
+function cmyk16Tree(planes: ReturnType<typeof readPsdPlanes>): { width: number; height: number; children: unknown[] } {
+  const children = planes.layerRecords
+    .filter(r => r.planes.length === 4)
+    .map(r => ({
+      name: r.name,
+      left: r.left, top: r.top, right: r.right, bottom: r.bottom,
+      opacity: r.opacity, blendMode: BLEND_KEYS[r.blend] ?? 'normal',
+      canvas: planesToCanvas(r.planes, 4, r.right - r.left, r.bottom - r.top, r.alpha),
+    }));
+  return { width: planes.width, height: planes.height, children };
+}
+
 const results: Array<{ file: string; cat: string; mean: number; max: number; p98: number; note?: string }> = [];
 for (const f of selected) {
   const rel = f.slice(CORPUS.length + 1).replaceAll('\\', '/');
   const cat = rel.split('/').slice(0, 2).join('/');
   try {
     const buf = new Uint8Array(readFileSync(f));
-    // oracle: Photoshop's stored composite (saved with Maximize Compatibility)
-    const oracle = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipLinkedFilesData: true });
-    const oc = (oracle as { canvas?: Cv | null }).canvas;
+    // header peek: color mode @24 (u16 BE), depth @22
+    const mode = (buf[24] << 8) | buf[25];
+    const depth = ((buf[22] << 8) | buf[23]) as 8 | 16 | 32;
+    const isLab = mode === 9;
+    const isCmyk16 = mode === 4 && depth === 16;
+    // oracle: Photoshop's stored composite (saved with Maximize Compatibility).
+    // Lab has no ag-psd composite; 16-bit CMYK throws too — our walker decodes
+    // those, converted with the SAME formulas our import side uses.
+    let oc: Cv | null;
+    let planes: ReturnType<typeof readPsdPlanes> | null = null;
+    if (isLab || isCmyk16) {
+      planes = readPsdPlanes(buf);
+      oc = planesToCanvas(planes.composite, mode, planes.width, planes.height);
+    } else {
+      const oracle = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipLinkedFilesData: true });
+      oc = ((oracle as { canvas?: Cv | null }).canvas) ?? null;
+    }
     if (!oc) { results.push({ file: rel, cat, mean: -1, max: -1, p98: -1, note: 'no composite' }); continue; }
-    // our import: the layered path the editor uses
-    const psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
-    const { manifest, layerAssets } = convertPsd(psd, rel, (layer) => {
+    // our import: the layered path the editor uses (with the Lab/CMYK16 fallbacks)
+    let psd: unknown;
+    if (isCmyk16 && planes) {
+      psd = cmyk16Tree(planes); // no adjustment records in this fallback — honest gap
+    } else {
+      psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
+      if (isLab) fixLabLayerCanvases(psd, depth);
+    }
+    const { manifest, layerAssets } = convertPsd(psd as Psd, rel, (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;
       if (!cv) return null;
       const maskCanvas = (layer as { mask?: { canvas?: Cv } }).mask?.canvas;
