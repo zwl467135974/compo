@@ -40,7 +40,7 @@ type Cv = { width: number; height: number; toDataURL: (f: string) => string };
 import { readPsdPlanes, labToSrgb, cmykToRgbNaive, decodeChannelPlane, setPsdInflate } from '../src/psd-planes.js';
 import { inflateSync } from 'node:zlib';
 import { loadCmykProfile } from '../src/cmyk-node.js';
-import { inksToRgb } from '../src/cmyk.js';
+import { inksToRgb, rgbToInks } from '../src/cmyk.js';
 let cmykProfile: ReturnType<typeof loadCmykProfile> | null = null;
 try { cmykProfile = loadCmykProfile('RSWOP'); } catch { cmykProfile = null; }
 setPsdInflate(inflateSync as unknown as (b: Uint8Array) => Uint8Array);
@@ -111,19 +111,21 @@ for (const f of selected) {
     const isCmyk16 = isCmyk && depth === 16;
     // native-bake kinds: adjustments Photoshop evaluates on the document's own
     // channels (clean-room semantics table + corpus-verified exact)
-    const nativeKinds = new Set(['invert', 'threshold', 'posterize']);
+    const nativeKinds = new Set(isCmyk
+      ? ['invert', 'threshold', 'posterize', 'gradient map', 'hue/saturation', 'color balance']
+      : ['invert', 'threshold', 'posterize']);
     const needsNative = isLab || isCmyk;
     let nativePlanes: ReturnType<typeof readPsdPlanes> | null = null;
     let nativeKind: string | null = null;
-    let nativeParams: { thresholdLevel?: number; posterizeLevels?: number } = {};
+    let nativeAdj: Record<string, unknown> | null = null;
     if (needsNative) {
       // peek the adjustment kinds via ag-psd (tree only)
       const peek = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
-      const adj = (peek as { children?: Array<{ adjustment?: { type?: string; level?: number; levels?: number } }> }).children?.find(c => c.adjustment);
+      const adj = (peek as { children?: Array<{ adjustment?: { type?: string } }> }).children?.find(c => c.adjustment);
       const adjType = adj?.adjustment?.type;
       if (adjType && nativeKinds.has(adjType)) {
         nativeKind = adjType;
-        nativeParams = { thresholdLevel: adj?.adjustment?.level, posterizeLevels: adj?.adjustment?.levels };
+        nativeAdj = (adj?.adjustment ?? null) as Record<string, unknown> | null;
         nativePlanes = readPsdPlanes(buf);
       }
     }
@@ -155,19 +157,17 @@ for (const f of selected) {
       if (nativeKind === 'invert') {
         for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = 1 - pl[i];
       } else if (nativeKind === 'posterize') {
-        const steps = Math.max(2, nativeParams.posterizeLevels ?? 4) - 1;
+        const steps = Math.max(2, ((nativeAdj?.levels as number | undefined) ?? 4)) - 1;
         for (const pl of planes) for (let i = 0; i < n; i++) pl[i] = Math.round(Math.round(pl[i] * steps) / steps * 255) / 255;
       } else if (nativeKind === 'threshold') {
-        const lvl = nativeParams.thresholdLevel ?? 128;
+        const lvl = (nativeAdj?.level as number | undefined) ?? 128;
         for (let i = 0; i < n; i++) {
           let white: boolean;
           if (isCmyk) {
             // split on the raw stored bytes' luminosity, integer arithmetic
             // exactly as the clean-room spec measured (30R+59G+11B > 100t-50)
             const rr = Math.round(planes[0][i] * 255), gg = Math.round(planes[1][i] * 255), bb = Math.round(planes[2][i] * 255);
-            {
-            white = 30 * rr + 59 * gg + 11 * bb > 100 * lvl - 50; // the spec-measured rule
-          }
+            white = 30 * rr + 59 * gg + 11 * bb > 100 * lvl - 50;
             planes[0][i] = planes[1][i] = planes[2][i] = 1;
             planes[3][i] = white ? 1 : 0;
           } else {
@@ -175,6 +175,59 @@ for (const f of selected) {
             planes[0][i] = white ? 1 : 0;
             planes[1][i] = planes[2][i] = 0.5;
           }
+        }
+      } else if (nativeKind === 'gradient map' && isCmyk) {
+        // in a CMYK document the gradient's STOPS ARE CMYK INK COLORS
+        // (Photoshop converted them at save time — ag-psd exposes c/m/y/k
+        // 0..255 ink values); interpolate the inks directly, write stored
+        const stops = ((nativeAdj?.colorStops as Array<{ location?: number; color?: { c?: number; m?: number; y?: number; k?: number } }>) ?? [])
+          .map((s2): [number, [number, number, number, number]] => [Math.max(0, Math.min(1, s2.location ?? 0)), [(s2.color?.c ?? 0) / 255, (s2.color?.m ?? 0) / 255, (s2.color?.y ?? 0) / 255, (s2.color?.k ?? 0) / 255]])
+          .sort((a2, b2) => a2[0] - b2[0]);
+        const gmap = (t: number): [number, number, number, number] => {
+          if (t <= stops[0][0]) return stops[0][1];
+          const lastS = stops[stops.length - 1];
+          if (t >= lastS[0]) return lastS[1];
+          let i2 = 0;
+          while (i2 < stops.length - 2 && t > stops[i2 + 1][0]) i2++;
+          const [pa, ca] = stops[i2], [pb, cb] = stops[i2 + 1];
+          const f = (t - pa) / Math.max(pb - pa, 1e-6);
+          return [ca[0] + (cb[0] - ca[0]) * f, ca[1] + (cb[1] - ca[1]) * f, ca[2] + (cb[2] - ca[2]) * f, ca[3] + (cb[3] - ca[3]) * f];
+        };
+        for (let i = 0; i < n; i++) {
+          const t = 0.3 * planes[0][i] + 0.59 * planes[1][i] + 0.11 * planes[2][i];
+          const inks = gmap(t);
+          planes[0][i] = inks[0];
+          planes[1][i] = inks[1];
+          planes[2][i] = inks[2];
+          planes[3][i] = inks[3];
+        }
+      } else if ((nativeKind === 'hue/saturation' || nativeKind === 'color balance') && isCmyk) {
+        // the clean-room trick: pseudo-RGB = the inverted inks, run the normal
+        // RGB kernel on it, invert back; K untouched
+        const pseudo = new Uint8ClampedArray(n * 4);
+        for (let i = 0; i < n; i++) {
+          pseudo[i*4] = (1 - planes[0][i]) * 255;
+          pseudo[i*4+1] = (1 - planes[1][i]) * 255;
+          pseudo[i*4+2] = (1 - planes[2][i]) * 255;
+          pseudo[i*4+3] = 255;
+        }
+        if (nativeKind === 'hue/saturation') {
+          const m = (nativeAdj?.master ?? {}) as { hue?: number; saturation?: number; lightness?: number };
+          const { applyAdjustment } = await import('../src/adjustments.js');
+          applyAdjustment(pseudo, { type: 'hue-saturation', hue: m.hue ?? 0, saturation: m.saturation ?? 0, lightness: m.lightness ?? 0 }, 1);
+        } else {
+          const band = (v: unknown): [number, number, number] => [(v as { cyanRed?: number })?.cyanRed ?? 0, (v as { magentaGreen?: number })?.magentaGreen ?? 0, (v as { yellowBlue?: number })?.yellowBlue ?? 0];
+          const { applyAdjustment } = await import('../src/adjustments.js');
+          applyAdjustment(pseudo, {
+            type: 'color-balance',
+            shadow: band(nativeAdj?.shadows), mid: band(nativeAdj?.midtones), highlight: band(nativeAdj?.highlights),
+            preserveLuminosity: (nativeAdj?.preserveLuminosity as boolean | undefined) ?? false,
+          }, 1);
+        }
+        for (let i = 0; i < n; i++) {
+          planes[0][i] = 1 - pseudo[i*4] / 255;
+          planes[1][i] = 1 - pseudo[i*4+1] / 255;
+          planes[2][i] = 1 - pseudo[i*4+2] / 255;
         }
       }
       const cv = planesToCanvas(planes, mode, p.width, p.height);
