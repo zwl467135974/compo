@@ -114,7 +114,7 @@ for (const f of selected) {
     // channels (clean-room semantics table + corpus-verified exact)
     const nativeKinds = new Set(isCmyk
       ? ['invert', 'threshold', 'posterize', 'gradient map', 'hue/saturation', 'color balance',
-         'levels', 'curves', 'brightness/contrast', 'selective color']
+         'levels', 'curves', 'brightness/contrast', 'selective color', 'channel mixer']
       : ['invert', 'threshold', 'posterize']);
     const needsNative = isLab || isCmyk;
     let nativePlanes: ReturnType<typeof readPsdPlanes> | null = null;
@@ -230,10 +230,11 @@ for (const f of selected) {
         // values (1 − ink) — paper (stored 255) with Lightness −10 goes to
         // 230, which only the stored-value reading explains (corpus-exact)
         const pseudo = new Uint8ClampedArray(n * 4);
+        const invert = false; // stored values, not inks (corpus: colorize 14.5 vs 58)
         for (let i = 0; i < n; i++) {
-          pseudo[i*4] = planes[0][i] * 255;
-          pseudo[i*4+1] = planes[1][i] * 255;
-          pseudo[i*4+2] = planes[2][i] * 255;
+          pseudo[i*4] = (invert ? 1 - planes[0][i] : planes[0][i]) * 255;
+          pseudo[i*4+1] = (invert ? 1 - planes[1][i] : planes[1][i]) * 255;
+          pseudo[i*4+2] = (invert ? 1 - planes[2][i] : planes[2][i]) * 255;
           pseudo[i*4+3] = 255;
         }
         // mapPsdAdjustment knows where ag-psd parks Colorize (master.a = 256,
@@ -243,9 +244,32 @@ for (const f of selected) {
         const { applyAdjustment } = await import('../src/adjustments.js');
         if (mapped) applyAdjustment(pseudo, mapped, 1);
         for (let i = 0; i < n; i++) {
-          planes[0][i] = pseudo[i*4] / 255;
-          planes[1][i] = pseudo[i*4+1] / 255;
-          planes[2][i] = pseudo[i*4+2] / 255;
+          planes[0][i] = invert ? 1 - pseudo[i*4] / 255 : pseudo[i*4] / 255;
+          planes[1][i] = invert ? 1 - pseudo[i*4+1] / 255 : pseudo[i*4+1] / 255;
+          planes[2][i] = invert ? 1 - pseudo[i*4+2] / 255 : pseudo[i*4+2] / 255;
+        }
+      } else if (nativeKind === 'channel mixer' && isCmyk) {
+        // a CMYK channel mixer mixes the INK values (1 − stored): C←the red
+        // row, M←green, Y←blue, K←the gray row; coefficients are percent of
+        // the ink and the constant is added as const/100 of the ink range
+        // (corpus-exact: mean 0.24 on cmyk8, ink planes match to 1/255)
+        const rowOf = (r: unknown, d: number[]): number[] => {
+          const m = (r ?? {}) as { red?: number; green?: number; blue?: number; constant?: number };
+          return [m.red ?? d[0], m.green ?? d[1], m.blue ?? d[2], m.constant ?? d[3]];
+        };
+        const rows = [
+          rowOf(nativeAdj?.red, [100, 0, 0, 0]),
+          rowOf(nativeAdj?.green, [0, 100, 0, 0]),
+          rowOf(nativeAdj?.blue, [0, 0, 100, 0]),
+          rowOf(nativeAdj?.gray, [0, 0, 0, 0]),
+        ];
+        for (let i = 0; i < n; i++) {
+          const ink = [1 - planes[0][i], 1 - planes[1][i], 1 - planes[2][i], 1 - planes[3][i]];
+          for (let ch = 0; ch < 4; ch++) {
+            const r = rows[ch];
+            const v = ((ink[0] * r[0] + ink[1] * r[1] + ink[2] * r[2]) * 255) / 100 + r[3] * 2.55;
+            planes[ch][i] = 1 - Math.max(0, Math.min(255, v)) / 255;
+          }
         }
       }
       const cv = planesToCanvas(planes, mode, p.width, p.height);
