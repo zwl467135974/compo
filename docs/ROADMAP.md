@@ -47,9 +47,10 @@ order from here:
    (threshold/posterize/channel-mixer/photo-filter/vibrance with its
    paired saturation/brightness-contrast, plus hue-sat colorize plumbed):
    **49/258**, with smart-filters 32/35 and all now-passing categories
-   at mean ≤1. Rounds 2–16 (same gate) took it to **187/258**: text
+   at mean ≤1. Rounds 2–19 (same gate) took it to **202/258**: text
    54/56 (coverage curve measured off the corpus), Lab 24/24, rgb8 20/22,
-   rgb16 18/19, gray8/16 9/10, cmyk8/16 11/15, smart-filters 27/30.
+   rgb16 18/19, gray8/16 10/10, gray32 6/6, cmyk8/16 12/15,
+   smart-filters 27/30.
    What the gate taught us, in order of how much it moved the number:
    the layer stack order; the adjustment-layer kinds and their exact
    kernels (PS curves are a natural cubic spline; posterize splits the
@@ -67,13 +68,27 @@ order from here:
    adjustment strength by the base layer's coverage. Two ag-psd bugs
    were found and patched locally (color-mode allowlist;
    gradient-interpolation enum decoding into the wrong variable).
+   Rounds 17–19 added the document-model layer: a 32-bit PSD's samples
+   are LINEAR and unclipped, and ag-psd hands them to us through a plain
+   1/2.2 power (not the sRGB piecewise) — so the linear path decodes with
+   that same power, LUT-shaped point ops keep the samples encoded and
+   build their table per entry (decode → kernel → encode) so the shadows
+   survive, and each kernel re-derives its own domain (channel mixer mixes
+   ink values with the constant at const/100 of the ink range; exposure
+   applies stops/offset/gamma on the linear sample; levels drops the
+   progress clamp). A grayscale document's samples live in the gray
+   working space (Dot Gain 20%, a ~1.73 power), which only Exposure can
+   see. A CMYK channel mixer mixes the INK values with C←red, M←green,
+   Y←blue and K←the gray row.
    Residual map: **effects ×37** (bevel/emboss/contour/satin/glow
-   fidelity — the one big cluster left), rgb32 ×12 + gray32 ×4 (32-bit
-   documents are linear and unclipped; our pipeline is 8-bit sRGB),
-   cmyk channel-mixer ×2 + photo-filter ×2 (the import still converts
-   CMYK through ag-psd's naive formula instead of the ICC profile),
-   hue-sat colorize on CMYK ×2 (PS separates through its own profile
-   again), selective-color ×5 (one weight-model case, mean 1.1–1.4).
+   fidelity — the one big cluster left; effects.ts is a 340-line
+   approximation against the reference's 3225), rgb32 ×5 (hue-sat,
+   selective-color, black&white tint, photo-filter, colorize — each a
+   small domain question), cmyk photo-filter ×2 (the import still
+   converts CMYK through ag-psd's naive formula instead of the ICC
+   profile), cmyk hue-sat colorize ×2 (PS separates through its own
+   profile again), selective-color ×4 (one weight-model case, mean
+   1.1–1.5), smart-filters ×3, text ×2.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

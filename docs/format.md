@@ -34,6 +34,15 @@ pixels arrive as PNG files (generated, imported, or exported from other tools).
 }
 ```
 
+**Canvas flags.** Two optional booleans tell the renderer which document model
+the pixels came from (both set by the PSD importer, both default off):
+`linear: true` marks a 32-bit document — its samples are linear light and
+unclipped, so adjustments evaluate there (stops/offset/gamma on the linear
+sample, unclamped levels progress, the channel mixer in ink values) before
+re-encoding; `gray: true` marks a grayscale document, whose samples live in
+the gray working space (Dot Gain 20%, a ~1.73 power rather than 2.2) — only
+Exposure's linearization can see that difference.
+
 ### Layer record
 
 ```jsonc
