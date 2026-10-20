@@ -208,6 +208,59 @@ order from here:
    output reads 201.0°; Photoshop's own 16-bit output of the same file
    reads 200.2°, so the +1.2° knob fixes two files and breaks a third. That
    contradiction is Photoshop's, not ours, and is left alone.
+   Round 25 (oracle unchanged at 222/258) switched targets: the 258-file
+   corpus is a spec, not a product test, so the question "can I open MY
+   file?" was measured directly. `scripts/real-psd.ts` runs the editor's own
+   import chain on a real file and reports timings, a census of the PS
+   features used, everything the importer could not map, and — the number
+   that matters — whether the EDITABLE STACK reproduces the composite
+   Photoshop stored in the file (the app imports anchored, so "looks right
+   on open" is guaranteed by construction; the stack underneath is the
+   honest measure).
+   The 671 MB, 773-layer production popup (1624×1000, 8-bit, 260 groups,
+   328 smart objects, 165 text layers, 111 shape layers, 45 clipped) opened
+   in 20 s and rendered in 23 s, but the stack scored **mean 96.42 /
+   p98 198** — one tan rectangle over the whole screen. Three import gaps
+   were stacked on top of each other, and the probe itself was lying
+   (`assetOf: () => null`, so no vector mask and no gradient fill had ever
+   been exercised on a real file):
+   (a) **`fillOpacity` was ignored.** PS "Fill Opacity" scales a layer's own
+   pixels but NOT its effects, so a solid fill at 0 is a glow/shadow
+   carrier — this file has 10 (`椭圆 1008` ring family, one occluder plate).
+   Applied in compose AFTER `applyEffectsSplit`, so the effects keep full
+   strength.
+   (b) **Fill layers only ever got their VECTOR mask.** `矩形 692 副本` is a
+   40 % black plate whose real clipping is a raster mask; the vector mask
+   beside it is a full-canvas rect, so the plate covered the card grid. Both
+   fill branches now read `maskOf` first, and a vector mask covering ≥99.9 %
+   of the canvas is treated as "reveal all" and skipped silently.
+   (c) **A mask's raster has a rect of its own.** `image_glow_win1` is a
+   1000×361 band on a 429×418 layer, `矩形 692 副本`'s mask rect is
+   126,146–876,1480 on layer bounds −14,−102–1015,1727. Masks now carry
+   `maskLinked:false` + `maskPlacement` at their own rect instead of being
+   stretched into the layer transform.
+   Then the mask plumbing itself turned out to be wrong in three ways the
+   corpus never caught (it has no folder masks and few vector masks):
+   `rasterizeVectorMask` wrote coverage in ALPHA while a compo mask is read
+   as a LUMA plane, so every vector mask had always been a no-op; vector
+   rasters are document-space yet were attached LINKED, squeezing the canvas
+   into the layer's box; and folder masks were dropped entirely — a group
+   mask is a document rect of its own, now placed with `maskPlacement` and
+   honoured by compose's group branch (emitting one is what makes
+   `convertPsd` claim manifest version 3).
+   Two ag-psd realities had to be encoded: a mask canvas that is fully
+   transparent was never decoded (treat as no mask), and a FOLDER mask that
+   is uniform and disagrees with its record's `defaultColor` was not decoded
+   either — this writer says 255 "reveal all" and hands over 0, and believing
+   it hid the entire card grid. A regular LAYER mask is the opposite case: a
+   uniform black mask is exactly how PS hides a layer, so that still imports.
+   Result on that file: **mean 96.42 / p98 198 → 4.48 / p98 10** (the oracle
+   gate is mean ≤ 1.0 ∧ p98 ≤ 8; the residue is one text band's 3 px outside
+   stroke and the guide frame's 2 px line). Remaining known blockers on real
+   files: 32-bit PSB is refused outright with a clear message (ag-psd cannot
+   read PSB at all — it mis-sizes the widened sections and reports "larger
+   than 4GB" on a 90 KB file — so this needs the custom reader extended, not
+   a fallback), and gradient fills still ignore `opacityStops`.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
@@ -216,7 +269,11 @@ order from here:
 3. **The 640 MB class.** Real-work trust: bounded-memory imports, progress,
    engine surfaces for pathological documents (the canvas-grow bug was the
    first of a family — memory blowups and latency on huge-layer files are
-   next).
+   next). Round 25 moved this from "opens" to "reproduces": the 773-layer
+   671 MB popup now scores 4.48 mean / p98 10 against Photoshop's own
+   composite, 20 s import + 23 s render. Next in this line: 32-bit PSB (the
+   custom reader only decodes 8-bit), gradient `opacityStops`, and an
+   in-editor memory/latency budget for a 773-layer stack.
 4. **Invariant closure + one-click disciplines.** stroke/clone/text/
    select→mask ops and D&B / frequency-separation / luminosity-mask /
    blend-if as ops — cheap large wins, both surfaces ship together.
