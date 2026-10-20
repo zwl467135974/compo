@@ -292,6 +292,13 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
         return { surf: s, blend: u.blend };
       });
     }
+    // PS "Fill Opacity": scales the layer's own pixels AFTER the effects have
+    // been computed from the full-alpha shape (a fill-opacity-0 layer keeps
+    // its shadow/glow but loses its colour).
+    if (layer.fillOpacity !== undefined && layer.fillOpacity < 1) {
+      const plane = new Float32Array(fx.W * fx.H).fill(Math.max(0, layer.fillOpacity) * 255);
+      multiplyAlpha(ctx, plane, fx.W, fx.H);
+    }
     const maskUnit = (): void => {
       if (layer.clipTo) {
         const src = fx.byId.get(layer.clipTo);

@@ -529,6 +529,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         issues.push(`${label}: visible must be boolean`);
       if (layer.opacity !== undefined && (!isFiniteNumber(layer.opacity) || layer.opacity < 0 || layer.opacity > 1))
         issues.push(`${label}: opacity must be in [0, 1]`);
+      if (layer.fillOpacity !== undefined && (!isFiniteNumber(layer.fillOpacity) || layer.fillOpacity < 0 || layer.fillOpacity > 1))
+        issues.push(`${label}: fillOpacity must be in [0, 1]`);
       if (layer.blendMode !== undefined) {
         if (!BLEND_MODES.includes(layer.blendMode as never))
           issues.push(`${label}: blendMode must be one of ${BLEND_MODES.join(', ')} (found ${String(layer.blendMode)})`);

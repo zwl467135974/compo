@@ -647,6 +647,30 @@ export function convertPsd(
     }
   };
 
+  // fill layers keep their real clipping in the LAYER mask (raster), not in
+  // the vector mask — PS writes a full-canvas vector mask for "reveal all",
+  // which attachVectorMask now treats as a no-op. Without this the fill
+  // painted its whole bounds (a 40%-black plate covered the card grid).
+  const attachPixelMask = (child: PsdLayer, id: string): boolean => {
+    const dataUrl = maskOf?.(child) ?? null;
+    if (!dataUrl) return false;
+    const layer = layers[layers.length - 1];
+    layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+    const entry = layerAssets.find((a) => a.id === id);
+    if (entry) entry.maskDataUrl = dataUrl;
+    else layerAssets.push({ id, maskDataUrl: dataUrl });
+    report.masksImported++;
+    return true;
+  };
+
+  // PS "Fill Opacity" (ag-psd: 0..1). Only emitted when it actually differs
+  // from 1 — it scales the layer's own pixels but not its effects, so a solid
+  // fill at 0 is a shadow/glow carrier, not a missing layer.
+  const fillOf = (child: PsdLayer): { fillOpacity?: number } => {
+    const f = (child as { fillOpacity?: number }).fillOpacity;
+    return typeof f === 'number' && f < 1 ? { fillOpacity: Math.max(0, f) } : {};
+  };
+
   // vector masks (vmsk/vsms) rasterize against the whole canvas — the loader
   // treats masks as document-space, and PSD paths are canvas-fractional
   const attachVectorMask = (child: PsdLayer, id: string): void => {
@@ -654,6 +678,12 @@ export function convertPsd(
     if (!assetOf || !vm || vm.disable || !vm.paths || vm.paths.length === 0) return;
     const rgba = rasterizeVectorMask(vm.paths, psd.width, psd.height);
     if (!rgba) return;
+    // a mask that covers the whole canvas carries no information — PS writes
+    // one for "reveal all", and fill layers routinely pair it with a real
+    // pixel mask. Attaching it would only shadow that pixel mask.
+    let covered = 0;
+    for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 8) covered++;
+    if (covered >= psd.width * psd.height * 0.999) return;
     const dataUrl = assetOf(rgba, psd.width, psd.height);
     if (!dataUrl) return;
     const layer = layers[layers.length - 1];
@@ -719,6 +749,7 @@ export function convertPsd(
             visible: child.hidden !== true,
             // adjustment-layer opacity is the adjustment strength
             opacity: child.opacity ?? 1,
+            ...fillOf(child),
             parentId: parentId ?? undefined,
           };
           const maskDataUrl = maskOf?.(child) ?? null;
@@ -758,6 +789,7 @@ export function convertPsd(
           imageFile: `images/${id}.png`,
           visible: child.hidden !== true,
           opacity: child.opacity ?? 1,
+          ...fillOf(child),
           transform: { x: left, y: top, width: w, height: h },
           shape,
           parentId: parentId ?? undefined,
@@ -766,6 +798,7 @@ export function convertPsd(
         report.layersCreated++;
         report.notes.push(`填充层 "${child.name}" → 可编辑形状图层`);
         layers[layers.length - 1].effects = mapEffects(child, droppedEffects);
+        attachPixelMask(child, id);
         attachVectorMask(child, id);
         noteClip(child, id, clipScope);
         continue;
@@ -803,12 +836,14 @@ export function convertPsd(
             imageFile: `images/${id}.png`,
             visible: child.hidden !== true,
             opacity: child.opacity ?? 1,
+            ...fillOf(child),
             transform: { x: left, y: top, width: w, height: h },
             parentId: parentId ?? undefined,
           });
           layerAssets.push({ id, dataUrl });
           report.layersCreated++;
           report.notes.push(`填充层 "${child.name}" → ${kindNote}栅格化像素图层`);
+          attachPixelMask(child, id);
           attachVectorMask(child, id);
           noteClip(child, id, clipScope);
           continue;
@@ -828,6 +863,7 @@ export function convertPsd(
         visible: child.hidden !== true,
         // ag-psd normalizes opacity to 0..1
         opacity: child.opacity ?? 1,
+        ...fillOf(child),
         parentId: parentId ?? undefined,
       };
       const blend = BLEND_MAP[child.blendMode ?? 'normal'];

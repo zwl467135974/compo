@@ -331,6 +331,11 @@ export interface Layer {
   adjustment?: Adjustment;
   visible?: boolean; // default true
   opacity?: number; // 0..1, default 1
+  /** PS "Fill Opacity" (0..1, default 1): scales the layer's own pixels only —
+   *  layer effects keep their full strength. A solid-colour fill at 0 shows
+   *  nothing but its effects, which is exactly how PS uses it as a shadow/
+   *  glow carrier. Ignoring this field painted such layers solid. */
+  fillOpacity?: number;
   blendMode?: BlendMode; // default 'normal'; rejected on adjustment layers
   transform?: Transform; // image layers; default = natural size at (0,0)
   mask?: LayerMask;
