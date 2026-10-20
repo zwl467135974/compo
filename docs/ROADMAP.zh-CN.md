@@ -87,6 +87,19 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
    缎面移位相对参考实现的约定是**垂直镜像**的（satin-linear-screen 以
    0.09 mean 通过；satin-default 停在 1.0 边界）。孔洞反相实验（把封闭
    空洞按凸包着色）实测后被否定——会弄坏原本通过的 emboss-smooth。
+   第 22 轮摸清了智能滤镜蒙版的存储问题（sf-filter-mask ×3，非 effects
+   类里最大的残余，mean 17–24）。实测确认：图层通道数据存的就是滤镜后
+   像素（所以 27/30 通过——合成图等于滤镜后图层）；智能对象的原图在嵌入
+   的 linked PSB 里（ag-psd 在 skipLinkedFilesData=false 时暴露）；
+   PS 的合成 = 滤镜后·m + 原图·(1−m)，m 是手绘的硬边位图。m 存在哪——
+   排除法进展：不在图层通道（motif 层只有 −1/0/1/2，没有 −3）、不在
+   'FMsk'（12 字节 = 遮罩颜色+不透明度，即 psd-tools 的 FilterMask）、
+   不在 'FEid'（psd-tools 的 FilterEffects v3 = 按智能对象 GUID +
+   rect + depth + maxChannels + (maxChannels+2) 个通道槽——里面存的是
+   滤镜结果的 RGB 预览，通道 25 和 extra 都是空的）。剩余候选：1 MB
+   嵌入 PSB 内部，或图层区之后的文件级 additional info 尾块（lnkE/
+   FEid/FMsk/cinf）里有解析错位的部分。下一个探针：做两个只差蒙版的
+   PSD，逐字节 XOR。
    剩余地图：**effects ×23**——gloss/contour 曲线文件 ×4 已证明非逐点
    映射（同一曲线在几何完全相同的两个文件上把平面抬升不同幅度——
    任何固定输入的重映射都做不到；需要专门的探针语料，一几何多曲线）、

@@ -118,6 +118,23 @@ order from here:
    passes at 0.09 mean; satin-default sits at the 1.0 boundary). A hole
    inversion experiment (shading enclosed voids as bumps) was measured and
    REJECTED — it breaks the passing emboss-smooth.
+   Round 22 mapped the smart-filter-mask storage question (sf-filter-mask
+   ×3, the biggest non-effects residuals at mean 17–24). Established by
+   measurement: the layer's stored channel data already carries the
+   FILTERED pixels (that is why 27/30 smart-filter files pass — the
+   composite equals the filtered layer); the smart object's ORIGINAL lives
+   in the embedded linked PSB (ag-psd exposes it when
+   skipLinkedFilesData=false); PS's composite = filtered·m + original·(1−m)
+   with m a hard-painted bitmap. Where m is stored — elimination so far:
+   NOT a layer channel (the motif layer has only −1/0/1/2, no −3), NOT
+   'FMsk' (12 bytes = overlay color + opacity, psd-tools' FilterMask), NOT
+   'FEid' (psd-tools' FilterEffects v3 = per-smart-object GUID +
+   rect + depth + maxChannels + (maxChannels+2) channel slots — it holds
+   the RGB PREVIEW of the filtered result, channel 25 and the extra are
+   empty). Remaining candidates: inside the 1 MB embedded PSB, or a
+   mis-parsed tail block (the file-level additional info after the layer
+   section holds lnkE/FEid/FMsk/cinf). Next probe: author two PSDs that
+   differ ONLY in the mask, XOR the bytes.
    Residual map: **effects ×23** — gloss/contour curve files ×4 are
    PROVEN non-pointwise (the same curve lifts flats by different amounts
    on two files with identical geometry — no fixed-input remap can do
