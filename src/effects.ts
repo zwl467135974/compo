@@ -214,6 +214,9 @@ interface SharpEdge {
   /** The edge's unit normal pointing into the shape. */
   nx: number;
   ny: number;
+  /** The pixel's local coverage — kept for the normal refinement, which
+   *  re-derives the offset for a fitted normal. */
+  cov: number;
 }
 
 /** Where a unit pixel cut by a straight edge (normal `n`) at coverage `cov`
@@ -270,10 +273,63 @@ function sharpEdges(a: Float32Array, W: number, H: number): Array<SharpEdge | un
       const len = Math.hypot(gx, gy);
       const nx = len > 1e-6 ? gx / len : 0;
       const ny = len > 1e-6 ? gy / len : 0;
-      slot[i] = { off: edgeOffset(nx, ny, c), nx, ny };
+      slot[i] = { off: edgeOffset(nx, ny, c), nx, ny, cov: c };
     }
   }
+  refineEdgeNormals(slot, W, H);
   return slot;
+}
+
+/** The 3×3 gradient's edge direction errs systematically, rippling the
+ *  distance of every pixel the same way. The edge points of a straight edge's
+ *  pixels (each centre moved to its edge) lie on one line, and the line
+ *  through the points of the pixels around one gives the direction to a
+ *  fraction of a degree; where those points are not on a line (corners, tight
+ *  curves) the gradient's normal stays. */
+const NORMAL_RADIUS = 3;
+const EDGE_LINE_MIN_SPREAD = 0.7;
+const EDGE_LINE_MAX_OFF = 0.1;
+
+function refineEdgeNormals(slot: Array<SharpEdge | undefined>, W: number, H: number): void {
+  const before = slot.slice();
+  for (let i = 0; i < slot.length; i++) {
+    const e = before[i];
+    if (!e) continue;
+    const x = i % W;
+    const y = (i / W) | 0;
+    const near: Array<[number, number]> = [];
+    for (let dy = -NORMAL_RADIUS; dy <= NORMAL_RADIUS; dy++) {
+      for (let dx = -NORMAL_RADIUS; dx <= NORMAL_RADIUS; dx++) {
+        if (dx * dx + dy * dy > NORMAL_RADIUS * NORMAL_RADIUS) continue;
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const o = before[ny * W + nx];
+        if (!o || o.nx * e.nx + o.ny * e.ny <= 0.9) continue;
+        near.push([nx - o.off * o.nx, ny - o.off * o.ny]);
+      }
+    }
+    if (near.length < 3) continue;
+    let mx = 0, my = 0;
+    for (const p of near) { mx += p[0]; my += p[1]; }
+    mx /= near.length; my /= near.length;
+    let sxx = 0, sxy = 0, syy = 0;
+    for (const p of near) {
+      const dx = p[0] - mx, dy = p[1] - my;
+      sxx += dx * dx; sxy += dx * dy; syy += dy * dy;
+    }
+    // spread along and across the best line through the points
+    const half = 0.5 * (sxx + syy);
+    const root = Math.sqrt(0.25 * (sxx - syy) * (sxx - syy) + sxy * sxy);
+    const n = near.length;
+    const along = Math.sqrt(Math.max(0, (half + root) / n));
+    const across = Math.sqrt(Math.max(0, (half - root) / n));
+    if (!(along > EDGE_LINE_MIN_SPREAD && across < EDGE_LINE_MAX_OFF)) continue;
+    const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    let nx = -Math.sin(angle), ny = Math.cos(angle);
+    if (nx * e.nx + ny * e.ny < 0) { nx = -nx; ny = -ny; }
+    slot[i] = { off: edgeOffset(nx, ny, e.cov), nx, ny, cov: e.cov };
+  }
 }
 
 const EDGE_REACH = 0.75; // half the spacing of edge pixels along an edge
