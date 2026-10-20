@@ -135,6 +135,21 @@ order from here:
    mis-parsed tail block (the file-level additional info after the layer
    section holds lnkE/FEid/FMsk/cinf). Next probe: author two PSDs that
    differ ONLY in the mask, XOR the bytes.
+   Round 23 CLOSED the smart-filter-mask question by implementing it:
+   `readFilterEffectMasks` (psd-planes.ts) parses the file-level 'FEid'
+   (Filter Effects v3, the psd-tools structure: per-smart-object GUID +
+   rect + depth + maxChannels + 26 channel slots + an "extra" plane) — the
+   extra IS the mask raster; the import mixes original + (filtered −
+   original)·m with the original read from the embedded linked PSB through
+   our own parsePsb (ag-psd's canvas hook lives in a second module instance
+   under the CJS/ESM duality, and its canvas building is off in
+   RAW_IMAGE_DATA mode). sf-filter-mask-gradient passes at 0.17 mean.
+   sf-filter-mask-hard stays failing: Photoshop wrote an EMPTY extra for a
+   painted mask (the composite keeps the masked render but the file
+   genuinely does not contain the mask — unrecoverable, a serialization
+   quirk; our scan is authoritative over it). sf-stack-blend-and-mask: the
+   per-filter masked blend chain's intermediates are not stored — needs
+   re-running the filters, out of scope for import parity.
    Residual map: **effects ×23** — gloss/contour curve files ×4 are
    PROVEN non-pointwise (the same curve lifts flats by different amounts
    on two files with identical geometry — no fixed-input remap can do

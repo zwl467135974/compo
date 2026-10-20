@@ -12,6 +12,8 @@ import { supportedColorModes as agColorModes } from 'ag-psd/dist/psdReader.js';
 import { gradientInterpolationMethodType as agGradientMethod } from 'ag-psd/dist/descriptor.js';
 import type { Adjustment, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
+import { readFilterEffectMasks, type FilterEffectMask } from './psd-planes.js';
+import { parsePsb } from './psb.js';
 import { labD50ToSrgb } from './cmyk.js';
 
 export interface ConvertedRaster {
@@ -484,6 +486,121 @@ const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 /** Flattens an ag-psd tree into compo layers (bottom-to-top flat array with
  *  parentId links). psd layer pixels are canvas-sized with offsets — the
  *  offset becomes the compo transform. */
+
+/** A minimal in-memory canvas for parsePsb's pixel assembly — ag-psd's own
+ *  canvas hook lives in a different module instance under the CJS/ESM duality
+ *  and cannot be relied on here. Supports exactly what psb.ts uses. */
+const shimCanvas = (w: number, h: number): unknown => {
+  let data: Uint8ClampedArray | null = null;
+  const size = (): number => w * h * 4;
+  return {
+    width: w,
+    height: h,
+    getContext: (): unknown => ({
+      createImageData: (cw: number, ch: number): { data: Uint8ClampedArray; width: number; height: number } =>
+        ({ data: new Uint8ClampedArray(cw * ch * 4), width: cw, height: ch }),
+      putImageData: (img: { data: Uint8ClampedArray; width: number; height: number }): void => {
+        if (!data || data.length !== size()) data = new Uint8ClampedArray(size());
+        data.set(img.data.subarray(0, size()));
+      },
+      getImageData: (x: number, y: number, gw: number, gh: number): { data: Uint8ClampedArray; width: number; height: number } => {
+        const out = new Uint8ClampedArray(gw * gh * 4);
+        for (let row = 0; row < gh; row++) {
+          const sy = y + row;
+          if (sy < 0 || sy >= h) continue;
+          for (let col = 0; col < gw * 4; col++) {
+            const sx = x + ((col / 4) | 0);
+            if (sx < 0 || sx >= w) continue;
+            out[row * gw * 4 + col] = (data ?? new Uint8ClampedArray(size()))[(sy * w + sx) * 4 + (col % 4)];
+          }
+        }
+        return { data: out, width: gw, height: gh };
+      },
+    }),
+  };
+};
+
+/**
+ * Smart-filter masks. Photoshop stores the layer's channel data ALREADY
+ * FILTERED and keeps the original pixels inside the embedded linked file
+ * (ag-psd exposes it when skipLinkedFilesData=false); the filter mask lives
+ * in a file-level 'FEid' block keyed by the smart object's GUID. The stored
+ * render = original + (filtered − original)·mask (measured against the
+ * corpus to 1/255). Photoshop writes an EMPTY extra when a mask was never
+ * painted — and, on at least one corpus file, when it was (a serialization
+ * quirk we cannot recover from; the file-level scan is authoritative).
+ * Needs createCanvas on the Psd document (initializeCanvas was called).
+ */
+function applySmartFilterMasks(psd: Psd, raw: Uint8Array | undefined): void {
+  if (!raw || !(psd as { linkedFiles?: unknown }).linkedFiles) return;
+  const anyPsd = psd as unknown as {
+    width: number; height: number;
+    linkedFiles?: Array<{ type?: string; data?: Uint8Array }>;
+    children?: unknown[];
+  };
+  let masks: FilterEffectMask[] | null = null;
+  const originalOf = (guid: string): { width: number; height: number; getContext: () => { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } } } | null => {
+    if (!masks) masks = readFilterEffectMasks(raw);
+    if (!masks.length) return null;
+    const hit = masks.find(m => m.uuid === guid);
+    if (!hit) return null;
+    // the original: the embedded smart-object file (8BPB = PSB); with one
+    // linked file per masked object the pairing is unambiguous
+    const linked = anyPsd.linkedFiles?.find(f => f.type === '8BPB' && f.data);
+    if (!linked) return null;
+    try {
+      // our own PSB reader: ag-psd's canvas building is off under the
+      // RAW_IMAGE_DATA mode the Lab pipeline enables globally
+      const inner = parsePsb(linked.data as Uint8Array, shimCanvas as never) as unknown as { children?: Array<{ canvas?: unknown }> };
+      const leaf = (inner.children ?? []).find(l => l.canvas);
+      return (leaf?.canvas as ReturnType<typeof originalOf>) ?? null;
+    } catch { return null; }
+  };
+  const walk = (kids: unknown[]): void => {
+    for (const l of kids as Array<Record<string, unknown>>) {
+      if (Array.isArray(l.children)) { walk(l.children); continue; }
+      const placed = l.placedLayer as { placed?: string; filter?: { maskEnabled?: boolean } } | undefined;
+      if (!placed?.filter?.maskEnabled || !placed.placed) continue;
+      const canvas = l.canvas as HTMLCanvasElement | undefined;
+      if (!canvas) continue;
+      const original = originalOf(placed.placed);
+      if (!original) continue;
+      let mask: FilterEffectMask | null = null;
+      if (!masks) masks = readFilterEffectMasks(raw);
+      mask = (masks ?? []).find(m => m.uuid === placed.placed) ?? null;
+      if (!mask) continue;
+      const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const oimg = original.getContext().getImageData(0, 0, original.width, original.height);
+      const d = img.data, o = oimg.data;
+      const ow = original.width, oh = original.height;
+      for (let y = 0; y < canvas.height; y++) {
+        const my = y - mask.top;
+        // the smart object's content may differ in size from the layer rect
+        // (its own bounds + the placed transform) — nearest-sample into place
+        const sy = y < oh ? y : -1;
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4;
+          const mx = x - mask.left;
+          const m = mx >= 0 && my >= 0 && mx < mask.width && my < mask.height ? mask.plane[my * mask.width + mx] / 255 : 1;
+          if (m >= 1) continue;
+          if (sy < 0 || x >= ow) continue; // outside the smart object's own bounds
+          const j = (sy * ow + x) * 4;
+          const la = d[i + 3] / 255, oa = o[j + 3] / 255;
+          const ma = la * m + oa * (1 - m);
+          if (ma <= 0) { d[i + 3] = 0; continue; }
+          for (let c = 0; c < 3; c++) {
+            d[i + c] = (d[i + c] * la * m + o[j + c] * oa * (1 - m)) / ma;
+          }
+          d[i + 3] = ma * 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+  };
+  walk((anyPsd.children ?? []) as unknown[]);
+}
+
 export function convertPsd(
   psd: Psd,
   fileName: string,
@@ -491,12 +608,16 @@ export function convertPsd(
   shapeRasterOf?: (shape: LayerShape, width: number, height: number) => string,
   maskOf?: (layer: PsdLayer) => string | null,
   assetOf?: (rgba: Uint8ClampedArray, w: number, h: number) => string | null,
+  /** the file's own bytes: needed to decode smart-filter masks ('FEid'),
+   *  which live at the file level outside every layer record */
+  raw?: Uint8Array,
 ): {
   manifest: Manifest;
   layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }>;
   report: ConversionReport;
 } {
   const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
+  applySmartFilterMasks(psd, raw);
   const layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }> = [];
   const layers: Layer[] = [];
   let counter = 0;

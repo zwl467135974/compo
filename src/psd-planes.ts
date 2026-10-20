@@ -390,3 +390,125 @@ export function cmykToRgbNaive(c: number, m: number, y: number, k: number): [num
     Math.min(255, (y * 255 * k * 255) / 255),
   ];
 }
+
+
+/** A smart-filter mask read from a file-level 'FEid' (Filter Effects) block.
+ *  Photoshop stores the layer's channel data ALREADY FILTERED and keeps the
+ *  smart object's ORIGINAL pixels in the embedded linked file; the filter
+ *  mask — where the filter applies — lives in the FEid item's "extra" plane,
+ *  keyed by the smart object's GUID. Measured against the corpus
+ *  (sf-filter-mask-gradient): mixing original + (filtered − original)·m
+ *  reproduces Photoshop's composite to 1/255. */
+export interface FilterEffectMask {
+  uuid: string;
+  left: number; top: number; width: number; height: number;
+  plane: Uint8Array; // 0..255, 255 = filter applies
+}
+
+/** Decodes every 'FEid' block's mask planes from a PSD buffer. The blocks
+ *  live at the file level (after the layer-and-mask section), so a byte scan
+ *  for the 8BIM/8B64 signature is the robust locator; each hit is
+ *  structurally validated before use. */
+export function readFilterEffectMasks(buf: Uint8Array): FilterEffectMask[] {
+  const out: FilterEffectMask[] = [];
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const at = (p: number, n: number): string => String.fromCharCode(...buf.slice(p, p + n));
+  // TypedArray.indexOf has no string overload in the shared lib target —
+  // scan for the 'FEid' byte sequence directly
+  const findFeid = (from: number): number => {
+    for (let i = from; i + 8 <= buf.length; i++) {
+      if (buf[i] === 0x46 && buf[i + 1] === 0x45 && buf[i + 2] === 0x69 && buf[i + 3] === 0x64) return i;
+    }
+    return -1;
+  };
+  let p = 0;
+  for (;;) {
+    const hit = findFeid(p);
+    if (hit < 4 || hit + 8 > buf.length) break;
+    const sig = at(hit - 4, 4);
+    if (sig !== '8BIM' && sig !== '8B64') { p = hit + 1; continue; }
+    const base = hit - 4;
+    try {
+      const mask = readOneFilterEffect(dv, buf, base);
+      if (mask) out.push(mask);
+    } catch { /* not a valid FEid — a coincidental signature */ }
+    p = hit + 4;
+  }
+  return out;
+}
+
+function readOneFilterEffect(dv: DataView, buf: Uint8Array, base: number): FilterEffectMask | null {
+  let off = base + 12;
+  const version = dv.getUint32(off); off += 4;
+  if (version < 1 || version > 3) return null;
+  // one length-prefixed item per smart object (u64, padded to 4)
+  const itemLen = Number(dv.getBigUint64(off)); off += 8;
+  if (itemLen <= 0 || off + itemLen > buf.length + 8) return null;
+  const itemEnd = off + itemLen;
+  const uuidLen = buf[off];
+  if (uuidLen > 64) return null;
+  off += 1;
+  let uuid = '';
+  for (let i = 0; i < uuidLen; i++) uuid += String.fromCharCode(buf[off + i]);
+  off += uuidLen;
+  const itemVersion = dv.getUint32(off); off += 4;
+  if (itemVersion > 1) return null;
+  const bodyLen = Number(dv.getBigUint64(off)); off += 8;
+  const bodyEnd = off + bodyLen;
+  const top = dv.getInt32(off), left = dv.getInt32(off + 4), bottom = dv.getInt32(off + 8), right = dv.getInt32(off + 12);
+  off += 16;
+  const depth = dv.getUint32(off), maxChannels = dv.getUint32(off + 4);
+  off += 8;
+  const w = right - left, h = bottom - top;
+  if (depth !== 8 || w <= 0 || h <= 0 || w > 300000 || h > 300000 || maxChannels > 56) return null;
+  // (maxChannels + 2) channel slots: 0..2 hold the RGB PREVIEW of the
+  // filtered result; the mask is the trailing "extra" plane
+  const decode = (): Uint8Array | null => {
+    const compression = dv.getUint16(off); off += 2;
+    if (compression === 0) {
+      const o = new Uint8Array(w * h);
+      for (let i = 0; i < o.length && off + i < buf.length; i++) o[i] = buf[off + i];
+      off += o.length;
+      return o;
+    }
+    if (compression !== 1) return null;
+    const counts = new Uint16Array(h);
+    for (let y = 0; y < h; y++) { counts[y] = dv.getUint16(off); off += 2; }
+    let total = 0;
+    for (const c of counts) total += c;
+    const o = new Uint8Array(w * h);
+    let p = off;
+    for (let y = 0; y < h; y++) {
+      let x = 0;
+      const rowEnd = p + counts[y];
+      while (x < w && p < rowEnd) {
+        const b = buf[p++];
+        if (b < 128) { for (let k = 0; k <= b && x < w; k++) o[y * w + x++] = buf[p++]; }
+        else if (b > 128) { const v = buf[p++]; for (let k = 0; k <= 255 - b && x < w; k++) o[y * w + x++] = v; }
+      }
+      p = rowEnd;
+    }
+    off += total;
+    return o;
+  };
+  for (let c = 0; c < maxChannels + 2; c++) {
+    const written = dv.getUint32(off); off += 4;
+    if (!written) continue;
+    const clen = Number(dv.getBigUint64(off)); off += 8;
+    const cend = off + clen;
+    decode(); // preview channels are skipped
+    off = cend;
+  }
+  if (off >= itemEnd) return null;
+  const extraWritten = buf[off]; off += 1;
+  if (!extraWritten) return null;
+  off += 16; // extra rect (same size as the item rect)
+  const elen = Number(dv.getBigUint64(off)); off += 8;
+  const eend = off + elen;
+  const plane = decode();
+  if (!plane) return null;
+  let nonzero = 0;
+  for (const v of plane) if (v > 8) nonzero++;
+  if (nonzero === 0) return null; // Photoshop writes empty extras when there is no mask
+  return { uuid, left, top, width: w, height: h, plane };
+}

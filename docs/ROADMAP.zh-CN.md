@@ -100,6 +100,18 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
    嵌入 PSB 内部，或图层区之后的文件级 additional info 尾块（lnkE/
    FEid/FMsk/cinf）里有解析错位的部分。下一个探针：做两个只差蒙版的
    PSD，逐字节 XOR。
+   第 23 轮以实现收尾了智能滤镜蒙版问题：`readFilterEffectMasks`
+   （psd-planes.ts）解析文件级 'FEid'（Filter Effects v3，即 psd-tools 的
+   结构：按智能对象 GUID + rect + depth + maxChannels + 26 个通道槽 +
+   一个 "extra" 平面）——extra 就是蒙版位图；导入以 原图 +
+   (滤镜后 − 原图)·m 混合，原图经我们自己的 parsePsd 从嵌入 linked PSB
+   读取（ag-psd 的 canvas 钩子在 CJS/ESM 双实例下是另一个模块，且
+   RAW_IMAGE_DATA 模式下不建画布）。sf-filter-mask-gradient 以 0.17 mean
+   通过。sf-filter-mask-hard 维持失败：Photoshop 对已绘制的蒙版写入了
+   空的 extra（合成图保留了蒙版后的渲染，但文件里确实没有蒙版——不可
+   恢复，序列化怪癖；我们的扫描结果即权威）。sf-stack-blend-and-mask：
+   逐滤镜蒙版混合链的中间结果不存储——需要重跑滤镜，超出导入对齐的
+   范围。
    剩余地图：**effects ×23**——gloss/contour 曲线文件 ×4 已证明非逐点
    映射（同一曲线在几何完全相同的两个文件上把平面抬升不同幅度——
    任何固定输入的重映射都做不到；需要专门的探针语料，一几何多曲线）、

@@ -280,7 +280,7 @@ for (const f of selected) {
     } else if (isCmyk16 && planes) {
       psd = cmyk16Tree(planes); // no adjustment records in this fallback — honest gap
     } else {
-      psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
+      psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: false });
       if (isLab) {
         fixLabLayerCanvases(psd, depth);
         // corpus-observed Photoshop behavior: colorize is a NO-OP on Lab
@@ -311,7 +311,7 @@ for (const f of selected) {
     }, (layer) => {
       const maskCanvas = (layer as { mask?: { canvas?: Cv } }).mask?.canvas;
       return maskCanvas ? toPng(maskCanvas) : null;
-    }, () => null);
+    }, () => null, buf);
     // materialize a project, render through the real engine
     const dir = mkdtempSync(join(tmpdir(), 'compo-oracle-'));
     try {
