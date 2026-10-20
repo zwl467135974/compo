@@ -1062,8 +1062,11 @@ export function applyEffectsSplit(
           const k = shade - se;
           // region 0: inside, scaled by the shape's alpha; region 1: under the
           // layer's edge and outside it (the pixel is partly covered or off the
-          // shape, on the bevel)
-          const region = regionKind === 0
+          // shape, on the bevel). Stroke emboss always paints inside the STROKE
+          // BAND — the height field is the silhouette's ramp, which reaches
+          // past the band's outer edge and must not be drawn there (the
+          // corpus' outside-stroke bevel leaves the page white beyond it).
+          const region = strokePaint !== undefined || regionKind === 0
             ? regionInside[i] / 255
             : (field[i] / 255 < 1 - INSIDE_EPS && onBevel(x, y) ? 1 : 0);
           // Photoshop keeps ONE signed shading map with 128 = neutral and runs
