@@ -10,46 +10,526 @@ import type { LayerEffects } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
-/** In-place 3-pass box blur on a single-channel plane. */
-/** Photoshop's bevel height blur: a TENT — a box-of-box (two box passes, each
- *  of fractional width w with overlap-normalised end taps), per the clean-room
- *  spec. Two passes, horizontal then vertical, like their tent_fast. */
+/** Photoshop's effect blur: a TENT — the convolution of two box passes of the
+ *  same fractional width `w` (overlap-normalised end taps), zero outside the
+ *  plane. Shadows' coverage and bevel heights both measure against it, not a
+ *  Gaussian. Two box passes per axis, rows then columns. */
 function tentBlur(plane: Float32Array, W: number, H: number, w: number): void {
   const bw = Math.max(1, w);
   const half = bw / 2;
   const r = Math.max(0, Math.ceil(half - 0.5));
-  const taps: number[] = [];
-  for (let i = -r; i <= r; i++) {
-    taps.push(Math.max(0, Math.min(i + 0.5, half) - Math.max(i - 0.5, -half)));
-  }
-  const sum = taps.reduce((s, v) => s + v, 0) || 1;
-  const kernel = taps.map(v => v / sum);
-  const boxPass = (src: Float32Array, dst: Float32Array, width: number, height: number): void => {
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      for (let x = 0; x < width; x++) {
-        let acc = 0;
-        for (let k = 0; k < kernel.length; k++) {
-          const sx = Math.min(width - 1, Math.max(0, x + k - r));
-          acc += src[row + sx] * kernel[k];
-        }
-        dst[row + x] = acc;
-      }
+  if (r === 0) return; // width ≤ 1 is the identity
+  const f = clamp(half - (r - 0.5), 0, 1);
+  const norm = 1 / bw;
+  const boxLine = (src: Float64Array, x0: number, dst: Float64Array, len: number): void => {
+    const n = src.length;
+    const at = (i: number): number => (i >= 0 && i < n ? src[i] : 0);
+    let inner = 0;
+    for (let i = x0 - (r - 1); i <= x0 + (r - 1); i++) inner += at(i);
+    for (let k = 0; k < len; k++) {
+      const x = x0 + k;
+      dst[k] = (inner + f * (at(x - r) + at(x + r))) * norm;
+      inner += at(x + r) - at(x - r + 1);
     }
   };
-  const tmp = new Float32Array(plane.length);
-  boxPass(plane, tmp, W, H);
-  // vertical via transpose-free direct pass
+  // the first pass is evaluated r samples beyond each end so the second sees
+  // what lies there (the plane is zero outside)
+  const tentLine = (line: Float64Array): Float64Array => {
+    const mid = new Float64Array(line.length + 2 * r);
+    boxLine(line, -r, mid, line.length + 2 * r);
+    const out = new Float64Array(line.length);
+    boxLine(mid, r, out, line.length);
+    return out;
+  };
+  const tmp = new Float64Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = new Float64Array(W);
+    for (let x = 0; x < W; x++) row[x] = plane[y * W + x];
+    tmp.set(tentLine(row), y * W);
+  }
+  const col = new Float64Array(H);
   for (let x = 0; x < W; x++) {
-    for (let y = 0; y < H; y++) {
-      let acc = 0;
-      for (let k = 0; k < kernel.length; k++) {
-        const sy = Math.min(H - 1, Math.max(0, y + k - r));
-        acc += tmp[sy * W + x] * kernel[k];
+    for (let y = 0; y < H; y++) col[y] = tmp[y * W + x];
+    const t = tentLine(col);
+    for (let y = 0; y < H; y++) plane[y * W + x] = t[y];
+  }
+}
+
+// ---- distance fields (Photoshop's precise glows, chiselled bevels, spread) ----
+
+const INSIDE_EPS = 0.5 / 255; // alpha above which a pixel belongs to the shape
+
+/** Exact Euclidean distance transform (Felzenszwalb 1D squared distance, rows
+ *  then columns) with each pixel's nearest seed index. */
+function edtNearest(seeds: Uint8Array, W: number, H: number): { d: Float32Array; near: Uint32Array } {
+  const INF = 1e20;
+  const n = W * H;
+  const gc = new Float64Array(n); // column-major squared distances
+  const nc = new Int32Array(n); // column-major nearest seed row
+  const len = Math.max(W, H);
+  const f = new Float64Array(len);
+  const v = new Int32Array(len);
+  const z = new Float64Array(len + 1);
+  const o = new Float64Array(len);
+  const nn = new Int32Array(len);
+  const dt1 = (count: number): void => {
+    if (count === 0) return;
+    let k = 0;
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    for (let q = 1; q < count; q++) {
+      const fq = f[q] + q * q;
+      let s = (fq - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) {
+        k--;
+        s = (fq - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
       }
-      plane[y * W + x] = acc;
+      k++;
+      v[k] = q;
+      z[k] = s;
+      z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < count; q++) {
+      while (z[k + 1] < q) k++;
+      o[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+      nn[q] = v[k];
+    }
+  };
+  for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) f[y] = seeds[y * W + x] ? 0 : INF;
+    dt1(H);
+    for (let y = 0; y < H; y++) {
+      gc[x * H + y] = o[y];
+      nc[x * H + y] = nn[y];
     }
   }
+  const d = new Float32Array(n);
+  const near = new Uint32Array(n);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) f[x] = gc[x * H + y];
+    dt1(W);
+    for (let x = 0; x < W; x++) {
+      const px = nn[x];
+      d[y * W + x] = Math.sqrt(o[x]);
+      near[y * W + x] = nc[px * H + y] * W + px;
+    }
+  }
+  return { d, near };
+}
+
+/** Distance from each pixel centre outside the shape to its edge; inside
+ *  pixels read ≤ 0. The edge inside the nearest covered pixel is placed by
+ *  its coverage, as Photoshop does. */
+function distOutsidePlane(a: Float32Array, W: number, H: number): Float32Array {
+  const inside = new Uint8Array(W * H);
+  for (let i = 0; i < a.length; i++) inside[i] = a[i] / 255 > INSIDE_EPS ? 1 : 0;
+  const { d, near } = edtNearest(inside, W, H);
+  const out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    out[i] = inside[i] ? -0.5 : d[i] - 0.5 + (1 - Math.min(1, a[near[i]] / 255));
+  }
+  return out;
+}
+
+/** Distance from each pixel centre inside the shape to its edge (≤ 0 outside). */
+function distInsidePlane(a: Float32Array, W: number, H: number): Float32Array {
+  const outside = new Uint8Array(W * H);
+  for (let i = 0; i < a.length; i++) outside[i] = a[i] / 255 <= INSIDE_EPS ? 1 : 0;
+  const { d } = edtNearest(outside, W, H);
+  const out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = outside[i] ? -0.5 : d[i] - 0.5;
+  return out;
+}
+
+/** 5×5 chamfer distance (step lengths 1, √2, √5) from per-pixel start values
+ *  — Photoshop's spread/choke metric, whose sub-pixel edge seeding it matches
+ *  at small offsets. */
+function chamferFrom(start: Float32Array, W: number, H: number): Float32Array {
+  const S2 = Math.SQRT2;
+  const S5 = 2.236068;
+  const FWD: Array<[number, number, number]> = [[-1, 0, 1], [-1, -1, S2], [0, -1, 1], [1, -1, S2], [-1, -2, S5], [1, -2, S5], [-2, -1, S5], [2, -1, S5]];
+  const d = start.slice();
+  const relax = (x: number, y: number, sign: number): void => {
+    const i = y * W + x;
+    let best = d[i];
+    for (const [ox, oy, wt] of FWD) {
+      const nx = x + ox * sign;
+      const ny = y + oy * sign;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const c = d[ny * W + nx] + wt;
+      if (c < best) best = c;
+    }
+    d[i] = best;
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) relax(x, y, 1);
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) relax(x, y, -1);
+  return d;
+}
+
+/** Chamfer distance outside the shape; seeds start at their sub-pixel edge
+ *  offset (1 − coverage), inside pixels read −0.5. */
+function chamferOutside(a: Float32Array, W: number, H: number): Float32Array {
+  const start = new Float32Array(W * H).fill(1e20);
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i] / 255;
+    if (v > INSIDE_EPS) start[i] = 1 - Math.min(1, v);
+  }
+  const d = chamferFrom(start, W, H);
+  const out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) out[i] = a[i] / 255 > INSIDE_EPS ? -0.5 : d[i] - 0.5;
+  return out;
+}
+
+/** Grows the shape by `r` pixels (anti-aliased, keeping the original soft
+ *  edge) — Photoshop's spread. */
+function dilatePlane(a: Float32Array, W: number, H: number, r: number): Float32Array {
+  if (r <= 0) return a.slice();
+  const d = chamferOutside(a, W, H);
+  const out = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) {
+    const v = a[i] / 255;
+    // partly covered pixels grow from their own coverage, so a small spread
+    // doesn't make every anti-aliased edge pixel opaque
+    out[i] = 255 * (d[i] < 0 ? Math.min(1, v + r) : Math.max(v, clamp(r + 0.5 - d[i], 0, 1)));
+  }
+  return out;
+}
+
+function erodePlane(a: Float32Array, W: number, H: number, r: number): Float32Array {
+  if (r <= 0) return a.slice();
+  const inv = new Float32Array(a.length);
+  for (let i = 0; i < a.length; i++) inv[i] = 255 - a[i];
+  const d = dilatePlane(inv, W, H, r);
+  for (let i = 0; i < d.length; i++) d[i] = 255 - d[i];
+  return d;
+}
+
+// ---- chisel bevel geometry: sharp edges and their distance fields ----
+
+interface SharpEdge {
+  /** Signed distance from the pixel's centre to the edge, positive inside. */
+  off: number;
+  /** The edge's unit normal pointing into the shape. */
+  nx: number;
+  ny: number;
+}
+
+/** Where a unit pixel cut by a straight edge (normal `n`) at coverage `cov`
+ *  puts that edge, as a signed offset from the pixel's centre. */
+function edgeOffset(nx: number, ny: number, cov: number): number {
+  const u = Math.max(Math.abs(nx), Math.abs(ny));
+  const v = Math.min(Math.abs(nx), Math.abs(ny));
+  const inside = cov > 0.5;
+  const c = clamp(inside ? 1 - cov : cov, 0, 0.5);
+  const corner = u > 0 ? v / (2 * u) : 0;
+  const r = c >= corner ? (0.5 - c) * u : 0.5 * (u + v) - Math.sqrt(2 * u * v * c);
+  return inside ? r : -r;
+}
+
+/** The sharp, anti-aliased edge pixels of a silhouette: partly covered pixels
+ *  that touch both an empty and a full pixel. Hard edges and soft ramps have
+ *  none and keep the plain distance transform's placement. */
+function sharpEdges(a: Float32Array, W: number, H: number): Array<SharpEdge | undefined> {
+  const at = (x: number, y: number): number => (x < 0 || y < 0 || x >= W || y >= H ? 0 : a[y * W + x] / 255);
+  const covAt = (x: number, y: number): number => {
+    const v = at(x, y);
+    if (v <= INSIDE_EPS) return v;
+    let mx = v;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) mx = Math.max(mx, at(x + dx, y + dy));
+    return Math.min(1, v / mx);
+  };
+  const solid = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return true; // off the map counts as covered
+    return at(x, y) > INSIDE_EPS;
+  };
+  const slot: Array<SharpEdge | undefined> = new Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (!solid(x, y)) continue;
+      let allSolid = true;
+      for (let dy = -1; dy <= 1 && allSolid; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!solid(x + dx, y + dy)) { allSolid = false; break; }
+      }
+      if (allSolid) continue;
+      const i = y * W + x;
+      const c = covAt(x, y);
+      if (a[i] / 255 <= INSIDE_EPS || c >= 1 - INSIDE_EPS) continue;
+      let empty = false;
+      let full = false;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if ((dx === 0 && dy === 0) || x + dx < 0 || y + dy < 0 || x + dx >= W || y + dy >= H) continue;
+        if (at(x + dx, y + dy) <= INSIDE_EPS) empty = true;
+        if (covAt(x + dx, y + dy) >= 1 - INSIDE_EPS) full = true;
+      }
+      if (!(empty && full)) continue;
+      const cc = (px: number, py: number): number => covAt(clamp(px, 0, W - 1), clamp(py, 0, H - 1));
+      const gx = (cc(x + 1, y - 1) + 2 * cc(x + 1, y) + cc(x + 1, y + 1)) - (cc(x - 1, y - 1) + 2 * cc(x - 1, y) + cc(x - 1, y + 1));
+      const gy = (cc(x - 1, y + 1) + 2 * cc(x, y + 1) + cc(x + 1, y + 1)) - (cc(x - 1, y - 1) + 2 * cc(x, y - 1) + cc(x - 1, y - 1));
+      const len = Math.hypot(gx, gy);
+      const nx = len > 1e-6 ? gx / len : 0;
+      const ny = len > 1e-6 ? gy / len : 0;
+      slot[i] = { off: edgeOffset(nx, ny, c), nx, ny };
+    }
+  }
+  return slot;
+}
+
+const EDGE_REACH = 0.75; // half the spacing of edge pixels along an edge
+const FOOT_RADIUS = 2; // how far around the perpendicular's foot edge_distance looks
+
+/** Distance to a sharp edge from the pixel `(dx, dy)` away from its own,
+ *  positive on the named side. Exact along a straight edge (the distance to
+ *  the edge's line within EDGE_REACH of the pixel, to the stretch's end
+ *  beyond), so ramps stay planar along oblique edges. */
+function sharpEdgeDistance(e: SharpEdge, dx: number, dy: number, inside: boolean): number | undefined {
+  if (e.nx === 0 && e.ny === 0) return undefined;
+  const signed = e.off + dx * e.nx + dy * e.ny;
+  const across = inside ? signed : -signed;
+  if (across <= 0) return undefined;
+  const along = Math.abs(dx * -e.ny + dy * e.nx);
+  return Math.hypot(across, Math.max(0, along - EDGE_REACH));
+}
+
+/** The distance from pixel `p` to the sharp edge whose pixel `q` is nearest:
+ *  the smallest over the edge pixels around the foot of the perpendicular,
+ *  which is exact for a straight edge. */
+function edgeDistance(sharp: Array<SharpEdge | undefined>, W: number, H: number, px: number, py: number, qx: number, qy: number, inside: boolean): number | undefined {
+  const q = sharp[qy * W + qx];
+  if (!q) return undefined;
+  let best = sharpEdgeDistance(q, px - qx, py - qy, inside);
+  if (best === undefined) return undefined;
+  // where p's perpendicular meets q's line
+  const signed = q.off + (px - qx) * q.nx + (py - qy) * q.ny;
+  const fx = Math.round(px - signed * q.nx);
+  const fy = Math.round(py - signed * q.ny);
+  for (let sy = Math.max(0, fy - FOOT_RADIUS); sy <= Math.min(H - 1, fy + FOOT_RADIUS); sy++) {
+    for (let sx = Math.max(0, fx - FOOT_RADIUS); sx <= Math.min(W - 1, fx + FOOT_RADIUS); sx++) {
+      const near = sharp[sy * W + sx];
+      if (near) {
+        const d = sharpEdgeDistance(near, px - sx, py - sy, inside);
+        if (d !== undefined && d < best) best = d;
+      }
+    }
+  }
+  return best;
+}
+
+const EDGE_MARGIN = 2; // pixels past the reach that stay refined, so ramps end right
+
+function bevelDistInside(a: Float32Array, W: number, H: number, sharp: Array<SharpEdge | undefined>, reach: number): Float32Array {
+  const empty = new Uint8Array(W * H);
+  for (let i = 0; i < a.length; i++) empty[i] = a[i] / 255 <= INSIDE_EPS ? 1 : 0;
+  const { d, near } = edtNearest(empty, W, H);
+  const hasSharp = sharp.some(Boolean);
+  const out = new Float32Array(a.length);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (empty[i]) {
+        out[i] = -0.5;
+        continue;
+      }
+      const sh = sharp[i];
+      if (sh) {
+        out[i] = sh.off;
+        continue;
+      }
+      const plain = d[i] - 0.5;
+      if (!hasSharp || d[i] > reach + EDGE_MARGIN) {
+        out[i] = plain;
+        continue;
+      }
+      // the sharp pixel next to the nearest empty one that is nearest to this pixel
+      const ox = near[i] % W;
+      const oy = (near[i] / W) | 0;
+      let bx = -1;
+      let by = -1;
+      let bd = Infinity;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = ox + dx;
+          const ny = oy + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H || !sharp[ny * W + nx]) continue;
+          const dd = (nx - x) * (nx - x) + (ny - y) * (ny - y);
+          if (dd < bd) {
+            bd = dd;
+            bx = nx;
+            by = ny;
+          }
+        }
+      }
+      const refined = bx >= 0 ? edgeDistance(sharp, W, H, x, y, bx, by, true) : undefined;
+      out[i] = refined !== undefined ? Math.min(refined, plain) : plain;
+    }
+  }
+  return out;
+}
+
+function bevelDistOutside(a: Float32Array, W: number, H: number, sharp: Array<SharpEdge | undefined>, reach: number): Float32Array {
+  const inside = new Uint8Array(W * H);
+  for (let i = 0; i < a.length; i++) inside[i] = a[i] / 255 > INSIDE_EPS ? 1 : 0;
+  const { d, near } = edtNearest(inside, W, H);
+  const out = new Float32Array(a.length);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const sh = sharp[i];
+      if (sh) {
+        out[i] = -sh.off;
+        continue;
+      }
+      if (inside[i]) {
+        out[i] = -0.5;
+        continue;
+      }
+      const q = near[i];
+      const qx = q % W;
+      const qy = (q / W) | 0;
+      const eq = sharp[q];
+      if (!eq) {
+        out[i] = d[i] - (Math.min(1, a[q] / 255) - 0.5);
+        continue;
+      }
+      const measured = d[i] <= reach + EDGE_MARGIN
+        ? edgeDistance(sharp, W, H, x, y, qx, qy, false)
+        : sharpEdgeDistance(eq, x - qx, y - qy, false);
+      out[i] = measured !== undefined ? measured : d[i] - eq.off;
+    }
+  }
+  return out;
+}
+
+/** Chiselled bevel height from the inside/outside distances: linear ramps of
+ *  constant slope `1/(size+1)` per pixel (Photoshop 27.11, measured across
+ *  straight edges), flat facets right up to the edge pixel. */
+function bevelChiselH(paint: 'inner' | 'outer' | 'both', size: number, din: number, dout: number, soft: boolean): number {
+  const ramp = size + 1;
+  if (paint === 'outer') {
+    if (!soft) {
+      const top = (size + 2) / ramp;
+      return dout > 0 ? clamp((size + 1.5 - dout) / ramp, 0, top) : top;
+    }
+    // Outer Soft: the ramp a pixel shorter, with a steeper edge pixel
+    return dout > 0 ? 1 - clamp((dout + 0.5) / ramp, 0, 1) : (size + 2) / ramp;
+  }
+  if (paint === 'both') {
+    const half = size / 2 + 0.5;
+    return din > 0 ? 0.5 + 0.5 * clamp(din / half, 0, 1) : 0.5 - 0.5 * clamp(dout / half, 0, 1);
+  }
+  if (soft) {
+    return din > 0 ? clamp((din + 1.5) / ramp, 0, (size + 2) / ramp) : 0;
+  }
+  return din > 0 ? clamp((din + 0.5) / ramp, 0, 1) : 0;
+}
+
+// ---- contour curves ----
+
+/** Natural-cubic-spline LUT of a contour curve in 0..255 space (the same
+ *  interpolation Curves use), sampled at `n` points in 0..1. */
+function contourSplineLut(points: Array<{ x: number; y: number }>, n = 1024): Float32Array {
+  const pts = [...points].sort((p, q) => p.x - q.x);
+  const m = pts.length;
+  const m2 = new Float64Array(m);
+  if (m > 2) {
+    const c = new Float64Array(m);
+    const dd = new Float64Array(m);
+    for (let i = 1; i < m - 1; i++) {
+      const h0 = pts[i].x - pts[i - 1].x;
+      const h1 = pts[i + 1].x - pts[i].x;
+      const a = h0 / 6;
+      const b = (h0 + h1) / 3;
+      const cc = h1 / 6;
+      const rhs = (pts[i + 1].y - pts[i].y) / (h1 || 1) - (pts[i].y - pts[i - 1].y) / (h0 || 1);
+      const denom = b - a * c[i - 1];
+      c[i] = cc / denom;
+      dd[i] = (rhs - a * dd[i - 1]) / denom;
+    }
+    for (let i = m - 2; i >= 1; i--) m2[i] = dd[i] - c[i] * m2[i + 1];
+  }
+  const lut = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const v = (k / (n - 1)) * 255;
+    if (v <= pts[0].x) {
+      lut[k] = clamp(pts[0].y, 0, 255);
+      continue;
+    }
+    if (v >= pts[m - 1].x) {
+      lut[k] = clamp(pts[m - 1].y, 0, 255);
+      continue;
+    }
+    let j = 0;
+    while (j < m - 2 && pts[j + 1].x < v) j++;
+    const h = pts[j + 1].x - pts[j].x || 1;
+    const A = (pts[j + 1].x - v) / h;
+    const B = (v - pts[j].x) / h;
+    lut[k] = clamp(A * pts[j].y + B * pts[j + 1].y + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6, 0, 255);
+  }
+  return lut;
+}
+
+function lutAt(lut: Float32Array, v01: number): number {
+  const x = clamp(v01, 0, 1) * (lut.length - 1);
+  const i = Math.floor(x);
+  const j = Math.min(i + 1, lut.length - 1);
+  return lut[i] + (lut[j] - lut[i]) * (x - i);
+}
+
+function planeLut(plane: Float32Array, lut: Float32Array): void {
+  for (let i = 0; i < plane.length; i++) plane[i] = lutAt(lut, plane[i] / 255);
+}
+
+/** A glow's coverage transfer: its contour applied over the Range — Photoshop
+ *  maps the glow's coverage v through contour(min(v/range, 1)), so the default
+ *  50% doubles a blurred edge's 0.5 to full strength. */
+function glowLut(contour: Array<{ x: number; y: number }> | undefined, range: number): Float32Array | null {
+  const base = contour && contour.length >= 2 ? contourSplineLut(contour) : null;
+  const r = clamp(range, 0.01, 1);
+  if (r >= 0.999) return base;
+  const n = 1024;
+  const lut = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    const v = Math.min(1, (k / (n - 1)) / r);
+    lut[k] = base ? lutAt(base, v) : v * 255;
+  }
+  return lut;
+}
+
+/** Satin's coverage transfer: the contour read from its far end,
+ *  |c(1−v) − c(1)| (measured in Photoshop 27.11: Cone and Cone-Inverted
+ *  Satins are identical, a Gaussian Satin runs under the diagonal while the
+ *  same Gaussian on a glow or gloss runs over it). */
+function satinLut(contour: Array<{ x: number; y: number }> | undefined): Float32Array | null {
+  if (!contour || contour.length < 2) return null;
+  const base = contourSplineLut(contour);
+  const end = base[base.length - 1];
+  const n = base.length;
+  const lut = new Float32Array(n);
+  for (let k = 0; k < n; k++) lut[k] = Math.abs(lutAt(base, 1 - k / (n - 1)) - end);
+  return lut;
+}
+
+/** The stroke band of the silhouette at `position` (anti-aliased): the ring a
+ *  stroke of `size` px covers — inside, straddling (center) or outside. */
+function strokeBand(sil: Float32Array, W: number, H: number, size: number, position: 'inside' | 'center' | 'outside'): Float32Array {
+  if (position === 'inside') {
+    const er = erodePlane(sil, W, H, size);
+    const band = new Float32Array(sil.length);
+    for (let i = 0; i < sil.length; i++) band[i] = clamp(sil[i] - er[i], 0, 255);
+    return band;
+  }
+  if (position === 'center') {
+    const grown = dilatePlane(sil, W, H, size / 2);
+    const er = erodePlane(sil, W, H, size / 2);
+    const band = new Float32Array(sil.length);
+    for (let i = 0; i < sil.length; i++) band[i] = clamp(grown[i] - er[i], 0, 255);
+    return band;
+  }
+  const grown = dilatePlane(sil, W, H, size);
+  const band = new Float32Array(sil.length);
+  for (let i = 0; i < sil.length; i++) band[i] = clamp(grown[i] - sil[i], 0, 255);
+  return band;
 }
 
 function blurPlane(plane: Float32Array, W: number, H: number, r: number): void {
@@ -189,22 +669,34 @@ interface PlaneEffect {
   /** Blend the effect colour into the backdrop with this mode at the plane's
    *  coverage (bevel highlights screen, shadows multiply — PS's own modes). */
   blend?: 'screen' | 'multiply';
+  /** Paint without clipping the coverage to the layer's alpha — bevel maps
+   *  that straddle the edge (outer styles, emboss pairs) carry their own
+   *  region logic and must reach past the silhouette. */
+  raw?: boolean;
+}
+
+export interface EffectsSplit {
+  /** base with the interior (over) effects applied — composits normally */
+  base: Uint8ClampedArray;
+  /** colorized under-effects (shadow, outer glow, outer stroke, outer-bevel
+   *  shading): each blends against the DOCUMENT backdrop with its mode at
+   *  composite time — a screen glow must lighten what sits below the layer,
+   *  which a private layer buffer cannot see. Order = paint order. */
+  under: Array<{ buf: Uint8ClampedArray; blend?: 'screen' | 'multiply' }>;
 }
 
 /**
- * Renders the effects stack for one layer's flattened pixels. Returns a new
- * RGBA buffer: [shadow / outer glow / outer stroke] → base →
- * [color overlay / inner shadow / inner glow / inner stroke, clipped to base].
+ * Renders the effects stack for one layer's flattened pixels, split into the
+ * layer body (base + interior effects) and the colorized under-effects that
+ * the compositor must blend against the real backdrop.
  */
-export function applyEffects(
+export function applyEffectsSplit(
   base: Uint8ClampedArray,
   W: number,
   H: number,
   effects: LayerEffects,
-  /** decoded pixels of effects.patternOverlay.patternFile (compose supplies;
-   *  absent → the effect silently skips, matching a missing asset) */
   pattern?: { data: Uint8ClampedArray; width: number; height: number },
-): Uint8ClampedArray {
+): EffectsSplit {
   const on = (e?: { enabled?: boolean }): boolean => !!e && e.enabled !== false;
   const sil = alphaPlaneOf(base);
   const under: PlaneEffect[] = [];
@@ -218,18 +710,74 @@ export function applyEffects(
     const shifted = offsetPlane(plane, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
     under.push({ plane: shifted, color: e.color, opacity: e.opacity });
   }
+  const glowMapPlane = (e: {
+    size: number;
+    spread?: number;
+    technique?: 'softer' | 'precise';
+    contour?: Array<{ x: number; y: number }>;
+    range?: number;
+    source?: 'edge' | 'center';
+  }, inner: boolean): Float32Array => {
+    const spread = e.spread ?? 0;
+    const m: Float32Array = (e.technique ?? 'softer') === 'precise'
+      ? (() => {
+          // coverage falls linearly from 0.5 at the edge to 0 at size+1 px
+          // (centre to centre), solid within the spread/choke
+          const d = inner ? distInsidePlane(sil, W, H) : distOutsidePlane(sil, W, H);
+          const solid = e.size * spread;
+          const soft = Math.max(1e-3, e.size + 1 - solid);
+          const out = new Float32Array(sil.length);
+          for (let i = 0; i < out.length; i++) {
+            const dd = d[i] + 0.5;
+            out[i] = dd <= solid ? 255 : 255 * 0.5 * clamp(1 - (dd - solid) / soft, 0, 1);
+          }
+          return out;
+        })()
+      : (() => {
+          // softer: spread is whole-pixel dilation, the blur keeps the rest
+          const src = new Float32Array(sil.length);
+          for (let i = 0; i < src.length; i++) src[i] = inner ? 255 - sil[i] : sil[i];
+          const out = dilatePlane(src, W, H, Math.round(e.size * spread));
+          tentBlur(out, W, H, e.size * (1 - spread));
+          return out;
+        })();
+    const lut = glowLut(e.contour, e.range ?? 0.5);
+    if (lut) planeLut(m, lut);
+    // a centre-source inner glow is the inverse of the edge glow, taken after
+    // the contour and Range (measured: exactly 1 − the edge glow)
+    if (inner && (e.source ?? 'edge') === 'center') {
+      for (let i = 0; i < m.length; i++) m[i] = 255 - m[i];
+    }
+    if (inner) {
+      for (let i = 0; i < m.length; i++) m[i] = Math.min(m[i], sil[i]);
+    }
+    return m;
+  };
   if (on(effects.outerGlow)) {
     const e = effects.outerGlow!;
-    const plane = alphaPlaneOf(base);
-    blurPlane(plane, W, H, e.size / 2);
-    levelPlane(plane, 0, 1.6); // re-solidify the blurred silhouette
-    under.push({ plane, color: e.color, opacity: e.opacity });
+    const plane = glowMapPlane(e, false);
+    if (e.gradient) {
+      // a gradient runs ALONG the glow: strength v colours with the gradient
+      // at 1−v (first stop hugs the edge), opaque from range² on
+      const gain = 1 / clamp(e.range ?? 0.5, 0.01, 1) ** 2;
+      const colors = new Uint8Array(sil.length * 3);
+      const strength = new Float32Array(sil.length);
+      for (let p = 0; p < sil.length; p++) {
+        strength[p] = Math.min(255 * gain * plane[p] / 255, 255);
+        const [r, g, b] = sampleStops(e.gradient.stops, 1 - plane[p] / 255);
+        colors[p * 3] = r;
+        colors[p * 3 + 1] = g;
+        colors[p * 3 + 2] = b;
+      }
+      under.push({ plane: strength, color: e.gradient.stops[0].color, opacity: e.opacity, colors });
+    } else {
+      under.push({ plane, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : 'screen' });
+    }
   }
   if (on(effects.stroke) && !effects.stroke!.inside) {
     const e = effects.stroke!;
-    const dil = dilateSilhouette(sil, W, H, e.size);
-    for (let i = 0; i < dil.length; i++) dil[i] = clamp(dil[i] - sil[i], 0, 255); // outside only
-    under.push({ plane: dil, color: e.color, opacity: e.opacity });
+    const band = strokeBand(sil, W, H, e.size, e.position ?? 'outside');
+    under.push({ plane: band, color: e.color, opacity: e.opacity });
   }
 
   if (on(effects.colorOverlay)) {
@@ -280,128 +828,151 @@ export function applyEffects(
     over.push({ plane: sil, color: [0, 0, 0], opacity: e.opacity, colors });
   }
   if (on(effects.satin)) {
-    // two offset copies of the blurred silhouette, subtracted: smooth glossy
-    // bands across the interior (PS satin's cheap cousin)
+    // two tent-blurred copies offset toward and away from the light, their
+    // difference: glossy bands across the interior, run through the contour's
+    // far-end curve. Photoshop draws Distance 0 as 1 px, not as cancellation.
     const e = effects.satin!;
     const rad = (e.angle * Math.PI) / 180;
-    const soft = alphaPlaneOf(base);
-    blurPlane(soft, W, H, Math.max(1, e.blur));
-    const dx = Math.round(Math.cos(rad) * e.distance);
-    const dy = Math.round(-Math.sin(rad) * e.distance);
-    const a = offsetPlane(soft, W, H, dx, dy);
-    const b = offsetPlane(soft, W, H, -dx, -dy);
+    const dist = Math.max(1, e.distance);
+    const dx = Math.round(-Math.cos(rad) * dist);
+    const dy = Math.round(Math.sin(rad) * dist);
+    // shift FIRST, then tent — at corners the two orders differ (blur-then-shift
+    // bleeds the corner into the band and halves its strength)
+    const offA = offsetPlane(alphaPlaneOf(base), W, H, dx, dy);
+    const offB = offsetPlane(alphaPlaneOf(base), W, H, -dx, -dy);
+    tentBlur(offA, W, H, Math.max(1, e.blur));
+    tentBlur(offB, W, H, Math.max(1, e.blur));
     const bands = new Float32Array(sil.length);
-    for (let i = 0; i < bands.length; i++) bands[i] = clamp(Math.abs(a[i] - b[i]), 0, 255);
-    over.push({ plane: bands, color: e.color, opacity: e.opacity });
+    for (let i = 0; i < bands.length; i++) bands[i] = clamp(Math.abs(offA[i] - offB[i]), 0, 255);
+    const lut = satinLut(e.contour);
+    if (lut) planeLut(bands, lut);
+    // Photoshop inverts the contour's OUTPUT (measured: satin-inverted with a
+    // symmetric arch fills the flats full-strength, which invert-before-LUT zeroes)
+    if (e.invert) {
+      for (let i = 0; i < bands.length; i++) bands[i] = 255 - bands[i];
+    }
+    for (let i = 0; i < bands.length; i++) bands[i] = Math.min(bands[i], sil[i]);
+    over.push({ plane: bands, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : e.blend });
   }
   if (on(effects.bevelEmboss)) {
-    // Photoshop's bevel: a tent-blurred height field, gradient → surface
-    // normal, Lambertian dot with a light vector that includes ALTITUDE, the
-    // contour curve run through the height profile, and hi/sh split by the
-    // shape's alpha (inner) vs the outside band (outer/emboss both sides).
+    // Photoshop's bevel: a height field (smooth = tent-blurred shape, chisel =
+    // linear ramps of the distance to the edge), gradient → surface normal,
+    // Lambertian dot with a light vector at azimuth × ALTITUDE, split into
+    // highlight/shadow by the light's elevation, the gloss contour run through
+    // each, painted screen/multiply. Stroke emboss bevels the stroke band.
     const e = effects.bevelEmboss!;
     const rad = (e.angle * Math.PI) / 180;
     const alt = ((e.altitude ?? 30) * Math.PI) / 180;
-    const emboss = e.style === 'emboss' || e.style === 'pillow';
-    const width = Math.max(1, emboss ? Math.ceil(e.size / 2) : e.size);
+    // stroke emboss: the height field is the SILHOUETTE's outer ramp — the
+    // stroke band only masks where it paints (measured: the left band reads a
+    // constant screen while the top band rises toward the edge — the
+    // tent-of-silhouette slopes, not a hill standing on the band)
+    let field = sil;
+    let regionInside = sil;
+    let strokePaint: 'inner' | 'outer' | 'both' | undefined;
+    if (e.style === 'stroke' && on(effects.stroke)) {
+      const st = effects.stroke!;
+      const pos = st.position ?? (st.inside ? 'inside' : 'outside');
+      regionInside = strokeBand(sil, W, H, st.size, pos);
+      strokePaint = pos === 'inside' ? 'inner' : pos === 'center' ? 'both' : 'outer';
+    }
+    const isEmbossPair = e.style === 'emboss' || e.style === 'pillow';
+    const paint: 'inner' | 'outer' | 'both' = strokePaint ?? (e.style === 'outer' ? 'outer' : isEmbossPair ? 'both' : 'inner');
+    const size = Math.max(1, e.size);
+    // emboss styles straddle the edge with half the size, rounded up
+    const width = Math.max(1, isEmbossPair ? Math.ceil(size / 2) : size);
     const sign = e.direction === 'down' ? -1 : 1;
-    // height in px: depth% × width/2 (smooth technique's tent slope)
-    const hScale = ((e.depth / 100) * (width / 2)) * sign;
-    const height = alphaPlaneOf(base);
-    tentBlur(height, W, H, width); // PS bevels blur with a tent (box of box), not a Gaussian
-    // the contour curve remaps the height profile (natural cubic spline, the
-    // same interpolation Curves use; corners not present in PSD bevel imports)
-    const contour = e.contour;
-    if (contour && contour.length >= 2) {
-      const pts = [...contour].sort((a, b) => a.x - b.x);
-      const n = pts.length;
-      const m2 = new Float64Array(n);
-      if (n > 2) {
-        const c = new Float64Array(n), dd = new Float64Array(n);
-        for (let i = 1; i < n - 1; i++) {
-          const h0 = pts[i].x - pts[i - 1].x, h1 = pts[i + 1].x - pts[i].x;
-          const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
-          const rhs = (pts[i + 1].y - pts[i].y) / h1 - (pts[i].y - pts[i - 1].y) / h0;
-          const denom = b - a * c[i - 1];
-          c[i] = cc / denom;
-          dd[i] = (rhs - a * dd[i - 1]) / denom;
-        }
-        for (let i = n - 2; i >= 1; i--) m2[i] = dd[i] - c[i] * m2[i + 1];
-      }
-      for (let i = 0; i < height.length; i++) {
-        const v = (height[i] / 255) * 255; // profile in 0..255
-        if (v <= pts[0].x) { height[i] = pts[0].y; continue; }
-        if (v >= pts[n - 1].x) { height[i] = pts[n - 1].y; continue; }
-        let j = 0;
-        while (j < n - 2 && pts[j + 1].x < v) j++;
-        const h = pts[j + 1].x - pts[j].x || 1;
-        const A = (pts[j + 1].x - v) / h, B = (v - pts[j].x) / h;
-        const y = A * pts[j].y + B * pts[j + 1].y + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
-        height[i] = clamp(y, 0, 255);
-      }
+    const smooth = (e.technique ?? 'smooth') === 'smooth';
+    // a bevel rises depth × width/2 px (smooth: the tent's slope; chisel: the
+    // ramp's constant slope over size/2)
+    const depthScale = (e.depth / 100) * (smooth ? width : size / 2) * sign;
+    const chiselSoft = e.technique === 'chiselSoft' ? Math.max(1, size / 4) : 0;
+    // height field in 0..255
+    let height: Float32Array;
+    if (smooth) {
+      height = field.slice();
+      tentBlur(height, W, H, width);
+    } else {
+      const sharp = sharpEdges(field, W, H);
+      const din = bevelDistInside(field, W, H, sharp, size);
+      const dout = bevelDistOutside(field, W, H, sharp, size);
+      height = new Float32Array(field.length);
+      const soft = chiselSoft > 0;
+      for (let i = 0; i < height.length; i++) height[i] = 255 * bevelChiselH(paint, size, din[i], dout[i], soft);
+      // inner/outer Chisel Soft are not blurred (facets equal Chisel Hard's
+      // across a straight edge); emboss styles keep the blur
+      if (soft && paint === 'both') tentBlur(height, W, H, chiselSoft);
     }
+    // the Contour element remaps the height profile itself (its Range is NOT a
+    // v/range stretch — that made bevels half as wide as Photoshop's)
+    if (e.contour && e.contour.length >= 2) planeLut(height, contourSplineLut(e.contour));
     if ((e.soften ?? 0) >= 1) tentBlur(height, W, H, e.soften!);
+    // gloss contour: the Shading section's curve, applied to hi and sh after
+    // the split (linear = identity)
+    const glossLut = e.glossContour && e.glossContour.length >= 2 ? contourSplineLut(e.glossContour) : null;
     // light unit vector: azimuth × altitude (screen y grows downward)
-    const lvx = Math.cos(rad) * Math.cos(alt), lvy = -Math.sin(rad) * Math.cos(alt), lvz = Math.sin(alt);
-    const hiIn = new Float32Array(sil.length);
-    const shIn = new Float32Array(sil.length);
-    const hiOut = new Float32Array(sil.length);
-    const shOut = new Float32Array(sil.length);
-    const at = (x: number, y: number): number =>
-      (x < 0 || y < 0 || x >= W || y >= H) ? 0 : height[y * W + x];
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        const gx = (at(x + 1, y) - at(x - 1, y)) * 0.5 * (hScale / 145); // profile px → height px
-        const gy = (at(x, y + 1) - at(x, y - 1)) * 0.5 * (hScale / 145);
-        const len = Math.sqrt(gx * gx + gy * gy + 1);
-        const shade = (-gx * lvx - gy * lvy + lvz) / len;
-        const k = shade - Math.sin(alt);
-        if (k > 0) hiIn[i] = clamp((k / Math.max(1e-3, 1 - Math.sin(alt))) * 255, 0, 255);
-        else shIn[i] = clamp((-k / Math.max(1e-3, Math.sin(alt))) * 255, 0, 255);
-      }
-    }
-    if (e.style === 'inner' || e.style === 'stroke' || emboss) {
-      // inside shading scales by the shape's own alpha
-      for (let i = 0; i < sil.length; i++) {
-        const a = sil[i] / 255;
-        hiIn[i] *= a;
-        shIn[i] *= a;
-      }
-    }
-    if (e.style === 'outer' || emboss) {
-      // outside band: only pixels off the shape that the height field raised
-      for (let i = 0; i < sil.length; i++) {
-        if (sil[i] < 255 - 2 && height[i] > 0.5) {
-          const a = 1 - sil[i] / 255;
-          hiOut[i] = hiIn[i] * (e.style === 'outer' ? 1 : a);
-          shOut[i] = shIn[i] * (e.style === 'outer' ? 1 : a);
-        }
-        if (e.style === 'outer') { hiOut[i] = hiIn[i]; shOut[i] = shIn[i]; }
-      }
-      if (e.style === 'outer') {
-        // the inner copy was scaled by alpha — outside needs the raw values
-        const rawHi = new Float32Array(sil.length), rawSh = new Float32Array(sil.length);
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lvx = Math.cos(rad) * Math.cos(alt);
+    const lvy = -Math.sin(rad) * Math.cos(alt);
+    const lvz = Math.sin(alt);
+    const se = Math.sin(alt);
+    // a pixel is on the bevel where its height is raised; emboss styles also
+    // shade the last pixel past the blur's reach, as do outer chisel ramps
+    const reachPast = paint === 'both' || (paint === 'outer' && !smooth);
+    const hAt = (x: number, y: number): number => (x < 0 || y < 0 || x >= W || y >= H ? 0 : height[y * W + x] / 255);
+    const H_EPS = 1 / 2550;
+    const onBevel = (x: number, y: number): boolean =>
+      hAt(x, y) > H_EPS
+      || (reachPast && (hAt(x + 1, y) > H_EPS || hAt(x - 1, y) > H_EPS || hAt(x, y + 1) > H_EPS || hAt(x, y - 1) > H_EPS));
+    const shadeInto = (depth: number, regionKind: 0 | 1): { hi: Float32Array; sh: Float32Array } => {
+      const hi = new Float32Array(field.length);
+      const sh = new Float32Array(field.length);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
           const i = y * W + x;
-          const gx = (at(x + 1, y) - at(x - 1, y)) * 0.5 * (hScale / 145);
-          const gy = (at(x, y + 1) - at(x, y - 1)) * 0.5 * (hScale / 145);
+          const gx = (hAt(x + 1, y) - hAt(x - 1, y)) * 0.5 * depth;
+          const gy = (hAt(x, y + 1) - hAt(x, y - 1)) * 0.5 * depth;
           const len = Math.sqrt(gx * gx + gy * gy + 1);
           const shade = (-gx * lvx - gy * lvy + lvz) / len;
-          const k = shade - Math.sin(alt);
-          if (k > 0) rawHi[i] = clamp((k / Math.max(1e-3, 1 - Math.sin(alt))) * 255, 0, 255);
-          else rawSh[i] = clamp((-k / Math.max(1e-3, Math.sin(alt))) * 255, 0, 255);
+          const k = shade - se;
+          // region 0: inside, scaled by the shape's alpha; region 1: under the
+          // layer's edge and outside it (the pixel is partly covered or off the
+          // shape, on the bevel)
+          const region = regionKind === 0
+            ? regionInside[i] / 255
+            : (field[i] / 255 < 1 - INSIDE_EPS && onBevel(x, y) ? 1 : 0);
+          if (k > 0) hi[i] = clamp(k / Math.max(1e-3, 1 - se), 0, 1) * region * 255;
+          else sh[i] = clamp(-k / Math.max(1e-3, se), 0, 1) * region * 255;
         }
-        for (let i = 0; i < sil.length; i++) { hiOut[i] = rawHi[i]; shOut[i] = rawSh[i]; }
       }
-    }
-    if (e.style === 'outer' || emboss) {
-      under.push({ plane: shOut, color: e.shadowColor, opacity: e.opacity, blend: 'multiply' });
-      under.push({ plane: hiOut, color: e.highlightColor, opacity: e.opacity, blend: 'screen' });
-    }
-    if (e.style === 'inner' || e.style === 'stroke' || emboss) {
-      over.push({ plane: hiIn, color: e.highlightColor, opacity: e.opacity, blend: 'screen' });
-      over.push({ plane: shIn, color: e.shadowColor, opacity: e.opacity, blend: 'multiply' });
+      if (glossLut) {
+        planeLut(hi, glossLut);
+        planeLut(sh, glossLut);
+      }
+      return { hi, sh };
+    };
+    if (paint === 'inner' || paint === 'outer') {
+      const { hi, sh } = shadeInto(depthScale, paint === 'outer' ? 1 : 0);
+      if (paint === 'outer') {
+        // outer bevels (and outside-stroke emboss) shade OUTSIDE the
+        // silhouette — the stroke band lies beyond the layer's alpha, so these
+        // must blend against the stroke and the document backdrop, never clip
+        under.push({ plane: sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
+        under.push({ plane: hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
+      } else {
+        over.push({ plane: hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: strokePaint !== undefined });
+        over.push({ plane: sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: strokePaint !== undefined });
+      }
+    } else {
+      // emboss pairs: the inside half (× the shape's alpha) blends with the
+      // layer's own pixels; the outside half (under the edge and beyond it)
+      // must blend against the document backdrop — a screen highlight over a
+      // white page stays white, which the private layer buffer cannot show
+      const inside = shadeInto(depthScale, 0);
+      const outer = shadeInto(e.style === 'pillow' ? -depthScale : depthScale, 1);
+      under.push({ plane: outer.sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
+      under.push({ plane: outer.hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
+      over.push({ plane: inside.hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
+      over.push({ plane: inside.sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
     }
   }
   if (on(effects.innerShadow)) {
@@ -415,23 +986,26 @@ export function applyEffects(
   }
   if (on(effects.innerGlow)) {
     const e = effects.innerGlow!;
-    const eroded = alphaPlaneOf(base);
-    blurPlane(eroded, W, H, e.size / 2);
-    levelPlane(eroded, 255 / (1 + e.size / 3), 1 + e.size / 3); // ≈ erosion
-    for (let i = 0; i < eroded.length; i++) eroded[i] = clamp(sil[i] - eroded[i], 0, 255);
-    over.push({ plane: eroded, color: e.color, opacity: e.opacity });
+    const plane = glowMapPlane(e, true);
+    if (e.gradient) {
+      const gain = 1 / clamp(e.range ?? 0.5, 0.01, 1) ** 2;
+      const colors = new Uint8Array(sil.length * 3);
+      const strength = new Float32Array(sil.length);
+      for (let p = 0; p < sil.length; p++) {
+        strength[p] = Math.min(255 * gain * plane[p] / 255, 255);
+        const [r, g, b] = sampleStops(e.gradient.stops, 1 - plane[p] / 255);
+        colors[p * 3] = r;
+        colors[p * 3 + 1] = g;
+        colors[p * 3 + 2] = b;
+      }
+      over.push({ plane: strength, color: e.gradient.stops[0].color, opacity: e.opacity, colors });
+    } else {
+      over.push({ plane, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : 'screen' });
+    }
   }
   if (on(effects.stroke) && effects.stroke!.inside) {
     const e = effects.stroke!;
-    // inner stroke = the base edge band: erode the silhouette by `size` px
-    // (invert-dilate-invert) and keep the shell
-    const inv = new Float32Array(sil.length);
-    for (let i = 0; i < sil.length; i++) inv[i] = sil[i] >= 128 ? 0 : 255;
-    const erodedInv = dilateSilhouette(inv, W, H, e.size);
-    const band = new Float32Array(sil.length);
-    for (let i = 0; i < band.length; i++) {
-      band[i] = sil[i] >= 128 && erodedInv[i] === 0 ? 255 : 0;
-    }
+    const band = strokeBand(sil, W, H, e.size, e.position ?? 'inside');
     over.push({ plane: band, color: e.color, opacity: e.opacity });
   }
 
@@ -459,17 +1033,61 @@ export function applyEffects(
       dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
     }
   };
-  for (const u of under) {
-    colorize(u.plane, u.color, u.opacity, tmp, u.colors);
-    blendInPlace(out, tmp, u.blend);
-  }
+  const underOut: EffectsSplit['under'] = under.map(u => {
+    const buf = new Uint8ClampedArray(base.length);
+    colorize(u.plane, u.color, u.opacity, buf, u.colors);
+    return { buf, blend: u.blend };
+  });
   overInPlace(out, base);
   const baseAlpha = alphaPlaneOf(base);
   for (const o of over) {
-    const clipped = new Float32Array(o.plane.length);
-    for (let i = 0; i < o.plane.length; i++) clipped[i] = Math.min(o.plane[i], baseAlpha[i]);
+    const clipped = o.raw ? o.plane : new Float32Array(o.plane.length);
+    if (!o.raw) {
+      for (let i = 0; i < o.plane.length; i++) clipped[i] = Math.min(o.plane[i], baseAlpha[i]);
+    }
     colorize(clipped, o.color, o.opacity, tmp, o.colors);
     blendInPlace(out, tmp, o.blend);
   }
+  return { base: out, under: underOut };
+}
+
+/**
+ * Renders the effects stack for one layer's flattened pixels. Returns a new
+ * RGBA buffer: [shadow / outer glow / outer stroke] → base →
+ * [color overlay / inner shadow / inner glow / inner stroke, clipped to base].
+ * The under-effects blend against this buffer alone — callers that composite
+ * over a real backdrop should use {@link applyEffectsSplit} instead.
+ */
+export function applyEffects(
+  base: Uint8ClampedArray,
+  W: number,
+  H: number,
+  effects: LayerEffects,
+  pattern?: { data: Uint8ClampedArray; width: number; height: number },
+): Uint8ClampedArray {
+  const { base: withOver, under } = applyEffectsSplit(base, W, H, effects, pattern);
+  if (!under.length) return withOver;
+  // replicate the split composition against the private buffer
+  const out = new Uint8ClampedArray(base.length);
+  const blendInPlace = (dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: 'screen' | 'multiply' | undefined): void => {
+    if (!mode) { overInPlace(dst, src); return; }
+    for (let i = 0; i < dst.length; i += 4) {
+      const a = src[i + 3] / 255;
+      if (a <= 0) continue;
+      const below = dst[i + 3] / 255;
+      const m2 = below <= 0 && mode === 'multiply' ? 'plain' : mode;
+      for (let c = 0; c < 3; c++) {
+        const backdrop = dst[i + c];
+        const source = src[i + c];
+        const blended = m2 === 'screen'
+          ? backdrop + (255 - backdrop) * source / 255
+          : m2 === 'multiply' ? backdrop * source / 255 : source;
+        dst[i + c] = backdrop * (1 - a) + blended * a;
+      }
+      dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
+    }
+  };
+  for (const u of under) blendInPlace(out, u.buf, u.blend);
+  overInPlace(out, withOver);
   return out;
 }

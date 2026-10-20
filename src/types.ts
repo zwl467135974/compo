@@ -122,7 +122,10 @@ export interface TextRun {
 /** Per-layer effects (v2, additive metadata). Each is independent and optional;
  *  hidden effects keep their parameters. */
 export interface LayerEffects {
-  stroke?: { size: number; color: [number, number, number]; opacity: number; inside: boolean; enabled?: boolean }; // size 0..500 layer px
+  stroke?: {
+    size: number; color: [number, number, number]; opacity: number; inside: boolean; enabled?: boolean; // size 0..500 layer px
+    position?: 'inside' | 'center' | 'outside'; // PS stroke alignment; `inside` reflects position 'inside'
+  };
   shadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
   colorOverlay?: { color: [number, number, number]; opacity: number; enabled?: boolean };
   gradientOverlay?: {
@@ -138,9 +141,37 @@ export interface LayerEffects {
     enabled?: boolean;
   };
   innerShadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
-  outerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
-  innerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
-  satin?: { color: [number, number, number]; opacity: number; angle: number; distance: number; blur: number; enabled?: boolean };
+  outerGlow?: {
+    size: number; // 0..500
+    color: [number, number, number];
+    opacity: number;
+    enabled?: boolean;
+    technique?: 'softer' | 'precise'; // default softer
+    spread?: number; // 0..1 — PS Spread % (choke)
+    range?: number; // 0..1, default 0.5 — the contour's Range
+    contour?: Array<{ x: number; y: number }>; // 0..255 curve applied through the Range
+    gradient?: { stops: Array<{ pos: number; color: [number, number, number] }> }; // the glow's colour runs along its strength (1st stop hugs the edge)
+    blend?: 'normal' | 'screen'; // PS glow blend mode (screen default)
+  };
+  innerGlow?: {
+    size: number; // 0..500
+    color: [number, number, number];
+    opacity: number;
+    enabled?: boolean;
+    technique?: 'softer' | 'precise';
+    spread?: number; // PS Choke %
+    range?: number;
+    contour?: Array<{ x: number; y: number }>;
+    gradient?: { stops: Array<{ pos: number; color: [number, number, number] }> };
+    blend?: 'normal' | 'screen';
+    source?: 'edge' | 'center'; // default edge; center glows from the shape's interior
+  };
+  satin?: {
+    color: [number, number, number]; opacity: number; angle: number; distance: number; blur: number; enabled?: boolean;
+    contour?: Array<{ x: number; y: number }>; // 0..255 curve, read from its far end (|c(1−v) − c(1)|)
+    invert?: boolean;
+    blend?: 'normal' | 'multiply' | 'screen';
+  };
   bevelEmboss?: {
     style: 'outer' | 'inner' | 'emboss' | 'pillow' | 'stroke';
     size: number; // 0..500 — bevel edge width
@@ -150,7 +181,8 @@ export interface LayerEffects {
     technique?: 'smooth' | 'chiselHard' | 'chiselSoft'; // default smooth
     direction?: 'up' | 'down'; // default up
     soften?: number; // extra tent blur on the height field, px
-    contour?: Array<{ x: number; y: number }>; // the bevel's contour curve in 0..255 space — the height profile runs through it
+    contour?: Array<{ x: number; y: number }>; // the Contour element's curve in 0..255 space — the height profile runs through it
+    glossContour?: Array<{ x: number; y: number }>; // the Shading section's curve — applied to the highlight/shadow maps
     highlightColor: [number, number, number];
     shadowColor: [number, number, number];
     opacity: number;

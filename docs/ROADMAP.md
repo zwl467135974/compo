@@ -80,15 +80,46 @@ order from here:
    working space (Dot Gain 20%, a ~1.73 power), which only Exposure can
    see. A CMYK channel mixer mixes the INK values with C←red, M←green,
    Y←blue and K←the gray row.
-   Residual map: **effects ×37** (bevel/emboss/contour/satin/glow
-   fidelity — the one big cluster left; effects.ts is a 340-line
-   approximation against the reference's 3225), rgb32 ×5 (hue-sat,
-   selective-color, black&white tint, photo-filter, colorize — each a
-   small domain question), cmyk photo-filter ×2 (the import still
-   converts CMYK through ag-psd's naive formula instead of the ICC
-   profile), cmyk hue-sat colorize ×2 (PS separates through its own
-   profile again), selective-color ×4 (one weight-model case, mean
-   1.1–1.5), smart-filters ×3, text ×2.
+   Round 20 (2026-10-14) took on the effects cluster and landed the
+   bevel/glow/satin/stroke model the references only sketch: **202 →
+   214/258**, effects 12/37 with every smooth-bevel, glow (softer/
+   precise/gradient/ranged) and inner-glow file passing. What the corpus
+   taught: ag-psd merges the bevel's two contour slots into one
+   `bevel.contour` field — `useShape: true` marks the Contour element
+   (height profile; its Range is NOT a v/range stretch), otherwise the
+   curve is the Shading section's gloss contour; effect-gradient
+   colorStops come with 0..1 locations (unlike gradientOverlay, whose
+   import silently read a nonexistent `.stops` — gradient overlays were
+   never imported at all until now); glows carry their Range into the
+   coverage LUT (`contour(min(v/range, 1))` — the default 50% doubles a
+   blurred edge to full strength) and their gradient runs ALONG the
+   strength (first stop hugs the edge, opaque from range² on); the
+   effect blur is a true tent (box×box), not a box; precise glows are
+   exact-Euclidean distance ramps; satin shifts its copies BEFORE
+   blurring, inverts the contour's OUTPUT, draws Distance 0 as 1 px, and
+   reads its contour from the far end (`|c(1−v) − c(1)|`); stroke emboss
+   bevels the SILHOUETTE's outer ramp and only paints through the stroke
+   band (measured: the left band reads a constant screen while the top
+   band rises toward the edge); chiselled bevels are linear
+   distance-field ramps with sharp-AA-edge placement. The big
+   architectural lesson: under-effects (shadow, outer glow, outer
+   stroke, the outside half of emboss pairs) MUST blend against the
+   document backdrop at composite time — the compositor now splits them
+   out (`applyEffectsSplit`) and paints them with canvas blend modes; a
+   private layer buffer silently turns a screen glow into plain over.
+   Krita's open-source chain (stepped ring ramps + GIMP bumpmap +
+   fetch-ops at 127/128) was tested against the corpus and REJECTED —
+   it paints full-strength on flats.
+   Residual map: **effects ×25** — gloss/contour curve files ×4 are
+   PROVEN non-pointwise (the same curve lifts flats by different amounts
+   on two files with identical geometry — no fixed-input remap can do
+   that; needs a dedicated probe corpus with many curves per geometry),
+   emboss-smooth-colored ×1 (hole-wall lighting), stroke-emboss ×5
+   (edge-position 1px shifts, p98 9–15), chisel family ×8 (p98 9–12 —
+   mean already ≤1 on 4 of them), satin ×3 (band-tail kernel), glow
+   gradient/contour ×2 (mean 1.6–4.4), combo ×1; then rgb32 ×5, cmyk
+   photo-filter ×2, cmyk hue-sat colorize ×2, selective-color ×4,
+   smart-filters ×3, text ×2.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

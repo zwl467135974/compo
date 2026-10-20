@@ -14,7 +14,7 @@
  * transform); adjustment-layer masks stretch to the full canvas.
  */
 import { applyAdjustment } from './adjustments.js';
-import { applyEffects } from './effects.js';
+import { applyEffectsSplit } from './effects.js';
 import type { Layer, Manifest } from './types.js';
 
 /* Structural Canvas2D dialect both targets satisfy. The `any`s mark where
@@ -228,7 +228,7 @@ interface FlattenCtx {
   W: number;
   H: number;
   byId: Map<string, Layer>;
-  memo: Map<string, Surface | null>;
+  memo: Map<string, FlatUnit | null>;
   /** pattern-overlay tile cache (path → decoded pixels) */
   patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
 }
@@ -251,61 +251,98 @@ function patternPixels(effects: Layer['effects'], fx: FlattenCtx): { data: Uint8
   return pixels;
 }
 
+/** A flattened layer split for backdrop blending: `body` is what the layer
+ *  itself draws (base + interior effects), `under` the colorized under-effects
+ *  (shadow, outer glow, outer stroke, outer-bevel shading) that must blend
+ *  against the document backdrop with their own modes, `full` the pre-blended
+ *  unit used where only coverage matters (clip / live-mask sources). */
+interface FlatUnit {
+  body: Surface;
+  under: Array<{ surf: Surface; blend?: 'screen' | 'multiply' }>;
+  full: Surface;
+}
+
 /** Flattens a layer including its effects and clipping chain (memoized).
  *  Clipping sources contribute their coverage — pixels, transform, raster
  *  mask, opacity and their own clip chains — regardless of visibility. */
-function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): Surface | null {
+function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | null {
   if (depth > 256) return null;
   const memoHit = fx.memo.get(layer.id);
   if (memoHit !== undefined) return memoHit;
   fx.memo.set(layer.id, null); // cycle guard; replaced below
 
   const surf = flattenLayer(layer, fx.assets, fx.platform, fx.W, fx.H);
-  let out: Surface | null = null;
+  let out: FlatUnit | null = null;
   if (surf) {
     const ctx = surf.getContext('2d');
+    let under: FlatUnit['under'] = [];
     if (layer.effects) {
       const id = ctx.getImageData(0, 0, fx.W, fx.H);
-      const withFx = applyEffects(id.data as unknown as Uint8ClampedArray, fx.W, fx.H, layer.effects,
+      const split = applyEffectsSplit(id.data as unknown as Uint8ClampedArray, fx.W, fx.H, layer.effects,
         patternPixels(layer.effects, fx));
       const im = ctx.createImageData(fx.W, fx.H);
-      im.data.set(withFx);
+      im.data.set(split.base);
       ctx.putImageData(im as never, 0, 0);
+      under = split.under.map(u => {
+        const s = fx.platform.createCanvas(fx.W, fx.H);
+        const sctx = s.getContext('2d');
+        const uim = sctx.createImageData(fx.W, fx.H);
+        uim.data.set(u.buf);
+        sctx.putImageData(uim as never, 0, 0);
+        return { surf: s, blend: u.blend };
+      });
     }
-    if (layer.clipTo) {
-      const src = fx.byId.get(layer.clipTo);
-      if (src && src.kind === 'image') {
-        const srcSurf = flattenWithDeps(src, fx, depth + 1);
-        if (srcSurf) {
-          // coverage of the source (its own opacity included) scales alpha
-          const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
-          const srcOpacity = src.opacity ?? 1;
-          const plane = new Uint8ClampedArray(fx.W * fx.H);
-          for (let p = 0, i = 3; p < plane.length; p++, i += 4) {
-            plane[p] = (sid[i] * srcOpacity * 255) / 255;
+    const maskUnit = (): void => {
+      if (layer.clipTo) {
+        const src = fx.byId.get(layer.clipTo);
+        if (src && src.kind === 'image') {
+          const srcUnit = flattenWithDeps(src, fx, depth + 1);
+          if (srcUnit) {
+            // coverage of the source (its own opacity included) scales alpha
+            const sid = srcUnit.full.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+            const srcOpacity = src.opacity ?? 1;
+            const plane = new Uint8ClampedArray(fx.W * fx.H);
+            for (let p = 0, i = 3; p < plane.length; p++, i += 4) {
+              plane[p] = (sid[i] * srcOpacity * 255) / 255;
+            }
+            for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, fx.W, fx.H);
+            multiplyAlpha(ctx, plane, fx.W, fx.H);
           }
-          multiplyAlpha(ctx, plane, fx.W, fx.H);
         }
       }
-    }
-    if (layer.maskSourceId) {
-      const src = fx.byId.get(layer.maskSourceId);
-      if (src && src.kind === 'image' && src.id !== layer.id) {
-        // live mask (v4): the source's document-space premultiplied luma
-        // (white = reveal) scales this layer's alpha — exact ImageData math,
-        // re-evaluated on every compose so source edits flow through live
-        const srcSurf = flattenWithDeps(src, fx, depth + 1);
-        if (srcSurf) {
-          const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
-          const plane = new Uint8ClampedArray(fx.W * fx.H);
-          for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
-            plane[p] = ((0.2126 * sid[i] + 0.7152 * sid[i + 1] + 0.0722 * sid[i + 2]) * sid[i + 3]) / 255;
+      if (layer.maskSourceId) {
+        const src = fx.byId.get(layer.maskSourceId);
+        if (src && src.kind === 'image' && src.id !== layer.id) {
+          // live mask (v4): the source's document-space premultiplied luma
+          // (white = reveal) scales this layer's alpha — exact ImageData math,
+          // re-evaluated on every compose so source edits flow through live
+          const srcUnit = flattenWithDeps(src, fx, depth + 1);
+          if (srcUnit) {
+            const sid = srcUnit.full.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+            const plane = new Uint8ClampedArray(fx.W * fx.H);
+            for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+              plane[p] = ((0.2126 * sid[i] + 0.7152 * sid[i + 1] + 0.0722 * sid[i + 2]) * sid[i + 3]) / 255;
+            }
+            for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, fx.W, fx.H);
+            multiplyAlpha(ctx, plane, fx.W, fx.H);
           }
-          multiplyAlpha(ctx, plane, fx.W, fx.H);
         }
       }
+    };
+    maskUnit();
+    let full = surf;
+    if (under.length) {
+      full = fx.platform.createCanvas(fx.W, fx.H);
+      const fctx = full.getContext('2d');
+      for (const u of under) {
+        fctx.save();
+        fctx.globalCompositeOperation = u.blend ?? 'source-over';
+        fctx.drawImage(u.surf, 0, 0);
+        fctx.restore();
+      }
+      fctx.drawImage(surf, 0, 0);
     }
-    out = surf;
+    out = { body: surf, under, full };
   }
   fx.memo.set(layer.id, out);
   return out;
@@ -368,9 +405,9 @@ function renderSubtree(
       if (layer.clipTo) {
         const src = fx.byId.get(layer.clipTo);
         if (src && src.kind === 'image') {
-          const srcSurf = flattenWithDeps(src, fx, depth + 1);
-          if (srcSurf) {
-            const sid = srcSurf.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
+          const srcUnit = flattenWithDeps(src, fx, depth + 1);
+          if (srcUnit) {
+            const sid = srcUnit.full.getContext('2d').getImageData(0, 0, fx.W, fx.H).data;
             const srcOpacity = src.opacity ?? 1;
             clip = new Uint8ClampedArray(fx.W * fx.H);
             for (let p = 0, i = 3; p < clip.length; p++, i += 4) clip[p] = sid[i] * srcOpacity;
@@ -412,14 +449,23 @@ function renderSubtree(
     if (!flat) continue;
     const alpha = inheritedOpacity * (layer.opacity ?? 1);
     const mode = layer.blendMode ?? 'normal';
+    // under-effects blend against the document backdrop with their own modes
+    // (a screen glow lightens what sits below the layer)
+    for (const u of flat.under) {
+      actx.save();
+      actx.globalAlpha = alpha;
+      actx.globalCompositeOperation = u.blend ?? 'source-over';
+      actx.drawImage(u.surf, 0, 0);
+      actx.restore();
+    }
     if (CUSTOM_BLEND.has(mode)) {
-      blendCustom(actx, flat, mode, alpha, fx.W, fx.H);
+      blendCustom(actx, flat.body, mode, alpha, fx.W, fx.H);
       continue;
     }
     actx.save();
     actx.globalAlpha = alpha;
     actx.globalCompositeOperation = BLEND_TO_GCO[mode];
-    actx.drawImage(flat, 0, 0);
+    actx.drawImage(flat.body, 0, 0);
     actx.restore();
   }
 }

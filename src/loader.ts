@@ -760,6 +760,9 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
     color(s.color, 'effects.stroke.color');
     num(s.opacity, 'effects.stroke.opacity', 0, 1);
     if (typeof s.inside !== 'boolean') issues.push(`${label}: effects.stroke.inside must be boolean`);
+    if (s.position !== undefined && s.position !== 'inside' && s.position !== 'center' && s.position !== 'outside') {
+      issues.push(`${label}: effects.stroke.position must be "inside" | "center" | "outside"`);
+    }
   }
   for (const k of ['shadow', 'innerShadow'] as const) {
     if (e[k] !== undefined) {
@@ -782,6 +785,36 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
       num(s.size, `effects.${k}.size`, 0, 500);
       color(s.color, `effects.${k}.color`);
       num(s.opacity, `effects.${k}.opacity`, 0, 1);
+      if (s.spread !== undefined) num(s.spread as number, `effects.${k}.spread`, 0, 1);
+      if (s.range !== undefined) num(s.range as number, `effects.${k}.range`, 0.01, 1);
+      if (s.technique !== undefined && s.technique !== 'softer' && s.technique !== 'precise') {
+        issues.push(`${label}: effects.${k}.technique must be "softer" | "precise"`);
+      }
+      if (s.blend !== undefined && s.blend !== 'normal' && s.blend !== 'screen') {
+        issues.push(`${label}: effects.${k}.blend must be "normal" | "screen"`);
+      }
+      if (s.source !== undefined && s.source !== 'edge' && s.source !== 'center') {
+        issues.push(`${label}: effects.${k}.source must be "edge" | "center"`);
+      }
+      const curveCheck = (name: string, cv: unknown): void => {
+        if (cv === undefined) return;
+        const arr = cv as Array<{ x?: unknown; y?: unknown }>;
+        if (!Array.isArray(arr) || arr.length < 2 || !arr.every(pt => isFiniteNumber(pt.x) && isFiniteNumber(pt.y))) {
+          issues.push(`${label}: effects.${k}.${name} must be >= 2 {x,y} points`);
+        }
+      };
+      curveCheck('contour', s.contour);
+      if (s.gradient !== undefined) {
+        const stops = (s.gradient as Record<string, unknown>).stops;
+        if (!Array.isArray(stops) || stops.length < 2) {
+          issues.push(`${label}: effects.${k}.gradient.stops needs ≥2 stops`);
+        } else {
+          for (const st of stops as Array<Record<string, unknown>>) {
+            num(st.pos, `effects.${k}.gradient.stops[].pos`, 0, 1);
+            color(st.color, `effects.${k}.gradient.stops[].color`);
+          }
+        }
+      }
     }
   }
   if (e.patternOverlay !== undefined) {
@@ -818,6 +851,18 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
     num(s.blur, 'effects.satin.blur', 0, 500);
     color(s.color, 'effects.satin.color');
     num(s.opacity, 'effects.satin.opacity', 0, 1);
+    if (s.blend !== undefined && s.blend !== 'normal' && s.blend !== 'multiply' && s.blend !== 'screen') {
+      issues.push(`${label}: effects.satin.blend must be "normal" | "multiply" | "screen"`);
+    }
+    if (s.invert !== undefined && typeof s.invert !== 'boolean') {
+      issues.push(`${label}: effects.satin.invert must be boolean`);
+    }
+    if (s.contour !== undefined) {
+      const cv = s.contour as Array<{ x?: unknown; y?: unknown }>;
+      if (!Array.isArray(cv) || cv.length < 2 || !cv.every(pt => isFiniteNumber(pt.x) && isFiniteNumber(pt.y))) {
+        issues.push(`${label}: effects.satin.contour must be >= 2 {x,y} points`);
+      }
+    }
   }
   if (e.bevelEmboss !== undefined) {
     const s = e.bevelEmboss as Record<string, unknown>;
@@ -830,6 +875,12 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
       const cv = s.contour as Array<{ x?: unknown; y?: unknown }>;
       if (!Array.isArray(cv) || cv.length < 2 || !cv.every(pt => isFiniteNumber(pt.x) && isFiniteNumber(pt.y))) {
         issues.push(`${label}: effects.bevelEmboss.contour must be >= 2 {x,y} points`);
+      }
+    }
+    if (s.glossContour !== undefined) {
+      const cv = s.glossContour as Array<{ x?: unknown; y?: unknown }>;
+      if (!Array.isArray(cv) || cv.length < 2 || !cv.every(pt => isFiniteNumber(pt.x) && isFiniteNumber(pt.y))) {
+        issues.push(`${label}: effects.bevelEmboss.glossContour must be >= 2 {x,y} points`);
       }
     }
     num(s.size, 'effects.bevelEmboss.size', 0, 500);

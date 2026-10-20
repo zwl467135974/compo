@@ -201,19 +201,29 @@ carrying v2 fields are rejected).
   own clip chain — its opacity too — regardless of visibility). Self-links,
   cycles and chains beyond 256 hops are rejected.
 - **Layer effects.** `effects` holds independent `stroke` (size 0..500, color,
-  opacity, `inside`), `shadow` / `innerShadow` (angle, distance, blur, color,
+  opacity, `inside`, optional `position: "inside" | "center" | "outside"` —
+  PS stroke alignment), `shadow` / `innerShadow` (angle, distance, blur, color,
   opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
   `stops: [{pos 0..1, color}]` ascending, ≥2 stops — gradient-map's
   convention), `patternOverlay` (`patternFile` — a project-relative PNG under
   the path jail, tiled in document space at `scale` 1..1000% of its native
   pixel size, `opacity`; the tile fills the layer's coverage), `satin`
-  (color, opacity, angle, distance, blur), `bevelEmboss`
-  (`style: "outer" | "inner" | "emboss"`, size, depth 0..100, angle,
-  highlightColor, shadowColor, opacity — the highlight lands opposite the
-  drop-shadow at the same angle) and `outerGlow` / `innerGlow`
-  (size 0..500, color, opacity) records; each accepts `enabled: false` which
-  hides it while keeping its parameters. Effects render during compositing
-  (blur = 3-pass box approximation) and are identical across targets.
+  (color, opacity, angle, distance, blur; optional `contour` — a 0..255
+  `{x,y}` curve read from its far end —, `invert`, `blend`), `bevelEmboss`
+  (`style: "outer" | "inner" | "emboss" | "pillow" | "stroke"`, size, depth
+  0..1000, angle, `altitude`, `technique: "smooth" | "chiselHard" |
+  "chiselSoft"`, `direction`, `soften`, `contour` — the Contour element's
+  curve, applied to the height profile —, `glossContour` — the Shading
+  section's curve —, highlightColor, shadowColor, opacity) and `outerGlow` /
+  `innerGlow` (size 0..500, color, opacity; optional `technique: "softer" |
+  "precise"`, `spread`, `range` 0.01..1 with PS's default 0.5, `contour`,
+  `gradient.stops` — the glow's colour runs along its strength, first stop
+  hugging the edge —, `blend`; inner glows add `source: "edge" | "center"`)
+  records; each accepts `enabled: false` which hides it while keeping its
+  parameters. Effects render during compositing and are identical across
+  targets: under-effects (shadow, outer glow, outer stroke, the outside half
+  of emboss pairs) blend against the document backdrop with their own modes —
+  a screen glow lightens whatever sits below the layer.
 
 ### Version 3 — folder masks
 

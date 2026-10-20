@@ -183,17 +183,26 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   （其像素、变换、光栅蒙版与自身剪贴链——连同其 opacity——无论可见与否）。
   自引用、环与超过 256 跳的链会被拒绝。
 - **图层效果。** `effects` 持有相互独立的 `stroke`（size 0..500、color、
-  opacity、`inside`）、`shadow` / `innerShadow`（angle、distance、blur、
+  opacity、`inside`，可选 `position: "inside" | "center" | "outside"`——
+  PS 描边对齐方式）、`shadow` / `innerShadow`（angle、distance、blur、
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color}]` 升序、≥2 个——沿用渐变映射的约定）、
   `patternOverlay`（`patternFile`——路径监狱内的项目相对 PNG，按 `scale`
   1..1000% 于其原生像素尺寸在文档空间平铺，`opacity`；图案填满图层的
-  覆盖范围）、`satin`（color、opacity、angle、distance、blur）、`bevelEmboss`
-  （`style: "outer" | "inner" | "emboss"`、size、depth 0..100、angle、
-  highlightColor、shadowColor、opacity——同角度下高光落在投影的对侧）与
-  `outerGlow` / `innerGlow`（size 0..500、color、opacity）记录；每个都接受
-  `enabled: false`——隐藏但保留参数。效果在合成期渲染（模糊 = 三趟盒式
-  近似），跨目标一致。
+  覆盖范围）、`satin`（color、opacity、angle、distance、blur；可选
+  `contour`——0..255 的 `{x,y}` 曲线，从远端读入——、`invert`、`blend`）、
+  `bevelEmboss`（`style: "outer" | "inner" | "emboss" | "pillow" |
+  "stroke"`、size、depth 0..1000、angle、`altitude`、`technique:
+  "smooth" | "chiselHard" | "chiselSoft"`、`direction`、`soften`、
+  `contour`——等高线元素的曲线，作用于高度剖面——、`glossContour`——
+  明暗部分的曲线——、highlightColor、shadowColor、opacity）与
+  `outerGlow` / `innerGlow`（size 0..500、color、opacity；可选
+  `technique: "softer" | "precise"`、`spread`、`range` 0.01..1（PS 默认
+  0.5）、`contour`、`gradient.stops`——发光的颜色沿其强度展开，首个色标
+  贴住边缘——、`blend`；内发光另有 `source: "edge" | "center"`）记录；
+  每个都接受 `enabled: false`——隐藏但保留参数。效果在合成期渲染，
+  跨目标一致：底层效果（投影、外发光、外描边、浮雕对的外侧半）以
+  自身的混合模式对文档背景混合——屏幕发光会提亮图层之下的内容。
 
 调整只重映射颜色——**alpha 永不被触碰**（模糊类会在画布范围内重新分配既有
 覆盖）。`opacity < 1` 时结果与源按强度混合：

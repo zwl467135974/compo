@@ -92,45 +92,90 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
   const st = first<{ enabled?: boolean; size?: unknown; position?: string; fillType?: string; color?: unknown; opacity?: number }>(e.stroke);
   if (st && st.enabled !== false && uv(st.size) > 0) {
     if (st.fillType && st.fillType !== 'color') dropped.count++;
+    const position = st.position === 'inside' ? 'inside' : st.position === 'center' ? 'center' : 'outside';
     out.stroke = {
       size: clamp(uv(st.size), 0, 500),
       color: rgb(st.color),
       opacity: st.opacity ?? 1,
-      inside: st.position === 'inside',
+      inside: position === 'inside',
+      position,
     };
   }
   const fill = first<{ enabled?: boolean; color?: unknown; opacity?: number }>(e.solidFill);
   if (fill && fill.enabled !== false && fill.color) {
     out.colorOverlay = { color: rgb(fill.color), opacity: fill.opacity ?? 1 };
   }
-  const glowOf = (g: { enabled?: boolean; size?: unknown; color?: unknown; opacity?: number } | undefined, kind: 'outerGlow' | 'innerGlow'): void => {
+  // curves arrive as {curve: [{x,y} in 0..255]} — 2-point linear = absent
+  const curveOf = (c: { curve?: Array<{ x?: number; y?: number }> } | null | undefined): Array<{ x: number; y: number }> | undefined => {
+    const pts = (c?.curve ?? [])
+      .map(pt => ({ x: Math.max(0, Math.min(255, Math.round(pt.x ?? 0))), y: Math.max(0, Math.min(255, Math.round(pt.y ?? 0))) }))
+      .sort((a, b) => a.x - b.x);
+    if (pts.length < 2) return undefined;
+    if (pts.length === 2 && pts[0].x === 0 && pts[0].y === 0 && pts[1].x === 255 && pts[1].y === 255) return undefined;
+    return pts;
+  };
+  const glowOf = (
+    g: {
+      enabled?: boolean; size?: unknown; color?: unknown; opacity?: number; technique?: string;
+      choke?: { value?: unknown }; range?: number; contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
+      gradient?: { colorStops?: Array<{ color?: unknown; location?: number }> }; blendMode?: string; source?: string;
+    } | undefined,
+    kind: 'outerGlow' | 'innerGlow',
+  ): void => {
     if (!g || g.enabled === false) return;
     if (uv(g.size) <= 0 && g.opacity === undefined) return;
-    out[kind] = { size: clamp(uv(g.size), 0, 500), color: rgb(g.color), opacity: g.opacity ?? 1 };
+    // stop locations come 0..1 from effect gradients (Grdn colorStops) — unlike
+    // gradientOverlay's, which are 0..4096
+    const stops = (g.gradient?.colorStops ?? [])
+      .map(s => ({ pos: clamp(uv(s.location), 0, 1), color: rgb(s.color) }))
+      .sort((a, b) => a.pos - b.pos);
+    out[kind] = {
+      size: clamp(uv(g.size), 0, 500),
+      color: rgb(g.color),
+      opacity: g.opacity ?? 1,
+      technique: g.technique === 'precise' ? 'precise' : 'softer',
+      spread: clamp(uv(g.choke?.value) / 100, 0, 1),
+      range: clamp(g.range ?? 0.5, 0.01, 1),
+      contour: curveOf(g.contour),
+      gradient: stops.length >= 2 ? { stops } : undefined,
+      blend: g.blendMode === 'normal' ? 'normal' : 'screen',
+      ...(kind === 'innerGlow' ? { source: g.source === 'center' ? 'center' as const : 'edge' as const } : {}),
+    };
   };
   glowOf(e.outerGlow as never, 'outerGlow');
   glowOf(e.innerGlow as never, 'innerGlow');
-  const go = first<{ enabled?: boolean; angle?: number; opacity?: number; gradient?: { stops?: Array<{ color?: unknown; location?: number }> } }>(e.gradientOverlay);
-  if (go && go.enabled !== false && (go.gradient?.stops?.length ?? 0) >= 2) {
-    const stops = go.gradient!.stops!
-      .map((s) => ({ pos: clamp((s.location ?? 0) / 4096, 0, 1), color: rgb(s.color) }))
+  const go = first<{ enabled?: boolean; angle?: number; opacity?: number; gradient?: { colorStops?: Array<{ color?: unknown; location?: number }> } }>(e.gradientOverlay);
+  if (go && go.enabled !== false && (go.gradient?.colorStops?.length ?? 0) >= 2) {
+    const stops = go.gradient!.colorStops!
+      .map((s) => ({ pos: clamp(uv(s.location), 0, 1), color: rgb(s.color) }))
       .sort((a, b) => a.pos - b.pos);
     out.gradientOverlay = { angle: Math.round(go.angle ?? 0), stops, opacity: go.opacity ?? 1 };
   }
-  const sat = e.satin as { enabled?: boolean; color?: unknown; opacity?: number; angle?: number; distance?: unknown; size?: unknown } | undefined;
+  const sat = e.satin as {
+    enabled?: boolean; color?: unknown; opacity?: number; angle?: number; distance?: unknown; size?: unknown;
+    invert?: boolean; blendMode?: string; contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
+  } | undefined;
   if (sat && sat.enabled !== false && sat.color) {
-    out.satin = { color: rgb(sat.color), opacity: sat.opacity ?? 1, angle: Math.round(sat.angle ?? 0), distance: clamp(uv(sat.distance), 0, 5000), blur: clamp(uv(sat.size), 0, 5000) };
+    out.satin = {
+      color: rgb(sat.color), opacity: sat.opacity ?? 1, angle: Math.round(sat.angle ?? 0),
+      distance: clamp(uv(sat.distance), 0, 5000), blur: clamp(uv(sat.size), 0, 5000),
+      contour: curveOf(sat.contour),
+      invert: sat.invert || undefined,
+      blend: sat.blendMode === 'screen' ? 'screen' : sat.blendMode === 'normal' ? 'normal' : 'multiply',
+    };
   }
   const bev = e.bevel as {
     enabled?: boolean; size?: unknown; angle?: number; strength?: number; style?: string;
     highlightColor?: unknown; shadowColor?: unknown; highlightOpacity?: number; shadowOpacity?: number;
     altitude?: number; technique?: string; direction?: string; soften?: unknown;
     contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
+    useShape?: boolean;
   } | undefined;
   if (bev && bev.enabled !== false) {
-    const contour = (bev.contour?.curve ?? [])
-      .map(pt => ({ x: Math.max(0, Math.min(255, Math.round(pt.x ?? 0))), y: Math.max(0, Math.min(255, Math.round(pt.y ?? 0))) }))
-      .sort((a, b) => a.x - b.x);
+    // ag-psd merges both curve locations into bevel.contour: useShape=true
+    // marks the Contour element (height profile); otherwise the curve is the
+    // Shading section's gloss contour
+    const curve = curveOf(bev.contour);
     out.bevelEmboss = {
       style: bev.style === 'outer bevel' ? 'outer'
         : bev.style === 'pillow emboss' ? 'pillow'
@@ -143,7 +188,8 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
       technique: bev.technique === 'chisel hard' ? 'chiselHard' : bev.technique === 'chisel soft' ? 'chiselSoft' : 'smooth',
       direction: bev.direction === 'down' ? 'down' : 'up',
       soften: clamp(uv(bev.soften), 0, 100),
-      contour: contour.length >= 2 ? contour : undefined,
+      contour: bev.useShape ? curve : undefined,
+      glossContour: bev.useShape ? undefined : curve,
       highlightColor: rgb(bev.highlightColor),
       shadowColor: rgb(bev.shadowColor),
       opacity: Math.max(bev.highlightOpacity ?? 1, bev.shadowOpacity ?? 1),

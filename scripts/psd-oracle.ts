@@ -357,6 +357,11 @@ for (const f of selected) {
 }
 
 // report
+if (process.env.COMPO_MEANS) {
+  for (const r of results.filter(r => r.mean >= 0).sort((a, b) => b.mean - a.mean)) {
+    console.log(String(r.mean.toFixed(2)).padStart(7), String(r.p98.toFixed(0)).padStart(4), r.file);
+  }
+}
 const byCat = new Map<string, { n: number; pass: number; fail: number; err: number }>();
 for (const r of results) {
   const c = byCat.get(r.cat) ?? { n: 0, pass: 0, fail: 0, err: 0 };
