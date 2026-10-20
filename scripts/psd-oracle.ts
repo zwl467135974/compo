@@ -346,6 +346,27 @@ for (const f of selected) {
         );
         sum += d; if (d > mx) mx = d; diffs[i] = d;
       }
+      if (process.env.COMPO_DUMP && rel.includes(process.env.COMPO_DUMP)) {
+        // side-by-side eyeballing: our render vs Photoshop's own composite,
+        // plus a signed diff (red = we are brighter, blue = darker) at 8×
+        const dump = join('scratch', 'psd-oracle');
+        writeFileSync(join(dump, 'dump-ours.png'), Buffer.from(rendered));
+        writeFileSync(join(dump, 'dump-ref.png'), Buffer.from(toPng(oc as Cv).split(',')[1], 'base64'));
+        const dcv = createCanvas(W, H);
+        const dctx = dcv.getContext('2d');
+        const dim = dctx.createImageData(W, H);
+        for (let i = 0; i < W * H; i++) {
+          const o = i * 4;
+          const dr = rd[o] - od[o], dg = rd[o + 1] - od[o + 1], db = rd[o + 2] - od[o + 2];
+          const mag = Math.min(255, Math.round(Math.max(Math.abs(dr), Math.abs(dg), Math.abs(db)) * 8));
+          dim.data[o] = dr > 0 ? mag : 0;
+          dim.data[o + 1] = 0;
+          dim.data[o + 2] = dr < 0 ? mag : 0;
+          dim.data[o + 3] = 255;
+        }
+        dctx.putImageData(dim, 0, 0);
+        writeFileSync(join(dump, 'dump-diff.png'), dcv.toBuffer('image/png'));
+      }
       diffs.sort();
       results.push({ file: rel, cat, mean: sum / (W * H), max: mx, p98: diffs[Math.floor(W * H * 0.98)] });
     } finally {

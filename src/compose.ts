@@ -15,7 +15,7 @@
  */
 import { applyAdjustment } from './adjustments.js';
 import { applyEffectsSplit } from './effects.js';
-import type { Layer, Manifest } from './types.js';
+import type { BlendMode, Layer, Manifest } from './types.js';
 
 /* Structural Canvas2D dialect both targets satisfy. The `any`s mark where
  * napi-rs and lib.dom type the same operation differently (drawImage sources,
@@ -258,7 +258,7 @@ function patternPixels(effects: Layer['effects'], fx: FlattenCtx): { data: Uint8
  *  unit used where only coverage matters (clip / live-mask sources). */
 interface FlatUnit {
   body: Surface;
-  under: Array<{ surf: Surface; blend?: 'screen' | 'multiply' }>;
+  under: Array<{ surf: Surface; blend?: BlendMode }>;
   full: Surface;
 }
 

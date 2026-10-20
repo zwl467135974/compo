@@ -6,7 +6,7 @@
  * approximations. Deterministic and identical across Node and browser — same
  * contract as the compositor core.
  */
-import type { LayerEffects } from './types.js';
+import type { BlendMode, LayerEffects } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -715,6 +715,66 @@ function overInPlace(target: Uint8ClampedArray, src: Uint8ClampedArray): void {
   }
 }
 
+// ---- non-separable blend modes (W3C compositing spec) ----
+
+const lum = (r: number, g: number, b: number): number => 0.3 * r + 0.59 * g + 0.11 * b;
+
+function clipColor(c: [number, number, number]): void {
+  const l = lum(c[0], c[1], c[2]);
+  const n = Math.min(c[0], c[1], c[2]);
+  const x = Math.max(c[0], c[1], c[2]);
+  if (n < 0) for (let k = 0; k < 3; k++) c[k] = l + ((c[k] - l) * l) / (l - n || 1);
+  if (x > 1) for (let k = 0; k < 3; k++) c[k] = l + ((c[k] - l) * (1 - l)) / (x - l || 1);
+}
+
+/** W3C `color`: the backdrop's luminance carrying the source's hue+saturation.
+ *  Used by bevel shadow sides ("Clr ") — a purple shadow tinting the layer
+ *  without changing its lightness. */
+function blendColorMode(bd: [number, number, number], sr: [number, number, number]): [number, number, number] {
+  const d = lum(bd[0], bd[1], bd[2]) - lum(sr[0], sr[1], sr[2]);
+  const out: [number, number, number] = [sr[0] + d, sr[1] + d, sr[2] + d];
+  clipColor(out);
+  return out;
+}
+
+/** Blend one colourized effect plane into `dst` at the plane's coverage.
+ *  `out = out·(1−α) + blend(out, colour)·α`; against a transparent backdrop a
+ *  multiply degrades to plain over (the mode only applies where content exists
+ *  below — otherwise a shadow on empty space vanishes). */
+function blendEffectPlane(dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: BlendMode | undefined): void {
+  if (!mode || mode === 'normal') { overInPlace(dst, src); return; }
+  const nonSep = mode === 'color' || mode === 'hue' || mode === 'saturation' || mode === 'luminosity';
+  const bd: [number, number, number] = [0, 0, 0];
+  const sr: [number, number, number] = [0, 0, 0];
+  for (let i = 0; i < dst.length; i += 4) {
+    const a = src[i + 3] / 255;
+    if (a <= 0) continue;
+    const below = dst[i + 3] / 255;
+    const plain = below <= 0 && mode === 'multiply';
+    if (nonSep) {
+      if (plain) { overInPlace(dst, src); continue; }
+      bd[0] = dst[i] / 255; bd[1] = dst[i + 1] / 255; bd[2] = dst[i + 2] / 255;
+      sr[0] = src[i] / 255; sr[1] = src[i + 1] / 255; sr[2] = src[i + 2] / 255;
+      const c = blendColorMode(bd, sr);
+      for (let k = 0; k < 3; k++) {
+        const backdrop = dst[i + k];
+        dst[i + k] = backdrop * (1 - a) + Math.max(0, Math.min(255, c[k] * 255)) * a;
+      }
+    } else {
+      for (let k = 0; k < 3; k++) {
+        const backdrop = dst[i + k];
+        const source = src[i + k];
+        const blended = plain ? source
+          : mode === 'screen' ? backdrop + (255 - backdrop) * source / 255
+          : mode === 'multiply' ? backdrop * source / 255
+          : source;
+        dst[i + k] = backdrop * (1 - a) + blended * a;
+      }
+    }
+    dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
+  }
+}
+
 interface PlaneEffect {
   plane: Float32Array;
   color: [number, number, number];
@@ -723,8 +783,9 @@ interface PlaneEffect {
    *  used by gradient overlay, whose color varies across the layer. */
   colors?: Uint8Array;
   /** Blend the effect colour into the backdrop with this mode at the plane's
-   *  coverage (bevel highlights screen, shadows multiply — PS's own modes). */
-  blend?: 'screen' | 'multiply';
+   *  coverage (bevel highlights screen, shadows multiply — PS's own modes,
+   *  which the Shading section can override per side). */
+  blend?: BlendMode;
   /** Paint without clipping the coverage to the layer's alpha — bevel maps
    *  that straddle the edge (outer styles, emboss pairs) carry their own
    *  region logic and must reach past the silhouette. */
@@ -738,7 +799,7 @@ export interface EffectsSplit {
    *  shading): each blends against the DOCUMENT backdrop with its mode at
    *  composite time — a screen glow must lighten what sits below the layer,
    *  which a private layer buffer cannot see. Order = paint order. */
-  under: Array<{ buf: Uint8ClampedArray; blend?: 'screen' | 'multiply' }>;
+  under: Array<{ buf: Uint8ClampedArray; blend?: BlendMode }>;
 }
 
 /**
@@ -919,6 +980,13 @@ export function applyEffectsSplit(
     const e = effects.bevelEmboss!;
     const rad = (e.angle * Math.PI) / 180;
     const alt = ((e.altitude ?? 30) * Math.PI) / 180;
+    // Shading section: Photoshop lets each side pick its own mode and opacity
+    // (the corpus has a bevel with a Normal-mode highlight and a Color-mode
+    // shadow at 60/90), so neither is fixed to screen/multiply
+    const hiBlend = e.highlightBlend ?? 'screen';
+    const shBlend = e.shadowBlend ?? 'multiply';
+    const hiOp = e.highlightOpacity ?? e.opacity;
+    const shOp = e.shadowOpacity ?? e.opacity;
     // stroke emboss: the height field is the SILHOUETTE's outer ramp — the
     // stroke band only masks where it paints (measured: the left band reads a
     // constant screen while the top band rises toward the edge — the
@@ -982,6 +1050,8 @@ export function applyEffectsSplit(
     const shadeInto = (depth: number, regionKind: 0 | 1): { hi: Float32Array; sh: Float32Array } => {
       const hi = new Float32Array(field.length);
       const sh = new Float32Array(field.length);
+      const eHi = Math.max(1e-3, 1 - se);
+      const eSh = Math.max(1e-3, se);
       for (let y = 0; y < H; y++) {
         for (let x = 0; x < W; x++) {
           const i = y * W + x;
@@ -996,13 +1066,20 @@ export function applyEffectsSplit(
           const region = regionKind === 0
             ? regionInside[i] / 255
             : (field[i] / 255 < 1 - INSIDE_EPS && onBevel(x, y) ? 1 : 0);
-          if (k > 0) hi[i] = clamp(k / Math.max(1e-3, 1 - se), 0, 1) * region * 255;
-          else sh[i] = clamp(-k / Math.max(1e-3, se), 0, 1) * region * 255;
+          // Photoshop keeps ONE signed shading map with 128 = neutral and runs
+          // the gloss contour as a LUT over it — not over the highlight and
+          // shadow separately. The flat interior sits at exactly 128, so a
+          // curve whose mid-point is not neutral tints the whole interior:
+          // ramp_peak(128)=255 lifts it to full highlight, double_ring(128)=40
+          // drops it to 68% shadow (both measured on the corpus). The region
+          // mask multiplies the split result, never the LUT's input.
+          const v = k > 0
+            ? 128 + clamp(k / eHi, 0, 1) * 127
+            : 128 - clamp(-k / eSh, 0, 1) * 128;
+          const m = glossLut ? lutAt(glossLut, clamp(v, 0, 255) / 255) : v;
+          if (m > 128) hi[i] = ((m - 128) / 127) * region * 255;
+          else sh[i] = ((128 - m) / 128) * region * 255;
         }
-      }
-      if (glossLut) {
-        planeLut(hi, glossLut);
-        planeLut(sh, glossLut);
       }
       return { hi, sh };
     };
@@ -1012,11 +1089,11 @@ export function applyEffectsSplit(
         // outer bevels (and outside-stroke emboss) shade OUTSIDE the
         // silhouette — the stroke band lies beyond the layer's alpha, so these
         // must blend against the stroke and the document backdrop, never clip
-        under.push({ plane: sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
-        under.push({ plane: hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
+        under.push({ plane: sh, color: e.shadowColor, opacity: shOp, blend: shBlend, raw: true });
+        under.push({ plane: hi, color: e.highlightColor, opacity: hiOp, blend: hiBlend, raw: true });
       } else {
-        over.push({ plane: hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: strokePaint !== undefined });
-        over.push({ plane: sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: strokePaint !== undefined });
+        over.push({ plane: hi, color: e.highlightColor, opacity: hiOp, blend: hiBlend, raw: strokePaint !== undefined });
+        over.push({ plane: sh, color: e.shadowColor, opacity: shOp, blend: shBlend, raw: strokePaint !== undefined });
       }
     } else {
       // emboss pairs: the inside half (× the shape's alpha) blends with the
@@ -1025,10 +1102,10 @@ export function applyEffectsSplit(
       // white page stays white, which the private layer buffer cannot show
       const inside = shadeInto(depthScale, 0);
       const outer = shadeInto(e.style === 'pillow' ? -depthScale : depthScale, 1);
-      under.push({ plane: outer.sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
-      under.push({ plane: outer.hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
-      over.push({ plane: inside.hi, color: e.highlightColor, opacity: e.opacity, blend: 'screen', raw: true });
-      over.push({ plane: inside.sh, color: e.shadowColor, opacity: e.opacity, blend: 'multiply', raw: true });
+      under.push({ plane: outer.sh, color: e.shadowColor, opacity: shOp, blend: shBlend, raw: true });
+      under.push({ plane: outer.hi, color: e.highlightColor, opacity: hiOp, blend: hiBlend, raw: true });
+      over.push({ plane: inside.hi, color: e.highlightColor, opacity: hiOp, blend: hiBlend, raw: true });
+      over.push({ plane: inside.sh, color: e.shadowColor, opacity: shOp, blend: shBlend, raw: true });
     }
   }
   if (on(effects.innerShadow)) {
@@ -1067,28 +1144,7 @@ export function applyEffectsSplit(
 
   const out = new Uint8ClampedArray(base.length);
   const tmp = new Uint8ClampedArray(base.length);
-  const blendInPlace = (dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: 'screen' | 'multiply' | undefined): void => {
-    if (!mode) { overInPlace(dst, src); return; }
-    // the effect's coverage α = src alpha; the colour blends into the backdrop
-    // at that coverage: out = out·(1−α) + blend(out, colour)·α. Against a
-    // transparent backdrop multiply degrades to plain over (the mode applies
-    // only where content exists below — else a shadow on empty space vanishes)
-    for (let i = 0; i < dst.length; i += 4) {
-      const a = src[i + 3] / 255;
-      if (a <= 0) continue;
-      const below = dst[i + 3] / 255;
-      const m2 = below <= 0 && mode === 'multiply' ? 'plain' : mode;
-      for (let c = 0; c < 3; c++) {
-        const backdrop = dst[i + c];
-        const source = src[i + c];
-        const blended = m2 === 'screen'
-          ? backdrop + (255 - backdrop) * source / 255
-          : m2 === 'multiply' ? backdrop * source / 255 : source;
-        dst[i + c] = backdrop * (1 - a) + blended * a;
-      }
-      dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
-    }
-  };
+  const blendInPlace = blendEffectPlane;
   const underOut: EffectsSplit['under'] = under.map(u => {
     const buf = new Uint8ClampedArray(base.length);
     colorize(u.plane, u.color, u.opacity, buf, u.colors);
@@ -1125,24 +1181,7 @@ export function applyEffects(
   if (!under.length) return withOver;
   // replicate the split composition against the private buffer
   const out = new Uint8ClampedArray(base.length);
-  const blendInPlace = (dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: 'screen' | 'multiply' | undefined): void => {
-    if (!mode) { overInPlace(dst, src); return; }
-    for (let i = 0; i < dst.length; i += 4) {
-      const a = src[i + 3] / 255;
-      if (a <= 0) continue;
-      const below = dst[i + 3] / 255;
-      const m2 = below <= 0 && mode === 'multiply' ? 'plain' : mode;
-      for (let c = 0; c < 3; c++) {
-        const backdrop = dst[i + c];
-        const source = src[i + c];
-        const blended = m2 === 'screen'
-          ? backdrop + (255 - backdrop) * source / 255
-          : m2 === 'multiply' ? backdrop * source / 255 : source;
-        dst[i + c] = backdrop * (1 - a) + blended * a;
-      }
-      dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
-    }
-  };
+  const blendInPlace = blendEffectPlane;
   for (const u of under) blendInPlace(out, u.buf, u.blend);
   overInPlace(out, withOver);
   return out;

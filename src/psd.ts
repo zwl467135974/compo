@@ -10,7 +10,7 @@ import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type Adjustm
 // Node and vite both resolve this to the SAME module instance the root uses.
 import { supportedColorModes as agColorModes } from 'ag-psd/dist/psdReader.js';
 import { gradientInterpolationMethodType as agGradientMethod } from 'ag-psd/dist/descriptor.js';
-import type { Adjustment, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
+import type { Adjustment, BlendMode as CompoBlend, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 import { readFilterEffectMasks, type FilterEffectMask } from './psd-planes.js';
 import { parsePsb } from './psb.js';
@@ -32,7 +32,7 @@ export interface ConversionReport {
   notes: string[];
 }
 
-const BLEND_MAP: Partial<Record<BlendMode, string>> = {
+const BLEND_MAP: Record<string, string> = {
   normal: 'normal',
   multiply: 'multiply',
   screen: 'screen',
@@ -169,6 +169,7 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
   const bev = e.bevel as {
     enabled?: boolean; size?: unknown; angle?: number; strength?: number; style?: string;
     highlightColor?: unknown; shadowColor?: unknown; highlightOpacity?: number; shadowOpacity?: number;
+    highlightBlendMode?: string; shadowBlendMode?: string;
     altitude?: number; technique?: string; direction?: string; soften?: unknown;
     contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
     useShape?: boolean;
@@ -178,6 +179,8 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
     // marks the Contour element (height profile); otherwise the curve is the
     // Shading section's gloss contour
     const curve = curveOf(bev.contour);
+    const hiBlend = (BLEND_MAP[(bev.highlightBlendMode ?? 'screen') as CompoBlend] ?? 'screen') as CompoBlend;
+    const shBlend = (BLEND_MAP[(bev.shadowBlendMode ?? 'multiply') as CompoBlend] ?? 'multiply') as CompoBlend;
     out.bevelEmboss = {
       style: bev.style === 'outer bevel' ? 'outer'
         : bev.style === 'pillow emboss' ? 'pillow'
@@ -195,6 +198,10 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
       highlightColor: rgb(bev.highlightColor),
       shadowColor: rgb(bev.shadowColor),
       opacity: Math.max(bev.highlightOpacity ?? 1, bev.shadowOpacity ?? 1),
+      ...(hiBlend !== 'screen' ? { highlightBlend: hiBlend } : {}),
+      ...(shBlend !== 'multiply' ? { shadowBlend: shBlend } : {}),
+      ...(bev.highlightOpacity !== undefined ? { highlightOpacity: bev.highlightOpacity } : {}),
+      ...(bev.shadowOpacity !== undefined ? { shadowOpacity: bev.shadowOpacity } : {}),
     };
   }
   if (e.patternOverlay) dropped.count++;

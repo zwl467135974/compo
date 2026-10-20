@@ -889,6 +889,14 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
     color(s.highlightColor, 'effects.bevelEmboss.highlightColor');
     color(s.shadowColor, 'effects.bevelEmboss.shadowColor');
     num(s.opacity, 'effects.bevelEmboss.opacity', 0, 1);
+    if (s.highlightOpacity !== undefined) num(s.highlightOpacity as number, 'effects.bevelEmboss.highlightOpacity', 0, 1);
+    if (s.shadowOpacity !== undefined) num(s.shadowOpacity as number, 'effects.bevelEmboss.shadowOpacity', 0, 1);
+    if (s.highlightBlend !== undefined && !BLEND_MODES.includes(s.highlightBlend as never)) {
+      issues.push(`${label}: effects.bevelEmboss.highlightBlend must be a blend mode`);
+    }
+    if (s.shadowBlend !== undefined && !BLEND_MODES.includes(s.shadowBlend as never)) {
+      issues.push(`${label}: effects.bevelEmboss.shadowBlend must be a blend mode`);
+    }
   }
 }
 

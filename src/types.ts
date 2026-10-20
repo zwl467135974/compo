@@ -185,7 +185,11 @@ export interface LayerEffects {
     glossContour?: Array<{ x: number; y: number }>; // the Shading section's curve — applied to the highlight/shadow maps
     highlightColor: [number, number, number];
     shadowColor: [number, number, number];
-    opacity: number;
+    opacity: number; // fallback for both sides when the per-side values are absent
+    highlightBlend?: BlendMode; // PS "Highlight Mode" (default screen)
+    shadowBlend?: BlendMode; // PS "Shadow Mode" (default multiply)
+    highlightOpacity?: number; // PS "Highlight Opacity"
+    shadowOpacity?: number; // PS "Shadow Opacity"
     enabled?: boolean;
   };
 }
