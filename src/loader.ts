@@ -821,11 +821,19 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
   }
   if (e.bevelEmboss !== undefined) {
     const s = e.bevelEmboss as Record<string, unknown>;
-    if (s.style !== 'outer' && s.style !== 'inner' && s.style !== 'emboss') {
-      issues.push(`${label}: effects.bevelEmboss.style must be "outer" | "inner" | "emboss"`);
+    if (s.style !== 'outer' && s.style !== 'inner' && s.style !== 'emboss' && s.style !== 'pillow' && s.style !== 'stroke') {
+      issues.push(`${label}: effects.bevelEmboss.style must be "outer" | "inner" | "emboss" | "pillow" | "stroke"`);
+    }
+    if (s.altitude !== undefined) num(s.altitude as number, 'effects.bevelEmboss.altitude', 0, 90);
+    if (s.soften !== undefined) num(s.soften as number, 'effects.bevelEmboss.soften', 0, 100);
+    if (s.contour !== undefined) {
+      const cv = s.contour as Array<{ x?: unknown; y?: unknown }>;
+      if (!Array.isArray(cv) || cv.length < 2 || !cv.every(pt => isFiniteNumber(pt.x) && isFiniteNumber(pt.y))) {
+        issues.push(`${label}: effects.bevelEmboss.contour must be >= 2 {x,y} points`);
+      }
     }
     num(s.size, 'effects.bevelEmboss.size', 0, 500);
-    num(s.depth, 'effects.bevelEmboss.depth', 0, 100);
+    num(s.depth, 'effects.bevelEmboss.depth', 0, 1000);
     num(s.angle, 'effects.bevelEmboss.angle', -360, 360);
     color(s.highlightColor, 'effects.bevelEmboss.highlightColor');
     color(s.shadowColor, 'effects.bevelEmboss.shadowColor');

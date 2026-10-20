@@ -142,10 +142,15 @@ export interface LayerEffects {
   innerGlow?: { size: number; color: [number, number, number]; opacity: number; enabled?: boolean }; // size 0..500
   satin?: { color: [number, number, number]; opacity: number; angle: number; distance: number; blur: number; enabled?: boolean };
   bevelEmboss?: {
-    style: 'outer' | 'inner' | 'emboss';
+    style: 'outer' | 'inner' | 'emboss' | 'pillow' | 'stroke';
     size: number; // 0..500 — bevel edge width
-    depth: number; // 0..100 — highlight/shadow strength
-    angle: number; // light azimuth; the highlight lands opposite the drop-shadow at the same angle
+    depth: number; // 0..1000 — PS "Depth" %
+    angle: number; // light azimuth
+    altitude?: number; // light elevation degrees (PS Altitude; default 30)
+    technique?: 'smooth' | 'chiselHard' | 'chiselSoft'; // default smooth
+    direction?: 'up' | 'down'; // default up
+    soften?: number; // extra tent blur on the height field, px
+    contour?: Array<{ x: number; y: number }>; // the bevel's contour curve in 0..255 space — the height profile runs through it
     highlightColor: [number, number, number];
     shadowColor: [number, number, number];
     opacity: number;

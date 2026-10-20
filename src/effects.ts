@@ -11,6 +11,47 @@ import type { LayerEffects } from './types.js';
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
 /** In-place 3-pass box blur on a single-channel plane. */
+/** Photoshop's bevel height blur: a TENT — a box-of-box (two box passes, each
+ *  of fractional width w with overlap-normalised end taps), per the clean-room
+ *  spec. Two passes, horizontal then vertical, like their tent_fast. */
+function tentBlur(plane: Float32Array, W: number, H: number, w: number): void {
+  const bw = Math.max(1, w);
+  const half = bw / 2;
+  const r = Math.max(0, Math.ceil(half - 0.5));
+  const taps: number[] = [];
+  for (let i = -r; i <= r; i++) {
+    taps.push(Math.max(0, Math.min(i + 0.5, half) - Math.max(i - 0.5, -half)));
+  }
+  const sum = taps.reduce((s, v) => s + v, 0) || 1;
+  const kernel = taps.map(v => v / sum);
+  const boxPass = (src: Float32Array, dst: Float32Array, width: number, height: number): void => {
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        let acc = 0;
+        for (let k = 0; k < kernel.length; k++) {
+          const sx = Math.min(width - 1, Math.max(0, x + k - r));
+          acc += src[row + sx] * kernel[k];
+        }
+        dst[row + x] = acc;
+      }
+    }
+  };
+  const tmp = new Float32Array(plane.length);
+  boxPass(plane, tmp, W, H);
+  // vertical via transpose-free direct pass
+  for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      let acc = 0;
+      for (let k = 0; k < kernel.length; k++) {
+        const sy = Math.min(H - 1, Math.max(0, y + k - r));
+        acc += tmp[sy * W + x] * kernel[k];
+      }
+      plane[y * W + x] = acc;
+    }
+  }
+}
+
 function blurPlane(plane: Float32Array, W: number, H: number, r: number): void {
   if (r < 0.5) return;
   const rr = Math.max(1, Math.round(r / Math.sqrt(3)));
@@ -145,6 +186,9 @@ interface PlaneEffect {
   /** Per-pixel RGB (plane.length × 3), overriding `color` when present —
    *  used by gradient overlay, whose color varies across the layer. */
   colors?: Uint8Array;
+  /** Blend the effect colour into the backdrop with this mode at the plane's
+   *  coverage (bevel highlights screen, shadows multiply — PS's own modes). */
+  blend?: 'screen' | 'multiply';
 }
 
 /**
@@ -251,46 +295,113 @@ export function applyEffects(
     over.push({ plane: bands, color: e.color, opacity: e.opacity });
   }
   if (on(effects.bevelEmboss)) {
+    // Photoshop's bevel: a tent-blurred height field, gradient → surface
+    // normal, Lambertian dot with a light vector that includes ALTITUDE, the
+    // contour curve run through the height profile, and hi/sh split by the
+    // shape's alpha (inner) vs the outside band (outer/emboss both sides).
     const e = effects.bevelEmboss!;
     const rad = (e.angle * Math.PI) / 180;
+    const alt = ((e.altitude ?? 30) * Math.PI) / 180;
+    const emboss = e.style === 'emboss' || e.style === 'pillow';
+    const width = Math.max(1, emboss ? Math.ceil(e.size / 2) : e.size);
+    const sign = e.direction === 'down' ? -1 : 1;
+    // height in px: depth% × width/2 (smooth technique's tent slope)
+    const hScale = ((e.depth / 100) * (width / 2)) * sign;
     const height = alphaPlaneOf(base);
-    blurPlane(height, W, H, e.size);
-    const step = Math.max(1, Math.round(e.size / 2));
-    // A = the drop-shadow displacement direction at this angle; slopes facing
-    // -A face the light, so the highlight lands opposite the shadow
-    const A = offsetPlane(height, W, H, Math.round(Math.cos(rad) * step), -Math.round(Math.sin(rad) * step)); // A(x) = h(x - d)
-    const k = (e.depth / 100) * 2.5;
-    const hi = new Float32Array(sil.length);
-    const sh = new Float32Array(sil.length);
-    for (let i = 0; i < sil.length; i++) {
-      hi[i] = clamp((height[i] - A[i]) * k, 0, 255);
-      sh[i] = clamp((A[i] - height[i]) * k, 0, 255);
-    }
-    const outside = e.style === 'outer' || e.style === 'emboss';
-    const inside = e.style === 'inner' || e.style === 'emboss';
-    if (outside) {
-      const hiOut = new Float32Array(sil.length);
-      const shOut = new Float32Array(sil.length);
-      for (let i = 0; i < sil.length; i++) {
-        if (sil[i] < 128) {
-          hiOut[i] = hi[i];
-          shOut[i] = sh[i];
+    tentBlur(height, W, H, width); // PS bevels blur with a tent (box of box), not a Gaussian
+    // the contour curve remaps the height profile (natural cubic spline, the
+    // same interpolation Curves use; corners not present in PSD bevel imports)
+    const contour = e.contour;
+    if (contour && contour.length >= 2) {
+      const pts = [...contour].sort((a, b) => a.x - b.x);
+      const n = pts.length;
+      const m2 = new Float64Array(n);
+      if (n > 2) {
+        const c = new Float64Array(n), dd = new Float64Array(n);
+        for (let i = 1; i < n - 1; i++) {
+          const h0 = pts[i].x - pts[i - 1].x, h1 = pts[i + 1].x - pts[i].x;
+          const a = h0 / 6, b = (h0 + h1) / 3, cc = h1 / 6;
+          const rhs = (pts[i + 1].y - pts[i].y) / h1 - (pts[i].y - pts[i - 1].y) / h0;
+          const denom = b - a * c[i - 1];
+          c[i] = cc / denom;
+          dd[i] = (rhs - a * dd[i - 1]) / denom;
         }
+        for (let i = n - 2; i >= 1; i--) m2[i] = dd[i] - c[i] * m2[i + 1];
       }
-      under.push({ plane: shOut, color: e.shadowColor, opacity: e.opacity });
-      under.push({ plane: hiOut, color: e.highlightColor, opacity: e.opacity });
+      for (let i = 0; i < height.length; i++) {
+        const v = (height[i] / 255) * 255; // profile in 0..255
+        if (v <= pts[0].x) { height[i] = pts[0].y; continue; }
+        if (v >= pts[n - 1].x) { height[i] = pts[n - 1].y; continue; }
+        let j = 0;
+        while (j < n - 2 && pts[j + 1].x < v) j++;
+        const h = pts[j + 1].x - pts[j].x || 1;
+        const A = (pts[j + 1].x - v) / h, B = (v - pts[j].x) / h;
+        const y = A * pts[j].y + B * pts[j + 1].y + ((A * A * A - A) * m2[j] + (B * B * B - B) * m2[j + 1]) * h * h / 6;
+        height[i] = clamp(y, 0, 255);
+      }
     }
-    if (inside) {
-      const hiIn = new Float32Array(sil.length);
-      const shIn = new Float32Array(sil.length);
-      for (let i = 0; i < sil.length; i++) {
-        if (sil[i] >= 128) {
-          hiIn[i] = hi[i];
-          shIn[i] = sh[i];
-        }
+    if ((e.soften ?? 0) >= 1) tentBlur(height, W, H, e.soften!);
+    // light unit vector: azimuth × altitude (screen y grows downward)
+    const lvx = Math.cos(rad) * Math.cos(alt), lvy = -Math.sin(rad) * Math.cos(alt), lvz = Math.sin(alt);
+    const hiIn = new Float32Array(sil.length);
+    const shIn = new Float32Array(sil.length);
+    const hiOut = new Float32Array(sil.length);
+    const shOut = new Float32Array(sil.length);
+    const at = (x: number, y: number): number =>
+      (x < 0 || y < 0 || x >= W || y >= H) ? 0 : height[y * W + x];
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        const gx = (at(x + 1, y) - at(x - 1, y)) * 0.5 * (hScale / 145); // profile px → height px
+        const gy = (at(x, y + 1) - at(x, y - 1)) * 0.5 * (hScale / 145);
+        const len = Math.sqrt(gx * gx + gy * gy + 1);
+        const shade = (-gx * lvx - gy * lvy + lvz) / len;
+        const k = shade - Math.sin(alt);
+        if (k > 0) hiIn[i] = clamp((k / Math.max(1e-3, 1 - Math.sin(alt))) * 255, 0, 255);
+        else shIn[i] = clamp((-k / Math.max(1e-3, Math.sin(alt))) * 255, 0, 255);
       }
-      over.push({ plane: hiIn, color: e.highlightColor, opacity: e.opacity });
-      over.push({ plane: shIn, color: e.shadowColor, opacity: e.opacity });
+    }
+    if (e.style === 'inner' || e.style === 'stroke' || emboss) {
+      // inside shading scales by the shape's own alpha
+      for (let i = 0; i < sil.length; i++) {
+        const a = sil[i] / 255;
+        hiIn[i] *= a;
+        shIn[i] *= a;
+      }
+    }
+    if (e.style === 'outer' || emboss) {
+      // outside band: only pixels off the shape that the height field raised
+      for (let i = 0; i < sil.length; i++) {
+        if (sil[i] < 255 - 2 && height[i] > 0.5) {
+          const a = 1 - sil[i] / 255;
+          hiOut[i] = hiIn[i] * (e.style === 'outer' ? 1 : a);
+          shOut[i] = shIn[i] * (e.style === 'outer' ? 1 : a);
+        }
+        if (e.style === 'outer') { hiOut[i] = hiIn[i]; shOut[i] = shIn[i]; }
+      }
+      if (e.style === 'outer') {
+        // the inner copy was scaled by alpha — outside needs the raw values
+        const rawHi = new Float32Array(sil.length), rawSh = new Float32Array(sil.length);
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          const gx = (at(x + 1, y) - at(x - 1, y)) * 0.5 * (hScale / 145);
+          const gy = (at(x, y + 1) - at(x, y - 1)) * 0.5 * (hScale / 145);
+          const len = Math.sqrt(gx * gx + gy * gy + 1);
+          const shade = (-gx * lvx - gy * lvy + lvz) / len;
+          const k = shade - Math.sin(alt);
+          if (k > 0) rawHi[i] = clamp((k / Math.max(1e-3, 1 - Math.sin(alt))) * 255, 0, 255);
+          else rawSh[i] = clamp((-k / Math.max(1e-3, Math.sin(alt))) * 255, 0, 255);
+        }
+        for (let i = 0; i < sil.length; i++) { hiOut[i] = rawHi[i]; shOut[i] = rawSh[i]; }
+      }
+    }
+    if (e.style === 'outer' || emboss) {
+      under.push({ plane: shOut, color: e.shadowColor, opacity: e.opacity, blend: 'multiply' });
+      under.push({ plane: hiOut, color: e.highlightColor, opacity: e.opacity, blend: 'screen' });
+    }
+    if (e.style === 'inner' || e.style === 'stroke' || emboss) {
+      over.push({ plane: hiIn, color: e.highlightColor, opacity: e.opacity, blend: 'screen' });
+      over.push({ plane: shIn, color: e.shadowColor, opacity: e.opacity, blend: 'multiply' });
     }
   }
   if (on(effects.innerShadow)) {
@@ -326,9 +437,31 @@ export function applyEffects(
 
   const out = new Uint8ClampedArray(base.length);
   const tmp = new Uint8ClampedArray(base.length);
+  const blendInPlace = (dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: 'screen' | 'multiply' | undefined): void => {
+    if (!mode) { overInPlace(dst, src); return; }
+    // the effect's coverage α = src alpha; the colour blends into the backdrop
+    // at that coverage: out = out·(1−α) + blend(out, colour)·α. Against a
+    // transparent backdrop multiply degrades to plain over (the mode applies
+    // only where content exists below — else a shadow on empty space vanishes)
+    for (let i = 0; i < dst.length; i += 4) {
+      const a = src[i + 3] / 255;
+      if (a <= 0) continue;
+      const below = dst[i + 3] / 255;
+      const m2 = below <= 0 && mode === 'multiply' ? 'plain' : mode;
+      for (let c = 0; c < 3; c++) {
+        const backdrop = dst[i + c];
+        const source = src[i + c];
+        const blended = m2 === 'screen'
+          ? backdrop + (255 - backdrop) * source / 255
+          : m2 === 'multiply' ? backdrop * source / 255 : source;
+        dst[i + c] = backdrop * (1 - a) + blended * a;
+      }
+      dst[i + 3] = Math.max(dst[i + 3], src[i + 3]);
+    }
+  };
   for (const u of under) {
     colorize(u.plane, u.color, u.opacity, tmp, u.colors);
-    overInPlace(out, tmp);
+    blendInPlace(out, tmp, u.blend);
   }
   overInPlace(out, base);
   const baseAlpha = alphaPlaneOf(base);
@@ -336,7 +469,7 @@ export function applyEffects(
     const clipped = new Float32Array(o.plane.length);
     for (let i = 0; i < o.plane.length; i++) clipped[i] = Math.min(o.plane[i], baseAlpha[i]);
     colorize(clipped, o.color, o.opacity, tmp, o.colors);
-    overInPlace(out, tmp);
+    blendInPlace(out, tmp, o.blend);
   }
   return out;
 }

@@ -121,13 +121,29 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
   if (sat && sat.enabled !== false && sat.color) {
     out.satin = { color: rgb(sat.color), opacity: sat.opacity ?? 1, angle: Math.round(sat.angle ?? 0), distance: clamp(uv(sat.distance), 0, 5000), blur: clamp(uv(sat.size), 0, 5000) };
   }
-  const bev = e.bevel as { enabled?: boolean; size?: unknown; angle?: number; strength?: number; style?: string; highlightColor?: unknown; shadowColor?: unknown; highlightOpacity?: number; shadowOpacity?: number } | undefined;
+  const bev = e.bevel as {
+    enabled?: boolean; size?: unknown; angle?: number; strength?: number; style?: string;
+    highlightColor?: unknown; shadowColor?: unknown; highlightOpacity?: number; shadowOpacity?: number;
+    altitude?: number; technique?: string; direction?: string; soften?: unknown;
+    contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
+  } | undefined;
   if (bev && bev.enabled !== false) {
+    const contour = (bev.contour?.curve ?? [])
+      .map(pt => ({ x: Math.max(0, Math.min(255, Math.round(pt.x ?? 0))), y: Math.max(0, Math.min(255, Math.round(pt.y ?? 0))) }))
+      .sort((a, b) => a.x - b.x);
     out.bevelEmboss = {
-      style: bev.style === 'outer bevel' ? 'outer' : bev.style === 'emboss' || bev.style === 'pillow emboss' ? 'emboss' : 'inner',
+      style: bev.style === 'outer bevel' ? 'outer'
+        : bev.style === 'pillow emboss' ? 'pillow'
+        : bev.style === 'stroke emboss' ? 'stroke'
+        : bev.style === 'emboss' ? 'emboss' : 'inner',
       size: clamp(uv(bev.size), 0, 500),
-      depth: clamp(bev.strength ?? 50, 0, 100),
+      depth: clamp((bev.strength ?? 0.5) * 100, 0, 1000), // ag-psd strength is a FRACTION (1 = 100%)
       angle: Math.round(bev.angle ?? 90),
+      altitude: Math.max(0, Math.min(90, bev.altitude ?? 30)),
+      technique: bev.technique === 'chisel hard' ? 'chiselHard' : bev.technique === 'chisel soft' ? 'chiselSoft' : 'smooth',
+      direction: bev.direction === 'down' ? 'down' : 'up',
+      soften: clamp(uv(bev.soften), 0, 100),
+      contour: contour.length >= 2 ? contour : undefined,
       highlightColor: rgb(bev.highlightColor),
       shadowColor: rgb(bev.shadowColor),
       opacity: Math.max(bev.highlightOpacity ?? 1, bev.shadowOpacity ?? 1),
