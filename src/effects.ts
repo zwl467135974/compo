@@ -284,11 +284,19 @@ function sharpEdges(a: Float32Array, W: number, H: number): Array<SharpEdge | un
  *  distance of every pixel the same way. The edge points of a straight edge's
  *  pixels (each centre moved to its edge) lie on one line, and the line
  *  through the points of the pixels around one gives the direction to a
- *  fraction of a degree; where those points are not on a line (corners, tight
- *  curves) the gradient's normal stays. */
+ *  fraction of a degree; where those points are not on a line the gradient's
+ *  normal stays.
+ *
+ *  A curved edge's points are not on a line, but for a symmetric window the
+ *  least-squares line through them is parallel to the tangent at the window's
+ *  centre — so accepting a small across-spread is still correct, and the
+ *  sagitta is what decides: at MAX_OFF = 0.1 a ring of radius 35 (sagitta
+ *  0.13 over ±3) fell back to the raw gradient and its bevel rippled into
+ *  visible spokes. 0.25 covers gentle curves and rejects true corners
+ *  (measured: effects 17/37 -> 19/37 at 0.15 and flat through 0.4). */
 const NORMAL_RADIUS = 3;
 const EDGE_LINE_MIN_SPREAD = 0.7;
-const EDGE_LINE_MAX_OFF = 0.1;
+const EDGE_LINE_MAX_OFF = 0.25;
 
 function refineEdgeNormals(slot: Array<SharpEdge | undefined>, W: number, H: number): void {
   const before = slot.slice();
