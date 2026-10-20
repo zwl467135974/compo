@@ -1028,8 +1028,20 @@ export function applyEffectsSplit(
       if (soft && paint === 'both') tentBlur(height, W, H, chiselSoft);
     }
     // the Contour element remaps the height profile itself (its Range is NOT a
-    // v/range stretch — that made bevels half as wide as Photoshop's)
-    if (e.contour && e.contour.length >= 2) planeLut(height, contourSplineLut(e.contour));
+    // v/range stretch — that made bevels half as wide as Photoshop's).
+    // Photoshop's profile runs 0 at the shape's edge to 1 at Size inside; the
+    // smooth technique's tent blur sits at 0.5 there, so renormalize before the
+    // curve — feeding 0.5 into ramp_peak lands on its peak and flattens the
+    // outer half (measured: the highlight ridge Photoshop shows at the edge
+    // disappeared entirely)
+    if (e.contour && e.contour.length >= 2) {
+      const cl = contourSplineLut(e.contour);
+      if (smooth) {
+        for (let i = 0; i < height.length; i++) height[i] = lutAt(cl, clamp(2 * height[i] / 255 - 1, 0, 1));
+      } else {
+        planeLut(height, cl);
+      }
+    }
     if ((e.soften ?? 0) >= 1) tentBlur(height, W, H, e.soften!);
     // gloss contour: the Shading section's curve, applied to hi and sh after
     // the split (linear = identity)
