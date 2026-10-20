@@ -891,7 +891,7 @@ export function applyEffectsSplit(
     const rad = (e.angle * Math.PI) / 180;
     const dist = Math.max(1, e.distance);
     const dx = Math.round(-Math.cos(rad) * dist);
-    const dy = Math.round(Math.sin(rad) * dist);
+    const dy = -Math.round(Math.sin(rad) * dist);
     // shift FIRST, then tent — at corners the two orders differ (blur-then-shift
     // bleeds the corner into the band and halves its strength)
     const offA = offsetPlane(alphaPlaneOf(base), W, H, dx, dy);
