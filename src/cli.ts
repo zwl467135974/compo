@@ -4,6 +4,7 @@
  *   compo new <dir> --width W --height H      scaffold a project
  *   compo validate <dir>                      full validation report
  *   compo render <dir> [-o out.png]           composite to PNG
+ *   compo export-psd <dir> [-o out.psd]       write a Photoshop PSD
  *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject]
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
  *   compo batch  <script.json>                in-process pipeline: [{new},{apply},{render}...]
@@ -44,6 +45,10 @@ function usage(): never {
                                              --deep: float composite, 0..1, HDR > 1;
                                              --cmyk: also the ink percentages at each point)
   compo cmyk [list]                          CMYK output profiles installed on this machine
+  compo export-psd <dir> [-o out.psd]        write a Photoshop PSD (pixel layers keep their
+                                             transform/mask/clip/effects baked in, groups stay
+                                             groups, the merged composite is our own render;
+                                             adjustment layers affect the composite only)
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
@@ -120,6 +125,23 @@ try {
         : await renderProjectPng(p, deep16 ? 16 : 8);
       writeFileSync(out, bytes);
       console.log(`${out} (${bytes.byteLength} bytes)`);
+      break;
+    }
+    case 'export-psd': {
+      const p = loadProject(rest[0] ?? usage());
+      const oIdx = rest.indexOf('-o');
+      const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', 'out.psd');
+      const { exportPsd } = await import('./psd-write.js');
+      const { preloadAssetsDeep } = await import('./render.js');
+      const { createCanvas } = await import('@napi-rs/canvas');
+      const { assets } = await preloadAssetsDeep(p);
+      const { bytes, report } = exportPsd(p.manifest, assets, { createCanvas } as never);
+      writeFileSync(out, bytes);
+      const baked = report.bakedAdjustments.length
+        ? `, ${report.bakedAdjustments.length} adjustment layer(s) baked into the composite`
+        : '';
+      const skipped = report.skipped.length ? `, skipped (no pixels): ${report.skipped.join(', ')}` : '';
+      console.log(`${out} (${bytes.byteLength} bytes, ${report.layersWritten} layer(s)${baked}${skipped})`);
       break;
     }
     case 'cmyk': {

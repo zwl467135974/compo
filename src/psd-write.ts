@@ -1,0 +1,168 @@
+/**
+ * PSD export — writes a compo project back to a Photoshop-readable PSD
+ * through ag-psd's writer. The trust gate is round-trip: what Photoshop (or
+ * our own importer) reads back must composite identically.
+ *
+ * Mapping model:
+ * - image layers export as flattened pixel layers (transform, raster mask,
+ *   clip chain and effects baked into the pixels — the layer's `full`
+ *   flatten unit), cropped to their ink bounds, with the project's own
+ *   opacity, blend mode and name;
+ * - groups export as real PSD groups (open section dividers);
+ * - adjustment layers are NOT live in the PSD yet (Photoshop adjustment
+ *   descriptors are a separate campaign); they still affect the merged
+ *   composite, and the exporter notes every baked one;
+ * - the merged composite is our own render, so even a reader that ignores
+ *   layers shows the exact document.
+ */
+import { writePsdUint8Array, type Psd, type Layer as AgLayer } from 'ag-psd';
+import type { Layer } from './types.js';
+import type { AssetMap } from './compose.js';
+import type { Manifest } from './types.js';
+import { TreeRenderer, type ComposePlatform, type Surface } from './compose.js';
+
+/** compo blend names → Photoshop blend keys (the subset both sides share). */
+const BLEND_TO_PS: Record<string, string> = {
+  normal: 'norm', multiply: 'mul', screen: 'scrn', overlay: 'over',
+  darken: 'dark', lighten: 'lite', 'soft-light': 'sLit', 'hard-light': 'hLit',
+  'color-dodge': 'divi', 'color-burn': 'divd', 'darken-color': 'dark',
+  'lighten-color': 'lite', difference: 'diff', exclusion: 'smud',
+  dissolve: 'diss', 'linear-dodge': 'lddg', 'linear-burn': 'lbrn',
+  'vivid-light': 'vLit', 'linear-light': 'lLgt', 'pin-light': 'pLit',
+  'hard-mix': 'hMix', hue: 'hue', saturation: 'sat', color: 'colr',
+  luminosity: 'lum',
+};
+
+export interface PsdExportReport {
+  /** layers written as pixel records */
+  layersWritten: number;
+  /** adjustments baked into the composite only (not live in the PSD) */
+  bakedAdjustments: string[];
+  /** layers skipped entirely (empty bounds) */
+  skipped: string[];
+}
+
+/** Alpha bounds of a surface — PSD layer rects stay tight, files stay small. */
+function inkBounds(surf: Surface): { left: number; top: number; right: number; bottom: number } | null {
+  const ctx = surf.getContext('2d');
+  const { width: W, height: H } = surf;
+  const d = ctx.getImageData(0, 0, W, H).data;
+  let left = W, top = H, right = -1, bottom = -1;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (d[(y * W + x) * 4 + 3] > 0) {
+        if (x < left) left = x;
+        if (x > right) right = x;
+        if (y < top) top = y;
+        if (y > bottom) bottom = y;
+      }
+    }
+  }
+  if (right < 0) return null;
+  return { left, top, right: right + 1, bottom: bottom + 1 };
+}
+
+/** Crops a surface to a rect (fresh canvas via the platform). */
+function cropTo(surf: Surface, r: { left: number; top: number; right: number; bottom: number }, platform: ComposePlatform): Surface {
+  const w = r.right - r.left, h = r.bottom - r.top;
+  const out = platform.createCanvas(w, h);
+  out.getContext('2d').drawImage(surf as never, -r.left, -r.top);
+  return out;
+}
+
+/** The canvas type ag-psd accepts (napi or DOM — both duck-type fine). */
+type AgCanvas = { width: number; height: number; toDataURL?: (t: string) => string };
+
+/** Builds the ag-psd layer tree from the manifest (bottom-first, as stored). */
+function buildTree(
+  manifest: Manifest,
+  renderer: TreeRenderer,
+  platform: ComposePlatform,
+  report: PsdExportReport,
+): AgLayer[] {
+  const byParent = new Map<string | null, Layer[]>();
+  for (const layer of manifest.layers) {
+    const key = layer.parentId ?? null;
+    const list = byParent.get(key);
+    if (list) list.push(layer);
+    else byParent.set(key, [layer]);
+  }
+  const toAgLayers = (parentId: string | null, inheritedHidden: boolean): AgLayer[] => {
+    const layers = byParent.get(parentId) ?? [];
+    const out: AgLayer[] = [];
+    for (const layer of layers) {
+      const hidden = inheritedHidden || layer.visible === false;
+      if (layer.isGroup === true) {
+        out.push({
+          name: layer.name,
+          isOpen: true,
+          hidden,
+          opacity: layer.opacity ?? 1,
+          blendMode: BLEND_TO_PS[layer.blendMode ?? 'normal'] ?? 'norm',
+          children: toAgLayers(layer.id, hidden),
+        } as AgLayer);
+        continue;
+      }
+      if (layer.kind === 'adjustment') {
+        report.bakedAdjustments.push(layer.name ?? layer.id);
+        continue;
+      }
+      if (layer.kind !== 'image') continue;
+      const unit = renderer.flattenedUnit(layer.id);
+      if (!unit) continue;
+      const bounds = inkBounds(unit);
+      if (!bounds) {
+        report.skipped.push(layer.name ?? layer.id);
+        continue;
+      }
+      const canvas = cropTo(unit, bounds, platform) as unknown as AgCanvas;
+      const ag: AgLayer & { canvas: unknown; left: number; top: number; right: number; bottom: number } = {
+        name: layer.name,
+        left: bounds.left,
+        top: bounds.top,
+        right: bounds.right,
+        bottom: bounds.bottom,
+        opacity: layer.opacity ?? 1,
+        blendMode: BLEND_TO_PS[layer.blendMode ?? 'normal'] ?? 'norm',
+        hidden,
+        canvas,
+      } as never;
+      out.push(ag);
+      report.layersWritten++;
+    }
+    return out;
+  };
+  return toAgLayers(null, false);
+}
+
+/**
+ * Exports a loaded project as a Photoshop PSD. `composite` is the project's
+ * own full render (the caller usually has it); rendered here when omitted.
+ */
+export function exportPsd(
+  manifest: Manifest,
+  assets: AssetMap,
+  platform: ComposePlatform,
+  composite?: Surface,
+): { bytes: Uint8Array; report: PsdExportReport } {
+  const renderer = new TreeRenderer(manifest, assets, platform);
+  const report: PsdExportReport = { layersWritten: 0, bakedAdjustments: [], skipped: [] };
+  const children = buildTree(manifest, renderer, platform, report);
+  let merged = composite;
+  if (!merged) {
+    // renderTo paints into a context and returns nothing — keep the surface
+    merged = platform.createCanvas(manifest.canvas.width, manifest.canvas.height);
+    renderer.renderTo(merged.getContext('2d'));
+  }
+  const psd: Psd = {
+    width: manifest.canvas.width,
+    height: manifest.canvas.height,
+    channels: 3,
+    bitsPerChannel: 8,
+    colorMode: 3 as never,
+    canvas: merged as never,
+    children: children as never,
+  };
+  const bytes = writePsdUint8Array(psd, { generateThumbnail: false });
+  return { bytes, report };
+}

@@ -549,6 +549,14 @@ export class TreeRenderer {
     }
   }
 
+  /** The layer's fully flattened unit (effects, clip chain, mask applied) —
+   *  the pre-blended pixels an exporter writes out. */
+  flattenedUnit(layerId: string): Surface | null {
+    const layer = this.fx.byId.get(layerId);
+    if (!layer) return null;
+    return flattenWithDeps(layer, this.fx)?.full ?? null;
+  }
+
   /** Drops flatten caches for a layer, its ancestors and its clip targets. */
   invalidate(layerId?: string): void {
     if (layerId === undefined) {

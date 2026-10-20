@@ -13,7 +13,7 @@ of it needs a GPU, a server, or a network.
 
 ```
 engine (pure TS) ──┬── desktop app   Photoshop-habit editor in a native window
-                   ├── CLI           compo render / probe / apply / validate
+                   ├── CLI           compo render / probe / apply / export-psd
                    └── MCP server    the same calls as agent tool interfaces
 ```
 
@@ -42,7 +42,10 @@ Current release notes: [docs/release-notes.md](docs/release-notes.md).
    remappable there.
 4. **Documents are folders.** "Save as" picks a new folder; the whole thing
    is portable and version-controllable. Import PSD/PSB (live layers),
-   camera RAW, HEIC, SVG and plain images.
+   camera RAW, HEIC, SVG and plain images — and export back to PSD: image
+   layers keep their name, opacity, blend mode and tight crop (transform,
+   mask, clip chain and effects baked into the pixels), groups stay groups,
+   and adjustment layers ride along in the merged composite.
 
 If something feels off, check [docs/release-notes.md](docs/release-notes.md)
 for the honest known-gaps list of this release.

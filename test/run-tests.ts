@@ -2055,6 +2055,70 @@ await test('geometry corners: keystone math + rotate quarter-turn through warpPi
 });
 
 // ----------------------------------------------------------------
+
+
+// ------------------------------------------------------- psd export
+import { exportPsd } from '../src/psd-write.js';
+import { readPsd as agRead, initializeCanvas as agInitCanvas } from 'ag-psd';
+import { preloadAssetsDeep } from '../src/render.js';
+agInitCanvas((w: number, h: number) => createCanvas(w, h) as never);
+
+await test('psd export: round-trips layers and composite', async () => {
+  const red = await solidPng(root, 'exp-red.png', 32, 32, [255, 0, 0, 255]);
+  const blue = await solidPng(root, 'exp-blue.png', 16, 16, [0, 60, 255, 255]);
+  const dir = await build({ dir: '', canvas: { width: 64, height: 64 }, layers: [
+    { id: 'bg', kind: 'image', src: red, name: 'bg' },
+    { id: 'top', kind: 'image', src: blue, transform: { x: 16, y: 20, width: 24, height: 24 }, name: 'top', opacity: 0.8 },
+    { id: 'grp', kind: 'image', isGroup: true, name: 'grp' },
+    { id: 'ingrp', kind: 'image', src: blue, transform: { x: 40, y: 40, width: 12, height: 12 }, name: 'ingrp', parentId: 'grp' },
+  ] });
+  const project = loadProject(dir);
+  const { assets } = await preloadAssetsDeep(project);
+  const platform = { createCanvas };
+  const { bytes, report } = exportPsd(project.manifest, assets, platform as never);
+  assert.ok(bytes.length > 1500, `psd has content (${bytes.length} bytes)`);
+  assert.equal(report.layersWritten, 3, 'three pixel layers written');
+
+  // our own reader parses it back: same canvas size, tree bottom-first with the group
+  const back = agRead(bytes as never, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: false });
+  assert.equal(back.width, 64);
+  assert.equal(back.height, 64);
+  const names: string[] = [];
+  const walk = (ls: unknown[]): void => {
+    for (const l of ls as Array<{ name?: string; children?: unknown[] }>) {
+      if (Array.isArray(l.children)) { names.push(`${l.name}/`); walk(l.children); continue; }
+      names.push(l.name ?? '?');
+    }
+  };
+  walk(back.children ?? []);
+  assert.deepEqual(names, ['bg', 'top', 'grp/', 'ingrp'], 'bottom-first tree with group');
+
+  // layer rects stay tight and placed by the transform
+  const top = (back.children as Array<{ name?: string; left?: number; top?: number; right?: number; bottom?: number }>)[1];
+  assert.equal(top.left, 16); assert.equal(top.top, 20);
+  assert.equal(top.right, 40); assert.equal(top.bottom, 44);
+
+  // the merged composite carries the blend: 0.8 blue (0,60,255) over red
+  const cv = back.canvas as unknown as { getContext: (t: '2d') => { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } } };
+  const mid = cv.getContext('2d').getImageData(20, 30, 1, 1).data;
+  assert.ok(Math.abs(mid[0] - 51) < 5 && Math.abs(mid[1] - 48) < 5 && Math.abs(mid[2] - 204) < 5,
+    `composite blends (got ${mid[0]},${mid[1]},${mid[2]})`);
+
+  // the trust gate: our OWN reader decodes the file back to the same pixels.
+  // Bounded at 1/255: PSD stores straight (unpremultiplied) RGBA and Skia's
+  // premultiply round-trip is not bit-exact at alpha edges.
+  const { parsePsdFlattened } = await import('../src/psd.js');
+  const { compose } = await import('../src/compose.js');
+  const src = compose(project.manifest, assets, platform as never);
+  const a = src.getContext('2d').getImageData(0, 0, 64, 64).data;
+  const ours = parsePsdFlattened(bytes);
+  const backCv = ours.canvas as unknown as { getContext: (t: '2d') => { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } } };
+  const b = backCv.getContext('2d').getImageData(0, 0, 64, 64).data;
+  let worst = 0;
+  for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+  assert.ok(worst <= 1, `composite round-trips through our own reader (worst ${worst}/255)`);
+});
+
 rmSync(root, { recursive: true, force: true });
 // --- small items: document surface cap + PNG DPI metadata ---
 

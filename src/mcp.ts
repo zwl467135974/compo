@@ -129,6 +129,24 @@ server.tool(
 );
 
 server.tool(
+  'compo_export_psd',
+  'Write the project as a Photoshop PSD: image layers become flattened pixel layers (transform, mask, clip chain and effects baked into the pixels, cropped to their ink bounds) keeping their name/opacity/blend mode, groups stay real groups, and the merged composite is our own render. Adjustment layers are not live in the PSD yet — they still affect the composite and are listed as baked.',
+  { projectDir: z.string(), out: z.string().optional() },
+  async ({ projectDir, out }) => {
+    const p = loadProject(projectDir);
+    const name = p.root.split(/[\\/]/).pop() ?? 'export';
+    const target = out ? resolve(out) : resolve(p.root, '..', `${name}.psd`);
+    const { exportPsd } = await import('./psd-write.js');
+    const { preloadAssetsDeep } = await import('./render.js');
+    const { createCanvas } = await import('@napi-rs/canvas');
+    const { assets } = await preloadAssetsDeep(p);
+    const { bytes, report } = exportPsd(p.manifest, assets, { createCanvas } as never);
+    writeFileSync(target, bytes);
+    return text(JSON.stringify({ path: target, bytes: bytes.byteLength, ...report }, null, 2));
+  },
+);
+
+server.tool(
   'compo_probe',
   'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render. deep: true reads the float composite instead of the dithered 8-bit view — 0..1 floats, HDR above 1.',
   {
