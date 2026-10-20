@@ -231,7 +231,17 @@ async function probe(file: string): Promise<Row> {
     }, (layer) => {
       const maskCanvas = (layer as { mask?: { canvas?: Cv } }).mask?.canvas;
       return maskCanvas ? toPng(maskCanvas) : null;
-    }, () => null, buf);
+    }, (rgba, w, h) => {
+      // the editor's encoder: raw RGBA → PNG. Needed for vector masks and for
+      // the gradient/pattern fill rasters, which have no canvas of their own —
+      // returning null here silently drops all of them.
+      const cv = createCanvas(w, h);
+      const x = cv.getContext('2d');
+      const img = x.createImageData(w, h);
+      img.data.set(rgba);
+      x.putImageData(img, 0, 0);
+      return toPng(cv as unknown as Cv);
+    }, buf);
     row.importMs = performance.now() - t0;
     row.notes = report.notes.slice(0, 40);
 

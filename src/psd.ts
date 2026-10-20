@@ -651,11 +651,52 @@ export function convertPsd(
   // the vector mask — PS writes a full-canvas vector mask for "reveal all",
   // which attachVectorMask now treats as a no-op. Without this the fill
   // painted its whole bounds (a 40%-black plate covered the card grid).
-  const attachPixelMask = (child: PsdLayer, id: string): boolean => {
+  // ag-psd can hand us a mask that is not really a mask:
+  //  - the canvas is fully transparent (its data channel was never decoded)
+  //  - it is a FOLDER mask that is UNIFORM and disagrees with the record's
+  //    `defaultColor` (this writer: defaultColor 255 "reveal all", pixels 0).
+  //    Believing those pixels hid the whole card grid. A regular LAYER mask
+  //    is a different story: a uniform black mask is how PS hides a layer
+  //    outright, and this file uses exactly that.
+  const maskIsUndecoded = (child: PsdLayer, isGroup: boolean): boolean => {
+    const m = (child as { mask?: { defaultColor?: number; canvas?: { width: number; height: number; getContext?: (t: string) => unknown } } }).mask;
+    const cv = m?.canvas;
+    if (!cv || typeof cv.getContext !== 'function') return false;
+    try {
+      const ctx = cv.getContext('2d') as { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } };
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let first = -1;
+      let uniform = true;
+      let opaque = false;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] > 0) opaque = true;
+        if (first < 0) first = d[i];
+        else if (d[i] !== first) uniform = false;
+      }
+      if (!opaque) return true;
+      return isGroup && uniform && m?.defaultColor !== undefined && first !== m.defaultColor;
+    } catch {
+      return false;
+    }
+  };
+
+  /** Attaches the layer's raster mask. The mask has a rect of its OWN (it is
+   *  not always the layer's bounds — a glow layer can be a thin canvas-wide
+   *  band), so it is placed, not stretched into the layer transform. */
+  const attachPixelMask = (child: PsdLayer, id: string, isGroup = false): boolean => {
+    if (maskIsUndecoded(child, isGroup)) {
+      report.notes.push(`图层 "${child.name}" 的蒙版数据无法解码，已按无蒙版导入`);
+      return false;
+    }
     const dataUrl = maskOf?.(child) ?? null;
     if (!dataUrl) return false;
+    const m = (child as { mask?: { left?: number; top?: number; right?: number; bottom?: number } }).mask;
+    const mw = (m?.right ?? 0) - (m?.left ?? 0);
+    const mh = (m?.bottom ?? 0) - (m?.top ?? 0);
     const layer = layers[layers.length - 1];
-    layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+    layer.mask = m && mw > 0 && mh > 0
+      ? { file: `images/${id}.mask.png`, enabled: true, linked: true, maskLinked: false, maskPlacement: { x: m.left ?? 0, y: m.top ?? 0, width: mw, height: mh } }
+      : { file: `images/${id}.mask.png`, enabled: true, linked: true };
     const entry = layerAssets.find((a) => a.id === id);
     if (entry) entry.maskDataUrl = dataUrl;
     else layerAssets.push({ id, maskDataUrl: dataUrl });
@@ -682,7 +723,7 @@ export function convertPsd(
     // one for "reveal all", and fill layers routinely pair it with a real
     // pixel mask. Attaching it would only shadow that pixel mask.
     let covered = 0;
-    for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 8) covered++;
+    for (let i = 0; i < rgba.length; i += 4) if (rgba[i] > 8) covered++;
     if (covered >= psd.width * psd.height * 0.999) return;
     const dataUrl = assetOf(rgba, psd.width, psd.height);
     if (!dataUrl) return;
@@ -694,7 +735,16 @@ export function convertPsd(
       report.notes.push(`图层 "${child.name}" 同时带有像素与矢量蒙版，仅导入像素蒙版`);
       return;
     }
-    layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+    // the raster is already document-space (the paths were rasterized against
+    // the canvas), so the mask must NOT follow the layer's transform — a
+    // linked mask would squeeze the whole canvas into the layer's box
+    layer.mask = {
+      file: `images/${id}.mask.png`,
+      enabled: true,
+      linked: true,
+      maskLinked: false,
+      maskPlacement: { x: 0, y: 0, width: psd.width, height: psd.height },
+    };
     const entry = layerAssets.find((a) => a.id === id);
     if (entry) entry.maskDataUrl = dataUrl;
     else layerAssets.push({ id, maskDataUrl: dataUrl });
@@ -724,6 +774,11 @@ export function convertPsd(
           visible: child.hidden !== true,
           opacity: child.opacity ?? 1,
         });
+        // a group can carry its own mask (PS: "mask the folder") — dropping it
+        // let the whole subtree spill past the folder's shape. Compo composites
+        // a masked group on a scratch surface, so this is the exact analogue.
+        attachPixelMask(child, id, true);
+        attachVectorMask(child, id);
         report.groupsCreated++;
         walk(child.children, id);
         // pass-through groups do not break the clip chain
@@ -913,9 +968,12 @@ export function convertPsd(
     report.notes.push(`${droppedEffects.count} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过`);
   }
 
+  // folder masks are the v3 addition — only claim 3 when the file actually
+  // uses one, so a v2-only project stays readable by a v2 reader
+  const needsV3 = layers.some((l) => l.isGroup === true && l.mask !== undefined);
   const manifest: Manifest = {
     format: 'compo-project',
-    version: 2,
+    version: needsV3 ? 3 : 2,
     // 32-bit documents keep linear samples: Photoshop evaluates their
     // adjustments in linear light (unclipped), and so do we
     canvas: {

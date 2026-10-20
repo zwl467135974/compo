@@ -381,8 +381,9 @@ function renderSubtree(
       }
       // masked group (v3): isolate the subtree onto a scratch surface, then
       // let the mask's luma plane scale the group's alpha (exact ImageData
-      // math, same as image-layer masks). Group masks are doc-space — they
-      // stretch to the canvas like adjustment-layer masks.
+      // math, same as image-layer masks). A folder mask may carry its own
+      // document rect (maskPlacement) — a group has no bounds, so stretching
+      // the mask to the canvas moves every edge of it.
       const scratch = fx.platform.createCanvas(fx.W, fx.H);
       const sctx = scratch.getContext('2d');
       renderSubtree(sctx, fx, layer.id, 1, depth + 1);
@@ -390,7 +391,9 @@ function renderSubtree(
       const mctx = mcv.getContext('2d');
       mctx.imageSmoothingEnabled = mimg.width !== fx.W || mimg.height !== fx.H;
       mctx.imageSmoothingQuality = 'high';
-      mctx.drawImage(mimg, 0, 0, fx.W, fx.H);
+      const mp = layer.mask?.maskLinked === false ? layer.mask.maskPlacement : undefined;
+      if (mp) mctx.drawImage(mimg, mp.x, mp.y, mp.width, mp.height);
+      else mctx.drawImage(mimg, 0, 0, fx.W, fx.H);
       const mid = mctx.getImageData(0, 0, fx.W, fx.H).data;
       const plane = new Uint8ClampedArray(fx.W * fx.H);
       for (let p = 0, i = 0; p < plane.length; p++, i += 4) {

@@ -104,8 +104,9 @@ function fillPoly(poly: Poly, W: number, H: number, evenOdd: boolean, cov: Float
   }
 }
 
-/** Rasterize PSD vector-mask bezier paths to straight-alpha RGBA
- *  (white × coverage); null when there is nothing to draw. */
+/** Rasterize PSD vector-mask bezier paths to a GRAYSCALE RGBA buffer
+ *  (coverage in every channel, alpha 255) — the mask contract's luma plane;
+ *  null when there is nothing to draw. */
 export function rasterizeVectorMask(paths: MaskPath[], W: number, H: number): Uint8ClampedArray | null {
   if (W < 1 || H < 1 || paths.length === 0) return null;
   const acc = new Float32Array(W * H);
@@ -134,13 +135,16 @@ export function rasterizeVectorMask(paths: MaskPath[], W: number, H: number): Ui
     }
   }
   if (!drew) return null;
+  // GRAYSCALE, not white-with-alpha: a compo mask is read as a luma plane
+  // (white = reveal), so coverage has to land in the colour channels. Encoding
+  // it as alpha made every vector mask a no-op.
   const out = new Uint8ClampedArray(W * H * 4);
   for (let i = 0; i < acc.length; i++) {
     const a = Math.round(acc[i] * 255);
-    out[i * 4] = 255;
-    out[i * 4 + 1] = 255;
-    out[i * 4 + 2] = 255;
-    out[i * 4 + 3] = a;
+    out[i * 4] = a;
+    out[i * 4 + 1] = a;
+    out[i * 4 + 2] = a;
+    out[i * 4 + 3] = 255;
   }
   return out;
 }
