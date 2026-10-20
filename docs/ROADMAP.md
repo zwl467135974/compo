@@ -160,6 +160,54 @@ order from here:
    gradient/contour ×2 (mean 1.6–4.4), combo ×1; then rgb32 ×5, cmyk
    photo-filter ×2, cmyk hue-sat colorize ×2, selective-color ×4,
    smart-filters ×3, text ×2.
+   Round 24 (222/258) went after the bevel and found three mechanisms, all
+   read off the corpus by inverting the composite back to highlight/shadow
+   intensity (the blend is screen-white / multiply-black at 75%, so
+   hi = (v−base)/(0.75·(255−base)) and sh = (1−v/base)/0.75 recover the
+   planes exactly):
+   (a) **The Shading section's gloss contour is a LUT over ONE signed
+   shading map with 128 = neutral**, not a LUT over the highlight and
+   shadow planes separately. The flat interior sits at exactly 128, so a
+   curve whose mid-point is not neutral tints the whole interior —
+   ramp_peak(128) = 255 lifts it to full highlight, double_ring(128) = 40
+   drops it to 68% shadow, linear leaves it alone. All three measured, plus
+   the band edge (m = 210 → ramp_peak 90.4 → 0.294 shadow vs 0.30 measured).
+   Feeding the per-plane k = 0 through lut(0) had deleted the interior.
+   (b) **Each bevel side keeps its own blend mode and opacity** (the
+   corpus has a Normal-mode highlight with a Color-mode shadow at 60/90);
+   we had hard-coded screen/multiply and used max() of the two opacities.
+   (c) **A stroke emboss paints inside the stroke BAND.** Its height field
+   is the silhouette's ramp, which keeps going for Size px past the band;
+   the outer half's region was "anything outside the silhouette on the
+   bevel", so an outside stroke screened white onto the page beyond its own
+   edge (PS 255,255,255 where we drew 143,143,143).
+   Two geometry findings: the **Contour element's x axis is the position
+   across the bevel** (0 at the edge → 1 at Size inside), and a smooth
+   bevel's tent blur sits at 0.5 there, so 2·h−1 recovers it — feeding the
+   raw blur landed on ramp_peak's peak and flattened the outer half; and
+   **refineEdgeNormals' line fit must be accepted on gentle curves** (a
+   radius-35 ring has sagitta 0.13 over ±3, past the old 0.1 threshold, so
+   every curved edge fell back to the raw 3×3 gradient and rippled into
+   radial spokes — the symmetric window's least-squares line is parallel to
+   the tangent, so 0.25 is still correct and corners still fall back).
+   Residual map now: **effects ×18** — bevel-inner-contour-double-ring
+   ×1 (13.2: its curve has two peaks, so the position model predicts four
+   gradient bands where Photoshop draws three — it needs the shading map's
+   VALUE term, not just the gradient, same family as (a)), stroke-emboss
+   ×2 (8.9/7.9, edge-position shifts), chisel-soft ×5 (1.2–2.3, p98 17–25;
+   applying the chiselSoft blur to inner/outer was measured — inner
+   2.19→1.52 but stroke 0.87→1.25, total unchanged, so it stays rejected
+   pending a better reading), pillow-chisel-gloss ×1, glow gradient ×1,
+   combo ×1; then smart-filters ×2 (the file genuinely lacks the mask),
+   cmyk ×6 (colorize/photo-filter/selective-color — colorize's shift is
+   uniform, B ≈ −20 on the sampled grid, so it is the CMYK↔RGB conversion
+   path, i.e. the document ICC profile, not the adjustment kernel), rgb32
+   ×5, rgb8 ×2, rgb16 ×1, text ×2. Two adjustments sit just over the mean
+   gate with p98 = 2 (rgb8 colorize 1.27, rgb32 colorize 1.40) and their
+   error is a single-channel G +2 — a hue of 199.8° where Photoshop's 8-bit
+   output reads 201.0°; Photoshop's own 16-bit output of the same file
+   reads 200.2°, so the +1.2° knob fixes two files and breaks a third. That
+   contradiction is Photoshop's, not ours, and is left alone.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
