@@ -110,7 +110,15 @@ order from here:
    Krita's open-source chain (stepped ring ramps + GIMP bumpmap +
    fetch-ops at 127/128) was tested against the corpus and REJECTED —
    it paints full-strength on flats.
-   Residual map: **effects ×25** — gloss/contour curve files ×4 are
+   Round 21 tightened the measured details: the chisel edge normals get
+   a line-fit refinement (the 3×3 coverage gradient's direction errs
+   systematically; the edge points of a straight edge's pixels lie on one
+   line — outer-chisel-hard now passes), and the satin offset MIRRORS
+   vertically against the reference's convention (satin-linear-screen
+   passes at 0.09 mean; satin-default sits at the 1.0 boundary). A hole
+   inversion experiment (shading enclosed voids as bumps) was measured and
+   REJECTED — it breaks the passing emboss-smooth.
+   Residual map: **effects ×23** — gloss/contour curve files ×4 are
    PROVEN non-pointwise (the same curve lifts flats by different amounts
    on two files with identical geometry — no fixed-input remap can do
    that; needs a dedicated probe corpus with many curves per geometry),

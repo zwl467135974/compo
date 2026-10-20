@@ -82,7 +82,12 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
    （`applyEffectsSplit`）用画布混合模式绘制；私有图层缓冲会把屏幕
    辉光悄悄变成普通叠加。Krita 的开源链（阶梯环斜坡 + GIMP bumpmap +
    127/128 拆分）在语料上实测后被否定——它会在平面上画满强度。
-   剩余地图：**effects ×25**——gloss/contour 曲线文件 ×4 已证明非逐点
+   第 21 轮收紧实测细节：凿刻边缘法线加入直线拟合修正（3×3 覆盖梯度的
+   方向有系统性偏差；直边各像素的边缘点共线——outer-chisel-hard 通过）；
+   缎面移位相对参考实现的约定是**垂直镜像**的（satin-linear-screen 以
+   0.09 mean 通过；satin-default 停在 1.0 边界）。孔洞反相实验（把封闭
+   空洞按凸包着色）实测后被否定——会弄坏原本通过的 emboss-smooth。
+   剩余地图：**effects ×23**——gloss/contour 曲线文件 ×4 已证明非逐点
    映射（同一曲线在几何完全相同的两个文件上把平面抬升不同幅度——
    任何固定输入的重映射都做不到；需要专门的探针语料，一几何多曲线）、
    emboss-smooth-colored ×1（孔壁光照）、stroke-emboss ×5（边缘 1px
