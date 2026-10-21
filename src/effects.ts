@@ -13,8 +13,14 @@ const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi 
 /** Photoshop's effect blur: a TENT — the convolution of two box passes of the
  *  same fractional width `w` (overlap-normalised end taps), zero outside the
  *  plane. Shadows' coverage and bevel heights both measure against it, not a
- *  Gaussian. Two box passes per axis, rows then columns. */
-function tentBlur(plane: Float32Array, W: number, H: number, w: number): void {
+ *  Gaussian. Two box passes per axis, rows then columns.
+ *
+ *  `pad` is the plane's value beyond its own extent. Alpha planes are 0 out
+ *  there; the inverted plane an inner glow blurs is 255 (everything outside
+ *  the silhouette counts as fully lit), and getting that wrong dims the glow
+ *  near the buffer edge — which only showed up once flattening got bounded
+ *  to the layer's own rect instead of the whole document. */
+function tentBlur(plane: Float32Array, W: number, H: number, w: number, pad = 0): void {
   const bw = Math.max(1, w);
   const half = bw / 2;
   const r = Math.max(0, Math.ceil(half - 0.5));
@@ -23,7 +29,7 @@ function tentBlur(plane: Float32Array, W: number, H: number, w: number): void {
   const norm = 1 / bw;
   const boxLine = (src: Float64Array, x0: number, dst: Float64Array, len: number): void => {
     const n = src.length;
-    const at = (i: number): number => (i >= 0 && i < n ? src[i] : 0);
+    const at = (i: number): number => (i >= 0 && i < n ? src[i] : pad);
     let inner = 0;
     for (let i = x0 - (r - 1); i <= x0 + (r - 1); i++) inner += at(i);
     for (let k = 0; k < len; k++) {
@@ -859,11 +865,13 @@ export function applyEffectsSplit(
           return out;
         })()
       : (() => {
-          // softer: spread is whole-pixel dilation, the blur keeps the rest
+          // softer: spread is whole-pixel dilation, the blur keeps the rest.
+          // The inverted plane is 255 beyond the layer's rect, so the blur
+          // must extend it with 255 rather than with zero.
           const src = new Float32Array(sil.length);
           for (let i = 0; i < src.length; i++) src[i] = inner ? 255 - sil[i] : sil[i];
           const out = dilatePlane(src, W, H, Math.round(e.size * spread));
-          tentBlur(out, W, H, e.size * (1 - spread));
+          tentBlur(out, W, H, e.size * (1 - spread), inner ? 255 : 0);
           return out;
         })();
     const lut = glowLut(e.contour, e.range ?? 0.5);
