@@ -261,6 +261,34 @@ order from here:
    read PSB at all — it mis-sizes the widened sections and reports "larger
    than 4GB" on a 90 KB file — so this needs the custom reader extended, not
    a fallback), and gradient fills still ignore `opacityStops`.
+   Round 26 took the same file into the BROWSER, which is where "usable"
+   actually lives — Node cannot see canvas memory, the main-thread freeze, or
+   what a click costs. `scripts/browser-probe.mjs` drives Chromium over the
+   DevTools protocol and feeds the file through the editor's own picker path
+   (dev-only `?devfile=`), so the import, the 120 MB guard, the conversion
+   report and the compose pipeline are the real ones. On the 773-layer file:
+   read 2.0 s, then **14.8 s of ONE synchronous task** (parse + convert — the
+   window is frozen, no progress, no cancel), then 10 s of writes/decodes
+   until the report: 26 s to a usable document. Memory is the part a heap
+   counter hides: **867 decoded bitmaps = 1.18 GB**, 77 MB of data-URL
+   strings, 6.2 MB composite, heap peaking near 1.4 GB during convert.
+   Opening it turned out to be the easy half. Every manifest edit called
+   `live.invalidateAll()`, so toggling one eye rebuilt the renderer and
+   re-flattened all 773 layers: **26–29 s per click**, and undo the same.
+   The fix is to key the cache on what a flatten actually depends on —
+   visibility and name are read at draw time, so they never belonged in it.
+   `TreeRenderer` now records each layer's signature when it memoizes a unit
+   and `reconcile()` drops only the layers that really changed (plus their
+   ancestor / clip cone), falling back to a rebuild only when the structure
+   moves. Measured on the same file: **cold 26 206–28 860 ms → warm 83–114 ms**,
+   and through the real UI (eye click → withUndo → recompose) **76–135 ms**,
+   undo 135 ms. Correctness is measured, not argued: an opacity edit still
+   changes the composite and undo restores it exactly, and the stack still
+   reproduces PS's composite at 3.37 / p98 7.3 — bit-identical to before.
+   What is left in this class, in order: the 14.8 s frozen parse (needs
+   chunked/yielding parse or a worker), the 27 s first reveal of the stack
+   (flattens are full-canvas today: 773 × 6.5 MB of pixel churn — bounding
+   them to layer rects is the next big win), and 32-bit PSB.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
@@ -271,9 +299,12 @@ order from here:
    first of a family — memory blowups and latency on huge-layer files are
    next). Round 25 moved this from "opens" to "reproduces": the 773-layer
    671 MB popup now scores 4.48 mean / p98 10 against Photoshop's own
-   composite, 20 s import + 23 s render. Next in this line: 32-bit PSB (the
-   custom reader only decodes 8-bit), gradient `opacityStops`, and an
-   in-editor memory/latency budget for a 773-layer stack.
+   composite, 20 s import + 23 s render. Round 26 measured the budget in the
+   real editor: 26 s to usable (14.8 s of it frozen), 1.18 GB of decoded
+   bitmaps, 81 ms recompose, 76–135 ms per edit once the stack is warm — and
+   fixed the edit path that used to re-flatten all 773 layers per click.
+   Next in this line: the frozen parse, bounding flattens to layer rects (the
+   27 s first reveal), 32-bit PSB, and gradient `opacityStops`.
 4. **Invariant closure + one-click disciplines.** stroke/clone/text/
    select→mask ops and D&B / frequency-separation / luminosity-mask /
    blend-if as ops — cheap large wins, both surfaces ship together.
