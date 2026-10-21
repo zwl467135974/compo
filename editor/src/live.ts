@@ -46,7 +46,8 @@ class PaintedAssetView extends Map<string, DrawableImage> {
 
 export class LiveCompositor {
   private renderer: TreeRenderer | null = null;
-  private rendererManifest: Manifest | null = null;
+  /** set by invalidateAll(): the next render must build a fresh renderer */
+  private forceRebuild = false;
 
   constructor(
     private readonly platform: ComposePlatform,
@@ -64,7 +65,7 @@ export class LiveCompositor {
   }
 
   invalidateAll(): void {
-    this.rendererManifest = null; // forces rebuild on next render
+    this.forceRebuild = true; // a fresh renderer on the next render
   }
 
   /** Copies dirty tiles (live stroke display first, merged base otherwise)
@@ -102,7 +103,7 @@ export class LiveCompositor {
     if (acc.width !== W || acc.height !== H) {
       acc.width = W;
       acc.height = H;
-      this.rendererManifest = null;
+      this.forceRebuild = true; // canvas size is baked into every flatten
     }
     const resolve = (): Map<string, string> => {
       const map = new Map<string, string>();
@@ -115,10 +116,15 @@ export class LiveCompositor {
       return map;
     };
     const view = new PaintedAssetView(assets, resolve, () => painted, () => maskLayers, this.isMaskFile());
-    if (!this.renderer || this.rendererManifest !== manifest) {
+    // Keep the cached flattens across edits: a document is edited far more
+    // often than it is re-opened, and re-flattening 773 layers per eye click
+    // froze the UI for 26 s on the 640 MB popup. reconcile() drops only the
+    // layers whose pixels actually changed, and says when the structure moved
+    // far enough that a new renderer is the honest answer.
+    if (!this.renderer || this.forceRebuild || !this.renderer.reconcile(manifest, view)) {
       this.renderer = new TreeRenderer(manifest, view, this.platform);
-      this.rendererManifest = manifest;
     }
+    this.forceRebuild = false;
     // sync dirty paint tiles into their canvases before rendering
     for (const [, p] of painted) this.syncPaintedCanvas(p, W, H);
     for (const [, p] of maskLayers) this.syncPaintedCanvas(p, W, H);

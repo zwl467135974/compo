@@ -229,8 +229,19 @@ interface FlattenCtx {
   H: number;
   byId: Map<string, Layer>;
   memo: Map<string, FlatUnit | null>;
+  /** layer id -> signature of the layer AS IT WAS when memo was filled, so a
+   *  later pass can tell a real edit from a no-op without the old object */
+  sigs: Map<string, string>;
   /** pattern-overlay tile cache (path → decoded pixels) */
   patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+}
+
+/** What a flattened unit actually depends on. Visibility and the layer's name
+ *  are read at DRAW time (renderSubtree skips hidden layers, the panel shows
+ *  names), so toggling an eye must never drop the cache — on a 773-layer
+ *  document that was a 26-second freeze per click. */
+function unitSignature(layer: Layer): string {
+  return JSON.stringify(layer, (k, v) => (k === 'visible' || k === 'name' ? undefined : v));
 }
 
 /** Decodes the pattern-overlay tile (cached by file path on the ctx). */
@@ -352,6 +363,7 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
     out = { body: surf, under, full };
   }
   fx.memo.set(layer.id, out);
+  fx.sigs.set(layer.id, unitSignature(layer));
   return out;
 }
 
@@ -534,6 +546,18 @@ export function applyAdjustmentLayer(
  *  adjustments) over a persistent flatten cache. compose() uses a fresh
  *  instance; the editor's live compositor reuses one and invalidates
  *  targeted layers. */
+/** clipTo → dependents, for targeted invalidation. */
+function clipDepsOf(manifest: Manifest): Map<string, Set<string>> {
+  const deps = new Map<string, Set<string>>();
+  for (const layer of manifest.layers) {
+    if (!layer.clipTo) continue;
+    const set = deps.get(layer.clipTo) ?? new Set<string>();
+    set.add(layer.id);
+    deps.set(layer.clipTo, set);
+  }
+  return deps;
+}
+
 export class TreeRenderer {
   private fx: FlattenCtx;
   /** clipTo chain dependents, for targeted invalidation */
@@ -548,15 +572,36 @@ export class TreeRenderer {
       H: manifest.canvas.height,
       byId: new Map(manifest.layers.map((l) => [l.id, l])),
       memo: new Map(),
+      sigs: new Map(),
     };
-    this.clipDependents = new Map();
+    this.clipDependents = clipDepsOf(manifest);
+  }
+
+  /** Re-points this renderer at the document's current state, dropping only
+   *  the flattens whose layer really changed. Returns false when the layer
+   *  structure moved (the caller must build a fresh renderer): an id added,
+   *  removed or reordered invalidates every group walk, not just one unit.
+   *
+   *  This is what keeps an edit on a huge document affordable. The previous
+   *  behaviour — throw the whole renderer away on every manifest history push
+   *  — re-flattened all 773 layers of the 640 MB popup on every eye click
+   *  (26 s of frozen UI), when a visibility toggle changes nothing cached. */
+  reconcile(manifest: Manifest, assets: AssetMap): boolean {
+    const prev = this.fx.manifest;
+    if (prev.canvas.width !== manifest.canvas.width || prev.canvas.height !== manifest.canvas.height) return false;
+    const n = manifest.layers.length;
+    if (prev.layers.length !== n) return false;
+    for (let i = 0; i < n; i++) if (prev.layers[i].id !== manifest.layers[i].id) return false;
     for (const layer of manifest.layers) {
-      if (layer.clipTo) {
-        const set = this.clipDependents.get(layer.clipTo) ?? new Set<string>();
-        set.add(layer.id);
-        this.clipDependents.set(layer.clipTo, set);
-      }
+      const cached = this.fx.sigs.get(layer.id);
+      if (cached === undefined) continue;              // not flattened yet: nothing to keep
+      if (cached !== unitSignature(layer)) this.invalidate(layer.id);
     }
+    this.fx.manifest = manifest;
+    this.fx.assets = assets;
+    this.fx.byId = new Map(manifest.layers.map((l) => [l.id, l]));
+    this.clipDependents = clipDepsOf(manifest);
+    return true;
   }
 
   /** The layer's fully flattened unit (effects, clip chain, mask applied) —
@@ -571,6 +616,7 @@ export class TreeRenderer {
   invalidate(layerId?: string): void {
     if (layerId === undefined) {
       this.fx.memo.clear();
+      this.fx.sigs.clear();
       return;
     }
     const visited = new Set<string>();
@@ -578,6 +624,7 @@ export class TreeRenderer {
       if (depth > 64 || visited.has(id)) return;
       visited.add(id);
       this.fx.memo.delete(id);
+      this.fx.sigs.delete(id);
       const layer = this.fx.byId.get(id);
       if (layer?.parentId) kill(layer.parentId, depth + 1);
       if (layer?.clipTo) kill(layer.clipTo, depth + 1);

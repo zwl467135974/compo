@@ -301,7 +301,8 @@ export class DocumentModel {
     this.future = [];
     this.dirty = true;
     this.lastLabel = label;
-    this.live.invalidateAll();
+    // NOT live.invalidateAll(): the renderer diffs the manifest itself and
+    // keeps every flatten whose layer is unchanged (see TreeRenderer.reconcile)
     this.recompose();
   }
 
@@ -327,7 +328,8 @@ export class DocumentModel {
       this.activeLayerId = this.layers.at(-1)?.id ?? null;
     }
     this.dirty = true;
-    this.live.invalidateAll();
+    // undo/redo hands back a fresh manifest OBJECT; reconcile() adopts it and
+    // keeps the flattens whose layers match, so undoing an eye click is instant
     this.recompose();
   }
 
