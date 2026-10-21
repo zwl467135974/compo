@@ -5,7 +5,7 @@
  * which is the shell's frontendDist.
  */
 import { defineConfig, type Plugin } from 'vite';
-import { copyFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listCmykProfiles } from '../src/cmyk-node.js';
@@ -101,6 +101,20 @@ function devApi(): Plugin {
               } catch {
                 return send(200, null);
               }
+            }
+            if (req.url?.startsWith('/read-file')) {
+              // test support: stream a repo-relative file's raw bytes so an
+              // automated browser run can feed the real import path (the
+              // file picker cannot be driven from outside the page)
+              const rel = new URL(req.url, 'http://x').searchParams.get('path');
+              if (!rel) return send(400, { error: 'path required' });
+              const abs = resolve(repo, rel);
+              if (!abs.startsWith(repo)) return send(403, { error: 'outside repo' });
+              res.statusCode = 200;
+              res.setHeader('content-type', 'application/octet-stream');
+              res.setHeader('content-length', String(statSync(abs).size));
+              createReadStream(abs).pipe(res);
+              return;
             }
             if (req.url?.startsWith('/cmyk-profiles')) {
               // CMYK soft proofing: the OS-installed profiles (name + size);

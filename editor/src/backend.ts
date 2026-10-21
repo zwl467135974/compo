@@ -89,6 +89,16 @@ function devBackend(): Backend {
     pickProject: async () => null,
     pickSaveDir: async () => null,
     pickImportFiles: async () => {
+      // test support: `?devfile=<repo-relative path>` feeds one file straight
+      // through the real picker path (header peek, big-file guard, import) so
+      // an automated browser run can open a PSD without touching the dialog
+      const devFile = new URLSearchParams(location.search).get('devfile');
+      if (devFile) {
+        const res = await fetch(`/dev-api/read-file?path=${encodeURIComponent(devFile)}`);
+        if (!res.ok) throw new Error(`read-file: ${(await res.text()) || res.statusText}`);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        return [{ name: devFile.split('/').pop() ?? devFile, bytes }];
+      }
       // browser: file input
       return new Promise((resolve) => {
         const input = document.createElement('input');
