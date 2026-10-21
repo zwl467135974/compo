@@ -202,7 +202,7 @@ await test('psb: fixture → psd shape → convertPsd → rendered pixels', asyn
   if (!group.children || group.children.length !== 1) throw new Error('group must hold one child');
   if (group.children[0].name !== 'Inner·层') throw new Error(`luni name lost: "${group.children[0].name}"`);
 
-  const { manifest, layerAssets } = convertPsd(doc, 'fixture.psb', (layer) => {
+  const { manifest, layerAssets  } = await convertPsd(doc, 'fixture.psb', (layer) => {
     const cv = layer.canvas as { width: number; height: number; toDataURL: (t: string) => string } | undefined;
     const maskCanvas = (layer as { mask?: { canvas?: { toDataURL: (t: string) => string } } }).mask?.canvas;
     if (!cv) return null;

@@ -292,7 +292,7 @@ for (const f of selected) {
         }
       }
     }
-    const { manifest, layerAssets } = convertPsd(psd as Psd, rel, (layer) => {
+    const { manifest, layerAssets  } = await convertPsd(psd as Psd, rel, (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;
       if (!cv) return null;
       if ((layer as { text?: unknown }).text) remapTextCoverage(cv as unknown as HTMLCanvasElement);

@@ -608,7 +608,7 @@ function applySmartFilterMasks(psd: Psd, raw: Uint8Array | undefined): void {
   walk((anyPsd.children ?? []) as unknown[]);
 }
 
-export function convertPsd(
+export async function convertPsd(
   psd: Psd,
   fileName: string,
   rasterOf: (layer: PsdLayer) => ConvertedRaster | null,
@@ -618,16 +618,17 @@ export function convertPsd(
   /** the file's own bytes: needed to decode smart-filter masks ('FEid'),
    *  which live at the file level outside every layer record */
   raw?: Uint8Array,
-): {
+): Promise<{
   manifest: Manifest;
   layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }>;
   report: ConversionReport;
-} {
+}> {
   const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
   applySmartFilterMasks(psd, raw);
   const layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }> = [];
   const layers: Layer[] = [];
   let counter = 0;
+  let yieldCounter = 0;
   const droppedEffects = { count: 0 };
   // PS clipping resolves on the flattened stack: a clipped layer attaches to
   // the nearest non-clipped pixel layer below it, THROUGH pass-through group
@@ -754,13 +755,14 @@ export function convertPsd(
     }
   };
 
-  const walk = (children: PsdLayer[], parentId: string | null): void => {
+  const walk = async (children: PsdLayer[], parentId: string | null): Promise<void> => {
     // ag-psd trees are BOTTOM-first (its reader iterates the file's
     // bottom-to-top records in reverse, unshifting) and compo layers are
     // bottom-to-top too — keep the order. Reversing here inverted every
     // multi-layer stack (top layer sank under the background); the oracle
     // corpus caught it (adjustments/smart-filters/text all failed at once).
     for (const child of children) {
+      if (++yieldCounter % 50 === 0) await new Promise(r => setTimeout(r, 0));
       const id = `psd${String(counter++).padStart(3, '0')}`;
       if (child.children !== undefined) {
         layers.push({
@@ -963,7 +965,7 @@ export function convertPsd(
       noteClip(child, id, clipScope);
     }
   };
-  walk(psd.children ?? [], null);
+  await walk(psd.children ?? [], null);
   if (droppedEffects.count > 0) {
     report.notes.push(`${droppedEffects.count} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过`);
   }

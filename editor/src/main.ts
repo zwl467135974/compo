@@ -13,7 +13,7 @@ import { PaintTools, rasterizeShapePixels, type PaintState, type PixelTool } fro
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
-import { parsePsd, parsePsdFlattened, convertPsd, remapTextCoverage, type ConversionReport } from '../../src/psd.js';
+import { parsePsdFlattened, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
@@ -1091,6 +1091,30 @@ const psbCanvasFactory = (w: number, h: number): PsbCanvas => {
   return cv as unknown as PsbCanvas;
 };
 
+/** Offloads PSD/PSB parsing and conversion to a worker so the main thread
+ *  stays responsive. Returns a promise that resolves when the worker posts
+ *  its final message. */
+function runPsdImportWorker(
+  name: string,
+  bytes: Uint8Array,
+  ext: string,
+  onProgress: (done: number, total: number) => void,
+): Promise<
+  | { type: 'flatten'; dataUrl: string }
+  | { type: 'done'; anchorDataUrl: string | null; manifest: any; layerAssets: any[]; report: ConversionReport }
+> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./worker/psd-import.worker.ts', import.meta.url), { type: 'module' });
+    worker.postMessage({ name, bytes, ext }, [bytes.buffer]);
+    worker.onmessage = (e: MessageEvent) => {
+      if (e.data.type === 'progress') onProgress(e.data.done, e.data.total);
+      else if (e.data.type === 'done' || e.data.type === 'flatten') resolve(e.data);
+      else if (e.data.type === 'error') reject(new Error(e.data.message));
+    };
+    worker.onerror = (err) => reject(err);
+  });
+}
+
 /** Flatten a PSD/PSB to a single PNG layer — the huge-file choice AND the
  *  fallback for files saved without a layer section. */
 async function importFlattenedOf(name: string, buf: Uint8Array, ext: string): Promise<void> {
@@ -1157,78 +1181,23 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
       }
     }
     const buf = decodeImportBytes(bytes);
-    const psd = ext === 'psb'
-      ? parsePsb(buf, psbCanvasFactory)
-      : parsePsd(buf.buffer as ArrayBuffer);
-    // saved without a layer section (flattened file) — convertPsd would map
-    // it to zero layers; take the merged image instead, like PS does
-    if (!(psd as { children?: unknown[] }).children?.length) {
-      if (ext === 'psb') {
-        const cv = (psd as { canvas?: HTMLCanvasElement | null }).canvas;
-        if (!cv) throw new Error(`${name}: 文件里既没有图层也没有合成图，无法导入`);
-        const dataUrl = cv.toDataURL('image/png');
-        (psd as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
-        cv.width = 0;
-        await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, dataUrl.slice(dataUrl.indexOf(',') + 1), { grow: true });
-      } else {
-        await importFlattenedOf(name, buf, ext);
-      }
+    const progress = document.createElement('div');
+    progress.id = 'import-progress';
+    progress.textContent = `正在导入 ${name}…`;
+    document.body.append(progress);
+    let result: Awaited<ReturnType<typeof runPsdImportWorker>>;
+    try {
+      result = await runPsdImportWorker(name, buf, ext, (done, total) => {
+        progress.textContent = `正在导入 ${name}… 已编码 ${done}/${total} 张图片`;
+      });
+    } finally {
+      progress.remove();
+    }
+    if (result.type === 'flatten') {
+      await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, result.dataUrl.slice(result.dataUrl.indexOf(',') + 1), { grow: true });
       return;
     }
-    // anchored import: the embedded composite IS what Photoshop shows on
-    // open. Rendering it as the visible layer makes on-open parity exact by
-    // construction — no guessing the file's variant/visibility state. The
-    // editable stack tucks into a hidden group below it.
-    const anchor = ext === 'psb'
-      ? parsePsb(buf, psbCanvasFactory, { flattenOnly: true })
-      : parsePsdFlattened(buf.buffer as ArrayBuffer);
-    const anchorCv = (anchor as { canvas?: HTMLCanvasElement | null }).canvas;
-    let anchorDataUrl: string | null = null;
-    if (anchorCv) {
-      anchorDataUrl = anchorCv.toDataURL('image/png');
-      (anchor as { canvas?: HTMLCanvasElement | null }).canvas = undefined;
-      anchorCv.width = 0;
-    }
-    const { manifest: psdManifest, layerAssets, report } = convertPsd(psd, name, (layer) => {      const cv = layer.canvas as HTMLCanvasElement | undefined;
-      // Photoshop's text-raster alpha carries a coarse coverage grid; the
-      // composite applies a non-linear mapping (measured on the oracle corpus)
-      if (cv && (layer as { text?: unknown }).text) remapTextCoverage(cv);
-      if (!cv) return null;
-      const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
-      const out = {
-        dataUrl: cv.toDataURL('image/png'),
-        width: cv.width,
-        height: cv.height,
-        maskDataUrl: maskCanvas ? maskCanvas.toDataURL('image/png') : undefined,
-      };
-      // release the decoded canvases as soon as they are encoded — peak
-      // memory is what kills large imports
-      layer.canvas = undefined;
-      if (maskCanvas) (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask = undefined;
-      cv.width = 0;
-      if (maskCanvas) maskCanvas.width = 0;
-      return out;
-    }, (shape, w, h) => {
-      // fill layers rasterize through the SAME geometry code as the shape tool
-      const cv = document.createElement('canvas');
-      cv.width = w;
-      cv.height = h;
-      const data = new Uint8ClampedArray(w * h * 4);
-      rasterizeShapePixels(data, w, h, shape);
-      cv.getContext('2d')!.putImageData(new ImageData(data, w, h), 0, 0);
-      return cv.toDataURL('image/png');
-    }, (layer) => {
-      // adjustment layers carry no canvas — masks come from the mask channel
-      const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
-      return maskCanvas ? maskCanvas.toDataURL('image/png') : null;
-    }, (rgba, w, h) => {
-      // vector masks / gradient / pattern fills rasterize in psd.ts — encode here
-      const cv = document.createElement('canvas');
-      cv.width = w;
-      cv.height = h;
-      cv.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
-      return cv.toDataURL('image/png');
-    });
+    const { anchorDataUrl, manifest: psdManifest, layerAssets, report } = result;
     const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
     doc.withUndo(`导入 ${name}`, (m) => {
       // the PSD's own canvas is the frame Photoshop shows — an import into a

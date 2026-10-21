@@ -60,7 +60,7 @@ await test('psd: fixture round-trips into a valid v2 project', async () => {
   const buffer = writePsd(psd, { generateThumbnail: false, psb: false });
 
   const parsed = parsePsd(buffer);
-  const { manifest, layerAssets, report } = convertPsd(parsed, 'fixture.psd', (layer) => {
+  const { manifest, layerAssets, report  } = await convertPsd(parsed, 'fixture.psd', (layer) => {
     const cv = layer.canvas as HTMLCanvasElement;
     const maskCanvas = (layer as unknown as { mask?: { canvas?: HTMLCanvasElement } }).mask?.canvas;
     return {
@@ -138,7 +138,7 @@ await test('psd: solid fill layer maps to an editable shape layer', async () => 
   if (fillBack?.vectorFill?.type !== 'color') throw new Error('fixture must round-trip a SoCo fill');
   if (fillBack.left !== 8 || fillBack.right !== 24) throw new Error(`fixture bounds ${fillBack.left},${fillBack.top},${fillBack.right},${fillBack.bottom}`);
 
-  const { manifest, layerAssets, report } = convertPsd(parsed, 'fill.psd', () => null, (shape, w, h) => {
+  const { manifest, layerAssets, report  } = await convertPsd(parsed, 'fill.psd', () => null, (shape, w, h) => {
     const cv = createCanvas(w, h);
     const ctx = cv.getContext('2d')!;
     ctx.fillStyle = `rgb(${shape.color.join(',')})`;
@@ -177,7 +177,7 @@ await test('psd: adjustment layers map onto live compo adjustments', async () =>
   } as never;
   const buffer = writePsd(psd, { generateThumbnail: false, psb: false });
   const parsed = parsePsd(buffer);
-  const { manifest, layerAssets, report } = convertPsd(parsed, 'adj.psd', (layer) => {
+  const { manifest, layerAssets, report  } = await convertPsd(parsed, 'adj.psd', (layer) => {
     const cv = layer.canvas as HTMLCanvasElement;
     return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
   }, undefined, (layer) => {
@@ -239,7 +239,7 @@ await test('psd: masked black-white adjustment renders over the right half only'
   } as never;
   const buffer = writePsd(psd, { generateThumbnail: false, psb: false });
   const parsed = parsePsd(buffer);
-  const { manifest, layerAssets } = convertPsd(parsed, 'bw.psd', (layer) => {
+  const { manifest, layerAssets  } = await convertPsd(parsed, 'bw.psd', (layer) => {
     const cv = layer.canvas as HTMLCanvasElement;
     return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
   }, undefined, (layer) => {
@@ -294,7 +294,7 @@ await test('psd: vector mask (vmsk) clips a pixel layer to its subpath', async (
       { name: 'Red', canvas: red, vectorMask: { paths: [{ open: false, knots: [k(0, 0), k(32, 0), k(32, 64), k(0, 64)], fillRule: 'even-odd' }] } },
     ],
   } as never;
-  const { manifest, layerAssets, report } = convertPsd(psd, 'vm.psd', (layer) => {
+  const { manifest, layerAssets, report  } = await convertPsd(psd, 'vm.psd', (layer) => {
     const cv = layer.canvas as HTMLCanvasElement;
     return { dataUrl: cv.toDataURL('image/png'), width: cv.width, height: cv.height };
   }, undefined, undefined, (rgba, w, h) => {
@@ -341,7 +341,7 @@ await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async (
       },
     ],
   } as never;
-  const { manifest, layerAssets, report } = convertPsd(psd, 'grad.psd', () => null, undefined, undefined, (rgba, w, h) => {
+  const { manifest, layerAssets, report  } = await convertPsd(psd, 'grad.psd', () => null, undefined, undefined, (rgba, w, h) => {
     const cv = createCanvas(w, h);
     const idata = cv.getContext('2d')!.createImageData(w, h);
     idata.data.set(rgba);
@@ -386,7 +386,7 @@ await test('psd: pattern fill layer (PtFl) tiles the document pattern', async ()
       },
     ],
   } as never;
-  const { manifest, layerAssets } = convertPsd(psd, 'pat.psd', () => null, undefined, undefined, (rgba, w, h) => {
+  const { manifest, layerAssets  } = await convertPsd(psd, 'pat.psd', () => null, undefined, undefined, (rgba, w, h) => {
     const cv = createCanvas(w, h);
     const idata = cv.getContext('2d')!.createImageData(w, h);
     idata.data.set(rgba);

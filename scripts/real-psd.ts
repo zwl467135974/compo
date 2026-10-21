@@ -212,7 +212,7 @@ async function probe(file: string): Promise<Row> {
     }
 
     row.census = census(psd);
-    const { manifest, layerAssets, report } = convertPsd(psd, basename(file), (layer) => {
+    const { manifest, layerAssets, report  } = await convertPsd(psd, basename(file), (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;
       if (!cv) return null;
       if ((layer as { text?: unknown }).text) remapTextCoverage(cv as unknown as HTMLCanvasElement);

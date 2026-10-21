@@ -1353,7 +1353,7 @@ await test('denoise: median removes impulse noise, keeps the step edge', () => {
 // ---------------------------------------------------------------- psd text
 import { convertPsd } from '../src/psd.js';
 
-await test('psd: text layers map to editable TextSpec', () => {
+await test('psd: text layers map to editable TextSpec', async () => {
   const fakePsd = {
     width: 64,
     height: 64,
@@ -1372,7 +1372,7 @@ await test('psd: text layers map to editable TextSpec', () => {
       },
     ],
   } as never;
-  const { manifest, report } = convertPsd(fakePsd, 'x.psd', () => ({
+  const { manifest, report  } = await convertPsd(fakePsd, 'x.psd', () => ({
     dataUrl: 'data:image/png;base64,', width: 100, height: 20,
   }));
   const layer = manifest.layers.find((l) => l.name === 'headline')!;
