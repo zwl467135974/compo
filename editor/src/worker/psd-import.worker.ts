@@ -32,7 +32,7 @@ self.onmessage = async (e: MessageEvent<{ name: string; bytes: Uint8Array; ext: 
     const { name, bytes, ext } = e.data;
     const psd =
       ext === 'psb'
-        ? parsePsb(bytes, (w, h) => new OffscreenCanvas(w, h) as never)
+        ? parsePsb(bytes, (w: number, h: number) => new OffscreenCanvas(w, h) as never)
         : readPsd(bytes.buffer as ArrayBuffer, {
             skipLayerImageData: false,
             skipThumbnail: true,
@@ -64,7 +64,7 @@ self.onmessage = async (e: MessageEvent<{ name: string; bytes: Uint8Array; ext: 
     // Anchor composite (what Photoshop shows on open)
     const anchor =
       ext === 'psb'
-        ? parsePsb(bytes, (w, h) => new OffscreenCanvas(w, h) as never, { flattenOnly: true })
+        ? parsePsb(bytes, (w: number, h: number) => new OffscreenCanvas(w, h) as never, { flattenOnly: true })
         : parsePsdFlattened(bytes.buffer as ArrayBuffer);
     const anchorCv = (anchor as { canvas?: OffscreenCanvas | null }).canvas;
     let anchorDataUrl: string | null = null;

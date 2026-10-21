@@ -14,6 +14,7 @@ import type { Adjustment, BlendMode as CompoBlend, Layer, LayerEffects, LayerSha
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 import { readFilterEffectMasks, type FilterEffectMask } from './psd-planes.js';
 import { parsePsb } from './psb.js';
+export { parsePsb };
 import { labD50ToSrgb } from './cmyk.js';
 
 export interface ConvertedRaster {

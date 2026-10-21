@@ -1236,7 +1236,7 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
         m.layers.push(...psdManifest.layers);
       }
       for (const asset of layerAssets) {
-        const layer = psdManifest.layers.find((l) => l.id === idMap.get(asset.id));
+        const layer = psdManifest.layers.find((l: { id: string }) => l.id === idMap.get(asset.id));
         if (asset.dataUrl) {
           const rel = layer?.imageFile ?? `images/${asset.id}.png`;
           assetsToLoad.push({ rel, dataUrl: asset.dataUrl });

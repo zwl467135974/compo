@@ -57,6 +57,7 @@ class Reader {
   /** PSB-wide 8-byte length; safe as Number for any real image dimension. */
   u64(): number { const v = this.view.getBigUint64(this.off); this.off += 8; return Number(v); }
   i64(): number { const v = this.view.getBigInt64(this.off); this.off += 8; return Number(v); }
+  f32(): number { const v = this.view.getFloat32(this.off); this.off += 4; return v; }
   ascii(n: number): string { let s = ''; for (let i = 0; i < n; i++) s += String.fromCharCode(this.b[this.off + i]); this.off += n; return s; }
   /** Pascal string padded to `pad` bytes total (layer names pad to 4). */
   pascal(pad: number): string {
@@ -102,24 +103,59 @@ interface RawRecord {
 
 interface Plane { w: number; h: number; data: Uint8Array }
 
-function decodeChannel(r: Reader, w: number, h: number): Plane {
+/** 32-bit samples are LINEAR and unclipped (round-19 finding: Photoshop
+ *  stores 32-bit documents linear; the 8-bit preview applies a plain 1/2.2
+ *  power, like ag-psd does for PSD layer data). */
+function f32To8(f: number): number {
+  return Math.max(0, Math.min(255, Math.round(Math.pow(Math.max(f, 0), 1 / 2.2) * 255)));
+}
+
+function decodeChannel(r: Reader, w: number, h: number, depth = 8): Plane {
   const compression = r.u16();
-  const out = new Uint8Array(w * h);
   if (compression === 0) {
-    for (let i = 0; i < out.length; i++) out[i] = r.u8();
-  } else if (compression === 1) {
+    if (depth === 8) {
+      const out = new Uint8Array(w * h);
+      for (let i = 0; i < out.length; i++) out[i] = r.u8();
+      return { w, h, data: out };
+    }
+    if (depth === 32) {
+      const out = new Uint8Array(w * h);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = f32To8(r.f32());
+      }
+      return { w, h, data: out };
+    }
+    throw new Error(`PSB: unsupported bit depth ${depth} for raw channels`);
+  }
+  if (compression === 1) {
     // PSB: 4 bytes per row in the length table (PSD used 2)
     const rowBytes: number[] = [];
     for (let y = 0; y < h; y++) rowBytes.push(r.u32());
-    for (let y = 0; y < h; y++) {
-      const packed = r.peek(rowBytes[y], r.off);
-      r.off += rowBytes[y];
-      unpackBits(packed, out, y * w);
+    if (depth === 8) {
+      const out = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const packed = r.peek(rowBytes[y], r.off);
+        r.off += rowBytes[y];
+        unpackBits(packed, out, y * w);
+      }
+      return { w, h, data: out };
     }
-  } else {
-    throw new Error(`PSB: unsupported channel compression ${compression} (zip channels need a future pass)`);
+    if (depth === 32) {
+      const out = new Uint8Array(w * h);
+      const tmp = new Uint8Array(w * 4);
+      for (let y = 0; y < h; y++) {
+        const packed = r.peek(rowBytes[y], r.off);
+        r.off += rowBytes[y];
+        unpackBits(packed, tmp, 0);
+        // PSD floats are BIG-endian; a Float32Array view would misread on LE
+        const dvv = new DataView(tmp.buffer, tmp.byteOffset);
+        for (let x = 0; x < w; x++) out[y * w + x] = f32To8(dvv.getFloat32(x * 4));
+      }
+      return { w, h, data: out };
+    }
+    throw new Error(`PSB: unsupported bit depth ${depth} for RLE channels`);
   }
-  return { w, h, data: out };
+  throw new Error(`PSB: unsupported channel compression ${compression} (zip channels need a future pass)`);
 }
 
 function planeToCanvas(create: PsbCanvasFactory, plane: Plane, mode: 'rgba' | 'gray'): PsbCanvas {
@@ -160,26 +196,48 @@ function channelsToCanvas(create: PsbCanvasFactory, planes: Map<number, Plane>, 
  *  compression field for the whole document, then the channels planar;
  *  the RLE row table covers every row of every channel (unlike layer
  *  channel blocks, which each carry their own table). */
-function readComposite(r: Reader, create: PsbCanvasFactory, w: number, h: number, chCount: number): PsbCanvas {
+function readComposite(r: Reader, create: PsbCanvasFactory, w: number, h: number, chCount: number, depth = 8): PsbCanvas {
   const compression = r.u16();
   const planes = new Map<number, Plane>();
   if (compression === 0) {
     for (let c = 0; c < chCount; c++) {
-      const out = new Uint8Array(w * h);
-      for (let i = 0; i < out.length; i++) out[i] = r.u8();
-      planes.set(c, { w, h, data: out });
+      if (depth === 8) {
+        const out = new Uint8Array(w * h);
+        for (let i = 0; i < out.length; i++) out[i] = r.u8();
+        planes.set(c, { w, h, data: out });
+      } else if (depth === 32) {
+        const out = new Uint8Array(w * h);
+        for (let i = 0; i < out.length; i++) {
+          out[i] = f32To8(r.f32());
+        }
+        planes.set(c, { w, h, data: out });
+      }
     }
   } else if (compression === 1) {
     const rowBytes: number[] = [];
     for (let i = 0; i < h * chCount; i++) rowBytes.push(r.u32());
     for (let c = 0; c < chCount; c++) {
-      const out = new Uint8Array(w * h);
-      for (let y = 0; y < h; y++) {
-        const packed = r.peek(rowBytes[c * h + y], r.off);
-        r.off += rowBytes[c * h + y];
-        unpackBits(packed, out, y * w);
+      if (depth === 8) {
+        const out = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) {
+          const packed = r.peek(rowBytes[c * h + y], r.off);
+          r.off += rowBytes[c * h + y];
+          unpackBits(packed, out, y * w);
+        }
+        planes.set(c, { w, h, data: out });
+      } else if (depth === 32) {
+        const out = new Uint8Array(w * h);
+        const tmp = new Uint8Array(w * 4);
+        for (let y = 0; y < h; y++) {
+          const packed = r.peek(rowBytes[c * h + y], r.off);
+          r.off += rowBytes[c * h + y];
+          unpackBits(packed, tmp, 0);
+          // PSD floats are BIG-endian; a Float32Array view would misread on LE
+          const dvv = new DataView(tmp.buffer, tmp.byteOffset);
+          for (let x = 0; x < w; x++) out[y * w + x] = f32To8(dvv.getFloat32(x * 4));
+        }
+        planes.set(c, { w, h, data: out });
       }
-      planes.set(c, { w, h, data: out });
     }
   } else {
     throw new Error(`PSB 拼合图使用了不支持的压缩方式（${compression}）`);
@@ -200,7 +258,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
   const width = adobe ? r.i64() : r.u32();
   const depth = r.u16();
   const colorMode = r.u16();
-  if (depth !== 8) throw new Error(`此 PSB 为 ${depth}-bit 深度，暂只支持 8-bit（可先在 PS 中转换）`);
+  if (depth !== 8 && depth !== 32) throw new Error(`此 PSB 为 ${depth}-bit 深度，暂只支持 8-bit 或 32-bit`);
   if (colorMode !== 3) throw new Error(`此 PSB 不是 RGB 文档（颜色模式 ${colorMode}），暂不支持`);
   // Adobe's variant widens these section lengths to 8; Compositor's keeps 4
   r.skip(adobe ? r.u64() : r.u32()); // color mode data
@@ -213,8 +271,15 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     // preview (sectionEnd already bounds what we are jumping over)
     const out: Psd = { width, height, children: [] };
     r.off = sectionEnd;
-    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels) as unknown as HTMLCanvasElement;
+    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels, depth) as unknown as HTMLCanvasElement;
     return out;
+  }
+  if (sectionLen === 0) {
+    // flattened-only PSB: no layer records — the merged preview starts right
+    // here (walking the layer-info fields would eat into it)
+    const flat: Psd = { width, height, children: [] };
+    (flat as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels, depth) as unknown as HTMLCanvasElement;
+    return flat;
   }
   r.u64(); // layer info length (bounds the records + channel data)
   const count = Math.abs(adobe ? r.i32() : r.i16());
@@ -288,7 +353,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
         r.skip(Math.max(0, ch.len)); // empty placeholder channel
         continue;
       }
-      const plane = decodeChannel(r, w, h);
+      const plane = decodeChannel(r, w, h, depth);
       if (ch.id === -2) mask = plane;
       else planes.set(ch.id, plane);
       r.off = end;
@@ -343,7 +408,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
   // flattened-only PSB (no layer section): expose the merged preview so the
   // import falls back to a single image layer, like a flattened PSD
   if (children.length === 0 && width > 0 && height > 0) {
-    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels) as unknown as HTMLCanvasElement;
+    (out as { canvas?: HTMLCanvasElement }).canvas = readComposite(r, createCanvas, width, height, docChannels, depth) as unknown as HTMLCanvasElement;
   }
   return out;
 }

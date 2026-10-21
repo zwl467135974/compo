@@ -2119,6 +2119,29 @@ await test('psd export: round-trips layers and composite', async () => {
   assert.ok(worst <= 1, `composite round-trips through our own reader (worst ${worst}/255)`);
 });
 
+
+// ------------------------------------------------------- 32-bit PSB
+await test('psb: 32-bit float composite decodes big-endian with 1/2.2 gamma', async () => {
+  const bytes = new Uint8Array(readFileSync('test/fixtures/small_rgb32_rle.psb'));
+  const { parsePsb } = await import('../src/psb.js');
+  const doc = parsePsb(bytes, (w: number, h: number) => createCanvas(w, h) as never);
+
+  assert.equal(doc.width, 8);
+  assert.equal(doc.height, 6);
+  assert.equal(doc.children?.length ?? 0, 0, 'flattened-only');
+  const cv = (doc as unknown as { canvas: { getContext: (t: string) => { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } } } }).canvas;
+  const d = cv.getContext('2d').getImageData(0, 0, 8, 6).data;
+  // row 2: R linear 0..0.5 → 0..186, G linear 0..1.5 → clamps at 255, B const 0.25 → 136
+  const px = (x: number): [number, number, number] => {
+    const i = (2 * 8 + x) * 4;
+    return [d[i], d[i + 1], d[i + 2]];
+  };
+  const [r0, g0, b0] = px(0);
+  assert.ok(r0 < 4 && g0 < 4 && Math.abs(b0 - 136) < 2, `x=0 → (${r0},${g0},${b0})`);
+  const [r7, g7, b7] = px(7);
+  assert.ok(Math.abs(r7 - 186) < 3 && g7 === 255 && Math.abs(b7 - 136) < 2, `x=7 → (${r7},${g7},${b7}) HDR clamps`);
+});
+
 rmSync(root, { recursive: true, force: true });
 // --- small items: document surface cap + PNG DPI metadata ---
 
