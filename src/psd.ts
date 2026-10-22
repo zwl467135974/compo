@@ -104,9 +104,25 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
       position,
     };
   }
-  const fill = first<{ enabled?: boolean; color?: unknown; opacity?: number }>(e.solidFill);
-  if (fill && fill.enabled !== false && fill.color) {
-    out.colorOverlay = { color: rgb(fill.color), opacity: fill.opacity ?? 1 };
+  // PS allows SEVERAL colour overlays on one layer (this file's smart-object
+  // glow carries two); ag-psd hands them over as an array. They paint in
+  // order onto each other, so they fold into one equivalent overlay:
+  // orig → c1@o1 → c2@o2 gives C·O + orig·(1−O) with O = o2+O₁(1−o2).
+  const fills = (Array.isArray(e.solidFill) ? e.solidFill : e.solidFill ? [e.solidFill] : []) as Array<{ enabled?: boolean; color?: unknown; opacity?: number }>;
+  const active = fills.filter(f => f.enabled !== false && f.color);
+  if (active.length > 0) {
+    let color = rgb(active[0].color);
+    let op = active[0].opacity ?? 1;
+    for (const f of active.slice(1)) {
+      const o = f.opacity ?? 1;
+      const c = rgb(f.color);
+      const nextOp = o + op * (1 - o);
+      if (nextOp > 0) {
+        for (let k = 0; k < 3; k++) color[k] = Math.round((c[k] * o + color[k] * op * (1 - o)) / nextOp);
+        op = nextOp;
+      }
+    }
+    out.colorOverlay = { color, opacity: op };
   }
   // curves arrive as {curve: [{x,y} in 0..255]} — 2-point linear = absent
   const curveOf = (c: { curve?: Array<{ x?: number; y?: number }> } | null | undefined): Array<{ x: number; y: number }> | undefined => {
@@ -710,6 +726,40 @@ export async function convertPsd(
       : { file: `images/${id}.mask.png`, enabled: true, linked: true };
   };
 
+  /** Bakes the mask into a `w×h` grayscale asset with the mask pasted at
+   *  (dx,dy) and the UNCOVERED surround in PS's defaultColor — the colour
+   *  that applies OUTSIDE the mask's own rect (255 reveals there, 0 hides;
+   *  a compositor that treats the surround as transparent kills everything
+   *  outside the mask rect — this file's smart object loses a whole band
+   *  that way). Null when the pixels can't be read or encoded; the caller
+   *  falls back to the placement form. */
+  const bakedMaskDataUrl = (child: PsdLayer, w: number, h: number, dx: number, dy: number): string | null => {
+    const m = (child as { mask?: { canvas?: { width: number; height: number; getContext?: (t: string) => unknown }; defaultColor?: number } }).mask;
+    const cv = m?.canvas;
+    if (!cv || typeof cv.getContext !== 'function' || !assetOf) return null;
+    try {
+      const mctx = cv.getContext('2d') as { getImageData: (x: number, y: number, w: number, h: number) => { data: Uint8ClampedArray } };
+      const mw = cv.width, mh = cv.height;
+      const src = mctx.getImageData(0, 0, mw, mh).data;
+      const fill = m.defaultColor ?? 255;
+      const out = new Uint8ClampedArray(w * h * 4);
+      for (let p = 0; p < w * h; p++) {
+        out[p * 4] = out[p * 4 + 1] = out[p * 4 + 2] = fill;
+        out[p * 4 + 3] = 255;
+      }
+      const x0 = Math.max(0, dx), y0 = Math.max(0, dy);
+      const x1 = Math.min(w, dx + mw), y1 = Math.min(h, dy + mh);
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const s = ((y - dy) * mw + (x - dx)) * 4;
+        const t = (y * w + x) * 4;
+        out[t] = src[s]; out[t + 1] = src[s + 1]; out[t + 2] = src[s + 2];
+      }
+      return assetOf(out, w, h);
+    } catch {
+      return null;
+    }
+  };
+
   /** Attaches the layer's raster mask. The mask has a rect of its OWN (it is
    *  not always the layer's bounds — a glow layer can be a thin canvas-wide
    *  band), so it is placed, not stretched into the layer transform. */
@@ -723,10 +773,24 @@ export async function convertPsd(
     const m = (child as { mask?: { disabled?: boolean } }).mask;
     if (m?.disabled) return false; // PS: a disabled mask is not applied at all
     const layer = layers[layers.length - 1];
-    layer.mask = maskFieldFor(child, id);
+    // bake when the mask has its own rect, so the defaultColor surround ships
+    // inside the asset: image layers bake to the layer rect (linked — PS
+    // masks travel with their layer), groups have no bounds so they bake to
+    // the canvas, which the group path stretches to 1:1 anyway
+    const mm = (child as { mask?: { left?: number; top?: number } }).mask;
+    const lw = (child.right ?? 0) - (child.left ?? 0);
+    const lh = (child.bottom ?? 0) - (child.top ?? 0);
+    const baked = isGroup
+      ? bakedMaskDataUrl(child, psd.width, psd.height, mm?.left ?? 0, mm?.top ?? 0)
+      : lw > 0 && lh > 0 ? bakedMaskDataUrl(child, lw, lh, (mm?.left ?? 0) - (child.left ?? 0), (mm?.top ?? 0) - (child.top ?? 0)) : null;
+    const useBaked = !!baked;
+    layer.mask = useBaked
+      ? { file: `images/${id}.mask.png`, enabled: true, linked: true }
+      : maskFieldFor(child, id);
+    const finalUrl = baked ?? dataUrl;
     const entry = layerAssets.find((a) => a.id === id);
-    if (entry) entry.maskDataUrl = dataUrl;
-    else layerAssets.push({ id, maskDataUrl: dataUrl });
+    if (entry) entry.maskDataUrl = finalUrl;
+    else layerAssets.push({ id, maskDataUrl: finalUrl });
     report.masksImported++;
     return true;
   };
@@ -889,13 +953,16 @@ export async function convertPsd(
           if (adjBlend && adjBlend !== 'normal') layer.blendMode = adjBlend as never;
           else if (child.blendMode && !adjBlend) report.notes.push(`调整层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
           if (maskDataUrl) {
+            // bake to the canvas (adjustment masks stretch to the canvas at
+            // composite time), so the defaultColor surround is in the asset
+            const mm = (child as { mask?: { left?: number; top?: number } }).mask;
             layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
+            layerAssets.push({ id, maskDataUrl: bakedMaskDataUrl(child, psd.width, psd.height, mm?.left ?? 0, mm?.top ?? 0) ?? maskDataUrl });
             report.masksImported++;
           } else if (child.mask && !maskOf) {
             report.notes.push(`调整层 "${child.name}" 的蒙版未导入`);
           }
           layers.push(layer);
-          layerAssets.push({ id, ...(maskDataUrl ? { maskDataUrl } : {}) });
           report.layersCreated++;
           attachVectorMask(child, id);
           noteClip(child, id, clipScope, false); // adjustments never serve as clip bases
@@ -1009,10 +1076,16 @@ export async function convertPsd(
         layer.transform = { x: left, y: top, width: raster.width, height: raster.height };
       }
       if (raster.maskDataUrl) {
-        const m = (child as { mask?: { disabled?: boolean } }).mask;
+        const m = (child as { mask?: { disabled?: boolean; left?: number; top?: number } }).mask;
         if (m?.disabled) raster.maskDataUrl = undefined; // PS: a disabled mask is not applied
         else {
-          layer.mask = maskFieldFor(child, id);
+          // bake to the layer rect so the defaultColor surround travels in
+          // the asset (linked — PS masks move with their layer)
+          const baked = bakedMaskDataUrl(child, raster.width, raster.height, (m?.left ?? 0) - left, (m?.top ?? 0) - top);
+          if (baked) raster.maskDataUrl = baked;
+          layer.mask = baked
+            ? { file: `images/${id}.mask.png`, enabled: true, linked: true }
+            : maskFieldFor(child, id);
           report.masksImported++;
         }
       }

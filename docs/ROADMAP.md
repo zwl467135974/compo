@@ -425,6 +425,32 @@ order from here:
    interaction in psd-tools' seeded compositor (ours darker by ~60/255
    where the clipped layer meets the stroked text) and the file's own
    self-inconsistent bands.
+   Round 34 picked that up and found three more real bugs — none of them
+   the clip model. The referee method graduated: a three-way vote
+   (ours vs psd-tools' honest stack, PS's stored preview judging,
+   pixels where the file disagrees with itself EXCLUDED as mute) plus
+   48px hot-block clustering localizes what is actually ours. (1) Our
+   colour overlay stacked the colour as a semi-transparent paint — the
+   source-over squares alpha into the colour and unions alpha upward
+   (a 230-alpha pixel came out (194,224,227,253) instead of the overlay
+   colour at its own alpha). PS replaces the fill colour at the effect's
+   opacity with alpha untouched; applyEffectsSplit now recolours first,
+   so bevels and glows shade the overlay colour too. (2) PS allows
+   SEVERAL colour overlays per layer (this file's smart-object glow
+   carries two — the whole 84k-pixel hot block was one band that mask
+   semantics revealed); the import folds the instances into one
+   equivalent overlay. (3) A mask's OUTSIDE is PS's defaultColor (reveal
+   when 255), not empty-black: the smart object's mask rect starts 245px
+   below its layer, and killing the surround hid a whole band. Masks now
+   BAKE at import — mask pixels pasted at their offset, surround filled
+   with defaultColor, onto the layer rect (image layers, linked) or the
+   canvas (groups, adjustments) — no format change. Ledger: 我超勇猛
+   3.27 → 2.25, and the bonus runs wide: 弹窗 4.33 → **2.39 with p98 2**
+   (its text residual was the same overlay semantics), icon 0.50 and
+   极乐楼 0.21 pass, oracle 222/258, tests 163, editor green. Remaining,
+   all bounded: the huaban soft-alpha screen/overlay class at content
+   edges (≤30/255, ~40k px — round 31's open question), the clip×stroke
+   seeded compositor (~6k px), and the file's self-inconsistent bands.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

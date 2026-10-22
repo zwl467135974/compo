@@ -864,14 +864,32 @@ export function applyEffectsSplit(
   pattern?: { data: Uint8ClampedArray; width: number; height: number },
 ): EffectsSplit {
   const on = (e?: { enabled?: boolean }): boolean => !!e && e.enabled !== false;
-  const sil = alphaPlaneOf(base);
+  // PS colour overlay replaces the fill's colour inside the silhouette at the
+  // effect's opacity — the layer's own alpha is UNTOUCHED (a 50%-alpha pixel
+  // becomes the overlay colour at 50% alpha; stacking it as a semi-
+  // transparent paint instead squares alpha into the colour and unions the
+  // alpha upward — measured against psd-tools, which matches PS's stored
+  // preview). Recolour first so every downstream consumer (silhouette-based
+  // bevels, glows) sees the overlay as the layer's colour, like PS.
+  let px = base;
+  if (on(effects.colorOverlay)) {
+    const e = effects.colorOverlay!;
+    const c = e.color;
+    px = new Uint8ClampedArray(base);
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] += (c[0] - px[i]) * e.opacity;
+      px[i + 1] += (c[1] - px[i + 1]) * e.opacity;
+      px[i + 2] += (c[2] - px[i + 2]) * e.opacity;
+    }
+  }
+  const sil = alphaPlaneOf(px);
   const under: PlaneEffect[] = [];
   const over: PlaneEffect[] = [];
 
   if (on(effects.shadow)) {
     const e = effects.shadow!;
     const rad = (e.angle * Math.PI) / 180;
-    const plane = alphaPlaneOf(base);
+    const plane = alphaPlaneOf(px);
     blurPlane(plane, W, H, e.blur);
     const shifted = offsetPlane(plane, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
     under.push({ plane: shifted, color: e.color, opacity: e.opacity });
@@ -948,10 +966,8 @@ export function applyEffectsSplit(
     under.push({ plane: band, color: e.color, opacity: e.opacity });
   }
 
-  if (on(effects.colorOverlay)) {
-    const e = effects.colorOverlay!;
-    over.push({ plane: sil, color: e.color, opacity: e.opacity });
-  }
+  // colour overlay is applied up front by the recolour at the top of this
+  // function, before anything else reads the pixels
   if (on(effects.gradientOverlay)) {
     const e = effects.gradientOverlay!;
     // gradient axis across the layer bounds: 0° runs left→right
@@ -1006,8 +1022,8 @@ export function applyEffectsSplit(
     const dy = -Math.round(Math.sin(rad) * dist);
     // shift FIRST, then tent — at corners the two orders differ (blur-then-shift
     // bleeds the corner into the band and halves its strength)
-    const offA = offsetPlane(alphaPlaneOf(base), W, H, dx, dy);
-    const offB = offsetPlane(alphaPlaneOf(base), W, H, -dx, -dy);
+    const offA = offsetPlane(alphaPlaneOf(px), W, H, dx, dy);
+    const offB = offsetPlane(alphaPlaneOf(px), W, H, -dx, -dy);
     tentBlur(offA, W, H, Math.max(1, e.blur));
     tentBlur(offB, W, H, Math.max(1, e.blur));
     const bands = new Float32Array(sil.length);
@@ -1177,7 +1193,7 @@ export function applyEffectsSplit(
   if (on(effects.innerShadow)) {
     const e = effects.innerShadow!;
     const rad = (e.angle * Math.PI) / 180;
-    const occ = alphaPlaneOf(base);
+    const occ = alphaPlaneOf(px);
     blurPlane(occ, W, H, e.blur);
     const shifted = offsetPlane(occ, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
     for (let i = 0; i < shifted.length; i++) shifted[i] = clamp(sil[i] - shifted[i], 0, 255); // inside, unoccluded
@@ -1216,8 +1232,8 @@ export function applyEffectsSplit(
     colorize(u.plane, u.color, u.opacity, buf, u.colors);
     return { buf, blend: u.blend };
   });
-  overInPlace(out, base);
-  const baseAlpha = alphaPlaneOf(base);
+  overInPlace(out, px);
+  const baseAlpha = sil; // alpha is never touched above
   for (const o of over) {
     const clipped = o.raw ? o.plane : new Float32Array(o.plane.length);
     if (!o.raw) {
