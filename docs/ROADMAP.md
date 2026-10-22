@@ -1127,3 +1127,38 @@ effect-fidelity items, the 1px stroke edge band.
 At that point compo is deliverable in the concrete sense: the real
 directory opens whole, big sessions stay responsive, wrong files don't
 crash, agent tasks regress green, and a clean machine installs and runs.
+
+
+## D3 + D4 closed (2026-10-22, round 35)
+
+**D4 (agent reliability).** The MCP surface gained the control-protocol's
+timeout-idempotency semantics: every mutating tool (compo_new / apply /
+cut_subject / render / export_psd) takes an optional `opId`; the server
+keeps a bounded ledger of outcomes, a re-send with the same opId REPLAYS
+the recorded result instead of executing again (a timed-out edit can never
+double-apply), `compo_status` answers "did it run?" before any re-send,
+failures now surface as MCP tool errors (isError) instead of
+success-shaped text, and the read-only tools stay retry-free by design.
+The gate is a fixed regression suite — `npm run agent-regression`
+(scripts/agent-regression.ts) — driving BOTH public surfaces end to end:
+CLI subprocesses (new → apply → render → probe → export-psd → validate)
+and the real MCP server over stdio (discovery, opId replay, status,
+failed-ops ledger, pixel assertions): 17 assertions, ALL GREEN.
+
+**D3 (wrong-file robustness).** `npm run robust-probe`
+(scripts/robust-probe.mjs) drives headless Chromium through the editor's
+real picker path (?devfile=) with the artist directory's own odd files
+plus synthesized nasties. Three real bugs it caught, all fixed: (1) the
+cold-start image-open flow sized its untitled canvas by feeding ANY
+non-PSD first file to createImageBitmap — so NEF/DNG/SVG (all supported
+by importOne!) crashed with a raw browser decode error before the import
+ever ran; the sizing now understands SVG (rasterize) and RAW/HEIF
+(decode) and falls back to defaults on garbage instead of dying. (2) The
+MIME map promised GIF/BMP in its error text but did not accept them —
+added (browsers decode both natively; dot.gif imports). (3) Undecodable
+images surfaced as raw InvalidStateError text — now "不是有效的图片文件";
+PSD worker errors carry the file name. Result: raw.nef / raw.dng /
+icon.svg / shot.png / dot.gif IMPORT; video.mp4 / empty.png / fake.png /
+noext / truncated.psb get a clear per-file alert with the page alive —
+ALL GRACEFUL. Engine regressions unchanged: oracle 222/258 (not rerun —
+no engine code touched), tests 163/163, typecheck, editor build green.

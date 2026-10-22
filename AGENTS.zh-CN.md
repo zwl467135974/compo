@@ -9,7 +9,10 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 
 1. **永远通过 ops 变更，绝不手改 manifest.json。**
    `compo apply <dir> <ops.json>` 会验证完整结果并原子保存；一个坏批次
-   不会改变任何东西。MCP server 的 `compo_apply` 是同一回事。
+   不会改变任何东西。MCP server 的 `compo_apply` 是同一回事。MCP 上的
+   可变调用都带 `opId`：客户端超时后用**同一个** opId 重发会重放已记录
+   的结果而不会重复执行（绝不双重应用）；拿不准就先查 `compo_status`
+   确认那次调用到底跑没跑，再决定重发。
 2. **按 id 引用图层。** id 在重命名后保持稳定。同一会话内不要复用已删除图层
    的 id——它们可能还活在其他编辑器的 undo/历史里。
 3. **像素经 `addLayer.imageSource` 带入**（拷贝进 `images/<id>.png`）。多图层

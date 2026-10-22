@@ -979,7 +979,8 @@ function ensurePsdCanvas(): void {
   psdCanvasReady = true;
 }
 
-const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+// the error text promises GIF / BMP too — the browser decodes both natively, so map them
+const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp' };
 
 /** Rasterizes an SVG in-page (browser-native decoder): the imported layer
  *  is a plain PNG from here on, identical to any other image layer. Falls
@@ -1109,7 +1110,7 @@ function runPsdImportWorker(
     worker.onmessage = (e: MessageEvent) => {
       if (e.data.type === 'progress') onProgress(e.data.done, e.data.total);
       else if (e.data.type === 'done' || e.data.type === 'flatten') resolve(e.data);
-      else if (e.data.type === 'error') reject(new Error(e.data.message));
+      else if (e.data.type === 'error') reject(new Error(`"${name}" 解析失败：${e.data.message}`));
     };
     worker.onerror = (err) => reject(err);
   });
@@ -1282,7 +1283,12 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     });
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-i`).slice(0, 8);
     const rel = `images/${id}.${ext}`;
-    const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    let bitmap: ImageBitmap;
+    try {
+      bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+    } catch {
+      throw new Error(`${name}: 不是有效的图片文件（解码失败）`);
+    }
     const scale = opts?.grow ? 1 : Math.min(1, doc.manifest.canvas.width / bitmap.width, doc.manifest.canvas.height / bitmap.height);
     await backend.writeImage(doc.dir!, rel, dataUrl);
     doc.dataUrls.set(rel, dataUrl);
@@ -1364,10 +1370,29 @@ async function openImagesAsProject(): Promise<void> {
       }
     } else {
       files[0].bytes = await resolveImportBytes(files[0]); // reused by importPicked below
-      const bmp = await createImageBitmap(new Blob([files[0].bytes as unknown as BlobPart]));
-      w = bmp.width;
-      h = bmp.height;
-      bmp.close();
+      const first = files[0];
+      const ext0 = first.name.split('.').pop()?.toLowerCase() ?? '';
+      try {
+        if (ext0 === 'svg') {
+          const raster = await rasterizeSvg(bytesToB64(first.bytes as Uint8Array));
+          if (raster) { w = raster.width; h = raster.height; }
+        } else if (isDecodedImportExt(`.${ext0}`)) {
+          // size the document from the decode (importOne decodes again — a RAW
+          // import is not a hot loop, and a right-sized canvas beats saving it)
+          const decoded = await decodeCameraBytes(decodeImportBytes(first.bytes as Uint8Array), `.${ext0}`);
+          w = decoded.width;
+          h = decoded.height;
+        } else {
+          const bmp = await createImageBitmap(new Blob([first.bytes as unknown as BlobPart]));
+          w = bmp.width;
+          h = bmp.height;
+          bmp.close();
+        }
+      } catch {
+        // undecodable first file (garbage/corrupt): default the untitled doc
+        // and let the per-file import surface ITS error — cold start must not
+        // die inside canvas sizing
+      }
     }
     w = Math.max(1, Math.min(30000, w));
     h = Math.max(1, Math.min(30000, h));

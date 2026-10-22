@@ -10,7 +10,10 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 1. **Mutate through ops, never by rewriting manifest.json by hand.**
    `compo apply <dir> <ops.json>` validates the full result and saves
    atomically; a bad batch changes nothing. The MCP server's `compo_apply`
-   is the same thing.
+   is the same thing. On MCP, pass `opId` with every mutating call: if your
+   client times out, re-sending the SAME opId replays the recorded outcome
+   instead of executing again (never double-applies), and `compo_status`
+   answers whether a timed-out call ran before you re-send anything.
 2. **Reference layers by id.** Ids are stable across renames. Don't reuse ids
    of removed layers within one session — they may live in undo/history of
    external editors.

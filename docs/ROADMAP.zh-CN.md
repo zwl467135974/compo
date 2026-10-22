@@ -856,3 +856,33 @@ worker。③ D3 用目录里现成的 NEF/DNG/MP4/SVG。④ 两个有界渲染�
 
 走到这里，compo 即在具体意义上可交付：真实目录全开、大会话不卡、
 错文件不崩、agent 任务回归绿、干净机装完即用。
+
+
+## D3 + D4 收口（2026-10-22，第 35 轮）
+
+**D4（agent 可靠性）**。MCP 面补上 control-protocol 的超时幂等语义：
+五个可变工具（compo_new / apply / cut_subject / render / export_psd）
+都接受可选 `opId`；服务端保有有界的结果台账，**同一 opId 重发=重放
+已记录的结果而不重执行**（超时的编辑绝不双重应用），`compo_status`
+在重发前回答"那次到底跑没跑"，失败现在以 MCP 工具错误（isError）
+呈现而不再是成功形状的文本，纯读工具按设计永远可安全重试。闸门是
+固定回归套 `npm run agent-regression`（scripts/agent-regression.ts），
+端到端驱动两个公开面：CLI 子进程（new → apply → render → probe →
+export-psd → validate）与真 MCP server over stdio（工具发现、opId
+重放、status、失败入账、像素断言）：17 项断言全绿。
+
+**D3（错类型健壮性）**。`npm run robust-probe`
+（scripts/robust-probe.mjs）用无头 Chromium 走编辑器真实选件路径
+（?devfile=），喂美工目录里的奇文件 + 合成恶物。抓到三个真 bug，
+全修：(1) 冷启动的图片打开流程给未命名画布定尺时，把任何非 PSD
+的首文件直接塞给 createImageBitmap——于是 NEF/DNG/SVG（importOne
+全都支持！）在导入真正开始前就用一条裸浏览器解码错误崩掉；定尺
+现在认识 SVG（栅格化）与 RAW/HEIF（解码），垃圾输入回落默认尺寸
+而不是死掉。(2) MIME 表在报错文案里承诺 GIF/BMP 却不收——补上
+（浏览器原生解码两者；dot.gif 可导入）。(3) 解不出的图片以前冒
+原始 InvalidStateError 文本——现在是「不是有效的图片文件」；PSD
+worker 的错误带上文件名。结果：raw.nef / raw.dng / icon.svg /
+shot.png / dot.gif 导入成功；video.mp4 / empty.png / fake.png /
+noext / truncated.psb 得到清晰的逐文件提示且页面存活——ALL
+GRACEFUL。引擎回归不变：oracle 222/258（未动引擎故未重跑）、
+单测 163/163、typecheck、editor 构建绿。

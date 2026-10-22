@@ -18,18 +18,55 @@ import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
 const server = new McpServer({ name: 'compo', version: '0.1.0' });
 
 const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+/** a FAILED reply is a tool error (isError), not a success-shaped string */
+const fail = (t: string) => ({ content: [{ type: 'text' as const, text: t }], isError: true as const });
+
+/** Timeout-idempotency ledger (the control-protocol lesson): a mutating call
+ *  that outlives the CLIENT's read timeout may still have run — the agent
+ *  cannot tell "never executed" from "executed, reply lost". Re-sending with
+ *  the same opId replays the recorded outcome instead of executing again, so
+ *  a completed edit is never applied twice; compo_status answers "did it
+ *  run?" before re-sending. Read-only tools take no opId: they apply nothing,
+ *  so retrying them is always safe. Never auto-resend an edit. */
+interface OpRecord { tool: string; state: 'done' | 'failed'; at: number; summary: string }
+const opLedger = new Map<string, OpRecord>();
+const LEDGER_MAX = 256;
+const recordOp = (opId: string, tool: string, state: 'done' | 'failed', summary: string): void => {
+  if (opLedger.size >= LEDGER_MAX) opLedger.delete(opLedger.keys().next().value as string);
+  opLedger.set(opId, { tool, state, at: Date.now(), summary });
+};
+const withLedger = async (tool: string, opId: string | undefined, run: () => Promise<string>): Promise<ReturnType<typeof text>> => {
+  if (opId !== undefined) {
+    const prior = opLedger.get(opId);
+    if (prior) {
+      return text(`REPLAYED (not re-executed) opId=${opId} — ${prior.tool} ${prior.state} at ${new Date(prior.at).toISOString()}\n--- first outcome ---\n${prior.summary}`);
+    }
+  }
+  let summary: string;
+  let state: 'done' | 'failed' = 'done';
+  try {
+    summary = await run();
+    if (summary.startsWith('FAILED')) state = 'failed';
+  } catch (e) {
+    summary = `FAILED: ${e instanceof Error ? e.message : String(e)}`;
+    state = 'failed';
+  }
+  if (opId !== undefined) recordOp(opId, tool, state, summary);
+  return summary.startsWith('FAILED') ? fail(summary) : text(summary);
+};
+const OP_ID = z.string().optional().describe('timeout idempotency: re-sending a mutating call with the same opId replays the recorded outcome instead of executing again (query compo_status when unsure whether a timed-out call ran)');
 
 server.tool(
   'compo_new',
   'Create an empty compo image project (folder with manifest.json + images/)',
-  { projectDir: z.string(), width: z.number().int().min(1).max(30000).default(512), height: z.number().int().min(1).max(30000).default(512) },
-  async ({ projectDir, width, height }) => {
+  { projectDir: z.string(), width: z.number().int().min(1).max(30000).default(512), height: z.number().int().min(1).max(30000).default(512), opId: OP_ID },
+  async ({ projectDir, width, height, opId }) => withLedger('compo_new', opId, async () => {
     mkdirSync(resolve(projectDir, 'images'), { recursive: true });
     writeFileSync(resolve(projectDir, 'manifest.json'), JSON.stringify({
       format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width, height }, layers: [],
     }, null, 2) + '\n', 'utf8');
-    return text(`created ${resolve(projectDir)} (${width}×${height})`);
-  },
+    return `created ${resolve(projectDir)} (${width}×${height})`;
+  }),
 );
 
 server.tool(
@@ -45,45 +82,37 @@ server.tool(
 server.tool(
   'compo_apply',
   'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage). Engine re-validates before saving; on failure nothing is written.',
-  { projectDir: z.string(), ops: z.array(z.record(z.any())) },
-  async ({ projectDir, ops }) => {
-    try {
-      const report = await applyOps(projectDir, ops as Op[]);
-      return text(JSON.stringify(report, null, 2));
-    } catch (e) {
-      return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);
-    }
-  },
+  { projectDir: z.string(), ops: z.array(z.record(z.any())), opId: OP_ID },
+  async ({ projectDir, ops, opId }) => withLedger('compo_apply', opId, async () => {
+    const report = await applyOps(projectDir, ops as Op[]);
+    return JSON.stringify(report, null, 2);
+  }),
 );
 
 server.tool(
   'compo_cut_subject',
   'ML subject matte (bundled u2netp, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. Combine with compo_probe to verify coverage.',
-  { projectDir: z.string(), layerId: z.string().optional() },
-  async ({ projectDir, layerId }) => {
-    try {
-      const dir = resolve(projectDir);
-      const models = process.env.COMPO_MODELS ?? resolve('models');
-      if (!mlModelAvailable(models)) return text(`FAILED: no bundled model at ${models} — expected models/u2netp.onnx`);
-      const p = loadProject(dir);
-      const layer = layerId
-        ? p.manifest.layers.find((l) => l.id === layerId)
-        : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
-      if (!layer || layer.kind !== 'image' || !layer.imageFile) {
-        return text(`FAILED: ${layerId ? `layer "${layerId}" is not a pixel layer` : 'no pixel layer to matte'}`);
-      }
-      const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), models);
-      if (!matte) return text('FAILED: matte inference failed');
-      const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
-      writeFileSync(tmp, matte);
-      await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp } as Op]);
-      rmSync(tmp, { force: true });
-      const after = loadProject(dir);
-      return text(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' }));
-    } catch (e) {
-      return text(`FAILED (nothing written):\n${e instanceof Error ? e.message : String(e)}`);
+  { projectDir: z.string(), layerId: z.string().optional(), opId: OP_ID },
+  async ({ projectDir, layerId, opId }) => withLedger('compo_cut_subject', opId, async () => {
+    const dir = resolve(projectDir);
+    const models = process.env.COMPO_MODELS ?? resolve('models');
+    if (!mlModelAvailable(models)) return `FAILED: no bundled model at ${models} — expected models/u2netp.onnx`;
+    const p = loadProject(dir);
+    const layer = layerId
+      ? p.manifest.layers.find((l) => l.id === layerId)
+      : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+    if (!layer || layer.kind !== 'image' || !layer.imageFile) {
+      return `FAILED: ${layerId ? `layer "${layerId}" is not a pixel layer` : 'no pixel layer to matte'}`;
     }
-  },
+    const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), models);
+    if (!matte) return 'FAILED: matte inference failed';
+    const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
+    writeFileSync(tmp, matte);
+    await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp } as Op]);
+    rmSync(tmp, { force: true });
+    const after = loadProject(dir);
+    return JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' });
+  }),
 );
 
 server.tool(
@@ -96,43 +125,44 @@ server.tool(
     format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr'), z.literal('cmyk'), z.literal('cmyk-jpeg'), z.literal('pdf'), z.literal('pdf-cmyk')]).default('png'),
     quality: z.number().min(1).max(100).default(90),
     cmykProfile: z.string().optional(),
+    opId: OP_ID,
   },
-  async ({ projectDir, out, depth, format, quality, cmykProfile }) => {
+  async ({ projectDir, out, depth, format, quality, cmykProfile, opId }) => withLedger('compo_render', opId, async () => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'render';
     if (format === 'cmyk' || format === 'cmyk-jpeg' || format === 'pdf-cmyk') {
       const { renderProjectCmyk, renderProjectCmykJpeg, renderProjectPdfCmyk } = await import('./render.js');
       const { listCmykProfiles } = await import('./cmyk-node.js');
       const which = cmykProfile ?? listCmykProfiles()[0]?.name;
-      if (!which) return text('FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)');
+      if (!which) return 'FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)';
       const { bytes, profile } = format === 'cmyk' ? await renderProjectCmyk(p, which)
         : format === 'cmyk-jpeg' ? await renderProjectCmykJpeg(p, which, quality)
         : await renderProjectPdfCmyk(p, which, quality);
       const suffix = format === 'cmyk' ? '-cmyk.tif' : format === 'cmyk-jpeg' ? '-cmyk.jpg' : '-cmyk.pdf';
       const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
       writeFileSync(target, bytes);
-      return text(`${target} (${bytes.byteLength} bytes, profile: ${profile})`);
+      return `${target} (${bytes.byteLength} bytes, profile: ${profile})`;
     }
     if (format === 'pdf') {
       const { renderProjectPdf } = await import('./render.js');
       const target = out ? resolve(out) : resolve(p.root, '..', `${name}.pdf`);
       const bytes = await renderProjectPdf(p);
       writeFileSync(target, bytes);
-      return text(`${target} (${bytes.byteLength} bytes)`);
+      return `${target} (${bytes.byteLength} bytes)`;
     }
     const suffix = format === 'exr' ? '.exr' : format === 'hdr' ? '.hdr' : depth === 16 ? '-16.png' : '.png';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
     const bytes = format === 'exr' ? await renderProjectExr(p) : format === 'hdr' ? await renderProjectHdr(p) : await renderProjectPng(p, depth);
     writeFileSync(target, bytes);
-    return text(`${target} (${bytes.byteLength} bytes)`);
-  },
+    return `${target} (${bytes.byteLength} bytes)`;
+  }),
 );
 
 server.tool(
   'compo_export_psd',
   'Write the project as a Photoshop PSD: image layers become flattened pixel layers (transform, mask, clip chain and effects baked into the pixels, cropped to their ink bounds) keeping their name/opacity/blend mode, groups stay real groups, and the merged composite is our own render. Adjustment layers are not live in the PSD yet — they still affect the composite and are listed as baked.',
-  { projectDir: z.string(), out: z.string().optional() },
-  async ({ projectDir, out }) => {
+  { projectDir: z.string(), out: z.string().optional(), opId: OP_ID },
+  async ({ projectDir, out, opId }) => withLedger('compo_export_psd', opId, async () => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'export';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}.psd`);
@@ -142,7 +172,21 @@ server.tool(
     const { assets } = await preloadAssetsDeep(p);
     const { bytes, report } = exportPsd(p.manifest, assets, { createCanvas } as never);
     writeFileSync(target, bytes);
-    return text(JSON.stringify({ path: target, bytes: bytes.byteLength, ...report }, null, 2));
+    return JSON.stringify({ path: target, bytes: bytes.byteLength, ...report }, null, 2);
+  }),
+);
+
+server.tool(
+  'compo_status',
+  'Recent MUTATING operations (the timeout-idempotency ledger): after a client-side timeout on a mutating call, check here before re-sending — a recorded opId already ran, and re-sending with the same opId replays the recorded outcome instead of executing again. With opId: that one entry; without: the most recent entries, newest first. Read-only tools never appear here (retrying them is always safe).',
+  { opId: z.string().optional() },
+  async ({ opId }) => {
+    const row = ([id, r]: [string, OpRecord]) => ({ opId: id, tool: r.tool, state: r.state, at: new Date(r.at).toISOString() });
+    if (opId !== undefined) {
+      const r = opLedger.get(opId);
+      return text(JSON.stringify(r ? { found: true, ...row([opId, r]) } : { found: false, opId }, null, 2));
+    }
+    return text(JSON.stringify({ count: opLedger.size, ops: [...opLedger.entries()].reverse().map(row) }, null, 2));
   },
 );
 
