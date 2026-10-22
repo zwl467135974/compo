@@ -101,6 +101,8 @@ interface RawRecord {
   hidden: boolean;
   name: string;
   lsct?: number;
+  /** clipping bit: this layer paints only inside the nearest base below */
+  clipped?: boolean;
   /** descriptor-based additional-info blocks, in file order */
   info?: Array<{ key: string; bytes: Uint8Array }>;
 }
@@ -110,7 +112,7 @@ interface RawRecord {
  *  the SAME effects/text objects the PSD path yields. Order is file order:
  *  the handlers' internal fallbacks depend on it (lrFX only fills in when no
  *  lfx2/lmfx precedes it — its copy is stale defaults). */
-const INFO_KEYS = new Set(['lfx2', 'lmfx', 'lrFX', 'TySh']);
+const INFO_KEYS = new Set(['lfx2', 'lmfx', 'lrFX', 'TySh', 'iOpa']);
 
 function applyInfoBlocks(layer: PsdLayer, blocks: Array<{ key: string; bytes: Uint8Array }>): void {
   for (const b of blocks) {
@@ -323,13 +325,14 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     if (r.ascii(4) !== '8BIM') throw new Error('PSB: bad blend-mode signature');
     const blend = r.ascii(4);
     const opacity = r.u8();
-    r.u8(); // clipping
+    const clipping = r.u8();
     const flags = r.u8();
     r.u8(); // filler
     const rec: RawRecord = {
       left, top, right, bottom, channels, blend,
       opacity: opacity / 255,
       hidden: (flags & 2) !== 0,
+      clipped: clipping !== 0,
       name: '',
     };
     const extraLen = r.u32(); // stays 4-byte in PSB
@@ -401,6 +404,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     const rec = records[i];
     if (rec.lsct === 1 || rec.lsct === 2) {
       const group: PsdLayer = { name: rec.name || 'Group', hidden: rec.hidden, opacity: rec.opacity, children: [] };
+      if (rec.clipped) group.clipping = true;
       if (rec.info) applyInfoBlocks(group, rec.info);
       pushLayer(group);
       parentStack.push(group);
@@ -423,6 +427,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     };
     if (planes.size > 0) setPixels(channelsToCanvas(createCanvas, planes, w, h));
     if (mask) (layer as { mask?: { canvas?: HTMLCanvasElement } }).mask = { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
+    if (rec.clipped) layer.clipping = true;
     if (rec.info) applyInfoBlocks(layer, rec.info);
     pushLayer(layer);
   }

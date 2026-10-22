@@ -326,6 +326,29 @@ order from here:
    1.04 / p98 24** (the residue is a 1 px stroke-edge band), 弹窗 9.12 →
    8.98, oracle unchanged at 222/258 — and PSB text layers import as
    editable TextSpec, not just pixels.
+   Round 30 was the G2 batch the artist delivered (four new production
+   files, 96 MB–540 MB): 极乐楼.psd passed the gate outright (mean 0.214 /
+   p98 1), and the two failing PSBs each exposed one more width-independent
+   block `parsePsb` was skipping. 消除星星-UI.psb scored 9.44 with a
+   topmost full-canvas scrim rendering as flat gray where Photoshop shows
+   purple — psd-tools decoded the same layer pixels, so the delta was
+   compositional: the scrim's FILL OPACITY is 0.70, stored in the
+   undocumented `iOpa` block (psd-tools: `Tag.BLEND_FILL_OPACITY,
+   "Undocumented"`; ag-psd has a handler all along). Adding `iOpa` to the
+   info dispatch gave PSB the same fill-opacity semantics round 25 built
+   for PSD → 9.44 → 1.80. 我超勇猛-物料五图.psb failed at 12.79 through 17
+   clipped layers — `parsePsb` read past the record's clipping byte without
+   keeping it; wiring `clipped` into the PsdLayer feeds convertPsd's
+   existing clip-chain machinery → 12.79 → 9.45 (the rest is one bottom
+   band + pattern-overlay styles, next round's repro). The triage tooling
+   also learned: attribute residue only to VISIBLE layers (hidden
+   full-canvas layers claim every pixel they cover), and psd-tools' own
+   composite() is the oracle when the stored preview disagrees — it
+   settled scrim-gate in one run after pixel/structure/clipping/SoFi
+   hypotheses all died. Gate ledger after the batch: 极乐楼 0.214 PASS,
+   卡牌数字 1.04, icon 1.94 (pattern overlay), 消除星星 1.80, 我超勇猛
+   9.45, 弹窗 8.98 (text stroke band); regressions green (oracle 222/258,
+   tests, editor build).
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
