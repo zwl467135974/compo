@@ -114,6 +114,11 @@ interface RawRecord {
   clipped?: boolean;
   /** descriptor-based additional-info blocks, in file order */
   info?: Array<{ key: string; bytes: Uint8Array }>;
+  /** the layer-mask-data block: channel −2 decodes at THIS rect, which is
+   *  often larger than or offset from the layer's own bounds (a glow layer's
+   *  mask can be a canvas-wide band). defaultColor is the colour OUTSIDE the
+   *  rect; the group-mask heuristic in psd.ts needs it. */
+  maskRect?: { left: number; top: number; right: number; bottom: number; defaultColor: number; disabled: boolean };
 }
 
 /** Additional-info keys whose payloads are width-independent descriptors —
@@ -346,7 +351,20 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     };
     const extraLen = r.u32(); // stays 4-byte in PSB
     const extraEnd = r.off + extraLen;
-    r.skip(r.u32()); // layer mask data section (pixels arrive via channel −2)
+    // layer mask data (pixels arrive via channel −2): rect + default colour +
+    // flags, widths identical to PSD. Real-mask parameters (size 36) refine
+    // vector masks only — the base rect sizes the raster decode.
+    const maskLen = r.u32();
+    const maskEnd = r.off + maskLen;
+    if (maskLen >= 20) {
+      const mTop = r.i32(), mLeft = r.i32(), mBottom = r.i32(), mRight = r.i32();
+      const defaultColor = r.u8();
+      const flags = r.u8();
+      if (mRight - mLeft > 0 && mBottom - mTop > 0) {
+        rec.maskRect = { left: mLeft, top: mTop, right: mRight, bottom: mBottom, defaultColor, disabled: (flags & 2) !== 0 };
+      }
+    }
+    r.off = maskEnd;
     r.skip(r.u32()); // blending ranges
     rec.name = r.pascal(4);
     // additional layer info: 4-byte key always; the length widens only
@@ -390,8 +408,16 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
         r.skip(Math.max(0, ch.len)); // empty placeholder channel
         continue;
       }
-      const plane = decodeChannel(r, w, h, depth);
+      const isMaskCh = ch.id === -2 || ch.id === -3;
+      const mr = rec.maskRect;
+      const plane = decodeChannel(
+        r,
+        isMaskCh && mr ? Math.max(0, mr.right - mr.left) : w,
+        isMaskCh && mr ? Math.max(0, mr.bottom - mr.top) : h,
+        depth,
+      );
       if (ch.id === -2) mask = plane;
+      else if (ch.id === -3 && !mask) mask = plane; // real user mask stands in when −2 is absent
       else planes.set(ch.id, plane);
       r.off = end;
     }
@@ -435,7 +461,19 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
       (layer as { canvas?: HTMLCanvasElement | null }).canvas = v as unknown as HTMLCanvasElement;
     };
     if (planes.size > 0) setPixels(channelsToCanvas(createCanvas, planes, w, h));
-    if (mask) (layer as { mask?: { canvas?: HTMLCanvasElement } }).mask = { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
+    if (mask) {
+      const mr = rec.maskRect;
+      // the ag-psd mask shape: canvas at the mask's own rect, placed in
+      // document space by psd.ts's attachPixelMask (maskLinked false), and
+      // defaultColor for the uniform-mask heuristic
+      (layer as { mask?: Record<string, unknown> }).mask = mr
+        ? {
+            canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement,
+            left: mr.left, top: mr.top, right: mr.right, bottom: mr.bottom,
+            defaultColor: mr.defaultColor, disabled: mr.disabled,
+          }
+        : { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
+    }
     if (rec.clipped) layer.clipping = true;
     if (rec.info) applyInfoBlocks(layer, rec.info);
     pushLayer(layer);

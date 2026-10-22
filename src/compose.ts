@@ -425,8 +425,12 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
         if (src && src.kind === 'image') {
           const srcUnit = flattenWithDeps(src, fx, depth + 1);
           if (srcUnit) {
-            // coverage of the source (its own opacity included) scales alpha
-            const plane = coveragePlane(srcUnit.full, 'alpha', src.opacity ?? 1);
+            // coverage of the source (its own opacity included) scales alpha.
+            // PS clips to the base's OWN pixels — its raster mask applies but
+            // under-effects (outer stroke, shadow) do NOT extend the region
+            // clipped layers may paint in, so measure the body, not the full
+            // unit with its effect planes
+            const plane = coveragePlane(srcUnit.body, 'alpha', src.opacity ?? 1);
             for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, w, h);
             multiplyAlpha(ctx, plane, w, h);
           }

@@ -698,6 +698,18 @@ export async function convertPsd(
     }
   };
 
+  /** Manifest mask for a layer whose mask PNG exists: unlinked placement when
+   *  the mask has a rect of its own (it is not always the layer's bounds — a
+   *  glow layer's mask can be a thin canvas-wide band), else linked. */
+  const maskFieldFor = (child: PsdLayer, id: string): NonNullable<Layer['mask']> => {
+    const m = (child as { mask?: { left?: number; top?: number; right?: number; bottom?: number } }).mask;
+    const mw = (m?.right ?? 0) - (m?.left ?? 0);
+    const mh = (m?.bottom ?? 0) - (m?.top ?? 0);
+    return m && mw > 0 && mh > 0
+      ? { file: `images/${id}.mask.png`, enabled: true, linked: true, maskLinked: false, maskPlacement: { x: m.left ?? 0, y: m.top ?? 0, width: mw, height: mh } }
+      : { file: `images/${id}.mask.png`, enabled: true, linked: true };
+  };
+
   /** Attaches the layer's raster mask. The mask has a rect of its OWN (it is
    *  not always the layer's bounds — a glow layer can be a thin canvas-wide
    *  band), so it is placed, not stretched into the layer transform. */
@@ -708,13 +720,10 @@ export async function convertPsd(
     }
     const dataUrl = maskOf?.(child) ?? null;
     if (!dataUrl) return false;
-    const m = (child as { mask?: { left?: number; top?: number; right?: number; bottom?: number } }).mask;
-    const mw = (m?.right ?? 0) - (m?.left ?? 0);
-    const mh = (m?.bottom ?? 0) - (m?.top ?? 0);
+    const m = (child as { mask?: { disabled?: boolean } }).mask;
+    if (m?.disabled) return false; // PS: a disabled mask is not applied at all
     const layer = layers[layers.length - 1];
-    layer.mask = m && mw > 0 && mh > 0
-      ? { file: `images/${id}.mask.png`, enabled: true, linked: true, maskLinked: false, maskPlacement: { x: m.left ?? 0, y: m.top ?? 0, width: mw, height: mh } }
-      : { file: `images/${id}.mask.png`, enabled: true, linked: true };
+    layer.mask = maskFieldFor(child, id);
     const entry = layerAssets.find((a) => a.id === id);
     if (entry) entry.maskDataUrl = dataUrl;
     else layerAssets.push({ id, maskDataUrl: dataUrl });
@@ -750,7 +759,16 @@ export async function convertPsd(
       report.notes.push(`图层 "${child.name}" 的图案叠加缺少图案像素，已跳过`);
       return;
     }
-    const dataUrl = assetOf(info.data as unknown as Uint8ClampedArray, pw, ph);
+    // ag-psd decodes pattern channel rows in file order without the bottom-up
+    // reversal it applies to layer pixels, so the buffer reaches us mirrored
+    // — Photoshop tiles it the other way (measured against psd-tools, which
+    // agrees with PS's own stored preview). Flip the rows once, at the asset.
+    const src = info.data as unknown as Uint8ClampedArray;
+    const flipped = new Uint8ClampedArray(src.length);
+    for (let y = 0; y < ph; y++) {
+      flipped.set(src.subarray(y * pw * 4, (y + 1) * pw * 4), (ph - 1 - y) * pw * 4);
+    }
+    const dataUrl = assetOf(flipped, pw, ph);
     if (!dataUrl) return;
     layerAssets.push({ id: `${id}.pattern`, dataUrl });
     const rawScale = typeof e.scale === 'number' ? e.scale : ((e.scale as { value?: number } | undefined)?.value ?? 1);
@@ -991,8 +1009,12 @@ export async function convertPsd(
         layer.transform = { x: left, y: top, width: raster.width, height: raster.height };
       }
       if (raster.maskDataUrl) {
-        layer.mask = { file: `images/${id}.mask.png`, enabled: true, linked: true };
-        report.masksImported++;
+        const m = (child as { mask?: { disabled?: boolean } }).mask;
+        if (m?.disabled) raster.maskDataUrl = undefined; // PS: a disabled mask is not applied
+        else {
+          layer.mask = maskFieldFor(child, id);
+          report.masksImported++;
+        }
       }
       // text layers keep their spec: content/font/size/color/origin map into
       // TextSpec so the layer re-opens in our type editor (pixels stay the

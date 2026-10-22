@@ -396,6 +396,35 @@ order from here:
    same degraded-to-over effect blends. Ledger: 我超勇猛 5.62 (remainder
    = the file's self-inconsistent top band + a clipped-layer region),
    弹窗 4.33, others unchanged; oracle 222/258, tests 163, editor green.
+   Round 33 closed the clipped-layer region — and reframed it. The
+   "black left band" the gate kept charging us for turned out to be the
+   FILE disagreeing with itself: against psd-tools' honest visible-stack
+   composite (`composite(layer_filter=is_visible)` — careful,
+   no-filter `composite()` returns the STORED preview, and psd-tools'
+   per-layer `numpy()` reads are broken on this CDN file while
+   `layer.composite()` includes effects) our render is byte-exact there.
+   The real bugs were four, all fixed: (1) `parsePsb` skipped the layer
+   mask data block whole, so channel −2 decoded at the LAYER rect —
+   f2aa's mask is its own 1292×544 rect, and the misframed decode was
+   garbage; the block is parsed now (rect + defaultColor + flags) and
+   masks decode at their own rect with document-space placement.
+   (2) The PSD-path raster branch hardcoded linked masks, ignoring
+   ag-psd's mask rect — shared `maskFieldFor` fixes both paths, and
+   disabled masks (`flags & 2`) no longer import as applied. (3) Clip
+   coverage measured the base's FULL unit — including its under-effect
+   planes — so a clipped decoration painted inside the base's outer
+   stroke ring; PS clips to the base's own pixels (body). (4) Pattern
+   tiles arrived mirrored: ag-psd decodes pattern channel rows in file
+   order without the bottom-up reversal it applies to layer pixels
+   (measured against psd-tools, which agrees with PS's stored preview);
+   attachPatternOverlay flips the tile once at the asset. Ledger after:
+   icon 1.94 → **0.52 PASSES the strict gate** (the flip was its missing
+   piece), 我超勇猛 5.62 → 3.27, 极乐楼 0.21 PASS, all five sample
+   points byte-exact vs the honest stack; oracle 222/258, tests 163,
+   editor green. Remaining on 我超勇猛: the clip-stack × base-stroke
+   interaction in psd-tools' seeded compositor (ours darker by ~60/255
+   where the clipped layer meets the stroked text) and the file's own
+   self-inconsistent bands.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
