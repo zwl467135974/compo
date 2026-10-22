@@ -205,7 +205,7 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
       ...(bev.shadowOpacity !== undefined ? { shadowOpacity: bev.shadowOpacity } : {}),
     };
   }
-  if (e.patternOverlay) dropped.count++;
+  // patternOverlay is mapped separately by attachPatternOverlay (needs pattern pixels)
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -730,6 +730,36 @@ export async function convertPsd(
     return typeof f === 'number' && f < 1 ? { fillOpacity: Math.max(0, f) } : {};
   };
 
+  // pattern-overlay effect: the engine already tiles a project PNG
+  // (patternFile, scale %, opacity) clipped to the layer's silhouette — this
+  // maps the effect's pattern id to the document's decoded pattern pixels,
+  // saved as one small asset per using layer
+  const attachPatternOverlay = (child: PsdLayer, layer: Layer, id: string): void => {
+    const arr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
+    const list = Array.isArray(arr) ? arr : arr ? [arr] : [];
+    const e = list.find(x => !!(x as { enabled?: boolean }).enabled) ?? list[0] as
+      | { enabled?: boolean; scale?: unknown; opacity?: number; pattern?: { id?: string } }
+      | undefined;
+    if (!e || e.enabled === false) return;
+    const info = (psd as { patterns?: Array<{ id: string; data?: Uint8Array; bounds?: { w?: number; h?: number } }> }).patterns
+      ?.find(p => p.id === e.pattern?.id);
+    const pw = info?.bounds?.w ?? 0;
+    const ph = info?.bounds?.h ?? 0;
+    if (!assetOf || !info?.data || pw <= 0 || ph <= 0) {
+      report.notes.push(`图层 "${child.name}" 的图案叠加缺少图案像素，已跳过`);
+      return;
+    }
+    const dataUrl = assetOf(info.data as unknown as Uint8ClampedArray, pw, ph);
+    if (!dataUrl) return;
+    layerAssets.push({ id: `${id}.pattern`, dataUrl });
+    const rawScale = typeof e.scale === 'number' ? e.scale : ((e.scale as { value?: number } | undefined)?.value ?? 1);
+    const scalePct = Math.round(rawScale * 100); // effect scale is a 0..1 fraction
+    layer.effects = {
+      ...(layer.effects ?? {}),
+      patternOverlay: { patternFile: `images/${id}.pattern.png`, scale: Math.max(1, Math.min(1000, scalePct || 100)), opacity: e.opacity ?? 1 },
+    };
+  };
+
   // vector masks (vmsk/vsms) rasterize against the whole canvas — the loader
   // treats masks as document-space, and PSD paths are canvas-fractional
   const attachVectorMask = (child: PsdLayer, id: string): void => {
@@ -799,7 +829,11 @@ export async function convertPsd(
         attachPixelMask(child, id, true);
         attachVectorMask(child, id);
         report.groupsCreated++;
-        walk(child.children, id);
+        // MUST be awaited: an un-awaited recursion let deep subtrees keep
+        // mutating manifest/layerAssets AFTER convertPsd resolved — on large
+        // files (multiple 50-layer yields) the asset writer then ran before
+        // late layers landed, producing imageFiles that never got written
+        await walk(child.children, id);
         // pass-through groups do not break the clip chain
         continue;
       }
@@ -944,6 +978,7 @@ export async function convertPsd(
       if (blend && blend !== 'normal') layer.blendMode = blend as never;
       else if (child.blendMode && !blend) report.notes.push(`图层 "${child.name}" 的混合模式 "${child.blendMode}" 映射为 normal`);
       layer.effects = mapEffects(child, droppedEffects);
+      attachPatternOverlay(child, layer, id);
       const left = child.left ?? 0;
       const top = child.top ?? 0;
       if (left !== 0 || top !== 0 || raster.width !== psd.width || raster.height !== psd.height) {

@@ -432,11 +432,34 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     pushLayer(layer);
   }
 
-  r.off = sectionEnd;
   // records arrive bottom-to-top and push in order — roots and every group's
   // children are already bottom-first, the order convertPsd expects
   const children = roots;
   const out: Psd = { width, height, children };
+
+  // layer & mask section tail: the document's patterns ('Patt'/'Pat2'/'Pat3'
+  // blocks). The tail's BLOCK FRAMING is writer-dependent — some writers
+  // (Photopea-class; seen on CDN-sourced files) leave stray bytes between the
+  // channel data and the first block — so locate pattern frames by byte scan,
+  // the same robust-locator pattern as readFilterEffectMasks, and decode each
+  // through ag-psd's own handler onto the document. Zero-length Patt
+  // placeholders (references with no data) skip.
+  if (r.off < sectionEnd) {
+    const tailStart = r.off;
+    r.off = sectionEnd;
+    const dv = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    for (let p = tailStart; p + 12 <= sectionEnd; p++) {
+      if (buffer[p] !== 0x38 || buffer[p + 1] !== 0x42 || buffer[p + 2] !== 0x49 || buffer[p + 3] !== 0x4d) continue; // '8BIM'
+      if (buffer[p + 4] !== 0x50 || buffer[p + 5] !== 0x61 || buffer[p + 6] !== 0x74) continue; // 'Pat*'
+      const kind = buffer[p + 7];
+      if (kind !== 0x74 && kind !== 0x32 && kind !== 0x33) continue; // 't'/'2'/'3'
+      const len = kind === 0x74 ? dv.getUint32(p + 8) : Number(dv.getBigUint64(p + 8));
+      if (len <= 4 || p + 12 + len > sectionEnd) continue; // placeholder frame or not a real block
+      const key = String.fromCharCode(buffer[p + 4], buffer[p + 5], buffer[p + 6], buffer[p + 7]);
+      applyInfoBlocks(out, [{ key, bytes: r.peek(len, p + 12) }]);
+      p += 11 + len; // the loop's p++ lands past the frame
+    }
+  }
   // flattened-only PSB (no layer section): expose the merged preview so the
   // import falls back to a single image layer, like a flattened PSD
   if (children.length === 0 && width > 0 && height > 0) {

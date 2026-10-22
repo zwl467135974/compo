@@ -349,6 +349,33 @@ order from here:
    卡牌数字 1.04, icon 1.94 (pattern overlay), 消除星星 1.80, 我超勇猛
    9.45, 弹窗 8.98 (text stroke band); regressions green (oracle 222/258,
    tests, editor build).
+   Round 31 chased 我超勇猛's remaining 9.45 and found three separate
+   things. (a) A REAL import race, caught by the new toggle-test tool:
+   convertPsd's recursive `walk(child.children, id)` was NOT awaited, so on
+   large files (multiple 50-layer yields) deep subtrees kept mutating
+   manifest/layerAssets AFTER the function resolved — the asset writer then
+   ran before late layers landed, producing imageFiles that never got
+   written (131 layers at return, 147 seconds later). One `await` closes
+   the class; the editor's worker import was equally exposed. (b) The
+   pattern-overlay engine turned out to already exist (patternFile format
+   field, tiling in applyEffectsSplit, cache in compose) — only the IMPORT
+   mapping was missing: file-level 'Patt' blocks now decode through ag-psd's
+   handler (located by byte scan — some writers leave stray bytes before
+   the first tail block, so framing walks die), and attachPatternOverlay
+   saves the tile as `images/<id>.pattern.png` with scale (the effect's
+   0..1 fraction → percent) and opacity. On this file the pattern is a
+   0.2-opacity paper texture (≤2/255 — the gate doesn't move, but files
+   with visible patterns now render them). (c) The bottom-band residue is
+   NOT a decode bug — our pixels match psd-tools byte-for-byte on the
+   suspect layers, and our composite is the mathematically correct screen
+   blend; Photoshop lifts those soft-alpha screen layers higher (needs the
+   exact screen×opacity×clip-chain rule, next round, repro: the two-huaban
+   stack), and the TOP band is the file itself: its stored preview
+   disagrees with its own stack (psd-tools' composite lands elsewhere too)
+   — a CDN-writer artifact, not ours to fix. Triage tooling gained the
+   toggle test (render per hidden layer, causation not coverage) and
+   REF_PNG reference override (compare against psd-tools' composite when
+   the stored preview is suspect).
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:
