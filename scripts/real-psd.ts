@@ -126,10 +126,16 @@ async function compare(oc: Cv, rendered: Buffer | string): Promise<Fidelity | nu
   const diffs = new Float64Array(W * H);
   for (let i = 0; i < W * H; i++) {
     const oA = od[i * 4 + 3], rA = rd[i * 4 + 3];
-    // compare over black, premultiplied — alpha differences count once
-    let d = Math.abs(oA - rA);
+    // compare over WHITE — Photoshop saves its compatibility preview on a
+    // white backdrop, so a stack whose bottom layers are hidden must be
+    // judged there too (over black, a transparent bottom reads 0 vs 255 and
+    // the gate can never pass, whatever the import does)
+    const oW = oA / 255, rW = rA / 255;
+    let d = 0;
     for (let k = 0; k < 3; k++) {
-      d = Math.max(d, Math.abs((od[i * 4 + k] * oA) / 255 - (rd[i * 4 + k] * rA) / 255));
+      const oc2 = od[i * 4 + k] * oW + 255 * (1 - oW);
+      const rc2 = rd[i * 4 + k] * rW + 255 * (1 - rW);
+      d = Math.max(d, Math.abs(oc2 - rc2));
     }
     diffs[i] = d;
     sum += d;
