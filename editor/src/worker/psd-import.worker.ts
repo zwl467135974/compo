@@ -6,7 +6,7 @@
  */
 self.onmessage = async (e: MessageEvent<{ name: string; bytes: Uint8Array; ext: string }>) => {
   try {
-    const [{ initializeCanvas, readPsd }, { convertPsd, parsePsdFlattened, parsePsb, remapTextCoverage }, { rasterizeShapePixels }] =
+    const [{ initializeCanvas, readPsd }, { convertPsd, parsePsdFlattened, parsePsb, remapTextCoverageForLayer }, { rasterizeShapePixels }] =
       await Promise.all([
         import('ag-psd'),
         import('../psd-proxy.js'),
@@ -89,7 +89,7 @@ self.onmessage = async (e: MessageEvent<{ name: string; bytes: Uint8Array; ext: 
       (layer) => {
         const cv = layer.canvas as OffscreenCanvas | undefined;
         if (!cv) return null;
-        if ((layer as { text?: unknown }).text) remapTextCoverage(cv as unknown as HTMLCanvasElement);
+        remapTextCoverageForLayer(layer as { text?: unknown; effects?: unknown }, cv as unknown as HTMLCanvasElement);
         const maskCanvas = (layer as unknown as { mask?: { canvas?: OffscreenCanvas } }).mask?.canvas;
         const out = {
           dataUrl: placeholder(cv),

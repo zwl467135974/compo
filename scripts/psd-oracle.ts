@@ -10,7 +10,7 @@ import { initializeCanvas, readPsd, type Psd } from 'ag-psd';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { convertPsd, remapTextCoverage, mapPsdAdjustment, type ConvertedRaster } from '../src/psd.js';
+import { convertPsd, remapTextCoverageForLayer, mapPsdAdjustment, type ConvertedRaster } from '../src/psd.js';
 import { toneLut } from '../src/adjustments.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
@@ -295,7 +295,7 @@ for (const f of selected) {
     const { manifest, layerAssets  } = await convertPsd(psd as Psd, rel, (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;
       if (!cv) return null;
-      if ((layer as { text?: unknown }).text) remapTextCoverage(cv as unknown as HTMLCanvasElement);
+      remapTextCoverageForLayer(layer as { text?: unknown; effects?: unknown }, cv as unknown as HTMLCanvasElement);
       const maskCanvas = (layer as { mask?: { canvas?: Cv } }).mask?.canvas;
       const out: ConvertedRaster = {
         dataUrl: toPng(cv), width: cv.width, height: cv.height,

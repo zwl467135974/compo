@@ -22,7 +22,7 @@ import { initializeCanvas, readPsd, type Psd, type Layer as PsdLayer } from 'ag-
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { convertPsd, remapTextCoverage, type ConvertedRaster } from '../src/psd.js';
+import { convertPsd, remapTextCoverageForLayer, type ConvertedRaster } from '../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../src/psb.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
@@ -221,7 +221,7 @@ async function probe(file: string): Promise<Row> {
     const { manifest, layerAssets, report  } = await convertPsd(psd, basename(file), (layer) => {
       const cv = (layer as { canvas?: Cv | null }).canvas;
       if (!cv) return null;
-      if ((layer as { text?: unknown }).text) remapTextCoverage(cv as unknown as HTMLCanvasElement);
+      remapTextCoverageForLayer(layer as { text?: unknown; effects?: unknown }, cv as unknown as HTMLCanvasElement);
       const maskCanvas = (layer as { mask?: { canvas?: Cv } }).mask?.canvas;
       const out: ConvertedRaster = {
         dataUrl: toPng(cv), width: cv.width, height: cv.height,

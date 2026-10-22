@@ -289,6 +289,43 @@ order from here:
    chunked/yielding parse or a worker), the 27 s first reveal of the stack
    (flattens are full-canvas today: 773 × 6.5 MB of pixel churn — bounding
    them to layer rects is the next big win), and 32-bit PSB.
+   Round 27 closed the 32-bit PSB refusal: `parsePsb` walks the float
+   planes through the same RLE path (PSD floats are BIG-endian — a
+   Float32Array view misreads 0.07 as 10²⁸ on x86), applies the measured
+   1/2.2 preview gamma, and guards the flattened-only case (no layer
+   records — the merged preview starts where the section walk would have
+   gone). A visibility-polarity scare along the way (spec text says "bit 2
+   = visible" but that is 1-based numbering; psd-tools confirmed bit SET =
+   hidden, code unchanged) is now a standing rule: polarity questions get
+   answered with psd-tools before any edit.
+   Round 28 was the second real file, 游戏内-卡牌数字.psb, and it exposed a
+   gate bug first: the probe compared the premultiplied stack over BLACK
+   while Photoshop saves its compatibility preview on a WHITE backdrop, so
+   any file whose bottom layers are hidden could never pass (dark-glyph
+   residue counted ~0). Comparing both sides over white, the file scored
+   mean 36.65 — real, not artifactual: its 21 glyph layers are text with
+   lfx2/lrFX effects, and `parsePsb` skipped additional info entirely, so
+   the digits rendered as their stored WHITE pixels with no dark stroke.
+   Round 29 implemented the engine: PSB layer records capture the
+   descriptor-based additional-info blocks (`lfx2`, `lmfx`, `lrFX`, `TySh`)
+   and run them through ag-psd's OWN `infoHandlersMap` handlers in file
+   order over a scratch reader — width-independent payloads, byte-identical
+   in PSB, so PSB layers now yield the same effects/text objects the PSD
+   path consumes. Order is load-bearing: this writer stores both lfx2 and
+   lrFX, and lrFX's handler only fills in when nothing preceded it (its
+   copy is stale defaults with everything disabled) — last-wins inversion
+   made every effect read as disabled. Two findings came out of the file:
+   the digits' real style is exactly one enabled outside stroke (3 px,
+   rgb(35,26,44)) plus a color overlay on some layers — everything else in
+   the descriptor is unchecked dialog template (`present:false`) — and
+   `antiAlias:"sharp"` text still stores the coarse ~16-level alpha grid,
+   but the TEXT_COVERAGE curve must NOT be applied to styled text: through
+   the layer-style pipeline the stored grid already matches the composite
+   (identity 1.04 vs curve 1.57 on this file), so `remapTextCoverageFor`
+   gates on "any enabled effect". Result: 卡牌数字 **36.65 / p98 229 →
+   1.04 / p98 24** (the residue is a 1 px stroke-edge band), 弹窗 9.12 →
+   8.98, oracle unchanged at 222/258 — and PSB text layers import as
+   editable TextSpec, not just pixels.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

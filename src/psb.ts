@@ -19,6 +19,8 @@
  * masks (channel −2) and groups ('lsct'); skips the merged preview.
  */
 import type { Psd, Layer as PsdLayer } from 'ag-psd';
+import { createReader, type PsdReader } from 'ag-psd/dist/psdReader.js';
+import { infoHandlersMap } from 'ag-psd/dist/additionalInfo.js';
 
 export interface PsbCtx {
   createImageData(w: number, h: number): { data: Uint8ClampedArray; width: number; height: number };
@@ -99,6 +101,26 @@ interface RawRecord {
   hidden: boolean;
   name: string;
   lsct?: number;
+  /** descriptor-based additional-info blocks, in file order */
+  info?: Array<{ key: string; bytes: Uint8Array }>;
+}
+
+/** Additional-info keys whose payloads are width-independent descriptors —
+ *  ag-psd's own handlers decode them over a scratch reader, so PSB layers get
+ *  the SAME effects/text objects the PSD path yields. Order is file order:
+ *  the handlers' internal fallbacks depend on it (lrFX only fills in when no
+ *  lfx2/lmfx precedes it — its copy is stale defaults). */
+const INFO_KEYS = new Set(['lfx2', 'lmfx', 'lrFX', 'TySh']);
+
+function applyInfoBlocks(layer: PsdLayer, blocks: Array<{ key: string; bytes: Uint8Array }>): void {
+  for (const b of blocks) {
+    const handler = (infoHandlersMap as Record<string, { read(r: PsdReader, t: PsdLayer, left: () => number, psd?: unknown, ir?: unknown): void } | undefined>)[b.key];
+    if (!handler) continue;
+    try {
+      const rd = createReader(b.bytes.buffer, b.bytes.byteOffset, b.bytes.byteLength);
+      handler.read(rd, layer, () => b.bytes.byteLength - rd.offset);
+    } catch { /* one bad block must not sink the layer's pixels */ }
+  }
 }
 
 interface Plane { w: number; h: number; data: Uint8Array }
@@ -331,6 +353,9 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
         for (let c = 0; c < chars; c++) name += String.fromCharCode(r.u16());
         if (name) rec.name = name;
         r.skip(len - 4 - chars * 2);
+      } else if (INFO_KEYS.has(key)) {
+        (rec.info ??= []).push({ key, bytes: r.peek(len, r.off) });
+        r.skip(len);
       } else {
         r.skip(len);
       }
@@ -376,6 +401,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     const rec = records[i];
     if (rec.lsct === 1 || rec.lsct === 2) {
       const group: PsdLayer = { name: rec.name || 'Group', hidden: rec.hidden, opacity: rec.opacity, children: [] };
+      if (rec.info) applyInfoBlocks(group, rec.info);
       pushLayer(group);
       parentStack.push(group);
       continue;
@@ -397,6 +423,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     };
     if (planes.size > 0) setPixels(channelsToCanvas(createCanvas, planes, w, h));
     if (mask) (layer as { mask?: { canvas?: HTMLCanvasElement } }).mask = { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
+    if (rec.info) applyInfoBlocks(layer, rec.info);
     pushLayer(layer);
   }
 

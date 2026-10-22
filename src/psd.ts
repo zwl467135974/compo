@@ -276,6 +276,22 @@ export function remapTextCoverage(canvas: { width: number; height: number; getCo
   ctx.putImageData(img, 0, 0);
 }
 
+/** Coverage remap gate: styled text (any ENABLED layer effect) composites
+ *  through Photoshop's layer-style pipeline, where the stored grid alpha
+ *  already matches the composite — the curve applies to unstyled text only
+ *  (styled real file measured: identity beats the curve by 0.5 mean). */
+export function remapTextCoverageForLayer(layer: { text?: unknown; effects?: unknown }, canvas: { width: number; height: number; getContext: (id: '2d') => CanvasRenderingContext2D | null }): void {
+  if ((layer as { text?: unknown }).text === undefined) return;
+  const e = (layer as { effects?: Record<string, unknown> }).effects;
+  if (e) {
+    const enabled = Object.values(e).some(v =>
+      Array.isArray(v) ? v.some(x => x && (x as { enabled?: boolean }).enabled !== false)
+        : v != null && (v as { enabled?: boolean }).enabled !== false);
+    if (enabled) return;
+  }
+  remapTextCoverage(canvas);
+}
+
 /** Maps an ag-psd adjustment (levl/curv/hue2/… descriptors) onto the compo
  *  adjustment kinds, or null with a note when there is no equivalent.
  *  Units come from ag-psd's own readers: levels gamma is /100, color balance
