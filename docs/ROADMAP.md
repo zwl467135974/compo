@@ -1091,3 +1091,39 @@ quality). Cross-target parity no longer needs a CPU
 compositor: mask math is exact everywhere; the only residue is ±1/255 inside
 resampling kernels themselves (GPU vs Skia), which no CPU compositor would
 remove without also reimplementing resampling.
+
+
+## Delivery readiness (audited 2026-10-22, after round 8c82503)
+
+Verdict: the engine holds — all 10 files in the real-file directory open
+(6 artist files + 4 fixtures, zero failures), CLI and browser renders are
+bit-identical, the 258-PSD oracle gate stands at 222/258, and the artist
+files sit at 极乐楼 0.21 / icon 0.50 (strict gate PASSED), 卡牌数字
+1.04, 消除星星 1.80, 我超勇猛 2.25, 弹窗 2.39 with p98 2 — every
+remaining residual bounded at ≤30/255. What separates us from delivery
+is four closing fronts, not capability:
+
+| Gate | Current | Delivery line |
+|---|---|---|
+| **D1 real-file fidelity** | 2/6 pass strict; 4 near (mean 1.0–2.4, bounded residue) | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining ~91k px (stored preview vs stack) is phantom debt from the material-site's export tool, documented as such |
+| **D2 big-file sessions** | 671MB/773-layer: 14.8s parse freeze (no progress, uncancellable), 27s first reveal, 1.18GB; edits fixed at 83–135ms | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
+| **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
+| **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
+| **D5 clean install** | install chain verified once, before the recent engine changes | clean machine: install-and-run, CPU-only baseline, models bundled, offline first run |
+
+Closing order (recommended): ① the PS re-save verdict (one minute of the
+artist's time; decides whether D1's biggest block is real or phantom —
+see the round-33/34 notes on why "it opens fine in PS" cannot decide
+this, since PS re-composites on open either way). ② D2: flatten bounded
+to layer rects (the shared root of the 27s reveal and the 1.18GB —
+today every layer flattens to the full canvas, 5GB of pixel churn) and
+parse into a worker. ③ D3 with the directory's own NEF/DNG/MP4/SVG.
+④ the two bounded render classes (clip×stroke seeded compositor ~6k px,
+math already derived; the soft-alpha screen rule, the one genuine
+unknown — attack it on a self-consistent file). ⑤ D4 + D5 hardening.
+Logged small debts (deferrable): gradient opacityStops, the oracle-36
+effect-fidelity items, the 1px stroke edge band.
+
+At that point compo is deliverable in the concrete sense: the real
+directory opens whole, big sessions stay responsive, wrong files don't
+crash, agent tasks regress green, and a clean machine installs and runs.
