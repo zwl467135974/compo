@@ -751,6 +751,44 @@ function blendColorMode(bd: [number, number, number], sr: [number, number, numbe
   return out;
 }
 
+/** The separable modes, 0..255 domain — same formulas as compose.ts's
+ *  blendChannel (calibrated there against Photoshop); kept local because
+ *  compose imports this module. */
+function separable255(mode: BlendMode, d: number, s: number): number {
+  switch (mode) {
+    case 'screen': return d + (255 - d) * s / 255;
+    case 'multiply': return d * s / 255;
+    case 'overlay': return d <= 127.5 ? 2 * d * s / 255 : 255 - 2 * (255 - d) * (255 - s) / 255;
+    case 'hard-light': return s <= 127.5 ? 2 * d * s / 255 : 255 - 2 * (255 - d) * (255 - s) / 255;
+    case 'soft-light': {
+      const cb = d / 255, cs = s / 255;
+      if (cs <= 0.5) return 255 * (cb - (1 - 2 * cs) * cb * (1 - cb));
+      const dd = cb <= 0.25 ? ((16 * cb - 12) * cb + 4) * cb : Math.sqrt(cb);
+      return 255 * (cb + (2 * cs - 1) * (dd - cb));
+    }
+    case 'color-dodge': return s >= 255 ? 255 : Math.min(255, d * 255 / (255 - s));
+    case 'color-burn': return s <= 0 ? 0 : 255 - Math.min(255, (255 - d) * 255 / s);
+    case 'linear-burn': return Math.max(0, d + s - 255);
+    case 'linear-dodge': return Math.min(255, d + s);
+    case 'vivid-light': return s <= 127.5
+      ? (s * 2 <= 0 ? 0 : 255 - Math.min(255, (255 - d) * 255 / (s * 2)))
+      : (s * 2 - 255 >= 255 ? 255 : Math.min(255, d * 255 / (255 - (s * 2 - 255))));
+    case 'linear-light': return Math.min(255, Math.max(0, s + 2 * d - 255));
+    case 'pin-light': return s <= 127.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * s - 255);
+    case 'hard-mix': {
+      const v = s <= 127.5
+        ? (s * 2 <= 0 ? 0 : 255 - Math.min(255, (255 - d) * 255 / (s * 2)))
+        : (s * 2 - 255 >= 255 ? 255 : Math.min(255, d * 255 / (255 - (s * 2 - 255))));
+      return v >= 127.5 ? 255 : 0;
+    }
+    case 'difference': return Math.abs(d - s);
+    case 'exclusion': return d + s - 2 * d * s / 255;
+    case 'subtract': return Math.max(0, d - s);
+    case 'divide': return s >= 255 ? (d > 0 ? 255 : 0) : Math.min(255, d * 255 / (255 - s));
+    default: return s;
+  }
+}
+
 /** Blend one colourized effect plane into `dst` at the plane's coverage.
  *  `out = out·(1−α) + blend(out, colour)·α`; against a transparent backdrop a
  *  multiply degrades to plain over (the mode only applies where content exists
@@ -778,10 +816,7 @@ function blendEffectPlane(dst: Uint8ClampedArray, src: Uint8ClampedArray, mode: 
       for (let k = 0; k < 3; k++) {
         const backdrop = dst[i + k];
         const source = src[i + k];
-        const blended = plain ? source
-          : mode === 'screen' ? backdrop + (255 - backdrop) * source / 255
-          : mode === 'multiply' ? backdrop * source / 255
-          : source;
+        const blended = plain ? source : separable255(mode, backdrop, source);
         dst[i + k] = backdrop * (1 - a) + blended * a;
       }
     }
@@ -958,7 +993,7 @@ export function applyEffectsSplit(
         colors[p3 + 2] = pattern.data[si + 2];
       }
     }
-    over.push({ plane: sil, color: [0, 0, 0], opacity: e.opacity, colors });
+    over.push({ plane: sil, color: [0, 0, 0], opacity: e.opacity, colors, blend: e.blend === 'normal' || e.blend === undefined ? undefined : e.blend });
   }
   if (on(effects.satin)) {
     // two tent-blurred copies offset toward and away from the light, their

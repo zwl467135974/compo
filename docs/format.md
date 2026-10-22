@@ -207,7 +207,8 @@ carrying v2 fields are rejected).
   `stops: [{pos 0..1, color}]` ascending, ≥2 stops — gradient-map's
   convention), `patternOverlay` (`patternFile` — a project-relative PNG under
   the path jail, tiled in document space at `scale` 1..1000% of its native
-  pixel size, `opacity`; the tile fills the layer's coverage), `satin`
+  pixel size, `opacity`, optional `blend` (v6 — Photoshop's blend for
+  the tile, default source-over); the tile fills the layer's coverage), `satin`
   (color, opacity, angle, distance, blur; optional `contour` — a 0..255
   `{x,y}` curve read from its far end —, `invert`, `blend`), `bevelEmboss`
   (`style: "outer" | "inner" | "emboss" | "pillow" | "stroke"`, size, depth

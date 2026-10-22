@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 3 as const;
+export const FORMAT_VERSION = 6 as const; // v6: effects.patternOverlay.blend (v4 text, v5 deep pixels)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -138,6 +138,7 @@ export interface LayerEffects {
     patternFile: string; // project-relative PNG (path jail), tiled in document space
     scale: number; // percent of the pattern's native pixel size, 1..1000
     opacity: number;
+    blend?: BlendMode; // Photoshop blend for the tile (v4; default source-over)
     enabled?: boolean;
   };
   innerShadow?: { angle: number; distance: number; blur: number; color: [number, number, number]; opacity: number; enabled?: boolean };
@@ -389,7 +390,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

@@ -4,7 +4,8 @@
  * composite updates as you drag — that's the preview); OK takes one undo
  * entry with the pre-dialog snapshot, Cancel restores it.
  */
-import type { Adjustment, Layer, LayerEffects } from '../../src/types.js';
+import type { Adjustment, BlendMode, Layer, LayerEffects } from '../../src/types.js';
+import { BLEND_MODES } from '../../src/types.js';
 import { applyAdjustment } from '../../src/adjustments.js';
 import { rasterizeShapePixels } from './tools2d.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -489,6 +490,23 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     b.append(fileRow);
     numSlider(b, e, 'scale', '缩放 %', 1, 1000);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    const blendRow = document.createElement('label');
+    blendRow.className = 'dlg-row';
+    blendRow.innerHTML = '<span>混合模式</span>';
+    const blendSel = document.createElement('select');
+    for (const m of BLEND_MODES) {
+      const o = document.createElement('option');
+      o.value = m;
+      o.textContent = m;
+      if ((e.blend ?? 'normal') === m) o.selected = true;
+      blendSel.append(o);
+    }
+    blendSel.addEventListener('change', () => {
+      e.blend = blendSel.value === 'normal' ? undefined : (blendSel.value as BlendMode);
+      doc.recompose();
+    });
+    blendRow.append(blendSel);
+    b.append(blendRow);
   }, () => { fx.patternOverlay = { patternFile: '', scale: 100, opacity: 1 }; });
 
   section('渐变叠加', 'gradientOverlay', (b, e) => {

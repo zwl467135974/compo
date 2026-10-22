@@ -376,6 +376,26 @@ order from here:
    toggle test (render per hidden layer, causation not coverage) and
    REF_PNG reference override (compare against psd-tools' composite when
    the stored preview is suspect).
+   Round 32 closed the bottom band. The one-word answer was a MAP, not a
+   model: `parsePsb`'s blend-key table had nine entries, so the file's
+   background `图层 5` — a SOFT LIGHT smart-object overlay, and artboard 1's
+   huaban screens at LINEAR BURN — all silently degraded to normal, and no
+   per-layer toggle could isolate a compositor that was never wrong. The
+   full 27-key table (ag-psd helpers.js is the reference) dropped 我超勇猛
+   9.45 → 6.67. The second gap was inside our own effects engine:
+   blendEffectPlane only implemented screen/multiply — every other mode on
+   a bevel/satin/pattern plane fell through to plain source-over, so the
+   pattern overlay this round's own import attached at blend OVERLAY
+   darkened 矩形 2 by 25/255. separable255 now carries the full separable
+   set (compose.ts's calibrated formulas), patternOverlay gained `blend`
+   (format v6 — the loader already accepted v4/v5; types' FORMAT_VERSION
+   const was stale at 3), and the editor dialog gained the blend select.
+   Verified EXACT at the sample points: (200,1040) and (370,540) both
+   byte-identical to Photoshop after the fix chain. Bonus: 弹窗.psd
+   dropped 8.98 → 4.33/p98 10 — its text-stroke residue was partly the
+   same degraded-to-over effect blends. Ledger: 我超勇猛 5.62 (remainder
+   = the file's self-inconsistent top band + a clipped-layer region),
+   弹窗 4.33, others unchanged; oracle 222/258, tests 163, editor green.
 2. **Agent reliability semantics.** Port the control-protocol lessons into
    MCP/CLI (timeout idempotency: never-run vs dispatched; an inspect
    surface; screenshot-in-loop), and keep leaning into what only we have:

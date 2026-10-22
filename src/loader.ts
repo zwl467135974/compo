@@ -441,8 +441,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5) {
-    issues.push(`version must be 1, 2, 3, 4 or 5 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6) {
+    issues.push(`version must be 1..6 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -826,6 +826,9 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
     }
     num(s.scale, 'effects.patternOverlay.scale', 1, 1000);
     num(s.opacity, 'effects.patternOverlay.opacity', 0, 1);
+    if (s.blend !== undefined && !BLEND_MODES.includes(s.blend as never)) {
+      issues.push(`${label}: effects.patternOverlay.blend must be a blend mode`);
+    }
   }
   if (e.gradientOverlay !== undefined) {
     const s = e.gradientOverlay as Record<string, unknown>;

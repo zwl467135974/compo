@@ -738,8 +738,9 @@ export async function convertPsd(
     const arr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
     const list = Array.isArray(arr) ? arr : arr ? [arr] : [];
     const e = list.find(x => !!(x as { enabled?: boolean }).enabled) ?? list[0] as
-      | { enabled?: boolean; scale?: unknown; opacity?: number; pattern?: { id?: string } }
+      | { enabled?: boolean; scale?: unknown; opacity?: number; blendMode?: string; pattern?: { id?: string } }
       | undefined;
+    const blend = (BLEND_MAP as Record<string, string | undefined>)[e?.blendMode ?? 'normal'];
     if (!e || e.enabled === false) return;
     const info = (psd as { patterns?: Array<{ id: string; data?: Uint8Array; bounds?: { w?: number; h?: number } }> }).patterns
       ?.find(p => p.id === e.pattern?.id);
@@ -756,7 +757,12 @@ export async function convertPsd(
     const scalePct = Math.round(rawScale * 100); // effect scale is a 0..1 fraction
     layer.effects = {
       ...(layer.effects ?? {}),
-      patternOverlay: { patternFile: `images/${id}.pattern.png`, scale: Math.max(1, Math.min(1000, scalePct || 100)), opacity: e.opacity ?? 1 },
+      patternOverlay: {
+        patternFile: `images/${id}.pattern.png`,
+        scale: Math.max(1, Math.min(1000, scalePct || 100)),
+        opacity: e.opacity ?? 1,
+        ...(blend && blend !== 'normal' ? { blend: blend as never } : {}),
+      },
     };
   };
 

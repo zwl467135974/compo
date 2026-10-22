@@ -33,10 +33,19 @@ export interface PsbCanvas {
 }
 export type PsbCanvasFactory = (w: number, h: number) => PsbCanvas;
 
+// the full raw blend-key table (ag-psd helpers.js is the reference); the
+// nine-key version silently degraded soft-light backgrounds to normal — a
+// whole-file brightness error no per-layer toggle could isolate
 const BLEND_KEYS: Record<string, PsdLayer['blendMode']> = {
-  norm: 'normal', mul: 'multiply', scrn: 'screen', over: 'overlay',
-  dark: 'darken', lite: 'lighten', diff: 'difference',
-  cdvg: 'color dodge', cbrn: 'color burn',
+  norm: 'normal', diss: 'dissolve',
+  dark: 'darken', mul: 'multiply', idiv: 'color burn', lbrn: 'linear burn', dkCl: 'darker color',
+  lite: 'lighten', scrn: 'screen', div: 'color dodge', lddg: 'linear dodge', lgCl: 'lighter color',
+  over: 'overlay', sLit: 'soft light', hLit: 'hard light', vLit: 'vivid light', lLit: 'linear light',
+  pLit: 'pin light', hMix: 'hard mix', diff: 'difference', smud: 'exclusion',
+  fsub: 'subtract', fdiv: 'divide',
+  hue: 'hue', sat: 'saturation', colr: 'color', lum: 'luminosity',
+  pass: 'pass through',
+  cdvg: 'color dodge', cbrn: 'color burn', // pre-PS6 legacy spellings
 };
 // additional-info keys whose data length field widens to 8 bytes in PSB
 // (Adobe's key list unioned with Compositor's)

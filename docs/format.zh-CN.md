@@ -2,7 +2,7 @@
 
 [English](format.md) | 中文
 
-版本 1–5。v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
+版本 1–6。v6 新增图案叠加的 `blend`；v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
 v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）——全部为
 可选字段。v1 文档仍然
 可读，旧读取器对新版本大声拒绝。
@@ -188,8 +188,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color}]` 升序、≥2 个——沿用渐变映射的约定）、
   `patternOverlay`（`patternFile`——路径监狱内的项目相对 PNG，按 `scale`
-  1..1000% 于其原生像素尺寸在文档空间平铺，`opacity`；图案填满图层的
-  覆盖范围）、`satin`（color、opacity、angle、distance、blur；可选
+  1..1000% 于其原生像素尺寸在文档空间平铺，`opacity`、可选 `blend`
+  （v6——图案瓦片的 Photoshop 混合模式，默认 source-over）；图案填满
+  图层的覆盖范围）、`satin`（color、opacity、angle、distance、blur；可选
   `contour`——0..255 的 `{x,y}` 曲线，从远端读入——、`invert`、`blend`）、
   `bevelEmboss`（`style: "outer" | "inner" | "emboss" | "pillow" |
   "stroke"`、size、depth 0..1000、angle、`altitude`、`technique:
