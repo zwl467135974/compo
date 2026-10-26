@@ -469,11 +469,21 @@ export class DocumentModel {
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-l`).slice(0, 8);
     const rel = `images/${id}.png`;
     this.withUndo('新建图层', (m) => {
-      m.layers.push({ id, name: `图层 ${id}`, kind: 'image', imageFile: rel });
+      m.layers.push({ id, name: this.nextLayerName(m), kind: 'image', imageFile: rel });
     });
     this.registerEmptyLayer(id);
     this.activeLayerId = id;
     return id;
+  }
+
+  /** PS-style auto name — 图层 N with N above every 图层 <number> in use. */
+  private nextLayerName(m: Manifest = this.manifest!): string {
+    let max = 0;
+    for (const l of m.layers) {
+      const hit = /^图层 (\d+)$/.exec(l.name ?? '');
+      if (hit) max = Math.max(max, Number(hit[1]));
+    }
+    return `图层 ${max + 1}`;
   }
 
   /** The compositor accumulator — created once per document size. */
@@ -1621,13 +1631,75 @@ export class DocumentModel {
     this.live.invalidateAll();
   }
 
+  /** Ctrl+T fallback: a layer without a transform (brush-painted, or a
+   *  full-canvas import) gets one by cropping its current pixels to the ink
+   *  bounds and writing them as the layer's PNG — PS shows a boundary box
+   *  for any content; the transform mode needs the rect for its handles.
+   *  False = nothing to transform right now. */
+  async materializeTransformBox(layerId: string): Promise<boolean> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    const m = this.manifest;
+    if (!layer || layer.kind !== 'image' || !m || !this.dir) return false;
+    if (layer.transform) return true;
+    const W = m.canvas.width;
+    const H = m.canvas.height;
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const cx = cv.getContext('2d')!;
+    const p = this.painted.get(layerId);
+    if (p) {
+      // painted tiles are the live truth; the base file may be a stale empty
+      for (const [tx, ty] of tileCoordsFor(0, 0, W, H)) {
+        const t = p.store.tiles.get(tileKey(tx, ty));
+        if (t) cx.putImageData(new ImageData(t as Uint8ClampedArray<ArrayBuffer>, TILE, TILE), tx * TILE, ty * TILE);
+      }
+    } else if (layer.imageFile && this.assets.has(layer.imageFile)) {
+      cx.drawImage(this.assets.get(layer.imageFile) as CanvasImageSource, 0, 0, W, H);
+    } else {
+      return false; // cold asset — nothing decodable to bound yet
+    }
+    const d = cx.getImageData(0, 0, W, H).data;
+    let minX = W, minY = H, maxX = -1, maxY = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (d[(y * W + x) * 4 + 3] > 8) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < 0) return false; // fully transparent
+    const box = document.createElement('canvas');
+    box.width = maxX - minX + 1;
+    box.height = maxY - minY + 1;
+    box.getContext('2d')!.drawImage(cv, minX, minY, box.width, box.height, 0, 0, box.width, box.height);
+    const dataUrl = box.toDataURL('image/png');
+    // never overwrite an imageFile other layers share (importImage reuse)
+    const shared = this.layers.filter((l) => l.imageFile === layer.imageFile).length > 1;
+    const rel = layer.imageFile && !shared ? layer.imageFile : `images/${layerId}${layer.imageFile ? '.x' : ''}.png`;
+    await this.backendWriteImage(rel, dataUrl);
+    this.dataUrls.set(rel, dataUrl);
+    this.installAsset(rel, await loadBitmap(dataUrl));
+    this.painted.delete(layerId);
+    this.withUndo('自由变换（定界）', (mm) => {
+      const target = mm.layers.find((l) => l.id === layerId)!;
+      target.imageFile = rel;
+      target.transform = { x: minX, y: minY, width: box.width, height: box.height };
+    });
+    this.live.invalidateLayer(layerId);
+    return true;
+  }
+
   /** Adds an empty image layer above the active one; PNG materializes on save. */
   async addEmptyLayer(): Promise<void> {
     if (!this.manifest || !this.dir) return;
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-l`).slice(0, 8);
     const index = this.layers.findIndex((l) => l.id === this.activeLayerId);
     this.withUndo('新建图层', (m) => {
-      m.layers.splice(index + 1, 0, { id, name: `图层 ${id}`, kind: 'image' });
+      m.layers.splice(index + 1, 0, { id, name: this.nextLayerName(m), kind: 'image' });
     });
     this.registerEmptyLayer(id);
     this.activeLayerId = id;

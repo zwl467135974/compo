@@ -110,7 +110,7 @@ export function defaultAdjustment(kind: Adjustment['type']): Adjustment {
 export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
   const adj = layer.adjustment!;
   const before = doc.snapshot();
-  const { body, close } = openShell(`${layer.name ?? '调整'} — ${adj.type}`);
+  const { body, close } = openShell(layer.name ?? `调整 — ${adj.type}`);
 
   const build = (): void => {
     body.replaceChildren();

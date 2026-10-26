@@ -106,6 +106,23 @@ async function saveAndSync(): Promise<void> {
   if (doc.pendingAssetWrites) await doc.pendingAssetWrites;
   await doc.save();
   if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
+  showToast('已保存');
+}
+
+/** Transient status pill — the save-success feedback (and any future
+ *  non-modal notice). Errors keep using showError: they must persist. */
+function showToast(text: string): void {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'toast';
+    document.body.append(el);
+  }
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout((el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t);
+  (el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t =
+    setTimeout(() => el!.classList.remove('show'), 1600);
 }
 
 async function openProject(dir: string): Promise<void> {
@@ -194,6 +211,16 @@ function rgbToHex([r, g, b]: [number, number, number]): string {
 }
 
 function wireCanvas(): void {
+  // the options bar overflows horizontally on narrow windows (it scrolls,
+  // but a plain wheel can't move it) — route the wheel to its x axis
+  const opt = $('options-bar') as HTMLElement;
+  opt.addEventListener('wheel', (e) => {
+    if (opt.scrollWidth <= opt.clientWidth) return;
+    if (e.deltaY === 0) return;
+    opt.scrollLeft += e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+
   const canvas = $('viewport') as HTMLCanvasElement;
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -451,6 +478,10 @@ function drawOverlays(): void {
         ctx.beginPath(); ctx.moveTo(a.x, gy); ctx.lineTo(b.x, gy); ctx.stroke();
       }
     }
+
+    // transform-mode box + handles (float preview / multi union / distort
+    // corners / single-layer boundary all draw from Tools.drawOverlay)
+    tools?.drawOverlay(ctx);
 
     // soft proof badge (the reference's ProofBadge): what the view proofs
     if (doc.proof && W && H) {
@@ -1829,15 +1860,19 @@ function openNewDocDialog(): void {
     let dst: string | null = await backend.pickSaveDir();
     if (!dst) dst = `scratch/untitled-${Date.now()}`;
     const files: Record<string, string> = {};
+    // PS never leaves a new document layerless: white gets a 背景, even
+    // transparent gets 图层 1 (an empty canvas panel reads as "nothing works")
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
     if (white) {
-      const cv = document.createElement('canvas');
-      cv.width = W; cv.height = H;
       const cx = cv.getContext('2d')!;
       cx.fillStyle = '#fff';
       cx.fillRect(0, 0, W, H);
-      files['images/background.png'] = cv.toDataURL('image/png');
-      (manifest.layers as Array<Record<string, unknown>>).push({ id: 'background', kind: 'image', imageFile: 'images/background.png' });
     }
+    files['images/background.png'] = cv.toDataURL('image/png');
+    (manifest.layers as Array<Record<string, unknown>>).push({
+      id: 'background', name: white ? '背景' : '图层 1', kind: 'image', imageFile: 'images/background.png',
+    });
     await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), files);
     wrap.remove();
     await openProject(dst).catch(showError);
@@ -2316,15 +2351,20 @@ async function boot(): Promise<void> {
       addAdjustment: (kind) => {
         if (!doc.manifest) return;
         const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
+        const label = adjustmentKindMenu().find((k) => k.kind === kind)?.label ?? kind;
         doc.withUndo('新建调整图层', (m) => {
           const index = m.layers.findIndex((l) => l.id === doc.activeLayerId);
           m.layers.splice(index + 1, 0, {
-            id, name: `调整 — ${kind}`, kind: 'adjustment',
+            id, name: `调整 — ${label}`, kind: 'adjustment',
             adjustment: defaultAdjustment(kind as never),
           });
         });
         doc.activeLayerId = id;
         doc.recompose();
+        // PS opens the new adjustment's panel immediately; the double-click
+        // convention alone hides the editor from first-time users
+        const layer = doc.layers.find((l) => l.id === id);
+        if (layer) openAdjustmentDialog(doc, layer, () => renderChrome());
       },
       groupLayers: () => groupSelectedLayers(),
       ungroupLayer: () => ungroupSelectedLayer(),

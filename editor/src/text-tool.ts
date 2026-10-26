@@ -159,12 +159,30 @@ export class TextTool {
 
     const ta = document.createElement('textarea');
     ta.className = 'text-input';
-    ta.placeholder = '输入文字… Enter 提交 / Esc 取消';
+    ta.placeholder = '输入文字… Enter 提交 / Shift+Enter 换行 / Esc 取消';
     const spec = editingLayerId ? this.doc.layers.find((l) => l.id === editingLayerId)?.text : undefined;
     ta.value = spec?.content ?? '';
     ta.style.fontSize = `${Math.max(12, (spec?.size ?? 48) * this.viewport.zoom * 0.5)}px`;
     ta.style.color = 'transparent';
     ta.style.caretColor = '#fff';
+    // visible exit — PS shows ✓/✗ in its options bar; we pin them just
+    // above the text origin so the editor is never a shortcut-only trap
+    const actions = document.createElement('div');
+    actions.className = 'text-actions';
+    if (start.y < 34) actions.style.top = '2px';
+    const ok = document.createElement('button');
+    ok.className = 'text-commit';
+    ok.textContent = '✓';
+    ok.title = '提交 (Enter)';
+    ok.addEventListener('click', () => this.close(true));
+    const cancel = document.createElement('button');
+    cancel.className = 'text-cancel';
+    cancel.textContent = '✕';
+    cancel.title = '取消 (Esc)';
+    cancel.addEventListener('click', () => this.close(false));
+    actions.append(ok, cancel);
+    overlay.append(actions);
+
     overlay.append(ta);
 
     host.append(overlay);
@@ -174,14 +192,21 @@ export class TextTool {
     this.rasterize();
     ta.addEventListener('input', () => this.rasterize());
     ta.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      // IME: Enter confirming a composition is typing, not a commit
+      if (e.isComposing) return;
+      if (e.key === 'Enter' && !e.shiftKey) {
+        // bare or Ctrl+Enter commits (PS habit); Shift+Enter falls through
+        // to the textarea's own newline insert
         e.preventDefault();
+        e.stopPropagation();
         this.close(true);
       } else if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         this.close(false);
       }
+      // everything else bubbles: the app's shortcut handlers ignore typing
+      // targets, and the textarea keeps native undo/copy/paste (PS-like)
     });
     // click outside commits — attached after this click's own mousedown has
     // fired (pointerdown runs first), or the overlay would close instantly

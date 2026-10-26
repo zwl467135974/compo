@@ -1383,3 +1383,51 @@ field → early return). Plus P1s: the text placeholder promises "Enter
 without opening their editor; new documents start with zero layers and no
 guidance; machine-id names leak into the UI; saves have no visible
 feedback. Fixes are small and scheduled P0-first.
+
+## UI fixes — P0s cleared, transform machinery actually wired (2026-10-26, round 40)
+
+Round 39's three P0s are fixed and live-verified, and verifying them
+uncovered (and fixed) two deeper defects the audit had only seen the
+shadow of. Everything was re-driven through the real UI at 1280×720.
+
+P0 fixes. (1) Layout: html/body/#app are viewport-locked (overflow
+hidden), the tool column scrolls internally (26 tools don't fit 720p),
+and a wheel over the options bar scrolls it horizontally — docHeight is
+now exactly the viewport, the page cannot scroll. (2) Text tool: Enter
+commits (with an isComposing guard so IME confirmation isn't hijacked),
+Shift+Enter inserts a newline, visible ✓/✕ buttons sit above the text
+origin, and only handled keys stopPropagation — modifiers bubble to the
+(shortcut-guarded) window handlers, and the textarea keeps native
+undo/copy/paste like PS. (3) Ctrl+T on a layer without a transform:
+`materializeTransformBox` crops the layer's current pixels (painted tiles
+or cold asset) to ink bounds, writes the tight PNG and the transform
+rect, then enters transform mode; empty layers get an explicit status
+message instead of silence.
+
+The two deep defects behind P0-3: `tools.drawOverlay` — the ONLY code
+that draws the transform box and handles — was never wired (dead code,
+self-documented as such), so transform mode was invisible for EVERY
+layer, not just painted ones; it's now called from main.ts
+drawOverlays. And pointerMove's transform branch had no inside-box move
+path at all (only corner scaling), with rotation gated on pixel-alpha
+hits rather than box containment — PS semantics restored: corner =
+scale, inside the box = move (sparse layers like text now drag from
+their empty areas), outside = rotate.
+
+P1s: Enter-commit covers the placeholder lie; adjustment layers open
+their editor on creation (Chinese-labeled, deduped dialog title); new
+documents start with 背景 (white) or 图层 1 (transparent) — never an
+empty panel; layer names are 图层 N sequence numbers (机器 id 不再泄漏);
+saves show a 已保存 toast. Verified in passing: gradient paints the
+active layer with history, marquee+feather flows, crop resizes (and
+undo/redo restores), text re-edit by row double-click, and the
+new-document journey end-to-end.
+
+Verification: live UI via the in-app browser — this session's CUA input
+channel was dead (zero events reached the page), so driving moved to
+in-page dispatches (element.click, PointerEvent/KeyboardEvent) plus the
+dev-only `window.__compo` hook for state assertions; the disk manifest
+and canvas pixel diffs were the ground truth. Regressions: tests 163,
+typecheck both targets, editor build, robust-probe ALL GRACEFUL,
+agent-regression ALL GREEN. P1-9 (tool-label discoverability) remains
+open as a design decision.

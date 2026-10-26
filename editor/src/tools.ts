@@ -89,6 +89,8 @@ export class Tools {
   private multiStart: { x: number; y: number; angle: number } | null = null;
   private multi: MultiTransform | null = null;
   private distort: DistortState | null = null;
+  /** guards the async ink-bounds materialization against re-entrant Ctrl+T */
+  private materializing = false;
   /** progressive-blur line drag: which endpoint the pointer holds */
   private pbDrag: 'start' | 'end' | null = null;
   private pbBefore: string | null = null;
@@ -111,6 +113,26 @@ export class Tools {
   }
 
   enterTransform(): void {
+    // a layer without a transform (brush-painted, full-canvas import) is
+    // dropped by selectionTargets below — bound its ink first (PS shows a
+    // boundary box for any content), then run the normal path
+    const active = this.doc.activeLayer();
+    if (active && active.kind === 'image' && !active.transform
+      && new Set(this.doc.selectionIds()).size <= 1) {
+      if (this.materializing) return;
+      this.materializing = true;
+      this.onStatus('准备变换…');
+      void this.doc.materializeTransformBox(active.id).then((ok) => {
+        this.materializing = false;
+        if (!ok) {
+          this.onStatus('图层无内容，无法变换');
+          return;
+        }
+        this.enterTransform();
+        this.onStatus(this.mode === 'move' ? '移动' : '变换');
+      });
+      return;
+    }
     const targets = this.selectionTargets();
     if (!targets.length) return;
     if (targets.length > 1) {
@@ -486,7 +508,6 @@ export class Tools {
       screenCorners.forEach((c, i) => {
         if (Math.abs(c.x - screenX) <= HANDLE_HIT && Math.abs(c.y - screenY) <= HANDLE_HIT) handle = i;
       });
-      const insideDoc = this.viewport.layerAt(docP.x, docP.y) === this.doc.activeLayerId;
       // Ctrl-drag a corner: free distortion (PS 变换→扭曲). The base layer
       // hides while the warped preview is live; pixels bake on commit.
       const active = this.doc.activeLayer()!;
@@ -519,7 +540,11 @@ export class Tools {
         before,
         handle,
       };
-      if (!insideDoc && handle === null) this.drag.mode = 'idle'; // rotate uses live move events
+      // PS hit semantics: corner handle = scale, inside the box = move,
+      // outside the box = rotate. Pixel-alpha must NOT gate the move (a
+      // sparse layer like text still drags from its empty areas).
+      const insideBox = Math.abs(docP.x - g.cx) <= g.w / 2 && Math.abs(docP.y - g.cy) <= g.h / 2;
+      if (!insideBox && handle === null) this.drag.mode = 'idle'; // rotate uses live move events
     }
   }
 
@@ -620,6 +645,19 @@ export class Tools {
       return;
     }
 
+    if (d.mode === 'transform' && d.handle === null) {
+      // drag inside the box moves the whole layer (PS free-transform move)
+      const rawX = Math.round(d.originX + docP.x - d.startX);
+      const rawY = Math.round(d.originY + docP.y - d.startY);
+      const asset = this.doc.assets.get(layer.imageFile ?? '');
+      const w = layer.transform.width ?? asset?.width ?? 0;
+      const h = layer.transform.height ?? asset?.height ?? 0;
+      layer.transform.x = Math.round(this.snapMove(rawX, w, 'x'));
+      layer.transform.y = Math.round(this.snapMove(rawY, h, 'y'));
+      this.doc.recompose();
+      return;
+    }
+
     if (d.mode === 'idle' && this.mode === 'transform') {
       // rotate: angle between start and current pointer around the center
       const angle = Math.atan2(docP.y - d.centerDocY, docP.x - d.centerDocX);
@@ -677,8 +715,8 @@ export class Tools {
   }
 
   /** Transform overlay: floating-selection preview + bounding box + handles.
-   *  (Not wired — the live overlay lives in main.ts drawOverlays; the
-   *  progressive-blur ramp line draws there too.) */
+   *  Wired from main.ts drawOverlays — runs in screen space (the float
+   *  preview applies the doc transform itself). */
   drawOverlay(ctx: CanvasRenderingContext2D): void {
     if (this.float) {
       ctx.save();
