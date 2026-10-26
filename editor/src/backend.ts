@@ -140,9 +140,7 @@ function devBackend(): Backend {
     },
     writeManifest: (dir, manifestJson) => post('/manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),
-    writeImages: async (dir, items) => {
-      for (const it of items) await post('/write-image', { dir, rel: it.rel, dataUrl: it.dataUrl });
-    },
+    writeImages: (dir, items) => post('/write-images', { dir, items }),
     copyImage: (dir, srcRel, dstRel) => post('/copy-image', { dir, src: srcRel, dst: dstRel }),
     saveProjectAs: async (dstDir, manifestJson, files) => post('/save-as', { dst: dstDir, json: manifestJson, files }),
     cmykProfiles: async () => {

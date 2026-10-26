@@ -101,6 +101,9 @@ let selfSaveGuardUntil = 0;
 
 async function saveAndSync(): Promise<void> {
   selfSaveGuardUntil = Date.now() + 4000;
+  // a background import write may still be flushing PNGs to disk — the
+  // manifest must not land before the files it references exist
+  if (pendingImportWrites) await pendingImportWrites;
   await doc.save();
   if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
 }
@@ -476,16 +479,22 @@ function wireActions(): ShortcutActions {
       if (!doc.manifest) return;
       const dst = await backend.pickSaveDir();
       if (!dst) return;
+      // flush first: the copy must reflect the saved state, and the disk
+      // fallback below reads the project directory
+      if (doc.dirty) await saveAndSync().catch(showError);
       const files: Record<string, string> = {};
+      const missing: string[] = [];
       for (const layer of doc.layers) {
-        if (layer.kind === 'image' && layer.imageFile) {
-          const url = doc.dataUrls.get(layer.imageFile);
-          if (url) files[layer.imageFile] = url;
+        for (const rel of [layer.kind === 'image' ? layer.imageFile : null, layer.mask?.file ?? null]) {
+          if (!rel || files[rel] !== undefined) continue;
+          const url = doc.dataUrls.get(rel);
+          if (url) files[rel] = url;
+          else missing.push(rel); // big imports keep no data URLs — pixels live on disk
         }
-        if (layer.mask) {
-          const url = doc.dataUrls.get(layer.mask.file);
-          if (url) files[layer.mask.file] = url;
-        }
+      }
+      if (missing.length && doc.dir) {
+        const onDisk = await backend.readProject(doc.dir).catch(() => null);
+        if (onDisk) for (const rel of missing) if (onDisk.files[rel]) files[rel] = onDisk.files[rel];
       }
       await backend.saveProjectAs(dst, JSON.stringify(doc.manifest, null, 2) + '\n', files);
       await openProject(dst);
@@ -1095,25 +1104,122 @@ const psbCanvasFactory = (w: number, h: number): PsbCanvas => {
 /** Offloads PSD/PSB parsing and conversion to a worker so the main thread
  *  stays responsive. Returns a promise that resolves when the worker posts
  *  its final message. */
+/** Import cancelled by the user — unwinds silently (nothing was written). */
+class ImportCancelled extends Error {}
+
+/** Raw pixels streamed from the import worker (transferred buffers). */
+interface StreamedPixels {
+  rel?: string;
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+type PsdImportResult =
+  | { type: 'flatten'; asset: { bytes: Uint8Array } }
+  | {
+      type: 'done';
+      /** project-relative path → raw pixels (the worker sends no bitmaps:
+       *  every ImageBitmap born in the worker went stale after its first
+       *  draw, so the main thread owns bitmap creation) */
+      assets: Map<string, StreamedPixels>;
+      manifest: any;
+      report: ConversionReport;
+      groupId: string;
+      anchorId: string;
+      hasAnchor: boolean;
+    };
+
+/** Runs the PSD import worker. Pixels stream in as transferred ImageData
+ *  buffers; the worker is terminated the moment the promise settles, freeing
+ *  its copy of the parsed file immediately. */
 function runPsdImportWorker(
   name: string,
   bytes: Uint8Array,
   ext: string,
   onProgress: (done: number, total: number) => void,
-): Promise<
-  | { type: 'flatten'; dataUrl: string }
-  | { type: 'done'; anchorDataUrl: string | null; manifest: any; layerAssets: any[]; report: ConversionReport }
-> {
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./worker/psd-import.worker.ts', import.meta.url), { type: 'module' });
-    worker.postMessage({ name, bytes, ext }, [bytes.buffer]);
+  onStage: (stage: string) => void,
+): { promise: Promise<PsdImportResult>; cancel: () => void } {
+  const assets = new Map<string, StreamedPixels>();
+  const worker = new Worker(new URL('./worker/psd-import.worker.ts', import.meta.url), { type: 'module' });
+  let settled = false;
+  let rejectOuter: ((e: Error) => void) | null = null;
+  const promise = new Promise<PsdImportResult>((resolve, reject) => {
+    rejectOuter = reject;
     worker.onmessage = (e: MessageEvent) => {
-      if (e.data.type === 'progress') onProgress(e.data.done, e.data.total);
-      else if (e.data.type === 'done' || e.data.type === 'flatten') resolve(e.data);
-      else if (e.data.type === 'error') reject(new Error(`"${name}" 解析失败：${e.data.message}`));
+      const d: StreamedPixels & { type: string; done?: number; total?: number; stage?: string; message?: string; manifest?: any; report?: ConversionReport; groupId?: string; anchorId?: string; hasAnchor?: boolean; bytes?: Uint8Array } = e.data;
+      if (d.type === 'progress') onProgress(d.done!, d.total!);
+      else if (d.type === 'stage') onStage(d.stage!);
+      else if (d.type === 'asset' && d.rel) assets.set(d.rel, { rel: d.rel, width: d.width, height: d.height, rgba: d.rgba });
+      else if (d.type === 'flatten') {
+        settled = true;
+        resolve({ type: 'flatten', asset: { bytes: d.bytes! } });
+      } else if (d.type === 'done') {
+        settled = true;
+        resolve({ type: 'done', assets, manifest: d.manifest, report: d.report!, groupId: d.groupId!, anchorId: d.anchorId!, hasAnchor: !!d.hasAnchor });
+      } else if (d.type === 'error') {
+        settled = true;
+        reject(new Error(`"${name}" 解析失败：${d.message}`));
+      }
     };
-    worker.onerror = (err) => reject(err);
-  });
+    worker.onerror = (err) => {
+      settled = true;
+      reject(err instanceof Error ? err : new Error(String(err)));
+    };
+    worker.postMessage({ name, bytes, ext }, [bytes.buffer]);
+  }).finally(() => worker.terminate());
+  return {
+    promise,
+    // cancel is a hard kill: the manifest is never pushed, so the document
+    // stays exactly as it was
+    cancel: () => {
+      if (settled) return;
+      settled = true;
+      worker.terminate();
+      rejectOuter?.(new ImportCancelled());
+    },
+  };
+}
+
+/** Background PNG encode + disk write of freshly imported pixels — the
+ *  document renders from the bitmaps long before this finishes, but saves
+ *  wait for it so the manifest never references files that are not on disk
+ *  yet. off-thread encode (convertToBlob), one drawImage per layer. */
+let pendingImportWrites: Promise<void> | null = null;
+
+function flushImportWrites(dir: string, entries: Array<{ rel: string; bitmap: ImageBitmap }>): Promise<void> {
+  const isDev = !(window as unknown as { __TAURI__?: unknown }).__TAURI__;
+  const run = (async (): Promise<void> => {
+    let batch: Array<{ rel: string; dataUrl: string }> = [];
+    const drainTauri = async (): Promise<void> => {
+      if (!batch.length) return;
+      await backend.writeImages(dir, batch);
+      batch = [];
+    };
+    for (const { rel, bitmap } of entries) {
+      const cv = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = cv.getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0);
+      const blob = await cv.convertToBlob({ type: 'image/png' });
+      cv.width = 0;
+      if (isDev) {
+        const res = await fetch(`/dev-api/write-image-bytes?dir=${encodeURIComponent(dir)}&rel=${encodeURIComponent(rel)}`, {
+          method: 'POST',
+          body: blob,
+        });
+        if (!res.ok) throw new Error(`${rel}: 写入失败 (${res.status})`);
+      } else {
+        const png = new Uint8Array(await blob.arrayBuffer());
+        batch.push({ rel, dataUrl: 'data:image/png;base64,' + bytesToB64(png) });
+        if (batch.length >= 32) await drainTauri();
+      }
+    }
+    await drainTauri();
+  })();
+  pendingImportWrites = run.finally(() => {
+    if (pendingImportWrites === run) pendingImportWrites = null;
+  }) as Promise<void>;
+  return pendingImportWrites;
 }
 
 /** Flatten a PSD/PSB to a single PNG layer — the huge-file choice AND the
@@ -1184,22 +1290,45 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     const buf = decodeImportBytes(bytes);
     const progress = document.createElement('div');
     progress.id = 'import-progress';
-    progress.textContent = `正在导入 ${name}…`;
+    const stageEl = document.createElement('span');
+    stageEl.textContent = '准备解析…';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = '取消';
+    progress.append(`正在导入 ${name}… `, stageEl, cancelBtn);
     document.body.append(progress);
-    let result: Awaited<ReturnType<typeof runPsdImportWorker>>;
+    const STAGES: Record<string, string> = {
+      parse: '解析图层结构…',
+      anchor: '读取合成图…',
+      convert: '转换图层…',
+      encode: '编码图片…',
+    };
+    const run = runPsdImportWorker(
+      name,
+      buf,
+      ext,
+      (done, total) => {
+        stageEl.textContent = `已编码 ${done}/${total} 张图片`;
+      },
+      (s) => {
+        stageEl.textContent = STAGES[s] ?? s;
+      },
+    );
+    cancelBtn.addEventListener('click', () => run.cancel());
+    let result: PsdImportResult;
     try {
-      result = await runPsdImportWorker(name, buf, ext, (done, total) => {
-        progress.textContent = `正在导入 ${name}… 已编码 ${done}/${total} 张图片`;
-      });
+      result = await run.promise;
+    } catch (e) {
+      if (e instanceof ImportCancelled) return; // silent: nothing was written
+      throw e;
     } finally {
       progress.remove();
     }
     if (result.type === 'flatten') {
-      await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, result.dataUrl.slice(result.dataUrl.indexOf(',') + 1), { grow: true });
+      await importOne(`${name.replace(/\.(psd|psb)$/i, '')}-拼合.png`, result.asset.bytes, { grow: true });
       return;
     }
-    const { anchorDataUrl, manifest: psdManifest, layerAssets, report } = result;
-    const assetsToLoad: Array<{ rel: string; dataUrl: string }> = [];
+    const { assets, manifest: psdManifest, report, groupId, anchorId, hasAnchor } = result;
     doc.withUndo(`导入 ${name}`, (m) => {
       // the PSD's own canvas is the frame Photoshop shows — an import into a
       // smaller document must grow the canvas, not clip the content
@@ -1208,19 +1337,9 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
         m.canvas.height = Math.max(m.canvas.height, psdManifest.canvas.height);
         report.notes.push(`画布已扩展到 ${m.canvas.width}×${m.canvas.height}（PSD 画幅）`);
       }
-      const idMap = new Map<string, string>();
-      for (const layer of psdManifest.layers) {
-        const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
-        idMap.set(layer.id, newId);
-        layer.id = newId;
-        if (layer.parentId) layer.parentId = idMap.get(layer.parentId);
-        if (layer.clipTo) layer.clipTo = idMap.get(layer.clipTo); // else dangling after remap
-        if (layer.imageFile) layer.imageFile = `images/${newId}.png`;
-        if (layer.mask) layer.mask = { ...layer.mask, file: `images/${newId}.mask.png` };
-      }
-      if (anchorDataUrl) {
-        const groupId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
-        const anchorId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
+      // the manifest arrives pre-remapped (fresh non-colliding ids, final
+      // imageFile/mask paths) — the worker needed those paths up front
+      if (hasAnchor) {
         for (const layer of psdManifest.layers) {
           if (!layer.parentId) layer.parentId = groupId; // tuck roots under the hidden group
         }
@@ -1231,32 +1350,36 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
           kind: 'image',
           imageFile: `images/${anchorId}.png`,
         });
-        assetsToLoad.push({ rel: `images/${anchorId}.png`, dataUrl: anchorDataUrl });
         report.notes.push('默认显示 PS 合成图（与 Photoshop 打开所见一致）；编辑分层请显示「PSD 图层」组并隐藏合成图');
       } else {
         m.layers.push(...psdManifest.layers);
       }
-      for (const asset of layerAssets) {
-        const layer = psdManifest.layers.find((l: { id: string }) => l.id === idMap.get(asset.id));
-        if (asset.dataUrl) {
-          const rel = layer?.imageFile ?? `images/${asset.id}.png`;
-          assetsToLoad.push({ rel, dataUrl: asset.dataUrl });
-        }
-        if (asset.maskDataUrl && layer?.mask) assetsToLoad.push({ rel: layer.mask.file, dataUrl: asset.maskDataUrl });
-      }
     });
-    // disk writes go in batches — one IPC call per image made large PSD
-    // imports minutes slower than the work itself
-    for (let i = 0; i < assetsToLoad.length; i += 32) {
-      await backend.writeImages(doc.dir!, assetsToLoad.slice(i, i + 32));
-    }
-    for (const asset of assetsToLoad) {
-      doc.dataUrls.set(asset.rel, asset.dataUrl);
-      doc.assets.set(asset.rel, await (await fetch(asset.dataUrl)).blob().then((b) => createImageBitmap(b)));
+    // bitmap creation happens HERE, from the raw streamed pixels — every
+    // ImageBitmap born inside the worker rendered blank after its first
+    // draw, but main-thread bitmaps are stable for the session
+    stageEl.textContent = '生成位图…';
+    document.body.append(progress);
+    const imported: Array<{ rel: string; bitmap: ImageBitmap }> = [];
+    try {
+      let n = 0;
+      for (const [rel, a] of assets) {
+        const bitmap = await createImageBitmap(new ImageData(a.rgba as Uint8ClampedArray<ArrayBuffer>, a.width, a.height));
+        doc.assets.set(rel, bitmap);
+        imported.push({ rel, bitmap });
+        assets.delete(rel); // the raw buffer is garbage the moment it is wrapped
+        if (++n % 32 === 0) await new Promise((r) => setTimeout(r, 0)); // keep the UI alive
+      }
+    } finally {
+      progress.remove();
     }
     doc.live.invalidateAll();
     doc.recompose();
     showReport(report);
+    // PNG files for the project dir encode in the background now — the
+    // document is already usable from the bitmaps. importOne itself waits
+    // so its caller's immediate save writes a manifest whose files exist.
+    if (doc.dir && imported.length) await flushImportWrites(doc.dir, imported);
   } else if (ext === 'svg') {
     const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : bytesToB64(bytes));
     if (!raster) throw new Error(`${name}: 不是有效的 SVG 文件`);

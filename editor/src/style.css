@@ -89,6 +89,14 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   background: var(--panel); color: var(--text); border: 1px solid var(--accent);
   padding: 8px 16px; border-radius: 4px; z-index: 999; pointer-events: none;
 }
+#import-progress {
+  position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%);
+  background: var(--panel); color: var(--text); border: 1px solid var(--accent);
+  padding: 8px 16px; border-radius: 4px; z-index: 999;
+  display: flex; align-items: center; gap: 12px;
+}
+#import-progress span { color: var(--text-dim); }
+#import-progress button { padding: 3px 12px; }
 
 #layers-panel {
   display: flex; flex-direction: column;

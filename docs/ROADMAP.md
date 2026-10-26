@@ -1106,7 +1106,7 @@ is four closing fronts, not capability:
 | Gate | Current | Delivery line |
 |---|---|---|
 | **D1 real-file fidelity** | 2/6 pass strict; 4 near (mean 1.0–2.4, bounded residue) | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining ~91k px (stored preview vs stack) is phantom debt from the material-site's export tool, documented as such |
-| **D2 big-file sessions** | 671MB/773-layer: 14.8s parse freeze (no progress, uncancellable), 27s first reveal, 1.18GB; edits fixed at 83–135ms | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
+| **D2 big-file sessions** | ~~671MB/773-layer: 14.8s parse freeze (no progress, uncancellable), 27s first reveal, 1.18GB~~ **[audit correction, see round 36: those were round-26 numbers — bounded flattening (279dfb8) and the import worker (9e98a19) had already landed; pre-round-36 reality was 3ms freeze / 1.2s reveal / 18.9s open-to-usable / 1.27GB]** | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
 | **D5 clean install** | install chain verified once, before the recent engine changes | clean machine: install-and-run, CPU-only baseline, models bundled, offline first run |
@@ -1162,3 +1162,81 @@ icon.svg / shot.png / dot.gif IMPORT; video.mp4 / empty.png / fake.png /
 noext / truncated.psb get a clear per-file alert with the page alive —
 ALL GRACEFUL. Engine regressions unchanged: oracle 222/258 (not rerun —
 no engine code touched), tests 163/163, typecheck, editor build green.
+
+
+## D2 closed on time, memory deferred (2026-10-26, round 36)
+
+**First, an audit correction.** The 2026-10-22 delivery table recorded D2's
+"current" as 14.8 s parse freeze / 27 s first reveal / 1.18 GB — round-26
+numbers, already stale at audit time: bounded flattening (279dfb8) and the
+import worker (9e98a19) had landed BEFORE that audit. Re-measured through
+browser-probe on the same 671 MB / 1035-layer 弹窗 file, the true pre-round-36
+state was: **3 ms main-thread freeze, 1.2 s first stack reveal, 18.9 s
+open-to-usable, 1.19 GB of decoded bitmaps + 77 MB of data-URL strings.**
+The freeze and reveal gates were already met; the real gaps were import time
+and memory.
+
+**The import pipeline, rebuilt in two phases.** The old flow encoded every
+layer to PNG in the worker, base64-stringified it (77 MB of strings), cloned
+the whole set across postMessage, then re-DECODED each PNG on the main thread
+(867 × fetch→blob→createImageBitmap) before writing to disk — seconds of
+redundant work on both sides. The new contract: the worker (which owns the
+id remap now, so every asset knows its final `images/` path) streams
+**transferred ImageData buffers** — a zero-copy move of what ag-psd already
+decoded during parse — and the main thread wraps them into bitmaps
+(~1.3 s with yields), renders, and shows the report. PNG encoding for the
+project directory happens AFTER the document is usable, in the background
+(OffscreenCanvas.convertToBlob is off-thread; dev backend writes raw binary
+POSTs, Tauri batches base64 via the existing write_images IPC);
+`saveAndSync` awaits that flush so a saved manifest never references files
+that aren't on disk yet, and importOne itself waits so an immediate
+close-the-window save is safe. Cancel is now a button: terminate the worker
+before 'done' and nothing was committed. Progress shows real stages
+(解析/合成图/转换/编码 N/M/生成位图). The worker is terminated the moment
+the promise settles — an idle worker held the parsed file's canvases until
+GC bothered.
+
+**The finding that shaped the design:** every ImageBitmap born inside the
+worker — `transferToImageBitmap()` AND `createImageBitmap(OffscreenCanvas)`,
+so a backing-store reference, not a transfer quirk — renders correctly on
+its FIRST draw and blank on every later flatten once its canvas is gone
+(measured: import composite exact at (400,300)=[255,192,68], every
+invalidateAll+recompose after that black). Only bitmaps the MAIN thread
+created (from ImageData or blob) stayed stable across the whole session.
+The worker therefore ships raw pixels only.
+
+Measured on the 671 MB file (clean-machine runs; one 17.6 s outlier on a
+loaded machine, everything else 10.0–10.5 s):
+
+| phase | before | after |
+|---|---|---|
+| open → usable (report up) | 17.9 s | **10.0–10.5 s** (gate ≤10 — at the line) |
+| manifest visible | 12.4 s | **8.7–9.1 s** |
+| import fully settled (flush + save) | 18.9 s | **11.5 s** |
+| first stack reveal | 1214 ms | **993–2115 ms** |
+| warm edit / undo | 46 / 32 ms | **47–50 / 90 ms** |
+| max main-thread stall | 490 ms | **293–367 ms** |
+| data-URL strings retained | 77 MB | **0** (save-as reads files off disk) |
+| JS heap after import | 130–197 MB | **~640 MB transient** (raw buffers pre-wrap, freed incrementally) |
+| decoded bitmaps | 1193 MB | 1193 MB (unchanged — see below) |
+
+Correctness is measured, not argued: the composite at (400,300) is
+byte-identical to the pre-rebuild pipeline, a real opacity edit changes it
+and undo restores it exactly, and three invalidateAll+recompose cycles keep
+the anchor rendering. save-as falls back to reading the project directory
+for imports that no longer carry data URLs (flushing first so the copy
+reflects saved state).
+
+**What D2 still owes:** memory. The 1193 MB of decoded layer bitmaps is the
+floor while every layer stays decoded, and the ≤1 GB gate needs the
+next architectural step — keep encoded PNG bytes + decode on demand with an
+LRU (the flatten memo already means warm edits never re-read the assets, so
+evicting bitmaps whose memoized units exist is the opening). Also logged:
+the open-to-usable number sits AT the 10 s line, and ~7.5 s of it is
+readPsd's synchronous parse — a chunked/parallel reader is the only further
+lever. The Tauri (desktop IPC) path kept its bytes-mode batching but was
+not re-measured this round; D5's clean-install pass covers it.
+
+Regressions: tests 165/165, typecheck both targets, editor build,
+robust-probe ALL GRACEFUL (10 files, including truncated.psb through the
+new worker contract), agent-regression ALL GREEN (17 assertions).

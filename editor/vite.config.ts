@@ -56,8 +56,19 @@ function devApi(): Plugin {
         const chunks: Buffer[] = [];
         req.on('data', (c: Buffer) => chunks.push(c));
         req.on('end', () => {
-          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
           try {
+            if (req.url?.startsWith('/write-image-bytes')) {
+              // binary body (no JSON, no base64) — the PSD import worker
+              // streams each layer PNG here as it encodes it
+              const dir = new URL(req.url, 'http://x').searchParams.get('dir');
+              const rel = new URL(req.url, 'http://x').searchParams.get('rel');
+              if (!dir || !rel) return send(400, { error: 'dir and rel required' });
+              const abs = resolve(repo, dir, rel);
+              mkdirSync(dirname(abs), { recursive: true });
+              writeFileSync(abs, Buffer.concat(chunks));
+              return send(200, { ok: true });
+            }
+            const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
             if (req.url?.startsWith('/project')) {
               const dir = new URL(req.url, 'http://x').searchParams.get('dir');
               if (!dir) return send(400, { error: 'dir required' });
@@ -90,6 +101,16 @@ function devApi(): Plugin {
               const abs = resolve(repo, body.dir, body.rel);
               mkdirSync(dirname(abs), { recursive: true });
               writeFileSync(abs, Buffer.from(String(body.dataUrl).split(',')[1], 'base64'));
+              return send(200, { ok: true });
+            }
+            if (req.url === '/write-images') {
+              // batched variant of /write-image — big imports pay one request
+              // per batch instead of one per layer PNG
+              for (const it of body.items as Array<{ rel: string; dataUrl: string }>) {
+                const abs = resolve(repo, body.dir, it.rel);
+                mkdirSync(dirname(abs), { recursive: true });
+                writeFileSync(abs, Buffer.from(String(it.dataUrl).split(',')[1], 'base64'));
+              }
               return send(200, { ok: true });
             }
             if (req.url?.startsWith('/manifest-stat')) {

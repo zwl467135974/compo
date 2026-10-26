@@ -653,7 +653,10 @@ export async function convertPsd(
   raw?: Uint8Array,
 ): Promise<{
   manifest: Manifest;
-  layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }>;
+  /** `dataUrl`/`maskDataUrl` carry the final PNG (Node path); the editor
+   *  worker swaps them for `pngKey`/`maskKey` — ids into its streamed asset
+   *  messages (PNG bytes + transferred ImageBitmap). */
+  layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string; pngKey?: string; maskKey?: string }>;
   report: ConversionReport;
 }> {
   const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
