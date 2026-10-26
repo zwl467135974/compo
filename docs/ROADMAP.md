@@ -1360,3 +1360,26 @@ bounded ≤32/255.
 Regressions: gates byte-identical to the round-37 ledger after the
 reverts, oracle baseline 222/258 (engine unchanged at the end of the
 round), tests 165/165, typecheck both targets.
+
+
+## UI usability audit — the first human-perspective pass (2026-10-26, round 39)
+
+The user's verdict after installing ("features exist, none usable through
+the UI") exposed a structural gap: every gate so far was program-side.
+Round 39 drove the real interface like an artist (real clicks, real keys,
+1280×720) across document/layers/paint/transform/text/adjustments/save/
+export, judging each step on: does the flow complete, do shortcuts work,
+is there a clickable NEXT step on screen, is it PS-consistent. Full report:
+docs/ui-audit-2026-10-26.md. Headlines: the engine and the keymap are
+sound (the shortcut battery is all green and PS-habitual), but three
+blockers wreck real use — (1) the app overflows 1280×720 by 174px
+vertically and 65px horizontally, making the page scrollable, and one
+accidental scroll pushes the menu bar and the whole file-button row
+off-screen with no feedback; (2) the text tool's textarea swallow-blocks
+every global shortcut while it lives, with no visible commit/cancel
+button; (3) Ctrl+T silently does nothing on painted layers (no transform
+field → early return). Plus P1s: the text placeholder promises "Enter
+提交" while the code only accepts Ctrl+Enter; adjustment layers create
+without opening their editor; new documents start with zero layers and no
+guidance; machine-id names leak into the UI; saves have no visible
+feedback. Fixes are small and scheduled P0-first.
