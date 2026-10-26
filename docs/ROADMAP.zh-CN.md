@@ -1110,3 +1110,20 @@ P1：滚轮缩放反向、改名输入框被面板重渲染无声销毁、魔棒
 激活态、dev 另存为静默无效、prompt() 弹窗与 alert() 同债。完整清单+
 通过项+方法学：docs/ui-issues-2026-10-26.md。修复按清单逐个进行、
 修一个在真实界面验一个。
+
+## 按清单修复 — 两个 P0 清零、五个 P1 清零（2026-10-26，第 42 轮）
+
+对照 docs/ui-issues-2026-10-26.md 修一个验一个。P0-1：变换模式中
+Ctrl+Z 现在只撤当前变换步（新增 Tools.undoTransformStep 恢复
+drag/multi/distort 的入口快照；shortcuts 拦截并 stopImmediatePropagation）
+— 复验：拖到 606 → Ctrl+Z → 回 512，图层健在，全局历史未动，仍在变换
+模式。P0-2：图章状态机重写——Alt+点即采样；下一次拖拽立即锚定偏移并
+落墨（旧实现的"锚定点击"会吃掉第一笔）；无源时普通点击不再静默重采样，
+状态栏提示"先 Alt+点击 设置采样源"；采样中画 PS 式十字标
+（clone.samplingAt → drawOverlays）。复验：Alt+点后首笔即画；无源点击
+出提示。P1 修复并复验：滚轮向上=放大（1.0→1.27）、面板重渲染先提交
+改名（layers-panel commitRename on render）、合并向下被拒时状态栏说明
+原因、液化新增 Shift+W、蒙版按钮加激活态、dev 另存为明确提示不支持。
+清单仍开放：#5（魔棒天空顶部死区—待查采样器）与 #10（prompt() 弹窗债，
+设计决策）。回归：tests 163、双目标 typecheck、editor build、
+robust-probe ALL GRACEFUL、agent-regression ALL GREEN。

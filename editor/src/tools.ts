@@ -818,6 +818,43 @@ export class Tools {
     return this.mode === 'transform';
   }
 
+  /** Ctrl+Z during transform mode: revert the current step (live drag /
+   *  multi / distort) to its entry snapshot and stay in transform mode.
+   *  With no step in flight there is nothing of the transform to undo —
+   *  the global stack must not be touched (it holds unrelated history). */
+  undoTransformStep(): void {
+    if (this.distort) {
+      const before = this.distort.before;
+      this.distort = null;
+      this.doc.manifest = JSON.parse(before);
+      const active = this.doc.layers.find((l) => l.id === this.doc.activeLayerId);
+      if (active) active.visible = true;
+      this.doc.recompose();
+      return;
+    }
+    if (this.multiDrag) {
+      const before = this.multiDrag.before;
+      this.multiDrag = null;
+      this.multiDragKind = null;
+      this.multiStart = null;
+      this.doc.manifest = JSON.parse(before);
+      this.doc.recompose();
+      return;
+    }
+    if (this.drag) {
+      const before = this.drag.before;
+      this.drag = null;
+      this.doc.manifest = JSON.parse(before);
+      this.doc.recompose();
+      return;
+    }
+    if (this.multi) {
+      // entered multi-transform but hasn't dragged: reset the union box
+      this.doc.manifest = JSON.parse(this.multi.before);
+      this.doc.recompose();
+    }
+  }
+
   /** Bakes the distortion: pixels (and a painted mask) resample through the
    *  corner shape, leaving an ordinary axis-aligned layer over the shape's
    *  whole-pixel bounds — Compositor's DistortWarp commit semantics. Undo

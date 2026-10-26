@@ -134,6 +134,9 @@ export class DocumentModel {
 
   lastLabel = '';
 
+  /** Optional status-bar hook for non-fatal refusals (merge-down etc.) */
+  onStatusHint: ((text: string) => void) | null = null;
+
   constructor(
     private readonly backend: Backend,
     private readonly onChange: () => void,
@@ -1414,7 +1417,11 @@ export class DocumentModel {
     const idx = this.layers.findIndex((l) => l.id === active.id);
     if (idx < 1) return;
     const below = this.layers[idx - 1];
-    if (below.kind !== 'image' || below.isGroup) return;
+    if (below.kind !== 'image' || below.isGroup) {
+      // silent refusals read as a broken shortcut — say why nothing happened
+      this.onStatusHint?.(`无法向下合并：“${below.name}”不是普通图像图层`);
+      return;
+    }
     const { compose } = await import('../../src/compose.js');
     const sub = {
       ...this.manifest,

@@ -107,6 +107,9 @@ export class LayersPanel {
   }
 
   render(): void {
+    // a rebuild would orphan the open rename editor — commit it first so
+    // the user's typing lands instead of vanishing
+    this.commitRename();
     const active = this.doc.activeLayer();
     this.list.replaceChildren();
     this.updateThumb();
@@ -309,21 +312,16 @@ export class LayersPanel {
   private startRename(name: HTMLElement, id: string): void {
     const layer = this.doc.layers.find((l) => l.id === id);
     if (!layer) return;
+    // a re-render (any doc change) must not silently destroy an open editor:
+    // commit the pending value first — this also makes the blur commit the
+    // single commit path
+    this.commitRename();
     const input = document.createElement('input');
     input.value = layer.name ?? layer.id;
     name.replaceChildren(input);
     input.focus();
     input.select();
-    const commit = (): void => {
-      const value = input.value.trim();
-      if (value && value !== layer.name) {
-        this.doc.withUndo('重命名图层', (m) => {
-          m.layers.find((l) => l.id === id)!.name = value;
-        });
-      } else {
-        this.doc.notify();
-      }
-    };
+    this.openRename = { input, id };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Enter') input.blur();
@@ -332,6 +330,24 @@ export class LayersPanel {
         input.blur();
       }
     });
-    input.addEventListener('blur', commit, { once: true });
+    input.addEventListener('blur', () => this.commitRename(), { once: true });
   }
+
+  /** Commits the open rename editor, if any (blur and pre-render hook). */
+  private commitRename(): void {
+    const open = this.openRename;
+    if (!open) return;
+    this.openRename = null;
+    const layer = this.doc.layers.find((l) => l.id === open.id);
+    const value = open.input.value.trim();
+    if (layer && value && value !== layer.name) {
+      this.doc.withUndo('重命名图层', (m) => {
+        m.layers.find((l) => l.id === open.id)!.name = value;
+      });
+    } else {
+      this.doc.notify();
+    }
+  }
+
+  private openRename: { input: HTMLInputElement; id: string } | null = null;
 }

@@ -269,8 +269,9 @@ function wireCanvas(): void {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         cloneTools.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
-        viewport.draw();
       }
+      // always redraw: the sampling crosshair follows the pointer
+      viewport.draw();
       return;
     }
     const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'eyedropper', 'hand', 'zoom', 'crop'];
@@ -308,7 +309,8 @@ function wireCanvas(): void {
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = Math.pow(0.998, -e.deltaY);
+    // wheel UP (negative deltaY) zooms IN — the PS/mainstream convention
+    const factor = Math.pow(0.998, e.deltaY);
     viewport.zoomAt(factor, e.offsetX, e.offsetY);
     renderChrome();
   }, { passive: false });
@@ -479,6 +481,20 @@ function drawOverlays(): void {
       }
     }
 
+    // clone-stamp sampling crosshair (PS shows the source point while picking)
+    if (cloneTools?.samplingAt && W && H) {
+      const c = viewport.toScreen(cloneTools.samplingAt.x, cloneTools.samplingAt.y);
+      ctx.strokeStyle = '#1473e6';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(c.x - 9, c.y); ctx.lineTo(c.x + 9, c.y);
+      ctx.moveTo(c.x, c.y - 9); ctx.lineTo(c.x, c.y + 9);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // transform-mode box + handles (float preview / multi union / distort
     // corners / single-layer boundary all draw from Tools.drawOverlay)
     tools?.drawOverlay(ctx);
@@ -509,7 +525,12 @@ function wireActions(): ShortcutActions {
     saveAs: async () => {
       if (!doc.manifest) return;
       const dst = await backend.pickSaveDir();
-      if (!dst) return;
+      if (!dst) {
+        // dev/browser backend has no directory picker — say so instead of
+        // silently doing nothing
+        status.tool.textContent = '此环境不支持另存为（桌面版可用）';
+        return;
+      }
       // flush first: the copy must reflect the saved state, and the disk
       // fallback below reads the project directory
       if (doc.dirty) await saveAndSync().catch(showError);
@@ -2398,6 +2419,7 @@ async function boot(): Promise<void> {
       toggleMaskTarget: () => {
         paint.paintTarget = paint.paintTarget === 'mask' ? 'pixels' : 'mask';
         setToolUI(paint.tool);
+        document.getElementById('btn-mask-paint')?.classList.toggle('active', paint.paintTarget === 'mask');
         status.tool.textContent = paint.paintTarget === 'mask' ? '蒙版绘制' : '像素绘制';
       },
       isMaskTarget: () => paint.paintTarget === 'mask',
@@ -2451,6 +2473,8 @@ async function boot(): Promise<void> {
 
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
+  cloneTools.onHint = (text) => { status.tool.textContent = text; };
+  doc.onStatusHint = (text) => { status.tool.textContent = text; };
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
   rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
   palette = new CommandPalette(() => paletteCommands());
@@ -2532,6 +2556,7 @@ async function boot(): Promise<void> {
         case 'toolClone': return (actionsRef!.setPixelTool('clone'), true);
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
         case 'toolSpotHeal': return (actionsRef!.setPixelTool('spot-heal'), true);
+        case 'toolWarp': return (actionsRef!.setPixelTool('warp'), true);
         case 'colorsDefault': return (actionsRef!.defaultColors(), true);
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);

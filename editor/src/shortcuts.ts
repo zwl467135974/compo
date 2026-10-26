@@ -113,6 +113,15 @@ export function wireShortcuts(
     if (tools.transforming) {
       if (e.key === 'Enter') { e.preventDefault(); actions.commitTransform(); return; }
       if (e.key === 'Escape') { e.preventDefault(); actions.cancelTransform(); return; }
+      // Ctrl+Z inside transform mode reverts the transform step (PS), never
+      // the global history — the global undo would delete layers the user
+      // only meant to back out of a drag
+      if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        tools.undoTransformStep();
+        return;
+      }
     } else {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();

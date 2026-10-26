@@ -1452,3 +1452,27 @@ state, dev saveAs silently no-ops, and the prompt()-based dialogs are
 the same debt family as alert(). Full list + pass list + methodology:
 docs/ui-issues-2026-10-26.md. Fixes proceed one at a time, each verified
 in the live UI against this list.
+
+## Issue-list fixes — both P0s down, five P1s down (2026-10-26, round 42)
+
+Fix-one-verify-one against docs/ui-issues-2026-10-26.md. P0-1: Ctrl+Z in
+transform mode now reverts only the transform step (new
+Tools.undoTransformStep restores the drag/multi/distort entry snapshot;
+shortcuts intercepts with stopImmediatePropagation) — verified: drag to
+606 → Ctrl+Z → back to 512, layer alive, global history untouched, still
+in transform mode. P0-2: the clone stamp state machine was rewritten —
+Alt+click samples; the NEXT drag anchors the offset and paints
+immediately (the old anchor-click ate the first stroke); a plain click
+without a source no longer silently re-samples but shows "先 Alt+点击
+设置采样源" in the status bar; sampling mode draws a PS-style crosshair
+(clone.samplingAt → drawOverlays). Verified: first drag after Alt+click
+paints; hint appears on source-less clicks. P1s fixed and verified:
+wheel-up now zooms in (1.0→1.27), panel re-render commits an open rename
+instead of destroying it (layers-panel commitRename on render), merge-down
+refusals explain themselves in the status bar, liquify gains Shift+W,
+the mask-mode button gets an active state, dev saveAs says it is
+unsupported instead of silent. Still open from the list: #5 (magic-wand
+dead zone at the sky top — needs sampler investigation) and #10
+(prompt()-dialog debt, a design decision). Regression: tests 163,
+typecheck both targets, editor build, robust-probe ALL GRACEFUL,
+agent-regression ALL GREEN.

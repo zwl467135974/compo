@@ -51,6 +51,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolClone', label: '工具：仿制图章', key: 's' },
   { id: 'toolHeal', label: '工具：修复画笔', key: 'j' },
   { id: 'toolSpotHeal', label: '工具：斑点修复（内容识别）', key: 'shift+j' },
+  { id: 'toolWarp', label: '工具：液化（向前变形）', key: 'shift+w' },
   { id: 'toolRotateView', label: '工具：旋转视图', key: 'r' },
   { id: 'groupLayers', label: '成组', key: 'ctrl+g' },
   { id: 'ungroupLayers', label: '解组', key: 'ctrl+shift+g' },

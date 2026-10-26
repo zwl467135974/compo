@@ -77,14 +77,24 @@ export class CloneTools {
       this.addSpotDab(local.x, local.y, local.scale, 1, { x: docX, y: docY }, 1);
       return true;
     }
-    if (altKey || !this.offset) {
-      this.offset = null; // sampling mode until next stroke
+    if (altKey) {
+      // PS: Alt+click picks the sampling source; the NEXT drag paints
+      // immediately with the offset it implies
+      this.offset = null;
       this.sampleAt = { x: docX, y: docY };
       return true; // consumed: sampling
     }
     if (this.sampleAt) {
+      // the drag right after sampling anchors the offset AND paints — a
+      // separate "anchor click" would eat the first stroke (the old
+      // behavior read as a broken tool)
       this.offset = { dx: this.sampleAt.x - docX, dy: this.sampleAt.y - docY };
       this.sampleAt = null;
+    }
+    if (!this.offset) {
+      // no source yet: a plain click must NOT silently re-enter sampling —
+      // tell the user what's missing instead
+      this.onHint?.('仿制图章：先 Alt+点击 设置采样源');
       return true;
     }
     this.active = { layerId, display: new Map(), before: new Map(), touched: new Set() };
@@ -93,7 +103,15 @@ export class CloneTools {
     return true;
   }
 
+  /** Sampling-mode indicator source (crosshair position in doc coords). */
+  get samplingAt(): { x: number; y: number } | null {
+    return this.sampleAt;
+  }
+
   private sampleAt: { x: number; y: number } | null = null;
+
+  /** Transient hint line for the status bar (sampling instructions). */
+  onHint: ((text: string) => void) | null = null;
 
   private addSpotDab(lx: number, ly: number, scale: number, pressure: number, doc?: { x: number; y: number }, docScale = 1): void {
     if (!this.spot) return;
