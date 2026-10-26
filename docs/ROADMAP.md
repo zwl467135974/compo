@@ -1431,3 +1431,24 @@ and canvas pixel diffs were the ground truth. Regressions: tests 163,
 typecheck both targets, editor build, robust-probe ALL GRACEFUL,
 agent-regression ALL GREEN. P1-9 (tool-label discoverability) remains
 open as a design decision.
+
+## Full-feature UI walkthrough — issue list, record-only (2026-10-26, round 41)
+
+Every UI feature was driven through a real retouching task chain (open →
+adjust → select → retouch → mask → text → manage layers → liquify →
+select-subject → export → save), recording problems without fixing. The
+chain largely WORKS — adjustments, masks, text, selections, crop,
+liquify, select-subject, layer management, export all pass live. Two P0s
+surfaced: Ctrl+Z inside transform mode walks the GLOBAL undo stack (an
+undo meant for a drag step deleted the layer underneath — shortcuts.ts
+transform branch only intercepts Enter/Esc), and the clone stamp's state
+machine silently re-samples on a plain click whenever its offset is null
+(clone.ts:80), eating a user action with no indicator — unpredictable at
+the exact moment a retoucher reaches for it. P1s: wheel zoom inverted,
+rename input destroyed mid-edit by a panel re-render, magic wand no
+selection at the sky top (works mid-canvas), merge-down silent on
+invalid pairs, liquify lacks a shortcut, mask-mode button has no active
+state, dev saveAs silently no-ops, and the prompt()-based dialogs are
+the same debt family as alert(). Full list + pass list + methodology:
+docs/ui-issues-2026-10-26.md. Fixes proceed one at a time, each verified
+in the live UI against this list.
