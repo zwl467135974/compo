@@ -755,6 +755,25 @@ export class TreeRenderer {
   renderTo(actx: Ctx2D): void {
     renderSubtree(actx, this.fx, null, 1);
   }
+
+  /** Bytes held by the flatten cache — the floor the asset LRU can evict
+   *  down to (a memoized layer re-renders without its source bitmap). */
+  memoBytes(): number {
+    let bytes = 0;
+    for (const unit of this.fx.memo.values()) {
+      if (!unit) continue;
+      bytes += unit.body.w * unit.body.h * 4;
+      for (const u of unit.under) bytes += unit.body.w * unit.body.h * 4;
+    }
+    return bytes;
+  }
+
+  /** Layer ids whose flatten units are cached. */
+  memoizedIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const [id, unit] of this.fx.memo) if (unit) ids.add(id);
+    return ids;
+  }
 }
 
 /** Composites the manifest onto a fresh canvas. Sync — both targets are sync.

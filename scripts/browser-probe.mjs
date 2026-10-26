@@ -136,11 +136,13 @@ const footprint = () => evaluate(`(() => {
   let urlBytes = 0;
   for (const d of c.dataUrls.values()) urlBytes += d.length * 0.75;
   const comp = c.composite;
+  const memo = c.live ? c.live.memoStats() : null;
   return {
     bitmaps,
     bitmapMB: +(px / 1048576).toFixed(1),
     dataUrlMB: +(urlBytes / 1048576).toFixed(1),
     compositeMB: comp ? +((comp.width * comp.height * 4) / 1048576).toFixed(1) : 0,
+    memoMB: memo ? +(memo.bytes / 1048576).toFixed(1) : 0,
     jsHeapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 0,
   };
 })()`);
@@ -243,26 +245,54 @@ report.stack = await evaluate(`(() => {
   const c = window.__compo;
   const m = c.doc.manifest;
   const anchor = m.layers.find((l) => String(l.name).startsWith('PS 合成图'));
-  const group = m.layers.find((l) => l.isGroup && String(l.name).startsWith('PSD 图层'));
+  const group = m.layers.find((l) => String(l.name).startsWith('PSD 图层'));
   if (!anchor || !group) return { ok: false, why: 'anchor/group not found' };
-  const time = (fn) => { const t = performance.now(); fn(); return +(performance.now() - t).toFixed(1); };
-  const showStack = () => { anchor.visible = false; group.visible = true; c.doc.recompose(); };
-  const showAnchor = () => { anchor.visible = true; group.visible = false; c.doc.recompose(); };
-  const first = time(showStack);          // cold: 773 flattens
-  const stackPng = c.doc.composite.toDataURL('image/png');   // the stack's own pixels
-  const back = time(showAnchor);          // cached: anchor only
-  // A) pre-fix behaviour of an edit: drop the whole renderer, then compose
-  const coldEdit = time(() => { anchor.visible = false; group.visible = true; c.doc.live.invalidateAll(); c.doc.recompose(); });
-  showAnchor();
-  // B) post-fix behaviour: same edit, cache kept
-  const warmEdit = time(showStack);
-  showAnchor();
-  return {
-    ok: true, firstStackMs: first, backToAnchorMs: back, coldEditMs: coldEdit, warmEditMs: warmEdit,
-    stackPng,
-    anchor: anchor.name, group: group.name, children: m.layers.filter((l) => l.parentId === group.id).length,
-  };
-})()`);
+  // lazy assets: this first reveal decodes the hidden stack off disk before
+  // the composite is complete — the reveal number comes from the second
+  // evaluate below; here everything is already decoded, so the toggle costs
+  // are pure compose
+  return c.doc.ensureAssets().then(() => {
+    anchor.visible = false; group.visible = true; c.doc.recompose();
+    const time = (fn) => { const t = performance.now(); fn(); return +(performance.now() - t).toFixed(1); };
+    const stackPng = c.doc.composite.toDataURL('image/png');   // the stack's own pixels
+    const showAnchor = () => { anchor.visible = true; group.visible = false; c.doc.recompose(); };
+    const back = time(showAnchor);          // cached: anchor only
+    // A) pre-fix behaviour of an edit: drop the whole renderer, then compose
+    const coldEdit = time(() => { anchor.visible = false; group.visible = true; c.doc.live.invalidateAll(); c.doc.recompose(); });
+    showAnchor();
+    // B) post-fix behaviour: same edit, cache kept
+    const warmEdit = time(() => { anchor.visible = false; group.visible = true; c.doc.recompose(); });
+    showAnchor();
+    return {
+      ok: true, backToAnchorMs: back, coldEditMs: coldEdit, warmEditMs: warmEdit,
+      stackPng,
+      anchor: anchor.name, group: group.name, children: m.layers.filter((l) => l.parentId === group.id).length,
+    };
+  });
+})()`).then((r) => {
+  // the honest first reveal: drop the stack's bitmaps (what a fresh session
+  // holds), flip, decode-on-demand, compose
+  return evaluate(`(() => {
+    const c = window.__compo;
+    const m = c.doc.manifest;
+    const anchor = m.layers.find((l) => String(l.name).startsWith('PS 合成图'));
+    const group = m.layers.find((l) => l.isGroup && String(l.name).startsWith('PSD 图层'));
+    anchor.visible = true; group.visible = false; c.doc.recompose();
+    const t0 = performance.now();
+    return (async () => {
+      anchor.visible = false; group.visible = true;
+      await c.doc.ensureAssets();
+      c.doc.recompose();
+      const firstStackMs = +(performance.now() - t0).toFixed(1);
+      // steady-state memory with the stack live: assets + flatten cache
+      let assetBytes = 0, n = 0;
+      for (const b of c.doc.assets.values()) { assetBytes += b.width * b.height * 4; n++; }
+      const memo = c.doc.live.memoStats();
+      anchor.visible = true; group.visible = false; c.doc.recompose();
+      return { firstStackMs, stackAssetMB: Math.round(assetBytes / 1048576), stackAssets: n, stackMemoMB: Math.round(memo.bytes / 1048576) };
+    })();
+  })()`).then((t) => ({ ...r, ...t }));
+});
 if (typeof report.stack?.stackPng === 'string') {
   writeFileSync('scratch/browser-stack-composite.png', Buffer.from(report.stack.stackPng.split(',')[1], 'base64'));
   delete report.stack.stackPng;

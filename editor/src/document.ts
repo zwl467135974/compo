@@ -169,18 +169,15 @@ export class DocumentModel {
     this.painted.clear();
     this.selectedIds.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
-      this.dataUrls.set(rel, dataUrl);
       const container = await deepContainerOf(rel, () => dataUrlBytes(dataUrl));
-      if (container) {
-        // deep layer: float plane + dithered 8-bit view for the tools
-        const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), container);
-        this.deepAssets.set(rel, asset);
-        const dithered = ditherQuantize(premultiply(asset.rgba), asset.width, asset.height);
-        this.deepBases.set(rel, dithered);
-        this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
-        continue;
-      }
-      this.assets.set(rel, await loadBitmap(dataUrl));
+      if (!container) continue; // 8-bit pixels stay on disk; ensureAssets() decodes the visible set
+      // deep layer: float plane + dithered 8-bit view for the tools
+      this.dataUrls.set(rel, dataUrl);
+      const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), container);
+      this.deepAssets.set(rel, asset);
+      const dithered = ditherQuantize(premultiply(asset.rgba), asset.width, asset.height);
+      this.deepBases.set(rel, dithered);
+      this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
     }
     this.activeLayerId = manifest.layers.at(-1)?.id ?? null;
     this.past = [];
@@ -188,7 +185,214 @@ export class DocumentModel {
     this.dirty = false;
     this.acc = null;
     this.live.invalidateAll();
+    // 8-bit pixels stay on disk: the lazy asset cache decodes what the
+    // visible stack actually reads (deep assets keep their eager path —
+    // their float planes have no on-demand equivalent)
+    await this.ensureAssets();
     this.recompose();
+  }
+
+  // ---- lazy asset cache ----------------------------------------------------
+
+  /** set while imported pixels are still being written to the project dir —
+   *  saves and asset reads await it, so a manifest never references missing
+   *  files and on-demand decodes never race the writer */
+  pendingAssetWrites: Promise<unknown> | null = null;
+
+  /** rel → last-use stamp; the eviction order. Assets only live here when
+   *  something actually rendered them — the floor for a 1035-layer document
+   *  whose visible stack is 32 layers is those 32 bitmaps, not all 867. */
+  private assetLru = new Map<string, number>();
+  private lruClock = 0;
+  private assetFetches = new Map<string, Promise<void>>();
+  /** rels whose decode failed — retried on every recompose they would only
+   *  spin the progressive loop forever */
+  private failedAssets = new Set<string>();
+  /** decoded-bitmap ceiling; above it the LRU drops what the current render
+   *  does not need (the flatten memo re-renders those layers without their
+   *  sources, so eviction costs nothing until the layer is edited) */
+  private static ASSET_BUDGET = 768 * 1024 * 1024;
+
+  /** Registers a decoded asset with a fresh LRU stamp. */
+  installAsset(rel: string, img: DrawableImage): void {
+    this.assets.set(rel, img);
+    this.assetLru.set(rel, ++this.lruClock);
+  }
+
+  /** Rels the next render of the current manifest may read: every rendered
+   *  layer's pixels/mask/pattern tile, plus clip bases and live-mask sources
+   *  (flattened regardless of their own visibility), plus whatever the
+   *  active selection's tools may touch. Painted layers resolve through the
+   *  live paint view, not the raw files. */
+  neededRels(): Set<string> {
+    const rels = new Set<string>();
+    if (!this.manifest) return rels;
+    const byId = new Map(this.layers.map((l) => [l.id, l]));
+    const rendered = (l: Layer): boolean => {
+      if (l.visible === false) return false;
+      const parent = l.parentId ? byId.get(l.parentId) : undefined;
+      return parent ? rendered(parent) : true;
+    };
+    const addPixels = (l: Layer | undefined, depth: number): void => {
+      if (depth > 64 || !l) return;
+      if (this.painted.has(l.id) || this.paintedMasks.has(l.id)) return;
+      if (l.kind === 'image' && l.imageFile) rels.add(l.imageFile);
+      if (l.mask?.enabled) rels.add(l.mask.file);
+      const pattern = l.effects?.patternOverlay;
+      if (pattern && pattern.enabled !== false && pattern.patternFile) rels.add(pattern.patternFile);
+      // dependency closure: clip bases and live-mask sources are flattened
+      // through their own pixels even when they are hidden themselves
+      if (l.clipTo) addPixels(byId.get(l.clipTo), depth + 1);
+      if (l.maskSourceId) addPixels(byId.get(l.maskSourceId), depth + 1);
+    };
+    for (const l of this.layers) {
+      if (rendered(l)) addPixels(l, 0);
+    }
+    for (const id of this.selectionIds()) addPixels(byId.get(id)!, 0);
+    return rels;
+  }
+
+  /** Decodes every missing needed asset off the project dir (bounded
+   *  parallelism; a rel that fails is logged once and not retried).
+   *  Returns how many bitmaps were added. `all` covers every referenced
+   *  file regardless of visibility (export-style consumers). */
+  async ensureAssets(all = false): Promise<number> {
+    if (!this.dir) return 0;
+    // an in-flight import write owns the disk — read only complete files
+    if (this.pendingAssetWrites) {
+      try {
+        await this.pendingAssetWrites;
+      } catch {
+        /* the import flow surfaces the write error itself */
+      }
+    }
+    const wanted = all
+      ? new Set(this.layers.flatMap((l) => {
+          const out: string[] = [];
+          if (l.kind === 'image' && l.imageFile) out.push(l.imageFile);
+          if (l.mask) out.push(l.mask.file);
+          const pattern = l.effects?.patternOverlay;
+          if (pattern?.patternFile) out.push(pattern.patternFile);
+          return out;
+        }))
+      : this.neededRels();
+    const queue = [...wanted].filter((rel) => !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.failedAssets.has(rel));
+    let decoded = 0;
+    const lane = async (): Promise<void> => {
+      for (;;) {
+        const rel = queue.shift();
+        if (!rel) return;
+        let p = this.assetFetches.get(rel);
+        if (!p) {
+          p = (async () => {
+            const bytes = await this.backend.readProjectImage(this.dir!, rel);
+            const bitmap = await createImageBitmap(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }));
+            this.installAsset(rel, bitmap);
+            decoded++;
+          })()
+            .catch((e) => {
+              console.warn(`资产 ${rel} 解码失败：`, e);
+              this.failedAssets.add(rel);
+            })
+            .finally(() => this.assetFetches.delete(rel));
+          this.assetFetches.set(rel, p);
+        }
+        await p;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, Math.max(1, queue.length)) }, lane));
+    return decoded;
+  }
+
+  /** Drops least-recently-rendered assets that the current render does not
+   *  read, until the decoded set fits the budget. Needed rels are never
+   *  evicted — an over-budget visible stack is the honest floor, not a
+   *  thrash source. */
+  private evictOverBudget(): void {
+    let total = 0;
+    for (const a of this.assets.values()) total += a.width * a.height * 4;
+    if (total <= DocumentModel.ASSET_BUDGET) return;
+    const keep = this.neededRels();
+    const order = [...this.assetLru.entries()].sort((a, b) => a[1] - b[1]);
+    for (const [rel] of order) {
+      if (total <= DocumentModel.ASSET_BUDGET) break;
+      const a = this.assets.get(rel);
+      if (!a || keep.has(rel) || this.deepAssets.has(rel)) continue;
+      total -= a.width * a.height * 4;
+      this.assets.delete(rel);
+      this.assetLru.delete(rel);
+    }
+  }
+
+  // ---- panel thumbnails ----------------------------------------------------
+
+  /** ≤34px decodes for the layers panel — the full-res asset is exactly what
+   *  the lazy cache keeps OFF memory, so thumbnails decode straight to
+   *  thumbnail size and never enter doc.assets. */
+  private thumbCache = new Map<string, DrawableImage>();
+  private thumbQueue: string[] = [];
+  private thumbLanes = 0;
+  private thumbAttempts = new Map<string, number>();
+  /** thumbnails that gave up — SEPARATE from failedAssets: a thumb read
+   *  racing an import's disk writes must never block the layer's real
+   *  decode (which failedAssets would, permanently) */
+  private failedThumbs = new Set<string>();
+
+  thumbFor(rel: string): DrawableImage | null {
+    return this.thumbCache.get(rel) ?? null;
+  }
+
+  /** whether thumbnail decodes are queued or running (the panel refreshes
+   *  only while this is true — otherwise a permanently-missing thumb would
+   *  rebuild the list forever) */
+  thumbsInFlight(): boolean {
+    return this.thumbQueue.length > 0 || this.thumbLanes > 0;
+  }
+
+  /** Queues a thumbnail decode; resolved thumbs land in the cache for the
+   *  next panel rebuild. */
+  warmThumb(rel: string): void {
+    if (!this.dir || this.thumbCache.has(rel) || this.failedThumbs.has(rel) || this.thumbQueue.includes(rel)) return;
+    this.thumbQueue.push(rel);
+    if (this.thumbLanes < 4) void this.drainThumbs();
+  }
+
+  private async drainThumbs(): Promise<void> {
+    const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+    this.thumbLanes++;
+    try {
+      for (;;) {
+        const rel = this.thumbQueue.shift();
+        if (!rel) return;
+        try {
+          if (this.pendingAssetWrites) {
+            // the panel renders before an import's flush has registered or
+            // finished — read only complete files, and let anything that
+            // raced the writer retry once it settles
+            try { await this.pendingAssetWrites; } catch { /* import surfaces it */ }
+            this.failedThumbs.clear();
+            this.thumbAttempts.delete(rel);
+          }
+          const bytes = await this.backend.readProjectImage(this.dir!, rel);
+          const bmp = await createImageBitmap(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }), { resizeHeight: 34, resizeQuality: 'low' });
+          this.thumbCache.set(rel, bmp);
+        } catch {
+          // the first panel render beats the flush's registration, so an
+          // absent file here usually means "not written YET" — back off and
+          // retry instead of hammering the server (or giving up for good)
+          const tries = (this.thumbAttempts.get(rel) ?? 0) + 1;
+          this.thumbAttempts.set(rel, tries);
+          if (this.pendingAssetWrites || tries < 3) {
+            this.thumbQueue.push(rel);
+            if (!this.pendingAssetWrites) await sleep(800);
+          } else {
+            this.failedThumbs.add(rel);
+          }
+        }
+      }
+    } finally {
+      this.thumbLanes--;
+    }
   }
 
   get layers(): Layer[] {
@@ -414,6 +618,14 @@ export class DocumentModel {
     let p = this.painted.get(layerId);
     if (p) return p.store;
     const bitmap = this.assets.get(layer.imageFile);
+    if (!bitmap && this.dir && !this.failedAssets.has(layer.imageFile)) {
+      // cold layer: its pixels are on disk but not decoded yet. Seeding an
+      // empty store here would let a stroke commit over the layer's real
+      // content — decode in the background and refuse this one call (the
+      // next stroke attempt finds the bitmap in place).
+      void this.ensureAssets();
+      return null;
+    }
     const nw = bitmap?.width ?? layer.transform?.width ?? this.manifest.canvas.width;
     const nh = bitmap?.height ?? layer.transform?.height ?? this.manifest.canvas.height;
     const store = new RasterStore(nw, nh);
@@ -956,7 +1168,7 @@ export class DocumentModel {
     const dataUrl = cv.toDataURL('image/png');
     await this.backend.writeImage(this.dir, rel, dataUrl);
     this.dataUrls.set(rel, dataUrl);
-    this.assets.set(rel, await loadBitmap(dataUrl));
+    this.installAsset(rel, await loadBitmap(dataUrl));
     this.withUndo('新建图层像素', (m) => {
       const target = m.layers.find((l) => l.id === layerId)!;
       target.imageFile = rel;
@@ -972,6 +1184,13 @@ export class DocumentModel {
    *  targeted invalidation via strokeTilesUpdated. */
   recompose(): void {
     if (!this.manifest) return;
+    // lazy assets: render now with whatever is decoded, and backfill in the
+    // background — a revealed hidden stack paints progressively instead of
+    // freezing; the refill recomposes once more when its bitmaps land
+    if (this.dir && [...this.neededRels()].some((rel) =>
+      !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.failedAssets.has(rel) && !this.assetFetches.has(rel))) {
+      void this.ensureAssets().then(() => this.recompose());
+    }
     const acc = this.accumulator();
     this.live.render(acc);
     this.composite = acc;
@@ -979,6 +1198,7 @@ export class DocumentModel {
     // (the viewport's zoom-out mips) can't detect changes — bump the version
     this.compositeVersion++;
     this.refreshProof();
+    this.evictOverBudget();
     this.onChange();
   }
 
@@ -1124,12 +1344,12 @@ export class DocumentModel {
     const src = layer.imageFile;
     const dst = `images/${newId}${src.slice(src.lastIndexOf('.'))}`;
     await this.backend.copyImage(this.dir, src, dst);
-    // load the copy as an asset so redo after undo still renders
+    // load the copy as an asset so redo after undo still renders; a cold
+    // source simply stays lazy — the copy is on disk either way
     const dataUrl = this.dataUrls.get(src);
-    if (dataUrl) {
-      this.dataUrls.set(dst, dataUrl);
-      this.assets.set(dst, this.assets.get(src)!);
-    }
+    if (dataUrl) this.dataUrls.set(dst, dataUrl);
+    const srcAsset = this.assets.get(src);
+    if (srcAsset) this.installAsset(dst, srcAsset);
     const index = this.layers.findIndex((l) => l.id === id);
     this.withUndo('复制图层', (m) => {
       const copy: Layer = structuredClone(layer);
@@ -1196,7 +1416,7 @@ export class DocumentModel {
     const dataUrl = flattened.toDataURL('image/png');
     await this.backend.writeImage(this.dir, rel, dataUrl);
     this.dataUrls.set(rel, dataUrl);
-    this.assets.set(rel, await loadBitmap(dataUrl));
+    this.installAsset(rel, await loadBitmap(dataUrl));
     this.withUndo('向下合并', (m) => {
       const i = m.layers.findIndex((l) => l.id === below.id);
       m.layers.splice(i, 2, {
@@ -1300,7 +1520,7 @@ export class DocumentModel {
       const layer = this.layers.find((l) => l.id === w.layerId)!;
       await this.backend.writeImage(this.dir, layer.imageFile!, w.dataUrl);
       this.dataUrls.set(layer.imageFile!, w.dataUrl);
-      this.assets.set(layer.imageFile!, await loadBitmap(w.dataUrl));
+      this.installAsset(layer.imageFile!, await loadBitmap(w.dataUrl));
       layer.transform!.width = w.w;
       layer.transform!.height = w.h;
       layer.transform!.x = Math.round((layer.transform!.x ?? 0) * sx);
@@ -1324,7 +1544,7 @@ export class DocumentModel {
       const dataUrl = cv.toDataURL('image/png');
       await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
       this.dataUrls.set(layer.mask.file, dataUrl);
-      this.assets.set(layer.mask.file, await loadBitmap(dataUrl));
+      this.installAsset(layer.mask.file, await loadBitmap(dataUrl));
     }
     this.live.invalidateAll();
     this.dirty = true;
@@ -1371,7 +1591,7 @@ export class DocumentModel {
         this.deepBases.set(rel, ditherQuantize(premultiply(asset.rgba), asset.width, asset.height));
         this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
       } else {
-        this.assets.set(rel, await loadBitmap(dataUrl));
+        this.installAsset(rel, await loadBitmap(dataUrl));
       }
       this.live.invalidateAll();
       this.recompose();
@@ -1384,7 +1604,7 @@ export class DocumentModel {
     if (!layer?.imageFile || !this.dir) return;
     await this.backend.writeImage(this.dir, layer.imageFile, docSizeDataUrl);
     this.dataUrls.set(layer.imageFile, docSizeDataUrl);
-    this.assets.set(layer.imageFile, await loadBitmap(docSizeDataUrl));
+    this.installAsset(layer.imageFile, await loadBitmap(docSizeDataUrl));
     // any paint tiles are stale now — pixels live in the saved PNG
     this.painted.delete(layerId);
     this.live.invalidateLayer(layerId);
@@ -1396,7 +1616,7 @@ export class DocumentModel {
     if (!layer?.mask?.file || !this.dir) return;
     await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
     this.dataUrls.set(layer.mask.file, dataUrl);
-    this.assets.set(layer.mask.file, await loadBitmap(dataUrl));
+    this.installAsset(layer.mask.file, await loadBitmap(dataUrl));
     this.paintedMaskLayers.delete(layerId);
     this.live.invalidateAll();
   }

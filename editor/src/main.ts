@@ -103,7 +103,7 @@ async function saveAndSync(): Promise<void> {
   selfSaveGuardUntil = Date.now() + 4000;
   // a background import write may still be flushing PNGs to disk — the
   // manifest must not land before the files it references exist
-  if (pendingImportWrites) await pendingImportWrites;
+  if (doc.pendingAssetWrites) await doc.pendingAssetWrites;
   await doc.save();
   if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
 }
@@ -1182,24 +1182,27 @@ function runPsdImportWorker(
 }
 
 /** Background PNG encode + disk write of freshly imported pixels — the
- *  document renders from the bitmaps long before this finishes, but saves
- *  wait for it so the manifest never references files that are not on disk
- *  yet. off-thread encode (convertToBlob), one drawImage per layer. */
-let pendingImportWrites: Promise<void> | null = null;
-
-function flushImportWrites(dir: string, entries: Array<{ rel: string; bitmap: ImageBitmap }>): Promise<void> {
+ *  document renders from the (few) wrapped bitmaps long before this
+ *  finishes, but saves wait for it so the manifest never references files
+ *  that are not on disk yet. off-thread encode (convertToBlob); each raw
+ *  buffer is dropped as soon as its PNG exists. The promise registers on
+ *  the document BEFORE the first recompose, so no save or lazy read can
+ *  slip in ahead of the writer. */
+function flushImportWrites(dir: string, doc: DocumentModel, entries: Array<{ rel: string; rgba: Uint8ClampedArray; width: number; height: number }>): Promise<void> {
   const isDev = !(window as unknown as { __TAURI__?: unknown }).__TAURI__;
-  const run = (async (): Promise<void> => {
+  const run: Promise<void> = (async (): Promise<void> => {
     let batch: Array<{ rel: string; dataUrl: string }> = [];
     const drainTauri = async (): Promise<void> => {
       if (!batch.length) return;
       await backend.writeImages(dir, batch);
       batch = [];
     };
-    for (const { rel, bitmap } of entries) {
-      const cv = new OffscreenCanvas(bitmap.width, bitmap.height);
+    for (let i = 0; i < entries.length; i++) {
+      const { rel, rgba, width, height } = entries[i];
+      const cv = new OffscreenCanvas(width, height);
       const ctx = cv.getContext('2d')!;
-      ctx.drawImage(bitmap, 0, 0);
+      ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+      entries[i] = null as never; // the raw buffer is garbage from here on
       const blob = await cv.convertToBlob({ type: 'image/png' });
       cv.width = 0;
       if (isDev) {
@@ -1215,11 +1218,12 @@ function flushImportWrites(dir: string, entries: Array<{ rel: string; bitmap: Im
       }
     }
     await drainTauri();
-  })();
-  pendingImportWrites = run.finally(() => {
-    if (pendingImportWrites === run) pendingImportWrites = null;
-  }) as Promise<void>;
-  return pendingImportWrites;
+  })().finally(() => {
+    // identity check: a newer import may have registered its own flush
+    if (doc.pendingAssetWrites === run) doc.pendingAssetWrites = null;
+  });
+  doc.pendingAssetWrites = run;
+  return run;
 }
 
 /** Flatten a PSD/PSB to a single PNG layer — the huge-file choice AND the
@@ -1357,29 +1361,36 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     });
     // bitmap creation happens HERE, from the raw streamed pixels — every
     // ImageBitmap born inside the worker rendered blank after its first
-    // draw, but main-thread bitmaps are stable for the session
+    // draw, but main-thread bitmaps are stable for the session. Only what
+    // the default view renders gets wrapped; hidden layers stay on disk
+    // and the lazy asset cache decodes them on reveal.
+    const neededNow = doc.neededRels();
+    const toFlush: Array<{ rel: string; rgba: Uint8ClampedArray; width: number; height: number }> = [];
     stageEl.textContent = '生成位图…';
     document.body.append(progress);
-    const imported: Array<{ rel: string; bitmap: ImageBitmap }> = [];
     try {
       let n = 0;
       for (const [rel, a] of assets) {
-        const bitmap = await createImageBitmap(new ImageData(a.rgba as Uint8ClampedArray<ArrayBuffer>, a.width, a.height));
-        doc.assets.set(rel, bitmap);
-        imported.push({ rel, bitmap });
-        assets.delete(rel); // the raw buffer is garbage the moment it is wrapped
-        if (++n % 32 === 0) await new Promise((r) => setTimeout(r, 0)); // keep the UI alive
+        toFlush.push({ rel, rgba: a.rgba, width: a.width, height: a.height });
+        if (neededNow.has(rel)) {
+          doc.installAsset(rel, await createImageBitmap(new ImageData(a.rgba as Uint8ClampedArray<ArrayBuffer>, a.width, a.height)));
+        }
+        assets.delete(rel); // the raw buffer is owned by the flush from here
+        if (++n % 16 === 0) await new Promise((r) => setTimeout(r, 0)); // keep the UI alive
       }
     } finally {
       progress.remove();
     }
     doc.live.invalidateAll();
+    // register the flush before the first recompose: an autosave ticking in
+    // the next tick must find it and wait, and lazy reads gate on it too
+    const flush = doc.dir && toFlush.length ? flushImportWrites(doc.dir, doc, toFlush) : null;
     doc.recompose();
     showReport(report);
-    // PNG files for the project dir encode in the background now — the
-    // document is already usable from the bitmaps. importOne itself waits
-    // so its caller's immediate save writes a manifest whose files exist.
-    if (doc.dir && imported.length) await flushImportWrites(doc.dir, imported);
+    // PNG files for the project dir encode in the background — the document
+    // is already usable from the bitmaps. importOne itself waits so its
+    // caller's immediate save writes a manifest whose files exist.
+    if (flush) await flush;
   } else if (ext === 'svg') {
     const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : bytesToB64(bytes));
     if (!raster) throw new Error(`${name}: 不是有效的 SVG 文件`);

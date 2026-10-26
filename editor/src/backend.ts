@@ -24,6 +24,9 @@ export interface Backend {
   pickProject(): Promise<string | null>;
   pickSaveDir(): Promise<string | null>;
   readProject(dir: string): Promise<ProjectData>;
+  /** one referenced file's bytes — the lazy asset cache decodes layer PNGs
+   *  on demand instead of holding every bitmap for the session */
+  readProjectImage(dir: string, rel: string): Promise<Uint8Array>;
   writeManifest(dir: string, manifestJson: string): Promise<void>;
   writeImage(dir: string, rel: string, dataUrl: string): Promise<void>;
   /** batched writeImage — big imports otherwise pay one IPC round-trip per layer PNG */
@@ -58,6 +61,13 @@ function tauriBackend(): Backend {
     pickProject: () => invoke<string | null>('pick_project'),
     pickSaveDir: () => invoke<string | null>('pick_save_dir'),
     readProject: (dir) => invoke<ProjectData>('read_project', { dir }),
+    readProjectImage: async (dir, rel) => {
+      const b64 = await invoke<string>('read_project_file', { dir, rel });
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    },
     writeManifest: (dir, manifestJson) => invoke<void>('write_manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => invoke<void>('write_image', { dir, rel, dataUrl }),
     writeImages: (dir, items) => invoke<void>('write_images', { dir, items }),
@@ -137,6 +147,12 @@ function devBackend(): Backend {
       const res = await fetch(`/dev-api/project?dir=${encodeURIComponent(dir)}`);
       if (!res.ok) throw new Error(`read: ${(await res.text()) || res.statusText}`);
       return (await res.json()) as ProjectData;
+    },
+    readProjectImage: async (dir, rel) => {
+      // the dev fs jail is repo-relative; project dirs live inside it
+      const res = await fetch(`/dev-api/read-file?path=${encodeURIComponent(`${dir}/${rel}`)}`);
+      if (!res.ok) throw new Error(`read-file ${rel}: ${(await res.text()) || res.statusText}`);
+      return new Uint8Array(await res.arrayBuffer());
     },
     writeManifest: (dir, manifestJson) => post('/manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),

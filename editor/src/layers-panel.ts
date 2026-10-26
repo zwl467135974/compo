@@ -27,6 +27,9 @@ export class LayersPanel {
   private readonly opacityValue: HTMLElement;
   private readonly blendSelect: HTMLSelectElement;
   private opacityBefore: string | null = null;
+  /** thumbnail decodes were queued during the last rebuild */
+  private thumbsPending = false;
+  private thumbRefreshTimer: number | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -107,6 +110,7 @@ export class LayersPanel {
     const active = this.doc.activeLayer();
     this.list.replaceChildren();
     this.updateThumb();
+    this.thumbsPending = false;
 
     // top-first: walk the bottom-to-top array backwards
     for (let i = this.doc.layers.length - 1; i >= 0; i--) {
@@ -143,7 +147,9 @@ export class LayersPanel {
       const thumb = document.createElement('div');
       thumb.className = 'layer-thumb';
       if (layer.kind === 'image' && layer.imageFile) {
-        const img = this.doc.assets.get(layer.imageFile);
+        // lazy assets: the full-res bitmap may not be decoded (that is the
+        // point), so fall back to the panel's own thumbnail-size decodes
+        const img = this.doc.assets.get(layer.imageFile) ?? this.doc.thumbFor(layer.imageFile) ?? undefined;
         if (img) {
           const cv = document.createElement('canvas');
           cv.width = 34;
@@ -153,6 +159,9 @@ export class LayersPanel {
           const w = img.width * scale, h = img.height * scale;
           cx.drawImage(img as CanvasImageSource, (34 - w) / 2, (34 - h) / 2, w, h);
           thumb.append(cv);
+        } else {
+          this.doc.warmThumb(layer.imageFile);
+          this.thumbsPending = true;
         }
       } else {
         thumb.textContent = '◐';
@@ -271,6 +280,15 @@ export class LayersPanel {
     this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
     this.blendSelect.value = active?.blendMode ?? 'normal';
+    // thumbnail decodes queued during this rebuild land asynchronously —
+    // refresh (debounced) while decodes are actually in flight; permanently
+    // missing thumbnails must not spin this loop forever
+    if (this.thumbsPending && this.doc.thumbsInFlight() && this.thumbRefreshTimer === null) {
+      this.thumbRefreshTimer = window.setTimeout(() => {
+        this.thumbRefreshTimer = null;
+        if (this.thumbsPending && this.doc.thumbsInFlight()) this.render();
+      }, 900);
+    }
   }
 
   /** Canvas thumbnail in the panel head: the live composite, contain-fit. */

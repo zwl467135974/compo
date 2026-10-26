@@ -303,8 +303,18 @@ fn write_manifest(dir: String, json: String) -> Result<(), String> {
     let abs = root.join("manifest.json");
     let tmp = root.join("manifest.json.tmp");
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &abs).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, abs).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// One project file as base64 — the editor's lazy asset cache decodes layer
+/// PNGs on demand instead of holding every bitmap for the whole session
+/// (read_project ships the entire project and cannot serve a single file).
+#[tauri::command]
+fn read_project_file(dir: String, rel: String) -> Result<String, String> {
+    let root = PathBuf::from(&dir);
+    let bytes = read_bytes(&safe_join(&root, &rel)?)?;
+    Ok(BASE64.encode(bytes))
 }
 
 #[tauri::command]
@@ -389,6 +399,7 @@ fn main() {
             export_file,
             manifest_stat,
             read_project,
+            read_project_file,
             write_manifest,
             write_image,
             write_images,

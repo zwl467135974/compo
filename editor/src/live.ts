@@ -64,6 +64,12 @@ export class LiveCompositor {
     this.renderer?.invalidate(id);
   }
 
+  /** Flatten-cache stats — the floor the asset LRU can evict down to. */
+  memoStats(): { bytes: number; ids: Set<string> } {
+    if (!this.renderer) return { bytes: 0, ids: new Set() };
+    return { bytes: this.renderer.memoBytes(), ids: this.renderer.memoizedIds() };
+  }
+
   invalidateAll(): void {
     this.forceRebuild = true; // a fresh renderer on the next render
   }

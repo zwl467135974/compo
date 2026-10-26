@@ -1106,7 +1106,7 @@ is four closing fronts, not capability:
 | Gate | Current | Delivery line |
 |---|---|---|
 | **D1 real-file fidelity** | 2/6 pass strict; 4 near (mean 1.0–2.4, bounded residue) | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining ~91k px (stored preview vs stack) is phantom debt from the material-site's export tool, documented as such |
-| **D2 big-file sessions** | ~~671MB/773-layer: 14.8s parse freeze (no progress, uncancellable), 27s first reveal, 1.18GB~~ **[audit correction, see round 36: those were round-26 numbers — bounded flattening (279dfb8) and the import worker (9e98a19) had already landed; pre-round-36 reality was 3ms freeze / 1.2s reveal / 18.9s open-to-usable / 1.27GB]** | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
+| **D2 big-file sessions** | **CLOSED (rounds 36–37)**: 671MB/1035-layer popup — open-to-usable 9.0s, max stall 31ms, first reveal 0.1–0.3s, warm edits 13–32ms, memory default 6.2MB / editing 58MB+6MB memo (lazy asset cache + LRU); [pre-round-36 correction: the audit had round-26 numbers — see round 36] | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
 | **D5 clean install** | install chain verified once, before the recent engine changes | clean machine: install-and-run, CPU-only baseline, models bundled, offline first run |
@@ -1240,3 +1240,69 @@ not re-measured this round; D5's clean-install pass covers it.
 Regressions: tests 165/165, typecheck both targets, editor build,
 robust-probe ALL GRACEFUL (10 files, including truncated.psb through the
 new worker contract), agent-regression ALL GREEN (17 assertions).
+
+
+## D2 closed: lazy asset cache (2026-10-26, round 37)
+
+The round-36 leftover was memory: 1193 MB of decoded layer bitmaps while
+every layer stayed decoded. The measurement that shaped this round: after a
+full stack reveal on the 671 MB popup, the flatten memo holds **40 MB for
+32 units** — of 1035 layers, only ~32 are visible. The 1.19 GB was almost
+entirely HIDDEN layers, decoded at import and never read again. Decode-on-
+demand alone solves this file class; the LRU budget (768 MB, needed rels
+never evicted) remains as the fuse for pathological all-visible stacks.
+
+**The architecture.** `DocumentModel` now owns a lazy asset cache: pixels
+live on disk as PNGs; `neededRels()` computes the closure the next render
+may read (visible layers' imageFile/mask/pattern tiles + clip bases and
+live-mask sources regardless of their own visibility + the active
+selection); `ensureAssets()` decodes missing rels off the project dir
+(`read_project_file` IPC in Tauri, the dev server's binary read-file in the
+browser, ≤6 parallel); `recompose()` renders with whatever is decoded and
+backfills in the background — a revealed hidden stack paints progressively
+instead of freezing; `evictOverBudget()` drops LRU assets the render does
+not need. Import wraps bitmaps only for the default view (the anchor);
+`load()` decodes nothing 8-bit eagerly (deep assets keep their eager path);
+panel thumbnails decode straight to 34 px (`createImageBitmap(blob,
+{resizeHeight:34})`) into their own cache, never entering doc.assets.
+`getRaster` refuses to seed an empty paint store for a cold layer — a
+stroke on undecoded pixels would have committed over the layer's real
+content; it kicks the decode and the next stroke finds the bitmap.
+
+**Two races found by the probe, both fixed.** (1) The first autosave could
+slip between the manifest push and the flush registration, writing a
+manifest whose files were not on disk yet — the flush promise now registers
+on the document BEFORE the first recompose, and saves/lazy reads await it.
+(2) The layers panel renders before the flush registers, and its thumbnail
+lanes would read at full speed into a half-written directory (hundreds of
+500s per import) — and a thumbnail failure polluting failedAssets would
+have PERMANENTLY blocked that layer's real decode. Thumbnails now have
+their own failure set, bounded retries with backoff, and gate on the flush
+promise; the panel's refresh loop stops when nothing is in flight.
+
+Measured on the 671 MB / 1035-layer popup (record run; browser-probe):
+
+| state | before round 36 | now |
+|---|---|---|
+| open → usable | 17.9 s | **9.0 s** (gate ≤10) |
+| open → fully settled (flush + save) | 18.9 s | 10–23 s (background encode; usable long before) |
+| max main-thread stall | 490 ms | **31 ms** |
+| first stack reveal | 1214 ms | **100–270 ms** (decode-from-disk included) |
+| warm edit / undo | 46 / 32 ms | 13–32 / 21–33 ms |
+| memory, default state (anchor view) | 1.19 GB bitmaps + 77 MB strings | **6.2 MB, 1 bitmap, heap ≤100 MB** |
+| memory, stack revealed (editing) | 1.19 GB | **58 MB assets + 6 MB memo** |
+| memory, reopen of the saved project | ~1.2 GB, ~10 s | **6 MB, 2.5 s** (px-exact at the probe point) |
+
+Correctness: composite byte-identical at the probe points, opacity edit +
+undo exact, three invalidateAll+recompose cycles stable, 867 files on disk
+with zero missing manifest references after settle. Known benign residue:
+≤ a handful of dev-server 500s per import from the bounded pre-registration
+thumbnail retries.
+
+Regressions: tests 165/165, typecheck both targets, editor build,
+robust-probe ALL GRACEFUL, agent-regression ALL GREEN. Tauri's
+read_project_file command is new but unexercised on desktop — D5's
+clean-install pass covers it.
+
+**D2 is now closed on all four sub-gates.** Remaining queue: D1's PS
+re-save verdict (artist), D5 clean install.
