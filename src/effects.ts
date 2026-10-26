@@ -581,7 +581,13 @@ function satinLut(contour: Array<{ x: number; y: number }> | undefined): Float32
 }
 
 /** The stroke band of the silhouette at `position` (anti-aliased): the ring a
- *  stroke of `size` px covers — inside, straddling (center) or outside. */
+ *  stroke of `size` px covers — inside, straddling (center) or outside.
+ *  NOTE: Compositor (the reference) uses a square sliding-window max here,
+ *  and that was tried and REVERTED (2026-10-26): on 3px text strokes it
+ *  paints solid stroke a full reach beyond Photoshop's ink — PS tapers the
+ *  stroke's outer boundary like a geometric dilation, which the chamfer
+ *  ramp below approximates. The window model evidently matches brush/shape
+ *  strokes, not tiny text strokes. */
 function strokeBand(sil: Float32Array, W: number, H: number, size: number, position: 'inside' | 'center' | 'outside'): Float32Array {
   if (position === 'inside') {
     const er = erodePlane(sil, W, H, size);

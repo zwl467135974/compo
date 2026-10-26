@@ -1105,7 +1105,7 @@ is four closing fronts, not capability:
 
 | Gate | Current | Delivery line |
 |---|---|---|
-| **D1 real-file fidelity** | 2/6 pass strict; 4 near (mean 1.0–2.4, bounded residue) | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining ~91k px (stored preview vs stack) is phantom debt from the material-site's export tool, documented as such |
+| **D1 real-file fidelity** | 2/6 strict (极乐楼 0.21, icon 0.50); 4 near with every residual CLASSIFIED (round 38): 卡牌数字 1.04 = text-stroke edge ≤32 + self-inconsistent band; 消除星星 1.80 = vscg vector-stroke stale rasters (root-caused); 我超勇猛 2.25 = soft-alpha screen + clip×stroke; 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
 | **D2 big-file sessions** | **CLOSED (rounds 36–37)**: 671MB/1035-layer popup — open-to-usable 9.0s, max stall 31ms, first reveal 0.1–0.3s, warm edits 13–32ms, memory default 6.2MB / editing 58MB+6MB memo (lazy asset cache + LRU); [pre-round-36 correction: the audit had round-26 numbers — see round 36] | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
@@ -1306,3 +1306,57 @@ clean-install pass covers it.
 
 **D2 is now closed on all four sub-gates.** Remaining queue: D1's PS
 re-save verdict (artist), D5 clean install.
+
+
+## D1: every remaining residual characterized (2026-10-26, round 38)
+
+The gate re-run on the current engine confirms the ledger (极乐楼 0.21 and
+icon 0.50 PASS; 卡牌数字 1.04/p98 24, 消除星星 1.80/p98 20, 我超勇猛
+2.25/p98 20, 弹窗 2.39/p98 2) and this round characterized the two files
+that had never been diagnosed. New tooling, promoted to scripts/:
+psd-triage.ts (the gate's own import chain + white-backdrop diff + 48px
+hot-block clustering with per-block samples), psd-toggle.ts (hide-a-layer
+re-render attribution), psd-stored.ts (extract the stored composite).
+
+**卡牌数字 (1.04, max 32, 650 px): the text-stroke edge class.** Every hot
+block is the top band of number cards — glyph rings where ours is uniformly
+a few units lighter/softer (alpha 239 vs 255 on stroke edges). The
+three-way vote at those pixels: stored 188 / psd-tools stack 167 / ours
+220 — all three disagree, i.e. the file is self-inconsistent there too, so
+the referee is mute and the artist re-save decides. The obvious model fix
+was tried and REVERTED: Compositor's stroke morphology (square
+sliding-window max of reach round(size), strokeCoverage) paints solid
+stroke a full reach beyond Photoshop's ink on 3px text strokes (file went
+1.04 → 8.84); PS tapers the stroke's outer boundary like a geometric
+dilation, which our chamfer ramp already approximates. The note is in
+strokeBand for the next person.
+
+**消除星星 (1.80, max 217, ~3.2% of px): the vscg stale-raster class —
+root-caused.** The hot region is the redemption progress bar: 矩形 10 /
+拷贝 / 拷贝 2 are vector-STROKED shapes (their fill is
+VECTOR_STROKE_CONTENT_DATA — a gradient stroke). Both decoders agree on
+every layer's channel pixels; Photoshop's stored preview and psd-tools'
+stack composite both HIDE 拷贝 2's pill at the hot points while its channel
+raster paints it solid yellow-green — the writer's cached rasterization is
+stale, and PS re-renders the live vector stroke (psd-tools regenerates
+coverage from the path + fill for shape layers, which is why the two
+agree). We paint the stale cache → the hue-level residue. Forwarding
+'vmsk'/'vsms' through parsePsb (ag-psd's handler exists; the PSD path
+already imports these) did NOT help: masking stale pixels by the path's
+full coverage regressed the file 1.80 → 21.28 — the real fix is a vscg
+gradient-STROKE rasterizer (stroke ring, not filled path), which extends
+round 33's known "矢量描边未随矢量蒙版导入" gap. Reverted, with the
+measurement recorded at the INFO_KEYS site in psb.ts.
+
+**D1's remaining paths, in order:** ① the artist re-save verdict — one
+file re-saved in Photoshop decides whether the stored previews of 卡牌数字's
+text band and 我超勇猛's bands are trustworthy at all (both already disagree
+with their own stacks). ② the vscg gradient-stroke rasterizer — the one
+concrete engine work that moves 消除星星 (and likely part of 弹窗's wide
+p98-2 residual, whose file has 14 more 矢量描边 layers). ③ the clip×stroke
+seeded compositor (我超勇猛, ~6k px, algebra known). Everything else is
+bounded ≤32/255.
+
+Regressions: gates byte-identical to the round-37 ledger after the
+reverts, oracle baseline 222/258 (engine unchanged at the end of the
+round), tests 165/165, typecheck both targets.

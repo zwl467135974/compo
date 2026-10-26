@@ -126,15 +126,25 @@ interface RawRecord {
  *  the SAME effects/text objects the PSD path yields. Order is file order:
  *  the handlers' internal fallbacks depend on it (lrFX only fills in when no
  *  lfx2/lmfx precedes it — its copy is stale defaults). */
+// NOTE: 'vmsk'/'vsms' (vector masks) were tried here (2026-10-26) and are
+// deliberately NOT forwarded. Rendering them needs the shape's live vector
+// STROKE ('vscg' gradient stroke content), which we do not rasterize — the
+// stored channel pixels of such layers are a STALE writer cache (measured on
+// 消除星星-UI: PS's preview and psd-tools' stack both hide 矩形 10 拷贝 2's
+// pill where its channel raster paints it solid), and masking those pixels by
+// the path's full coverage regressed the file 1.80 → 21.28. Until a vscg
+// gradient-stroke rasterizer exists, these masks stay unimported.
 const INFO_KEYS = new Set(['lfx2', 'lmfx', 'lrFX', 'TySh', 'iOpa']);
 
-function applyInfoBlocks(layer: PsdLayer, blocks: Array<{ key: string; bytes: Uint8Array }>): void {
+function applyInfoBlocks(layer: PsdLayer, blocks: Array<{ key: string; bytes: Uint8Array }>, width: number, height: number): void {
   for (const b of blocks) {
     const handler = (infoHandlersMap as Record<string, { read(r: PsdReader, t: PsdLayer, left: () => number, psd?: unknown, ir?: unknown): void } | undefined>)[b.key];
     if (!handler) continue;
     try {
       const rd = createReader(b.bytes.buffer, b.bytes.byteOffset, b.bytes.byteLength);
-      handler.read(rd, layer, () => b.bytes.byteLength - rd.offset);
+      // the vmsk handler scales its paths against { width, height } — the
+      // canvas dims, the same context ag-psd's own reader passes
+      handler.read(rd, layer, () => b.bytes.byteLength - rd.offset, { width, height });
     } catch { /* one bad block must not sink the layer's pixels */ }
   }
 }
@@ -440,7 +450,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
     if (rec.lsct === 1 || rec.lsct === 2) {
       const group: PsdLayer = { name: rec.name || 'Group', hidden: rec.hidden, opacity: rec.opacity, children: [] };
       if (rec.clipped) group.clipping = true;
-      if (rec.info) applyInfoBlocks(group, rec.info);
+      if (rec.info) applyInfoBlocks(group, rec.info, width, height);
       pushLayer(group);
       parentStack.push(group);
       continue;
@@ -475,7 +485,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
         : { canvas: planeToCanvas(createCanvas, mask, 'gray') as unknown as HTMLCanvasElement };
     }
     if (rec.clipped) layer.clipping = true;
-    if (rec.info) applyInfoBlocks(layer, rec.info);
+    if (rec.info) applyInfoBlocks(layer, rec.info, width, height);
     pushLayer(layer);
   }
 
@@ -503,7 +513,7 @@ export function parsePsb(buffer: Uint8Array, createCanvas: PsbCanvasFactory, opt
       const len = kind === 0x74 ? dv.getUint32(p + 8) : Number(dv.getBigUint64(p + 8));
       if (len <= 4 || p + 12 + len > sectionEnd) continue; // placeholder frame or not a real block
       const key = String.fromCharCode(buffer[p + 4], buffer[p + 5], buffer[p + 6], buffer[p + 7]);
-      applyInfoBlocks(out, [{ key, bytes: r.peek(len, p + 12) }]);
+      applyInfoBlocks(out, [{ key, bytes: r.peek(len, p + 12) }], width, height);
       p += 11 + len; // the loop's p++ lands past the frame
     }
   }
