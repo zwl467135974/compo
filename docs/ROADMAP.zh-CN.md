@@ -1127,3 +1127,24 @@ drag/multi/distort 的入口快照；shortcuts 拦截并 stopImmediatePropagatio
 清单仍开放：#5（魔棒天空顶部死区—待查采样器）与 #10（prompt() 弹窗债，
 设计决策）。回归：tests 163、双目标 typecheck、editor build、
 robust-probe ALL GRACEFUL、agent-regression ALL GREEN。
+
+## UI 任务套件 — 真实素材上的行业场景验收，7/7 全绿（2026-10-26，第 43 轮）
+
+"界面侧能做到，CLI 就容易做到"——所以验收套件直接驱动真实界面：
+scripts/ui-tasks.mjs（零新依赖，CDP 连本机 chromium，与 browser-probe
+同一套模式）用真实点击、笔触、菜单、对话框跑七个修图/美工/设计的交付
+故事，素材就是美工自己的交付物（尼康 NEF、多层 PSD/PSB，取自
+D:\PSD缩略图测试，暂存进 jailed 的 dev 服务器）。判据全部客观：画布
+像素差分、量化的去瑕曲线（注入红色瑕疵→修复→红色度量）、manifest
+结构断言、保存→重开逐位一致。任务设计依据见 docs/ui-task-suite.md。
+7/7 全 PASS——"可用"从一次性审计变成可重复的命令。
+
+套件首跑就抓到四个审计漏掉的真缺陷，当轮全修：斑点修复不失效合成
+（修好的像素要等下一次无关重绘才现身）；撤销/重做不重绘；解组留下
+悬空 activeId 让下一次删除/合并静默无效；导入 flush 期的 ENOENT 把层
+资产一次性永久拉黑（锚点合成图中招，画布空白直到重开）。第 41 轮
+清单同时清零：#5 魔棒"死区"证伪（是测试脚本自己平移出了界），
+#10 五处 prompt() 弹窗全部换成应用内对话框。
+
+回归：tests 163、双目标 typecheck、editor build、robust-probe ALL
+GRACEFUL、agent-regression ALL GREEN。

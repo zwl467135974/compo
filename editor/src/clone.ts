@@ -386,6 +386,14 @@ export class CloneTools {
     }
     if (touched.length) {
       this.doc.pushPaintHistory(stroke.layerId, '斑点修复', before, after, touched);
+      // the raster changed silently above — mark the tiles dirty and run the
+      // end-of-stroke invalidation, or the healed pixels only appear at the
+      // NEXT unrelated redraw (the preview ring lifts at the same moment, so
+      // the fix looks like it did nothing). strokeTilesUpdated would pin its
+      // `display` as strokeDisplay forever, shadowing later undo restores.
+      const p = this.doc.paintedLayer(stroke.layerId);
+      if (p) for (const key of touched) p.dirtyTiles.add(key);
+      this.doc.endStrokeVisual(stroke.layerId);
     }
   }
 }

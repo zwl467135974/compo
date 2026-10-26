@@ -1476,3 +1476,31 @@ dead zone at the sky top — needs sampler investigation) and #10
 (prompt()-dialog debt, a design decision). Regression: tests 163,
 typecheck both targets, editor build, robust-probe ALL GRACEFUL,
 agent-regression ALL GREEN.
+
+## UI task suite — industry scenarios on real materials, 7/7 green (2026-10-26, round 43)
+
+"CLI passing is easy once the UI works" — so the acceptance suite now
+drives the REAL interface: scripts/ui-tasks.mjs (zero new deps, CDP to a
+local chromium, same harness shape as browser-probe) runs seven retouch /
+graphic-design / compositing delivery stories through actual clicks,
+strokes, menus and dialogs, on the artist's own materials (a Nikon NEF,
+multi-layer PSDs and PSBs from D:\PSD缩略图测试, staged into the jailed
+dev server). Pass criteria are objective: canvas pixel diffs, quantified
+blemish removal (inject red → heal → redness curve), manifest structure,
+and save→reopen bit-consistency. docs/ui-task-suite.md records the task
+design rationale. All 7 PASS — the usable bar is now a repeatable
+command, not a one-off audit.
+
+The suite's first run immediately caught four real defects the audits had
+missed, all fixed this round: spot-heal never invalidated the composite
+(healed pixels appeared only at the next unrelated redraw); undo/redo
+never redrew; ungroup left a dangling activeLayerId that silently
+disabled the next delete/merge; and an ENOENT racing the import flush
+permanently blacklisted a layer's asset (blank canvas until reload — the
+anchor composite was the victim). Also closed from the round-41 list:
+#5 (wand "dead zone" disproven — the harness had panned the doc point out
+of bounds) and #10 (all five prompt() dialogs replaced by an in-app input
+dialog).
+
+Regression: tests 163, typecheck both targets, editor build,
+robust-probe ALL GRACEFUL, agent-regression ALL GREEN.

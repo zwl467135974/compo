@@ -210,7 +210,17 @@ export class DocumentModel {
   private assetFetches = new Map<string, Promise<void>>();
   /** rels whose decode failed — retried on every recompose they would only
    *  spin the progressive loop forever */
-  private failedAssets = new Set<string>();
+  /** rels whose decode failed, with attempt counts — a TRANSIENT failure
+   *  (read raced a flush, bitmap-creation hiccup under memory pressure) must
+   *  not blacklist the layer for the whole session, so each rel gets three
+   *  tries before it is treated as genuinely undecodable. */
+  private failedAssets = new Map<string, number>();
+  private static ASSET_MAX_TRIES = 3;
+
+  /** True when the rel has exhausted its decode retries. */
+  private assetGaveUp(rel: string): boolean {
+    return (this.failedAssets.get(rel) ?? 0) >= DocumentModel.ASSET_MAX_TRIES;
+  }
   /** decoded-bitmap ceiling; above it the LRU drops what the current render
    *  does not need (the flatten memo re-renders those layers without their
    *  sources, so eviction costs nothing until the layer is edited) */
@@ -279,7 +289,7 @@ export class DocumentModel {
           return out;
         }))
       : this.neededRels();
-    const queue = [...wanted].filter((rel) => !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.failedAssets.has(rel));
+    const queue = [...wanted].filter((rel) => !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.assetGaveUp(rel));
     let decoded = 0;
     const lane = async (): Promise<void> => {
       for (;;) {
@@ -291,11 +301,17 @@ export class DocumentModel {
             const bytes = await this.backend.readProjectImage(this.dir!, rel);
             const bitmap = await createImageBitmap(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }));
             this.installAsset(rel, bitmap);
+            this.failedAssets.delete(rel);
             decoded++;
           })()
             .catch((e) => {
-              console.warn(`资产 ${rel} 解码失败：`, e);
-              this.failedAssets.add(rel);
+              // ENOENT = the read raced the import flush — the file will land;
+              // it must not consume a try. Anything else counts toward the cap.
+              const msg = String((e as Error)?.message ?? e);
+              if (!/ENOENT/.test(msg)) {
+                this.failedAssets.set(rel, (this.failedAssets.get(rel) ?? 0) + 1);
+                console.warn(`资产 ${rel} 解码失败（第 ${this.failedAssets.get(rel)} 次）：`, e);
+              }
             })
             .finally(() => this.assetFetches.delete(rel));
           this.assetFetches.set(rel, p);
@@ -631,7 +647,7 @@ export class DocumentModel {
     let p = this.painted.get(layerId);
     if (p) return p.store;
     const bitmap = this.assets.get(layer.imageFile);
-    if (!bitmap && this.dir && !this.failedAssets.has(layer.imageFile)) {
+    if (!bitmap && this.dir && !this.assetGaveUp(layer.imageFile)) {
       // cold layer: its pixels are on disk but not decoded yet. Seeding an
       // empty store here would let a stroke commit over the layer's real
       // content — decode in the background and refuse this one call (the
@@ -1201,7 +1217,7 @@ export class DocumentModel {
     // background — a revealed hidden stack paints progressively instead of
     // freezing; the refill recomposes once more when its bitmaps land
     if (this.dir && [...this.neededRels()].some((rel) =>
-      !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.failedAssets.has(rel) && !this.assetFetches.has(rel))) {
+      !this.assets.has(rel) && !this.deepAssets.has(rel) && !this.assetGaveUp(rel) && !this.assetFetches.has(rel))) {
       void this.ensureAssets().then(() => this.recompose());
     }
     const acc = this.accumulator();

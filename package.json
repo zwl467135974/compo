@@ -13,7 +13,8 @@
     "editor:build": "vite build -c editor/vite.config.ts",
     "gui": "tauri dev",
     "gui:build": "tauri build",
-    "agent-regression": "tsx scripts/agent-regression.ts"
+    "agent-regression": "tsx scripts/agent-regression.ts",
+    "tasks:ui": "node scripts/ui-tasks.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",

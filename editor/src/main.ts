@@ -551,8 +551,8 @@ function wireActions(): ShortcutActions {
       await backend.saveProjectAs(dst, JSON.stringify(doc.manifest, null, 2) + '\n', files);
       await openProject(dst);
     },
-    undo: () => { doc.undo(); },
-    redo: () => { doc.redo(); },
+    undo: () => { doc.undo(); renderChrome(); },
+    redo: () => { doc.redo(); renderChrome(); },
     duplicate: () => {
       if (doc.activeLayerId) void doc.duplicateLayer(doc.activeLayerId).catch(showError);
     },
@@ -810,11 +810,18 @@ function ungroupSelectedLayer(): void {
   const groupId = active.isGroup ? active.id : active.parentId;
   if (!groupId) return;
   doc.withUndo('解组', (m) => {
+    let firstChild: string | null = null;
     for (const l of m.layers) {
-      if (l.parentId === groupId) delete l.parentId;
+      if (l.parentId === groupId) {
+        delete l.parentId;
+        firstChild ??= l.id;
+      }
     }
     const gi = m.layers.findIndex((l) => l.id === groupId);
     if (gi >= 0) m.layers.splice(gi, 1);
+    // the group id dies with the group — a dangling activeLayerId makes the
+    // next delete/merge silently no-op
+    if (doc.activeLayerId === groupId && firstChild) doc.activeLayerId = firstChild;
   });
   doc.recompose();
 }
@@ -1019,11 +1026,48 @@ function openKeymapDialog(): void {
   });
 }
 
+/** A proper in-app input dialog — window.prompt is unreliable in webviews
+ *  and untestable from automation (same debt family as alert()). Resolves
+ *  null on cancel/Escape, the trimmed input on OK/Enter. */
+function promptText(title: string, defaultValue: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span></span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+      <div class="dialog-body"><input class="dlg-input" type="text"></div>`;
+    box.querySelector('.dialog-head span')!.textContent = title;
+    const input = box.querySelector('input')!;
+    input.value = defaultValue;
+    const done = (v: string | null): void => {
+      wrap.remove();
+      window.removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    const ok = (): void => done(input.value.trim());
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', ok);
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => done(null));
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Enter') ok();
+      else if (e.key === 'Escape') done(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    input.addEventListener('keydown', (e) => e.stopPropagation());
+    wrap.append(box);
+    document.body.append(wrap);
+    input.focus();
+    input.select();
+  });
+}
+
 function promptSize(title: string, onOk: (w: number, h: number) => void): void {
-  const v = window.prompt(`${title} — 宽x高`, `${doc.manifest?.canvas.width ?? 0}x${doc.manifest?.canvas.height ?? 0}`);
-  if (v === null) return;
-  const parts = v.split(/[^0-9.]+/).filter(Boolean).map(Number);
-  if (parts.length >= 2 && parts[0] > 0 && parts[1] > 0) onOk(Math.round(parts[0]), Math.round(parts[1]));
+  void promptText(`${title} — 宽x高`, `${doc.manifest?.canvas.width ?? 0}x${doc.manifest?.canvas.height ?? 0}`).then((v) => {
+    if (v === null) return;
+    const parts = v.split(/[^0-9.]+/).filter(Boolean).map(Number);
+    if (parts.length >= 2 && parts[0] > 0 && parts[1] > 0) onOk(Math.round(parts[0]), Math.round(parts[1]));
+  });
 }
 
 let psdCanvasReady = false;
@@ -1952,6 +1996,7 @@ function buildMenuBar(): void {
       ['成组', () => actions.groupLayers(), 'groupLayers'],
       ['解组', () => actions.ungroupLayer(), undefined],
       ['合并向下', () => actions.mergeDown(), 'mergeDown'],
+      ['蒙版反相', () => actions.invertMask(), undefined],
     ] },
     { title: '选择', items: [
       ['全选', () => actions.selectAll(), 'selectAll'],
@@ -2164,9 +2209,10 @@ function paletteCommands(): PaletteCommand[] {
     { label: '填充背景色 (Ctrl+Delete)', run: actions.fillBg },
     { label: '描边选区…（前景色）', run: () => {
       if (!selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒）')); return; }
-      const v = window.prompt('描边宽度（像素，居中于选区边界）', '3');
-      const w = Number(v);
-      if (v !== null && Number.isFinite(w) && w >= 1 && w <= 200) paint.strokeSelection(Math.round(w));
+      void promptText('描边宽度（像素，居中于选区边界）', '3').then((v) => {
+        const w = Number(v);
+        if (v !== null && Number.isFinite(w) && w >= 1 && w <= 200) paint.strokeSelection(Math.round(w));
+      });
     } },
     { label: '适配画布 (Ctrl+0)', run: actions.fit },
     { label: '100% 缩放 (Ctrl+1)', run: actions.zoom100 },
@@ -2185,14 +2231,15 @@ function paletteCommands(): PaletteCommand[] {
     { label: '羽化选区 4px', run: actions.featherSelection },
     { label: '羽化（边缘感知）…', run: () => {
       if (!selection?.active) return;
-      const v = window.prompt('羽化半径（边缘处保持硬边）', '6');
-      const r = Number(v);
-      if (v === null || !Number.isFinite(r) || r < 1) return;
-      const c = doc.composite;
-      if (!c) return;
-      const rgba = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
-      selection.guidedFeather(rgba, Math.round(r));
-      renderChrome();
+      void promptText('羽化半径（边缘处保持硬边）', '6').then((v) => {
+        const r = Number(v);
+        if (v === null || !Number.isFinite(r) || r < 1) return;
+        const c = doc.composite;
+        if (!c) return;
+        const rgba = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        selection.guidedFeather(rgba, Math.round(r));
+        renderChrome();
+      });
     } },
     { label: '选区 → 图层蒙版', run: () => {
       const id = doc.activeLayerId;
@@ -2233,14 +2280,15 @@ function paletteCommands(): PaletteCommand[] {
       viewport.draw();
     } },
     { label: '网格间距…', run: () => {
-      const v = window.prompt('网格间距（文档像素）', String(viewport.gridSpacing));
-      const n = Number(v);
-      if (v !== null && Number.isFinite(n) && n >= 2 && n <= 1024) {
-        viewport.gridSpacing = Math.round(n);
-        viewport.gridEnabled = true;
-        try { localStorage.setItem('compo.grid', JSON.stringify({ on: true, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
-        viewport.draw();
-      }
+      void promptText('网格间距（文档像素）', String(viewport.gridSpacing)).then((v) => {
+        const n = Number(v);
+        if (v !== null && Number.isFinite(n) && n >= 2 && n <= 1024) {
+          viewport.gridSpacing = Math.round(n);
+          viewport.gridEnabled = true;
+          try { localStorage.setItem('compo.grid', JSON.stringify({ on: true, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
+          viewport.draw();
+        }
+      });
     } },
     { label: '内容感知填充（需选区）', run: actions.contentAwareFill },
     { label: 'Camera Raw 调整…', run: () => openCameraRaw(doc, () => renderChrome()) },

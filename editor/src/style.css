@@ -185,6 +185,8 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .dialog-actions { display: flex; gap: 6px; }
 .dialog-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .dlg-row { display: flex; align-items: center; gap: 8px; }
+.dlg-input { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 3px; padding: 4px 8px; font: inherit; width: 100%; }
+.dlg-input:focus { outline: none; border-color: var(--accent); }
 .dlg-row > span:first-child { width: 92px; color: var(--text-dim); flex: none; }
 .dlg-row input[type="range"] { flex: 1; }
 .dlg-section { font-weight: 600; color: var(--text); margin-top: 4px; }
