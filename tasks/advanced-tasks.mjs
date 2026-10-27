@@ -1,9 +1,11 @@
 /**
- * Advanced UI tasks (round 44) — the hard half of the suite:
+ * Advanced UI tasks (round 44; pen task round 50) — the hard half of the suite:
  *   design-precise-cutout    ML subject select → layer mask on a real card PSB
  *   design-object-transplant import an unrelated icon INTO a photo project,
  *                            isolate, move + scale (张冠李戴)
  *   art-from-nothing         blank page → gradient/brush/shape/text poster
+ *   design-pen-vector        pen tool → closed path shape layer, crisp
+ *                            transform re-raster, recolor + undo
  * Factory receives the driving helpers from scripts/ui-tasks.mjs so every
  * action still goes through the real UI surfaces.
  */
@@ -322,6 +324,145 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         const st2 = await ui.state();
         if (st2.layers.length < 3) throw new Error(`图层数不足（${st2.layers.length}）`);  // 背景(渐变+云)+形状+文字
         return `渐变 ✓ 云笔 ✓ 太阳 ✓（${JSON.stringify(sun)}）标题 ✓ 共 ${st2.layers.length} 层`;
+      },
+    },
+    {
+      id: 'design-pen-vector',
+      industry: '设计',
+      brief: '矢量钢笔：白纸勾 4 锚点菱形 LOGO → 闭合落形状层；Ctrl+T 放大边缘依旧锐利（按新盒重排）；双击改色可撤销',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        const PINK = [233, 30, 99];
+        const GREEN = [0, 200, 60];
+        const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#e91e63';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('pen');
+        const toolNow = await ev(`window.__compo.state.tool`);
+        if (toolNow !== 'pen') throw new Error(`钢笔工具没有激活（${toolNow}）`);
+        // 4 anchors: rhombus centered (400,300), then close back on anchor 1
+        const anchors = await ev(`(() => {
+          const C = window.__compo;
+          return [[400, 120], [620, 300], [400, 520], [180, 300]]
+            .map(([x, y]) => C.viewport.toScreen(x, y));
+        })()`);
+        for (const p of anchors) {
+          await ev(`window.__ui.cvDown(${p.x}, ${p.y}); window.__ui.cvUp(${p.x}, ${p.y});`);
+          await sleep(130);
+        }
+        const close = anchors[0];
+        await ev(`window.__ui.cvDown(${close.x}, ${close.y}); window.__ui.cvUp(${close.x}, ${close.y});`);
+        let shapeLayer = null;
+        for (let i = 0; i < 12 && !shapeLayer; i++) {
+          await sleep(300);
+          shapeLayer = (await ui.state()).layers.find((l) => l.shape?.kind === 'path') ?? null;
+        }
+        if (!shapeLayer) throw new Error('钢笔闭合后没有产生 path 形状层');
+        if (shapeLayer.shape.pts !== 4) throw new Error(`锚点数不对（${shapeLayer.shape.pts}）`);
+        const t0 = shapeLayer.transform;
+        if (!t0) throw new Error('形状层没有 transform');
+        const origFile = await ev(`window.__compo.doc.layers.find(l => l.id === ${JSON.stringify(shapeLayer.id)}).imageFile`);
+        const core0 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(400, 300, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core0, PINK) > 40) throw new Error(`菱形中心不是前景色（${JSON.stringify(core0)}）`);
+        // Ctrl+T：拖右下角放大 → Enter；重排后的光栅与文档像素 1:1，边缘必须锐利
+        await ui.ctrl('t');
+        await sleep(400);
+        const br = await ev(`window.__compo.viewport.toScreen(${t0.x + t0.width}, ${t0.y + t0.height})`);
+        const br2 = await ev(`window.__compo.viewport.toScreen(780, 580)`);
+        await ui.drag(br.x, br.y, br2.x, br2.y, 6);
+        await ui.key('Enter');
+        await sleep(1000);
+        const grown = (await ui.state()).layers.find((l) => l.id === shapeLayer.id);
+        const t1 = grown?.transform;
+        if (!t1 || t1.width <= t0.width + 80) throw new Error(`放大没有生效（${t0.width}→${t1?.width}）`);
+        if (grown.shape?.kind !== 'path') throw new Error('重排丢了 path 元数据');
+        // 重排的铁证：光栅不可变 —— 重排写新 PNG；只是重采样则文件不变
+        const fileNow = await ev(`window.__compo.doc.layers.find(l => l.id === ${JSON.stringify(shapeLayer.id)}).imageFile`);
+        if (fileNow === origFile) throw new Error('变换后没有按新盒重排（imageFile 未更换）');
+        const cx = Math.round(t1.x + t1.width / 2);
+        const cy = Math.round(t1.y + t1.height / 2);
+        const core1 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(${cx}, ${cy}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core1, PINK) > 40) throw new Error(`放大后中心颜色不对（${JSON.stringify(core1)}）`);
+        // 锐利度：从中心向右扫描，统计"既非纯色也非背景"的过渡像素数。
+        // 重排光栅 1:1 落盘 → ≤2px；双线性拉伸旧 PNG 会给出 4px 以上软边
+        const rowW = Math.round(t1.x + t1.width) - cx;
+        const edge = await ev(`(() => {
+          const C = window.__compo;
+          const cv = C.doc.composite;
+          const row = cv.getContext('2d').getImageData(${cx}, ${cy - 1}, ${rowW}, 3).data;
+          const W = ${rowW};
+          const px = (x) => {
+            let r = 0, g = 0, b = 0;
+            for (let y = 0; y < 3; y++) { const i = ((y * W) + x) * 4; r += row[i]; g += row[i + 1]; b += row[i + 2]; }
+            return [r / 3, g / 3, b / 3];
+          };
+          let soft = 0;
+          for (let x = 0; x < W; x++) {
+            const p = px(x);
+            const nearPink = Math.hypot(p[0] - ${PINK[0]}, p[1] - ${PINK[1]}, p[2] - ${PINK[2]}) < 70;
+            const nearWhite = Math.hypot(p[0] - 255, p[1] - 255, p[2] - 255) < 25;
+            if (!nearPink && !nearWhite) soft++;
+          }
+          return soft;
+        })()`);
+        if (edge > 4) throw new Error(`放大后边缘发虚（过渡 ${edge}px —— 没有按新盒重排）`);
+        // 双击图层名 → 形状对话框 → 改色 → 确定 → 撤销回到粉色
+        await ev(`(() => {
+          const row = [...document.querySelectorAll('#layer-list .layer-row')].find(r => r.textContent.includes('钢笔形状'));
+          if (!row) throw new Error('找不到钢笔形状层行');
+          row.querySelector('.layer-name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+        })()`);
+        await sleep(300);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('形状对话框没有打开');
+          const c = wrap.querySelector('input[type="color"]');
+          if (!c) throw new Error('形状对话框没有颜色控件');
+          c.value = '#00c83c';
+          c.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await ui.dialogButton('ok');
+        await sleep(900);
+        const core2 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(${cx}, ${cy}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core2, GREEN) > 40) throw new Error(`改色没有生效（${JSON.stringify(core2)}）`);
+        await ui.ctrl('z');
+        await sleep(700);
+        const core3 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(${cx}, ${cy}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core3, PINK) > 40) throw new Error(`撤销改色没有回到粉色（${JSON.stringify(core3)}）`);
+        return `4 锚点闭合 ✓ 中心 ${PINK[0]},${PINK[1]},${PINK[2]} ✓ 放大 ${t0.width}→${t1.width}px 边缘过渡 ${edge}px ✓ 改色 ✓ 撤销 ✓`;
       },
     },
   ];

@@ -157,12 +157,15 @@ color [r,g,b], align, boxW?, boxH?, runs?, originX?, originY? }`。像素是该
 ### 可编辑形状（加法字段，不限版本）
 
 图像图层可携带 `shape`：`{ kind: "rect" | "roundrect" | "ellipse" |
-"line", x0, y0, x1, y1（图层本地像素）, color [r,g,b], radius?（圆角）,
-smooth?（圆角平滑） }`。
+"line" | "path", x0, y0, x1, y1（图层本地像素）, color [r,g,b], radius?（圆角）,
+smooth?（圆角平滑）, points?（path） }`。
 与文本同理，像素是该规格的光栅化——形状工具两者同写，再编辑（颜色/尺寸/
 圆角半径/圆角平滑）经同一几何代码重光栅化。`smooth: true` 画 Figma 式
 60% 平滑圆角（三次曲线–弧–三次曲线构造；过渡沿每边跨 1.6× 半径）；
 缺省/false 为普通圆形圆角。`line` 的端点是本地线段，线宽 2px。
+`path` 是钢笔工具的产物：`points` 为 ≥ 3 个图层本地顶点构成的闭合
+多边形（x0..y1 同步其包围盒），按 even–odd 规则填充。只认识四种矩形
+族 kind 的旧读取器会拒绝 `path` 形状。
 
 ### 参考线（加法字段，不限版本）
 

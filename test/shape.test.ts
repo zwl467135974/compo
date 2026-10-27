@@ -5,7 +5,7 @@
  * reach points is preserved, smoothing backs off when the corners run out of
  * room, and radius 0 disables it entirely. Run: npx tsx test/shape.test.ts
  */
-import { rasterizeShapePixels } from '../editor/src/tools2d.js';
+import { rasterizeShapePixels } from '../editor/src/shape.js';
 import type { LayerShape } from '../src/types.js';
 
 let passed = 0, failed = 0;

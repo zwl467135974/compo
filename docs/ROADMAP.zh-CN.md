@@ -1235,3 +1235,24 @@ gui 包 25M 自包含（u2netp+打样表在内）、tauri 安装包构建已启�
 evidence landed: `npx tauri build` exit=0 producing self-contained MSI
 (12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
 Remaining D5: run the installer on a clean machine.
+
+## 第 50 轮 — 矢量/钢笔基座：path 形状层 + 清晰重排（2026-10-27）
+
+差距清单 #3（矢量/钢笔）可用基座落地。钢笔工具（P）：点击落锚带橡皮筋
+预览，回到首锚 / Enter / 双击三种闭合、Esc 取消；闭合即落**矢量形状层**
+（`shape.kind: "path"`，even–odd 多边形，格式加法扩展——双语文档同步）。
+形状层自由变换提交后**按新盒重排几何**（顶点缩放、新 PNG、独立撤销步）
+——缩放矢量级清晰，与文字层同款不可变光栅契约（每次重排写新
+imageFile，撤销逐步干净回走）。形状编辑对话框重建在同一路径上：确定前
+零突变（取消无需回滚），顺手修掉旧实现"改色后撤销、像素仍是被改色"的
+覆盖写缺陷。附带修复：直线工具画不出水平/垂直线（零高/宽盒被拒）。
+光栅化器拆为纯模块 `editor/src/shape.ts` —— 形状工具、编辑对话框、变换
+重排、PSD 导入 worker、Node 单测共用同一几何源。新增第 16 张任务卡
+design-pen-vector：4 锚点菱形 → 闭合 → Ctrl+T 放大断言 imageFile 更换
+（重排铁证）+ 扫描线过渡 ≤4px（视觉锐利）→ 改色 + Ctrl+Z 回色。16/16。
+锚点级编辑（移动/增删）留待后续轮次。
+
+清扫门：83 项（工具栏随钢笔增至 22 项），0 NOTHING。
+
+回归：单测 168（path 偶奇填充 + 加载器锚点校验）、typecheck、editor
+build 全绿。

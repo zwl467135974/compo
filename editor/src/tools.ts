@@ -709,10 +709,14 @@ export class Tools {
       this.doc.pushManifestHistory(d.before, '变换图层');
       // text layers re-render glyphs at the new box resolution (crisp
       // scaling) — the bake happens after the history push so undo walks
-      // back to the pre-transform state cleanly
+      // back to the pre-transform state cleanly. Shape layers do the same
+      // with their geometry instead of baked-pixel resampling.
       const layer = this.doc.activeLayer();
       if (layer?.text && layer.transform) {
         void this.doc.rerasterizeTextAt(layer.id, { x: d.originX, y: d.originY, width: d.originW, height: d.originH }).catch(() => {});
+      }
+      if (layer?.shape && layer.transform) {
+        void this.doc.rerasterizeShapeAt(layer.id, { x: d.originX, y: d.originY, width: d.originW, height: d.originH }).catch(() => {});
       }
     } else if (!moved && this.mode === 'move') {
       this.doc.notify();

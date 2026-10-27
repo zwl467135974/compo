@@ -9,7 +9,7 @@ import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
-import { PaintTools, rasterizeShapePixels, type PaintState, type PixelTool } from './tools2d.js';
+import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
@@ -299,10 +299,10 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
-    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'eyedropper', 'hand', 'zoom', 'crop'];
+    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
-      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp') viewport.draw();
+      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp' || paint.tool === 'pen') viewport.draw();
       return;
     }
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
@@ -330,6 +330,14 @@ function wireCanvas(): void {
 
   canvas.addEventListener('pointerleave', () => {
     status.pos.textContent = '';
+  });
+
+  canvas.addEventListener('dblclick', () => {
+    // PS pen: double-click closes the in-progress path
+    if (paint.tool === 'pen') {
+      paint.penCommit();
+      renderChrome();
+    }
   });
 
   canvas.addEventListener('wheel', (e) => {
@@ -376,6 +384,30 @@ function drawOverlays(): void {
         i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y);
       });
       ctx.stroke();
+    }
+    // pen path: placed anchors + rubber band to the cursor; the first
+    // anchor grows a square marker — clicking it closes the path
+    if (ov.pen.length) {
+      ctx.strokeStyle = '#1473e6';
+      ctx.beginPath();
+      ov.pen.forEach((p, i) => {
+        const s = viewport.toScreen(p.x, p.y);
+        i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y);
+      });
+      if (ov.cursor) {
+        const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
+        ctx.lineTo(c.x, c.y);
+      }
+      ctx.stroke();
+      ov.pen.forEach((p, i) => {
+        const s = viewport.toScreen(p.x, p.y);
+        if (i === 0) {
+          ctx.fillStyle = '#1473e6';
+          ctx.fillRect(s.x - 4, s.y - 4, 8, 8);
+        }
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(s.x - 2.5, s.y - 2.5, 5, 5);
+      });
     }
     if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient')) {
       const a = viewport.toScreen(ov.dragStart.x, ov.dragStart.y);
@@ -2738,6 +2770,7 @@ async function boot(): Promise<void> {
         case 'toolGradient': return (actionsRef!.setPixelTool('gradient'), true);
         case 'toolShapeRect': return (actionsRef!.setPixelTool('shape-rect'), true);
         case 'toolShapeRoundrect': return (actionsRef!.setPixelTool('shape-roundrect'), true);
+        case 'toolPen': return (actionsRef!.setPixelTool('pen'), true);
         case 'toolType': return (actionsRef!.setPixelTool('type'), true);
         case 'toolClone': return (actionsRef!.setPixelTool('clone'), true);
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
@@ -2828,6 +2861,16 @@ async function boot(): Promise<void> {
         if (e.key === 'Escape') paint.cancelCrop();
         else paint.applyCrop();
         selection?.none();
+        renderChrome();
+        return;
+      }
+    }
+    if (paint.tool === 'pen') {
+      // PS pen: Enter closes the path into a shape layer, Esc discards it
+      if (e.key === 'Enter' || e.key === 'Escape') {
+        e.preventDefault();
+        if (e.key === 'Escape') paint.penCancel();
+        else paint.penCommit();
         renderChrome();
         return;
       }

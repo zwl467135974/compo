@@ -7,7 +7,6 @@
 import type { Adjustment, BlendMode, Layer, LayerEffects } from '../../src/types.js';
 import { BLEND_MODES } from '../../src/types.js';
 import { applyAdjustment } from '../../src/adjustments.js';
-import { rasterizeShapePixels } from './tools2d.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
 import type { Backend } from './backend.js';
@@ -698,13 +697,21 @@ export function openColorRangeDialog(doc: DocumentModel, selection: Selection, f
 }
 
 /** Shape-layer editor: re-rasterizes the LayerShape metadata into the
- *  layer's pixels (same geometry code the shape tool draws with). */
+ *  layer's pixels through the document's immutable-raster path (same
+ *  geometry code the shape tool draws with; each OK is one undo step). */
 export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
   const shape = { ...layer.shape!, color: [...layer.shape!.color] as [number, number, number] };
   const t = layer.transform!;
-  const before = doc.snapshot();
-  const { body, close } = openShell(`形状 — ${shape.kind}`);
+  // the dialog edits LOCAL copies only — nothing mutates the manifest before
+  // OK, so cancel needs no restore
+  const origW = Math.round(t.width ?? shape.x1);
+  const origH = Math.round(t.height ?? shape.y1);
   let color = shape.color;
+  let w = origW;
+  let h = origH;
+  let radius = shape.radius;
+  let smooth = shape.smooth;
+  const { body, close } = openShell(`形状 — ${shape.kind}`);
 
   colorRow(body, '颜色', hex(color), (v) => (color = toHex(v)));
   const num = (label: string, value: number, apply: (v: number) => void): void => {
@@ -724,54 +731,39 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
     row.append(input);
     body.append(row);
   };
-  num('宽', t.width ?? 100, (v) => (t.width = Math.round(v)));
-  num('高', t.height ?? 100, (v) => (t.height = Math.round(v)));
+  num('宽', origW, (v) => (w = Math.round(v)));
+  num('高', origH, (v) => (h = Math.round(v)));
   if (shape.kind === 'roundrect') {
-    slider(body, '圆角半径', 0, 100, shape.radius ?? 12, 1, (v) => (shape.radius = v));
+    slider(body, '圆角半径', 0, 100, shape.radius ?? 12, 1, (v) => (radius = v));
     const row = document.createElement('label');
     row.className = 'dlg-row';
     row.innerHTML = '<span>平滑圆角</span>';
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.checked = shape.smooth === true;
-    input.addEventListener('change', () => (shape.smooth = input.checked ? true : undefined));
+    input.addEventListener('change', () => (smooth = input.checked ? true : undefined));
     row.append(input);
     body.append(row);
   }
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = '确定后按当前参数重新光栅化该形状图层。';
+  hint.textContent = shape.kind === 'path'
+    ? `${shape.points?.length ?? 0} 个锚点 · 确定后按当前参数重新光栅化该钢笔形状。`
+    : '确定后按当前参数重新光栅化该形状图层。';
   body.append(hint);
-
-  const recommit = async (): Promise<void> => {
-    const w = Math.max(1, Math.round(t.width ?? 100));
-    const h = Math.max(1, Math.round(t.height ?? 100));
-    if (shape.kind !== 'line') {
-      shape.x1 = w;
-      shape.y1 = h;
-    }
-    const cv = document.createElement('canvas');
-    cv.width = w;
-    cv.height = h;
-    const idata = cv.getContext('2d')!.createImageData(w, h);
-    rasterizeShapePixels(idata.data, w, h, { ...shape, color });
-    cv.getContext('2d')!.putImageData(idata, 0, 0);
-    layer.shape = { ...shape, color };
-    await doc.writeLayerPixels(layer.id, cv.toDataURL('image/png'));
-  };
 
   const dlg = body.closest('.dialog')!;
   dlg.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-    void recommit().then(() => {
-      doc.pushManifestHistory(before, '编辑形状');
-      doc.recompose();
+    void doc.reRasterShapeLayer(layer.id, {
+      w, h, fromW: origW, fromH: origH, color,
+      ...(shape.kind === 'roundrect' ? { radius, smooth } : {}),
+      label: '编辑形状',
+    }).then(() => {
       close();
       onClosed();
     });
   });
   dlg.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
-    doc.manifest = JSON.parse(before);
-    doc.recompose();
     close();
     onClosed();
   });

@@ -229,6 +229,7 @@ window.__ui = {
     return {
       layers: C.doc.layers.map((l) => ({ id: l.id, name: l.name, kind: l.kind, visible: l.visible !== false,
         clipTo: l.clipTo, parentId: l.parentId, text: l.text?.content ?? null,
+        shape: l.shape ? { kind: l.shape.kind, pts: l.shape.points?.length ?? null } : null,
         transform: l.transform ? { ...l.transform } : null })),
       activeId: C.doc.activeLayerId,
       tool: C.state.tool,

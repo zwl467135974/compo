@@ -21,7 +21,7 @@ self.onmessage = async (e: MessageEvent<Launch>) => {
       await Promise.all([
         import('ag-psd'),
         import('../psd-proxy.js'),
-        import('../tools2d.js'),
+        import('../shape.js'),
       ]);
 
     initializeCanvas((w: number, h: number) => new OffscreenCanvas(w, h) as never);

@@ -312,16 +312,20 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
       async run() {
         await nav(`${PAGE}?project=demo/sunset.compo`);
         await sleep(2200);
+        // openExportDialog silently refuses before the first render — late
+        // in a long session the first composite can trail the nav; wait it
+        // out instead of clicking into the void
+        await waitFor(`!!window.__compo.doc.composite`, 10000, 'composite 就绪');
         const names = await ev(`window.__compo.doc.layers.map(l => l.name)`);
         await ui.el('#btn-export');
         let hasPsd = false;
         for (let i = 0; i < 15 && !hasPsd; i++) {
           await sleep(300);
-          hasPsd = await ev(`(() => {
-          const wrap = window.__ui.openWrap();
-          const opts = [...wrap.querySelectorAll('#exp-format option')].map(o => o.value);
-          return opts.includes('psd');
-        })()`);
+          // search EVERY visible wrap — an async error dialog can precede
+          // the export one in DOM order and blindside a first-wrap lookup
+          hasPsd = await ev(`[...document.querySelectorAll('.dialog-wrap')]
+            .some(w => w.getBoundingClientRect().height > 0
+              && [...w.querySelectorAll('#exp-format option')].some(o => o.value === 'psd'))`);
         }
         if (!hasPsd) throw new Error('导出对话框没有 PSD 分层交付选项');
         await ui.dialogButton('cancel');

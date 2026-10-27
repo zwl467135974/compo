@@ -12,6 +12,7 @@ import type { Layer, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
+import { rasterizeShapePixels } from './shape.js';
 import { decodePng16, pngInfo, encodePng16 } from '../../src/png16.js';
 import { readExr, writeExr } from '../../src/exr.js';
 import { readHdr, writeHdr } from '../../src/hdr.js';
@@ -178,6 +179,68 @@ export class DocumentModel {
       if (!target) return;
       target.imageFile = rel;
       if (target.text) target.text = { ...target.text, size: spec.size };
+    });
+    this.live.invalidateLayer(layerId);
+    this.recompose();
+  }
+
+  /** Shape layers re-render their geometry at the transformed box's
+   *  resolution after a free-transform commit — scaling re-renders crisp
+   *  edges instead of resampling the baked PNG into blur (same contract as
+   *  rerasterizeTextAt: new imageFile, own undo step). */
+  async rerasterizeShapeAt(layerId: string, from: { x: number; y: number; width: number; height: number }): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    const t = layer?.transform;
+    if (!layer?.shape || !t || !this.dir) return;
+    const w = Math.max(1, Math.round(t.width ?? from.width));
+    const h = Math.max(1, Math.round(t.height ?? from.height));
+    await this.reRasterShapeLayer(layerId, { w, h, fromW: from.width, fromH: from.height, label: `形状重排 ${layer.name ?? layer.id}`.slice(0, 24) });
+  }
+
+  /** Re-renders a shape layer's geometry at (w,h) with optional styling
+   *  overrides, writing a NEW imageFile — rasters are immutable, so undo
+   *  walks each edit back cleanly. Shared by the shape-edit dialog (color /
+   *  size / radius) and the post-transform re-raster. `fromW/H` is the
+   * previous raster size when it differs from x1/y1 (lines keep segment
+   * endpoints there). */
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; label?: string }): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (!layer?.shape || !this.dir) return;
+    const prev = layer.shape;
+    const w = Math.max(1, Math.round(opts.w));
+    const h = Math.max(1, Math.round(opts.h));
+    // vertices/segment live in the old raster's local space — rescale into
+    // the new box so the geometry follows the size change
+    const sx = w / (opts.fromW ?? (prev.x1 || 1));
+    const sy = h / (opts.fromH ?? (prev.y1 || 1));
+    const shape: typeof prev = {
+      ...prev, x1: w, y1: h,
+      ...(opts.color ? { color: opts.color } : {}),
+      ...(opts.radius !== undefined ? { radius: opts.radius } : {}),
+      ...(opts.smooth !== undefined ? { smooth: opts.smooth } : {}),
+    };
+    if (shape.kind === 'path' && shape.points) shape.points = shape.points.map((p) => ({ x: p.x * sx, y: p.y * sy }));
+    if (shape.kind === 'line') {
+      shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const idata = cv.getContext('2d')!.createImageData(w, h);
+    rasterizeShapePixels(idata.data, w, h, shape);
+    cv.getContext('2d')!.putImageData(idata, 0, 0);
+    const dataUrl = cv.toDataURL('image/png');
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-t`).slice(0, 8);
+    const rel = `images/${layerId}.${id}.png`;
+    await this.backendWriteImage(rel, dataUrl);
+    this.dataUrls.set(rel, dataUrl);
+    this.installAsset(rel, await loadBitmap(dataUrl));
+    this.withUndo(opts.label ?? '编辑形状', (m) => {
+      const target = m.layers.find((l) => l.id === layerId);
+      if (!target) return;
+      target.imageFile = rel;
+      target.shape = shape;
+      if (target.transform) target.transform = { ...target.transform, width: w, height: h };
     });
     this.live.invalidateLayer(layerId);
     this.recompose();

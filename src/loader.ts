@@ -653,8 +653,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       }
       if (layer.shape !== undefined) {
         const s = layer.shape as Record<string, unknown>;
-        if (s.kind !== 'rect' && s.kind !== 'roundrect' && s.kind !== 'ellipse' && s.kind !== 'line') {
-          issues.push(`${label}: shape.kind must be rect | roundrect | ellipse | line`);
+        if (s.kind !== 'rect' && s.kind !== 'roundrect' && s.kind !== 'ellipse' && s.kind !== 'line' && s.kind !== 'path') {
+          issues.push(`${label}: shape.kind must be rect | roundrect | ellipse | line | path`);
         } else {
           for (const k of ['x0', 'y0', 'x1', 'y1'] as const) {
             if (!Number.isFinite(s[k])) issues.push(`${label}: shape.${k} must be finite`);
@@ -665,6 +665,15 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           }
           if (s.radius !== undefined && (typeof s.radius !== 'number' || !Number.isFinite(s.radius) || s.radius < 0)) {
             issues.push(`${label}: shape.radius must be >= 0`);
+          }
+          if (s.kind === 'path') {
+            const pts = s.points;
+            if (!Array.isArray(pts) || pts.length < 3 || pts.some((p) => {
+              const q = p as Record<string, unknown>;
+              return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y);
+            })) {
+              issues.push(`${label}: shape.points must be >= 3 finite {x,y} vertices`);
+            }
           }
         }
       }

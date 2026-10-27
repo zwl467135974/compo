@@ -1223,7 +1223,7 @@ await test('stroke: coverage integrates density (LUT) monotonically', () => {
 });
 
 // ---------------------------------------------------- shape metadata
-import { rasterizeShapePixels } from '../editor/src/tools2d.js';
+import { rasterizeShapePixels } from '../editor/src/shape.js';
 import type { LayerShape } from '../src/types.js';
 
 await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => {
@@ -1248,6 +1248,49 @@ await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => 
   const line = draw({ kind: 'line', x0: 0, y0: 20, x1: 40, y1: 20, color: red });
   assert.equal(at(line, 20, 20), 255, 'line body filled');
   assert.equal(at(line, 20, 10), 0, 'off the line blank');
+});
+
+await test('shapes: path kind fills even-odd polygon (pen output)', () => {
+  const W = 60, H = 60;
+  const draw = (shape: LayerShape): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    rasterizeShapePixels(d, W, H, shape);
+    return d;
+  };
+  const at = (d: Uint8ClampedArray, x: number, y: number): number => d[(y * W + x) * 4 + 3];
+  const blue: [number, number, number] = [10, 20, 200];
+  // concave arrow: even-odd must fill the notch, not wind-fill artifacts
+  const arrow = draw({
+    kind: 'path', x0: 0, y0: 0, x1: 60, y1: 60, color: blue,
+    points: [{ x: 5, y: 5 }, { x: 55, y: 5 }, { x: 55, y: 55 }, { x: 30, y: 40 }, { x: 5, y: 55 }],
+  });
+  assert.equal(at(arrow, 10, 10), 255, 'path interior filled');
+  assert.equal(at(arrow, 55, 55), 0, 'outside the polygon blank');
+  assert.equal(at(arrow, 30, 50), 0, 'concave notch stays empty');
+  assert.equal(arrow[(10 * W + 10) * 4], 10, 'path color r');
+  assert.equal(arrow[(10 * W + 10) * 4 + 2], 200, 'path color b');
+  // a path with no points paints nothing (loader forbids it, rasterizer tolerates)
+  const empty = draw({ kind: 'path', x0: 0, y0: 0, x1: 60, y1: 60, color: blue });
+  assert.equal(empty.reduce((a, v) => a + v, 0), 0, 'pointless path paints nothing');
+});
+
+await test('shapes: loader accepts path kind, validates points', async () => {
+  await solidPng(root, 'images/shp-path.png', 32, 32, [255, 0, 0, 255]);
+  const good = (shape: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 's', kind: 'image', imageFile: 'images/shp-path.png', shape: shape as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.ok(good({ kind: 'path', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], points: [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 4, y: 8 }] }), 'valid path passes');
+  assert.ok(!good({ kind: 'path', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], points: [{ x: 0, y: 0 }, { x: 8, y: 0 }] }), 'two vertices rejected');
+  assert.ok(!good({ kind: 'path', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], points: [{ x: 0, y: 0 }, { x: 8, y: 0 }, { x: 'a', y: 8 }] }), 'non-finite vertex rejected');
 });
 
 await test('shapes: loader validates kind/color/radius', async () => {

@@ -363,8 +363,10 @@ export interface Layer {
 
 /** Editable shape metadata (additive, any version — text-spec precedent). */
 export interface LayerShape {
-  kind: 'rect' | 'roundrect' | 'ellipse' | 'line';
-  /** geometry in layer-local px — the rasterizer fills inside this */
+  kind: 'rect' | 'roundrect' | 'ellipse' | 'line' | 'path';
+  /** geometry in layer-local px — the rasterizer fills inside this.
+   *  For 'path' this stays the vertex bbox (0,0,w,h) for consistency;
+   *  the geometry itself is `points`. */
   x0: number;
   y0: number;
   x1: number;
@@ -375,6 +377,9 @@ export interface LayerShape {
   /** roundrect only (additive): 60% smoothed corners — Figma's cubic–arc–cubic
    *  squircle construction (Compositor 1.5.3); nil/false = circular corners */
   smooth?: boolean;
+  /** 'path' only (additive): closed-polygon vertices in layer-local px —
+   *  filled with the even–odd rule (the pen tool's output) */
+  points?: Array<{ x: number; y: number }>;
 }
 
 /** Alignment guide — optional additive field, session-editable. */

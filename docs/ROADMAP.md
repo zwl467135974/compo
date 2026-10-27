@@ -1599,3 +1599,29 @@ Sweep gate final coverage: 82 items (43 menu + 21 tools + 19 adjustments
 evidence landed: `npx tauri build` exit=0 producing self-contained MSI
 (12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
 Remaining D5: run the installer on a clean machine.
+
+## Round 50 — vector/pen foundation: path shape layers + crisp re-raster (2026-10-27)
+
+Gap #3 (vector/pen) usable base landed. Pen tool (P): click anchors with
+rubber-band preview, close via first-anchor / Enter / double-click, Esc
+discards; closing commits a VECTOR shape layer (`shape.kind: "path"`,
+even–odd polygon, format additive — docs updated both languages). Shape
+layers re-raster their geometry at the transformed box after a free-
+transform commit (vertices rescaled, new PNG, own undo step) — scaling is
+vector-crisp, same immutable-raster contract as text (each re-raster
+writes a new imageFile; undo walks every step back). The shape-edit
+dialog was rebuilt on that path: nothing mutates before OK (cancel needs
+no restore) and the old overwrite-in-place bug (undo after recolor left
+the recolored pixels) is gone. Bonus fix: the line tool could not draw
+horizontal/vertical lines (zero-height/width box rejected). Rasterizer
+extracted to pure `editor/src/shape.ts` — shape tool, dialog, transform
+re-raster, PSD-import worker and Node tests all share one geometry
+source. New task card design-pen-vector (16th): 4-anchor rhombus →
+close → Ctrl+T scale asserts the imageFile swap (re-raster proof) and a
+≤4px scanline transition (visual crispness) → recolor + Ctrl+Z. 16/16.
+Node-anchor editing (move/add/delete) deferred to a later round.
+
+Sweep gate: 83 items (toolbar grows to 22 with pen), 0 NOTHING.
+
+Regression: tests 168 (path rasterize even–odd + loader points
+validation), typecheck, editor build — all green.

@@ -170,14 +170,17 @@ spot.
 ### Editable shapes (additive, any version)
 
 An image layer may carry `shape`: `{ kind: "rect" | "roundrect" |
-"ellipse" | "line", x0, y0, x1, y1 (layer-LOCAL px), color [r,g,b],
-radius? (roundrect), smooth? (roundrect) }`. Like text, the pixels are a
-rasterization of the spec — the shape tool writes both, and re-editing
-(color / size / corner radius / corner smoothing) re-rasterizes through the
-same geometry code. `smooth: true` draws Figma-style 60% smoothed corners
-(cubic–arc–cubic construction; the transition spans 1.6× the radius along
-each edge); nil/false keeps ordinary circular corners. `line` endpoints are
-the local segment; the stroke is 2px thick.
+"ellipse" | "line" | "path", x0, y0, x1, y1 (layer-LOCAL px), color [r,g,b],
+radius? (roundrect), smooth? (roundrect), points? (path) }`. Like text, the
+pixels are a rasterization of the spec — the shape tool writes both, and
+re-editing (color / size / corner radius / corner smoothing) re-rasterizes
+through the same geometry code. `smooth: true` draws Figma-style 60% smoothed
+corners (cubic–arc–cubic construction; the transition spans 1.6× the radius
+along each edge); nil/false keeps ordinary circular corners. `line` endpoints
+are the local segment; the stroke is 2px thick. `path` is the pen tool's
+output: `points` is a closed polygon of ≥ 3 layer-local vertices
+(x0..y1 mirror its bbox), filled with the even–odd rule. Readers that only
+know the four rect-family kinds reject a `path` shape.
 
 ### Guides (additive, any version)
 

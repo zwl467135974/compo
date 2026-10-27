@@ -47,6 +47,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolGradient', label: '工具：渐变', key: 'g' },
   { id: 'toolShapeRect', label: '工具：矩形', key: 'u' },
   { id: 'toolShapeRoundrect', label: '工具：圆角矩形', key: 'shift+u' },
+  { id: 'toolPen', label: '工具：钢笔', key: 'p' },
   { id: 'toolType', label: '工具：文字', key: 't' },
   { id: 'toolClone', label: '工具：仿制图章', key: 's' },
   { id: 'toolHeal', label: '工具：修复画笔', key: 'j' },
