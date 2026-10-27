@@ -546,7 +546,20 @@ const tasks = [
       await sleep(600);
       const t2 = (await ui.state()).layers.find((l) => l.text).transform;
       if (t2.x === t.x && t2.y === t.y) throw new Error('变换移动没有生效');
-      return `文字层 ✓（"${text.text.slice(0, 12)}…"）变换移动 ✓`;
+      // 缩放重排（可编辑文字的保真缩放）：角点放大后，字号按比例增长且
+      // PNG 重排（不再是放大模糊的旧位图）
+      await ui.activate('COMPO');
+      await ui.ctrl('t');
+      await sleep(400);
+      const spec0 = await ev(`(() => { const l = window.__compo.doc.layers.find(l => l.text); return { size: l.text.size, png: l.imageFile, t: l.transform }; })()`);
+      const br = await ev(`window.__compo.viewport.toScreen(${spec0.t.x + spec0.t.width}, ${spec0.t.y + spec0.t.height})`);
+      await ui.drag(br.x, br.y, br.x + Math.round(spec0.t.width * 0.25), br.y + Math.round(spec0.t.height * 0.25), 5);
+      await ui.key('Enter');
+      await sleep(2200); // re-raster writes a fresh PNG after the commit
+      const spec1 = await ev(`(() => { const l = window.__compo.doc.layers.find(l => l.text); return { size: l.text.size, png: l.imageFile }; })()`);
+      if (!(spec1.size > spec0.size)) throw new Error(`字号没有随缩放增长（${spec0.size}→${spec1.size}）`);
+      if (spec1.png === spec0.png) throw new Error('文字 PNG 没有重排（仍是旧位图）');
+      return `文字层 ✓（"${text.text.slice(0, 12)}…"）移动+缩放重排 ✓（字号 ${spec0.size}→${spec1.size}）`;
     },
   },
   {

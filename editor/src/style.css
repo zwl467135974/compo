@@ -265,3 +265,10 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 
 /* ---- crop overlay hint ---- */
 .crop-hint { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: rgba(20,20,20,.85); color: #eee; padding: 6px 14px; border-radius: 6px; font-size: 13px; pointer-events: none; }
+
+.hist-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow-y: auto; min-width: 220px; }
+.hist-row { text-align: left; background: none; border: none; padding: 4px 8px; border-radius: 2px; }
+.hist-row:hover { background: var(--panel-2); }
+.hist-row.now { background: var(--accent); color: #fff; }
+#st-history { cursor: pointer; }
+#st-history:hover { color: var(--text); }

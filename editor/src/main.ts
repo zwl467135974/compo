@@ -2606,6 +2606,38 @@ async function boot(): Promise<void> {
   $('btn-flip-h').addEventListener('click', () => flip('flipX'));
   $('btn-flip-v').addEventListener('click', () => flip('flipY'));
   $('btn-fit').addEventListener('click', () => { viewport.fit(); renderChrome(); });
+  // PS history panel (compact form): the status readout is the entry point
+  $('st-history').addEventListener('click', () => {
+    if (!doc.manifest) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span>历史记录</span><span class="dialog-actions"><button data-act="cancel">关闭</button></span></div><div class="dialog-body"><div class="hist-list"></div></div>`;
+    const list = box.querySelector('.hist-list') as HTMLElement;
+    const render = (): void => {
+      const { past, future } = doc.historyLabels();
+      const rows: Array<{ label: string; target: number; state: 'past' | 'now' | 'future' }> = [];
+      past.forEach((label, i) => rows.push({ label, target: i + 1, state: 'past' }));
+      rows.push({ label: '当前状态', target: past.length, state: 'now' });
+      [...future].reverse().forEach((label, i) => rows.push({ label, target: past.length + future.length - i, state: 'future' }));
+      list.replaceChildren(...rows.map((row) => {
+        const btn = document.createElement('button');
+        btn.className = 'hist-row' + (row.state === 'now' ? ' now' : '');
+        btn.textContent = (row.state === 'future' ? '↷ ' : '') + row.label;
+        btn.addEventListener('click', () => {
+          doc.jumpToPast(row.target);
+          renderChrome();
+          render();
+        });
+        return btn;
+      }));
+    };
+    render();
+    wrap.append(box);
+    document.body.append(wrap);
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => { wrap.remove(); renderChrome(); });
+  });
   document.querySelectorAll<HTMLButtonElement>('#toolbar .tool').forEach((b) => {
     b.addEventListener('click', () => actions.setPixelTool(b.dataset.tool!));
   });

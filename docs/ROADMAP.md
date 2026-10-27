@@ -1577,3 +1577,25 @@ all with observed effects (82 total, 0 NOTHING).
 
 Regression: tests 164 (new adjustment-export test), typecheck, editor
 build, robust-probe, agent-regression — all green.
+
+## Round 48 — history panel + crisp text scaling; D5 evidence building (2026-10-27)
+
+Gap-list progress: (4) the status-bar history readout is now the history
+PANEL — every step listed, current state highlighted, click any step to
+jump there (stack walks land exactly). (1) first step of editable text:
+text layers RE-RASTERIZE their glyphs at the transformed box's resolution
+after a free-transform commit (per-run styles preserved, PNG re-baked,
+own undo step) — scaling type is crisp instead of resampled blur;
+art-poster-text permanently asserts the re-raster (48→105). (3) vector/
+pen remains the one open item — needs an engine-shape campaign.
+(2) D5 evidence so far: cargo check green, gui bundle self-contained at
+25M (u2netp + camera-raw tables inside), tauri bundle build started.
+
+Sweep gate final coverage: 82 items (43 menu + 21 tools + 19 adjustments
+= 82 recorded), 0 NOTHING.
+
+
+15/15 re-verified with the history panel and text re-raster merged; D5
+evidence landed: `npx tauri build` exit=0 producing self-contained MSI
+(12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
+Remaining D5: run the installer on a clean machine.

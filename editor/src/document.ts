@@ -11,6 +11,7 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import type { Layer, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
+import { rasterizeTextToCanvas } from './text-tool.js';
 import { decodePng16, pngInfo, encodePng16 } from '../../src/png16.js';
 import { readExr, writeExr } from '../../src/exr.js';
 import { readHdr, writeHdr } from '../../src/hdr.js';
@@ -129,6 +130,58 @@ export class DocumentModel {
   readonly live: LiveCompositor;
 
   private past: HistoryEntry[] = [];
+
+  /** History panel surface: labels of the undo stack (oldest first) and the
+   *  redo stack (newest first), plus the current position marker. */
+  historyLabels(): { past: string[]; future: string[] } {
+    return {
+      past: this.past.map((e) => e.label),
+      future: this.future.map((e) => e.label),
+    };
+  }
+
+  /** Jump to a past-stack position (0 = the oldest entry's state AFTER it
+   *  was applied). Walks undo/redo — entries carry their own before/after,
+   *  so a walk lands exactly. */
+  jumpToPast(steps: number): void {
+    while (this.pastCount > steps) { if (!this.undo()) return; }
+    while (this.pastCount < steps) { if (!this.redo()) return; }
+  }
+
+  /** Text layers re-render their glyphs at the transformed box's
+   *  resolution after a free-transform commit — scaling re-renders crisp
+   *  type instead of resampling the baked PNG into blur. The re-render is
+   *  its own undo step (imageFile swap) so 改稿 walks back cleanly. */
+  async rerasterizeTextAt(layerId: string, from: { x: number; y: number; width: number; height: number }): Promise<void> {
+    const layer = this.layers.find((l) => l.id === layerId);
+    const t = layer?.transform;
+    if (!layer?.text || !t || !this.dir) return;
+    const sx = (t.width ?? from.width) / (from.width || 1);
+    const sy = (t.height ?? from.height) / (from.height || 1);
+    const scale = Math.max(Math.abs(sx), Math.abs(sy), 0.05);
+    // per-run styling survives the scale (rasterizeTextToCanvas re-reads runs)
+    const spec = { ...layer.text, size: Math.max(4, Math.round(layer.text.size * scale)) };
+    const boxW = Math.max(1, Math.round(t.width ?? from.width));
+    const boxH = Math.max(1, Math.round(t.height ?? from.height));
+    const originX = ((layer.text.originX ?? 32) - (t.x ?? 0));
+    const originY = ((layer.text.originY ?? 32) - (t.y ?? 0));
+    const cv = rasterizeTextToCanvas({ ...spec, originX, originY }, boxW, boxH, { x: originX, y: originY });
+    const dataUrl = cv.toDataURL('image/png');
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-t`).slice(0, 8);
+    const rel = `images/${layerId}.${id}.png`;
+    await this.backendWriteImage(rel, dataUrl);
+    this.dataUrls.set(rel, dataUrl);
+    this.installAsset(rel, await loadBitmap(dataUrl));
+    const label = layer.text.content.slice(0, 8);
+    this.withUndo(`文字重排 ${label}`, (m) => {
+      const target = m.layers.find((l) => l.id === layerId);
+      if (!target) return;
+      target.imageFile = rel;
+      if (target.text) target.text = { ...target.text, size: spec.size };
+    });
+    this.live.invalidateLayer(layerId);
+    this.recompose();
+  }
   private future: HistoryEntry[] = [];
   private acc: HTMLCanvasElement | null = null;
 

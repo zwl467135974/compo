@@ -1217,3 +1217,21 @@ all with observed effects (82 total, 0 NOTHING).
 
 Regression: tests 164 (new adjustment-export test), typecheck, editor
 build, robust-probe, agent-regression — all green.
+
+
+## 第 48 轮 — 历史面板 + 文字清晰缩放；D5 取证中（2026-10-27）
+
+差距清单推进：(4) 状态栏历史读数现在是**历史面板**——列出全部步骤、当前
+态高亮、点任意步精确跳转。(1) 可编辑文字第一步：文字层自由变换提交后
+**按新盒尺寸重排字形**（per-run 样式保留、PNG 重排、独立撤销步）——缩放
+文字清晰而非模糊；art-poster-text 永久断言重排（48→105）。(3) 矢量/钢
+笔仍是唯一未动项——需要引擎形状专项。(2) D5 已取证：cargo check 绿、
+gui 包 25M 自包含（u2netp+打样表在内）、tauri 安装包构建已启动。
+
+清扫门最终覆盖：82 项（43 菜单 + 21 工具 + 19 调整等），0 NOTHING。
+
+
+15/15 re-verified with the history panel and text re-raster merged; D5
+evidence landed: `npx tauri build` exit=0 producing self-contained MSI
+(12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
+Remaining D5: run the installer on a clean machine.
