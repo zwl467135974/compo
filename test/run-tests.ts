@@ -2121,6 +2121,47 @@ await test('psd export: round-trips layers and composite', async () => {
 });
 
 
+// ------------------------------------------------------- PSD adjustment layers
+await test('psd export: adjustment layers write as LIVE records (levels/curves/hue-sat)', async () => {
+  const red = await solidPng(root, 'adj-red.png', 32, 32, [200, 30, 30, 255]);
+  const dir = await build({ dir: '', canvas: { width: 64, height: 64 }, layers: [
+    { id: 'bg', kind: 'image', src: red, name: 'bg', transform: { x: 0, y: 0, width: 64, height: 64 } },
+    { id: 'a1', kind: 'adjustment', name: 'levels', adjustment: { type: 'levels', inBlack: 10, inWhite: 240, gamma: 1.2, outBlack: 0, outWhite: 250 } },
+    { id: 'a2', kind: 'adjustment', name: 'curves', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 128, y: 150 }, { x: 255, y: 255 }] } },
+    { id: 'a3', kind: 'adjustment', name: 'hue', adjustment: { type: 'hue-saturation', hue: 30, saturation: 20, lightness: 0 }, clipTo: 'bg' },
+  ] } as never);
+  const project = loadProject(dir);
+  const { assets } = await preloadAssetsDeep(project);
+  const platform = { createCanvas };
+  const { bytes, report } = exportPsd(project.manifest, assets, platform as never);
+  assert.deepEqual(report.bakedAdjustments, [], 'all three adjustment types are representable in PSD');
+  assert.equal(report.layersWritten, 1, 'the pixel layer');
+
+  const back = agRead(bytes as never, { skipLayerImageData: true, skipThumbnail: true });
+  // assert via ag-psd records directly
+  const find = (ls: unknown[], name: string): { adjustment?: { type?: string; rgb?: { shadowInput?: number; highlightOutput?: number; midtoneInput?: number }; master?: { hue?: number }; points?: unknown }; clipping?: boolean } | null => {
+    for (const l of ls as Array<{ name?: string; children?: unknown[]; adjustment?: { type?: string; rgb?: { shadowInput?: number; highlightOutput?: number; midtoneInput?: number }; master?: { hue?: number } }; clipping?: boolean }>) {
+      if (l.name === name) return l as never;
+      const inKids = l.children ? find(l.children, name) : null;
+      if (inKids) return inKids;
+    }
+    return null;
+  };
+  const levels = find(back.children ?? [], 'levels');
+  const curves = find(back.children ?? [], 'curves');
+  const hue = find(back.children ?? [], 'hue');
+  assert.ok(levels?.adjustment, 'levels record written');
+  assert.equal(levels.adjustment?.type, 'levels');
+  assert.equal(levels.adjustment?.rgb?.shadowInput, 10);
+  assert.equal(levels.adjustment?.rgb?.highlightOutput, 250);
+  assert.ok(Math.abs((levels.adjustment?.rgb?.midtoneInput ?? 0) - 1 / 1.2) < 0.005, `gamma round-trips (midtone ${levels.adjustment?.rgb?.midtoneInput})`);
+  assert.ok(curves?.adjustment, 'curves record written');
+  assert.equal(hue?.adjustment?.type, 'hue/saturation');
+  assert.equal(hue?.adjustment?.master?.hue, 30, 'hue in degrees');
+  // ag-psd surfaces the clip flag on the layer record it was written to
+  assert.equal(hue?.clipping, true, `clipTo exports clipped (clipping=${hue?.clipping})`);
+});
+
 // ------------------------------------------------------- 32-bit PSB
 await test('psb: 32-bit float composite decodes big-endian with 1/2.2 gamma', async () => {
   const bytes = new Uint8Array(readFileSync('test/fixtures/small_rgb32_rle.psb'));

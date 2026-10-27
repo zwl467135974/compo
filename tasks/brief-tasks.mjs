@@ -346,10 +346,9 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
           // into the composite today — a recorded gap vs PS (see issues doc)
           return true;
         });
-        const missing = names.filter((n) => !psdNames.includes(n) && !(n.startsWith('S-curve') || n.startsWith('Edge') || n.startsWith('调整')));
+        const missing = names.filter((n) => !psdNames.includes(n));
         if (missing.length) throw new Error(`回读缺层：${JSON.stringify(missing)}（PSD 层：${JSON.stringify(psdNames)}）`);
-        const bakedNote = names.length !== psdNames.length ? '；调整层已烘焙进合成图（已知缺口 #46）' : '';
-        return `UI 出口 ✓ 引擎回读 ✓（像素层 ${psdNames.length} 全对上${bakedNote}）`;
+        return `UI 出口 ✓ 引擎回读 ✓（${psdNames.length} 层全对上，调整层为活记录）`;
       },
     },
   ];

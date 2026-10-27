@@ -9,9 +9,11 @@
  *   flatten unit), cropped to their ink bounds, with the project's own
  *   opacity, blend mode and name;
  * - groups export as real PSD groups (open section dividers);
- * - adjustment layers are NOT live in the PSD yet (Photoshop adjustment
- *   descriptors are a separate campaign); they still affect the merged
- *   composite, and the exporter notes every baked one;
+ * - adjustment layers export as LIVE Photoshop adjustment records for the
+ *   types PSD itself has (exposure/levels/curves/hue-sat/vibrance/
+ *   brightness-contrast/invert/threshold/posterize/channel-mixer/photo-
+ *   filter/selective-color); engine-only effects (blurs, grain, bloom...)
+ *   still bake into the composite and are reported;
  * - the merged composite is our own render, so even a reader that ignores
  *   layers shows the exact document.
  */
@@ -70,6 +72,71 @@ function cropTo(surf: Surface, r: { left: number; top: number; right: number; bo
   return out;
 }
 
+/** compo adjustment → ag-psd adjustment record. Returns null for engine-only
+ *  effects that PSD has no adjustment-layer representation for (those bake).
+ *  Units follow PSD storage: levels/curves 0..255, hue in degrees,
+ *  saturation/lightness in PS percent. */
+function toAgAdjustment(adj: Layer['adjustment']): import('ag-psd').AdjustmentLayer | null {
+  switch (adj?.type) {
+    case 'exposure':
+      return { type: 'exposure', exposure: adj.exposure, offset: adj.offset ?? 0, gamma: adj.gamma ?? 1 };
+    case 'levels':
+      return { type: 'levels', rgb: {
+        shadowInput: adj.inBlack,
+        highlightInput: adj.inWhite,
+        shadowOutput: adj.outBlack,
+        highlightOutput: adj.outWhite,
+        // ag-psd scales ×100 on write (int16 fixed point): pass gamma itself
+        midtoneInput: 1 / Math.max(adj.gamma, 0.001),
+      } };
+    case 'curves': {
+      const curve = adj.points.map((p) => ({ input: p.x, output: p.y }));
+      return {
+        type: 'curves',
+        rgb: curve,
+        ...(adj.channels?.red ? { red: adj.channels.red.map((p) => ({ input: p.x, output: p.y })) } : {}),
+        ...(adj.channels?.green ? { green: adj.channels.green.map((p) => ({ input: p.x, output: p.y })) } : {}),
+        ...(adj.channels?.blue ? { blue: adj.channels.blue.map((p) => ({ input: p.x, output: p.y })) } : {}),
+      };
+    }
+    case 'hue-saturation':
+      return { type: 'hue/saturation', master: { a: -1, b: 0, c: 0, d: 0, hue: adj.hue, saturation: adj.saturation, lightness: adj.lightness } };
+    case 'vibrance':
+      return { type: 'vibrance', vibrance: adj.vibrance, saturation: adj.saturation ?? 0 };
+    case 'brightness-contrast':
+      return { type: 'brightness/contrast', brightness: adj.brightness, contrast: adj.contrast, useLegacy: adj.legacy === true };
+    case 'invert':
+      return { type: 'invert' };
+    case 'threshold':
+      return { type: 'threshold', level: adj.level };
+    case 'posterize':
+      return { type: 'posterize', levels: adj.levels };
+    case 'channel-mixer':
+      return {
+        type: 'channel mixer',
+        monochrome: adj.monochrome === true,
+        ...(adj.red ? { red: { ...adj.red, constant: adj.red.const } } : {}),
+        ...(adj.green ? { green: { ...adj.green, constant: adj.green.const } } : {}),
+        ...(adj.blue ? { blue: { ...adj.blue, constant: adj.blue.const } } : {}),
+        ...(adj.gray ? { gray: { ...adj.gray, constant: adj.gray.const } } : {}),
+      };
+    case 'photo-filter':
+      return { type: 'photo filter', color: { r: adj.color[0], g: adj.color[1], b: adj.color[2] }, density: adj.density, preserveLuminosity: adj.preserveLuminosity === true };
+    case 'selective-color': {
+      const cmyk = (v: [number, number, number, number]) => ({ c: v[0], m: v[1], y: v[2], k: v[3] });
+      return {
+        type: 'selective color',
+        mode: adj.relative ? 'relative' : 'absolute',
+        reds: cmyk(adj.ranges.reds), yellows: cmyk(adj.ranges.yellows), greens: cmyk(adj.ranges.greens),
+        cyans: cmyk(adj.ranges.cyans), blues: cmyk(adj.ranges.blues), magentas: cmyk(adj.ranges.magentas),
+        whites: cmyk(adj.ranges.whites), neutrals: cmyk(adj.ranges.neutrals), blacks: cmyk(adj.ranges.blacks),
+      };
+    }
+    default:
+      return null; // gradient-map / blurs / grain / bloom / ... bake for now
+  }
+}
+
 /** The canvas type ag-psd accepts (napi or DOM — both duck-type fine). */
 type AgCanvas = { width: number; height: number; toDataURL?: (t: string) => string };
 
@@ -104,7 +171,19 @@ function buildTree(
         continue;
       }
       if (layer.kind === 'adjustment') {
-        report.bakedAdjustments.push(layer.name ?? layer.id);
+        const adjustment = layer.adjustment ? toAgAdjustment(layer.adjustment) : null;
+        if (!adjustment) {
+          report.bakedAdjustments.push(layer.name ?? layer.id);
+          continue;
+        }
+        out.push({
+          name: layer.name,
+          opacity: layer.opacity ?? 1,
+          blendMode: BLEND_TO_PS[layer.blendMode ?? 'normal'] ?? 'norm',
+          hidden,
+          clipping: layer.clipTo !== undefined,
+          adjustment,
+        } as AgLayer);
         continue;
       }
       if (layer.kind !== 'image') continue;

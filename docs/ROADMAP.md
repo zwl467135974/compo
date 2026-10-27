@@ -1561,3 +1561,19 @@ writing adjustment records.
 
 Regression: tests 163, typecheck, editor build, robust-probe,
 agent-regression — all green. 15/15 tasks.
+
+
+## Round 47 — gap #46 closed: PSD exports LIVE adjustment layers; sweep gate at 82 items (2026-10-27)
+
+The PSD writer now emits real Photoshop adjustment records for every type
+PSD itself represents (12 types mapped; engine-only effects still bake and
+report), including the clipped flag from clipTo. Verified by round-trip:
+ag-psd reads back levels/curves/hue-saturation with exact parameters
+(gamma rides the format's ×100 fixed point). The UI export dialog's PSD
+option therefore delivers editable adjustment layers to Photoshop — the
+brief-psd-delivery task now asserts ALL layers survive. Coverage sweep
+gate extended: 43 menu items + 21 toolbar tools + 19 panel adjustments,
+all with observed effects (82 total, 0 NOTHING).
+
+Regression: tests 164 (new adjustment-export test), typecheck, editor
+build, robust-probe, agent-regression — all green.

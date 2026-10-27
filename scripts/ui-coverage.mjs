@@ -198,6 +198,38 @@ for (const menu of menus) {
   await sleep(200);
 }
 
+// ---- toolbar tools + panel adjustments -------------------------------------
+await nav('http://localhost:1421/?project=demo/sunset.compo');
+await evaluate(PREPARE);
+const tools = await evaluate(`[...document.querySelectorAll('#toolbar [data-tool]')].map(b => b.dataset.tool)`);
+for (const tool of tools) {
+  const before = await evaluate(`(() => ({ st: document.getElementById('st-tool').textContent }))()`).catch(() => null);
+  await evaluate(`(() => { const b = document.querySelector('[data-tool="' + ${JSON.stringify(tool)} + '"]'); b && b.click(); })()`);
+
+  await sleep(350);
+  const after = await evaluate(`(() => ({ st: document.getElementById('st-tool').textContent }))()`).catch(() => null);
+  const effect = after && before && after.st !== before.st ? 'tool-switched' : 'NOTHING';
+  if (effect === 'NOTHING') suspect++;
+  results.push({ menu: 'tools', label: tool, outcome: effect });
+  console.log((effect === 'NOTHING' ? '- ' : 'ok ') + 'tools > ' + tool + ' -> ' + effect);
+}
+const adjustments = await evaluate(`[...document.querySelectorAll('#btn-add-adjustment option')].map(o => o.value).filter(v => v)`);
+for (const adj of adjustments) {
+  const hist0 = await evaluate(`window.__compo.doc.pastCount`);
+  await evaluate(`(() => {
+    const sel = document.getElementById('btn-add-adjustment');
+    sel.value = ` + JSON.stringify(adj) + `;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await sleep(500);
+  const obs = await evaluate(observe).catch((e) => ({ error: String(e.message).slice(0, 60) }));
+  const hist1 = await evaluate(`window.__compo.doc.pastCount`).catch(() => -1);
+  const ok = obs.dialog && hist1 > hist0;
+  if (!ok) suspect++;
+  results.push({ menu: 'adjust', label: adj, outcome: ok ? 'dialog:' + String(obs.dialog).slice(0, 22) : 'NOTHING' });
+  console.log((ok ? 'ok ' : '- ') + 'adjust > ' + adj + ' -> ' + (ok ? 'dialog' : 'NOTHING'));
+}
+
 console.log(`\n${results.length} items swept, ${results.filter(r => r.outcome === 'NOTHING').length} NOTHING, ${results.filter(r => r.outcome.includes('ERROR')).length} errors`);
 writeFileSync(join(SHOTS, 'coverage.json'), JSON.stringify({ results, consoleTail: consoleLines.slice(-8) }, null, 2));
 try { spawn('taskkill', ['/PID', String(chrome.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { chrome.kill(); }

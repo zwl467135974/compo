@@ -129,3 +129,16 @@ jailed 在仓库根，`?devfile=` 只能吃仓库内文件）。截图与台账�
 曲线/色相层。
 
 工具栏 26 工具 + 面板 19 种调整的逐点清扫并入 ui-coverage.mjs：待办。
+
+
+## 第 47 轮 — 缺口 #46 修复：PSD 导出写活调整层 + 清扫门扩到 82 项
+
+- **#46 已修**：PSD 导出现在为 PSD 本身支持的类型写**活的调整层记录**
+  （exposure/levels/curves/hue-sat/vibrance/brightness-contrast/invert/
+  threshold/posterize/channel-mixer/photo-filter/selective-color），
+  含剪贴（clipTo → clipped 标志）；引擎专属效果（模糊/颗粒/辉光…）
+  仍烘焙并上报。写出的记录经 ag-psd 回读验证参数逐位正确（gamma 走
+  ×100 定点，两位小数精度）。单测 102（新增调整层导出回读）。
+- **清扫门扩到 82 项**：43 菜单 + 21 工具 + 19 种调整全部逐点过
+  （工具=状态切换断言，调整=对话框打开+历史推进断言），0 NOTHING。
+- 委托卡 brief-psd-delivery 断言收紧：全部层（含调整层）必须回读对上。
