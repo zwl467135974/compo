@@ -1997,6 +1997,15 @@ function buildMenuBar(): void {
       ['解组', () => actions.ungroupLayer(), undefined],
       ['合并向下', () => actions.mergeDown(), 'mergeDown'],
       ['蒙版反相', () => actions.invertMask(), undefined],
+      ['选区 → 图层蒙版', () => {
+        const id = doc.activeLayerId;
+        if (!id || !selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒/选择主体）')); return; }
+        const layer = doc.layers.find((l) => l.id === id);
+        if (!layer || layer.kind !== 'image' || layer.isGroup) { showError(new Error('当前图层不是普通图像层，无法挂蒙版')); return; }
+        doc.applySelectionAsMask(id, selection.mask!);
+        selection.none();
+        renderChrome();
+      }, undefined],
     ] },
     { title: '选择', items: [
       ['全选', () => actions.selectAll(), 'selectAll'],
@@ -2098,6 +2107,14 @@ function wireCanvasContextMenu(): void {
         { label: '取消选择', hint: 'Ctrl+D', run: actions.deselect },
         { label: '反选', hint: 'Ctrl+Shift+I', run: actions.invertSelection },
       );
+      const sel = doc.activeLayer();
+      if (sel && sel.kind === 'image' && !sel.isGroup) {
+        items.push({ label: '选区 → 图层蒙版', run: () => {
+          doc.applySelectionAsMask(sel.id, selection.mask!);
+          selection.none();
+          renderChrome();
+        } });
+      }
     } else {
       items.push(
         { label: '全选', hint: 'Ctrl+A', run: actions.selectAll },

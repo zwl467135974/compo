@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { makeAdvancedTasks } from '../tasks/advanced-tasks.mjs';
 
 const HEADLESS = !process.argv.includes('--headed');
 const GREP = process.argv.includes('--grep') ? process.argv[process.argv.indexOf('--grep') + 1] : null;
@@ -27,7 +28,7 @@ const MATERIALS = process.env.MATERIALS_DIR ?? 'D:\\PSD缩略图测试';
 const STAGE = resolve('tmp/ui-materials');
 const SHOTS = resolve('scratch/ui-tasks');
 const CHROME = `${process.env.LOCALAPPDATA}\\ms-playwright\\chromium-1208\\chrome-win64\\chrome.exe`;
-const PORT = 9223;
+const PORT = 9300 + (process.pid % 400); // a zombie from a killed run must not own a fixed port
 const PAGE = 'http://localhost:1421/';
 
 // ---- materials staging -----------------------------------------------------
@@ -82,7 +83,12 @@ const pending = new Map();
 const consoleLines = [];
 ws.onmessage = (ev) => {
   const m = JSON.parse(ev.data);
-  if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  if (m.id && pending.has(m.id)) {
+    const p = pending.get(m.id);
+    pending.delete(m.id);
+    m.error ? p.rej(new Error(`${p.method}: ${m.error.message}`)) : p.res(m.result);
+    return;
+  }
   if (m.method === 'Runtime.consoleAPICalled' && ['warning', 'error'].includes(m.params.type)) {
     consoleLines.push(m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 200));
     if (consoleLines.length > 40) consoleLines.shift();
@@ -90,11 +96,26 @@ ws.onmessage = (ev) => {
 };
 const send = (method, params = {}) => new Promise((res, rej) => {
   const id = ++seq;
-  pending.set(id, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+  pending.set(id, { res, rej, method });
   ws.send(JSON.stringify({ id, method, params }));
+  // no CDP response (crashed/unresponsive renderer) must hang the suite
+  setTimeout(() => {
+    if (pending.has(id)) { pending.get(id).rej(new Error(`${method} 无响应(30s)`)); pending.delete(id); }
+  }, 30000).unref?.();
 });
+// a dead renderer must fail loudly, not hang the suite forever
+ws.onclose = () => {
+  for (const [, p] of pending) p.rej(new Error(`CDP closed during ${p.method}`));
+  pending.clear();
+};
 const evaluate = async (expression) => {
-  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  // CDP evaluate has no built-in timeout — an unresolved in-page promise
+  // would hang the whole suite; race it and blame the expression head
+  const job = send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  const r = await Promise.race([
+    job,
+    new Promise((_, rej) => setTimeout(() => rej(new Error('evaluate 超时: ' + expression.slice(0, 90))), 20000)),
+  ]);
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
   return r.result.value;
 };
@@ -115,11 +136,16 @@ const nav = async (url) => {
   await waitFor(`!!window.__compo`, 20000, 'app boot');
   // ?devfile= feeds the pickImportFiles hook — but the welcome screen's
   // 打开图片/PSD button is what triggers it (same as browser-probe)
-  if (url.includes('devfile=')) {
+  const hasProject = /[?&]project=/.test(url);
+  if (url.includes('devfile=') && !hasProject) {
     await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome screen');
     await evaluate(`document.getElementById("wc-import").click()`);
+    await waitFor(`!!window.__compo.doc.manifest`, 60000, `editor ready at ${url}`);
+  } else {
+    // welcome screen (from-nothing tasks): no manifest until the artist
+    // creates a document — reaching the overlay IS the ready state
+    await waitFor(`!!window.__compo && !!document.getElementById('start-overlay')`, 20000, `app ready at ${url}`);
   }
-  await waitFor(`!!window.__compo.doc.manifest`, 60000, `editor ready at ${url}`);
   await sleep(600); // panels render after the manifest lands
   await evaluate(HELPERS); // a navigation wipes the page context — re-inject
 };
@@ -234,7 +260,9 @@ const ui = {
   /** decode every referenced layer PNG — the lazy cache refuses a cold
    *  layer's first stroke by design, so paint tasks warm up first */
   warmAssets: async () => {
-    await ev(`window.__compo.doc.ensureAssets().then(() => window.__compo.doc.recompose())`);
+    // kick decoding WITHOUT awaiting it in-page — a big PSB decode blows the
+    // evaluate budget; callers poll for their layer's asset instead
+    await ev(`window.__compo.doc.ensureAssets(); 'kicked'`);
     await sleep(500);
   },
   /** last image layer that is ACTUALLY on screen (own eye AND every parent
@@ -270,6 +298,8 @@ async function diskCompositeLength(dir) {
 // ---- tasks -----------------------------------------------------------------
 
 const tasks = [
+  // advanced half (round 44): 精准抠图 / 张冠李戴 / 无中生有
+  ...makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }),
   {
     id: 'retouch-raw-grade',
     industry: '修图',
@@ -666,13 +696,22 @@ console.log(`\ncompo UI task suite — ${selected.length} tasks, materials: ${MA
 stageMaterials();
 mkdirSync(SHOTS, { recursive: true });
 
+const restoreDemo = () => {
+  try {
+    spawn('git', ['checkout', '--', 'demo/'], { stdio: 'ignore' });
+    spawn('git', ['clean', '-fq', 'demo/sunset.compo/images/'], { stdio: 'ignore' });
+  } catch { /* not a repo checkout — skip */ }
+};
 const ledger = [];
 for (const task of selected) {
   const t0 = Date.now();
   process.stdout.write(`▶ ${task.id} [${task.industry}] ${task.brief}\n  `);
   try {
-    // fresh document per task via the real import path
-    await nav(`${PAGE}?devfile=${encodeURIComponent('tmp/ui-materials/' + task.file)}`);
+    // fresh document per task: file tasks come in through the real import
+    // path, from-nothing tasks start at the welcome screen
+    await nav(task.file
+      ? `${PAGE}?devfile=${encodeURIComponent('tmp/ui-materials/' + task.file)}`
+      : PAGE);
     const note = await task.run();
     await shot(join(SHOTS, `${task.id}.png`));
     ledger.push({ id: task.id, pass: true, ms: Date.now() - t0, note });
@@ -683,6 +722,8 @@ for (const task of selected) {
     console.log(`✗ FAIL (${Date.now() - t0}ms) — ${String(e.message ?? e).split('\n')[0]}`);
     if (process.argv.includes('-v')) console.log(e.stack);
   }
+  restoreDemo(); // failed imports autosave into demo/ — never let them pile up
+  await sleep(500); // let the editor's watcher adopt the restore
 }
 
 console.log(`\n${'—'.repeat(60)}`);

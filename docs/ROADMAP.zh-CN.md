@@ -1148,3 +1148,21 @@ D:\PSD缩略图测试，暂存进 jailed 的 dev 服务器）。判据全部客�
 
 回归：tests 163、双目标 typecheck、editor build、robust-probe ALL
 GRACEFUL、agent-regression ALL GREEN。
+
+
+## 高难 UI 任务 — 抠图 / 张冠李戴 / 无中生有，10/10（2026-10-27，第 44 轮）
+
+套件新增三个高级交付故事：精准抠图（真实卡牌 PSB 上 ML 主体选择→图层
+蒙版，主体像素保住、主体外全透明）、张冠李戴（把不相干的游戏图标导入
+不相干的日落照片工程——5→28 层——ML 抠图后自由变换移动+缩放
+512→444px）、无中生有（白纸→渐变天空→画笔云→椭圆太阳精确命中前景色
+→标题字）。十项任务无头全绿，套件正式成为常驻验收门。
+
+新任务抓到的第 44 轮缺陷："选区 → 图层蒙版"只活在命令面板里——没有菜
+单、没有右键，美工无从到达。现已补进图层菜单与画布右键菜单（有选区 +
+普通图像层时出现）。套件加固：?project=&devfile= 组合导航、拖拽/采样
+一律 toScreen/toDoc 锚定（fit 视图黑边让屏幕比例≠文档比例）、CDP 30s
+看门狗、每任务后 git 自动还原 demo（失败导入不再层层堆积）。
+
+回归：tests 163、双目标 typecheck、editor build、robust-probe ALL
+GRACEFUL、agent-regression ALL GREEN。

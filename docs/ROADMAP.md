@@ -1504,3 +1504,25 @@ dialog).
 
 Regression: tests 163, typecheck both targets, editor build,
 robust-probe ALL GRACEFUL, agent-regression ALL GREEN.
+
+## Hard-mode UI tasks — cutout / transplant / from-nothing, 10/10 (2026-10-27, round 44)
+
+Three advanced delivery stories joined the suite: precise cutout (ML
+subject select → layer mask on a real card PSB, subject pixels intact,
+outside fully transparent), object transplant (import an unrelated game
+icon INTO an unrelated sunset project — 5→28 layers — ML isolate, then
+free-transform move+scale 512→444px), and from-nothing (white page →
+gradient sky → brush clouds → ellipse sun hitting the exact foreground
+color → title text). All ten tasks green headless; the suite is now the
+standing acceptance gate.
+
+Round-44 defect found by the new tasks: 选区 → 图层蒙版 lived ONLY in the
+command palette — no menu, no context menu, unreachable for a designer.
+It's now in the 图层 menu and the canvas right-click menu (selection +
+normal image layer). Suite hardening: combined ?project=&devfile=
+navigation, toScreen/toDoc-anchored drags and samples (fit-view
+letterboxing makes screen fractions ≠ doc fractions), 30s CDP watchdogs,
+and per-task git restore of demo/ so failed imports stop piling up.
+
+Regression: tests 163, typecheck both targets, editor build,
+robust-probe ALL GRACEFUL, agent-regression ALL GREEN.
