@@ -5,7 +5,7 @@
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>compo</title>
-  <script type="module" crossorigin src="/assets/index-BOkLYZgB.js"></script>
+  <script type="module" crossorigin src="/assets/index-DSfE0A2Q.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dd_uD5pT.js">
   <link rel="stylesheet" crossorigin href="/assets/index-CNf_qa-7.css">
 </head>
@@ -51,6 +51,21 @@
       </span>
       <span id="opt-shape" class="opt-group" hidden>
         <label><input id="opt-shape-fill" type="checkbox" checked> 填充</label>
+      </span>
+      <span id="opt-text" class="opt-group" hidden>
+        <label>字体 <select id="opt-text-font" title="字体">
+          <option value='"Microsoft YaHei", system-ui, sans-serif'>微软雅黑</option>
+          <option value='SimSun'>宋体</option>
+          <option value='SimHei'>黑体</option>
+          <option value='KaiTi'>楷体</option>
+          <option value='FangSong'>仿宋</option>
+          <option value='Arial'>Arial</option>
+          <option value='Georgia'>Georgia</option>
+          <option value='"Times New Roman"'>Times</option>
+          <option value='"Courier New"'>Courier</option>
+        </select></label>
+        <label>字号 <input id="opt-text-size" type="number" min="4" max="500" value="48" style="width:56px"></label>
+        <label>颜色 <input id="opt-text-color" type="color" value="#1473e6" title="文字颜色（提交时生效）"></label>
       </span>
       <span class="spacer"></span>
       <button id="btn-feather" title="羽化选区">羽化 4px</button>
@@ -155,6 +170,6 @@
       <span id="st-history"></span>
       <span id="st-project"></span>
     </footer>
-  </div>
+  </div>
 </body>
 </html>

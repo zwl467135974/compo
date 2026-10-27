@@ -117,6 +117,22 @@ export class TextTool {
   private preview: HTMLCanvasElement | null = null;
   private origin = { x: 0, y: 0 };
   private editingLayerId: string | null = null;
+  /** dev/test inspection: which layer is being edited */
+  get editingTarget(): string | null {
+    return this.editingLayerId;
+  }
+  /** options-bar overrides for the CURRENT session (font/size from the
+   *  text options bar; a fresh open picks them up, edits apply live) */
+  sessionStyle: { font: string | null; size: number | null; color: [number, number, number] | null } = { font: null, size: null, color: null };
+
+  /** Options-bar hook: applies font/size/color to the live session (if one
+   *  is open) and remembers them for the next text. */
+  applyOptions(opts: { font?: string; size?: number; color?: [number, number, number] }): void {
+    if (opts.font !== undefined) this.sessionStyle.font = opts.font;
+    if (opts.size !== undefined) this.sessionStyle.size = Math.max(4, Math.min(500, opts.size));
+    if (opts.color !== undefined) this.sessionStyle.color = opts.color;
+    if (this.active) this.rasterize();
+  }
 
   constructor(
     private readonly doc: DocumentModel,
@@ -145,6 +161,11 @@ export class TextTool {
       }
     }
     this.origin = { x: docX, y: docY };
+    // the options bar reflects the session: edited spec's font/size, or the
+    // remembered bar values for fresh text
+    const seed = editingLayerId ? this.doc.layers.find((l) => l.id === editingLayerId)?.text : undefined;
+    this.sessionStyle.font = seed?.font ?? this.sessionStyle.font;
+    this.sessionStyle.size = seed?.size ?? this.sessionStyle.size;
 
     const host = this.viewport.canvas.parentElement!;
     const overlay = document.createElement('div');
@@ -235,9 +256,9 @@ export class TextTool {
     const content = this.textarea?.value ?? '';
     return {
       content,
-      font: editing?.font ?? '"Microsoft YaHei", system-ui, sans-serif',
-      size: editing?.size ?? 48,
-      color: this.fg(),
+      font: this.sessionStyle.font ?? editing?.font ?? '"Microsoft YaHei", system-ui, sans-serif',
+      size: this.sessionStyle.size ?? editing?.size ?? 48,
+      color: this.sessionStyle.color ?? this.fg(),
       align: 'left',
       originX: editing?.originX,
       originY: editing?.originY,

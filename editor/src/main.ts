@@ -200,6 +200,7 @@ function setToolUI(tool: string): void {
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
+  ($('opt-text') as HTMLElement).hidden = tool !== 'type';
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -208,6 +209,26 @@ function hexToRgb(hex: string): [number, number, number] {
 
 function rgbToHex([r, g, b]: [number, number, number]): string {
   return `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** Topmost text layer whose rendered glyph box contains the doc point
+ *  (measured line extents — the layer transform is canvas-sized, useless
+ *  for hit-testing). PS: the type tool clicks INTO existing text. */
+function findTextAt(docX: number, docY: number): { id: string } | null {
+  const measure = document.createElement('canvas').getContext('2d')!;
+  for (let i = doc.layers.length - 1; i >= 0; i--) {
+    const l = doc.layers[i];
+    if (l.kind !== 'image' || !l.text || l.visible === false) continue;
+    const spec = l.text;
+    measure.font = `${spec.size}px ${spec.font}`;
+    const lines = spec.content.split('\n');
+    const w = Math.max(24, ...lines.map((line) => measure.measureText(line).width));
+    const h = lines.length * spec.size * 1.25;
+    const ox = spec.originX ?? 32;
+    const oy = spec.originY ?? 32;
+    if (docX >= ox - 6 && docX <= ox + w + 10 && docY >= oy - 4 && docY <= oy + h + 8) return { id: l.id };
+  }
+  return null;
 }
 
 function wireCanvas(): void {
@@ -234,7 +255,11 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'type' && !textTool.active) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
-      textTool.open(p.x, p.y, null);
+      // PS: with the type tool, clicking ON existing text edits it; clicking
+      // empty canvas starts a new text
+      const hit = findTextAt(p.x, p.y);
+      textTool.open(p.x, p.y, hit?.id ?? null);
+      if (hit) (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
       return;
     }
     if ((paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') && e.button === 0) {
@@ -2667,6 +2692,30 @@ async function boot(): Promise<void> {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
   });
 
+  // text options bar: feeds the type tool's session (new text picks the
+  // values up; an open session applies them live via applyOptions)
+  const wireTextOptions = (): void => {
+    const fontSel = $('opt-text-font') as HTMLSelectElement;
+    const sizeIn = $('opt-text-size') as HTMLInputElement;
+    const colorIn = $('opt-text-color') as HTMLInputElement;
+    const push = (): void => textTool.applyOptions({
+      font: fontSel.value,
+      size: Number(sizeIn.value) || 48,
+      color: hexToRgb(colorIn.value),
+    });
+    fontSel.addEventListener('change', push);
+    sizeIn.addEventListener('input', push);
+    colorIn.addEventListener('input', push);
+    // re-editing seeds the session from the spec — reflect it into the bar
+    (window as unknown as Record<string, unknown>).__syncTextBar = (): void => {
+      const st = textTool.sessionStyle;
+      if (st.font && [...fontSel.options].some((o) => o.value === st.font)) fontSel.value = st.font;
+      if (st.size) sizeIn.value = String(st.size);
+      if (st.color) colorIn.value = `#${st.color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+    };
+  };
+  wireTextOptions();
+
   wireActionsCache = actions;
   wireShortcuts(doc, viewport, tools, actions);
   // remappable bindings (设置 > 快捷键) take priority over the defaults
@@ -2865,6 +2914,9 @@ async function boot(): Promise<void> {
       },
       get viewport() {
         return viewport;
+      },
+      get textSession() {
+        return { ...textTool.sessionStyle, active: textTool.active, editing: textTool.editingTarget };
       },
       get tools() {
         return tools;

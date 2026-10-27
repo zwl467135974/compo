@@ -97,13 +97,16 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         if (rep) await ui.dialogButton('ok');
         await sleep(800);
         await ui.el('#btn-export');
-        await sleep(500);
-        const fmt = await ev(`(() => {
+        let fmt = null;
+        for (let i = 0; i < 15 && !fmt; i++) {
+          await sleep(300);
+          fmt = await ev(`(() => {
           const wrap = window.__ui.openWrap();
           if (!wrap) return null;
           const sels = [...wrap.querySelectorAll('select')];
           return sels.map((s) => [...s.options].map((o) => o.value)).flat();
         })()`);
+        }
         if (!fmt || !fmt.some((v) => /cmyk/i.test(v))) throw new Error(`导出对话框没有 CMYK 选项（${JSON.stringify(fmt)}）`);
         await ui.dialogButton('cancel');
         await ev(`(() => {
@@ -311,12 +314,15 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         await sleep(2200);
         const names = await ev(`window.__compo.doc.layers.map(l => l.name)`);
         await ui.el('#btn-export');
-        await sleep(500);
-        const hasPsd = await ev(`(() => {
+        let hasPsd = false;
+        for (let i = 0; i < 15 && !hasPsd; i++) {
+          await sleep(300);
+          hasPsd = await ev(`(() => {
           const wrap = window.__ui.openWrap();
           const opts = [...wrap.querySelectorAll('#exp-format option')].map(o => o.value);
           return opts.includes('psd');
         })()`);
+        }
         if (!hasPsd) throw new Error('导出对话框没有 PSD 分层交付选项');
         await ui.dialogButton('cancel');
         await sleep(300);
