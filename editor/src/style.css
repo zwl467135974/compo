@@ -66,6 +66,11 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 }
 #options-bar .align-group button.active { color: #fff; border-color: #1473e6; background: rgba(20, 115, 230, 0.25); }
 .opt-group { display: flex; gap: 14px; align-items: center; flex-shrink: 0; }
+/* the hidden ATTRIBUTE must always win: .opt-group's display:flex shares
+ * specificity with the UA [hidden] rule and loads later, which un-hid every
+ * options group at once (all tools' controls side by side → a horizontal
+ * scrollbar on the options bar) */
+[hidden] { display: none !important; }
 .opt-group label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .opt-group input[type="range"] { width: 90px; min-width: 48px; }
 .opt-group span { min-width: 34px; color: var(--text); }
