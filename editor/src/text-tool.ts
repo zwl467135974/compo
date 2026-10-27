@@ -1,20 +1,19 @@
 /**
- * Type tool (T): click places a paragraph box; an inline textarea overlays
- * the canvas at document coords with live fillText preview; Enter commits a
- * NEW image layer whose pixels are the rasterized text (plus `text` metadata
- * for re-editing), Esc cancels. Re-edit: double-click a text layer's row.
- * Rasterization happens once at commit — the engine just renders a PNG.
+ * Type tool (T): click places point text; a DRAG first defines a paragraph
+ * box (PS 段落文字) whose width the text wraps at. An inline textarea
+ * overlays the canvas with live fillText preview; Enter commits a NEW image
+ * layer whose pixels are the rasterized text (plus `text` metadata for
+ * re-editing), Esc cancels. Re-edit: double-click a text layer's row (or
+ * click on its glyphs with the type tool). Rasterization happens once at
+ * commit — the engine just renders a PNG; every commit writes a NEW file so
+ * undo walks each edit back cleanly.
  */
+import { layoutText } from './text-layout.js';
 import type { TextRun, TextSpec } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
 
-/** Resolved per-line style: run values falling back to the spec level. */
-export interface LineStyle {
-  color: [number, number, number];
-  font: string;
-  size: number;
-}
+export type { LineStyle } from './text-layout.js';
 
 /** Re-aligns a spec's runs to edited content, line by line: each new line
  *  inherits the style of the old run covering the same line index's first
@@ -45,9 +44,9 @@ export function alignRunsToContent(
   });
 }
 
-/** Shared text rasterizer — the type tool's live preview, its commit, and the
- *  runs dialog's re-rasterization all draw through here. Lines wrap greedily
- *  at the canvas edge; every display line carries its source line's style. */
+/** Shared text rasterizer — the type tool's live preview, its commit, the
+ *  runs dialog's re-rasterization and the post-transform re-raster all draw
+ *  through here (layout: wrap/align/leading live in text-layout.ts). */
 export function rasterizeTextToCanvas(
   spec: TextSpec,
   W: number,
@@ -61,51 +60,21 @@ export function rasterizeTextToCanvas(
   cv.height = H;
   const ctx = cv.getContext('2d')!;
   ctx.textBaseline = 'top';
-  const styleOf = (lineIdx: number): LineStyle => {
-    const specStyle = { color: spec.color, font: spec.font, size: spec.size };
-    if (!spec.runs) return specStyle;
-    // find the run covering this line's first character in the content
-    const lines = spec.content.split('\n');
-    let charIdx = 0;
-    for (let i = 0; i < lineIdx; i++) charIdx += lines[i].length + 1;
-    let idx = 0;
-    for (const run of spec.runs) {
-      if (charIdx >= idx && charIdx < idx + run.text.length) {
-        return {
-          color: run.color ?? spec.color,
-          font: run.font ?? spec.font,
-          size: run.size ?? spec.size,
-        };
-      }
-      idx += run.text.length;
-    }
-    return specStyle;
-  };
-  const lines = spec.content.split('\n');
-  let y = oy;
-  for (let i = 0; i < lines.length; i++) {
-    const st = styleOf(i);
-    ctx.fillStyle = `rgb(${st.color.join(',')})`;
+  // letterSpacing (Chromium 99+) — measureText accounts for it, so wrap and
+  // alignment stay correct; engines without it degrade to zero spacing
+  const spacing = spec.letterSpacing ?? 0;
+  if (spacing !== 0 && 'letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${spacing}px`;
+  }
+  const lines = layoutText(spec, { x: ox, y: oy, w: W - ox }, (text, st) => {
     ctx.font = `${st.size}px ${st.font}`;
-    const maxW = W - ox;
-    let line = '';
-    const emit = (text: string): void => {
-      if (text) ctx.fillText(text, ox, y);
-      y += st.size * 1.25;
-    };
-    if (!lines[i]) {
-      emit('');
-      continue;
-    }
-    for (const ch of lines[i]) {
-      if (ctx.measureText(line + ch).width > maxW && line) {
-        emit(line);
-        line = ch;
-      } else {
-        line += ch;
-      }
-    }
-    emit(line);
+    return ctx.measureText(text).width;
+  });
+  for (const ln of lines) {
+    if (!ln.text) continue;
+    ctx.fillStyle = `rgb(${ln.style.color.join(',')})`;
+    ctx.font = `${ln.style.size}px ${ln.style.font}`;
+    ctx.fillText(ln.text, ox + ln.x, ln.y);
   }
   return cv;
 }
@@ -116,21 +85,42 @@ export class TextTool {
   private textarea: HTMLTextAreaElement | null = null;
   private preview: HTMLCanvasElement | null = null;
   private origin = { x: 0, y: 0 };
+  /** paragraph-box width for the CURRENT session (drag-created or inherited
+   *  from the edited spec); null = point text wrapping at the canvas edge */
+  private boxW: number | null = null;
   private editingLayerId: string | null = null;
   /** dev/test inspection: which layer is being edited */
   get editingTarget(): string | null {
     return this.editingLayerId;
   }
-  /** options-bar overrides for the CURRENT session (font/size from the
-   *  text options bar; a fresh open picks them up, edits apply live) */
-  sessionStyle: { font: string | null; size: number | null; color: [number, number, number] | null } = { font: null, size: null, color: null };
+  /** options-bar overrides for the CURRENT session (font/size/align/leading/
+   *  spacing/color from the text options bar; a fresh open picks them up,
+   *  edits apply live) */
+  sessionStyle: {
+    font: string | null;
+    size: number | null;
+    color: [number, number, number] | null;
+    align: TextSpec['align'] | null;
+    lineHeight: number | null;
+    letterSpacing: number | null;
+  } = { font: null, size: null, color: null, align: null, lineHeight: null, letterSpacing: null };
 
-  /** Options-bar hook: applies font/size/color to the live session (if one
-   *  is open) and remembers them for the next text. */
-  applyOptions(opts: { font?: string; size?: number; color?: [number, number, number] }): void {
+  /** Options-bar hook: applies styling to the live session (if one is open)
+   *  and remembers it for the next text. */
+  applyOptions(opts: {
+    font?: string;
+    size?: number;
+    color?: [number, number, number];
+    align?: TextSpec['align'];
+    lineHeight?: number;
+    letterSpacing?: number;
+  }): void {
     if (opts.font !== undefined) this.sessionStyle.font = opts.font;
     if (opts.size !== undefined) this.sessionStyle.size = Math.max(4, Math.min(500, opts.size));
     if (opts.color !== undefined) this.sessionStyle.color = opts.color;
+    if (opts.align !== undefined) this.sessionStyle.align = opts.align;
+    if (opts.lineHeight !== undefined) this.sessionStyle.lineHeight = Math.max(0.2, Math.min(5, opts.lineHeight));
+    if (opts.letterSpacing !== undefined) this.sessionStyle.letterSpacing = Math.max(-50, Math.min(200, opts.letterSpacing));
     if (this.active) this.rasterize();
   }
 
@@ -141,13 +131,60 @@ export class TextTool {
     private readonly onDone: () => void,
   ) {}
 
+  // ---- paragraph-box drag (PS: drag with the type tool = 段落文字) -------
+  private dragFrom: { x: number; y: number } | null = null;
+  private dragNow: { x: number; y: number } | null = null;
+
+  get boxDragging(): boolean {
+    return this.dragFrom !== null;
+  }
+
+  /** live dashed-rect state for the viewport overlay */
+  get pendingBox(): { x: number; y: number; w: number; h: number } | null {
+    if (!this.dragFrom || !this.dragNow) return null;
+    return {
+      x: Math.min(this.dragFrom.x, this.dragNow.x),
+      y: Math.min(this.dragFrom.y, this.dragNow.y),
+      w: Math.abs(this.dragFrom.x - this.dragNow.x),
+      h: Math.abs(this.dragFrom.y - this.dragNow.y),
+    };
+  }
+
+  beginBoxDrag(docX: number, docY: number): void {
+    if (this.active) return;
+    this.dragFrom = { x: docX, y: docY };
+    this.dragNow = { x: docX, y: docY };
+  }
+
+  dragBoxTo(docX: number, docY: number): void {
+    if (!this.dragFrom) return;
+    this.dragNow = { x: docX, y: docY };
+  }
+
+  /** up: a wide-enough drag opens a boxed paragraph at the rect's top-left;
+   *  a plain click stays point text at the press point */
+  endBoxDrag(): void {
+    const from = this.dragFrom;
+    const now = this.dragNow;
+    this.dragFrom = null;
+    this.dragNow = null;
+    if (!from || this.active) return;
+    const w = Math.abs((now?.x ?? from.x) - from.x);
+    const h = Math.abs((now?.y ?? from.y) - from.y);
+    if (w >= 24 && h >= 12) {
+      this.open(Math.min(from.x, now!.x), Math.min(from.y, now!.y), null, w);
+    } else {
+      this.open(from.x, from.y, null);
+    }
+  }
+
   pointerDown(docX: number, docY: number): void {
     if (this.active) return;
     this.open(docX, docY, null);
   }
 
   /** Opens the editor at doc coords; editingLayerId replaces that layer. */
-  open(docX: number, docY: number, editingLayerId: string | null): void {
+  open(docX: number, docY: number, editingLayerId: string | null, boxW?: number): void {
     this.close(false);
     this.active = true;
     this.editingLayerId = editingLayerId;
@@ -161,11 +198,15 @@ export class TextTool {
       }
     }
     this.origin = { x: docX, y: docY };
-    // the options bar reflects the session: edited spec's font/size, or the
+    // the options bar reflects the session: edited spec's values, or the
     // remembered bar values for fresh text
     const seed = editingLayerId ? this.doc.layers.find((l) => l.id === editingLayerId)?.text : undefined;
     this.sessionStyle.font = seed?.font ?? this.sessionStyle.font;
     this.sessionStyle.size = seed?.size ?? this.sessionStyle.size;
+    this.sessionStyle.align = seed?.align ?? this.sessionStyle.align;
+    this.sessionStyle.lineHeight = seed?.lineHeight ?? this.sessionStyle.lineHeight;
+    this.sessionStyle.letterSpacing = seed?.letterSpacing ?? this.sessionStyle.letterSpacing;
+    this.boxW = boxW ?? seed?.boxW ?? null;
 
     const host = this.viewport.canvas.parentElement!;
     const overlay = document.createElement('div');
@@ -230,12 +271,15 @@ export class TextTool {
       // targets, and the textarea keeps native undo/copy/paste (PS-like)
     });
     // click outside commits — attached after this click's own mousedown has
-    // fired (pointerdown runs first), or the overlay would close instantly
+    // fired (pointerdown runs first), or the overlay would close instantly.
+    // The app chrome (options bar / toolbar / menubar / panels) is exempt:
+    // PS keeps the editor open while you restyle from the options bar
     const outside = (ev: MouseEvent): void => {
-      if (!overlay.contains(ev.target as Node)) {
-        this.close(true);
-        this.removeOutside();
-      }
+      const t = ev.target as HTMLElement | null;
+      if (!t || overlay.contains(t)) return;
+      if (t.closest('#options-bar, #toolbar, #menubar, #layers-panel, #statusbar, .text-actions')) return;
+      this.close(true);
+      this.removeOutside();
     };
     setTimeout(() => window.addEventListener('mousedown', outside), 0);
     this.outsideHandler = outside;
@@ -259,7 +303,10 @@ export class TextTool {
       font: this.sessionStyle.font ?? editing?.font ?? '"Microsoft YaHei", system-ui, sans-serif',
       size: this.sessionStyle.size ?? editing?.size ?? 48,
       color: this.sessionStyle.color ?? this.fg(),
-      align: 'left',
+      align: this.sessionStyle.align ?? editing?.align ?? 'left',
+      ...(this.boxW ? { boxW: Math.round(this.boxW) } : {}),
+      ...(this.sessionStyle.lineHeight !== null && this.sessionStyle.lineHeight !== undefined ? { lineHeight: this.sessionStyle.lineHeight } : {}),
+      ...(this.sessionStyle.letterSpacing !== null && this.sessionStyle.letterSpacing !== undefined ? { letterSpacing: this.sessionStyle.letterSpacing } : {}),
       originX: editing?.originX,
       originY: editing?.originY,
       runs: editing?.runs ? alignRunsToContent(editing, content, this.fg()) : undefined,
@@ -291,9 +338,10 @@ export class TextTool {
       this.viewport.panX, this.viewport.panY,
       m.canvas.width * this.viewport.zoom, m.canvas.height * this.viewport.zoom,
     );
-    // size the textarea to the text block
-    const lineH = spec.size * 1.25 * this.viewport.zoom;
-    ta.style.width = `${Math.max(200, p.width - 20)}px`;
+    // size the textarea to the text block (boxed text clips to its box so
+    // the caret stays over the wrapped column, PS-like)
+    const lineH = spec.size * (spec.lineHeight ?? 1.25) * this.viewport.zoom;
+    ta.style.width = this.boxW ? `${Math.max(80, this.boxW * this.viewport.zoom)}px` : `${Math.max(200, p.width - 20)}px`;
     ta.style.height = `${Math.max(28, spec.content.split('\n').length * lineH)}px`;
     return cv;
   }
@@ -320,12 +368,17 @@ export class TextTool {
       void this.doc.backendDir().then(async (dir) => {
         if (!dir) return;
         if (editing) {
-          // re-rasterize: overwrite the layer's pixels, keep id/transform
+          // re-edit commits a NEW immutable raster (imageFile swap) — the
+          // in-place overwrite used to leave undo showing edited pixels
           const layer = this.doc.layers.find((l) => l.id === editing);
-          if (layer?.imageFile) {
-            await this.doc.writeLayerPixels(editing, dataUrl);
+          if (layer) {
+            const fid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-t`).slice(0, 8);
+            const rel = `images/${editing}.${fid}.png`;
+            await this.doc.backendWriteImage(rel, dataUrl);
+            this.doc.attachAsset(rel, dataUrl);
             const before = this.doc.snapshot();
             layer.text = spec;
+            layer.imageFile = rel;
             this.doc.pushManifestHistory(before, '编辑文字');
             this.doc.recompose();
           }

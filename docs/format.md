@@ -156,16 +156,22 @@ loaded; they refuse loudly instead of approximating.
 ### Editable text (additive, any version)
 
 An image layer may carry `text`: `{ content, font (CSS family), size (px,
-1..1000), color [r,g,b], align, boxW?, boxH?, runs?, originX?, originY? }`.
+1..1000), color [r,g,b], align (left|center|right), boxW?, boxH?,
+lineHeight?, letterSpacing?, runs?, originX?, originY? }`.
 The pixels are a rasterization of the spec — editing re-rasterizes (the
-editor's type tool writes both). `runs` is an array of styled segments
-`{ text, color?, font?, size? }` whose concatenation must equal `content`
-(validated); omitted fields inherit the spec level. The editor edits runs
-at line granularity (per-line color dialog); the format itself accepts any
-segmentation, so agents can write arbitrary styled text via ops/JSON.
-Readers without run support degrade to the spec-level style. `originX/Y`
-record where the block starts so re-editing re-rasterizes at the same
-spot.
+editor's type tool writes both). `boxW` is the paragraph box width (the
+type tool's drag — 段落文字); text wraps greedily at `boxW`, or at the
+canvas edge when omitted (point text). `lineHeight` is the line-spacing
+ratio ×size (0.1..10, default 1.25 — PS leading); `letterSpacing` is extra
+px between glyphs (−100..500, PS tracking; both validated). Alignment
+places each wrapped line inside the wrap box. `runs` is an array of styled
+segments `{ text, color?, font?, size? }` whose concatenation must equal
+`content` (validated); omitted fields inherit the spec level. The editor
+edits runs at line granularity (per-line color dialog); the format itself
+accepts any segmentation, so agents can write arbitrary styled text via
+ops/JSON. Readers without run support degrade to the spec-level style.
+`originX/Y` record where the block starts so re-editing re-rasterizes at
+the same spot.
 
 ### Editable shapes (additive, any version)
 

@@ -58,6 +58,13 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   overflow-x: auto; overflow-y: hidden; /* narrow windows scroll, never clip */
 }
 #options-bar .spacer { flex: 1; }
+#options-bar .align-group { display: inline-flex; gap: 2px; }
+#options-bar .align-group button {
+  padding: 1px 7px; font-size: 11px; cursor: pointer;
+  background: transparent; color: var(--text-dim);
+  border: 1px solid var(--line); border-radius: 3px;
+}
+#options-bar .align-group button.active { color: #fff; border-color: #1473e6; background: rgba(20, 115, 230, 0.25); }
 .opt-group { display: flex; gap: 14px; align-items: center; flex-shrink: 0; }
 .opt-group label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .opt-group input[type="range"] { width: 90px; min-width: 48px; }

@@ -160,8 +160,17 @@ export class DocumentModel {
     const sx = (t.width ?? from.width) / (from.width || 1);
     const sy = (t.height ?? from.height) / (from.height || 1);
     const scale = Math.max(Math.abs(sx), Math.abs(sy), 0.05);
-    // per-run styling survives the scale (rasterizeTextToCanvas re-reads runs)
-    const spec = { ...layer.text, size: Math.max(4, Math.round(layer.text.size * scale)) };
+    // per-run styling survives the scale (rasterizeTextToCanvas re-reads runs);
+    // the paragraph box and tracking live in doc px — scale them with it, or
+    // the re-render would wrap at the OLD box width
+    const prev = layer.text;
+    const spec = {
+      ...prev,
+      size: Math.max(4, Math.round(prev.size * scale)),
+      ...(prev.boxW ? { boxW: Math.max(8, Math.round(prev.boxW * scale)) } : {}),
+      ...(prev.boxH ? { boxH: Math.max(8, Math.round(prev.boxH * scale)) } : {}),
+      ...(prev.letterSpacing !== undefined && prev.letterSpacing !== null ? { letterSpacing: prev.letterSpacing * scale } : {}),
+    };
     const boxW = Math.max(1, Math.round(t.width ?? from.width));
     const boxH = Math.max(1, Math.round(t.height ?? from.height));
     const originX = ((layer.text.originX ?? 32) - (t.x ?? 0));
@@ -178,7 +187,7 @@ export class DocumentModel {
       const target = m.layers.find((l) => l.id === layerId);
       if (!target) return;
       target.imageFile = rel;
-      if (target.text) target.text = { ...target.text, size: spec.size };
+      if (target.text) target.text = spec;
     });
     this.live.invalidateLayer(layerId);
     this.recompose();

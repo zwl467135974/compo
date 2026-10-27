@@ -1625,3 +1625,34 @@ Sweep gate: 83 items (toolbar grows to 22 with pen), 0 NOTHING.
 
 Regression: tests 168 (path rasterize even–odd + loader points
 validation), typecheck, editor build — all green.
+
+## Round 51 — text strengthening: paragraph layout deep water (2026-10-27)
+
+Text is now a real layout engine, not a glyph stamper. The type tool
+DRAGS a dashed paragraph box first (PS 段落文字) — text wraps greedily
+at the box width; a plain click stays point text. Alignment (left/
+center/right), line spacing (lineHeight ratio, default 1.25) and
+tracking (letterSpacing px, may be negative) are implemented end-to-end:
+options-bar controls (three align buttons + leading + tracking inputs)
+apply live to an open session, re-edits reflect them back, and the
+post-transform re-raster scales the paragraph box and tracking with the
+glyphs (else the re-render would wrap at the stale width). Layout math
+lives in pure `editor/src/text-layout.ts` (wrap/align/leading/line-style
+resolution, Node-testable; the rasterizer applies ctx.letterSpacing with
+graceful degradation). Text re-edit commits now write a NEW imageFile
+(immutable rasters) — fixes recolor/edit-then-undo leaving edited pixels
+(the same in-place-overwrite family as the shape dialog bug). Also fixed:
+clicking the options bar mid-edit no longer commits the editor (chrome
+regions exempt from the outside-mousedown close — PS keeps the session
+open while restyling). PSD export now writes LIVE text records next to
+our pixels: content (\r line breaks), PS font full names (CSS→PostScript
+mapping), size, fill color, justification, leading (size×ratio),
+tracking (px/size×1000‰), per-run styles, paragraph-box bounds — the
+type stays editable in Photoshop. Task card art-text-layout (17th):
+drag box 400px → 22-char line auto-wraps (4 ink bands) → leading 1.8
+(71px band gap) → centered ink → re-edit to right-align (right edge 492,
+imageFile swap) → Ctrl+Z back to center. 17/17; sweep 83 items
+0 NOTHING; agent-regression, robust-probe, 169-test unit suite (pure
+layout + loader bounds + PSD text roundtrip), typecheck, editor build —
+all green. Remaining deep water (later rounds): vertical/CJK vertical
+text, text-on-path (pen paths now exist), open-type features.

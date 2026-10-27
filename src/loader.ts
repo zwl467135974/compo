@@ -622,6 +622,20 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (!Array.isArray(t.color) || t.color.length !== 3 || (t.color as unknown[]).some((v) => !Number.isFinite(v) || (v as number) < 0 || (v as number) > 255)) {
           issues.push(`${label}: text.color must be [r,g,b] in 0..255`);
         }
+        if (t.align !== undefined && t.align !== 'left' && t.align !== 'center' && t.align !== 'right') {
+          issues.push(`${label}: text.align must be left | center | right`);
+        }
+        for (const k of ['boxW', 'boxH'] as const) {
+          if (t[k] !== undefined && (typeof t[k] !== 'number' || !Number.isFinite(t[k]) || (t[k] as number) < 1 || (t[k] as number) > 1e6)) {
+            issues.push(`${label}: text.${k} must be in 1..1e6`);
+          }
+        }
+        if (t.lineHeight !== undefined && (typeof t.lineHeight !== 'number' || !Number.isFinite(t.lineHeight) || t.lineHeight < 0.1 || t.lineHeight > 10)) {
+          issues.push(`${label}: text.lineHeight must be in 0.1..10`);
+        }
+        if (t.letterSpacing !== undefined && (typeof t.letterSpacing !== 'number' || !Number.isFinite(t.letterSpacing) || t.letterSpacing < -100 || t.letterSpacing > 500)) {
+          issues.push(`${label}: text.letterSpacing must be in -100..500`);
+        }
         if (t.runs !== undefined) {
           const runs = t.runs as Array<Record<string, unknown>>;
           if (!Array.isArray(runs)) {

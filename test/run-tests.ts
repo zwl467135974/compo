@@ -1224,7 +1224,7 @@ await test('stroke: coverage integrates density (LUT) monotonically', () => {
 
 // ---------------------------------------------------- shape metadata
 import { rasterizeShapePixels } from '../editor/src/shape.js';
-import type { LayerShape } from '../src/types.js';
+import type { LayerShape, TextSpec } from '../src/types.js';
 
 await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => {
   const W = 40, H = 40;
@@ -2203,6 +2203,93 @@ await test('psd export: adjustment layers write as LIVE records (levels/curves/h
   assert.equal(hue?.adjustment?.master?.hue, 30, 'hue in degrees');
   // ag-psd surfaces the clip flag on the layer record it was written to
   assert.equal(hue?.clipping, true, `clipTo exports clipped (clipping=${hue?.clipping})`);
+});
+
+await test('psd export: text layers write LIVE text records (content/font/justify/leading/tracking)', async () => {
+  const px = await solidPng(root, 'txt-px.png', 64, 64, [10, 20, 200, 255]);
+  const dir = await build({ dir: '', canvas: { width: 64, height: 64 }, layers: [
+    { id: 't1', kind: 'image', src: px, name: '标题字', transform: { x: 0, y: 0, width: 64, height: 64 },
+      text: { content: 'COMPO 标题\n第二行', font: '"Microsoft YaHei", system-ui, sans-serif', size: 40, color: [10, 20, 200], align: 'center', lineHeight: 1.5, letterSpacing: 4, originX: 8, originY: 6 } },
+  ] } as never);
+  const project = loadProject(dir);
+  const { assets } = await preloadAssetsDeep(project);
+  const platform = { createCanvas };
+  const { bytes } = exportPsd(project.manifest, assets, platform as never);
+  const back = agRead(bytes as never, { skipLayerImageData: true, skipThumbnail: true });
+  const t = (back.children ?? [])[0]?.text;
+  assert.equal(t?.text, 'COMPO 标题\n第二行', 'content round-trips (\\r normalized to \\n)');
+  assert.equal(t?.style?.font?.name, 'MicrosoftYaHei', 'CSS family mapped to the PS font name');
+  assert.equal(t?.style?.fontSize, 40);
+  const fc = t?.style?.fillColor as { r?: number; g?: number; b?: number } | undefined;
+  assert.deepEqual([fc?.r, fc?.g, fc?.b].map((v) => Math.round(v ?? 0)), [10, 20, 200]);
+  assert.equal(t?.paragraphStyle?.justification, 'center', 'alignment exported');
+  assert.ok(Math.abs((t?.style?.leading ?? 0) - 60) < 1.5, `leading = size × lineHeight (got ${t?.style?.leading})`);
+  assert.equal(t?.style?.tracking, 100, 'tracking = spacing/size × 1000');
+  assert.equal(t?.transform?.[4], 8, 'origin exported in the transform');
+});
+
+// -------------------------------------------------- pure text layout
+await test('text layout: greedy wrap + alignment + leading + run styles (pure)', async () => {
+  const { layoutText } = await import('../editor/src/text-layout.js');
+  const measure = (text: string): number => text.length * 10;
+  const base: TextSpec = { content: 'abcdefghij', font: 'Arial', size: 20, color: [0, 0, 0], align: 'left' };
+  // canvas-edge wrap: box.w 68 → 6 chars fit (70 > 68); leading 1.25 × 20
+  let lines = layoutText(base, { x: 32, y: 100, w: 68 }, measure);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].text, 'abcdef');
+  assert.equal(lines[1].text, 'ghij');
+  assert.equal(lines[0].y, 100);
+  assert.equal(lines[1].y, 125);
+  // boxW overrides the box width: 40 → 4 chars per line
+  lines = layoutText({ ...base, boxW: 40 }, { x: 0, y: 0, w: 500 }, measure);
+  assert.equal(lines[0].text, 'abcd');
+  // center: x = (wrapW − w)/2 — exact-fill line sits at 0, short line at 35
+  lines = layoutText({ ...base, boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500 }, measure);
+  assert.equal(lines[0].x, 0);
+  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500 }, measure);
+  assert.equal(lines[0].x, 35);
+  // right: x = wrapW − w
+  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'right' }, { x: 0, y: 0, w: 500 }, measure);
+  assert.equal(lines[0].x, 70);
+  // lineHeight 2 → 40px line steps
+  lines = layoutText({ ...base, boxW: 60, lineHeight: 2 }, { x: 0, y: 10, w: 500 }, measure);
+  assert.equal(lines[1].y - lines[0].y, 40);
+  // per-source-line styles resolve from runs (line's first char)
+  lines = layoutText({ ...base, content: 'red\nblue', runs: [
+    { text: 'red\n', color: [255, 0, 0] },
+    { text: 'blue', size: 30 },
+  ] }, { x: 0, y: 0, w: 500 }, measure);
+  assert.deepEqual(lines[0].style.color, [255, 0, 0]);
+  assert.equal(lines[1].style.size, 30);
+  // empty source line still advances the y cursor
+  lines = layoutText({ ...base, content: 'a\n\nb' }, { x: 0, y: 0, w: 500 }, measure);
+  assert.equal(lines.length, 3);
+  assert.equal(lines[1].text, '');
+  assert.equal(lines[2].y, 50);
+});
+
+await test('text: loader validates align/boxW/lineHeight/letterSpacing', async () => {
+  await solidPng(root, 'images/txt-val-px.png', 8, 8, [1, 2, 3, 255]);
+  const good = (text: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 't', kind: 'image', imageFile: 'images/txt-val-px.png', text: text as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const base = { content: 'x', font: 'Arial', size: 20, color: [1, 2, 3] };
+  assert.ok(good({ ...base, align: 'center', boxW: 100, lineHeight: 1.5, letterSpacing: 4 }), 'all new fields valid');
+  assert.ok(!good({ ...base, align: 'justify' }), 'bad align rejected');
+  assert.ok(!good({ ...base, boxW: 0 }), 'zero boxW rejected');
+  assert.ok(!good({ ...base, lineHeight: 0.05 }), 'tiny lineHeight rejected');
+  assert.ok(!good({ ...base, lineHeight: 12 }), 'huge lineHeight rejected');
+  assert.ok(!good({ ...base, letterSpacing: -200 }), 'letterSpacing below floor rejected');
+  assert.ok(!good({ ...base, letterSpacing: 600 }), 'letterSpacing above ceiling rejected');
 });
 
 // ------------------------------------------------------- 32-bit PSB

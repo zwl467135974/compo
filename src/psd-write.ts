@@ -15,10 +15,14 @@
  *   filter/selective-color); engine-only effects (blurs, grain, bloom...)
  *   still bake into the composite and are reported;
  * - the merged composite is our own render, so even a reader that ignores
- *   layers shows the exact document.
+ *   layers shows the exact document;
+ * - text layers ALSO carry a live Photoshop text record (content, PS font
+ *   name, size, fill color, justification, leading, tracking, per-run
+ *   styles, paragraph-box bounds) next to our rendered pixels — Photoshop
+ *   may prompt to redraw them, but the type stays editable there.
  */
 import { writePsdUint8Array, type Psd, type Layer as AgLayer } from 'ag-psd';
-import type { Layer } from './types.js';
+import type { Layer, TextSpec } from './types.js';
 import type { AssetMap } from './compose.js';
 import type { Manifest } from './types.js';
 import { TreeRenderer, type ComposePlatform, type Surface } from './compose.js';
@@ -140,6 +144,66 @@ function toAgAdjustment(adj: Layer['adjustment']): import('ag-psd').AdjustmentLa
 /** The canvas type ag-psd accepts (napi or DOM — both duck-type fine). */
 type AgCanvas = { width: number; height: number; toDataURL?: (t: string) => string };
 
+/** Best-effort CSS family → PostScript full name (ag-psd wants the PS name;
+ * unknown families pass through de-spaced — Photoshop substitutes gracefully). */
+const PS_FONT_NAMES: Record<string, string> = {
+  'microsoft yahei': 'MicrosoftYaHei',
+  simsun: 'SimSun',
+  simhei: 'SimHei',
+  kaiti: 'KaiTi',
+  fangsong: 'FangSong',
+  arial: 'ArialMT',
+  georgia: 'Georgia',
+  'times new roman': 'TimesNewRomanPSMT',
+  'courier new': 'CourierNewPSMT',
+};
+
+function psFontName(cssFamily: string): string {
+  const first = cssFamily.split(',')[0].trim().replace(/^["']|["']$/g, '');
+  return PS_FONT_NAMES[first.toLowerCase()] ?? first.replace(/\s+/g, '');
+}
+
+/** compo TextSpec → ag-psd live text record (writes \r line breaks, the
+ *  engine's convention). */
+function toAgText(spec: TextSpec): NonNullable<AgLayer['text']> {
+  const style: Record<string, unknown> = {
+    font: { name: psFontName(spec.font) },
+    fontSize: spec.size,
+    fillColor: { r: spec.color[0], g: spec.color[1], b: spec.color[2] },
+  };
+  if (spec.lineHeight !== undefined) {
+    style.leading = spec.size * spec.lineHeight;
+    style.autoLeading = false;
+  }
+  if (spec.letterSpacing !== undefined) {
+    // engine tracking is per-mille of the em
+    style.tracking = Math.round((spec.letterSpacing / spec.size) * 1000);
+  }
+  const rec: Record<string, unknown> = {
+    text: spec.content.replace(/\n/g, '\r'),
+    transform: [1, 0, 0, 1, spec.originX ?? 32, spec.originY ?? 32],
+    style,
+    paragraphStyle: { justification: spec.align },
+  };
+  if (spec.runs?.length) {
+    rec.styleRuns = spec.runs.map((run) => ({
+      length: run.text.length,
+      style: {
+        font: { name: psFontName(run.font ?? spec.font) },
+        fontSize: run.size ?? spec.size,
+        ...(run.color ? { fillColor: { r: run.color[0], g: run.color[1], b: run.color[2] } } : {}),
+      },
+    }));
+  }
+  if (spec.boxW !== undefined) {
+    rec.shapeType = 'box';
+    const x0 = spec.originX ?? 32;
+    const y0 = spec.originY ?? 32;
+    rec.boxBounds = [y0, x0, y0 + (spec.boxH ?? spec.size * 1.25), x0 + spec.boxW];
+  }
+  return rec as unknown as NonNullable<AgLayer['text']>;
+}
+
 /** Builds the ag-psd layer tree from the manifest (bottom-first, as stored). */
 function buildTree(
   manifest: Manifest,
@@ -205,6 +269,7 @@ function buildTree(
         blendMode: BLEND_TO_PS[layer.blendMode ?? 'normal'] ?? 'norm',
         hidden,
         canvas,
+        ...(layer.text ? { text: toAgText(layer.text) } : {}),
       } as never;
       out.push(ag);
       report.layersWritten++;

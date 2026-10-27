@@ -101,6 +101,10 @@ export interface TextSpec {
   /** paragraph box in document px (wraps); omitted = wrap at canvas edge */
   boxW?: number;
   boxH?: number;
+  /** line spacing ratio (×size); default 1.25 — the PS "leading" */
+  lineHeight?: number;
+  /** extra px between glyphs (PS "tracking"); may be negative */
+  letterSpacing?: number;
   /** styled segments; concatenated they must equal `content`. Omitted fields
    *  inherit the spec-level value. Pixels are the rasterization — readers
    *  without run support degrade to the spec-level style. */

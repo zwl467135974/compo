@@ -465,5 +465,187 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `4 锚点闭合 ✓ 中心 ${PINK[0]},${PINK[1]},${PINK[2]} ✓ 放大 ${t0.width}→${t1.width}px 边缘过渡 ${edge}px ✓ 改色 ✓ 撤销 ✓`;
       },
     },
+    {
+      id: 'art-text-layout',
+      industry: '美工',
+      brief: '段落排版：文字工具拖出段落框 → 长句自动换行、居中、行距 1.8、字距 6；重编辑改右对齐（活文本记录），撤销回居中',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        // 前景色 + 字号 40（会话样式）
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#d40f7a';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+          const size = document.getElementById('opt-text-size');
+          size.value = '40';
+          size.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await ui.tool('type');
+        // 拖出段落框：(100,120) → (500,300)，宽 400
+        const boxA = await ev(`window.__compo.viewport.toScreen(100, 120)`);
+        const boxB = await ev(`window.__compo.viewport.toScreen(500, 300)`);
+        await ui.drag(boxA.x, boxA.y, boxB.x, boxB.y, 6);
+        let ta = null;
+        for (let i = 0; i < 10 && !ta; i++) {
+          await sleep(200);
+          ta = await ev(`document.querySelector('.text-editor .text-input') ?? null`);
+        }
+        if (!ta) throw new Error('拖拽后没有打开段落文字编辑器');
+        // 22 个汉字（boxW 400 下必然换行）+ 第二段短句
+        await ev(`(() => {
+          const t = document.querySelector('.text-editor .text-input');
+          t.value = '段落排版引擎自动换行测试一二三四五六七八九十\\n居中收尾';
+          t.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await sleep(200);
+        await ui.el('#opt-align-c');
+        await ev(`(() => {
+          const lh = document.getElementById('opt-lineh');
+          lh.value = '1.8'; lh.dispatchEvent(new Event('input', { bubbles: true }));
+          const sp = document.getElementById('opt-spacing');
+          sp.value = '6'; sp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await sleep(300);
+        await ev(`(() => {
+          const t = document.querySelector('.text-editor .text-input');
+          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        })()`);
+        let spec = null;
+        for (let i = 0; i < 14 && !spec; i++) {
+          await sleep(300);
+          spec = await ev(`window.__compo.doc.layers.find(l => l.text?.boxW)?.text ?? null`);
+        }
+        if (!spec) throw new Error('提交后没有带 boxW 的文字层');
+        if (spec.align !== 'center') throw new Error(`对齐没生效（${spec.align}）`);
+        if (Math.abs((spec.lineHeight ?? 0) - 1.8) > 0.01) throw new Error(`行距没生效（${spec.lineHeight}）`);
+        if ((spec.letterSpacing ?? 0) !== 6) throw new Error(`字距没生效（${spec.letterSpacing}）`);
+        if (spec.boxW < 380 || spec.boxW > 420) throw new Error(`段落框宽不对（${spec.boxW}）`);
+        const layerId = await ev(`window.__compo.doc.layers.find(l => l.text?.boxW)?.id`);
+        const file0 = await ev(`window.__compo.doc.layers.find(l => l.id === ${JSON.stringify(layerId)}).imageFile`);
+        // 换行 + 行距：段落框区域做行剖面（每行数墨水像素≥3；单列扫描会
+        // 掉进字距间隙）
+        await sleep(400);
+        const bands = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const d = cv.getContext('2d').getImageData(100, 0, 400, cv.height).data;
+          const out = []; let s = -1;
+          for (let y = 0; y < cv.height; y++) {
+            let ink = 0;
+            for (let x = 0; x < 400; x++) {
+              const i = (y * 400 + x) * 4;
+              if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) ink++;
+            }
+            const on = ink >= 3;
+            if (on && s < 0) s = y;
+            if (!on && s >= 0) { out.push([s, y - 1]); s = -1; }
+          }
+          if (s >= 0) out.push([s, cv.height - 1]);
+          return out;
+        })()`);
+        if (bands.length < 3) {
+          const dbg = await ev(`(() => {
+            const C = window.__compo; const cv = C.doc.composite;
+            const spec2 = C.doc.layers.find(l => l.text?.boxW)?.text;
+            const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+            let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+            for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+              const i = (y * cv.width + x) * 4;
+              if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) {
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+              }
+            }
+            return { spec: { align: spec2?.align, boxW: spec2?.boxW, lh: spec2?.lineHeight, ls: spec2?.letterSpacing, size: spec2?.size, content: spec2?.content }, ink: { x0, x1, y0, y1 }, bands: ${JSON.stringify(bands)} };
+          })()`);
+          throw new Error(`没有自动换行（只有 ${bands.length} 条墨水带）${JSON.stringify(dbg)}`);
+        }
+        const lead = bands[1][0] - bands[0][0];
+        if (Math.abs(lead - 72) > 10) throw new Error(`行距 1.8×40=72 不符（带间距 ${lead}）`);
+        const bbox = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const W = cv.width, H = cv.height;
+          const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+          let x0 = 1e9, x1 = -1;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) {
+              if (x < x0) x0 = x; if (x > x1) x1 = x;
+            }
+          }
+          return x1 < 0 ? null : { x0, x1, cx: (x0 + x1) / 2 };
+        })()`);
+        if (!bbox) throw new Error('找不到文字墨水');
+        if (Math.abs(bbox.cx - 300) > 14) throw new Error(`居中不对（墨水中心 ${bbox.cx}，框中心 300）`);
+        // 重编辑：双击图层名 → 改右对齐 → ✓ 提交（活文本：只改元数据重排）
+        await ev(`(() => {
+          const row = [...document.querySelectorAll('#layer-list .layer-row')].find(r => r.textContent.includes('文字 —'));
+          if (!row) throw new Error('找不到文字层行');
+          row.querySelector('.layer-name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+        })()`);
+        let reopened = false;
+        for (let i = 0; i < 10 && !reopened; i++) {
+          await sleep(200);
+          reopened = await ev(`!!document.querySelector('.text-editor .text-input')`);
+        }
+        if (!reopened) throw new Error('双击没有重开文字编辑器');
+        const cActive = await ev(`document.getElementById('opt-align-c').classList.contains('active')`);
+        if (!cActive) throw new Error('重编辑没有回显居中状态');
+        await ui.el('#opt-align-r');
+        await sleep(250);
+        await ev(`document.querySelector('.text-actions .text-commit').click()`);
+        let rightBox = null;
+        for (let i = 0; i < 12 && !rightBox; i++) {
+          await sleep(300);
+          rightBox = await ev(`(() => {
+            const C = window.__compo; const cv = C.doc.composite;
+            const W = cv.width, H = cv.height;
+            const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+            let x0 = 1e9, x1 = -1;
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+              const i = (y * W + x) * 4;
+              if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) {
+                if (x < x0) x0 = x; if (x > x1) x1 = x;
+              }
+            }
+            return x1 < 0 ? null : { x0, x1 };
+          })()`);
+        }
+        if (!rightBox) throw new Error('改右对齐后找不到墨水');
+        if (Math.abs(rightBox.x1 - 500) > 16) throw new Error(`右对齐不对（墨水右缘 ${rightBox.x1}，框右缘 500）`);
+        const file1 = await ev(`window.__compo.doc.layers.find(l => l.id === ${JSON.stringify(layerId)}).imageFile`);
+        if (file1 === file0) throw new Error('重编辑没有写新光栅（imageFile 未更换）');
+        // 撤销 → 回到居中
+        await ui.ctrl('z');
+        await sleep(700);
+        const backCx = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const W = cv.width, H = cv.height;
+          const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+          let x0 = 1e9, x1 = -1;
+          for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const i = (y * W + x) * 4;
+            if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) {
+              if (x < x0) x0 = x; if (x > x1) x1 = x;
+            }
+          }
+          return x1 < 0 ? null : (x0 + x1) / 2;
+        })()`);
+        if (backCx === null || Math.abs(backCx - 300) > 16) throw new Error(`撤销右对齐没有回到居中（中心 ${backCx}）`);
+        return `段落框 ${spec.boxW}px ✓ 自动换行（${bands.length} 带）✓ 行距带间距 ${lead}px ✓ 居中→右对齐（右缘 ${rightBox.x1}）✓ 新光栅 ✓ 撤销回居中 ✓`;
+      },
+    },
   ];
 }

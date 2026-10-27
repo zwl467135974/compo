@@ -255,11 +255,16 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'type' && !textTool.active) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
-      // PS: with the type tool, clicking ON existing text edits it; clicking
-      // empty canvas starts a new text
+      // PS: with the type tool, clicking ON existing text edits it; a plain
+      // click starts point text on release; a PRESS-DRAG first defines a
+      // paragraph box (段落文字) whose width the text wraps at
       const hit = findTextAt(p.x, p.y);
-      textTool.open(p.x, p.y, hit?.id ?? null);
-      if (hit) (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
+      if (hit) {
+        textTool.open(p.x, p.y, hit.id);
+        (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
+      } else {
+        textTool.beginBoxDrag(p.x, p.y);
+      }
       return;
     }
     if ((paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') && e.button === 0) {
@@ -290,6 +295,14 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
+    if (paint.tool === 'type' && !textTool.active && textTool.boxDragging) {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        textTool.dragBoxTo(p.x, p.y);
+      }
+      viewport.draw();
+      return;
+    }
     if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
@@ -312,6 +325,12 @@ function wireCanvas(): void {
     panLast = null;
     if (tools.transforming) {
       tools.pointerUp();
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'type' && !textTool.active && textTool.boxDragging) {
+      textTool.endBoxDrag();
+      (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
       renderChrome();
       return;
     }
@@ -408,6 +427,16 @@ function drawOverlays(): void {
         ctx.fillStyle = '#fff';
         ctx.fillRect(s.x - 2.5, s.y - 2.5, 5, 5);
       });
+    }
+    // pending type-tool paragraph box (PS 段落文字 drag preview)
+    const pbox = textTool.pendingBox;
+    if (pbox) {
+      const a = viewport.toScreen(pbox.x, pbox.y);
+      const b = viewport.toScreen(pbox.x + pbox.w, pbox.y + pbox.h);
+      ctx.strokeStyle = '#1473e6';
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+      ctx.setLineDash([]);
     }
     if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient')) {
       const a = viewport.toScreen(ov.dragStart.x, ov.dragStart.y);
@@ -2730,20 +2759,35 @@ async function boot(): Promise<void> {
     const fontSel = $('opt-text-font') as HTMLSelectElement;
     const sizeIn = $('opt-text-size') as HTMLInputElement;
     const colorIn = $('opt-text-color') as HTMLInputElement;
+    const alignBtns = ['l', 'c', 'r'].map((k) => $(`opt-align-${k}`) as HTMLButtonElement);
+    const linehIn = $('opt-lineh') as HTMLInputElement;
+    const spacingIn = $('opt-spacing') as HTMLInputElement;
     const push = (): void => textTool.applyOptions({
       font: fontSel.value,
       size: Number(sizeIn.value) || 48,
       color: hexToRgb(colorIn.value),
+      lineHeight: Number(linehIn.value) || 1.25,
+      letterSpacing: Number(spacingIn.value) || 0,
     });
     fontSel.addEventListener('change', push);
     sizeIn.addEventListener('input', push);
     colorIn.addEventListener('input', push);
+    linehIn.addEventListener('input', push);
+    spacingIn.addEventListener('input', push);
+    alignBtns.forEach((btn, i) => btn.addEventListener('click', () => {
+      alignBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      textTool.applyOptions({ align: (['left', 'center', 'right'] as const)[i] });
+    }));
     // re-editing seeds the session from the spec — reflect it into the bar
     (window as unknown as Record<string, unknown>).__syncTextBar = (): void => {
       const st = textTool.sessionStyle;
       if (st.font && [...fontSel.options].some((o) => o.value === st.font)) fontSel.value = st.font;
       if (st.size) sizeIn.value = String(st.size);
       if (st.color) colorIn.value = `#${st.color.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      const ai = st.align ? ['left', 'center', 'right'].indexOf(st.align) : 0;
+      alignBtns.forEach((b, i) => b.classList.toggle('active', i === ai));
+      if (st.lineHeight) linehIn.value = String(st.lineHeight);
+      if (st.letterSpacing !== null && st.letterSpacing !== undefined) spacingIn.value = String(st.letterSpacing);
     };
   };
   wireTextOptions();

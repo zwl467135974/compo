@@ -147,8 +147,13 @@ Photoshop 实测）。每个非零滑杆成为一个混合 stage；全部 stage 
 ### 可编辑文本（加法字段，不限版本）
 
 图像图层可携带 `text`：`{ content, font（CSS 字体）, size（像素，1..1000）,
-color [r,g,b], align, boxW?, boxH?, runs?, originX?, originY? }`。像素是该
-规格的光栅化——编辑即重栅（编辑器文字工具两者同写）。`runs` 是带样式分段的
+color [r,g,b], align（left|center|right）, boxW?, boxH?, lineHeight?,
+letterSpacing?, runs?, originX?, originY? }`。像素是该规格的光栅化——编辑
+即重栅（编辑器文字工具两者同写）。`boxW` 是段落框宽（文字工具拖拽出的
+段落文字）；文本在 `boxW` 处贪心换行，缺省时按画布边缘换行（点文本）。
+`lineHeight` 是行距倍率 ×字号（0.1..10，缺省 1.25，即 PS 的行距）；
+`letterSpacing` 是字间额外像素（−100..500，即 PS 的字距；两者均校验）。
+对齐在每个换行行内相对换行框放置。`runs` 是带样式分段的
 数组 `{ text, color?, font?, size? }`，其拼接必须等于 `content`（会校验）；
 省略字段继承规格级取值。编辑器按行粒度编辑（逐行着色对话框）；格式本身接
 受任意分段，agent 可经 ops/JSON 写入任意样式文本。不支持 run 的读取器降级
