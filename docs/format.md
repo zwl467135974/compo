@@ -157,7 +157,13 @@ loaded; they refuse loudly instead of approximating.
 
 An image layer may carry `text`: `{ content, font (CSS family), size (px,
 1..1000), color [r,g,b], align (left|center|right), boxW?, boxH?,
-lineHeight?, letterSpacing?, runs?, originX?, originY? }`.
+lineHeight?, letterSpacing?, direction?, bold?, italic?, path?, runs?,
+originX?, originY? }`. `direction: "vertical"` is 直排 — columns of upright
+glyphs flowing top-to-bottom, columns right-to-left (leading = column
+pitch). `bold`/`italic` are faux styles (canvas font shorthand; PSD exports
+fauxBold/fauxItalic). `path` is text-on-path: a doc-space polyline the
+glyphs center on, each rotated to the local tangent (PS 路径文字); when
+present it governs layout — align/box/leading are ignored.
 The pixels are a rasterization of the spec — editing re-rasterizes (the
 editor's type tool writes both). `boxW` is the paragraph box width (the
 type tool's drag — 段落文字); text wraps greedily at `boxW`, or at the
@@ -184,9 +190,12 @@ through the same geometry code. `smooth: true` draws Figma-style 60% smoothed
 corners (cubic–arc–cubic construction; the transition spans 1.6× the radius
 along each edge); nil/false keeps ordinary circular corners. `line` endpoints
 are the local segment; the stroke is 2px thick. `path` is the pen tool's
-output: `points` is a closed polygon of ≥ 3 layer-local vertices
-(x0..y1 mirror its bbox), filled with the even–odd rule. Readers that only
-know the four rect-family kinds reject a `path` shape.
+output: `points` is a closed polygon of ≥ 3 layer-local anchors
+(x0..y1 mirror the flattened bbox), filled with the even–odd rule after
+flattening. Each anchor `{ x, y, h1?, h2? }` may carry cubic handles in the
+same space — `h2` steers toward the next anchor, `h1` arrives from the
+previous; absent = straight segment (corner). Readers that only know the
+four rect-family kinds reject a `path` shape.
 
 ### Guides (additive, any version)
 

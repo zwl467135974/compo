@@ -171,6 +171,8 @@ function toAgText(spec: TextSpec): NonNullable<AgLayer['text']> {
     fontSize: spec.size,
     fillColor: { r: spec.color[0], g: spec.color[1], b: spec.color[2] },
   };
+  if (spec.bold === true) style.fauxBold = true;
+  if (spec.italic === true) style.fauxItalic = true;
   if (spec.lineHeight !== undefined) {
     style.leading = spec.size * spec.lineHeight;
     style.autoLeading = false;
@@ -185,6 +187,7 @@ function toAgText(spec: TextSpec): NonNullable<AgLayer['text']> {
     style,
     paragraphStyle: { justification: spec.align },
   };
+  if (spec.direction === 'vertical') rec.orientation = 'vertical';
   if (spec.runs?.length) {
     rec.styleRuns = spec.runs.map((run) => ({
       length: run.text.length,

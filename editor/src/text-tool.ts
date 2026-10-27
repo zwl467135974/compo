@@ -8,7 +8,7 @@
  * commit — the engine just renders a PNG; every commit writes a NEW file so
  * undo walks each edit back cleanly.
  */
-import { layoutText } from './text-layout.js';
+import { layoutText, layoutOnPath, fontShorthand } from './text-layout.js';
 import type { TextRun, TextSpec } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
@@ -46,7 +46,8 @@ export function alignRunsToContent(
 
 /** Shared text rasterizer — the type tool's live preview, its commit, the
  *  runs dialog's re-rasterization and the post-transform re-raster all draw
- *  through here (layout: wrap/align/leading live in text-layout.ts). */
+ *  through here (layout: wrap/align/leading/vertical/on-path live in
+ *  text-layout.ts). */
 export function rasterizeTextToCanvas(
   spec: TextSpec,
   W: number,
@@ -66,14 +67,53 @@ export function rasterizeTextToCanvas(
   if (spacing !== 0 && 'letterSpacing' in ctx) {
     (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${spacing}px`;
   }
-  const lines = layoutText(spec, { x: ox, y: oy, w: W - ox }, (text, st) => {
-    ctx.font = `${st.size}px ${st.font}`;
+  const fontOf = (st: { font: string; size: number }): string => fontShorthand(st.font, st.size, spec.bold, spec.italic);
+  const fillOf = (st: { color: [number, number, number] }): string => `rgb(${st.color.join(',')})`;
+
+  // 路径文字: glyphs centered on the polyline, rotated to the tangent
+  if (spec.path && spec.path.length >= 2) {
+    const st = { color: spec.color, font: spec.font, size: spec.size };
+    ctx.font = fontOf(st);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const chars = layoutOnPath(spec.content, spec.path, (ch) => ctx.measureText(ch).width, spacing);
+    for (const c of chars) {
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.angle);
+      ctx.fillStyle = fillOf(st);
+      ctx.fillText(c.ch, 0, 0);
+      ctx.restore();
+    }
+    return cv;
+  }
+
+  const lines = layoutText(spec, { x: ox, y: oy, w: W - ox, h: H - oy }, (text, st) => {
+    ctx.font = fontOf(st);
     return ctx.measureText(text).width;
   });
+
+  // 直排: upright glyphs stacked in columns (DisplayLine.x is the column
+  // CENTER relative to ox — columns march leftward)
+  if (spec.direction === 'vertical') {
+    ctx.textAlign = 'center';
+    const step = spec.size + spacing;
+    for (const ln of lines) {
+      if (!ln.text) continue;
+      ctx.fillStyle = fillOf(ln.style);
+      ctx.font = fontOf(ln.style);
+      const cx = ox + ln.x;
+      for (let k = 0; k < ln.text.length; k++) {
+        ctx.fillText(ln.text[k], cx, ln.y + k * step);
+      }
+    }
+    return cv;
+  }
+
   for (const ln of lines) {
     if (!ln.text) continue;
-    ctx.fillStyle = `rgb(${ln.style.color.join(',')})`;
-    ctx.font = `${ln.style.size}px ${ln.style.font}`;
+    ctx.fillStyle = fillOf(ln.style);
+    ctx.font = fontOf(ln.style);
     ctx.fillText(ln.text, ox + ln.x, ln.y);
   }
   return cv;
@@ -94,8 +134,8 @@ export class TextTool {
     return this.editingLayerId;
   }
   /** options-bar overrides for the CURRENT session (font/size/align/leading/
-   *  spacing/color from the text options bar; a fresh open picks them up,
-   *  edits apply live) */
+   *  spacing/direction/faux-style/color from the text options bar; a fresh
+   *  open picks them up, edits apply live) */
   sessionStyle: {
     font: string | null;
     size: number | null;
@@ -103,7 +143,13 @@ export class TextTool {
     align: TextSpec['align'] | null;
     lineHeight: number | null;
     letterSpacing: number | null;
-  } = { font: null, size: null, color: null, align: null, lineHeight: null, letterSpacing: null };
+    direction: TextSpec['direction'] | null;
+    bold: boolean | null;
+    italic: boolean | null;
+  } = { font: null, size: null, color: null, align: null, lineHeight: null, letterSpacing: null, direction: null, bold: null, italic: null };
+  /** path-text session: doc-space polyline captured at open (click on a pen
+   *  path with the type tool); null = ordinary (box/point) text */
+  private sessionPath: Array<{ x: number; y: number }> | null = null;
 
   /** Options-bar hook: applies styling to the live session (if one is open)
    *  and remembers it for the next text. */
@@ -114,6 +160,9 @@ export class TextTool {
     align?: TextSpec['align'];
     lineHeight?: number;
     letterSpacing?: number;
+    direction?: TextSpec['direction'];
+    bold?: boolean;
+    italic?: boolean;
   }): void {
     if (opts.font !== undefined) this.sessionStyle.font = opts.font;
     if (opts.size !== undefined) this.sessionStyle.size = Math.max(4, Math.min(500, opts.size));
@@ -121,6 +170,9 @@ export class TextTool {
     if (opts.align !== undefined) this.sessionStyle.align = opts.align;
     if (opts.lineHeight !== undefined) this.sessionStyle.lineHeight = Math.max(0.2, Math.min(5, opts.lineHeight));
     if (opts.letterSpacing !== undefined) this.sessionStyle.letterSpacing = Math.max(-50, Math.min(200, opts.letterSpacing));
+    if (opts.direction !== undefined) this.sessionStyle.direction = opts.direction;
+    if (opts.bold !== undefined) this.sessionStyle.bold = opts.bold;
+    if (opts.italic !== undefined) this.sessionStyle.italic = opts.italic;
     if (this.active) this.rasterize();
   }
 
@@ -183,8 +235,10 @@ export class TextTool {
     this.open(docX, docY, null);
   }
 
-  /** Opens the editor at doc coords; editingLayerId replaces that layer. */
-  open(docX: number, docY: number, editingLayerId: string | null, boxW?: number): void {
+  /** Opens the editor at doc coords; editingLayerId replaces that layer.
+   *  `path` starts a path-text session (PS 路径文字 — glyphs flow along the
+   *  polyline; align/box/leading are ignored). */
+  open(docX: number, docY: number, editingLayerId: string | null, boxW?: number, path?: Array<{ x: number; y: number }>): void {
     this.close(false);
     this.active = true;
     this.editingLayerId = editingLayerId;
@@ -206,7 +260,16 @@ export class TextTool {
     this.sessionStyle.align = seed?.align ?? this.sessionStyle.align;
     this.sessionStyle.lineHeight = seed?.lineHeight ?? this.sessionStyle.lineHeight;
     this.sessionStyle.letterSpacing = seed?.letterSpacing ?? this.sessionStyle.letterSpacing;
+    this.sessionStyle.direction = seed?.direction ?? this.sessionStyle.direction;
+    this.sessionStyle.bold = seed?.bold ?? this.sessionStyle.bold;
+    this.sessionStyle.italic = seed?.italic ?? this.sessionStyle.italic;
     this.boxW = boxW ?? seed?.boxW ?? null;
+    this.sessionPath = path ?? seed?.path ?? null;
+    if (this.sessionPath) {
+      this.origin = { x: this.sessionPath[0].x, y: this.sessionPath[0].y };
+      docX = this.origin.x;
+      docY = this.origin.y;
+    }
 
     const host = this.viewport.canvas.parentElement!;
     const overlay = document.createElement('div');
@@ -304,6 +367,10 @@ export class TextTool {
       size: this.sessionStyle.size ?? editing?.size ?? 48,
       color: this.sessionStyle.color ?? this.fg(),
       align: this.sessionStyle.align ?? editing?.align ?? 'left',
+      ...(this.sessionPath ? { path: this.sessionPath } : {}),
+      ...(this.sessionStyle.direction ? { direction: this.sessionStyle.direction } : {}),
+      ...(this.sessionStyle.bold !== null && this.sessionStyle.bold !== undefined && this.sessionStyle.bold ? { bold: true } : {}),
+      ...(this.sessionStyle.italic !== null && this.sessionStyle.italic !== undefined && this.sessionStyle.italic ? { italic: true } : {}),
       ...(this.boxW ? { boxW: Math.round(this.boxW) } : {}),
       ...(this.sessionStyle.lineHeight !== null && this.sessionStyle.lineHeight !== undefined ? { lineHeight: this.sessionStyle.lineHeight } : {}),
       ...(this.sessionStyle.letterSpacing !== null && this.sessionStyle.letterSpacing !== undefined ? { letterSpacing: this.sessionStyle.letterSpacing } : {}),

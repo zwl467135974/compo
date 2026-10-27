@@ -647,5 +647,323 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `段落框 ${spec.boxW}px ✓ 自动换行（${bands.length} 带）✓ 行距带间距 ${lead}px ✓ 居中→右对齐（右缘 ${rightBox.x1}）✓ 新光栅 ✓ 撤销回居中 ✓`;
       },
     },
+    {
+      id: 'art-text-deep',
+      industry: '美工',
+      brief: '排版深水区：直排（竖排列右→左）+ 粗/斜体伪样式 + 路径文字（沿钢笔路径排字）',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#101820';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+          const size = document.getElementById('opt-text-size');
+          size.value = '40';
+          size.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        const inkCount = (x0, y0, x1, y1) => ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const W = ${x1} - ${x0}, H = ${y1} - ${y0};
+          const d = cv.getContext('2d').getImageData(${x0}, ${y0}, W, H).data;
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4) {
+            if (Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90) n++;
+          }
+          return n;
+        })()`);
+        const typeAt = async (docX, docY, content) => {
+          const s = await ev(`window.__compo.viewport.toScreen(${docX}, ${docY})`);
+          await ev(`window.__ui.cvDown(${s.x}, ${s.y}); window.__ui.cvUp(${s.x}, ${s.y});`);
+          let ta = null;
+          for (let i = 0; i < 10 && !ta; i++) {
+            await sleep(180);
+            ta = await ev(`document.querySelector('.text-editor .text-input') ?? null`);
+          }
+          if (!ta) throw new Error(`文字编辑器没有打开（${docX},${docY}）`);
+          await ev(`(() => {
+            const t = document.querySelector('.text-editor .text-input');
+            t.value = ${JSON.stringify(content)};
+            t.dispatchEvent(new Event('input', { bubbles: true }));
+          })()`);
+        };
+        const commit = () => ev(`(() => {
+          const t = document.querySelector('.text-editor .text-input');
+          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        })()`);
+        // —— 直排：20 字 → 520px 高内 13 字/列 → 2 列，列右→左 ——
+        await ui.tool('type');
+        await typeAt(600, 80, '一二三四五六七八九十甲乙丙丁戊己庚辛壬癸');
+        await ui.el('#opt-vertical');
+        await sleep(250);
+        await commit();
+        let vspec = null;
+        for (let i = 0; i < 14 && !vspec; i++) {
+          await sleep(300);
+          vspec = await ev(`window.__compo.doc.layers.find(l => l.text?.direction === 'vertical')?.text ?? null`);
+        }
+        if (!vspec) throw new Error('直排文字层没有提交');
+        await sleep(400);
+        const bandsV = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const d = cv.getContext('2d').getImageData(440, 60, 200, 520).data; // 钳在画布内（越界行是透明的，会被当墨水）
+          const ink = (x, y) => { const i = (y * 200 + x) * 4; return Math.abs(d[i] - 255) + Math.abs(d[i + 1] - 255) + Math.abs(d[i + 2] - 255) > 90; };
+          const colHas = [];
+          for (let x = 0; x < 200; x++) {
+            let n = 0;
+            for (let y = 0; y < 520; y++) if (ink(x, y)) n++;
+            colHas[x] = n >= 5;
+          }
+          const bands = [];
+          for (let x = 0; x < 200; x++) {
+            if (!colHas[x]) continue;
+            const last = bands[bands.length - 1];
+            if (last && x - last.x1 <= 6) { last.x1 = x; }
+            else {
+              let y0 = 1e9, y1 = -1;
+              bands.push({ x0: x, x1: x, y0, y1, __probe: true });
+            }
+          }
+          for (const b of bands) {
+            for (let y = 0; y < 520; y++) for (let x = b.x0; x <= b.x1; x++) {
+              if (ink(x, y)) { if (y < b.y0) b.y0 = y; if (y > b.y1) b.y1 = y; }
+            }
+            delete b.__probe;
+          }
+          return bands.map(b => ({ x0: 440 + b.x0, x1: 440 + b.x1, depth: b.y1 - b.y0 }));
+        })()`);
+        if (bandsV.length < 2) throw new Error(`直排没有分列（${JSON.stringify(bandsV)}）`);
+        // 首列 13 字（深）在右，次列 7 字（浅）在左 —— 右列必须更深
+        const right = bandsV.reduce((a, b) => (b.x0 > a.x0 ? b : a));
+        const left = bandsV.reduce((a, b) => (b.x0 < a.x0 ? b : a));
+        if (right.depth <= left.depth) throw new Error(`列序不对：右列应更深（右 ${right.depth} vs 左 ${left.depth}）`);
+        // —— 粗斜体：同字同位对比，粗体墨量必须明显更多 ——
+        await ui.el('#opt-vertical'); // 再点一次关掉直排
+        await ev(`(() => {
+          const size = document.getElementById('opt-text-size');
+          size.value = '48';
+          size.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await typeAt(80, 420, 'W');
+        await commit();
+        await sleep(500);
+        const plainInk = await inkCount(70, 410, 180, 490);
+        await typeAt(80, 490, 'W');
+        await ui.el('#opt-bold');
+        await ui.el('#opt-italic');
+        await sleep(250);
+        await commit();
+        let bspec = null;
+        for (let i = 0; i < 12 && !bspec; i++) {
+          await sleep(300);
+          bspec = await ev(`window.__compo.doc.layers.filter(l => l.text?.bold).pop()?.text ?? null`);
+        }
+        if (!bspec || bspec.italic !== true) throw new Error('粗/斜体没有写入规格');
+        await sleep(400);
+        const boldInk = await inkCount(70, 480, 180, 560);
+        if (boldInk < plainInk * 1.08) throw new Error(`粗体墨量没有增加（${plainInk} → ${boldInk}）`);
+        // —— 路径文字：钢笔画三角路径 → 激活该层 → 文字工具点路径 ——
+        await ui.tool('pen');
+        const tri = await ev(`(() => {
+          const C = window.__compo;
+          return [[200, 380], [400, 480], [620, 380]].map(([x, y]) => C.viewport.toScreen(x, y));
+        })()`);
+        for (const p of tri) {
+          await ev(`window.__ui.cvDown(${p.x}, ${p.y}); window.__ui.cvUp(${p.x}, ${p.y});`);
+          await sleep(130);
+        }
+        await ev(`window.__ui.cvDown(${tri[0].x}, ${tri[0].y}); window.__ui.cvUp(${tri[0].x}, ${tri[0].y});`);
+        let pathLayerId = null;
+        for (let i = 0; i < 12 && !pathLayerId; i++) {
+          await sleep(300);
+          pathLayerId = await ev(`window.__compo.doc.layers.find(l => l.shape?.kind === 'path')?.id ?? null`);
+        }
+        if (!pathLayerId) throw new Error('钢笔路径层没有出现');
+        await sleep(600);
+        await ui.tool('type');
+        await ev(`(() => {
+          const size = document.getElementById('opt-text-size');
+          size.value = '36';
+          size.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        // 点在第一段中点附近（距折线 ≤12px 命中）
+        const mid = await ev(`window.__compo.viewport.toScreen(300, 430)`);
+        await ev(`window.__ui.cvDown(${mid.x}, ${mid.y}); window.__ui.cvUp(${mid.x}, ${mid.y});`);
+        let pta = null;
+        for (let i = 0; i < 10 && !pta; i++) {
+          await sleep(180);
+          pta = await ev(`document.querySelector('.text-editor .text-input') ?? null`);
+        }
+        if (!pta) throw new Error('点在路径上没有打开路径文字会话');
+        await ev(`(() => {
+          const t = document.querySelector('.text-editor .text-input');
+          t.value = '路径文字测试';
+          t.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await commit();
+        let tspec = null;
+        for (let i = 0; i < 14 && !tspec; i++) {
+          await sleep(300);
+          tspec = await ev(`window.__compo.doc.layers.find(l => l.text?.path)?.text ?? null`);
+        }
+        if (!tspec) throw new Error('路径文字层没有提交');
+        if (!tspec.path || tspec.path.length < 3) throw new Error('路径元数据缺失');
+        await sleep(500);
+        // 隐藏三角形形状层，隔离文字墨水
+        await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.id === ${JSON.stringify(pathLayerId)});
+          if (l) l.visible = false;
+          C.doc.notify();
+        })()`);
+        await sleep(700);
+        const nearInk = await inkCount(240, 390, 360, 470);   // 第一段中段
+        const farInk = await inkCount(60, 60, 160, 160);      // 远离路径的角落
+        if (nearInk < 40) throw new Error(`路径文字没有落在路径附近（墨点 ${nearInk}）`);
+        if (farInk > 0) throw new Error('远离路径处出现墨水');
+        const cols = (await ui.state()).layers.length;
+        return `直排 ${bandsV.length} 列（右列深 ${right.depth} > 左列 ${left.depth}）✓ 粗体墨量 ${plainInk}→${boldInk} ✓ 斜体 ✓ 路径文字（${tspec.path.length} 点，沿段墨点 ${nearInk}）✓ 共 ${cols} 层`;
+      },
+    },
+    {
+      id: 'design-anchor-edit',
+      industry: '设计',
+      brief: '锚点级编辑：钢笔拖手柄画贝塞尔 blob → 拖动锚点重排 → Alt 删锚点（可撤销）→ 曲线上插锚点',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#7b2ff7';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('pen');
+        // —— 曲线绘制：点击落锚 + 拖拽拉手柄（外凸 blob）——
+        const drags = [
+          [[400, 150], [455, 150]],
+          [[620, 320], [620, 375]],
+          [[400, 500], [345, 500]],
+          [[180, 320], [180, 265]],
+        ];
+        for (const [[ax, ay], [hx, hy]] of drags) {
+          const a = await ev(`window.__compo.viewport.toScreen(${ax}, ${ay})`);
+          const h = await ev(`window.__compo.viewport.toScreen(${hx}, ${hy})`);
+          await ui.drag(a.x, a.y, h.x, h.y, 5);
+          await sleep(160);
+        }
+        const first = await ev(`window.__compo.viewport.toScreen(400, 150)`);
+        await ev(`window.__ui.cvDown(${first.x}, ${first.y}); window.__ui.cvUp(${first.x}, ${first.y});`);
+        let layer = null;
+        for (let i = 0; i < 14 && !layer; i++) {
+          await sleep(300);
+          layer = await ev(`(() => {
+            const C = window.__compo;
+            const l = C.doc.layers.find(x => x.shape?.kind === 'path');
+            return l ? { id: l.id, pts: l.shape.points, file: l.imageFile, t: l.transform } : null;
+          })()`);
+        }
+        if (!layer) throw new Error('钢笔 blob 没有提交');
+        if (layer.pts.length !== 4) throw new Error(`锚点数 ${layer.pts.length}`);
+        const curved = layer.pts.filter((p) => p.h1 && p.h2).length;
+        if (curved < 3) throw new Error(`手柄拖拽没有生效（带手柄锚点 ${curved}/4）`);
+        const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+        await sleep(400);
+        const core0 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(400, 320, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core0, [123, 47, 247]) > 50) throw new Error(`blob 中心没有填充（${JSON.stringify(core0)}）`);
+        // —— 拖动锚点：上锚 → 上移；提交即不可变重排 ——
+        const a0doc = { x: layer.t.x + layer.pts[0].x, y: layer.t.y + layer.pts[0].y };
+        const fromS = await ev(`window.__compo.viewport.toScreen(${a0doc.x}, ${a0doc.y})`);
+        const toS = await ev(`window.__compo.viewport.toScreen(${a0doc.x + 30}, ${a0doc.y - 70})`);
+        await ui.drag(fromS.x, fromS.y, toS.x, toS.y, 5);
+        await sleep(1200);
+        const moved = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)});
+          return { y: l.shape.points[0].y, x: l.shape.points[0].x, ty: l.transform.y, file: l.imageFile, h2: l.shape.points[0].h2 };
+        })()`);
+        // 每次锚点编辑都会重定基到新墨水包围盒 —— 只能比文档空间坐标
+        const oldY = layer.t.y + layer.pts[0].y;
+        const movedY = moved.ty + moved.y;
+        if (!(movedY < oldY - 55)) throw new Error(`锚点拖动没有生效（doc y ${oldY}→${movedY}）`);
+        if (!moved.h2) throw new Error('拖动锚点丢了手柄');
+        if (moved.file === layer.file) throw new Error('锚点编辑没有写新光栅');
+        const core1 = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(400, 330, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (d3(core1, [123, 47, 247]) > 60) throw new Error(`重排后中心颜色不对（${JSON.stringify(core1)}）`);
+        // —— Alt+点击删锚点 4→3，Ctrl+Z 回 4 ——
+        const delS = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)});
+          return C.viewport.toScreen(l.transform.x + l.shape.points[0].x, l.transform.y + l.shape.points[0].y);
+        })()`);
+        await ev(`window.__ui.cvDown(${delS.x}, ${delS.y}, { altKey: true }); window.__ui.cvUp(${delS.x}, ${delS.y}, { altKey: true });`);
+        await sleep(1200);
+        const nAfterDel = await ev(`window.__compo.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)}).shape.points.length`);
+        if (nAfterDel !== 3) throw new Error(`Alt 删锚点没有生效（${nAfterDel}）`);
+        await ui.ctrl('z');
+        await sleep(800);
+        const nAfterUndo = await ev(`window.__compo.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)}).shape.points.length`);
+        if (nAfterUndo !== 4) throw new Error(`撤销删锚点没有回来（${nAfterUndo}）`);
+        // —— 曲线上插锚点：第一段 t=0.5 处（页内算三次曲线点）——
+        const insertPt = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)});
+          const t = l.transform;
+          const A = l.shape.points.map(p => ({
+            x: t.x + p.x, y: t.y + p.y,
+            h1: p.h1 ? { x: t.x + p.h1.x, y: t.y + p.h1.y } : undefined,
+            h2: p.h2 ? { x: t.x + p.h2.x, y: t.y + p.h2.y } : undefined,
+          }));
+          const a = A[0], b = A[1];
+          const c1 = a.h2 ?? a, c2 = b.h1 ?? b;
+          const bez = (p0, p1, p2, p3) => 0.125 * p0 + 0.375 * p1 + 0.375 * p2 + 0.125 * p3;
+          return C.viewport.toScreen(bez(a.x, c1.x, c2.x, b.x), bez(a.y, c1.y, c2.y, b.y));
+        })()`);
+        await ev(`window.__ui.cvDown(${insertPt.x}, ${insertPt.y}); window.__ui.cvUp(${insertPt.x}, ${insertPt.y});`);
+        await sleep(1200);
+        const nAfterIns = await ev(`window.__compo.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)}).shape.points.length`);
+        if (nAfterIns !== 5) throw new Error(`曲线上插锚点没有生效（${nAfterIns}）`);
+        const smooth = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.id === ${JSON.stringify(layer.id)});
+          return l.shape.points.some(p => p.h1 && p.h2 && p.x !== p.h1.x);
+        })()`);
+        if (!smooth) throw new Error('插入的锚点没有手柄（曲线被拍平了）');
+        return `贝塞尔 4 锚点（${curved} 带手柄）✓ 中心填充 ✓ 拖锚重排（doc y ${Math.round(oldY)}→${Math.round(movedY)}，新光栅）✓ Alt 删（4→3）✓ 撤销（→4）✓ 曲线插点（→5，保手柄）✓`;
+      },
+    },
   ];
 }

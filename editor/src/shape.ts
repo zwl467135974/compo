@@ -5,7 +5,9 @@
  * drift apart. No DOM imports: this module is safe for workers and Node
  * tests too (the text rasterizer in text-tool.ts follows the same split).
  */
-import type { LayerShape } from '../../src/types.js';
+import type { LayerShape, PathAnchor } from '../../src/types.js';
+
+export type { PathAnchor } from '../../src/types.js';
 
 /** Figma's cubic–arc–cubic corner construction at `smoothing` (Compositor
  *  1.5.3's smoothedRectangle): the boundary polyline in the corner-local
@@ -63,6 +65,74 @@ function pointInPolygon(px: number, py: number, pts: Array<{ x: number; y: numbe
   return inside;
 }
 
+/** One cubic segment, subdivided until flat enough (de Casteljau). */
+function flattenCubic(
+  p0: { x: number; y: number }, p1: { x: number; y: number },
+  p2: { x: number; y: number }, p3: { x: number; y: number },
+  tol: number, out: Array<{ x: number; y: number }>, depth = 0,
+): void {
+  // flatness: distance of both control points from the chord
+  const chord = Math.hypot(p3.x - p0.x, p3.y - p0.y) || 1;
+  const d1 = Math.abs((p1.x - p0.x) * (p3.y - p0.y) - (p1.y - p0.y) * (p3.x - p0.x)) / chord;
+  const d2 = Math.abs((p2.x - p0.x) * (p3.y - p0.y) - (p2.y - p0.y) * (p3.x - p0.x)) / chord;
+  if (depth >= 16 || (d1 <= tol && d2 <= tol)) {
+    out.push({ x: p3.x, y: p3.y });
+    return;
+  }
+  const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const m01 = mid(p0, p1), m12 = mid(p1, p2), m23 = mid(p2, p3);
+  const m012 = mid(m01, m12), m123 = mid(m12, m23);
+  const m = mid(m012, m123);
+  flattenCubic(p0, m01, m012, m, tol, out, depth + 1);
+  flattenCubic(m, m123, m23, p3, tol, out, depth + 1);
+}
+
+/** Flattens pen-path anchors (with optional cubic handles) into a closed
+ *  polygon — straight segments pass through unchanged, handled ones subdivide
+ *  to ≤`tol` local px flatness. The even–odd fill runs on the result. */
+export function flattenPathAnchors(anchors: PathAnchor[], tol = 0.25): Array<{ x: number; y: number }> {
+  if (anchors.length < 2) return anchors.map((a) => ({ x: a.x, y: a.y }));
+  const out: Array<{ x: number; y: number }> = [{ x: anchors[0].x, y: anchors[0].y }];
+  for (let i = 1; i <= anchors.length; i++) {
+    const a = anchors[i - 1];
+    const b = anchors[i % anchors.length];
+    const c1 = a.h2 ?? a;
+    const c2 = b.h1 ?? b;
+    if (c1 === a && c2 === b) {
+      out.push({ x: b.x, y: b.y });
+    } else {
+      flattenCubic(a, c1, c2, b, tol, out);
+    }
+  }
+  return out;
+}
+
+/** de Casteljau split of one closed-path segment at parameter t: inserts a
+ *  smooth anchor and gives BOTH halves proper handles, so inserting on a
+ *  curved segment never flattens it. Returns null for straight segments
+ *  (callers insert a plain anchor at the projected point). */
+export function splitSegmentAt(
+  anchors: PathAnchor[],
+  segIdx: number,
+  t = 0.5,
+): { anchors: PathAnchor[]; insertAt: number } | null {
+  const a = anchors[segIdx];
+  const b = anchors[(segIdx + 1) % anchors.length];
+  const c1 = a.h2 ?? a;
+  const c2 = b.h1 ?? b;
+  if (c1 === a && c2 === b) return null;
+  const lerp = (p: { x: number; y: number }, q: { x: number; y: number }, k: number) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+  const m01 = lerp(a, c1, t), m12 = lerp(c1, c2, t), m23 = lerp(c2, b, t);
+  const m012 = lerp(m01, m12, t), m123 = lerp(m12, m23, t);
+  const hit = lerp(m012, m123, t);
+  const first = { x: a.x, y: a.y, ...(a.h1 ? { h1: { ...a.h1 } } : {}), h2: m012 };
+  const mid = { x: hit.x, y: hit.y, h1: m012, h2: m123 };
+  const second = { x: b.x, y: b.y, h1: m123, ...(b.h2 ? { h2: { ...b.h2 } } : {}) };
+  const out = [...anchors];
+  out.splice(segIdx, 2, first, mid, second);
+  return { anchors: out, insertAt: segIdx + 1 };
+}
+
 export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: number, shape: LayerShape): void {
   const [r, g, b] = shape.color;
   const { kind, x0, y0, x1, y1 } = shape;
@@ -74,7 +144,8 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
     ? Math.min(0.6, Math.max(0, Math.min(x1 - x0, y1 - y0) / (2 * rr0) - 1)) : 0;
   const squircle = smoothing > 0 ? squircleCorner(smoothing, rr0) : null;
   const reach = (1 + smoothing) * rr0;
-  const poly = kind === 'path' ? shape.points ?? [] : null;
+  // 'path' without points paints nothing (loader forbids it; stay tolerant)
+  const poly = kind === 'path' ? (shape.points ? flattenPathAnchors(shape.points) : []) : null;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const dx = x + 0.5;

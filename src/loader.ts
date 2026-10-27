@@ -636,6 +636,20 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (t.letterSpacing !== undefined && (typeof t.letterSpacing !== 'number' || !Number.isFinite(t.letterSpacing) || t.letterSpacing < -100 || t.letterSpacing > 500)) {
           issues.push(`${label}: text.letterSpacing must be in -100..500`);
         }
+        if (t.direction !== undefined && t.direction !== 'horizontal' && t.direction !== 'vertical') {
+          issues.push(`${label}: text.direction must be horizontal | vertical`);
+        }
+        if (t.bold !== undefined && typeof t.bold !== 'boolean') issues.push(`${label}: text.bold must be a boolean`);
+        if (t.italic !== undefined && typeof t.italic !== 'boolean') issues.push(`${label}: text.italic must be a boolean`);
+        if (t.path !== undefined) {
+          const pts = t.path;
+          if (!Array.isArray(pts) || pts.length < 2 || pts.some((p) => {
+            const q = p as Record<string, unknown>;
+            return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y);
+          })) {
+            issues.push(`${label}: text.path must be >= 2 finite {x,y} vertices`);
+          }
+        }
         if (t.runs !== undefined) {
           const runs = t.runs as Array<Record<string, unknown>>;
           if (!Array.isArray(runs)) {
@@ -682,11 +696,19 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           }
           if (s.kind === 'path') {
             const pts = s.points;
-            if (!Array.isArray(pts) || pts.length < 3 || pts.some((p) => {
+            const badPt = (p: unknown): boolean => {
               const q = p as Record<string, unknown>;
               return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y);
+            };
+            const badHandle = (p: Record<string, unknown>, key: string): boolean => {
+              const h = p[key] as Record<string, unknown> | undefined;
+              return h !== undefined && (typeof h !== 'object' || h === null || !Number.isFinite(h.x) || !Number.isFinite(h.y));
+            };
+            if (!Array.isArray(pts) || pts.length < 3 || pts.some((p) => {
+              const q = p as Record<string, unknown>;
+              return badPt(q) || badHandle(q, 'h1') || badHandle(q, 'h2');
             })) {
-              issues.push(`${label}: shape.points must be >= 3 finite {x,y} vertices`);
+              issues.push(`${label}: shape.points must be >= 3 anchors with finite {x,y} and optional finite handles`);
             }
           }
         }

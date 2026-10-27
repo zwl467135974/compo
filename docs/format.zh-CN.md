@@ -148,7 +148,12 @@ Photoshop 实测）。每个非零滑杆成为一个混合 stage；全部 stage 
 
 图像图层可携带 `text`：`{ content, font（CSS 字体）, size（像素，1..1000）,
 color [r,g,b], align（left|center|right）, boxW?, boxH?, lineHeight?,
-letterSpacing?, runs?, originX?, originY? }`。像素是该规格的光栅化——编辑
+letterSpacing?, direction?, bold?, italic?, path?, runs?, originX?,
+originY? }`。`direction: "vertical"` 即直排——直立字形自上而下成列、列自
+右向左（行距作列距）。`bold`/`italic` 为伪粗/伪斜（canvas 字体速记；PSD
+导出 fauxBold/fauxItalic）。`path` 是路径文字：文档空间折线，字形逐个居
+中其上并按切线旋转（PS 路径文字）；存在时由路径支配排版，align/box/行距
+被忽略。像素是该规格的光栅化——编辑
 即重栅（编辑器文字工具两者同写）。`boxW` 是段落框宽（文字工具拖拽出的
 段落文字）；文本在 `boxW` 处贪心换行，缺省时按画布边缘换行（点文本）。
 `lineHeight` 是行距倍率 ×字号（0.1..10，缺省 1.25，即 PS 的行距）；
@@ -168,9 +173,11 @@ smooth?（圆角平滑）, points?（path） }`。
 圆角半径/圆角平滑）经同一几何代码重光栅化。`smooth: true` 画 Figma 式
 60% 平滑圆角（三次曲线–弧–三次曲线构造；过渡沿每边跨 1.6× 半径）；
 缺省/false 为普通圆形圆角。`line` 的端点是本地线段，线宽 2px。
-`path` 是钢笔工具的产物：`points` 为 ≥ 3 个图层本地顶点构成的闭合
-多边形（x0..y1 同步其包围盒），按 even–odd 规则填充。只认识四种矩形
-族 kind 的旧读取器会拒绝 `path` 形状。
+`path` 是钢笔工具的产物：`points` 为 ≥ 3 个图层本地锚点构成的闭合
+路径（x0..y1 同步拍平后包围盒），拍平后按 even–odd 规则填充。锚点
+`{ x, y, h1?, h2? }` 可携带同空间的立方手柄——`h2` 伸向下一锚点、
+`h1` 来自上一锚点；缺省即直线段（角点）。只认识四种矩形族 kind 的旧
+读取器会拒绝 `path` 形状。
 
 ### 参考线（加法字段，不限版本）
 

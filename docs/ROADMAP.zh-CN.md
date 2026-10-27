@@ -1277,3 +1277,36 @@ bounds——Photoshop 里文字保持可编辑。第 17 张任务卡 art-text-la
 清扫 83 项 0 NOTHING；agent-regression、robust-probe、单测 169 项（纯
 排版 + 加载器边界 + PSD 文本回读）、typecheck、editor build 全绿。
 后续深水区：竖排/直排文字、路径文字（钢笔路径已在）、OpenType 特性。
+
+
+## 第 52–54 轮 — 代码债、排版余量、锚点编辑（2026-10-27）
+
+按用户指定顺序清掉记录在案的全部余量。
+
+**52（代码债）**：外部修改监视的原生 confirm() 换成应用内对话框
+（promptText 家族、防重入）——alert 家族最后一个残留，且自动化首次能
+驱动冲突路径。做任务卡时挖出并修复两个人机协作真缺陷：① 自存守卫路
+径在比较前推进 mtime 基线——保存后 4s 静默窗内落到的外部写入被永久吞
+掉（记为已见、不再重检）；② 自动保存不校验磁盘基线直接落盘——静默覆
+盖 agent 的并发写入。saveAndSync 现在发现磁盘清单漂移即拒存（人的修
+改留在内存、保持 dirty）并清守卫让监视器下一轮询问。任务卡
+agent-conflict-guard（第 18 张）经真实对话框双向验证。
+
+**53（排版余量）**：直排（直立字形自上而下成列、列右→左、行距作列距、
+PSD orientation 导出）；路径文字（钢笔路径层激活时文字工具点路径沿线
+排字——弧长行走、逐字形切线旋转、溢出隐藏；纯函数 layoutOnPath 可单
+测）；伪粗/伪斜（选项栏 B/I，canvas 速记 + PSD fauxBold/fauxItalic）。
+变换重排同步缩放路径点。OpenType 特性开关超出 Canvas2D 能力（连字随字
+体默认 shaping 生效）——记录为引擎边界。任务卡 art-text-deep（第 19）。
+
+**54（锚点级编辑 + 贝塞尔）**：钢笔按住拖拽拉对称手柄画真曲线（de
+Casteljau 自适应拍平 ≤0.25px 后走既有 even–odd 填充）。路径层激活时钢
+笔显示锚点/手柄：拖动（手柄随迁、重定基新墨水盒、不可变重排）、Alt+
+点删、点线段插点——曲线段用 de Casteljau 劈段、两半各自保手柄（插点
+不拍平曲线）。修复真撤销缺陷：锚点编辑先变形成员再进重排，withUndo
+快照取在变形之后（撤销恢复的是已变形状态）；现快照在 pointerdown 取、
+经 reRasterShapeLayer 新增的 before 参数贯穿到 pushManifestHistory。
+任务卡 design-anchor-edit（第 20）。
+
+验收门：20/20 任务、清扫 83 项 0 NOTHING、单测 175、agent-regression、
+robust-probe、typecheck、editor build 全绿。

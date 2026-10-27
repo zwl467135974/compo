@@ -311,7 +311,6 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
       file: null,
       async run() {
         await nav(`${PAGE}?project=demo/sunset.compo`);
-        await sleep(2200);
         // openExportDialog silently refuses before the first render — late
         // in a long session the first composite can trail the nav; wait it
         // out instead of clicking into the void
@@ -359,6 +358,97 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         const missing = names.filter((n) => !psdNames.includes(n));
         if (missing.length) throw new Error(`回读缺层：${JSON.stringify(missing)}（PSD 层：${JSON.stringify(psdNames)}）`);
         return `UI 出口 ✓ 引擎回读 ✓（${psdNames.length} 层全对上，调整层为活记录）`;
+      },
+    },
+    {
+      id: 'agent-conflict-guard',
+      industry: '人机协作',
+      brief: '协作冲突守卫：人未保存的修改 + agent 外写工程 → 应用内询问；「保留我的」「采用磁盘版」双向正确（原 confirm 时代自动化测不到）',
+      file: null,
+      async run() {
+        await nav(`${PAGE}?project=demo/sunset.compo`);
+        await sleep(2200);
+        await waitFor(`!!window.__compo.doc.composite`, 10000, 'composite 就绪');
+        const target = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.kind === 'image' && !x.text && !x.shape);
+          if (!l) throw new Error('没有可改名的普通图层');
+          return { id: l.id, name: l.name ?? '', dir: C.doc.dir };
+        })()`);
+        // 改名弄脏 + 以 agent 身份外写清单。自动保存的拒存守卫（磁盘基线
+        // 漂移 → 暂存内存版并让路询问）保证冲突分支确定可达。
+        const dirtyAndPost = (marker) => ev(`(async () => {
+          const C = window.__compo;
+          const id = ${JSON.stringify(target.id)};
+          const row = document.querySelector('#layer-list .layer-row[data-id="' + id + '"]');
+          const name = row.querySelector('.layer-name');
+          name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+          const input = name.querySelector('input');
+          input.value = '人改' + (Date.now() % 1000);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          // headless 页未必真聚焦：原生 .blur() 会空转，直接派 blur 事件
+          input.dispatchEvent(new FocusEvent('blur'));
+          if (!C.doc.dirty) return { fail: 'rename-did-not-dirty', active: document.activeElement?.tagName };
+          const m = JSON.parse(JSON.stringify(C.doc.manifest));
+          m.layers.find(x => x.id === id).name = ${JSON.stringify(marker)} + '-' + (Date.now() % 10000);
+          await fetch('/dev-api/manifest', {
+            method: 'POST', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dir: C.doc.dir, json: JSON.stringify(m, null, 2) }),
+          });
+          return { ok: true };
+        })()`);
+        const findAsk = () => ev(`[...document.querySelectorAll('.dialog-wrap')].find(w => w.textContent.includes('采用磁盘版')) ?? null`);
+        // —— 第一回合：保留我的 ——
+        const dirty1 = await dirtyAndPost('AGENT-EXT-1');
+        if (!dirty1?.ok) throw new Error(`改名没有把工程置脏（${JSON.stringify(dirty1)}）`);
+        let ask = null;
+        for (let i = 0; i < 40 && !ask; i++) {
+          await sleep(300);
+          ask = await findAsk();
+        }
+        if (!ask) {
+          const dbg = await ev(`(async () => {
+            const C = window.__compo;
+            const st = await (await fetch('/dev-api/manifest-stat?dir=' + encodeURIComponent(C.doc.dir))).json();
+            return { dirty: C.doc.dirty, stat: st, layers: C.doc.layers.length, wraps: document.querySelectorAll('.dialog-wrap').length };
+          })()`);
+          throw new Error(`外部修改没有触发应用内询问 ${JSON.stringify(dbg)}`);
+        }
+        await ev(`(() => {
+          const w = [...document.querySelectorAll('.dialog-wrap')].find(x => x.textContent.includes('采用磁盘版'));
+          w.querySelector('[data-act="cancel"]').click();
+        })()`);
+        await sleep(800);
+        const kept = await ev(`(() => {
+          const C = window.__compo;
+          return { dirty: C.doc.dirty, name: C.doc.layers.find(l => l.id === ${JSON.stringify(target.id)})?.name ?? '' };
+        })()`);
+        if (!kept.dirty) throw new Error('保留我的之后工程不应变干净');
+        if (kept.name.startsWith('AGENT-EXT-1')) throw new Error('保留我的却被磁盘版覆盖了');
+        if (await findAsk()) throw new Error('点击后询问对话框没有关闭');
+        // 存回我们的版本，重置守卫基线（磁盘上已是我们的名字 → 不再算漂移）
+        await ui.ctrl('s');
+        await ui.waitSave();
+        await sleep(1000);
+        // —— 第二回合：采用磁盘版 ——
+        await dirtyAndPost('AGENT-EXT-2');
+        ask = null;
+        for (let i = 0; i < 40 && !ask; i++) {
+          await sleep(300);
+          ask = await findAsk();
+        }
+        if (!ask) throw new Error('第二回合没有触发询问');
+        await ev(`(() => {
+          const w = [...document.querySelectorAll('.dialog-wrap')].find(x => x.textContent.includes('采用磁盘版'));
+          w.querySelector('[data-act="ok"]').click();
+        })()`);
+        await sleep(1000);
+        const adopted = await ev(`(() => {
+          const C = window.__compo;
+          return { name: C.doc.layers.find(l => l.id === ${JSON.stringify(target.id)})?.name ?? '', dirty: C.doc.dirty };
+        })()`);
+        if (!adopted.name.startsWith('AGENT-EXT-2')) throw new Error(`采用磁盘版没有生效（${adopted.name}）`);
+        return `应用内询问 ✓ 保留我的（未覆盖）✓ 采用磁盘版（${adopted.name.slice(0, 16)}…）✓`;
       },
     },
   ];

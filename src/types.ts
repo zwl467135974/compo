@@ -105,6 +105,17 @@ export interface TextSpec {
   lineHeight?: number;
   /** extra px between glyphs (PS "tracking"); may be negative */
   letterSpacing?: number;
+  /** text direction: horizontal (default) or vertical (直排 — columns of
+   *  upright glyphs flowing top-to-bottom, columns right-to-left, CJK
+   *  convention; leading becomes the column pitch) */
+  direction?: 'horizontal' | 'vertical';
+  /** faux weight/style (canvas font shorthand bold/italic) */
+  bold?: boolean;
+  italic?: boolean;
+  /** text-on-path: a doc-space polyline the glyphs flow along (each char
+   *  rotated to the local tangent). When present it governs layout —
+   *  align/box/leading are ignored. */
+  path?: Array<{ x: number; y: number }>;
   /** styled segments; concatenated they must equal `content`. Omitted fields
    *  inherit the spec-level value. Pixels are the rasterization — readers
    *  without run support degrade to the spec-level style. */
@@ -382,8 +393,22 @@ export interface LayerShape {
    *  squircle construction (Compositor 1.5.3); nil/false = circular corners */
   smooth?: boolean;
   /** 'path' only (additive): closed-polygon vertices in layer-local px —
-   *  filled with the even–odd rule (the pen tool's output) */
-  points?: Array<{ x: number; y: number }>;
+   *  filled with the even–odd rule (the pen tool's output). Each vertex may
+   *  carry cubic handles in the same local space: h2 steers the segment
+   *  toward the NEXT vertex, h1 arrives from the PREVIOUS one; absent =
+   *  straight segment (corner anchor) */
+  points?: PathAnchor[];
+}
+
+/** A pen-path vertex: position plus optional cubic control handles
+ *  (layer-local px, same frame as the anchor). */
+export interface PathAnchor {
+  x: number;
+  y: number;
+  /** incoming handle (shapes the segment FROM the previous anchor) */
+  h1?: { x: number; y: number };
+  /** outgoing handle (shapes the segment TO the next anchor) */
+  h2?: { x: number; y: number };
 }
 
 /** Alignment guide — optional additive field, session-editable. */

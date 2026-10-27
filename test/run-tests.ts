@@ -1250,6 +1250,76 @@ await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => 
   assert.equal(at(line, 20, 10), 0, 'off the line blank');
 });
 
+await test('shapes: bezier path — flatten, fill, and curve-aware split', async () => {
+  const { flattenPathAnchors, splitSegmentAt } = await import('../editor/src/shape.js');
+  const W = 100, H = 100;
+  const draw = (shape: LayerShape): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    rasterizeShapePixels(d, W, H, shape);
+    return d;
+  };
+  const at = (d: Uint8ClampedArray, x: number, y: number): number => d[(y * W + x) * 4 + 3];
+  const green: [number, number, number] = [0, 180, 60];
+  // a "blob": square with strongly outward handles — the right side bulges
+  // to x≈88 (x(0.5)=(70+3·95+3·95+70)/8), well past the 70px anchor line
+  const blob = [
+    { x: 30, y: 30, h1: { x: 5, y: 30 }, h2: { x: 30, y: 5 } },
+    { x: 70, y: 30, h1: { x: 70, y: 5 }, h2: { x: 95, y: 30 } },
+    { x: 70, y: 70, h1: { x: 95, y: 70 }, h2: { x: 70, y: 95 } },
+    { x: 30, y: 70, h1: { x: 30, y: 95 }, h2: { x: 5, y: 70 } },
+  ];
+  // flatten: endpoints preserved, curve denser than 2px flatness
+  const flat = flattenPathAnchors(blob);
+  assert.ok(flat.length > 16, `curves subdivide (${flat.length} pts)`);
+  assert.deepEqual(flat[0], { x: 30, y: 30 }, 'starts at the first anchor');
+  // every original anchor appears in the polyline
+  for (const a of blob) assert.ok(flat.some((q) => q.x === a.x && q.y === a.y), `anchor ${a.x},${a.y} on the outline`);
+  // rasterization: center filled, far corner empty, AND the handle bulge —
+  // a straight square would leave (85,50) empty; the bulged curve fills it
+  const d = draw({ kind: 'path', x0: 0, y0: 0, x1: 100, y1: 100, color: green, points: blob });
+  assert.equal(at(d, 50, 50), 255, 'center filled');
+  assert.equal(at(d, 2, 2), 0, 'far corner empty');
+  assert.equal(at(d, 80, 50), 255, 'the right-side curve bulge past x=70 is filled');
+  // curve-aware split: t=0.5 on segment 0 keeps handles on BOTH halves
+  const split = splitSegmentAt(blob, 0, 0.5)!;
+  assert.ok(split, 'split produced a result');
+  assert.equal(split.anchors.length, 5, 'one anchor inserted');
+  const mid = split.anchors[split.insertAt];
+  assert.ok(mid.h1 && mid.h2, 'inserted anchor is smooth (both handles)');
+  // the split shape still rasterizes and stays filled at the same centers
+  const d2 = draw({ kind: 'path', x0: 0, y0: 0, x1: 100, y1: 100, color: green, points: split.anchors });
+  assert.equal(at(d2, 50, 50), 255, 'split shape still fills the center');
+  assert.equal(at(d2, 80, 50), 255, 'split keeps the bulge');
+  // straight segment split returns null (caller inserts plainly)
+  const tri = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 5, y: 10 }];
+  assert.equal(splitSegmentAt(tri, 0), null, 'straight split declines');
+});
+
+await test('shapes: loader validates path handles', async () => {
+  await solidPng(root, 'images/shp-hnd.png', 32, 32, [255, 0, 0, 255]);
+  const good = (points: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 's', kind: 'image', imageFile: 'images/shp-hnd.png', shape: { kind: 'path', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3], points: points as never } }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.ok(good([{ x: 0, y: 0 }, { x: 8, y: 0, h2: { x: 10, y: 2 } }, { x: 4, y: 8, h1: { x: 3, y: 5 }, h2: { x: 5, y: 9 } }]), 'valid handles pass');
+  const badHandle: Array<{ x: number | string; y: number; h2?: { x: number | string; y?: number } }> = [
+    { x: 0, y: 0 }, { x: 8, y: 0, h2: { x: 'a', y: 2 } }, { x: 4, y: 8 },
+  ];
+  assert.ok(!good(badHandle), 'non-finite handle rejected');
+  const halfHandle: Array<{ x: number; y: number; h2?: { x: number } }> = [
+    { x: 0, y: 0 }, { x: 8, y: 0, h2: { x: 10 } }, { x: 4, y: 8 },
+  ];
+  assert.ok(!good(halfHandle), 'half a handle rejected');
+});
+
 await test('shapes: path kind fills even-odd polygon (pen output)', () => {
   const W = 60, H = 60;
   const draw = (shape: LayerShape): Uint8ClampedArray => {
@@ -2209,7 +2279,7 @@ await test('psd export: text layers write LIVE text records (content/font/justif
   const px = await solidPng(root, 'txt-px.png', 64, 64, [10, 20, 200, 255]);
   const dir = await build({ dir: '', canvas: { width: 64, height: 64 }, layers: [
     { id: 't1', kind: 'image', src: px, name: '标题字', transform: { x: 0, y: 0, width: 64, height: 64 },
-      text: { content: 'COMPO 标题\n第二行', font: '"Microsoft YaHei", system-ui, sans-serif', size: 40, color: [10, 20, 200], align: 'center', lineHeight: 1.5, letterSpacing: 4, originX: 8, originY: 6 } },
+      text: { content: 'COMPO 标题\n第二行', font: '"Microsoft YaHei", system-ui, sans-serif', size: 40, color: [10, 20, 200], align: 'center', lineHeight: 1.5, letterSpacing: 4, originX: 8, originY: 6, direction: 'vertical', bold: true, italic: true } },
   ] } as never);
   const project = loadProject(dir);
   const { assets } = await preloadAssetsDeep(project);
@@ -2226,6 +2296,9 @@ await test('psd export: text layers write LIVE text records (content/font/justif
   assert.ok(Math.abs((t?.style?.leading ?? 0) - 60) < 1.5, `leading = size × lineHeight (got ${t?.style?.leading})`);
   assert.equal(t?.style?.tracking, 100, 'tracking = spacing/size × 1000');
   assert.equal(t?.transform?.[4], 8, 'origin exported in the transform');
+  assert.equal(t?.orientation, 'vertical', '直排 exports as vertical orientation');
+  assert.equal(t?.style?.fauxBold, true, 'faux bold exported');
+  assert.equal(t?.style?.fauxItalic, true, 'faux italic exported');
 });
 
 // -------------------------------------------------- pure text layout
@@ -2234,38 +2307,91 @@ await test('text layout: greedy wrap + alignment + leading + run styles (pure)',
   const measure = (text: string): number => text.length * 10;
   const base: TextSpec = { content: 'abcdefghij', font: 'Arial', size: 20, color: [0, 0, 0], align: 'left' };
   // canvas-edge wrap: box.w 68 → 6 chars fit (70 > 68); leading 1.25 × 20
-  let lines = layoutText(base, { x: 32, y: 100, w: 68 }, measure);
+  let lines = layoutText(base, { x: 32, y: 100, w: 68, h: 500 }, measure);
   assert.equal(lines.length, 2);
   assert.equal(lines[0].text, 'abcdef');
   assert.equal(lines[1].text, 'ghij');
   assert.equal(lines[0].y, 100);
   assert.equal(lines[1].y, 125);
   // boxW overrides the box width: 40 → 4 chars per line
-  lines = layoutText({ ...base, boxW: 40 }, { x: 0, y: 0, w: 500 }, measure);
+  lines = layoutText({ ...base, boxW: 40 }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.equal(lines[0].text, 'abcd');
   // center: x = (wrapW − w)/2 — exact-fill line sits at 0, short line at 35
-  lines = layoutText({ ...base, boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500 }, measure);
+  lines = layoutText({ ...base, boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.equal(lines[0].x, 0);
-  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500 }, measure);
+  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'center' }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.equal(lines[0].x, 35);
   // right: x = wrapW − w
-  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'right' }, { x: 0, y: 0, w: 500 }, measure);
+  lines = layoutText({ ...base, content: 'abc', boxW: 100, align: 'right' }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.equal(lines[0].x, 70);
   // lineHeight 2 → 40px line steps
-  lines = layoutText({ ...base, boxW: 60, lineHeight: 2 }, { x: 0, y: 10, w: 500 }, measure);
+  lines = layoutText({ ...base, boxW: 60, lineHeight: 2 }, { x: 0, y: 10, w: 500, h: 500 }, measure);
   assert.equal(lines[1].y - lines[0].y, 40);
   // per-source-line styles resolve from runs (line's first char)
   lines = layoutText({ ...base, content: 'red\nblue', runs: [
     { text: 'red\n', color: [255, 0, 0] },
     { text: 'blue', size: 30 },
-  ] }, { x: 0, y: 0, w: 500 }, measure);
+  ] }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.deepEqual(lines[0].style.color, [255, 0, 0]);
   assert.equal(lines[1].style.size, 30);
   // empty source line still advances the y cursor
-  lines = layoutText({ ...base, content: 'a\n\nb' }, { x: 0, y: 0, w: 500 }, measure);
+  lines = layoutText({ ...base, content: 'a\n\nb' }, { x: 0, y: 0, w: 500, h: 500 }, measure);
   assert.equal(lines.length, 3);
   assert.equal(lines[1].text, '');
   assert.equal(lines[2].y, 50);
+});
+
+await test('text layout: vertical (直排) columns flow right-to-left', async () => {
+  const { layoutText } = await import('../editor/src/text-layout.js');
+  const measure = (text: string): number => text.length * 10;
+  const base: TextSpec = { content: '一二三四五六七八', font: 'SimSun', size: 20, color: [0, 0, 0], align: 'left' };
+  // box.h 80 → 4 chars/column at 20px; two columns; pitch = 20×1.25 = 25
+  let lines = layoutText({ ...base, direction: 'vertical' }, { x: 200, y: 40, w: 500, h: 80 }, measure);
+  assert.equal(lines.length, 2, 'two columns');
+  assert.equal(lines[0].text, '一二三四');
+  assert.equal(lines[1].text, '五六七八');
+  assert.equal(lines[0].y, 40);
+  // column CENTERS march LEFT from ox: −12.5 then −37.5
+  assert.ok(Math.abs(lines[0].x + 12.5) < 0.01, `first column center ${lines[0].x}`);
+  assert.ok(Math.abs(lines[1].x + 37.5) < 0.01, `second column center ${lines[1].x}`);
+  // lineHeight widens the pitch
+  lines = layoutText({ ...base, direction: 'vertical', lineHeight: 2 }, { x: 200, y: 40, w: 500, h: 80 }, measure);
+  assert.ok(Math.abs(lines[0].x + 20) < 0.01, `pitch with leading 2 (${lines[0].x})`);
+  // source line 2 starts its own column run (further left)
+  lines = layoutText({ ...base, content: '甲乙\n丙丁', direction: 'vertical' }, { x: 200, y: 40, w: 500, h: 80 }, measure);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1].text, '丙丁');
+  assert.ok(lines[1].x < lines[0].x, 'second source line lands further left');
+});
+
+await test('text layout: on-path glyph placement (arc-length + tangent)', async () => {
+  const { layoutOnPath } = await import('../editor/src/text-layout.js');
+  const measure = (ch: string): number => (ch.charCodeAt(0) < 128 ? 10 : 20);
+  // straight 100px horizontal path: 5 CJK chars at 20px → centers at 10,30,50,70,90
+  const hpath = [{ x: 0, y: 50 }, { x: 100, y: 50 }];
+  let chars = layoutOnPath('甲乙丙丁戊', hpath, measure);
+  assert.equal(chars.length, 5);
+  assert.equal(chars[0].x, 10);
+  assert.equal(chars[2].x, 50);
+  assert.equal(chars[4].x, 90);
+  assert.equal(chars[0].angle, 0, 'tangent along +x');
+  assert.equal(chars[0].y, 50);
+  // overflow drops: path holds 5 chars, a 6th never lands
+  chars = layoutOnPath('甲乙丙丁戊己庚', hpath, measure);
+  assert.equal(chars.length, 5);
+  // 45° diagonal: tangent is π/4
+  const dpath = [{ x: 0, y: 0 }, { x: 100, y: 100 }];
+  chars = layoutOnPath('甲乙', dpath, measure);
+  assert.ok(Math.abs(chars[0].angle - Math.PI / 4) < 1e-6, `diagonal angle ${chars[0].angle}`);
+  // a bend: angle follows the LOCAL segment
+  const bend = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 50 }];
+  chars = layoutOnPath('甲乙丙丁', bend, measure); // 甲乙 on the horizontal, 丙丁 down
+  assert.equal(chars.length, 4);
+  assert.ok(Math.abs(chars[0].angle) < 1e-6, 'first segment horizontal');
+  assert.ok(Math.abs(chars[3].angle - Math.PI / 2) < 1e-6, 'second segment vertical');
+  // letterSpacing advances the walk
+  chars = layoutOnPath('甲乙', hpath, measure, 10);
+  assert.equal(chars[1].x, 45, 'centers spaced by width+spacing');
 });
 
 await test('text: loader validates align/boxW/lineHeight/letterSpacing', async () => {

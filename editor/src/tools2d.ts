@@ -8,8 +8,8 @@
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
-import { rasterizeShapePixels } from './shape.js';
-import type { LayerShape } from '../../src/types.js';
+import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, type PathAnchor } from './shape.js';
+import type { Layer, LayerShape } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
@@ -77,8 +77,15 @@ export class PaintTools {
   private dragStart: { x: number; y: number } | null = null;
   private lassoPoints: Array<{ x: number; y: number }> = [];
   /** pen-tool vertices in doc space — click to add, close on first vertex /
-   *  Enter / double-click, Esc discards (PS pen: first click = anchor) */
-  private penPoints: Array<{ x: number; y: number }> = [];
+   *  Enter / double-click, Esc discards (PS pen: first click = anchor).
+   *  Vertices may carry handles (press-drag pulls them). */
+  private penPoints: PathAnchor[] = [];
+  /** index of the anchor whose handle the current press-drag is pulling */
+  private penDragIdx: number | null = null;
+  /** live anchor/handle edit on the active path layer; `snapshot` is taken
+   *  at pointerdown — the drag mutates the shape live, so the undo baseline
+   *  must predate the first mutation */
+  private anchorEdit: { layerId: string; kind: 'anchor' | 'handle'; idx: number; handle?: 'h1' | 'h2'; snapshot: string } | null = null;
   /** marquee drag state: resolved boolean mode + live PS modifiers */
   private marqueeMode = 0;
   private marqueeConstrain = false;
@@ -245,6 +252,13 @@ export class PaintTools {
     }
 
     if (t === 'pen') {
+      // anchor-level editing of the ACTIVE path layer first (PS shows the
+      // active path's anchors with the pen): drag moves, Alt+click deletes,
+      // clicking a segment inserts an anchor
+      if (!this.penPoints.length) {
+        const edit = this.penHitEdit(p, e.altKey);
+        if (edit) return true;
+      }
       // clicking back on the first anchor closes the path (PS semantics);
       // 8 doc px absorbs hand jitter at any zoom level
       if (this.penPoints.length >= 3 && Math.hypot(p.x - this.penPoints[0].x, p.y - this.penPoints[0].y) <= 8) {
@@ -252,7 +266,12 @@ export class PaintTools {
         return true;
       }
       const last = this.penPoints[this.penPoints.length - 1];
-      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 2) this.penPoints.push(p);
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 2) {
+        this.penPoints.push({ ...p });
+        // press-DRAG after placing pulls the outgoing handle (PS pen);
+        // resolved on pointerup — a no-drag click stays a corner anchor
+        this.penDragIdx = this.penPoints.length - 1;
+      }
       return true;
     }
 
@@ -329,6 +348,25 @@ export class PaintTools {
       this.cursorPos = p;
       return;
     }
+    if (t === 'pen') {
+      // pull the just-placed anchor's handles (press-drag = curve)
+      if (this.penDragIdx !== null && this.penPoints[this.penDragIdx]) {
+        const a = this.penPoints[this.penDragIdx];
+        const dx = p.x - a.x;
+        const dy = p.y - a.y;
+        if (Math.hypot(dx, dy) > 3) {
+          a.h2 = { x: p.x, y: p.y };
+          a.h1 = { x: a.x - dx, y: a.y - dy };
+        }
+        return;
+      }
+      // live anchor/handle edit on the active path layer
+      if (this.anchorEdit) {
+        this.applyAnchorEdit(p);
+        return;
+      }
+      return;
+    }
     if (t === 'hand' && e.buttons === 1) {
       // the hand tool pans exactly like space-drag does
       if (this.handLast) this.viewport.panBy(e.offsetX - this.handLast.x, e.offsetY - this.handLast.y);
@@ -402,6 +440,25 @@ export class PaintTools {
 
     if (t === 'gradient' && start) this.paintGradient(start, p);
     if (t?.startsWith('shape-') && start) void this.paintShapeLayer(t, start, p, e.shiftKey);
+
+    if (t === 'pen') {
+      // end of the handle-draw: a no-drag press stays a corner anchor
+      if (this.penDragIdx !== null) {
+        const a = this.penPoints[this.penDragIdx];
+        if (a && Math.hypot((a.h2?.x ?? a.x) - a.x, (a.h2?.y ?? a.y) - a.y) <= 3) {
+          delete a.h1;
+          delete a.h2;
+        }
+        this.penDragIdx = null;
+        return;
+      }
+      // end of an anchor/handle edit — bake one immutable re-raster step
+      if (this.anchorEdit) {
+        const { layerId, snapshot } = this.anchorEdit;
+        this.anchorEdit = null;
+        void this.commitAnchorEdit(layerId, snapshot);
+      }
+    }
   }
 
   private applyStale(keys: string[]): void {
@@ -936,6 +993,7 @@ export class PaintTools {
     const m = this.doc.manifest;
     const pts = this.penPoints;
     this.penPoints = [];
+    this.penDragIdx = null;
     if (!m || pts.length < 3) { this.doc.notify(); return; }
     const bx0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.x))));
     const by0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.y))));
@@ -946,7 +1004,11 @@ export class PaintTools {
     if (w < 1 || h < 1) { this.doc.notify(); return; }
     const shape: LayerShape = {
       kind: 'path', x0: 0, y0: 0, x1: w, y1: h,
-      points: pts.map((p) => ({ x: p.x - bx0, y: p.y - by0 })),
+      points: pts.map((p) => ({
+        x: p.x - bx0, y: p.y - by0,
+        ...(p.h1 ? { h1: { x: p.h1.x - bx0, y: p.h1.y - by0 } } : {}),
+        ...(p.h2 ? { h2: { x: p.h2.x - bx0, y: p.h2.y - by0 } } : {}),
+      })),
       color: this.state.fg,
     };
     void this.pushShapeLayer(shape, bx0, by0, w, h, '钢笔形状');
@@ -955,7 +1017,200 @@ export class PaintTools {
   penCancel(): void {
     if (!this.penPoints.length) return;
     this.penPoints = [];
+    this.penDragIdx = null;
     this.doc.notify();
+  }
+
+  // ---- anchor-level editing of the ACTIVE pen-path layer ----------------
+
+  private pathLayer(): Layer | null {
+    const l = this.doc.layers.find((x) => x.id === this.doc.activeLayerId);
+    return l?.shape?.kind === 'path' && l.shape.points?.length && l.transform ? l : null;
+  }
+
+  /** active path's anchors in DOC space (handles too) */
+  private docAnchors(): { layer: Layer; anchors: PathAnchor[] } | null {
+    const l = this.pathLayer();
+    const shape = l?.shape;
+    const t = l?.transform;
+    if (!l || shape?.kind !== 'path' || !shape.points || !t) return null;
+    const tw = t.width ?? shape.x1;
+    const th = t.height ?? shape.y1;
+    const sx = tw / (shape.x1 || tw);
+    const sy = th / (shape.y1 || th);
+    return {
+      layer: l,
+      anchors: shape.points.map((a) => ({
+        x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
+        ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
+        ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
+      })),
+    };
+  }
+
+  /** pointerdown on the active path: anchor (drag / Alt-delete), handle end
+   *  (drag), segment (insert, curve-aware). Returns true when consumed. */
+  private penHitEdit(p: { x: number; y: number }, alt: boolean): boolean {
+    const got = this.docAnchors();
+    if (!got) return false;
+    const { layer, anchors } = got;
+    const before = this.doc.snapshot();
+    // 1) handle ends first — they sit away from anchors
+    for (let i = 0; i < anchors.length; i++) {
+      for (const key of ['h1', 'h2'] as const) {
+        const h = anchors[i][key];
+        if (h && Math.hypot(p.x - h.x, p.y - h.y) <= 7) {
+          this.anchorEdit = { layerId: layer.id, kind: 'handle', idx: i, handle: key, snapshot: this.doc.snapshot() };
+          return true;
+        }
+      }
+    }
+    // 2) anchors: drag to move, Alt+click to delete
+    for (let i = 0; i < anchors.length; i++) {
+      if (Math.hypot(p.x - anchors[i].x, p.y - anchors[i].y) <= 8) {
+        if (alt && anchors.length > 3) {
+          const next = anchors.filter((_, k) => k !== i);
+          void this.bakeAnchors(layer.id, next, '删除锚点', before);
+          return true;
+        }
+        this.anchorEdit = { layerId: layer.id, kind: 'anchor', idx: i, snapshot: before };
+        return true;
+      }
+    }
+    // 3) segment hit: insert an anchor there (de Casteljau split on curves)
+    const flat = flattenPathAnchors(anchors);
+    for (let i = 1; i < flat.length; i++) {
+      const a = flat[i - 1];
+      const b = flat[i];
+      const vx = b.x - a.x, vy = b.y - a.y;
+      const l2 = vx * vx + vy * vy || 1;
+      const tt = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
+      if (Math.hypot(p.x - a.x - vx * tt, p.y - a.y - vy * tt) <= 6) {
+        // flat index i-1 → original segment index: count originals passed
+        let seg = 0;
+        let remaining = i - 1;
+        while (seg < anchors.length - 1 && remaining > 0) {
+          const straight = !anchors[seg].h2 && !anchors[seg + 1].h1;
+          remaining -= straight ? 1 : 4;
+          if (remaining > 0) seg++;
+        }
+        const split = splitSegmentAt(anchors, seg, 0.5);
+        if (split) {
+          void this.bakeAnchors(layer.id, split.anchors, '插入锚点', before);
+        } else {
+          const hit = { x: a.x + vx * tt, y: a.y + vy * tt };
+          const next = [...anchors];
+          next.splice(seg + 1, 0, { x: hit.x, y: hit.y });
+          void this.bakeAnchors(layer.id, next, '插入锚点', before);
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** live drag update (anchor move / symmetric handle pull) in doc space */
+  private applyAnchorEdit(p: { x: number; y: number }): void {
+    const got = this.docAnchors();
+    if (!got || got.layer.id !== this.anchorEdit?.layerId) return;
+    const { layer, anchors } = got;
+    const t = layer.transform!;
+    const tw = t.width ?? 1;
+    const th = t.height ?? 1;
+    const sx = (layer.shape!.x1 || tw) / tw;
+    const sy = (layer.shape!.y1 || th) / th;
+    const toLocal = (q: { x: number; y: number }): { x: number; y: number } =>
+      ({ x: (q.x - (t.x ?? 0)) * sx, y: (q.y - (t.y ?? 0)) * sy });
+    const edit = this.anchorEdit;
+    const pts = layer.shape!.points!;
+    if (edit.kind === 'anchor') {
+      const a = anchors[edit.idx];
+      if (!a) return;
+      const cur = pts[edit.idx];
+      const nl = toLocal(p);
+      const dx = nl.x - cur.x;
+      const dy = nl.y - cur.y;
+      cur.x = nl.x;
+      cur.y = nl.y;
+      if (cur.h1) { cur.h1.x += dx; cur.h1.y += dy; }
+      if (cur.h2) { cur.h2.x += dx; cur.h2.y += dy; }
+    } else {
+      const a = anchors[edit.idx];
+      if (!a) return;
+      const cur = pts[edit.idx];
+      const nl = toLocal(p);
+      // symmetric handles (PS smooth point): moving one mirrors the other
+      const h = { x: nl.x, y: nl.y };
+      const dx = h.x - cur.x;
+      const dy = h.y - cur.y;
+      if (edit.handle === 'h2') {
+        cur.h2 = { x: h.x, y: h.y };
+        cur.h1 = { x: cur.x - dx, y: cur.y - dy };
+      } else {
+        cur.h1 = { x: h.x, y: h.y };
+        cur.h2 = { x: cur.x - dx, y: cur.y - dy };
+      }
+    }
+    this.doc.notify();
+  }
+
+  /** re-raster the layer from edited doc-space anchors (rebased to a fresh
+   *  ink box — moved anchors may have left the old one) */
+  private async bakeAnchors(layerId: string, docAnchors: PathAnchor[], label: string, before?: string): Promise<void> {
+    const l = this.doc.layers.find((x) => x.id === layerId);
+    const m = this.doc.manifest;
+    if (!l?.shape || l.shape.kind !== 'path' || !m) return;
+    const flat = flattenPathAnchors(docAnchors);
+    const bx0 = Math.max(0, Math.floor(Math.min(...flat.map((q) => q.x))));
+    const by0 = Math.max(0, Math.floor(Math.min(...flat.map((q) => q.y))));
+    const bx1 = Math.min(m.canvas.width, Math.ceil(Math.max(...flat.map((q) => q.x))));
+    const by1 = Math.min(m.canvas.height, Math.ceil(Math.max(...flat.map((q) => q.y))));
+    const w = Math.max(1, bx1 - bx0);
+    const h = Math.max(1, by1 - by0);
+    // write the rebased anchors + box straight into the layer, then run the
+    // shared immutable re-raster at 1:1 scale (it snapshots AFTER the mutate
+    // — the whole edit is one undo step)
+    l.shape = {
+      ...l.shape,
+      x1: w, y1: h,
+      points: docAnchors.map((a) => ({
+        x: a.x - bx0, y: a.y - by0,
+        ...(a.h1 ? { h1: { x: a.h1.x - bx0, y: a.h1.y - by0 } } : {}),
+        ...(a.h2 ? { h2: { x: a.h2.x - bx0, y: a.h2.y - by0 } } : {}),
+      })),
+    };
+    const t = l.transform;
+    if (t) {
+      t.x = bx0;
+      t.y = by0;
+      t.width = w;
+      t.height = h;
+    }
+    await this.doc.reRasterShapeLayer(layerId, { w, h, fromW: w, fromH: h, label, ...(before ? { before } : {}) });
+  }
+
+  /** pointerup handler: rebase the live-edited local anchors (they may have
+   *  left the old ink box) through the doc-space bake */
+  private async commitAnchorEdit(layerId: string, before: string): Promise<void> {
+    const l = this.doc.layers.find((x) => x.id === layerId);
+    if (!l?.shape || l.shape.kind !== 'path' || !l.shape.points || !l.transform) return;
+    const t = l.transform;
+    const tw = t.width ?? l.shape.x1;
+    const th = t.height ?? l.shape.y1;
+    const sx = tw / (l.shape.x1 || tw);
+    const sy = th / (l.shape.y1 || th);
+    const docA = l.shape.points.map((a) => ({
+      x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
+      ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
+      ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
+    }));
+    await this.bakeAnchors(layerId, docA, '移动锚点', before);
+  }
+
+  /** anchors of the active path layer, for the viewport overlay (pen tool) */
+  get penAnchorsOverlay(): PathAnchor[] | null {
+    if (this.tool !== 'pen' || this.penPoints.length) return null;
+    return this.docAnchors()?.anchors ?? null;
   }
 
   /** Shared shape-layer commit: rasterize at (w,h), save pixels, push the
@@ -1024,6 +1279,8 @@ export class PaintTools {
     this.rotateDrag = null;
     this.lassoPoints = [];
     this.penPoints = [];
+    this.penDragIdx = null;
+    this.anchorEdit = null;
     this.dragStart = null;
   }
 

@@ -1656,3 +1656,49 @@ imageFile swap) → Ctrl+Z back to center. 17/17; sweep 83 items
 layout + loader bounds + PSD text roundtrip), typecheck, editor build —
 all green. Remaining deep water (later rounds): vertical/CJK vertical
 text, text-on-path (pen paths now exist), open-type features.
+
+## Rounds 52–54 — code debt, layout remainder, anchor editing (2026-10-27)
+
+Three-item closeout of the recorded remainder, in the user's order.
+
+**52 (code debt).** The external-change watcher's native confirm() is now an
+in-app dialog (promptText family, re-entrancy-guarded) — the last
+alert()-family straggler, and the first time automation can drive the
+conflict path at all. Building its task card exposed TWO real
+agent-collaboration bugs, both fixed: (a) the self-save guard path
+advanced the mtime baseline BEFORE checking it, so an external write
+landing inside the 4s post-save window was swallowed FOREVER (recorded as
+seen, never re-detected); (b) autosave overwrote the manifest without
+checking the disk baseline, silently clobbering an agent's concurrent
+write. saveAndSync now refuses to save while the disk manifest moved
+(keeps the human's edits in memory, dirty) and clears the guard so the
+watcher asks on its next poll. Task card agent-conflict-guard (18th)
+drives both answers through the real dialog.
+
+**53 (layout remainder).** 直排 vertical text (columns of upright glyphs
+top-to-bottom, columns right-to-left, leading = column pitch, PSD
+orientation export), text-on-path (with a pen-path layer active, clicking
+the path with the type tool flows glyphs along it — arc-length walk,
+per-glyph tangent rotation, overflow dropped; pure layoutOnPath is
+Node-tested), and faux bold/italic (options-bar B/I, canvas font
+shorthand, PSD fauxBold/fauxItalic). Post-transform re-raster scales path
+points with the glyphs. OpenType feature TOGGLES are beyond Canvas2D
+(ligatures render via the font's default shaping) — recorded as an engine
+boundary, not a gap we can close here. Card art-text-deep (19th).
+
+**54 (anchor editing + Bezier).** The pen tool now draws real curves:
+press-drag while placing an anchor pulls symmetric handles; the raster
+flattens cubics adaptively (de Casteljau, ≤0.25px flatness) into the
+existing even–odd fill. With a path layer active the pen shows its
+anchors and handles: drag to move (handles travel, rebase to a fresh ink
+box, immutable re-raster), Alt+click to delete, click a segment to insert
+— curved segments split via de Casteljau so both halves keep handles
+(inserting never flattens the curve). Found and fixed a genuine undo bug:
+anchor edits mutated the shape before entering the re-raster whose
+withUndo snapshotted the ALREADY-mutated state (undo restored the edit);
+the pre-edit snapshot is now taken at pointerdown and threaded through to
+pushManifestHistory via reRasterShapeLayer's new `before` opt. Card
+design-anchor-edit (20th).
+
+Gates: 20/20 tasks, sweep 83 (0 NOTHING), 175 unit tests, agent-
+regression, robust-probe, typecheck, editor build — all green.

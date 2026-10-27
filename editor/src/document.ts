@@ -170,6 +170,7 @@ export class DocumentModel {
       ...(prev.boxW ? { boxW: Math.max(8, Math.round(prev.boxW * scale)) } : {}),
       ...(prev.boxH ? { boxH: Math.max(8, Math.round(prev.boxH * scale)) } : {}),
       ...(prev.letterSpacing !== undefined && prev.letterSpacing !== null ? { letterSpacing: prev.letterSpacing * scale } : {}),
+      ...(prev.path ? { path: prev.path.map((p) => ({ x: p.x * sx, y: p.y * sy })) } : {}),
     };
     const boxW = Math.max(1, Math.round(t.width ?? from.width));
     const boxH = Math.max(1, Math.round(t.height ?? from.height));
@@ -210,9 +211,11 @@ export class DocumentModel {
    *  overrides, writing a NEW imageFile — rasters are immutable, so undo
    *  walks each edit back cleanly. Shared by the shape-edit dialog (color /
    *  size / radius) and the post-transform re-raster. `fromW/H` is the
-   * previous raster size when it differs from x1/y1 (lines keep segment
-   * endpoints there). */
-  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; label?: string }): Promise<void> {
+   *  previous raster size when it differs from x1/y1 (lines keep segment
+   * endpoints there). `before` overrides the undo snapshot — callers that
+   * mutate the shape BEFORE calling (anchor edits) must pass the pre-edit
+   * snapshot or undo would restore the already-mutated state. */
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; label?: string; before?: string }): Promise<void> {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer?.shape || !this.dir) return;
     const prev = layer.shape;
@@ -228,7 +231,13 @@ export class DocumentModel {
       ...(opts.radius !== undefined ? { radius: opts.radius } : {}),
       ...(opts.smooth !== undefined ? { smooth: opts.smooth } : {}),
     };
-    if (shape.kind === 'path' && shape.points) shape.points = shape.points.map((p) => ({ x: p.x * sx, y: p.y * sy }));
+    if (shape.kind === 'path' && shape.points) {
+      shape.points = shape.points.map((p) => ({
+        x: p.x * sx, y: p.y * sy,
+        ...(p.h1 ? { h1: { x: p.h1.x * sx, y: p.h1.y * sy } } : {}),
+        ...(p.h2 ? { h2: { x: p.h2.x * sx, y: p.h2.y * sy } } : {}),
+      }));
+    }
     if (shape.kind === 'line') {
       shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
     }
@@ -244,13 +253,16 @@ export class DocumentModel {
     await this.backendWriteImage(rel, dataUrl);
     this.dataUrls.set(rel, dataUrl);
     this.installAsset(rel, await loadBitmap(dataUrl));
-    this.withUndo(opts.label ?? '编辑形状', (m) => {
-      const target = m.layers.find((l) => l.id === layerId);
+    const before = opts.before ?? this.snapshot();
+    const apply = (): void => {
+      const target = this.manifest!.layers.find((l) => l.id === layerId);
       if (!target) return;
       target.imageFile = rel;
       target.shape = shape;
       if (target.transform) target.transform = { ...target.transform, width: w, height: h };
-    });
+    };
+    apply();
+    this.pushManifestHistory(before, opts.label ?? '编辑形状');
     this.live.invalidateLayer(layerId);
     this.recompose();
   }

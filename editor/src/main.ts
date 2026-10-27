@@ -10,6 +10,7 @@ import { Viewport } from './viewport.js';
 import { LayersPanel } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
+import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
@@ -104,6 +105,18 @@ async function saveAndSync(): Promise<void> {
   // a background import write may still be flushing PNGs to disk — the
   // manifest must not land before the files it references exist
   if (doc.pendingAssetWrites) await doc.pendingAssetWrites;
+  // never clobber a concurrent external write: if the disk manifest moved
+  // since our last sync, an agent wrote it — skip this save (the human's
+  // edits stay in memory, dirty) and let the external watcher ask which
+  // version wins. Saving here would silently destroy the agent's write.
+  if (doc.dir) {
+    const st = await backend.statManifest(doc.dir).catch(() => null);
+    if (st && lastKnownStat && (st.mtimeMs !== lastKnownStat.mtimeMs || st.size !== lastKnownStat.size)) {
+      selfSaveGuardUntil = 0; // watcher may ask on its next poll
+      showToast('检测到外部修改，已暂缓保存');
+      return;
+    }
+  }
   await doc.save();
   if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
   showToast('已保存');
@@ -161,6 +174,10 @@ function startAutosave(): void {
   });
 }
 
+/** External-change watch (M6): agents write the project while it's open.
+ *  Never silently replace unsaved human edits — ask (in-app dialog; the
+ *  native confirm() was the last alert()-family straggler). */
+let externalAsking = false;
 function startExternalWatch(): void {
   setInterval(async () => {
     if (!doc.dir) return;
@@ -171,18 +188,27 @@ function startExternalWatch(): void {
       return;
     }
     if (stat.mtimeMs === lastKnownStat.mtimeMs && stat.size === lastKnownStat.size) return;
-    lastKnownStat = stat;
-    if (Date.now() < selfSaveGuardUntil) return; // our own write — adopt silently
+    if (Date.now() < selfSaveGuardUntil) return; // our own write is in flight — re-check next tick (NEVER baseline here: an external write during the window would be swallowed forever)
     if (!doc.dirty) {
       // no unsaved work — adopt the agent's version silently
       lastKnownStat = stat;
       await openProject(doc.dir).catch(() => {});
       return;
     }
-    // conflict: unsaved human edits vs an external write — ask, never replace
+    // conflict: unsaved human edits vs an external write — ask, never replace.
+    // While the dialog is open a newer external write just re-baselines; the
+    // user's one answer applies to whatever lands before they click.
     lastKnownStat = stat;
-    const keep = confirm('project modified externally (agent?).\n\nOK = discard my unsaved edits, adopt the disk version.\nCancel = keep mine (external change ignored).');
-    if (keep) {
+    if (externalAsking) return;
+    externalAsking = true;
+    const adopt = await confirmText(
+      '外部修改',
+      '工程被外部修改（agent？）。\n\n采用磁盘版 = 放弃我未保存的修改。\n保留我的 = 忽略外部修改。',
+      '采用磁盘版',
+      '保留我的',
+    );
+    externalAsking = false;
+    if (adopt) {
       await openProject(doc.dir).catch(() => {});
     } else {
       doc.dirty = true; // keep guarding until the human saves
@@ -220,13 +246,44 @@ function findTextAt(docX: number, docY: number): { id: string } | null {
     const l = doc.layers[i];
     if (l.kind !== 'image' || !l.text || l.visible === false) continue;
     const spec = l.text;
-    measure.font = `${spec.size}px ${spec.font}`;
+    if (spec.path) continue; // path text has no box — edit via the panel
+    measure.font = `${spec.italic ? 'italic ' : ''}${spec.bold ? '700 ' : ''}${spec.size}px ${spec.font}`;
     const lines = spec.content.split('\n');
     const w = Math.max(24, ...lines.map((line) => measure.measureText(line).width));
-    const h = lines.length * spec.size * 1.25;
+    const h = lines.length * spec.size * (spec.lineHeight ?? 1.25);
     const ox = spec.originX ?? 32;
     const oy = spec.originY ?? 32;
+    if (spec.direction === 'vertical') {
+      // 直排: columns march LEFT from the origin; a generous box beats
+      // replicating the wrap math here
+      const pitch = spec.size * (spec.lineHeight ?? 1.25);
+      const cols = Math.max(1, Math.ceil(spec.content.length / Math.max(1, Math.floor((spec.boxH ?? 800) / spec.size))));
+      if (docX >= ox - cols * pitch - 6 && docX <= ox + 30 && docY >= oy - 4 && docY <= oy + (spec.boxH ?? 800) + 8) return { id: l.id };
+      continue;
+    }
     if (docX >= ox - 6 && docX <= ox + w + 10 && docY >= oy - 4 && docY <= oy + h + 8) return { id: l.id };
+  }
+  return null;
+}
+
+/** PS 路径文字 entry: with a pen-path shape layer ACTIVE, clicking on the
+ *  path with the type tool starts a path-text session along it. */
+function activePathAt(docX: number, docY: number): Array<{ x: number; y: number }> | null {
+  const l = doc.layers.find((x) => x.id === doc.activeLayerId);
+  const t = l?.transform;
+  if (!l?.shape || l.shape.kind !== 'path' || !l.shape.points?.length || !t) return null;
+  const tw = t.width ?? l.shape.x1;
+  const th = t.height ?? l.shape.y1;
+  const sx = tw / (l.shape.x1 || tw);
+  const sy = th / (l.shape.y1 || th);
+  const pts = l.shape.points.map((p) => ({ x: (t.x ?? 0) + p.x * sx, y: (t.y ?? 0) + p.y * sy }));
+  const dist2 = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+    const vx = bx - ax, vy = by - ay;
+    const tt = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / ((vx * vx + vy * vy) || 1)));
+    return (px - ax - vx * tt) ** 2 + (py - ay - vy * tt) ** 2;
+  };
+  for (let i = 1; i < pts.length; i++) {
+    if (dist2(docX, docY, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) <= 12 * 12) return pts;
   }
   return null;
 }
@@ -255,16 +312,23 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'type' && !textTool.active) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
-      // PS: with the type tool, clicking ON existing text edits it; a plain
-      // click starts point text on release; a PRESS-DRAG first defines a
-      // paragraph box (段落文字) whose width the text wraps at
+      // PS: with the type tool, clicking ON existing text edits it; clicking
+      // a pen path (active path layer) starts 路径文字; a plain click starts
+      // point text on release; a PRESS-DRAG first defines a paragraph box
+      // (段落文字) whose width the text wraps at
       const hit = findTextAt(p.x, p.y);
       if (hit) {
         textTool.open(p.x, p.y, hit.id);
         (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
-      } else {
-        textTool.beginBoxDrag(p.x, p.y);
+        return;
       }
+      const path = activePathAt(p.x, p.y);
+      if (path) {
+        textTool.open(path[0].x, path[0].y, null, undefined, path);
+        (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
+        return;
+      }
+      textTool.beginBoxDrag(p.x, p.y);
       return;
     }
     if ((paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') && e.button === 0) {
@@ -405,12 +469,13 @@ function drawOverlays(): void {
       ctx.stroke();
     }
     // pen path: placed anchors + rubber band to the cursor; the first
-    // anchor grows a square marker — clicking it closes the path
+    // anchor grows a square marker — clicking it closes the path. Curved
+    // anchors (press-drag handles) preview through the flattened geometry.
     if (ov.pen.length) {
       ctx.strokeStyle = '#1473e6';
       ctx.beginPath();
-      ov.pen.forEach((p, i) => {
-        const s = viewport.toScreen(p.x, p.y);
+      flattenPathAnchors(ov.pen as never).forEach((q, i) => {
+        const s = viewport.toScreen(q.x, q.y);
         i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y);
       });
       if (ov.cursor) {
@@ -420,6 +485,20 @@ function drawOverlays(): void {
       ctx.stroke();
       ov.pen.forEach((p, i) => {
         const s = viewport.toScreen(p.x, p.y);
+        for (const key of ['h1', 'h2'] as const) {
+          const h = (p as { h1?: { x: number; y: number }; h2?: { x: number; y: number } })[key];
+          if (!h) continue;
+          const hs = viewport.toScreen(h.x, h.y);
+          ctx.strokeStyle = 'rgba(20,115,230,0.6)';
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(hs.x, hs.y);
+          ctx.stroke();
+          ctx.fillStyle = '#1473e6';
+          ctx.beginPath();
+          ctx.arc(hs.x, hs.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
         if (i === 0) {
           ctx.fillStyle = '#1473e6';
           ctx.fillRect(s.x - 4, s.y - 4, 8, 8);
@@ -427,6 +506,39 @@ function drawOverlays(): void {
         ctx.fillStyle = '#fff';
         ctx.fillRect(s.x - 2.5, s.y - 2.5, 5, 5);
       });
+    }
+    // anchor-level editing: the ACTIVE path layer's anchors + handles
+    const pa = paint.penAnchorsOverlay;
+    if (pa?.length) {
+      ctx.strokeStyle = 'rgba(20,115,230,0.9)';
+      ctx.beginPath();
+      flattenPathAnchors(pa).forEach((q, i) => {
+        const s = viewport.toScreen(q.x, q.y);
+        i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      for (const a of pa) {
+        const s = viewport.toScreen(a.x, a.y);
+        for (const key of ['h1', 'h2'] as const) {
+          const h = a[key];
+          if (!h) continue;
+          const hs = viewport.toScreen(h.x, h.y);
+          ctx.strokeStyle = 'rgba(120,120,120,0.8)';
+          ctx.beginPath();
+          ctx.moveTo(s.x, s.y);
+          ctx.lineTo(hs.x, hs.y);
+          ctx.stroke();
+          ctx.fillStyle = '#888';
+          ctx.beginPath();
+          ctx.arc(hs.x, hs.y, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#1473e6';
+        ctx.fillRect(s.x - 3, s.y - 3, 6, 6);
+        ctx.strokeRect(s.x - 3, s.y - 3, 6, 6);
+      }
     }
     // pending type-tool paragraph box (PS 段落文字 drag preview)
     const pbox = textTool.pendingBox;
@@ -1166,6 +1278,42 @@ function promptText(title: string, defaultValue: string): Promise<string | null>
     document.body.append(wrap);
     input.focus();
     input.select();
+  });
+}
+
+/** A proper in-app confirm — window.confirm is untestable from automation
+ *  and can freeze webviews (same debt family as prompt/alert). Resolves
+ *  true on OK/Enter, false on cancel/Escape. */
+function confirmText(title: string, message: string, okLabel = '确定', cancelLabel = '取消'): Promise<boolean> {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span></span><span class="dialog-actions"><button data-act="ok"></button><button data-act="cancel"></button></span></div>
+      <div class="dialog-body"><p class="dlg-msg"></p></div>`;
+    box.querySelector('.dialog-head span')!.textContent = title;
+    const msg = box.querySelector('.dlg-msg') as HTMLElement;
+    msg.textContent = message;
+    msg.style.whiteSpace = 'pre-wrap';
+    box.querySelector('[data-act="ok"]')!.textContent = okLabel;
+    box.querySelector('[data-act="cancel"]')!.textContent = cancelLabel;
+    const done = (v: boolean): void => {
+      wrap.remove();
+      window.removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => done(true));
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => done(false));
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Enter') done(true);
+      else if (e.key === 'Escape') done(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    wrap.append(box);
+    document.body.append(wrap);
+    (box.querySelector('[data-act="ok"]') as HTMLElement).focus();
   });
 }
 
@@ -2762,6 +2910,9 @@ async function boot(): Promise<void> {
     const alignBtns = ['l', 'c', 'r'].map((k) => $(`opt-align-${k}`) as HTMLButtonElement);
     const linehIn = $('opt-lineh') as HTMLInputElement;
     const spacingIn = $('opt-spacing') as HTMLInputElement;
+    const boldBtn = $('opt-bold') as HTMLButtonElement;
+    const italicBtn = $('opt-italic') as HTMLButtonElement;
+    const vertBtn = $('opt-vertical') as HTMLButtonElement;
     const push = (): void => textTool.applyOptions({
       font: fontSel.value,
       size: Number(sizeIn.value) || 48,
@@ -2778,6 +2929,21 @@ async function boot(): Promise<void> {
       alignBtns.forEach((b) => b.classList.toggle('active', b === btn));
       textTool.applyOptions({ align: (['left', 'center', 'right'] as const)[i] });
     }));
+    boldBtn.addEventListener('click', () => {
+      const on = !boldBtn.classList.contains('active');
+      boldBtn.classList.toggle('active', on);
+      textTool.applyOptions({ bold: on });
+    });
+    italicBtn.addEventListener('click', () => {
+      const on = !italicBtn.classList.contains('active');
+      italicBtn.classList.toggle('active', on);
+      textTool.applyOptions({ italic: on });
+    });
+    vertBtn.addEventListener('click', () => {
+      const on = !vertBtn.classList.contains('active');
+      vertBtn.classList.toggle('active', on);
+      textTool.applyOptions({ direction: on ? 'vertical' : 'horizontal' });
+    });
     // re-editing seeds the session from the spec — reflect it into the bar
     (window as unknown as Record<string, unknown>).__syncTextBar = (): void => {
       const st = textTool.sessionStyle;
@@ -2788,6 +2954,9 @@ async function boot(): Promise<void> {
       alignBtns.forEach((b, i) => b.classList.toggle('active', i === ai));
       if (st.lineHeight) linehIn.value = String(st.lineHeight);
       if (st.letterSpacing !== null && st.letterSpacing !== undefined) spacingIn.value = String(st.letterSpacing);
+      boldBtn.classList.toggle('active', st.bold === true);
+      italicBtn.classList.toggle('active', st.italic === true);
+      vertBtn.classList.toggle('active', st.direction === 'vertical');
     };
   };
   wireTextOptions();
