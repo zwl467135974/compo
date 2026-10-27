@@ -1543,3 +1543,21 @@ CMYK proof + export norms): brief-sky-replace (dusk→night sky: sky color
 sampled, mountain anchors unmoved, no white fringe at ridges, layered
 delivery) and brief-print-delivery (CMYK export options + soft proof).
 12/12 green.
+
+
+## Round 46 — five client briefs, 15/15; clipped-adjustment fix (2026-10-27)
+
+Three more briefs with deliverable-grade acceptance: tourist removal
+(inject a red pedestrian → content-aware remove → redness 170→-8, undo
+restores), light match (clip-style exposure tuned iteratively until the
+transplanted element's luminance is within ±25% of the scene — landed at
+1.03), and PSD layered delivery (export dialog gains a PSD option wired
+to the engine's writer; readback asserts every pixel layer's name
+survives). Found + fixed: the clip-mask button refused ADJUSTMENT layers
+(the engine's clip coverage path already supported them — pure UI-guard
+bug breaking PS's standard local-grade workflow). Recorded as a gap, not
+fixed: PSD export bakes adjustment layers into the composite instead of
+writing adjustment records.
+
+Regression: tests 163, typecheck, editor build, robust-probe,
+agent-regression — all green. 15/15 tasks.

@@ -1700,7 +1700,7 @@ async function openExportDialog(): Promise<void> {
   const deepDoc = doc.deepAssets.size > 0;
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="psd">PSD（分层交付）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-cmyk-row" style="display:none"><span>配置文件</span><select id="exp-cmyk-profile"><option value="">（加载中…）</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
@@ -1853,6 +1853,23 @@ async function openExportDialog(): Promise<void> {
         for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
         void backend.exportFile(name, `data:application/octet-stream;base64,${btoa(s)}`);
       }
+      wrap.remove();
+      return;
+    }
+    if (format.value === 'psd') {
+      // layered delivery: the engine's PSD writer over the live session
+      // assets (same path the CLI's export-psd uses)
+      void (async () => {
+        const { exportPsd } = await import('../../src/psd-write.js');
+        const { bytes, report } = exportPsd(doc.manifest!, doc.assets, {
+          createCanvas: (w: number, h: number) => document.createElement('canvas'),
+        } as never);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        const name = (doc.dir?.split(/[\/]/).pop() ?? 'export') + '.psd';
+        void backend.exportFile(name, `data:image/vnd.adobe.photoshop;base64,${btoa(bin)}`);
+        showToast(`已导出 PSD（${report.layersWritten} 层）`);
+      })().catch(showError);
       wrap.remove();
       return;
     }
@@ -2478,7 +2495,9 @@ async function boot(): Promise<void> {
       mergeDown: () => wireActionsCache!.mergeDown(),
       toggleClip: () => {
         const active = doc.activeLayer();
-        if (!active || active.kind !== 'image' || active.isGroup) return;
+        // adjustments clip just like image layers (PS: 调整层剪贴到下层是
+        // 标准的局部调色工作流) — only groups are excluded
+        if (!active || active.isGroup || (active.kind !== 'image' && active.kind !== 'adjustment')) return;
         doc.withUndo('切换剪贴蒙版', (m) => {
           const layer = m.layers.find((l) => l.id === active.id)!;
           if (layer.clipTo) delete layer.clipTo;
