@@ -1166,3 +1166,20 @@ GRACEFUL、agent-regression ALL GREEN。
 
 回归：tests 163、双目标 typecheck、editor build、robust-probe ALL
 GRACEFUL、agent-regression ALL GREEN。
+
+
+## Round 45 — full reachability sweep + client-brief tasks (2026-10-27)
+
+scripts/ui-coverage.mjs clicks all 43 menubar items through the real UI
+(dialog / composite / history / status = observed; four-strikes-silence =
+NOTHING suspect). Result: 43 items, 0 NOTHING, 0 errors. The sweep caught
+and fixed the alert() main-thread freeze: showError is now a queued
+in-app dialog — one error popup could previously freeze the entire UI and
+all automation.
+
+Two client-brief tasks joined (source standard: real industry deliverable
+briefs — sky replacement per Skylum's full workflow, print delivery per
+CMYK proof + export norms): brief-sky-replace (dusk→night sky: sky color
+sampled, mountain anchors unmoved, no white fringe at ridges, layered
+delivery) and brief-print-delivery (CMYK export options + soft proof).
+12/12 green.

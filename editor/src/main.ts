@@ -942,9 +942,30 @@ function restoreTabs(): void {
   } catch { /* corrupted store → none */ }
 }
 
+/** Non-blocking error surface — alert() freezes the renderer's main thread
+ *  (every keystroke, animation AND automation stalls until dismissal), and
+ *  a queue keeps one error from swallowing the next. */
+const errorQueue: string[] = [];
+let errorShown = false;
 function showError(e: unknown): void {
   console.error(e);
-  alert(e instanceof Error ? e.message : String(e));
+  errorQueue.push(e instanceof Error ? e.message : String(e));
+  if (errorShown) return;
+  errorShown = true;
+  const next = (): void => {
+    const message = errorQueue.shift();
+    if (message === undefined) { errorShown = false; return; }
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span>出错了</span><span class="dialog-actions"><button data-act="ok">确定</button></span></div><div class="dialog-body"><p class="error-text"></p></div>`;
+    box.querySelector('.error-text')!.textContent = message;
+    wrap.append(box);
+    document.body.append(wrap);
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => { wrap.remove(); next(); }, { once: true });
+  };
+  next();
 }
 
 /** Small size-prompt helper (T2 stopgap; proper dialogs later). */

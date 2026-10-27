@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { makeAdvancedTasks } from '../tasks/advanced-tasks.mjs';
+import { makeAdvancedTasks, makeBriefTasks } from '../tasks/advanced-tasks.mjs';
 
 const HEADLESS = !process.argv.includes('--headed');
 const GREP = process.argv.includes('--grep') ? process.argv[process.argv.indexOf('--grep') + 1] : null;
@@ -300,6 +300,7 @@ async function diskCompositeLength(dir) {
 const tasks = [
   // advanced half (round 44): 精准抠图 / 张冠李戴 / 无中生有
   ...makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }),
+  ...makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }),
   {
     id: 'retouch-raw-grade',
     industry: '修图',
