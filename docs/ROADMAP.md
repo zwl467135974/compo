@@ -7,6 +7,68 @@ Photoshop-consistent habits — a Windows Compositor.** The project file stays a
 open folder agents can edit, but human editing is the product; agent-side
 optimization comes last.
 
+## 2026-10-26 phase decision — the three-layer model; both surfaces to 100% with the core frozen
+
+Settled with the project owner after the 73-finding UI-audit fix campaign
+(60 fixed / 7 partial / 4 audit corrections — ui-audit-2026-10-28.md §9).
+compo is measured on three layers, and the two upper layers are measured
+**relative to the core, not against all of Photoshop**:
+
+- **Core (engine)** — format + compositor + algorithms; what the software
+  CAN do. Standing ≈70% of professional Photoshop.
+- **Interaction (UI/UX)** — the share of current core capability a trained
+  user can reach by hand, × how PS-consistent the gestures are; both full =
+  100%. Standing ≈85–90% (the earlier 75–80% quote mixed in an
+  absolute-PS yardstick — retired).
+- **Agent (CLI/MCP)** — the share of current core capability reachable
+  through ops. Standing ≈90%: 100% of the document/compositor surface by
+  construction (the manifest is the API; `updateLayer` patches any field);
+  the shortfall is the stroke-simulation tools, which have no op.
+
+**Phase requirement: with the core layer FROZEN, take UI/UX and agent both
+to 100% of current core.** Core raises resume afterwards. The flywheel's
+one asymmetry, to design around forever: capability landing as format/
+compositor fields reaches the agent layer automatically; capability living
+in editor-resident interactive algorithms needs an explicit op wrapper.
+Rules: land new capability format-first; an interactive algorithm ships
+WITH its op; every core raise ships with its UI affordance (or is labelled
+agent-only) so the UX ratio never silently dips.
+
+### UI/UX gaps to 100% — engine untouched (each verified in tree, 2026-10-26)
+
+| # | Gap | Why it is UI-only |
+|---|-----|-------------------|
+| 1 | Mask unlink + independent placement | `maskLinked`/`maskPlacement` are format fields compose already honours (linked and unlinked both); only PSD import produces them — the editor has no unlink toggle and no move-mask-without-layer gesture |
+| 2 | 填充 (fill opacity) panel field | ENGINE ALREADY SUPPORTS IT — `Layer.fillOpacity` applied in compose after effects-split, written by PSD import since round 25; missing only: format.md entry, loader bounds, panel input. No bump (the field already persists) |
+| 3 | 锁定 (layer lock) | needs one persisted field (a format bump) but ZERO compositor change — non-rendering metadata; bundle with the next natural bump |
+| 4 | Animation-frame reorder | timeline strip has play/dup/delete/delay/loop; no reorder gesture (agents already reorder via `setLayerAnimation`) |
+| 5 | Gradient presets | the dialog renders any multi-stop gradient; presets are pure data |
+| 6 | Multi-format export scaling | scale re-render exists for PNG/JPEG; extend the same mechanism to PDF / CMYK / GIF / deep |
+| 7 | Alpha-accurate move-tool picking | 自动选择 hit test is rect-based; a per-press raster read through the existing subset-render path closes it |
+| 8 | Per-run text styling inline | the format accepts arbitrary `TextSpec.runs` and rasterizes them; UI recolors per line via palette — inline per-run styling while typing is the gap |
+| 9 | Flip on non-image layers | the toolbar flip guards `kind === 'image'`; text/shape layers can take the same transform bit |
+
+✗54's exhaustive per-view state diff stays recorded as verification debt,
+not a capability gap.
+
+### Agent gaps to 100% — engine untouched
+
+| # | Gap | Shape |
+|---|-----|-------|
+| 1 | `strokePath` op | declarative `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge/clone, params, points, source?}` run headless through the SAME stamp pipeline the editor uses — the `heal` op already proves the dual-target import pattern; closes the whole brush family (incl. clone's source offset) at once |
+| 2 | Gradient fill | agents cannot paint a positional gradient (shape layers fill solid; gradient-map is luma-driven) — `strokePath` with tool `gradient`, or a `paintGradient` op |
+| 3 | `setMask` unlink param | the op hardcodes `linked: true`; `updateLayer` replacing the mask object is the current workaround — promote to a first-class param |
+
+Everything else on the core surface is already reachable: 13 op kinds,
+arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
+`importImage`/`replaceImage`, `heal`/`warp`/`cleanMatte`, `cut-subject`.
+
+### Explicitly out of this phase (these RAISE the core — next cycle's list)
+
+颜色替换 / 历史记录画笔 / 路径选择 (new algorithms); 变形文字 + font
+style / anti-alias variants (text engine); liquify mesh dialog (corner
+distort was chosen instead); per-lens profile database.
+
 ## 2026-10-19 direction — the two hot projects' problems are our opening
 
 Settled conclusion (production-tested, see ps-techniques.md's battle-frame
