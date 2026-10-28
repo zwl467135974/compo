@@ -52,6 +52,8 @@ export interface PanelActions {
   openShapeEditor(layerId: string): void;
   toggleMaskTarget(): void;
   isMaskTarget(): boolean;
+  /** Ctrl+click a thumbnail: the layer's pixels become the selection (✗51). */
+  selectionFromLayer(layerId: string): void;
 }
 
 export class LayersPanel {
@@ -60,6 +62,8 @@ export class LayersPanel {
   private readonly opacityValue: HTMLElement;
   private readonly blendSelect: HTMLSelectElement;
   private opacityBefore: string | null = null;
+  /** collapsed group ids — session state, PS groups fold (✗40) */
+  private collapsedGroups = new Set<string>();
   /** thumbnail decodes were queued during the last rebuild */
   private thumbsPending = false;
   private thumbRefreshTimer: number | null = null;
@@ -153,11 +157,26 @@ export class LayersPanel {
     this.updateThumb();
     this.thumbsPending = false;
 
+    // collapsed groups hide their whole subtree (session state, ✗40)
+    const skip = new Set<string>();
+    const subtreeOf = (gid: string): void => {
+      for (const l of this.doc.layers) {
+        if (l.parentId === gid) {
+          skip.add(l.id);
+          subtreeOf(l.id);
+        }
+      }
+    };
+    for (const g of this.doc.layers) {
+      if (g.isGroup && this.collapsedGroups.has(g.id)) subtreeOf(g.id);
+    }
+
     // top-first: walk the bottom-to-top array backwards
     for (let i = this.doc.layers.length - 1; i >= 0; i--) {
       const layer = this.doc.layers[i];
+      if (skip.has(layer.id)) continue;
       const row = document.createElement('div');
-      row.className = 'layer-row';
+      row.className = 'layer-row' + (layer.isGroup ? ' group-row' : '');
       if (layer.parentId) row.style.paddingLeft = '18px';
       if (layer.id === this.doc.activeLayerId || this.doc.selectedIds.has(layer.id)) row.classList.add('selected');
       if (layer.visible === false) row.classList.add('hidden-layer');
@@ -165,11 +184,22 @@ export class LayersPanel {
       row.draggable = true;
 
       const eye = document.createElement('span');
-      eye.className = 'layer-eye';
-      eye.textContent = layer.visible === false ? '·' : '👁';
-      eye.title = '显示/隐藏';
+      eye.className = 'layer-eye' + (layer.visible === false ? ' off' : '');
+      // PS leaves an empty, column-aligned slot for hidden layers — the
+      // tiny "·" was nearly invisible (audit ✗46)
+      eye.textContent = layer.visible === false ? '▢' : '👁';
+      eye.title = '显示/隐藏 · Alt+点击独奏';
       eye.addEventListener('click', (e) => {
         e.stopPropagation();
+        // PS: Alt+click an eye = solo that layer; clicking the soloed eye
+        // again (Alt still held) shows everything
+        if (e.altKey) {
+          const wasSolo = this.doc.layers.every((l) => (l.id === layer.id ? l.visible !== false : l.visible === false));
+          this.doc.withUndo(wasSolo ? '取消独奏' : '独奏图层', (m) => {
+            for (const l of m.layers) l.visible = wasSolo ? true : l.id === layer.id;
+          });
+          return;
+        }
         this.doc.withUndo('切换可见性', (m) => {
           const target = m.layers.find((l) => l.id === layer.id)!;
           target.visible = target.visible === false;
@@ -205,34 +235,57 @@ export class LayersPanel {
           this.thumbsPending = true;
         }
       } else {
-        thumb.textContent = '◐';
+        // groups get the folder face (✗40); adjustments keep ◐
+        thumb.textContent = layer.isGroup ? (this.collapsedGroups.has(layer.id) ? '📁' : '📂') : '◐';
         thumb.style.display = 'grid';
         thumb.style.placeItems = 'center';
         thumb.style.color = '#bbb';
+      }
+      // group collapse triangle (✗40): ▸ collapsed / ▾ open
+      if (layer.isGroup) {
+        const toggle = document.createElement('span');
+        toggle.className = 'grp-toggle';
+        toggle.textContent = this.collapsedGroups.has(layer.id) ? '▸' : '▾';
+        toggle.title = '折叠/展开组';
+        toggle.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.collapsedGroups.has(layer.id)) this.collapsedGroups.delete(layer.id);
+          else this.collapsedGroups.add(layer.id);
+          this.render();
+        });
+        row.prepend(toggle);
       }
       row.append(thumb);
 
       const name = document.createElement('span');
       name.className = 'layer-name';
       name.textContent = layer.name ?? layer.id;
-      name.title = layer.kind === 'adjustment' ? '双击打开调整面板' : '双击重命名';
+      name.title = '双击重命名';
+      // PS: double-click the NAME = rename (every kind); double-click the
+      // THUMBNAIL = open that layer's editor (✗37 — the two used to share
+      // one handler and renaming silently didn't exist for text/shape/adj)
       name.addEventListener('dblclick', (e) => {
         e.stopPropagation();
-        if (layer.kind === 'adjustment') {
-          this.actions.openAdjustment(layer.id);
-          return;
-        }
-        if (layer.text) {
-          this.actions.openTextEditor(layer.id);
-          return;
-        }
-        if (layer.shape) {
-          this.actions.openShapeEditor(layer.id);
-          return;
-        }
         this.startRename(name, layer.id);
       });
       row.append(name);
+
+      thumb.title = layer.kind === 'adjustment' ? '双击打开调整面板 · Ctrl+点击载入选区'
+        : layer.text ? '双击编辑文字 · Ctrl+点击载入选区'
+        : layer.shape ? '双击编辑形状 · Ctrl+点击载入选区'
+        : 'Ctrl+点击载入选区';
+      thumb.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        if (layer.kind === 'adjustment') this.actions.openAdjustment(layer.id);
+        else if (layer.text) this.actions.openTextEditor(layer.id);
+        else if (layer.shape) this.actions.openShapeEditor(layer.id);
+      });
+      // PS: Ctrl+click a thumbnail = its pixels become the selection (✗51)
+      thumb.addEventListener('click', (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        e.stopPropagation();
+        this.actions.selectionFromLayer(layer.id);
+      });
 
       row.addEventListener('click', (e) => {
         const doc = this.doc;
@@ -345,6 +398,15 @@ export class LayersPanel {
       });
 
       this.list.append(row);
+    }
+
+    // reveal the active row (PS: selecting on canvas scrolls the panel —
+    // audit ✗69); only when it's actually out of view
+    const activeRow = this.list.querySelector(`.layer-row[data-id="${this.doc.activeLayerId ?? ''}"]`);
+    if (activeRow instanceof HTMLElement) {
+      const r = activeRow.getBoundingClientRect();
+      const host = this.list.getBoundingClientRect();
+      if (r.bottom > host.bottom || r.top < host.top) activeRow.scrollIntoView({ block: 'nearest' });
     }
 
     const maskBtn = document.getElementById('btn-mask-paint')!;

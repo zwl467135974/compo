@@ -126,8 +126,17 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 
 #layers-panel {
   display: flex; flex-direction: column;
-  width: 250px; background: var(--panel); border-left: 1px solid var(--line);
+  width: var(--panel-w, 250px); background: var(--panel); border-left: 1px solid var(--line);
+  position: relative; flex: none;
 }
+#panel-resize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: ew-resize; z-index: 6; }
+#btn-panel-collapse { padding: 1px 5px; background: none; border: none; color: var(--text-dim); cursor: pointer; }
+body.layers-collapsed #layers-panel { width: 30px; }
+body.layers-collapsed #layers-panel .panel-head { justify-content: center; padding: 6px 2px; }
+body.layers-collapsed #layers-panel .panel-head > :not(#btn-panel-collapse),
+body.layers-collapsed #layers-panel #layer-list,
+body.layers-collapsed #layers-panel .panel-blend { display: none; }
+body.layers-collapsed #btn-panel-collapse { transform: rotate(180deg); }
 .panel-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 6px 10px; border-bottom: 1px solid var(--line); font-weight: 600;
@@ -143,6 +152,9 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .layer-row.selected { background: #1b3a63; border-color: var(--accent); }
 .layer-row.drag-over { border-top: 2px solid var(--accent); }
 .layer-eye { width: 18px; text-align: center; color: var(--text-dim); cursor: pointer; }
+.layer-eye.off { opacity: .55; font-size: 11px; }
+.grp-toggle { width: 14px; text-align: center; color: var(--text-dim); cursor: pointer; flex: none; font-size: 10px; }
+.layer-row.group-row .layer-name { font-weight: 600; }
 .layer-row.hidden-layer .layer-name { color: var(--text-dim); }
 .layer-thumb {
   width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 2px;
@@ -160,6 +172,14 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   padding: 6px 10px; border-bottom: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 7px;
 }
+/* no document open → welcome screen only, no dead editing chrome (✗33) */
+body.no-doc #options-bar, body.no-doc #toolbar, body.no-doc #layers-panel,
+body.no-doc #timeline, body.no-doc #statusbar { display: none; }
+/* PS Tab: hide all panels for a clean canvas (✗44) */
+body.hide-panels #menubar, body.hide-panels #options-bar, body.hide-panels #toolbar,
+body.hide-panels #layers-panel, body.hide-panels #timeline, body.hide-panels #statusbar,
+body.hide-panels #topbar { display: none; }
+
 .panel-blend label { display: flex; align-items: center; gap: 8px; }
 .panel-title { white-space: nowrap; }
 /* PS canvas-size anchor grid (✗27) */
@@ -170,6 +190,13 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 }
 .anchor-grid button.active { background: var(--accent); border-color: var(--accent); }
 .dlg-inline { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+/* gradient-map stop bar (✗65) */
+.grad-bar { position: relative; height: 22px; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 3px; cursor: copy; }
+.grad-stop {
+  position: absolute; top: 50%; transform: translate(-50%, -50%);
+  width: 14px; height: 14px; border: 2px solid #fff; border-radius: 50%;
+  box-shadow: 0 0 0 1px #0008; cursor: ew-resize;
+}
 #opacity-range { flex: 1; }
 #blend-select {
   flex: 1; background: var(--panel-2); color: var(--text);
@@ -241,11 +268,15 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .dlg-sub { padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }
 .curves-canvas { width: 256px; height: 256px; align-self: center; border: 1px solid var(--line); cursor: crosshair; }
 
-.navigator {
-  position: absolute; right: 10px; bottom: 10px;
-  border: 1px solid var(--line); border-radius: 3px;
-  background: #1b1b1b; cursor: crosshair; z-index: 5;
+.navigator-wrap {
+  position: absolute; right: 10px; bottom: 10px; z-index: 5;
+  border: 1px solid var(--line); border-radius: 3px; background: #1b1b1b;
+  padding-bottom: 2px;
 }
+.navigator { display: block; cursor: crosshair; }
+.navigator-zoom { display: flex; align-items: center; gap: 6px; padding: 2px 6px; }
+.navigator-zoom input { width: 110px; }
+.navigator-zoom span { font-size: 11px; color: var(--text-dim); min-width: 38px; text-align: right; }
 .palette { width: 420px; max-width: 90vw; }
 .palette input {
   width: 100%; background: var(--bg); color: var(--text);

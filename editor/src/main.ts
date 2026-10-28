@@ -84,9 +84,13 @@ const paintState: PaintState = {
   cropRatio: null,
   gradientType: 'linear',
   gradientReverse: false,
+  wandSampleAll: false,
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
+
+/** last title pushed to the OS window (✗67) — dedupes IPC per render */
+let lastWinTitle = '';
 
 /** move tool's 显示变换控件 checkbox (audit ✗14) */
 let moveShowBounds = false;
@@ -229,9 +233,21 @@ function renderChrome(): void {
   status.doc.textContent = m ? `${m.canvas.width} × ${m.canvas.height}` : '';
   status.history.textContent = `撤销 ${doc.pastCount} · 重做 ${doc.futureCount}`;
   status.project.textContent = doc.dir ?? '';
+  // OS window title tracks the document and zoom (PS: filename @ zoom%)
+  const winTitle = m
+    ? `${doc.dir?.split(/[\\/]/).pop() ?? 'untitled'}${doc.dirty ? ' *' : ''} @ ${Math.round(viewport.zoom * 100)}% — compo`
+    : 'compo';
+  if (winTitle !== lastWinTitle) {
+    lastWinTitle = winTitle;
+    backend.setWindowTitle(winTitle);
+  }
   panel.render();
   viewport.draw();
   refreshTimeline();
+  renderTabs(); // active-tab dirty dot (✗41)
+  if (paint && paint.tool === 'transform') syncTransformBar();
+  // no-document state shows the welcome screen, not dead editor chrome (✗33)
+  document.body.classList.toggle('no-doc', !m);
   // selecting a text layer with the type tool mirrors its properties into
   // the options bar (audit ✗9 — no session needed)
   if (paint && textTool && paint.tool === 'type' && !textTool.active) {
@@ -321,6 +337,10 @@ async function openProject(dir: string): Promise<void> {
 function startAutosave(): void {
   setInterval(() => {
     if (!doc.dirty || !doc.manifest) return;
+    // never write mid-gesture or under a modal (audit ✗52): PS never
+    // auto-overwrites the working file while a stroke/transform/dialog
+    // live-preview is in flight
+    if (document.querySelector('.dialog-wrap') || textTool?.active || paint?.strokeActive || tools?.dragActive) return;
     void saveAndSync().catch(() => {});
   }, 3000);
   // best-effort flush on window close — the interval is the real net
@@ -375,7 +395,7 @@ function startExternalWatch(): void {
  *  tool gets the size/hardness/opacity controls it actually consumes, the
  *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
 const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal']);
-const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp']); // opacity = 强度
+const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge']); // opacity = 强度
 
 /** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
  *  cursor — the paint family keeps its on-canvas circle and takes a
@@ -387,6 +407,7 @@ const TOOL_CURSORS: Record<string, string> = {
   zoom: 'zoom-in',
   crop: 'crosshair',
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
+  dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
   clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair',
   marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
@@ -428,7 +449,23 @@ function setToolUI(tool: string): void {
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
   ($('opt-text') as HTMLElement).hidden = tool !== 'type';
   ($('opt-move') as HTMLElement | null)!.hidden = !(tool === 'move' || tool === 'transform');
+  // PS transform options bar (✗35): numeric workbench + visible ✓/✗
+  ($('opt-transform') as HTMLElement).hidden = tool !== 'transform';
+  if (tool === 'transform') syncTransformBar();
   ($('opt-crop') as HTMLElement | null)!.hidden = tool !== 'crop';
+}
+
+/** fills the transform bar from the active layer's transform */
+function syncTransformBar(): void {
+  const l = doc.activeLayer();
+  const t = l?.transform;
+  if (!l || !t) return;
+  ($('tf-x') as HTMLInputElement).value = String(Math.round((t.x ?? 0) * 10) / 10);
+  ($('tf-y') as HTMLInputElement).value = String(Math.round((t.y ?? 0) * 10) / 10);
+  const asset = doc.assets.get(l.imageFile ?? '');
+  ($('tf-w') as HTMLInputElement).value = String(Math.round((t.width ?? asset?.width ?? 0) * 10) / 10);
+  ($('tf-h') as HTMLInputElement).value = String(Math.round((t.height ?? asset?.height ?? 0) * 10) / 10);
+  ($('tf-r') as HTMLInputElement).value = String(Math.round((t.rotation ?? 0) * 10) / 10);
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -578,10 +615,10 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
-    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
+    const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
-      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp' || paint.tool === 'pen') viewport.draw();
+      if (e.buttons === 1 || paint.tool === 'brush' || paint.tool === 'eraser' || paint.tool === 'blur' || paint.tool === 'smudge' || paint.tool === 'warp' || paint.tool === 'dodge' || paint.tool === 'burn' || paint.tool === 'sponge' || paint.tool === 'pen') viewport.draw();
       return;
     }
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
@@ -650,9 +687,19 @@ function wireCanvas(): void {
   }, { passive: false });
 }
 
+/** marching-ants phase (✗39): a low-fps timer advances it only while a
+ *  selection is active, redrawing just enough to make the dashes march */
+let antsPhase = 0;
+function startAntsTimer(): void {
+  setInterval(() => {
+    if (!selection?.active || document.hidden) return;
+    antsPhase = (antsPhase + 1) % 4;
+    viewport.draw();
+  }, 160);
+}
+
 function drawOverlays(): void {
-  viewport.overlayDrawer = (ctx) => {
-    const W = viewport.docWidth;
+  viewport.overlayDrawer = (ctx) => {    const W = viewport.docWidth;
     const H = viewport.docHeight;
     ctx.save();
     ctx.lineWidth = 1;
@@ -676,7 +723,8 @@ function drawOverlays(): void {
       }
     }
 
-    // selection boundary (static "ants")
+    // selection boundary — marching ants (audit ✗39): the white dash
+    // marches along the boundary; antsPhase advances on a low-fps timer
     if (selection?.active && W && H) {
       const seg = selection.boundarySegments();
       ctx.strokeStyle = 'rgba(0,0,0,0.9)';
@@ -690,8 +738,10 @@ function drawOverlays(): void {
       ctx.stroke();
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
       ctx.setLineDash([1, 3]);
+      ctx.lineDashOffset = -antsPhase;
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
     }
 
     // lasso path / marquee preview / shape preview
@@ -708,7 +758,8 @@ function drawOverlays(): void {
     // pen path: placed anchors + rubber band to the cursor; the first
     // anchor grows a square marker — clicking it closes the path. Curved
     // anchors (press-drag handles) preview through the flattened geometry.
-    if (ov.pen.length) {
+    // Points survive tool switches (✗71) but only draw while the pen is active.
+    if (ov.pen.length && paint.tool === 'pen') {
       ctx.strokeStyle = '#1473e6';
       ctx.beginPath();
       flattenPathAnchors(ov.pen as never).forEach((q, i) => {
@@ -790,6 +841,23 @@ function drawOverlays(): void {
     if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient' || ov.tool === 'crop')) {
       const a = viewport.toScreen(ov.dragStart.x, ov.dragStart.y);
       const b = viewport.toScreen(ov.cursor.x, ov.cursor.y);
+      // gradient drags draw a direction LINE with endpoints (audit ✗59) —
+      // the line IS the angle and range; a rect preview told nothing
+      if (ov.tool === 'gradient') {
+        ctx.strokeStyle = '#1473e6';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        for (const p of [a, b]) {
+          ctx.fillStyle = '#fff';
+          ctx.strokeStyle = '#1473e6';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else {
       ctx.strokeStyle = '#1473e6';
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -804,12 +872,36 @@ function drawOverlays(): void {
           if (dw / dh > ratio) dw = dh * ratio;
           else dh = dw / ratio;
         }
-        ctx.rect((a.x + b.x) / 2 - dw / 2, (a.y + b.y) / 2 - dh / 2, dw, dh);
+        const cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        // PS darkens everything OUTSIDE the crop (✗60): what remains is
+        // the picture
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(0, 0, ctx.canvas.width, Math.max(0, cy - dh / 2));
+        ctx.fillRect(0, cy + dh / 2, ctx.canvas.width, Math.max(0, ctx.canvas.height - (cy + dh / 2)));
+        ctx.fillRect(0, Math.max(0, cy - dh / 2), Math.max(0, cx - dw / 2), dh);
+        ctx.fillRect(cx + dw / 2, Math.max(0, cy - dh / 2), Math.max(0, ctx.canvas.width - (cx + dw / 2)), dh);
+        ctx.strokeRect(cx - dw / 2, cy - dh / 2, dw, dh);
       } else {
         ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
       }
       ctx.stroke();
       ctx.setLineDash([]);
+      }
+    }
+
+    // pen close hint (audit ✗61): a circle on the first anchor when the
+    // cursor is close enough to close the path
+    if (paint.tool === 'pen' && ov.pen.length >= 2 && ov.cursor) {
+      const first = viewport.toScreen(ov.pen[0].x, ov.pen[0].y);
+      const c = viewport.toScreen(ov.cursor.x, ov.cursor.y);
+      if (Math.hypot(first.x - c.x, first.y - c.y) <= 10) {
+        ctx.strokeStyle = '#7cff7c';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(first.x, first.y, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = 1;
+      }
     }
 
     // eyedropper sample ring: a thick swatch ring at the last Alt-click pick
@@ -1179,6 +1271,18 @@ function wireActions(): ShortcutActions {
       openDirectFilterDialog(doc, selection?.active ? selection.mask : null, () => renderChrome());
     },
     rotateViewReset: () => viewport.resetRotation(),
+    penCancel: () => paint.penCancel(),
+    setLayerOpacity: (v) => {
+      // PS 0–9 keys: 10%..100% on the active layer, one undo entry
+      const l = doc.activeLayer();
+      if (!l) return;
+      doc.withUndo('设置不透明度', (m) => {
+        const layer = m.layers.find((x) => x.id === l.id)!;
+        layer.opacity = v;
+      });
+      doc.recompose();
+      renderChrome();
+    },
     closeActiveTab: () => { if (activeTabDir) void closeTab(activeTabDir); },
     newDoc: () => void openNewDocDialog(),
     clearPixels: () => {
@@ -1223,9 +1327,11 @@ function groupSelectedLayers(): void {
     return;
   }
   const gid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
+  // PS names groups 组 1, 组 2… (✗40) — count past the highest existing
+  const n = doc.layers.filter((l) => l.isGroup && /^组( \d+)?$/.test(l.name ?? '')).length + 1;
   doc.withUndo('成组', (m) => {
     const index = m.layers.findIndex((l) => l.id === active.id);
-    m.layers.splice(index, 0, { id: gid, name: '组', kind: 'image', isGroup: true });
+    m.layers.splice(index, 0, { id: gid, name: `组 ${n}`, kind: 'image', isGroup: true });
     const layer = m.layers.find((l) => l.id === active.id)!;
     layer.parentId = gid;
     const subtreeIds = new Set<string>([gid]);
@@ -1331,7 +1437,7 @@ function renderTabs(): void {
     const el = document.createElement('div');
     el.className = 'ptab' + (tab.dir === activeTabDir ? ' active' : '');
     const name = document.createElement('span');
-    name.textContent = tab.dir.split(/[\/]/).pop() ?? tab.dir;
+    name.textContent = (tab.dir.split(/[\/]/).pop() ?? tab.dir) + (tab.dir === activeTabDir && doc.dirty ? ' ●' : '');
     el.append(name);
     const close = document.createElement('span');
     close.className = 'close';
@@ -1347,28 +1453,100 @@ function renderTabs(): void {
   }
 }
 
+/** PS close semantics (audit ✗36): dirty documents ask 保存 / 不保存 / 取消
+ *  instead of silently force-saving. */
+function askSaveDiscardCancel(): Promise<'save' | 'discard' | 'cancel'> {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span>关闭前保存？</span><span class="dialog-actions"><button data-act="save">保存</button><button data-act="discard">不保存</button><button data-act="cancel">取消</button></span></div>
+      <div class="dialog-body"><p class="dlg-msg">当前文档有未保存的修改。</p></div>`;
+    wrap.append(box);
+    document.body.append(wrap);
+    const done = (r: 'save' | 'discard' | 'cancel'): void => { wrap.remove(); resolve(r); };
+    box.querySelector('[data-act="save"]')!.addEventListener('click', () => done('save'));
+    box.querySelector('[data-act="discard"]')!.addEventListener('click', () => done('discard'));
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => done('cancel'));
+  });
+}
+
 async function switchTab(dir: string): Promise<void> {
   if (dir === activeTabDir) return;
   if (doc.dirty) await saveAndSync().catch(showError);
+  // stash this tab's session (undo/redo + view + selection — ✗54)
+  if (activeTabDir) stashTabSession(activeTabDir);
   activeTabDir = dir;
   await openProject(dir).catch(showError);
+  restoreTabSession(dir);
+}
+
+/** Per-tab session state (✗54): undo stacks, zoom/pan/rotation, selection,
+ *  animation playheads. */
+interface TabSession {
+  history: { past: import('./document.js').HistoryEntry[]; future: import('./document.js').HistoryEntry[] };
+  zoom: number; panX: number; panY: number; rotation: number;
+  selection: { mask: Uint8Array; width: number; height: number } | null;
+  playheads: Array<[string, number]>;
+}
+const tabSessions = new Map<string, TabSession>();
+
+function stashTabSession(dir: string): void {
+  tabSessions.set(dir, {
+    history: doc.exportHistory(),
+    zoom: viewport.zoom,
+    panX: viewport.panX,
+    panY: viewport.panY,
+    rotation: viewport.rotation,
+    selection: selection?.active && selection.mask
+      ? { mask: selection.mask.slice(), width: selection.width, height: selection.height }
+      : null,
+    playheads: [...doc.animFrames.entries()],
+  });
+}
+
+function restoreTabSession(dir: string): void {
+  const s = tabSessions.get(dir);
+  if (!s) return;
+  doc.restoreHistory(s.history);
+  viewport.zoom = s.zoom;
+  viewport.panX = s.panX;
+  viewport.panY = s.panY;
+  viewport.rotation = s.rotation;
+  if (selection && s.selection) {
+    selection.mask = s.selection.mask.slice();
+    selection.width = s.selection.width;
+    selection.height = s.selection.height;
+  }
+  doc.animFrames.clear();
+  for (const [k, v] of s.playheads) doc.animFrames.set(k, v);
+  renderChrome();
 }
 
 async function closeTab(dir: string): Promise<void> {
   const i = openTabs.findIndex((t) => t.dir === dir);
   if (i < 0) return;
-  if (doc.dirty && dir === activeTabDir) await saveAndSync().catch(showError);
+  if (doc.dirty && dir === activeTabDir) {
+    const choice = await askSaveDiscardCancel();
+    if (choice === 'cancel') return;
+    if (choice === 'save') await saveAndSync().catch(showError);
+    // discard: the in-memory edits die with the switch below (disk is truth)
+    doc.dirty = false;
+  }
   openTabs.splice(i, 1);
   if (dir === activeTabDir) {
     const next = openTabs[i] ?? openTabs[i - 1];
     if (next) {
       activeTabDir = next.dir;
       await openProject(next.dir).catch(showError);
+      restoreTabSession(next.dir);
     } else {
       activeTabDir = null;
       showWelcome();
     }
   }
+  tabSessions.delete(dir);
   try { localStorage.setItem('compo.tabs', JSON.stringify({ tabs: openTabs.map((t) => t.dir), active: activeTabDir })); } catch { /* best-effort */ }
   renderTabs();
 }
@@ -2280,7 +2458,7 @@ function refreshTimeline(): void {
   }
   const anim = layer.animation;
   const k = playheadOf(layer.id, anim.frames.length);
-  const sig = `${doc.activeLayerId}|${layer.id}|${anim.frames.length}|${k}|${anim.frames.map((f) => f.delayMs).join(',')}|${anim.loopCount}`;
+  const sig = `${doc.activeLayerId}|${layer.id}|${anim.frames.length}|${k}|${anim.frames.map((f) => f.delayMs).join(',')}|${anim.loopCount}|${doc.pixelRev}`;
   if (sig === tlSig && !tlEl.hidden) return;
   tlSig = sig;
   tlEl.hidden = false;
@@ -2296,7 +2474,11 @@ function refreshTimeline(): void {
     cv.width = tw;
     cv.height = TH_H;
     const cctx = cv.getContext('2d')!;
-    const bmp = doc.assets.get(f.file);
+    // the ACTIVE frame of the ACTIVE layer renders through the compositor
+    // so painted pixels show up (audit ✗62 — thumbs used to stay stale)
+    const bmp = i === k && doc.activeLayerId === layer.id
+      ? doc.renderLayers([layer.id]) ?? doc.assets.get(f.file)
+      : doc.assets.get(f.file);
     if (bmp) {
       const s = Math.min(tw / bmp.width, TH_H / bmp.height);
       const dw = bmp.width * s;
@@ -2540,6 +2722,13 @@ async function openExportDialog(): Promise<void> {
       <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${hasAnim ? '<option value="gif">GIF（动画）</option>' : ''}<option value="psd">PSD（分层交付）</option><option value="channel-pack">Channel Pack（RGBA 打包）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-cmyk-row" style="display:none"><span>配置文件</span><select id="exp-cmyk-profile"><option value="">（加载中…）</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
+      <label class="dlg-row" id="exp-scale-row"><span>缩放</span><select id="exp-scale" title="导出尺寸（PNG / JPEG）">
+        <option value="1">100%</option>
+        <option value="2">200%</option>
+        <option value="0.5">50%</option>
+        <option value="0.25">25%</option>
+      </select></label>
+      <div class="dlg-row" id="exp-preview-row"><span>预览</span><img id="exp-preview" alt="导出预览" style="max-width:220px; max-height:140px; border:1px solid var(--line); border-radius:3px; background:repeating-conic-gradient(#3c3c3c 0 25%, #2c2c2c 0 50%) 0 0/10px 10px;"></div>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
       <div id="exp-pack-row" class="dlg-row" style="display:none"><span>通道打包</span><div id="exp-pack-channels"></div></div>
       <p id="exp-size" class="hint"></p>
@@ -2553,6 +2742,13 @@ async function openExportDialog(): Promise<void> {
   const cmykRow = box.querySelector('#exp-cmyk-row') as HTMLElement;
   const cmykProfile = box.querySelector('#exp-cmyk-profile') as HTMLSelectElement;
   const isCmyk = (): boolean => format.value.startsWith('cmyk');
+  const scaleRow = box.querySelector('#exp-scale-row') as HTMLElement;
+  const previewRow = box.querySelector('#exp-preview-row') as HTMLElement;
+  const previewImg = box.querySelector('#exp-preview') as HTMLImageElement;
+  const setPreview = (url: string): void => {
+    if (url) { previewImg.src = url; previewRow.style.display = 'flex'; }
+    else previewRow.style.display = 'none';
+  };
   let cmykListed = false;
   void backend.cmykProfiles().then((list) => {
     if (!document.body.contains(box)) return; // dialog closed meanwhile
@@ -2606,7 +2802,10 @@ async function openExportDialog(): Promise<void> {
   let pendingCmyk: { bytes: Uint8Array; ext: string } | null = null;
   const renderPreview = (): string => {
     const jpeg = format.value === 'jpeg';
+    const raster = format.value === 'png' || format.value === 'jpeg';
     (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg || format.value === 'cmyk-jpeg' || format.value === 'cmyk-pdf' ? 'flex' : 'none';
+    // 缩放/预览 only make sense for the plain raster formats (✗17)
+    scaleRow.style.display = raster ? 'flex' : 'none';
     (box.querySelector('#exp-dpi-row') as HTMLElement).style.display = format.value === 'png' ? 'flex' : 'none';
     cmykRow.style.display = isCmyk() ? 'flex' : 'none';
     if (isCmyk()) {
@@ -2666,8 +2865,26 @@ async function openExportDialog(): Promise<void> {
       });
       return '';
     }
-    const url = doc.composite!.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
-    sizeOut.textContent = `约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
+    const url = (() => {
+      // raster paths honor 缩放 (✗17): re-render the composite at the
+      // chosen factor with high-quality smoothing
+      const scale = Number((box.querySelector('#exp-scale') as HTMLSelectElement).value);
+      let src: HTMLCanvasElement = doc.composite!;
+      if (scale !== 1) {
+        const scaled = document.createElement('canvas');
+        scaled.width = Math.max(1, Math.round(src.width * scale));
+        scaled.height = Math.max(1, Math.round(src.height * scale));
+        const sctx = scaled.getContext('2d')!;
+        sctx.imageSmoothingEnabled = true;
+        sctx.imageSmoothingQuality = 'high';
+        sctx.drawImage(src, 0, 0, scaled.width, scaled.height);
+        src = scaled;
+      }
+      return src.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
+    })();
+    const outW = Math.round(doc.composite!.width * Number((box.querySelector('#exp-scale') as HTMLSelectElement).value));
+    const outH = Math.round(doc.composite!.height * Number((box.querySelector('#exp-scale') as HTMLSelectElement).value));
+    sizeOut.textContent = `${outW}×${outH} · 约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
     return url;
   };
   // channel-pack picker: R/G/B/A each take a layer's luma, or solid black
@@ -2717,11 +2934,17 @@ async function openExportDialog(): Promise<void> {
   };
   syncPackRow();
   let current = renderPreview();
-  format.addEventListener('change', () => { syncPackRow(); current = renderPreview(); });
-  cmykProfile.addEventListener('change', () => (current = renderPreview()));
+  setPreview(current);
+  format.addEventListener('change', () => { syncPackRow(); current = renderPreview(); setPreview(current); });
+  (box.querySelector('#exp-scale') as HTMLSelectElement).addEventListener('change', () => {
+    current = renderPreview();
+    setPreview(current);
+  });
+  cmykProfile.addEventListener('change', () => { current = renderPreview(); setPreview(current); });
   quality.addEventListener('input', () => {
     (box.querySelector('#exp-quality-v') as HTMLElement).textContent = quality.value;
     current = renderPreview();
+    setPreview(current);
   });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
     if (format.value === 'png16' || format.value === 'exr' || format.value === 'hdr') {
@@ -3309,6 +3532,22 @@ function buildMenuBar(): void {
     drop.style.top = `${r.bottom}px`;
     title.classList.add('open');
     openDrop = drop;
+    // keyboard navigation (audit ✗64): arrows walk the items, Enter runs,
+    // Esc closes — the context menus already had this
+    const entries = [...drop.querySelectorAll('.ctx-item')] as HTMLButtonElement[];
+    let focusIdx = -1;
+    const moveFocus = (delta: number): void => {
+      for (const e of entries) e.classList.remove('focus');
+      focusIdx = (focusIdx + delta + entries.length) % entries.length;
+      entries[focusIdx].classList.add('focus');
+      entries[focusIdx].focus();
+    };
+    drop.tabIndex = -1;
+    drop.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown') { ev.preventDefault(); moveFocus(1); }
+      else if (ev.key === 'ArrowUp') { ev.preventDefault(); moveFocus(-1); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); closeDrop(); }
+    });
   };
   for (const menu of menus()) {
     const title = document.createElement('span');
@@ -3748,6 +3987,21 @@ async function boot(): Promise<void> {
         const layer = doc.layers.find((l) => l.id === layerId);
         if (layer?.shape) openShapeDialog(doc, layer, () => renderChrome());
       },
+      selectionFromLayer: (layerId) => {
+        // Ctrl+click thumbnail: layer alpha → selection (✗51)
+        const m = doc.manifest;
+        const rendered = doc.renderLayers([layerId]);
+        if (!m || !rendered) return;
+        const d = rendered.getContext('2d')!.getImageData(0, 0, rendered.width, rendered.height).data;
+        const mask = new Uint8Array(m.canvas.width * m.canvas.height);
+        for (let y = 0; y < m.canvas.height && y < rendered.height; y++) {
+          for (let x = 0; x < m.canvas.width && x < rendered.width; x++) {
+            mask[y * m.canvas.width + x] = d[(y * rendered.width + x) * 4 + 3] >= 8 ? 255 : 0;
+          }
+        }
+        selection.combinePublic(mask, 0);
+        renderChrome();
+      },
       openAdjustment: (layerId) => {
         const layer = doc.layers.find((l) => l.id === layerId);
         if (!layer?.adjustment) return;
@@ -3857,6 +4111,9 @@ async function boot(): Promise<void> {
   bindSlider('opt-hardness', 'opt-hardness-v', (v) => (paintState.hardness = v / 100), (v) => `${v}%`);
   bindSlider('opt-opacity', 'opt-opacity-v', (v) => (paintState.opacity = v / 100), (v) => `${v}%`);
   bindSlider('opt-tolerance', 'opt-tolerance-v', (v) => (paintState.tolerance = v));
+  ($('opt-wand-sample') as HTMLSelectElement).addEventListener('change', (e) => {
+    paintState.wandSampleAll = (e.target as HTMLSelectElement).value === 'all';
+  });
   bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
@@ -3864,6 +4121,34 @@ async function boot(): Promise<void> {
   ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
   });
+  // layers panel: drag-resize + collapse (audit ✗63), persisted
+  const setPanelW = (w: number): void => {
+    const clamped = Math.max(190, Math.min(460, Math.round(w)));
+    document.documentElement.style.setProperty('--panel-w', `${clamped}px`);
+    try { localStorage.setItem('compo.panelW', String(clamped)); } catch { /* best-effort */ }
+  };
+  try {
+    const saved = Number(localStorage.getItem('compo.panelW'));
+    if (Number.isFinite(saved) && saved >= 190 && saved <= 460) setPanelW(saved);
+    if (localStorage.getItem('compo.panelCollapsed') === '1') document.body.classList.add('layers-collapsed');
+  } catch { /* best-effort */ }
+  const resizer = $('panel-resize');
+  let panelDrag: { startX: number; startW: number } | null = null;
+  resizer.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    resizer.setPointerCapture(e.pointerId);
+    panelDrag = { startX: e.clientX, startW: parseFloat(getComputedStyle(document.getElementById('layers-panel')!).width) };
+  });
+  resizer.addEventListener('pointermove', (e) => {
+    if (panelDrag) setPanelW(panelDrag.startW - (e.clientX - panelDrag.startX));
+  });
+  resizer.addEventListener('pointerup', () => (panelDrag = null));
+  $('btn-panel-collapse').addEventListener('click', () => {
+    const collapsed = document.body.classList.toggle('layers-collapsed');
+    try { localStorage.setItem('compo.panelCollapsed', collapsed ? '1' : '0'); } catch { /* best-effort */ }
+    viewport.draw();
+  });
+
   // gradient options (类型/反向 — audit ✗45's core)
   ($('opt-grad-type') as HTMLSelectElement).addEventListener('change', (e) => {
     paintState.gradientType = (e.target as HTMLSelectElement).value as 'linear' | 'radial';
@@ -3880,6 +4165,22 @@ async function boot(): Promise<void> {
   ($('opt-auto-select') as HTMLInputElement).addEventListener('change', (e) => {
     tools.autoSelect = (e.target as HTMLInputElement).checked;
   });
+  // transform options bar: live numeric editing + visible ✓/✗ (✗35)
+  const tfApply = (key: 'x' | 'y' | 'width' | 'height' | 'rotation', raw: string): void => {
+    const l = doc.activeLayer();
+    const v = Number(raw);
+    if (!l || !l.transform || !Number.isFinite(v)) return;
+    l.transform[key] = key === 'rotation' ? v : Math.round(v);
+    doc.dirty = true;
+    doc.recompose();
+  };
+  ($('tf-x') as HTMLInputElement).addEventListener('input', (e) => tfApply('x', (e.target as HTMLInputElement).value));
+  ($('tf-y') as HTMLInputElement).addEventListener('input', (e) => tfApply('y', (e.target as HTMLInputElement).value));
+  ($('tf-w') as HTMLInputElement).addEventListener('input', (e) => tfApply('width', (e.target as HTMLInputElement).value));
+  ($('tf-h') as HTMLInputElement).addEventListener('input', (e) => tfApply('height', (e.target as HTMLInputElement).value));
+  ($('tf-r') as HTMLInputElement).addEventListener('input', (e) => tfApply('rotation', (e.target as HTMLInputElement).value));
+  $('tf-ok').addEventListener('click', () => { tools.commitTransform(); actions.setMoveTool(); });
+  $('tf-cancel').addEventListener('click', () => { tools.cancelTransform(); actions.setMoveTool(); });
   // zoom/hand options bar: the view quick buttons (PS zoom bar)
   $('view-zoom-in').addEventListener('click', () => actions.zoomStep(1.25));
   $('view-zoom-out').addEventListener('click', () => actions.zoomStep(0.8));
@@ -3989,6 +4290,29 @@ async function boot(): Promise<void> {
       letterSpacing: Number(spacingIn.value) || 0,
     });
     fontSel.addEventListener('change', push);
+    // system fonts (audit ✗66): Chromium's Local Font Access API enumerates
+    // every installed font on first dropdown open (needs the user gesture);
+    // failure quietly keeps the built-in nine
+    let sysFontsLoaded = false;
+    fontSel.addEventListener('pointerdown', () => {
+      if (sysFontsLoaded) return;
+      const q = (window as unknown as { queryLocalFonts?: () => Promise<Array<{ family: string }>> }).queryLocalFonts;
+      if (!q) return;
+      q().then((fonts) => {
+        const families = [...new Set(fonts.map((f) => f.family))].sort((a, b) => a.localeCompare(b, 'zh'));
+        if (!families.length) return;
+        sysFontsLoaded = true;
+        const have = new Set([...fontSel.options].map((o) => o.textContent));
+        for (const fam of families) {
+          if (have.has(fam)) continue;
+          const opt = document.createElement('option');
+          opt.value = fam.includes(' ') ? `"${fam}"` : fam;
+          opt.textContent = fam;
+          opt.style.fontFamily = opt.value;
+          fontSel.append(opt);
+        }
+      }).catch(() => { /* permission denied → built-in list stays */ });
+    });
     sizeIn.addEventListener('input', push);
     colorIn.addEventListener('input', push);
     linehIn.addEventListener('input', push);
@@ -4070,6 +4394,15 @@ async function boot(): Promise<void> {
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
         case 'toolSpotHeal': return (actionsRef!.setPixelTool('spot-heal'), true);
         case 'toolWarp': return (actionsRef!.setPixelTool('warp'), true);
+        case 'toolBlur': return (actionsRef!.setPixelTool('blur'), true);
+        case 'toolDodge': {
+          // PS: O cycles 减淡 → 加深 → 海绵 (✗15/✗70 family cycling)
+          const fam = ['dodge', 'burn', 'sponge'];
+          const next = fam[(fam.indexOf(paint.tool) + 1) % fam.length] ?? 'dodge';
+          return (actionsRef!.setPixelTool(next), true);
+        }
+        case 'toolBurn': return (actionsRef!.setPixelTool('burn'), true);
+        case 'toolSmudge': return (actionsRef!.setPixelTool('smudge'), true);
         case 'copy': return (e.preventDefault(), copyActivePixels(), true);
         case 'cut': return (e.preventDefault(), cutActivePixels(), true);
         case 'paste': return (e.preventDefault(), void pasteClipboard(), true);
@@ -4205,6 +4538,7 @@ async function boot(): Promise<void> {
   }
 
   startAutosave();
+  startAntsTimer();
   startExternalWatch();
   restoreTabs();
   buildMenuBar();

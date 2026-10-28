@@ -48,6 +48,8 @@ export interface Backend {
   cmykProfiles(): Promise<Array<{ name: string; size: number }>>;
   /** One installed CMYK profile's bytes, base64 (name from cmykProfiles). */
   cmykProfileBytes(name: string): Promise<string>;
+  /** OS window title (tauri); the dev fallback sets document.title */
+  setWindowTitle(title: string): void;
 }
 
 interface TauriGlobal {
@@ -82,6 +84,7 @@ function tauriBackend(): Backend {
     statManifest: (dir) => invoke<{ mtimeMs: number; size: number } | null>('manifest_stat', { dir }),
     cmykProfiles: () => invoke<Array<{ name: string; size: number }>>('cmyk_profile_list'),
     cmykProfileBytes: (name) => invoke<string>('cmyk_profile_bytes', { name }),
+    setWindowTitle: (title) => { void invoke<void>('set_window_title', { title }); },
   };
 }
 
@@ -171,6 +174,7 @@ function devBackend(): Backend {
       if (!res.ok) throw new Error(`cmyk-profile: ${(await res.text()) || res.statusText}`);
       return ((await res.json()) as { bytes: string }).bytes;
     },
+    setWindowTitle: (title) => { document.title = title; },
   };
 }
 

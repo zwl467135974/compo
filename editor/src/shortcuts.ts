@@ -64,6 +64,9 @@ export interface ShortcutActions {
   setSelectionMode(mode: number): void;
   get selectionMode(): number;
   get activeTool(): string;
+  penCancel(): void;
+  /** 0–9 keys: opacity 10%..100% (PS) */
+  setLayerOpacity(v: number): void;
 }
 
 /** PS blend-mode shortcuts: Shift+Alt+letter. Matched on e.code so Windows
@@ -110,6 +113,20 @@ export function wireShortcuts(
 
     if (e.altKey && (e.key === '[' || e.key === ']')) return; // reserved
 
+    // PS global keys (audit ✗44): Tab hides all panels, 0–9 set the active
+    // layer's opacity (0=100%, 1=10%…9=90%)
+    if (e.key === 'Tab' && !ctrl) {
+      e.preventDefault();
+      document.body.classList.toggle('hide-panels');
+      viewport.draw();
+      return;
+    }
+    if (/^[0-9]$/.test(e.key) && !ctrl && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      actions.setLayerOpacity(Number(e.key) === 0 ? 1 : Number(e.key) / 10);
+      return;
+    }
+
     if (tools.transforming) {
       if (e.key === 'Enter') { e.preventDefault(); actions.commitTransform(); return; }
       if (e.key === 'Escape') { e.preventDefault(); actions.cancelTransform(); return; }
@@ -137,7 +154,11 @@ export function wireShortcuts(
       if (e.key === 'Escape') {
         // PS habit: Esc with Rotate View resets the angle
         if (actions.activeTool === 'rotate-view') { actions.rotateViewReset(); return; }
-        actions.setMoveTool();
+        // Esc on the pen tool discards the working path (paths otherwise
+        // survive tool switches — ✗71)
+        if (actions.activeTool === 'pen') { actions.penCancel(); return; }
+        // PS: a bare Esc with nothing pending leaves the toolbar alone
+        // (audit ✗57 — it used to force the move tool, killing your brush)
         return;
       }
     }

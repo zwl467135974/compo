@@ -399,6 +399,11 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
 }
 
 function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curves' }>, doc: DocumentModel): void {
+  // the gestures are undiscoverable otherwise (audit ✗73)
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = '点击空白处添加控制点 · 拖动移动 · 双击控制点删除';
+  parent.append(hint);
   const cv = document.createElement('canvas');
   cv.width = 256;
   cv.height = 256;
@@ -472,6 +477,80 @@ function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curv
 }
 
 function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 'gradient-map' }>, doc: DocumentModel, rebuild: () => void): void {
+  // PS-style gradient bar (audit ✗65): stops drag directly on the bar,
+  // double-click recolors, clicking empty track adds a stop
+  const bar = document.createElement('div');
+  bar.className = 'grad-bar';
+  const stopsSorted = (): Array<{ pos: number; color: [number, number, number] }> =>
+    [...adj.stops].sort((a, b) => a.pos - b.pos);
+  const paintBar = (): void => {
+    const sorted = stopsSorted();
+    const css = sorted.length
+      ? `linear-gradient(to right, ${sorted.map((s) => `rgb(${s.color.join(',')}) ${(s.pos * 100).toFixed(1)}%`).join(', ')})`
+      : '#666';
+    bar.style.background = css;
+    [...bar.querySelectorAll('.grad-stop')].forEach((el) => el.remove());
+    for (const s of adj.stops) {
+      const h = document.createElement('div');
+      h.className = 'grad-stop';
+      h.style.left = `${s.pos * 100}%`;
+      h.style.background = `rgb(${s.color.join(',')})`;
+      h.title = `${Math.round(s.pos * 100)}% — 拖动移动，双击换色`;
+      let dragFrom: { x: number; pos: number } | null = null;
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        h.setPointerCapture(e.pointerId);
+        dragFrom = { x: e.clientX, pos: s.pos };
+      });
+      h.addEventListener('pointermove', (e) => {
+        if (!dragFrom) return;
+        const rect = bar.getBoundingClientRect();
+        s.pos = Math.max(0, Math.min(1, dragFrom.pos + (e.clientX - dragFrom.x) / rect.width));
+        doc.recompose();
+        paintBar();
+      });
+      h.addEventListener('pointerup', () => (dragFrom = null));
+      h.addEventListener('dblclick', () => {
+        const pick = document.createElement('input');
+        pick.type = 'color';
+        pick.value = hex([s.color[0], s.color[1], s.color[2]]);
+        pick.addEventListener('input', () => {
+          s.color = toHex(pick.value);
+          doc.recompose();
+          paintBar();
+        });
+        pick.addEventListener('change', () => pick.remove());
+        pick.style.position = 'fixed';
+        pick.style.left = '-100px';
+        document.body.append(pick);
+        pick.click();
+      });
+      bar.append(h);
+    }
+  };
+  bar.addEventListener('pointerdown', (e) => {
+    // click on empty track (not a handle) inserts a stop at that position
+    if ((e.target as HTMLElement).classList.contains('grad-stop')) return;
+    const rect = bar.getBoundingClientRect();
+    const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    // sample a color from the neighbors so the ramp doesn't jump
+    const sorted = stopsSorted();
+    const lo = sorted.filter((s) => s.pos <= pos).pop() ?? sorted[0];
+    const hi = sorted.find((s) => s.pos >= pos) ?? sorted[sorted.length - 1];
+    const span = hi && lo && hi !== lo ? hi.pos - lo.pos : 1;
+    const t = hi && lo && hi !== lo ? (pos - lo.pos) / span : 0;
+    const mix = lo?.color ?? [128, 128, 128];
+    const mixHi = hi?.color ?? mix;
+    adj.stops.push({
+      pos,
+      color: [0, 1, 2].map((c) => Math.round(mix[c] + (mixHi[c] - mix[c]) * t)) as [number, number, number],
+    });
+    doc.recompose();
+    rebuild();
+  });
+  paintBar();
+  parent.append(bar);
+
   const list = document.createElement('div');
   const render = (): void => {
     list.replaceChildren();

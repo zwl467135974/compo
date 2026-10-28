@@ -93,6 +93,11 @@ export class Tools {
   autoSelect = false;
   private inTransform = false;
   private drag: DragState | null = null;
+
+  /** a move/transform drag is in flight — autosave waits (audit ✗52) */
+  get dragActive(): boolean {
+    return this.drag !== null || this.multiDrag !== null || this.distort !== null || this.float !== null;
+  }
   private float: FloatState | null = null;
   private multiDrag: MultiDrag | null = null;
   private multiDragKind: 'move' | 'scale' | 'rotate' | null = null;

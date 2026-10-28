@@ -150,6 +150,19 @@ export class DocumentModel {
     while (this.pastCount < steps) { if (!this.redo()) return; }
   }
 
+  /** Per-tab session stash (audit ✗54): the undo stacks travel with the
+   *  tab — PS keeps per-document history across view switches. Entries are
+   *  self-contained (manifest snapshots / raster tile maps keyed by
+   *  layerId), so they survive the reload. */
+  exportHistory(): { past: HistoryEntry[]; future: HistoryEntry[] } {
+    return { past: this.past, future: this.future };
+  }
+
+  restoreHistory(h: { past: HistoryEntry[]; future: HistoryEntry[] }): void {
+    this.past = h.past;
+    this.future = h.future;
+  }
+
   /** Text layers re-render their glyphs at the transformed box's
    *  resolution after a free-transform commit — scaling re-renders crisp
    *  type instead of resampling the baked PNG into blur. The re-render is
@@ -831,6 +844,10 @@ export class DocumentModel {
   }
 
   /** Paint history: tile baselines captured by the stroke's commit. */
+  /** Bumped on every raster commit — the GIF timeline's thumbnails key on
+   *  it so painting a frame refreshes the strip (audit ✗62). */
+  pixelRev = 0;
+
   pushPaintHistory(
     layerId: string,
     label: string,
@@ -844,6 +861,7 @@ export class DocumentModel {
     this.future = [];
     this.dirty = true;
     this.lastLabel = label;
+    this.pixelRev++;
   }
 
   private restoreManifest(json: string): void {

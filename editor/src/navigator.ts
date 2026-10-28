@@ -6,9 +6,11 @@
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
 
-/** Navigator: bottom-right minimap with a draggable viewport rectangle. */
+/** Navigator: bottom-right minimap with a draggable viewport rectangle,
+ *  a zoom slider and a percentage readout (PS's navigator — ✗19). */
 export class Navigator {
   private readonly canvas: HTMLCanvasElement;
+  private readonly pct: HTMLSpanElement;
   private dragging = false;
 
   constructor(
@@ -17,11 +19,30 @@ export class Navigator {
     private readonly host: HTMLElement,
     private readonly redraw: () => void,
   ) {
+    const wrap = document.createElement('div');
+    wrap.className = 'navigator-wrap';
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'navigator';
     this.canvas.width = 168;
     this.canvas.height = 128;
-    host.append(this.canvas);
+    wrap.append(this.canvas);
+    const zoomRow = document.createElement('div');
+    zoomRow.className = 'navigator-zoom';
+    const slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '2';
+    slider.max = '3200';
+    slider.value = String(Math.round(this.viewport.zoom * 100));
+    slider.title = '缩放';
+    this.pct = document.createElement('span');
+    this.pct.textContent = `${Math.round(this.viewport.zoom * 100)}%`;
+    slider.addEventListener('input', () => {
+      this.viewport.setZoom(Number(slider.value) / 100);
+      this.redraw();
+    });
+    zoomRow.append(slider, this.pct);
+    wrap.append(zoomRow);
+    host.append(wrap);
     this.canvas.addEventListener('pointerdown', (e) => {
       this.dragging = true;
       this.canvas.setPointerCapture(e.pointerId);
@@ -51,6 +72,16 @@ export class Navigator {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.fillStyle = '#1b1b1b';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    // keep the slider/readout in step with wheel/keyboard zooming
+    const row = this.pct.parentElement;
+    if (row) {
+      const slider = row.querySelector('input') as HTMLInputElement | null;
+      const pctNow = `${Math.round(this.viewport.zoom * 100)}%`;
+      if (this.pct.textContent !== pctNow) {
+        this.pct.textContent = pctNow;
+        if (slider && document.activeElement !== slider) slider.value = String(Math.round(this.viewport.zoom * 100));
+      }
+    }
     if (!m || !this.doc.composite) return;
     const scale = Math.min(this.canvas.width / m.canvas.width, this.canvas.height / m.canvas.height);
     const w = m.canvas.width * scale;

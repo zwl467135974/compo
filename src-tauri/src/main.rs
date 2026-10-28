@@ -57,6 +57,15 @@ fn read_bytes(p: &Path) -> Result<Vec<u8>, String> {
 // The blocking pickers must never share a thread with the event loop
 // (deadlock — the dialog cannot pump while the caller waits), so every
 // dialog command offloads to the blocking pool and awaits the result.
+
+/// Tracks the document in the OS window/taskbar title (PS: filename @ zoom%).
+#[tauri::command]
+fn set_window_title(app: AppHandle, title: String) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(&title);
+    }
+}
+
 #[tauri::command]
 async fn pick_project(app: AppHandle) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -392,6 +401,7 @@ fn main() {
         .manage(PickedPaths::default())
         .invoke_handler(tauri::generate_handler![
             pick_project,
+            set_window_title,
             pick_save_dir,
             pick_import_files,
             read_bytes_chunk,

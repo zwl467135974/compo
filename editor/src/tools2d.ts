@@ -14,7 +14,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -40,6 +40,8 @@ export interface PaintState {
    *  along the drag (PS 渐变工具's 反向) */
   gradientType: 'linear' | 'radial';
   gradientReverse: boolean;
+  /** wand sampling: false = active layer (PS default), true = composite */
+  wandSampleAll: boolean;
 }
 
 interface ActiveStroke {
@@ -62,7 +64,7 @@ interface ActiveStroke {
 /** Convolution-stroke state (blur brush / smudge): tiles mutate per stamp,
  *  display mirrors the store, history is captured manually per stroke. */
 interface ActiveConvolution {
-  kind: 'blur' | 'smudge' | 'warp';
+  kind: 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge';
   layerId: string;
   last: { x: number; y: number } | null;
   spacing: number;
@@ -81,6 +83,11 @@ export class PaintTools {
   /** what brush/eraser strokes write into */
   paintTarget: 'pixels' | 'mask' = 'pixels';
   private stroke: ActiveStroke | null = null;
+
+  /** a paint stroke is in flight — autosave waits (audit ✗52) */
+  get strokeActive(): boolean {
+    return this.stroke !== null;
+  }
   private conv: ActiveConvolution | null = null;
   private rotateDrag: { startX: number; startRotation: number } | null = null;
   private strokeIsMask = false;
@@ -212,7 +219,7 @@ export class PaintTools {
       return true;
     }
 
-    if (t === 'blur' || t === 'smudge' || t === 'warp') {
+    if (t === 'blur' || t === 'smudge' || t === 'warp' || t === 'dodge' || t === 'burn' || t === 'sponge') {
       const layerId = this.doc.ensurePaintTarget();
       const store = layerId ? this.doc.getRaster(layerId) : null;
       if (!layerId || !store) return false;
@@ -286,7 +293,9 @@ export class PaintTools {
     }
 
     if (t === 'wand') {
-      const rgba = this.compositePixels();
+      // PS default: sample the ACTIVE layer; 拼合颜色 (all layers) is the
+      // opt-in (audit ✗58 — compo was inverted AND unconfigurable)
+      const rgba = this.wandSamplePixels();
       if (rgba) {
         this.selection.wandFrom(Math.floor(p.x), Math.floor(p.y), rgba, this.state.tolerance, this.selectionBoolean(e));
         this.selectionChanged();
@@ -295,6 +304,21 @@ export class PaintTools {
     }
 
     return false;
+  }
+
+  /** Wand sampling source: the active layer's doc-space render, or the
+   *  flattened composite when the bar's 采样 says so. */
+  private wandSamplePixels(): Uint8ClampedArray | null {
+    if (!this.state.wandSampleAll) {
+      const layer = this.doc.activeLayer();
+      if (layer && layer.kind === 'image' && !layer.isGroup) {
+        const rendered = this.doc.renderLayers([layer.id]);
+        if (rendered) {
+          return rendered.getContext('2d')!.getImageData(0, 0, rendered.width, rendered.height).data;
+        }
+      }
+    }
+    return this.compositePixels();
   }
 
   pointerMove(e: PointerEvent): void {
@@ -415,7 +439,8 @@ export class PaintTools {
         const after = new Map<string, Uint8ClampedArray>();
         const store = this.doc.getRaster(conv.layerId)!;
         for (const key of conv.touched) after.set(key, store.tiles.get(key)!);
-        this.doc.pushPaintHistory(conv.layerId, conv.kind === 'blur' ? '模糊画笔' : conv.kind === 'warp' ? '液化' : '涂抹', conv.before, after, [...conv.touched]);
+        const convLabel: Record<string, string> = { blur: '模糊画笔', warp: '液化', smudge: '涂抹', dodge: '减淡', burn: '加深', sponge: '海绵' };
+        this.doc.pushPaintHistory(conv.layerId, convLabel[conv.kind] ?? conv.kind, conv.before, after, [...conv.touched]);
       }
       return;
     }
@@ -727,6 +752,21 @@ export class PaintTools {
       }
       // write back: radial falloff × strength × selection
       this.convWriteBack(store, p, conv, x0, y0, w, h, src, buf, lx, ly, r);
+    } else if (conv.kind === 'dodge' || conv.kind === 'burn' || conv.kind === 'sponge') {
+      // PS tone tools (✗15): each pixel maps to its FULL-effect target —
+      // dodge = gamma 1/1.6 (lighten), burn = gamma 1.6 (darken), sponge =
+      // saturation ×2 — and convWriteBack mixes toward it by falloff×strength
+      const out = buf.slice();
+      for (let i = 0; i < out.length; i += 4) {
+        const luma = 0.299 * out[i] + 0.587 * out[i + 1] + 0.114 * out[i + 2];
+        for (let ch = 0; ch < 3; ch++) {
+          const v = out[i + ch];
+          if (conv.kind === 'dodge') out[i + ch] = 255 * Math.pow(v / 255, 1 / 1.6);
+          else if (conv.kind === 'burn') out[i + ch] = 255 * Math.pow(v / 255, 1.6);
+          else out[i + ch] = luma + (v - luma) * 2;
+        }
+      }
+      this.convWriteBack(store, p, conv, x0, y0, w, h, out, buf, lx, ly, r);
     } else {
       // smudge: the tip buffer DRAGS colors — deposit first (blend the
       // carried colors over the fresh sample), then pick the written mix back
@@ -1312,7 +1352,8 @@ export class PaintTools {
     }
     this.rotateDrag = null;
     this.lassoPoints = [];
-    this.penPoints = [];
+    // pen points SURVIVE the tool switch (audit ✗71): PS keeps the working
+    // path; Esc on the pen tool or a commit clears it
     this.penDragIdx = null;
     this.anchorEdit = null;
     this.dragStart = null;

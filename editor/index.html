@@ -14,7 +14,7 @@
       <span id="doc-title">compo</span>
       <span id="doc-dirty"></span>
       <span class="spacer"></span>
-      <button id="btn-new-layer" title="新建图层 (Ctrl+N)">＋图层</button>
+      <button id="btn-new-layer" title="新建图层 (Ctrl+Shift+N)">＋图层</button>
       <button id="btn-import" title="导入图像 / PSD">导入</button>
       <button id="btn-open" title="打开 (Ctrl+O)">打开</button>
         <button id="btn-save" title="保存 (Ctrl+S)">保存</button>
@@ -42,8 +42,21 @@
         <button id="view-fit" title="适配画布 (Ctrl+0)">适配</button>
       </span>
       <span id="opt-hint" class="opt-group" hidden></span>
+      <span id="opt-transform" class="opt-group" hidden>
+        <label>X <input id="tf-x" type="number" style="width:64px" title="位置 X（文档像素）"></label>
+        <label>Y <input id="tf-y" type="number" style="width:64px" title="位置 Y（文档像素）"></label>
+        <label>W <input id="tf-w" type="number" min="1" style="width:64px" title="宽度"></label>
+        <label>H <input id="tf-h" type="number" min="1" style="width:64px" title="高度"></label>
+        <label>角度 <input id="tf-r" type="number" step="0.1" style="width:56px" title="旋转（度）"></label>
+        <button id="tf-ok" title="应用变换 (Enter)">✓</button>
+        <button id="tf-cancel" title="取消变换 (Esc)">✕</button>
+      </span>
       <span id="opt-wand" class="opt-group" hidden>
         <label>容差 <input id="opt-tolerance" type="range" min="0" max="255" value="32"><span id="opt-tolerance-v">32</span></label>
+        <label>采样 <select id="opt-wand-sample" title="取色来源（PS 默认为当前图层）">
+          <option value="layer">当前图层</option>
+          <option value="all">拼合颜色</option>
+        </select></label>
       </span>
       <span id="opt-selmode" class="opt-group" hidden>
         <span class="selmode-buttons">
@@ -125,8 +138,11 @@
         <button data-tool="crop" class="tool" title="裁剪 (C · 拖出区域，Enter 应用 / Esc 取消)">⌗</button>
         <button data-tool="brush" class="tool" title="画笔 (B)">✎</button>
         <button data-tool="eraser" class="tool" title="橡皮 (E)">⌫</button>
-        <button data-tool="blur" class="tool" title="模糊画笔">◍</button>
+        <button data-tool="blur" class="tool" title="模糊画笔 (Shift+B)">◍</button>
         <button data-tool="smudge" class="tool" title="涂抹">⋉</button>
+        <button data-tool="dodge" class="tool" title="减淡 (O · 再按换加深/海绵)">☀</button>
+        <button data-tool="burn" class="tool" title="加深 (Shift+O)">☾</button>
+        <button data-tool="sponge" class="tool" title="海绵（增加饱和度）">❉</button>
         <button data-tool="clone" class="tool" title="仿制图章 (S · Alt+点击取样)">❖</button>
         <button data-tool="heal" class="tool" title="修复画笔 (J · Alt+点击取样)">✚</button>
         <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
@@ -171,7 +187,9 @@
         </div>
       </div>
       <aside id="layers-panel">
+        <div id="panel-resize" title="拖动调整面板宽度"></div>
         <div class="panel-head">
+          <button id="btn-panel-collapse" title="折叠/展开图层面板">»</button>
           <canvas id="canvas-thumb" width="40" height="40" title="合成缩略图"></canvas>
           <span class="panel-title">图层</span>
           <span class="panel-actions">
