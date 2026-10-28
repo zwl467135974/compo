@@ -66,21 +66,43 @@ export async function encodePdf(
   H: number,
   deflate: Deflate,
 ): Promise<Uint8Array> {
-  const rgb = rgbRows(rgba, W, H);
-  const compressed = await deflate(rgb);
-  const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
-  return assemble([
+  return encodePdfPages([{ rgba, W, H }], deflate);
+}
+
+/** Encodes N pages in one PDF — one image per page, page N above page N+1
+ *  in the object order (PDF draws kids in array order, first on the
+ *  bottom). Shared by the single-page export and multi-page fixtures. */
+export async function encodePdfPages(
+  pages: Array<{ rgba: Uint8ClampedArray; W: number; H: number }>,
+  deflate: Deflate,
+): Promise<Uint8Array> {
+  if (!pages.length) throw new Error('encodePdfPages: at least one page required');
+  // object layout: 1 catalog, 2 pages-tree, then per page: page, image, content
+  const kids: string[] = [];
+  const objects: Array<{ head: string; stream?: Uint8Array }> = [
     { head: '<</Type/Catalog/Pages 2 0 R>>' },
-    { head: '<</Type/Pages/Kids[3 0 R]/Count 1>>' },
-    {
-      head: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</Im0 4 0 R>>>>/Contents 5 0 R>>`,
-    },
-    {
+    { head: '', stream: undefined },
+  ];
+  for (let i = 0; i < pages.length; i++) {
+    const { rgba, W, H } = pages[i];
+    const base = 3 + i * 3; // page object number
+    kids.push(`${base} 0 R`);
+    const compressed = await deflate(rgbRows(rgba, W, H));
+    const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    objects.push({
+      head: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${W} ${H}]/Resources<</XObject<</Im0 ${base + 1} 0 R>>>>/Contents ${base + 2} 0 R>>`,
+    });
+    objects.push({
       head: `<</Type/XObject/Subtype/Image/Width ${W}/Height ${H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode/Length ${compressed.length}>>`,
       stream: compressed,
-    },
-    { head: `<</Length ${content.length}>>`, stream: new Uint8Array([...content].map((c) => c.charCodeAt(0) & 0xff)) },
-  ]);
+    });
+    objects.push({
+      head: `<</Length ${content.length}>>`,
+      stream: new Uint8Array([...content].map((c) => c.charCodeAt(0) & 0xff)),
+    });
+  }
+  objects[1] = { head: `<</Type/Pages/Kids[${kids.join(' ')}]/Count ${pages.length}>>` };
+  return assemble(objects);
 }
 
 /** Encodes an already-made JPEG as a one-page PDF (image fills the page).

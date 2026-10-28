@@ -1762,6 +1762,21 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     // is already usable from the bitmaps. importOne itself waits so its
     // caller's immediate save writes a manifest whose files exist.
     if (flush) await flush;
+  } else if (ext === 'pdf') {
+    // PDF: every page its own layer, rasterized at 300 DPI (Compositor
+    // 1.5.4 semantics); into an open canvas each page fits like an image
+    const { renderPdfPages } = await import('./pdf-import.js');
+    const { loadPdfjs } = await import('./pdf-import-ui.js');
+    const pages = await renderPdfPages(decodeImportBytes(bytes), await loadPdfjs(), (w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c as never;
+    });
+    if (!pages.length) throw new Error(`${name}: PDF 里没有页面`);
+    const base = name.replace(/\.pdf$/i, '');
+    for (let i = 0; i < pages.length; i++) {
+      await addPngLayer(pages.length > 1 ? `${base} · 页 ${i + 1}` : base, pages[i].dataUrl);
+    }
   } else if (ext === 'svg') {
     const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : bytesToB64(bytes));
     if (!raster) throw new Error(`${name}: 不是有效的 SVG 文件`);
@@ -1878,7 +1893,16 @@ async function openImagesAsProject(): Promise<void> {
       const first = files[0];
       const ext0 = first.name.split('.').pop()?.toLowerCase() ?? '';
       try {
-        if (ext0 === 'svg') {
+        if (ext0 === 'pdf') {
+          const { renderPdfPages } = await import('./pdf-import.js');
+          const { loadPdfjs } = await import('./pdf-import-ui.js');
+          const pages = await renderPdfPages(decodeImportBytes(first.bytes as Uint8Array), await loadPdfjs(), (pw: number, ph: number) => {
+            const c = document.createElement('canvas');
+            c.width = pw; c.height = ph;
+            return c as never;
+          }, 4e6 /* sizing probe: fast, low-res is enough */);
+          if (pages.length) { w = pages[0].width; h = pages[0].height; }
+        } else if (ext0 === 'svg') {
           const raster = await rasterizeSvg(bytesToB64(first.bytes as Uint8Array));
           if (raster) { w = raster.width; h = raster.height; }
         } else if (isDecodedImportExt(`.${ext0}`)) {

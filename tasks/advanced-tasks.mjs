@@ -1326,5 +1326,52 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `四通道打包 ✓（RGBA=${JSON.stringify(mid)}）按名预选 r/g/b/a ✓ 手写 PNG（alpha 独立于颜色）✓`;
       },
     },
+    {
+      id: 'design-pdf-import',
+      industry: '设计',
+      brief: 'PDF 导入（移植 Compositor 1.5.4）：两页 PDF → 每页一层（300dpi 光栅、按画布适配）；顶层墨水即页面内容',
+      file: null,
+      async run() {
+        const { spawnSync } = await import('node:child_process');
+        const { existsSync } = await import('node:fs');
+        const fx = 'tmp/ui-materials/pdf-two-pages.pdf';
+        const gen = spawnSync('npx', ['tsx', 'scripts/make-pdf-fixture.ts', fx], { cwd: process.cwd(), encoding: 'utf8', timeout: 120000, shell: true });
+        if (gen.status !== 0 || !existsSync(fx)) throw new Error(`夹具生成失败：${(gen.stderr ?? '').slice(0, 160)}`);
+        // 有工程时导入：每页一层、适配画布（devfile 经真实导入按钮）
+        await nav(`${PAGE}?project=demo/sunset.compo&devfile=${encodeURIComponent(fx)}`);
+        const n0 = (await ui.state()).layers.length;
+        await ui.el('#btn-import');
+        await waitFor(`window.__compo.doc.layers.some(l => (l.name ?? '').includes('页 2'))`, 90000, '两页都导入'); // 90s：vite 首次冷编译 pdfjs 依赖预打包可能 >30s
+        await sleep(2500);
+        const rep = await ev(`!!window.__ui.openWrap()`);
+        if (rep) await ui.dialogButton('ok');
+        await sleep(800);
+        const layers = await ev(`window.__compo.doc.layers.map(l => ({ n: l.name ?? '', t: l.transform }))`);
+        const p1 = layers.find((l) => l.n.includes('页 1'));
+        const p2 = layers.find((l) => l.n.includes('页 2'));
+        if (!p1 || !p2) throw new Error(`页层缺失（${JSON.stringify(layers.map((l) => l.n))}）`);
+        if (layers.length !== n0 + 2) throw new Error(`层数不对（${n0}→${layers.length}）`);
+        // 300dpi 光栅（300×200pt → 1250×833px）适配进画布：宽=画布宽、
+        // 高保持页面纵横比 1.5
+        const cvs = await ev(`window.__compo.doc.manifest.canvas`);
+        if (!p2.t || Math.abs(p2.t.width - cvs.width) > 2) throw new Error(`页面没有适配画布宽（${JSON.stringify(p2.t)}，画布 ${cvs.width}）`);
+        if (Math.abs(p2.t.width / p2.t.height - 1.5) > 0.05) throw new Error(`页面纵横比不对（${p2.t.width}/${p2.t.height}）`);
+        await ev(`(() => {
+          const rows = [...document.querySelectorAll('#layer-list .layer-row')].filter(r => r.textContent.includes('页 2'));
+          rows[0]?.click();
+        })()`);
+        await sleep(400);
+        const cx = Math.round(p2.t.x + p2.t.width / 2);
+        const cy = Math.round(p2.t.y + p2.t.height / 2);
+        const ink = await ev(`(() => {
+          const C = window.__compo;
+          const d = C.doc.composite.getContext('2d').getImageData(${cx}, ${cy}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        const d3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        if (d3(ink, [30, 60, 220]) > 60) throw new Error(`页 2 墨水不是蓝色（${JSON.stringify(ink)}）`);
+        return `每页一层 ✓（${n0}→${layers.length}）300dpi 适配（${Math.round(p2.t.width)}px）✓ 顶层蓝页墨水 ✓`;
+      },
+    },
   ];
 }

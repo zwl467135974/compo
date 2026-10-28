@@ -24,6 +24,7 @@
     "libraw-wasm": "^1.6.0",
     "onnxruntime-node": "^1.30.0",
     "onnxruntime-web": "^1.30.0",
+    "pdfjs-dist": "^6.4.299",
     "zod": "^3.25.0"
   },
   "devDependencies": {

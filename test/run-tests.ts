@@ -1351,6 +1351,41 @@ await test('rgb-split: loader validates fields', async () => {
   assert.ok(!good({ type: 'rgb-split', amount: 10, radial: false, blur: -3 }), 'negative blur rejected');
 });
 
+// ------------------------------------------------------- pdf import
+await test('pdf: multi-page writer round-trips through pdf.js; 300dpi scale clamps', async () => {
+  const { encodePdfPages } = await import('../src/pdf.js');
+  const { renderPdfPages, pdfRenderScale } = await import('../editor/src/pdf-import.js');
+  const solid = (rgb: [number, number, number]): Uint8ClampedArray => {
+    const cv = createCanvas(150, 100);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = `rgb(${rgb.join(',')})`;
+    ctx.fillRect(0, 0, 150, 100);
+    return ctx.getImageData(0, 0, 150, 100).data as unknown as Uint8ClampedArray;
+  };
+  const pdf = await encodePdfPages(
+    [
+      { rgba: solid([220, 30, 30]), W: 150, H: 100 },
+      { rgba: solid([30, 60, 220]), W: 150, H: 100 },
+    ],
+    async (d) => new Uint8Array(deflateSync(Buffer.from(d))),
+  );
+  // parse-level round trip: pdf.js reads our writer's pages and sizes.
+  // (Pixel RENDERING is asserted in the browser-side task card — napi's
+  // canvas segfaults inside pdf.js's render, a native-test-only issue.)
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await (pdfjs as never as { getDocument(o: { data: Uint8Array }): { promise: Promise<{ numPages: number; getPage(n: number): Promise<{ getViewport(o: { scale: number }): { width: number; height: number } }> }> } }).getDocument({ data: pdf }).promise;
+  assert.equal(doc.numPages, 2, 'two pages parse');
+  const vp1 = (await doc.getPage(1)).getViewport({ scale: 1 });
+  const vp2 = (await doc.getPage(2)).getViewport({ scale: 1 });
+  assert.equal(vp1.width, 150, 'page 1 MediaBox width');
+  assert.equal(vp2.height, 100, 'page 2 MediaBox height');
+  void renderPdfPages;
+  // scale clamp: a poster page (100×70in at 72dpi = 7200×5040pt) stays within budget
+  const scale = pdfRenderScale(7200, 5040, 12e6);
+  assert.ok(7200 * scale * 5040 * scale <= 12e6 + 1, `clamped (${7200 * scale}x${5040 * scale})`);
+  assert.ok(scale < 1 && scale >= 0.05, `poster backs off below 72dpi (${scale.toFixed(3)})`);
+});
+
 // ------------------------------------------------------- channel pack
 await test('channel pack: luma planes + hand-written PNG keeps color under alpha 0', async () => {
   const { packChannelPng, lumaPlane } = await import('../src/channel-pack.js');

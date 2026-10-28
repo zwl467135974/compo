@@ -1354,3 +1354,20 @@ Effects/RGB Split/GPU 缓存/GIF 图层，我们走矢量/排版/互通/agent，
 
 验收门：24/24 任务卡、清扫 101 项 0 NOTHING、单测 120、
 agent-regression、robust-probe、typecheck、build 全绿。
+
+
+## 第 57 轮 — 借鉴 Compositor 1.5.4：PDF 导入，每页一层（2026-10-28）
+
+pdfjs-dist（纯 JS——"人人可跑"底线不变；worker 经 Vite 资产入包，无运
+行时下载）按 300 DPI（pt×300/72）光栅页面，单页 12MP 上限（A4≈8.7MP；
+海报级大页低于 72dpi——内存预算优先于印刷密度）。进已有画布每页适配
+（与图片导入同语义）；无工程时按第一页 300dpi 建文档。渲染核心工厂注
+入（浏览器/Node 共用）。顺手把 PDF 写码器泛化为 encodePdfPages（N 页
+Kids 树，修掉 Kids 引用缺空格 bug）。依赖 pdfjs-dist 6.4（包体 +1MB
+级，自包含不变）。
+
+任务卡 design-pdf-import（第 25 张）：夹具脚本经我们自己的写码器生成
+两页红/蓝 PDF → 真实按钮导入 → 每页一层（5→7）、适配画布宽、顶层蓝页
+墨水逐通道对上。25/25。单测 +1（多页写→读 + DPI 钳制；像素级渲染在浏
+览器卡断言——napi canvas 在 pdfjs render 内原生段错误，纯测试环境问题，
+已记录）。

@@ -1765,3 +1765,26 @@ in passing: multi-select Ctrl-click semantics documented in the card
 
 Gates: 24/24 cards, sweep 101 items 0 NOTHING, 120 unit tests,
 agent-regression, robust-probe, typecheck, editor build — all green.
+
+## Round 57 — borrowing from Compositor 1.5.4: PDF import, every page a layer (2026-10-28)
+
+pdfjs-dist (pure JS — the runs-for-everyone floor holds; its worker is
+bundled as a Vite asset, no runtime downloads) renders pages at 300 DPI
+(pt ×300/72) with a 12MP-per-page cap — an A4 lands at 2481×3508 ≈ 8.7MP;
+poster-sized pages back below 72 DPI because the memory budget outranks
+print density. Into an open canvas each page fits like an image import;
+with no project open the document sizes to page one at 300 DPI. The
+render core (editor/src/pdf-import.ts) takes an injected canvas factory
+and pdfjs handle — the browser (DOM canvas, modern build + worker) and
+Node tests share it. In passing, the PDF WRITER generalized to
+encodePdfPages (N-page Kids tree — fixed a missing space between kid
+refs while at it; single-page encodePdf delegates). Dependency:
+pdfjs-dist 6.4 (~1MB into the bundle, still self-contained).
+
+Card design-pdf-import (25th): a fixture script writes a 2-page red/blue
+PDF through our own writer, the card imports it through the real button —
+one layer per page (5→7), fitted to the canvas width with the page aspect
+kept, top page's ink verified channel-exact. 25/25. Unit +1 (multi-page
+write→parse round trip + the DPI clamp; pixel-level render is asserted in
+the browser card — napi's canvas segfaults inside pdfjs's render, a
+native-test-environment issue, documented).
