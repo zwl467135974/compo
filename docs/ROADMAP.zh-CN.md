@@ -1400,3 +1400,13 @@ GIF 导出与 `compo render -o out.gif` 共用引擎编码器。ops：
 延时/逐帧球位置——Chromium 与我们编码器一致）。26/26。单测 +6
 （奇尺寸 round-trip、median-cut 容差、夹具解码、loader v7 门、ops、
 renderProjectGif 走查）。夹具 demo/bounce.gif 入库（824B）。
+
+## 第 59 轮 — 借鉴 Compositor 1.5.7：镜头光效 CPU 版 (2026-10-28)
+
+参考实现的旗舰——滤镜 › 镜头光效——是深的 CoreImage/Metal 图；我们的底线是纯 CPU，所以 src/lens-effects.ts 是对光学本身的全新 float 平面移植（可执行规范仍是 LensEffects.swift：同样的常数、同样的结构）。一个调整类型 `lens-effects`、一份设置结构体，`effect` 选用光学件——变形宽银幕耀斑 / 星芒 / 薄雾 / 棱镜 / 焦外——每个效果都由画面自身的光线在线性光下生成：只有真实光源会耀斑，不贴任何东西。
+
+他们的 CoreImage 技巧映射得很干净：squeeze-scale 拉丝塌缩为各向异性可分离高斯（σx=along、σy=across）；大 σ 经降采样代理模糊（高斯是低通）；矩形形态学用 O(n) 单调队列；>0.95 阈值路径（光有多大有多实，按画面自身最强光源度量）是直接的 CPU 走查。焦外的光圈盘（圆/六边/长椭/猫眼，边缘聚光）在按半径缩放的代理上卷积，猫眼用场距核压缩。高光 top-hat（compact）保持变形拉丝纤细；镀膜色调沿拉丝渐蓝。
+
+接线：调整联合类型 + loader 校验（每个字段的范围）、applyKernel 的邻域分发（调整层强度混合白拿）、编辑器下拉「镜头光效」+ Compositor 的一对话框模型（选光学件，出它自己的滑杆；焦外有形状选择、棱镜有双向开关）。深色文档沿用 rgb-split 的探针路径。
+
+任务卡 retouch-lens-effects（第 27 张）：暗景 + 形状工具画的 12px 灯，再走真实对话框——变形耀斑探到蓝移横纹且行外干净、星芒在线 167 vs 其间 75（4 芒零角）、焦外盘内保持、换效果后关闭对话框状态保持。27/27。单测 +7（每个效果的光学数值断言、loader 门、applyAdjustment 分发）。

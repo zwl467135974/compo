@@ -336,6 +336,7 @@ export type Adjustment =
   | { type: 'defringe'; purpleAmount: number; purpleHueLow: number; purpleHueHigh: number; greenAmount: number; greenHueLow: number; greenHueHigh: number } // amounts 0..100, hue ranges 0..360 deg (low > high wraps through red)
   | { type: 'lens-vignette'; amount: number; midpoint: number } // correction, -100..100 = ∓1.98 exposure stops at the corners; midpoint 0..100 pulls the falloff inward
   | { type: 'calibration'; shadowTint: number; redHue: number; redSaturation: number; greenHue: number; greenSaturation: number; blueHue: number; blueSaturation: number } // all -100..100 (port of Compositor's adjust_camera_raw_calibration)
+  | import('./lens-effects.js').LensEffectAdjustment // additive — the five lens effects (anamorphic/starburst/mist/prism/bokeh), a CPU port of Compositor's LensOptics; one settings struct, `effect` picks the optic
 
 /**
  * A layer record. `layers` in the manifest is ordered bottom-to-top.

@@ -1478,5 +1478,130 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `导入 4 帧 ✓ v7+延时+循环 ✓ 点帧走画布 ✓ 重定时（500ms）✓ 复制/删帧 ✓ 播放推进 ✓ 导出闭环（4 帧、球位置逐帧正确）✓`;
       },
     },
+    {
+      id: 'retouch-lens-effects',
+      industry: '修图',
+      brief: '镜头光效（CPU 移植 Compositor 1.5.7 Lens Effects）：暗景+灯 → 变形宽银幕耀斑（蓝移横纹）→ 星芒 → 焦外光斑，全部从画面自身光线生成',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '400';
+          wrap.querySelector('#nd-h').value = '300';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 400`, 15000, '新文档就绪');
+        await sleep(500);
+        // 暗背景铺满
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#16161c';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('shape-rect');
+        const bgPts = await ev(`(() => {
+          const C = window.__compo;
+          return { a: C.viewport.toScreen(0, 0), b: C.viewport.toScreen(400, 300) };
+        })()`);
+        await ui.drag(bgPts.a.x, bgPts.a.y, bgPts.b.x, bgPts.b.y, 5);
+        await sleep(500);
+        // 灯（12px 亮点，中心 200,150——真实路灯在画面里就这么大）
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#fff4dc';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('shape-ellipse');
+        const lampPts = await ev(`(() => {
+          const C = window.__compo;
+          return { a: C.viewport.toScreen(194, 144), b: C.viewport.toScreen(206, 156) };
+        })()`);
+        await ui.drag(lampPts.a.x, lampPts.a.y, lampPts.b.x, lampPts.b.y, 5);
+        await sleep(600);
+        const probe = (x, y) => ev(`(() => {
+          const d = window.__compo.doc.composite.getContext('2d').getImageData(${x}, ${y}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        const lampPx = await probe(200, 150);
+        if (lampPx[0] < 200) throw new Error(`灯没有画上（${JSON.stringify(lampPx)}）`);
+        // 镜头光效调整层（下拉 → 对话框，默认变形宽银幕耀斑）
+        await ev(`(() => {
+          const sel = document.getElementById('btn-add-adjustment');
+          sel.value = 'lens-effects';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          sel.value = '';
+        })()`);
+        await waitFor(`window.__compo.doc.layers.some(l => l.adjustment?.type === 'lens-effects')`, 8000, '镜头光效层建立');
+        await sleep(600);
+        const setSlider = (idx, v) => ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('光效对话框没开');
+          const sliders = [...wrap.querySelectorAll('input[type="range"]')];
+          const s = sliders[${idx}];
+          if (!s) throw new Error('滑杆 ' + ${idx} + ' 不存在（共 ' + sliders.length + '）');
+          s.value = String(${v});
+          s.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        // anamorphic 默认参数下横纹已可见；把强度/长度推高再探
+        await setSlider(1, 90); // 强度
+        await setSlider(2, 90); // 长度
+        await sleep(900);
+        const streak = await probe(340, 150);
+        const offRow = await probe(340, 96);
+        if (!(streak[2] >= 8 && streak[2] > streak[0])) throw new Error(`横向蓝移耀斑没出现（@340,150: ${JSON.stringify(streak)}）`);
+        if (offRow[2] > 45) throw new Error(`灯行之外被污染（@340,96: ${JSON.stringify(offRow)}）`);
+        // 切星芒：射线处亮于两射线之间
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          const sel = wrap.querySelector('select');
+          sel.value = 'starburst';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(400);
+        await setSlider(1, 100); // 星芒强度
+        await setSlider(2, 40); // 长度（% 长边）
+        await setSlider(3, 0); // 角度归零 → 水平/垂直芒，探针走 0° 轴
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          const selects = wrap.querySelectorAll('select');
+          if (selects.length < 2) throw new Error('芒数选择器没出现');
+          selects[1].value = '4'; // 只留 0°/90° 两对芒，45° 处离芒最远
+          selects[1].dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(900);
+        const ray = await probe(228, 150);
+        const between = await probe(214, 131);
+        const sum = (p) => p[0] + p[1] + p[2];
+        if (sum(ray) < sum(between) + 12) throw new Error(`星芒不分明（射线 ${JSON.stringify(ray)} vs 其间 ${JSON.stringify(between)}）`);
+        // 切焦外：光斑盘内亮、盘外暗
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          const sel = wrap.querySelector('select');
+          sel.value = 'bokeh';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(400);
+        await setSlider(0, 4); // 光斑半径 %（bokeh 的第一个滑杆）
+        await sleep(900);
+        const inner = await probe(214, 150);
+        const outside = await probe(250, 150);
+        if (sum(inner) < sum(outside) + 20) throw new Error(`焦外盘不成立（内 ${JSON.stringify(inner)} vs 外 ${JSON.stringify(outside)}）`);
+        await ui.dialogButton('ok');
+        await sleep(400);
+        const adj = await ev(`(() => {
+          const l = window.__compo.doc.layers.find(x => x.adjustment?.type === 'lens-effects');
+          return { effect: l?.adjustment?.effect, shape: l?.adjustment?.bokehShape };
+        })()`);
+        if (adj.effect !== 'bokeh') throw new Error(`关闭后效果状态没保持（${JSON.stringify(adj)}）`);
+        return `耀斑蓝移（B ${streak[2]} > R ${streak[0]}）✓ 行外干净 ✓ 星芒分明（${sum(ray)} vs ${sum(between)}）✓ 焦外盘（${sum(inner)} vs ${sum(outside)}）✓ 对话框换效果保持 ✓`;
+      },
+    },
   ];
 }

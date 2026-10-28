@@ -2881,5 +2881,198 @@ await test('gif render: renderProjectGif walks frames (ball position per frame, 
   assert.ok(px(0, 70, 45)[0] < 120, 'f0 x=70 is background');
 });
 
+await test('lens effects: anamorphic streak — blue coat, off-row clean, amount-0 passthrough', async () => {
+  const { applyLensEffect } = await import('../src/lens-effects.js');
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const W = 48, H = 48;
+  const mk = (fn: (x: number, y: number) => [number, number, number]): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [r, g, b] = fn(x, y);
+      const i = (y * W + x) * 4;
+      d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255;
+    }
+    return d;
+  };
+  const base = (): LensEffectAdjustment => ({
+    type: 'lens-effects', effect: 'anamorphic',
+    threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80,
+    starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    mistStrength: 50, mistSize: 30,
+    prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  });
+  const lamp = (): Uint8ClampedArray => mk((x, y) => (Math.hypot(x - 24, y - 24) < 2 ? [255, 250, 235] : [24, 24, 30]));
+  const px = (d: Uint8ClampedArray, x: number, y: number) => {
+    const i = (y * W + x) * 4;
+    return [d[i], d[i + 1], d[i + 2]];
+  };
+  const d = lamp();
+  applyLensEffect(d, W, H, { ...base(), flareLength: 90, flareAmount: 70 });
+  const streak = px(d, 42, 24);
+  assert.ok(streak[2] > streak[0] && streak[2] >= 8, `blue coat missing: ${streak.join(',')}`);
+  const off = px(d, 42, 12);
+  assert.ok(off[2] <= 30 && off[0] <= 24, `off-row polluted: ${off.join(',')}`);
+  // amount 0 ≈ passthrough (their isIdentity)
+  const z = lamp();
+  applyLensEffect(z, W, H, { ...base(), flareAmount: 0 });
+  assert.ok(Math.abs(px(z, 24, 24)[0] - 255) <= 6 && Math.abs(px(z, 42, 12)[0] - 24) <= 6, 'amount-0 must be a passthrough');
+});
+
+await test('lens effects: starburst rays discriminate on-ray vs between-rays', async () => {
+  const { applyLensEffect } = await import('../src/lens-effects.js');
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const W = 128, H = 128;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const lamp = Math.hypot(x - 64, y - 64) < 2;
+    const i = (y * W + x) * 4;
+    d[i] = lamp ? 255 : 24; d[i + 1] = lamp ? 250 : 24; d[i + 2] = lamp ? 235 : 30; d[i + 3] = 255;
+  }
+  applyLensEffect(d, W, H, {
+    type: 'lens-effects', effect: 'starburst', threshold: 90,
+    flareAmount: 50, flareLength: 60, flareBlue: 80,
+    starAmount: 90, starLength: 30, starPoints: 4, starAngle: 0,
+    mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180,
+    prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  } as LensEffectAdjustment);
+  const px = (x: number, y: number) => {
+    const i = (y * W + x) * 4;
+    return d[i] + d[i + 1] + d[i + 2];
+  };
+  const ray = px(100, 64);
+  const between = px(92, 56);
+  assert.ok(ray >= 100, `ray too dim (${ray})`);
+  assert.ok(between < ray * 0.85, `rays do not discriminate (${between} vs ${ray})`);
+});
+
+await test('lens effects: mist spills bright into dark across the boundary, deep dark stays', async () => {
+  const { applyLensEffect } = await import('../src/lens-effects.js');
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const W = 256, H = 256;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const bright = x < 128;
+    d[i] = bright ? 210 : 10; d[i + 1] = bright ? 205 : 10; d[i + 2] = bright ? 200 : 12; d[i + 3] = 255;
+  }
+  applyLensEffect(d, W, H, {
+    type: 'lens-effects', effect: 'mist', mistStrength: 70, mistSize: 30, threshold: 90,
+    flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  } as LensEffectAdjustment);
+  const px = (x: number, y: number) => d[(y * W + x) * 4];
+  assert.ok(px(138, 128) >= 14, 'bright side does not spill into the dark half');
+  assert.ok(px(138, 128) > px(230, 128), 'no near→far falloff');
+  assert.ok(px(230, 128) <= 13, `deep dark lifted too much (${px(230, 128)})`);
+});
+
+await test('lens effects: prism ghosts step along the direction and never darken', async () => {
+  const { applyLensEffect } = await import('../src/lens-effects.js');
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const W = 48, H = 48;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const bar = x >= 20 && x <= 24 && y >= 8 && y <= 40;
+    d[i] = bar ? 220 : 6; d[i + 1] = bar ? 220 : 6; d[i + 2] = bar ? 220 : 6; d[i + 3] = 255;
+  }
+  applyLensEffect(d, W, H, {
+    type: 'lens-effects', effect: 'prism', prismAngle: 180, prismOffset: 12, prismCopies: 2,
+    prismAmount: 90, prismFringe: 0, prismBlur: 0, prismBothWays: false, threshold: 90,
+    flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    mistStrength: 50, mistSize: 30, bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  } as LensEffectAdjustment);
+  const px = (x: number, y: number) => d[(y * W + x) * 4];
+  assert.ok(px(12, 24) >= 40, `ghost too dim (${px(12, 24)})`);
+  assert.ok(px(22, 24) >= 200, `origin darkened (${px(22, 24)}) — lighten never darkens`);
+});
+
+await test('lens effects: bokeh opens lights into discs, nothing leaks far beyond', async () => {
+  const { applyLensEffect } = await import('../src/lens-effects.js');
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const W = 128, H = 128;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const lamp = Math.hypot(x - 64, y - 64) < 2;
+    d[i] = lamp ? 255 : 24; d[i + 1] = lamp ? 250 : 24; d[i + 2] = lamp ? 235 : 30; d[i + 3] = 255;
+  }
+  applyLensEffect(d, W, H, {
+    type: 'lens-effects', effect: 'bokeh', bokehRadius: 5, bokehBrightness: 60, bokehRing: 100, bokehShape: 'round',
+    threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180,
+    prismBothWays: false, prismBlur: 0, prismFringe: 30,
+  } as LensEffectAdjustment);
+  const px = (x: number, y: number) => {
+    const i = (y * W + x) * 4;
+    return d[i] + d[i + 1] + d[i + 2];
+  };
+  assert.ok(px(69, 64) >= 90, `disc rim too dim (${px(69, 64)})`);
+  assert.ok(px(76, 64) <= 130, `leak beyond the disc (${px(76, 64)})`);
+});
+
+await test('lens effects: loader validates the settings struct', async () => {
+  const dir = join(root, 'lens-loader');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  await solidPng(dir, 'images/a.png', 8, 8, [100, 100, 100, 255]);
+  const good = {
+    type: 'lens-effects', effect: 'anamorphic',
+    threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80,
+    starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15,
+    mistStrength: 50, mistSize: 30,
+    prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  };
+  const docOf = (adjustment: unknown): Record<string, unknown> => ({
+    format: 'compo-project', version: 4, canvas: { width: 8, height: 8 },
+    layers: [{ id: 'a', kind: 'adjustment', adjustment }],
+  });
+  validateProject(dir, docOf(good));
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ effect: 'lens-flare' }, 'effect must be one of'],
+    [{ starPoints: 5 }, 'starPoints'],
+    [{ bokehShape: 'square' }, 'bokehShape'],
+    [{ threshold: 10 }, 'threshold'],
+    [{ prismCopies: 1.5 }, 'prismCopies'],
+  ];
+  for (const [patch, needle] of cases) {
+    let issues: string[] = [];
+    try {
+      validateProject(dir, docOf({ ...good, ...patch }));
+    } catch (e) {
+      assert.ok(e instanceof CompoValidationError);
+      issues = e.issues;
+    }
+    assert.ok(issues.join('\n').includes(needle), `expected "${needle}", got: ${issues.join(' | ')}`);
+  }
+});
+
+await test('lens effects: dispatches through applyAdjustment (adjustment-layer path)', async () => {
+  const { applyAdjustment } = await import('../src/adjustments.js');
+  const W = 48, H = 48;
+  const mk = (): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const lamp = Math.hypot(x - 24, y - 24) < 2;
+      d[i] = lamp ? 255 : 24; d[i + 1] = lamp ? 250 : 24; d[i + 2] = lamp ? 235 : 30; d[i + 3] = 255;
+    }
+    return d;
+  };
+  const d = mk();
+  applyAdjustment(d, {
+    type: 'lens-effects', effect: 'anamorphic', flareAmount: 70, flareLength: 90, flareBlue: 80, threshold: 90,
+    starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180,
+    prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  } as never, 1, W, H);
+  const i = (24 * W + 42) * 4;
+  assert.ok(d[i + 2] > d[i] && d[i + 2] >= 8, `streak with blue coat expected, got ${d[i]},${d[i + 1]},${d[i + 2]}`);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

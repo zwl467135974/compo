@@ -291,6 +291,36 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       if (!isFiniteNumber(a.blur) || (a.blur as number) < 0 || (a.blur as number) > 100) issues.push(`${label}: rgb-split.blur must be in [0, 100]`);
       break;
     }
+    case 'lens-effects': {
+      const EFFECTS = ['anamorphic', 'starburst', 'mist', 'prism', 'bokeh'];
+      const SHAPES = ['round', 'hexagon', 'oval', 'cats-eye'];
+      if (!EFFECTS.includes(a.effect as string)) issues.push(`${label}: lens-effects.effect must be one of ${EFFECTS.join('/')}`);
+      const range = (k: string, lo: number, hi: number): void => {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < lo || (a[k] as number) > hi) issues.push(`${label}: lens-effects.${k} must be in [${lo}, ${hi}]`);
+      };
+      range('threshold', 50, 100);
+      range('flareAmount', 0, 100);
+      range('flareLength', 1, 100);
+      range('flareBlue', 0, 100);
+      range('starAmount', 0, 100);
+      range('starLength', 2, 40);
+      if (![4, 6, 8, 12, 14].includes(a.starPoints as number)) issues.push(`${label}: lens-effects.starPoints must be 4/6/8/12/14`);
+      range('starAngle', -180, 180);
+      range('mistStrength', 0, 100);
+      range('mistSize', 0, 100);
+      range('prismAmount', 0, 100);
+      if (!Number.isInteger(a.prismCopies) || (a.prismCopies as number) < 1 || (a.prismCopies as number) > 8) issues.push(`${label}: lens-effects.prismCopies must be an integer in [1, 8]`);
+      range('prismOffset', 0, 50);
+      range('prismAngle', -180, 180);
+      if (a.prismBothWays !== undefined && typeof a.prismBothWays !== 'boolean') issues.push(`${label}: lens-effects.prismBothWays must be a boolean`);
+      range('prismBlur', 0, 100);
+      range('prismFringe', 0, 100);
+      range('bokehRadius', 0.5, 6);
+      range('bokehBrightness', 0, 100);
+      range('bokehRing', 0, 100);
+      if (!SHAPES.includes(a.bokehShape as string)) issues.push(`${label}: lens-effects.bokehShape must be one of ${SHAPES.join('/')}`);
+      break;
+    }
     case 'sharpen': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 100) {
         issues.push(`${label}: sharpen.amount must be in [0, 100]`);

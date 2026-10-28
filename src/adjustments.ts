@@ -12,6 +12,7 @@ import type { Adjustment } from './types.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApply8 } from './crt-shadows.js';
+import { applyLensEffect } from './lens-effects.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -724,11 +725,14 @@ function applyKernel(
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
-    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split') {
+    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split'
+    || adj.type === 'lens-effects') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
     if (adj.type === 'rgb-split') {
       rgbSplit(adjusted, W, H, adj.amount, adj.radial, adj.blur);
+    } else if (adj.type === 'lens-effects') {
+      applyLensEffect(adjusted, W, H, adj);
     } else if (adj.type === 'lens-correction') {
       lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
     } else if (adj.type === 'chromatic-aberration') {

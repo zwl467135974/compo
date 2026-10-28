@@ -89,6 +89,14 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'scanlines', label: '扫描线', defaults: () => ({ type: 'scanlines', spacing: 3, thickness: 1, opacity: 0.4 }) },
   { kind: 'tonal-contrast', label: '色调对比', defaults: () => ({ type: 'tonal-contrast', highlight: 20, mid: 10, shadow: 15 }) },
   { kind: 'rgb-split', label: 'RGB 色散', defaults: () => ({ type: 'rgb-split', amount: 12, radial: false, blur: 0 }) },
+  { kind: 'lens-effects', label: '镜头光效', defaults: () => ({
+    type: 'lens-effects', effect: 'anamorphic',
+    threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80,
+    starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15,
+    mistStrength: 50, mistSize: 30,
+    prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+  }) },
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
   { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
   { kind: 'lens-correction', label: '镜头校正', defaults: () => ({ type: 'lens-correction', distortion: 0 }) },
@@ -272,6 +280,94 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       });
       body.append(row);
       slider(body, '拖影（px）', 0, 100, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
+    } else if (adj.type === 'lens-effects') {
+      // Compositor's one-dialog model: pick the optic, its own sliders appear
+      const EFFECTS: Array<[typeof adj.effect, string]> = [
+        ['anamorphic', '变形宽银幕耀斑'], ['starburst', '星芒'], ['mist', '薄雾（黑柔）'],
+        ['prism', '棱镜'], ['bokeh', '焦外光斑'],
+      ];
+      const sel = document.createElement('select');
+      sel.className = 'dlg-row';
+      for (const [v, name] of EFFECTS) {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = name;
+        o.selected = v === adj.effect;
+        sel.append(o);
+      }
+      sel.addEventListener('change', () => {
+        adj.effect = sel.value as typeof adj.effect;
+        doc.recompose();
+        build();
+      });
+      const wrap = document.createElement('label');
+      wrap.className = 'dlg-row';
+      wrap.innerHTML = '<span>效果</span>';
+      wrap.append(sel);
+      body.append(wrap);
+      slider(body, '阈值（亮度，>95 看面积）', 50, 100, adj.threshold, 1, (v) => { adj.threshold = v; doc.recompose(); });
+      if (adj.effect === 'anamorphic') {
+        slider(body, '强度', 0, 100, adj.flareAmount, 1, (v) => { adj.flareAmount = v; doc.recompose(); });
+        slider(body, '长度（% 长边）', 1, 100, adj.flareLength, 1, (v) => { adj.flareLength = v; doc.recompose(); });
+        slider(body, '镀膜蓝移', 0, 100, adj.flareBlue, 1, (v) => { adj.flareBlue = v; doc.recompose(); });
+      } else if (adj.effect === 'starburst') {
+        slider(body, '强度', 0, 100, adj.starAmount, 1, (v) => { adj.starAmount = v; doc.recompose(); });
+        slider(body, '长度（% 长边）', 2, 40, adj.starLength, 1, (v) => { adj.starLength = v; doc.recompose(); });
+        const pts = document.createElement('select');
+        for (const n of [4, 6, 8, 12, 14]) {
+          const o = document.createElement('option');
+          o.value = String(n);
+          o.textContent = `${n} 芒`;
+          o.selected = n === adj.starPoints;
+          pts.append(o);
+        }
+        pts.addEventListener('change', () => { adj.starPoints = Number(pts.value); doc.recompose(); });
+        const pw = document.createElement('label');
+        pw.className = 'dlg-row';
+        pw.innerHTML = '<span>芒数</span>';
+        pw.append(pts);
+        body.append(pw);
+        slider(body, '角度（°）', -180, 180, adj.starAngle, 1, (v) => { adj.starAngle = v; doc.recompose(); });
+      } else if (adj.effect === 'mist') {
+        slider(body, '强度', 0, 100, adj.mistStrength, 1, (v) => { adj.mistStrength = v; doc.recompose(); });
+        slider(body, '范围', 0, 100, adj.mistSize, 1, (v) => { adj.mistSize = v; doc.recompose(); });
+      } else if (adj.effect === 'prism') {
+        slider(body, '强度', 0, 100, adj.prismAmount, 1, (v) => { adj.prismAmount = v; doc.recompose(); });
+        slider(body, '重影数', 1, 8, adj.prismCopies, 1, (v) => { adj.prismCopies = Math.round(v); doc.recompose(); });
+        slider(body, '步距（% 长边）', 0, 50, adj.prismOffset, 1, (v) => { adj.prismOffset = v; doc.recompose(); });
+        slider(body, '方向（°，逆时针）', -180, 180, adj.prismAngle, 1, (v) => { adj.prismAngle = v; doc.recompose(); });
+        const bw = document.createElement('label');
+        bw.className = 'dlg-row';
+        bw.innerHTML = `<span>双向重影</span><input type="checkbox" ${adj.prismBothWays ? 'checked' : ''}>`;
+        (bw.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
+          adj.prismBothWays = (e.target as HTMLInputElement).checked;
+          doc.recompose();
+        });
+        body.append(bw);
+        slider(body, '柔化', 0, 100, adj.prismBlur, 1, (v) => { adj.prismBlur = v; doc.recompose(); });
+        slider(body, '色散边缘', 0, 100, adj.prismFringe, 1, (v) => { adj.prismFringe = v; doc.recompose(); });
+      } else {
+        slider(body, '光斑半径（% 长边）', 0.5, 6, adj.bokehRadius, 0.1, (v) => { adj.bokehRadius = v; doc.recompose(); });
+        slider(body, '光斑亮度', 0, 100, adj.bokehBrightness, 1, (v) => { adj.bokehBrightness = v; doc.recompose(); });
+        slider(body, '边缘聚光', 0, 100, adj.bokehRing, 1, (v) => { adj.bokehRing = v; doc.recompose(); });
+        const SHAPES: Array<[typeof adj.bokehShape, string]> = [
+          ['round', '圆形（全开）'], ['hexagon', '六边形（光圈叶）'], ['oval', '长椭圆（变形）'], ['cats-eye', '猫眼（暗角夹持）'],
+        ];
+        const shape = document.createElement('select');
+        for (const [v, name] of SHAPES) {
+          const o = document.createElement('option');
+          o.value = v;
+          o.textContent = name;
+          o.selected = v === adj.bokehShape;
+          shape.append(o);
+        }
+        shape.addEventListener('change', () => { adj.bokehShape = shape.value as typeof adj.bokehShape; doc.recompose(); });
+        const sw = document.createElement('label');
+        sw.className = 'dlg-row';
+        sw.innerHTML = '<span>光圈形状</span>';
+        sw.append(shape);
+        body.append(sw);
+      }
     } else if (adj.type === 'add-noise') {
       slider(body, '数量', 0.1, 400, adj.amount, 0.1, (v) => { adj.amount = v; doc.recompose(); });
       const mono = document.createElement('label');

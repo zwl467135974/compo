@@ -345,3 +345,29 @@ MiB** 自包含安装包（u2netp、相机打样表打进包内）。剩余未�
 - 单测 +6：编解码 round-trip（奇尺寸/透排/延时/循环）、median-cut 容差、
 - 夹具解码（球位置/透排/不均延时）、loader v7 校验、ops 导入+编辑+剥离、
 - renderProjectGif 逐帧走查。夹具 demo/bounce.gif 入库（824B）。
+
+## Round 59 — borrowing from Compositor 1.5.7: Lens Effects CPU cut (27/27)
+
+- **lens-effects adjustment layer**: five optics in one type — anamorphic
+  flare / starburst / mist / prism / bokeh — each made from the picture's
+  own light in linear light. src/lens-effects.ts is a pure-CPU float-plane
+  port of the LensEffects.swift optics (the runs-for-everyone floor rules
+  out CoreImage/Metal): squeeze streak → anisotropic separable gaussian,
+  big σ via downsampled proxies, O(n) monotonic-deque morphology, the
+  >0.95 threshold path measuring a light's size and solidity against the
+  picture's own peak, aperture discs (round/hexagon/oval/cat's eye +
+  rim) convolved on a radius-scaled proxy.
+- **The dialog is Compositor's one-dialog model**: an effect dropdown,
+  each optic's own sliders (threshold always); bokeh gains a shape
+  select, prism a both-ways toggle.
+- Card retouch-lens-effects (27th): dark scene + a 12px lamp → anamorphic
+  blue-coated streak (B 29>R 22, off-row clean) → starburst discriminates
+  (167 vs 75) → bokeh disc holds (320 vs 72) → effect selection survives
+  the dialog close. 27/27.
+- Unit +7: each effect's optics asserted numerically + loader gates +
+  applyAdjustment dispatch (131 tests).
+
+Lesson: **effect sizes are proportions of the longer side** — on a small
+canvas a lamp must keep its real proportion (12px of 400; a 40px \u201clamp\u201d is a
+softbox and every streak smears), and starburst's default angle is 15° —
+zero the angle or probe along the 15° axis.

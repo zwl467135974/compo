@@ -1825,3 +1825,38 @@ verified by decoding the bytes with the browser's NATIVE ImageDecoder
 encoder). 26/26. Unit +6 (codec round-trip on odd sizes, median-cut
 tolerance, fixture decode, loader v7 gates, ops, renderProjectGif walk).
 Fixture demo/bounce.gif committed (824 B).
+
+## Round 59 — borrowing from Compositor 1.5.7: Lens Effects, the CPU cut (2026-10-28)
+
+The reference's flagship — Filter › Lens Effects — is a deep CoreImage/
+Metal graph; our floor is CPU-only, so src/lens-effects.ts is a fresh
+float-plane port of the OPTICS (the executable spec stays LensEffects.swift:
+same constants, same structure). One adjustment type, `lens-effects`, one
+settings struct, `effect` picks the optic — anamorphic flare / starburst /
+mist / prism / bokeh — every effect made from the picture's own light in
+linear light: only real light sources flare, nothing is pasted on.
+
+Their CoreImage tricks map cleanly: the squeeze-scale streak collapses to
+an anisotropic separable gaussian (σx = along, σy = across); big sigmas
+blur through a downsampled proxy (a gaussian is a low-pass); rectangle
+morphology runs as O(n) monotonic deques; the >0.95 threshold path
+(how big and solid a light is, measured against the picture's own peak)
+is a direct CPU pass. Bokeh's aperture discs (round/hexagon/oval/cat's
+eye, rim-weighted) convolve on a radius-scaled proxy with a field-
+distance kernel squeeze for the cat's eye. The specular top-hat
+(compact) keeps anamorphic lines thin; the coating tint turns streaks
+blue along their length.
+
+Wiring: adjustment union + loader validation (every field's range), the
+neighborhood dispatch in applyKernel (adjustment-layer strength mixing
+free), editor dropdown 镜头光效 + Compositor's one-dialog model (pick the
+optic, its own sliders appear; shape select for bokeh, both-ways toggle
+for prism). Deep documents ride the existing probe path like rgb-split.
+
+Card retouch-lens-effects (27th): dark scene + a 12px lamp drawn with the
+shape tools, then the real dialog — anamorphic probes a blue-coated
+horizontal streak with the off-row clean, starburst discriminates on-ray
+167 vs between 75 (4 spikes, zero angle), bokeh's disc holds inside vs
+outside, and the effect selection survives dialog close. 27/27. Unit +7
+(each effect's optics asserted numerically, loader gates, and the
+applyAdjustment dispatch).
