@@ -1371,3 +1371,32 @@ Kids 树，修掉 Kids 引用缺空格 bug）。依赖 pdfjs-dist 6.4（包体 +
 墨水逐通道对上。25/25。单测 +1（多页写→读 + DPI 钳制；像素级渲染在浏
 览器卡断言——napi canvas 在 pdfjs render 内原生段错误，纯测试环境问题，
 已记录）。
+
+## 第 58 轮 — 借鉴 Compositor 1.5.6：GIF 图层（lean 版）(2026-10-28)
+
+格式 v7：图像图层可携带 `animation {frames[], loopCount}`——每帧都
+是 images/ 下的全画布 PNG（解码器在导入时把 GIF 增量合成好），
+`imageFile` 镜像 frames[0].file：普通渲染确定性停在帧 0，旧读取器显
+示静帧。合成器新增 `animationFrame` 选帧钩子——编辑器 live 渲染与
+GIF 导出传入，compose() 永不传。
+
+编解码器手写双目标（src/gif.ts，零依赖——Compositor 依赖的
+ImageIO/CoreGraphics 我们没有）：解码覆盖变宽 LZW、隔行四趟、局部
+色表、透排、处置 0-3 合成与 NETSCAPE 循环；编码做 median-cut 量化
+（颜色放得下时精确调色板）、5-bit 最近色缓存、全帧描述符+处置 2、
+逐帧延时与循环扩展。互操作验证抓到真 bug：NETSCAPE 应用块缺 11 字
+节长度前缀——自家解码器同构地错，自 round-trip 全过而 Chromium 拒
+收。修复后浏览器能解我们的 GIF，我们也能解 Windows 自带的 200 帧
+系统动画。编辑器：时间轴条（一个时钟按各自时刻表驱动所有动画图层
+的播放/暂停、缩略图点帧、逐帧延时、复制/删帧——全部可撤销），
+GIF 导出与 `compo render -o out.gif` 共用引擎编码器。ops：
+`addLayer.imageSource=.gif` 一发导入；`setLayerAnimation` 是整块
+编辑原语（重定时/删帧/复制=数组编辑）；updateLayer 拒收 animation
+补丁，守住 imageFile 镜像不变量。
+
+任务卡 design-gif-timeline（第 26 张）：冷启动导入 4 帧弹跳球，画布
+按 GIF 建尺寸，v7+延时+循环断言，点帧球移动，重定时 500ms，复制/
+删帧，播放推进，导出字节用浏览器原生 ImageDecoder 回读验证（帧数/
+延时/逐帧球位置——Chromium 与我们编码器一致）。26/26。单测 +6
+（奇尺寸 round-trip、median-cut 容差、夹具解码、loader v7 门、ops、
+renderProjectGif 走查）。夹具 demo/bounce.gif 入库（824B）。

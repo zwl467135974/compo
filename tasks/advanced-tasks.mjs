@@ -1373,5 +1373,110 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `每页一层 ✓（${n0}→${layers.length}）300dpi 适配（${Math.round(p2.t.width)}px）✓ 顶层蓝页墨水 ✓`;
       },
     },
+    {
+      id: 'design-gif-timeline',
+      industry: '动效',
+      brief: 'GIF 图层（v7，lean 移植 Compositor 1.5.6）：导入 4 帧动画 → 时间轴出现 → 点帧走画布 → 重定时 → 复制/删帧 → 播放 → 导出 GIF（闭环）',
+      file: null,
+      async run() {
+        // 冷启动：devfile 喂真导入路径，nav() 自己会点欢迎页的「打开图片」，
+        // 文档按首帧 120×90 建尺寸（GIF 1:1 落位）
+        await nav(`${PAGE}?devfile=${encodeURIComponent('demo/bounce.gif')}`);
+        await waitFor(`window.__compo.doc.layers.some(l => l.animation?.frames.length === 4)`, 30000, 'GIF 导入为动画图层');
+        await sleep(900);
+        const doc0 = await ev(`(() => {
+          const C = window.__compo;
+          const l = C.doc.layers.find(x => x.animation);
+          return { canvas: C.doc.manifest.canvas, version: C.doc.manifest.version,
+                   frames: l.animation.frames.map(f => f.delayMs), loop: l.animation.loopCount,
+                   thumbs: document.querySelectorAll('#tl-frames .tl-frame').length,
+                   timelineShown: !document.getElementById('timeline').hidden,
+                   loopText: document.getElementById('tl-loop').textContent };
+        })()`);
+        if (doc0.canvas.width !== 120 || doc0.canvas.height !== 90) throw new Error(`画布没按 GIF 建尺寸（${doc0.canvas.width}×${doc0.canvas.height}）`);
+        if (doc0.version !== 7) throw new Error(`版本应为 7（${doc0.version}）`);
+        if (JSON.stringify(doc0.frames) !== '[100,200,150,100]') throw new Error(`帧延时不对（${JSON.stringify(doc0.frames)}）`);
+        if (doc0.loop !== 0 || !doc0.loopText.includes('无限')) throw new Error(`循环语义不对（${doc0.loop}/${doc0.loopText}）`);
+        if (!doc0.timelineShown || doc0.thumbs !== 4) throw new Error(`时间轴不对（shown=${doc0.timelineShown}, thumbs=${doc0.thumbs}）`);
+        const ballAt = (x, y) => ev(`(() => {
+          const d = window.__compo.doc.composite.getContext('2d').getImageData(${x}, ${y}, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        const isBall = (p) => p[0] > 200 && p[1] > 180 && p[2] < 120;
+        const f0a = await ballAt(16, 45);
+        if (!isBall(f0a)) throw new Error(`静止帧球不在 x=16（${JSON.stringify(f0a)}）`);
+        // 点第 4 帧缩略图 → 播放头走到 3，画布球移动
+        await ui.el('#tl-frames .tl-frame:nth-child(4)');
+        await sleep(350);
+        const f3 = await ballAt(70, 45);
+        const gone = await ballAt(16, 45);
+        if (!isBall(f3)) throw new Error(`点帧后球没到 x=70（${JSON.stringify(f3)}）`);
+        if (isBall(gone)) throw new Error('x=16 的旧球还在（播放头没换帧）');
+        // 重定时：选第 2 帧（延时 200ms）→ 0.5s
+        await ui.el('#tl-frames .tl-frame:nth-child(2)');
+        await sleep(250);
+        await ev(`(() => {
+          const inp = document.getElementById('tl-delay');
+          inp.value = '0.5';
+          inp.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(500);
+        const delays1 = await ev(`window.__compo.doc.layers.find(l => l.animation).animation.frames.map(f => f.delayMs)`);
+        if (JSON.stringify(delays1) !== '[100,500,150,100]') throw new Error(`重定时没生效（${JSON.stringify(delays1)}）`);
+        // 复制帧（当前播放头 1 → 插到 2，变 5 帧）→ 删帧（回到 4）
+        await ui.el('#tl-dup');
+        await sleep(500);
+        const n5 = await ev(`document.querySelectorAll('#tl-frames .tl-frame').length`);
+        if (n5 !== 5) throw new Error(`复制帧后应有 5 帧（${n5}）`);
+        await ui.el('#tl-del');
+        await sleep(500);
+        const afterDel = await ev(`(() => ({
+          thumbs: document.querySelectorAll('#tl-frames .tl-frame').length,
+          delays: window.__compo.doc.layers.find(l => l.animation).animation.frames.map(f => f.delayMs),
+        }))()`);
+        if (afterDel.thumbs !== 4) throw new Error(`删帧后应剩 4 帧（${afterDel.thumbs}）`);
+        if (JSON.stringify(afterDel.delays) !== '[100,500,150,100]') throw new Error(`删错帧（${JSON.stringify(afterDel.delays)}）`);
+        // 播放：动画时钟驱动 animFrames 离开 0
+        await ui.el('#tl-play');
+        await waitFor(`[...window.__compo.doc.animFrames.values()].some(v => v !== 0)`, 3000, '播放推进帧');
+        await ui.el('#tl-play'); // 暂停
+        await sleep(150);
+        // 导出 GIF → dev 钩子拿到字节 → 页面内用同一个解码器回读
+        await ui.el('#btn-export');
+        await ev(`(() => {
+          const sel = document.getElementById('exp-format');
+          sel.value = 'gif';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(300);
+        await ui.dialogButton('ok');
+        await waitFor(`window.__lastExport && window.__lastExport.name.endsWith('.gif')`, 20000, 'GIF 导出完成');
+        // 浏览器原生 ImageDecoder 回读 —— 同时证明 Chromium 与我们编码器一致
+        const decoded = await ev(`(async () => {
+          const b64 = window.__lastExport.dataUrl.slice(window.__lastExport.dataUrl.indexOf(',') + 1);
+          const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+          const dec = new ImageDecoder({ data: bin, type: 'image/gif' });
+          await dec.tracks.ready;
+          const n = dec.tracks.selectedTrack.frameCount;
+          const frames = [];
+          for (let i = 0; i < n; i++) frames.push(await dec.decode({ frameIndex: i }));
+          const cv = document.createElement('canvas');
+          const px = async (f, x, y) => {
+            const fr = frames[f].image;
+            cv.width = fr.displayWidth; cv.height = fr.displayHeight;
+            cv.getContext('2d').drawImage(fr, 0, 0);
+            const d = cv.getContext('2d').getImageData(x, y, 1, 1).data;
+            return [d[0], d[1], d[2]];
+          };
+          return { frames: n,
+                   delays: frames.map(fr => Math.round((fr.image.duration ?? 0) / 1000)),
+                   ball0: await px(0, 16, 45), ball3: await px(3, 70, 45) };
+        })()`);
+        if (decoded.frames !== 4) throw new Error(`导出帧数不对（${JSON.stringify(decoded)}）`);
+        if (JSON.stringify(decoded.delays) !== '[100,500,150,100]') throw new Error(`导出延时没保持（${JSON.stringify(decoded.delays)}）`);
+        if (!isBall(decoded.ball0) || !isBall(decoded.ball3)) throw new Error(`导出的球位置不对（${JSON.stringify(decoded.ball0)} / ${JSON.stringify(decoded.ball3)}）`);
+        return `导入 4 帧 ✓ v7+延时+循环 ✓ 点帧走画布 ✓ 重定时（500ms）✓ 复制/删帧 ✓ 播放推进 ✓ 导出闭环（4 帧、球位置逐帧正确）✓`;
+      },
+    },
   ];
 }

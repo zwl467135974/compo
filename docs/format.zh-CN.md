@@ -2,7 +2,7 @@
 
 [English](format.md) | 中文
 
-版本 1–6。v6 新增图案叠加的 `blend`；v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
+版本 1–7。v7 新增帧动画（GIF 时间轴）；v6 新增图案叠加的 `blend`；v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
 v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）——全部为
 可选字段。v1 文档仍然
 可读，旧读取器对新版本大声拒绝。
@@ -296,6 +296,47 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 深文档上提供三者。`compo probe --deep` / MCP `compo_probe { deep: true }`
 直读 float 合成——0..1、HDR 可超 1、五位小数。
 
+### 版本 7 —— 帧动画（GIF 时间轴）
+
+图像图层可携带 `animation` —— 一条帧时间轴。每一帧都是 `images/` 下的
+全画布 PNG（GIF 解码器在导入时把增量合成好，帧与帧独立），且图层的
+`imageFile` 镜像 `frames[0].file`：不支持动画的读取器渲染静止首帧，
+普通渲染（CLI、probe、MCP）确定性地停在帧 0。
+
+```json
+{
+  "id": "bounce", "kind": "image", "imageFile": "images/bounce.f0.png",
+  "animation": {
+    "frames": [
+      { "file": "images/bounce.f0.png", "delayMs": 100 },
+      { "file": "images/bounce.f1.png", "delayMs": 200 }
+    ],
+    "loopCount": 0
+  }
+}
+```
+
+- **校验。** 动画要求 `version: 7`；frames 有 1..1024 项，每项是
+  `images/*.png` 路径加 [20, 655350] 的整数 `delayMs`（GIF 以厘秒存
+  延时）；`loopCount` 为 0（无限循环，NETSCAPE 语义）.. 65535；
+  `imageFile` 必须等于 `frames[0].file`。帧文件可重复（复制帧共用
+  一张 PNG）。
+- **导入。** `addLayer { imageSource: "….gif" }` 解码 GIF（手写双目标
+  编解码器——LZW、隔行、局部色表、透明、处置 0-3、NETSCAPE 循环），
+  把每帧写成 `images/<id>.f<k>.png` 并设置动画块；单帧 GIF 按普通
+  图层导入。超过 1024 帧或约 1 GiB 帧像素时导入拒绝。
+- **Op 面。** `{ op: "setLayerAnimation", id, animation | null }` 是编辑
+  原语——整块替换，重定时/删帧/复制都是调用方算好的数组编辑；该 op
+  重新同步 `imageFile` 到新的首帧并把 manifest 升到 v7。`updateLayer`
+  的 patch 永不触碰 `animation`（镜像不变量只属于专用 op）。
+- **编辑器。** 时间轴条显示当前动画图层：播放/暂停（一个时钟按各自
+  时刻表驱动所有动画图层）、逐帧延时、复制帧/删帧。导出 → GIF 以
+  最上层可见动画图层为时间轴（其余动画图层停在各自播放头）；编码器
+  与 `compo render -o out.gif` 共享（median-cut 调色板、逐帧延时、
+  保留循环）。
+- **播放不进 manifest。** 编辑器为每层维护瞬态播放头；渲染经合成器
+  钩子选帧。深色文档（v5 像素）转 8 位前拒绝 GIF 导出。
+
 ### CMYK（印刷）
 
 文档保持 RGB；印刷在导出或探针时经 ICC 输出 profile 发生——profile
@@ -350,8 +391,8 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 
 | op | 作用 |
 |----|------|
-| `addLayer { layer, imageSource? \| imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素 |
-| `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更） |
+| `addLayer { layer, imageSource? \| imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7） |
+| `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更） |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
 | `clearMask { id }` | 摘掉蒙版 |
@@ -360,6 +401,7 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `heal { id, region, mode?, seed? }` | 内容感知填充（烘焙进图层 PNG）——编辑器修复画笔的同一套引擎，可供 agent 驱动：`content-aware`（默认）用多尺度 PatchMatch 从周围纹理重建空洞，`texture` 从空洞自身边缘平滑填充，`proximity` 拷贝环匹配最佳的邻近图块。区域周围没有任何不透明像素时抛错（那种场景该用擦除而不是修复） |
 | `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
 | `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
+| `setLayerAnimation { id, animation \| null }` | v7 GIF 时间轴整块替换（重定时/删帧/复制都是数组编辑）；重新同步 `imageFile` 到新首帧，`null` 剥离时间轴 |
 
 `imageSource` / `source` 原样接受 16-bit PNG、EXR 与 Radiance `.hdr` 文件
 （写入前完整解码验证；项目自动升到版本 5）。`replaceImage` 的源改变容器

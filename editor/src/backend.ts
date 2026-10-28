@@ -132,6 +132,8 @@ function devBackend(): Backend {
     },
     defaultProjectsDir: async () => null,
     exportFile: (name, dataUrl) => {
+      // dev hook — the UI-suite's export cards read the bytes back
+      (window as unknown as { __lastExport?: { name: string; dataUrl: string } }).__lastExport = { name, dataUrl };
       const a = document.createElement('a');
       a.href = dataUrl;
       a.download = name;

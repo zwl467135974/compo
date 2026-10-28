@@ -18,6 +18,7 @@ import { parsePsdFlattened, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer } from '../../src/types.js';
+import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
 import { Keymap } from './keymap.js';
@@ -94,6 +95,7 @@ function renderChrome(): void {
   status.project.textContent = doc.dir ?? '';
   panel.render();
   viewport.draw();
+  refreshTimeline();
 }
 
 let lastKnownStat: { mtimeMs: number; size: number } | null = null;
@@ -1777,6 +1779,50 @@ async function importOne(name: string, bytes: Uint8Array | string, opts?: { guar
     for (let i = 0; i < pages.length; i++) {
       await addPngLayer(pages.length > 1 ? `${base} · 页 ${i + 1}` : base, pages[i].dataUrl);
     }
+  } else if (ext === 'gif') {
+    // animated import (v7): every frame composites to a full-canvas PNG —
+    // the layer carries the timeline, imageFile mirrors frame 0 (still view)
+    const bin = decodeImportBytes(bytes);
+    const { decodeGif, GifError } = await import('../../src/gif.js');
+    let g: ReturnType<typeof decodeGif>;
+    try {
+      g = decodeGif(bin, { maxFrames: LIMITS.animMaxFrames, maxTotalPixels: LIMITS.animMaxFramePixels });
+    } catch (e) {
+      if (e instanceof GifError) throw new Error(`${name}: GIF 导入失败（${e.message.replace(/^GIF: /, '')}）`);
+      throw e;
+    }
+    const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
+    const framesMeta: Array<{ file: string; delayMs: number }> = [];
+    const toFlush: Array<{ rel: string; rgba: Uint8ClampedArray; width: number; height: number }> = [];
+    for (let k = 0; k < g.frames.length; k++) {
+      const rel = `images/${id}.f${k}.png`;
+      toFlush.push({ rel, rgba: g.frames[k].rgba, width: g.width, height: g.height });
+      const cv = document.createElement('canvas');
+      cv.width = g.width;
+      cv.height = g.height;
+      cv.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(g.frames[k].rgba), g.width, g.height), 0, 0);
+      doc.assets.set(rel, await createImageBitmap(cv));
+      framesMeta.push({ file: rel, delayMs: Math.max(ANIM_DELAY_MS.min, g.frames[k].delayMs || 100) });
+    }
+    const animated = g.frames.length > 1;
+    const scale = opts?.grow ? 1 : Math.min(1, doc.manifest.canvas.width / g.width, doc.manifest.canvas.height / g.height);
+    const flush = doc.dir ? flushImportWrites(doc.dir, doc, toFlush) : null;
+    doc.withUndo(`导入 ${name}`, (m) => {
+      if (animated && m.version < 7) m.version = 7;
+      if (opts?.grow && (g.width > m.canvas.width || g.height > m.canvas.height)) {
+        m.canvas.width = Math.max(m.canvas.width, g.width);
+        m.canvas.height = Math.max(m.canvas.height, g.height);
+      }
+      m.layers.push({
+        id, name, kind: 'image', imageFile: framesMeta[0].file,
+        ...(animated ? { animation: { frames: framesMeta, loopCount: g.loopCount } } : {}),
+        transform: { x: 0, y: 0, width: Math.round(g.width * scale), height: Math.round(g.height * scale) },
+      });
+    });
+    doc.activeLayerId = id;
+    doc.recompose();
+    refreshTimeline();
+    if (flush) await flush;
   } else if (ext === 'svg') {
     const raster = await rasterizeSvg(typeof bytes === 'string' ? bytes : bytesToB64(bytes));
     if (!raster) throw new Error(`${name}: 不是有效的 SVG 文件`);
@@ -1861,6 +1907,201 @@ async function importFiles(): Promise<void> {
   // per-file isolation: one bad/unusable file must not abort the rest
   for (const file of files) await importPicked(file).catch(showError);
 }
+
+// ---------- 动画时间轴（v7 GIF 图层） ----------
+const tlEl = $('timeline');
+const tlPlayBtn = $('tl-play') as HTMLButtonElement;
+const tlFramesEl = $('tl-frames');
+const tlDelayInput = $('tl-delay') as HTMLInputElement;
+const tlDupBtn = $('tl-dup') as HTMLButtonElement;
+const tlDelBtn = $('tl-del') as HTMLButtonElement;
+const tlLoopEl = $('tl-loop');
+
+/** Which layer the strip shows: the active one when animated, else the
+ *  topmost visible animated layer (PS's frame panel follows the timeline). */
+function timelineLayer(): Layer | null {
+  const active = doc.layers.find((l) => l.id === doc.activeLayerId);
+  if (active?.animation) return active;
+  return [...doc.layers].reverse().find((l) => l.animation && l.visible !== false) ?? null;
+}
+
+let tlTimer: number | null = null;
+let tlClock = 0;
+let tlLast = 0;
+let tlSig = '';
+
+function playheadOf(layerId: string, len: number): number {
+  return Math.min(Math.max(doc.animFrames.get(layerId) ?? 0, 0), Math.max(0, len - 1));
+}
+
+function setPlayhead(layerId: string, k: number): void {
+  doc.animFrames.set(layerId, k);
+  doc.live.invalidateLayer(layerId);
+  doc.recompose();
+  viewport.draw();
+  refreshTimeline();
+}
+
+function stopPlay(): void {
+  if (tlTimer !== null) {
+    window.clearInterval(tlTimer);
+    tlTimer = null;
+  }
+  tlPlayBtn.textContent = '▶';
+}
+
+/** Rebuilds the strip when the timeline it shows actually changed (the
+ *  signature guard keeps per-tick playback refreshes cheap). */
+function refreshTimeline(): void {
+  const layer = timelineLayer();
+  if (!layer?.animation || !doc.manifest) {
+    if (tlTimer !== null) stopPlay(); // layer deleted / animation stripped
+    if (tlEl.hidden && tlSig === '') return;
+    tlSig = '';
+    tlEl.hidden = true;
+    return;
+  }
+  const anim = layer.animation;
+  const k = playheadOf(layer.id, anim.frames.length);
+  const sig = `${doc.activeLayerId}|${layer.id}|${anim.frames.length}|${k}|${anim.frames.map((f) => f.delayMs).join(',')}|${anim.loopCount}`;
+  if (sig === tlSig && !tlEl.hidden) return;
+  tlSig = sig;
+  tlEl.hidden = false;
+  tlFramesEl.innerHTML = '';
+  const TH_H = 36;
+  const tw = Math.max(24, Math.round(layer.transform?.width && layer.transform?.height
+    ? TH_H * (layer.transform.width / layer.transform.height) : 48));
+  anim.frames.forEach((f, i) => {
+    const cell = document.createElement('button');
+    cell.className = 'tl-frame' + (i === k ? ' active' : '');
+    cell.title = `第 ${i + 1} 帧 · ${(f.delayMs / 1000).toFixed(2)}s`;
+    const cv = document.createElement('canvas');
+    cv.width = tw;
+    cv.height = TH_H;
+    const cctx = cv.getContext('2d')!;
+    const bmp = doc.assets.get(f.file);
+    if (bmp) {
+      const s = Math.min(tw / bmp.width, TH_H / bmp.height);
+      const dw = bmp.width * s;
+      const dh = bmp.height * s;
+      cctx.drawImage(bmp as CanvasImageSource, (tw - dw) / 2, (TH_H - dh) / 2, dw, dh);
+    }
+    const badge = document.createElement('span');
+    badge.textContent = String(i + 1);
+    cell.append(cv, badge);
+    cell.addEventListener('click', () => {
+      if (doc.activeLayerId !== layer.id) {
+        doc.activeLayerId = layer.id;
+        renderChrome();
+      }
+      setPlayhead(layer.id, i);
+    });
+    tlFramesEl.append(cell);
+  });
+  tlDelayInput.value = (anim.frames[k].delayMs / 1000).toFixed(2);
+  tlLoopEl.textContent = anim.loopCount === 0 ? '循环：无限' : `循环：${anim.loopCount} 次`;
+}
+
+/** The play clock advances every animated layer on its own schedule — all
+ *  timelines share one clock so multi-GIF documents stay in sync. */
+function tickPlay(): void {
+  const now = performance.now();
+  tlClock += now - tlLast;
+  tlLast = now;
+  let changed = false;
+  for (const layer of doc.layers) {
+    if (!layer.animation || layer.visible === false) continue;
+    const total = layer.animation.frames.reduce((a, f) => a + f.delayMs, 0) || 1;
+    let t = tlClock % total;
+    let k = 0;
+    for (; k < layer.animation.frames.length - 1; k++) {
+      t -= layer.animation.frames[k].delayMs;
+      if (t < 0) break;
+    }
+    if ((doc.animFrames.get(layer.id) ?? 0) !== k) {
+      doc.animFrames.set(layer.id, k);
+      doc.live.invalidateLayer(layer.id);
+      changed = true;
+    }
+  }
+  if (changed) {
+    doc.recompose();
+    viewport.draw();
+    refreshTimeline();
+  }
+}
+
+tlPlayBtn.addEventListener('click', () => {
+  if (tlTimer !== null) {
+    stopPlay();
+    return;
+  }
+  tlClock = 0;
+  tlLast = performance.now();
+  tlTimer = window.setInterval(tickPlay, 40);
+  tlPlayBtn.textContent = '⏸';
+});
+
+tlDelayInput.addEventListener('change', () => {
+  const layer = timelineLayer();
+  if (!layer?.animation) return;
+  const k = playheadOf(layer.id, layer.animation.frames.length);
+  const sec = Math.min(655, Math.max(0.02, Number(tlDelayInput.value) || 0.1));
+  const ms = Math.round(sec * 1000);
+  if (ms === layer.animation.frames[k].delayMs) return;
+  doc.withUndo('调整帧延时', (m) => {
+    const l = m.layers.find((x) => x.id === layer.id);
+    if (l?.animation) l.animation.frames[k].delayMs = ms;
+  });
+  refreshTimeline();
+});
+
+tlDupBtn.addEventListener('click', () => {
+  void (async () => {
+    const layer = timelineLayer();
+    if (!layer?.animation || !doc.dir) return;
+    const k = playheadOf(layer.id, layer.animation.frames.length);
+    const f = layer.animation.frames[k];
+    const bmp = doc.assets.get(f.file);
+    if (!bmp) {
+      showToast('帧图片还在解码，稍后再试');
+      return;
+    }
+    const cv = document.createElement('canvas');
+    cv.width = bmp.width;
+    cv.height = bmp.height;
+    cv.getContext('2d')!.drawImage(bmp as CanvasImageSource, 0, 0);
+    const dataUrl = cv.toDataURL('image/png');
+    const uid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-f`).slice(0, 8);
+    const newRel = `images/${layer.id}.${uid}.png`;
+    await backend.writeImage(doc.dir, newRel, dataUrl);
+    doc.dataUrls.set(newRel, dataUrl);
+    doc.assets.set(newRel, bmp); // same pixels: one bitmap serves both entries
+    const dupMs = f.delayMs;
+    doc.withUndo('复制帧', (m) => {
+      const l = m.layers.find((x) => x.id === layer.id);
+      if (l?.animation) l.animation.frames.splice(k + 1, 0, { file: newRel, delayMs: dupMs });
+    });
+    setPlayhead(layer.id, k + 1);
+  })().catch(showError);
+});
+
+tlDelBtn.addEventListener('click', () => {
+  const layer = timelineLayer();
+  if (!layer?.animation) return;
+  if (layer.animation.frames.length <= 1) {
+    showToast('至少保留一帧');
+    return;
+  }
+  const k = playheadOf(layer.id, layer.animation.frames.length);
+  doc.withUndo('删除帧', (m) => {
+    const l = m.layers.find((x) => x.id === layer.id);
+    if (!l?.animation) return;
+    l.animation.frames.splice(k, 1);
+    if (k === 0) l.imageFile = l.animation.frames[0].file;
+  });
+  setPlayhead(layer.id, Math.min(k, layer.animation.frames.length - 2));
+});
 
 /** PS-style 文件→打开 for images/PSD: works with no project open. Sizes an
  *  untitled project from the first file (PSD header peek / bitmap decode),
@@ -1976,9 +2217,10 @@ async function openExportDialog(): Promise<void> {
   const box = document.createElement('div');
   box.className = 'dialog';
   const deepDoc = doc.deepAssets.size > 0;
+  const hasAnim = doc.layers.some((l) => l.animation);
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="psd">PSD（分层交付）</option><option value="channel-pack">Channel Pack（RGBA 打包）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option>${hasAnim ? '<option value="gif">GIF（动画）</option>' : ''}<option value="psd">PSD（分层交付）</option><option value="channel-pack">Channel Pack（RGBA 打包）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-cmyk-row" style="display:none"><span>配置文件</span><select id="exp-cmyk-profile"><option value="">（加载中…）</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
@@ -2077,6 +2319,13 @@ async function openExportDialog(): Promise<void> {
         sizeOut.textContent = `约 ${(pendingCmyk.bytes.length / 1024).toFixed(0)} KB`;
       });
       return '';
+    }
+    if (format.value === 'gif') {
+      const tl = timelineLayer();
+      sizeOut.textContent = tl?.animation
+        ? `${tl.animation.frames.length} 帧 · ${doc.manifest!.canvas.width}×${doc.manifest!.canvas.height}`
+        : '';
+      return current;
     }
     if (format.value === 'pdf') {
       const cv = doc.composite!;
@@ -2207,6 +2456,49 @@ async function openExportDialog(): Promise<void> {
         const name = (doc.dir?.split(/[\/]/).pop() ?? 'export') + '-pack.png';
         void backend.exportFile(name, `data:image/png;base64,${btoa(bin)}`);
         showToast('已导出 Channel Pack');
+      })().catch(showError);
+      wrap.remove();
+      return;
+    }
+    if (format.value === 'gif') {
+      // animated delivery: the engine's writer over the live session assets
+      // (same path the CLI's render -o out.gif uses)
+      void (async () => {
+        const layer = timelineLayer() ?? doc.layers.find((l) => l.animation);
+        if (!layer?.animation) throw new Error('没有动画图层');
+        if (doc.deepAssets.size > 0) throw new Error('GIF 导出暂不支持深色文档（请先转为 8 位）');
+        stopPlay();
+        const m = doc.manifest!;
+        const { TreeRenderer } = await import('../../src/compose.js');
+        const { encodeGif } = await import('../../src/gif.js');
+        const picks = new Map(doc.animFrames);
+        const renderer = new TreeRenderer(m, doc.assets, {
+          createCanvas: (w: number, h: number) => {
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            return c;
+          },
+        } as never, { animationFrame: (l) => picks.get(l.id) ?? 0 });
+        const cv = document.createElement('canvas');
+        cv.width = m.canvas.width;
+        cv.height = m.canvas.height;
+        const ctx = cv.getContext('2d')!;
+        const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+        for (let k = 0; k < layer.animation.frames.length; k++) {
+          picks.set(layer.id, k);
+          for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+          ctx.clearRect(0, 0, cv.width, cv.height);
+          renderer.renderTo(ctx as never);
+          out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs: layer.animation.frames[k].delayMs });
+          await new Promise((r) => setTimeout(r, 0)); // keep the UI alive
+        }
+        const bytes = encodeGif(cv.width, cv.height, out, { loopCount: layer.animation.loopCount });
+        let s = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        const name = (doc.dir?.split(/[\\/]/).pop() ?? 'export') + '.gif';
+        void backend.exportFile(name, `data:image/gif;base64,${btoa(s)}`);
+        showToast(`已导出 GIF（${layer.animation.frames.length} 帧）`);
       })().catch(showError);
       wrap.remove();
       return;

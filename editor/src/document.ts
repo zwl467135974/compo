@@ -280,6 +280,9 @@ export class DocumentModel {
 
   /** Optional status-bar hook for non-fatal refusals (merge-down etc.) */
   onStatusHint: ((text: string) => void) | null = null;
+  /** animation playhead per layer id (v7 GIF timelines) — transient, never
+   *  in the manifest: plain renders stay on the still frame */
+  animFrames = new Map<string, number>();
 
   constructor(
     private readonly backend: Backend,
@@ -291,6 +294,7 @@ export class DocumentModel {
       painted: this.painted,
       deepAssets: this.deepAssets,
       deepBases: this.deepBases,
+      animFrames: this.animFrames,
     }));
     this.live.provideMasks(
       () => this.paintedMaskLayers,
@@ -315,6 +319,7 @@ export class DocumentModel {
     this.deepBases.clear();
     this.painted.clear();
     this.selectedIds.clear();
+    this.animFrames.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
       const container = await deepContainerOf(rel, () => dataUrlBytes(dataUrl));
       if (!container) continue; // 8-bit pixels stay on disk; ensureAssets() decodes the visible set
@@ -394,6 +399,8 @@ export class DocumentModel {
       if (depth > 64 || !l) return;
       if (this.painted.has(l.id) || this.paintedMasks.has(l.id)) return;
       if (l.kind === 'image' && l.imageFile) rels.add(l.imageFile);
+      // animation frames: playback and export pick any of them
+      if (l.kind === 'image' && l.animation) for (const f of l.animation.frames) rels.add(f.file);
       if (l.mask?.enabled) rels.add(l.mask.file);
       const pattern = l.effects?.patternOverlay;
       if (pattern && pattern.enabled !== false && pattern.patternFile) rels.add(pattern.patternFile);

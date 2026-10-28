@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, extname, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { LIMITS, RAW_EXTS, HEIF_EXTS } from './types.js';
+import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest } from './types.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
@@ -83,7 +83,8 @@ export type Op =
        *  warped shape's whole-pixel bounds. Layer rotation must be 0. */
       corners: Array<{ x: number; y: number }> }
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
-  | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec }; // swap pixels in place — id, transform, mask survive
+  | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec } // swap pixels in place — id, transform, mask survive
+  | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
 
 export interface ApplyReport {
   root: string;
@@ -150,6 +151,43 @@ async function importExternal(root: string, name: string, source: string): Promi
  *  at 8 bits silently. */
 function bumpDeep(m: Manifest): void {
   if (m.version < 5) m.version = 5;
+}
+
+function bumpAnim(m: Manifest): void {
+  if (m.version < 7) m.version = 7;
+}
+
+/** Decodes a GIF into per-frame full-canvas PNGs under `images/<id>.f<k>.png`
+ *  and returns the animation block. Single-frame GIFs come back without one —
+ *  a still image needs no timeline. */
+async function importGifFrames(
+  root: string,
+  id: string,
+  source: string,
+): Promise<{ rel: string; animation: Layer['animation'] | null; width: number; height: number }> {
+  const { decodeGif, GifError } = await import('./gif.js');
+  const { encodeRgbaPng } = await import('./channel-pack.js');
+  const bytes = new Uint8Array(readFileSync(resolve(source)));
+  let gif;
+  try {
+    gif = decodeGif(bytes, { maxFrames: LIMITS.animMaxFrames, maxTotalPixels: LIMITS.animMaxFramePixels });
+  } catch (e) {
+    if (e instanceof GifError) throw new Error(`GIF 导入失败：${e.message}`);
+    throw e;
+  }
+  mkdirSync(resolve(root, 'images'), { recursive: true });
+  const files: Array<{ file: string; delayMs: number }> = [];
+  for (let k = 0; k < gif.frames.length; k++) {
+    const rel = `images/${id}.f${k}.png`;
+    writeFileSync(resolve(root, rel), await encodeRgbaPng(gif.frames[k].rgba, gif.width, gif.height));
+    files.push({ file: rel, delayMs: Math.max(ANIM_DELAY_MS.min, gif.frames[k].delayMs || 100) });
+  }
+  return {
+    rel: files[0].file,
+    animation: gif.frames.length > 1 ? { frames: files, loopCount: gif.loopCount } : null,
+    width: gif.width,
+    height: gif.height,
+  };
 }
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -267,9 +305,18 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       }
       if (layer.kind === 'image') {
         if (op.imageSource) {
-          const staged = await importExternal(root, layer.id, op.imageSource);
-          layer.imageFile = staged.rel;
-          if (staged.deep) bumpDeep(m);
+          if (extname(op.imageSource).toLowerCase() === '.gif') {
+            const staged = await importGifFrames(root, layer.id, op.imageSource);
+            layer.imageFile = staged.rel;
+            if (staged.animation) {
+              layer.animation = staged.animation;
+              bumpAnim(m);
+            }
+          } else {
+            const staged = await importExternal(root, layer.id, op.imageSource);
+            layer.imageFile = staged.rel;
+            if (staged.deep) bumpDeep(m);
+          }
         }
         if (!layer.imageFile) {
           throw new Error('addLayer: image layers need imageFile or imageSource');
@@ -283,7 +330,38 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const i = findIndex(m, op.id);
       const patch = structuredClone(op.patch);
       delete (patch as Partial<Layer>).imageFile; // assets change via addLayer/setMask ops, not patches
+      delete (patch as Partial<Layer>).animation; // timelines change via setLayerAnimation (keeps the imageFile mirror)
       Object.assign(m.layers[i], patch);
+      break;
+    }
+    case 'setLayerAnimation': {
+      const i = findIndex(m, op.id);
+      const layer = m.layers[i];
+      if (layer.kind !== 'image' || layer.isGroup) {
+        throw new Error(`setLayerAnimation: "${op.id}" must be a plain image layer`);
+      }
+      if (op.animation === null) {
+        delete layer.animation; // imageFile keeps the last still frame
+        break;
+      }
+      const anim = op.animation;
+      if (!Array.isArray(anim.frames) || anim.frames.length < 1 || anim.frames.length > LIMITS.animMaxFrames) {
+        throw new Error(`setLayerAnimation: frames must hold 1..${LIMITS.animMaxFrames} entries`);
+      }
+      anim.frames.forEach((f, fi) => {
+        if (typeof f.file !== 'string' || !f.file.startsWith('images/') || /[\\/]/.test(f.file.slice(7)) || f.file.includes('..') || !f.file.endsWith('.png')) {
+          throw new Error(`setLayerAnimation: frames[${fi}].file must be an images/*.png project path (got ${String(f.file)})`);
+        }
+        if (!Number.isInteger(f.delayMs) || f.delayMs < ANIM_DELAY_MS.min || f.delayMs > ANIM_DELAY_MS.max) {
+          throw new Error(`setLayerAnimation: frames[${fi}].delayMs must be an integer in [${ANIM_DELAY_MS.min}, ${ANIM_DELAY_MS.max}]`);
+        }
+      });
+      if (!Number.isInteger(anim.loopCount) || anim.loopCount < 0 || anim.loopCount > 65535) {
+        throw new Error('setLayerAnimation: loopCount must be an integer in [0, 65535]');
+      }
+      layer.animation = structuredClone(anim);
+      layer.imageFile = anim.frames[0].file; // the still-frame mirror every plain render shows
+      bumpAnim(m);
       break;
     }
     case 'removeLayer': {

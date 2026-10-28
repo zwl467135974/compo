@@ -2,9 +2,10 @@
 
 [English](format.md) | [中文](format.zh-CN.md)
 
-Versions 1–5. v2 adds groups, clipping masks and layer effects; v3 adds folder
-masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images) —
-all optional
+Versions 1–7. v2 adds groups, clipping masks and layer effects; v3 adds folder
+masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
+v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
+timelines) — all optional
 fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
@@ -341,6 +342,53 @@ documents. `compo probe --deep` / MCP `compo_probe { deep: true }` read the
 float composite directly — 0..1 values with HDR above 1, five-decimal
 precision.
 
+### Version 7 — frame animation (GIF timelines)
+
+An image layer may carry `animation` — a frame timeline. Every frame is a
+full-canvas PNG in `images/` (the GIF decoder composites deltas at import, so
+frames are independent), and the layer's `imageFile` mirrors
+`frames[0].file`: a reader without animation support renders the still first
+frame, and plain renders (CLI, probe, MCP) stay deterministic at frame 0.
+
+```json
+{
+  "id": "bounce", "kind": "image", "imageFile": "images/bounce.f0.png",
+  "animation": {
+    "frames": [
+      { "file": "images/bounce.f0.png", "delayMs": 100 },
+      { "file": "images/bounce.f1.png", "delayMs": 200 }
+    ],
+    "loopCount": 0
+  }
+}
+```
+
+- **Validation.** Animation requires `version: 7`; frames hold 1..1024
+  entries, each an `images/*.png` path with an integer `delayMs` in
+  [20, 655350] (GIF stores centiseconds); `loopCount` is 0 (forever,
+  NETSCAPE semantics) .. 65535; `imageFile` must equal `frames[0].file`.
+  Frame files may repeat (duplicated frames share one PNG).
+- **Import.** `addLayer { imageSource: "…​.gif" }` decodes the GIF
+  (hand-rolled dual-target codec — LZW, interlace, local color tables,
+  transparency, disposal 0-3, NETSCAPE loop), writes every frame as
+  `images/<id>.f<k>.png` and sets the animation block; single-frame GIFs
+  import as plain layers. Import refuses beyond 1024 frames or ~1 GiB of
+  frame pixels.
+- **Op surface.** `{ op: "setLayerAnimation", id, animation | null }` is the
+  edit primitive — full-block replace, so retime / delete / duplicate are
+  array edits computed by the caller; the op re-syncs `imageFile` to the new
+  first frame and bumps the manifest to v7. `updateLayer` patches never
+  touch `animation` (the mirror invariant lives in the dedicated op).
+- **Editor.** The timeline strip shows the active animated layer: play/pause
+  (one clock drives every animated layer on its own schedule), per-frame
+  delay, duplicate/delete frame. Export → GIF animates the topmost visible
+  animated layer (other animated layers hold their playhead); the encoder is
+  shared with `compo render -o out.gif` (median-cut palette, per-frame
+  delays, loop kept).
+- **Playback is not in the manifest.** The editor keeps a transient playhead
+  per layer; renders pick frames through a compositor hook. Deep documents
+  (v5 pixels) refuse GIF export until converted to 8 bits.
+
 ### CMYK (print)
 
 Documents stay RGB; printing happens through an ICC output profile at export
@@ -402,8 +450,8 @@ and back on the way out (so paper shows as screen white in proofs).
 
 | op | what it does |
 |----|--------------|
-| `addLayer { layer, imageSource? \| imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project |
-| `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops) |
+| `addLayer { layer, imageSource? \| imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project. A `.gif` source decodes to frame PNGs + an `animation` block (v7) |
+| `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops; never `animation` — timelines change through setLayerAnimation) |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
 | `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten) |
 | `clearMask { id }` | drop the mask |
@@ -412,6 +460,7 @@ and back on the way out (so paper shows as screen white in proofs).
 | `heal { id, region, mode?, seed? }` | content-aware fill baked into the layer PNG — the editor spot-heal engines, agent-drivable: `content-aware` (default) rebuilds the hole from surrounding texture via multi-scale PatchMatch, `texture` smooth-fills from the hole's own edges, `proximity` copies the best-matching nearby patch. Throws when nothing opaque surrounds the region (an erase, not a heal, is the right move there) |
 | `importImage { as, source? \| fill? }` | stage pixels once under `images/<as>.<ext>` for many layers to share; re-import overwrites |
 | `replaceImage { id, source? \| fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
+| `setLayerAnimation { id, animation \| null }` | v7 GIF timeline as a full-block replace (retime / delete / duplicate are array edits); re-syncs `imageFile` to the new first frame, `null` strips the timeline |
 
 `imageSource` / `source` accept 16-bit PNGs, EXR and Radiance `.hdr` files
 verbatim (a full decode validates them before anything is written; the

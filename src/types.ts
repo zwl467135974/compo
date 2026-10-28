@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 6 as const; // v6: effects.patternOverlay.blend (v4 text, v5 deep pixels)
+export const FORMAT_VERSION = 7 as const; // v7: layer.animation (v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -26,7 +26,15 @@ export const LIMITS = {
   maxLayers: 10_000,
   manifestBytes: 4 * 1024 * 1024,
   maxCurvePoints: 32,
+  /** animation frames per layer (GIF import refuses beyond) */
+  animMaxFrames: 1024,
+  /** total pixels across one layer's animation frames (~1 GiB RGBA) */
+  animMaxFramePixels: 268_435_456,
 } as const;
+
+/** GIF stores delays in centiseconds; ours stay in ms with the same bounds
+ *  (Compositor's 0.02..655.35 s). */
+export const ANIM_DELAY_MS = { min: 20, max: 655_350 } as const;
 
 export type BlendMode =
   | 'normal'
@@ -375,6 +383,9 @@ export interface Layer {
   /** additive: shape-layer metadata — the pixels are a rasterization of this
    *  spec (geometry in LAYER-LOCAL px), re-rasterized on edit */
   shape?: LayerShape;
+  /** v7: frame animation (GIF timeline); requires version 7, image layers
+   *  only, imageFile === frames[0].file */
+  animation?: LayerAnimation;
 }
 
 /** Editable shape metadata (additive, any version — text-spec precedent). */
@@ -418,6 +429,17 @@ export interface PathAnchor {
   h2?: { x: number; y: number };
 }
 
+/** Frame animation on an image layer (v7, the GIF timeline). Every frame is
+ *  a full-canvas PNG in images/ — the decoder composites GIF deltas at
+ *  import, so frames are independent. `imageFile` mirrors frames[0].file
+ *  (loader-enforced): a reader without animation support renders the still
+ *  first frame, and CLI renders stay deterministic at frame 0. */
+export interface LayerAnimation {
+  frames: Array<{ file: string; delayMs: number }>;
+  /** 0 = loop forever (GIF NETSCAPE semantics), 1 = play once */
+  loopCount: number;
+}
+
 /** Alignment guide — optional additive field, session-editable. */
 export interface Guide {
   id: string;
@@ -431,7 +453,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

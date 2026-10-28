@@ -973,18 +973,19 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
     canvas: { width: 8, height: 8 },
     layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
   });
-  // v4 (live masks), v5 (deep pixels), v6 (pattern-overlay blend) validate; v7 is a future version — rejected
+  // v4 (live masks), v5 (deep pixels), v6 (pattern-overlay blend), v7 (animation) validate; v8 is a future version — rejected
   validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 6, canvas: { width: 8, height: 8 }, layers: [] });
-  let v7issues: string[] = [];
+  validateProject(root, { format: 'compo-project', version: 7, canvas: { width: 8, height: 8 }, layers: [] });
+  let v8issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 7, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 8, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
-    v7issues = e.issues;
+    v8issues = e.issues;
   }
-  assert.ok(v7issues.join('\n').includes('version must be 1..6'), 'v7 must be rejected loudly');
+  assert.ok(v8issues.join('\n').includes('version must be 1..7'), 'v8 must be rejected loudly');
   // a 16-bit PNG layer at v4 is deep data — v4 readers would silently drop to 8 bits
   const { encodePng16 } = await import('../src/png16.js');
   writeFileSync(join(root, 'images', 'deep16.png'), await encodePng16(new Uint16Array(16).fill(0xffff), 2, 2));
@@ -2697,6 +2698,187 @@ await test('png dpi: pHYs round-trips and leaves pixels untouched', async () => 
   assert.ok(px[0] === 0x33 && px[1] === 0x66 && px[2] === 0xaa && px[3] === 255, `corner px ${px[0]},${px[1]},${px[2]}`);
   const spot = (x: number, y: number) => (y * 8 + x) * 4;
   assert.ok(px[spot(2, 2)] === 255 && px[spot(2, 2) + 1] === 0, 'red mark intact');
+});
+
+await test('gif codec: encode→decode round-trip (exact palette, transparency, delays, loop)', async () => {
+  const { encodeGif, decodeGif, GifError } = await import('../src/gif.js');
+  const W = 37, H = 23; // odd sizes exercise sub-block packing
+  const mk = (fn: (x: number, y: number) => [number, number, number, number]): Uint8ClampedArray => {
+    const rgba = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [r, g, b, a] = fn(x, y);
+      const i = (y * W + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = a;
+    }
+    return rgba;
+  };
+  const frames = [
+    { rgba: mk((x, y) => ((x + y) % 2 ? [255, 0, 0, 255] : [0, 0, 255, 255])), delayMs: 100 },
+    { rgba: mk((x, y) => (x < 5 ? [0, 255, 0, 255] : [255, 255, 0, 255])), delayMs: 230 },
+    { rgba: mk((x, y) => (x > 30 && y > 18 ? [9, 9, 9, 0] : [30, 30, 30, 255])), delayMs: 50 },
+  ];
+  const back = decodeGif(encodeGif(W, H, frames, { loopCount: 0 }), { maxFrames: 1024, maxTotalPixels: 268435456 });
+  assert.equal(back.width, W);
+  assert.equal(back.height, H);
+  assert.equal(back.frames.length, 3);
+  assert.equal(back.loopCount, 0);
+  back.frames.forEach((f, i) => {
+    assert.equal(f.delayMs, frames[i].delayMs, `delay ${i}`);
+    for (let p = 0; p < W * H; p++) {
+      const a = frames[i].rgba, b = f.rgba, o = p * 4;
+      assert.equal(a[o + 3], b[o + 3], `alpha ${i}@${p}`);
+      if (a[o + 3] === 255) {
+        assert.ok(a[o] === b[o] && a[o + 1] === b[o + 1] && a[o + 2] === b[o + 2],
+          `color ${i}@${p}: ${a[o]},${a[o + 1]},${a[o + 2]} vs ${b[o]},${b[o + 1]},${b[o + 2]}`);
+      }
+    }
+  });
+  let threw = false;
+  try { decodeGif(new Uint8Array([1, 2, 3]), { maxFrames: 8, maxTotalPixels: 1000 }); } catch (e) { threw = e instanceof GifError; }
+  assert.ok(threw, 'junk input must throw GifError');
+});
+
+await test('gif codec: median-cut quantizes a gradient within tolerance', async () => {
+  const { encodeGif, decodeGif } = await import('../src/gif.js');
+  const W = 64, H = 48;
+  const frames = Array.from({ length: 6 }, (_, i) => ({
+    rgba: new Uint8ClampedArray(W * H * 4).map((_, p) =>
+      p % 4 === 0 ? Math.floor((p / 4 % W) * 255 / W) : p % 4 === 1 ? i * 40 : p % 4 === 2 ? 128 : 255),
+    delayMs: 40,
+  }));
+  const back = decodeGif(encodeGif(W, H, frames, { loopCount: 3 }), { maxFrames: 1024, maxTotalPixels: 268435456 });
+  assert.equal(back.frames.length, 6);
+  assert.equal(back.loopCount, 3);
+  let worst = 0, sum = 0;
+  for (let i = 0; i < 6; i++) for (let p = 0; p < W * H; p++) {
+    const o = p * 4;
+    const d = Math.abs(frames[i].rgba[o] - back.frames[i].rgba[o]) + Math.abs(frames[i].rgba[o + 1] - back.frames[i].rgba[o + 1]);
+    worst = Math.max(worst, d);
+    sum += d;
+  }
+  assert.ok(worst <= 16, `worst per-pixel channel delta ${worst} > 16`);
+  assert.ok(sum / (6 * W * H) <= 3, `mean delta ${(sum / (6 * W * H)).toFixed(2)} > 3`);
+});
+
+await test('gif decode: demo fixture (ball moves, frame 2 transparent, uneven delays)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { decodeGif } = await import('../src/gif.js');
+  const gif = decodeGif(new Uint8Array(readFileSync('demo/bounce.gif')), { maxFrames: 1024, maxTotalPixels: 268435456 });
+  assert.equal(gif.width, 120);
+  assert.equal(gif.height, 90);
+  assert.equal(gif.frames.length, 4);
+  assert.equal(gif.loopCount, 0);
+  assert.deepEqual(gif.frames.map((f) => f.delayMs), [100, 200, 150, 100]);
+  const px = (f: number, x: number, y: number): number[] => {
+    const i = (y * gif.width + x) * 4;
+    return [gif.frames[f].rgba[i], gif.frames[f].rgba[i + 1], gif.frames[f].rgba[i + 2], gif.frames[f].rgba[i + 3]];
+  };
+  const ball = px(0, 16, 45);
+  assert.ok(ball[0] > 200 && ball[1] > 180 && ball[2] < 120, `ball f0 at x=16: ${ball.join(',')}`);
+  const moved = px(3, 70, 45);
+  assert.ok(moved[0] > 200 && moved[1] > 180 && moved[2] < 120, `ball f3 at x=70: ${moved.join(',')}`);
+  assert.ok(px(0, 70, 45)[0] < 120, 'f0 at x=70 is background, not ball');
+  assert.equal(px(2, 8, 8)[3], 0, 'frame 2 transparent notch');
+});
+
+await test('gif loader: v7 animation validation (version gate, delays, imageFile mirror)', async () => {
+  const dir = join(root, 'gif-loader');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const frameFiles = ['images/a.f0.png', 'images/a.f1.png'];
+  for (const f of frameFiles) await solidPng(dir, f, 4, 4, [200, 40, 40, 255]);
+  const base = (version: number, animation: unknown, imageFile = 'images/a.f0.png'): Record<string, unknown> => ({
+    format: 'compo-project', version,
+    canvas: { width: 8, height: 8 },
+    layers: [{ id: 'a', kind: 'image', imageFile, animation }],
+  });
+  const expectIssue = (m: Record<string, unknown>, needle: string): void => {
+    let issues: string[] = [];
+    try {
+      validateProject(dir, m);
+    } catch (e) {
+      assert.ok(e instanceof CompoValidationError);
+      issues = e.issues;
+    }
+    assert.ok(issues.join('\n').includes(needle), `expected "${needle}", got: ${issues.join(' | ')}`);
+  };
+  expectIssue(base(6, { frames: [{ file: frameFiles[0], delayMs: 100 }, { file: frameFiles[1], delayMs: 100 }], loopCount: 0 }), 'requires version 7');
+  expectIssue(base(7, { frames: [], loopCount: 0 }), 'animation.frames');
+  expectIssue(base(7, { frames: [{ file: frameFiles[0], delayMs: 10 }], loopCount: 0 }), 'delayMs');
+  expectIssue(base(7, { frames: [{ file: frameFiles[0], delayMs: 100 }], loopCount: 0 }, 'images/other.png'), 'imageFile must equal');
+  validateProject(dir, base(7, { frames: [{ file: frameFiles[0], delayMs: 100 }], loopCount: 0 }));
+});
+
+await test('gif ops: addLayer imageSource=.gif imports v7 timeline; setLayerAnimation edits and clears', async () => {
+  const dir = join(root, 'gif-ops');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 6, canvas: { width: 240, height: 180 }, layers: [],
+  }));
+  await applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'g', kind: 'image', name: '弹跳' }, imageSource: 'demo/bounce.gif' } as never,
+  ]);
+  let p = loadProject(dir);
+  const l = p.manifest.layers[0] as Layer;
+  assert.equal(p.manifest.version, 7, 'version must bump to 7');
+  assert.equal(l.animation?.frames.length, 4);
+  assert.equal(l.imageFile, l.animation!.frames[0].file, 'imageFile mirrors frame 0');
+  assert.ok(l.animation!.frames.every((f) => existsSync(join(dir, f.file))), 'frame PNGs on disk');
+
+  // retime frame 1 → 500ms, delete frame 0 (imageFile re-mirrors)
+  const kept = l.animation!.frames[1].file;
+  await applyOps(dir, [
+    { op: 'setLayerAnimation', id: 'g', animation: {
+      frames: [
+        { file: kept, delayMs: 500 },
+        ...l.animation!.frames.slice(2).map((f) => ({ file: f.file, delayMs: f.delayMs })),
+      ],
+      loopCount: 3,
+    } } as never,
+  ]);
+  p = loadProject(dir);
+  const l2 = p.manifest.layers[0] as Layer;
+  assert.equal(l2.animation?.frames.length, 3);
+  assert.equal(l2.animation!.frames[0].delayMs, 500);
+  assert.equal(l2.animation!.loopCount, 3);
+  assert.equal(l2.imageFile, kept, 'imageFile re-mirrors after frame-0 delete');
+
+  let rejected = false;
+  try {
+    await applyOps(dir, [{ op: 'setLayerAnimation', id: 'g', animation: { frames: [{ file: 'images/escape.png', delayMs: 100 }], loopCount: 0 } } as never]);
+  } catch {
+    rejected = true;
+  }
+  assert.ok(rejected, 'path escape must be rejected');
+
+  await applyOps(dir, [{ op: 'setLayerAnimation', id: 'g', animation: null } as never]);
+  p = loadProject(dir);
+  assert.ok(!(p.manifest.layers[0] as Layer).animation, 'null strips the timeline');
+});
+
+await test('gif render: renderProjectGif walks frames (ball position per frame, delays kept)', async () => {
+  const { decodeGif } = await import('../src/gif.js');
+  const dir = join(root, 'gif-render');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 6, canvas: { width: 240, height: 180 }, layers: [],
+  }));
+  await applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'g', kind: 'image' }, imageSource: 'demo/bounce.gif' } as never,
+  ]);
+  const p = loadProject(dir);
+  const { renderProjectGif } = await import('../src/render.js');
+  const bytes = await renderProjectGif(p);
+  const back = decodeGif(new Uint8Array(bytes), { maxFrames: 1024, maxTotalPixels: 268435456 });
+  assert.equal(back.frames.length, 4);
+  assert.deepEqual(back.frames.map((f) => f.delayMs), [100, 200, 150, 100]);
+  // layer placed at 0,0 with natural size; ball at (16,45)/(70,45) inside it
+  const px = (f: number, x: number, y: number): number[] => {
+    const i = (y * back.width + x) * 4;
+    return [back.frames[f].rgba[i], back.frames[f].rgba[i + 1], back.frames[f].rgba[i + 2]];
+  };
+  assert.ok(px(0, 16, 45)[0] > 200, `f0 ball: ${px(0, 16, 45).join(',')}`);
+  assert.ok(px(3, 70, 45)[0] > 200, `f3 ball: ${px(3, 70, 45).join(',')}`);
+  assert.ok(px(0, 70, 45)[0] < 120, 'f0 x=70 is background');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

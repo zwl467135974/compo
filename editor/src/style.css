@@ -175,6 +175,31 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 }
 #st-project { max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 动画时间轴（v7 GIF 图层）— 画布与状态栏之间的一条 */
+#timeline {
+  display: flex; align-items: center; gap: 10px;
+  height: 56px; padding: 0 10px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+#timeline[hidden] { display: none; }
+#tl-play { width: 30px; height: 30px; font-size: 13px; }
+#tl-frames {
+  display: flex; gap: 4px; overflow-x: auto; flex: 1;
+  min-width: 0; align-items: center;
+}
+.tl-frame {
+  position: relative; flex: 0 0 auto; padding: 0; border: 1px solid var(--line);
+  background: var(--panel-2); border-radius: 3px; overflow: hidden; line-height: 0;
+}
+.tl-frame.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.tl-frame span {
+  position: absolute; left: 0; bottom: 0; line-height: 1;
+  font-size: 9px; padding: 1px 3px; color: #fff;
+  background: rgba(0, 0, 0, 0.55); border-radius: 0 2px 0 0;
+}
+.tl-tools { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.tl-tools input { width: 56px; }
+
 .panel-actions select {
   background: var(--panel-2); color: var(--text);
   border: 1px solid var(--line); border-radius: 3px; font: inherit; padding: 1px;

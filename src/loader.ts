@@ -7,7 +7,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { totalmem } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import {
-  BLEND_MODES, FORMAT_ID, FORMAT_VERSION, LIMITS,
+  ANIM_DELAY_MS, BLEND_MODES, FORMAT_ID, FORMAT_VERSION, LIMITS,
   type Adjustment, type Manifest,
 } from './types.js';
 
@@ -447,8 +447,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6) {
-    issues.push(`version must be 1..6 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7) {
+    issues.push(`version must be 1..7 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -526,6 +526,34 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         const pf = (layer.effects as { patternOverlay?: { patternFile?: unknown } } | undefined)?.patternOverlay?.patternFile;
         if (pf !== undefined) {
           checkSafeFile(root, pf, `${label} (${layer.id}) effects.patternOverlay.patternFile`, issues);
+        }
+        // v7 frame animation — files checked like imageFile, imageFile must
+        // mirror frames[0] (still-frame fallback for readers without support)
+        if (layer.animation !== undefined) {
+          const anim = layer.animation as { frames?: unknown; loopCount?: unknown };
+          if (doc.version !== 7) {
+            issues.push(`${label} (${layer.id}): layer.animation requires version 7`);
+          }
+          if (!Array.isArray(anim.frames) || anim.frames.length < 1 || anim.frames.length > LIMITS.animMaxFrames) {
+            issues.push(`${label} (${layer.id}): animation.frames must hold 1..${LIMITS.animMaxFrames} entries`);
+          } else {
+            anim.frames.forEach((fr: unknown, fi: number) => {
+              const f = fr as { file?: unknown; delayMs?: unknown };
+              const okF = checkSafeFile(root, f.file, `${label} (${layer.id}) animation.frames[${fi}].file`, issues);
+              if (okF && !String(f.file).toLowerCase().endsWith('.png')) {
+                issues.push(`${label} (${layer.id}): animation frames must be .png (${String(f.file)})`);
+              }
+              if (!Number.isInteger(f.delayMs) || (f.delayMs as number) < ANIM_DELAY_MS.min || (f.delayMs as number) > ANIM_DELAY_MS.max) {
+                issues.push(`${label} (${layer.id}): animation.frames[${fi}].delayMs must be an integer in [${ANIM_DELAY_MS.min}, ${ANIM_DELAY_MS.max}]`);
+              }
+            });
+            if (layer.imageFile !== undefined && (anim.frames[0] as { file?: unknown }).file !== layer.imageFile) {
+              issues.push(`${label} (${layer.id}): imageFile must equal animation.frames[0].file`);
+            }
+          }
+          if (!Number.isInteger(anim.loopCount) || (anim.loopCount as number) < 0 || (anim.loopCount as number) > 65535) {
+            issues.push(`${label} (${layer.id}): animation.loopCount must be an integer in [0, 65535]`);
+          }
         }
       } else {
         issues.push(`${label}: kind must be "image" or "adjustment"`);

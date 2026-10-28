@@ -57,6 +57,7 @@ export class LiveCompositor {
       painted: Map<string, PaintedLayer>;
       deepAssets: Map<string, DeepAsset>;
       deepBases: Map<string, Uint8ClampedArray>;
+      animFrames?: Map<string, number>;
     },
   ) {}
 
@@ -128,7 +129,9 @@ export class LiveCompositor {
     // layers whose pixels actually changed, and says when the structure moved
     // far enough that a new renderer is the honest answer.
     if (!this.renderer || this.forceRebuild || !this.renderer.reconcile(manifest, view)) {
-      this.renderer = new TreeRenderer(manifest, view, this.platform);
+      this.renderer = new TreeRenderer(manifest, view, this.platform, {
+        animationFrame: (l) => this.getState().animFrames?.get(l.id) ?? 0,
+      });
     }
     this.forceRebuild = false;
     // sync dirty paint tiles into their canvases before rendering

@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { compose, type AssetMap } from './compose.js';
+import { compose, TreeRenderer, type AssetMap } from './compose.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
 import { readExr, writeExr } from './exr.js';
@@ -52,6 +52,8 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
   const wanted = new Set<string>();
   for (const layer of project.manifest.layers) {
     if (layer.kind === 'image' && layer.imageFile) wanted.add(layer.imageFile);
+    // every animation frame must prewarm — playback and export pick any of them
+    if (layer.kind === 'image' && layer.animation) for (const f of layer.animation.frames) wanted.add(f.file);
     if (layer.mask?.enabled && layer.mask.file) wanted.add(layer.mask.file);
     if (layer.effects?.patternOverlay?.patternFile) wanted.add(layer.effects.patternOverlay.patternFile);
   }
@@ -132,6 +134,35 @@ export async function renderProjectExr(project: LoadedProject): Promise<Buffer> 
 export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> {
   const plane = await renderProjectDeep(project);
   return Buffer.from(writeHdr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
+}
+
+/** Renders the document's animation to a GIF. The timeline is the topmost
+ *  visible animated layer; every other animated layer holds `picks` (its
+ *  playhead — 0 for the CLI). Frames are the 8-bit composite; deep documents
+ *  must be converted first. */
+export async function renderProjectGif(project: LoadedProject, picks?: Map<string, number>): Promise<Buffer> {
+  const m = project.manifest;
+  const timeline = [...m.layers].reverse().find((l) => l.animation && l.visible !== false);
+  if (!timeline?.animation) throw new Error('GIF 导出需要动画图层（先导入一个 GIF）');
+  await ensureCrt(m);
+  const { assets, deepAssets } = await preloadAssetsDeep(project);
+  if (deepAssets.size > 0) throw new Error('GIF 导出暂不支持深色文档（请先转为 8 位）');
+  const { encodeGif } = await import('./gif.js');
+  const allPicks = picks ?? new Map<string, number>();
+  const renderer = new TreeRenderer(m, assets, platform, {
+    animationFrame: (l) => allPicks.get(l.id) ?? 0,
+  });
+  const cv = createCanvas(m.canvas.width, m.canvas.height);
+  const ctx = cv.getContext('2d');
+  const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+  for (let k = 0; k < timeline.animation.frames.length; k++) {
+    allPicks.set(timeline.id, k);
+    for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    renderer.renderTo(ctx as never);
+    out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs: timeline.animation.frames[k].delayMs });
+  }
+  return Buffer.from(encodeGif(cv.width, cv.height, out, { loopCount: timeline.animation.loopCount }));
 }
 
 /** Renders flattened (over white) and separates to ink bytes (4 per pixel,

@@ -35,31 +35,16 @@ export function lumaPlane(data: Uint8ClampedArray): Uint8Array {
   return out;
 }
 
-/** Packs the planes into one 8-bit RGBA PNG. Channels with no source read
- *  as black; alpha with no source reads as white (an unused alpha leaves
- *  the texture opaque) — Compositor's defaults. */
-export async function packChannelPng(planes: PackPlanes, W: number, H: number): Promise<Uint8Array> {
-  const plane = (p: Uint8Array | null, fill: number): Uint8Array =>
-    p ?? new Uint8Array(W * H).fill(fill);
-  const r = plane(planes.r, 0);
-  const g = plane(planes.g, 0);
-  const b = plane(planes.b, 0);
-  const a = plane(planes.a, 255);
-
-  // raw scanlines, filter 0 (none) — straight RGBA8
+/** Straight-RGBA8 PNG bytes (filter-0 scanlines) — the shared writer for
+ *  packed textures and materialized animation frames. Canvas-free so
+ *  alpha-0 pixels keep the color they carry. */
+export async function encodeRgbaPng(rgba: Uint8ClampedArray, W: number, H: number): Promise<Uint8Array> {
   const raw = new Uint8Array((W * 4 + 1) * H);
   for (let y = 0; y < H; y++) {
     const row = y * (W * 4 + 1);
     raw[row] = 0;
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      raw[row + 1 + x * 4] = r[i];
-      raw[row + 2 + x * 4] = g[i];
-      raw[row + 3 + x * 4] = b[i];
-      raw[row + 4 + x * 4] = a[i];
-    }
+    raw.set(rgba.subarray(y * W * 4, (y + 1) * W * 4), row + 1);
   }
-
   const idat = await zlibDeflate(raw);
   const chunk = (type: string, data: Uint8Array): Uint8Array => {
     const out = new Uint8Array(12 + data.length);
@@ -94,4 +79,24 @@ export async function packChannelPng(planes: PackPlanes, W: number, H: number): 
     at += p.length;
   }
   return png;
+}
+
+/** Packs the planes into one 8-bit RGBA PNG. Channels with no source read
+ *  as black; alpha with no source reads as white (an unused alpha leaves
+ *  the texture opaque) — Compositor's defaults. */
+export async function packChannelPng(planes: PackPlanes, W: number, H: number): Promise<Uint8Array> {
+  const plane = (p: Uint8Array | null, fill: number): Uint8Array =>
+    p ?? new Uint8Array(W * H).fill(fill);
+  const r = plane(planes.r, 0);
+  const g = plane(planes.g, 0);
+  const b = plane(planes.b, 0);
+  const a = plane(planes.a, 255);
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    rgba[i * 4] = r[i];
+    rgba[i * 4 + 1] = g[i];
+    rgba[i * 4 + 2] = b[i];
+    rgba[i * 4 + 3] = a[i];
+  }
+  return encodeRgbaPng(rgba, W, H);
 }

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
@@ -120,6 +120,7 @@ try {
         break;
       }
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
+        : out.toLowerCase().endsWith('.gif') ? await renderProjectGif(p)
         : asExr ? await renderProjectExr(p)
         : asHdr ? await renderProjectHdr(p)
         : await renderProjectPng(p, deep16 ? 16 : 8);

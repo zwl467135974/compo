@@ -1788,3 +1788,40 @@ kept, top page's ink verified channel-exact. 25/25. Unit +1 (multi-page
 write→parse round trip + the DPI clamp; pixel-level render is asserted in
 the browser card — napi's canvas segfaults inside pdfjs's render, a
 native-test-environment issue, documented).
+
+## Round 58 — borrowing from Compositor 1.5.6: GIF layers, the lean cut (2026-10-28)
+
+Format v7: an image layer may carry `animation {frames[], loopCount}` —
+every frame a full-canvas PNG in images/ (the decoder composites GIF deltas
+at import), `imageFile` mirrors frames[0].file so plain renders stay
+deterministic at frame 0 and older readers show a still. The compositor
+gained an `animationFrame` pick hook: the editor's live render and GIF
+export pass one, compose() never does.
+
+The codec is hand-rolled dual-target (src/gif.ts, zero deps — Compositor
+leans on ImageIO/CoreGraphics which we can't): decode covers LZW with
+variable code width, interlace passes, local color tables, transparency,
+disposal 0-3 compositing and the NETSCAPE loop count; encode does
+median-cut palettes (exact when the colors fit), a 5-bit nearest-color
+cache, full-frame descriptors with disposal 2, per-frame delays and the
+loop extension. Interop verification caught a real bug: the NETSCAPE
+application block was missing its 11-byte length prefix — our own decoder
+erred isomorphically so the self round-trip passed while Chromium refused
+the file. Fixed; browsers now decode our GIFs and we decode Windows'
+200-frame system animations. Editor: a timeline strip (play/pause on one
+clock driving every animated layer on its own schedule, click-to-scrub
+thumbnails, per-frame delay, duplicate/delete — all undoable), GIF export
+sharing the engine encoder with `compo render -o out.gif`. Ops:
+`addLayer.imageSource=.gif` imports in one shot; `setLayerAnimation`
+is the whole-block edit primitive (retime/delete/duplicate are array
+edits); updateLayer refuses animation patches to keep the imageFile
+mirror invariant.
+
+Card design-gif-timeline (26th): cold-start import of a 4-frame bounce
+ball, canvas sized by the GIF, v7 + delays + loop asserted, scrub moves
+the ball, retime 500ms, duplicate/delete, playback advances, export
+verified by decoding the bytes with the browser's NATIVE ImageDecoder
+(frame count, delays, per-frame ball position — Chromium agrees with our
+encoder). 26/26. Unit +6 (codec round-trip on odd sizes, median-cut
+tolerance, fixture decode, loader v7 gates, ops, renderProjectGif walk).
+Fixture demo/bounce.gif committed (824 B).

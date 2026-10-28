@@ -200,6 +200,16 @@
         </div>
       </aside>
     </div>
+    <div id="timeline" hidden>
+      <button id="tl-play" title="播放 / 暂停动画">▶</button>
+      <div id="tl-frames"></div>
+      <div class="tl-tools">
+        <label>延时 <input id="tl-delay" type="number" min="0.02" max="655" step="0.01" style="width:60px"> 秒</label>
+        <button id="tl-dup" title="复制当前帧">复制帧</button>
+        <button id="tl-del" title="删除当前帧">删帧</button>
+        <span id="tl-loop"></span>
+      </div>
+    </div>
     <footer id="statusbar">
       <span id="st-tool">移动</span>
       <span id="st-zoom">100%</span>

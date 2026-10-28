@@ -315,3 +315,33 @@ MiB** 自包含安装包（u2netp、相机打样表打进包内）。剩余未�
 - 单测 +1：多页写→pdfjs 读回（页数/MediaBox）+ 300dpi 缩放钳制（海
   报页低于 72dpi 但守住 12MP）。像素级渲染断言在浏览器端任务卡（napi
   canvas 在 pdfjs render 内会原生段错误——纯测试环境问题，已记录）。
+
+## 第 58 轮 — 借鉴 Compositor 1.5.6：GIF 图层（26/26）
+
+- **GIF 图层（v7 帧动画，lean 版）**：手写双目标编解码器 src/gif.ts —
+- 解码（LZW 变宽码、隔行四趟、局部色表、透排、处置 0-3 合成、NETSCAPE
+- 循环）与编码（median-cut 量化：颜色数 ≤255 时精确调色板、5-bit 最近
+- 色缓存、全帧描述符+处置 2、逐帧延时、循环扩展）零依赖纯 TS。Compositor
+- 靠 ImageIO/CoreGraphics，我们的\u201c人人可跑\u201d底线要求 CPU 纯实现——该文件
+- 即规范。**互操作验证抓到真 bug**：NETSCAPE 应用块缺 11 字节长度前缀
+- （自己写的解码器同构地错所以能自 round-trip，Chromium 拒收）；修复后
+- 浏览器 createImageBitmap/ImageDecoder 均解，Windows 系统自带 200 帧
+- 动画亦能解。
+- **manifest v7**：层上 animation{frames[], loopCount}，帧全物化为全画布
+- PNG（导入时把增量合成好）；imageFile 镜像 frames[0].file——旧读取器静
+- 止渲染首帧、CLI/probe/MCP 确定性帧 0。合成器加 animationFrame 帧选择
+- 钩子（live 播放与导出走钩子，普通渲染不走）。
+- **编辑器时间轴条**：播放/暂停（一个时钟按各自时刻表驱动全部动画图
+- 层）、缩略图点帧走画布、逐帧重定时（秒）、复制帧/删帧——全部 withUndo
+- 可撤销。导出对话框新增 GIF：顶层可见动画层为时间轴，编辑器与
+- compo render -o out.gif 共用编码器。
+- **op 面**：addLayer.imageSource=.gif 一发导入；setLayerAnimation 整块
+- 替换（重定时/删帧/复制=数组编辑），updateLayer 拒改 animation 保镜像
+- 不变量。
+- 新任务卡 design-gif-timeline（第 26 张）：冷启动 devfile 导入 4 帧弹跳
+- 球 → 画布按 GIF 建尺寸 + v7 + 延时/循环断言 → 点帧球移动 → 重定时
+- 500ms → 复制/删帧 → 播放推进 → 导出后用浏览器原生 ImageDecoder 回读
+- （帧数/延时/球位置逐帧对上——Chromium 与我们编码器一致性双重证明）。
+- 单测 +6：编解码 round-trip（奇尺寸/透排/延时/循环）、median-cut 容差、
+- 夹具解码（球位置/透排/不均延时）、loader v7 校验、ops 导入+编辑+剥离、
+- renderProjectGif 逐帧走查。夹具 demo/bounce.gif 入库（824B）。

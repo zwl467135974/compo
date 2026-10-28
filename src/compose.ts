@@ -318,6 +318,19 @@ interface FlattenCtx {
   sigs: Map<string, string>;
   /** pattern-overlay tile cache (path → decoded pixels) */
   patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+  /** frame playback pick for animated layers (v7); absent → frame 0. The
+   *  editor's live compositor and GIF export pass one; compose() doesn't,
+   *  so plain renders stay deterministic on the still frame. */
+  animationFrame?: (layer: Layer) => number;
+}
+
+/** The file an animated layer draws at the picked frame (frame 0 = the
+ *  still-frame fallback every plain render uses). */
+function animFileOf(layer: Layer, pick: number): string {
+  const frames = layer.animation?.frames;
+  if (!frames?.length) return layer.imageFile!;
+  const i = Math.max(0, Math.min(frames.length - 1, pick));
+  return frames[i].file ?? layer.imageFile!;
 }
 
 /** What a flattened unit actually depends on. Visibility and the layer's name
@@ -366,7 +379,12 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
   if (memoHit !== undefined) return memoHit;
   fx.memo.set(layer.id, null); // cycle guard; replaced below
 
-  const unit = flattenLayer(layer, fx.assets, fx.platform, fx.W, fx.H);
+  // animated layer: draw the picked frame's file (same transform/mask — the
+  // decoder materializes every frame full-canvas, so rects never differ)
+  const flat = fx.animationFrame && layer.animation
+    ? flattenLayer({ ...layer, imageFile: animFileOf(layer, fx.animationFrame(layer)) }, fx.assets, fx.platform, fx.W, fx.H)
+    : flattenLayer(layer, fx.assets, fx.platform, fx.W, fx.H);
+  const unit = flat;
   let out: FlatUnit | null = null;
   if (unit) {
     const { surf, w, h } = unit;
@@ -674,7 +692,7 @@ export class TreeRenderer {
   /** clipTo chain dependents, for targeted invalidation */
   private clipDependents: Map<string, Set<string>>;
 
-  constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform) {
+  constructor(manifest: Manifest, assets: AssetMap, platform: ComposePlatform, opts?: { animationFrame?: (layer: Layer) => number }) {
     this.fx = {
       manifest,
       assets,
@@ -684,6 +702,7 @@ export class TreeRenderer {
       byId: new Map(manifest.layers.map((l) => [l.id, l])),
       memo: new Map(),
       sigs: new Map(),
+      animationFrame: opts?.animationFrame,
     };
     this.clipDependents = clipDepsOf(manifest);
   }
