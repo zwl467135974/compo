@@ -12,7 +12,9 @@ export interface ViewportEvents {
 
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 32;
-const PIXEL_GRID_ZOOM = 8;
+// pixel grid appears at 500%+ (PS shows its pixel grid around this zoom;
+// audit ✗13 — 800% was too late)
+const PIXEL_GRID_ZOOM = 5;
 
 export class Viewport {
   zoom = 1;

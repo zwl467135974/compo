@@ -4,8 +4,41 @@
  * reorder, opacity/blend for the active layer.
  */
 import { BLEND_MODES } from '../../src/types.js';
-import { showContextMenu } from './context-menu.js';
+import { showContextMenu, type MenuItem } from './context-menu.js';
 import type { DocumentModel } from './document.js';
+
+/** PS blend-mode families (audit ✗34): every engine mode gets its Chinese
+ *  label, grouped exactly like Photoshop's dropdown. */
+export const BLEND_GROUPS: ReadonlyArray<{ label: string; modes: ReadonlyArray<{ id: string; label: string }> }> = [
+  { label: '基础', modes: [{ id: 'normal', label: '正常' }] },
+  { label: '变暗', modes: [
+    { id: 'darken', label: '变暗' }, { id: 'multiply', label: '正片叠底' },
+    { id: 'color-burn', label: '颜色加深' }, { id: 'linear-burn', label: '线性加深' },
+  ] },
+  { label: '变亮', modes: [
+    { id: 'lighten', label: '变亮' }, { id: 'screen', label: '滤色' },
+    { id: 'color-dodge', label: '颜色减淡' }, { id: 'linear-dodge', label: '线性减淡' },
+  ] },
+  { label: '叠加', modes: [
+    { id: 'overlay', label: '叠加' }, { id: 'soft-light', label: '柔光' },
+    { id: 'hard-light', label: '强光' }, { id: 'vivid-light', label: '亮光' },
+    { id: 'linear-light', label: '线性光' }, { id: 'pin-light', label: '点光' },
+    { id: 'hard-mix', label: '实色混合' },
+  ] },
+  { label: '差值', modes: [
+    { id: 'difference', label: '差值' }, { id: 'exclusion', label: '排除' },
+    { id: 'subtract', label: '减去' }, { id: 'divide', label: '划分' },
+  ] },
+  { label: '颜色', modes: [
+    { id: 'hue', label: '色相' }, { id: 'saturation', label: '饱和度' },
+    { id: 'color', label: '颜色' }, { id: 'luminosity', label: '明度' },
+  ] },
+];
+
+/** id → Chinese label (undo captions reuse this). */
+export const BLEND_LABELS: Record<string, string> = Object.fromEntries(
+  BLEND_GROUPS.flatMap((g) => g.modes.map((m) => [m.id, m.label])),
+);
 
 export interface PanelActions {
   addAdjustment(kind: string): void;
@@ -42,11 +75,16 @@ export class LayersPanel {
     this.opacityValue = document.getElementById('opacity-value')!;
     this.blendSelect = document.getElementById('blend-select') as HTMLSelectElement;
 
-    for (const mode of BLEND_MODES) {
-      const option = document.createElement('option');
-      option.value = mode;
-      option.textContent = mode;
-      this.blendSelect.append(option);
+    for (const group of BLEND_GROUPS) {
+      const og = document.createElement('optgroup');
+      og.label = group.label;
+      for (const mode of group.modes) {
+        const option = document.createElement('option');
+        option.value = mode.id;
+        option.textContent = mode.label;
+        og.append(option);
+      }
+      this.blendSelect.append(og);
     }
 
     this.opacityRange.addEventListener('pointerdown', () => {
@@ -238,10 +276,32 @@ export class LayersPanel {
         this.doc.activeLayerId = layer.id;
         this.doc.selectedIds.clear();
         this.doc.notify();
+        const plainImage = layer.kind === 'image' && !layer.isGroup;
+        const below = (() => {
+          const idx = this.doc.layers.findIndex((l) => l.id === layer.id);
+          return idx > 0 ? this.doc.layers[idx - 1] : undefined;
+        })();
+        const mergeable = plainImage && !!below && below.kind === 'image' && !below.isGroup;
+        // per-kind editors + disabled states (audit ✗8/✗72): the menu reads
+        // as if PS wrote it — what can't run is grayed, not silent
+        const editors: Array<{ label: string; run: () => void }> = [];
+        if (layer.text) editors.push({ label: '编辑文字', run: () => this.actions.openTextEditor(layer.id) });
+        if (layer.shape) editors.push({ label: '编辑形状', run: () => this.actions.openShapeEditor(layer.id) });
+        if (layer.adjustment) editors.push({ label: '调整面板…', run: () => this.actions.openAdjustment(layer.id) });
+        if (plainImage) editors.push({ label: '图层效果…', run: () => this.actions.openEffects() });
         showContextMenu(e.clientX, e.clientY, [
-          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id) },
+          {
+            label: layer.visible === false ? '显示图层' : '隐藏图层',
+            run: () => {
+              this.doc.withUndo('切换可见性', (m) => {
+                const target = m.layers.find((l) => l.id === layer.id)!;
+                target.visible = target.visible === false;
+                if (target.visible !== false) this.doc.revealChain(m, target.id);
+              });
+            },
+          },
+          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id), disabled: !plainImage },
           { label: '删除图层', danger: true, run: () => this.onDelete(layer.id) },
-          { label: '', sep: true },
           // the panel re-renders on this menu's own notify — the row captured
           // above may already be detached, so re-query it at click time or
           // the rename input lands in a detached node (invisible)
@@ -249,10 +309,13 @@ export class LayersPanel {
             const live = document.querySelector(`#layer-list .layer-row[data-id="${layer.id}"]`);
             this.startRename((live ?? row).querySelector('.layer-name') as HTMLElement, layer.id);
           } },
-          { label: '剪贴到下层', run: () => this.actions.toggleClip() },
+          ...(editors.length ? [{ label: '', sep: true } as MenuItem] : []),
+          ...editors,
           { label: '', sep: true },
-          { label: '成组', hint: 'Ctrl+G', run: () => this.actions.groupLayers() },
-          { label: '合并向下', hint: 'Ctrl+E', run: () => this.actions.mergeDown() },
+          { label: layer.clipTo ? '释放剪贴蒙版' : '剪贴到下层', run: () => this.actions.toggleClip(), disabled: !!layer.isGroup },
+          { label: '成组', hint: 'Ctrl+G', run: () => this.actions.groupLayers(), disabled: !!layer.parentId },
+          { label: '解组', run: () => this.actions.ungroupLayer(), disabled: !(layer.isGroup || layer.parentId) },
+          { label: '合并向下', hint: 'Ctrl+E', run: () => this.actions.mergeDown(), disabled: !mergeable },
         ]);
       });
 

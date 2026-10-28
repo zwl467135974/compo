@@ -156,11 +156,20 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   width: 100%; background: var(--bg); color: var(--text);
   border: 1px solid var(--accent); font: inherit; padding: 1px 3px;
 }
-.panel-foot {
-  padding: 8px 10px; border-top: 1px solid var(--line);
+.panel-blend {
+  padding: 6px 10px; border-bottom: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 7px;
 }
-.panel-foot label { display: flex; align-items: center; gap: 8px; }
+.panel-blend label { display: flex; align-items: center; gap: 8px; }
+.panel-title { white-space: nowrap; }
+/* PS canvas-size anchor grid (✗27) */
+.anchor-grid { display: grid; grid-template-columns: repeat(3, 26px); gap: 3px; }
+.anchor-grid button {
+  padding: 0; background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 3px; cursor: pointer; position: relative;
+}
+.anchor-grid button.active { background: var(--accent); border-color: var(--accent); }
+.dlg-inline { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 #opacity-range { flex: 1; }
 #blend-select {
   flex: 1; background: var(--panel-2); color: var(--text);

@@ -7,7 +7,7 @@ import './style.css';
 import { detectBackend, type ImportedFile } from './backend.js';
 import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
-import { LayersPanel } from './layers-panel.js';
+import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { flattenPathAnchors } from './shape.js';
@@ -67,7 +67,8 @@ let cloneTools: CloneTools;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
-  fg: [20, 115, 230],
+  // PS ships black/white — the D reset and this default must agree (✗11)
+  fg: [0, 0, 0],
   bg: [255, 255, 255],
   size: 40,
   hardness: 0.8,
@@ -87,6 +88,139 @@ const paintState: PaintState = {
 
 const doc = new DocumentModel(backend, () => renderChrome());
 
+/** move tool's 显示变换控件 checkbox (audit ✗14) */
+let moveShowBounds = false;
+
+/** internal clipboard (Ctrl+C/X → Ctrl+V — audit ✗26): pixels as a
+ *  content-trimmed canvas, centered on paste like PS's default paste */
+let clipCanvas: HTMLCanvasElement | null = null;
+
+function copyActivePixels(): boolean {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || layer.isGroup) {
+    doc.onStatusHint?.('拷贝：先选中一个普通图像图层');
+    return false;
+  }
+  const rendered = doc.renderLayers([layer.id]);
+  if (!rendered) return false;
+  const ctx = rendered.getContext('2d')!;
+  if (selection?.active) {
+    // clip to the selection: the mask's alpha is the reveal strength
+    const maskCv = document.createElement('canvas');
+    maskCv.width = rendered.width;
+    maskCv.height = rendered.height;
+    const mctx = maskCv.getContext('2d')!;
+    const img = mctx.createImageData(rendered.width, rendered.height);
+    const m = selection.mask!;
+    const sw = selection.width;
+    for (let y = 0; y < rendered.height; y++) {
+      for (let x = 0; x < rendered.width; x++) {
+        img.data[(y * rendered.width + x) * 4 + 3] = m[y * sw + x] ?? 0;
+      }
+    }
+    mctx.putImageData(img, 0, 0);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(maskCv, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  // trim to the content bbox so paste sizes to the pixels, not the canvas
+  const d = ctx.getImageData(0, 0, rendered.width, rendered.height).data;
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (let y = 0; y < rendered.height; y++) {
+    for (let x = 0; x < rendered.width; x++) {
+      if (d[(y * rendered.width + x) * 4 + 3] > 0) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) {
+    doc.onStatusHint?.('拷贝：选区/图层内没有不透明像素');
+    return false;
+  }
+  const out = document.createElement('canvas');
+  out.width = x1 - x0 + 1;
+  out.height = y1 - y0 + 1;
+  out.getContext('2d')!.drawImage(rendered, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+  clipCanvas = out;
+  doc.onStatusHint?.(`已拷贝 ${out.width} × ${out.height}px`);
+  return true;
+}
+
+function cutActivePixels(): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || layer.isGroup) {
+    doc.onStatusHint?.('剪切：先选中一个普通图像图层');
+    return;
+  }
+  if (!copyActivePixels()) return;
+  doc.applyPixelsToLayer(
+    layer.id,
+    '剪切',
+    (d) => {
+      for (let i = 3; i < d.length; i += 4) d[i] = 0;
+    },
+    selection?.active ? selection.mask : null,
+  );
+  renderChrome();
+}
+
+/** Arrow-key nudging (audit ✗48): selection tools nudge the OUTLINE,
+ *  everything else nudges the active/selected layers. Shift = 10px. */
+function nudgeActive(dx: number, dy: number, big: boolean): void {
+  const step = big ? 10 : 1;
+  const d = dx * step;
+  const e = dy * step;
+  const selTool = ['marquee', 'ellipse-marquee', 'lasso', 'poly-lasso', 'wand'].includes(paint.tool);
+  if (selTool && selection?.active) {
+    selection.translate(d, e);
+    renderChrome();
+    return;
+  }
+  const ids = doc.selectedIds.size ? [...doc.selectedIds] : doc.activeLayerId ? [doc.activeLayerId] : [];
+  const targets = ids
+    .map((id) => doc.layers.find((l) => l.id === id))
+    .filter((l): l is NonNullable<typeof l> => !!l && l.kind === 'image' && !l.isGroup);
+  if (!targets.length) return;
+  doc.withUndo('微移图层', (mm) => {
+    for (const t of targets) {
+      const layer = mm.layers.find((l) => l.id === t.id)!;
+      layer.transform = layer.transform ?? { x: 0, y: 0, width: mm.canvas.width, height: mm.canvas.height };
+      layer.transform.x = (layer.transform.x ?? 0) + d;
+      layer.transform.y = (layer.transform.y ?? 0) + e;
+    }
+  });
+  doc.recompose();
+  renderChrome();
+}
+
+async function pasteClipboard(): Promise<void> {
+  if (!clipCanvas || !doc.manifest) return;
+  const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-p`).slice(0, 8);
+  const rel = `images/${id}.png`;
+  const dataUrl = clipCanvas.toDataURL('image/png');
+  const dir = await doc.backendDir();
+  if (!dir) return;
+  await doc.backendWriteImage(rel, dataUrl);
+  doc.attachAsset(rel, dataUrl);
+  const before = doc.snapshot();
+  const m = doc.manifest;
+  m.layers.push({
+    id, name: '粘贴的图层', kind: 'image', imageFile: rel,
+    transform: {
+      x: Math.round((m.canvas.width - clipCanvas.width) / 2),
+      y: Math.round((m.canvas.height - clipCanvas.height) / 2),
+      width: clipCanvas.width, height: clipCanvas.height,
+    },
+  });
+  doc.pushManifestHistory(before, '粘贴');
+  doc.activeLayerId = id;
+  doc.recompose();
+  renderChrome();
+}
+
 function renderChrome(): void {
   const m = doc.manifest;
   $('doc-title').textContent = m ? `${doc.dir?.split(/[\\/]/).pop() ?? ''} — compo` : 'compo';
@@ -98,6 +232,15 @@ function renderChrome(): void {
   panel.render();
   viewport.draw();
   refreshTimeline();
+  // selecting a text layer with the type tool mirrors its properties into
+  // the options bar (audit ✗9 — no session needed)
+  if (paint && textTool && paint.tool === 'type' && !textTool.active) {
+    const l = doc.activeLayer();
+    if (l?.text) {
+      textTool.adoptSpec(l.text);
+      (window as unknown as { __syncTextBar?: () => void }).__syncTextBar?.();
+    }
+  }
 }
 
 let lastKnownStat: { mtimeMs: number; size: number } | null = null;
@@ -160,6 +303,10 @@ async function openProject(dir: string): Promise<void> {
   const canvas = (data.manifest as { canvas: { width: number; height: number } }).canvas;
   selection.resize(canvas.width, canvas.height);
   viewport.resetRotation();
+  // saved guides reappear (they were written on every edit but never read
+  // back — half of audit ✗31's destructive editing story)
+  const savedGuides = (data.manifest as { guides?: Array<{ axis: 'horizontal' | 'vertical'; position: number }> }).guides;
+  rulers.guides = (savedGuides ?? []).map((g) => ({ axis: g.axis, position: g.position }));
   lastKnownStat = await backend.statManifest(dir).catch(() => null);
   viewport.fit();
   renderChrome();
@@ -230,11 +377,31 @@ function startExternalWatch(): void {
 const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal']);
 const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp']); // opacity = 强度
 
+/** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
+ *  cursor — the paint family keeps its on-canvas circle and takes a
+ *  crosshair, view tools take grab/zoom, type takes the I-beam. */
+const TOOL_CURSORS: Record<string, string> = {
+  move: 'default',
+  eyedropper: 'crosshair',
+  hand: 'grab',
+  zoom: 'zoom-in',
+  crop: 'crosshair',
+  brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
+  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair',
+  marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
+  wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
+  'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
+  type: 'text',
+  'rotate-view': 'grab',
+  transform: 'move',
+};
+
 function setToolUI(tool: string): void {
   document.querySelectorAll('#toolbar .tool').forEach((b) => {
     (b as HTMLElement).classList.toggle('active', (b as HTMLElement).dataset.tool === tool);
   });
   status.tool.textContent = tool;
+  ($('viewport') as HTMLCanvasElement).style.cursor = TOOL_CURSORS[tool] ?? 'default';
   const tip = TIP_TOOLS.has(tool) || STRENGTH_TOOLS.has(tool);
   ($('opt-brush') as HTMLElement).hidden = !tip;
   // clone/heal/spot-heal paint with size+hardness+opacity; blur/smudge/warp
@@ -390,7 +557,7 @@ function wireCanvas(): void {
     }
     panLast = null;
     if (tools.transforming) {
-      tools.pointerMove(e.offsetX, e.offsetY);
+      tools.pointerMove(e.offsetX, e.offsetY, { shift: e.shiftKey, alt: e.altKey });
       viewport.draw();
       return;
     }
@@ -456,6 +623,22 @@ function wireCanvas(): void {
       paint.penCommit();
       renderChrome();
     }
+    // PS view tools: double-click hand = fit, double-click zoom = 100% (✗56)
+    if (paint.tool === 'hand') {
+      viewport.fit();
+      renderChrome();
+    } else if (paint.tool === 'zoom') {
+      viewport.setZoom(1);
+      renderChrome();
+    }
+  });
+
+  // zoom tool: Alt flips the cursor to zoom-out (the click already honors Alt)
+  canvas.addEventListener('keydown', (e) => {
+    if (paint.tool === 'zoom' && e.key === 'Alt') canvas.style.cursor = 'zoom-out';
+  });
+  window.addEventListener('keyup', (e) => {
+    if (paint.tool === 'zoom' && e.key === 'Alt') canvas.style.cursor = 'zoom-in';
   });
 
   canvas.addEventListener('wheel', (e) => {
@@ -473,6 +656,25 @@ function drawOverlays(): void {
     const H = viewport.docHeight;
     ctx.save();
     ctx.lineWidth = 1;
+
+    // PS 显示变换控件 (move-tool option, audit ✗14): display-only bounds
+    // + handles on the active layer — presence without entering transform
+    if (paint && paint.tool === 'move' && moveShowBounds && !tools.transforming) {
+      const corners = viewport.layerCornersScreen();
+      if (corners && corners.length === 4) {
+        ctx.strokeStyle = 'rgba(120,170,255,0.9)';
+        ctx.beginPath();
+        corners.forEach((c, i) => (i === 0 ? ctx.moveTo(c.x, c.y) : ctx.lineTo(c.x, c.y)));
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.strokeStyle = '#4a7dc9';
+        for (const c of corners) {
+          ctx.fillRect(c.x - 3, c.y - 3, 6, 6);
+          ctx.strokeRect(c.x - 3, c.y - 3, 6, 6);
+        }
+      }
+    }
 
     // selection boundary (static "ants")
     if (selection?.active && W && H) {
@@ -916,8 +1118,8 @@ function wireActions(): ShortcutActions {
       );
       if (!ok) showError(new Error('选区外没有可用的不透明像素——请缩小选区，或在周围保留一些图像。'));
     },
-    openCanvasSize: () => promptSize('画布大小', (w, h) => doc.resizeCanvas(w, h, 0.5, 0.5)),
-    openImageSize: () => promptSize('图像大小', (w, h) => void doc.resizeImage(w, h).catch(showError)),
+    openCanvasSize: () => promptCanvasSize(),
+    openImageSize: () => promptImageSize(),
     cropToSelection: () => {
       if (!selection?.active) return;
       const m = selection.mask!;
@@ -1010,13 +1212,6 @@ function wireActions(): ShortcutActions {
 function isTypingTargetEvent(e: Event): boolean {
   return isTypingTarget(e);
 }
-
-const BLEND_LABELS: Record<string, string> = {
-  normal: '正常', multiply: '正片叠底', screen: '滤色', overlay: '叠加',
-  darken: '变暗', lighten: '变亮', 'color-dodge': '颜色减淡', 'color-burn': '颜色加深',
-  'hard-light': '强光', 'soft-light': '柔光', difference: '差值', exclusion: '排除',
-  hue: '色相', saturation: '饱和度', color: '颜色', luminosity: '明度', dissolve: '溶解',
-};
 
 /** Group the active layer (with any children) under a new group marker. */
 function groupSelectedLayers(): void {
@@ -1373,11 +1568,99 @@ function confirmText(title: string, message: string, okLabel = '确定', cancelL
   });
 }
 
-function promptSize(title: string, onOk: (w: number, h: number) => void): void {
-  void promptText(`${title} — 宽x高`, `${doc.manifest?.canvas.width ?? 0}x${doc.manifest?.canvas.height ?? 0}`).then((v) => {
-    if (v === null) return;
-    const parts = v.split(/[^0-9.]+/).filter(Boolean).map(Number);
-    if (parts.length >= 2 && parts[0] > 0 && parts[1] > 0) onOk(Math.round(parts[0]), Math.round(parts[1]));
+/** 图像大小… (audit ✗27): PS-shaped dialog — W/H with aspect lock and a
+ *  percent quick-entry; resizeImage resamples every layer. */
+function promptImageSize(): void {
+  const m = doc.manifest;
+  if (!m) return;
+  const W0 = m.canvas.width;
+  const H0 = m.canvas.height;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>图像大小</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>宽度</span><input id="is-w" type="number" min="1" max="30000" value="${W0}" style="width:90px"> px</label>
+      <label class="dlg-row"><span>高度</span><input id="is-h" type="number" min="1" max="30000" value="${H0}" style="width:90px"> px</label>
+      <label class="dlg-row"><span>缩放</span><input id="is-pct" type="number" min="1" max="3200" value="100" style="width:70px"> %</label>
+      <label class="dlg-row"><span></span><label class="dlg-inline"><input id="is-lock" type="checkbox" checked> 约束比例</label></label>
+      <p class="hint">当前 ${W0} × ${H0}px — 图像大小会重采样所有图层。</p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const wIn = box.querySelector('#is-w') as HTMLInputElement;
+  const hIn = box.querySelector('#is-h') as HTMLInputElement;
+  const pctIn = box.querySelector('#is-pct') as HTMLInputElement;
+  const lock = box.querySelector('#is-lock') as HTMLInputElement;
+  wIn.addEventListener('input', () => { if (lock.checked) hIn.value = String(Math.max(1, Math.round(Number(wIn.value) * H0 / W0))); });
+  hIn.addEventListener('input', () => { if (lock.checked) wIn.value = String(Math.max(1, Math.round(Number(hIn.value) * W0 / H0))); });
+  pctIn.addEventListener('input', () => {
+    const p = Number(pctIn.value);
+    if (Number.isFinite(p) && p > 0) {
+      wIn.value = String(Math.max(1, Math.round(W0 * p / 100)));
+      hIn.value = String(Math.max(1, Math.round(H0 * p / 100)));
+    }
+  });
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    const w = Math.max(1, Math.min(30000, Number(wIn.value) || W0));
+    const h = Math.max(1, Math.min(30000, Number(hIn.value) || H0));
+    wrap.remove();
+    void doc.resizeImage(w, h).catch(showError);
+    renderChrome();
+  });
+}
+
+/** 画布大小… (audit ✗27): W/H plus PS's 3×3 anchor grid — where the old
+ *  content sits inside the new canvas. */
+function promptCanvasSize(): void {
+  const m = doc.manifest;
+  if (!m) return;
+  const W0 = m.canvas.width;
+  const H0 = m.canvas.height;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>画布大小</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>宽度</span><input id="cs-w" type="number" min="1" max="30000" value="${W0}" style="width:90px"> px</label>
+      <label class="dlg-row"><span>高度</span><input id="cs-h" type="number" min="1" max="30000" value="${H0}" style="width:90px"> px</label>
+      <label class="dlg-row"><span>锚点</span><div id="cs-anchor" class="anchor-grid"></div></label>
+      <p class="hint">当前 ${W0} × ${H0}px — 画布大小保留像素，按锚点摆放。</p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  // 3×3 anchor: (col,row) 0..2 → anchorX/Y 0|0.5|1 (resizeCanvas's contract)
+  const anchorDiv = box.querySelector('#cs-anchor') as HTMLElement;
+  const cells: HTMLButtonElement[] = [];
+  let ax = 0.5, ay = 0.5;
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 3; col++) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.style.width = '26px';
+      b.style.height = '26px';
+      b.title = col === 0 ? '左' : col === 1 ? '中' : '右';
+      const setActive = (): void => cells.forEach((c, i) => c.classList.toggle('active', Math.floor(i / 3) === row && i % 3 === col));
+      b.addEventListener('click', () => {
+        ax = col / 2;
+        ay = row / 2;
+        setActive();
+      });
+      if (row === 1 && col === 1) b.classList.add('active');
+      anchorDiv.append(b);
+      cells.push(b);
+    }
+  }
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    const w = Math.max(1, Math.min(30000, Number((box.querySelector('#cs-w') as HTMLInputElement).value) || W0));
+    const h = Math.max(1, Math.min(30000, Number((box.querySelector('#cs-h') as HTMLInputElement).value) || H0));
+    wrap.remove();
+    doc.resizeCanvas(w, h, ax as 0 | 0.5 | 1, ay as 0 | 0.5 | 1);
+    renderChrome();
   });
 }
 
@@ -2623,23 +2906,66 @@ function openNewDocDialog(): void {
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');
   box.className = 'dialog';
+  // PS-shaped new-doc fields (audit ✗6): preset, width/height with units,
+  // resolution (drives cm/inch→px), orientation, background contents
   box.innerHTML = `<div class="dialog-head"><span>新建文档</span><span class="dialog-actions"><button data-act="ok">创建</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>宽度</span><input id="nd-w" type="number" min="1" max="30000" value="1920"></label>
-      <label class="dlg-row"><span>高度</span><input id="nd-h" type="number" min="1" max="30000" value="1080"></label>
-      <label class="dlg-row"><span>背景</span><select id="nd-bg"><option value="transparent">透明</option><option value="white">白色</option></select></label>
+      <label class="dlg-row"><span>预设</span><select id="nd-preset">
+        <option value="1920,1080">1920 × 1080（全高清）</option>
+        <option value="1080,1080">1080 × 1080（方形）</option>
+        <option value="1080,1920">1080 × 1920（竖屏）</option>
+        <option value="1280,720">1280 × 720</option>
+        <option value="800,600">800 × 600</option>
+        <option value="2480,3508">A4 竖版 @300dpi</option>
+        <option value="custom" selected>自定义</option>
+      </select></label>
+      <label class="dlg-row"><span>宽度</span><input id="nd-w" type="number" min="1" max="30000" value="1920" style="width:90px">
+        <select id="nd-unit"><option value="px">像素</option><option value="cm">厘米</option><option value="in">英寸</option></select></label>
+      <label class="dlg-row"><span>高度</span><input id="nd-h" type="number" min="1" max="30000" value="1080" style="width:90px"></label>
+      <label class="dlg-row"><span>分辨率</span><input id="nd-dpi" type="number" min="18" max="2400" value="72" style="width:70px"> DPI<span class="hint" style="margin-left:8px">厘米/英寸按此换算</span></label>
+      <label class="dlg-row"><span>方向</span><select id="nd-orient"><option value="h">横向</option><option value="v">纵向</option></select></label>
+      <label class="dlg-row"><span>背景</span><select id="nd-bg"><option value="transparent">透明</option><option value="white">白色</option><option value="black">黑色</option><option value="fg">前景色</option></select></label>
       <p class="hint">浏览器开发模式将创建到仓库 scratch/ 目录。</p>
     </div>`;
   wrap.append(box);
   document.body.append(wrap);
+  const wIn = box.querySelector('#nd-w') as HTMLInputElement;
+  const hIn = box.querySelector('#nd-h') as HTMLInputElement;
+  const unitSel = box.querySelector('#nd-unit') as HTMLSelectElement;
+  const presetSel = box.querySelector('#nd-preset') as HTMLSelectElement;
+  // switching units converts the current value, not reinterprets it
+  let lastUnit = 'px';
+  unitSel.addEventListener('change', () => {
+    const dpi = Math.max(18, Number((box.querySelector('#nd-dpi') as HTMLInputElement).value) || 72);
+    const conv = (v: number, from: string, to: string): number => {
+      const px = from === 'px' ? v : v * (from === 'cm' ? dpi / 2.54 : dpi);
+      return to === 'px' ? Math.round(px) : Math.round((to === 'cm' ? px * 2.54 / dpi : px / dpi) * 100) / 100;
+    };
+    wIn.value = String(conv(Number(wIn.value) || 1920, lastUnit, unitSel.value));
+    hIn.value = String(conv(Number(hIn.value) || 1080, lastUnit, unitSel.value));
+    lastUnit = unitSel.value;
+  });
+  presetSel.addEventListener('change', () => {
+    if (presetSel.value === 'custom') return;
+    const [w, h] = presetSel.value.split(',').map(Number);
+    wIn.value = String(w);
+    hIn.value = String(h);
+    (box.querySelector('#nd-orient') as HTMLSelectElement).value = w >= h ? 'h' : 'v';
+  });
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
     wrap.remove();
     if (!doc.manifest) showWelcome(); // cancelled at the welcome screen → stay there
   });
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => void (async () => {
-    const W = Math.max(1, Math.min(30000, Number(($('nd-w') as HTMLInputElement).value) || 1920));
-    const H = Math.max(1, Math.min(30000, Number(($('nd-h') as HTMLInputElement).value) || 1080));
-    const white = ($('nd-bg') as HTMLSelectElement).value === 'white';
+    const dpi = Math.max(18, Number((box.querySelector('#nd-dpi') as HTMLInputElement).value) || 72);
+    const toPx = (v: number): number => {
+      const px = unitSel.value === 'px' ? v : v * (unitSel.value === 'cm' ? dpi / 2.54 : dpi);
+      return Math.max(1, Math.min(30000, Math.round(px)));
+    };
+    let W = toPx(Number(wIn.value) || 1920);
+    let H = toPx(Number(hIn.value) || 1080);
+    if ((box.querySelector('#nd-orient') as HTMLSelectElement).value === 'v' && W > H) [W, H] = [H, W];
+    const bgSel = (box.querySelector('#nd-bg') as HTMLSelectElement).value;
     const manifest = { format: 'compo-project', version: 5, canvas: { width: W, height: H }, layers: [] as unknown[] };
     let dst: string | null = await backend.pickSaveDir();
     if (!dst) dst = `scratch/untitled-${Date.now()}`;
@@ -2648,19 +2974,54 @@ function openNewDocDialog(): void {
     // transparent gets 图层 1 (an empty canvas panel reads as "nothing works")
     const cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
-    if (white) {
+    if (bgSel !== 'transparent') {
       const cx = cv.getContext('2d')!;
-      cx.fillStyle = '#fff';
+      cx.fillStyle = bgSel === 'white' ? '#fff' : bgSel === 'black' ? '#000' : `rgb(${paintState.fg.join(',')})`;
       cx.fillRect(0, 0, W, H);
     }
     files['images/background.png'] = cv.toDataURL('image/png');
     (manifest.layers as Array<Record<string, unknown>>).push({
-      id: 'background', name: white ? '背景' : '图层 1', kind: 'image', imageFile: 'images/background.png',
+      id: 'background', name: bgSel === 'transparent' ? '图层 1' : '背景', kind: 'image', imageFile: 'images/background.png',
     });
     await backend.saveProjectAs(dst, JSON.stringify(manifest, null, 2), files);
     wrap.remove();
     await openProject(dst).catch(showError);
   })());
+}
+
+/** PS history panel (compact dialog form; the status-bar readout, the
+ *  设置 menu and the palette all open it — audit ✗53's real gap was
+ *  discoverability, the panel itself existed behind the status text). */
+function openHistoryDialog(): void {
+  if (!doc.manifest) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>历史记录</span><span class="dialog-actions"><button data-act="cancel">关闭</button></span></div><div class="dialog-body"><div class="hist-list"></div></div>`;
+  const list = box.querySelector('.hist-list') as HTMLElement;
+  const render = (): void => {
+    const { past, future } = doc.historyLabels();
+    const rows: Array<{ label: string; target: number; state: 'past' | 'now' | 'future' }> = [];
+    past.forEach((label, i) => rows.push({ label, target: i + 1, state: 'past' }));
+    rows.push({ label: '当前状态', target: past.length, state: 'now' });
+    [...future].reverse().forEach((label, i) => rows.push({ label, target: past.length + future.length - i, state: 'future' }));
+    list.replaceChildren(...rows.map((row) => {
+      const btn = document.createElement('button');
+      btn.className = 'hist-row' + (row.state === 'now' ? ' now' : '');
+      btn.textContent = (row.state === 'future' ? '↷ ' : '') + row.label;
+      btn.addEventListener('click', () => {
+        doc.jumpToPast(row.target);
+        renderChrome();
+        render();
+      });
+      return btn;
+    }));
+  };
+  render();
+  wrap.append(box);
+  document.body.append(wrap);
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => { wrap.remove(); renderChrome(); });
 }
 
 /** PS-style menu bar: every entry is an existing action; keys shown match
@@ -2709,6 +3070,11 @@ function buildMenuBar(): void {
     { title: '编辑', items: [
       ['撤销', () => actions.undo(), 'undo', () => doc.canUndo],
       ['重做', () => actions.redo(), 'redo', () => doc.canRedo],
+      ['sep', undefined],
+      ['剪切', () => cutActivePixels(), 'cut', activeImage],
+      ['拷贝', () => copyActivePixels(), 'copy', activeImage],
+      ['粘贴', () => void pasteClipboard(), 'paste', hasDoc],
+      ['拷贝合并', () => void actions.copyMerged(), 'copyMerged', hasDoc],
       ['sep', undefined],
       ['填充前景色', () => actions.fillFg(), undefined, activeImage],
       ['填充背景色', () => actions.fillBg(), undefined, activeImage],
@@ -2795,7 +3161,14 @@ function buildMenuBar(): void {
       ['取消选择', () => actions.deselect(), 'deselect', hasSel],
       ['反选', () => actions.invertSelection(), 'invertSelection', hasSel],
       ['sep', undefined],
-      ['羽化 4px', () => actions.featherSelection(), undefined, hasSel],
+      ['羽化…', () => {
+        void promptText('羽化半径（像素）', String(paintState.featherRadius)).then((v) => {
+          const r = Number(v);
+          if (v === null || !Number.isFinite(r) || r < 0) return;
+          paintState.featherRadius = Math.round(r);
+          actions.featherSelection();
+        });
+      }, undefined, hasSel],
       ['羽化（边缘感知）…', () => {
         if (!selection?.active) return;
         void promptText('羽化半径（边缘处保持硬边）', '6').then((v) => {
@@ -2808,8 +3181,18 @@ function buildMenuBar(): void {
           renderChrome();
         });
       }, undefined, hasSel],
-      ['扩展 4px', () => actions.expandSelection(4), undefined, hasSel],
-      ['收缩 4px', () => actions.contractSelection(4), undefined, hasSel],
+      ['扩展…', () => {
+        void promptText('扩展选区（像素）', '4').then((v) => {
+          const n = Number(v);
+          if (v !== null && Number.isFinite(n) && n > 0) actions.expandSelection(Math.round(n));
+        });
+      }, undefined, hasSel],
+      ['收缩…', () => {
+        void promptText('收缩选区（像素）', '4').then((v) => {
+          const n = Number(v);
+          if (v !== null && Number.isFinite(n) && n > 0) actions.contractSelection(Math.round(n));
+        });
+      }, undefined, hasSel],
       ['sep', undefined],
       ['色彩范围…（按前景色）', () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()), undefined, hasDoc],
       ['选择主体', () => actions.subjectSelect(), undefined, hasDoc],
@@ -2851,6 +3234,17 @@ function buildMenuBar(): void {
       ['实际像素', () => actions.zoom100(), 'zoom100', hasDoc],
       ['sep', undefined],
       ['标尺与参考线 开/关', () => rulers.toggle(), undefined, hasDoc],
+      ['新建参考线…', () => {
+        void promptText('参考线 — 方向和位置', '水平 200（或 垂直 320）').then((v) => {
+          if (v === null) return;
+          const m = v.match(/(水平|垂直|h|v)?\D*(\d+(?:\.\d+)?)/i);
+          if (!m) return;
+          const vertical = /垂直|v/i.test(m[1] ?? '') && !/水平/i.test(m[1] ?? '') || /^v$/i.test(m[1] ?? '');
+          const pos = Number(m[2]);
+          rulers.addGuide(vertical ? 'vertical' : 'horizontal', pos);
+        });
+      }, undefined, hasDoc],
+      ['清除参考线', () => rulers.clearGuides(), undefined, () => hasDoc() && rulers.guides.length > 0],
       ['网格 开/关', () => {
         viewport.gridEnabled = !viewport.gridEnabled;
         try { localStorage.setItem('compo.grid', JSON.stringify({ on: viewport.gridEnabled, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
@@ -2871,6 +3265,7 @@ function buildMenuBar(): void {
       ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined, hasDoc],
     ] },
     { title: '设置', items: [
+      ['历史记录…', () => openHistoryDialog(), undefined, hasDoc],
       ['快捷键…', () => openKeymapDialog(), 'settings'],
       ['性能（GPU 加速）…', () => openPerformanceDialog(), undefined],
       ['命令面板', () => palette.open(), 'palette'],
@@ -3065,6 +3460,9 @@ function paletteCommands(): PaletteCommand[] {
     { label: '剪贴到下层', run: () => document.getElementById('btn-clip')!.click() },
     { label: '图层效果', run: () => document.getElementById('btn-fx')!.click() },
     { label: '在蒙版上绘画/像素绘画 (切换)', run: () => document.getElementById('btn-mask-paint')!.click() },
+    { label: '拷贝 (Ctrl+C)', run: () => copyActivePixels() },
+    { label: '剪切 (Ctrl+X)', run: () => cutActivePixels() },
+    { label: '粘贴 (Ctrl+V)', run: () => void pasteClipboard() },
     { label: '羽化选区', run: actions.featherSelection },
     { label: '全选 (Ctrl+A)', run: actions.selectAll },
     { label: '取消选择 (Ctrl+D)', run: actions.deselect },
@@ -3119,6 +3517,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁剪到选区', run: actions.cropToSelection },
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
+    { label: '历史记录…', run: () => openHistoryDialog() },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
     { label: '性能设置…', run: () => openPerformanceDialog() },
     { label: '主体选择', run: actions.subjectSelect },
@@ -3393,6 +3792,16 @@ async function boot(): Promise<void> {
   doc.onStatusHint = (text) => { status.tool.textContent = text; };
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
   rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
+  // move/transform snapping includes guides + the editor grid (audit ✗68)
+  tools.guideSource = (axis) => {
+    const out: number[] = [];
+    for (const g of rulers.allGuides()) out.push(g.position);
+    if (viewport.gridEnabled && doc.manifest) {
+      const extent = axis === 'x' ? doc.manifest.canvas.width : doc.manifest.canvas.height;
+      for (let v = 0; v <= extent; v += viewport.gridSpacing) out.push(v);
+    }
+    return out;
+  };
   palette = new CommandPalette(() => paletteCommands());
   // extend the viewport overlay with rulers + navigator refresh
   const prevDrawer = viewport.overlayDrawer;
@@ -3413,42 +3822,20 @@ async function boot(): Promise<void> {
   $('btn-export').addEventListener('click', () => void openExportDialog().catch(showError));
   $('btn-cmyk').addEventListener('click', () => openCmykProofDialog(doc, backend, () => renderChrome()));
   $('btn-new-layer').addEventListener('click', () => void actions.addEmptyLayer());
-  $('btn-feather').addEventListener('click', () => actions.featherSelection());
+  $('btn-feather').addEventListener('click', () => {
+    // PS asks for the radius (audit ✗28) — prefill the last-used value
+    void promptText('羽化半径（像素）', String(paintState.featherRadius)).then((v) => {
+      const r = Number(v);
+      if (v === null || !Number.isFinite(r) || r < 0) return;
+      paintState.featherRadius = Math.round(r);
+      actions.featherSelection();
+    });
+  });
   $('btn-flip-h').addEventListener('click', () => flip('flipX'));
   $('btn-flip-v').addEventListener('click', () => flip('flipY'));
   $('btn-fit').addEventListener('click', () => { viewport.fit(); renderChrome(); });
   // PS history panel (compact form): the status readout is the entry point
-  $('st-history').addEventListener('click', () => {
-    if (!doc.manifest) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'dialog-wrap';
-    const box = document.createElement('div');
-    box.className = 'dialog';
-    box.innerHTML = `<div class="dialog-head"><span>历史记录</span><span class="dialog-actions"><button data-act="cancel">关闭</button></span></div><div class="dialog-body"><div class="hist-list"></div></div>`;
-    const list = box.querySelector('.hist-list') as HTMLElement;
-    const render = (): void => {
-      const { past, future } = doc.historyLabels();
-      const rows: Array<{ label: string; target: number; state: 'past' | 'now' | 'future' }> = [];
-      past.forEach((label, i) => rows.push({ label, target: i + 1, state: 'past' }));
-      rows.push({ label: '当前状态', target: past.length, state: 'now' });
-      [...future].reverse().forEach((label, i) => rows.push({ label, target: past.length + future.length - i, state: 'future' }));
-      list.replaceChildren(...rows.map((row) => {
-        const btn = document.createElement('button');
-        btn.className = 'hist-row' + (row.state === 'now' ? ' now' : '');
-        btn.textContent = (row.state === 'future' ? '↷ ' : '') + row.label;
-        btn.addEventListener('click', () => {
-          doc.jumpToPast(row.target);
-          renderChrome();
-          render();
-        });
-        return btn;
-      }));
-    };
-    render();
-    wrap.append(box);
-    document.body.append(wrap);
-    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => { wrap.remove(); renderChrome(); });
-  });
+  $('st-history').addEventListener('click', () => openHistoryDialog());
   document.querySelectorAll<HTMLButtonElement>('#toolbar .tool').forEach((b) => {
     b.addEventListener('click', () => actions.setPixelTool(b.dataset.tool!));
   });
@@ -3483,6 +3870,15 @@ async function boot(): Promise<void> {
   });
   ($('opt-grad-rev') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.gradientReverse = (e.target as HTMLInputElement).checked;
+  });
+  // PS 显示变换控件: display-only bounds on the active layer under move
+  ($('opt-show-bounds') as HTMLInputElement).addEventListener('change', (e) => {
+    moveShowBounds = (e.target as HTMLInputElement).checked;
+    renderChrome();
+  });
+  // PS 自动选择 (off by default — the drag moves the ACTIVE layer, ✗49)
+  ($('opt-auto-select') as HTMLInputElement).addEventListener('change', (e) => {
+    tools.autoSelect = (e.target as HTMLInputElement).checked;
   });
   // zoom/hand options bar: the view quick buttons (PS zoom bar)
   $('view-zoom-in').addEventListener('click', () => actions.zoomStep(1.25));
@@ -3648,19 +4044,40 @@ async function boot(): Promise<void> {
         case 'toolBrush': return (actionsRef!.setPixelTool('brush'), true);
         case 'toolEraser': return (actionsRef!.setPixelTool('eraser'), true);
         case 'toolMarquee': return (actionsRef!.setPixelTool('marquee'), true);
-        case 'toolEllipseMarquee': return (actionsRef!.setPixelTool('ellipse-marquee'), true);
+        case 'toolEllipseMarquee': {
+          // PS family cycling (audit ✗70): Shift+M toggles marquee ↔ ellipse
+          const next = paint.tool === 'marquee' ? 'ellipse-marquee' : paint.tool === 'ellipse-marquee' ? 'marquee' : 'ellipse-marquee';
+          return (actionsRef!.setPixelTool(next), true);
+        }
         case 'toolLasso': return (actionsRef!.setPixelTool('lasso'), true);
-        case 'toolPolyLasso': return (actionsRef!.setPixelTool('poly-lasso'), true);
+        case 'toolPolyLasso': {
+          // Shift+L toggles lasso ↔ poly-lasso (audit ✗70)
+          const next = paint.tool === 'lasso' ? 'poly-lasso' : paint.tool === 'poly-lasso' ? 'lasso' : 'poly-lasso';
+          return (actionsRef!.setPixelTool(next), true);
+        }
         case 'toolWand': return (actionsRef!.setPixelTool('wand'), true);
         case 'toolGradient': return (actionsRef!.setPixelTool('gradient'), true);
         case 'toolShapeRect': return (actionsRef!.setPixelTool('shape-rect'), true);
-        case 'toolShapeRoundrect': return (actionsRef!.setPixelTool('shape-roundrect'), true);
+        case 'toolShapeRoundrect': {
+          // Shift+U cycles rect → roundrect → ellipse → line (audit ✗70)
+          const fam = ['shape-rect', 'shape-roundrect', 'shape-ellipse', 'shape-line'];
+          const next = fam[(fam.indexOf(paint.tool) + 1) % fam.length] ?? 'shape-roundrect';
+          return (actionsRef!.setPixelTool(next), true);
+        }
         case 'toolPen': return (actionsRef!.setPixelTool('pen'), true);
         case 'toolType': return (actionsRef!.setPixelTool('type'), true);
         case 'toolClone': return (actionsRef!.setPixelTool('clone'), true);
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
         case 'toolSpotHeal': return (actionsRef!.setPixelTool('spot-heal'), true);
         case 'toolWarp': return (actionsRef!.setPixelTool('warp'), true);
+        case 'copy': return (e.preventDefault(), copyActivePixels(), true);
+        case 'cut': return (e.preventDefault(), cutActivePixels(), true);
+        case 'paste': return (e.preventDefault(), void pasteClipboard(), true);
+        case 'closeTab': return (e.preventDefault(), wireActionsCache!.closeActiveTab(), true);
+        case 'nudgeLeft': case 'nudgeLeft10': return (e.preventDefault(), nudgeActive(-1, 0, e.shiftKey), true);
+        case 'nudgeRight': case 'nudgeRight10': return (e.preventDefault(), nudgeActive(1, 0, e.shiftKey), true);
+        case 'nudgeUp': case 'nudgeUp10': return (e.preventDefault(), nudgeActive(0, -1, e.shiftKey), true);
+        case 'nudgeDown': case 'nudgeDown10': return (e.preventDefault(), nudgeActive(0, 1, e.shiftKey), true);
         case 'colorsDefault': return (actionsRef!.defaultColors(), true);
         case 'colorsSwap': return (actionsRef!.swapColors(), true);
         case 'brushSmaller': return (actionsRef!.brushSizeStep(1 / 1.25), true);

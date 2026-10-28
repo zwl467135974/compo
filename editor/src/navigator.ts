@@ -90,19 +90,52 @@ export class Rulers {
     this.layer = canvas;
 
     host.addEventListener('pointerdown', (e) => {
-      if (!this.visible || !e.altKey) return; // Alt-drag from a ruler = guide; simple: alt+drag on canvas
+      if (!this.visible || !this.doc.manifest) return;
       const rect = host.getBoundingClientRect();
-      const fromTop = e.clientY - rect.top < 18;
-      const fromLeft = e.clientX - rect.left < 18;
-      if (!fromTop && !fromLeft) return;
-      this.dragging = { axis: fromTop ? 'horizontal' : 'vertical' };
+      const inTopStrip = e.clientY - rect.top < 18;
+      const inLeftStrip = e.clientX - rect.left < 18;
+      // 1) grab an existing guide (PS: guides are directly draggable, no
+      //    modifier). Capture + stopPropagation keeps the canvas tools from
+      //    starting a stroke on the same press.
+      const hit = this.guideAt(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit) {
+        e.stopPropagation();
+        this.draggingExisting = hit;
+        this.dragging = { axis: hit.axis };
+        host.setPointerCapture(e.pointerId);
+        return;
+      }
+      // 2) Alt+drag out of a ruler strip creates a guide (the classic PS
+      //    gesture; 视图 › 新建参考线… is its discoverable twin — audit ✗30)
+      if (!e.altKey || (!inTopStrip && !inLeftStrip)) return;
+      e.stopPropagation();
+      this.dragging = { axis: inTopStrip ? 'horizontal' : 'vertical' };
       host.setPointerCapture(e.pointerId);
       this.updateDrag(e);
-    });
+    }, { capture: true });
     host.addEventListener('pointermove', (e) => {
+      if (this.draggingExisting) {
+        const p = this.viewport.toDoc(e.offsetX, e.offsetY);
+        this.draggingExisting.position = this.draggingExisting.axis === 'horizontal' ? p.y : p.x;
+        this.onChanged();
+        return;
+      }
       if (this.dragging) this.updateDrag(e);
     });
-    host.addEventListener('pointerup', () => {
+    host.addEventListener('pointerup', (e) => {
+      if (this.draggingExisting) {
+        // dropped back inside a ruler strip = delete (PS semantics, ✗31)
+        const rect = host.getBoundingClientRect();
+        const inStrip = this.draggingExisting.axis === 'horizontal'
+          ? e.clientY - rect.top < 18
+          : e.clientX - rect.left < 18;
+        if (inStrip) this.guides = this.guides.filter((g) => g !== this.draggingExisting);
+        this.draggingExisting = null;
+        this.dragging = null;
+        this.writeManifest();
+        this.onChanged();
+        return;
+      }
       if (this.dragging) {
         this.dragging = null;
         this.persistGuides();
@@ -112,6 +145,35 @@ export class Rulers {
   }
 
   private layer: HTMLCanvasElement;
+  private draggingExisting: { axis: 'horizontal' | 'vertical'; position: number } | null = null;
+
+  /** Screen-space hit test against the drawn guides (±4px). */
+  private guideAt(sx: number, sy: number): { axis: 'horizontal' | 'vertical'; position: number } | null {
+    for (const g of this.allGuides()) {
+      if (g.axis === 'horizontal') {
+        const y = this.viewport.toScreen(0, g.position).y;
+        if (Math.abs(y - sy) <= 4) return g;
+      } else {
+        const x = this.viewport.toScreen(g.position, 0).x;
+        if (Math.abs(x - sx) <= 4) return g;
+      }
+    }
+    return null;
+  }
+
+  /** 视图 › 新建参考线… (audit ✗30: creation without the hidden gesture). */
+  addGuide(axis: 'horizontal' | 'vertical', position: number): void {
+    this.guides = [...this.guides, { axis, position: Math.round(position) }];
+    this.writeManifest();
+    this.onChanged();
+  }
+
+  clearGuides(): void {
+    this.guides = [];
+    this.pending = [];
+    this.writeManifest();
+    this.onChanged();
+  }
 
   private updateDrag(e: PointerEvent): void {
     if (!this.dragging) return;
@@ -131,9 +193,20 @@ export class Rulers {
     return [...this.guides, ...(this.pending ?? [])];
   }
 
+  /** A finished drag ADDS its guide (audit ✗31: this used to replace the
+   *  whole set — one new guide erased every existing one). */
   private persistGuides(): void {
-    this.guides = [...(this.pending ?? [])];
+    for (const p of this.pending ?? []) {
+      // collapse a near-duplicate on the same axis (re-drop in place)
+      const near = this.guides.find((g) => g.axis === p.axis && Math.abs(g.position - p.position) < 1);
+      if (near) near.position = p.position;
+      else this.guides = [...this.guides, { ...p }];
+    }
     this.pending = [];
+    this.writeManifest();
+  }
+
+  private writeManifest(): void {
     const m = this.doc.manifest;
     if (!m) return;
     m.guides = this.guides.map((g, i) => ({ id: `guide-${i}`, ...g }));

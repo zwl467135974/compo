@@ -52,7 +52,7 @@
           <button id="sel-sub" class="selmode" title="从选区减去 (Alt)">➖▭</button>
           <button id="sel-xor" class="selmode" title="与选区交叉 (Shift+Alt)">⨯▭</button>
         </span>
-        <button id="btn-feather" title="羽化选区">羽化 4px</button>
+        <button id="btn-feather" title="羽化选区（输入半径）">羽化…</button>
       </span>
       <span id="opt-spot" class="opt-group" hidden>
         <label>模式 <select id="opt-spot-mode" title="斑点修复类型">
@@ -74,6 +74,8 @@
         </span>
       </span>
       <span id="opt-move" class="opt-group" hidden>
+        <label title="拖动移动当前选中的图层；勾选后改为自动选择点击处最上层图层（PS 默认关闭）"><input id="opt-auto-select" type="checkbox"> 自动选择</label>
+        <label title="显示活动图层的边界与手柄（仅显示；双击图层或 Ctrl+T 进入变换）"><input id="opt-show-bounds" type="checkbox"> 显示变换控件</label>
         <button id="btn-align-layers" title="对齐与分布所选图层">对齐/分布 ▾</button>
       </span>
       <span id="opt-crop" class="opt-group" hidden>
@@ -102,7 +104,7 @@
           <option value='"Courier New"'>Courier</option>
         </select></label>
         <label>字号 <input id="opt-text-size" type="number" min="4" max="500" value="48" style="width:56px"></label>
-        <label>颜色 <input id="opt-text-color" type="color" value="#1473e6" title="文字颜色（提交时生效）"></label>
+        <label>颜色 <input id="opt-text-color" type="color" value="#000000" title="文字颜色（编辑中即时生效）"></label>
         <label>对齐 <span class="align-group">
           <button id="opt-align-l" class="active" title="左对齐">左</button><button id="opt-align-c" title="居中">中</button><button id="opt-align-r" title="右对齐">右</button>
         </span></label>
@@ -125,11 +127,15 @@
         <button data-tool="eraser" class="tool" title="橡皮 (E)">⌫</button>
         <button data-tool="blur" class="tool" title="模糊画笔">◍</button>
         <button data-tool="smudge" class="tool" title="涂抹">⋉</button>
+        <button data-tool="clone" class="tool" title="仿制图章 (S · Alt+点击取样)">❖</button>
+        <button data-tool="heal" class="tool" title="修复画笔 (J · Alt+点击取样)">✚</button>
+        <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
         <button data-tool="warp" class="tool" title="液化（向前变形）">⇷</button>
         <button data-tool="rotate-view" class="tool" title="旋转视图 (R 拖动 · Esc 复位)">⟳</button>
-        <button data-tool="marquee" class="tool" title="矩形选框 (M)">▭</button>
+        <button data-tool="marquee" class="tool" title="矩形选框 (M · Shift+M 换椭圆)">▭</button>
         <button data-tool="ellipse-marquee" class="tool" title="椭圆选框 (Shift+M)">◯</button>
-        <button data-tool="lasso" class="tool" title="套索 (L)">〰</button>
+        <button data-tool="lasso" class="tool" title="套索 (L · Shift+L 换多边形)">〰</button>
+        <button data-tool="poly-lasso" class="tool" title="多边形套索 (Shift+L)">∠</button>
         <button data-tool="wand" class="tool" title="魔棒 (W)">✦</button>
         <button data-tool="gradient" class="tool" title="渐变 (G)">▩</button>
         <button data-tool="shape-rect" class="tool" title="矩形 (U)">▢</button>
@@ -139,7 +145,7 @@
         <button data-tool="shape-line" class="tool" title="直线">╱</button>
         <button data-tool="pen" class="tool" title="钢笔 (P · 点击落点 · 回到起点/Enter/双击闭合 · Esc 取消)">✒</button>
         <div class="color-swap">
-          <input id="fg-color" type="color" value="#1473e6" title="前景色 (D 复位 / X 互换)">
+          <input id="fg-color" type="color" value="#000000" title="前景色 (D 复位 / X 互换)">
           <input id="bg-color" type="color" value="#ffffff" title="背景色">
         </div>
         <button id="btn-flip-h" title="水平翻转">↔</button>
@@ -167,7 +173,7 @@
       <aside id="layers-panel">
         <div class="panel-head">
           <canvas id="canvas-thumb" width="40" height="40" title="合成缩略图"></canvas>
-          <span>图层</span>
+          <span class="panel-title">图层</span>
           <span class="panel-actions">
             <select id="btn-add-adjustment" title="新建调整图层">
               <option value="">＋调</option>
@@ -208,11 +214,11 @@
             <button id="btn-delete" title="删除图层 (Del)">🗑</button>
           </span>
         </div>
-        <div id="layer-list"></div>
-        <div class="panel-foot">
+        <div class="panel-blend">
           <label>不透明度 <input id="opacity-range" type="range" min="0" max="100" value="100"><span id="opacity-value">100%</span></label>
           <label>混合 <select id="blend-select"></select></label>
         </div>
+        <div id="layer-list"></div>
       </aside>
     </div>
     <div id="timeline" hidden>

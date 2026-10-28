@@ -1570,6 +1570,24 @@ export class DocumentModel {
     return compose(this.manifest!, this.assets, browserPlatform) as unknown as HTMLCanvasElement;
   }
 
+  /** Renders just the given layers (clipboard copy source): a subset compose
+   *  where each layer is hoisted to root (parentId/clipTo stripped — a
+   *  grouped child copies as itself, not as its whole group). */
+  renderLayers(layerIds: string[]): HTMLCanvasElement | null {
+    if (!this.manifest) return null;
+    const subset = this.manifest.layers
+      .filter((l) => layerIds.includes(l.id))
+      .map((l) => {
+        const copy = { ...l } as typeof l;
+        delete copy.parentId;
+        delete copy.clipTo;
+        return copy;
+      });
+    if (!subset.length) return null;
+    const sub = { ...this.manifest, layers: subset } as Manifest;
+    return compose(sub, this.assets, browserPlatform) as unknown as HTMLCanvasElement;
+  }
+
   /** Float-plane export of a deep document (the export dialog's PNG-16,
    *  EXR and HDR formats). Returns null for 8-bit documents. */
   async exportDeep(kind: 'png16' | 'exr' | 'hdr'): Promise<{ bytes: Uint8Array; ext: string } | null> {

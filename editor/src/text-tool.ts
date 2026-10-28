@@ -151,6 +151,22 @@ export class TextTool {
    *  path with the type tool); null = ordinary (box/point) text */
   private sessionPath: Array<{ x: number; y: number }> | null = null;
 
+  /** Options-bar backfill (audit ✗9): selecting a text layer with the type
+   *  tool shows THAT layer's properties in the bar — no session needed. The
+   *  values also become the seed for the next session (PS: the bar carries
+   *  over). */
+  adoptSpec(spec: TextSpec): void {
+    this.sessionStyle.font = spec.font ?? this.sessionStyle.font;
+    this.sessionStyle.size = spec.size ?? this.sessionStyle.size;
+    this.sessionStyle.color = spec.color ?? this.sessionStyle.color;
+    this.sessionStyle.align = spec.align ?? this.sessionStyle.align;
+    this.sessionStyle.lineHeight = spec.lineHeight ?? this.sessionStyle.lineHeight;
+    this.sessionStyle.letterSpacing = spec.letterSpacing ?? this.sessionStyle.letterSpacing;
+    this.sessionStyle.direction = spec.direction ?? this.sessionStyle.direction;
+    this.sessionStyle.bold = spec.bold ?? this.sessionStyle.bold;
+    this.sessionStyle.italic = spec.italic ?? this.sessionStyle.italic;
+  }
+
   /** Options-bar hook: applies styling to the live session (if one is open)
    *  and remembers it for the next text. */
   applyOptions(opts: {

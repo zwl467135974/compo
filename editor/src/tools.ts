@@ -27,6 +27,12 @@ interface DragState {
   startAngle: number;
   before: string;
   handle: number | null; // corner index 0..3, null = move/rotate
+  /** PS corner-anchored scale (✗50): the OPPOSITE corner stays fixed unless
+   *  Alt switches to center-scaling. Signs of the dragged corner. */
+  anchorDocX?: number;
+  anchorDocY?: number;
+  handleSx?: number;
+  handleSy?: number;
 }
 
 /** PS floating selection: Move-drag inside an active selection cuts the
@@ -81,6 +87,10 @@ const HANDLE_HIT = 7; // screen px around a corner handle
 
 export class Tools {
   mode: 'move' | 'transform' = 'move';
+
+  /** move-tool 自动选择 (PS: off by default — the drag moves the ACTIVE
+   *  layer; opt-in picks the topmost layer under the pointer, audit ✗49) */
+  autoSelect = false;
   private inTransform = false;
   private drag: DragState | null = null;
   private float: FloatState | null = null;
@@ -211,12 +221,18 @@ export class Tools {
     this.doc.notify();
   }
 
+  /** Snap sources beyond the canvas/other layers (audit ✗68): main.ts feeds
+   *  guide positions and — when the editor grid is on — grid lines. */
+  guideSource: ((axis: 'x' | 'y') => number[]) | null = null;
+
   /** Snap candidates: canvas bounds/center + other layers' edges/centers. */
   private snapCandidates(axis: 'x' | 'y', ownOrigin: number, ownSize: number): number[] {
     const m = this.doc.manifest;
     if (!m) return [];
     const extent = axis === 'x' ? m.canvas.width : m.canvas.height;
     const cands = [0, extent, extent / 2];
+    // guides + the editor grid (audit ✗68 — guides were purely decorative)
+    for (const g of this.guideSource?.(axis) ?? []) cands.push(g);
     for (const l of this.doc.layers) {
       if (l.kind !== 'image' || !l.transform || l.id === this.doc.activeLayerId) continue;
       const asset = this.doc.assets.get(l.imageFile ?? '');
@@ -446,9 +462,17 @@ export class Tools {
         // click outside the selection starts a fresh single-layer drag (PS)
         this.doc.selectedIds.clear();
       }
-      const hitId = this.viewport.layerAt(docP.x, docP.y);
-      if (!hitId) return;
-      this.doc.activeLayerId = hitId;
+      // PS move semantics (audit ✗49): the drag moves the ACTIVE layer;
+      // "auto-select topmost" is an opt-in (off by default, like PS)
+      let targetId: string | null;
+      if (this.autoSelect) {
+        const hitId = this.viewport.layerAt(docP.x, docP.y);
+        if (!hitId) return;
+        targetId = hitId;
+      } else {
+        targetId = this.doc.activeLayerId;
+      }
+      this.doc.activeLayerId = targetId;
       const layer = this.doc.activeLayer()!;
       const g = this.layerGeometry();
       if (!g || !layer.transform) return;
@@ -539,6 +563,14 @@ export class Tools {
         startAngle: Math.atan2(docP.y - g.cy, docP.x - g.cx),
         before,
         handle,
+        // PS scale anchors the OPPOSITE corner (✗50): compute its doc pos
+        ...(handle !== null ? (() => {
+          const hsx = handle % 2 === 1 ? 1 : -1;
+          const hsy = handle >= 2 ? 1 : -1;
+          const lx = (-hsx * g.w * cos - -hsy * g.h * sin) / 2;
+          const ly = (-hsx * g.w * sin + -hsy * g.h * cos) / 2;
+          return { anchorDocX: g.cx + lx, anchorDocY: g.cy + ly, handleSx: hsx, handleSy: hsy };
+        })() : {}),
       };
       // PS hit semantics: corner handle = scale, inside the box = move,
       // outside the box = rotate. Pixel-alpha must NOT gate the move (a
@@ -548,7 +580,7 @@ export class Tools {
     }
   }
 
-  pointerMove(screenX: number, screenY: number): void {
+  pointerMove(screenX: number, screenY: number, mods?: { shift?: boolean; alt?: boolean }): void {
     if (this.pbDrag) {
       const layer = this.doc.activeLayer();
       const adj = layer?.kind === 'adjustment' && layer.adjustment?.type === 'progressive-blur' ? layer.adjustment : null;
@@ -628,19 +660,35 @@ export class Tools {
     }
 
     if (d.mode === 'transform' && d.handle !== null) {
-      // scale in the layer-local (unrotated) frame: size = distance from
-      // center, doubled; center stays fixed
-      const a = (-d.originRotation * Math.PI) / 180;
-      const vx = docP.x - d.centerDocX;
-      const vy = docP.y - d.centerDocY;
-      const lx = vx * Math.cos(a) - vy * Math.sin(a);
-      const ly = vx * Math.sin(a) + vy * Math.cos(a);
-      const w = Math.max(8, Math.round(Math.abs(lx) * 2));
-      const h = Math.max(8, Math.round(Math.abs(ly) * 2));
+      // PS scale semantics (✗50): the OPPOSITE corner stays anchored (Alt
+      // scales from the center instead); Shift locks the aspect ratio.
+      const sx = d.handleSx ?? 1;
+      const sy = d.handleSy ?? 1;
+      const ar = (d.originRotation * Math.PI) / 180;
+      const cos = Math.cos(ar), sin = Math.sin(ar);
+      const useCenter = mods?.alt === true;
+      const ax = useCenter ? d.centerDocX : (d.anchorDocX ?? d.centerDocX);
+      const ay = useCenter ? d.centerDocY : (d.anchorDocY ?? d.centerDocY);
+      // pointer in the layer-local frame relative to the anchor
+      const vx = docP.x - ax, vy = docP.y - ay;
+      const lx = vx * cos + vy * sin;
+      const ly = -vx * sin + vy * cos;
+      let w = Math.max(8, Math.round(Math.abs(lx) * (useCenter ? 2 : 1)));
+      let h = Math.max(8, Math.round(Math.abs(ly) * (useCenter ? 2 : 1)));
+      if (mods?.shift) {
+        // keep the original aspect: uniform scale from the larger axis
+        const s = Math.max(w / d.originW, h / d.originH);
+        w = Math.max(8, Math.round(d.originW * s));
+        h = Math.max(8, Math.round(d.originH * s));
+      }
       layer.transform.width = w;
       layer.transform.height = h;
-      layer.transform.x = Math.round(d.centerDocX - w / 2);
-      layer.transform.y = Math.round(d.centerDocY - h / 2);
+      // the center sits (sx·w/2, sy·h/2) from the anchor, rotated into doc
+      const clx = sx * w / 2, cly = sy * h / 2;
+      const cx = ax + clx * cos - cly * sin;
+      const cy = ay + clx * sin + cly * cos;
+      layer.transform.x = Math.round(cx - w / 2);
+      layer.transform.y = Math.round(cy - h / 2);
       this.doc.recompose();
       return;
     }

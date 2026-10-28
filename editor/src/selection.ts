@@ -261,6 +261,24 @@ export class Selection {
   /** Expand (delta > 0) or contract (delta < 0) the selection by binary
    *  morphology on the >=128 threshold (separable running max/min, O(n)).
    *  Soft edges quantize — acceptable for T1; feather afterwards if needed. */
+  /** Nudges the selection outline (arrow keys, audit ✗48). */
+  translate(dx: number, dy: number): void {
+    if (!this.mask || (dx === 0 && dy === 0)) return;
+    const W = this.width;
+    const H = this.height;
+    const next = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const sy = y - dy;
+      if (sy < 0 || sy >= H) continue;
+      for (let x = 0; x < W; x++) {
+        const sx = x - dx;
+        if (sx < 0 || sx >= W) continue;
+        next[y * W + x] = this.mask[sy * W + sx];
+      }
+    }
+    this.mask = next;
+  }
+
   modify(delta: number): void {
     if (!this.mask || delta === 0) return;
     const W = this.width;
