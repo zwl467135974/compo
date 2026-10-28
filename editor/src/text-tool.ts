@@ -1,8 +1,8 @@
 /**
  * Type tool (T): click places point text; a DRAG first defines a paragraph
  * box (PS 段落文字) whose width the text wraps at. An inline textarea
- * overlays the canvas with live fillText preview; Enter commits a NEW image
- * layer whose pixels are the rasterized text (plus `text` metadata for
+ * overlays the canvas with live fillText preview; Ctrl+Enter commits a NEW
+ * image layer whose pixels are the rasterized text (plus `text` metadata for
  * re-editing), Esc cancels. Re-edit: double-click a text layer's row (or
  * click on its glyphs with the type tool). Rasterization happens once at
  * commit — the engine just renders a PNG; every commit writes a NEW file so
@@ -284,10 +284,13 @@ export class TextTool {
 
     const ta = document.createElement('textarea');
     ta.className = 'text-input';
-    ta.placeholder = '输入文字… Enter 提交 / Shift+Enter 换行 / Esc 取消';
+    ta.placeholder = '输入文字… Enter 换行 / Ctrl+Enter 提交 / Esc 取消';
     const spec = editingLayerId ? this.doc.layers.find((l) => l.id === editingLayerId)?.text : undefined;
     ta.value = spec?.content ?? '';
-    ta.style.fontSize = `${Math.max(12, (spec?.size ?? 48) * this.viewport.zoom * 0.5)}px`;
+    // the textarea is an invisible input surface — its font only sizes the
+    // caret, so clamp it (audit ✗2: size×zoom used to blow the box out; the
+    // visible glyphs come from the preview canvas, not this font)
+    ta.style.fontSize = `${Math.min(72, Math.max(12, (spec?.size ?? 48) * this.viewport.zoom * 0.5))}px`;
     ta.style.color = 'transparent';
     ta.style.caretColor = '#fff';
     // visible exit — PS shows ✓/✗ in its options bar; we pin them just
@@ -298,7 +301,7 @@ export class TextTool {
     const ok = document.createElement('button');
     ok.className = 'text-commit';
     ok.textContent = '✓';
-    ok.title = '提交 (Enter)';
+    ok.title = '提交 (Ctrl+Enter)';
     ok.addEventListener('click', () => this.close(true));
     const cancel = document.createElement('button');
     cancel.className = 'text-cancel';
@@ -319,9 +322,11 @@ export class TextTool {
     ta.addEventListener('keydown', (e) => {
       // IME: Enter confirming a composition is typing, not a commit
       if (e.isComposing) return;
-      if (e.key === 'Enter' && !e.shiftKey) {
-        // bare or Ctrl+Enter commits (PS habit); Shift+Enter falls through
-        // to the textarea's own newline insert
+      // PS text-editing keys (helpx.adobe.com: "To create a new line of
+      // text, press Enter"; commit = Ctrl/Cmd+Enter or the ✓ button):
+      // bare Enter inserts a newline (the textarea default), Ctrl+Enter
+      // commits, Esc cancels — same as the Compositor reference
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         e.stopPropagation();
         this.close(true);
@@ -406,10 +411,17 @@ export class TextTool {
       m.canvas.width * this.viewport.zoom, m.canvas.height * this.viewport.zoom,
     );
     // size the textarea to the text block (boxed text clips to its box so
-    // the caret stays over the wrapped column, PS-like)
+    // the caret stays over the wrapped column, PS-like); the box is clamped
+    // to the visible canvas so a large size or a right/bottom origin can
+    // never spill it out of the host (audit ✗2)
     const lineH = spec.size * (spec.lineHeight ?? 1.25) * this.viewport.zoom;
-    ta.style.width = this.boxW ? `${Math.max(80, this.boxW * this.viewport.zoom)}px` : `${Math.max(200, p.width - 20)}px`;
-    ta.style.height = `${Math.max(28, spec.content.split('\n').length * lineH)}px`;
+    ta.style.lineHeight = `${Math.max(14, lineH)}px`;
+    const host = this.overlay!;
+    const availW = Math.max(60, p.width - 20 - host.offsetLeft);
+    const availH = Math.max(28, p.height - host.offsetTop);
+    const wantW = this.boxW ? Math.max(80, this.boxW * this.viewport.zoom) : Math.max(200, p.width - 20);
+    ta.style.width = `${Math.ceil(Math.min(wantW, availW))}px`;
+    ta.style.height = `${Math.ceil(Math.min(Math.max(28, spec.content.split('\n').length * lineH), availH))}px`;
     return cv;
   }
 

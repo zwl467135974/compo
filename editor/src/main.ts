@@ -81,6 +81,8 @@ const paintState: PaintState = {
   lineStyle: 'solid',
   lineCap: 'butt',
   cropRatio: null,
+  gradientType: 'linear',
+  gradientReverse: false,
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -222,12 +224,36 @@ function startExternalWatch(): void {
   }, 1500);
 }
 
+/** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
+ *  tool gets the size/hardness/opacity controls it actually consumes, the
+ *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
+const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal']);
+const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp']); // opacity = 强度
+
 function setToolUI(tool: string): void {
   document.querySelectorAll('#toolbar .tool').forEach((b) => {
     (b as HTMLElement).classList.toggle('active', (b as HTMLElement).dataset.tool === tool);
   });
   status.tool.textContent = tool;
-  ($('opt-brush') as HTMLElement).hidden = !(tool === 'brush' || tool === 'eraser');
+  const tip = TIP_TOOLS.has(tool) || STRENGTH_TOOLS.has(tool);
+  ($('opt-brush') as HTMLElement).hidden = !tip;
+  // clone/heal/spot-heal paint with size+hardness+opacity; blur/smudge/warp
+  // have no tip hardness and no stroke smoothing — hide what they ignore
+  ($('lbl-hardness') as HTMLElement).hidden = STRENGTH_TOOLS.has(tool);
+  ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
+  $('lbl-opacity-name').textContent = STRENGTH_TOOLS.has(tool) ? '强度' : '不透明度';
+  ($('opt-grad') as HTMLElement).hidden = tool !== 'gradient';
+  ($('opt-view') as HTMLElement).hidden = !(tool === 'zoom' || tool === 'hand');
+  const HINTS: Record<string, string> = {
+    'eyedropper': '点击取前景色 · Alt+点击取背景色（画布上有取样圆环）',
+    'pen': '点击落点 · 拖动曲率 · 回到起点/Enter/双击闭合为选区 · Esc 取消',
+    'rotate-view': '拖动旋转视图 · Esc 复位',
+    'hand': '拖动平移（空格随时同效）',
+    'zoom': '点击放大 · Alt+点击缩小',
+  };
+  const hint = $('opt-hint') as HTMLElement;
+  hint.hidden = !(tool in HINTS) || tool === 'hand' || tool === 'zoom';
+  if (!hint.hidden) hint.textContent = HINTS[tool];
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
@@ -996,7 +1022,11 @@ const BLEND_LABELS: Record<string, string> = {
 function groupSelectedLayers(): void {
   const active = doc.activeLayer();
   if (!active) return;
-  if (active.parentId) return; // already grouped
+  if (active.parentId) {
+    // silent refusals read as a broken shortcut (audit ✗43) — say why
+    doc.onStatusHint?.('所选图层已在组内——先解组才能重新成组');
+    return;
+  }
   const gid = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-g`).slice(0, 8);
   doc.withUndo('成组', (m) => {
     const index = m.layers.findIndex((l) => l.id === active.id);
@@ -1049,6 +1079,8 @@ function ungroupSelectedLayer(): void {
 const RECENTS_KEY = 'compo.recents.v1';
 
 function pushRecent(dir: string): void {
+  // headless/scratch projects are working litter — never a designer's recent
+  if (dir.split(/[\\/]/).includes('scratch')) return;
   try {
     const list: string[] = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? '[]');
     localStorage.setItem(RECENTS_KEY, JSON.stringify([dir, ...list.filter((d) => d !== dir)].slice(0, 10)));
@@ -1069,13 +1101,15 @@ function getRecents(): string[] {
 function renderWelcome(): void {
   const isTauri = !!(window as unknown as { __TAURI__?: unknown }).__TAURI__;
   ($('wc-devhint') as HTMLElement).hidden = isTauri;
-  const recents = getRecents();
+  const recents = getRecents().filter((d) => !d.split(/[\\/]/).includes('scratch'));
   ($('wc-recents') as HTMLElement).hidden = !recents.length;
   const host = $('wc-recent-list');
   host.replaceChildren();
   for (const dir of recents) {
     const b = document.createElement('button');
-    b.textContent = dir;
+    // project name in the row, full path in the tooltip (audit ✗32: raw
+    // paths — and headless-session scratch litter — have no place here)
+    b.textContent = dir.split(/[\\/]/).pop() ?? dir;
     b.title = dir;
     b.addEventListener('click', () => void openProject(dir).catch(showError));
     host.append(b);
@@ -2630,7 +2664,10 @@ function openNewDocDialog(): void {
 }
 
 /** PS-style menu bar: every entry is an existing action; keys shown match
- *  the remappable keymap. */
+ *  the remappable keymap. Items carry an enable predicate evaluated when
+ *  the menu opens (audit ✗4 — PS dims what cannot run), and the command
+ *  palette's feature tier lives here too (audit ✗5/✗24 — nothing is
+ *  menu-less). */
 function buildMenuBar(): void {
   const bar = $('menubar');
   const actions = wireActionsCache!;
@@ -2641,59 +2678,102 @@ function buildMenuBar(): void {
     const parts = key.split('+').map((part, i) => i === key.split('+').length - 1 && part.length === 1 ? part.toUpperCase() : part);
     return parts.map((part) => part.replace('ctrl', 'Ctrl').replace('shift', 'Shift').replace('alt', 'Alt')).join('+');
   };
-  type Entry = [string, (() => void) | undefined, string?];
-  const menus: Array<{ title: string; items: Entry[] }> = [
+  const hasDoc = (): boolean => !!doc.manifest;
+  const hasSel = (): boolean => !!selection?.active;
+  const activeImage = (): boolean => {
+    const l = doc.activeLayer();
+    return !!l && l.kind === 'image' && !l.isGroup;
+  };
+  // Entry: [label, run, keymap id?, enabled?]
+  type Entry = [string, (() => void) | undefined, string?, (() => boolean)?];
+  const menus = (): Array<{ title: string; items: Entry[] }> => {
+    const recents = getRecents().filter((d) => !d.split(/[\\/]/).includes('scratch')).slice(0, 5);
+    const recentItems: Entry[] = recents.length
+      ? [['sep', undefined], ...recents.map((d): Entry => [
+        `打开最近 — ${d.split(/[\\/]/).pop() ?? d}`, () => void openProject(d).catch(showError), undefined,
+      ])]
+      : [];
+    return [
     { title: '文件', items: [
       ['新建…', () => void openNewDocDialog(), 'newDoc'],
       ['打开…', () => void actions.open(), 'open'],
       ['打开图片 / PSD…', () => void openImagesAsProject(), undefined],
-      ['保存', () => void actions.save(), 'save'],
-      ['另存为…', () => void actions.saveAs(), 'saveAs'],
       ['sep', undefined],
-      ['导入图像…', () => void importFiles(), undefined],
-      ['导出…', () => void openExportDialog(), undefined],
+      ['保存', () => void actions.save(), 'save', hasDoc],
+      ['另存为…', () => void actions.saveAs(), 'saveAs', hasDoc],
+      ['sep', undefined],
+      ['导入图像…', () => void importFiles(), undefined, hasDoc],
+      ['导出…', () => void openExportDialog(), undefined, hasDoc],
+      ...recentItems,
     ] },
     { title: '编辑', items: [
-      ['撤销', () => actions.undo(), 'undo'],
-      ['重做', () => actions.redo(), 'redo'],
+      ['撤销', () => actions.undo(), 'undo', () => doc.canUndo],
+      ['重做', () => actions.redo(), 'redo', () => doc.canRedo],
       ['sep', undefined],
-      ['填充前景色', () => actions.fillFg(), undefined],
-      ['填充背景色', () => actions.fillBg(), undefined],
-      ['清除（选区）', () => actions.clearPixels(), 'clearPixels'],
+      ['填充前景色', () => actions.fillFg(), undefined, activeImage],
+      ['填充背景色', () => actions.fillBg(), undefined, activeImage],
+      ['描边选区…（前景色）', () => {
+        if (!selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒）')); return; }
+        void promptText('描边宽度（像素，居中于选区边界）', '3').then((v) => {
+          const w = Number(v);
+          if (v !== null && Number.isFinite(w) && w >= 1 && w <= 200) paint.strokeSelection(Math.round(w));
+        });
+      }, undefined, hasSel],
+      ['清除（选区）', () => actions.clearPixels(), 'clearPixels', activeImage],
       ['sep', undefined],
-      ['自由变换', () => actions.enterTransform(), 'transform'],
-      ['像素反相', () => actions.invertPixels(), 'invertPixels'],
+      ['自由变换', () => actions.enterTransform(), 'transform', activeImage],
+      ['像素反相', () => actions.invertPixels(), 'invertPixels', activeImage],
+      ['自动色阶', () => actions.autoLevels(), 'autoLevels', activeImage],
     ] },
     { title: '图像', items: [
-      ['图像大小…', () => actions.openImageSize(), undefined],
-      ['画布大小…', () => actions.openCanvasSize(), undefined],
-      ['裁剪到选区', () => actions.cropToSelection(), undefined],
-      ['裁掉透明边', () => actions.trimCanvas(), undefined],
+      ['图像大小…', () => actions.openImageSize(), undefined, hasDoc],
+      ['画布大小…', () => actions.openCanvasSize(), undefined, hasDoc],
+      ['裁剪到选区', () => actions.cropToSelection(), undefined, hasSel],
+      ['裁掉透明边', () => actions.trimCanvas(), undefined, hasDoc],
       ['sep', undefined],
-      ['水平翻转画布', () => actions.flipCanvasH(), undefined],
-      ['垂直翻转画布', () => actions.flipCanvasV(), undefined],
+      ['水平翻转画布', () => actions.flipCanvasH(), undefined, hasDoc],
+      ['垂直翻转画布', () => actions.flipCanvasV(), undefined, hasDoc],
     ] },
     { title: '图层', items: [
-      ['新建图层', () => void actions.addEmptyLayer(), 'addLayer'],
-      ['复制图层', () => actions.duplicate(), 'duplicate'],
-      ['删除图层', () => actions.deleteLayer(), undefined],
+      ['新建图层', () => void actions.addEmptyLayer(), 'addLayer', hasDoc],
+      ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
+      ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
       ['sep', undefined],
-      ['成组', () => actions.groupLayers(), 'groupLayers'],
-      ['解组', () => actions.ungroupLayer(), undefined],
-      ['合并向下', () => actions.mergeDown(), 'mergeDown'],
+      ['成组', () => actions.groupLayers(), 'groupLayers', () => {
+        const l = doc.activeLayer();
+        return !!l && !l.parentId;
+      }],
+      ['解组', () => actions.ungroupLayer(), undefined, () => {
+        const l = doc.activeLayer();
+        return !!(l && (l.isGroup || l.parentId));
+      }],
+      ['合并向下', () => actions.mergeDown(), 'mergeDown', () => {
+        // mirrors doc.mergeDown's guards: active is a plain image layer with
+        // a plain image layer directly below it
+        const l = doc.activeLayer();
+        if (!l || l.kind !== 'image' || l.isGroup) return false;
+        const idx = doc.layers.findIndex((o) => o.id === l.id);
+        if (idx < 1) return false;
+        const below = doc.layers[idx - 1];
+        return below.kind === 'image' && !below.isGroup;
+      }],
       ['sep', undefined],
-      ['对齐 — 左边', () => doc.alignLayers('left', null), undefined],
-      ['对齐 — 水平居中', () => doc.alignLayers('hcenter', null), undefined],
-      ['对齐 — 右边', () => doc.alignLayers('right', null), undefined],
-      ['对齐 — 顶边', () => doc.alignLayers('top', null), undefined],
-      ['对齐 — 垂直居中', () => doc.alignLayers('vcenter', null), undefined],
-      ['对齐 — 底边', () => doc.alignLayers('bottom', null), undefined],
+      ['对齐 — 左边', () => doc.alignLayers('left', null), undefined, () => doc.selectedIds.size >= 2],
+      ['对齐 — 水平居中', () => doc.alignLayers('hcenter', null), undefined, () => doc.selectedIds.size >= 2],
+      ['对齐 — 右边', () => doc.alignLayers('right', null), undefined, () => doc.selectedIds.size >= 2],
+      ['对齐 — 顶边', () => doc.alignLayers('top', null), undefined, () => doc.selectedIds.size >= 2],
+      ['对齐 — 垂直居中', () => doc.alignLayers('vcenter', null), undefined, () => doc.selectedIds.size >= 2],
+      ['对齐 — 底边', () => doc.alignLayers('bottom', null), undefined, () => doc.selectedIds.size >= 2],
       ['sep', undefined],
-      ['分布 — 水平中心', () => doc.distributeLayers('hcenters'), undefined],
-      ['分布 — 垂直中心', () => doc.distributeLayers('vcenters'), undefined],
-      ['分布 — 水平等间距', () => doc.distributeLayers('hspacing'), undefined],
-      ['分布 — 垂直等间距', () => doc.distributeLayers('vspacing'), undefined],
-      ['蒙版反相', () => actions.invertMask(), undefined],
+      ['分布 — 水平中心', () => doc.distributeLayers('hcenters'), undefined, () => doc.selectedIds.size >= 3],
+      ['分布 — 垂直中心', () => doc.distributeLayers('vcenters'), undefined, () => doc.selectedIds.size >= 3],
+      ['分布 — 水平等间距', () => doc.distributeLayers('hspacing'), undefined, () => doc.selectedIds.size >= 3],
+      ['分布 — 垂直等间距', () => doc.distributeLayers('vspacing'), undefined, () => doc.selectedIds.size >= 3],
+      ['sep', undefined],
+      ['蒙版反相', () => actions.invertMask(), undefined, () => {
+        const l = doc.activeLayer();
+        return !!l && l.kind === 'image' && !!l.mask;
+      }],
       ['选区 → 图层蒙版', () => {
         const id = doc.activeLayerId;
         if (!id || !selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒/选择主体）')); return; }
@@ -2702,33 +2782,101 @@ function buildMenuBar(): void {
         doc.applySelectionAsMask(id, selection.mask!);
         selection.none();
         renderChrome();
-      }, undefined],
+      }, undefined, () => activeImage() && hasSel()],
+      ['文字：按行着色…', () => {
+        const layer = doc.activeLayer();
+        if (layer?.text) openTextRunsDialog(doc, layer, () => renderChrome());
+      }, undefined, () => !!doc.activeLayer()?.text],
+      ['sep', undefined],
+      ...liveMaskCommands().map((c): Entry => [c.label, c.run, undefined]),
     ] },
     { title: '选择', items: [
-      ['全选', () => actions.selectAll(), 'selectAll'],
-      ['取消选择', () => actions.deselect(), 'deselect'],
-      ['反选', () => actions.invertSelection(), 'invertSelection'],
+      ['全选', () => actions.selectAll(), 'selectAll', hasDoc],
+      ['取消选择', () => actions.deselect(), 'deselect', hasSel],
+      ['反选', () => actions.invertSelection(), 'invertSelection', hasSel],
       ['sep', undefined],
-      ['羽化 4px', () => actions.featherSelection(), undefined],
-      ['扩展 4px', () => actions.expandSelection(4), undefined],
-      ['收缩 4px', () => actions.contractSelection(4), undefined],
+      ['羽化 4px', () => actions.featherSelection(), undefined, hasSel],
+      ['羽化（边缘感知）…', () => {
+        if (!selection?.active) return;
+        void promptText('羽化半径（边缘处保持硬边）', '6').then((v) => {
+          const r = Number(v);
+          if (v === null || !Number.isFinite(r) || r < 1) return;
+          const c = doc.composite;
+          if (!c) return;
+          const rgba = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+          selection.guidedFeather(rgba, Math.round(r));
+          renderChrome();
+        });
+      }, undefined, hasSel],
+      ['扩展 4px', () => actions.expandSelection(4), undefined, hasSel],
+      ['收缩 4px', () => actions.contractSelection(4), undefined, hasSel],
       ['sep', undefined],
-      ['选择主体', () => actions.subjectSelect(), undefined],
+      ['色彩范围…（按前景色）', () => openColorRangeDialog(doc, selection, paintState.fg, () => renderChrome()), undefined, hasDoc],
+      ['选择主体', () => actions.subjectSelect(), undefined, hasDoc],
+    ] },
+    { title: '滤镜', items: [
+      ['直接滤镜…（烘进像素）', () => actions.openDirectFilter(), 'directFilter', activeImage],
+      ['sep', undefined],
+      ['Camera Raw 调整…', () => openCameraRaw(doc, () => renderChrome()), undefined, hasDoc],
+      ['几何校正（活动图层）…', () => openGeometryDialog(doc, () => renderChrome()), undefined, activeImage],
+      ['自动 Upright（检测透视）…', () => {
+        const layer = doc.activeLayer();
+        const c = doc.composite;
+        if (!layer || layer.kind !== 'image' || !c) return;
+        const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+        const found = detectUpright(d, c.width, c.height);
+        openGeometryDialog(doc, () => renderChrome(), found);
+      }, undefined, activeImage],
+      ['sep', undefined],
+      ['内容感知填充（需选区）', () => actions.contentAwareFill(), undefined, () => activeImage() && hasSel()],
+      ['移除主体（内容感知填充）', () => {
+        const paintable = [...doc.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+        if (!paintable) return;
+        doc.activeLayerId = paintable.id;
+        void (async () => {
+          actions.subjectSelect();
+          for (let i = 0; i < 600 && !selection?.active; i++) await new Promise((r) => setTimeout(r, 50));
+          if (selection?.active) {
+            actions.contentAwareFill();
+            selection.none();
+            renderChrome();
+          }
+        })();
+      }, undefined, hasDoc],
     ] },
     { title: '视图', items: [
-      ['放大', () => actions.zoomStep(1.25), 'zoomIn'],
-      ['缩小', () => actions.zoomStep(0.8), 'zoomOut'],
-      ['适配画布', () => actions.fit(), 'fit'],
-      ['实际像素', () => actions.zoom100(), 'zoom100'],
+      ['放大', () => actions.zoomStep(1.25), 'zoomIn', hasDoc],
+      ['缩小', () => actions.zoomStep(0.8), 'zoomOut', hasDoc],
+      ['适配画布', () => actions.fit(), 'fit', hasDoc],
+      ['实际像素', () => actions.zoom100(), 'zoom100', hasDoc],
       ['sep', undefined],
-      ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined],
+      ['标尺与参考线 开/关', () => rulers.toggle(), undefined, hasDoc],
+      ['网格 开/关', () => {
+        viewport.gridEnabled = !viewport.gridEnabled;
+        try { localStorage.setItem('compo.grid', JSON.stringify({ on: viewport.gridEnabled, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
+        viewport.draw();
+      }, undefined, hasDoc],
+      ['网格间距…', () => {
+        void promptText('网格间距（文档像素）', String(viewport.gridSpacing)).then((v) => {
+          const n = Number(v);
+          if (v !== null && Number.isFinite(n) && n >= 2 && n <= 1024) {
+            viewport.gridSpacing = Math.round(n);
+            viewport.gridEnabled = true;
+            try { localStorage.setItem('compo.grid', JSON.stringify({ on: true, spacing: viewport.gridSpacing })); } catch { /* best-effort */ }
+            viewport.draw();
+          }
+        });
+      }, undefined, hasDoc],
+      ['sep', undefined],
+      ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined, hasDoc],
     ] },
     { title: '设置', items: [
       ['快捷键…', () => openKeymapDialog(), 'settings'],
       ['性能（GPU 加速）…', () => openPerformanceDialog(), undefined],
       ['命令面板', () => palette.open(), 'palette'],
     ] },
-  ];
+    ];
+  };
   let openDrop: HTMLDivElement | null = null;
   const closeDrop = (): void => { openDrop?.remove(); openDrop = null; bar.querySelectorAll('.menu-title').forEach((t) => t.classList.remove('open')); };
   const openMenu = (title: HTMLElement, menu: { title: string; items: Entry[] }): void => {
@@ -2736,7 +2884,7 @@ function buildMenuBar(): void {
     closeContextMenu();
     const drop = document.createElement('div');
     drop.className = 'menu-drop';
-    for (const [label, run, id] of menu.items) {
+    for (const [label, run, id, enabled] of menu.items) {
       if (label === 'sep') {
         const sep = document.createElement('div');
         sep.className = 'ctx-sep';
@@ -2745,6 +2893,8 @@ function buildMenuBar(): void {
       }
       const btn = document.createElement('button');
       btn.className = 'ctx-item';
+      // evaluated at open time so the menu reflects the CURRENT document
+      btn.disabled = enabled ? !enabled() : false;
       const name = document.createElement('span');
       name.textContent = label;
       btn.append(name);
@@ -2755,7 +2905,7 @@ function buildMenuBar(): void {
         h.textContent = hint;
         btn.append(h);
       }
-      btn.addEventListener('click', () => { closeDrop(); run?.(); });
+      btn.addEventListener('click', () => { if (btn.disabled) return; closeDrop(); run?.(); });
       drop.append(btn);
     }
     document.body.append(drop);
@@ -2765,16 +2915,16 @@ function buildMenuBar(): void {
     title.classList.add('open');
     openDrop = drop;
   };
-  for (const menu of menus) {
+  for (const menu of menus()) {
     const title = document.createElement('span');
     title.className = 'menu-title';
     title.textContent = menu.title;
     title.addEventListener('click', () => {
       if (openDrop && title.classList.contains('open')) closeDrop();
-      else openMenu(title, menu);
+      else openMenu(title, menus().find((m) => m.title === menu.title)!);
     });
     title.addEventListener('pointerenter', () => {
-      if (openDrop && !title.classList.contains('open')) openMenu(title, menu);
+      if (openDrop && !title.classList.contains('open')) openMenu(title, menus().find((m) => m.title === menu.title)!);
     });
     bar.append(title);
   }
@@ -3214,6 +3364,8 @@ async function boot(): Promise<void> {
   // adjustment double-click opens its editor
   void adjustmentKindMenu;
   paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
+  // cold boot: options bar must match the default tool, not the HTML's last state
+  setToolUI(paint.tool);
   drawOverlays();
   wireCanvas();
   wireDropImport();
@@ -3325,6 +3477,18 @@ async function boot(): Promise<void> {
   ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
   });
+  // gradient options (类型/反向 — audit ✗45's core)
+  ($('opt-grad-type') as HTMLSelectElement).addEventListener('change', (e) => {
+    paintState.gradientType = (e.target as HTMLSelectElement).value as 'linear' | 'radial';
+  });
+  ($('opt-grad-rev') as HTMLInputElement).addEventListener('change', (e) => {
+    paintState.gradientReverse = (e.target as HTMLInputElement).checked;
+  });
+  // zoom/hand options bar: the view quick buttons (PS zoom bar)
+  $('view-zoom-in').addEventListener('click', () => actions.zoomStep(1.25));
+  $('view-zoom-out').addEventListener('click', () => actions.zoomStep(0.8));
+  $('view-100').addEventListener('click', () => actions.zoom100());
+  $('view-fit').addEventListener('click', () => actions.fit());
 
   // line-shape stroke options
   const lineWIn = $('opt-line-w') as HTMLInputElement;

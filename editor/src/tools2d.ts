@@ -36,6 +36,10 @@ export interface PaintState {
   lineCap: 'butt' | 'round' | 'square';
   /** crop ratio (w/h); null = free drag — the crop tool's options bar */
   cropRatio: number | null;
+  /** gradient options-bar: linear (default) or radial; reverse swaps fg/bg
+   *  along the drag (PS 渐变工具's 反向) */
+  gradientType: 'linear' | 'radial';
+  gradientReverse: boolean;
 }
 
 interface ActiveStroke {
@@ -73,7 +77,7 @@ interface ActiveConvolution {
 }
 
 export class PaintTools {
-  tool: PixelTool = 'brush';
+  tool: PixelTool = 'move';
   /** what brush/eraser strokes write into */
   paintTarget: 'pixels' | 'mask' = 'pixels';
   private stroke: ActiveStroke | null = null;
@@ -958,10 +962,20 @@ export class PaintTools {
     const len2 = dx * dx + dy * dy || 1;
     const sel = this.selection.active ? this.selection.mask : null;
     const selW = this.selection.width;
+    const radial = this.state.gradientType === 'radial';
+    const rev = this.state.gradientReverse;
     const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dxc, dyc) => {
       if (sel && sel[(dyc | 0) * selW + (dxc | 0)] < 8) return false;
-      const tproj = ((dxc - start.x) * dx + (dyc - start.y) * dy) / len2;
-      const tt = Math.max(0, Math.min(1, tproj));
+      let tt: number;
+      if (radial) {
+        // distance from the drag start, clamped at the drag radius
+        const r = Math.sqrt((dxc - start.x) * (dxc - start.x) + (dyc - start.y) * (dyc - start.y));
+        tt = Math.max(0, Math.min(1, r / Math.sqrt(len2)));
+      } else {
+        const tproj = ((dxc - start.x) * dx + (dyc - start.y) * dy) / len2;
+        tt = Math.max(0, Math.min(1, tproj));
+      }
+      if (rev) tt = 1 - tt;
       out[i] = Math.round(r0 + (r1 - r0) * tt);
       out[i + 1] = Math.round(g0 + (g1 - g0) * tt);
       out[i + 2] = Math.round(b0 + (b1 - b0) * tt);
