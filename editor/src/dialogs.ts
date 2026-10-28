@@ -733,6 +733,25 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
   };
   num('宽', origW, (v) => (w = Math.round(v)));
   num('高', origH, (v) => (h = Math.round(v)));
+  let lineW = shape.lineWidth ?? 2;
+  let lineStyle = shape.lineStyle ?? 'solid';
+  let lineCap = shape.lineCap ?? 'butt';
+  if (shape.kind === 'line') {
+    num('线宽', lineW, (v) => (lineW = Math.round(v)));
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = '<span>样式 / 端点</span>';
+    const styleSel = document.createElement('select');
+    styleSel.innerHTML = '<option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option>';
+    styleSel.value = lineStyle;
+    styleSel.addEventListener('change', () => (lineStyle = styleSel.value as 'solid' | 'dashed' | 'dotted'));
+    const capSel = document.createElement('select');
+    capSel.innerHTML = '<option value="butt">齐平</option><option value="round">圆头</option><option value="square">方头</option>';
+    capSel.value = lineCap;
+    capSel.addEventListener('change', () => (lineCap = capSel.value as 'butt' | 'round' | 'square'));
+    row.append(styleSel, capSel);
+    body.append(row);
+  }
   if (shape.kind === 'roundrect') {
     slider(body, '圆角半径', 0, 100, shape.radius ?? 12, 1, (v) => (radius = v));
     const row = document.createElement('label');
@@ -757,6 +776,7 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
     void doc.reRasterShapeLayer(layer.id, {
       w, h, fromW: origW, fromH: origH, color,
       ...(shape.kind === 'roundrect' ? { radius, smooth } : {}),
+      ...(shape.kind === 'line' ? { lineWidth: lineW, lineStyle, lineCap } : {}),
       label: '编辑形状',
     }).then(() => {
       close();

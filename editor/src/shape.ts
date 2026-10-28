@@ -182,14 +182,43 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
         const ny = (dy - (y0 + y1) / 2) / ((y1 - y0) / 2 || 1);
         inside = nx * nx + ny * ny <= 1;
       } else {
-        // line: 2px thickness around the segment
+        // line: stroke of `lineWidth` around the segment; dashed/dotted gate
+        // by arc length, caps extend past the endpoints (PS line shapes —
+        // dotted forces round caps or the dots vanish)
+        const style = shape.lineStyle ?? 'solid';
+        const cap = style === 'dotted' ? 'round' : (shape.lineCap ?? 'butt');
+        const lw = shape.lineWidth ?? 2;
+        const half = lw / 2;
         const vx = x1 - x0;
         const vy = y1 - y0;
         const l2 = vx * vx + vy * vy || 1;
-        const t = Math.max(0, Math.min(1, ((dx - x0) * vx + (dy - y0) * vy) / l2));
-        const cx2 = x0 + vx * t;
-        const cy2 = y0 + vy * t;
-        inside = (dx - cx2) ** 2 + (dy - cy2) ** 2 <= 4;
+        const len = Math.sqrt(l2);
+        const tRaw = ((dx - x0) * vx + (dy - y0) * vy) / l2; // unclamped param
+        const cx2 = x0 + vx * tRaw;
+        const cy2 = y0 + vy * tRaw;
+        const dist2 = (dx - cx2) ** 2 + (dy - cy2) ** 2;
+        if (dist2 <= half * half) {
+          const s = tRaw * len; // arc length along the line
+          // cap window in t: butt clips at the ends, square extends by
+          // half the width, round also admits the endpoint discs
+          const over = cap === 'square' ? half / len : 0;
+          const inCap = cap === 'round'
+            ? (tRaw >= 0 && tRaw <= 1) || (dx - x0) ** 2 + (dy - y0) ** 2 <= half * half || (dx - x1) ** 2 + (dy - y1) ** 2 <= half * half
+            : tRaw >= -over && tRaw <= 1 + over;
+          if (inCap) {
+            if (style === 'solid') {
+              inside = true;
+            } else {
+              // dashes: on 3w off 2w; dots: a short on-span whose round
+              // caps close into a disc (a sliver would miss pixel centers)
+              const on = style === 'dashed' ? Math.max(4, lw * 3) : Math.max(1, lw * 0.5);
+              const off = style === 'dashed' ? Math.max(3, lw * 2) : Math.max(3, lw * 2);
+              const seg = on + off;
+              const phase = ((s % seg) + seg) % seg;
+              if (phase <= on) inside = true;
+            }
+          }
+        }
       }
       if (!inside) continue;
       const i = (y * W + x) * 4;

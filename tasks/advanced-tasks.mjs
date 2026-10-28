@@ -965,5 +965,173 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `贝塞尔 4 锚点（${curved} 带手柄）✓ 中心填充 ✓ 拖锚重排（doc y ${Math.round(oldY)}→${Math.round(movedY)}，新光栅）✓ Alt 删（4→3）✓ 撤销（→4）✓ 曲线插点（→5，保手柄）✓`;
       },
     },
+    {
+      id: 'design-align-distribute',
+      industry: '设计',
+      brief: '对齐与分布：三个错位矩形多选 → 左对齐（边线严格齐）→ 水平等间距分布（间隙相等）→ 撤销还原（移植自 Compositor LayerAlign）',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        const rects = [
+          [[100, 100], [160, 160]],
+          [[300, 200], [340, 240]],
+          [[500, 120], [590, 280]],
+        ];
+        await ui.tool('shape-rect');
+        for (const [[ax, ay], [bx, by]] of rects) {
+          const a = await ev(`window.__compo.viewport.toScreen(${ax}, ${ay})`);
+          const b = await ev(`window.__compo.viewport.toScreen(${bx}, ${by})`);
+          await ui.drag(a.x, a.y, b.x, b.y, 5);
+          await sleep(450);
+        }
+        const shapes = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').map(l => ({ id: l.id, t: l.transform }))`);
+        if (shapes.length !== 3) throw new Error(`矩形层不足（${shapes.length}）`);
+        if (process.env.ALIGN_DBG) console.log('created:', JSON.stringify(shapes.map(x => x.t)));
+        // 面板 Ctrl+点 toggle；首个 Ctrl 点击会把激活层一并带入集合
+        // （第三层正是激活层），所以只需 Ctrl 点前两层
+        for (const sh of shapes.slice(0, 2)) {
+          await ev(`(() => {
+            const row = document.querySelector('#layer-list .layer-row[data-id="' + ${JSON.stringify(sh.id)} + '"]');
+            row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+          })()`);
+          await sleep(120);
+        }
+        const nsel = await ev(`window.__compo.doc.selectionIds().length`);
+        if (nsel !== 3) throw new Error(`多选失败（${nsel}/3）`);
+        await ui.tool('move');
+        await sleep(300);
+        // 先分布（错位布局 → 正间隙），再对齐（分布后全部同 x 会让等间距
+        // 退化成均匀重叠——那是对的正确行为，不是好测试场景）
+        await ui.el('#btn-align-layers');
+        await sleep(250);
+        await ev(`(() => {
+          const cells = [...document.querySelectorAll('.align-cell')];
+          cells.find(c => c.title === '水平分布（等间距）')?.click();
+        })()`);
+        await sleep(700);
+        const boxes = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').map(l => ({ x: l.transform.x, w: l.transform.width })).sort((a, b) => a.x - b.x)`);
+        const gaps = [boxes[1].x - (boxes[0].x + boxes[0].w), boxes[2].x - (boxes[1].x + boxes[1].w)];
+        if (gaps[0] < 5 || Math.abs(gaps[0] - gaps[1]) > 1.5) throw new Error(`等间距分布失败（间隙 ${gaps[0]} vs ${gaps[1]}，boxes=${JSON.stringify(boxes)}）`);
+        await ui.el('#btn-align-layers');
+        await sleep(250);
+        await ev(`(() => {
+          const cells = [...document.querySelectorAll('.align-cell')];
+          const b = cells.find(c => c.title === '左对齐');
+          if (!b) throw new Error('对齐面板没有左对齐');
+          b.click();
+        })()`);
+        await sleep(700);
+        const afterLeft = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').map(l => l.transform.x)`);
+        if (new Set(afterLeft).size !== 1) throw new Error(`左对齐后 x 不齐（${JSON.stringify(afterLeft)}）`);
+        await ui.ctrl('z');
+        await ui.ctrl('z');
+        await sleep(600);
+        const restored = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').map(l => l.transform.x)`);
+        const orig = shapes.map((sh) => sh.t.x);
+        if (JSON.stringify([...restored].sort((a, b) => a - b)) !== JSON.stringify([...orig].sort((a, b) => a - b))) {
+          throw new Error(`撤销没有还原（${JSON.stringify(restored)} vs ${JSON.stringify(orig)}）`);
+        }
+        return `多选 3 层 ✓ 等间距（间隙 ${gaps[0].toFixed(1)}/${gaps[1].toFixed(1)}）✓ 左对齐（x 全等 ${afterLeft[0]}）✓ 撤销还原 ✓`;
+      },
+    },
+    {
+      id: 'art-line-crop',
+      industry: '美工',
+      brief: '线型与裁剪比例：8px 圆头虚线（光栅断续可测）+ 1:1 裁剪（结果必为方形画布）',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '800';
+          wrap.querySelector('#nd-h').value = '600';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 800`, 15000, '新文档就绪');
+        await sleep(600);
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#d81b60';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('shape-line');
+        await sleep(250);
+        await ev(`(() => {
+          const w = document.getElementById('opt-line-w');
+          w.value = '8'; w.dispatchEvent(new Event('input', { bubbles: true }));
+          const st = document.getElementById('opt-line-style');
+          st.value = 'dashed'; st.dispatchEvent(new Event('change', { bubbles: true }));
+          const cap = document.getElementById('opt-line-cap');
+          cap.value = 'round'; cap.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        const a = await ev(`window.__compo.viewport.toScreen(100, 100)`);
+        const b = await ev(`window.__compo.viewport.toScreen(700, 100)`);
+        await ui.drag(a.x, a.y, b.x, b.y, 6);
+        let lineLayer = null;
+        for (let i = 0; i < 12 && !lineLayer; i++) {
+          await sleep(300);
+          lineLayer = await ev(`window.__compo.doc.layers.find(l => l.shape?.kind === 'line') ?? null`);
+        }
+        if (!lineLayer) throw new Error('直线层没有创建');
+        if (lineLayer.shape.lineWidth !== 8 || lineLayer.shape.lineStyle !== 'dashed' || lineLayer.shape.lineCap !== 'round') {
+          throw new Error(`线参数没进规格（${JSON.stringify(lineLayer.shape)}）`);
+        }
+        await sleep(400);
+        const profile = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          // 扫 95..105 一段行，取墨最多的那行（拖拽取整让线心落在哪行不定）
+          let best = { ink: 0, first: -1, last: -1 };
+          for (let y = 95; y <= 105; y++) {
+            const d = cv.getContext('2d').getImageData(90, y, 620, 1).data;
+            const on = [];
+            for (let x = 0; x < 620; x++) {
+              if (Math.abs(d[x * 4] - 255) + Math.abs(d[x * 4 + 1] - 255) + Math.abs(d[x * 4 + 2] - 255) > 90) on.push(x);
+            }
+            if (on.length > best.ink) best = { ink: on.length, first: on[0], last: on[on.length - 1] };
+          }
+          return best;
+        })()`);
+        if (profile.ink < 150 || profile.ink > 450) throw new Error(`虚线断续不对（墨点 ${profile.ink}/620）`);
+        if (profile.first === -1 || profile.first > 18) throw new Error(`圆头没越过起点（首墨 x=${profile.first + 90}）`);
+        await ui.tool('crop');
+        await sleep(250);
+        await ev(`(() => {
+          const sel = document.getElementById('opt-crop-ratio');
+          sel.value = '1'; sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        const ca = await ev(`window.__compo.viewport.toScreen(100, 80)`);
+        const cb = await ev(`window.__compo.viewport.toScreen(600, 500)`);
+        await ui.drag(ca.x, ca.y, cb.x, cb.y, 6);
+        await sleep(300);
+        await ui.key('Enter');
+        await sleep(900);
+        const canvas1 = await ev(`window.__compo.doc.manifest.canvas`);
+        if (canvas1.width !== canvas1.height) throw new Error(`1:1 裁剪后不是方形（${canvas1.width}x${canvas1.height}）`);
+        const side = Math.min(canvas1.width, canvas1.height);
+        if (side < 300 || side > 500) throw new Error(`1:1 尺寸可疑（${side}px）`);
+        await ui.ctrl('z');
+        await sleep(600);
+        const canvas2 = await ev(`window.__compo.doc.manifest.canvas`);
+        if (canvas2.width !== 800) throw new Error(`撤销裁剪没有还原画布（${canvas2.width}）`);
+        return `8px 圆头虚线（墨点 ${profile.ink}/620，圆头越过起点）✓ 1:1 裁剪（${canvas1.width}×${canvas1.height}）✓ 撤销还原 ✓`;
+      },
+    },
   ];
 }

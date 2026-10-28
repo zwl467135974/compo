@@ -1702,3 +1702,37 @@ design-anchor-edit (20th).
 
 Gates: 20/20 tasks, sweep 83 (0 NOTHING), 175 unit tests, agent-
 regression, robust-probe, typecheck, editor build — all green.
+
+## Round 55 — borrowing from Compositor 1.5.11: align/distribute, line strokes, crop ratios (2026-10-28)
+
+The local reference moved v1.5.3 → v1.5.11 (113 commits analyzed; see the
+comparison note in this round's section): their cycle went cinematic
+(Lens Effects, RGB Split, GPU caching, GIF layers) while ours went
+vector/typography/interop/agent — mostly orthogonal. First borrow batch:
+
+- **Align & Distribute** (their 1.5.10 LayerAlignment, ported): pure
+  editor/src/align.ts (6 align kinds + 4 distribute kinds, Node-tested);
+  DocumentModel moves items by INK bounds (TreeRenderer doc-space rasters —
+  text layers align by glyphs, not their canvas-sized transforms): each
+  selected layer on its own, selected groups as one unit, group members
+  ride along. Align target: active selection → canvas for a lone item →
+  union box. Whole-pixel offsets, one undo step. Entry: a Move-bar
+  对齐/分布 popover (10 icon cells, inapplicable ones disabled) + ten
+  图层 menu items.
+- **Line tool strokes** (their 1.5.4): width 1..5000, solid/dashed/dotted,
+  butt/round/square caps (dotted forces round), rasterized by arc length
+  (dashes on 3w off 2w; dots = short window + caps closing into discs).
+  Options bar + shape dialog + transform re-raster scales the width.
+- **Crop ratios**: free/canvas/1:1/4:3/3:4/16:9/9:16/2.39:1/custom(w:h);
+  the drag fits the larger axis, centered; crop now has a LIVE preview
+  (previously the drag was invisible) mirroring the constraint.
+
+Sweep gate: 93 items (10 align/distribute menu entries added), 0 NOTHING.
+
+Cards: design-align-distribute (3 rects multi-selected → equal spacing
+gaps 149/148 → left edges flush → undo restores), art-line-crop (8px
+round-cap dashed line, 360/620 ink duty + cap past the start → 1:1 crop
+lands square 420×420 → undo). 22/22. Unit tests +4 (align offsets /
+distribute spreading / stroke rasterization / loader bounds). Also fixed
+in passing: multi-select Ctrl-click semantics documented in the card
+(first Ctrl-click seeds the active layer into the set).

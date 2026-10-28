@@ -1295,6 +1295,92 @@ await test('shapes: bezier path — flatten, fill, and curve-aware split', async
   assert.equal(splitSegmentAt(tri, 0), null, 'straight split declines');
 });
 
+// ------------------------------------------------- align & distribute
+await test('align/distribute: offsets and even spreading (pure)', async () => {
+  const { alignOffset, distributeOffsets } = await import('../editor/src/align.js');
+  const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+  const target = box(0, 0, 100, 100);
+  assert.deepEqual(alignOffset('left', box(10, 0, 20, 20), target), { dx: -10, dy: 0 });
+  assert.deepEqual(alignOffset('right', box(70, 0, 20, 20), target), { dx: 10, dy: 0 });
+  assert.deepEqual(alignOffset('hcenter', box(60, 0, 20, 20), target), { dx: -20, dy: 0 });
+  assert.deepEqual(alignOffset('top', box(0, 15, 20, 20), target), { dx: 0, dy: -15 });
+  assert.deepEqual(alignOffset('bottom', box(0, 75, 20, 20), target), { dx: 0, dy: 5 });
+  assert.deepEqual(alignOffset('vcenter', box(0, 70, 20, 20), target), { dx: 0, dy: -30 });
+  // distribute by centers: outermost two stay, middles spread evenly
+  const three = [box(0, 0, 10, 10), box(20, 0, 10, 10), box(60, 0, 10, 10)];
+  let offs = distributeOffsets('hcenters', three);
+  assert.equal(offs[0].dx, 0, 'first stays');
+  assert.equal(offs[2].dx, 0, 'last stays');
+  assert.equal(offs[1].dx, 10, `middle moves its center 25→35 (got ${offs[1].dx})`);
+  // equal spacing: gaps become equal, packing from the left
+  const sizes = [box(0, 0, 10, 10), box(30, 0, 20, 10), box(80, 0, 10, 10)]; // span 90, len 40 → gap (90-40)/2 = 25
+  offs = distributeOffsets('hspacing', sizes);
+  assert.equal(offs[0].dx, 0);
+  assert.equal(offs[1].dx, Math.round(35 - 30), 'second starts at 35 (0+10+25)');
+  assert.equal(offs[2].dx, Math.round(80 - 80), 'third ends the span (0+10+25+20+25=80)');
+  // vertical kinds mirror the horizontal ones
+  offs = distributeOffsets('vcenters', [box(0, 0, 10, 10), box(0, 20, 10, 10), box(0, 60, 10, 10)]);
+  assert.equal(offs[1].dy, 10, 'vertical mirror');
+  // fewer than three items move nothing
+  offs = distributeOffsets('hcenters', [box(0, 0, 5, 5), box(9, 0, 5, 5)]);
+  assert.deepEqual(offs, [{ dx: 0, dy: 0 }, { dx: 0, dy: 0 }]);
+});
+
+await test('shapes: line width / dash pattern / round caps rasterize', async () => {
+  const W = 60, H = 30;
+  const draw = (shape: LayerShape): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    rasterizeShapePixels(d, W, H, shape);
+    return d;
+  };
+  const at = (d: Uint8ClampedArray, x: number, y: number): number => d[(y * W + x) * 4 + 3];
+  const red: [number, number, number] = [255, 0, 0];
+  // width 6: rows 17..22 opaque around y=20, row 15 blank
+  const wide = draw({ kind: 'line', x0: 5, y0: 20, x1: 55, y1: 20, color: red, lineWidth: 6 });
+  assert.equal(at(wide, 30, 17), 255, 'inside 6px stroke (row 17)');
+  assert.equal(at(wide, 30, 22), 255, 'inside 6px stroke (row 22)');
+  assert.equal(at(wide, 30, 15), 0, 'outside the stroke');
+  // dashed: gaps along the length (on 3w off 2w = 18/12 at w=6)
+  const dash = draw({ kind: 'line', x0: 5, y0: 20, x1: 55, y1: 20, color: red, lineWidth: 6, lineStyle: 'dashed' });
+  let ink = 0;
+  for (let x = 0; x < W; x++) if (at(dash, x, 20)) ink++;
+  if (ink > 45) throw new Error(`dashed line nearly solid (${ink}/60 px inked)`);
+  if (ink < 20) throw new Error(`dashed line nearly empty (${ink}/60 px inked)`);
+  // round caps: ink past BOTH endpoints at the line's row
+  const round = draw({ kind: 'line', x0: 10, y0: 15, x1: 50, y1: 15, color: red, lineWidth: 4, lineCap: 'round' });
+  assert.equal(at(round, 9, 15), 255, 'round cap reaches past x0');
+  assert.equal(at(round, 51, 15), 255, 'round cap reaches past x1');
+  const butt = draw({ kind: 'line', x0: 10, y0: 15, x1: 50, y1: 15, color: red, lineWidth: 4, lineCap: 'butt' });
+  assert.equal(at(butt, 9, 15), 0, 'butt cap clips at x0');
+  // dotted forces round caps (dots must exist)
+  const dotted = draw({ kind: 'line', x0: 4, y0: 22, x1: 56, y1: 22, color: red, lineWidth: 3, lineStyle: 'dotted', lineCap: 'butt' });
+  let dots = 0;
+  for (let x = 0; x < W; x++) if (at(dotted, x, 22)) dots++;
+  if (dots < 3) throw new Error(`dotted line produced ${dots} dots`);
+});
+
+await test('shapes: loader validates lineWidth/lineStyle/lineCap', async () => {
+  await solidPng(root, 'images/shp-ln.png', 32, 32, [255, 0, 0, 255]);
+  const good = (shape: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 's', kind: 'image', imageFile: 'images/shp-ln.png', shape: shape as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const base = { kind: 'line', x0: 0, y0: 0, x1: 8, y1: 8, color: [1, 2, 3] };
+  assert.ok(good({ ...base, lineWidth: 4, lineStyle: 'dashed', lineCap: 'round' }), 'valid line stroke passes');
+  assert.ok(!good({ ...base, lineWidth: 0 }), 'zero lineWidth rejected');
+  assert.ok(!good({ ...base, lineWidth: 9000 }), 'huge lineWidth rejected');
+  assert.ok(!good({ ...base, lineStyle: 'wavy' }), 'bad lineStyle rejected');
+  assert.ok(!good({ ...base, lineCap: 'pointy' }), 'bad lineCap rejected');
+});
+
 await test('shapes: loader validates path handles', async () => {
   await solidPng(root, 'images/shp-hnd.png', 32, 32, [255, 0, 0, 255]);
   const good = (points: unknown): boolean => {

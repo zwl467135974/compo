@@ -6,7 +6,8 @@
  * rasterizes the layer into tiles (bake-on-paint); save writes modified
  * pixels back to images/ BEFORE the manifest (the agent-write contract).
  */
-import { compose, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
@@ -215,7 +216,7 @@ export class DocumentModel {
    * endpoints there). `before` overrides the undo snapshot — callers that
    * mutate the shape BEFORE calling (anchor edits) must pass the pre-edit
    * snapshot or undo would restore the already-mutated state. */
-  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; label?: string; before?: string }): Promise<void> {
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string }): Promise<void> {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer?.shape || !this.dir) return;
     const prev = layer.shape;
@@ -230,6 +231,12 @@ export class DocumentModel {
       ...(opts.color ? { color: opts.color } : {}),
       ...(opts.radius !== undefined ? { radius: opts.radius } : {}),
       ...(opts.smooth !== undefined ? { smooth: opts.smooth } : {}),
+      // the stroke width lives in local px — scale it with the box, or a
+      // widened line would re-render at the OLD width
+      ...(prev.lineWidth !== undefined ? { lineWidth: Math.max(1, prev.lineWidth * (w / (opts.fromW ?? (prev.x1 || w)))) } : {}),
+      ...(opts.lineWidth !== undefined ? { lineWidth: opts.lineWidth } : {}),
+      ...(opts.lineStyle !== undefined ? { lineStyle: opts.lineStyle } : {}),
+      ...(opts.lineCap !== undefined ? { lineCap: opts.lineCap } : {}),
     };
     if (shape.kind === 'path' && shape.points) {
       shape.points = shape.points.map((p) => ({
@@ -574,6 +581,146 @@ export class DocumentModel {
 
   activeLayer(): Layer | null {
     return this.layers.find((l) => l.id === this.activeLayerId) ?? null;
+  }
+
+  // ---- Align & Distribute (a port of Compositor's LayerAlign, MIT) -------
+  // `selectionBox` (doc px) comes from the caller — the marquee owns it.
+  // What moves: each selected layer on its own, each selected group's
+  // contents as one unit (the upright box around them); a layer inside a
+  // selected group moves with the group. Boxes are INK bounds (PS "layer
+  // bounds" — canvas-sized text layers align by their glyphs, not the
+  // canvas), falling back to the transform box when the raster is empty.
+
+  /** one moving unit: member layer ids + its upright doc-space box */
+  private alignItems(): Array<{ members: string[]; box: Box }> | null {
+    const m = this.manifest;
+    if (!m) return null;
+    const sel = new Set(this.selectionIds());
+    if (!sel.size) return null;
+    const parent = new Map<string, string | undefined>();
+    for (const l of m.layers) parent.set(l.id, l.parentId);
+    const selectedAncestor = (id: string): string | null => {
+      let cur = parent.get(id);
+      for (let i = 0; i < 64 && cur; i++) {
+        if (sel.has(cur)) return cur;
+        cur = parent.get(cur);
+      }
+      return null;
+    };
+    // ink bounds via the dual-target renderer (same machine PSD export uses)
+    const renderer = new TreeRenderer(m, this.assets, browserPlatform);
+    const boxOf = (l: Layer): Box | null => {
+      if (l.isGroup === true) return null;
+      const t = l.transform;
+      if (!t) return null;
+      let box: Box | null = null;
+      try {
+        const unit = renderer.flattenedUnit(l.id);
+        if (unit) {
+          const ctx = unit.getContext('2d');
+          const d = ctx.getImageData(0, 0, unit.width, unit.height).data;
+          let x0 = unit.width, y0 = unit.height, x1 = -1, y1 = -1;
+          for (let y = 0; y < unit.height; y++) for (let x = 0; x < unit.width; x++) {
+            if (d[(y * unit.width + x) * 4 + 3] > 0) {
+              if (x < x0) x0 = x;
+              if (x > x1) x1 = x;
+              if (y < y0) y0 = y;
+              if (y > y1) y1 = y;
+            }
+          }
+          if (x1 >= 0) {
+            // flattenedUnit rasterizes in DOC space (PSD export reads these
+            // bounds absolutely) — no transform offset on top
+            box = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+          }
+        }
+      } catch { /* render hiccup → transform box */ }
+      return box ?? { x: t.x ?? 0, y: t.y ?? 0, w: t.width ?? 0, h: t.height ?? 0 };
+    };
+    const groups = new Map<string, string[]>();
+    const order: string[] = [];
+    for (const l of m.layers) {
+      if (l.kind !== 'image' || l.isGroup === true || l.visible === false) continue;
+      let owner = sel.has(l.id) ? l.id : null;
+      let ancestor = selectedAncestor(l.id);
+      while (ancestor) {
+        owner = ancestor;
+        ancestor = selectedAncestor(ancestor);
+      }
+      if (!owner) continue;
+      if (!groups.has(owner)) {
+        groups.set(owner, []);
+        order.push(owner);
+      }
+      groups.get(owner)!.push(l.id);
+    }
+    const out: Array<{ members: string[]; box: Box }> = [];
+    for (const owner of order) {
+      const members = groups.get(owner)!;
+      const boxes = members
+        .map((id) => m.layers.find((x) => x.id === id))
+        .filter((l): l is Layer => !!l)
+        .map(boxOf)
+        .filter((b): b is Box => !!b);
+      if (!boxes.length) continue;
+      const x0 = Math.min(...boxes.map((b) => b.x));
+      const y0 = Math.min(...boxes.map((b) => b.y));
+      const x1 = Math.max(...boxes.map((b) => b.x + b.w));
+      const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+      out.push({ members, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } });
+    }
+    return out;
+  }
+
+  alignLayers(kind: AlignKind, selectionBox?: Box | null): void {
+    const items = this.alignItems();
+    const m = this.manifest;
+    if (!items?.length || !m) return;
+    // target: the active selection, the canvas for a lone item, else the
+    // union box around them all (PS semantics)
+    const unionOf = (bs: Box[]): Box => ({
+      x: Math.min(...bs.map((b) => b.x)),
+      y: Math.min(...bs.map((b) => b.y)),
+      w: Math.max(...bs.map((b) => b.x + b.w)) - Math.min(...bs.map((b) => b.x)),
+      h: Math.max(...bs.map((b) => b.y + b.h)) - Math.min(...bs.map((b) => b.y)),
+    });
+    const target: Box = selectionBox
+      ?? (items.length === 1
+        ? { x: 0, y: 0, w: m.canvas.width, h: m.canvas.height }
+        : unionOf(items.map((i) => i.box)));
+    const moves = new Map<string, { dx: number; dy: number }>();
+    items.forEach((it) => {
+      const off = alignOffset(kind, it.box, target);
+      if (off.dx || off.dy) for (const id of it.members) moves.set(id, off);
+    });
+    if (!moves.size) return;
+    this.withUndo(`对齐 — ${ALIGN_LABELS[kind]}`, (mm) => {
+      for (const l of mm.layers) {
+        const off = moves.get(l.id);
+        if (!off || !l.transform) continue;
+        l.transform = { ...l.transform, x: (l.transform.x ?? 0) + off.dx, y: (l.transform.y ?? 0) + off.dy };
+      }
+    });
+    this.recompose();
+  }
+
+  distributeLayers(kind: DistributeKind): void {
+    const items = this.alignItems();
+    if (!items || items.length < 3) return;
+    const offs = distributeOffsets(kind, items.map((i) => i.box));
+    const moves = new Map<string, { dx: number; dy: number }>();
+    items.forEach((it, i) => {
+      if (offs[i].dx || offs[i].dy) for (const id of it.members) moves.set(id, offs[i]);
+    });
+    if (!moves.size) return;
+    this.withUndo(`分布 — ${DISTRIBUTE_LABELS[kind]}`, (mm) => {
+      for (const l of mm.layers) {
+        const off = moves.get(l.id);
+        if (!off || !l.transform) continue;
+        l.transform = { ...l.transform, x: (l.transform.x ?? 0) + off.dx, y: (l.transform.y ?? 0) + off.dy };
+      }
+    });
+    this.recompose();
   }
 
   /** Anchored-PSD layer-name prefixes (composite-anchor import). */

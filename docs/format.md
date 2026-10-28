@@ -189,7 +189,7 @@ re-editing (color / size / corner radius / corner smoothing) re-rasterizes
 through the same geometry code. `smooth: true` draws Figma-style 60% smoothed
 corners (cubic–arc–cubic construction; the transition spans 1.6× the radius
 along each edge); nil/false keeps ordinary circular corners. `line` endpoints
-are the local segment; the stroke is 2px thick. `path` is the pen tool's
+are the local segment; the stroke width is `lineWidth` (1..5000, default 2), patterned by `lineStyle` (solid | dashed | dotted) and ended by `lineCap` (butt | round | square; dotted forces round). `path` is the pen tool's
 output: `points` is a closed polygon of ≥ 3 layer-local anchors
 (x0..y1 mirror the flattened bbox), filled with the even–odd rule after
 flattening. Each anchor `{ x, y, h1?, h2? }` may carry cubic handles in the

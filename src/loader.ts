@@ -694,6 +694,15 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           if (s.radius !== undefined && (typeof s.radius !== 'number' || !Number.isFinite(s.radius) || s.radius < 0)) {
             issues.push(`${label}: shape.radius must be >= 0`);
           }
+          if (s.lineWidth !== undefined && (typeof s.lineWidth !== 'number' || !Number.isFinite(s.lineWidth) || s.lineWidth < 1 || s.lineWidth > 5000)) {
+            issues.push(`${label}: shape.lineWidth must be in 1..5000`);
+          }
+          if (s.lineStyle !== undefined && s.lineStyle !== 'solid' && s.lineStyle !== 'dashed' && s.lineStyle !== 'dotted') {
+            issues.push(`${label}: shape.lineStyle must be solid | dashed | dotted`);
+          }
+          if (s.lineCap !== undefined && s.lineCap !== 'butt' && s.lineCap !== 'round' && s.lineCap !== 'square') {
+            issues.push(`${label}: shape.lineCap must be butt | round | square`);
+          }
           if (s.kind === 'path') {
             const pts = s.points;
             const badPt = (p: unknown): boolean => {

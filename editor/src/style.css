@@ -284,3 +284,14 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .hist-row.now { background: var(--accent); color: #fff; }
 #st-history { cursor: pointer; }
 #st-history:hover { color: var(--text); }
+
+/* align/distribute popover */
+.align-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.align-cell {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  padding: 8px 4px; cursor: pointer; font-size: 11px; color: var(--text-dim);
+  background: transparent; border: 1px solid var(--line); border-radius: 4px;
+}
+.align-cell:hover:not(:disabled) { border-color: #1473e6; color: #fff; }
+.align-cell:disabled { opacity: 0.35; cursor: default; }
+.align-cell .ic { font-size: 15px; line-height: 1; }

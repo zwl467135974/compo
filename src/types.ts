@@ -389,6 +389,12 @@ export interface LayerShape {
   color: [number, number, number];
   /** roundrect corner radius (local px); default 12 */
   radius?: number;
+  /** 'line' only: stroke width in local px, 1..5000; default 2 */
+  lineWidth?: number;
+  /** 'line' only: stroke pattern; default solid */
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  /** 'line' only: end caps (dotted forces round); default butt */
+  lineCap?: 'butt' | 'round' | 'square';
   /** roundrect only (additive): 60% smoothed corners — Figma's cubic–arc–cubic
    *  squircle construction (Compositor 1.5.3); nil/false = circular corners */
   smooth?: boolean;

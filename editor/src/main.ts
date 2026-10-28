@@ -76,6 +76,10 @@ const paintState: PaintState = {
   shapeFill: true,
   smoothing: 0.5,
   selectionMode: 0,
+  lineW: 2,
+  lineStyle: 'solid',
+  lineCap: 'butt',
+  cropRatio: null,
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -226,7 +230,10 @@ function setToolUI(tool: string): void {
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
+  ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
   ($('opt-text') as HTMLElement).hidden = tool !== 'type';
+  ($('opt-move') as HTMLElement | null)!.hidden = !(tool === 'move' || tool === 'transform');
+  ($('opt-crop') as HTMLElement | null)!.hidden = tool !== 'crop';
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -550,14 +557,27 @@ function drawOverlays(): void {
       ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
       ctx.setLineDash([]);
     }
-    if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient')) {
+    if (ov.dragStart && ov.cursor && (ov.tool === 'marquee' || ov.tool === 'ellipse-marquee' || ov.tool.startsWith('shape-') || ov.tool === 'gradient' || ov.tool === 'crop')) {
       const a = viewport.toScreen(ov.dragStart.x, ov.dragStart.y);
       const b = viewport.toScreen(ov.cursor.x, ov.cursor.y);
       ctx.strokeStyle = '#1473e6';
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
-      if (ov.tool === 'ellipse-marquee') ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
-      else ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      if (ov.tool === 'ellipse-marquee') {
+        ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+      } else if (ov.tool === 'crop') {
+        // mirror the crop tool's ratio fit so the preview IS the result
+        let dw = Math.abs(b.x - a.x);
+        let dh = Math.abs(b.y - a.y);
+        const ratio = paintState.cropRatio;
+        if (ratio && ratio > 0 && dw > 0 && dh > 0) {
+          if (dw / dh > ratio) dw = dh * ratio;
+          else dh = dw / ratio;
+        }
+        ctx.rect((a.x + b.x) / 2 - dw / 2, (a.y + b.y) / 2 - dh / 2, dw, dh);
+      } else {
+        ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      }
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -2268,6 +2288,18 @@ function buildMenuBar(): void {
       ['成组', () => actions.groupLayers(), 'groupLayers'],
       ['解组', () => actions.ungroupLayer(), undefined],
       ['合并向下', () => actions.mergeDown(), 'mergeDown'],
+      ['sep', undefined],
+      ['对齐 — 左边', () => doc.alignLayers('left', null), undefined],
+      ['对齐 — 水平居中', () => doc.alignLayers('hcenter', null), undefined],
+      ['对齐 — 右边', () => doc.alignLayers('right', null), undefined],
+      ['对齐 — 顶边', () => doc.alignLayers('top', null), undefined],
+      ['对齐 — 垂直居中', () => doc.alignLayers('vcenter', null), undefined],
+      ['对齐 — 底边', () => doc.alignLayers('bottom', null), undefined],
+      ['sep', undefined],
+      ['分布 — 水平中心', () => doc.distributeLayers('hcenters'), undefined],
+      ['分布 — 垂直中心', () => doc.distributeLayers('vcenters'), undefined],
+      ['分布 — 水平等间距', () => doc.distributeLayers('hspacing'), undefined],
+      ['分布 — 垂直等间距', () => doc.distributeLayers('vspacing'), undefined],
       ['蒙版反相', () => actions.invertMask(), undefined],
       ['选区 → 图层蒙版', () => {
         const id = doc.activeLayerId;
@@ -2900,6 +2932,89 @@ async function boot(): Promise<void> {
   ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
   });
+
+  // line-shape stroke options
+  const lineWIn = $('opt-line-w') as HTMLInputElement;
+  const lineStyleSel = $('opt-line-style') as HTMLSelectElement;
+  const lineCapSel = $('opt-line-cap') as HTMLSelectElement;
+  lineWIn.addEventListener('input', () => { paintState.lineW = Math.max(1, Math.min(5000, Number(lineWIn.value) || 2)); });
+  lineStyleSel.addEventListener('change', () => { paintState.lineStyle = lineStyleSel.value as 'solid' | 'dashed' | 'dotted'; });
+  lineCapSel.addEventListener('change', () => { paintState.lineCap = lineCapSel.value as 'butt' | 'round' | 'square'; });
+
+  // crop ratios: 自由/画布/预设/自定义(w:h)
+  const cropSel = $('opt-crop-ratio') as HTMLSelectElement;
+  cropSel.addEventListener('change', () => {
+    const v = cropSel.value;
+    if (v === 'custom') {
+      void promptText('自定义裁剪比例 — 宽:高', '16:9').then((r) => {
+        if (r === null) { cropSel.value = ''; paintState.cropRatio = null; return; }
+        const parts = r.split(/[^0-9.]+/).filter(Boolean).map(Number);
+        if (parts.length >= 2 && parts[0] > 0 && parts[1] > 0) {
+          paintState.cropRatio = parts[0] / parts[1];
+          // reflect the resolved ratio (no matching option — keep 自定义 selected)
+          return;
+        }
+        cropSel.value = '';
+        paintState.cropRatio = null;
+      });
+      return;
+    }
+    paintState.cropRatio = v === '' ? null
+      : v === 'canvas' ? (doc.manifest ? doc.manifest.canvas.width / doc.manifest.canvas.height : null)
+      : Number(v);
+  });
+
+  // Align & Distribute (a port of Compositor's LayerAlign, MIT): one button,
+  // a panel of kinds — moves stop nothing, a move in progress commits first
+  const alignPopover = (): void => {
+    const selBox = (() => {
+      if (!selection?.active || !selection.mask) return null;
+      const W = selection.width, H = selection.height, m = selection.mask;
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (m[y * W + x] >= 128) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+      return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    })();
+    const n = doc.selectionIds().length;
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    wrap.style.background = 'rgba(0,0,0,0.25)';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.style.maxWidth = '360px';
+    const kinds: Array<[string, string, () => void, boolean]> = [
+      ['⇤', '左对齐', () => doc.alignLayers('left', selBox), n >= 1],
+      ['↔', '水平居中', () => doc.alignLayers('hcenter', selBox), n >= 1],
+      ['⇥', '右对齐', () => doc.alignLayers('right', selBox), n >= 1],
+      ['⇧', '顶对齐', () => doc.alignLayers('top', selBox), n >= 1],
+      ['↕', '垂直居中', () => doc.alignLayers('vcenter', selBox), n >= 1],
+      ['⇩', '底对齐', () => doc.alignLayers('bottom', selBox), n >= 1],
+      ['⁝⁞⁝', '水平分布（中心）', () => doc.distributeLayers('hcenters'), n > 2],
+      ['⁞⁝⁞', '垂直分布（中心）', () => doc.distributeLayers('vcenters'), n > 2],
+      ['▤', '水平分布（等间距）', () => doc.distributeLayers('hspacing'), n > 2],
+      ['▥', '垂直分布（等间距）', () => doc.distributeLayers('vspacing'), n > 2],
+    ];
+    box.innerHTML = '<div class="dialog-head"><span>对齐与分布</span><span class="dialog-actions"><button data-act="cancel">关闭</button></span></div><div class="dialog-body"><div class="align-grid"></div><p class="hint">对齐目标：选区 → 单个图层时画布 → 否则所选整体的包围盒。分布需 ≥3 项。</p></div>';
+    const grid = box.querySelector('.align-grid') as HTMLElement;
+    for (const [icon, label, run, enabled] of kinds) {
+      const b = document.createElement('button');
+      b.className = 'align-cell';
+      b.title = label;
+      b.innerHTML = `<span class="ic">${icon}</span><span class="lb">${label}</span>`;
+      if (!enabled) b.disabled = true;
+      b.addEventListener('click', () => { run(); wrap.remove(); renderChrome(); });
+      grid.append(b);
+    }
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+    wrap.append(box);
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) wrap.remove(); });
+    document.body.append(wrap);
+  };
+  ($('btn-align-layers') as HTMLElement).addEventListener('click', alignPopover);
 
   // text options bar: feeds the type tool's session (new text picks the
   // values up; an open session applies them live via applyOptions)

@@ -30,6 +30,12 @@ export interface PaintState {
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
+  /** line-shape stroke width (px) — the shape tool's options bar */
+  lineW: number;
+  lineStyle: 'solid' | 'dashed' | 'dotted';
+  lineCap: 'butt' | 'round' | 'square';
+  /** crop ratio (w/h); null = free drag — the crop tool's options bar */
+  cropRatio: number | null;
 }
 
 interface ActiveStroke {
@@ -432,8 +438,22 @@ export class PaintTools {
     if (t === 'crop' && start) {
       const x0 = Math.min(start.x, p.x), y0 = Math.min(start.y, p.y);
       const x1 = Math.max(start.x, p.x), y1 = Math.max(start.y, p.y);
-      if (x1 - x0 >= 2 && y1 - y0 >= 2) {
-        this.cropRect = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      let cw = x1 - x0;
+      let ch = y1 - y0;
+      if (cw >= 2 && ch >= 2) {
+        // a ratio preset re-fits the rect inside the drag (larger axis
+        // wins), keeping its center — PS crop ratio behavior
+        const ratio = this.state.cropRatio;
+        if (ratio && ratio > 0) {
+          if (cw / ch > ratio) cw = ch * ratio;
+          else ch = cw / ratio;
+        }
+        this.cropRect = {
+          x: (x0 + x1) / 2 - cw / 2,
+          y: (y0 + y1) / 2 - ch / 2,
+          w: cw,
+          h: ch,
+        };
       }
       return;
     }
@@ -982,7 +1002,7 @@ export class PaintTools {
     if (w < 1 || h < 1) return;
 
     const shape: LayerShape = kind === 'line'
-      ? { kind, x0: start.x - bx0, y0: start.y - by0, x1: end.x - bx0, y1: end.y - by0, color: this.state.fg }
+      ? { kind, x0: start.x - bx0, y0: start.y - by0, x1: end.x - bx0, y1: end.y - by0, color: this.state.fg, lineWidth: this.state.lineW, lineStyle: this.state.lineStyle, lineCap: this.state.lineCap }
       : { kind, x0: 0, y0: 0, x1: w, y1: h, color: this.state.fg, ...(kind === 'roundrect' ? { radius: 12 } : {}) };
     await this.pushShapeLayer(shape, bx0, by0, w, h, `形状 — ${kind}`);
   }
