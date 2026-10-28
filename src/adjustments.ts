@@ -277,6 +277,76 @@ function hueInRange(hue: number, low: number, high: number): boolean {
  *  radially inward, blue outward, green untouched — the shift grows with the
  *  squared distance from the center, 0.45×2.5 px at the corners at 100.
  *  Straight alpha: only red/blue channels move, coverage never changes. */
+/**
+ * RGB Split's spectral dispersion (a CPU port of Compositor 1.5.5's
+ * MetalDispersion, MIT): every pixel gathers the image from many places
+ * along the split, each tinted by its place in the spectrum — blue at one
+ * end, green in the middle, red at the other — so a hard edge fans into a
+ * continuous rainbow, not three offset copies. Blur smears every sample
+ * both ways along the split into streaks. Linear splits horizontally
+ * everywhere; radial fans out from the center, more the farther from it,
+ * the center staying sharp. Sampling is edge-extended (the image's sides
+ * carry their edge pixels on), premultiplied throughout.
+ */
+function rgbSplit(data: Uint8ClampedArray, W: number, H: number, amount: number, radial: boolean, blur: number): void {
+  if (amount <= 0 && blur <= 0) return;
+  const src = new Uint8ClampedArray(data);
+  const cx = W / 2;
+  const cy = H / 2;
+  const reach = Math.max(1, Math.min(W, H) / 2);
+  const n = 14; // spectral samples
+  const m = blur > 0 ? 9 : 1; // streak samples
+  const tap = (x: number, y: number): number => {
+    // edge-extend both axes
+    const xi = x < 0 ? 0 : x >= W ? W - 1 : x | 0;
+    const yi = y < 0 ? 0 : y >= H ? H - 1 : y | 0;
+    return (yi * W + xi) * 4;
+  };
+  const smoothstep = (a: number, b: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const jitter = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 + 1) % 1;
+      let ax = 1;
+      let ay = 0;
+      if (radial) {
+        ax = (x - cx) / reach;
+        ay = (y - cy) / reach;
+      }
+      const sx = ax * amount;
+      const sy = ay * amount;
+      const kx = ax * blur;
+      const ky = ay * blur;
+      let cr = 0, cg = 0, cb = 0, ar = 0, ag = 0, ab = 0, tr = 0, tg = 0, tb = 0;
+      for (let i = 0; i < n; i++) {
+        // −1 is the blue end, 0 green, 1 red: red lands ahead along the
+        // split, blue behind
+        const t = ((i + jitter) / n) * 2 - 1;
+        const wr = smoothstep(-0.3, 1, t);
+        const wg = 1 - smoothstep(0, 1, Math.abs(t)) + 0.05;
+        const wb = smoothstep(-0.3, 1, -t);
+        for (let j = 0; j < m; j++) {
+          const u = m === 1 ? 0 : (j + jitter) / m - 0.5;
+          const p = tap(x - sx * t - kx * u, y - sy * t - ky * u);
+          const a4 = src[p + 3] / 255;
+          cr += wr * src[p] * a4; cg += wg * src[p + 1] * a4; cb += wb * src[p + 2] * a4;
+          ar += wr * a4; ag += wg * a4; ab += wb * a4;
+          tr += wr; tg += wg; tb += wb;
+        }
+      }
+      cr /= tr; cg /= tg; cb /= tb; ar /= tr; ag /= tg; ab /= tb;
+      const alpha = Math.max(ar, ag, ab);
+      const o = (y * W + x) * 4;
+      data[o] = Math.min(cr, alpha * 255);
+      data[o + 1] = Math.min(cg, alpha * 255);
+      data[o + 2] = Math.min(cb, alpha * 255);
+      data[o + 3] = Math.round(alpha * 255);
+    }
+  }
+}
+
 function chromaticShift(data: Uint8ClampedArray, W: number, H: number, amount: number): void {
   const strength = (amount / 100) * 0.45;
   if (strength <= 0 || W < 2 || H < 2) return;
@@ -654,10 +724,12 @@ function applyKernel(
   // neighborhood ops cannot mix with a strength < 1 pixel-wise without
   // double-blurring; they mix via a temp buffer
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
-    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur') {
+    || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
-    if (adj.type === 'lens-correction') {
+    if (adj.type === 'rgb-split') {
+      rgbSplit(adjusted, W, H, adj.amount, adj.radial, adj.blur);
+    } else if (adj.type === 'lens-correction') {
       lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
     } else if (adj.type === 'chromatic-aberration') {
       chromaticShift(adjusted, W, H, adj.amount);

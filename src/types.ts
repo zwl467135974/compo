@@ -320,6 +320,7 @@ export type Adjustment =
   | { type: 'dither'; matrix: 'bayer2' | 'bayer4' | 'bayer8'; strength: number } // strength 0..1
   | { type: 'scanlines'; spacing: number; thickness: number; opacity: number } // spacing 1..16 px
   | { type: 'tonal-contrast'; highlight: number; mid: number; shadow: number } // -100..100 each
+  | { type: 'rgb-split'; amount: number; radial: boolean; blur: number } // amount 0..200 px split; radial = fan from center (linear = horizontal); blur 0..100 px streaks (Compositor 1.5.5's spectral dispersion)
   | { type: 'sharpen'; amount: number; radius: number } // unsharp mask; amount 0..100, radius 1..10 px
   | { type: 'denoise'; strength: number } // 3x3 median; 0..100
   | { type: 'lens-correction'; distortion: number } // -100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion), a port of Compositor's lens_distort

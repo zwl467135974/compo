@@ -1334,3 +1334,23 @@ Effects/RGB Split/GPU 缓存/GIF 图层，我们走矢量/排版/互通/agent，
 任务卡 2 张：design-align-distribute（等间距 149/148 → 左对齐 → 撤销
 还原）、art-line-crop（8px 圆头虚线 360/620 + 圆头越起点 → 1:1 裁剪
 420×420 → 撤销）。22/22。单测 +4。
+
+
+## 第 56 轮 — 借鉴 Compositor 1.5.5：RGB 色散 + Channel Pack（2026-10-28）
+
+- **RGB Split 调整层**——其 MetalDispersion 内核的 CPU 移植：每像素 14
+  点抖动光谱采样（蓝端→绿→红端，smoothstep 权重——硬边扇出成连续光谱
+  而非三份拷贝），拖影双向 9 点，边缘延伸采样，全程预乘；线性（横向）
+  或径向（从中心扇出、中心锐利）。面板入口 + 对话框。
+- **Channel Pack 导出**（游戏材质）：四层亮度打包进一张 PNG 的 RGBA
+  （r/red/metallic 式命名自动预选；alpha 缺省白）。PNG 手写编码
+  （src/channel-pack.ts，zwrap zlib 双目标）：画布预乘存储会丢
+  alpha=0 处的颜色，打包贴图恰恰要保住。任务卡解 PNG 逐通道断言。
+- 接卡时挖出两个真缺口：① 调整面板下拉是静态 HTML——七种引擎调整
+  （锐化/降噪/镜头校正/去色差/去紫边/暗角校正/校准）无面板入口，全
+  补上（清扫调整 19→27 项）；② 图层面板右键「重命名」一直是坏的——
+  菜单自身的 notify 重建行，捕获元素已脱挂、输入框不可见；改为点击
+  时重查。
+
+验收门：24/24 任务卡、清扫 101 项 0 NOTHING、单测 120、
+agent-regression、robust-probe、typecheck、build 全绿。

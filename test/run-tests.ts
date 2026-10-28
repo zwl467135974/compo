@@ -1295,6 +1295,98 @@ await test('shapes: bezier path — flatten, fill, and curve-aware split', async
   assert.equal(splitSegmentAt(tri, 0), null, 'straight split declines');
 });
 
+// ------------------------------------------------------- rgb-split
+await test('rgb-split: spectral dispersion fans a hard edge into color', async () => {
+  const { applyAdjustment } = await import('../src/adjustments.js');
+  const W = 64, H = 64;
+  const data = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 32; x < W; x++) {
+    const i = (y * W + x) * 4;
+    data[i] = 255; data[i + 1] = 255; data[i + 2] = 255; data[i + 3] = 255;
+  }
+  applyAdjustment(data, { type: 'rgb-split', amount: 20, radial: false, blur: 0 }, 1, W, H);
+  const px = (x: number, y: number): number[] => {
+    const i = (y * W + x) * 4;
+    return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+  };
+  // far from the edge: untouched
+  const deepBlack = px(5, 32);
+  const deepWhite = px(58, 32);
+  assert.deepEqual(deepBlack.slice(0, 3), [0, 0, 0], 'deep black untouched');
+  assert.deepEqual(deepWhite.slice(0, 3), [255, 255, 255], 'deep white untouched');
+  // the dark side of the edge catches the spectrum's far end (blue lands
+  // behind the split → blue dominant on the left of the edge)
+  const darkFringe = px(26, 32);
+  assert.ok(darkFringe[2] - darkFringe[0] > 30, `dark-side fringe is blue-lean (got ${JSON.stringify(darkFringe)})`);
+  const liteFringe = px(38, 32);
+  assert.ok(liteFringe[2] - liteFringe[0] > 20, `light-side fringe loses red (got ${JSON.stringify(liteFringe)})`);
+  // radial: the center stays sharp (axis ≈ 0 there)
+  const data2 = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 32; x < W; x++) {
+    const i = (y * W + x) * 4;
+    data2[i] = 255; data2[i + 1] = 255; data2[i + 2] = 255; data2[i + 3] = 255;
+  }
+  applyAdjustment(data2, { type: 'rgb-split', amount: 20, radial: true, blur: 0 }, 1, W, H);
+  const center = ((y: number) => { const i = (y * W + 32) * 4; return [data2[i], data2[i + 1], data2[i + 2]]; })(32);
+  assert.ok(Math.abs(center[2] - center[0]) < 60, `radial center stays sharpish (got ${JSON.stringify(center)})`);
+});
+
+await test('rgb-split: loader validates fields', async () => {
+  await solidPng(root, 'images/rgbs-px.png', 8, 8, [1, 2, 3, 255]);
+  const good = (adjustment: unknown): boolean => {
+    try {
+      validateProject(root, {
+        format: 'compo-project', version: 2,
+        canvas: { width: 8, height: 8 },
+        layers: [{ id: 'a', kind: 'adjustment', adjustment: adjustment as never }],
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.ok(good({ type: 'rgb-split', amount: 20, radial: true, blur: 4 }), 'valid rgb-split passes');
+  assert.ok(!good({ type: 'rgb-split', amount: 500, radial: false, blur: 0 }), 'amount over 200 rejected');
+  assert.ok(!good({ type: 'rgb-split', amount: 10, radial: 'yes', blur: 0 }), 'non-boolean radial rejected');
+  assert.ok(!good({ type: 'rgb-split', amount: 10, radial: false, blur: -3 }), 'negative blur rejected');
+});
+
+// ------------------------------------------------------- channel pack
+await test('channel pack: luma planes + hand-written PNG keeps color under alpha 0', async () => {
+  const { packChannelPng, lumaPlane } = await import('../src/channel-pack.js');
+  const { zlibInflate } = await import('../src/zwrap.js');
+  // luma: pure red ≈ 54; premultiplied red at half alpha still reads 54
+  const red = new Uint8ClampedArray([255, 0, 0, 255]);
+  assert.equal(lumaPlane(red)[0], 54, 'red luma');
+  const half = new Uint8ClampedArray([128, 0, 0, 128]);
+  const l = lumaPlane(half)[0];
+  assert.ok(Math.abs(l - 54) <= 1, `premultiplied red un-premultiplies to red luma (${l})`);
+  // a 2×1 pack: R=200 G=150 B=100, alpha plane ALL ZERO — the color must
+  // survive (a canvas would zero it; our PNG keeps it)
+  const plane = (v: number): Uint8Array => new Uint8Array(2).fill(v);
+  const png = await packChannelPng({ r: plane(200), g: plane(150), b: plane(100), a: plane(0) }, 2, 1);
+  // parse: sig, IHDR, IDAT(×n), IEND
+  const dv = (b: Uint8Array, o: number): number => (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
+  assert.deepEqual([...png.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], 'PNG signature');
+  assert.equal(dv(png, 16), 2, 'IHDR width');
+  assert.equal(dv(png, 20), 1, 'IHDR height');
+  assert.equal(png[24], 8, 'bit depth 8');
+  assert.equal(png[25], 6, 'color type RGBA');
+  let idat: Uint8Array | null = null;
+  let p = 8;
+  while (p < png.length) {
+    const len = dv(png, p);
+    const type = String.fromCharCode(png[p + 4], png[p + 5], png[p + 6], png[p + 7]);
+    if (type === 'IDAT') idat = png.subarray(p + 8, p + 8 + len);
+    p += 12 + len;
+  }
+  assert.ok(idat, 'IDAT found');
+  const raw = await zlibInflate(idat!);
+  // one row: filter byte 0 + 2 px × RGBA
+  assert.equal(raw[0], 0, 'filter none');
+  assert.deepEqual([...raw.subarray(1, 9)], [200, 150, 100, 0, 200, 150, 100, 0], 'channels packed, color under alpha 0 kept');
+});
+
 // ------------------------------------------------- align & distribute
 await test('align/distribute: offsets and even spreading (pure)', async () => {
   const { alignOffset, distributeOffsets } = await import('../editor/src/align.js');

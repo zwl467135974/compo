@@ -242,7 +242,13 @@ export class LayersPanel {
           { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id) },
           { label: '删除图层', danger: true, run: () => this.onDelete(layer.id) },
           { label: '', sep: true },
-          { label: '重命名', run: () => this.startRename(row.querySelector('.layer-name') as HTMLElement, layer.id) },
+          // the panel re-renders on this menu's own notify — the row captured
+          // above may already be detached, so re-query it at click time or
+          // the rename input lands in a detached node (invisible)
+          { label: '重命名', run: () => {
+            const live = document.querySelector(`#layer-list .layer-row[data-id="${layer.id}"]`);
+            this.startRename((live ?? row).querySelector('.layer-name') as HTMLElement, layer.id);
+          } },
           { label: '剪贴到下层', run: () => this.actions.toggleClip() },
           { label: '', sep: true },
           { label: '成组', hint: 'Ctrl+G', run: () => this.actions.groupLayers() },

@@ -1954,10 +1954,11 @@ async function openExportDialog(): Promise<void> {
   const deepDoc = doc.deepAssets.size > 0;
   box.innerHTML = `<div class="dialog-head"><span>导出</span><span class="dialog-actions"><button data-act="ok">导出</button><button data-act="cancel">取消</button></span></div>
     <div class="dialog-body">
-      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="psd">PSD（分层交付）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
+      <label class="dlg-row"><span>格式</span><select id="exp-format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="pdf">PDF</option><option value="psd">PSD（分层交付）</option><option value="channel-pack">Channel Pack（RGBA 打包）</option><option value="cmyk-tiff">CMYK TIFF（印刷）</option><option value="cmyk-jpeg">CMYK JPEG</option><option value="cmyk-pdf">CMYK PDF（印刷）</option>${deepDoc ? '<option value="png16">PNG（16-bit）</option><option value="exr">EXR（HDR）</option><option value="hdr">HDR（Radiance）</option>' : ''}</select></label>
       <label class="dlg-row" id="exp-cmyk-row" style="display:none"><span>配置文件</span><select id="exp-cmyk-profile"><option value="">（加载中…）</option></select></label>
       <label class="dlg-row" id="exp-quality-row"><span>质量</span><input id="exp-quality" type="range" min="1" max="100" value="90"><span id="exp-quality-v">90</span></label>
       <label class="dlg-row" id="exp-dpi-row"><span>DPI（PNG 物理尺寸元数据）</span><input id="exp-dpi" type="number" min="1" max="10000" value="72"></label>
+      <div id="exp-pack-row" class="dlg-row" style="display:none"><span>通道打包</span><div id="exp-pack-channels"></div></div>
       <p id="exp-size" class="hint"></p>
     </div>`;
   wrap.append(box);
@@ -2079,8 +2080,54 @@ async function openExportDialog(): Promise<void> {
     sizeOut.textContent = `约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
     return url;
   };
+  // channel-pack picker: R/G/B/A each take a layer's luma, or solid black
+  // (white for alpha — an unused alpha leaves the texture opaque). Layers
+  // named r/red/g/green/… pre-pick themselves (Compositor's heuristic).
+  const packRow = box.querySelector('#exp-pack-row') as HTMLElement;
+  const packChannels = box.querySelector('#exp-pack-channels') as HTMLElement;
+  const packNames: Array<[string, RegExp, string]> = [
+    ['R', /^(r|red|metallic)$/i, 'black'],
+    ['G', /^(g|green|ao|ambient)$/i, 'black'],
+    ['B', /^(b|blue|detail)$/i, 'black'],
+    ['A', /^(a|alpha|smooth)$/i, 'white'],
+  ];
+  {
+    const layers = doc.layers.filter((l) => l.kind === 'image' && l.isGroup !== true);
+    packNames.forEach(([label, re, solid], i) => {
+      const row = document.createElement('div');
+      row.style.display = 'flex';
+      row.style.gap = '6px';
+      row.style.alignItems = 'center';
+      row.style.marginBottom = '4px';
+      const name = document.createElement('span');
+      name.textContent = label;
+      name.style.width = '14px';
+      const sel = document.createElement('select');
+      const add = (v: string, t: string): void => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = t;
+        sel.append(o);
+      };
+      add(solid, solid === 'white' ? '（白）' : '（黑）');
+      let pre: string | null = null;
+      for (const l of layers) {
+        add(l.id, l.name ?? l.id);
+        if (!pre && re.test((l.name ?? '').trim())) pre = l.id;
+      }
+      if (pre) sel.value = pre;
+      else sel.value = solid;
+      row.append(name, sel);
+      packChannels.append(row);
+      void i;
+    });
+  }
+  const syncPackRow = (): void => {
+    packRow.style.display = format.value === 'channel-pack' ? 'flex' : 'none';
+  };
+  syncPackRow();
   let current = renderPreview();
-  format.addEventListener('change', () => (current = renderPreview()));
+  format.addEventListener('change', () => { syncPackRow(); current = renderPreview(); });
   cmykProfile.addEventListener('change', () => (current = renderPreview()));
   quality.addEventListener('input', () => {
     (box.querySelector('#exp-quality-v') as HTMLElement).textContent = quality.value;
@@ -2107,6 +2154,36 @@ async function openExportDialog(): Promise<void> {
         for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
         void backend.exportFile(name, `data:application/octet-stream;base64,${btoa(s)}`);
       }
+      wrap.remove();
+      return;
+    }
+    if (format.value === 'channel-pack') {
+      // game textures: four grayscale maps packed into one PNG's RGBA —
+      // the PNG is written by hand so color survives under alpha 0
+      void (async () => {
+        const { TreeRenderer } = await import('../../src/compose.js');
+        const { packChannelPng, lumaPlane } = await import('../../src/channel-pack.js');
+        const m = doc.manifest!;
+        const platform = { createCanvas: (w: number, h: number) => document.createElement('canvas') } as never;
+        const renderer = new TreeRenderer(m, doc.assets, platform);
+        const pick = (sel: HTMLSelectElement): Uint8Array | null => {
+          if (sel.value === 'black' || sel.value === 'white') return null;
+          const unit = renderer.flattenedUnit(sel.value);
+          if (!unit) return null;
+          return lumaPlane(unit.getContext('2d').getImageData(0, 0, unit.width, unit.height).data);
+        };
+        const chans = box.querySelector('#exp-pack-channels') as HTMLElement;
+        const sels = [...chans.querySelectorAll('select')] as HTMLSelectElement[];
+        const bytes = await packChannelPng(
+          { r: pick(sels[0]), g: pick(sels[1]), b: pick(sels[2]), a: pick(sels[3]) },
+          m.canvas.width, m.canvas.height,
+        );
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        const name = (doc.dir?.split(/[\/]/).pop() ?? 'export') + '-pack.png';
+        void backend.exportFile(name, `data:image/png;base64,${btoa(bin)}`);
+        showToast('已导出 Channel Pack');
+      })().catch(showError);
       wrap.remove();
       return;
     }

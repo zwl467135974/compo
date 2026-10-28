@@ -285,6 +285,12 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'rgb-split': {
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 200) issues.push(`${label}: rgb-split.amount must be in [0, 200]`);
+      if (a.radial !== undefined && typeof a.radial !== 'boolean') issues.push(`${label}: rgb-split.radial must be a boolean`);
+      if (!isFiniteNumber(a.blur) || (a.blur as number) < 0 || (a.blur as number) > 100) issues.push(`${label}: rgb-split.blur must be in [0, 100]`);
+      break;
+    }
     case 'sharpen': {
       if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > 100) {
         issues.push(`${label}: sharpen.amount must be in [0, 100]`);

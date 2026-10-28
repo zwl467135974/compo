@@ -88,6 +88,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'dither', label: '抖动', defaults: () => ({ type: 'dither', matrix: 'bayer4', strength: 0.5 }) },
   { kind: 'scanlines', label: '扫描线', defaults: () => ({ type: 'scanlines', spacing: 3, thickness: 1, opacity: 0.4 }) },
   { kind: 'tonal-contrast', label: '色调对比', defaults: () => ({ type: 'tonal-contrast', highlight: 20, mid: 10, shadow: 15 }) },
+  { kind: 'rgb-split', label: 'RGB 色散', defaults: () => ({ type: 'rgb-split', amount: 12, radial: false, blur: 0 }) },
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
   { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
   { kind: 'lens-correction', label: '镜头校正', defaults: () => ({ type: 'lens-correction', distortion: 0 }) },
@@ -260,6 +261,17 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '高光', -100, 100, adj.highlight, 1, (v) => { adj.highlight = v; doc.recompose(); });
       slider(body, '中间调', -100, 100, adj.mid, 1, (v) => { adj.mid = v; doc.recompose(); });
       slider(body, '阴影', -100, 100, adj.shadow, 1, (v) => { adj.shadow = v; doc.recompose(); });
+    } else if (adj.type === 'rgb-split') {
+      slider(body, '色散距离（px）', 0, 200, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+      const row = document.createElement('label');
+      row.className = 'dlg-row';
+      row.innerHTML = '<span>径向（从中心散开）</span><input type="checkbox" ' + (adj.radial ? 'checked' : '') + '>';
+      (row.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
+        adj.radial = (e.target as HTMLInputElement).checked;
+        doc.recompose();
+      });
+      body.append(row);
+      slider(body, '拖影（px）', 0, 100, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
     } else if (adj.type === 'add-noise') {
       slider(body, '数量', 0.1, 400, adj.amount, 0.1, (v) => { adj.amount = v; doc.recompose(); });
       const mono = document.createElement('label');

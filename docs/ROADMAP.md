@@ -1736,3 +1736,32 @@ lands square 420×420 → undo). 22/22. Unit tests +4 (align offsets /
 distribute spreading / stroke rasterization / loader bounds). Also fixed
 in passing: multi-select Ctrl-click semantics documented in the card
 (first Ctrl-click seeds the active layer into the set).
+
+## Round 56 — borrowing from Compositor 1.5.5: RGB dispersion + Channel Pack (2026-10-28)
+
+- **RGB Split as an adjustment layer** — a CPU port of their
+  MetalDispersion kernel: 14 jittered spectral samples per pixel
+  (blue end → green → red end, smoothstep weights so a hard edge fans
+  into a continuous rainbow, not three copies), 9 two-way streak samples
+  for the blur, edge-extended sampling, premultiplied throughout;
+  linear (horizontal) or radial (fans from center, center stays sharp).
+  Panel entry + dialog (amount/radial/blur). Engine-only in PSD export
+  (bakes + reports, like the other extras).
+- **Channel Pack export** (game textures): the export dialog packs four
+  layers' LUMA into one PNG's RGBA (r/red/metallic-style name auto-pick,
+  Compositor's heuristic; alpha defaults white). The PNG is written by
+  hand (src/channel-pack.ts, dual-target via zwrap zlib): canvas storage
+  is premultiplied and would drop the color under alpha-0 — exactly what
+  a packed texture needs kept. Card decodes the PNG and asserts all four
+  channels.
+- Two real gaps found while wiring the cards: (1) the adjustment panel's
+  dropdown is static HTML — seven engine adjustments (sharpen, denoise,
+  lens-correction, chromatic-aberration, defringe, lens-vignette,
+  calibration) had NO panel entry at all; all added (sweep adjustments
+  19→27); (2) the layers panel's context-menu 重命名 has been broken all
+  along — the menu's own notify re-renders the rows, so the captured
+  name element was detached and the rename input landed invisibly; it
+  now re-queries the row at click time.
+
+Gates: 24/24 cards, sweep 101 items 0 NOTHING, 120 unit tests,
+agent-regression, robust-probe, typecheck, editor build — all green.

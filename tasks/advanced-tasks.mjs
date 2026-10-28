@@ -1133,5 +1133,198 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         return `8px 圆头虚线（墨点 ${profile.ink}/620，圆头越过起点）✓ 1:1 裁剪（${canvas1.width}×${canvas1.height}）✓ 撤销还原 ✓`;
       },
     },
+    {
+      id: 'retouch-rgb-split',
+      industry: '修图',
+      brief: 'RGB 色散（移植 Compositor 1.5.5）：黑白硬边 → 光谱扇出成 fringe；径向模式中心保持锐利',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '400';
+          wrap.querySelector('#nd-h').value = '300';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 400`, 15000, '新文档就绪');
+        await sleep(600);
+        await ev(`(() => {
+          const fg = document.getElementById('fg-color');
+          fg.value = '#000000';
+          fg.dispatchEvent(new Event('input', { bubbles: true }));
+          fg.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await ui.tool('shape-rect');
+        const a = await ev(`window.__compo.viewport.toScreen(0, 0)`);
+        const b = await ev(`window.__compo.viewport.toScreen(200, 300)`);
+        await ui.drag(a.x, a.y, b.x, b.y, 6);
+        await sleep(700);
+        await ev(`(() => {
+          const sel = document.getElementById('btn-add-adjustment');
+          sel.value = 'rgb-split';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(500);
+        const wrapOk = await ev(`(() => {
+          const w = window.__ui.openWrap();
+          return w && w.textContent.includes('色散距离') ? true : false;
+        })()`);
+        if (!wrapOk) throw new Error('RGB 色散对话框没有打开');
+        await ev(`(() => {
+          const w = window.__ui.openWrap();
+          const rows = [...w.querySelectorAll('.dlg-row')];
+          const row = rows.find(r => r.textContent.includes('色散距离'));
+          const input = row.querySelector('input[type="range"]');
+          input.value = '24';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await sleep(600);
+        await ui.dialogButton('ok');
+        await sleep(900);
+        const probe = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const px = (x, y) => { const d = cv.getContext('2d').getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2]]; };
+          return { darkFar: px(10, 150), darkFringe: px(190, 150), liteFringe: px(210, 150), liteFar: px(390, 150) };
+        })()`);
+        const d3 = (p) => p[2] - p[0];
+        if (d3(probe.darkFar) !== 0 || probe.darkFar[0] !== 0) throw new Error(`远黑被误伤（${JSON.stringify(probe.darkFar)}）`);
+        if (probe.liteFar[0] !== 255) throw new Error(`远白被误伤（${JSON.stringify(probe.liteFar)}）`);
+        if (d3(probe.darkFringe) < 25) throw new Error(`暗侧没有蓝色 fringe（${JSON.stringify(probe.darkFringe)}）`);
+        if (d3(probe.liteFringe) < 15) throw new Error(`亮侧没有光谱 fringe（${JSON.stringify(probe.liteFringe)}）`);
+        await ev(`(() => {
+          const C = window.__compo;
+          const adj = C.doc.layers.find(l => l.adjustment?.type === 'rgb-split');
+          adj.adjustment.radial = true;
+          C.doc.recompose();
+        })()`);
+        await sleep(900);
+        const center = await ev(`(() => {
+          const C = window.__compo; const cv = C.doc.composite;
+          const d = cv.getContext('2d').getImageData(200, 150, 1, 1).data;
+          return [d[0], d[1], d[2]];
+        })()`);
+        if (Math.abs(center[2] - center[0]) > 80) throw new Error(`径向中心应保持锐利（${JSON.stringify(center)}）`);
+        return `硬边光谱扇出 ✓（暗侧 ${JSON.stringify(probe.darkFringe)}，亮侧 ${JSON.stringify(probe.liteFringe)}）远端无损 ✓ 径向中心锐利（${JSON.stringify(center)}）✓`;
+      },
+    },
+    {
+      id: 'game-channel-pack',
+      industry: '游戏美术',
+      brief: 'Channel Pack 导出（移植 Compositor 1.5.5）：r/g/b/a 四层灰度按名自动预选 → 打包进一张 PNG 的 RGBA',
+      file: null,
+      async run() {
+        await waitFor(`!document.getElementById('start-overlay').hidden`, 8000, 'welcome');
+        await ui.el('#wc-new');
+        await sleep(400);
+        await ev(`(() => {
+          const wrap = window.__ui.openWrap();
+          if (!wrap) throw new Error('新建文档对话框没有出现');
+          wrap.querySelector('#nd-w').value = '200';
+          wrap.querySelector('#nd-h').value = '150';
+          wrap.querySelector('#nd-bg').value = 'white';
+          wrap.querySelector('[data-act="ok"]').click();
+        })()`);
+        await waitFor(`window.__compo.doc.manifest && window.__compo.doc.manifest.canvas.width === 200`, 15000, '新文档就绪');
+        await sleep(600);
+        const grays = [['r', '#c8c8c8'], ['g', '#969696'], ['b', '#646464'], ['a', '#dcdcdc']];
+        await ui.tool('shape-rect');
+        for (const [name, hex] of grays) {
+          await ev(`(() => {
+            const fg = document.getElementById('fg-color');
+            fg.value = ${JSON.stringify(hex)};
+            fg.dispatchEvent(new Event('input', { bubbles: true }));
+            fg.dispatchEvent(new Event('change', { bubbles: true }));
+          })()`);
+          const a = await ev(`window.__compo.viewport.toScreen(0, 0)`);
+          const b = await ev(`window.__compo.viewport.toScreen(200, 150)`);
+          await ui.drag(a.x, a.y, b.x, b.y, 6);
+          await sleep(500);
+          const lastShape = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').pop().id`);
+          await ev(`(() => {
+            // 形状层双击开的是形状编辑器——重命名走右键菜单
+            const row = document.querySelector('#layer-list .layer-row[data-id="' + ${JSON.stringify(lastShape)} + '"]');
+            row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+          })()`);
+          await sleep(300);
+          // 点击、输入、提交同一 evaluate 内完成——输入框存活窗口里的任何
+          // 重渲染都会把它自动提交掉（by design），跨 evaluate 必输竞态
+          await ev(`(() => {
+            const item = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '重命名');
+            if (!item) throw new Error('右键菜单没有重命名');
+            item.click();
+            const input = document.querySelector('#layer-list input');
+            if (!input) throw new Error('重命名输入框没出现');
+            input.value = ${JSON.stringify(name)};
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new FocusEvent('blur'));
+          })()`);
+          await sleep(250);
+        }
+        const names = await ev(`window.__compo.doc.layers.filter(l => l.shape?.kind === 'rect').map(l => l.name)`);
+        for (const [n] of grays) {
+          if (!names.includes(n)) throw new Error(`层 ${n} 没建好（${JSON.stringify(names)}）`);
+        }
+        await ev(`(() => {
+          window.__capturedExport = null;
+          window.__origClick = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function () {
+            window.__capturedExport = { name: this.download, href: this.href };
+          };
+        })()`);
+        await ui.el('#btn-export');
+        await sleep(300);
+        await ev(`(() => {
+          const sel = document.getElementById('exp-format');
+          sel.value = 'channel-pack';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await sleep(400);
+        const prePick = await ev(`(() => {
+          const row = document.getElementById('exp-pack-row');
+          if (!row || row.style.display === 'none') return null;
+          const sels = [...row.querySelectorAll('select')];
+          return sels.map(s => {
+            const C = window.__compo;
+            const l = C.doc.layers.find(x => x.id === s.value);
+            return l ? (l.name ?? '') : s.value;
+          });
+        })()`);
+        if (!prePick) throw new Error('Channel Pack 选择行没有出现');
+        if (JSON.stringify(prePick) !== JSON.stringify(['r', 'g', 'b', 'a'])) {
+          throw new Error(`按名自动预选不对（${JSON.stringify(prePick)}）`);
+        }
+        await ui.dialogButton('ok');
+        await sleep(1500);
+        await ev(`() => { HTMLAnchorElement.prototype.click = window.__origClick; }`);
+        const cap = await ev(`window.__capturedExport`);
+        if (!cap || !cap.name.endsWith('-pack.png')) throw new Error(`导出没有触发（${JSON.stringify(cap?.name ?? null)}）`);
+        // Node 端解 PNG：四通道必须等于四层灰度
+        const { inflateSync } = await import('node:zlib');
+        const bin = Buffer.from(cap.href.slice(cap.href.indexOf(',') + 1), 'base64');
+        const dv = (o) => ((bin[o] << 24) | (bin[o + 1] << 16) | (bin[o + 2] << 8) | bin[o + 3]) >>> 0;
+        if (dv(16) !== 200 || dv(20) !== 150) throw new Error(`尺寸不对（${dv(16)}x${dv(20)}）`);
+        if (bin[24] !== 8 || bin[25] !== 6) throw new Error('不是 8-bit RGBA');
+        const idats = [];
+        let p = 8;
+        while (p < bin.length) {
+          const len = dv(p);
+          const type = String.fromCharCode(bin[p + 4], bin[p + 5], bin[p + 6], bin[p + 7]);
+          if (type === 'IDAT') idats.push(bin.subarray(p + 8, p + 8 + len));
+          p += 12 + len;
+        }
+        const raw = inflateSync(Buffer.concat(idats));
+        const stride = 200 * 4 + 1;
+        const mid = [raw[75 * stride + 1 + 100 * 4], raw[75 * stride + 2 + 100 * 4], raw[75 * stride + 3 + 100 * 4], raw[75 * stride + 4 + 100 * 4]];
+        const want = [200, 150, 100, 220];
+        for (let c = 0; c < 4; c++) {
+          if (Math.abs(mid[c] - want[c]) > 2) throw new Error(`通道 ${c} 不对（RGBA=${JSON.stringify(mid)}，期望 ${JSON.stringify(want)}）`);
+        }
+        return `四通道打包 ✓（RGBA=${JSON.stringify(mid)}）按名预选 r/g/b/a ✓ 手写 PNG（alpha 独立于颜色）✓`;
+      },
+    },
   ];
 }
