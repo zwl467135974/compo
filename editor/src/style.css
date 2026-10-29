@@ -169,6 +169,15 @@ body.layers-collapsed #btn-panel-collapse { transform: rotate(180deg); }
   color: var(--muted, #9a9a9a); cursor: pointer; font-size: 12px; line-height: 1;
 }
 .mask-chain:hover { color: var(--accent, #1473e6); }
+/* layer lock (roadmap UI #3): silent until hovered or actually locked */
+.layer-lock {
+  flex: none; width: 16px; padding: 0; border: none; background: none;
+  color: var(--muted, #9a9a9a); cursor: pointer; font-size: 11px; line-height: 1;
+  visibility: hidden;
+}
+.layer-row:hover .layer-lock, .layer-lock.on { visibility: visible; }
+.layer-lock.on { color: #e8b339; }
+.layer-row.locked .layer-name { opacity: 0.55; }
 .mask-thumb {
   width: 26px; height: 26px; border-style: dashed; cursor: pointer;
 }

@@ -481,6 +481,17 @@ repoints every layer sharing the old asset, and drops the old file.
 external script. On masks, luma is the reveal strength: `#ffffff` full,
 `#808080` half.
 
+### Version 8 — layer lock
+
+`locked: true` on a layer is PS's 全部锁定 as a single boolean: an EDITOR
+guard, not a compositor input — the render is identical either way. The
+editor refuses painting (brush/eraser/stamp/gradient family), the type tool,
+free transform, move-drag, arrow nudge and deletion while it is set;
+visibility, stacking order, opacity/blend and rename stay free. Ops treat
+the flag as advisory: an agent may still edit a locked layer deliberately
+(`updateLayer { patch: { locked: false } }` clears it). Files using the
+field claim `version: 8`; the editor's lock toggle bumps automatically.
+
 ## Versioning
 
 Additive optional fields keep version 1. Semantic changes bump `version`;

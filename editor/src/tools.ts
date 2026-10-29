@@ -104,6 +104,35 @@ export class Tools {
    *  main.ts whenever the mask target toggles. */
   moveMaskOnly = false;
 
+  /** Auto-select hit test (roadmap UI #7): alpha-accurate — a layer only
+   *  picks when its rendered pixel under the press is actually opaque, so
+   *  transparent regions no longer steal the click. Rect containment
+   *  pre-filters (skipped for rotated layers, whose raster leaves the AABB);
+   *  the subset render honours masks and effects. */
+  private layerAtAlpha(x: number, y: number): string | null {
+    const m = this.doc.manifest;
+    if (!m) return null;
+    for (let i = m.layers.length - 1; i >= 0; i--) {
+      const l = m.layers[i];
+      if (l.visible === false || l.isGroup || l.kind !== 'image' || !l.imageFile) continue;
+      const t = l.transform;
+      if (!(t?.rotation)) {
+        const w = t?.width ?? this.doc.assets.get(l.imageFile)?.width ?? 0;
+        const h = t?.height ?? this.doc.assets.get(l.imageFile)?.height ?? 0;
+        const bx = t?.x ?? 0;
+        const by = t?.y ?? 0;
+        if (x < bx - 1 || y < by - 1 || x > bx + w + 1 || y > by + h + 1) continue;
+      }
+      const cv = this.doc.renderLayers([l.id]);
+      if (!cv) continue;
+      const px = Math.min(cv.width - 1, Math.max(0, Math.round(x)));
+      const py = Math.min(cv.height - 1, Math.max(0, Math.round(y)));
+      const a = cv.getContext('2d')!.getImageData(px, py, 1, 1).data[3];
+      if (a > 8) return l.id;
+    }
+    return null;
+  }
+
   get dragActive(): boolean {
     return this.drag !== null || this.multiDrag !== null || this.distort !== null || this.float !== null;
   }
@@ -480,7 +509,7 @@ export class Tools {
       // "auto-select topmost" is an opt-in (off by default, like PS)
       let targetId: string | null;
       if (this.autoSelect) {
-        const hitId = this.viewport.layerAt(docP.x, docP.y);
+        const hitId = this.layerAtAlpha(docP.x, docP.y);
         if (!hitId) return;
         targetId = hitId;
       } else {
@@ -488,6 +517,8 @@ export class Tools {
       }
       this.doc.activeLayerId = targetId;
       const layer = this.doc.activeLayer()!;
+      // a locked layer still SELECTS on click (PS) — it just refuses the drag
+      if (layer.locked) return;
       // mask-target move: an unlinked mask moves even on a transformless
       // layer (its placement lives in document space, not the layer box)
       const unlinked = this.moveMaskOnly && layer.mask?.maskLinked === false && layer.mask.maskPlacement;

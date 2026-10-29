@@ -200,7 +200,7 @@ function nudgeActive(dx: number, dy: number, big: boolean): void {
   const ids = doc.selectedIds.size ? [...doc.selectedIds] : doc.activeLayerId ? [doc.activeLayerId] : [];
   const targets = ids
     .map((id) => doc.layers.find((l) => l.id === id))
-    .filter((l): l is NonNullable<typeof l> => !!l && l.kind === 'image' && !l.isGroup);
+    .filter((l): l is NonNullable<typeof l> => !!l && l.kind === 'image' && !l.isGroup && !l.locked);
   if (!targets.length) return;
   doc.withUndo('微移图层', (mm) => {
     for (const t of targets) {
@@ -557,6 +557,14 @@ function wireCanvas(): void {
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers have none */ }
     if (viewport.spacePressed || e.button === 1) return; // pan
+    // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
+    // write into the layer, the type tool re-rasterizes it — selection tools,
+    // eyedropper, hand/zoom and shape-LAYER creation stay available
+    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'type', 'transform'];
+    if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
+      showToast('图层已锁定——点击图层面板的锁图标解锁');
+      return;
+    }
     if (tools.transforming) {
       // a live transform owns the canvas — PS disables other tools meanwhile
       tools.pointerDown(e.offsetX, e.offsetY, e.button, { ctrl: e.ctrlKey });
@@ -1118,7 +1126,13 @@ function wireActions(): ShortcutActions {
         if (i >= 0) m.layers.splice(i, 1);
       });
     },
-    enterTransform: () => tools.setTool('transform'),
+    enterTransform: () => {
+      if (doc.activeLayer()?.locked) {
+        showToast('图层已锁定——点击图层面板的锁图标解锁');
+        return;
+      }
+      tools.setTool('transform');
+    },
     commitTransform: () => tools.commitTransform(),
     cancelTransform: () => tools.cancelTransform(),
     fit: () => { viewport.fit(); renderChrome(); },
@@ -3964,8 +3978,13 @@ async function boot(): Promise<void> {
     doc,
     (id) => void doc.duplicateLayer(id).catch(showError),
     (id) => {
+      const l = doc.layers.find((x) => x.id === id);
+      if (l?.locked) {
+        showToast('图层已锁定——点击图层面板的锁图标解锁');
+        return;
+      }
       doc.withUndo('删除图层', (m) => {
-        const i = m.layers.findIndex((l) => l.id === id);
+        const i = m.layers.findIndex((x) => x.id === id);
         if (i >= 0) m.layers.splice(i, 1);
       });
     },

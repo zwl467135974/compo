@@ -477,8 +477,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7) {
-    issues.push(`version must be 1..7 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8) {
+    issues.push(`version must be 1..8 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -591,6 +591,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
 
       if (layer.visible !== undefined && typeof layer.visible !== 'boolean')
         issues.push(`${label}: visible must be boolean`);
+      if (layer.locked !== undefined && typeof layer.locked !== 'boolean')
+        issues.push(`${label}: locked must be boolean`);
       if (layer.opacity !== undefined && (!isFiniteNumber(layer.opacity) || layer.opacity < 0 || layer.opacity > 1))
         issues.push(`${label}: opacity must be in [0, 1]`);
       if (layer.fillOpacity !== undefined && (!isFiniteNumber(layer.fillOpacity) || layer.fillOpacity < 0 || layer.fillOpacity > 1))

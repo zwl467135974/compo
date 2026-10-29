@@ -282,7 +282,29 @@ export class LayersPanel {
         });
         row.prepend(toggle);
       }
+      // layer lock (roadmap UI #3, format v8): blocks paint/move/transform/
+      // nudge/delete in the editor; visibility and stacking stay free, and
+      // ops treat the flag as advisory
+      const lock = document.createElement('button');
+      lock.className = 'layer-lock' + (layer.locked ? ' on' : '');
+      lock.textContent = layer.locked ? '🔒' : '🔓';
+      lock.title = layer.locked ? '解锁图层（当前拒绝绘制/移动/变换/删除）' : '锁定图层（防止误编辑）';
+      lock.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.doc.withUndo(layer.locked ? '解锁图层' : '锁定图层', (m) => {
+          const l = m.layers.find((x) => x.id === layer.id);
+          if (!l) return;
+          if (l.locked) delete l.locked;
+          else {
+            l.locked = true;
+            if (m.version < 8) m.version = 8;
+          }
+        });
+        this.render();
+      });
+      row.append(lock);
       row.append(thumb);
+      if (layer.locked) row.classList.add('locked');
 
       // PS layer-mask strip (roadmap UI #1): the mask thumbnail rides beside
       // the layer thumb with a chain toggle — 🔗 the mask follows the layer

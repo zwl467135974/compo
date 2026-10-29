@@ -973,19 +973,21 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
     canvas: { width: 8, height: 8 },
     layers: [{ id: 'g', kind: 'image', isGroup: true, mask: { file: 'images/m.png', enabled: true, linked: true } }],
   });
-  // v4 (live masks), v5 (deep pixels), v6 (pattern-overlay blend), v7 (animation) validate; v8 is a future version — rejected
+  // v4 (live masks), v5 (deep pixels), v6 (pattern-overlay blend), v7 (animation),
+  // v8 (layer lock) validate; v9 is a future version — rejected
   validateProject(root, { format: 'compo-project', version: 4, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 5, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 6, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 7, canvas: { width: 8, height: 8 }, layers: [] });
-  let v8issues: string[] = [];
+  validateProject(root, { format: 'compo-project', version: 8, canvas: { width: 8, height: 8 }, layers: [] });
+  let v9issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 8, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 9, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
-    v8issues = e.issues;
+    v9issues = e.issues;
   }
-  assert.ok(v8issues.join('\n').includes('version must be 1..7'), 'v8 must be rejected loudly');
+  assert.ok(v9issues.join('\n').includes('version must be 1..8'), 'v9 must be rejected loudly');
   // a 16-bit PNG layer at v4 is deep data — v4 readers would silently drop to 8 bits
   const { encodePng16 } = await import('../src/png16.js');
   writeFileSync(join(root, 'images', 'deep16.png'), await encodePng16(new Uint16Array(16).fill(0xffff), 2, 2));
