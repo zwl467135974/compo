@@ -74,6 +74,25 @@
           <option value="2">邻近匹配</option>
         </select></label>
       </span>
+      <span id="opt-replace" class="opt-group" hidden>
+        <label>模式 <select id="opt-replace-mode" title="混合模式（颜色 = 换色相和饱和度、保留明暗）">
+          <option value="color">颜色</option>
+          <option value="hue">色相</option>
+          <option value="saturation">饱和度</option>
+          <option value="luminosity">明度</option>
+        </select></label>
+        <label>采样 <select id="opt-replace-sampling" title="匹配颜色的来源">
+          <option value="continuous">连续</option>
+          <option value="once">一次</option>
+          <option value="background">背景色板</option>
+        </select></label>
+        <label>限制 <select id="opt-replace-limits" title="替换范围">
+          <option value="contiguous">邻近</option>
+          <option value="discontiguous">不连续</option>
+          <option value="find-edges">查找边缘</option>
+        </select></label>
+        <label>容差 <input id="opt-replace-tol" type="range" min="0" max="100" value="30"><span id="opt-replace-tol-v">30%</span></label>
+      </span>
       <span id="opt-shape" class="opt-group" hidden>
         <label><input id="opt-shape-fill" type="checkbox" checked> 填充</label>
         <span id="opt-line-opts" hidden>
@@ -146,6 +165,7 @@
         <button data-tool="clone" class="tool" title="仿制图章 (S · Alt+点击取样)">❖</button>
         <button data-tool="heal" class="tool" title="修复画笔 (J · Alt+点击取样)">✚</button>
         <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
+        <button data-tool="color-replace" class="tool" title="颜色替换 (Shift+B · 相似色重着色)">◐</button>
         <button data-tool="warp" class="tool" title="液化（向前变形）">⇷</button>
         <button data-tool="rotate-view" class="tool" title="旋转视图 (R 拖动 · Esc 复位)">⟳</button>
         <button data-tool="marquee" class="tool" title="矩形选框 (M · Shift+M 换椭圆)">▭</button>

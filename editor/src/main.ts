@@ -24,6 +24,7 @@ import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts
 import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
+import { ReplaceTool } from './replace.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -64,6 +65,7 @@ let rulers: Rulers;
 let palette: CommandPalette;
 let textTool: TextTool;
 let cloneTools: CloneTools;
+let replaceTool: ReplaceTool;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
@@ -408,7 +410,7 @@ function startExternalWatch(): void {
 /** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
  *  tool gets the size/hardness/opacity controls it actually consumes, the
  *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
-const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal']);
+const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace']);
 const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge']); // opacity = 强度
 
 /** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
@@ -422,7 +424,7 @@ const TOOL_CURSORS: Record<string, string> = {
   crop: 'crosshair',
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
   dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
-  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair',
+  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair',
   marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
   'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
@@ -458,6 +460,7 @@ function setToolUI(tool: string): void {
   if (!hint.hidden) hint.textContent = HINTS[tool];
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
+  ($('opt-replace') as HTMLElement | null)!.hidden = tool !== 'color-replace';
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
@@ -560,7 +563,7 @@ function wireCanvas(): void {
     // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
     // write into the layer, the type tool re-rasterizes it — selection tools,
     // eyedropper, hand/zoom and shape-LAYER creation stay available
-    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'type', 'transform'];
+    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'type', 'transform'];
     if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
       showToast('图层已锁定——点击图层面板的锁图标解锁');
       return;
@@ -596,6 +599,12 @@ function wireCanvas(): void {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       cloneTools.tool = paint.tool === 'heal' ? 'heal' : paint.tool === 'spot-heal' ? 'spot-heal' : 'clone';
       cloneTools.pointerDown(p.x, p.y, e.altKey, doc.activeLayerId);
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'color-replace' && e.button === 0) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      replaceTool.pointerDown(p.x, p.y, doc.activeLayerId);
       renderChrome();
       return;
     }
@@ -637,6 +646,14 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
+    if (paint.tool === 'color-replace') {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        replaceTool.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+      }
+      viewport.draw();
+      return;
+    }
     const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
@@ -661,6 +678,11 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       cloneTools.pointerUp();
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'color-replace') {
+      replaceTool.pointerUp();
       renderChrome();
       return;
     }
@@ -3983,6 +4005,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '自动色阶 (Ctrl+Shift+L)', run: actions.autoLevels },
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
+    { label: '颜色替换工具', run: () => actions.setPixelTool('color-replace') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
     { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
     { label: '液化（向前变形笔刷）', run: () => actions.setPixelTool('warp') },
@@ -4219,6 +4242,7 @@ async function boot(): Promise<void> {
 
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
+  replaceTool = new ReplaceTool(doc, selection, paintState);
   cloneTools.onHint = (text) => { status.tool.textContent = text; };
   doc.onStatusHint = (text) => { status.tool.textContent = text; };
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
@@ -4294,6 +4318,21 @@ async function boot(): Promise<void> {
   bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
+  });
+  ($('opt-replace-mode') as HTMLSelectElement).addEventListener('change', (e) => {
+    replaceTool.settings.mode = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['mode'];
+  });
+  ($('opt-replace-sampling') as HTMLSelectElement).addEventListener('change', (e) => {
+    replaceTool.settings.sampling = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['sampling'];
+  });
+  ($('opt-replace-limits') as HTMLSelectElement).addEventListener('change', (e) => {
+    replaceTool.settings.limits = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['limits'];
+  });
+  const repTol = $('opt-replace-tol') as HTMLInputElement;
+  const repTolV = $('opt-replace-tol-v') as HTMLElement;
+  repTol.addEventListener('input', () => {
+    replaceTool.settings.tolerance = Number(repTol.value) / 100;
+    repTolV.textContent = `${repTol.value}%`;
   });
   ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
@@ -4567,7 +4606,12 @@ async function boot(): Promise<void> {
         case 'toolHeal': return (actionsRef!.setPixelTool('heal'), true);
         case 'toolSpotHeal': return (actionsRef!.setPixelTool('spot-heal'), true);
         case 'toolWarp': return (actionsRef!.setPixelTool('warp'), true);
-        case 'toolBlur': return (actionsRef!.setPixelTool('blur'), true);
+        case 'toolBlur': {
+          // Shift+B cycles 模糊 ↔ 颜色替换 (PS's brush-family cycling)
+          const next = paint.tool === 'blur' ? 'color-replace' : paint.tool === 'color-replace' ? 'blur' : 'blur';
+          return (actionsRef!.setPixelTool(next), true);
+        }
+        case 'toolColorReplace': return (actionsRef!.setPixelTool('color-replace'), true);
         case 'toolDodge': {
           // PS: O cycles 减淡 → 加深 → 海绵 (✗15/✗70 family cycling)
           const fam = ['dodge', 'burn', 'sponge'];

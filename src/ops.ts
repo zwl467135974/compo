@@ -83,7 +83,7 @@ export type Op =
        *  the interactive brush uses (src/paint/conv.ts) — parity by
        *  construction. clone stamps source pixels along the path (needs
        *  `source`) */
-      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone';
+      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace';
       /** document-space polyline the stroke follows (>= 1 point) */
       points: Array<{ x: number; y: number }>;
       /** clone only: the sampling anchor in doc px (PS Alt+click) — the
@@ -99,6 +99,22 @@ export type Op =
        *  (the interactive brush's selection rule; remapped through the same
        *  doc→local mapping) */
       selection?: { x: number; y: number; w: number; h: number };
+      /** color-replace only: which components move (default 'color' —
+       *  hue+sat from `color`, luminosity of the original kept) */
+      mode?: 'hue' | 'saturation' | 'color' | 'luminosity';
+      /** color-replace only: 0..1 match tolerance (Chebyshev RGB distance,
+       *  default 0.3) with a soft falloff over its last quarter */
+      tolerance?: number;
+      /** color-replace only: what to match against (default 'continuous' —
+       *  resample under the brush every dab; 'once' samples at points[0];
+       *  'background' matches the `background` colour) */
+      sampling?: 'continuous' | 'once' | 'background';
+      /** color-replace only: 'contiguous' (default) keeps matches connected
+       *  to the stroke, 'discontiguous' recolours any match under the brush,
+       *  'find-edges' is contiguous with a hard tolerance edge */
+      limits?: 'contiguous' | 'discontiguous' | 'find-edges';
+      /** color-replace only: the swatch for sampling 'background' */
+      background?: [number, number, number];
       /** tip diameter in doc px, 1..5000 (default 40) */
       size?: number;
       /** 0..1 (default 0.65); brush/eraser only */
@@ -763,6 +779,42 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             stamp(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
           }
         }
+      } else if (op.tool === 'color-replace') {
+        const { RasterStore } = await import('./paint/tiles.js');
+        const store = new RasterStore(nw, nh);
+        store.loadFrom(id.data, nw);
+        // the shared kernel — the editor's interactive tool stamps through
+        // the same dab math (src/paint/replace.ts)
+        const { replaceStamp } = await import('./paint/replace.js');
+        const st: import('./paint/replace.js').ReplaceStroke = {
+          settings: {
+            mode: op.mode ?? 'color',
+            sampling: op.sampling ?? 'continuous',
+            limits: op.limits ?? 'contiguous',
+            tolerance: Math.min(1, Math.max(0, op.tolerance ?? 0.3)),
+            antiAlias: true,
+            color: op.color ?? [255, 0, 0],
+            background: op.background ?? [255, 255, 255],
+          },
+          pre: new Uint8ClampedArray(id.data), // matching reads pre-stroke pixels
+          preW: nw,
+          once: null,
+          radius: localSize / 2,
+          hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
+          alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
+          selLocal,
+        };
+        const crSpacing = Math.max(1, localSize * 0.15);
+        replaceStamp(store, st, local[0].x, local[0].y);
+        for (let i = 1; i < local.length; i++) {
+          const a = local[i - 1];
+          const b = local[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
+          for (let k = 1; k <= steps; k++) {
+            replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          }
+        }
+        store.exportTo(id.data, nw);
       } else {
         const { RasterStore } = await import('./paint/tiles.js');
         const store = new RasterStore(nw, nh);

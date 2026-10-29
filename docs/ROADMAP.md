@@ -81,7 +81,21 @@ targets probe-verified).
 
 ### Explicitly out of this phase (these RAISE the core — next cycle's list)
 
-颜色替换 / 历史记录画笔 / 路径选择 (new algorithms); 变形文字 + font
+✅ **颜色替换 — landed 2026-10-29.** Shared dual-target kernel
+(`src/paint/replace.ts`): Chebyshev RGB matching with a soft falloff over
+the tolerance's last quarter, optional 4-connected contiguity from the dab
+centre, matching against pre-stroke pixels, and the four W3C non-separable
+blends (hue/saturation/color/luminosity — pure math, the compositor's
+layer blends stay on Canvas2D operators). Editor: Shift+B family tool
+(◐, cycles blur ↔ color-replace) with mode/sampling/limits/tolerance in
+the options bar, selection-aware, one undo entry per stroke. Op:
+`strokePath` tool `color-replace` (`mode/tolerance/sampling/limits/
+background`), works with `selection` clips on both target kinds. 4-test
+probe suite (mode definitions, continuous/once sampling, contiguity
+island, background swatch) + live browser verification (green→red with
+luminosity kept, blue untouched, off-brush untouched).
+
+历史记录画笔 / 路径选择 (new algorithms); 变形文字 + font
 style / anti-alias variants (text engine); gradient-TOOL multi-stop /
 transparent presets (paint engine raise); liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.

@@ -66,6 +66,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolSpotHeal', label: '工具：斑点修复（内容识别）', key: 'shift+j' },
   { id: 'toolWarp', label: '工具：液化（向前变形）', key: 'shift+w' },
   { id: 'toolBlur', label: '工具：模糊画笔', key: 'shift+b' },
+  { id: 'toolColorReplace', label: '工具：颜色替换（Shift+B 循环）', key: '' },
   { id: 'toolDodge', label: '工具：减淡（O 循环 减淡→加深→海绵）', key: 'o' },
   { id: 'toolBurn', label: '工具：加深', key: 'shift+o' },
   { id: 'toolSmudge', label: '工具：涂抹', key: '' },
