@@ -409,6 +409,8 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
 | `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
 | `setLayerAnimation { id, animation \| null }` | v7 GIF 时间轴整块替换（重定时/删帧/复制都是数组编辑）；重新同步 `imageFile` 到新首帧，`null` 剥离时间轴 |
+| `strokePath { id, tool, points, source?, target?, size?, hardness?, opacity?, strength?, color? }` | 编辑器画笔家族的无头驱动：brush/eraser 跑共享密度 `Stroke` 引擎，卷积族（blur/smudge/warp/dodge/burn/sponge）跑编辑器同款内核（`src/paint/conv.ts`）。`points` 为文档空间折线；锁定图层与非均匀/带旋转变换按编辑器绘制目标规则拒绝。`clone` 沿路径图章采样源像素——`source {x, y}` 为文档空间采样锚点（PS 的 Alt+点击）；偏移（source − points[0]）全程对齐，每次图章都采样笔画前的像素。`target: "mask"` 把笔画路由到图层蒙版栅格而非像素：文档空间直写（不过图层变换）、仅接受 brush/eraser、颜色 luma 即显现强度（白显黑藏）；图层还没有蒙版时先自动建全白蒙版 |
+| `paintGradient { id, from, to, colors?, type?, reverse? }` | 渐变工具的无头驱动：fg→bg 线性（默认）或径向扫过图层，`from`/`to` 为文档空间端点；`reverse` 反转色带 |
 
 `imageSource` / `source` 原样接受 16-bit PNG、EXR 与 Radiance `.hdr` 文件
 （写入前完整解码验证；项目自动升到版本 5）。`replaceImage` 的源改变容器

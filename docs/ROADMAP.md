@@ -55,17 +55,18 @@ not a capability gap.
 
 | # | Gap | Shape |
 |---|-----|-------|
-| 1 | ✅ `strokePath` op — **landed 2026-10-29** | `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge, points, size, hardness, opacity, strength, color}` over the layer's own raster. brush/eraser run the shared density `Stroke` engine; the convolution family now lives in `src/paint/conv.ts` — extracted VERBATIM from the editor's PixelEngine, which now delegates to it, so the op runs the exact interactive math (parity by construction; editor smoke-verified after the rewire). Locked layers and anisotropic/rotated transforms are refused with the editor's own paint-target rules; 5-test suite probes every tool's pixels |
+| 1 | ✅ `strokePath` op — **landed 2026-10-29** | `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge, points, size, hardness, opacity, strength, color}` over the layer's own raster. brush/eraser run the shared density `Stroke` engine; the convolution family now lives in `src/paint/conv.ts` — extracted VERBATIM from the editor's PixelEngine, which now delegates to it, so the op runs the exact interactive math (parity by construction; editor smoke-verified after the rewire). Locked layers and anisotropic/rotated transforms are refused with the editor's own paint-target rules; the suite probes every tool's pixels |
 | 2 | ✅ Gradient fill — **landed 2026-10-29** | `paintGradient` op: the gradient tool's own math (fg→bg linear/radial + reverse, transparent-touched pixels become opaque), from/to in doc space, mapped through the same layer-local rules |
 | 3 | ✅ `setMask` unlink param — **landed 2026-10-29** | `setMask` takes `maskPlacement {x, y, width, height}`; presence unlinks (writes `maskLinked: false`), invalid rects throw, v2 files bump to v3 so old readers reject loudly; tested incl. the placement-window render behaviour and batch atomicity |
+| 4 | ✅ `strokePath` clone + `target: 'mask'` — **landed 2026-10-29** | clone: `source {x, y}` (doc px, PS's Alt+click) anchors the aligned offset (source − points[0]); stamps composite sampled pre-stroke colour through the editor stamp's hardness/opacity coverage — the heal op's three modes already covered the sourceless cases. `target: 'mask'` routes brush/eraser to the layer's mask raster: doc-space (scale 1, no transform mapping — the editor's own mask-paint rule), colour luma = reveal strength, and a missing mask is created full-white on first stroke (the editor's `getMaskRaster` contract; folder layers included). Both probe-verified; the op table in format.md (both languages) gained the strokePath/paintGradient rows this batch had skipped |
 
 Everything else on the core surface is already reachable: 15 op kinds,
 arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
 `importImage`/`replaceImage`, `heal`/`warp`/`cleanMatte`/`strokePath`/
-`paintGradient`, `cut-subject`. Remaining brush-family slivers, next batch:
-`strokePath` clone (explicit source offset — the heal op's three modes cover
-the sourceless cases) and `target: 'mask'` (strokes onto a layer's mask
-raster instead of its pixels).
+`paintGradient`, `cut-subject` — **the agent layer is at 100% of current
+core.** Known limitation, kept honest: `strokePath` has no
+selection-constraint parameter yet (strokes ignore the selection); adding
+one is a small follow-up when a workflow needs it.
 
 ### Explicitly out of this phase (these RAISE the core — next cycle's list)
 

@@ -2,7 +2,9 @@
  * strokePath + paintGradient ops — the headless brush family. Every case runs
  * through applyOps on a real project and probes pixels: brush/eraser through
  * the shared density Stroke engine, the convolution tools through the same
- * kernels the interactive editor calls (src/paint/conv.ts).
+ * kernels the interactive editor calls (src/paint/conv.ts), clone through the
+ * editor stamp's coverage blend, and target:"mask" through the same engine
+ * routed at the layer's mask raster (doc-space, brush/eraser only).
  * Run: npx tsx test/stroke-op.test.ts
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -142,6 +144,79 @@ await test('paintGradient writes the linear ramp and honours reverse', async () 
   }]);
   p = await probeProject(proj, { points: [{ x: 1, y: 32 }] });
   assert(p.points[0].r > 230, `reversed left bright (${p.points[0].r})`);
+});
+
+await test('clone stamps the source through the whole stroke (aligned offset)', async () => {
+  const proj = makeProject('clone', 'split');
+  await addLayer(proj, 'split');
+  // source (8,8) sits in the white half; the path runs through black — the
+  // aligned offset samples white under every stamp
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', tool: 'clone', size: 16,
+    source: { x: 8, y: 8 },
+    points: [{ x: 48, y: 32 }, { x: 56, y: 32 }],
+  }]);
+  const p = await probeProject(proj, { points: [{ x: 52, y: 32 }, { x: 60, y: 4 }] });
+  assert(p.points[0].r > 240, `cloned white onto black (${p.points[0].r})`);
+  assert(p.points[1].r < 10, `outside the path untouched (${p.points[1].r})`);
+  // without a source the op refuses (PS's "no sampling point picked")
+  let threw = false;
+  try {
+    await applyOps(proj, [{ op: 'strokePath', id: 'l', tool: 'clone', points: [{ x: 8, y: 8 }] }]);
+  } catch (e) {
+    threw = String(e).includes('source');
+  }
+  assert(threw, 'clone without source refused');
+});
+
+await test('target:mask paints the mask raster — and creates it full-white when missing', async () => {
+  const proj = makeProject('maskt', 'white');
+  await addLayer(proj, 'maskt');
+  // half-revealing mask: white rect over black base
+  await applyOps(proj, [{
+    op: 'setMask', id: 'l',
+    fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }],
+  }]);
+  let p = await probeProject(proj, { points: [{ x: 16, y: 32 }, { x: 48, y: 32 }] });
+  assert(p.points[0].a === 255 && p.points[1].a === 0, `half mask hides right (${p.points[0].a}/${p.points[1].a})`);
+  // brush white on the mask reveals a strip in the hidden half
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', target: 'mask', tool: 'brush', size: 12,
+    color: [255, 255, 255],
+    points: [{ x: 48, y: 32 }, { x: 60, y: 32 }],
+  }]);
+  p = await probeProject(proj, { points: [{ x: 54, y: 32 }, { x: 48, y: 4 }] });
+  assert(p.points[0].a === 255, `strip revealed (a=${p.points[0].a})`);
+  assert(p.points[1].a === 0, `above strip still hidden (a=${p.points[1].a})`);
+  // eraser on the mask conceals again (luma fades to black premultiplied)
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', target: 'mask', tool: 'eraser', size: 12,
+    points: [{ x: 48, y: 32 }, { x: 60, y: 32 }],
+  }]);
+  p = await probeProject(proj, { points: [{ x: 54, y: 32 }] });
+  assert(p.points[0].a === 0, `erased strip concealed (a=${p.points[0].a})`);
+
+  // no mask yet: the stroke attaches a full-white one first (editor contract)
+  const proj2 = makeProject('masknew', 'white');
+  await addLayer(proj2, 'masknew');
+  await applyOps(proj2, [{
+    op: 'strokePath', id: 'l', target: 'mask', tool: 'brush', size: 12,
+    color: [0, 0, 0],
+    // a short path, not a single dab: the density engine saturates through
+    // stamp overlap (one stamp tops out at coverage 1−e⁻¹, like a click)
+    points: [{ x: 24, y: 32 }, { x: 40, y: 32 }],
+  }]);
+  p = await probeProject(proj2, { points: [{ x: 32, y: 32 }, { x: 4, y: 4 }] });
+  assert(p.points[0].a === 0, `black dab conceals (a=${p.points[0].a})`);
+  assert(p.points[1].a === 255, `auto-created mask reveals elsewhere (a=${p.points[1].a})`);
+  // the mask target accepts brush/eraser only — the editor's own routing
+  let threw = false;
+  try {
+    await applyOps(proj2, [{ op: 'strokePath', id: 'l', target: 'mask', tool: 'blur', points: [{ x: 32, y: 32 }] }]);
+  } catch (e) {
+    threw = String(e).includes('mask');
+  }
+  assert(threw, 'conv tool on mask refused');
 });
 
 await test('guards: locked layer and anisotropic transform are refused atomically', async () => {
