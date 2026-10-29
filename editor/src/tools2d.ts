@@ -10,6 +10,7 @@ import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, type PathAnchor } from './shape.js';
+import { evalRamp } from '../../src/paint/ramp.js';
 import type { Layer, LayerShape } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
@@ -37,6 +38,8 @@ export interface PaintState {
   lineCap: 'butt' | 'round' | 'square';
   /** crop ratio (w/h); null = free drag — the crop tool's options bar */
   cropRatio: number | null;
+  /** multi-stop ramp override (options bar); null = the classic fg→bg ramp */
+  gradientStops: Array<{ pos: number; color: [number, number, number]; alpha?: number }> | null;
   /** gradient options-bar: linear (default) or radial; reverse swaps fg/bg
    *  along the drag (PS 渐变工具's 反向) */
   gradientType: 'linear' | 'radial';
@@ -799,10 +802,20 @@ export class PaintTools {
         tt = Math.max(0, Math.min(1, tproj));
       }
       if (rev) tt = 1 - tt;
-      out[i] = Math.round(r0 + (r1 - r0) * tt);
-      out[i + 1] = Math.round(g0 + (g1 - g0) * tt);
-      out[i + 2] = Math.round(b0 + (b1 - b0) * tt);
-      if (out[i + 3] === 0) out[i + 3] = 255;
+      if (this.state.gradientStops?.length) {
+        // multi-stop ramp with per-stop alpha: the painted region's alpha
+        // follows the ramp (a transparent stop erases toward nothing)
+        const [rr, gg, bb, aa] = evalRamp(this.state.gradientStops, tt);
+        out[i] = rr;
+        out[i + 1] = gg;
+        out[i + 2] = bb;
+        out[i + 3] = aa;
+      } else {
+        out[i] = Math.round(r0 + (r1 - r0) * tt);
+        out[i + 1] = Math.round(g0 + (g1 - g0) * tt);
+        out[i + 2] = Math.round(b0 + (b1 - b0) * tt);
+        if (out[i + 3] === 0) out[i + 3] = 255;
+      }
       return true;
     });
     if (res) this.commitRasterOp(layerId, res, '渐变');

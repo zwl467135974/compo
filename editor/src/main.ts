@@ -28,6 +28,7 @@ import { ReplaceTool } from './replace.js';
 import { HistoryBrush } from './history-brush.js';
 import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
+import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -89,6 +90,7 @@ const paintState: PaintState = {
   lineStyle: 'solid',
   lineCap: 'butt',
   cropRatio: null,
+  gradientStops: null,
   gradientType: 'linear',
   gradientReverse: false,
   wandSampleAll: false,
@@ -3490,6 +3492,74 @@ function openNewDocDialog(): void {
   })());
 }
 
+/** Gradient stop editor — the tool's 停停靠点 (pos/colour/alpha per
+ *  stop) with a live preview strip; saving writes into the preset store
+ *  shared with the gradient-map dialog. */
+function openGradStopsEditor(onSaved: () => void): void {
+  let stops: Array<{ pos: number; color: [number, number, number]; alpha?: number }> =
+    paintState.gradientStops?.map((q) => ({ ...q, color: [...q.color] as [number, number, number] }))
+    ?? [{ pos: 0, color: [...paintState.fg] as [number, number, number], alpha: 1 }, { pos: 1, color: [...paintState.bg] as [number, number, number], alpha: 1 }];
+  stops.sort((a, b) => a.pos - b.pos);
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>渐变停靠点</span><span class="dialog-actions"><button data-act="add">添加</button><button data-act="save">存为预设</button><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+  <div class="dialog-body"><canvas class="grad-preview" width="360" height="26"></canvas><div class="grad-stops"></div></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const list = box.querySelector('.grad-stops') as HTMLElement;
+  const preview = box.querySelector('.grad-preview') as HTMLCanvasElement;
+  const hex = (c: [number, number, number]): string => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+  const render = (): void => {
+    stops.sort((a, b) => a.pos - b.pos);
+    const pctx = preview.getContext('2d')!;
+    const grad = pctx.createLinearGradient(0, 0, preview.width, 0);
+    for (const st of stops) grad.addColorStop(st.pos, `rgba(${st.color.join(',')},${st.alpha ?? 1})`);
+    pctx.fillStyle = grad;
+    pctx.fillRect(0, 0, preview.width, preview.height);
+    list.replaceChildren(...stops.map((st, i) => {
+      const row = document.createElement('div');
+      row.className = 'dlg-row';
+      const pos = document.createElement('input');
+      pos.type = 'number'; pos.min = '0'; pos.max = '1'; pos.step = '0.01'; pos.value = String(st.pos);
+      pos.addEventListener('change', () => { stops[i].pos = Math.min(1, Math.max(0, Number(pos.value) || 0)); render(); });
+      const col = document.createElement('input');
+      col.type = 'color'; col.value = hex(st.color);
+      col.addEventListener('input', () => {
+        const v = col.value;
+        st.color = [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
+        render();
+      });
+      const alpha = document.createElement('input');
+      alpha.type = 'range'; alpha.min = '0'; alpha.max = '100'; alpha.value = String(Math.round((st.alpha ?? 1) * 100));
+      alpha.title = '不透明度';
+      alpha.addEventListener('input', () => { stops[i].alpha = Number(alpha.value) / 100; render(); });
+      const del = document.createElement('button');
+      del.textContent = '删'; del.title = '删除停靠点';
+      del.disabled = stops.length <= 2;
+      del.addEventListener('click', () => { stops.splice(i, 1); render(); });
+      row.append(pos, col, alpha, del);
+      return row;
+    }));
+  };
+  render();
+  const close = (): void => wrap.remove();
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    paintState.gradientStops = stops.length >= 2 ? stops.map((q) => ({ ...q })) : null;
+    close();
+  });
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="add"]')!.addEventListener('click', () => {
+    stops.push({ pos: 0.5, color: [128, 128, 128], alpha: 1 });
+    render();
+  });
+  box.querySelector('[data-act="save"]')!.addEventListener('click', () => {
+    if (stops.length >= 2) saveGradientPreset(stops);
+    onSaved();
+  });
+}
+
 /** Warp Text dialog — one of PS's fifteen preset envelopes with
  *  bend/horizontal/vertical distortion, previewed live on the open text
  *  session (the committed spec re-renders through the same kernel). */
@@ -4526,6 +4596,35 @@ async function boot(): Promise<void> {
   });
 
   // gradient options (类型/反向 — audit ✗45's core)
+  const gradStopsSel = $('opt-grad-stops') as HTMLSelectElement;
+  const rebuildGradStops = (): void => {
+    const v = gradStopsSel.value;
+    if (v === 'fgbg') paintState.gradientStops = null;
+    else if (v === 'fga0') paintState.gradientStops = [{ pos: 0, color: [...paintState.fg] as [number, number, number], alpha: 1 }, { pos: 1, color: [...paintState.fg] as [number, number, number], alpha: 0 }];
+    else if (v.startsWith('b:')) {
+      const p = GRADIENT_BUILTIN_STOPS.find((q) => q.name === v.slice(2));
+      paintState.gradientStops = p ? p.stops.map((q) => ({ ...q })) : null;
+    } else if (v.startsWith('c:')) {
+      const p = loadGradientPresets().list.find((q) => q.name === v.slice(2));
+      paintState.gradientStops = p ? p.stops.map((q) => ({ ...q })) : null;
+    }
+  };
+  const fillGradStopsSel = (keep?: string): void => {
+    const cur = keep ?? gradStopsSel.value ?? 'fgbg';
+    gradStopsSel.replaceChildren(
+      Object.assign(document.createElement('option'), { value: 'fgbg', textContent: '前景→背景' }),
+      Object.assign(document.createElement('option'), { value: 'fga0', textContent: '前景→透明' }),
+      ...GRADIENT_BUILTIN_STOPS.map((p) => Object.assign(document.createElement('option'), { value: `b:${p.name}`, textContent: p.name })),
+      ...loadGradientPresets().list.map((p) => Object.assign(document.createElement('option'), { value: `c:${p.name}`, textContent: p.name })),
+    );
+    gradStopsSel.value = [...gradStopsSel.options].some((o) => o.value === cur) ? cur : 'fgbg';
+    rebuildGradStops();
+  };
+  fillGradStopsSel('fgbg');
+  gradStopsSel.addEventListener('change', rebuildGradStops);
+  ($('opt-grad-edit') as HTMLButtonElement).addEventListener('click', () => {
+    openGradStopsEditor(() => fillGradStopsSel(gradStopsSel.value));
+  });
   ($('opt-grad-type') as HTMLSelectElement).addEventListener('change', (e) => {
     paintState.gradientType = (e.target as HTMLSelectElement).value as 'linear' | 'radial';
   });

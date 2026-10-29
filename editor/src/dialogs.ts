@@ -476,6 +476,38 @@ function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curv
   });
 }
 
+/** The gradient-map's built-in ramps, shared with the gradient tool's
+ *  停靠 presets (the tool also honours each stop's alpha). */
+export const GRADIENT_BUILTIN_STOPS: Array<{ name: string; stops: Array<{ pos: number; color: [number, number, number] }> }> = [
+  { name: '黑→白', stops: [{ pos: 0, color: [0, 0, 0] }, { pos: 1, color: [255, 255, 255] }] },
+  { name: '蓝红黄', stops: [{ pos: 0, color: [0, 0, 255] }, { pos: 0.5, color: [255, 0, 0] }, { pos: 1, color: [255, 255, 0] }] },
+  { name: '光谱', stops: [
+    { pos: 0, color: [255, 0, 0] }, { pos: 0.2, color: [255, 255, 0] }, { pos: 0.4, color: [0, 255, 0] },
+    { pos: 0.6, color: [0, 255, 255] }, { pos: 0.8, color: [0, 0, 255] }, { pos: 1, color: [255, 0, 255] },
+  ] },
+  { name: '紫→橙', stops: [{ pos: 0, color: [128, 0, 255] }, { pos: 1, color: [255, 128, 0] }] },
+  { name: '深蓝→暖阳', stops: [{ pos: 0, color: [8, 16, 64] }, { pos: 0.55, color: [255, 96, 64] }, { pos: 1, color: [255, 224, 128] }] },
+];
+
+/** Custom gradient presets (localStorage), shared by the gradient-map
+ *  dialog and the gradient tool's 停靠 list. */
+export function loadGradientPresets(): { next: number; list: Array<{ name: string; stops: Array<{ pos: number; color: [number, number, number]; alpha?: number }> }> } {
+  try {
+    const v = JSON.parse(localStorage.getItem('compo.gradientPresets') ?? 'null');
+    if (v && Array.isArray(v.list)) return v;
+  } catch { /* corrupt store resets to empty */ }
+  return { next: 1, list: [] };
+}
+
+export function saveGradientPreset(stops: Array<{ pos: number; color: [number, number, number]; alpha?: number }>): string {
+  const store = loadGradientPresets();
+  const name = `预设 ${store.next}`;
+  store.next += 1;
+  store.list.push({ name, stops });
+  try { localStorage.setItem('compo.gradientPresets', JSON.stringify(store)); } catch { /* full/blocked storage */ }
+  return name;
+}
+
 function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 'gradient-map' }>, doc: DocumentModel, rebuild: () => void): void {
   // PS-style gradient bar (audit ✗65): stops drag directly on the bar,
   // double-click recolors, clicking empty track adds a stop
@@ -556,16 +588,7 @@ function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 
   // gradient TOOL stays 2-colour by engine design (multi-stop there would be
   // an engine raise); presets live where multi-stop already exists. ----
   type Stops = typeof adj.stops;
-  const BUILTIN: Array<{ name: string; stops: Stops }> = [
-    { name: '黑→白', stops: [{ pos: 0, color: [0, 0, 0] }, { pos: 1, color: [255, 255, 255] }] },
-    { name: '蓝红黄', stops: [{ pos: 0, color: [0, 0, 255] }, { pos: 0.5, color: [255, 0, 0] }, { pos: 1, color: [255, 255, 0] }] },
-    { name: '光谱', stops: [
-      { pos: 0, color: [255, 0, 0] }, { pos: 0.2, color: [255, 255, 0] }, { pos: 0.4, color: [0, 255, 0] },
-      { pos: 0.6, color: [0, 255, 255] }, { pos: 0.8, color: [0, 0, 255] }, { pos: 1, color: [255, 0, 255] },
-    ] },
-    { name: '紫→橙', stops: [{ pos: 0, color: [128, 0, 255] }, { pos: 1, color: [255, 128, 0] }] },
-    { name: '深蓝→暖阳', stops: [{ pos: 0, color: [8, 16, 64] }, { pos: 0.55, color: [255, 96, 64] }, { pos: 1, color: [255, 224, 128] }] },
-  ];
+  const BUILTIN = GRADIENT_BUILTIN_STOPS;
   const PRESET_LS = 'compo.gradientPresets';
   const loadCustom = (): { next: number; list: Array<{ name: string; stops: Stops }> } => {
     try {

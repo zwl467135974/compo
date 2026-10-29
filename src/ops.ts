@@ -142,6 +142,10 @@ export type Op =
       to: { x: number; y: number };
       /** [from-colour, to-colour] (default black→white) */
       colors?: [[number, number, number], [number, number, number]];
+      /** multi-stop ramp override (the editor tool's 停靠 presets): sorted
+       *  pos 0..1 stops with optional per-stop alpha 0..1 — when present it
+       *  replaces `colors`, and the painted alpha follows the ramp */
+      stops?: Array<{ pos: number; color: [number, number, number]; alpha?: number }>;
       /** 'linear' (default) or 'radial' */
       type?: 'linear' | 'radial';
       /** swap the ramp's direction */
@@ -935,7 +939,20 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const radial = op.type === 'radial';
       const rev = op.reverse === true;
       // the gradient tool's own math (fg→bg ramp; transparent pixels the
-      // ramp touches become opaque, exactly like the interactive drag)
+      // ramp touches become opaque, exactly like the interactive drag) —
+      // or its multi-stop twin when `stops` is given
+      const stops = op.stops?.length
+        ? (await import('./paint/ramp.js')).sortStops(
+          op.stops.map((st) => {
+            if (typeof st.pos !== 'number' || !Number.isFinite(st.pos) || st.pos < 0 || st.pos > 1)
+              throw new Error('paintGradient stops: pos must be in 0..1');
+            if (st.alpha !== undefined && (typeof st.alpha !== 'number' || st.alpha < 0 || st.alpha > 1))
+              throw new Error('paintGradient stops: alpha must be in 0..1');
+            return st;
+          }),
+        )
+        : null;
+      const { evalRamp } = await import('./paint/ramp.js');
       for (let y = 0; y < nh; y++) {
         for (let x = 0; x < nw; x++) {
           const i = (y * nw + x) * 4;
@@ -943,10 +960,18 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             ? Math.min(1, Math.max(0, Math.hypot(x + 0.5 - a.x, y + 0.5 - a.y) / rlen))
             : Math.min(1, Math.max(0, ((x + 0.5 - a.x) * dx + (y + 0.5 - a.y) * dy) / len2));
           if (rev) tt = 1 - tt;
-          d[i] = Math.round(c0[0] + (c1[0] - c0[0]) * tt);
-          d[i + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * tt);
-          d[i + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * tt);
-          if (d[i + 3] === 0) d[i + 3] = 255;
+          if (stops) {
+            const [rr, gg, bb, aa] = evalRamp(stops, tt);
+            d[i] = rr;
+            d[i + 1] = gg;
+            d[i + 2] = bb;
+            d[i + 3] = aa;
+          } else {
+            d[i] = Math.round(c0[0] + (c1[0] - c0[0]) * tt);
+            d[i + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * tt);
+            d[i + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * tt);
+            if (d[i + 3] === 0) d[i + 3] = 255;
+          }
         }
       }
       ctx.putImageData(id, 0, 0);

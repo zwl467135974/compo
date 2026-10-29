@@ -132,8 +132,17 @@ luminosity kept, blue untouched, off-brush untouched).
   updateLayer. Anti-alias variants stay deferred: Canvas2D has a single
   AA engine — an honest engine limitation, noted in ✗23.
 
-gradient-TOOL multi-stop /
-transparent presets (paint engine raise); liquify mesh dialog (corner
+✅ **gradient-TOOL multi-stop / transparent presets — landed 2026-10-29.**
+  The gradient tool's options bar gains a 停靠 select (前景→背景 classic,
+  前景→透明, the gradient-map's five built-in ramps, and the shared
+  custom-preset store) plus a stop editor dialog (pos/colour/alpha per
+  stop, live preview strip, 存为预设 writes the store shared with the
+  gradient-map dialog). Shared dual-target evaluator
+  (`src/paint/ramp.ts`); per-stop alpha makes the painted region's alpha
+  follow the ramp (a transparent stop fades to nothing — live-verified:
+  red 245 → 6 across the drag). Op twin: `paintGradient` takes `stops`.
+
+liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.
 
 ## 2026-10-19 direction — the two hot projects' problems are our opening

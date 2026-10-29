@@ -289,6 +289,48 @@ await test('selection rect clips every stroke family to its window', async () =>
   assert(after.points[0].r === 255, 'refusal changed nothing');
 });
 
+await test('paintGradient stops: multi-stop colours + per-stop alpha', async () => {
+  const proj = makeProject('stops', 'black');
+  await addLayer(proj, 'stops');
+  await applyOps(proj, [{
+    op: 'paintGradient', id: 'l',
+    from: { x: 0, y: 0 }, to: { x: 63, y: 0 },
+    stops: [
+      { pos: 0, color: [0, 0, 0] },
+      { pos: 0.5, color: [255, 255, 255] },
+      { pos: 1, color: [0, 0, 0] },
+    ],
+  }]);
+  let p = await probeProject(proj, { points: [{ x: 16, y: 32 }, { x: 32, y: 32 }, { x: 47, y: 32 }] });
+  assert(p.points[0].r > 60 && p.points[0].r < 140, `quarter is mid-gray (${p.points[0].r})`);
+  assert(p.points[1].r > 240, `middle stop is white (${p.points[1].r})`);
+  assert(Math.abs(p.points[2].r - p.points[0].r) < 12, `ramp symmetric around the middle (${p.points[2].r} vs ${p.points[0].r})`);
+
+  // transparency: red opaque → red transparent; alpha follows the ramp
+  await applyOps(proj, [{
+    op: 'paintGradient', id: 'l',
+    from: { x: 0, y: 0 }, to: { x: 63, y: 0 },
+    stops: [
+      { pos: 0, color: [255, 0, 0], alpha: 1 },
+      { pos: 1, color: [255, 0, 0], alpha: 0 },
+    ],
+  }]);
+  p = await probeProject(proj, { points: [{ x: 1, y: 32 }, { x: 62, y: 32 }] });
+  assert(p.points[0].a > 240, `near end opaque (a=${p.points[0].a})`);
+  assert(p.points[1].a < 15, `far end transparent (a=${p.points[1].a})`);
+  // bad pos/alpha refuse atomically
+  let threw = false;
+  try {
+    await applyOps(proj, [{
+      op: 'paintGradient', id: 'l', from: { x: 0, y: 0 }, to: { x: 8, y: 0 },
+      stops: [{ pos: 1.5, color: [0, 0, 0] }],
+    }]);
+  } catch (e) {
+    threw = String(e).includes('pos');
+  }
+  assert(threw, 'out-of-range pos refused');
+});
+
 await test('guards: locked layer and anisotropic transform are refused atomically', async () => {
   const proj = makeProject('guard', 'white');
   await addLayer(proj, 'guard');
