@@ -323,6 +323,16 @@ body.hide-panels #topbar { display: none; }
    WHICH characters an options-bar colour/font change will hit */
 .text-input::selection { background: rgba(90,160,255,0.45); }
 
+/* history dialog rows (PS's left source square) */
+.hist-rowwrap { display: flex; align-items: stretch; gap: 4px; }
+.hist-rowwrap .hist-row { flex: 1; text-align: left; }
+.hist-src {
+  width: 30px; flex: none; font-size: 13px; line-height: 1;
+  border: 1px solid var(--line); border-radius: 3px; color: var(--text-dim);
+}
+.hist-src:hover { border-color: var(--accent); color: var(--text); }
+.hist-src.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
 /* project tabs (topbar) */
 #project-tabs { display: flex; align-items: stretch; gap: 2px; height: 100%; }
 #project-tabs .ptab {

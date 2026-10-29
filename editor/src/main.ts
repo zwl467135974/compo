@@ -25,6 +25,7 @@ import { Keymap } from './keymap.js';
 import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
 import { ReplaceTool } from './replace.js';
+import { HistoryBrush } from './history-brush.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -66,6 +67,7 @@ let palette: CommandPalette;
 let textTool: TextTool;
 let cloneTools: CloneTools;
 let replaceTool: ReplaceTool;
+let historyBrush: HistoryBrush;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
@@ -410,7 +412,7 @@ function startExternalWatch(): void {
 /** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
  *  tool gets the size/hardness/opacity controls it actually consumes, the
  *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
-const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace']);
+const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace', 'history']);
 const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge']); // opacity = 强度
 
 /** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
@@ -424,7 +426,7 @@ const TOOL_CURSORS: Record<string, string> = {
   crop: 'crosshair',
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
   dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
-  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair',
+  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', history: 'crosshair',
   marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
   'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
@@ -461,6 +463,8 @@ function setToolUI(tool: string): void {
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   ($('opt-replace') as HTMLElement | null)!.hidden = tool !== 'color-replace';
+  ($('opt-history') as HTMLElement | null)!.hidden = tool !== 'history';
+  if (tool === 'history') ($('opt-history-src') as HTMLElement | null)!.textContent = `源：${historyBrush.sourceLabel}`;
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
@@ -563,7 +567,7 @@ function wireCanvas(): void {
     // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
     // write into the layer, the type tool re-rasterizes it — selection tools,
     // eyedropper, hand/zoom and shape-LAYER creation stay available
-    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'type', 'transform'];
+    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'history', 'type', 'transform'];
     if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
       showToast('图层已锁定——点击图层面板的锁图标解锁');
       return;
@@ -605,6 +609,12 @@ function wireCanvas(): void {
     if (paint.tool === 'color-replace' && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       replaceTool.pointerDown(p.x, p.y, doc.activeLayerId);
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'history' && e.button === 0) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      historyBrush.pointerDown(p.x, p.y, doc.activeLayerId);
       renderChrome();
       return;
     }
@@ -654,6 +664,14 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
+    if (paint.tool === 'history') {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        historyBrush.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+      }
+      viewport.draw();
+      return;
+    }
     const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
@@ -683,6 +701,11 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'color-replace') {
       replaceTool.pointerUp();
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'history') {
+      historyBrush.pointerUp();
       renderChrome();
       return;
     }
@@ -3419,10 +3442,26 @@ function openHistoryDialog(): void {
   const render = (): void => {
     const { past, future } = doc.historyLabels();
     const rows: Array<{ label: string; target: number; state: 'past' | 'now' | 'future' }> = [];
+    // PS's history panel opens with the document-open snapshot row (the
+    // history brush's default source) — jumpToPast(0) = undo everything
+    rows.push({ label: '打开时', target: 0, state: 'past' });
     past.forEach((label, i) => rows.push({ label, target: i + 1, state: 'past' }));
     rows.push({ label: '当前状态', target: past.length, state: 'now' });
     [...future].reverse().forEach((label, i) => rows.push({ label, target: past.length + future.length - i, state: 'future' }));
     list.replaceChildren(...rows.map((row) => {
+      const row2 = document.createElement('div');
+      row2.className = 'hist-rowwrap';
+      const pick = document.createElement('button');
+      pick.className = 'hist-src' + (historyBrush.sourceState === row.target ? ' on' : '');
+      pick.title = '设为历史记录画笔的源 (Y)';
+      pick.textContent = '⬚';
+      pick.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        historyBrush.sourceState = row.target;
+        historyBrush.sourceLabel = row.label;
+        status.tool.textContent = `历史画笔源：${row.label}`;
+        render();
+      });
       const btn = document.createElement('button');
       btn.className = 'hist-row' + (row.state === 'now' ? ' now' : '');
       btn.textContent = (row.state === 'future' ? '↷ ' : '') + row.label;
@@ -3431,7 +3470,8 @@ function openHistoryDialog(): void {
         renderChrome();
         render();
       });
-      return btn;
+      row2.append(pick, btn);
+      return row2;
     }));
   };
   render();
@@ -4006,6 +4046,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
     { label: '颜色替换工具', run: () => actions.setPixelTool('color-replace') },
+    { label: '历史记录画笔（在历史记录面板选取源）', run: () => actions.setPixelTool('history') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
     { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
     { label: '液化（向前变形笔刷）', run: () => actions.setPixelTool('warp') },
@@ -4243,6 +4284,8 @@ async function boot(): Promise<void> {
   textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
   replaceTool = new ReplaceTool(doc, selection, paintState);
+  historyBrush = new HistoryBrush(doc, selection, paintState);
+  historyBrush.onHint = (text) => { status.tool.textContent = text; };
   cloneTools.onHint = (text) => { status.tool.textContent = text; };
   doc.onStatusHint = (text) => { status.tool.textContent = text; };
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
@@ -4318,6 +4361,9 @@ async function boot(): Promise<void> {
   bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
+  });
+  ($('opt-history-mode') as HTMLSelectElement).addEventListener('change', (e) => {
+    historyBrush.mode = (e.target as HTMLSelectElement).value as HistoryBrush['mode'];
   });
   ($('opt-replace-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     replaceTool.settings.mode = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['mode'];
@@ -4612,6 +4658,7 @@ async function boot(): Promise<void> {
           return (actionsRef!.setPixelTool(next), true);
         }
         case 'toolColorReplace': return (actionsRef!.setPixelTool('color-replace'), true);
+        case 'toolHistory': return (actionsRef!.setPixelTool('history'), true);
         case 'toolDodge': {
           // PS: O cycles 减淡 → 加深 → 海绵 (✗15/✗70 family cycling)
           const fam = ['dodge', 'burn', 'sponge'];
@@ -4821,6 +4868,7 @@ async function boot(): Promise<void> {
         return wireActionsCache;
       },
       openProject: (dir: string) => openProject(dir),
+      get historyBrush() { return historyBrush; },
       /** ✗54 harness: exhaustive per-view state diff across two tabs */
       tabStateDiff: (dirA: string, dirB: string) => tabStateDiff(dirA, dirB),
     };

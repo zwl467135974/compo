@@ -95,7 +95,20 @@ probe suite (mode definitions, continuous/once sampling, contiguity
 island, background swatch) + live browser verification (green→red with
 luminosity kept, blue untouched, off-brush untouched).
 
-历史记录画笔 / 路径选择 (new algorithms); 变形文字 + font
+✅ **历史记录画笔 — landed 2026-10-29.** `rasterAtState(layerId, n)`
+  rebuilds a layer's raster at any history state (backwards tile replay of
+  the paint entries; an imageFile boundary loads the older file — editor
+  commits write NEW files, so earlier pixels stay on disk). The Y tool
+  paints FROM that state through the shared aligned-source stamp
+  (`src/paint/restore.ts` — coverage blend, normal or a non-separable
+  mode); the source is picked in the history dialog's per-row ⬚ button
+  (PS's left square; a new 打开时 row = state 0), events arriving while
+  the async source builds are buffered and replayed. Op twin:
+  `strokePath` tool `stamp` (image + stampMode) — agents stage the state
+  with importImage and brush it back. Probe suite + live verification
+  (paint red → pick 打开时 → stroke → exact original pixels back).
+
+路径选择 (new algorithms); 变形文字 + font
 style / anti-alias variants (text engine); gradient-TOOL multi-stop /
 transparent presets (paint engine raise); liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.

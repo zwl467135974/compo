@@ -93,6 +93,16 @@
         </select></label>
         <label>容差 <input id="opt-replace-tol" type="range" min="0" max="100" value="30"><span id="opt-replace-tol-v">30%</span></label>
       </span>
+      <span id="opt-history" class="opt-group" hidden>
+        <label>模式 <select id="opt-history-mode" title="混合模式">
+          <option value="normal">正常</option>
+          <option value="hue">色相</option>
+          <option value="saturation">饱和度</option>
+          <option value="color">颜色</option>
+          <option value="luminosity">明度</option>
+        </select></label>
+        <span class="opt-note" id="opt-history-src">源：打开时</span>
+      </span>
       <span id="opt-shape" class="opt-group" hidden>
         <label><input id="opt-shape-fill" type="checkbox" checked> 填充</label>
         <span id="opt-line-opts" hidden>
@@ -166,6 +176,7 @@
         <button data-tool="heal" class="tool" title="修复画笔 (J · Alt+点击取样)">✚</button>
         <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
         <button data-tool="color-replace" class="tool" title="颜色替换 (Shift+B · 相似色重着色)">◐</button>
+        <button data-tool="history" class="tool" title="历史记录画笔 (Y · 源在历史记录面板选取)">⎌</button>
         <button data-tool="warp" class="tool" title="液化（向前变形）">⇷</button>
         <button data-tool="rotate-view" class="tool" title="旋转视图 (R 拖动 · Esc 复位)">⟳</button>
         <button data-tool="marquee" class="tool" title="矩形选框 (M · Shift+M 换椭圆)">▭</button>

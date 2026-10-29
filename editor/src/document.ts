@@ -983,10 +983,73 @@ export class DocumentModel {
     return store;
   }
 
+  /** The layer's raster as it stood after the first `n` history entries
+   *  (0 = at open) — the History Brush's pixel source. Rebuilt by replaying
+   *  this layer's paint entries backwards over the current tiles; an
+   *  imageFile boundary loads the older file (editor commits write NEW
+   *  files, so earlier pixels stay on disk). Null when the state cannot be
+   *  rebuilt (the layer carried no pixels then / the old file is gone). */
+  async rasterAtState(layerId: string, n: number): Promise<RasterStore | null> {
+    const cur = this.getRaster(layerId);
+    if (!cur || n < 0 || n > this.past.length) return null;
+    const tiles = new Map<string, Uint8ClampedArray>();
+    for (const [k, t] of cur.tiles) tiles.set(k, t.slice());
+    for (let i = this.past.length - 1; i >= n; i--) {
+      const e = this.past[i];
+      if (e.type === 'paint') {
+        if (e.layerId !== layerId || e.mask) continue;
+        for (const key of e.keys) {
+          const b = e.before.get(key);
+          if (b) tiles.set(key, b.slice());
+          else tiles.delete(key);
+        }
+        continue;
+      }
+      // manifest boundary: an imageFile change means every earlier state's
+      // pixels are the older file verbatim
+      const before = JSON.parse(e.before) as Manifest;
+      const after = JSON.parse(e.after) as Manifest;
+      const bl = before.layers.find((l) => l.id === layerId);
+      const al = after.layers.find((l) => l.id === layerId);
+      if (al?.imageFile !== bl?.imageFile) {
+        if (!bl?.imageFile) return null;
+        return await this.rasterFromFile(bl.imageFile);
+      }
+    }
+    const store = new RasterStore(cur.width, cur.height);
+    for (const [k, t] of tiles) store.tiles.set(k, t);
+    return store;
+  }
+
+  /** A RasterStore from a project image (asset cache first, disk once). */
+  private async rasterFromFile(rel: string): Promise<RasterStore | null> {
+    let bmp = this.assets.get(rel);
+    if (!bmp) {
+      if (!this.dir) return null;
+      try {
+        const bytes = await this.backend.readProjectImage(this.dir, rel);
+        const decoded = await createImageBitmap(new Blob([bytes as unknown as BlobPart], { type: 'image/png' }));
+        this.installAsset(rel, decoded);
+        bmp = decoded;
+      } catch {
+        return null;
+      }
+    }
+    const nw = bmp.width;
+    const nh = bmp.height;
+    const store = new RasterStore(nw, nh);
+    const cv = document.createElement('canvas');
+    cv.width = nw;
+    cv.height = nh;
+    const cx = cv.getContext('2d')!;
+    cx.drawImage(bmp as CanvasImageSource, 0, 0);
+    store.loadFrom(cx.getImageData(0, 0, nw, nh).data, nw);
+    return store;
+  }
+
   /** Doc point → layer-local px (translate + scale + flip; rotation ignored
    *  for paint targeting — PS paints in the layer's unrotated frame too). */
-  docToLocal(layerId: string, x: number, y: number): { x: number; y: number; scale: number } | null {
-    const layer = this.layers.find((l) => l.id === layerId);
+  docToLocal(layerId: string, x: number, y: number): { x: number; y: number; scale: number } | null {    const layer = this.layers.find((l) => l.id === layerId);
     if (!layer || layer.kind !== 'image') return null;
     const p = this.painted.get(layerId);
     const asset = layer.imageFile ? this.assets.get(layer.imageFile) : undefined;

@@ -4,9 +4,9 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
@@ -83,7 +83,7 @@ export type Op =
        *  the interactive brush uses (src/paint/conv.ts) — parity by
        *  construction. clone stamps source pixels along the path (needs
        *  `source`) */
-      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace';
+      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp';
       /** document-space polyline the stroke follows (>= 1 point) */
       points: Array<{ x: number; y: number }>;
       /** clone only: the sampling anchor in doc px (PS Alt+click) — the
@@ -115,6 +115,15 @@ export type Op =
       limits?: 'contiguous' | 'discontiguous' | 'find-edges';
       /** color-replace only: the swatch for sampling 'background' */
       background?: [number, number, number];
+      /** stamp only: project-relative source image (e.g. "images/x.png") —
+       *  its pixels are brushed onto the layer 1:1 aligned (the headless
+       *  history brush: stage the state you want with importImage, then
+       *  stamp it back) */
+      image?: string;
+      /** stamp only: 'normal' (default — source-over incl. alpha) or a
+       *  non-separable blend taking hue/saturation/luminosity components
+       *  from the source */
+      stampMode?: 'normal' | 'hue' | 'saturation' | 'color' | 'luminosity';
       /** tip diameter in doc px, 1..5000 (default 40) */
       size?: number;
       /** 0..1 (default 0.65); brush/eraser only */
@@ -812,6 +821,51 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
           for (let k = 1; k <= steps; k++) {
             replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          }
+        }
+        store.exportTo(id.data, nw);
+      } else if (op.tool === 'stamp') {
+        if (!op.image || typeof op.image !== 'string')
+          throw new Error('strokePath stamp: needs image — a project-relative source (stage one with importImage)');
+        const abs = resolve(root, op.image);
+        if (!(abs + '').startsWith(resolve(root) + sep))
+          throw new Error('strokePath stamp: image must live inside the project (the loader path-jails outside files)');
+        if (!existsSync(abs)) throw new Error(`strokePath stamp: no such image "${op.image}"`);
+        const { RasterStore } = await import('./paint/tiles.js');
+        const store = new RasterStore(nw, nh);
+        store.loadFrom(id.data, nw);
+        // the headless history brush — the shared aligned-source stamp
+        const { loadImage } = await import('@napi-rs/canvas');
+        const { restoreStamp } = await import('./paint/restore.js');
+        const simg = await loadImage(abs);
+        const scv = createCanvas(simg.width, simg.height);
+        const sctx = scv.getContext('2d');
+        sctx.drawImage(simg, 0, 0);
+        const sid = sctx.getImageData(0, 0, simg.width, simg.height);
+        // the source keeps its own origin; pixels outside it stay transparent
+        const srcBuf = new Uint8ClampedArray(nw * nh * 4);
+        const cw = Math.min(nw, simg.width);
+        const ch = Math.min(nh, simg.height);
+        for (let y = 0; y < ch; y++) {
+          srcBuf.set(sid.data.subarray(y * simg.width * 4, (y * simg.width + cw) * 4), y * nw * 4);
+        }
+        const st: import('./paint/restore.js').RestoreStroke = {
+          src: srcBuf,
+          srcW: nw,
+          mode: op.stampMode ?? 'normal',
+          radius: localSize / 2,
+          hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
+          alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
+          selLocal,
+        };
+        const stampSpacing = Math.max(1, localSize * 0.15);
+        restoreStamp(store, st, local[0].x, local[0].y);
+        for (let i = 1; i < local.length; i++) {
+          const a = local[i - 1];
+          const b = local[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / stampSpacing));
+          for (let k = 1; k <= steps; k++) {
+            restoreStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
           }
         }
         store.exportTo(id.data, nw);
