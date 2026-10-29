@@ -35,9 +35,10 @@ WITH its op; every core raise ships with its UI affordance (or is labelled
 agent-only) so the UX ratio never silently dips.
 
 **Phase complete 2026-10-29** — every UI/UX gap (9/9) and every agent gap
-(4/4) is landed; the remaining honest entries are verification debt
-(✗54's exhaustive per-view diff) and the small `strokePath` selection
-follow-up noted below. Next cycle: the core-raise list.
+(4/4) is landed, and both honest remainders closed the same day: the
+`strokePath` selection parameter (below) and ✗54's exhaustive per-view
+diff (a dev harness whose first run caught a real `selectedIds` leak).
+Next cycle: the core-raise list.
 
 ### UI/UX gaps to 100% — engine untouched (each verified in tree, 2026-10-26)
 
@@ -53,8 +54,11 @@ follow-up noted below. Next cycle: the core-raise list.
 | 8 | ✅ Per-run text styling inline — **landed 2026-10-29** | The type tool's live session now styles SELECTIONS: with a non-collapsed textarea selection, an options-bar colour/font/size change restyles exactly those characters (PS semantics — the rest of the text is pinned to its current look); a collapsed caret keeps whole-text behaviour and resets run overrides (the escape hatch). Typing splices the runs — inserted characters inherit the style at the caret's left edge (IME compositions land as one replacement). Under the hood `layoutText` now emits per-run `spans` (wrap splits segments mid-run, each drawn in its own font — the old single-style-per-line rendering was the real blocker); re-editing a styled layer adopts its runs. The transparent textarea gained a visible selection highlight. Verified end-to-end in-browser + CLI render: red/black split exactly at the run boundary, re-edit insertions join the styled run, `runs` concatenation === `content` |
 | 9 | ✅ Flip on non-image layers — **resolved by verification, no code** | text/shape layers ARE `kind: 'image'` and already flip through the toolbar buttons; only adjustments/groups are refused, which matches PS |
 
-✗54's exhaustive per-view state diff stays recorded as verification debt,
-not a capability gap.
+✗54's exhaustive per-view state diff landed 2026-10-29 as the dev-only
+`__compo.tabStateDiff(dirA, dirB)` harness (snapshots every per-view
+field incl. content-hashed history, round-trips, diffs); its first run
+caught a real `selectedIds` leak — fixed, plus `activeLayerId` joined
+`TabSession` (it had only round-tripped by coincidence).
 
 ### Agent gaps to 100% — engine untouched
 

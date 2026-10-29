@@ -1511,12 +1511,14 @@ async function switchTab(dir: string): Promise<void> {
 }
 
 /** Per-tab session state (✗54): undo stacks, zoom/pan/rotation, selection,
- *  animation playheads. */
+ *  animation playheads, panel selection. */
 interface TabSession {
   history: { past: import('./document.js').HistoryEntry[]; future: import('./document.js').HistoryEntry[] };
   zoom: number; panX: number; panY: number; rotation: number;
   selection: { mask: Uint8Array; width: number; height: number } | null;
   playheads: Array<[string, number]>;
+  activeLayerId: string | null;
+  selectedIds: string[];
 }
 const tabSessions = new Map<string, TabSession>();
 
@@ -1531,6 +1533,8 @@ function stashTabSession(dir: string): void {
       ? { mask: selection.mask.slice(), width: selection.width, height: selection.height }
       : null,
     playheads: [...doc.animFrames.entries()],
+    activeLayerId: doc.activeLayerId,
+    selectedIds: [...doc.selectedIds],
   });
 }
 
@@ -1549,11 +1553,113 @@ function restoreTabSession(dir: string): void {
   }
   doc.animFrames.clear();
   for (const [k, v] of s.playheads) doc.animFrames.set(k, v);
+  // panel selection round-trips too (the ✗54 diff's first catch); ids that
+  // no longer exist on disk (an external edit landed mid-switch) drop out
+  const ids = new Set(doc.layers.map((l) => l.id));
+  doc.selectedIds.clear();
+  for (const id of s.selectedIds) if (ids.has(id)) doc.selectedIds.add(id);
+  if (s.activeLayerId && ids.has(s.activeLayerId)) doc.activeLayerId = s.activeLayerId;
   renderChrome();
 }
 
-async function closeTab(dir: string): Promise<void> {
-  const i = openTabs.findIndex((t) => t.dir === dir);
+/** ✗54's exhaustive per-view state diff — the tab-isolation harness (dev
+ *  only). With two projects, mutates each tab's view state (history depth,
+ *  viewport, selection, playheads, panel selection), round-trips switches
+ *  and diffs snapshots field by field; every mismatch is reported. The
+ *  active TOOL is global-by-design (PS keeps one tool across documents) and
+ *  is asserted shared rather than isolated. */
+async function tabStateDiff(dirA: string, dirB: string): Promise<{ pass: boolean; diffs: string[] }> {
+  const startedIn = activeTabDir;
+  const diffs: string[] = [];
+  const hashU8 = (u: Uint8Array): string => {
+    let x = 2166136261;
+    for (let i = 0; i < u.length; i += 7) {
+      x ^= u[i];
+      x = Math.imul(x, 16777619) >>> 0;
+    }
+    return `${u.length}:${x >>> 0}`;
+  };
+  const hashStr = (s: string): string => {
+    let x = 2166136261;
+    for (let i = 0; i < s.length; i += 3) {
+      x ^= s.charCodeAt(i);
+      x = Math.imul(x, 16777619) >>> 0;
+    }
+    return `${s.length}:${x >>> 0}`;
+  };
+  const histId = (e: import('./document.js').HistoryEntry): string =>
+    e.type === 'manifest' ? `m:${e.label}:${hashStr(e.before)}→${hashStr(e.after)}` : `p:${e.label}:${e.layerId}:${e.keys.join('|')}`;
+  const snap = (): Record<string, unknown> => {
+    const h = doc.exportHistory();
+    return {
+      history: h.past.map(histId),
+      future: h.future.map(histId),
+      zoom: viewport.zoom,
+      panX: viewport.panX,
+      panY: viewport.panY,
+      rotation: viewport.rotation,
+      selection: selection?.mask ? `${selection.width}×${selection.height}#${hashU8(selection.mask)}` : null,
+      playheads: [...doc.animFrames.entries()].map(([k, v]) => `${k}:${v}`).sort(),
+      activeLayerId: doc.activeLayerId,
+      selectedIds: [...doc.selectedIds].sort(),
+      layers: `${doc.layers.length}:${doc.layers.map((l) => l.id).join(',')}`,
+      tool: paint.tool,
+    };
+  };
+  const diffSnap = (want: Record<string, unknown>, got: Record<string, unknown>, label: string): void => {
+    for (const k of Object.keys(want)) {
+      if (k === 'tool') continue; // global-by-design, checked separately
+      const a = JSON.stringify(want[k]);
+      const b = JSON.stringify(got[k]);
+      if (a !== b) diffs.push(`${label}: ${k} ${a} ≠ ${b}`);
+    }
+  };
+  // give the tab a distinctive, exhaustive view state
+  const mutate = (tag: string, zoom: number, withSelection: boolean): void => {
+    viewport.zoom = zoom;
+    viewport.panX = zoom * 10;
+    viewport.panY = zoom * 20;
+    viewport.rotation = tag === 'A' ? 0.1 : 0.2;
+    doc.withUndo(`✗54-${tag}`, () => {});
+    if (withSelection && selection) selection.mask = new Uint8Array(selection.width * selection.height).fill(255);
+    else selection?.none();
+    // the SECOND layer — load picks the top one, so an unrestored
+    // activeLayerId cannot pass by coincidence
+    const lid = doc.layers[1]?.id ?? doc.layers[0]?.id ?? null;
+    if (lid) {
+      doc.animFrames.set(lid, tag === 'A' ? 2 : 1);
+      doc.activeLayerId = lid;
+      doc.selectedIds.clear();
+      doc.selectedIds.add(lid);
+    }
+    renderChrome();
+  };
+
+  if (activeTabDir !== dirA) await switchTab(dirA);
+  mutate('A', 2, true);
+  const snapA = snap();
+  await switchTab(dirB); // stashes A on the way out
+  mutate('B', 4, false);
+  const snapB = snap();
+  // the two tabs must hold DIFFERENT view state or the diff proves nothing
+  if (snapA.zoom === snapB.zoom) diffs.push('setup: zoom not distinctive — fixture broken');
+  if (snapA.selection === snapB.selection) diffs.push('setup: selection not distinctive — fixture broken');
+
+  await switchTab(dirA);
+  diffSnap(snapA, snap(), 'A after 1 round-trip');
+  await switchTab(dirB);
+  diffSnap(snapB, snap(), 'B after 1 round-trip');
+  await switchTab(dirA);
+  diffSnap(snapA, snap(), 'A after 2 round-trips');
+
+  // global-by-design: the tool travels WITH the user, not the document
+  if (snapA.tool !== snapB.tool) diffs.push('tool: expected shared across tabs');
+
+  if (startedIn && startedIn !== dirA) await switchTab(startedIn);
+  return { pass: diffs.length === 0, diffs };
+}
+
+async function closeTab(dir: string): Promise<void> {  const i = openTabs.findIndex((t) => t.dir === dir);
   if (i < 0) return;
   if (doc.dirty && dir === activeTabDir) {
     const choice = await askSaveDiscardCancel();
@@ -4671,6 +4777,8 @@ async function boot(): Promise<void> {
         return wireActionsCache;
       },
       openProject: (dir: string) => openProject(dir),
+      /** ✗54 harness: exhaustive per-view state diff across two tabs */
+      tabStateDiff: (dirA: string, dirB: string) => tabStateDiff(dirA, dirB),
     };
   }
 }
