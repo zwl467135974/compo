@@ -48,13 +48,16 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
 
 | # | 缺口 | 形态 |
 |---|------|------|
-| 1 | `strokePath` op | 声明式 `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge/clone, params, points, source?}`，无头跑编辑器同一套盖章管线——`heal` op 已验证双目标导入模式；一次补齐整个画笔家族（含仿制图章的源偏移） |
-| 2 | 渐变填充 | agent 画不了位置渐变（形状图层纯色填充；渐变映射按亮度驱动）——`strokePath` 支持 tool `gradient`，或一个 `paintGradient` op |
+| 1 | ✅ `strokePath` op——**2026-10-29 落地** | `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge, points, size, hardness, opacity, strength, color}`，直接作用于图层自身栅格。brush/eraser 跑共享密度 `Stroke` 引擎；卷积族内核移入 `src/paint/conv.ts`——自编辑器 PixelEngine 逐行提取，编辑器现已委托调用，op 跑的就是交互算法本身（构造即一致；换血后编辑器已冒烟验证）。锁定图层与非均匀/带旋转变换按编辑器自身的绘制目标规则拒绝；5 项测试逐工具像素验证 |
+| 2 | ✅ 渐变填充——**2026-10-29 落地** | `paintGradient` op：渐变工具自身算法（前景→背景 线性/径向 + 反向，被触及的透明像素转不透明），from/to 文档坐标，经同一图层局部映射规则 |
 | 3 | ✅ `setMask` 解链参数——**2026-10-29 落地** | `setMask` 接受 `maskPlacement {x, y, width, height}`；出现即解链（写 `maskLinked: false`），非法矩形抛错，v2 文件升到 v3 使旧读取器拒绝；测试覆盖放置窗口渲染行为与批次原子性 |
 
-核心面上其余能力均已可达：13 种 op、任意字段 `updateLayer`、
+核心面上其余能力均已可达：15 种 op、任意字段 `updateLayer`、
 `setLayerAnimation`（含帧重排）、`importImage`/`replaceImage`、
-`heal`/`warp`/`cleanMatte`、`cut-subject`。
+`heal`/`warp`/`cleanMatte`/`strokePath`/`paintGradient`、`cut-subject`。
+画笔家族剩余小口，下一批：`strokePath` 仿制（显式源偏移——heal op 的
+三种模式已覆盖无源场景）与 `target: 'mask'`（描边落到图层蒙版栅格而非
+像素）。
 
 ### 明确不在本阶段（这些是抬核心——下一轮的清单）
 

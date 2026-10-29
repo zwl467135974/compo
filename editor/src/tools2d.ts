@@ -7,6 +7,7 @@
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { Stroke } from '../../src/paint/stroke.js';
+import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
 import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, type PathAnchor } from './shape.js';
 import type { Layer, LayerShape } from '../../src/types.js';
@@ -635,238 +636,20 @@ export class PaintTools {
     const store = this.doc.getRaster(conv.layerId);
     const p = this.doc.paintedLayer(conv.layerId);
     if (!store || !p) return;
-    const r = Math.max(1, conv.radius);
-    const x0 = Math.max(0, Math.floor(lx - r));
-    const y0 = Math.max(0, Math.floor(ly - r));
-    const x1 = Math.min(store.width, Math.ceil(lx + r));
-    const y1 = Math.min(store.height, Math.ceil(ly + r));
-    if (x1 <= x0 || y1 <= y0) return;
-    const w = x1 - x0;
-    const h = y1 - y0;
-
-    // read the tip region
-    const buf = new Float32Array(w * h * 4);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const tile = store.tiles.get(tileKey((x0 + x) / TILE | 0, (y0 + y) / TILE | 0));
-        const i = (y * w + x) * 4;
-        if (!tile) continue;
-        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
-        buf[i] = tile[ti]; buf[i + 1] = tile[ti + 1]; buf[i + 2] = tile[ti + 2]; buf[i + 3] = tile[ti + 3];
-      }
-    }
-
-    if (conv.kind === 'warp') {
-      // forward warp (PS 液化/向前变形): pixels inside the brush move along
-      // the drag delta, weighted by the radial falloff. Backward-mapped with
-      // bilinear sampling so the result has no holes.
-      const dx = lx - (conv.last ? conv.last.x : lx);
-      const dy = ly - (conv.last ? conv.last.y : ly);
-      if (conv.last && (Math.abs(dx) > 1e-3 || Math.abs(dy) > 1e-3)) {
-        const m = Math.ceil(Math.hypot(dx, dy)) + 1;
-        const mx0 = Math.max(0, Math.floor(lx - r - m));
-        const my0 = Math.max(0, Math.floor(ly - r - m));
-        const mx1 = Math.min(store.width, Math.ceil(lx + r + m));
-        const my1 = Math.min(store.height, Math.ceil(ly + r + m));
-        const mw = mx1 - mx0;
-        const mh = my1 - my0;
-        if (mw > 0 && mh > 0) {
-          const buf = new Float32Array(mw * mh * 4);
-          for (let y = 0; y < mh; y++) {
-            for (let x = 0; x < mw; x++) {
-              const tile = store.tiles.get(tileKey(((mx0 + x) / TILE) | 0, ((my0 + y) / TILE) | 0));
-              const i = (y * mw + x) * 4;
-              if (!tile) continue;
-              const ti = (((my0 + y) % TILE) * TILE + ((mx0 + x) % TILE)) * 4;
-              buf[i] = tile[ti]; buf[i + 1] = tile[ti + 1]; buf[i + 2] = tile[ti + 2]; buf[i + 3] = tile[ti + 3];
-            }
-          }
-          const out = buf.slice();
-          const sample = (px: number, py: number, i: number): void => {
-            const cx = Math.min(mw - 1, Math.max(0, px - mx0));
-            const cy = Math.min(mh - 1, Math.max(0, py - my0));
-            const x0i = Math.floor(cx);
-            const y0i = Math.floor(cy);
-            const x1i = Math.min(mw - 1, x0i + 1);
-            const y1i = Math.min(mh - 1, y0i + 1);
-            const fx = cx - x0i;
-            const fy = cy - y0i;
-            for (let ch = 0; ch < 4; ch++) {
-              const a00 = buf[(y0i * mw + x0i) * 4 + ch];
-              const a10 = buf[(y0i * mw + x1i) * 4 + ch];
-              const a01 = buf[(y1i * mw + x0i) * 4 + ch];
-              const a11 = buf[(y1i * mw + x1i) * 4 + ch];
-              out[i + ch] = (a00 * (1 - fx) + a10 * fx) * (1 - fy) + (a01 * (1 - fx) + a11 * fx) * fy;
-            }
-          };
-          for (let y = Math.max(0, Math.ceil(ly - r)); y < Math.min(store.height, Math.ceil(ly + r)); y++) {
-            for (let x = Math.max(0, Math.ceil(lx - r)); x < Math.min(store.width, Math.ceil(lx + r)); x++) {
-              const fx = x + 0.5 - lx;
-              const fy = y + 0.5 - ly;
-              const dist = Math.hypot(fx, fy);
-              if (dist >= r) continue;
-              const falloff = Math.pow(Math.cos((dist / r) * (Math.PI / 2)), 1.5) * conv.strength;
-              const sel = conv.selLocal ? conv.selLocal[y * store.width + x] / 255 : 1;
-              if (sel <= 0) continue;
-              // out is laid out as the (mw×mh) region, not the store grid
-              const i = ((y - my0) * mw + (x - mx0)) * 4;
-              sample(x + 0.5 - dx * falloff * sel, y + 0.5 - dy * falloff * sel, i);
-            }
-          }
-          this.writeRegionDirect(store, p, conv, mx0, my0, mw, mh, out);
-        }
-      }
-      conv.last = { x: lx, y: ly };
-      return;
-    }
-    if (conv.kind === 'blur') {
-      // 3 passes of separable box blur ≈ gaussian (same trick as adjustments)
-      const radius = Math.max(1, Math.round(r * 0.35));
-      let src = buf.slice();
-      const tmp = new Float32Array(w * h * 4);
-      for (let pass = 0; pass < 3; pass++) {
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            let a0 = 0, a1 = 0, a2 = 0, a3 = 0, n = 0;
-            for (let k = -radius; k <= radius; k++) {
-              const sx = Math.min(w - 1, Math.max(0, x + k));
-              const i = (y * w + sx) * 4;
-              a0 += src[i]; a1 += src[i + 1]; a2 += src[i + 2]; a3 += src[i + 3]; n++;
-            }
-            const i = (y * w + x) * 4;
-            tmp[i] = a0 / n; tmp[i + 1] = a1 / n; tmp[i + 2] = a2 / n; tmp[i + 3] = a3 / n;
-          }
-        }
-        for (let x = 0; x < w; x++) {
-          for (let y = 0; y < h; y++) {
-            let a0 = 0, a1 = 0, a2 = 0, a3 = 0, n = 0;
-            for (let k = -radius; k <= radius; k++) {
-              const sy = Math.min(h - 1, Math.max(0, y + k));
-              const i = (sy * w + x) * 4;
-              a0 += tmp[i]; a1 += tmp[i + 1]; a2 += tmp[i + 2]; a3 += tmp[i + 3]; n++;
-            }
-            const i = (y * w + x) * 4;
-            src[i] = a0 / n; src[i + 1] = a1 / n; src[i + 2] = a2 / n; src[i + 3] = a3 / n;
-          }
-        }
-      }
-      // write back: radial falloff × strength × selection
-      this.convWriteBack(store, p, conv, x0, y0, w, h, src, buf, lx, ly, r);
-    } else if (conv.kind === 'dodge' || conv.kind === 'burn' || conv.kind === 'sponge') {
-      // PS tone tools (✗15): each pixel maps to its FULL-effect target —
-      // dodge = gamma 1/1.6 (lighten), burn = gamma 1.6 (darken), sponge =
-      // saturation ×2 — and convWriteBack mixes toward it by falloff×strength
-      const out = buf.slice();
-      for (let i = 0; i < out.length; i += 4) {
-        const luma = 0.299 * out[i] + 0.587 * out[i + 1] + 0.114 * out[i + 2];
-        for (let ch = 0; ch < 3; ch++) {
-          const v = out[i + ch];
-          if (conv.kind === 'dodge') out[i + ch] = 255 * Math.pow(v / 255, 1 / 1.6);
-          else if (conv.kind === 'burn') out[i + ch] = 255 * Math.pow(v / 255, 1.6);
-          else out[i + ch] = luma + (v - luma) * 2;
-        }
-      }
-      this.convWriteBack(store, p, conv, x0, y0, w, h, out, buf, lx, ly, r);
-    } else {
-      // smudge: the tip buffer DRAGS colors — deposit first (blend the
-      // carried colors over the fresh sample), then pick the written mix back
-      // up as the new tip. Converging the tip toward the sample before
-      // writing would just rewrite the current pixels (a no-op).
-      if (!conv.tip || conv.tipW !== w || conv.tipH !== h) {
-        conv.tip = buf.slice();
-        conv.tipW = w;
-        conv.tipH = h;
-      }
-      const tip = conv.tip;
-      const mix = Math.min(1, conv.strength * 0.85);
-      for (let i = 0; i < buf.length; i += 4) {
-        const ta = tip[i + 3] / 255; // transparent tip carries no color
-        for (let ch = 0; ch < 3; ch++) {
-          tip[i + ch] = buf[i + ch] + (tip[i + ch] - buf[i + ch]) * mix * ta;
-        }
-        tip[i + 3] = buf[i + 3] + (tip[i + 3] - buf[i + 3]) * mix;
-      }
-      this.convWriteBack(store, p, conv, x0, y0, w, h, tip, buf, lx, ly, r);
-    }
-    conv.last = { x: lx, y: ly };
-  }
-
-  /** Direct (unmixed) write-back for warp stamps: falloff already lives in
-   *  the displacement; display + history capture are shared with blur/smudge. */
-  private writeRegionDirect(
-    store: RasterStore,
-    p: { dirtyTiles: Set<string> },
-    conv: ActiveConvolution,
-    x0: number, y0: number, w: number, h: number,
-    src: Float32Array,
-  ): void {
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4;
-        const tx = ((x0 + x) / TILE) | 0;
-        const ty = ((y0 + y) / TILE) | 0;
-        const key = tileKey(tx, ty);
-        let tile = store.tiles.get(key);
-        if (!tile) {
-          tile = new Uint8ClampedArray(TILE * TILE * 4);
-          store.tiles.set(key, tile);
-        }
-        if (!conv.before.has(key)) conv.before.set(key, tile.slice());
-        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
-        for (let ch = 0; ch < 4; ch++) tile[ti + ch] = src[i + ch];
-        conv.touched.add(key);
+    // kernels live in shared src/paint/conv.ts so the ops strokePath runs
+    // the EXACT interactive math; this wrapper adds live display + undo
+    convStamp(store, conv, lx, ly);
+    if (conv.touched.size) {
+      const display = new Map<string, Uint8ClampedArray>();
+      for (const key of conv.touched) {
+        display.set(key, store.tiles.get(key)!);
         p.dirtyTiles.add(key);
       }
+      this.doc.live.invalidateLayer(conv.layerId);
+      this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
     }
-    const display = new Map<string, Uint8ClampedArray>();
-    for (const key of conv.touched) display.set(key, store.tiles.get(key)!);
-    this.doc.live.invalidateLayer(conv.layerId);
-    this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
   }
 
-  /** Shared write-back for convolution stamps with before-capture. */
-  private convWriteBack(
-    store: RasterStore,
-    p: { dirtyTiles: Set<string> },
-    conv: ActiveConvolution,
-    x0: number, y0: number, w: number, h: number,
-    src: Float32Array,
-    orig: Float32Array,
-    lx: number, ly: number, r: number,
-  ): void {
-    const display = new Map<string, Uint8ClampedArray>();
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const dx = x0 + x + 0.5 - lx;
-        const dy = y0 + y + 0.5 - ly;
-        const d = Math.sqrt(dx * dx + dy * dy) / r;
-        if (d >= 1) continue;
-        const falloff = Math.pow(Math.cos(Math.min(1, d) * Math.PI / 2), 1.5);
-        const sel = conv.selLocal ? conv.selLocal[(y0 + y) * store.width + (x0 + x)] / 255 : 1;
-        const s = falloff * conv.strength * sel;
-        if (s <= 0) continue;
-        const i = (y * w + x) * 4;
-        const tx = (x0 + x) / TILE | 0;
-        const ty = (y0 + y) / TILE | 0;
-        const key = tileKey(tx, ty);
-        let tile = store.tiles.get(key);
-        if (!tile) {
-          tile = new Uint8ClampedArray(TILE * TILE * 4);
-          store.tiles.set(key, tile);
-        }
-        if (!conv.before.has(key)) conv.before.set(key, tile.slice());
-        const ti = (((y0 + y) % TILE) * TILE + ((x0 + x) % TILE)) * 4;
-        for (let ch = 0; ch < 4; ch++) {
-          tile[ti + ch] = orig[i + ch] + (src[i + ch] - orig[i + ch]) * s;
-        }
-        conv.touched.add(key);
-        p.dirtyTiles.add(key);
-      }
-    }
-    for (const key of conv.touched) display.set(key, store.tiles.get(key)!);
-    this.doc.live.invalidateLayer(conv.layerId);
-    this.doc.strokeTilesUpdated(conv.layerId, [...conv.touched], display, 'pixels');
-  }
 
   /** Shared local-space pixel iterator for one-shot raster ops (fill /
    *  gradient / shape). Walks the layer's LOCAL tiles over a doc-space rect;

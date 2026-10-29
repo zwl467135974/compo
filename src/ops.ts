@@ -77,6 +77,35 @@ export type Op =
       mode?: 'content-aware' | 'texture' | 'proximity';
       /** deterministic seed for the fill search */
       seed?: number }
+  | { op: 'strokePath'; id: string;
+      /** the editor's stamp family, headless: brush/eraser run the shared
+       *  density Stroke engine, the convolution tools run the same kernels
+       *  the interactive brush uses (src/paint/conv.ts) — parity by
+       *  construction */
+      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge';
+      /** document-space polyline the stroke follows (>= 1 point) */
+      points: Array<{ x: number; y: number }>;
+      /** tip diameter in doc px, 1..5000 (default 40) */
+      size?: number;
+      /** 0..1 (default 0.65); brush/eraser only */
+      hardness?: number;
+      /** 0..1 whole-stroke cap (default 1); brush/eraser only */
+      opacity?: number;
+      /** 0..1 effect strength (default 0.5); convolution tools only */
+      strength?: number;
+      /** brush colour (default black); brush only */
+      color?: [number, number, number] }
+  | { op: 'paintGradient'; id: string;
+      /** the gradient tool's math headless: fg→bg linear or radial sweep over
+       *  the layer, start/end in doc space */
+      from: { x: number; y: number };
+      to: { x: number; y: number };
+      /** [from-colour, to-colour] (default black→white) */
+      colors?: [[number, number, number], [number, number, number]];
+      /** 'linear' (default) or 'radial' */
+      type?: 'linear' | 'radial';
+      /** swap the ramp's direction */
+      reverse?: boolean }
   | { op: 'warp'; id: string;
       /** where the layer rect's four corners should land, doc space,
        *  handle order top-left, top-right, bottom-right, bottom-left.
@@ -542,6 +571,132 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`heal ${op.id}: rebuilt ${n} px (${mode})`);
+      break;
+    }
+    case 'strokePath': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('strokePath: needs an image layer');
+      if (layer.locked) throw new Error('strokePath: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (!op.points.length) throw new Error('strokePath: needs at least one point');
+      const size = op.size ?? 40;
+      if (!(size >= 1 && size <= 5000)) throw new Error('strokePath: size must be in [1, 5000]');
+      if (layer.transform?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      // doc→local mapping — the editor's paint-target rule (uniform scale +
+      // flips); anisotropic layers are refused rather than painted skewed
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+      const toLocal = (p: { x: number; y: number }): { x: number; y: number } => {
+        let lx = (p.x - (t?.x ?? 0)) / sx;
+        let ly = (p.y - (t?.y ?? 0)) / sy;
+        if (t?.flipX) lx = nw - lx;
+        if (t?.flipY) ly = nh - ly;
+        return { x: lx, y: ly };
+      };
+      const local = op.points.map(toLocal);
+      const localSize = size / sx;
+      const { RasterStore } = await import('./paint/tiles.js');
+      const store = new RasterStore(nw, nh);
+      store.loadFrom(id.data, nw);
+      if (op.tool === 'brush' || op.tool === 'eraser') {
+        // the shared density-integration engine — the interactive brush's own
+        const { Stroke } = await import('./paint/stroke.js');
+        const stroke = new Stroke(store, {
+          opacity: Math.min(1, Math.max(0, op.opacity ?? 1)),
+          eraser: op.tool === 'eraser',
+          color: op.color ?? [0, 0, 0],
+          selection: null,
+        }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
+        for (const p of local) stroke.lineTo(p.x, p.y);
+        stroke.commit();
+      } else {
+        // convolution family — the same kernels the editor's brush calls
+        const { convStamp } = await import('./paint/conv.js');
+        const strength = Math.min(1, Math.max(0, op.strength ?? 0.5));
+        const st: import('./paint/conv.js').ConvStroke = {
+          kind: op.tool,
+          radius: Math.max(1, localSize / 2),
+          strength,
+          spacing: Math.max(2, localSize * 0.15),
+          last: null, selLocal: null,
+          before: new Map(), touched: new Set(),
+          tip: null, tipW: 0, tipH: 0,
+        };
+        convStamp(store, st, local[0].x, local[0].y);
+        for (let i = 1; i < local.length; i++) {
+          const a = local[i - 1];
+          const b = local[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / st.spacing));
+          for (let k = 1; k <= steps; k++) {
+            convStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          }
+        }
+      }
+      store.exportTo(id.data, nw);
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`strokePath ${op.id}: ${op.tool} over ${op.points.length} pts`);
+      break;
+    }
+    case 'paintGradient': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintGradient: needs an image layer');
+      if (layer.locked) throw new Error('paintGradient: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('paintGradient: rotated layers are not paint-targetable');
+      const [c0, c1] = op.colors ?? [[0, 0, 0], [255, 255, 255]];
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('paintGradient: anisotropic transform — not paint-targetable');
+      const toLocal = (p: { x: number; y: number }): { x: number; y: number } => {
+        let lx = (p.x - (t?.x ?? 0)) / sx;
+        let ly = (p.y - (t?.y ?? 0)) / sy;
+        if (t?.flipX) lx = nw - lx;
+        if (t?.flipY) ly = nh - ly;
+        return { x: lx, y: ly };
+      };
+      const a = toLocal(op.from);
+      const b = toLocal(op.to);
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy || 1;
+      const rlen = Math.sqrt(len2);
+      const radial = op.type === 'radial';
+      const rev = op.reverse === true;
+      // the gradient tool's own math (fg→bg ramp; transparent pixels the
+      // ramp touches become opaque, exactly like the interactive drag)
+      for (let y = 0; y < nh; y++) {
+        for (let x = 0; x < nw; x++) {
+          const i = (y * nw + x) * 4;
+          let tt = radial
+            ? Math.min(1, Math.max(0, Math.hypot(x + 0.5 - a.x, y + 0.5 - a.y) / rlen))
+            : Math.min(1, Math.max(0, ((x + 0.5 - a.x) * dx + (y + 0.5 - a.y) * dy) / len2));
+          if (rev) tt = 1 - tt;
+          d[i] = Math.round(c0[0] + (c1[0] - c0[0]) * tt);
+          d[i + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * tt);
+          d[i + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * tt);
+          if (d[i + 3] === 0) d[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
       break;
     }
     case 'warp': {

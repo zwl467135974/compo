@@ -55,13 +55,17 @@ not a capability gap.
 
 | # | Gap | Shape |
 |---|-----|-------|
-| 1 | `strokePath` op | declarative `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge/clone, params, points, source?}` run headless through the SAME stamp pipeline the editor uses — the `heal` op already proves the dual-target import pattern; closes the whole brush family (incl. clone's source offset) at once |
-| 2 | Gradient fill | agents cannot paint a positional gradient (shape layers fill solid; gradient-map is luma-driven) — `strokePath` with tool `gradient`, or a `paintGradient` op |
+| 1 | ✅ `strokePath` op — **landed 2026-10-29** | `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge, points, size, hardness, opacity, strength, color}` over the layer's own raster. brush/eraser run the shared density `Stroke` engine; the convolution family now lives in `src/paint/conv.ts` — extracted VERBATIM from the editor's PixelEngine, which now delegates to it, so the op runs the exact interactive math (parity by construction; editor smoke-verified after the rewire). Locked layers and anisotropic/rotated transforms are refused with the editor's own paint-target rules; 5-test suite probes every tool's pixels |
+| 2 | ✅ Gradient fill — **landed 2026-10-29** | `paintGradient` op: the gradient tool's own math (fg→bg linear/radial + reverse, transparent-touched pixels become opaque), from/to in doc space, mapped through the same layer-local rules |
 | 3 | ✅ `setMask` unlink param — **landed 2026-10-29** | `setMask` takes `maskPlacement {x, y, width, height}`; presence unlinks (writes `maskLinked: false`), invalid rects throw, v2 files bump to v3 so old readers reject loudly; tested incl. the placement-window render behaviour and batch atomicity |
 
-Everything else on the core surface is already reachable: 13 op kinds,
+Everything else on the core surface is already reachable: 15 op kinds,
 arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
-`importImage`/`replaceImage`, `heal`/`warp`/`cleanMatte`, `cut-subject`.
+`importImage`/`replaceImage`, `heal`/`warp`/`cleanMatte`/`strokePath`/
+`paintGradient`, `cut-subject`. Remaining brush-family slivers, next batch:
+`strokePath` clone (explicit source offset — the heal op's three modes cover
+the sourceless cases) and `target: 'mask'` (strokes onto a layer's mask
+raster instead of its pixels).
 
 ### Explicitly out of this phase (these RAISE the core — next cycle's list)
 
