@@ -138,6 +138,28 @@ sampling/limits/background`），与 `selection` 裁剪、双目标兼容。
   （品牌/型号/焦距 + 分项开关，烘焙一条撤销记录）。Op：
   `applyLensProfile`。**抬核心清单至此全部落地。**
 
+## 2026-10-29 PSD 导入对齐——语料基线
+
+photocraft-corpus oracle 门禁（`scripts/psd-oracle.ts`）用 compo 的
+导入/渲染对照 Photoshop 自存合成图跑全部 258 个文件：基线门
+（mean ≤ 1.0、p98 ≤ 8/255）**通过 222/258（86%）**。36 个失败聚成
+四块引擎：
+
+1. **图层效果 bevel 家族（约 21 个）**——凿刻硬/软、内轮廓、绸缎织
+   纹、外发光轮廓/渐变、带样式组合。bevel/轮廓曲线数学是效果引擎剩
+   下最深的活。
+2. **非 RGB 调整（约 11 个）**——CMYK 色相/饱和度-着色（mean ~15）
+   与照片滤镜（PS 在其 CMYK 引擎内应用，而非朴素转换后的 RGB）、
+   rgb32 的色相饱和/可选颜色/黑白着色（浮点管线调整）。
+3. **智能滤镜硬遮罩（2 个）**——FEid extra 序列化为空时滤镜遮罩落
+   入 Adobe 私有 `FMsk` 块（Adobe 规范明文 "contents private"；渐变
+   遮罩经 FEid 恢复正常）。
+4. **带样式文字合成（2 个）**——带实时图层样式的文字、渐变混合文
+   字层。
+
+文字导入其余全过——含全部变形文字语料文件（v9 封套数学）与
+CJK/直排/字距 runs。
+
 ## 2026-10-19 方向——两个当红项目的问题就是我们的机会
 
 结论（经生产实战检验，详见 ps-techniques.md 战斗帧战役）：agent 已经在
@@ -857,7 +879,7 @@ CMYK 软打样、CMYK JPEG/PDF 变体、mAB 类 ICC profile 均于 2026-10-14
 导出反而是我们领先（读写对它只读）；它的 Camera
 Raw 色彩深度已被同一套实测表追平——而且我们的落在可反复编辑的调整
 层里，它的滤镜提交即烘死。本地参考已刷新到 1.5.1（git clone 于
-D:\work\Compositor-ref，2026-10-13；旧 1.4 快照移至 Compositor-ref-1.4）
+本地克隆 1.5.1，2026-10-13；旧 1.4 快照另存）
 ——此后对照以它为准。
 
 **追赶顺序（2026-10-13 对照 Compositor 1.5.1 重刷）**：2026-10 顺序与
@@ -1266,7 +1288,7 @@ robust-probe ALL GRACEFUL、agent-regression ALL GREEN。
 scripts/ui-tasks.mjs（零新依赖，CDP 连本机 chromium，与 browser-probe
 同一套模式）用真实点击、笔触、菜单、对话框跑七个修图/美工/设计的交付
 故事，素材就是美工自己的交付物（尼康 NEF、多层 PSD/PSB，取自
-D:\PSD缩略图测试，暂存进 jailed 的 dev 服务器）。判据全部客观：画布
+本地测试目录，暂存进 jailed 的 dev 服务器）。判据全部客观：画布
 像素差分、量化的去瑕曲线（注入红色瑕疵→修复→红色度量）、manifest
 结构断言、保存→重开逐位一致。任务设计依据见 docs/ui-task-suite.md。
 7/7 全 PASS——"可用"从一次性审计变成可重复的命令。

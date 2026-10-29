@@ -15,8 +15,14 @@ import { toneLut } from '../src/adjustments.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 
-// corpus root: the photocraft-corpus checkout (sha256-pinned). Override with COMPO_PSD_CORPUS.
-const CORPUS = resolve(process.env.COMPO_PSD_CORPUS ?? "D:/work/photocraft-corpus/photoshop");
+// corpus root: a local photocraft-corpus checkout (sha256-pinned; the corpus
+// itself is NOT redistributable inside this repo). Set COMPO_PSD_CORPUS.
+const envRoot = process.env.COMPO_PSD_CORPUS;
+if (!envRoot) {
+  console.error('set COMPO_PSD_CORPUS to a photocraft-corpus checkout (photoshop/ folder)');
+  process.exit(1);
+}
+const CORPUS = resolve(envRoot);
 initializeCanvas((w: number, h: number) => createCanvas(w, h) as never);
 
 const args = process.argv.slice(2);

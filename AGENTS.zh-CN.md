@@ -37,11 +37,11 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 ## 开发 compo 本身
 
 - **本地参考**：首要参考源码（robbietilton/Compositor，MIT）的完整副本在
-  `D:\work\Compositor-ref`（本仓库之外）。自行设计 Photoshop 对齐行为前
+  本地克隆一份 `Compositor-ref`（本仓库之外）。自行设计 Photoshop 对齐行为前
   先查它——其算法、UX 与命名即可执行规范（PSB 字段宽度、四角 DistortWarp、
   `editor/src/patchfill.ts` 的多尺度 PatchMatch 填充、`editor/src/smart.ts`
   的引导蒙版精修、`src/adjustments.ts` 的镜头畸变核均出自它）。
-- **第二参考——PhotoCraft**（`D:\work\photocraft-ref`，storytold/photocraft
+- **第二参考——PhotoCraft**（storytold/photocraft
   的稀疏克隆，MIT/Apache-2.0，Rust）：AI 生成的净室 Photoshop 复刻，
   alpha 品质——当**规范**读，绝不当依赖用，信任任何行为前先对真实文
   件验证。独特价值：`crates/psd`（完整 PSD 生态编解码——abr/atn/aco/

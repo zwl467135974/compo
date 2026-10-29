@@ -1,7 +1,7 @@
 # UI 任务套件 — 行业工作场景验收（2026-10-26，第 43 轮）
 
 `npm run tasks:ui`（即 `node scripts/ui-tasks.mjs`）。需要 `npm run
-editor:dev`（:1421）在跑。素材默认取自 `D:\PSD缩略图测试`（可用
+editor:dev`（:1421）在跑。素材默认取自本地测试目录（可用
 `MATERIALS_DIR` 覆盖），按需暂存进 `tmp/ui-materials/`（dev 服务器
 jailed 在仓库根，`?devfile=` 只能吃仓库内文件）。截图与台账落在
 `scratch/ui-tasks/`。

@@ -162,6 +162,30 @@ luminosity kept, blue untouched, off-brush untouched).
   (maker/model/focal + per-part checkboxes, baked with one undo entry).
   Op: `applyLensProfile`. The core-raise list is now fully landed.
 
+## 2026-10-29 PSD import parity — the corpus baseline
+
+The photocraft-corpus oracle gate (`scripts/psd-orpus.ts`, now
+`psd-oracle.ts`) runs compo's import/render against Photoshop's own stored
+composites over all 258 files: **222/258 pass (86%)** at the baseline gate
+(mean ≤ 1.0, p98 ≤ 8/255). The 36 failures cluster into four engines:
+
+1. **Layer-effect bevel family (~21 files)** — bevel chisel hard/soft,
+   inner contours, satin weave, outer-glow contours/gradients, styled
+   combos. The bevel/contour curve math is the deepest remaining
+   effects-engine work.
+2. **Non-RGB adjustments (~11)** — CMYK hue-saturation-colorize (mean ~15)
+   and photo-filter (PS applies these inside its CMYK engine, not on the
+   naive converted RGB), rgb32 hue-saturation/selective-color/black-white
+   tint (float-pipeline adjustments).
+3. **Smart-filter hard masks (2)** — the filter mask lives in Adobe's
+   private `FMsk` block when the `FEid` extra serializes empty ("contents
+   private" per Adobe's spec; gradient masks recover fine through FEid).
+4. **Styled-text composites (2)** — text with live layer styles /
+   gradient-blend text layers.
+
+Text import otherwise passes fully — including all Warp Text corpus files
+(the v9 envelope math) and CJK/vertical/tracking runs.
+
 ## 2026-10-19 direction — the two hot projects' problems are our opening
 
 Settled conclusion (production-tested, see ps-techniques.md's battle-frame
@@ -1111,7 +1135,7 @@ kept to what the code actually needs, not chased). Radiance export
 parity is ours (read+write vs its read-only); its Camera Raw color depth is
 matched by the same measured tables — ours live in a re-editable
 adjustment layer while its filter bakes on commit. The local reference was
-refreshed to 1.5.1 (git clone at D:\work\Compositor-ref, 2026-10-13; the
+refreshed to 1.5.1 (local git clone of Compositor, 2026-10-13; the
 old 1.4-era snapshot moved to Compositor-ref-1.4) — comparisons from
 2026-10-13 on are against that.
 
@@ -1639,7 +1663,7 @@ drives the REAL interface: scripts/ui-tasks.mjs (zero new deps, CDP to a
 local chromium, same harness shape as browser-probe) runs seven retouch /
 graphic-design / compositing delivery stories through actual clicks,
 strokes, menus and dialogs, on the artist's own materials (a Nikon NEF,
-multi-layer PSDs and PSBs from D:\PSD缩略图测试, staged into the jailed
+multi-layer PSDs and PSBs from a local test folder, staged into the jailed
 dev server). Pass criteria are objective: canvas pixel diffs, quantified
 blemish removal (inject red → heal → redness curve), manifest structure,
 and save→reopen bit-consistency. docs/ui-task-suite.md records the task

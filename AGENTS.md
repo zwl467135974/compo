@@ -42,14 +42,13 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 ## Working on compo itself
 
 - **Local reference:** the complete source of our primary reference
-  (robbietilton/Compositor, MIT) lives at `D:\work\Compositor-ref` (outside
-  this repo). Consult it BEFORE hand-designing Photoshop-parity behavior —
+  (robbietilton/Compositor, MIT) — keep a local clone (outside this repo). Consult it BEFORE hand-designing Photoshop-parity behavior —
   its algorithms, UX and naming are the executable spec (the PSB field
   widths, the four-corner DistortWarp, the multi-scale PatchMatch fill in
   `editor/src/patchfill.ts`, the guided-matte refine in `editor/src/smart.ts`
   and the lens-distortion kernel in `src/adjustments.ts` all came from it).
-- **Second reference — PhotoCraft** (`D:\work\photocraft-ref`, sparse clone
-  of storytold/photocraft, MIT/Apache-2.0, Rust): an AI-generated clean-room
+- **Second reference — PhotoCraft** (a sparse clone of
+  storytold/photocraft, MIT/Apache-2.0, Rust): an AI-generated clean-room
   Photoshop clone, alpha quality — read it as a *spec*, never as a
   dependency, and verify against real files before trusting a behavior.
   Uniquely useful: `crates/psd` (full PSD-ecosystem codecs — abr/atn/aco/

@@ -53,15 +53,26 @@ for the honest known-gaps list of this release.
 ## What it does
 
 - **Editing** — pressure brush/eraser (smoothing, soft-edge density),
-  blur/smudge/liquify brushes, three-mode spot healing + clone stamp,
+  blur/smudge/warp brushes, color replacement (four blend modes,
+  contiguous/discontiguous, background-swatch sampling), history brush
+  (paint from any history state), three-mode spot healing + clone stamp,
   content-aware fill, marquee/ellipse/lasso/poly-lasso/wand selections
   (feather, expand, contract, color range), ML subject select (bundled
-  model — offline), gradients, shapes, re-editable text runs, crop,
-  free transform incl. corner-distort warp.
+  model — offline), multi-stop gradients with transparent stops, shapes,
+  re-editable text runs (per-run styling, underline/strikethrough, all
+  fifteen Warp Text presets), crop, free transform incl. corner-distort
+  warp.
+- **Retouch engines** — Liquify (滤镜 › 液化): the full Photoshop tool
+  strip (forward warp, twirl, pucker/bloat, push-left, reconstruct,
+  smooth, freeze) over a dense displacement field with replayable
+  strokes; per-lens profile correction from the bundled lensfun database
+  (1250+ calibrated lenses — distortion, TCA, vignetting).
 - **Non-destructive color** — 20 live, maskable adjustment kinds (exposure,
   curves, Camera Raw with HSL mixer / grading wheels / parametric curve,
   progressive blur, …) at layer opacity = strength; pass-through groups,
-  clipping masks, live masks, 9 of Photoshop's 10 layer effects.
+  clipping masks, live masks, layer locks, 9 of Photoshop's 10 layer
+  effects; path/pen shapes with anchor-level editing (path + direct
+  selection tools).
 - **Print** — a full CMYK pipeline on CPU: soft proof (校样颜色 / 溢色警告)
   through installed ICC profiles, ink probing, CMYK TIFF / Adobe CMYK
   JPEG / print-PDF export. Media-relative colorimetric, like Photoshop's
