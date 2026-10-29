@@ -93,6 +93,13 @@
         </select></label>
         <label>容差 <input id="opt-replace-tol" type="range" min="0" max="100" value="30"><span id="opt-replace-tol-v">30%</span></label>
       </span>
+      <span id="opt-paths" class="opt-group" hidden>
+        <span class="selmode-buttons">
+          <button id="ps-path" class="selmode active" title="路径选择：选取并整体移动路径">⇾ 整路径</button>
+          <button id="ps-direct" class="selmode" title="直接选择：框选/点选锚点，拖动移动">⊕ 锚点</button>
+        </span>
+        <span class="opt-note">Del 删锚点 · Alt+点 转换平滑/角点</span>
+      </span>
       <span id="opt-history" class="opt-group" hidden>
         <label>模式 <select id="opt-history-mode" title="混合模式">
           <option value="normal">正常</option>
@@ -177,6 +184,7 @@
         <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
         <button data-tool="color-replace" class="tool" title="颜色替换 (Shift+B · 相似色重着色)">◐</button>
         <button data-tool="history" class="tool" title="历史记录画笔 (Y · 源在历史记录面板选取)">⎌</button>
+        <button data-tool="path-select" class="tool" title="路径选择 (A · 再按换直接选择)">⇾</button>
         <button data-tool="warp" class="tool" title="液化（向前变形）">⇷</button>
         <button data-tool="rotate-view" class="tool" title="旋转视图 (R 拖动 · Esc 复位)">⟳</button>
         <button data-tool="marquee" class="tool" title="矩形选框 (M · Shift+M 换椭圆)">▭</button>

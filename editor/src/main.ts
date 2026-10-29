@@ -26,6 +26,7 @@ import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
 import { ReplaceTool } from './replace.js';
 import { HistoryBrush } from './history-brush.js';
+import { PathSelectTool } from './path-select.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -68,6 +69,7 @@ let textTool: TextTool;
 let cloneTools: CloneTools;
 let replaceTool: ReplaceTool;
 let historyBrush: HistoryBrush;
+let pathSelectTool: PathSelectTool;
 const keymap = new Keymap();
 
 const paintState: PaintState = {
@@ -465,6 +467,11 @@ function setToolUI(tool: string): void {
   ($('opt-replace') as HTMLElement | null)!.hidden = tool !== 'color-replace';
   ($('opt-history') as HTMLElement | null)!.hidden = tool !== 'history';
   if (tool === 'history') ($('opt-history-src') as HTMLElement | null)!.textContent = `源：${historyBrush.sourceLabel}`;
+  ($('opt-paths') as HTMLElement | null)!.hidden = tool !== 'path-select';
+  if (tool === 'path-select') {
+    ($('ps-path') as HTMLElement).classList.toggle('active', pathSelectTool.mode === 'path');
+    ($('ps-direct') as HTMLElement).classList.toggle('active', pathSelectTool.mode === 'direct');
+  }
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
@@ -606,6 +613,12 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
+    if (paint.tool === 'path-select' && e.button === 0) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      pathSelectTool.pointerDown(p, e.altKey, e.shiftKey);
+      renderChrome();
+      return;
+    }
     if (paint.tool === 'color-replace' && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       replaceTool.pointerDown(p.x, p.y, doc.activeLayerId);
@@ -654,6 +667,14 @@ function wireCanvas(): void {
       }
       // always redraw: the sampling crosshair follows the pointer
       viewport.draw();
+      return;
+    }
+    if (paint.tool === 'path-select') {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        pathSelectTool.pointerMove(p);
+      }
+      renderChrome();
       return;
     }
     if (paint.tool === 'color-replace') {
@@ -707,6 +728,11 @@ function wireCanvas(): void {
     if (paint.tool === 'history') {
       historyBrush.pointerUp();
       renderChrome();
+      return;
+    }
+    if (paint.tool === 'path-select') {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      void pathSelectTool.pointerUp(p).then(() => renderChrome());
       return;
     }
     if (paint.tool !== 'move' && paint.tool !== 'transform') {
@@ -826,6 +852,33 @@ function drawOverlays(): void {
     // anchor grows a square marker — clicking it closes the path. Curved
     // anchors (press-drag handles) preview through the flattened geometry.
     // Points survive tool switches (✗71) but only draw while the pen is active.
+    // path-select: the active path's anchors (filled = selected, hollow =
+    // not) and the live marquee — PS's black/white arrow affordances
+    if (paint.tool === 'path-select') {
+      const got = paint.docAnchors();
+      if (got) {
+        got.anchors.forEach((a, i) => {
+          const s2 = viewport.toScreen(a.x, a.y);
+          ctx.strokeStyle = '#1473e6';
+          if (pathSelectTool.mode === 'direct' && pathSelectTool.selected.has(i)) {
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(s2.x - 3.5, s2.y - 3.5, 7, 7);
+            ctx.strokeRect(s2.x - 3.5, s2.y - 3.5, 7, 7);
+          } else {
+            ctx.strokeRect(s2.x - 3.5, s2.y - 3.5, 7, 7);
+          }
+        });
+      }
+      const m = pathSelectTool.marquee;
+      if (m) {
+        const a1 = viewport.toScreen(m.x, m.y);
+        const a2 = viewport.toScreen(m.x + m.w, m.y + m.h);
+        ctx.strokeStyle = '#fff';
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(a1.x, a1.y, a2.x - a1.x, a2.y - a1.y);
+        ctx.setLineDash([]);
+      }
+    }
     if (ov.pen.length && paint.tool === 'pen') {
       ctx.strokeStyle = '#1473e6';
       ctx.beginPath();
@@ -4047,6 +4100,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
     { label: '颜色替换工具', run: () => actions.setPixelTool('color-replace') },
     { label: '历史记录画笔（在历史记录面板选取源）', run: () => actions.setPixelTool('history') },
+    { label: '路径选择（A 循环 整路径/锚点）', run: () => actions.setPixelTool('path-select') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
     { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
     { label: '液化（向前变形笔刷）', run: () => actions.setPixelTool('warp') },
@@ -4285,6 +4339,7 @@ async function boot(): Promise<void> {
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
   replaceTool = new ReplaceTool(doc, selection, paintState);
   historyBrush = new HistoryBrush(doc, selection, paintState);
+  pathSelectTool = new PathSelectTool(doc, paint);
   historyBrush.onHint = (text) => { status.tool.textContent = text; };
   cloneTools.onHint = (text) => { status.tool.textContent = text; };
   doc.onStatusHint = (text) => { status.tool.textContent = text; };
@@ -4362,6 +4417,8 @@ async function boot(): Promise<void> {
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
   });
+  ($('ps-path') as HTMLElement).addEventListener('click', () => { pathSelectTool.mode = 'path'; renderChrome(); });
+  ($('ps-direct') as HTMLElement).addEventListener('click', () => { pathSelectTool.mode = 'direct'; renderChrome(); });
   ($('opt-history-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     historyBrush.mode = (e.target as HTMLSelectElement).value as HistoryBrush['mode'];
   });
@@ -4612,7 +4669,7 @@ async function boot(): Promise<void> {
   wireTextOptions();
 
   wireActionsCache = actions;
-  wireShortcuts(doc, viewport, tools, actions);
+  wireShortcuts(doc, viewport, tools, actions, pathSelectTool, () => renderChrome());
   // remappable bindings (设置 > 快捷键) take priority over the defaults
   window.addEventListener('keydown', (e) => {
     if (isTypingTarget(e)) return;
@@ -4659,6 +4716,13 @@ async function boot(): Promise<void> {
         }
         case 'toolColorReplace': return (actionsRef!.setPixelTool('color-replace'), true);
         case 'toolHistory': return (actionsRef!.setPixelTool('history'), true);
+        case 'toolPathSelect': {
+          // A cycles 路径选择 ↔ 直接选择 (PS's two arrows, one key)
+          const next = pathSelectTool.mode === 'path' ? 'direct' : 'path';
+          pathSelectTool.mode = next;
+          actionsRef!.setPixelTool('path-select');
+          return true;
+        }
         case 'toolDodge': {
           // PS: O cycles 减淡 → 加深 → 海绵 (✗15/✗70 family cycling)
           const fam = ['dodge', 'burn', 'sponge'];

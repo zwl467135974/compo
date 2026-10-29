@@ -108,7 +108,18 @@ luminosity kept, blue untouched, off-brush untouched).
   with importImage and brush it back. Probe suite + live verification
   (paint red → pick 打开时 → stroke → exact original pixels back).
 
-路径选择 (new algorithms); 变形文字 + font
+✅ **路径选择/直接选择 — landed 2026-10-29.** One tool (A), two modes
+  cycled by the key or the options-bar segmented control: 路径选择 picks
+  the topmost path under the cursor (activates its layer) and drags the
+  WHOLE path; 直接选择 marquees/shift-clicks anchors, drags any selected
+  anchor (handles follow), drags a segment to move its bounding anchors,
+  Alt+clicks smooth ↔ corner (wrap-around neighbours — the closed-path
+  neighbour bug was the live run's catch), and Delete removes selected
+  anchors (≥3 kept, the pen's rule). Every gesture commits through the
+  pen's bakeAnchors — one undo entry each. Agent-side is already covered
+  by construction: shape.points is manifest data, updateLayer patches it.
+
+变形文字 + font
 style / anti-alias variants (text engine); gradient-TOOL multi-stop /
 transparent presets (paint engine raise); liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.

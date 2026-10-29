@@ -68,6 +68,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolBlur', label: '工具：模糊画笔', key: 'shift+b' },
   { id: 'toolColorReplace', label: '工具：颜色替换（Shift+B 循环）', key: '' },
   { id: 'toolHistory', label: '工具：历史记录画笔', key: 'y' },
+  { id: 'toolPathSelect', label: '工具：路径选择（A 循环 整路径/直接选择）', key: 'a' },
   { id: 'toolDodge', label: '工具：减淡（O 循环 减淡→加深→海绵）', key: 'o' },
   { id: 'toolBurn', label: '工具：加深', key: 'shift+o' },
   { id: 'toolSmudge', label: '工具：涂抹', key: '' },

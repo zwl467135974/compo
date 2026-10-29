@@ -101,6 +101,9 @@ export function wireShortcuts(
   viewport: Viewport,
   tools: Tools,
   actions: ShortcutActions,
+  /** Direct-Selection hook: Delete removes selected path anchors first */
+  pathSelect?: { mode: 'path' | 'direct'; selected: Set<number>; deleteSelected(): Promise<boolean> },
+  onPathDelete?: () => void,
 ): void {
   window.addEventListener('keydown', (e) => {
     if (isTypingTarget(e)) return;
@@ -146,6 +149,12 @@ export function wireShortcuts(
         // this stop it runs the clear twice (two undo entries, the second a
         // content-identical no-op)
         e.stopImmediatePropagation();
+        // Direct Selection first: Delete removes the selected ANCHORS (PS),
+        // and only falls through to pixel clearing when none are selected
+        if (pathSelect?.mode === 'direct' && pathSelect.selected.size) {
+          void pathSelect.deleteSelected().then((acted) => { if (acted) onPathDelete?.(); });
+          return;
+        }
         if (e.altKey) actions.fillFg();
         else if (e.ctrlKey) actions.fillBg();
         else actions.clearPixels(); // PS: clear selection pixels, never the layer

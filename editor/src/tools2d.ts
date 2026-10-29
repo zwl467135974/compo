@@ -15,7 +15,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'history' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'history' | 'path-select' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -886,7 +886,7 @@ export class PaintTools {
   }
 
   /** active path's anchors in DOC space (handles too) */
-  private docAnchors(): { layer: Layer; anchors: PathAnchor[] } | null {
+  docAnchors(): { layer: Layer; anchors: PathAnchor[] } | null {
     const l = this.pathLayer();
     const shape = l?.shape;
     const t = l?.transform;
@@ -1013,7 +1013,7 @@ export class PaintTools {
 
   /** re-raster the layer from edited doc-space anchors (rebased to a fresh
    *  ink box — moved anchors may have left the old one) */
-  private async bakeAnchors(layerId: string, docAnchors: PathAnchor[], label: string, before?: string): Promise<void> {
+  async bakeAnchors(layerId: string, docAnchors: PathAnchor[], label: string, before?: string): Promise<void> {
     const l = this.doc.layers.find((x) => x.id === layerId);
     const m = this.doc.manifest;
     if (!l?.shape || l.shape.kind !== 'path' || !m) return;
