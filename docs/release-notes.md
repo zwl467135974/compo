@@ -2,12 +2,20 @@
 
 ## v0.2.0 (2026-10-29) — the PS-parity push
 
-Everything below landed since v0.1.0, each verified against Photoshop
-behaviour and probe-tested:
+Everything below landed since v0.1.0 (2026-10-14), each verified against
+Photoshop behaviour and probe-tested:
 
+- **The 2026-10-26..28 campaign**: history panel (every step listed, click
+  any step to jump), text re-raster at the transformed resolution
+  (scaling type stays crisp), the vector pen with real curves + anchor
+  editing + path shape layers + text on a path, paragraph layout,
+  align/distribute by ink bounds, line strokes, crop ratios, RGB
+  dispersion, Channel Pack, PDF import (each page a layer), GIF layers
+  with the frame timeline, Lens Effects (CPU cut), PSD export carrying
+  live adjustment layers.
 - **New tools**: color replacement brush (tolerance, contiguous/
   discontiguous, hue/saturation/color/luminosity modes — W3C non-separable
-  blends), history brush (pick any snapshot in the 历史记录 dialog, aligned
+  blends), history brush (pick any snapshot in the history panel, aligned
   stamp), path / direct selection (A — marquee anchors, convert smooth↔
   corner, delete segment), and the full liquify panel: dense mesh with
   forward-warp, push-left, twirl CW/CCW, pucker, bloat, reconstruct,
@@ -20,10 +28,10 @@ behaviour and probe-tested:
   picks the profile, or the `applyLensProfile` op does it headless.
 - **Editor completeness**: mask unlink with independent placement (the
   layers-panel mask strip + chain toggle), fill-opacity field, layer locks
-  (🔒, advisory to ops), animation-frame reorder, gradient-map presets
-  (built-in ramps + custom), alpha-accurate auto-select picking, scaled
-  export for PDF/CMYK/GIF (float-space resample for deep documents), and
-  the 历史记录 snapshot dialog.
+  (🔒, advisory to ops), animation-frame reorder, gradient presets for
+  both the gradient tool and gradient map (built-in ramps + custom),
+  alpha-accurate auto-select picking, scaled export for PDF/CMYK/GIF
+  (float-space resample for deep documents).
 - **Agent surface**: the same features as ops — `strokePath` now covers the
   whole stamp family (clone with `source`, color-replace, history stamp)
   and can target a layer's mask; `paintGradient` takes multi-stop ramps;
@@ -34,9 +42,12 @@ behaviour and probe-tested:
   p98 ≤8/255). The stragglers: bevel/contour/satin effects, non-RGB
   adjustment modes, smart-filter masks, styled-text rendering.
 
-Known gaps: no panel docking, no crop presets, the gradient *tool* is
-still two-colour (multi-stop lives in gradient map), no bevel/contour/
-satin on PSD import, text/shape layers remain simpler than PS's.
+Known gaps: no panel docking; layer effects on deep (16-bit/EXR) documents
+still quantize through 8 bits (PIZ/PXR/B44 and tiled/multipart EXR are
+rejected loudly); PSD import — the four buckets above (36/258 files);
+GPU brush acceleration is experimental and off by default; vector shape
+editing is foundation-level next to PS's full vector stack; installers
+are unsigned, so SmartScreen will warn on first run.
 
 | artifact | platform |
 |---|---|
