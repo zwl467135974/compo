@@ -39,14 +39,14 @@ agent-only) so the UX ratio never silently dips.
 | # | Gap | Why it is UI-only |
 |---|-----|-------------------|
 | 1 | Mask unlink + independent placement | `maskLinked`/`maskPlacement` are format fields compose already honours (linked and unlinked both); only PSD import produces them — the editor has no unlink toggle and no move-mask-without-layer gesture |
-| 2 | 填充 (fill opacity) panel field | ENGINE ALREADY SUPPORTS IT — `Layer.fillOpacity` applied in compose after effects-split, written by PSD import since round 25; missing only: format.md entry, loader bounds, panel input. No bump (the field already persists) |
+| 2 | ✅ 填充 (fill opacity) panel field — **landed 2026-10-29** | The engine already supported it (`Layer.fillOpacity` applied in compose after effects-split; loader bounds existed) — this batch added the panel slider (disabled on non-image layers, PS-style), the format.md entry, and the mask-unlink field docs that were also missing |
 | 3 | 锁定 (layer lock) | needs one persisted field (a format bump) but ZERO compositor change — non-rendering metadata; bundle with the next natural bump |
-| 4 | Animation-frame reorder | timeline strip has play/dup/delete/delay/loop; no reorder gesture (agents already reorder via `setLayerAnimation`) |
-| 5 | Gradient presets | the dialog renders any multi-stop gradient; presets are pure data |
+| 4 | ✅ Animation-frame reorder — **landed 2026-10-29** | ◀/▶ move the playhead frame (the playhead travels WITH the moved frame, PS frame-panel style); imageFile keeps mirroring frame 0; one undo entry per move; the timeline signature now keys on frame file order |
+| 5 | ✅ Gradient presets — **landed 2026-10-29 (rescoped)** | The multi-stop surface is the gradient-MAP dialog: 5 built-in ramps + save/delete custom presets (localStorage), applied with a local refresh so the selection (and delete) survives. The gradient TOOL stays 2-colour by engine design — multi-stop/transparent presets THERE are an engine raise, moved to the out-of-phase list |
 | 6 | Multi-format export scaling | scale re-render exists for PNG/JPEG; extend the same mechanism to PDF / CMYK / GIF / deep |
 | 7 | Alpha-accurate move-tool picking | 自动选择 hit test is rect-based; a per-press raster read through the existing subset-render path closes it |
 | 8 | Per-run text styling inline | the format accepts arbitrary `TextSpec.runs` and rasterizes them; UI recolors per line via palette — inline per-run styling while typing is the gap |
-| 9 | Flip on non-image layers | the toolbar flip guards `kind === 'image'`; text/shape layers can take the same transform bit |
+| 9 | ✅ Flip on non-image layers — **resolved by verification, no code** | text/shape layers ARE `kind: 'image'` and already flip through the toolbar buttons; only adjustments/groups are refused, which matches PS |
 
 ✗54's exhaustive per-view state diff stays recorded as verification debt,
 not a capability gap.
@@ -57,7 +57,7 @@ not a capability gap.
 |---|-----|-------|
 | 1 | `strokePath` op | declarative `{tool: brush/eraser/blur/smudge/warp/dodge/burn/sponge/clone, params, points, source?}` run headless through the SAME stamp pipeline the editor uses — the `heal` op already proves the dual-target import pattern; closes the whole brush family (incl. clone's source offset) at once |
 | 2 | Gradient fill | agents cannot paint a positional gradient (shape layers fill solid; gradient-map is luma-driven) — `strokePath` with tool `gradient`, or a `paintGradient` op |
-| 3 | `setMask` unlink param | the op hardcodes `linked: true`; `updateLayer` replacing the mask object is the current workaround — promote to a first-class param |
+| 3 | ✅ `setMask` unlink param — **landed 2026-10-29** | `setMask` takes `maskPlacement {x, y, width, height}`; presence unlinks (writes `maskLinked: false`), invalid rects throw, v2 files bump to v3 so old readers reject loudly; tested incl. the placement-window render behaviour and batch atomicity |
 
 Everything else on the core surface is already reachable: 13 op kinds,
 arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
@@ -66,7 +66,8 @@ arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
 ### Explicitly out of this phase (these RAISE the core — next cycle's list)
 
 颜色替换 / 历史记录画笔 / 路径选择 (new algorithms); 变形文字 + font
-style / anti-alias variants (text engine); liquify mesh dialog (corner
+style / anti-alias variants (text engine); gradient-TOOL multi-stop /
+transparent presets (paint engine raise); liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.
 
 ## 2026-10-19 direction — the two hot projects' problems are our opening

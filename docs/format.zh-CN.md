@@ -62,6 +62,9 @@ scene.compo/
 
   "visible": true,                   // 缺省 true
   "opacity": 1,                      // 0..1；调整图层上 = 调整强度
+  "fillOpacity": 1,                  // 0..1；PS「填充」：只缩图层自身像素，
+                                     // 不缩图层效果——纯色填充 0 就是纯粹的
+                                     // 阴影/发光载体
   "blendMode": "screen",             // 见下；调整图层上必须是 "normal"
   "mask": {                          // 可选，两种图层都可用
     "file": "images/sun.mask.png",
@@ -82,6 +85,10 @@ scene.compo/
 **蒙版。** 灰度；**白 = 显现，黑 = 遮挡**（luma → alpha）。图像图层的蒙版是
 *链接*的：精确跟随图层变换。调整图层的蒙版拉伸至整个画布——蒙版与画布尺寸
 不一致，是 agent 不该被迫去 debug 的静默 bug。
+*解链*（附加字段，v3）：`mask.maskLinked: false` 加
+`mask.maskPlacement: {x, y, width, height}` 让蒙版保有自己的文档空间矩形——
+不再跟随图层变换（即编辑器的蒙版解链；PSD 导入也用它承载位于自身矩形的
+蒙版；`compo_apply` 的 `setMask` 接受同样的 `maskPlacement`）。
 
 **混合模式（24 种，PS 顺序）。** `normal · darken · multiply · color-burn ·
 linear-burn · lighten · screen · color-dodge · linear-dodge · overlay ·

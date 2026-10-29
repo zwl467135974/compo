@@ -2410,6 +2410,8 @@ const tlFramesEl = $('tl-frames');
 const tlDelayInput = $('tl-delay') as HTMLInputElement;
 const tlDupBtn = $('tl-dup') as HTMLButtonElement;
 const tlDelBtn = $('tl-del') as HTMLButtonElement;
+const tlLeftBtn = $('tl-left') as HTMLButtonElement;
+const tlRightBtn = $('tl-right') as HTMLButtonElement;
 const tlLoopEl = $('tl-loop');
 
 /** Which layer the strip shows: the active one when animated, else the
@@ -2458,7 +2460,7 @@ function refreshTimeline(): void {
   }
   const anim = layer.animation;
   const k = playheadOf(layer.id, anim.frames.length);
-  const sig = `${doc.activeLayerId}|${layer.id}|${anim.frames.length}|${k}|${anim.frames.map((f) => f.delayMs).join(',')}|${anim.loopCount}|${doc.pixelRev}`;
+  const sig = `${doc.activeLayerId}|${layer.id}|${anim.frames.length}|${k}|${anim.frames.map((f) => f.file).join(',')}|${anim.frames.map((f) => f.delayMs).join(',')}|${anim.loopCount}|${doc.pixelRev}`;
   if (sig === tlSig && !tlEl.hidden) return;
   tlSig = sig;
   tlEl.hidden = false;
@@ -2601,6 +2603,29 @@ tlDelBtn.addEventListener('click', () => {
   });
   setPlayhead(layer.id, Math.min(k, layer.animation.frames.length - 2));
 });
+
+/** Reorder is the one timeline edit the playhead travels WITH: the moved
+ *  frame keeps its position under the cursor (PS's frame panel). */
+function moveFrame(delta: -1 | 1): void {
+  const layer = timelineLayer();
+  if (!layer?.animation) return;
+  const anim = layer.animation;
+  const k = playheadOf(layer.id, anim.frames.length);
+  const j = k + delta;
+  if (j < 0 || j >= anim.frames.length) return;
+  doc.withUndo(delta < 0 ? '帧左移' : '帧右移', (m) => {
+    const l = m.layers.find((x) => x.id === layer.id);
+    if (!l?.animation) return;
+    const [fr] = l.animation.frames.splice(k, 1);
+    l.animation.frames.splice(j, 0, fr);
+    // imageFile mirrors frame 0 (the still view) — keep it honest when the
+    // head slot changes hands
+    if (k === 0 || j === 0) l.imageFile = l.animation.frames[0].file;
+  });
+  setPlayhead(layer.id, j);
+}
+tlLeftBtn.addEventListener('click', () => moveFrame(-1));
+tlRightBtn.addEventListener('click', () => moveFrame(1));
 
 /** PS-style 文件→打开 for images/PSD: works with no project open. Sizes an
  *  untitled project from the first file (PSD header peek / bitmap decode),

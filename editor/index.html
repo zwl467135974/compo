@@ -234,6 +234,7 @@
         </div>
         <div class="panel-blend">
           <label>不透明度 <input id="opacity-range" type="range" min="0" max="100" value="100"><span id="opacity-value">100%</span></label>
+          <label>填充 <input id="fill-range" type="range" min="0" max="100" value="100" title="填充不透明度：只缩图层自身像素，图层效果保持全强度"><span id="fill-value">100%</span></label>
           <label>混合 <select id="blend-select"></select></label>
         </div>
         <div id="layer-list"></div>
@@ -244,6 +245,8 @@
       <div id="tl-frames"></div>
       <div class="tl-tools">
         <label>延时 <input id="tl-delay" type="number" min="0.02" max="655" step="0.01" style="width:60px"> 秒</label>
+        <button id="tl-left" title="当前帧左移">◀</button>
+        <button id="tl-right" title="当前帧右移">▶</button>
         <button id="tl-dup" title="复制当前帧">复制帧</button>
         <button id="tl-del" title="删除当前帧">删帧</button>
         <span id="tl-loop"></span>

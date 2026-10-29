@@ -60,8 +60,11 @@ export class LayersPanel {
   private readonly list: HTMLElement;
   private readonly opacityRange: HTMLInputElement;
   private readonly opacityValue: HTMLElement;
+  private readonly fillRange: HTMLInputElement;
+  private readonly fillValue: HTMLElement;
   private readonly blendSelect: HTMLSelectElement;
   private opacityBefore: string | null = null;
+  private fillBefore: string | null = null;
   /** collapsed group ids — session state, PS groups fold (✗40) */
   private collapsedGroups = new Set<string>();
   /** thumbnail decodes were queued during the last rebuild */
@@ -77,6 +80,8 @@ export class LayersPanel {
     this.list = document.getElementById('layer-list')!;
     this.opacityRange = document.getElementById('opacity-range') as HTMLInputElement;
     this.opacityValue = document.getElementById('opacity-value')!;
+    this.fillRange = document.getElementById('fill-range') as HTMLInputElement;
+    this.fillValue = document.getElementById('fill-value')!;
     this.blendSelect = document.getElementById('blend-select') as HTMLSelectElement;
 
     for (const group of BLEND_GROUPS) {
@@ -100,6 +105,16 @@ export class LayersPanel {
       if (this.opacityBefore !== null) {
         this.doc.pushManifestHistory(this.opacityBefore, '调整不透明度');
         this.opacityBefore = null;
+      }
+    });
+    this.fillRange.addEventListener('pointerdown', () => {
+      this.fillBefore = this.doc.snapshot();
+    });
+    this.fillRange.addEventListener('input', () => this.applyFill());
+    this.fillRange.addEventListener('change', () => {
+      if (this.fillBefore !== null) {
+        this.doc.pushManifestHistory(this.fillBefore, '调整填充');
+        this.fillBefore = null;
       }
     });
     this.blendSelect.addEventListener('change', () => {
@@ -138,6 +153,18 @@ export class LayersPanel {
     if (!layer) return;
     layer.opacity = Number(this.opacityRange.value) / 100;
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
+    this.doc.recompose();
+  }
+
+  private applyFill(): void {
+    const layer = this.doc.activeLayer();
+    if (!layer) return;
+    // compose applies the field only below 1 — dropping it at 100% keeps
+    // manifests as clean as the PSD importer leaves them
+    const v = Number(this.fillRange.value) / 100;
+    if (v >= 1) delete layer.fillOpacity;
+    else layer.fillOpacity = v;
+    this.fillValue.textContent = `${this.fillRange.value}%`;
     this.doc.recompose();
   }
 
@@ -413,6 +440,11 @@ export class LayersPanel {
     maskBtn.classList.toggle('active', this.actions.isMaskTarget());
     this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
+    // PS: only pixel-carrying layers have a Fill value — adjustments/groups
+    // scale through plain opacity
+    this.fillRange.disabled = active?.kind !== 'image';
+    this.fillRange.value = String(Math.round((active?.fillOpacity ?? 1) * 100));
+    this.fillValue.textContent = `${this.fillRange.value}%`;
     this.blendSelect.value = active?.blendMode ?? 'normal';
     // thumbnail decodes queued during this rebuild land asynchronously —
     // refresh (debounced) while decodes are actually in flight; permanently

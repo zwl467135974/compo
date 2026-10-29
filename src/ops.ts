@@ -51,7 +51,10 @@ export type Op =
       /** with region: invert the mask (erase the region instead of keep it) */
       invert?: boolean;
       /** with region: shrink the rect by N px before snapping (halo tighten) */
-      contract?: number }
+      contract?: number;
+      /** document-space rect the mask keeps on its own. Presence UNLINKS the
+       *  mask (linked masks follow the layer transform and need no rect). */
+      maskPlacement?: { x: number; y: number; width: number; height: number } }
   | { op: 'clearMask'; id: string }
   | { op: 'cleanMatte'; id: string;
       /** recolor semi-transparent pixels from the nearest opaque pixel
@@ -407,10 +410,22 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         await regionMaskPng(resolve(root, rel), resolve(root, layer.imageFile), m.canvas, r, c, op.snap ?? false, op.invert ?? false);
         file = rel;
       }
-      layer.mask = { file: file!, enabled: op.enabled ?? true, linked: true };
+      if (op.maskPlacement) {
+        const p = op.maskPlacement;
+        if (![p.x, p.y, p.width, p.height].every((n) => typeof n === 'number' && Number.isFinite(n)) || p.width <= 0 || p.height <= 0)
+          throw new Error('setMask maskPlacement: {x, y, width, height} with width/height > 0');
+      }
+      layer.mask = {
+        file: file!,
+        enabled: op.enabled ?? true,
+        linked: true,
+        ...(op.maskPlacement ? { maskLinked: false, maskPlacement: op.maskPlacement } : {}),
+      };
       // folder masks are the v3 addition — a masked group bumps the file so
-      // v2 readers reject it loudly instead of misrendering
-      if (layer.isGroup === true && m.version < 3) m.version = 3;
+      // v2 readers reject it loudly instead of misrendering; unlink fields
+      // get the same guard (a v2 reader ignores maskLinked and stretches the
+      // mask back into the layer box)
+      if ((layer.isGroup === true || op.maskPlacement) && m.version < 3) m.version = 3;
       break;
     }
     case 'clearMask': {

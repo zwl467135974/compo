@@ -551,6 +551,92 @@ function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 
   paintBar();
   parent.append(bar);
 
+  // ---- preset row: the engine already renders any stop set, so presets are
+  // pure data — built-in ramps plus user presets in localStorage. The
+  // gradient TOOL stays 2-colour by engine design (multi-stop there would be
+  // an engine raise); presets live where multi-stop already exists. ----
+  type Stops = typeof adj.stops;
+  const BUILTIN: Array<{ name: string; stops: Stops }> = [
+    { name: '黑→白', stops: [{ pos: 0, color: [0, 0, 0] }, { pos: 1, color: [255, 255, 255] }] },
+    { name: '蓝红黄', stops: [{ pos: 0, color: [0, 0, 255] }, { pos: 0.5, color: [255, 0, 0] }, { pos: 1, color: [255, 255, 0] }] },
+    { name: '光谱', stops: [
+      { pos: 0, color: [255, 0, 0] }, { pos: 0.2, color: [255, 255, 0] }, { pos: 0.4, color: [0, 255, 0] },
+      { pos: 0.6, color: [0, 255, 255] }, { pos: 0.8, color: [0, 0, 255] }, { pos: 1, color: [255, 0, 255] },
+    ] },
+    { name: '紫→橙', stops: [{ pos: 0, color: [128, 0, 255] }, { pos: 1, color: [255, 128, 0] }] },
+    { name: '深蓝→暖阳', stops: [{ pos: 0, color: [8, 16, 64] }, { pos: 0.55, color: [255, 96, 64] }, { pos: 1, color: [255, 224, 128] }] },
+  ];
+  const PRESET_LS = 'compo.gradientPresets';
+  const loadCustom = (): { next: number; list: Array<{ name: string; stops: Stops }> } => {
+    try {
+      const v = JSON.parse(localStorage.getItem(PRESET_LS) ?? 'null');
+      if (v && Array.isArray(v.list)) return v;
+    } catch { /* corrupt store resets to empty */ }
+    return { next: 1, list: [] };
+  };
+  const presetRow = document.createElement('div');
+  presetRow.className = 'dlg-row';
+  presetRow.append(Object.assign(document.createElement('span'), { textContent: '预设' }));
+  const presetSel = document.createElement('select');
+  const saveBtn = Object.assign(document.createElement('button'), { type: 'button', textContent: '存为预设', title: '把当前色标保存为自定义预设' });
+  const delBtn = Object.assign(document.createElement('button'), { type: 'button', textContent: '删除', title: '删除选中的自定义预设' });
+  const paintPresetOptions = (): void => {
+    const custom = loadCustom();
+    presetSel.replaceChildren();
+    const ph = document.createElement('option');
+    ph.value = '';
+    ph.textContent = '选择预设…';
+    presetSel.append(ph);
+    const ogB = document.createElement('optgroup');
+    ogB.label = '内置';
+    for (const p of BUILTIN) ogB.append(Object.assign(document.createElement('option'), { value: `b:${p.name}`, textContent: p.name }));
+    presetSel.append(ogB);
+    if (custom.list.length) {
+      const ogC = document.createElement('optgroup');
+      ogC.label = '自定义';
+      for (const p of custom.list) ogC.append(Object.assign(document.createElement('option'), { value: `c:${p.name}`, textContent: p.name }));
+      presetSel.append(ogC);
+    }
+    delBtn.disabled = !presetSel.value.startsWith('c:');
+  };
+  presetSel.addEventListener('change', () => {
+    const v = presetSel.value;
+    if (!v) return;
+    const [, name] = v.split(':');
+    const found = v.startsWith('b:') ? BUILTIN.find((p) => p.name === name) : loadCustom().list.find((p) => p.name === name);
+    if (found) {
+      adj.stops = found.stops.map((s) => ({ pos: s.pos, color: [...s.color] as [number, number, number] }));
+      doc.recompose();
+      // local refresh, NOT rebuild(): rebuilding the dialog resets the
+      // select to its placeholder, and then the selected custom preset
+      // could never be deleted (delete keys off the live selection)
+      paintBar();
+      render();
+    }
+    delBtn.disabled = !v.startsWith('c:');
+  });
+  saveBtn.addEventListener('click', () => {
+    const store = loadCustom();
+    const stops = stopsSorted().map((s) => ({ pos: s.pos, color: [...s.color] as [number, number, number] }));
+    store.list.push({ name: `自定义 ${store.next}`, stops });
+    store.next += 1;
+    localStorage.setItem(PRESET_LS, JSON.stringify(store));
+    paintPresetOptions();
+    presetSel.value = `c:自定义 ${store.next - 1}`;
+    delBtn.disabled = false;
+  });
+  delBtn.addEventListener('click', () => {
+    const name = presetSel.value.slice(2);
+    if (!presetSel.value.startsWith('c:')) return;
+    const store = loadCustom();
+    store.list = store.list.filter((p) => p.name !== name);
+    localStorage.setItem(PRESET_LS, JSON.stringify(store));
+    paintPresetOptions();
+  });
+  paintPresetOptions();
+  presetRow.append(presetSel, saveBtn, delBtn);
+  parent.append(presetRow);
+
   const list = document.createElement('div');
   const render = (): void => {
     list.replaceChildren();

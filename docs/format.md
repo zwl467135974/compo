@@ -66,6 +66,9 @@ Exposure's linearization can see that difference.
 
   "visible": true,                   // default true
   "opacity": 1,                      // 0..1; on adjustment layers = adjustment strength
+  "fillOpacity": 1,                  // 0..1; PS "Fill": scales the layer's OWN pixels
+                                     // but not its layer effects — a solid at 0 is a
+                                     // pure shadow/glow carrier
   "blendMode": "screen",             // see below; "normal" on adjustment layers
   "mask": {                          // optional, both kinds
     "file": "images/sun.mask.png",
@@ -88,6 +91,11 @@ tomorrow — full resolution survives.
 Image-layer masks are *linked*: they follow the layer transform exactly.
 Adjustment-layer masks stretch to the full canvas — a mask and the canvas
 disagreeing on size is a silent bug agents shouldn't have to debug.
+*Unlinked* (additive, v3): `mask.maskLinked: false` plus
+`mask.maskPlacement: {x, y, width, height}` keeps the mask in its own
+document-space rect — it no longer follows the layer transform (the editor's
+mask-unlink, and how PSD import carries masks that live at their own rect;
+`compo_apply`'s `setMask` takes the same `maskPlacement`).
 
 **Blend modes.** `normal · darken · multiply · color-burn · linear-burn ·
 lighten · screen · color-dodge · linear-dodge · overlay · soft-light ·
