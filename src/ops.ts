@@ -425,6 +425,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       delete (patch as Partial<Layer>).imageFile; // assets change via addLayer/setMask ops, not patches
       delete (patch as Partial<Layer>).animation; // timelines change via setLayerAnimation (keeps the imageFile mirror)
       Object.assign(m.layers[i], patch);
+      // shape.subpaths is the v10 form — readers ≤9 reject loudly, so the
+      // writer bumps the moment a patch carries it
+      if ((m.layers[i].shape as { subpaths?: unknown } | undefined)?.subpaths && m.version < 10) m.version = 10;
       break;
     }
     case 'setLayerAnimation': {

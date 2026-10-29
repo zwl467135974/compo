@@ -2096,3 +2096,39 @@ bilingual docs in the same land):
 
 Out of scope (recorded, PS has it, we deliberately don't): OpenType
 feature toggles (Canvas2D boundary), smart-object-live vector filters.
+
+### V1 landed 2026-10-29 — path booleans (format v10)
+
+`src/paint/pathfill.ts` is the shared fill kernel: adaptive de Casteljau
+flattening + even-odd scanline coverage, subpaths composed at fill time by
+PS's four ops — combine = union, subtract = punch-out, intersect = keep
+overlap, exclude = xor — with the first subpath always combining
+(effective_op, so a lone "subtract" still draws). The shape rasterizer now
+renders EVERY path shape through it (`points` reads as one combine
+subpath); the PSD vector-mask importer keeps its own historical rasterizer.
+
+Format v10: `shape.subpaths` (the multi-subpath form — geometry of record
+when present) and the top-level `paths[]` (doc-px named paths, the panel's
+data — loader-validated; UI lands in V2). Writers bump on first use; the
+editor's reRaster bumps on a boolean commit and `updateLayer` bumps
+atomically with a subpaths patch (probed by test).
+
+Editor: the pen's options bar carries PS's 路径操作 select (新建图层 /
+合并形状 / 减去顶层形状 / 与形状区域相交 / 排除重叠形状); a boolean
+commit merges into the ACTIVE path layer — existing geometry rebased into
+the union ink box, the layer keeps its fill colour, PS's own workflow.
+Anchor editing went subpath-aware end to end: docAnchors/bakeAnchors carry
+a per-anchor sub index, segment hit-testing runs per subpath (boundaries
+are never phantom segments), insert/delete/convert stay inside their own
+subpath (delete drops a subpath that falls below 3 anchors), and a bake
+back to a single combine group returns to the compact `points` shorthand.
+
+Verified in-browser on a real 400×300 doc through the real commit paths:
+v5 → v10 bump on the subtract commit, ops [combine, subtract] persisted,
+ink box = union [40,40,220,190], pixels probed from the composite (A-only
+red 220,30,40,255; overlap/B-only/outside all 0,0,0,0), an anchor-move bake
+preserved both subpaths + ops, and the options-bar select drives
+paintState.penOp. Node suite: test/shape-boolean.test.ts (kernel ops,
+effective_op, rasterizer colour, loader validation incl. duplicates and
+short subpaths, the updateLayer version bump, and batch atomicity) — 228
+total green.

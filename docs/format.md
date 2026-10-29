@@ -188,11 +188,12 @@ ops/JSON. Readers without run support degrade to the spec-level style.
 `originX/Y` record where the block starts so re-editing re-rasterizes at
 the same spot.
 
-### Editable shapes (additive, any version)
+### Editable shapes (additive; `subpaths` requires version 10)
 
 An image layer may carry `shape`: `{ kind: "rect" | "roundrect" |
 "ellipse" | "line" | "path", x0, y0, x1, y1 (layer-LOCAL px), color [r,g,b],
-radius? (roundrect), smooth? (roundrect), points? (path) }`. Like text, the
+radius? (roundrect), smooth? (roundrect), points? (path), subpaths? (path, v10) }`.
+Like text, the
 pixels are a rasterization of the spec — the shape tool writes both, and
 re-editing (color / size / corner radius / corner smoothing) re-rasterizes
 through the same geometry code. `smooth: true` draws Figma-style 60% smoothed
@@ -205,6 +206,25 @@ flattening. Each anchor `{ x, y, h1?, h2? }` may carry cubic handles in the
 same space — `h2` steers toward the next anchor, `h1` arrives from the
 previous; absent = straight segment (corner). Readers that only know the
 four rect-family kinds reject a `path` shape.
+
+`subpaths` (v10) is the multi-subpath form and Photoshop's path boolean
+workflow: `[{ op, points }, …]`, each `op` one of `combine | subtract |
+intersect | exclude` — the subpath composes with the area before it at fill
+time (union / punch-out / keep-overlap / xor). **The first subpath always
+combines** (Photoshop's own rule: a lone "subtract" shape still draws). When
+`subpaths` is present it is the geometry of record (rendering and anchor
+editing both read it); `points` stays valid as the single-subpath shorthand
+older files and simple pen paths use. Writers bump the manifest to 10 the
+moment a layer carries `subpaths` (or the document carries `paths`).
+
+### Document paths (v10) — the 路径 panel
+
+An optional top-level `paths` array: `{ id, name, subpaths }` — named
+document-level paths in DOC px, independent of any layer (`subpaths` has the
+same shape/op semantics as above; `id`s unique among paths, `name` 1..80
+chars). At most 1000 entries. Paths render nothing by themselves; they are
+geometry for 载入选区 (path → selection), the pen's stroke-path and
+agent-side operations.
 
 ### Guides (additive, any version)
 
@@ -499,6 +519,14 @@ glyphs (following the warp when one is set). The editor's type tool
 carries a 变形… dialog (live preview) and U/S̶ toggles; agents patch the
 same fields through `updateLayer`. Files using these fields claim
 `version: 9`.
+
+### Version 10 — shape subpaths (path booleans) + document paths
+
+`shape.subpaths` on a `path` layer and the top-level `paths` array (the
+路径 panel's named doc-px paths) — see the two sections above for the exact
+semantics. Both are additive; files using either claim `version: 10`
+(the editor bumps on first boolean commit, and an `updateLayer` carrying
+`shape.subpaths` bumps atomically with the patch).
 
 ### Version 8 — layer lock
 

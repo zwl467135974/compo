@@ -97,6 +97,7 @@ const paintState: PaintState = {
   gradientType: 'linear',
   gradientReverse: false,
   wandSampleAll: false,
+  penOp: 'new',
 };
 
 const doc = new DocumentModel(backend, () => renderChrome());
@@ -480,6 +481,7 @@ function setToolUI(tool: string): void {
   }
   ($('opt-selmode') as HTMLElement | null)!.hidden = !(tool === 'marquee' || tool === 'ellipse-marquee' || tool === 'wand' || tool === 'lasso' || tool === 'poly-lasso');
   ($('opt-shape') as HTMLElement).hidden = !tool.startsWith('shape-');
+  ($('opt-pen') as HTMLElement | null)!.hidden = tool !== 'pen';
   ($('opt-line-opts') as HTMLElement | null)!.hidden = tool !== 'shape-line';
   ($('opt-text') as HTMLElement).hidden = tool !== 'type';
   ($('opt-move') as HTMLElement | null)!.hidden = !(tool === 'move' || tool === 'transform');
@@ -4910,6 +4912,12 @@ async function boot(): Promise<void> {
   lineWIn.addEventListener('input', () => { paintState.lineW = Math.max(1, Math.min(5000, Number(lineWIn.value) || 2)); });
   lineStyleSel.addEventListener('change', () => { paintState.lineStyle = lineStyleSel.value as 'solid' | 'dashed' | 'dotted'; });
   lineCapSel.addEventListener('change', () => { paintState.lineCap = lineCapSel.value as 'butt' | 'round' | 'square'; });
+
+  // pen path operation (PS 路径操作 / 合并形状)
+  const penOpSel = $('opt-pen-op') as HTMLSelectElement;
+  penOpSel.addEventListener('change', () => {
+    paintState.penOp = penOpSel.value as typeof paintState.penOp;
+  });
 
   // crop ratios: 自由/画布/预设/自定义(w:h)
   const cropSel = $('opt-crop-ratio') as HTMLSelectElement;

@@ -10,7 +10,7 @@
  * op surface already reaches the same geometry (updateLayer patches
  * shape.points; the manifest is the API).
  */
-import { flattenPathAnchors, type PathAnchor } from './shape.js';
+import { flattenPathAnchors, shapeSubpaths, hitSubpathSegment, type PathAnchor } from './shape.js';
 import type { Layer } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { PaintTools } from './tools2d.js';
@@ -35,30 +35,36 @@ export class PathSelectTool {
     private readonly engine: PaintTools,
   ) {}
 
-  /** all path layers' flattened outlines, for hit-testing and picking */
+  /** all path layers' flattened outlines (per subpath), for hit-testing and
+   *  picking */
   private pathLayers(): Array<{ layer: Layer; flat: Array<{ x: number; y: number }> }> {
     const out: Array<{ layer: Layer; flat: Array<{ x: number; y: number }> }> = [];
     for (const l of [...this.doc.layers].reverse()) {
-      if (l.isGroup || l.kind !== 'image' || l.shape?.kind !== 'path' || !l.shape.points?.length) continue;
-      out.push({ layer: l, flat: flattenPathAnchors(this.anchorsOf(l)) });
+      if (l.isGroup || l.kind !== 'image' || l.shape?.kind !== 'path' || !(l.shape.points?.length || l.shape.subpaths?.length)) continue;
+      out.push({ layer: l, flat: shapeSubpaths(l.shape).flatMap((s) => flattenPathAnchors(this.mapToDoc(l, s.points))) });
     }
     return out;
   }
 
-  /** one layer's anchors in DOC space (docAnchors' math for any layer) */
-  private anchorsOf(l: Layer): PathAnchor[] {
+  /** one layer's local anchors mapped to DOC space */
+  private mapToDoc(l: Layer, points: PathAnchor[]): PathAnchor[] {
     const shape = l.shape!;
     const t = l.transform!;
     const tw = t.width ?? shape.x1;
     const th = t.height ?? shape.y1;
     const sx = tw / (shape.x1 || tw);
     const sy = th / (shape.y1 || th);
-    return shape.points!.map((a) => ({
+    return points.map((a) => ({
       x: (t.x ?? 0) + a.x * sx,
       y: (t.y ?? 0) + a.y * sy,
       ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
       ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
     }));
+  }
+
+  /** one layer's anchors in DOC space (docAnchors' math for any layer) */
+  private anchorsOf(l: Layer): PathAnchor[] {
+    return shapeSubpaths(l.shape!).flatMap((s) => this.mapToDoc(l, s.points));
   }
 
   private hitAnchor(anchors: PathAnchor[], p: { x: number; y: number }): number {
@@ -78,29 +84,13 @@ export class PathSelectTool {
     return null;
   }
 
-  /** segment index whose flattened outline is within 6 px of p */
-  private hitSegment(anchors: PathAnchor[], p: { x: number; y: number }): number {
-    const flat = flattenPathAnchors(anchors);
-    for (let i = 1; i < flat.length; i++) {
-      const a = flat[i - 1];
-      const b = flat[i];
-      const vx = b.x - a.x;
-      const vy = b.y - a.y;
-      const l2 = vx * vx + vy * vy || 1;
-      const tt = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
-      if (Math.hypot(p.x - a.x - vx * tt, p.y - a.y - vy * tt) <= 6) {
-        // flat index → original segment (the pen's walk)
-        let seg = 0;
-        let remaining = i - 1;
-        while (seg < anchors.length - 1 && remaining > 0) {
-          const straight = !anchors[seg].h2 && !anchors[seg + 1].h1;
-          remaining -= straight ? 1 : 4;
-          if (remaining > 0) seg++;
-        }
-        return seg;
-      }
-    }
-    return -1;
+  /** the two anchor indices of the segment whose flattened outline is within
+   *  6 px of p (the pair never spans two subpaths) */
+  private hitSegment(anchors: PathAnchor[], subs: number[], p: { x: number; y: number }): [number, number] | null {
+    const hit = hitSubpathSegment(anchors, subs, p);
+    if (!hit) return null;
+    const subLen = subs.filter((s) => s === subs[hit.base]).length;
+    return [hit.base + hit.seg, hit.seg + 1 < subLen ? hit.base + hit.seg + 1 : hit.base];
   }
 
   pointerDown(p: { x: number; y: number }, alt: boolean, shift: boolean): boolean {
@@ -129,7 +119,7 @@ export class PathSelectTool {
     // direct mode
     const got = this.engine.docAnchors();
     if (!got) return false;
-    const { layer, anchors } = got;
+    const { layer, anchors, subs } = got;
     const before = this.doc.snapshot();
     const handle = this.hitHandle(anchors, p);
     if (handle) {
@@ -139,7 +129,7 @@ export class PathSelectTool {
     const ai = this.hitAnchor(anchors, p);
     if (ai >= 0) {
       if (alt) {
-        this.convertPoint(layer.id, anchors, ai, before);
+        this.convertPoint(layer.id, anchors, subs, ai, before);
         return true;
       }
       if (shift) {
@@ -158,17 +148,17 @@ export class PathSelectTool {
       };
       return true;
     }
-    const seg = this.hitSegment(anchors, p);
-    if (seg >= 0 && !shift) {
+    const seg = this.hitSegment(anchors, subs, p);
+    if (seg && !shift) {
       // dragging a segment moves its two bounding anchors (PS reshapes
       // the curve by dragging it; moving both ends is the v1 approximation)
       this.selected.clear();
-      this.selected.add(seg);
-      this.selected.add(seg + 1);
+      this.selected.add(seg[0]);
+      this.selected.add(seg[1]);
       this.drag = {
         kind: 'anchor-move', layerId: layer.id, startDoc: p, before,
         orig: anchors.map((a) => ({ ...a, ...(a.h1 ? { h1: { ...a.h1 } } : {}), ...(a.h2 ? { h2: { ...a.h2 } } : {}) })),
-        idxs: [seg, seg + 1],
+        idxs: [seg[0], seg[1]],
       };
       return true;
     }
@@ -206,6 +196,7 @@ export class PathSelectTool {
               ...(a.h2 ? { h2: { x: a.h2.x + dx, y: a.h2.y + dy } } : {}),
             }
           : a)),
+        got.subs,
       );
     } else {
       // symmetric handle pull (the pen's live math, anchor fixed)
@@ -245,17 +236,18 @@ export class PathSelectTool {
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && d.kind !== 'handle') return; // a click, not a drag
     const got = this.engine.docAnchors();
     if (!got || got.layer.id !== d.layerId) return;
-    await this.engine.bakeAnchors(d.layerId, got.anchors, d.kind === 'path-move' ? '移动路径' : d.kind === 'anchor-move' ? '移动锚点' : '拖动手柄', d.before);
+    await this.engine.bakeAnchors(d.layerId, got.anchors, d.kind === 'path-move' ? '移动路径' : d.kind === 'anchor-move' ? '移动锚点' : '拖动手柄', d.before, got.subs);
   }
 
   /** Alt+click: smooth ↔ corner (corner = strip handles; smooth = symmetric
-   *  handles along the neighbours' tangent, a third of the way out) */
-  private convertPoint(layerId: string, anchors: PathAnchor[], idx: number, before: string): void {
+   *  handles along the neighbours' tangent, a third of the way out — the
+   *  neighbours are the anchor's own subpath's, wrapping inside it) */
+  private convertPoint(layerId: string, anchors: PathAnchor[], subs: number[], idx: number, before: string): void {
     const a = anchors[idx];
-    const n = anchors.length;
-    // closed paths wrap — the last anchor's next is the first
-    const prev = anchors[(idx - 1 + n) % n];
-    const next = anchors[(idx + 1) % n];
+    const same = anchors.map((_, k) => k).filter((k) => subs[k] === subs[idx]);
+    const pos = same.indexOf(idx);
+    const prev = anchors[same[(pos - 1 + same.length) % same.length]];
+    const next = anchors[same[(pos + 1) % same.length]];
     let out = anchors;
     if (a.h1 || a.h2) {
       out = anchors.map((q, i) => (i === idx ? { x: q.x, y: q.y } : q));
@@ -267,39 +259,62 @@ export class PathSelectTool {
         ? { x: q.x, y: q.y, h1: { x: q.x - nx * len, y: q.y - ny * len }, h2: { x: q.x + nx * len, y: q.y + ny * len } }
         : q));
     }
-    void this.engine.bakeAnchors(layerId, out, '转换锚点', before);
+    void this.engine.bakeAnchors(layerId, out, '转换锚点', before, subs);
   }
 
-  /** Delete: remove the selected anchors (a path keeps ≥ 3, like the pen) */
+  /** Delete: remove the selected anchors (a lone path keeps ≥ 3 like the pen;
+   *  with subpaths, a subpath falling below 3 drops whole — bakeAnchors'
+   *  rule) */
   async deleteSelected(): Promise<boolean> {
     if (this.mode !== 'direct' || !this.selected.size) return false;
     const got = this.engine.docAnchors();
     if (!got) return false;
-    if (got.anchors.length - this.selected.size < 3) return false;
+    const lone = new Set(got.subs).size <= 1;
+    if (lone && got.anchors.length - this.selected.size < 3) return false;
+    const keepIdx = got.anchors.map((_, i) => i).filter((i) => !this.selected.has(i));
+    if (!lone) {
+      // every subpath would vanish → refuse (a shape layer needs ink)
+      const left = new Set(keepIdx.map((i) => got.subs[i]));
+      const perSub = new Map<number, number>();
+      keepIdx.forEach((i) => perSub.set(got.subs[i], (perSub.get(got.subs[i]) ?? 0) + 1));
+      const survivors = [...left].filter((s) => (perSub.get(s) ?? 0) >= 3);
+      if (survivors.length === 0) return false;
+    }
     const before = this.doc.snapshot();
-    const next = got.anchors.filter((_: PathAnchor, i: number) => !this.selected.has(i));
+    const next = keepIdx.map((i) => got.anchors[i]);
+    const nextS = keepIdx.map((i) => got.subs[i]);
     this.selected.clear();
-    await this.engine.bakeAnchors(got.layer.id, next, '删除锚点', before);
+    await this.engine.bakeAnchors(got.layer.id, next, '删除锚点', before, nextS);
     return true;
   }
 
-  /** live geometry write into the layer's local points (applyAnchorEdit's
-   *  mapping), then recompose */
-  private setAnchors(layerId: string, docAnchors: PathAnchor[]): void {
+  /** live geometry write into the layer's local anchors (applyAnchorEdit's
+   *  mapping), then recompose — subpath layers regroup into their subpaths */
+  private setAnchors(layerId: string, docAnchors: PathAnchor[], subs?: number[]): void {
     const l = this.doc.layers.find((x) => x.id === layerId);
     const shape = l?.shape;
     const t = l?.transform;
-    if (!l || shape?.kind !== 'path' || !shape.points || !t) return;
+    if (!l || shape?.kind !== 'path' || !t || !(shape.points?.length || shape.subpaths?.length)) return;
     const tw = t.width ?? 1;
     const th = t.height ?? 1;
     const sx = (shape.x1 || tw) / tw;
     const sy = (shape.y1 || th) / th;
-    shape.points = docAnchors.map((a) => ({
+    const toLocal = (a: PathAnchor): PathAnchor => ({
       x: (a.x - (t.x ?? 0)) * sx,
       y: (a.y - (t.y ?? 0)) * sy,
       ...(a.h1 ? { h1: { x: (a.h1.x - (t.x ?? 0)) * sx, y: (a.h1.y - (t.y ?? 0)) * sy } } : {}),
       ...(a.h2 ? { h2: { x: (a.h2.x - (t.x ?? 0)) * sx, y: (a.h2.y - (t.y ?? 0)) * sy } } : {}),
-    }));
+    });
+    if (subs && subs.length === docAnchors.length && shape.subpaths && Math.max(...subs) > 0) {
+      shape.subpaths = shape.subpaths.map((s, i) => ({
+        op: s.op,
+        points: docAnchors.filter((_, k) => subs[k] === i).map(toLocal),
+      }));
+    } else if (shape.subpaths && shape.subpaths.length === 1) {
+      shape.subpaths[0].points = docAnchors.map(toLocal);
+    } else {
+      shape.points = docAnchors.map(toLocal);
+    }
     this.doc.notify();
   }
 }

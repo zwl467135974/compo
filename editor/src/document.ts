@@ -9,7 +9,7 @@
 import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import type { Layer, Manifest } from '../../src/types.js';
+import type { Layer, LayerShape, Manifest } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -229,37 +229,54 @@ export class DocumentModel {
    * endpoints there). `before` overrides the undo snapshot — callers that
    * mutate the shape BEFORE calling (anchor edits) must pass the pre-edit
    * snapshot or undo would restore the already-mutated state. */
-  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string }): Promise<void> {
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string; replace?: LayerShape; origin?: { x: number; y: number } }): Promise<void> {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer?.shape || !this.dir) return;
     const prev = layer.shape;
     const w = Math.max(1, Math.round(opts.w));
     const h = Math.max(1, Math.round(opts.h));
-    // vertices/segment live in the old raster's local space — rescale into
-    // the new box so the geometry follows the size change
-    const sx = w / (opts.fromW ?? (prev.x1 || 1));
-    const sy = h / (opts.fromH ?? (prev.y1 || 1));
-    const shape: typeof prev = {
-      ...prev, x1: w, y1: h,
-      ...(opts.color ? { color: opts.color } : {}),
-      ...(opts.radius !== undefined ? { radius: opts.radius } : {}),
-      ...(opts.smooth !== undefined ? { smooth: opts.smooth } : {}),
-      // the stroke width lives in local px — scale it with the box, or a
-      // widened line would re-render at the OLD width
-      ...(prev.lineWidth !== undefined ? { lineWidth: Math.max(1, prev.lineWidth * (w / (opts.fromW ?? (prev.x1 || w)))) } : {}),
-      ...(opts.lineWidth !== undefined ? { lineWidth: opts.lineWidth } : {}),
-      ...(opts.lineStyle !== undefined ? { lineStyle: opts.lineStyle } : {}),
-      ...(opts.lineCap !== undefined ? { lineCap: opts.lineCap } : {}),
-    };
-    if (shape.kind === 'path' && shape.points) {
-      shape.points = shape.points.map((p) => ({
-        x: p.x * sx, y: p.y * sy,
-        ...(p.h1 ? { h1: { x: p.h1.x * sx, y: p.h1.y * sy } } : {}),
-        ...(p.h2 ? { h2: { x: p.h2.x * sx, y: p.h2.y * sy } } : {}),
-      }));
-    }
-    if (shape.kind === 'line') {
-      shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
+    // a wholesale geometry swap (the pen's boolean merge) arrives already in
+    // the new local frame — no rescale, just the raster + box move
+    let shape: typeof prev;
+    if (opts.replace) {
+      shape = { ...opts.replace };
+    } else {
+      // vertices/segment live in the old raster's local space — rescale into
+      // the new box so the geometry follows the size change
+      const sx = w / (opts.fromW ?? (prev.x1 || 1));
+      const sy = h / (opts.fromH ?? (prev.y1 || 1));
+      shape = {
+        ...prev, x1: w, y1: h,
+        ...(opts.color ? { color: opts.color } : {}),
+        ...(opts.radius !== undefined ? { radius: opts.radius } : {}),
+        ...(opts.smooth !== undefined ? { smooth: opts.smooth } : {}),
+        // the stroke width lives in local px — scale it with the box, or a
+        // widened line would re-render at the OLD width
+        ...(prev.lineWidth !== undefined ? { lineWidth: Math.max(1, prev.lineWidth * (w / (opts.fromW ?? (prev.x1 || w)))) } : {}),
+        ...(opts.lineWidth !== undefined ? { lineWidth: opts.lineWidth } : {}),
+        ...(opts.lineStyle !== undefined ? { lineStyle: opts.lineStyle } : {}),
+        ...(opts.lineCap !== undefined ? { lineCap: opts.lineCap } : {}),
+      };
+      if (shape.kind === 'path' && shape.points) {
+        shape.points = shape.points.map((p) => ({
+          x: p.x * sx, y: p.y * sy,
+          ...(p.h1 ? { h1: { x: p.h1.x * sx, y: p.h1.y * sy } } : {}),
+          ...(p.h2 ? { h2: { x: p.h2.x * sx, y: p.h2.y * sy } } : {}),
+        }));
+      }
+      if (shape.kind === 'path' && shape.subpaths) {
+        shape.subpaths = shape.subpaths.map((s) => ({
+          op: s.op,
+          points: s.points.map((p) => ({
+            x: p.x * sx, y: p.y * sy,
+            ...(p.h1 ? { h1: { x: p.h1.x * sx, y: p.h1.y * sy } } : {}),
+            ...(p.h2 ? { h2: { x: p.h2.x * sx, y: p.h2.y * sy } } : {}),
+          })),
+        }));
+      }
+      if (shape.kind === 'line') {
+        shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
+      }
     }
     const cv = document.createElement('canvas');
     cv.width = w;
@@ -280,6 +297,9 @@ export class DocumentModel {
       target.imageFile = rel;
       target.shape = shape;
       if (target.transform) target.transform = { ...target.transform, width: w, height: h };
+      if (opts.origin && target.transform) target.transform = { ...target.transform, x: opts.origin.x, y: opts.origin.y };
+      // subpaths are the v10 form — first use bumps the file (readers ≤9 reject loudly)
+      if (shape.subpaths && (this.manifest!.version as number) < 10) this.manifest!.version = 10;
     };
     apply();
     this.pushManifestHistory(before, opts.label ?? '编辑形状');

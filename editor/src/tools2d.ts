@@ -9,9 +9,9 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
-import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, type PathAnchor } from './shape.js';
+import { rasterizeShapePixels, flattenPathAnchors, splitSegmentAt, shapeSubpaths, flatShapeAnchors, hitSubpathSegment, type PathAnchor } from './shape.js';
 import { evalRamp } from '../../src/paint/ramp.js';
-import type { Layer, LayerShape } from '../../src/types.js';
+import type { Layer, LayerShape, ShapeSubpath } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
@@ -46,6 +46,9 @@ export interface PaintState {
   gradientReverse: boolean;
   /** wand sampling: false = active layer (PS default), true = composite */
   wandSampleAll: boolean;
+  /** pen path operation (options bar): 'new' commits its own shape layer;
+   *  the four PS booleans merge into the ACTIVE path layer */
+  penOp: 'new' | 'combine' | 'subtract' | 'intersect' | 'exclude';
 }
 
 interface ActiveStroke {
@@ -865,6 +868,17 @@ export class PaintTools {
     this.penPoints = [];
     this.penDragIdx = null;
     if (!m || pts.length < 3) { this.doc.notify(); return; }
+    const op = this.state.penOp;
+    // PS booleans: with a path layer active, the new subpath merges into it
+    if (op !== 'new') {
+      const active = this.doc.layers.find((x) => x.id === this.doc.activeLayerId);
+      if (active?.shape?.kind === 'path' && (active.shape.points?.length || active.shape.subpaths?.length) && active.transform) {
+        this.penMergeSubpath(active, pts, op);
+        return;
+      }
+      // no path layer to merge into — status hint, then a plain new shape
+      this.doc.onStatusHint?.('没有活动的路径图层，已新建形状');
+    }
     const bx0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.x))));
     const by0 = Math.max(0, Math.floor(Math.min(...pts.map((p) => p.y))));
     const bx1 = Math.min(m.canvas.width, Math.ceil(Math.max(...pts.map((p) => p.x))));
@@ -884,6 +898,48 @@ export class PaintTools {
     void this.pushShapeLayer(shape, bx0, by0, w, h, '钢笔形状');
   }
 
+  /** boolean commit: append the new pen path to the active layer's shape as a
+   *  subpath with `op`, growing the ink box to the union (existing geometry
+   *  rebased; PS keeps the layer's fill colour) */
+  private penMergeSubpath(layer: Layer, pts: PathAnchor[], op: Exclude<PaintState['penOp'], 'new'>): void {
+    const shape = layer.shape!;
+    const t = layer.transform!;
+    const tw = t.width ?? shape.x1;
+    const th = t.height ?? shape.y1;
+    const sx = tw / (shape.x1 || tw);
+    const sy = th / (shape.y1 || th);
+    // existing subpaths → DOC space
+    const oldSubs = shapeSubpaths(shape).map((s) => ({
+      op: s.op,
+      points: s.points.map((a) => ({
+        x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
+        ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
+        ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
+      })),
+    }));
+    const all = [...oldSubs, { op, points: pts }];
+    const every = all.flatMap((s) => s.points);
+    const nx = Math.floor(Math.min(...every.map((q) => q.x)));
+    const ny = Math.floor(Math.min(...every.map((q) => q.y)));
+    const nw = Math.max(1, Math.ceil(Math.max(...every.map((q) => q.x))) - nx);
+    const nh = Math.max(1, Math.ceil(Math.max(...every.map((q) => q.y))) - ny);
+    const rebase = (a: PathAnchor): PathAnchor => ({
+      x: a.x - nx, y: a.y - ny,
+      ...(a.h1 ? { h1: { x: a.h1.x - nx, y: a.h1.y - ny } } : {}),
+      ...(a.h2 ? { h2: { x: a.h2.x - nx, y: a.h2.y - ny } } : {}),
+    });
+    const next: LayerShape = {
+      ...shape,
+      kind: 'path', x0: 0, y0: 0, x1: nw, y1: nh,
+      points: undefined,
+      subpaths: all.map((s) => ({ op: s.op, points: s.points.map(rebase) })),
+    };
+    void this.doc.reRasterShapeLayer(layer.id, {
+      w: nw, h: nh, replace: next, origin: { x: nx, y: ny },
+      label: op === 'combine' ? '合并形状' : op === 'subtract' ? '减去形状' : op === 'intersect' ? '相交形状' : '排除重叠',
+    });
+  }
+
   penCancel(): void {
     if (!this.penPoints.length) return;
     this.penPoints = [];
@@ -895,26 +951,29 @@ export class PaintTools {
 
   private pathLayer(): Layer | null {
     const l = this.doc.layers.find((x) => x.id === this.doc.activeLayerId);
-    return l?.shape?.kind === 'path' && l.shape.points?.length && l.transform ? l : null;
+    return l?.shape?.kind === 'path' && (l.shape.points?.length || l.shape.subpaths?.length) && l.transform ? l : null;
   }
 
-  /** active path's anchors in DOC space (handles too) */
-  docAnchors(): { layer: Layer; anchors: PathAnchor[] } | null {
+  /** active path's anchors in DOC space (handles too), plus each anchor's
+   *  subpath index — booleans live in the same flat view */
+  docAnchors(): { layer: Layer; anchors: PathAnchor[]; subs: number[] } | null {
     const l = this.pathLayer();
     const shape = l?.shape;
     const t = l?.transform;
-    if (!l || shape?.kind !== 'path' || !shape.points || !t) return null;
+    if (!l || shape?.kind !== 'path' || !t) return null;
     const tw = t.width ?? shape.x1;
     const th = t.height ?? shape.y1;
     const sx = tw / (shape.x1 || tw);
     const sy = th / (shape.y1 || th);
+    const { points, subs } = flatShapeAnchors(shape);
     return {
       layer: l,
-      anchors: shape.points.map((a) => ({
+      anchors: points.map((a) => ({
         x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
         ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
         ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
       })),
+      subs,
     };
   }
 
@@ -935,46 +994,69 @@ export class PaintTools {
         }
       }
     }
-    // 2) anchors: drag to move, Alt+click to delete
+    // 2) anchors: drag to move, Alt+click to delete (deleting a subpath's
+    //    last removable anchor drops that whole subpath when others remain)
     for (let i = 0; i < anchors.length; i++) {
       if (Math.hypot(p.x - anchors[i].x, p.y - anchors[i].y) <= 8) {
-        if (alt && anchors.length > 3) {
-          const next = anchors.filter((_, k) => k !== i);
-          void this.bakeAnchors(layer.id, next, '删除锚点', before);
-          return true;
+        if (alt) {
+          const subs = got.subs;
+          const lone = new Set(subs).size <= 1;
+          const inSub = subs.filter((s) => s === subs[i]).length;
+          if (lone && anchors.length > 3) {
+            void this.bakeAnchors(layer.id, anchors.filter((_, k) => k !== i), '删除锚点', before);
+            return true;
+          }
+          if (!lone && (inSub > 3 || subs.length - inSub >= 3)) {
+            const dropSub = inSub <= 3;
+            const nextA: PathAnchor[] = [];
+            const nextS: number[] = [];
+            anchors.forEach((a, k) => {
+              const same = subs[k] === subs[i];
+              if (k === i || (dropSub && same)) return;
+              nextA.push(a);
+              nextS.push(subs[k]);
+            });
+            void this.bakeAnchors(layer.id, nextA, dropSub ? '删除子路径' : '删除锚点', before, nextS);
+            return true;
+          }
         }
         this.anchorEdit = { layerId: layer.id, kind: 'anchor', idx: i, snapshot: before };
         return true;
       }
     }
-    // 3) segment hit: insert an anchor there (de Casteljau split on curves)
-    const flat = flattenPathAnchors(anchors);
-    for (let i = 1; i < flat.length; i++) {
-      const a = flat[i - 1];
-      const b = flat[i];
-      const vx = b.x - a.x, vy = b.y - a.y;
-      const l2 = vx * vx + vy * vy || 1;
-      const tt = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
-      if (Math.hypot(p.x - a.x - vx * tt, p.y - a.y - vy * tt) <= 6) {
-        // flat index i-1 → original segment index: count originals passed
-        let seg = 0;
-        let remaining = i - 1;
-        while (seg < anchors.length - 1 && remaining > 0) {
-          const straight = !anchors[seg].h2 && !anchors[seg + 1].h1;
-          remaining -= straight ? 1 : 4;
-          if (remaining > 0) seg++;
-        }
-        const split = splitSegmentAt(anchors, seg, 0.5);
-        if (split) {
-          void this.bakeAnchors(layer.id, split.anchors, '插入锚点', before);
+    // 3) segment hit: insert an anchor there (de Casteljau split on curves) —
+    //    hit-tested per subpath, so boundaries are never phantom segments
+    const hit = hitSubpathSegment(anchors, got.subs, p);
+    if (hit) {
+      const { seg, base } = hit;
+      const sIdx = got.subs[base];
+      const subAnchors = anchors.filter((_, k) => got.subs[k] === sIdx);
+      const split = splitSegmentAt(subAnchors, seg, 0.5);
+      const nextSub = split ? split.anchors : (() => {
+        const a = subAnchors[seg];
+        const b = subAnchors[(seg + 1) % subAnchors.length];
+        const vx = b.x - a.x, vy = b.y - a.y;
+        const l2 = vx * vx + vy * vy || 1;
+        const tt = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
+        const out = [...subAnchors];
+        out.splice(seg + 1, 0, { x: a.x + vx * tt, y: a.y + vy * tt });
+        return out;
+      })();
+      const order: number[] = [];
+      got.subs.forEach((s) => { if (!order.includes(s)) order.push(s); });
+      const nextA: PathAnchor[] = [];
+      const nextS: number[] = [];
+      for (const s of order) {
+        if (s === sIdx) {
+          nextSub.forEach((a) => { nextA.push(a); nextS.push(s); });
         } else {
-          const hit = { x: a.x + vx * tt, y: a.y + vy * tt };
-          const next = [...anchors];
-          next.splice(seg + 1, 0, { x: hit.x, y: hit.y });
-          void this.bakeAnchors(layer.id, next, '插入锚点', before);
+          anchors.forEach((a, k) => {
+            if (got.subs[k] === s) { nextA.push(a); nextS.push(s); }
+          });
         }
-        return true;
       }
+      void this.bakeAnchors(layer.id, nextA, '插入锚点', before, nextS);
+      return true;
     }
     return false;
   }
@@ -992,7 +1074,9 @@ export class PaintTools {
     const toLocal = (q: { x: number; y: number }): { x: number; y: number } =>
       ({ x: (q.x - (t.x ?? 0)) * sx, y: (q.y - (t.y ?? 0)) * sy });
     const edit = this.anchorEdit;
-    const pts = layer.shape!.points!;
+    // the mutate target is the normalized flat LOCAL anchor list — with
+    // subpaths that is the concatenation, index-aligned with `anchors`
+    const pts = flatShapeAnchors(layer.shape!).points;
     if (edit.kind === 'anchor') {
       const a = anchors[edit.idx];
       if (!a) return;
@@ -1025,8 +1109,11 @@ export class PaintTools {
   }
 
   /** re-raster the layer from edited doc-space anchors (rebased to a fresh
-   *  ink box — moved anchors may have left the old one) */
-  async bakeAnchors(layerId: string, docAnchors: PathAnchor[], label: string, before?: string): Promise<void> {
+   *  ink box — moved anchors may have left the old one). `subs` (per-anchor
+   *  subpath index) switches the write into the multi-subpath form; groups
+   *  dropped below 3 anchors disappear, and a single group stays in the
+   *  compact `points` shorthand. */
+  async bakeAnchors(layerId: string, docAnchors: PathAnchor[], label: string, before?: string, subs?: number[]): Promise<void> {
     const l = this.doc.layers.find((x) => x.id === layerId);
     const m = this.doc.manifest;
     if (!l?.shape || l.shape.kind !== 'path' || !m) return;
@@ -1037,18 +1124,48 @@ export class PaintTools {
     const by1 = Math.min(m.canvas.height, Math.ceil(Math.max(...flat.map((q) => q.y))));
     const w = Math.max(1, bx1 - bx0);
     const h = Math.max(1, by1 - by0);
+    const rebase = (a: PathAnchor): PathAnchor => ({
+      x: a.x - bx0, y: a.y - by0,
+      ...(a.h1 ? { h1: { x: a.h1.x - bx0, y: a.h1.y - by0 } } : {}),
+      ...(a.h2 ? { h2: { x: a.h2.x - bx0, y: a.h2.y - by0 } } : {}),
+    });
+    // group by subpath (when given); keep ops from the layer's existing subs
+    const prevOps = new Map<number, 'combine' | 'subtract' | 'intersect' | 'exclude'>();
+    if (subs) {
+      shapeSubpaths(l.shape).forEach((s, i) => prevOps.set(i, s.op));
+    }
+    const groups = new Map<number, PathAnchor[]>();
+    if (subs && subs.length === docAnchors.length) {
+      docAnchors.forEach((a, i) => {
+        const g = groups.get(subs[i]) ?? [];
+        g.push(a);
+        groups.set(subs[i], g);
+      });
+    } else {
+      groups.set(0, docAnchors);
+    }
+    const kept: Array<{ op: 'combine' | 'subtract' | 'intersect' | 'exclude'; points: PathAnchor[] }> = [];
+    for (const [k, g] of [...groups.entries()].sort((a, b) => a[0] - b[0])) {
+      if (g.length < 3) continue;
+      kept.push({ op: prevOps.get(k) ?? 'combine', points: g.map(rebase) });
+    }
+    if (!kept.length) return;
     // write the rebased anchors + box straight into the layer, then run the
     // shared immutable re-raster at 1:1 scale (it snapshots AFTER the mutate
     // — the whole edit is one undo step)
-    l.shape = {
-      ...l.shape,
-      x1: w, y1: h,
-      points: docAnchors.map((a) => ({
-        x: a.x - bx0, y: a.y - by0,
-        ...(a.h1 ? { h1: { x: a.h1.x - bx0, y: a.h1.y - by0 } } : {}),
-        ...(a.h2 ? { h2: { x: a.h2.x - bx0, y: a.h2.y - by0 } } : {}),
-      })),
-    };
+    l.shape = kept.length === 1 && kept[0].op === 'combine'
+      ? {
+        ...l.shape,
+        x1: w, y1: h,
+        points: kept[0].points,
+        subpaths: undefined,
+      }
+      : {
+        ...l.shape,
+        x1: w, y1: h,
+        points: undefined,
+        subpaths: kept,
+      };
     const t = l.transform;
     if (t) {
       t.x = bx0;
@@ -1063,18 +1180,19 @@ export class PaintTools {
    *  left the old ink box) through the doc-space bake */
   private async commitAnchorEdit(layerId: string, before: string): Promise<void> {
     const l = this.doc.layers.find((x) => x.id === layerId);
-    if (!l?.shape || l.shape.kind !== 'path' || !l.shape.points || !l.transform) return;
+    if (!l?.shape || l.shape.kind !== 'path' || !(l.shape.points?.length || l.shape.subpaths?.length) || !l.transform) return;
     const t = l.transform;
     const tw = t.width ?? l.shape.x1;
     const th = t.height ?? l.shape.y1;
     const sx = tw / (l.shape.x1 || tw);
     const sy = th / (l.shape.y1 || th);
-    const docA = l.shape.points.map((a) => ({
+    const { points, subs } = flatShapeAnchors(l.shape);
+    const docA = points.map((a) => ({
       x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
       ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
       ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
     }));
-    await this.bakeAnchors(layerId, docA, '移动锚点', before);
+    await this.bakeAnchors(layerId, docA, '移动锚点', before, subs);
   }
 
   /** anchors of the active path layer, for the viewport overlay (pen tool) */

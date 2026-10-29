@@ -477,8 +477,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9) {
-    issues.push(`version must be 1..9 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10) {
+    issues.push(`version must be 1..10 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -795,11 +795,32 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
               const h = p[key] as Record<string, unknown> | undefined;
               return h !== undefined && (typeof h !== 'object' || h === null || !Number.isFinite(h.x) || !Number.isFinite(h.y));
             };
-            if (!Array.isArray(pts) || pts.length < 3 || pts.some((p) => {
-              const q = p as Record<string, unknown>;
-              return badPt(q) || badHandle(q, 'h1') || badHandle(q, 'h2');
-            })) {
+            const badAnchors = (arr: unknown): boolean => !Array.isArray(arr) || arr.length < 3 || (arr as Array<Record<string, unknown>>).some((q) => {
+              return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y) || badHandle(q, 'h1') || badHandle(q, 'h2');
+            });
+            // subpaths (v10) is the geometry of record; `points` is the
+            // single-subpath shorthand and only REQUIRED without subpaths
+            if (badAnchors(pts) && pts !== undefined) {
               issues.push(`${label}: shape.points must be >= 3 anchors with finite {x,y} and optional finite handles`);
+            }
+            if (pts === undefined && s.subpaths === undefined) {
+              issues.push(`${label}: shape.points must be >= 3 anchors with finite {x,y} and optional finite handles`);
+            }
+            const subs = s.subpaths;
+            if (subs !== undefined) {
+              if (!Array.isArray(subs) || subs.length === 0) {
+                issues.push(`${label}: shape.subpaths must be a non-empty array when present`);
+              } else {
+                subs.forEach((sb, k) => {
+                  const sub = sb as Record<string, unknown>;
+                  if (sub.op !== 'combine' && sub.op !== 'subtract' && sub.op !== 'intersect' && sub.op !== 'exclude') {
+                    issues.push(`${label}: shape.subpaths[${k}].op must be combine | subtract | intersect | exclude`);
+                  }
+                  if (badAnchors(sub.points)) {
+                    issues.push(`${label}: shape.subpaths[${k}].points must be >= 3 anchors with finite {x,y} and optional finite handles`);
+                  }
+                });
+              }
             }
           }
         }
@@ -869,6 +890,45 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (typeof guide.id !== 'string' || guide.id.length === 0) issues.push(`guides[${i}].id must be a non-empty string`);
         if (guide.axis !== 'horizontal' && guide.axis !== 'vertical') issues.push(`guides[${i}].axis must be "horizontal" or "vertical"`);
         if (!isFiniteNumber(guide.position) || Math.abs(guide.position as number) > 1_000_000) issues.push(`guides[${i}].position must be within ±1,000,000`);
+      });
+    }
+  }
+
+  // v10: document-level saved paths (路径 panel) — geometry in doc px
+  const paths = doc.paths;
+  if (paths !== undefined) {
+    if (!Array.isArray(paths) || paths.length > 1000) {
+      issues.push('paths must be an array of at most 1000 entries');
+    } else {
+      const ids = new Set<string>();
+      paths.forEach((p, i) => {
+        const path = p as Record<string, unknown>;
+        if (typeof path.id !== 'string' || path.id.length === 0) issues.push(`paths[${i}].id must be a non-empty string`);
+        else if (ids.has(path.id)) issues.push(`paths[${i}].id "${path.id}" is duplicated`);
+        else ids.add(path.id);
+        if (typeof path.name !== 'string' || path.name.length === 0 || path.name.length > 80) {
+          issues.push(`paths[${i}].name must be a string of 1..80 chars`);
+        }
+        const subs = path.subpaths;
+        if (!Array.isArray(subs) || subs.length === 0) {
+          issues.push(`paths[${i}].subpaths must be a non-empty array`);
+        } else {
+          subs.forEach((sb, k) => {
+            const sub = sb as Record<string, unknown>;
+            if (sub.op !== 'combine' && sub.op !== 'subtract' && sub.op !== 'intersect' && sub.op !== 'exclude') {
+              issues.push(`paths[${i}].subpaths[${k}].op must be combine | subtract | intersect | exclude`);
+            }
+            const sp = sub.points;
+            const bad = !Array.isArray(sp) || sp.length < 3 || (sp as Array<Record<string, unknown>>).some((q) => {
+              const badH = (key: string): boolean => {
+                const h = q[key] as Record<string, unknown> | undefined;
+                return h !== undefined && (typeof h !== 'object' || h === null || !Number.isFinite(h.x) || !Number.isFinite(h.y));
+              };
+              return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y) || badH('h1') || badH('h2');
+            });
+            if (bad) issues.push(`paths[${i}].subpaths[${k}].points must be >= 3 anchors with finite {x,y} and optional finite handles`);
+          });
+        }
       });
     }
   }

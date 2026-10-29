@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 9 as const; // v9: text.warp/underline/strike (v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
+export const FORMAT_VERSION = 10 as const; // v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -440,6 +440,11 @@ export interface LayerShape {
    *  toward the NEXT vertex, h1 arrives from the PREVIOUS one; absent =
    *  straight segment (corner anchor) */
   points?: PathAnchor[];
+  /** v10 'path' only: the full multi-subpath form — each subpath combines
+   *  by its op (PS 合并形状/减去/相交/排除). When present it is the
+   *  geometry of record; `points` above stays as the single-subpath
+   *  shorthand older files (and simple pen paths) use. */
+  subpaths?: ShapeSubpath[];
 }
 
 /** A pen-path vertex: position plus optional cubic control handles
@@ -477,7 +482,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */
@@ -489,4 +494,25 @@ export interface Manifest {
   layers: Layer[];
   /** Optional alignment guides (additive, not gated on version). */
   guides?: Guide[];
+  /** v10: the document's saved paths (the 路径 panel) — geometry in DOC px,
+   *  independent of any layer. Writers bump to 10 on first use. */
+  paths?: DocPath[];
+}
+
+/** Photoshop's path operations — how a subpath combines with the ones
+ *  before it at fill time (the first subpath always combines). */
+export type PathOp = 'combine' | 'subtract' | 'intersect' | 'exclude';
+
+/** One subpath of a shape or document path: a closed pen path plus its op. */
+export interface ShapeSubpath {
+  op: PathOp;
+  /** layer-local px (on a LayerShape) or doc px (on a DocPath) */
+  points: PathAnchor[];
+}
+
+/** A named document path (路径面板 entry; PS "NamedPath"). */
+export interface DocPath {
+  id: string;
+  name: string;
+  subpaths: ShapeSubpath[];
 }

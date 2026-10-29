@@ -5,9 +5,70 @@
  * drift apart. No DOM imports: this module is safe for workers and Node
  * tests too (the text rasterizer in text-tool.ts follows the same split).
  */
-import type { LayerShape, PathAnchor } from '../../src/types.js';
+import type { LayerShape, PathAnchor, ShapeSubpath } from '../../src/types.js';
+import { flattenPathAnchors, rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
 
 export type { PathAnchor } from '../../src/types.js';
+export { flattenPathAnchors } from '../../src/paint/pathfill.js';
+
+/** A path shape's subpaths, normalized: the `points` shorthand reads as one
+ *  combine subpath. All anchor editing works on this flat view. */
+export function shapeSubpaths(shape: LayerShape): ShapeSubpath[] {
+  return shape.subpaths ?? (shape.points ? [{ op: 'combine', points: shape.points }] : []);
+}
+
+/** Flattened local anchors + per-anchor subpath index (the editing view). */
+export function flatShapeAnchors(shape: LayerShape): { points: PathAnchor[]; subs: number[] } {
+  const subsL = shapeSubpaths(shape);
+  const points: PathAnchor[] = [];
+  const subs: number[] = [];
+  subsL.forEach((s, i) => {
+    s.points.forEach((a) => {
+      points.push(a);
+      subs.push(i);
+    });
+  });
+  return { points, subs };
+}
+
+/** Hit-test a point against every subpath's flattened outline (6 px). On a
+ *  hit returns the segment index WITHIN its subpath and that subpath's base
+ *  (global) anchor index — insert/delete stay inside their own subpath, and
+ *  subpath boundaries are never phantom segments. */
+export function hitSubpathSegment(
+  anchors: PathAnchor[],
+  subs: number[],
+  p: { x: number; y: number },
+): { seg: number; base: number } | null {
+  const subCount = subs.length ? Math.max(...subs) + 1 : 0;
+  for (let s = 0; s < subCount; s++) {
+    const idxs: number[] = [];
+    for (let i = 0; i < anchors.length; i++) if (subs[i] === s) idxs.push(i);
+    const subAnchors = idxs.map((i) => anchors[i]);
+    if (subAnchors.length < 2) continue;
+    const flat = flattenPathAnchors(subAnchors);
+    for (let i = 1; i < flat.length; i++) {
+      const a = flat[i - 1];
+      const b = flat[i];
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const l2 = vx * vx + vy * vy || 1;
+      const tt = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
+      if (Math.hypot(p.x - a.x - vx * tt, p.y - a.y - vy * tt) <= 6) {
+        // flat index → original segment within this subpath (the pen's walk)
+        let seg = 0;
+        let remaining = i - 1;
+        while (seg < subAnchors.length - 1 && remaining > 0) {
+          const straight = !subAnchors[seg].h2 && !subAnchors[seg + 1].h1;
+          remaining -= straight ? 1 : 4;
+          if (remaining > 0) seg++;
+        }
+        return { seg, base: idxs[0] };
+      }
+    }
+  }
+  return null;
+}
 
 /** Figma's cubic–arc–cubic corner construction at `smoothing` (Compositor
  *  1.5.3's smoothedRectangle): the boundary polyline in the corner-local
@@ -54,59 +115,6 @@ export function polylineYAt(poly: Float64Array, x: number): number {
   return poly[poly.length - 1];
 }
 
-/** Even–odd point-in-polygon (PNPOLY) over closed polygon vertices — the
- *  fill rule PS uses for pen paths. */
-function pointInPolygon(px: number, py: number, pts: Array<{ x: number; y: number }>): boolean {
-  let inside = false;
-  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
-    const xi = pts[i].x, yi = pts[i].y, xj = pts[j].x, yj = pts[j].y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
-/** One cubic segment, subdivided until flat enough (de Casteljau). */
-function flattenCubic(
-  p0: { x: number; y: number }, p1: { x: number; y: number },
-  p2: { x: number; y: number }, p3: { x: number; y: number },
-  tol: number, out: Array<{ x: number; y: number }>, depth = 0,
-): void {
-  // flatness: distance of both control points from the chord
-  const chord = Math.hypot(p3.x - p0.x, p3.y - p0.y) || 1;
-  const d1 = Math.abs((p1.x - p0.x) * (p3.y - p0.y) - (p1.y - p0.y) * (p3.x - p0.x)) / chord;
-  const d2 = Math.abs((p2.x - p0.x) * (p3.y - p0.y) - (p2.y - p0.y) * (p3.x - p0.x)) / chord;
-  if (depth >= 16 || (d1 <= tol && d2 <= tol)) {
-    out.push({ x: p3.x, y: p3.y });
-    return;
-  }
-  const mid = (a: { x: number; y: number }, b: { x: number; y: number }) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-  const m01 = mid(p0, p1), m12 = mid(p1, p2), m23 = mid(p2, p3);
-  const m012 = mid(m01, m12), m123 = mid(m12, m23);
-  const m = mid(m012, m123);
-  flattenCubic(p0, m01, m012, m, tol, out, depth + 1);
-  flattenCubic(m, m123, m23, p3, tol, out, depth + 1);
-}
-
-/** Flattens pen-path anchors (with optional cubic handles) into a closed
- *  polygon — straight segments pass through unchanged, handled ones subdivide
- *  to ≤`tol` local px flatness. The even–odd fill runs on the result. */
-export function flattenPathAnchors(anchors: PathAnchor[], tol = 0.25): Array<{ x: number; y: number }> {
-  if (anchors.length < 2) return anchors.map((a) => ({ x: a.x, y: a.y }));
-  const out: Array<{ x: number; y: number }> = [{ x: anchors[0].x, y: anchors[0].y }];
-  for (let i = 1; i <= anchors.length; i++) {
-    const a = anchors[i - 1];
-    const b = anchors[i % anchors.length];
-    const c1 = a.h2 ?? a;
-    const c2 = b.h1 ?? b;
-    if (c1 === a && c2 === b) {
-      out.push({ x: b.x, y: b.y });
-    } else {
-      flattenCubic(a, c1, c2, b, tol, out);
-    }
-  }
-  return out;
-}
-
 /** de Casteljau split of one closed-path segment at parameter t: inserts a
  *  smooth anchor and gives BOTH halves proper handles, so inserting on a
  *  curved segment never flattens it. Returns null for straight segments
@@ -144,15 +152,22 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
     ? Math.min(0.6, Math.max(0, Math.min(x1 - x0, y1 - y0) / (2 * rr0) - 1)) : 0;
   const squircle = smoothing > 0 ? squircleCorner(smoothing, rr0) : null;
   const reach = (1 + smoothing) * rr0;
-  // 'path' without points paints nothing (loader forbids it; stay tolerant)
-  const poly = kind === 'path' ? (shape.points ? flattenPathAnchors(shape.points) : []) : null;
+  // 'path' renders through the shared subpath kernel — `points` is the
+  // single-subpath shorthand, combined as the (implicit) first subpath;
+  // empty geometry paints nothing (loader forbids it; stay tolerant)
+  const isPath = kind === 'path';
+  const pathCov = isPath
+    ? rasterizeSubpathsCoverage(
+      shape.subpaths ?? (shape.points ? [{ op: 'combine' as const, points: shape.points }] : []),
+      W, H)
+    : null;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const dx = x + 0.5;
       const dy = y + 0.5;
       let inside = false;
-      if (poly) {
-        inside = pointInPolygon(dx, dy, poly);
+      if (isPath) {
+        inside = pathCov !== null && pathCov[y * W + x] > 0;
       } else if (kind === 'rect') {
         inside = dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
       } else if (kind === 'roundrect') {

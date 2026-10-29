@@ -129,6 +129,15 @@
         <label title="显示活动图层的边界与手柄（仅显示；双击图层或 Ctrl+T 进入变换）"><input id="opt-show-bounds" type="checkbox"> 显示变换控件</label>
         <button id="btn-align-layers" title="对齐与分布所选图层">对齐/分布 ▾</button>
       </span>
+      <span id="opt-pen" class="opt-group" hidden>
+        <label>路径操作 <select id="opt-pen-op" title="钢笔路径操作（PS 合并形状）——后四项合并进活动的路径图层">
+          <option value="new">新建图层</option>
+          <option value="combine">合并形状</option>
+          <option value="subtract">减去顶层形状</option>
+          <option value="intersect">与形状区域相交</option>
+          <option value="exclude">排除重叠形状</option>
+        </select></label>
+      </span>
       <span id="opt-crop" class="opt-group" hidden>
         <label>比例 <select id="opt-crop-ratio" title="裁剪比例">
           <option value="">自由</option>

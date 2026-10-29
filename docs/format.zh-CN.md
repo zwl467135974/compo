@@ -171,11 +171,11 @@ originY? }`。`direction: "vertical"` 即直排——直立字形自上而下成
 受任意分段，agent 可经 ops/JSON 写入任意样式文本。不支持 run 的读取器降级
 为规格级统一样式。`originX/Y` 记录文本块起点，保证再编辑时原地重光栅化。
 
-### 可编辑形状（加法字段，不限版本）
+### 可编辑形状（加法字段；`subpaths` 需版本 10）
 
 图像图层可携带 `shape`：`{ kind: "rect" | "roundrect" | "ellipse" |
 "line" | "path", x0, y0, x1, y1（图层本地像素）, color [r,g,b], radius?（圆角）,
-smooth?（圆角平滑）, points?（path） }`。
+smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 与文本同理，像素是该规格的光栅化——形状工具两者同写，再编辑（颜色/尺寸/
 圆角半径/圆角平滑）经同一几何代码重光栅化。`smooth: true` 画 Figma 式
 60% 平滑圆角（三次曲线–弧–三次曲线构造；过渡沿每边跨 1.6× 半径）；
@@ -185,6 +185,22 @@ smooth?（圆角平滑）, points?（path） }`。
 `{ x, y, h1?, h2? }` 可携带同空间的立方手柄——`h2` 伸向下一锚点、
 `h1` 来自上一锚点；缺省即直线段（角点）。只认识四种矩形族 kind 的旧
 读取器会拒绝 `path` 形状。
+
+`subpaths`（v10）是多子路径形式，即 PS 的路径布尔工作流：
+`[{ op, points }, …]`，`op` 为 `combine | subtract | intersect | exclude`
+之一——该子路径在填充期与之前的面积合成（并集/挖除/保交/异或）。
+**首个子路径恒为 combine**（PS 自己的规则：单独一个"减去"形状也要画
+出来）。`subpaths` 存在时它就是几何的正本（渲染与锚点编辑都读它）；
+`points` 保留为单子路径简写，供旧文件与简单钢笔路径使用。图层一旦
+携带 `subpaths`（或文档携带 `paths`），写入方即把 manifest 升到 10。
+
+### 文档路径（v10）—— 路径面板
+
+可选的顶层 `paths` 数组：`{ id, name, subpaths }`——命名的文档级路径，
+几何为文档像素，独立于任何图层（`subpaths` 与上面的形状/操作语义一致；
+`id` 在路径内唯一，`name` 1..80 字符），至多 1000 条。路径本身不渲染
+任何东西；它们是 载入选区（路径→选区）、钢笔描边路径与 agent 侧操作
+的几何载体。
 
 ### 参考线（加法字段，不限版本）
 
@@ -434,6 +450,13 @@ fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
 随字形画伪下划线/删除线（有变形时沿变形路径）。编辑器文字工具带
 变形…对话框（实时预览）与 U/S̶ 开关；agent 经 `updateLayer` 补丁同一
 批字段。使用这些字段的文件声明 `version: 9`。
+
+### 版本 10 —— 形状子路径（路径布尔）+ 文档路径
+
+`path` 图层上的 `shape.subpaths` 与顶层 `paths` 数组（路径面板的命名
+文档像素路径）——精确语义见上面两节。均为加法字段；使用任一者的文件
+声明 `version: 10`（编辑器在首次布尔提交时自动升版；携带
+`shape.subpaths` 的 `updateLayer` 补丁随补丁原子升版）。
 
 ### 版本 8 —— 图层锁定
 
