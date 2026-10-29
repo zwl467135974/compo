@@ -565,6 +565,56 @@ export function composeDeep(manifest: Manifest, assets: AssetMap, deepAssets: Ma
   return acc;
 }
 
+/** Bilinear resample of a straight-alpha float plane (export 缩放). Samples
+ *  in PREMULTIPLIED space so transparent edges don't bloom into colour, and
+ *  never clamps — HDR values above 1 survive the round trip. */
+export function resamplePlaneBilinear(plane: Float32Array, w: number, h: number, w2: number, h2: number): Float32Array {
+  const out = new Float32Array(w2 * h2 * 4);
+  const sx = w / w2;
+  const sy = h / h2;
+  for (let y = 0; y < h2; y++) {
+    // pixel-center mapping; the 0.5 offset keeps identity at scale 1 exact.
+    // t is computed BEFORE clamping the sample indices — a negative fraction
+    // with both indices clamped to 0 must degenerate to the edge texel, not
+    // extrapolate past it
+    const fy = (y + 0.5) * sy - 0.5;
+    const y0f = Math.floor(fy);
+    const ty = fy - y0f;
+    const y0 = Math.max(0, Math.min(h - 1, y0f));
+    const y1 = Math.max(0, Math.min(h - 1, y0f + 1));
+    for (let x = 0; x < w2; x++) {
+      const fx = (x + 0.5) * sx - 0.5;
+      const x0f = Math.floor(fx);
+      const tx = fx - x0f;
+      const x0 = Math.max(0, Math.min(w - 1, x0f));
+      const x1 = Math.max(0, Math.min(w - 1, x0f + 1));
+      const i00 = (y0 * w + x0) * 4;
+      const i10 = (y0 * w + x1) * 4;
+      const i01 = (y1 * w + x0) * 4;
+      const i11 = (y1 * w + x1) * 4;
+      const o = (y * w2 + x) * 4;
+      const a00 = plane[i00 + 3], a10 = plane[i10 + 3], a01 = plane[i01 + 3], a11 = plane[i11 + 3];
+      // alpha interpolates plainly; RGB rides premultiplied
+      const lA = a00 + (a10 - a00) * tx;
+      const rA = a01 + (a11 - a01) * tx;
+      const a = lA + (rA - lA) * ty;
+      for (let c = 0; c < 3; c++) {
+        const lC = plane[i00 + c] * a00 + (plane[i10 + c] * a10 - plane[i00 + c] * a00) * tx;
+        const rC = plane[i01 + c] * a01 + (plane[i11 + c] * a11 - plane[i01 + c] * a01) * tx;
+        out[o + c] = lC + (rC - lC) * ty;
+      }
+      out[o + 3] = a;
+      // back to straight alpha
+      if (a > 1e-9) {
+        out[o] /= a;
+        out[o + 1] /= a;
+        out[o + 2] /= a;
+      }
+    }
+  }
+  return out;
+}
+
 /** Deep plane → straight-alpha uint16 (PNG-16 container; HDR clips to white). */
 export function planeToUint16(plane: Float32Array): Uint16Array {
   const out = new Uint16Array(plane.length);

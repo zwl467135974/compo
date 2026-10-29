@@ -1608,18 +1608,29 @@ export class DocumentModel {
 
   /** Float-plane export of a deep document (the export dialog's PNG-16,
    *  EXR and HDR formats). Returns null for 8-bit documents. */
-  async exportDeep(kind: 'png16' | 'exr' | 'hdr'): Promise<{ bytes: Uint8Array; ext: string } | null> {
+  async exportDeep(kind: 'png16' | 'exr' | 'hdr', scale = 1): Promise<{ bytes: Uint8Array; ext: string } | null> {
     if (!this.manifest || this.deepAssets.size === 0) return null;
-    const { composeDeep, planeToUint16, planeToLinearFloat } = await import('../../src/deepcompose.js');
-    const plane = composeDeep(this.manifest, this.assets, this.live.effectiveDeepAssets(), browserPlatform);
+    const { composeDeep, planeToUint16, planeToLinearFloat, resamplePlaneBilinear } = await import('../../src/deepcompose.js');
+    let plane = composeDeep(this.manifest, this.assets, this.live.effectiveDeepAssets(), browserPlatform);
+    let W = this.manifest.canvas.width;
+    let H = this.manifest.canvas.height;
+    if (scale !== 1) {
+      // resample in FLOAT space — scaling after the 8-bit dither (or after
+      // the uint16 quantize) would spend precision we still have
+      const w2 = Math.max(1, Math.round(W * scale));
+      const h2 = Math.max(1, Math.round(H * scale));
+      plane = resamplePlaneBilinear(plane, W, H, w2, h2);
+      W = w2;
+      H = h2;
+    }
     if (kind === 'exr') {
-      return { bytes: await writeExr(planeToLinearFloat(plane), this.manifest.canvas.width, this.manifest.canvas.height), ext: 'exr' };
+      return { bytes: await writeExr(planeToLinearFloat(plane), W, H), ext: 'exr' };
     }
     if (kind === 'hdr') {
-      return { bytes: writeHdr(planeToLinearFloat(plane), this.manifest.canvas.width, this.manifest.canvas.height), ext: 'hdr' };
+      return { bytes: writeHdr(planeToLinearFloat(plane), W, H), ext: 'hdr' };
     }
     return {
-      bytes: await encodePng16(planeToUint16(plane), this.manifest.canvas.width, this.manifest.canvas.height),
+      bytes: await encodePng16(planeToUint16(plane), W, H),
       ext: 'png',
     };
   }

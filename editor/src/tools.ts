@@ -27,6 +27,10 @@ interface DragState {
   startAngle: number;
   before: string;
   handle: number | null; // corner index 0..3, null = move/rotate
+  /** unlinked-mask move: the maskPlacement origin captured at drag start
+   *  (present only when this drag moves the mask, not the layer) */
+  maskX?: number;
+  maskY?: number;
   /** PS corner-anchored scale (✗50): the OPPOSITE corner stays fixed unless
    *  Alt switches to center-scaling. Signs of the dragged corner. */
   anchorDocX?: number;
@@ -95,6 +99,11 @@ export class Tools {
   private drag: DragState | null = null;
 
   /** a move/transform drag is in flight — autosave waits (audit ✗52) */
+  /** PS: painting-on-mask mode makes Move (and arrow nudge) move the MASK,
+   *  not the layer — only meaningful while the mask is unlinked. Set from
+   *  main.ts whenever the mask target toggles. */
+  moveMaskOnly = false;
+
   get dragActive(): boolean {
     return this.drag !== null || this.multiDrag !== null || this.distort !== null || this.float !== null;
   }
@@ -479,22 +488,26 @@ export class Tools {
       }
       this.doc.activeLayerId = targetId;
       const layer = this.doc.activeLayer()!;
+      // mask-target move: an unlinked mask moves even on a transformless
+      // layer (its placement lives in document space, not the layer box)
+      const unlinked = this.moveMaskOnly && layer.mask?.maskLinked === false && layer.mask.maskPlacement;
       const g = this.layerGeometry();
-      if (!g || !layer.transform) return;
+      if ((!g || !layer.transform) && !unlinked) return;
       this.drag = {
         mode: 'move-drag',
         startX: docP.x,
         startY: docP.y,
-        originX: layer.transform.x ?? 0,
-        originY: layer.transform.y ?? 0,
-        originW: g.w,
-        originH: g.h,
-        originRotation: layer.transform.rotation ?? 0,
-        centerDocX: g.cx,
-        centerDocY: g.cy,
+        originX: layer.transform?.x ?? 0,
+        originY: layer.transform?.y ?? 0,
+        originW: g?.w ?? 0,
+        originH: g?.h ?? 0,
+        originRotation: layer.transform?.rotation ?? 0,
+        centerDocX: g?.cx ?? 0,
+        centerDocY: g?.cy ?? 0,
         startAngle: 0,
         before: this.doc.snapshot(),
         handle: null,
+        ...(unlinked ? { maskX: layer.mask!.maskPlacement!.x, maskY: layer.mask!.maskPlacement!.y } : {}),
       };
       return;
     }
@@ -650,9 +663,17 @@ export class Tools {
     if (!d) return;
     const docP = this.viewport.toDoc(screenX, screenY);
     const layer = this.doc.activeLayer();
-    if (!layer || !layer.transform) return;
+    if (!layer) return;
 
     if (d.mode === 'move-drag') {
+      // mask-target move: translate the unlinked mask's own placement
+      if (d.maskX !== undefined && layer.mask?.maskLinked === false && layer.mask.maskPlacement) {
+        layer.mask.maskPlacement.x = Math.round(d.maskX + docP.x - d.startX);
+        layer.mask.maskPlacement.y = Math.round((d.maskY ?? 0) + docP.y - d.startY);
+        this.doc.recompose();
+        return;
+      }
+      if (!layer.transform) return;
       const rawX = Math.round(d.originX + docP.x - d.startX);
       const rawY = Math.round(d.originY + docP.y - d.startY);
       const asset = this.doc.assets.get(layer.imageFile ?? '');
@@ -664,6 +685,9 @@ export class Tools {
       return;
     }
 
+    // the transform-handle and in-box-move branches below write the layer
+    // box — the mask path above is the only one that runs without it
+    if (!layer.transform) return;
     if (d.mode === 'transform' && d.handle !== null) {
       // PS scale semantics (✗50): the OPPOSITE corner stays anchored (Alt
       // scales from the center instead); Shift locks the aspect ratio.
@@ -757,7 +781,8 @@ export class Tools {
     if (!d) return;
     const moved = JSON.stringify(this.doc.manifest) !== d.before;
     if (moved && d.mode === 'move-drag') {
-      this.doc.pushManifestHistory(d.before, '移动图层');
+      const mk = this.doc.activeLayer()?.mask;
+      this.doc.pushManifestHistory(d.before, this.moveMaskOnly && mk?.maskLinked === false ? '移动蒙版' : '移动图层');
     } else if (moved && d.mode === 'transform') {
       this.doc.pushManifestHistory(d.before, '变换图层');
       // text layers re-render glyphs at the new box resolution (crisp

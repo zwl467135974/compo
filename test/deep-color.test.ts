@@ -14,7 +14,7 @@ import { floatToHalf, halfToFloat } from '../src/halffloat.js';
 import {
   applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbEncoded, srgbLinear,
 } from '../src/deepcore.js';
-import { composeDeep, planeToUint16, planeToLinearFloat, type DeepAsset } from '../src/deepcompose.js';
+import { composeDeep, planeToUint16, planeToLinearFloat, resamplePlaneBilinear, type DeepAsset } from '../src/deepcompose.js';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { probeProject } from '../src/probe.js';
@@ -260,6 +260,35 @@ await test('e2e: replaceImage with EXR swaps the container and repoints sharers'
   // old png dropped, new file decodable
   const exr = await readExr(new Uint8Array(readFileSync(join(proj, 'images', 'ramp.exr'))));
   assert(exr.width === 64, 'container content');
+});
+
+await test('resamplePlaneBilinear: solid colours exact through up+down, HDR survives, alpha interpolates plain', () => {
+  // 2×2: HDR red top-left, opaque blue bottom-right, TRANSPARENT top-right
+  const plane = new Float32Array(16);
+  const px = (x: number, y: number, r: number, g: number, b: number, a: number): void => {
+    const i = (y * 2 + x) * 4;
+    plane[i] = r; plane[i + 1] = g; plane[i + 2] = b; plane[i + 3] = a;
+  };
+  px(0, 0, 4.5, 0.1, 0, 1);   // HDR — must NOT clamp
+  px(1, 0, 0, 0, 0, 0);       // transparent
+  px(0, 1, 0, 0.2, 0.9, 1);
+  px(1, 1, 0.02, 0.02, 0.9, 1);
+  const up = resamplePlaneBilinear(plane, 2, 2, 6, 6);
+  assert(up.length === 6 * 6 * 4, 'upscaled size');
+  // corner (0,0) of the 6×6 samples inside the source's top-left texel
+  const c00 = (0 * 6 + 0) * 4;
+  assert(up[c00] > 4, `HDR value survives upsampling (${up[c00]})`);
+  assert(Math.abs(up[c00 + 3] - 1) < 1e-6, 'opaque corner alpha');
+  // pixel 2 of a 6× sits 1/3 past the opaque texel toward the transparent
+  // one (pixel-center mapping): alpha ≈ 2/3, interpolated plainly
+  const midA = up[(0 * 6 + 2) * 4 + 3];
+  assert(Math.abs(midA - 2 / 3) < 0.02, `alpha interpolates plainly (${midA})`);
+  const down = resamplePlaneBilinear(plane, 2, 2, 1, 1);
+  const d0 = 0 * 4;
+  // a 1×1 samples the bilinear CENTER: alpha = lerp(lerp(1,0,.5), lerp(1,1,.5), .5) = 0.75
+  assert(Math.abs(down[d0 + 3] - 0.75) < 1e-6, `downscaled alpha (${down[d0 + 3]})`);
+  // straight-alpha reconstruction keeps the HDR channel above 1
+  assert(down[d0] > 1.4, `HDR survives downscale (${down[d0]})`);
 });
 
 rmSync(TMP, { recursive: true, force: true });

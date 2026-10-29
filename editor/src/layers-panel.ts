@@ -284,6 +284,66 @@ export class LayersPanel {
       }
       row.append(thumb);
 
+      // PS layer-mask strip (roadmap UI #1): the mask thumbnail rides beside
+      // the layer thumb with a chain toggle — 🔗 the mask follows the layer
+      // transform; unlinked it keeps its own document-space maskPlacement
+      if (layer.mask) {
+        const unlinked = layer.mask.maskLinked === false;
+        const chain = document.createElement('button');
+        chain.className = 'mask-chain';
+        chain.textContent = unlinked ? '⛓' : '🔗';
+        chain.title = unlinked
+          ? '蒙版已解链（独立摆放）——点击重新链接，跟随图层变换'
+          : '点击解链蒙版：不再跟随图层变换，可用移动工具单独摆放（蒙版目标态）';
+        chain.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.doc.withUndo(unlinked ? '链接蒙版' : '解链蒙版', (m) => {
+            const l = m.layers.find((x) => x.id === layer.id);
+            const mk = l?.mask;
+            if (!mk) return;
+            if (mk.maskLinked === false) {
+              delete mk.maskLinked;
+              delete mk.maskPlacement;
+            } else {
+              // freeze the mask where it renders today: the layer's transform
+              // box (a transformless layer = the canvas rect, which is what
+              // setMask's fills synthesize)
+              const t = l?.transform;
+              mk.maskLinked = false;
+              mk.maskPlacement = t && t.width && t.height
+                ? { x: t.x ?? 0, y: t.y ?? 0, width: t.width, height: t.height }
+                : { x: 0, y: 0, width: m.canvas.width, height: m.canvas.height };
+              if (m.version < 3) m.version = 3; // v2 readers would stretch it back
+            }
+          });
+          this.render();
+        });
+        row.append(chain);
+        const mthumb = document.createElement('div');
+        mthumb.className = 'layer-thumb mask-thumb';
+        mthumb.title = '图层蒙版——点击进入蒙版绘制目标';
+        mthumb.addEventListener('click', (e) => {
+          e.stopPropagation();
+          // PS: clicking the mask thumbnail makes the mask the paint target
+          if (!this.actions.isMaskTarget()) this.actions.toggleMaskTarget();
+        });
+        const mimg = this.doc.assets.get(layer.mask.file) ?? this.doc.thumbFor(layer.mask.file) ?? undefined;
+        if (mimg) {
+          const cv = document.createElement('canvas');
+          cv.width = 26;
+          cv.height = 26;
+          const cx = cv.getContext('2d')!;
+          const s = Math.min(26 / mimg.width, 26 / mimg.height);
+          const w = mimg.width * s, h = mimg.height * s;
+          cx.drawImage(mimg as CanvasImageSource, (26 - w) / 2, (26 - h) / 2, w, h);
+          mthumb.append(cv);
+        } else {
+          this.doc.warmThumb(layer.mask.file);
+          this.thumbsPending = true;
+        }
+        row.append(mthumb);
+      }
+
       const name = document.createElement('span');
       name.className = 'layer-name';
       name.textContent = layer.name ?? layer.id;

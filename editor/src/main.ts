@@ -183,6 +183,20 @@ function nudgeActive(dx: number, dy: number, big: boolean): void {
     renderChrome();
     return;
   }
+  // PS: with a mask target active, arrows nudge the unlinked mask alone
+  if (paint.paintTarget === 'mask') {
+    const ml = doc.activeLayer();
+    if (ml?.mask?.maskLinked === false && ml.mask.maskPlacement) {
+      doc.withUndo('微移蒙版', (mm) => {
+        const layer = mm.layers.find((x) => x.id === ml.id)!;
+        layer.mask!.maskPlacement!.x += d;
+        layer.mask!.maskPlacement!.y += e;
+      });
+      doc.recompose();
+      renderChrome();
+      return;
+    }
+  }
   const ids = doc.selectedIds.size ? [...doc.selectedIds] : doc.activeLayerId ? [doc.activeLayerId] : [];
   const targets = ids
     .map((id) => doc.layers.find((l) => l.id === id))
@@ -2793,8 +2807,23 @@ async function openExportDialog(): Promise<void> {
     if (isCmyk()) current = renderPreview(); // a CMYK format was picked while loading
   }).catch((e) => { cmykProfile.innerHTML = `<option value="">${String(e)}</option>`; });
   const cmykProfileCache = new Map<string, import('../../src/icc.js').IccProfile>();
+  const scaleFactor = (): number => Number((box.querySelector('#exp-scale') as HTMLSelectElement).value);
+  /** 高质量缩放后的合成画布（缩放=1 时原样返回）。 */
+  const scaledComposite = (): HTMLCanvasElement => {
+    const src = doc.composite!;
+    const scale = scaleFactor();
+    if (scale === 1) return src;
+    const scaled = document.createElement('canvas');
+    scaled.width = Math.max(1, Math.round(src.width * scale));
+    scaled.height = Math.max(1, Math.round(src.height * scale));
+    const sctx = scaled.getContext('2d')!;
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(src, 0, 0, scaled.width, scaled.height);
+    return scaled;
+  };
   /** Separates the composite to ink bytes through the chosen profile. */
-  const separateInks = async (name: string): Promise<{ inks: Uint8Array; w: number; h: number } | null> => {
+  const separateInks = async (name: string, src: HTMLCanvasElement): Promise<{ inks: Uint8Array; w: number; h: number } | null> => {
     let profile = cmykProfileCache.get(name);
     if (!profile) {
       try {
@@ -2807,7 +2836,7 @@ async function openExportDialog(): Promise<void> {
       cmykProfileCache.set(name, profile);
     }
     const { rgbToInks } = await import('../../src/cmyk.js');
-    const cv = doc.composite!;
+    const cv = src;
     const w = cv.width, h = cv.height;
     const d = cv.getContext('2d')!.getImageData(0, 0, w, h).data;
     const inks = new Uint8Array(w * h * 4);
@@ -2829,8 +2858,11 @@ async function openExportDialog(): Promise<void> {
     const jpeg = format.value === 'jpeg';
     const raster = format.value === 'png' || format.value === 'jpeg';
     (box.querySelector('#exp-quality-row') as HTMLElement).style.display = jpeg || format.value === 'cmyk-jpeg' || format.value === 'cmyk-pdf' ? 'flex' : 'none';
-    // 缩放/预览 only make sense for the plain raster formats (✗17)
-    scaleRow.style.display = raster ? 'flex' : 'none';
+    // 缩放/预览 covers every pixel-delivery format (✗17 follow-through);
+    // layered (psd) and channel-pack exports stay at document size
+    const scalable = raster || format.value === 'pdf' || format.value === 'gif'
+      || format.value === 'png16' || format.value === 'exr' || format.value === 'hdr' || isCmyk();
+    scaleRow.style.display = scalable ? 'flex' : 'none';
     (box.querySelector('#exp-dpi-row') as HTMLElement).style.display = format.value === 'png' ? 'flex' : 'none';
     cmykRow.style.display = isCmyk() ? 'flex' : 'none';
     if (isCmyk()) {
@@ -2841,7 +2873,7 @@ async function openExportDialog(): Promise<void> {
         return '';
       }
       sizeOut.textContent = cmykListed ? '分离油墨中…' : '加载配置文件…';
-      void separateInks(cmykProfile.value).then(async (out) => {
+      void separateInks(cmykProfile.value, scaledComposite()).then(async (out) => {
         if (!isCmyk()) return;
         if (!out) { sizeOut.textContent = '配置文件加载失败'; return; }
         const q = Number(quality.value);
@@ -2863,15 +2895,16 @@ async function openExportDialog(): Promise<void> {
     }
     if (format.value === 'gif') {
       const tl = timelineLayer();
+      const s = scaleFactor();
       sizeOut.textContent = tl?.animation
-        ? `${tl.animation.frames.length} 帧 · ${doc.manifest!.canvas.width}×${doc.manifest!.canvas.height}`
+        ? `${tl.animation.frames.length} 帧 · ${Math.max(1, Math.round(doc.manifest!.canvas.width * s))}×${Math.max(1, Math.round(doc.manifest!.canvas.height * s))}`
         : '';
       return current;
     }
     if (format.value === 'pdf') {
-      const cv = doc.composite!;
-      const data = cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data;
-      void encodePdf(data, cv.width, cv.height, browserDeflate).then((bytes) => {
+      const src = scaledComposite();
+      const data = src.getContext('2d')!.getImageData(0, 0, src.width, src.height).data;
+      void encodePdf(data, src.width, src.height, browserDeflate).then((bytes) => {
         let bin = '';
         for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         pendingPdf = `data:application/pdf;base64,${btoa(bin)}`;
@@ -2883,7 +2916,7 @@ async function openExportDialog(): Promise<void> {
       // deep formats come from the float composite (async encode)
       pendingDeep = null;
       sizeOut.textContent = '编码中…';
-      void doc.exportDeep(format.value).then((out) => {
+      void doc.exportDeep(format.value, scaleFactor()).then((out) => {
         if (!out) return;
         pendingDeep = out;
         sizeOut.textContent = `约 ${(out.bytes.length / 1024).toFixed(0)} KB`;
@@ -2893,22 +2926,11 @@ async function openExportDialog(): Promise<void> {
     const url = (() => {
       // raster paths honor 缩放 (✗17): re-render the composite at the
       // chosen factor with high-quality smoothing
-      const scale = Number((box.querySelector('#exp-scale') as HTMLSelectElement).value);
-      let src: HTMLCanvasElement = doc.composite!;
-      if (scale !== 1) {
-        const scaled = document.createElement('canvas');
-        scaled.width = Math.max(1, Math.round(src.width * scale));
-        scaled.height = Math.max(1, Math.round(src.height * scale));
-        const sctx = scaled.getContext('2d')!;
-        sctx.imageSmoothingEnabled = true;
-        sctx.imageSmoothingQuality = 'high';
-        sctx.drawImage(src, 0, 0, scaled.width, scaled.height);
-        src = scaled;
-      }
+      const src = scaledComposite();
       return src.toDataURL(jpeg ? 'image/jpeg' : 'image/png', Number(quality.value) / 100);
     })();
-    const outW = Math.round(doc.composite!.width * Number((box.querySelector('#exp-scale') as HTMLSelectElement).value));
-    const outH = Math.round(doc.composite!.height * Number((box.querySelector('#exp-scale') as HTMLSelectElement).value));
+    const outW = Math.round(doc.composite!.width * scaleFactor());
+    const outH = Math.round(doc.composite!.height * scaleFactor());
     sizeOut.textContent = `${outW}×${outH} · 约 ${(url.length * 0.75 / 1024).toFixed(0)} KB`;
     return url;
   };
@@ -3046,14 +3068,18 @@ async function openExportDialog(): Promise<void> {
           },
         } as never, { animationFrame: (l) => picks.get(l.id) ?? 0 });
         const cv = document.createElement('canvas');
-        cv.width = m.canvas.width;
-        cv.height = m.canvas.height;
+        const gscale = scaleFactor();
+        cv.width = Math.max(1, Math.round(m.canvas.width * gscale));
+        cv.height = Math.max(1, Math.round(m.canvas.height * gscale));
         const ctx = cv.getContext('2d')!;
         const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
         for (let k = 0; k < layer.animation.frames.length; k++) {
           picks.set(layer.id, k);
           for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
           ctx.clearRect(0, 0, cv.width, cv.height);
+          // render at document size, sampled into the scaled canvas
+          ctx.setTransform(gscale, 0, 0, gscale, 0, 0);
           renderer.renderTo(ctx as never);
           out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs: layer.animation.frames[k].delayMs });
           await new Promise((r) => setTimeout(r, 0)); // keep the UI alive
@@ -3995,6 +4021,7 @@ async function boot(): Promise<void> {
       },
       toggleMaskTarget: () => {
         paint.paintTarget = paint.paintTarget === 'mask' ? 'pixels' : 'mask';
+        if (tools) tools.moveMaskOnly = paint.paintTarget === 'mask';
         setToolUI(paint.tool);
         document.getElementById('btn-mask-paint')?.classList.toggle('active', paint.paintTarget === 'mask');
         status.tool.textContent = paint.paintTarget === 'mask' ? '蒙版绘制' : '像素绘制';
