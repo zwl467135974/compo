@@ -10,6 +10,12 @@ compo 是一个功能完整、轻量、快速的图像编辑器，操作习惯�
 渲染，probe 命令返回精确像素；这一切不需要 GPU、不需要服务器、不需要
 联网。
 
+![一个代理通过 ops API 把一张图修完](docs/assets/agent-loop.gif)
+
+*一个代理、一条终端、一张成图。每一帧都是真实的 `render` 结果——
+镜头校正去暗角、颜色替换画笔、弧形标题字，最后用像素 probe 验证。
+（这个 GIF 本身也是由本仓库生成的：`npx tsx scripts/make-agent-demo.ts`。）*
+
 ```
 引擎（纯 TS）──┬── 桌面应用   原生窗口里的 PS 习惯编辑器
               ├── CLI        compo render / probe / apply / validate
