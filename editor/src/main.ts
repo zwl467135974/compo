@@ -29,6 +29,7 @@ import { HistoryBrush } from './history-brush.js';
 import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
+import * as liquifyMod from '../../src/paint/liquify.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -3492,6 +3493,173 @@ function openNewDocDialog(): void {
   })());
 }
 
+/** Liquify dialog — PS's filter panel: brush tools edit a dense
+ *  displacement field over the ACTIVE layer's raster (the shared kernel,
+ *  src/paint/liquify.ts — the op runs the identical replayable walk);
+ *  OK resamples once and commits as one paint-history entry. */
+function openLiquifyDialog(): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || layer.isGroup) return;
+  const store = doc.getRaster(layer.id);
+  if (!store) { status.tool.textContent = '液化：该图层的像素尚未就绪，稍候再试'; return; }
+  const W = store.width;
+  const H = store.height;
+  const srcFull = new Uint8ClampedArray(W * H * 4);
+  store.exportTo(srcFull, W);
+  // preview buffer: capped at 512 on the long side (live resample stays cheap)
+  const ps = Math.min(1, 512 / Math.max(W, H));
+  const pw = Math.max(1, Math.round(W * ps));
+  const ph = Math.max(1, Math.round(H * ps));
+  const srcSmall = new Uint8ClampedArray(pw * ph * 4);
+  for (let y = 0; y < ph; y++) {
+    for (let x = 0; x < pw; x++) {
+      const x0 = Math.floor(x / ps); const x1 = Math.max(x0 + 1, Math.floor((x + 1) / ps));
+      const y0 = Math.floor(y / ps); const y1 = Math.max(y0 + 1, Math.floor((y + 1) / ps));
+      let r = 0, g = 0, b = 0, a = 0, n = 0;
+      for (let yy = y0; yy < y1 && yy < H; yy++) for (let xx = x0; xx < x1 && xx < W; xx++) {
+        const q = (yy * W + xx) * 4;
+        r += srcFull[q]; g += srcFull[q + 1]; b += srcFull[q + 2]; a += srcFull[q + 3]; n++;
+      }
+      const q = (y * pw + x) * 4;
+      srcSmall[q] = r / n; srcSmall[q + 1] = g / n; srcSmall[q + 2] = b / n; srcSmall[q + 3] = a / n;
+    }
+  }
+  const field = new liquifyMod.LiquifyField(0, 0, W, H, liquifyMod.autoCell(W, H));
+  let tool: liquifyMod.LiquifyToolId = 'forward';
+  let size = 80;
+  let pressure = 100;
+  let rate = 50;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog liquify-box';
+  const TOOLS: Array<[liquifyMod.LiquifyToolId, string]> = [
+    ['forward', '⇷ 向前变形'], ['twirl-cw', '↻ 顺旋'], ['twirl-ccw', '↺ 逆旋'],
+    ['pucker', '⊙ 收缩'], ['bloat', '⊗ 膨胀'], ['push-left', '⇠ 左推'],
+    ['reconstruct', '⟲ 重建'], ['smooth', '≈ 平滑'], ['freeze', '❄ 冻结'], ['thaw', '☀ 解冻'],
+  ];
+  box.innerHTML = `<div class="dialog-head"><span>液化 — ${layer.name ?? layer.id}</span><span class="dialog-actions">
+    <button data-act="freeze-all" title="冻结全部">全冻</button>
+    <button data-act="thaw-all" title="解冻全部">全解</button>
+    <button data-act="invert-freeze" title="反选冻结">反选冻结</button>
+    <button data-act="reconstruct-all" title="整体重建 50%">重建50%</button>
+    <button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+  <div class="liquify-tools">${TOOLS.map(([t, label], i) => `<button data-tool="${t}" class="${i === 0 ? 'active' : ''}">${label}</button>`).join('')}</div>
+  <div class="liquify-opts">
+    <label>大小 <input id="lq-size" type="range" min="4" max="400" value="${size}"><span>${size}</span></label>
+    <label>压力 <input id="lq-pressure" type="range" min="0" max="100" value="${pressure}"><span>${pressure}</span></label>
+    <label>速率 <input id="lq-rate" type="range" min="0" max="100" value="${rate}"><span>${rate}</span></label>
+  </div>
+  <div class="liquify-canvas-wrap"><canvas class="liquify-canvas" width="${pw}" height="${ph}"></canvas></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const cvs = box.querySelector('.liquify-canvas') as HTMLCanvasElement;
+  const cctx = cvs.getContext('2d')!;
+  let raf = 0;
+  // scaled preview resample: the field is in NATURAL px; each preview pixel
+  // samples the field at its natural point and reads the displaced preview
+  // source (bilinear field + nearest source — the COMMIT uses the full cubic)
+  const drawScaled = (): void => {
+    const img = cctx.createImageData(pw, ph);
+    const d = img.data;
+    for (let y = 0; y < ph; y++) {
+      const gy = field.toGridY((y + 0.5) / ps);
+      for (let x = 0; x < pw; x++) {
+        const gx = field.toGridX((x + 0.5) / ps);
+        const [dx, dy] = field.sampleBilinear(gx, gy);
+        const q = (y * pw + x) * 4;
+        if (dx === 0 && dy === 0) {
+          d[q] = srcSmall[q]; d[q + 1] = srcSmall[q + 1]; d[q + 2] = srcSmall[q + 2]; d[q + 3] = srcSmall[q + 3];
+          continue;
+        }
+        const sx = Math.min(pw - 1, Math.max(0, Math.round(x + dx * ps)));
+        const sy = Math.min(ph - 1, Math.max(0, Math.round(y + dy * ps)));
+        const s = (sy * pw + sx) * 4;
+        d[q] = srcSmall[s]; d[q + 1] = srcSmall[s + 1]; d[q + 2] = srcSmall[s + 2]; d[q + 3] = srcSmall[s + 3];
+      }
+    }
+    cctx.putImageData(img, 0, 0);
+  };
+  const schedule = (): void => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; drawScaled(); });
+  };
+  drawScaled();
+  box.querySelectorAll('.liquify-tools [data-tool]').forEach((b) => {
+    b.addEventListener('click', () => {
+      box.querySelectorAll('.liquify-tools [data-tool]').forEach((q) => q.classList.remove('active'));
+      b.classList.add('active');
+      tool = (b as HTMLElement).dataset.tool as typeof tool;
+    });
+  });
+  for (const [id, setter] of [
+    ['lq-size', (v: number) => { size = v; }],
+    ['lq-pressure', (v: number) => { pressure = v; }],
+    ['lq-rate', (v: number) => { rate = v; }],
+  ] as Array<[string, (v: number) => void]>) {
+    const el = box.querySelector(`#${id}`) as HTMLInputElement;
+    const label = el.nextElementSibling as HTMLElement;
+    el.addEventListener('input', () => {
+      setter(Number(el.value));
+      label.textContent = el.value;
+    });
+  }
+  const toDoc = (e: PointerEvent): [number, number] => {
+    const r = cvs.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+  };
+  let stroking = false;
+  cvs.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    cvs.setPointerCapture(e.pointerId);
+    stroking = true;
+    field.strokeBegin({ tool, size, pressure, rate, points: [] }, toDoc(e));
+    schedule();
+  });
+  cvs.addEventListener('pointermove', (e) => {
+    if (!stroking) return;
+    const prev = lastDocPoint;
+    const p = toDoc(e);
+    // the kernel's cursor handles both continuous segments (same point
+    // chain) and jumps; feed it a segment from the last seen point
+    field.strokeSegment({ tool, size, pressure, rate, points: [] }, prev ?? p, p);
+    lastDocPoint = p;
+    schedule();
+  });
+  let lastDocPoint: [number, number] | null = null;
+  cvs.addEventListener('pointerdown', () => { lastDocPoint = null; });
+  cvs.addEventListener('pointerup', () => { stroking = false; lastDocPoint = null; });
+  const global = (t: liquifyMod.LiquifyToolId): void => {
+    field.applyStroke({ tool: t, size, pressure, points: [] });
+    drawScaled();
+  };
+  box.querySelector('[data-act="freeze-all"]')!.addEventListener('click', () => global('freeze-all'));
+  box.querySelector('[data-act="thaw-all"]')!.addEventListener('click', () => global('thaw-all'));
+  box.querySelector('[data-act="invert-freeze"]')!.addEventListener('click', () => global('invert-freeze'));
+  box.querySelector('[data-act="reconstruct-all"]')!.addEventListener('click', () => global('reconstruct-all'));
+  const close = (): void => { if (raf) cancelAnimationFrame(raf); wrap.remove(); };
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    if (!field.isIdentity()) {
+      const out = liquifyMod.applyLiquifyToRGBA(srcFull, W, H, field);
+      store.loadFrom(out, W);
+      const before = new Map<string, Uint8ClampedArray>();
+      const after = new Map<string, Uint8ClampedArray>();
+      const keys: string[] = [];
+      for (const [k, t] of store.tiles) {
+        before.set(k, new Uint8ClampedArray(t.length));
+        after.set(k, t);
+        keys.push(k);
+      }
+      doc.pushPaintHistory(layer.id, '液化', before, after, keys);
+      for (const k of keys) doc.paintedLayer(layer.id)?.dirtyTiles.add(k);
+      doc.recompose();
+      renderChrome();
+    }
+    close();
+  });
+}
+
 /** Gradient stop editor — the tool's 停停靠点 (pos/colour/alpha per
  *  stop) with a live preview strip; saving writes into the preset store
  *  shared with the gradient-map dialog. */
@@ -3834,6 +4002,7 @@ function buildMenuBar(): void {
       ['选择主体', () => actions.subjectSelect(), undefined, hasDoc],
     ] },
     { title: '滤镜', items: [
+      ['液化…（网格位移场）', () => openLiquifyDialog(), undefined, activeImage],
       ['直接滤镜…（烘进像素）', () => actions.openDirectFilter(), 'directFilter', activeImage],
       ['sep', undefined],
       ['Camera Raw 调整…', () => openCameraRaw(doc, () => renderChrome()), undefined, hasDoc],

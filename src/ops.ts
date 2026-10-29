@@ -11,6 +11,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest } from './types.js';
+import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
@@ -150,6 +151,13 @@ export type Op =
       type?: 'linear' | 'radial';
       /** swap the ramp's direction */
       reverse?: boolean }
+  | { op: 'liquify'; id: string;
+      /** Photoshop's Liquify as replayable brush strokes over a dense
+       *  displacement field (the editor's 液化… dialog runs the identical
+       *  walk — same strokes, bit-identical result). Strokes apply in
+       *  order; `cell` is the field resolution in px (default auto). */
+      strokes: LiquifyStroke[];
+      cell?: number }
   | { op: 'warp'; id: string;
       /** where the layer rect's four corners should land, doc space,
        *  handle order top-left, top-right, bottom-right, bottom-left.
@@ -977,6 +985,36 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
+      break;
+    }
+    case 'liquify': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('liquify: needs an image layer');
+      if (layer.locked) throw new Error('liquify: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (!Array.isArray(op.strokes) || !op.strokes.length) throw new Error('liquify: needs at least one stroke');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const { LiquifyField, applyLiquifyToRGBA, autoCell } = await import('./paint/liquify.js');
+      const cell = op.cell ?? autoCell(img.width, img.height);
+      const field = new LiquifyField(0, 0, img.width, img.height, cell);
+      for (const st of op.strokes) {
+        if (!st || typeof st.tool !== 'string') throw new Error('liquify: every stroke needs a tool');
+        if (!Number.isFinite(st.size) || st.size <= 0) throw new Error('liquify: stroke size must be > 0');
+        field.applyStroke(st);
+      }
+      if (field.isIdentity()) {
+        console.log(`liquify ${op.id}: identity field — nothing written`);
+        break;
+      }
+      const out = applyLiquifyToRGBA(id.data, img.width, img.height, field);
+      id.data.set(out);
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`liquify ${op.id}: ${op.strokes.length} strokes, max shift ${field.maxDisplacement().toFixed(1)}px`);
       break;
     }
     case 'warp': {

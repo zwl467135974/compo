@@ -142,8 +142,17 @@ luminosity kept, blue untouched, off-brush untouched).
   follow the ramp (a transparent stop fades to nothing — live-verified:
   red 245 → 6 across the drag). Op twin: `paintGradient` takes `stops`.
 
-liquify mesh dialog (corner
-distort was chosen instead); per-lens profile database.
+✅ **liquify mesh — landed 2026-10-29.** Dense displacement field on a
+  regular grid (auto 2/4 px per node), inverse-mapped so applying it never
+  leaves holes; every PS brush tool as "where does the new output at p come
+  from" (d'(p) = q + d(q) − p, d sampled from the pre-dab snapshot);
+  replayable strokes — the op and the 液化… dialog run the identical walk
+  (verified bit-identical replay). Freeze mask, reconstruct/smooth, the
+  four global ops; Catmull-Rom field × premultiplied bicubic source at
+  commit. Editor: 滤镜 › 液化… panel with ten tools + size/pressure/rate
+  and a live scaled preview. Op: `liquify { strokes, cell? }`.
+
+per-lens profile database.
 
 ## 2026-10-19 direction — the two hot projects' problems are our opening
 
