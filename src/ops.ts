@@ -151,6 +151,15 @@ export type Op =
       type?: 'linear' | 'radial';
       /** swap the ramp's direction */
       reverse?: boolean }
+  | { op: 'applyLensProfile'; id: string;
+      /** apply a lensfun per-lens calibration: fuzzy-matched lens model
+       *  (maker optional), interpolated at the shot's focal length.
+       *  Parts run all by default. */
+      model: string;
+      maker?: string;
+      /** focal length in mm (default: the middle of the calibration range) */
+      focal?: number;
+      parts?: { distortion?: boolean; tca?: boolean; vignette?: boolean } }
   | { op: 'liquify'; id: string;
       /** Photoshop's Liquify as replayable brush strokes over a dense
        *  displacement field (the editor's 液化… dialog runs the identical
@@ -985,6 +994,30 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
+      break;
+    }
+    case 'applyLensProfile': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('applyLensProfile: needs an image layer');
+      if (layer.locked) throw new Error('applyLensProfile: layer is locked (advisory — clear it first if the edit is deliberate)');
+      const { findLens, profileAt, applyLensProfileRGBA } = await import('./lensfun.js');
+      const hits = findLens(op.model, op.maker);
+      if (!hits.length) throw new Error(`applyLensProfile: no calibrated lens matches "${op.model}"`);
+      const focalRows = hits[0].d ?? hits[0].v ?? hits[0].t!;
+      const midFocal = (focalRows[0][0] + focalRows[focalRows.length - 1][0]) / 2;
+      const focal = op.focal ?? midFocal;
+      const profile = profileAt(op.model, focal, op.maker);
+      if (!profile) throw new Error('applyLensProfile: interpolation failed');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      applyLensProfileRGBA(id.data, img.width, img.height, profile, op.parts);
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`applyLensProfile ${op.id}: ${profile.entry.m} ${profile.entry.n} @ ${focal}mm`);
       break;
     }
     case 'liquify': {

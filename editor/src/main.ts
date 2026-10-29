@@ -30,6 +30,8 @@ import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
 import * as liquifyMod from '../../src/paint/liquify.js';
+import { LENS_DB } from '../../src/lens-data.js';
+import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -3493,6 +3495,75 @@ function openNewDocDialog(): void {
   })());
 }
 
+/** Lens profile library — the bundled lensfun calibration (1250+ lenses):
+ *  pick maker/model/focal, apply distortion/TCA/vignetting correction
+ *  (baked into the active layer, one undo entry). */
+function openLensProfileDialog(): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || layer.isGroup) return;
+  const makers = [...new Set(LENS_DB.lenses.map((l) => l.m))].sort();
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>镜头配置库（lensfun · ${LENS_DB.lenses.length} 支标定镜头）</span><span class="dialog-actions"><button data-act="apply">应用</button><button data-act="cancel">关闭</button></span></div>
+  <div class="dialog-body">
+    <div class="dlg-row"><span>品牌</span><select id="lp-maker">${makers.map((mk) => `<option value="${mk}">${mk}</option>`).join('')}</select></div>
+    <div class="dlg-row"><span>型号</span><input id="lp-model" list="lp-models" placeholder="输入或选择镜头型号…" style="width:280px"><datalist id="lp-models"></datalist></div>
+    <div class="dlg-row"><span>焦距 (mm)</span><input id="lp-focal" type="number" min="1" max="1200" step="0.5" style="width:80px"></div>
+    <div class="dlg-row"><span>校正</span>
+      <label><input id="lp-dist" type="checkbox" checked> 畸变</label>
+      <label><input id="lp-tca" type="checkbox" checked> 色散</label>
+      <label><input id="lp-vig" type="checkbox" checked> 暗角</label>
+    </div>
+    <div class="dlg-row"><span id="lp-status"></span></div>
+  </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const makerSel = box.querySelector('#lp-maker') as HTMLSelectElement;
+  const modelIn = box.querySelector('#lp-model') as HTMLInputElement;
+  const modelList = box.querySelector('#lp-models') as HTMLDataListElement;
+  const focalIn = box.querySelector('#lp-focal') as HTMLInputElement;
+  const statusEl = box.querySelector('#lp-status') as HTMLElement;
+  const fillModels = (): void => {
+    const mk = makerSel.value;
+    modelList.replaceChildren(...LENS_DB.lenses
+      .filter((l) => l.m === mk)
+      .slice(0, 500)
+      .map((l) => Object.assign(document.createElement('option'), { value: l.n })));
+  };
+  fillModels();
+  makerSel.addEventListener('change', fillModels);
+  const close = (): void => wrap.remove();
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="apply"]')!.addEventListener('click', () => {
+    const hits = findLens(modelIn.value, makerSel.value);
+    if (!hits.length) { statusEl.textContent = `没有匹配「${modelIn.value}」的标定镜头`; return; }
+    const rows = hits[0].d ?? hits[0].v ?? hits[0].t;
+    if (!rows) { statusEl.textContent = '该镜头没有标定数据'; return; }
+    const focal = Number(focalIn.value) || (rows[0][0] + rows[rows.length - 1][0]) / 2;
+    const profile = profileAt(hits[0].n, focal, hits[0].m);
+    if (!profile) { statusEl.textContent = '插值失败'; return; }
+    const rc = doc.renderLayers([layer.id]);
+    if (!rc) { statusEl.textContent = '图层像素尚未就绪'; return; }
+    const rctx = rc.getContext('2d')!;
+    const id = rctx.getImageData(0, 0, rc.width, rc.height);
+    applyLensProfileRGBA(id.data, rc.width, rc.height, profile, {
+      distortion: (box.querySelector('#lp-dist') as HTMLInputElement).checked,
+      tca: (box.querySelector('#lp-tca') as HTMLInputElement).checked,
+      vignette: (box.querySelector('#lp-vig') as HTMLInputElement).checked,
+    });
+    rctx.putImageData(id, 0, 0);
+    const before = doc.snapshot();
+    void doc.writeLayerPixels(layer.id, rc.toDataURL('image/png')).then(() => {
+      doc.pushManifestHistory(before, `镜头校正 — ${hits[0].n} @ ${focal}mm`);
+      doc.recompose();
+      renderChrome();
+      statusEl.textContent = `已应用：${hits[0].n} @ ${focal}mm`;
+    });
+  });
+}
+
 /** Liquify dialog — PS's filter panel: brush tools edit a dense
  *  displacement field over the ACTIVE layer's raster (the shared kernel,
  *  src/paint/liquify.ts — the op runs the identical replayable walk);
@@ -4003,6 +4074,7 @@ function buildMenuBar(): void {
     ] },
     { title: '滤镜', items: [
       ['液化…（网格位移场）', () => openLiquifyDialog(), undefined, activeImage],
+      ['镜头配置库（lensfun）…', () => openLensProfileDialog(), undefined, activeImage],
       ['直接滤镜…（烘进像素）', () => actions.openDirectFilter(), 'directFilter', activeImage],
       ['sep', undefined],
       ['Camera Raw 调整…', () => openCameraRaw(doc, () => renderChrome()), undefined, hasDoc],

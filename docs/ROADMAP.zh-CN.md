@@ -129,7 +129,14 @@ sampling/limits/background`），与 `selection` 裁剪、双目标兼容。
   Catmull-Rom 场 × 预乘双三次源。编辑器：滤镜 › 液化… 面板，十种工具
   + 大小/压力/速率 + 实时缩放预览。Op：`liquify { strokes, cell? }`。
 
-逐镜头光晕/暗角配置数据库。
+✅ **逐镜头配置数据库——2026-10-29 落地。** lensfun 标定库（34 个厂牌
+  文件 → 1253 支标定镜头，0.43 MB）以内置生成数据形式随包
+  （`data/lensfun.json` + `src/lens-data.ts`，由
+  `scripts/update-lensfun.py` 再生；CC-BY-SA 署名见 NOTICE.md）。畸变
+  （ptlens/poly3/poly5）、色散（逐通道 poly3）、暗角（pa）按拍摄焦距
+  插值，反向重采样应用（`src/lensfun.ts`）。编辑器：滤镜 › 镜头配置库…
+  （品牌/型号/焦距 + 分项开关，烘焙一条撤销记录）。Op：
+  `applyLensProfile`。**抬核心清单至此全部落地。**
 
 ## 2026-10-19 方向——两个当红项目的问题就是我们的机会
 
