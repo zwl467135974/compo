@@ -1,6 +1,6 @@
 [package]
 name = "compo-gui"
-version = "0.1.0"
+version = "0.2.0"
 description = "compo editor — native shell (file IO + dialogs) for the WebView editor app"
 edition = "2021"
 

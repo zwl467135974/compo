@@ -29,10 +29,10 @@ engine (pure TS) ──┬── desktop app   Photoshop-habit editor in a nativ
 **Windows 10+ x64 — no prerequisites** (no GPU, no runtime downloads, the
 ML model ships inside the installer):
 
-- `compo_0.1.0_x64-setup.exe` — NSIS installer, recommended
-- `compo_0.1.0_x64_en-US.msi` — MSI for managed deployments
+- `compo_0.2.0_x64-setup.exe` — NSIS installer, recommended
+- `compo_0.2.0_x64_en-US.msi` — MSI for managed deployments
 
-Grab them from the repository's **Releases** page (`v0.1.0` and later).
+Grab them from the repository's **Releases** page (v0.1.0 and v0.2.0).
 Current release notes: [docs/release-notes.md](docs/release-notes.md).
 
 ## Quick start (for artists)

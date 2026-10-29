@@ -1,5 +1,47 @@
 # Release notes
 
+## v0.2.0 (2026-10-29) — the PS-parity push
+
+Everything below landed since v0.1.0, each verified against Photoshop
+behaviour and probe-tested:
+
+- **New tools**: color replacement brush (tolerance, contiguous/
+  discontiguous, hue/saturation/color/luminosity modes — W3C non-separable
+  blends), history brush (pick any snapshot in the 历史记录 dialog, aligned
+  stamp), path / direct selection (A — marquee anchors, convert smooth↔
+  corner, delete segment), and the full liquify panel: dense mesh with
+  forward-warp, push-left, twirl CW/CCW, pucker, bloat, reconstruct,
+  smooth, freeze/thaw — replayable, same math as the op.
+- **Text**: all fifteen Photoshop warp presets (bend + horizontal/vertical
+  distortion, format v9), per-run styling inline (style a selection —
+  font/colour/size per run survive re-edit and wrap), underline/strikethrough.
+- **Lens corrections**: the lensfun database (1253 lenses) — distortion,
+  lateral CA and vignetting calibrated per lens/focal; 滤镜 › 镜头校正
+  picks the profile, or the `applyLensProfile` op does it headless.
+- **Editor completeness**: mask unlink with independent placement (the
+  layers-panel mask strip + chain toggle), fill-opacity field, layer locks
+  (🔒, advisory to ops), animation-frame reorder, gradient-map presets
+  (built-in ramps + custom), alpha-accurate auto-select picking, scaled
+  export for PDF/CMYK/GIF (float-space resample for deep documents), and
+  the 历史记录 snapshot dialog.
+- **Agent surface**: the same features as ops — `strokePath` now covers the
+  whole stamp family (clone with `source`, color-replace, history stamp)
+  and can target a layer's mask; `paintGradient` takes multi-stop ramps;
+  `liquify` and `applyLensProfile` are first-class ops; every op stays
+  atomic (a bad batch changes nothing).
+- **PSD import**: now measured against 258 Adobe-authored oracle files —
+  222 (86%) match the stored composite within the gate (mean ≤1.0,
+  p98 ≤8/255). The stragglers: bevel/contour/satin effects, non-RGB
+  adjustment modes, smart-filter masks, styled-text rendering.
+
+Known gaps: no panel docking, no crop presets, the gradient *tool* is
+still two-colour (multi-stop lives in gradient map), no bevel/contour/
+satin on PSD import, text/shape layers remain simpler than PS's.
+
+| artifact | platform |
+|---|---|
+| `compo_0.2.0_x64_en-US.msi` / `.exe` (NSIS) | Windows 10+ x64, no prerequisites |
+
 ## v0.1.0 (2026-10-14) — first desktop release
 
 The first build handed to working artists. What's inside:
