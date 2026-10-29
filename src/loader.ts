@@ -477,8 +477,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8) {
-    issues.push(`version must be 1..8 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9) {
+    issues.push(`version must be 1..9 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -707,6 +707,22 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         }
         if (t.bold !== undefined && typeof t.bold !== 'boolean') issues.push(`${label}: text.bold must be a boolean`);
         if (t.italic !== undefined && typeof t.italic !== 'boolean') issues.push(`${label}: text.italic must be a boolean`);
+        if (t.underline !== undefined && typeof t.underline !== 'boolean') issues.push(`${label}: text.underline must be a boolean`);
+        if (t.strike !== undefined && typeof t.strike !== 'boolean') issues.push(`${label}: text.strike must be a boolean`);
+        if (t.warp !== undefined) {
+          const w = t.warp as Record<string, unknown>;
+          const STYLES = ['arc', 'arcLower', 'arcUpper', 'arch', 'bulge', 'shellLower', 'shellUpper', 'flag', 'wave', 'fish', 'rise', 'fisheye', 'inflate', 'squeeze', 'twist'];
+          if (!w || typeof w !== 'object' || !STYLES.includes(String(w.style))) {
+            issues.push(`${label}: text.warp.style must be one of the fifteen preset ids`);
+          } else {
+            for (const k of ['bend', 'hDistort', 'vDistort'] as const) {
+              const v = (w as Record<string, number>)[k];
+              if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < -100 || v > 100)) {
+                issues.push(`${label}: text.warp.${k} must be in -100..100`);
+              }
+            }
+          }
+        }
         if (t.path !== undefined) {
           const pts = t.path;
           if (!Array.isArray(pts) || pts.length < 2 || pts.some((p) => {

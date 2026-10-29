@@ -27,6 +27,7 @@ import { CloneTools } from './clone.js';
 import { ReplaceTool } from './replace.js';
 import { HistoryBrush } from './history-brush.js';
 import { PathSelectTool } from './path-select.js';
+import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
 import { encodePdf } from '../../src/pdf.js';
 
@@ -526,6 +527,14 @@ function findTextAt(docX: number, docY: number): { id: string } | null {
       const pitch = spec.size * (spec.lineHeight ?? 1.25);
       const cols = Math.max(1, Math.ceil(spec.content.length / Math.max(1, Math.floor((spec.boxH ?? 800) / spec.size))));
       if (docX >= ox - cols * pitch - 6 && docX <= ox + 30 && docY >= oy - 4 && docY <= oy + (spec.boxH ?? 800) + 8) return { id: l.id };
+      continue;
+    }
+    if (spec.warp) {
+      // warped glyphs can leave the unwarped box entirely (an up-arc lifts
+      // the middle by up to ~60% of the width) — a generous box keeps the
+      // click-on-glyphs edit path working
+      const lift = w * 0.7;
+      if (docX >= ox - 6 && docX <= ox + w + 10 && docY >= oy - lift && docY <= oy + h + lift) return { id: l.id };
       continue;
     }
     if (docX >= ox - 6 && docX <= ox + w + 10 && docY >= oy - 4 && docY <= oy + h + 8) return { id: l.id };
@@ -3481,6 +3490,54 @@ function openNewDocDialog(): void {
   })());
 }
 
+/** Warp Text dialog — one of PS's fifteen preset envelopes with
+ *  bend/horizontal/vertical distortion, previewed live on the open text
+ *  session (the committed spec re-renders through the same kernel). */
+function openTextWarpDialog(): void {
+  if (!textTool.active) {
+    status.tool.textContent = '变形文字：先双击文字层或用文字工具开一个会话';
+    return;
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  const cur = textTool.sessionWarp ?? { style: 'arc' as const, bend: 50, hDistort: 0, vDistort: 0 };
+  box.innerHTML = `<div class="dialog-head"><span>变形文字</span><span class="dialog-actions"><button data-act="clear">清除</button><button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+  <div class="dialog-body">
+    <div class="dlg-row"><span>样式</span><select id="warp-style">${WARP_PRESETS.map((k) => `<option value="${k}"${k === cur.style ? ' selected' : ''}>${WARP_LABELS[k]}</option>`).join('')}</select></div>
+    <div class="dlg-row"><span>弯曲</span><input id="warp-bend" type="range" min="-100" max="100" value="${cur.bend}"><span id="warp-bend-v">${cur.bend}</span></div>
+    <div class="dlg-row"><span>水平扭曲</span><input id="warp-h" type="range" min="-100" max="100" value="${cur.hDistort}"><span id="warp-h-v">${cur.hDistort}</span></div>
+    <div class="dlg-row"><span>垂直扭曲</span><input id="warp-v" type="range" min="-100" max="100" value="${cur.vDistort}"><span id="warp-v-v">${cur.vDistort}</span></div>
+  </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const styleSel = box.querySelector('#warp-style') as HTMLSelectElement;
+  const bend = box.querySelector('#warp-bend') as HTMLInputElement;
+  const hd = box.querySelector('#warp-h') as HTMLInputElement;
+  const vd = box.querySelector('#warp-v') as HTMLInputElement;
+  const read = (): { style: import('../../src/types.js').TextWarpStyle; bend: number; hDistort: number; vDistort: number } => ({
+    style: styleSel.value as import('../../src/types.js').TextWarpStyle,
+    bend: Number(bend.value), hDistort: Number(hd.value), vDistort: Number(vd.value),
+  });
+  const live = (): void => {
+    box.querySelector('#warp-bend-v')!.textContent = bend.value;
+    box.querySelector('#warp-h-v')!.textContent = hd.value;
+    box.querySelector('#warp-v-v')!.textContent = vd.value;
+    textTool.applyWarp(read());
+  };
+  for (const el of [styleSel, bend, hd, vd]) el.addEventListener('input', live);
+  const close = (): void => { wrap.remove(); };
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    textTool.applyWarp(textTool.sessionWarp); // cancel restores nothing further — the live edits already applied; PS behaves the same
+    close();
+  });
+  box.querySelector('[data-act="clear"]')!.addEventListener('click', () => {
+    textTool.applyWarp(null);
+    close();
+  });
+}
 /** PS history panel (compact dialog form; the status-bar readout, the
  *  设置 menu and the palette all open it — audit ✗53's real gap was
  *  discoverability, the panel itself existed behind the status text). */
@@ -4646,6 +4703,19 @@ async function boot(): Promise<void> {
       italicBtn.classList.toggle('active', on);
       textTool.applyOptions({ italic: on });
     });
+    const underlineBtn = $('opt-underline') as HTMLButtonElement;
+    underlineBtn.addEventListener('click', () => {
+      const on = !underlineBtn.classList.contains('active');
+      underlineBtn.classList.toggle('active', on);
+      textTool.applyOptions({ underline: on });
+    });
+    const strikeBtn = $('opt-strike') as HTMLButtonElement;
+    strikeBtn.addEventListener('click', () => {
+      const on = !strikeBtn.classList.contains('active');
+      strikeBtn.classList.toggle('active', on);
+      textTool.applyOptions({ strike: on });
+    });
+    ($('opt-warp') as HTMLButtonElement).addEventListener('click', () => openTextWarpDialog());
     vertBtn.addEventListener('click', () => {
       const on = !vertBtn.classList.contains('active');
       vertBtn.classList.toggle('active', on);

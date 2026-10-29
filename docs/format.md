@@ -483,6 +483,21 @@ repoints every layer sharing the old asset, and drops the old file.
 external script. On masks, luma is the reveal strength: `#ffffff` full,
 `#808080` half.
 
+### Version 9 — Warp Text + faux decorations
+
+`text.warp` bends the laid-out glyphs through one of Photoshop's fifteen
+preset envelopes — `style` (arc, arcLower, arcUpper, arch, bulge,
+shellLower, shellUpper, flag, wave, fish, rise, fisheye, inflate, squeeze,
+twist) with `bend`/`hDistort`/`vDistort` in -100..100. Every style is the
+identity at all-zero; the arc family stays circular in pixels. Warped
+glyphs draw at their warped anchors rotated to the local tangent
+(horizontal text only — path and 直排 text ignore the field).
+`text.underline` / `text.strike` draw faux decoration lines with the
+glyphs (following the warp when one is set). The editor's type tool
+carries a 变形… dialog (live preview) and U/S̶ toggles; agents patch the
+same fields through `updateLayer`. Files using these fields claim
+`version: 9`.
+
 ### Version 8 — layer lock
 
 `locked: true` on a layer is PS's 全部锁定 as a single boolean: an EDITOR

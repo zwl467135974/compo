@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 8 as const; // v8: layer.locked (v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
+export const FORMAT_VERSION = 9 as const; // v9: text.warp/underline/strike (v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -120,6 +120,19 @@ export interface TextSpec {
   /** faux weight/style (canvas font shorthand bold/italic) */
   bold?: boolean;
   italic?: boolean;
+  /** faux underline / strikethrough lines drawn with the glyphs */
+  underline?: boolean;
+  strike?: boolean;
+  /** Warp Text (v9): one of Photoshop's fifteen preset envelopes applied to
+   *  the laid-out glyphs (horizontal text only — path/vertical text ignores
+   *  it). bend/hDistort/vDistort are -100..100; every style is the identity
+   *  at all-zero. */
+  warp?: {
+    style: TextWarpStyle;
+    bend?: number;
+    hDistort?: number;
+    vDistort?: number;
+  };
   /** text-on-path: a doc-space polyline the glyphs flow along (each char
    *  rotated to the local tangent). When present it governs layout —
    *  align/box/leading are ignored. */
@@ -133,6 +146,12 @@ export interface TextSpec {
   originX?: number;
   originY?: number;
 }
+
+/** Photoshop's fifteen Warp Text presets (menu order ids). */
+export type TextWarpStyle =
+  | 'arc' | 'arcLower' | 'arcUpper' | 'arch' | 'bulge'
+  | 'shellLower' | 'shellUpper' | 'flag' | 'wave' | 'fish'
+  | 'rise' | 'fisheye' | 'inflate' | 'squeeze' | 'twist';
 
 /** One styled text segment (additive, any version). */
 export interface TextRun {
@@ -458,7 +477,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

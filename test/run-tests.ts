@@ -980,14 +980,15 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
   validateProject(root, { format: 'compo-project', version: 6, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 7, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 8, canvas: { width: 8, height: 8 }, layers: [] });
-  let v9issues: string[] = [];
+  validateProject(root, { format: 'compo-project', version: 9, canvas: { width: 8, height: 8 }, layers: [] });
+  let v10issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 9, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 10, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
-    v9issues = e.issues;
+    v10issues = e.issues;
   }
-  assert.ok(v9issues.join('\n').includes('version must be 1..8'), 'v9 must be rejected loudly');
+  assert.ok(v10issues.join('\n').includes('version must be 1..9'), 'v10 must be rejected loudly');
   // a 16-bit PNG layer at v4 is deep data — v4 readers would silently drop to 8 bits
   const { encodePng16 } = await import('../src/png16.js');
   writeFileSync(join(root, 'images', 'deep16.png'), await encodePng16(new Uint16Array(16).fill(0xffff), 2, 2));
@@ -2518,6 +2519,34 @@ await test('psd export: text layers write LIVE text records (content/font/justif
 });
 
 // -------------------------------------------------- pure text layout
+await test('warp math: identity at zero; arc lifts with the bend sign and keeps the inside chord (pure)', async () => {
+  const { makeStyleWarp, applyWarp, WARP_PRESETS } = await import('../editor/src/text-warp.js');
+  const box: [number, number, number, number] = [0, 0, 100, 20];
+  // every style is the identity (null) at all-zero parameters
+  for (const st of WARP_PRESETS) {
+    assert.equal(makeStyleWarp(st, 0, 0, 0, false, box), null, `${st} identity at 0`);
+  }
+  const up = makeStyleWarp('arc', 50, 0, 0, false, box)!;
+  const down = makeStyleWarp('arc', -50, 0, 0, false, box)!;
+  // the top midline moves opposite ways with the bend sign
+  const yUp = applyWarp(up, 50, 0)[1];
+  const yDown = applyWarp(down, 50, 0)[1];
+  assert.ok(yUp < yDown, `bend sign flips the arc (${yUp} vs ${yDown})`);
+  // the inside edge (bottom, for an up arc) keeps its chord
+  const a = applyWarp(up, 0, 20);
+  const b = applyWarp(up, 100, 20);
+  assert.ok(Math.abs(a[1] - 20) < 1e-6 && Math.abs(b[1] - 20) < 1e-6, `inside chord kept (${a[1]}, ${b[1]})`);
+  // continuity in the bend
+  const near = makeStyleWarp('arc', 49.9, 0, 0, false, box)!;
+  const p1 = applyWarp(near, 50, 10);
+  const p2 = applyWarp(up, 50, 10);
+  assert.ok(Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) < 1, 'continuous in bend');
+  // distortion runs and the vertical swap executes
+  const hd = makeStyleWarp('arc', 50, 40, -30, false, box)!;
+  assert.ok(!!hd);
+  assert.ok(!!makeStyleWarp('flag', 50, 0, 0, true, [0, 0, 20, 100]));
+});
+
 await test('text layout: greedy wrap + alignment + leading + run styles (pure)', async () => {
   const { layoutText } = await import('../editor/src/text-layout.js');
   const measure = (text: string): number => text.length * 10;

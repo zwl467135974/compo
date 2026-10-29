@@ -421,6 +421,18 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 `rect`/`ellipse` 形状（十六进制颜色）——蒙版与纯色色罩从此不需要外部脚本。
 在蒙版上，luma 即显现强度：`#ffffff` 全量，`#808080` 减半。
 
+### 版本 9 —— 变形文字 + 伪装饰线
+
+`text.warp` 把排好的字形经 PS 十五种预设封套之一弯曲——`style`
+（arc/arcLower/arcUpper/arch/bulge/shellLower/shellUpper/flag/wave/
+fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
+`vDistort`（-100..100）。每种样式在全零参数下为恒等；弧族在像素上
+保持正圆。变形字形绘制在变形后的锚点上并按局部切线旋转（仅横排
+文字——路径文字与直排忽略该字段）。`text.underline` / `text.strike`
+随字形画伪下划线/删除线（有变形时沿变形路径）。编辑器文字工具带
+变形…对话框（实时预览）与 U/S̶ 开关；agent 经 `updateLayer` 补丁同一
+批字段。使用这些字段的文件声明 `version: 9`。
+
 ### 版本 8 —— 图层锁定
 
 图层上的 `locked: true` 即 PS「全部锁定」的单布尔形式：它是**编辑器**

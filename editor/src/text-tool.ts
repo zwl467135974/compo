@@ -9,7 +9,8 @@
  * undo walks each edit back cleanly.
  */
 import { layoutText, layoutOnPath, fontShorthand } from './text-layout.js';
-import type { TextRun, TextSpec } from '../../src/types.js';
+import { makeStyleWarp, applyWarp, type StyleWarp } from './text-warp.js';
+import type { TextRun, TextSpec, TextWarpStyle } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import type { Viewport } from './viewport.js';
 
@@ -185,17 +186,90 @@ export function rasterizeTextToCanvas(
     return cv;
   }
 
+  // Warp Text (v9): the laid-out block bent through one of the fifteen
+  // preset envelopes — each glyph lands at its warped anchor, rotated to the
+  // local tangent (chars are the subdivision unit; kerning within a span is
+  // not preserved under warp, matching how PS flattens warped type)
+  const warp: StyleWarp | null = spec.warp
+    ? makeStyleWarp(
+      spec.warp.style, spec.warp.bend ?? 0, spec.warp.hDistort ?? 0, spec.warp.vDistort ?? 0,
+      false,
+      [
+        ox + Math.min(...lines.map((l) => l.x)),
+        lines[0].y,
+        ox + Math.max(...lines.map((l) => l.x + l.width)),
+        lines[lines.length - 1].y + spec.size,
+      ],
+    )
+    : null;
+
+  const tangentAt = (x: number, y: number): number => {
+    const a = applyWarp(warp!, x, y);
+    const b = applyWarp(warp!, x + 2, y);
+    return Math.atan2(b[1] - a[1], b[0] - a[0]);
+  };
+  const warpedLine = (x0: number, x1: number, y: number): void => {
+    // a straight decoration (underline/strike) follows the warp as a sampled
+    // polyline, ~6 px steps
+    ctx.beginPath();
+    const step = Math.max(4, (x1 - x0) / 64);
+    for (let x = x0; x <= x1 + 0.01; x += step) {
+      const p = applyWarp(warp!, Math.min(x, x1), y);
+      x === x0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]);
+    }
+    ctx.stroke();
+  };
+
   for (const ln of lines) {
     if (!ln.text) continue;
     // per-run styling: walk the line's segments, each in its own font/colour
     let dx = ox + ln.x;
-    for (const sp of ln.spans.length
+    const spans = ln.spans.length
       ? ln.spans
-      : [{ text: ln.text, style: ln.style, width: ln.width }]) {
+      : [{ text: ln.text, style: ln.style, width: ln.width }];
+    for (const sp of spans) {
       ctx.font = fontOf(sp.style);
       ctx.fillStyle = fillOf(sp.style);
-      ctx.fillText(sp.text, dx, ln.y);
+      if (warp) {
+        let cx = dx;
+        for (const ch of sp.text) {
+          const p = applyWarp(warp, cx, ln.y);
+          ctx.save();
+          ctx.translate(p[0], p[1]);
+          ctx.rotate(tangentAt(cx, ln.y));
+          ctx.fillText(ch, 0, 0);
+          ctx.restore();
+          cx += ctx.measureText(ch).width;
+        }
+      } else {
+        ctx.fillText(sp.text, dx, ln.y);
+      }
       dx += sp.width;
+    }
+    if (spec.underline || spec.strike) {
+      // faux decorations in the line's first span colour; thickness ~1/14 em
+      ctx.strokeStyle = fillOf(spans[0].style);
+      ctx.lineWidth = Math.max(1, spec.size / 14);
+      const th = ctx.lineWidth;
+      const decoY = spec.strike ? ln.y + spec.size * 0.45 : ln.y + spec.size * 0.98;
+      if (spec.underline && spec.strike) {
+        const y2 = ln.y + spec.size * 0.98;
+        if (warp) { warpedLine(ox + ln.x, ox + ln.x + ln.width, decoY); warpedLine(ox + ln.x, ox + ln.x + ln.width, y2); }
+        else {
+          ctx.beginPath();
+          ctx.moveTo(ox + ln.x, decoY); ctx.lineTo(ox + ln.x + ln.width, decoY);
+          ctx.moveTo(ox + ln.x, y2); ctx.lineTo(ox + ln.x + ln.width, y2);
+          ctx.stroke();
+        }
+      } else if (warp) {
+        warpedLine(ox + ln.x, ox + ln.x + ln.width, decoY);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(ox + ln.x, decoY);
+        ctx.lineTo(ox + ln.x + ln.width, decoY);
+        ctx.stroke();
+      }
+      void th;
     }
   }
   return cv;
@@ -228,7 +302,11 @@ export class TextTool {
     direction: TextSpec['direction'] | null;
     bold: boolean | null;
     italic: boolean | null;
-  } = { font: null, size: null, color: null, align: null, lineHeight: null, letterSpacing: null, direction: null, bold: null, italic: null };
+    underline: boolean | null;
+    strike: boolean | null;
+  } = { font: null, size: null, color: null, align: null, lineHeight: null, letterSpacing: null, direction: null, bold: null, italic: null, underline: null, strike: null };
+  /** Warp Text session settings (v9); seeded from the edited spec */
+  sessionWarp: { style: TextWarpStyle; bend: number; hDistort: number; vDistort: number } | null = null;
   /** path-text session: doc-space polyline captured at open (click on a pen
    *  path with the type tool); null = ordinary (box/point) text */
   private sessionPath: Array<{ x: number; y: number }> | null = null;
@@ -272,6 +350,8 @@ export class TextTool {
     direction?: TextSpec['direction'];
     bold?: boolean;
     italic?: boolean;
+    underline?: boolean;
+    strike?: boolean;
   }): void {
     // the session's CURRENT effective look — needed before sessionStyle moves
     const before = {
@@ -288,6 +368,8 @@ export class TextTool {
     if (opts.direction !== undefined) this.sessionStyle.direction = opts.direction;
     if (opts.bold !== undefined) this.sessionStyle.bold = opts.bold;
     if (opts.italic !== undefined) this.sessionStyle.italic = opts.italic;
+    if (opts.underline !== undefined) this.sessionStyle.underline = opts.underline;
+    if (opts.strike !== undefined) this.sessionStyle.strike = opts.strike;
     if (this.active && this.textarea) {
       const patch: Partial<TextRun> = {};
       if (opts.color !== undefined) patch.color = opts.color;
@@ -305,6 +387,12 @@ export class TextTool {
         }
       }
     }
+    if (this.active) this.rasterize();
+  }
+
+  /** Warp dialog hook: sets/clears the session's warp and re-previews. */
+  applyWarp(w: { style: TextWarpStyle; bend: number; hDistort: number; vDistort: number } | null): void {
+    this.sessionWarp = w;
     if (this.active) this.rasterize();
   }
 
@@ -405,6 +493,11 @@ export class TextTool {
     this.sessionStyle.direction = seed?.direction ?? this.sessionStyle.direction;
     this.sessionStyle.bold = seed?.bold ?? this.sessionStyle.bold;
     this.sessionStyle.italic = seed?.italic ?? this.sessionStyle.italic;
+    this.sessionStyle.underline = seed?.underline ?? this.sessionStyle.underline;
+    this.sessionStyle.strike = seed?.strike ?? this.sessionStyle.strike;
+    this.sessionWarp = seed?.warp
+      ? { style: seed.warp.style, bend: seed.warp.bend ?? 0, hDistort: seed.warp.hDistort ?? 0, vDistort: seed.warp.vDistort ?? 0 }
+      : null;
     this.boxW = boxW ?? seed?.boxW ?? null;
     this.sessionPath = path ?? seed?.path ?? null;
     if (this.sessionPath) {
@@ -560,6 +653,11 @@ export class TextTool {
       ...(this.sessionStyle.direction ? { direction: this.sessionStyle.direction } : {}),
       ...(this.sessionStyle.bold !== null && this.sessionStyle.bold !== undefined && this.sessionStyle.bold ? { bold: true } : {}),
       ...(this.sessionStyle.italic !== null && this.sessionStyle.italic !== undefined && this.sessionStyle.italic ? { italic: true } : {}),
+      ...(this.sessionStyle.underline ? { underline: true } : {}),
+      ...(this.sessionStyle.strike ? { strike: true } : {}),
+      ...(this.sessionWarp && (this.sessionWarp.bend !== 0 || this.sessionWarp.hDistort !== 0 || this.sessionWarp.vDistort !== 0)
+        ? { warp: { style: this.sessionWarp.style, ...(this.sessionWarp.bend ? { bend: this.sessionWarp.bend } : {}), ...(this.sessionWarp.hDistort ? { hDistort: this.sessionWarp.hDistort } : {}), ...(this.sessionWarp.vDistort ? { vDistort: this.sessionWarp.vDistort } : {}) } }
+        : {}),
       ...(this.boxW ? { boxW: Math.round(this.boxW) } : {}),
       ...(this.sessionStyle.lineHeight !== null && this.sessionStyle.lineHeight !== undefined ? { lineHeight: this.sessionStyle.lineHeight } : {}),
       ...(this.sessionStyle.letterSpacing !== null && this.sessionStyle.letterSpacing !== undefined ? { letterSpacing: this.sessionStyle.letterSpacing } : {}),
@@ -623,6 +721,7 @@ export class TextTool {
     this.preview = null;
     this.sessionRuns = null;
     this.prevContent = '';
+    this.sessionWarp = null;
     this.active = false;
     const m = this.doc.manifest;
     if (!m) return;

@@ -119,8 +119,20 @@ luminosity kept, blue untouched, off-brush untouched).
   pen's bakeAnchors — one undo entry each. Agent-side is already covered
   by construction: shape.points is manifest data, updateLayer patches it.
 
-变形文字 + font
-style / anti-alias variants (text engine); gradient-TOOL multi-stop /
+✅ **变形文字 + 字体样式 — landed 2026-10-29, format v9.** All fifteen
+  Photoshop warp presets as single bicubic Bezier patches
+  (`editor/src/text-warp.ts`, ported grid-for-grid from a reference whose
+  grids were measured against Photoshop's own renders — identity at bend 0,
+  arc circular in pixels, h/v distortion, vertical axis swap). Warped
+  glyphs draw at their warped anchors rotated to the local tangent; the
+  type tool gains a 变形… dialog (style/bend/H/V, live preview) plus
+  U/S̶ faux underline/strikethrough; re-editing seeds the warp and the
+  glyph-hit box widens for warped specs (an up-arc lifts glyphs out of the
+  unwarped box — the live run's catch). Agents patch the same fields via
+  updateLayer. Anti-alias variants stay deferred: Canvas2D has a single
+  AA engine — an honest engine limitation, noted in ✗23.
+
+gradient-TOOL multi-stop /
 transparent presets (paint engine raise); liquify mesh dialog (corner
 distort was chosen instead); per-lens profile database.
 
