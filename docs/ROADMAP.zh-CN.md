@@ -1564,3 +1564,18 @@ renderProjectGif 走查）。夹具 demo/bounce.gif 入库（824B）。
 接线：调整联合类型 + loader 校验（每个字段的范围）、applyKernel 的邻域分发（调整层强度混合白拿）、编辑器下拉「镜头光效」+ Compositor 的一对话框模型（选光学件，出它自己的滑杆；焦外有形状选择、棱镜有双向开关）。深色文档沿用 rgb-split 的探针路径。
 
 任务卡 retouch-lens-effects（第 27 张）：暗景 + 形状工具画的 12px 灯，再走真实对话框——变形耀斑探到蓝移横纹且行外干净、星芒在线 167 vs 其间 75（4 芒零角）、焦外盘内保持、换效果后关闭对话框状态保持。27/27。单测 +7（每个效果的光学数值断言、loader 门、applyAdjustment 分发）。
+
+## 2026-10-29 仅记录 —— 滚动条样式（用户反馈，未动手）
+
+v0.2.0 试用截图反馈：所有可滚动面板（图层列表、工具列、选项栏、
+对话框）在深色 UI 上渲染的是 WebView2 默认的浅灰色方块滚动条，很
+突兀。根因：编辑器约 7 处 `overflow: auto` 容器，没有任何
+`::-webkit-scrollbar` 规则；唯一一处滚动条样式（工具列上的
+`scrollbar-width: thin`，style.css:84）是 Firefox 专有属性，在
+WebView2 里是空操作。
+
+到时修法（纯 CSS，无 JS）：`:root` 上的 `color-scheme: dark` 一行
+就能让 WebView2 原生滚动条变深；再加一条细的 `::-webkit-scrollbar`
+（8px、透明轨道、`--panel-3` 拇指色 + 悬停提亮）对齐 PS 观感。注意
+画布视口永远不该长出滚动条（它只平移不滚动）。打磨轮事项，P2——
+按项目负责人的要求记录在此，刻意暂不开始。

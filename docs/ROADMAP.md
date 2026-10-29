@@ -2039,3 +2039,19 @@ horizontal streak with the off-row clean, starburst discriminates on-ray
 outside, and the effect selection survives dialog close. 27/27. Unit +7
 (each effect's optics asserted numerically, loader gates, and the
 applyAdjustment dispatch).
+
+## 2026-10-29 record-only — scrollbar styling (user-reported, not started)
+
+The v0.2.0 trial screenshot: every scrollable panel (layers list, tool
+column, options bar, dialogs) renders the WebView2 default light-grey
+square scrollbars on the dark UI — jarring. Root cause: the editor has
+~7 `overflow: auto` containers and zero `::-webkit-scrollbar` rules; the
+one scrollbar style that exists (`scrollbar-width: thin` on the tool
+column, style.css:84) is a Firefox-only property — a no-op in WebView2.
+
+Fix sketch when we take it (one CSS block, no JS): `color-scheme: dark`
+on `:root` alone flips WebView2's native scrollbars dark; plus a thin
+`::-webkit-scrollbar` (8px, transparent track, `--panel-3` thumb with a
+hover lighten) so panels match PS's look. Verify the canvas viewport
+never grows a scrollbar (it pans, never scrolls). Polish-round item,
+P2 — recorded here per the owner's ask, deliberately not started.
