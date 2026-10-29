@@ -1227,7 +1227,7 @@ await test('stroke: coverage integrates density (LUT) monotonically', () => {
 
 // ---------------------------------------------------- shape metadata
 import { rasterizeShapePixels } from '../editor/src/shape.js';
-import type { LayerShape, TextSpec } from '../src/types.js';
+import type { LayerShape, TextSpec, TextRun } from '../src/types.js';
 
 await test('shapes: rasterize rect / roundrect corners / ellipse / line', () => {
   const W = 40, H = 40;
@@ -2555,6 +2555,75 @@ await test('text layout: greedy wrap + alignment + leading + run styles (pure)',
   assert.equal(lines.length, 3);
   assert.equal(lines[1].text, '');
   assert.equal(lines[2].y, 50);
+});
+
+await test('text layout: per-run spans stay distinct within a line (pure)', async () => {
+  const { layoutText } = await import('../editor/src/text-layout.js');
+  const measure = (text: string): number => text.length * 10;
+  const spec: TextSpec = {
+    content: 'redgreenblue', font: 'Arial', size: 20, color: [0, 0, 0], align: 'left',
+    runs: [
+      { text: 'red', color: [255, 0, 0] },
+      { text: 'green', color: [0, 255, 0] },
+      { text: 'blue', color: [0, 0, 255] },
+    ],
+  };
+  let lines = layoutText(spec, { x: 0, y: 0, w: 500, h: 500 }, measure);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].spans.length, 3);
+  assert.equal(lines[0].spans[0].text, 'red');
+  assert.deepEqual(lines[0].spans[1].style.color, [0, 255, 0]);
+  assert.equal(lines[0].spans[2].width, 40);
+  assert.equal(lines[0].width, 120);
+  // wrapping mid-run splits the segment and every span keeps its style
+  lines = layoutText({ ...spec, boxW: 80 }, { x: 0, y: 0, w: 500, h: 500 }, measure);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].text, 'redgreen');
+  assert.equal(lines[0].spans.length, 2);
+  assert.deepEqual(lines[0].spans[1].style.color, [0, 255, 0]);
+  assert.equal(lines[1].spans[0].text, 'blue');
+  assert.deepEqual(lines[1].spans[0].style.color, [0, 0, 255]);
+});
+
+await test('text runs: content-edit splices + selection styling (pure)', async () => {
+  const { spliceRuns, styleRunRange } = await import('../editor/src/text-tool.js');
+  // whole-text run; restyle a middle selection → exactly two runs
+  const runs: TextRun[] = [{ text: 'hello world', color: [0, 0, 0], font: 'Arial', size: 20 }];
+  styleRunRange(runs, 6, 11, { color: [255, 0, 0] });
+  assert.equal(runs.length, 2);
+  assert.equal(runs[0].text, 'hello ');
+  assert.deepEqual(runs[1].color, [255, 0, 0]);
+  assert.equal(runs[1].text, 'world');
+  // typing inside/at a run's edge inherits the char before the caret
+  spliceRuns(runs, 11, 11, '!');
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].text, 'world!');
+  spliceRuns(runs, 6, 6, 'X'); // boundary insert inherits the unstyled left side
+  assert.equal(runs[0].text, 'hello X');
+  assert.deepEqual(runs[0].color, [0, 0, 0]);
+  assert.equal(runs[1].text, 'world!');
+  // deletion cuts coverage and merges neighbours back
+  spliceRuns(runs, 0, 7, '');
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].text, 'world!');
+  assert.deepEqual(runs[0].color, [255, 0, 0]);
+  // a mid-word insert inside a styled run keeps that run's style
+  spliceRuns(runs, 5, 5, '??'); // 'world!' → insert after d (index 5)
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].text, 'world??!');
+  assert.deepEqual(runs[0].color, [255, 0, 0]);
+  // replace across a style boundary: the inserted text inherits the char
+  // BEFORE the edit (PS typing continuation) and merges with its left run
+  const two: TextRun[] = [
+    { text: 'aaa', color: [1, 1, 1] },
+    { text: 'bbb', color: [2, 2, 2] },
+  ];
+  spliceRuns(two, 2, 4, 'XY');
+  assert.equal(two.length, 2);
+  assert.equal(two[0].text, 'aaXY');
+  assert.deepEqual(two[0].color, [1, 1, 1]);
+  assert.equal(two[1].text, 'bb');
+  assert.deepEqual(two[1].color, [2, 2, 2]);
 });
 
 await test('text layout: vertical (直排) columns flow right-to-left', async () => {

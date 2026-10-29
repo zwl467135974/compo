@@ -89,14 +89,14 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   PNG / EXR codecs, half-float math, the float compositor) hand-rolled
   dual-target with zero image-library deps — new deps
   are welcome when they buy real capability.
-- **Current phase (settled 2026-10-26, see docs/ROADMAP.md "2026-10-26 phase
-  decision"): with the core frozen, bring UI/UX and the agent surface both to
-  100% of current core.** The gap lists live there (UI: mask unlink, fill
-  opacity panel, frame reorder, …; agent: `strokePath`, gradient fill,
-  `setMask` unlink). Standing rules that outlive the phase: land new
-  capability format-first (the agent layer gets it free); an editor-resident
-  interactive algorithm ships WITH its op; every core raise ships with its UI
-  affordance or is labelled agent-only.
+- **Current phase (settled 2026-10-26, COMPLETE 2026-10-29 — see
+  docs/ROADMAP.md "2026-10-26 phase decision"): with the core frozen, bring
+  UI/UX and the agent surface both to 100% of current core.** Both gap lists
+  are fully landed (UI 9/9, agent 4/4); the next cycle is the core-raise
+  list in the same roadmap section. Standing rules that outlive the phase:
+  land new capability format-first (the agent layer gets it free); an
+  editor-resident interactive algorithm ships WITH its op; every core raise
+  ships with its UI affordance or is labelled agent-only.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.
 - Docs are bilingual: the English file is canonical, each with a `*.zh-CN.md`

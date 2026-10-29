@@ -14,29 +14,62 @@ export interface LineStyle {
   size: number;
 }
 
-/** Resolved style of one SOURCE line (run values falling back to spec). */
-export function styleForLine(spec: TextSpec, lineIdx: number): LineStyle {
-  const specStyle: LineStyle = { color: spec.color, font: spec.font, size: spec.size };
-  if (!spec.runs) return specStyle;
+/** One styled segment of a display line (per-run styling). */
+export interface LineSpan {
+  text: string;
+  style: LineStyle;
+  /** exact drawn width (the measure callback's value in this style) */
+  width: number;
+}
+
+const specStyleOf = (spec: TextSpec): LineStyle => ({ color: spec.color, font: spec.font, size: spec.size });
+
+const styleEq = (a: LineStyle, b: LineStyle): boolean =>
+  a.color[0] === b.color[0] && a.color[1] === b.color[1] && a.color[2] === b.color[2] && a.font === b.font && a.size === b.size;
+
+/** Line-local styled segments of source line `lineIdx`: runs are sliced at
+ *  the newlines, chars without run coverage fall back to the spec style,
+ *  adjacent same-style segments merge. */
+export function lineSpans(spec: TextSpec, lineIdx: number): Array<{ text: string; style: LineStyle }> {
   const lines = spec.content.split('\n');
-  let charIdx = 0;
-  for (let i = 0; i < lineIdx; i++) charIdx += (lines[i]?.length ?? 0) + 1;
+  const line = lines[lineIdx] ?? '';
+  if (!line) return [];
+  if (!spec.runs?.length) return [{ text: line, style: specStyleOf(spec) }];
+  let start = 0;
+  for (let i = 0; i < lineIdx; i++) start += (lines[i]?.length ?? 0) + 1;
+  const out: Array<{ text: string; style: LineStyle }> = [];
   let idx = 0;
   for (const run of spec.runs) {
-    if (charIdx >= idx && charIdx < idx + run.text.length) {
-      return {
-        color: run.color ?? spec.color,
-        font: run.font ?? spec.font,
-        size: run.size ?? spec.size,
-      };
-    }
+    const r0 = idx;
     idx += run.text.length;
+    const s = Math.max(r0, start);
+    const e = Math.min(idx, start + line.length);
+    if (r0 >= start + line.length) break;
+    if (e <= s) continue;
+    const style: LineStyle = {
+      color: run.color ?? spec.color,
+      font: run.font ?? spec.font,
+      size: run.size ?? spec.size,
+    };
+    const text = spec.content.slice(s, e);
+    const prev = out[out.length - 1];
+    if (prev && styleEq(prev.style, style)) prev.text += text;
+    else out.push({ text, style });
   }
-  return specStyle;
+  if (!out.length) out.push({ text: line, style: specStyleOf(spec) });
+  return out;
+}
+
+/** Resolved style of one SOURCE line (run values falling back to spec). */
+export function styleForLine(spec: TextSpec, lineIdx: number): LineStyle {
+  return lineSpans(spec, lineIdx)[0]?.style ?? specStyleOf(spec);
 }
 
 export interface DisplayLine {
+  /** styled segments on this display line (per-run styling; empty line = []) */
+  spans: LineSpan[];
   text: string;
+  /** the line's FIRST span style (columns/直排 draw uniformly with it) */
   style: LineStyle;
   /** x offset inside the wrap box, after alignment (0 for left) */
   x: number;
@@ -81,12 +114,15 @@ export function layoutText(
     for (let i = 0; i < source.length; i++) {
       const st = styleForLine(spec, i);
       if (!source[i]) {
-        out.push({ text: '', style: st, x: -(col + 0.5) * colPitch, y: box.y, width: colPitch });
+        out.push({ spans: [], text: '', style: st, x: -(col + 0.5) * colPitch, y: box.y, width: colPitch });
         col++;
         continue;
       }
       for (let c = 0; c * perCol < source[i].length; c++) {
         out.push({
+          // 直排 draws whole columns uniformly (the column's line style) —
+          // spans stay empty; the rasterizer's vertical branch reads style
+          spans: [],
           text: source[i].slice(c * perCol, (c + 1) * perCol),
           style: st,
           x: -(col + 0.5) * colPitch, // column center, relative to ox (leftward)
@@ -102,33 +138,61 @@ export function layoutText(
   const source = spec.content.split('\n');
   let y = box.y;
   for (let i = 0; i < source.length; i++) {
-    const st = styleForLine(spec, i);
-    // greedy char wrap — CJK-safe (no space tokens) and matches the
-    // historical behavior; a long unbreakable run overflows rather than
-    // clipping mid-glyph
-    const emit = (text: string): void => {
-      const w = text ? measure(text, st) : 0;
+    if (!source[i]) {
+      out.push({ spans: [], text: '', style: styleForLine(spec, i), x: 0, y, width: 0 });
+      y += spec.size * leading;
+      continue;
+    }
+    // greedy char wrap across the styled spans — CJK-safe (no space tokens)
+    // and matches the historical behavior; a long unbreakable run overflows
+    // rather than clipping mid-glyph. Each display line carries its segments
+    // with exact whole-segment widths (drawn and aligned per segment).
+    const spans = lineSpans(spec, i);
+    const open: Array<{ text: string; style: LineStyle }> = [];
+    let openW = 0;
+    const charW = new Map<string, number>();
+    const widthOf = (ch: string, st: LineStyle): number => {
+      const key = `${ch}|${st.font}|${st.size}`;
+      let w = charW.get(key);
+      if (w === undefined) {
+        w = measure(ch, st);
+        charW.set(key, w);
+      }
+      return w;
+    };
+    const emit = (): void => {
+      const segs: LineSpan[] = open.map((s) => ({ text: s.text, style: s.style, width: s.text ? measure(s.text, s.style) : 0 }));
+      const w = segs.reduce((a, b) => a + b.width, 0);
       let x = 0;
       if (spec.align === 'center') x = Math.max(0, (wrapW - w) / 2);
       else if (spec.align === 'right') x = Math.max(0, wrapW - w);
-      out.push({ text, style: st, x, y, width: w });
-      y += st.size * leading;
+      const maxSize = segs.reduce((m, s) => Math.max(m, s.style.size), spec.size);
+      out.push({ spans: segs, text: segs.map((s) => s.text).join(''), style: segs[0].style, x, y, width: w });
+      y += maxSize * leading;
+      open.length = 0;
+      openW = 0;
     };
-    const line = source[i];
-    if (!line) {
-      emit('');
-      continue;
-    }
-    let acc = '';
-    for (const ch of line) {
-      if (acc && measure(acc + ch, st) > wrapW) {
-        emit(acc);
-        acc = ch;
-      } else {
-        acc += ch;
+    for (const sp of spans) {
+      let seg = '';
+      let segW = 0;
+      for (const ch of sp.text) {
+        const cw = widthOf(ch, sp.style);
+        if ((open.length > 0 || seg) && openW + segW + cw > wrapW) {
+          if (seg) open.push({ text: seg, style: sp.style });
+          emit();
+          seg = ch;
+          segW = cw;
+        } else {
+          seg += ch;
+          segW += cw;
+        }
+      }
+      if (seg) {
+        open.push({ text: seg, style: sp.style });
+        openW += segW;
       }
     }
-    emit(acc);
+    emit();
   }
   return out;
 }

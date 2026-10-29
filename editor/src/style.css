@@ -318,6 +318,10 @@ body.hide-panels #topbar { display: none; }
   resize: none; outline: none; font-family: inherit; overflow: hidden;
   padding: 0; margin: 0; background-clip: padding-box;
 }
+/* the glyphs live on the preview canvas — the textarea's own text is
+   transparent, so a visible selection highlight is the only feedback of
+   WHICH characters an options-bar colour/font change will hit */
+.text-input::selection { background: rgba(90,160,255,0.45); }
 
 /* project tabs (topbar) */
 #project-tabs { display: flex; align-items: stretch; gap: 2px; height: 100%; }

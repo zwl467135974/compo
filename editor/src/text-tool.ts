@@ -15,33 +15,108 @@ import type { Viewport } from './viewport.js';
 
 export type { LineStyle } from './text-layout.js';
 
-/** Re-aligns a spec's runs to edited content, line by line: each new line
- *  inherits the style of the old run covering the same line index's first
- *  character; new lines fall back to `fallback`. Returns line-level runs. */
-export function alignRunsToContent(
-  old: TextSpec,
-  content: string,
-  fallback: [number, number, number],
-): TextRun[] {
-  const oldLines = old.content.split('\n');
-  const lineStart: number[] = [];
-  let acc = 0;
-  for (const l of oldLines) {
-    lineStart.push(acc);
-    acc += l.length + 1; // +1 newline
+/** ---- per-run styling (inline, while typing) --------------------------
+ *  The session keeps a TextRun[] aligned to the live content: typing splices
+ *  runs (inserted chars inherit the style at the edit's left edge, PS habit),
+ *  and options-bar colour/font/size changes with a NON-COLLAPSED selection
+ *  restyle exactly that range. A collapsed caret keeps PS's whole-layer
+ *  semantics — every run's override is reset so a styled segment is never
+ *  stuck on its old colour. */
+
+const runEq = (a: TextRun, b: TextRun): boolean =>
+  (a.color?.[0] === b.color?.[0] && a.color?.[1] === b.color?.[1] && a.color?.[2] === b.color?.[2])
+  && a.font === b.font && a.size === b.size;
+
+function pick(r: TextRun): TextRun {
+  return {
+    text: '',
+    ...(r.color !== undefined ? { color: [...r.color] as [number, number, number] } : {}),
+    ...(r.font !== undefined ? { font: r.font } : {}),
+    ...(r.size !== undefined ? { size: r.size } : {}),
+  };
+}
+
+function mergeRuns(runs: TextRun[]): void {
+  for (let i = runs.length - 1; i >= 0; i--) {
+    if (!runs[i].text) {
+      runs.splice(i, 1);
+    } else if (i > 0 && runEq(runs[i - 1], runs[i])) {
+      runs[i - 1].text += runs[i].text;
+      runs.splice(i, 1);
+    }
   }
-  const runAt = (charIdx: number): TextRun | undefined => {
+}
+
+/** Splits runs in place so a run boundary exists exactly at `pos`. */
+function splitRunAt(runs: TextRun[], pos: number): void {
+  let idx = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const len = runs[i].text.length;
+    if (pos > idx && pos < idx + len) {
+      const a = runs[i];
+      const b = pick(a);
+      b.text = a.text.slice(pos - idx);
+      a.text = a.text.slice(0, pos - idx);
+      runs.splice(i + 1, 0, b);
+    }
+    idx += len;
+  }
+}
+
+/** Restyles [from, to) with the patch's set fields; adjacent equal runs merge. */
+export function styleRunRange(runs: TextRun[], from: number, to: number, patch: Partial<TextRun>): void {
+  splitRunAt(runs, from);
+  splitRunAt(runs, to);
+  let idx = 0;
+  for (const r of runs) {
+    const e = idx + r.text.length;
+    if (r.text && idx >= from && e <= to) {
+      if (patch.color !== undefined) r.color = [...patch.color] as [number, number, number];
+      if (patch.font !== undefined) r.font = patch.font;
+      if (patch.size !== undefined) r.size = patch.size;
+    }
+    idx = e;
+  }
+  mergeRuns(runs);
+}
+
+/** Aligns runs to a content edit [from,to)→insert (cut the covered coverage,
+ *  insert in the style of the char before the edit). */
+export function spliceRuns(runs: TextRun[], from: number, to: number, insert: string): void {
+  splitRunAt(runs, from);
+  splitRunAt(runs, to);
+  const covering = (pos: number): TextRun | undefined => {
     let idx = 0;
-    for (const run of old.runs ?? []) {
-      if (charIdx >= idx && charIdx < idx + run.text.length) return run;
-      idx += run.text.length;
+    for (const r of runs) {
+      if (pos >= idx && pos < idx + r.text.length) return r;
+      idx += r.text.length;
     }
     return undefined;
   };
-  return content.split('\n').map((line, i) => {
-    const run = i < oldLines.length ? runAt(lineStart[i]) : undefined;
-    return { text: line + (i < content.split('\n').length - 1 ? '\n' : ''), color: run?.color ?? fallback };
-  });
+  const inherit = pick(covering(from - 1) ?? covering(from) ?? { text: '' });
+  const out: TextRun[] = [];
+  let idx = 0;
+  let placed = false;
+  for (const r of runs) {
+    if (!placed && idx >= from) {
+      if (insert) out.push({ ...inherit, text: insert });
+      placed = true;
+    }
+    const e = idx + r.text.length;
+    if (e <= from || idx >= to) {
+      out.push(r);
+    } else {
+      const pre = r.text.slice(0, Math.max(0, from - idx));
+      const post = r.text.slice(Math.min(r.text.length, to - idx));
+      if (pre) out.push({ ...pick(r), text: pre });
+      if (post) out.push({ ...pick(r), text: post });
+    }
+    idx = e;
+  }
+  if (!placed && insert) out.push({ ...inherit, text: insert });
+  runs.length = 0;
+  runs.push(...out);
+  mergeRuns(runs);
 }
 
 /** Shared text rasterizer — the type tool's live preview, its commit, the
@@ -112,9 +187,16 @@ export function rasterizeTextToCanvas(
 
   for (const ln of lines) {
     if (!ln.text) continue;
-    ctx.fillStyle = fillOf(ln.style);
-    ctx.font = fontOf(ln.style);
-    ctx.fillText(ln.text, ox + ln.x, ln.y);
+    // per-run styling: walk the line's segments, each in its own font/colour
+    let dx = ox + ln.x;
+    for (const sp of ln.spans.length
+      ? ln.spans
+      : [{ text: ln.text, style: ln.style, width: ln.width }]) {
+      ctx.font = fontOf(sp.style);
+      ctx.fillStyle = fillOf(sp.style);
+      ctx.fillText(sp.text, dx, ln.y);
+      dx += sp.width;
+    }
   }
   return cv;
 }
@@ -150,6 +232,12 @@ export class TextTool {
   /** path-text session: doc-space polyline captured at open (click on a pen
    *  path with the type tool); null = ordinary (box/point) text */
   private sessionPath: Array<{ x: number; y: number }> | null = null;
+  /** live per-run styling: aligned to the textarea content at every edit;
+   *  null until the session needs it (a selection style, or re-editing a
+   *  layer that already has runs) */
+  private sessionRuns: TextRun[] | null = null;
+  /** the content the runs are currently aligned to (diff base) */
+  private prevContent = '';
 
   /** Options-bar backfill (audit ✗9): selecting a text layer with the type
    *  tool shows THAT layer's properties in the bar — no session needed. The
@@ -168,7 +256,12 @@ export class TextTool {
   }
 
   /** Options-bar hook: applies styling to the live session (if one is open)
-   *  and remembers it for the next text. */
+   *  and remembers it for the next text. With an open session and a
+   *  NON-COLLAPSED textarea selection, colour/font/size restyle exactly the
+   *  selected characters (PS selection semantics) — the rest of the text is
+   *  pinned to its current look by materializing it as explicit runs; a
+   *  collapsed caret keeps the whole-text behaviour and resets run overrides
+   *  so styled segments follow. */
   applyOptions(opts: {
     font?: string;
     size?: number;
@@ -180,6 +273,12 @@ export class TextTool {
     bold?: boolean;
     italic?: boolean;
   }): void {
+    // the session's CURRENT effective look — needed before sessionStyle moves
+    const before = {
+      color: this.sessionStyle.color ?? this.fg(),
+      font: this.sessionStyle.font ?? this.editingDefaults().font,
+      size: this.sessionStyle.size ?? this.editingDefaults().size,
+    };
     if (opts.font !== undefined) this.sessionStyle.font = opts.font;
     if (opts.size !== undefined) this.sessionStyle.size = Math.max(4, Math.min(500, opts.size));
     if (opts.color !== undefined) this.sessionStyle.color = opts.color;
@@ -189,7 +288,34 @@ export class TextTool {
     if (opts.direction !== undefined) this.sessionStyle.direction = opts.direction;
     if (opts.bold !== undefined) this.sessionStyle.bold = opts.bold;
     if (opts.italic !== undefined) this.sessionStyle.italic = opts.italic;
+    if (this.active && this.textarea) {
+      const patch: Partial<TextRun> = {};
+      if (opts.color !== undefined) patch.color = opts.color;
+      if (opts.font !== undefined) patch.font = opts.font;
+      if (opts.size !== undefined) patch.size = Math.max(4, Math.min(500, opts.size));
+      if (Object.keys(patch).length) {
+        if (this.textarea.selectionStart !== this.textarea.selectionEnd) {
+          if (!this.sessionRuns) {
+            // pin the whole text to its current look; only the selection moves
+            this.sessionRuns = [{ text: this.prevContent, color: [...before.color], font: before.font, size: before.size }];
+          }
+          styleRunRange(this.sessionRuns, this.textarea.selectionStart, this.textarea.selectionEnd, patch);
+        } else if (this.sessionRuns) {
+          styleRunRange(this.sessionRuns, 0, this.prevContent.length, patch);
+        }
+      }
+    }
     if (this.active) this.rasterize();
+  }
+
+  /** The editing layer's spec-level defaults (or the tool's own for fresh
+   *  text) — the fallbacks spec() resolves through. */
+  private editingDefaults(): { font: string; size: number } {
+    const editing = this.editingLayerId ? this.doc.layers.find((l) => l.id === this.editingLayerId)?.text : undefined;
+    return {
+      font: editing?.font ?? '"Microsoft YaHei", system-ui, sans-serif',
+      size: editing?.size ?? 48,
+    };
   }
 
   constructor(
@@ -303,6 +429,17 @@ export class TextTool {
     ta.placeholder = '输入文字… Enter 换行 / Ctrl+Enter 提交 / Esc 取消';
     const spec = editingLayerId ? this.doc.layers.find((l) => l.id === editingLayerId)?.text : undefined;
     ta.value = spec?.content ?? '';
+    // per-run styling session: re-editing a styled layer adopts its runs
+    // (deep-copied — the layer's spec must not move until commit); fresh
+    // text starts without runs and materializes on the first selection style
+    this.sessionRuns = spec?.runs?.length
+      ? spec.runs.map((r) => {
+        const copy = pick(r);
+        copy.text = r.text; // pick() yields style-only copies — restore text
+        return copy;
+      })
+      : null;
+    this.prevContent = ta.value;
     // the textarea is an invisible input surface — its font only sizes the
     // caret, so clamp it (audit ✗2: size×zoom used to blow the box out; the
     // visible glyphs come from the preview canvas, not this font)
@@ -334,7 +471,10 @@ export class TextTool {
     this.textarea = ta;
     this.preview = preview;
     this.rasterize();
-    ta.addEventListener('input', () => this.rasterize());
+    ta.addEventListener('input', () => {
+      this.syncRunsToEdit();
+      this.rasterize();
+    });
     ta.addEventListener('keydown', (e) => {
       // IME: Enter confirming a composition is typing, not a commit
       if (e.isComposing) return;
@@ -379,6 +519,34 @@ export class TextTool {
     }
   }
 
+  /** Keeps sessionRuns aligned with the last textarea edit: a common
+   *  prefix/suffix diff locates the replaced span, spliceRuns cuts its run
+   *  coverage and lets inserted chars inherit the style at the edit's left
+   *  edge (IME compositions land as one replacement — same path). */
+  private syncRunsToEdit(): void {
+    const ta = this.textarea;
+    if (!ta) return;
+    const next = ta.value;
+    if (this.sessionRuns) {
+      const prev = this.prevContent;
+      let p = 0;
+      while (p < prev.length && p < next.length && prev[p] === next[p]) p++;
+      let s = 0;
+      while (s < prev.length - p && s < next.length - p && prev[prev.length - 1 - s] === next[next.length - 1 - s]) s++;
+      spliceRuns(this.sessionRuns, p, prev.length - s, next.slice(p, next.length - s));
+    }
+    this.prevContent = next;
+  }
+
+  /** sessionRuns for the spec — a single field-less run means "spec-level
+   *  style everywhere" and is dropped. */
+  private runsForSpec(): TextRun[] | undefined {
+    const r = this.sessionRuns;
+    if (!r || !r.length) return undefined;
+    if (r.length === 1 && r[0].color === undefined && r[0].font === undefined && r[0].size === undefined) return undefined;
+    return r;
+  }
+
   private spec(): TextSpec {
     const editing = this.editingLayerId ? this.doc.layers.find((l) => l.id === this.editingLayerId)?.text : undefined;
     const content = this.textarea?.value ?? '';
@@ -397,7 +565,7 @@ export class TextTool {
       ...(this.sessionStyle.letterSpacing !== null && this.sessionStyle.letterSpacing !== undefined ? { letterSpacing: this.sessionStyle.letterSpacing } : {}),
       originX: editing?.originX,
       originY: editing?.originY,
-      runs: editing?.runs ? alignRunsToContent(editing, content, this.fg()) : undefined,
+      runs: this.runsForSpec(),
     };
   }
 
@@ -453,6 +621,8 @@ export class TextTool {
     this.overlay = null;
     this.textarea = null;
     this.preview = null;
+    this.sessionRuns = null;
+    this.prevContent = '';
     this.active = false;
     const m = this.doc.manifest;
     if (!m) return;

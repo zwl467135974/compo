@@ -4353,14 +4353,10 @@ async function boot(): Promise<void> {
     const boldBtn = $('opt-bold') as HTMLButtonElement;
     const italicBtn = $('opt-italic') as HTMLButtonElement;
     const vertBtn = $('opt-vertical') as HTMLButtonElement;
-    const push = (): void => textTool.applyOptions({
-      font: fontSel.value,
-      size: Number(sizeIn.value) || 48,
-      color: hexToRgb(colorIn.value),
-      lineHeight: Number(linehIn.value) || 1.25,
-      letterSpacing: Number(spacingIn.value) || 0,
-    });
-    fontSel.addEventListener('change', push);
+    // per-control dispatch: a change carries ONLY its own field — the type
+    // tool styles a live selection from these calls, so a leading tweak must
+    // not re-send colour/font/size onto the selected characters
+    fontSel.addEventListener('change', () => textTool.applyOptions({ font: fontSel.value }));
     // system fonts (audit ✗66): Chromium's Local Font Access API enumerates
     // every installed font on first dropdown open (needs the user gesture);
     // failure quietly keeps the built-in nine
@@ -4384,10 +4380,10 @@ async function boot(): Promise<void> {
         }
       }).catch(() => { /* permission denied → built-in list stays */ });
     });
-    sizeIn.addEventListener('input', push);
-    colorIn.addEventListener('input', push);
-    linehIn.addEventListener('input', push);
-    spacingIn.addEventListener('input', push);
+    sizeIn.addEventListener('input', () => textTool.applyOptions({ size: Number(sizeIn.value) || 48 }));
+    colorIn.addEventListener('input', () => textTool.applyOptions({ color: hexToRgb(colorIn.value) }));
+    linehIn.addEventListener('input', () => textTool.applyOptions({ lineHeight: Number(linehIn.value) || 1.25 }));
+    spacingIn.addEventListener('input', () => textTool.applyOptions({ letterSpacing: Number(spacingIn.value) || 0 }));
     alignBtns.forEach((btn, i) => btn.addEventListener('click', () => {
       alignBtns.forEach((b) => b.classList.toggle('active', b === btn));
       textTool.applyOptions({ align: (['left', 'center', 'right'] as const)[i] });
