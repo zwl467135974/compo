@@ -60,9 +60,11 @@ agent 可直接编辑」的形态，但人类编辑是产品本体；agent 侧�
 核心面上其余能力均已可达：15 种 op、任意字段 `updateLayer`、
 `setLayerAnimation`（含帧重排）、`importImage`/`replaceImage`、
 `heal`/`warp`/`cleanMatte`/`strokePath`/`paintGradient`、
-`cut-subject`——**agent 层已到当前核心的 100%。** 诚实记录的已知
-局限：`strokePath` 暂无选区约束参数（描边不理会选区）；哪天有工作流
-需要时是个小跟进。
+`cut-subject`——**agent 层已到当前核心的 100%。** 原"无选区
+约束参数"的局限已于 2026-10-29 关闭：`strokePath` 接受
+`selection {x, y, w, h}`（文档空间裁剪矩形，交互画笔自身的选区规则
+——共享引擎本就乘着选区蒙版，op 只是接线；全家族、双目标均有探针
+验证）。
 
 ### 明确不在本阶段（这些是抬核心——下一轮的清单）
 

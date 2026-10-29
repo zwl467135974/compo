@@ -69,9 +69,11 @@ Everything else on the core surface is already reachable: 15 op kinds,
 arbitrary-field `updateLayer`, `setLayerAnimation` (incl. frame reorder),
 `importImage`/`replaceImage`, `heal`/`warp`/`cleanMatte`/`strokePath`/
 `paintGradient`, `cut-subject` — **the agent layer is at 100% of current
-core.** Known limitation, kept honest: `strokePath` has no
-selection-constraint parameter yet (strokes ignore the selection); adding
-one is a small follow-up when a workflow needs it.
+core.** The former no-selection-parameter limitation closed 2026-10-29:
+`strokePath` takes `selection {x, y, w, h}` (doc-space clip rect, the
+interactive brush's own selection rule — the shared engines already
+multiplied the mask in; the op just wires it, every family and both
+targets probe-verified).
 
 ### Explicitly out of this phase (these RAISE the core — next cycle's list)
 

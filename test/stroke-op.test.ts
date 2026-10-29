@@ -219,6 +219,76 @@ await test('target:mask paints the mask raster — and creates it full-white whe
   assert(threw, 'conv tool on mask refused');
 });
 
+await test('selection rect clips every stroke family to its window', async () => {
+  // brush: horizontal stroke across the canvas, clip = left half
+  const proj = makeProject('sel1', 'white');
+  await addLayer(proj, 'sel1');
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', tool: 'brush', size: 12, color: [255, 0, 0],
+    selection: { x: 0, y: 0, w: 32, h: 64 },
+    points: [{ x: 4, y: 32 }, { x: 60, y: 32 }],
+  }]);
+  let p = await probeProject(proj, { points: [{ x: 16, y: 32 }, { x: 48, y: 32 }] });
+  assert(p.points[0].g === 0, `inside selection painted (${p.points[0].r},${p.points[0].g})`);
+  assert(p.points[1].g === 255, `outside selection untouched (${p.points[1].r},${p.points[1].g})`);
+
+  // blur: clip = right half — the split edge only softens inside it
+  const proj2 = makeProject('sel2', 'split');
+  await addLayer(proj2, 'sel2');
+  await applyOps(proj2, [{
+    op: 'strokePath', id: 'l', tool: 'blur', size: 24, strength: 1,
+    selection: { x: 32, y: 0, w: 32, h: 64 },
+    points: [{ x: 32, y: 4 }, { x: 32, y: 60 }],
+  }]);
+  p = await probeProject(proj2, { points: [{ x: 26, y: 32 }, { x: 38, y: 32 }] });
+  assert(p.points[0].r > 250, `left of the edge (outside clip) stays sharp (${p.points[0].r})`);
+  assert(p.points[1].r > 5, `right of the edge (inside clip) softened (${p.points[1].r})`);
+
+  // clone: clip nowhere near the path → nothing lands
+  const proj3 = makeProject('sel3', 'split');
+  await addLayer(proj3, 'sel3');
+  await applyOps(proj3, [{
+    op: 'strokePath', id: 'l', tool: 'clone', size: 16,
+    source: { x: 8, y: 8 },
+    selection: { x: 0, y: 0, w: 8, h: 8 },
+    points: [{ x: 48, y: 32 }, { x: 56, y: 32 }],
+  }]);
+  p = await probeProject(proj3, { points: [{ x: 52, y: 32 }] });
+  assert(p.points[0].r < 10, `clone fully clipped (${p.points[0].r})`);
+
+  // mask target: the reveal is clipped in doc space
+  const proj4 = makeProject('sel4', 'white');
+  await addLayer(proj4, 'sel4');
+  await applyOps(proj4, [{
+    op: 'setMask', id: 'l',
+    fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }],
+  }]);
+  await applyOps(proj4, [{
+    op: 'strokePath', id: 'l', target: 'mask', tool: 'brush', size: 12,
+    color: [255, 255, 255],
+    selection: { x: 32, y: 0, w: 8, h: 64 },
+    points: [{ x: 36, y: 26 }, { x: 36, y: 38 }],
+  }]);
+  p = await probeProject(proj4, { points: [{ x: 36, y: 32 }, { x: 50, y: 32 }] });
+  assert(p.points[0].a === 255, `inside clip revealed (a=${p.points[0].a})`);
+  assert(p.points[1].a === 0, `outside clip still hidden (a=${p.points[1].a})`);
+
+  // an invalid rect refuses and changes nothing
+  let threw = false;
+  try {
+    await applyOps(proj4, [{
+      op: 'strokePath', id: 'l', tool: 'brush',
+      selection: { x: 0, y: 0, w: -3, h: 8 },
+      points: [{ x: 4, y: 4 }],
+    }]);
+  } catch (e) {
+    threw = String(e).includes('selection');
+  }
+  assert(threw, 'bad selection rect refused');
+  const after = await probeProject(proj4, { points: [{ x: 4, y: 4 }] });
+  assert(after.points[0].r === 255, 'refusal changed nothing');
+});
+
 await test('guards: locked layer and anisotropic transform are refused atomically', async () => {
   const proj = makeProject('guard', 'white');
   await addLayer(proj, 'guard');

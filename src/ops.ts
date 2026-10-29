@@ -89,12 +89,16 @@ export type Op =
       /** clone only: the sampling anchor in doc px (PS Alt+click) — the
        *  offset is source − points[0] and stays aligned along the path */
       source?: { x: number; y: number };
-      /** which raster the stroke lands on: the layer's pixels (default) or
-       *  its mask — mask strokes stay doc-space (scale 1, no transform
-       *  mapping) and accept brush/eraser only, exactly like the editor's
-       *  mask painting; a missing mask is created full-white on first
-       *  stroke */
+      /** target: which raster the stroke lands on: the layer's pixels
+       *  (default) or its mask — mask strokes stay doc-space (scale 1, no
+       *  transform mapping) and accept brush/eraser only, exactly like the
+       *  editor's mask painting; a missing mask is created full-white on
+       *  first stroke */
       target?: 'pixels' | 'mask';
+      /** doc-space clip rect {x, y, w, h} — the stroke only lands inside
+       *  (the interactive brush's selection rule; remapped through the same
+       *  doc→local mapping) */
+      selection?: { x: number; y: number; w: number; h: number };
       /** tip diameter in doc px, 1..5000 (default 40) */
       size?: number;
       /** 0..1 (default 0.65); brush/eraser only */
@@ -597,6 +601,21 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         throw new Error('strokePath clone: needs source {x, y} — the sampling anchor in doc px (PS Alt+click)');
       const size = op.size ?? 40;
       if (!(size >= 1 && size <= 5000)) throw new Error('strokePath: size must be in [1, 5000]');
+      // selection clip: doc-space rect → 0/255 mask (the interactive brush's
+      // selection rule — every engine entry multiplies it in layer-local px)
+      let selDoc: Uint8Array | null = null;
+      if (op.selection) {
+        const r = op.selection;
+        if (![r.x, r.y, r.w, r.h].every((n) => typeof n === 'number' && Number.isFinite(n)) || r.w <= 0 || r.h <= 0)
+          throw new Error('strokePath selection: {x, y, w, h} with w/h > 0');
+        const W = m.canvas.width, H = m.canvas.height;
+        selDoc = new Uint8Array(W * H);
+        const rx0 = Math.max(0, Math.floor(r.x));
+        const ry0 = Math.max(0, Math.floor(r.y));
+        const rx1 = Math.min(W, Math.ceil(r.x + r.w));
+        const ry1 = Math.min(H, Math.ceil(r.y + r.h));
+        for (let y = ry0; y < ry1; y++) selDoc.fill(255, y * W + rx0, y * W + rx1);
+      }
       // which raster takes the stroke: the layer's pixels, or its mask
       // (created full-white on first paint — the editor's getMaskRaster
       // contract). Folder masks are allowed: a mask does not need pixels.
@@ -632,10 +651,12 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       let local: Array<{ x: number; y: number }>;
       let localSize = size;
       let localSource: { x: number; y: number } | null = null;
+      let selLocal: Uint8Array | null = null;
       if (target === 'mask') {
         if (nw !== m.canvas.width || nh !== m.canvas.height)
           throw new Error(`strokePath: mask raster is ${nw}×${nh} but the canvas is ${m.canvas.width}×${m.canvas.height} — re-create it at canvas size first (setMask fill)`);
         local = op.points;
+        selLocal = selDoc; // mask strokes are doc-space; the raster IS canvas-size
       } else {
         if (layer.transform?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
         const t = layer.transform;
@@ -652,6 +673,20 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         local = op.points.map(toLocal);
         if (op.source) localSource = toLocal(op.source);
         localSize = size / sx;
+        if (selDoc) {
+          // localSelectionFor's remap: each local pixel center maps back to
+          // doc space and samples the selection mask (nearest)
+          const W = m.canvas.width, H = m.canvas.height;
+          selLocal = new Uint8Array(nw * nh);
+          for (let y = 0; y < nh; y++) {
+            for (let x = 0; x < nw; x++) {
+              const dx = (t?.flipX ? nw - (x + 0.5) : x + 0.5) * sx + (t?.x ?? 0);
+              const dy = (t?.flipY ? nh - (y + 0.5) : y + 0.5) * sy + (t?.y ?? 0);
+              if (dx < 0 || dy < 0 || dx >= W || dy >= H) continue;
+              selLocal[y * nw + x] = selDoc[(dy | 0) * W + (dx | 0)];
+            }
+          }
+        }
       }
       if (op.tool === 'brush' || op.tool === 'eraser') {
         const { RasterStore } = await import('./paint/tiles.js');
@@ -669,7 +704,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           opacity: Math.min(1, Math.max(0, op.opacity ?? 1)),
           eraser: op.tool === 'eraser',
           color: color as [number, number, number],
-          selection: null,
+          selection: selLocal,
+          ...(selLocal ? { selectionWidth: nw } : {}),
         }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
         for (const p of local) stroke.lineTo(p.x, p.y);
         stroke.commit();
@@ -698,6 +734,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
               let a = d <= core ? 1 : 1 - (d - core) / Math.max(r - core, 0.5);
               a *= opacity;
               if (a <= 0.004) continue;
+              // the editor stamp's selection rule: below 8/255 the pixel is
+              // outside the clip entirely
+              if (selLocal && selLocal[yy * nw + xx] < 8) continue;
               const sx = Math.round(xx + offX);
               const sy = Math.round(yy + offY);
               if (sx < 0 || sy < 0 || sx >= nw || sy >= nh) continue;
@@ -736,7 +775,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           radius: Math.max(1, localSize / 2),
           strength,
           spacing: Math.max(2, localSize * 0.15),
-          last: null, selLocal: null,
+          last: null, selLocal,
           before: new Map(), touched: new Set(),
           tip: null, tipW: 0, tipH: 0,
         };
