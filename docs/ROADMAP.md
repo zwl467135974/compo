@@ -2055,3 +2055,44 @@ on `:root` alone flips WebView2's native scrollbars dark; plus a thin
 hover lighten) so panels match PS's look. Verify the canvas viewport
 never grows a scrollbar (it pans, never scrolls). Polish-round item,
 P2 — recorded here per the owner's ask, deliberately not started.
+
+## 2026-10-29 decision — the vector-stack campaign (owner: urgent, next up)
+
+The owner reviewed the "foundation-level vs PS's full vector stack" boundary
+and called closing it **urgent and practical** — it preempts the ML-model
+upgrade in the queue (which stays next after this). Recon done same day:
+
+- **Reference**: photocraft-ref `crates/doc/src/vector.rs` is the ported
+  spec — `Knot{anchor,in,out,smooth}`, `Subpath{closed,knots,op: PathOp}`,
+  `Path{subpaths,fill_rule,inverted}` with `effective_op` (first subpath
+  always Combine — a lone "intersect" shape still draws) and `components()`
+  (Join groups); `NamedPath` = the Paths panel entry; `ShapeStroke` = PS
+  shape-stroke options. Compositor has no deeper vector stack than ours.
+- **Ours**: `LayerShape.points` already stores bezier anchor geometry
+  (one closed subpath); `src/vectormask.ts` already implements PS's
+  boolean composition at fill time (combine/subtract/intersect/exclude
+  coverage, even-odd/non-zero) for PSD vector-mask import. The gap is
+  wiring, not math.
+
+Plan (each slice format-first, shared kernels in src/, op + UI + tests +
+bilingual docs in the same land):
+
+- **V1 booleans (format v10)**: `LayerShape.subpaths[]` (each subpath
+  carries its `op`; `points` stays as the single-subpath shorthand),
+  extracted `rasterizePathsCoverage` shared kernel (mask AND shape fill
+  AND path→selection all render through it), pen/shape options bar
+  新建/合并/减去/相交/排除 committing into the active path layer,
+  anchor editing across subpaths.
+- **V2 paths panel (same v10)**: document-level `paths[]` (doc-px
+  geometry, NamedPath semantics), panel list/save/rename/delete,
+  载入选区 (path raster → selection), `addPath`/`updatePath`/`deletePath`
+  /`pathToSelection` ops.
+- **V3 selection→path**: marching-squares contour trace + corner
+  detection + cubic handle fit (potrace-lite), panel button + op.
+- **V4 stroke path**: 描边路径 dialog reusing the strokePath engine with
+  a tool picker.
+- **V5**: shape-stroke options (align/cap/join/dash) and live
+  screen-resolution vector rendering in the viewport.
+
+Out of scope (recorded, PS has it, we deliberately don't): OpenType
+feature toggles (Canvas2D boundary), smart-object-live vector filters.

@@ -1579,3 +1579,39 @@ WebView2 里是空操作。
 （8px、透明轨道、`--panel-3` 拇指色 + 悬停提亮）对齐 PS 观感。注意
 画布视口永远不该长出滚动条（它只平移不滚动）。打磨轮事项，P2——
 按项目负责人的要求记录在此，刻意暂不开始。
+
+## 2026-10-29 决策 —— 矢量栈战役（负责人：紧急，下一个做）
+
+负责人审阅了"基础级 vs PS 完整矢量栈"的边界后定调：补齐它是**紧急
+且实用**的——排到队列里 ML 模型升级之前（后者顺延为下一项）。当日
+完成侦察：
+
+- **参考**：photocraft-ref 的 `crates/doc/src/vector.rs` 是可移植
+  spec——`Knot{anchor,in,out,smooth}`、`Subpath{closed,knots,op}`、
+  `Path{subpaths,fill_rule,inverted}`，`effective_op`（首个子路径强制
+  Combine——单独一个"相交"形状也要画出来）与 `components()`（Join
+  分组）；`NamedPath` 即路径面板条目；`ShapeStroke` 即 PS 形状描边
+  选项。Compositor 的矢量栈不比我们深。
+- **我们的底子**：`LayerShape.points` 已存贝塞尔锚点几何（单条闭合
+  子路径）；`src/vectormask.ts` 已实现 PS 的填充期布尔合成
+  （combine/subtract/intersect/exclude 覆盖度、even-odd/non-zero），
+  用于 PSD 矢量蒙版导入。缺口在接线，不在数学。
+
+计划（每片格式优先，共享内核放 src/，op + UI + 测试 + 双语文档同落）：
+
+- **V1 布尔运算（格式 v10）**：`LayerShape.subpaths[]`（每条子路径带
+  `op`；`points` 保留为单子路径简写），抽出
+  `rasterizePathsCoverage` 共享内核（蒙版、形状填充、路径→选区同一
+  条渲染路径），钢笔/形状选项栏 新建/合并/减去/相交/排除 提交进活动
+  路径图层，锚点编辑跨子路径。
+- **V2 路径面板（同 v10）**：文档级 `paths[]`（文档像素几何，
+  NamedPath 语义），面板 列表/存储/重命名/删除、载入选区（路径栅格
+  →选区），`addPath`/`updatePath`/`deletePath`/`pathToSelection` ops。
+- **V3 选区转路径**：marching squares 轮廓追踪 + 角点检测 + 三次
+  手柄拟合（potrace 简化版），面板按钮 + op。
+- **V4 描边路径**：复用 strokePath 引擎、带工具选择的描边路径对话框。
+- **V5**：形状描边选项（对齐/端点/拐角/虚线）与视口内按屏幕分辨率
+  的活矢量渲染。
+
+范围外（记录在案：PS 有、我们刻意不做）：OpenType 特性开关
+（Canvas2D 边界）、智能对象活矢量滤镜。
