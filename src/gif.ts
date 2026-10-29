@@ -281,6 +281,21 @@ export interface GifEncodeOptions {
   loopCount?: number;
   /** palette size ceiling (default 256; one slot may go to transparency) */
   maxColors?: number;
+  /** per-frame local color tables instead of one shared global palette
+   *  (default false). Costs ≤768 B/frame; when frames differ wildly (a
+   *  color grade, day/night) each gets a near-exact palette instead of a
+   *  muddy compromise. */
+  perFramePalette?: boolean;
+  /** Floyd–Steinberg dithering in the palette lookup (default false) —
+   *  dissolves gradients instead of banding them, at some file size. */
+  dither?: boolean;
+  /** k-means refinement passes over the median-cut palette (default 0).
+   *  Median cut splits boxes by channel RANGE over UNIQUE colors — weak on
+   *  photographic content, where thousands of near-duplicates in one box
+   *  drag its average. Each pass re-assigns every sample to its nearest
+   *  centroid (weighted by occurrence) and re-averages; 3 passes already
+   *  halve the error on photos. Costs ~0.5 s per frame at 640×500. */
+  refine?: number;
 }
 
 /** Encodes straight-RGBA frames into a GIF89a byte stream. Every frame is
@@ -293,46 +308,134 @@ export function encodeGif(
 ): Uint8Array {
   if (!frames.length) throw new GifError('GIF encode: no frames');
   const maxColors = Math.max(2, Math.min(256, opts.maxColors ?? 256));
+  const perFrame = opts.perFramePalette === true;
+  const dither = opts.dither === true;
+  const refine = Math.max(0, Math.min(16, opts.refine ?? 0));
 
-  // sample opaque pixels across all frames (cap keeps big GIFs quick)
-  const totalPixels = width * height * frames.length;
-  const stride = Math.max(1, Math.floor(totalPixels / 65536));
-  const samples: number[] = [];
-  let hasTransparency = false;
-  for (const f of frames) {
+  // ---- palette(s): one shared table by default, a local table per frame
+  // when asked (sample opaque pixels; the cap keeps big GIFs quick)
+  const sampleFrame = (rgba: Uint8ClampedArray): number[] => {
+    const samples: number[] = [];
+    const stride = Math.max(1, Math.floor(width * height / 65536));
     for (let p = 0; p < width * height; p += stride) {
       const i = p * 4;
-      if (f.rgba[i + 3] < 128) {
-        hasTransparency = true;
-        continue;
-      }
-      samples.push((f.rgba[i] << 16) | (f.rgba[i + 1] << 8) | f.rgba[i + 2]);
+      if (rgba[i + 3] < 128) continue;
+      samples.push((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
     }
-  }
-  const palette = medianCut(samples, hasTransparency ? maxColors - 1 : maxColors);
-  const transIdx = hasTransparency ? palette.length : -1;
+    return samples;
+  };
+  const frameHasAlpha = (rgba: Uint8ClampedArray): boolean => {
+    for (let p = 0; p < width * height; p++) {
+      if (rgba[p * 4 + 3] < 128) return true;
+    }
+    return false;
+  };
 
-  // 5-bit/channel nearest-color cache — every encoder quantizes the lookup
-  const lookup = new Int16Array(32768).fill(-1);
-  const nearest = (r: number, g: number, b: number): number => {
-    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
-    let idx = lookup[key];
-    if (idx < 0) {
-      let best = 0;
-      let bestD = Infinity;
-      for (let c = 0; c < palette.length; c++) {
-        const dr = r - palette[c][0];
-        const dg = g - palette[c][1];
-        const db = b - palette[c][2];
-        const d = dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
-        if (d < bestD) {
-          bestD = d;
-          best = c;
+  let globalPalette: Array<[number, number, number]> | null = null;
+  let globalTrans = -1;
+  let hasTransparency = false;
+  if (!perFrame) {
+    const totalPixels = width * height * frames.length;
+    const stride = Math.max(1, Math.floor(totalPixels / 65536));
+    const samples: number[] = [];
+    for (const f of frames) {
+      for (let p = 0; p < width * height; p += stride) {
+        const i = p * 4;
+        if (f.rgba[i + 3] < 128) {
+          hasTransparency = true;
+          continue;
         }
+        samples.push((f.rgba[i] << 16) | (f.rgba[i + 1] << 8) | f.rgba[i + 2]);
       }
-      idx = lookup[key] = best;
     }
-    return idx;
+    globalPalette = medianCut(samples, hasTransparency ? maxColors - 1 : maxColors, refine);
+    globalTrans = hasTransparency ? globalPalette.length : -1;
+  }
+
+  /** palette lookup with a coarse nearest-color cache. 5-bit/channel by
+   *  default; dithering needs 6-bit — FS diffusion amplifies the coarser
+   *  cache's mis-picks into visible noise (an exact-palette staircase must
+   *  round-trip at ~0). */
+  const makeNearest = (palette: Array<[number, number, number]>, bits: 5 | 6): ((r: number, g: number, b: number) => number) => {
+    const shift = 8 - bits;
+    const size = 1 << (bits * 3);
+    const lookup = new Int32Array(size).fill(-1);
+    return (r, g, b): number => {
+      const key = ((r >> shift) << (bits * 2)) | ((g >> shift) << bits) | (b >> shift);
+      let idx = lookup[key];
+      if (idx < 0) {
+        let best = 0;
+        let bestD = Infinity;
+        for (let c = 0; c < palette.length; c++) {
+          const dr = r - palette[c][0];
+          const dg = g - palette[c][1];
+          const db = b - palette[c][2];
+          const d = dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11;
+          if (d < bestD) {
+            bestD = d;
+            best = c;
+          }
+        }
+        idx = lookup[key] = best;
+      }
+      return idx;
+    };
+  };
+
+  /** palette indices for one frame — straight nearest, or Floyd–Steinberg
+   *  (error diffused 7/16 →, 3/16 ↙, 5/16 ↓, 1/16 ↘) */
+  const quantize = (
+    rgba: Uint8ClampedArray,
+    palette: Array<[number, number, number]>,
+    transIdx: number,
+  ): Uint8Array => {
+    const indices = new Uint8Array(width * height);
+    const nearest = makeNearest(palette, dither ? 6 : 5);
+    if (!dither) {
+      for (let p = 0; p < width * height; p++) {
+        const i = p * 4;
+        indices[p] = rgba[i + 3] < 128 ? transIdx : nearest(rgba[i], rgba[i + 1], rgba[i + 2]);
+      }
+      return indices;
+    }
+    // two error rows (current diffuses into the next), 1px guard each side
+    const rowBytes = width + 2;
+    let cur = new Float32Array(rowBytes * 3);
+    let next = new Float32Array(rowBytes * 3);
+    const clamp255 = (v: number): number => (v < 0 ? 0 : v > 255 ? 255 : v);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        const o = (x + 1) * 3;
+        if (rgba[i + 3] < 128) {
+          indices[y * width + x] = transIdx;
+          continue; // transparent pixels carry no error
+        }
+        const r = clamp255(rgba[i] + cur[o]);
+        const g = clamp255(rgba[i + 1] + cur[o + 1]);
+        const b = clamp255(rgba[i + 2] + cur[o + 2]);
+        const idx = nearest(r, g, b);
+        indices[y * width + x] = idx;
+        const er = r - palette[idx][0];
+        const eg = g - palette[idx][1];
+        const eb = b - palette[idx][2];
+        cur[o + 3] += er * 7 / 16;
+        cur[o + 4] += eg * 7 / 16;
+        cur[o + 5] += eb * 7 / 16;
+        next[o - 3] += er * 3 / 16;
+        next[o - 2] += eg * 3 / 16;
+        next[o - 1] += eb * 3 / 16;
+        next[o] += er * 5 / 16;
+        next[o + 1] += eg * 5 / 16;
+        next[o + 2] += eb * 5 / 16;
+        next[o + 3] += er * 1 / 16;
+        next[o + 4] += eg * 1 / 16;
+        next[o + 5] += eb * 1 / 16;
+      }
+      cur = next;
+      next = new Float32Array(rowBytes * 3);
+    }
+    return indices;
   };
 
   const out: number[] = [];
@@ -342,48 +445,74 @@ export function encodeGif(
   const str = (s: string): void => {
     for (let i = 0; i < s.length; i++) byte(s.charCodeAt(i));
   };
+  const emitTable = (palette: Array<[number, number, number]>, slots: number): void => {
+    for (const [r, g, b] of palette) {
+      byte(r);
+      byte(g);
+      byte(b);
+    }
+    for (let i = palette.length; i < slots; i++) {
+      byte(0);
+      byte(0);
+      byte(0);
+    }
+  };
 
   str('GIF89a');
   byte(width); byte(width >> 8);
   byte(height); byte(height >> 8);
-  // GCT field stores log2(count) - 1; count is a power of two ≥ 2
-  const gctCount = Math.max(2, 1 << Math.ceil(Math.log2(palette.length + (hasTransparency ? 1 : 0))));
-  const gctField = Math.round(Math.log2(gctCount)) - 1;
-  byte(0x80 | gctField); // GCT present
-  byte(0); // background
-  byte(0); // aspect
-  for (const [r, g, b] of palette) {
-    byte(r);
-    byte(g);
-    byte(b);
-  }
-  // every slot through gctCount gets real bytes — the transparent slot is a
-  // zero entry (its RGB is never shown), then plain padding
-  for (let i = palette.length; i < gctCount; i++) {
-    byte(0);
-    byte(0);
-    byte(0);
+  let globalField = 0;
+  if (perFrame) {
+    // a 2-entry placeholder GCT (max compatibility — some viewers dislike a
+    // table-less header); every frame then carries its real local table
+    byte(0x80); // GCT present, 2 entries
+    byte(0); // background
+    byte(0); // aspect
+    emitTable([[0, 0, 0], [255, 255, 255]], 2);
+  } else {
+    const palette = globalPalette!;
+    // GCT field stores log2(count) - 1; count is a power of two ≥ 2
+    const gctCount = Math.max(2, 1 << Math.ceil(Math.log2(palette.length + (hasTransparency ? 1 : 0))));
+    globalField = Math.round(Math.log2(gctCount)) - 1;
+    byte(0x80 | globalField); // GCT present
+    byte(0); // background
+    byte(0); // aspect
+    emitTable(palette, gctCount);
   }
 
   byte(0x21); byte(0xff); byte(11); str('NETSCAPE2.0');
   byte(3); byte(1); byte(opts.loopCount ?? 0); byte((opts.loopCount ?? 0) >> 8); byte(0);
 
-  const minCodeSize = Math.max(2, gctField + 1);
   for (const f of frames) {
-    const indices = new Uint8Array(width * height);
-    for (let p = 0; p < width * height; p++) {
-      const i = p * 4;
-      indices[p] = f.rgba[i + 3] < 128 ? transIdx : nearest(f.rgba[i], f.rgba[i + 1], f.rgba[i + 2]);
+    let palette: Array<[number, number, number]>;
+    let transIdx: number;
+    let localField = -1; // <0 → use the global table
+    if (perFrame) {
+      const alpha = frameHasAlpha(f.rgba);
+      palette = medianCut(sampleFrame(f.rgba), alpha ? maxColors - 1 : maxColors, refine);
+      transIdx = alpha ? palette.length : -1;
+      const count = Math.max(2, 1 << Math.ceil(Math.log2(palette.length + (alpha ? 1 : 0))));
+      localField = Math.round(Math.log2(count)) - 1;
+    } else {
+      palette = globalPalette!;
+      transIdx = globalTrans;
     }
+    const indices = quantize(f.rgba, palette, transIdx);
     // graphic control: disposal 2 (each frame independent), delay, transparency
     const delayCs = Math.max(0, Math.min(65535, Math.round(f.delayMs / 10)));
     byte(0x21); byte(0xf9);
-    byte(4); byte((hasTransparency ? 1 : 0) | (2 << 2)); byte(delayCs); byte(delayCs >> 8); byte(Math.max(0, transIdx)); byte(0);
+    byte(4); byte((transIdx >= 0 ? 1 : 0) | (2 << 2)); byte(delayCs); byte(delayCs >> 8); byte(Math.max(0, transIdx)); byte(0);
     byte(0x2c); // image descriptor
     byte(0); byte(0); byte(0); byte(0); // at 0,0
     byte(width); byte(width >> 8);
     byte(height); byte(height >> 8);
-    byte(0); // no local table, no interlace
+    if (localField >= 0) {
+      byte(0x80 | localField); // local color table
+      emitTable(palette, 1 << (localField + 1));
+    } else {
+      byte(0); // global table, no interlace
+    }
+    const minCodeSize = Math.max(2, (localField >= 0 ? localField : globalField) + 1);
     byte(minCodeSize);
     const lzw = lzwEncode(indices, minCodeSize);
     for (let at = 0; at < lzw.length; at += 255) {
@@ -397,14 +526,18 @@ export function encodeGif(
   return new Uint8Array(out);
 }
 
-/** Palette from packed-RGB samples: exact when the colors fit, median cut
- *  otherwise. Deterministic (sorted splits at the lower median). */
-function medianCut(samples: number[], maxColors: number): Array<[number, number, number]> {
-  const unique = Array.from(new Set(samples));
+/** Palette from packed-RGB samples: exact when the colors fit, weighted
+ *  median cut otherwise, optionally refined by weighted k-means passes.
+ *  Deterministic (sorted splits at the lower weighted median). */
+function medianCut(samples: number[], maxColors: number, refine = 0): Array<[number, number, number]> {
+  const counts = new Map<number, number>();
+  for (const s of samples) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const unique = [...counts.keys()];
   if (unique.length <= maxColors) {
     return unique.sort((a, b) => a - b).map((c) => [(c >> 16) & 255, (c >> 8) & 255, c & 255]);
   }
-  let boxes: number[][] = [unique];
+  interface Box { colors: number[] } // occurrence weights live in `counts`
+  let boxes: Box[] = [{ colors: unique }];
   while (boxes.length < maxColors) {
     // split the box with the largest channel range (ties: the first)
     let pick = -1;
@@ -412,7 +545,7 @@ function medianCut(samples: number[], maxColors: number): Array<[number, number,
     let pickChannel = 0;
     for (let i = 0; i < boxes.length; i++) {
       let loR = 255, hiR = 0, loG = 255, hiG = 0, loB = 255, hiB = 0;
-      for (const c of boxes[i]) {
+      for (const c of boxes[i].colors) {
         const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
         if (r < loR) loR = r; if (r > hiR) hiR = r;
         if (g < loG) loG = g; if (g > hiG) hiG = g;
@@ -427,21 +560,66 @@ function medianCut(samples: number[], maxColors: number): Array<[number, number,
       }
     }
     if (pick < 0) break; // every box is a single color already
-    const box = boxes[pick].slice().sort((a, b) => ((a >> (pickChannel * 8)) & 255) - ((b >> (pickChannel * 8)) & 255));
-    const mid = box.length >> 1;
-    if (mid === 0 || mid >= box.length) break;
-    boxes.splice(pick, 1, box.slice(0, mid), box.slice(mid));
-  }
-  return boxes.map((box) => {
-    // weighted by how often the color occurs? samples dedup — plain mean
-    let r = 0, g = 0, b = 0;
-    for (const c of box) {
-      r += (c >> 16) & 255;
-      g += (c >> 8) & 255;
-      b += c & 255;
+    const box = boxes[pick].colors.slice().sort((a, b) => ((a >> (pickChannel * 8)) & 255) - ((b >> (pickChannel * 8)) & 255));
+    // weighted median: half the box's pixel mass on each side
+    const total = box.reduce((s, c) => s + (counts.get(c) ?? 0), 0);
+    let acc = 0;
+    let mid = box.length >> 1;
+    for (let i = 0; i < box.length; i++) {
+      acc += counts.get(box[i]) ?? 0;
+      if (acc >= total / 2) {
+        mid = Math.max(1, i + 1);
+        break;
+      }
     }
-    return [Math.round(r / box.length), Math.round(g / box.length), Math.round(b / box.length)] as [number, number, number];
+    if (mid === 0 || mid >= box.length) break;
+    boxes.splice(pick, 1, { colors: box.slice(0, mid) }, { colors: box.slice(mid) });
+  }
+  let palette = boxes.map((box): [number, number, number] => {
+    let r = 0, g = 0, b = 0, w = 0;
+    for (const c of box.colors) {
+      const n = counts.get(c) ?? 1;
+      r += ((c >> 16) & 255) * n;
+      g += ((c >> 8) & 255) * n;
+      b += (c & 255) * n;
+      w += n;
+    }
+    return [Math.round(r / w), Math.round(g / w), Math.round(b / w)];
   });
+  if (refine > 0) {
+    // Lloyd iterations weighted by occurrence: re-assign every unique
+    // color to its nearest centroid, re-average. Deterministic, and heavy
+    // regions keep their dedicated entries.
+    for (let pass = 0; pass < refine; pass++) {
+      const sumR = new Float64Array(palette.length);
+      const sumG = new Float64Array(palette.length);
+      const sumB = new Float64Array(palette.length);
+      const sumW = new Float64Array(palette.length);
+      for (const c of unique) {
+        const r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+        const w = counts.get(c) ?? 1;
+        let best = 0;
+        let bestD = Infinity;
+        for (let k = 0; k < palette.length; k++) {
+          const dr = r - palette[k][0];
+          const dg = g - palette[k][1];
+          const db = b - palette[k][2];
+          const d = dr * dr + dg * dg + db * db;
+          if (d < bestD) {
+            bestD = d;
+            best = k;
+          }
+        }
+        sumR[best] += r * w;
+        sumG[best] += g * w;
+        sumB[best] += b * w;
+        sumW[best] += w;
+      }
+      palette = palette.map((p, k) =>
+        sumW[k] > 0 ? [Math.round(sumR[k] / sumW[k]), Math.round(sumG[k] / sumW[k]), Math.round(sumB[k] / sumW[k])] : p);
+    }
+  }
+  return palette;
 }
 
 /** GIF LZW compress with dictionary reset at the 4096 cap. */

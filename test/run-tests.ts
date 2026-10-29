@@ -2862,6 +2862,47 @@ await test('gif codec: median-cut quantizes a gradient within tolerance', async 
   assert.ok(sum / (6 * W * H) <= 3, `mean delta ${(sum / (6 * W * H)).toFixed(2)} > 3`);
 });
 
+await test('gif codec: per-frame palettes + dither survive dissimilar frames', async () => {
+  const { encodeGif, decodeGif } = await import('../src/gif.js');
+  const W = 96, H = 72;
+  // photographic content — far more than 256 unique colors per frame, and
+  // the two frames share NO hues: a shared palette must compromise, the
+  // per-frame tables + k-means + dither must not
+  let seed = 7;
+  const rnd = (): number => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const mk = (fn: (x: number, y: number) => [number, number, number]): Uint8ClampedArray => {
+    const rgba = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const [r, g, b] = fn(x, y);
+      const i = (y * W + x) * 4;
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+    return rgba;
+  };
+  const frames = [
+    { rgba: mk((x, y) => [Math.floor(x * 220 / W + 18 * rnd()), Math.floor(x * 60 / W + 14 * rnd()), 20 + Math.floor(18 * rnd())]), delayMs: 80 },
+    { rgba: mk((x, y) => [10 + Math.floor(14 * rnd()), Math.floor(x * 90 / W + 16 * rnd()), Math.floor(x * 235 / W + 20 * rnd())]), delayMs: 80 },
+  ];
+  const meanErr = (bytes: Uint8Array): number => {
+    const back = decodeGif(bytes, { maxFrames: 8, maxTotalPixels: 268435456 });
+    let sum = 0;
+    for (let i = 0; i < 2; i++) for (let p = 0; p < W * H; p++) {
+      const o = p * 4;
+      sum += Math.abs(frames[i].rgba[o] - back.frames[i].rgba[o])
+        + Math.abs(frames[i].rgba[o + 1] - back.frames[i].rgba[o + 1])
+        + Math.abs(frames[i].rgba[o + 2] - back.frames[i].rgba[o + 2]);
+    }
+    return sum / (2 * W * H) / 3;
+  };
+  const shared = meanErr(encodeGif(W, H, frames, { loopCount: 0 }));
+  const local = meanErr(encodeGif(W, H, frames, { loopCount: 0, perFramePalette: true, dither: true, refine: 3 }));
+  assert.ok(local < shared / 2, `per-frame+dither+refine must halve the shared-palette error (shared ${shared.toFixed(2)} vs local ${local.toFixed(2)})`);
+  assert.ok(local <= 4, `per-frame+dither+refine mean channel error ${local.toFixed(2)} > 4`);
+});
+
 await test('gif decode: demo fixture (ball moves, frame 2 transparent, uneven delays)', async () => {
   const { readFileSync } = await import('node:fs');
   const { decodeGif } = await import('../src/gif.js');
