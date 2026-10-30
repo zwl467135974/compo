@@ -2301,3 +2301,10 @@ underline bar), stroke emboss inside/center (8.9/7.9), chisel soft ×5
 (1.2–2.3), chisel on emboss/pillow pairs (~2.1), outer-glow gradient
 (4.4), gloss double-ring (2.2), combo (3.2). Corpus: 222/258 (count
 unchanged — the Range win is real but no file crossed the gate yet).
+ Also measured this round: Gaussian falloff for the softer-glow
+kernel (2- and 3-pass box) makes things worse everywhere (gradient
+4.4→5.7 and regresses every passing glow file — the tent kernel is
+right); outer-glow-gradient's residual is a ~0.05 offset in the
+gradient's position mapping (≈1px edge-convention), left open rather
+than fudged.
+
