@@ -94,9 +94,15 @@ npm run manual:verify     # 逐页跑 verify: 命令（对 fixture 工程）
 - `skills/` 与页面不同步
 
 `manual:verify` 补上文字验证不了的那一环：每个 `status: done` 页面的命令都会
-在 `demo/sunset.compo` 上真跑一遍（可用 `--fixture` 换工程）。命令会去重，
-整轮约 30 秒。probe 的输出会被解析而不只是看退出码：点或区域越界、缺
-coverage、`validate` 没报 OK，都算该页失败。
+在 `demo/sunset.compo` 上真跑一遍（可用 `--fixture` 换工程）。probe 的输出会被
+解析而不只是看退出码：点或区域越界、缺 coverage、`validate` 没报 OK，都算该页
+失败。
+
+页面还可以声明 `scenario:`——`docs/manual/scenarios/` 下的一组 ops，先在
+fixture 的副本上执行再跑命令——和 `expect:`——`point[i].r>200;point[i].a==0`
+这类对 probe JSON 的断言。目前 5 页带场景（区域蒙版、路径蒙版、画笔描边、
+图层操作），其余是普通探针。场景把"命令能跑"变成"能力真的做到了页面写的
+那件事"。
 
 `manual:ui` 是逐页检查的另一半：`ui:` 和步骤里每个「标签」都必须在编辑器源码
 （`editor/index.html` + `editor/src/*.ts`）里逐字出现。编出来的菜单项在这里
@@ -129,4 +135,5 @@ coverage、`validate` 没报 OK，都算该页失败。
 已完成：60/60 能力页、24/24 配方、中英双份（168 个页面文件）、86 个生成的
 skill 文件、PS 对照索引，以及应用内帮助面板（帮助 › 操作手册，F1）。
 `manual:coverage` 报 22/22 个 op、8/8 个 MCP 工具；`manual:ui` 每个引用的界面
-标签都能在源码里找到；`manual:verify` 84/84 页跑绿，且解析输出做断言。
+标签都能在源码里找到；`manual:verify` 84/84 页跑绿（27 次唯一执行），且解析
+输出做断言，其中 5 页跑的是真实场景而不只是探针。

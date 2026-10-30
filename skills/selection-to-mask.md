@@ -23,5 +23,5 @@ When a one-off selection should become a mask you can keep editing. This is the 
 
 ## Verify
 ```
-compo probe <dir> --subject --region 0,0,160,160
+compo probe <dir> --at 64,96 --at 128,96
 ```

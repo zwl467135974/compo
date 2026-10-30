@@ -1,0 +1,8 @@
+[
+  { "op": "importImage", "as": "manual-bg", "fill": { "width": 512, "height": 512, "background": "#000000" } },
+  { "op": "addLayer", "layer": { "id": "manual-bg", "kind": "image", "name": "manual-bg", "imageFile": "images/manual-bg.png" } },
+  { "op": "importImage", "as": "manual-red", "fill": { "width": 512, "height": 512, "background": "#ff0000" } },
+  { "op": "addLayer", "layer": { "id": "manual-red", "kind": "image", "name": "manual-red", "imageFile": "images/manual-red.png" } },
+  { "op": "addPath", "path": { "id": "manual-rect", "name": "manual-rect", "subpaths": [ { "op": "combine", "points": [ { "x": 32, "y": 32 }, { "x": 96, "y": 32 }, { "x": 96, "y": 160 }, { "x": 32, "y": 160 } ] } ] } },
+  { "op": "pathToMask", "pathId": "manual-rect", "layerId": "manual-red" }
+]

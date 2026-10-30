@@ -6,6 +6,7 @@ family: layers-blend
 ops: addLayer, removeLayer, reorderLayer
 ui: 图层 › 新建图层 / 复制图层 / 删除图层；面板里拖拽重排
 verify: compo validate <dir>
+scenario: layer-ops
 ps: Same as Photoshop’s layer stack; the difference: no layer search and no nesting-depth hint.
 ---
 # Layer stack: add, duplicate, delete, reorder

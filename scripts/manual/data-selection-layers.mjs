@@ -44,7 +44,9 @@ export const SELECTION_LAYERS = [
     s: [['建好选区', '选择 › 选区 → 图层蒙版', '点蒙版缩略图，用黑白画笔继续修'], ['Build the selection', 'Select › Selection to Layer Mask', 'Click the mask thumbnail and keep refining with black/white']],
     r: [['没有选区时菜单是灰的', '选区里的彩色信息会丢——蒙版只存灰度'], ['The menu is greyed out without a selection', 'Colour in the selection is lost — a mask stores luminance only']],
     p: ['同 PS 的「添加图层蒙版」；差别：我们只有「显示选区」一种，没有「隐藏选区」。', 'Same as Photoshop’s “Add Layer Mask”; the difference: only “reveal selection” exists, not “hide selection”.'],
-    v: 'compo probe <dir> --subject --region 0,0,160,160',
+    v: 'compo probe <dir> --at 64,96 --at 128,96',
+    sc: 'mask-region',
+    ex: 'point[0].r>200;point[0].g<40;point[1].r<30',
   },
   {
     id: 'mask-paint', os: ['setMask', 'setMaskSource'], f: 'selection-mask', t: ['在蒙版上绘画', 'Paint on a mask'],
@@ -53,7 +55,9 @@ export const SELECTION_LAYERS = [
     s: [['点蒙版缩略图，进入蒙版绘画', '白色画笔补回、黑色画笔去掉', '硬度 0 的画笔做过渡，硬度 100 做硬边'], ['Click the mask thumbnail to target the mask', 'White paints back, black removes', '0-hardness for transitions, 100 for hard edges']],
     r: [['画错方向最常见的原因：还在像素绘画模式', '蒙版上不能用彩色——只有明度有意义'], ['The usual mistake is still being in pixel-paint mode', 'Colour is meaningless on a mask — only luminance matters']],
     p: ['同 PS 的蒙版绘画；差别：切换是面板上一个显式按钮，不靠点缩略图隐式切换。', 'Same as painting a mask in Photoshop; the difference: an explicit panel toggle instead of implicit thumbnail targeting.'],
-    v: 'compo probe <dir> --subject --region 0,0,160,160',
+    v: 'compo probe <dir> --at 64,96 --at 128,96',
+    sc: 'mask-region',
+    ex: 'point[0].r>200;point[0].g<40;point[1].r<30',
   },
   {
     id: 'mask-unlink', o: 'setMask', f: 'selection-mask', t: ['解链与重新链接蒙版', 'Unlink and relink a mask'],
@@ -72,6 +76,7 @@ export const SELECTION_LAYERS = [
     r: [['删除只靠撤销找回，没有回收站', '重排后剪贴蒙版的基底可能变，检查 clipTo'], ['Delete is undo-only, there is no trash', 'Reordering can change a clipping base — re-check clipTo']],
     p: ['同 PS 的图层栈；差别：没有图层搜索和图层组嵌套深度限制提示。', 'Same as Photoshop’s layer stack; the difference: no layer search and no nesting-depth hint.'],
     v: 'compo validate <dir>',
+    sc: 'layer-ops',
   },
   {
     id: 'layer-properties', os: ['updateLayer', 'setLayerAnimation'], f: 'layers-blend', t: ['不透明度与填充不透明度', 'Opacity and fill opacity'],

@@ -1,0 +1,7 @@
+[
+  { "op": "importImage", "as": "manual-bg", "fill": { "width": 512, "height": 512, "background": "#000000" } },
+  { "op": "addLayer", "layer": { "id": "manual-bg", "kind": "image", "name": "manual-bg", "imageFile": "images/manual-bg.png" } },
+  { "op": "importImage", "as": "manual-red", "fill": { "width": 512, "height": 512, "background": "#ff0000" } },
+  { "op": "addLayer", "layer": { "id": "manual-red", "kind": "image", "name": "manual-red", "imageFile": "images/manual-red.png" } },
+  { "op": "setMask", "id": "manual-red", "region": { "x": 32, "y": 32, "w": 64, "h": 128 } }
+]

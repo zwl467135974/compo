@@ -5,7 +5,9 @@ status: done
 family: selection-mask
 ops: setMask, clearMask
 ui: 选择 › 选区 → 图层蒙版；或右键菜单同一项
-verify: compo probe <dir> --subject --region 0,0,160,160
+verify: compo probe <dir> --at 64,96 --at 128,96
+scenario: mask-region
+expect: point[0].r>200;point[0].g<40;point[1].r<30
 ps: 同 PS 的「添加图层蒙版」；差别：我们只有「显示选区」一种，没有「隐藏选区」。
 ---
 # 选区 → 图层蒙版
@@ -36,5 +38,5 @@ ps: 同 PS 的「添加图层蒙版」；差别：我们只有「显示选区」
 ## 验证
 
 ```
-compo probe <dir> --subject --region 0,0,160,160
+compo probe <dir> --at 64,96 --at 128,96
 ```

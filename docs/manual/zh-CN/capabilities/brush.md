@@ -5,7 +5,9 @@ status: done
 family: draw-type
 op: strokePath
 ui: 工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量
-verify: compo probe <dir> --region 200,150,120,120
+verify: compo probe <dir> --at 100,20
+scenario: stroke
+expect: point[0].r>200;point[0].g>200;point[0].b>200
 ps: 同 PS 的画笔；差别：没有笔刷预设库和压感曲线，靠大小/硬度/不透明度三件套。
 ---
 # 画笔
@@ -36,5 +38,5 @@ ps: 同 PS 的画笔；差别：没有笔刷预设库和压感曲线，靠大小
 ## 验证
 
 ```
-compo probe <dir> --region 200,150,120,120
+compo probe <dir> --at 100,20
 ```

@@ -5,7 +5,9 @@ status: done
 family: draw-type
 op: strokePath
 ui: 工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量
-verify: compo probe <dir> --region 200,150,120,120
+verify: compo probe <dir> --at 100,20
+scenario: stroke
+expect: point[0].r>200;point[0].g>200;point[0].b>200
 ps: Same as Photoshop’s brush; the difference: no preset library or pressure curve — size, hardness and opacity only.
 ---
 # Brush
@@ -36,5 +38,5 @@ Same as Photoshop’s brush; the difference: no preset library or pressure curve
 ## Verify
 
 ```
-compo probe <dir> --region 200,150,120,120
+compo probe <dir> --at 100,20
 ```

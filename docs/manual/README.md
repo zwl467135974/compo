@@ -104,9 +104,16 @@ npm run manual:verify     # run every page's verify: against a fixture project
 
 `manual:verify` closes the loop the prose cannot: every `status: done` page's
 command is executed against `demo/sunset.compo` (override with
-`--fixture`). Commands are deduped, so a full run is ~30 s. Probe output is
-parsed, not just trusted: a point or region outside the canvas, a missing
-coverage value, or a `validate` that does not report OK fails the page.
+`--fixture`). Probe output is parsed, not just trusted: a point or region
+outside the canvas, a missing coverage value, or a `validate` that does not
+report OK fails the page.
+
+A page may also declare `scenario:` — an ops batch under
+`docs/manual/scenarios/` applied to a copy of the fixture before the command
+runs — and `expect:` — `point[i].r>200;point[i].a==0` style assertions over the
+probe JSON. Five pages use scenarios today (mask region, path mask, brush
+stroke, layer ops); the rest share plain probes. A scenario is what turns
+"the command runs" into "the capability did what the page claims".
 
 `manual:ui` is the other half of the per-page check: every 「label」 in a page's
 `ui:` path and steps must appear verbatim in the editor source
@@ -143,4 +150,5 @@ Complete: 60/60 capability pages, 24/24 recipes, both languages (168 page
 files), 86 generated skill files, the PS index, and the in-app help panel
 (帮助 › 操作手册, F1). `manual:coverage` reports 22/22 ops and 8/8 MCP tools;
 `manual:ui` finds every quoted UI label in the editor source; `manual:verify`
-runs 84/84 pages green with parsed-output assertions.
+runs 84/84 pages green (27 unique runs) with parsed-output assertions, five of
+them exercising a scenario instead of only probing the fixture.

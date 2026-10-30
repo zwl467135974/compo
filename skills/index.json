@@ -116,7 +116,7 @@
       "tool": null,
       "ui": "工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量",
       "when": "Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colour.",
-      "verify": "compo probe <dir> --region 200,150,120,120",
+      "verify": "compo probe <dir> --at 100,20",
       "file": "brush.md"
     },
     {
@@ -616,7 +616,7 @@
       "tool": null,
       "ui": "图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效",
       "when": "When a mask edge is wrong and a patch needs to come back or go away. Much faster than re-cutting.",
-      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "verify": "compo probe <dir> --at 64,96 --at 128,96",
       "file": "mask-paint.md"
     },
     {
@@ -731,7 +731,7 @@
       "tool": null,
       "ui": "agent-only：`compo apply` 的 `pathToMask`（桌面端用钢笔闭合后走「选区 → 蒙版」）",
       "when": "Turn a vector outline into a mask while keeping the edge precise and re-editable. Especially useful in batch.",
-      "verify": "compo validate <dir>",
+      "verify": "compo probe <dir> --at 64,96 --at 128,96",
       "file": "path-to-mask.md"
     },
     {
@@ -920,7 +920,7 @@
       "tool": null,
       "ui": "选择 › 选区 → 图层蒙版；或右键菜单同一项",
       "when": "When a one-off selection should become a mask you can keep editing. This is the entry point to non-destructive work.",
-      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "verify": "compo probe <dir> --at 64,96 --at 128,96",
       "file": "selection-to-mask.md"
     },
     {

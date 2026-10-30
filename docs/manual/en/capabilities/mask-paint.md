@@ -5,7 +5,9 @@ status: done
 family: selection-mask
 ops: setMask, setMaskSource
 ui: 图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效
-verify: compo probe <dir> --subject --region 0,0,160,160
+verify: compo probe <dir> --at 64,96 --at 128,96
+scenario: mask-region
+expect: point[0].r>200;point[0].g<40;point[1].r<30
 ps: Same as painting a mask in Photoshop; the difference: an explicit panel toggle instead of implicit thumbnail targeting.
 ---
 # Paint on a mask
@@ -36,5 +38,5 @@ Same as painting a mask in Photoshop; the difference: an explicit panel toggle i
 ## Verify
 
 ```
-compo probe <dir> --subject --region 0,0,160,160
+compo probe <dir> --at 64,96 --at 128,96
 ```

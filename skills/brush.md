@@ -23,5 +23,5 @@ Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colo
 
 ## Verify
 ```
-compo probe <dir> --region 200,150,120,120
+compo probe <dir> --at 100,20
 ```

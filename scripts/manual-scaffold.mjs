@@ -53,6 +53,8 @@ function page(e, lang, kind) {
   if (tool) lines.push(`tool: ${tool}`);
   lines.push(`ui: ${e.u}`);
   lines.push(`verify: ${e.v}`);
+  if (e.sc) lines.push(`scenario: ${e.sc}`);
+  if (e.ex) lines.push(`expect: ${e.ex}`);
   lines.push(`ps: ${ps}`);
   lines.push('---');
   lines.push(`# ${t}`);

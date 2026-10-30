@@ -8,7 +8,9 @@ export const DRAW_FILTERS = [
     s: [['选画笔，设大小和硬度', '在画布上拖', '硬度 0 做过渡，硬度 100 做硬边'], ['Pick the brush and set size and hardness', 'Drag on the canvas', '0 hardness for transitions, 100 for hard edges']],
     r: [['低流量叠加会越涂越浓，控制好笔数', '在蒙版上彩色无效——只有明度'], ['Low flow builds up with every pass — count your strokes', 'Colour is meaningless on a mask — only luminance counts']],
     p: ['同 PS 的画笔；差别：没有笔刷预设库和压感曲线，靠大小/硬度/不透明度三件套。', 'Same as Photoshop’s brush; the difference: no preset library or pressure curve — size, hardness and opacity only.'],
-    v: 'compo probe <dir> --region 200,150,120,120',
+    v: 'compo probe <dir> --at 100,20',
+    sc: 'stroke',
+    ex: 'point[0].r>200;point[0].g>200;point[0].b>200',
   },
   {
     id: 'eraser', f: 'draw-type', t: ['橡皮', 'Eraser'],
@@ -85,7 +87,9 @@ export const DRAW_FILTERS = [
     s: [['准备一条闭合路径（`addPath`）', '`pathToMask` 指定图层与路径', '用 `probe --subject` 检查覆盖'], ['Create a closed path (`addPath`)', '`pathToMask` with the layer and path', 'Check coverage with `probe --subject`']],
     r: [['开放路径会被拒绝', '路径坐标是文档空间，换画布尺寸要重算'], ['An open path is rejected', 'Path coordinates are document space — a canvas resize invalidates them']],
     p: ['PS 是「路径 → 建立选区 → 添加蒙版」三步；我们一个 op，桌面端仍走选区两步。', 'Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection.'],
-    v: 'compo validate <dir>',
+    v: 'compo probe <dir> --at 64,96 --at 128,96',
+    sc: 'path-mask',
+    ex: 'point[0].r>200;point[0].g<40;point[1].r<30',
   },
   {
     id: 'liquify', f: 'filters', t: ['液化', 'Liquify'],

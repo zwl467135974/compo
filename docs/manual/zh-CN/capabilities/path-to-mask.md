@@ -5,7 +5,9 @@ status: done
 family: draw-type
 ops: pathToMask, pathFromImage
 ui: agent-only：`compo apply` 的 `pathToMask`（桌面端用钢笔闭合后走「选区 → 蒙版」）
-verify: compo validate <dir>
+verify: compo probe <dir> --at 64,96 --at 128,96
+scenario: path-mask
+expect: point[0].r>200;point[0].g<40;point[1].r<30
 ps: PS 是「路径 → 建立选区 → 添加蒙版」三步；我们一个 op，桌面端仍走选区两步。
 ---
 # 路径转蒙版
@@ -36,5 +38,5 @@ PS 是「路径 → 建立选区 → 添加蒙版」三步；我们一个 op，�
 ## 验证
 
 ```
-compo validate <dir>
+compo probe <dir> --at 64,96 --at 128,96
 ```

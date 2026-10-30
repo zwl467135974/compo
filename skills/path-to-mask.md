@@ -23,5 +23,5 @@ Turn a vector outline into a mask while keeping the edge precise and re-editable
 
 ## Verify
 ```
-compo validate <dir>
+compo probe <dir> --at 64,96 --at 128,96
 ```

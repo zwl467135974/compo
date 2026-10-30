@@ -1,0 +1,5 @@
+[
+  { "op": "importImage", "as": "manual-bg", "fill": { "width": 512, "height": 512, "background": "#000000" } },
+  { "op": "addLayer", "layer": { "id": "manual-bg", "kind": "image", "name": "manual-bg", "imageFile": "images/manual-bg.png" } },
+  { "op": "strokePath", "id": "manual-bg", "tool": "brush", "points": [ { "x": 20, "y": 20 }, { "x": 240, "y": 20 } ], "size": 12, "hardness": 1, "color": [ 255, 255, 255 ] }
+]

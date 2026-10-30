@@ -6,6 +6,7 @@ family: layers-blend
 ops: addLayer, removeLayer, reorderLayer
 ui: 图层 › 新建图层 / 复制图层 / 删除图层；面板里拖拽重排
 verify: compo validate <dir>
+scenario: layer-ops
 ps: 同 PS 的图层栈；差别：没有图层搜索和图层组嵌套深度限制提示。
 ---
 # 图层栈：新建、复制、删除、重排

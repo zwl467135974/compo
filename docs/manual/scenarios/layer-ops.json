@@ -1,0 +1,6 @@
+[
+  { "op": "importImage", "as": "manual-green", "fill": { "width": 64, "height": 64, "background": "#00ff00" } },
+  { "op": "addLayer", "layer": { "id": "manual-green", "kind": "image", "name": "manual-green", "imageFile": "images/manual-green.png", "transform": { "x": 400, "y": 400, "width": 64, "height": 64 } } },
+  { "op": "reorderLayer", "id": "manual-green", "above": null },
+  { "op": "updateLayer", "id": "manual-green", "patch": { "name": "manual-green-renamed" } }
+]

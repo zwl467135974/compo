@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 /**
- * Runs every page's `verify:` command against a fixture project.
+ * Runs every page's `verify:` command against a fixture project, optionally
+ * after applying a scenario (an ops batch) so the check exercises the
+ * capability instead of only the fixture.
  *
- * The manual's claim is that each page ends with something checkable. This is
- * what makes that claim true instead of decorative: a page whose command no
- * longer runs is a broken page, even if its prose still reads well.
- *
- * Commands are deduped — most pages share one of a handful of probes — so a
- * full run costs a few seconds, not 84 CLI startups.
- *
- *   node scripts/manual-verify.mjs                 all pages, default fixture
+ *   node scripts/manual-verify.mjs
  *   node scripts/manual-verify.mjs --only cut-subject
  *   node scripts/manual-verify.mjs --fixture demo/sunset.compo
+ *
+ * A page may declare:
+ *   scenario: mask-region     → docs/manual/scenarios/mask-region.json
+ *   expect: point[0].r>200;point[1].r<30
+ *
+ * Exit code alone is not enough: probe output is parsed, coordinates are
+ * bounds-checked, and every `expect` expression is evaluated.
  */
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,8 +25,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const fixtureArg = args.includes('--fixture') ? args[args.indexOf('--fixture') + 1] : 'demo/sunset.compo';
-const FIXTURE = resolve(ROOT, fixtureArg).replaceAll('\\', '/');
-const TMP = tmpdir().replaceAll('\\', '/');
+const FIXTURE = resolve(ROOT, fixtureArg);
+const SCENARIOS = join(ROOT, 'docs', 'manual', 'scenarios');
 
 function frontmatter(file) {
   const text = readFileSync(file, 'utf8');
@@ -39,12 +41,57 @@ function frontmatter(file) {
   return meta;
 }
 
-function normalize(cmd) {
+function normalize(cmd, dir) {
   return cmd
     .trim()
     .replace(/^compo\s+/, 'npx tsx src/cli.ts ')
-    .replaceAll('<dir>', FIXTURE)
-    .replaceAll('/tmp/', TMP + '/');
+    .replaceAll('<dir>', dir.replaceAll('\\', '/'))
+    .replaceAll('/tmp/', tmpdir().replaceAll('\\', '/') + '/');
+}
+
+function run(cmd) {
+  return execSync(cmd, { cwd: ROOT, stdio: 'pipe', timeout: 90000, shell: true }).toString();
+}
+
+/** Probe JSON: bounds, coverage, then the page's own expectations. */
+function assertProbe(stdout, expect) {
+  let data;
+  try {
+    data = JSON.parse(stdout);
+  } catch {
+    return 'probe output is not JSON';
+  }
+  const W = data.canvas?.width;
+  const H = data.canvas?.height;
+  if (!W || !H) return 'probe returned an empty canvas';
+  for (const p of data.points ?? []) {
+    if (!(p.x >= 0 && p.x < W && p.y >= 0 && p.y < H)) return `point ${p.x},${p.y} is outside ${W}x${H}`;
+  }
+  for (const r of data.regions ?? []) {
+    if (!(r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H)) {
+      return `region ${r.x},${r.y},${r.w},${r.h} is outside ${W}x${H}`;
+    }
+    if (typeof r.coverage !== 'number' || r.coverage < 0 || r.coverage > 1) {
+      return `region ${r.x},${r.y} has no valid coverage`;
+    }
+  }
+  for (const expr of (expect ?? '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const m = expr.match(/^(point|region)\[(\d+)\]\.(a|r|g|b|coverage)\s*(>=|<=|==|>|<)\s*([\d.]+)$/);
+    if (!m) return `bad expect expression: ${expr}`;
+    const [, kind, idx, field, op, num] = m;
+    const list = kind === 'point' ? data.points : data.regions;
+    const item = list?.[Number(idx)];
+    if (!item) return `expect ${expr}: no ${kind}[${idx}] in probe output`;
+    const actual = Number(item[field]);
+    const want = Number(num);
+    const ok =
+      op === '==' ? actual === want :
+      op === '>' ? actual > want :
+      op === '<' ? actual < want :
+      op === '>=' ? actual >= want : actual <= want;
+    if (!ok) return `expect ${expr} failed (${field} = ${actual})`;
+  }
+  return null;
 }
 
 const pages = [];
@@ -54,73 +101,48 @@ for (const dir of ['capabilities', 'tasks']) {
   for (const f of readdirSync(d)) if (f.endsWith('.md')) pages.push(join(d, f));
 }
 
-const byCommand = new Map();
+// One run per (scenario, command) pair — pages that share a scenario share the
+// expensive apply + probe.
+const jobs = new Map();
 for (const file of pages) {
   const meta = frontmatter(file);
   if (meta.status !== 'done' || !meta.verify) continue;
   if (only && meta.id !== only) continue;
-  const cmd = normalize(meta.verify);
-  if (!byCommand.has(cmd)) byCommand.set(cmd, []);
-  byCommand.get(cmd).push(meta.id);
-}
-
-/** Exit code is not enough: a probe that silently clamps an out-of-range
- *  region still exits 0. Parse the JSON and check the numbers. */
-function assertOutput(cmd, stdout) {
-  if (cmd.includes('cli.ts probe')) {
-    let data;
-    try {
-      data = JSON.parse(stdout);
-    } catch {
-      return 'probe output is not JSON';
-    }
-    const W = data.canvas?.width;
-    const H = data.canvas?.height;
-    if (!W || !H) return 'probe returned an empty canvas';
-    for (const p of data.points ?? []) {
-      if (!(p.x >= 0 && p.x < W && p.y >= 0 && p.y < H)) return `point ${p.x},${p.y} is outside ${W}x${H}`;
-    }
-    for (const r of data.regions ?? []) {
-      if (!(r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H)) {
-        return `region ${r.x},${r.y},${r.w},${r.h} is outside ${W}x${H}`;
-      }
-      if (typeof r.coverage !== 'number' || r.coverage < 0 || r.coverage > 1) {
-        return `region ${r.x},${r.y} has no valid coverage`;
-      }
-    }
-  }
-  if (cmd.includes('cli.ts validate') && !stdout.trimStart().startsWith('OK')) {
-    return `validate did not report OK: ${stdout.trim().split(/\r?\n/)[0]}`;
-  }
-  return null;
+  const key = `${meta.scenario ?? '-'}|${meta.verify}`;
+  if (!jobs.has(key)) jobs.set(key, { scenario: meta.scenario ?? null, verify: meta.verify, expect: meta.expect ?? '', ids: [] });
+  jobs.get(key).ids.push(meta.id);
 }
 
 const results = [];
-for (const [cmd, ids] of byCommand) {
-  // `compo new` refuses a non-empty directory — clear the target first
-  const newTarget = cmd.match(/src\/cli\.ts new (\S+)/);
-  if (newTarget) execSync(`rm -rf "${newTarget[1]}"`, { cwd: ROOT, shell: true });
+for (const job of jobs.values()) {
+  // Only a scenario needs a writable copy; a plain probe/validate can read the
+  // fixture in place (it is 80 MB — copying it for every page is waste).
+  const dir = job.scenario ? mkdtempSync(join(tmpdir(), 'manual-verify-')) : FIXTURE;
   const started = Date.now();
   try {
-    const stdout = execSync(cmd, { cwd: ROOT, stdio: 'pipe', timeout: 90000, shell: true }).toString();
-    const bad = assertOutput(cmd, stdout);
-    if (bad) {
-      for (const id of ids) results.push({ id, ok: false, ms: Date.now() - started, cmd, out: bad });
-    } else {
-      for (const id of ids) results.push({ id, ok: true, ms: Date.now() - started, cmd });
+    if (job.scenario) {
+      cpSync(FIXTURE, dir, { recursive: true });
+      const scenario = join(SCENARIOS, `${job.scenario}.json`);
+      if (!existsSync(scenario)) throw new Error(`scenario ${job.scenario}.json not found`);
+      run(`npx tsx src/cli.ts apply "${dir}" "${scenario}"`);
     }
+    const cmd = normalize(job.verify, dir);
+    const stdout = run(cmd);
+    const bad =
+      cmd.includes('cli.ts probe') ? assertProbe(stdout, job.expect) :
+      cmd.includes('cli.ts validate') && !stdout.trimStart().startsWith('OK') ? 'validate did not report OK' :
+      null;
+    for (const id of job.ids) results.push({ id, ok: !bad, ms: Date.now() - started, cmd, out: bad ?? '' });
   } catch (e) {
-    const out = `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`
-      .trim()
-      .split(/\r?\n/)
-      .slice(-3)
-      .join(' | ');
-    for (const id of ids) results.push({ id, ok: false, ms: Date.now() - started, cmd, out: out.slice(0, 300) });
+    const out = `${e.stdout?.toString() ?? ''}${e.stderr?.toString() ?? ''}`.trim().split(/\r?\n/).slice(-3).join(' | ');
+    for (const id of job.ids) results.push({ id, ok: false, ms: Date.now() - started, cmd: job.verify, out: (out || e.message).slice(0, 300) });
+  } finally {
+    if (job.scenario) rmSync(dir, { recursive: true, force: true });
   }
 }
 
 const passed = results.filter((r) => r.ok).length;
-console.log(`manual:verify — ${passed}/${results.length} pages pass (${byCommand.size} unique commands, fixture ${fixtureArg})`);
+console.log(`manual:verify — ${passed}/${results.length} pages pass (${jobs.size} unique runs, fixture ${fixtureArg})`);
 for (const r of results) {
   if (!r.ok) console.log(`  FAIL ${r.id}\n       ${r.cmd}\n       ${r.out}`);
 }
