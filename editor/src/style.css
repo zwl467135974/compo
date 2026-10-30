@@ -2,12 +2,23 @@
   --bg: #1b1b1b;
   --panel: #252525;
   --panel-2: #2e2e2e;
+  --panel-3: #3a3a3a;
   --line: #3a3a3a;
   --text: #d6d6d6;
   --text-dim: #8f8f8f;
   --accent: #1473e6;
   --danger: #d33;
+  /* dark scrollbars everywhere (WebView2/Chromium flip their native ones
+   * with this alone); the ::-webkit-scrollbar block below thins them to
+   * match the panels — the canvas viewport never scrolls (it pans) */
+  color-scheme: dark;
 }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--panel-3); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #4a4f57; }
+::-webkit-scrollbar-corner { background: transparent; }
 
 * { box-sizing: border-box; }
 /* The chrome is locked to the viewport: nothing may grow the page (a

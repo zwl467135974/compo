@@ -1788,3 +1788,13 @@ double-ring（2.2）、combo（3.2）。语料：222/258（计数未变——Ran
 outer-glow-gradient 的残差是渐变位置映射里 ~0.05 的偏移（约 1px 边缘
 约定差），宁可留待查清也不硬调。
 
+
+## 2026-10-30 滚动条样式落地（原 P2 只记录项）
+
+试用截图里深色 UI 上的刺眼浅灰方滚动条：`:root` 上 `color-scheme:
+dark`（直接翻转 WebView2/Chromium 原生滚动条）加一段 `::-webkit-
+scrollbar`（8px、透明轨道、`--panel-3` 滑块、悬停提亮）——即当初记录
+的修法草图，一段 CSS、零 JS。旧的 Firefox 专用 `scrollbar-width:
+thin` 保留作回退。浏览器内 500px 高度 + 强制工具列溢出下像素验证：
+滑块读数 58/58/58（#3a3a3a），默认样式约 214。画布视口依旧只平移、
+从不滚动。

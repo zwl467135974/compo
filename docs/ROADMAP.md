@@ -2308,3 +2308,15 @@ right); outer-glow-gradient's residual is a ~0.05 offset in the
 gradient's position mapping (≈1px edge-convention), left open rather
 than fudged.
 
+
+## 2026-10-30 scrollbar styling landed (the P2 record-only item)
+
+The trial screenshot's jarring light-grey square scrollbars on the dark
+UI: `color-scheme: dark` on `:root` (flips WebView2/Chromium's native
+scrollbars) plus a thin `::-webkit-scrollbar` block (8px, transparent
+track, `--panel-3` thumb with hover lighten) — the recorded fix sketch,
+one CSS block, no JS. The old Firefox-only `scrollbar-width: thin` stays
+(as a Firefox fallback). Pixel-verified in-browser at 500px height with
+a forced tool-column overflow: the thumb reads 58/58/58 (#3a3a3a) where
+the default read ~214. The canvas viewport still never scrolls (it
+pans).
