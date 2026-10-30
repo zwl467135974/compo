@@ -1,0 +1,130 @@
+# compo manual — one source, three projections
+
+The product does not imitate Photoshop, so Photoshop knowledge cannot be the
+onboarding path. This directory is the product's own language: what each
+capability is, when to reach for it, how it differs from PS, and how to check
+that it worked.
+
+It is also the agent's skill corpus. A page is written once and read three
+ways:
+
+| Projection | Reader | Produced by |
+|---|---|---|
+| Manual page | a person | this file, read as-is |
+| Agent skill | an agent | `npm run manual:build` → `skills/<id>.md` + `skills/index.json` |
+| PS translation index | a PS user migrating over | the `ps:` field of every page, collected by the same build |
+
+Nothing is written twice. The only hand-written artifact is the Markdown page.
+
+## Directory
+
+```
+docs/manual/
+  README.md            this file (conventions, gates, how to finish)
+  en/                  English pages (canonical)
+    concepts.md
+    capabilities/<id>.md
+    tasks/<id>.md
+  zh-CN/               Chinese pages (the UI language)
+    concepts.md
+    capabilities/<id>.md
+    tasks/<id>.md
+  assets/              screenshots, before/after pairs (shared by both languages)
+skills/                generated — never edit by hand
+```
+
+## Page anatomy
+
+A capability page has exactly eight sections, in this order. The build script
+extracts five of them mechanically; the prose is yours.
+
+```md
+---
+id: cut-subject
+kind: capability          # concept | capability | task
+status: done              # stub | draft | done
+op: cut_subject           # OR tool: compo_cut_subject
+tool: compo_cut_subject
+ui: 选择 › 选择主体 → 选择 › 选区 → 图层蒙版
+verify: compo probe --subject <layerId>
+ps: 选择主体 / 选择并遮住
+---
+# 智能抠图
+
+One sentence: what it produces, and what it does NOT do.
+
+## 什么时候用
+## 三步上手
+## 参数怎么选
+## 常见坑
+## 和 PS 的差别
+## 验证
+```
+
+`op` and `tool` are alternatives: a capability reachable through the ops
+surface names its op; one that exists only as an MCP tool or only in the
+editor names that. `manual:check` fails when the named op/tool does not
+exist in the source, so a renamed op cannot leave a stale page behind.
+
+## Writing rules
+
+1. **Task-first, not feature-first.** The heading answers "when do I reach
+   for this", not "what is this". PS tutorials are feature-first; that is
+   why they are unsearchable when you actually have a job to do.
+2. **Every page ends with a check.** `## 验证` carries a command whose output
+   can be asserted (usually `compo probe`). A tutorial that cannot be
+   verified is a blog post.
+3. **Screenshots come from the harness, not from a human's screen.**
+   `npm run tasks:ui` drives the real UI and writes to `scratch/ui-tasks/`;
+   copy the relevant frame into `docs/manual/assets/`. Docs follow the
+   product, not someone's memory of it.
+4. **PS appears only as a difference.** Never restate a PS feature we do not
+   have. If we lack it, it belongs in `docs/ROADMAP.md`, not here.
+5. **Name the cost.** Every capability has a trade-off (slower, destructive,
+   needs a model, loses precision). Say it in the page; it is the part
+   users trust.
+
+## Coverage and gates
+
+```
+npm run manual:check      # frontmatter valid + every op/tool exists + skills up to date
+npm run manual:build      # regenerate skills/ from the pages
+npm run manual:coverage   # which ops/tools still have no page
+```
+
+`manual:check` is the gate that keeps this from rotting. It fails on:
+
+- a page whose `op`/`tool` is not in `src/ops.ts` / `src/mcp.ts`
+- a page missing `id`, `kind`, `status`, `ui`, or `verify`
+- a `status: done` page whose `verify` command is empty
+- `skills/` out of date with the pages
+
+## How to finish — 8 families, 60 pages, 24 recipes
+
+The work is finite. Every capability page belongs to one family; each family
+shares a template, a screenshot set, and a reviewer.
+
+| # | Family | Pages | Recipes | Source of truth |
+|---|---|---|---|---|
+| 1 | Selection & masks | 8 | 3 | `selection.ts`, `smart.ts`, `ml-subject.ts`, `setMask`/`cleanMatte` |
+| 2 | Layers, groups, blend | 8 | 3 | `document.ts`, `layers-panel.ts`, 24 blend modes |
+| 3 | Tone & color | 8 | 3 | `adjustments.ts`, 27 adjustment kinds, `camera-raw.ts` |
+| 4 | Retouch & repair | 7 | 3 | `clone.ts`, `heal.ts`, `patchfill.ts`, `cleanMatte` |
+| 5 | Draw, type, shape | 9 | 3 | `tools2d.ts`, `text-tool.ts`, `text-warp.ts`, `shape.ts` |
+| 6 | Filters & effects | 8 | 3 | `effects.ts`, `pblur.ts`, `lens-effects.ts`, `distort.ts` |
+| 7 | Files, import, export | 6 | 3 | `psd.ts`, `psb.ts`, `pdf.ts`, `gif.ts`, `rawheif.ts`, `psd-write.ts` |
+| 8 | Batch & agent | 6 | 3 | `ops.ts`, `cli.ts`, `mcp.ts`, `batch` |
+| | **total** | **60** | **24** | |
+
+A family batch is done when: every page is `status: done`, every page's
+`verify` runs green against a real project, `manual:coverage` reports zero
+missing for that family, and both language siblings exist.
+
+Order matters: 1 → 2 → 3 first (they are the three things every job needs),
+then 4 → 5 → 6 (craft), then 7 → 8 (plumbing, mostly mechanical).
+
+## Current state
+
+Pilot slice: `capabilities/cut-subject.md` + `tasks/portrait-swap-bg.md`,
+both languages, plus the build/check pipeline. Everything else is `stub`
+until its family batch lands.

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "generatedFrom": "docs/manual/en",
+  "skills": [
+    {
+      "id": "cut-subject",
+      "title": "Cut out a subject",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [
+        "setMask"
+      ],
+      "tool": "compo_cut_subject",
+      "ui": "选择 › 选择主体 → 选择 › 选区 → 图层蒙版",
+      "when": "Swapping backgrounds, grading only the subject, extracting an element before compositing, adding an effect to the subject without touching the backdrop.",
+      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "file": "cut-subject.md"
+    },
+    {
+      "id": "portrait-swap-bg",
+      "title": "Swap a portrait background, keep the hair",
+      "kind": "task",
+      "family": "selection-mask",
+      "op": [],
+      "tool": "compo_cut_subject",
+      "ui": "选择 › 选择主体 → 选区 → 图层蒙版 → 置入背景 → 拖到最底",
+      "when": "E-commerce portraits, ID-photo background swaps, extracting a person before a composite. Not for a subject that matches the background colour, or one that is largely translucent — draw a rough selection first in those cases.",
+      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "file": "portrait-swap-bg.md"
+    }
+  ]
+}
