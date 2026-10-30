@@ -100,10 +100,14 @@ export class LiveCompositor {
     p.dirtyTiles.clear();
   }
 
-  /** Rebuilds the composite canvas from the cached stack. */
-  render(acc: HTMLCanvasElement): void {
+  /** Rebuilds the composite canvas from the cached stack. `manifestOverride`
+   *  renders a view of the document with different visibility (the V5b
+   *  viewport crisp pass hides its shape layers to draw them re-rasterized);
+   *  visibility is not part of the flatten memo, so the caches stay warm. */
+  render(acc: HTMLCanvasElement, manifestOverride?: Manifest): void {
     const state = this.getState();
-    const { manifest, assets, painted } = state;
+    const { assets, painted } = state;
+    const manifest = manifestOverride ?? state.manifest;
     const maskLayers = this.getMaskLayers();
     const W = manifest.canvas.width;
     const H = manifest.canvas.height;

@@ -320,3 +320,28 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
     }
   }
 }
+
+/** Uniform geometric scale of a shape spec (the V5b viewport crisp pass
+ *  re-rasterizes at k× so vectors stay sharp past 100% zoom). Every
+ *  coordinate and width scales — the raster lands exactly k× bigger, so
+ *  drawing it through the layer's unchanged transform is pixel-exact. */
+export function scaledShape(shape: LayerShape, k: number): LayerShape {
+  const pt = (p: PathAnchor): PathAnchor => ({
+    x: p.x * k, y: p.y * k,
+    ...(p.h1 ? { h1: { x: p.h1.x * k, y: p.h1.y * k } } : {}),
+    ...(p.h2 ? { h2: { x: p.h2.x * k, y: p.h2.y * k } } : {}),
+  });
+  const base: LayerShape = { ...shape, x1: shape.x1 * k, y1: shape.y1 * k };
+  if (shape.kind === 'roundrect' && shape.radius !== undefined) base.radius = shape.radius * k;
+  if (shape.kind === 'line') {
+    base.x0 = shape.x0 * k;
+    base.y0 = shape.y0 * k;
+    if (shape.lineWidth !== undefined) base.lineWidth = shape.lineWidth * k;
+  }
+  if (shape.kind === 'path') {
+    if (shape.points) base.points = shape.points.map(pt);
+    if (shape.subpaths) base.subpaths = shape.subpaths.map((sub) => ({ op: sub.op, points: sub.points.map(pt) }));
+    if (shape.stroke) base.stroke = { ...shape.stroke, width: shape.stroke.width * k };
+  }
+  return base;
+}

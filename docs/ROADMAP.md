@@ -2320,3 +2320,32 @@ one CSS block, no JS. The old Firefox-only `scrollbar-width: thin` stays
 a forced tool-column overflow: the thumb reads 58/58/58 (#3a3a3a) where
 the default read ~214. The canvas viewport still never scrolls (it
 pans).
+
+
+## 2026-10-30 V5b landed — live vector rendering in the viewport
+
+The vector campaign's deferred follow-up: shape layers re-rasterize at
+SCREEN resolution past 100% zoom, so pen/shape geometry stays crisp
+instead of showing the doc-res raster's bilinear smear. Measured
+in-browser at 337% with sub-pixel panning: the shape edge's transition
+narrows from 4-5 device pixels (the upscaled composite) to ~1.5.
+
+Architecture (viewport-only, zero parity surface — compose.ts is
+untouched and CLI/export renders are byte-identical):
+- `crispCandidates()` walks the layer tree TOP-DOWN: a shape layer
+  qualifies when nothing above overlaps its rect (any overlapping layer,
+  or any adjustment anywhere above, changes what its pixels land on) and
+  it composites plainly — own geometry, no effects/mask/clip/animation/
+  blend, not painted on. Soft proof and deep documents opt out entirely.
+- at zoom > 1 the recompose renders a SECOND composite with the
+  qualifying shapes hidden (visibility is not part of the flatten memo,
+  so every other flatten stays cached — the second render is cheap);
+  the viewport draws that upscaled, then draws the shapes re-rasterized
+  at device resolution through their own transforms
+  (`scaledShape` scales every coordinate/width; the raster is capped at
+  4096 px / 16 MP so extreme zooms can't allocate gigabytes — beyond the
+  cap the canvas upscales a capped raster, still sharper than doc-res).
+- the general form (a scale-aware TreeRenderer whose flattens render at
+  viewport resolution, covering blended/masked vectors too) remains the
+  long-term roadmap item; this pass is exact for everything it takes and
+  falls back to the old look for the rest.

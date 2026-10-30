@@ -4,6 +4,8 @@
  * Recomposition happens on document change only — pan/zoom just redraws.
  */
 import type { DocumentModel } from './document.js';
+import { rasterizeShapePixels, scaledShape } from './shape.js';
+import { drawWithTransform } from '../../src/compose.js';
 
 export interface ViewportEvents {
   onCursor(docX: number, docY: number): void;
@@ -264,11 +266,18 @@ export class Viewport {
     }));
   }
 
+  /** V5b crisp rasters, cached per layer (raster identity + scale key). */
+  private crispCache = new Map<string, { file: string; k: number; cv: HTMLCanvasElement }>();
+
   draw(): void {
     const { ctx } = this;
     ctx.clearRect(0, 0, this.width, this.height);
     const m = this.doc.manifest;
-    const picture = this.doc.displayComposite;
+    // V5b: past 100% zoom, qualifying shape layers re-raster at screen
+    // resolution over the shapes-less composite — vectors stay sharp
+    this.doc.setCrispZoom(this.zoom > 1.0001);
+    const crisp = this.zoom > 1.0001 ? this.doc.crispPicture : null;
+    const picture = crisp ?? this.doc.displayComposite;
     if (!m || !picture) return;
 
     const W = m.canvas.width * this.zoom;
@@ -307,6 +316,7 @@ export class Viewport {
     ctx.imageSmoothingQuality = 'high';
     const source = this.zoom < 0.5 ? this.mipFor(this.zoom) : null;
     ctx.drawImage(source ?? picture, this.panX, this.panY, W, H);
+    if (crisp) this.drawCrispShapes(ctx);
 
     // document border
     ctx.strokeStyle = '#000';
@@ -350,6 +360,45 @@ export class Viewport {
     if (this.overlayDrawer) this.overlayDrawer(this.ctx);
 
     this.events.onZoomChange();
+  }
+
+  /** Re-rasterizes the qualifying shape layers at device resolution and
+   *  draws them through their own transforms — pixel-exact by the
+   *  qualification rules (nothing above, plain compositing). Rasters are
+   *  cached per (imageFile, scale); pan reuses them, zoom steps rebuild. */
+  private drawCrispShapes(ctx: CanvasRenderingContext2D): void {
+    const dpr = window.devicePixelRatio || 1;
+    ctx.save();
+    ctx.translate(this.panX, this.panY);
+    ctx.scale(this.zoom, this.zoom);
+    for (const [id, eff] of this.doc.crispShapes) {
+      const layer = this.doc.layers.find((l) => l.id === id);
+      if (!layer?.shape || !layer.transform?.width || !layer.imageFile) continue;
+      const asset = this.doc.assets.get(layer.imageFile);
+      if (!asset) continue;
+      // cap the raster so extreme zooms can't allocate gigabytes — beyond
+      // the cap the canvas upscales a capped-res raster (still sharper than
+      // the doc-res composite)
+      const kRaw = ((layer.transform.width ?? asset.width) / asset.width) * this.zoom * dpr;
+      const kCap = Math.min(4096 / Math.max(asset.width, asset.height), Math.sqrt(16_000_000 / (asset.width * asset.height)));
+      const k = Math.min(kRaw, Math.max(1, kCap));
+      if (k < 1.05) continue;
+      let e = this.crispCache.get(id);
+      if (!e || e.file !== layer.imageFile || Math.abs(e.k - k) > 0.02) {
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(asset.width * k));
+        cv.height = Math.max(1, Math.round(asset.height * k));
+        const cctx = cv.getContext('2d')!;
+        const idata = cctx.createImageData(cv.width, cv.height);
+        rasterizeShapePixels(idata.data, cv.width, cv.height, scaledShape(layer.shape, k));
+        cctx.putImageData(idata, 0, 0);
+        e = { file: layer.imageFile, k, cv };
+        this.crispCache.set(id, e);
+      }
+      ctx.globalAlpha = eff;
+      drawWithTransform(ctx as never, e.cv, layer, asset.width, asset.height);
+    }
+    ctx.restore();
   }
 
   reportCursor(screenX: number, screenY: number): void {

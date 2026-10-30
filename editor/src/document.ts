@@ -111,6 +111,49 @@ export type HistoryEntry =
       mask?: boolean;
     };
 
+/** V5b crisp-pass qualification, walked TOP-DOWN so each layer sees what
+ *  paints above it: a shape layer may be re-rasterized at screen resolution
+ *  over the composite when nothing above overlaps it (any overlapping layer,
+ *  or any adjustment anywhere above, changes what its pixels land on) and it
+ *  composites plainly — own shape geometry, no effects/mask/clip/blend, not
+ *  painted on. Returns id -> effective (own × group-inherited) opacity. */
+function crispCandidates(manifest: Manifest, painted: Set<string>): Map<string, number> {
+  const out = new Map<string, number>();
+  const kids = new Map<string | null, Layer[]>();
+  for (const l of manifest.layers) {
+    const key = l.parentId ?? null;
+    const arr = kids.get(key) ?? [];
+    arr.push(l);
+    kids.set(key, arr);
+  }
+  let adjAbove = false;
+  const above: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const overlap = (r: { x: number; y: number; w: number; h: number }): boolean =>
+    above.some((a) => r.x < a.x + a.w + 1 && r.x + r.w + 1 > a.x && r.y < a.y + a.h + 1 && r.y + r.h + 1 > a.y);
+  const walk = (parent: string | null, inherited: number): void => {
+    for (const l of [...(kids.get(parent) ?? [])].reverse()) { // top first
+      if (l.visible === false) continue;
+      if (l.kind === 'adjustment') { adjAbove = true; continue; }
+      if (l.isGroup) { walk(l.id, inherited * (l.opacity ?? 1)); continue; }
+      if (l.kind !== 'image') continue;
+      const t = l.transform;
+      const rect = t ? { x: t.x ?? 0, y: t.y ?? 0, w: t.width ?? 0, h: t.height ?? 0 } : null;
+      if (rect && rect.w > 0 && rect.h > 0) {
+        const plain = !adjAbove
+          && !!l.shape && !!l.imageFile
+          && !l.effects && !l.mask && !l.clipTo && !l.maskSourceId && !l.animation
+          && (l.blendMode === undefined || l.blendMode === 'normal')
+          && !painted.has(l.id)
+          && !overlap(rect);
+        if (plain) out.set(l.id, (l.opacity ?? 1) * inherited);
+        above.push(rect); // it occludes everything below, qualified or not
+      }
+    }
+  };
+  walk(null, 1);
+  return out;
+}
+
 export class DocumentModel {
   dir: string | null = null;
   manifest: Manifest | null = null;
@@ -1705,6 +1748,26 @@ export class DocumentModel {
     const acc = this.accumulator();
     this.live.render(acc);
     this.composite = acc;
+    // V5b: at zoom > 1 the viewport draws a bottom composite WITHOUT the
+    // crisp shapes, then re-rasterizes them at screen resolution on top —
+    // exact, because qualification guarantees nothing paints above them.
+    // Soft proof and deep documents stay on the plain composite (the proof
+    // re-colors everything; deep runs its own float walk).
+    this.crispShapes = this.proof || this.deepAssets.size > 0
+      ? new Map()
+      : crispCandidates(this.manifest, new Set(this.painted.keys()));
+    this.crispBottom = null;
+    if (this.crispOn && this.crispShapes.size > 0) {
+      const bottom = document.createElement('canvas');
+      bottom.width = this.manifest.canvas.width;
+      bottom.height = this.manifest.canvas.height;
+      const hidden: Manifest = {
+        ...this.manifest,
+        layers: this.manifest.layers.map((l) => this.crispShapes.has(l.id) ? { ...l, visible: false } : l),
+      };
+      this.live.render(bottom, hidden);
+      this.crispBottom = bottom;
+    }
     // the accumulator canvas is reused in place, so identity-based caches
     // (the viewport's zoom-out mips) can't detect changes — bump the version
     this.compositeVersion++;
@@ -1715,6 +1778,26 @@ export class DocumentModel {
 
   /** Increments on every recompose — mip/zoom caches key off this. */
   compositeVersion = 0;
+
+  /** V5b viewport crisp pass: shape layers allowed to re-raster at screen
+   *  resolution (id -> effective opacity), recomputed every recompose. */
+  crispShapes = new Map<string, number>();
+  private crispOn = false;
+  private crispBottom: HTMLCanvasElement | null = null;
+
+  /** The viewport calls this on zoom crossing 100% — recomposes into (or out
+   *  of) the two-buffer crisp form. */
+  setCrispZoom(active: boolean): void {
+    if (this.crispOn === active) return;
+    this.crispOn = active;
+    this.recompose();
+  }
+
+  /** The composite with the crisp shapes REMOVED (zoom > 1 only) — the
+   *  viewport draws this upscaled, then the shapes re-rasterized sharp. */
+  get crispPicture(): HTMLCanvasElement | null {
+    return this.crispOn && this.crispBottom ? this.crispBottom : null;
+  }
 
   /** What the viewport draws: the proofed composite while a soft proof is
    *  on, the composite itself otherwise (and while a stroke is live, whose

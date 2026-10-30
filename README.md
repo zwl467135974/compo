@@ -73,6 +73,7 @@ for the honest known-gaps list of this release.
   booleans (合并/减去/相交/排除), a 路径 panel stores named document
   paths, selections trace to editable paths (and load back as selections),
   paths stroke through any brush tool, and path shapes carry live stroke
+  (re-rasterized at screen resolution past 100% zoom — vectors stay sharp)
   options (align/dash) — all of it agent-scriptable through the same ops.
 - **Retouch engines** — Liquify (滤镜 › 液化): the full Photoshop tool
   strip (forward warp, twirl, pucker/bloat, push-left, reconstruct,
