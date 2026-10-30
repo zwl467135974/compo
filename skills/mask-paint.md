@@ -6,7 +6,7 @@ description: When a mask edge is wrong and a patch needs to come back or go away
 # Paint on a mask
 
 **Op:** `setMask`, ` setMaskSource`
-**UI:** 图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效
+**UI:** 图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效
 **Photoshop:** Same as painting a mask in Photoshop; the difference: an explicit panel toggle instead of implicit thumbnail targeting.
 
 ## When

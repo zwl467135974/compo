@@ -4,9 +4,9 @@ kind: capability
 status: done
 family: files
 ops: importImage, replaceImage
-ui: 文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换用右键「替换图像」
+ui: 文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换像素用 agent 的 `replaceImage`
 verify: compo validate <dir>
-ps: 同 PS 的「置入」和「替换内容」；差别：替换是像素级，不做智能对象那样的非破坏缩放。
+ps: 同 PS 的「置入」和「替换内容」；差别：桌面端没有「替换图像」入口，替换是 agent 的 `replaceImage`，像素级，不做智能对象那样的非破坏缩放。
 ---
 # 导入图片与替换像素
 
@@ -17,7 +17,7 @@ ps: 同 PS 的「置入」和「替换内容」；差别：替换是像素级，
 ## 三步上手
 
 1. 导入图像… 选文件，作为新层落进来
-2. 要换像素：右键图层 → 替换图像
+2. 要换像素：agent 用 `replaceImage`（桌面端先删层再导入）
 3. 检查蒙版是否还对齐
 
 ## 参数怎么选
@@ -31,7 +31,7 @@ ps: 同 PS 的「置入」和「替换内容」；差别：替换是像素级，
 
 ## 和 PS 的差别
 
-同 PS 的「置入」和「替换内容」；差别：替换是像素级，不做智能对象那样的非破坏缩放。
+同 PS 的「置入」和「替换内容」；差别：桌面端没有「替换图像」入口，替换是 agent 的 `replaceImage`，像素级，不做智能对象那样的非破坏缩放。
 
 ## 验证
 

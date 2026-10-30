@@ -6,7 +6,7 @@ description: Bring an external image in, or swap a layer’s pixels while keepin
 # Import images and replace pixels
 
 **Op:** `importImage`, ` replaceImage`
-**UI:** 文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换用右键「替换图像」
+**UI:** 文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换像素用 agent 的 `replaceImage`
 **Photoshop:** Same as Photoshop’s Place and Replace Contents; the difference: replacement is pixel-level, without smart-object non-destructive scaling.
 
 ## When

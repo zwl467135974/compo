@@ -11,6 +11,7 @@ ways:
 | Projection | Reader | Produced by |
 |---|---|---|
 | Manual page | a person | this file, read as-is |
+| In-app help | a user inside the editor | `editor/src/help.ts` — bundles these Markdown files, 帮助 › 操作手册 (F1) |
 | Agent skill | an agent | `npm run manual:build` → `skills/<id>.md` + `skills/index.json` |
 | PS translation index | a PS user migrating over | the `ps:` field of every page, collected by the same build |
 
@@ -90,6 +91,7 @@ exist in the source, so a renamed op cannot leave a stale page behind.
 npm run manual:check      # frontmatter valid + every op/tool exists + skills up to date
 npm run manual:build      # regenerate skills/ + ps-index.md from the pages
 npm run manual:coverage   # which ops/tools still have no page
+npm run manual:ui         # every 「label」 in ui:/steps exists in the editor source
 npm run manual:verify     # run every page's verify: against a fixture project
 ```
 
@@ -102,8 +104,14 @@ npm run manual:verify     # run every page's verify: against a fixture project
 
 `manual:verify` closes the loop the prose cannot: every `status: done` page's
 command is executed against `demo/sunset.compo` (override with
-`--fixture`). Commands are deduped, so a full run is ~30 s. A page whose
-command stops running is a broken page even when its prose still reads well.
+`--fixture`). Commands are deduped, so a full run is ~30 s. Probe output is
+parsed, not just trusted: a point or region outside the canvas, a missing
+coverage value, or a `validate` that does not report OK fails the page.
+
+`manual:ui` is the other half of the per-page check: every 「label」 in a page's
+`ui:` path and steps must appear verbatim in the editor source
+(`editor/index.html` + `editor/src/*.ts`). An invented menu item is caught
+here, not by a reader months later.
 
 ## How to finish — 8 families, 60 pages, 24 recipes
 
@@ -132,7 +140,7 @@ then 4 → 5 → 6 (craft), then 7 → 8 (plumbing, mostly mechanical).
 ## Current state
 
 Complete: 60/60 capability pages, 24/24 recipes, both languages (168 page
-files), 86 generated skill files, and the PS index. `manual:coverage` reports
-22/22 ops and 8/8 MCP tools covered; `manual:verify` runs 84/84 pages green
-against the fixture. In-app help is the one projection still open — the pages
-are ready for it, the viewer is not built.
+files), 86 generated skill files, the PS index, and the in-app help panel
+(帮助 › 操作手册, F1). `manual:coverage` reports 22/22 ops and 8/8 MCP tools;
+`manual:ui` finds every quoted UI label in the editor source; `manual:verify`
+runs 84/84 pages green with parsed-output assertions.

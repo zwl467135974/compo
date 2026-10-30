@@ -10,6 +10,7 @@ export interface Binding {
 }
 
 const DEFAULTS: Binding[] = [
+  { id: 'help', label: '打开操作手册', key: 'f1' },
   { id: 'open', label: '打开项目', key: 'ctrl+o' },
   { id: 'save', label: '保存', key: 'ctrl+s' },
   { id: 'saveAs', label: '另存为', key: 'ctrl+shift+s' },
@@ -101,7 +102,10 @@ export class Keymap {
   private overrides = load();
 
   binding(id: string): Binding {
-    const def = DEFAULTS.find((b) => b.id === id)!;
+    // an unknown id must not throw: one typo in a menu entry would take the
+    // whole dropdown down with it (found while wiring 帮助 › 操作手册)
+    const def = DEFAULTS.find((b) => b.id === id);
+    if (!def) return { id, label: id, key: '' };
     return { ...def, key: this.overrides.get(id) ?? def.key };
   }
 

@@ -3,7 +3,7 @@ id: psd-import
 kind: capability
 status: done
 family: files
-ui: 文件 › 导入图像…，选 .psd / .psb；大文件会先问「完整导入 / 只拼合」
+ui: 文件 › 导入图像…，选 .psd / .psb；大文件会先问「拼合为单层 / 完整导入所有图层」
 verify: compo validate <dir>
 ps: 同 PS 的「打开」；差别：导入是**追加到当前工程**，不是替换文档；锚点合成图单独成层。
 ---

@@ -11,7 +11,7 @@ export const FILES_BATCH = [
   },
   {
     id: 'psd-import', f: 'files', t: ['PSD/PSB 导入', 'PSD/PSB import'],
-    u: '文件 › 导入图像…，选 .psd / .psb；大文件会先问「完整导入 / 只拼合」',
+    u: '文件 › 导入图像…，选 .psd / .psb；大文件会先问「拼合为单层 / 完整导入所有图层」',
     w: ['接手别人的 PSD 工程，保留图层、组、蒙版、调整层和图层样式。', 'Take over someone else’s PSD while keeping layers, groups, masks, adjustments and layer styles.'],
     s: [['文件 › 导入图像…，选 PSD', '超过 120 MB 先选完整导入或只拼合', '导入后先看「转换报告」里的跳过项'], ['File › Import Image… and pick the PSD', 'Above 120 MB, choose full import or flattened', 'Read the conversion report for anything skipped']],
     r: [['图案叠加/渐变描边等少数组合还不支持，报告会列出来', 'PSB 支持 8-bit 和 32-bit，其他位深会被拒绝'], ['A few pattern-overlay and gradient-stroke combinations are unsupported — the report lists them', 'PSB supports 8-bit and 32-bit; other depths are rejected']],
@@ -21,11 +21,11 @@ export const FILES_BATCH = [
   {
     id: 'image-import', f: 'files', t: ['导入图片与替换像素', 'Import images and replace pixels'],
     os: ['importImage', 'replaceImage'],
-    u: '文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换用右键「替换图像」',
+    u: '文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换像素用 agent 的 `replaceImage`',
     w: ['把外部图片放进工程；或换掉某一层的像素但保留它的 id、蒙版和效果。', 'Bring an external image in, or swap a layer’s pixels while keeping its id, mask and effects.'],
-    s: [['导入图像… 选文件，作为新层落进来', '要换像素：右键图层 → 替换图像', '检查蒙版是否还对齐'], ['Import Image… and the file lands as a new layer', 'To swap pixels: right-click the layer › Replace Image', 'Check that the mask still lines up']],
+    s: [['导入图像… 选文件，作为新层落进来', '要换像素：agent 用 `replaceImage`（桌面端先删层再导入）', '检查蒙版是否还对齐'], ['Import Image… and the file lands as a new layer', 'To swap pixels: right-click the layer › Replace Image', 'Check that the mask still lines up']],
     r: [['导入会把图片复制进工程，不引用原路径', '替换不同尺寸的图会让蒙版和效果错位'], ['Import copies the file into the project — no external path', 'Replacing with a different size shifts the mask and effects']],
-    p: ['同 PS 的「置入」和「替换内容」；差别：替换是像素级，不做智能对象那样的非破坏缩放。', 'Same as Photoshop’s Place and Replace Contents; the difference: replacement is pixel-level, without smart-object non-destructive scaling.'],
+    p: ['同 PS 的「置入」和「替换内容」；差别：桌面端没有「替换图像」入口，替换是 agent 的 `replaceImage`，像素级，不做智能对象那样的非破坏缩放。', 'Same as Photoshop’s Place and Replace Contents; the difference: replacement is pixel-level, without smart-object non-destructive scaling.'],
     v: 'compo validate <dir>',
   },
   {

@@ -48,7 +48,7 @@ export const SELECTION_LAYERS = [
   },
   {
     id: 'mask-paint', os: ['setMask', 'setMaskSource'], f: 'selection-mask', t: ['在蒙版上绘画', 'Paint on a mask'],
-    u: '图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效',
+    u: '图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效',
     w: ['蒙版边缘不干净、要补回或去掉一块时。比重新抠一遍快得多。', 'When a mask edge is wrong and a patch needs to come back or go away. Much faster than re-cutting.'],
     s: [['点蒙版缩略图，进入蒙版绘画', '白色画笔补回、黑色画笔去掉', '硬度 0 的画笔做过渡，硬度 100 做硬边'], ['Click the mask thumbnail to target the mask', 'White paints back, black removes', '0-hardness for transitions, 100 for hard edges']],
     r: [['画错方向最常见的原因：还在像素绘画模式', '蒙版上不能用彩色——只有明度有意义'], ['The usual mistake is still being in pixel-paint mode', 'Colour is meaningless on a mask — only luminance matters']],

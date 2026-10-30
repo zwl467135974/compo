@@ -3,7 +3,7 @@ id: psd-import
 kind: capability
 status: done
 family: files
-ui: 文件 › 导入图像…，选 .psd / .psb；大文件会先问「完整导入 / 只拼合」
+ui: 文件 › 导入图像…，选 .psd / .psb；大文件会先问「拼合为单层 / 完整导入所有图层」
 verify: compo validate <dir>
 ps: Same as Photoshop’s Open; the difference: import **appends to the current project** instead of replacing the document, and the composite becomes its own anchor layer.
 ---

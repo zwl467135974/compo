@@ -8,6 +8,7 @@
 | 投影 | 读者 | 由谁产出 |
 |---|---|---|
 | 手册页 | 人 | 就是这份文件，直接读 |
+| 应用内帮助 | 编辑器里的用户 | `editor/src/help.ts`——打包同一批 Markdown，帮助 › 操作手册 (F1) |
 | agent skill | agent | `npm run manual:build` → `skills/<id>.md` + `skills/index.json` |
 | PS 对照索引 | 从 PS 迁过来的用户 | 每页的 `ps:` 字段，同一次构建收集 |
 
@@ -81,6 +82,7 @@ ps: 选择主体 / 选择并遮住
 npm run manual:check      # frontmatter 合法 + 每个 op/tool 存在 + skills 是最新的
 npm run manual:build      # 从页面重新生成 skills/ 和 ps-index.md
 npm run manual:coverage   # 还有哪些 op/tool 没有页面
+npm run manual:ui         # ui:/步骤 里的每个「标签」都能在编辑器源码里找到
 npm run manual:verify     # 逐页跑 verify: 命令（对 fixture 工程）
 ```
 
@@ -93,7 +95,12 @@ npm run manual:verify     # 逐页跑 verify: 命令（对 fixture 工程）
 
 `manual:verify` 补上文字验证不了的那一环：每个 `status: done` 页面的命令都会
 在 `demo/sunset.compo` 上真跑一遍（可用 `--fixture` 换工程）。命令会去重，
-整轮约 30 秒。命令跑不动的页面就是坏页面，哪怕文字还读得通。
+整轮约 30 秒。probe 的输出会被解析而不只是看退出码：点或区域越界、缺
+coverage、`validate` 没报 OK，都算该页失败。
+
+`manual:ui` 是逐页检查的另一半：`ui:` 和步骤里每个「标签」都必须在编辑器源码
+（`editor/index.html` + `editor/src/*.ts`）里逐字出现。编出来的菜单项在这里
+被抓住，而不是等读者几个月后发现。
 
 ## 怎么做完 —— 8 个家族，60 页，24 条配方
 
@@ -120,6 +127,6 @@ npm run manual:verify     # 逐页跑 verify: 命令（对 fixture 工程）
 ## 当前状态
 
 已完成：60/60 能力页、24/24 配方、中英双份（168 个页面文件）、86 个生成的
-skill 文件、PS 对照索引。`manual:coverage` 报 22/22 个 op、8/8 个 MCP 工具已覆盖；
-`manual:verify` 84/84 页在 fixture 上跑绿。唯一还没做的是应用内帮助——页面已经
-就绪，查看器还没建。
+skill 文件、PS 对照索引，以及应用内帮助面板（帮助 › 操作手册，F1）。
+`manual:coverage` 报 22/22 个 op、8/8 个 MCP 工具；`manual:ui` 每个引用的界面
+标签都能在源码里找到；`manual:verify` 84/84 页跑绿，且解析输出做断言。

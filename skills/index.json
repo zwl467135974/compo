@@ -478,7 +478,7 @@
         "replaceImage"
       ],
       "tool": null,
-      "ui": "文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换用右键「替换图像」",
+      "ui": "文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换像素用 agent 的 `replaceImage`",
       "when": "Bring an external image in, or swap a layer’s pixels while keeping its id, mask and effects.",
       "verify": "compo validate <dir>",
       "file": "image-import.md"
@@ -614,7 +614,7 @@
         "setMaskSource"
       ],
       "tool": null,
-      "ui": "图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效",
+      "ui": "图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效",
       "when": "When a mask edge is wrong and a patch needs to come back or go away. Much faster than re-cutting.",
       "verify": "compo probe <dir> --subject --region 0,0,160,160",
       "file": "mask-paint.md"
@@ -867,7 +867,7 @@
       "family": "files",
       "op": [],
       "tool": null,
-      "ui": "文件 › 导入图像…，选 .psd / .psb；大文件会先问「完整导入 / 只拼合」",
+      "ui": "文件 › 导入图像…，选 .psd / .psb；大文件会先问「拼合为单层 / 完整导入所有图层」",
       "when": "Take over someone else’s PSD while keeping layers, groups, masks, adjustments and layer styles.",
       "verify": "compo validate <dir>",
       "file": "psd-import.md"

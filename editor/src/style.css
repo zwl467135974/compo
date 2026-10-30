@@ -441,3 +441,36 @@ body.layers-collapsed #paths-panel { display: none; }
 .path-row.active { background: var(--panel-3, #2d313a); border-color: var(--edge, #3a4048); }
 .path-row .path-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .path-row .path-meta { color: var(--fg-dim, #768390); font-size: 10px; }
+
+/* in-app help — the manual's third projection (editor/src/help.ts) */
+.help-wrap { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 200; display: grid; place-items: center; }
+.help-panel { width: min(1080px, 92vw); height: min(760px, 86vh); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
+.help-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; flex: none; }
+.help-head > span:first-child { flex: none; }
+.help-search { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; font: inherit; }
+.help-search:focus { outline: none; border-color: var(--accent); }
+.help-close { background: transparent; color: var(--text-dim); border: 0; font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.help-close:hover { color: var(--text); }
+.help-body { flex: 1; display: flex; min-height: 0; }
+.help-nav { width: 250px; flex: none; border-right: 1px solid var(--line); overflow: auto; padding: 8px 0; }
+.help-nav-group { padding: 2px 0 8px; }
+.help-nav-label { padding: 6px 14px 4px; color: var(--text-dim); font-size: 11px; letter-spacing: 0.04em; }
+.help-nav-item { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text); padding: 5px 14px; font: inherit; cursor: pointer; }
+.help-nav-item:hover { background: var(--panel-2); }
+.help-nav-item.active { background: var(--panel-3); color: #fff; }
+.help-content { flex: 1; overflow: auto; padding: 18px 26px 40px; user-select: text; line-height: 1.65; }
+.help-content h1 { font-size: 20px; margin: 0 0 12px; }
+.help-content h2 { font-size: 14px; margin: 20px 0 6px; color: #fff; }
+.help-content h3 { font-size: 12px; margin: 14px 0 4px; }
+.help-content p { margin: 6px 0; }
+.help-content ul, .help-content ol { margin: 6px 0; padding-left: 22px; }
+.help-content li { margin: 3px 0; }
+.help-content code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-family: Consolas, monospace; font-size: 11px; }
+.help-content pre { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; overflow: auto; }
+.help-content pre code { background: transparent; border: 0; padding: 0; }
+.help-content table { border-collapse: collapse; margin: 8px 0; width: 100%; }
+.help-content th, .help-content td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+.help-content th { background: var(--panel-2); font-weight: 600; }
+.help-content hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.help-content a { color: var(--accent); }
+.help-empty { padding: 14px; color: var(--text-dim); }

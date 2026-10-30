@@ -4,7 +4,7 @@ kind: capability
 status: done
 family: selection-mask
 ops: setMask, setMaskSource
-ui: 图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效
+ui: 图层面板「在蒙版上绘画」切换按钮，选中蒙版缩略图后画笔生效
 verify: compo probe <dir> --subject --region 0,0,160,160
 ps: 同 PS 的蒙版绘画；差别：切换是面板上一个显式按钮，不靠点缩略图隐式切换。
 ---

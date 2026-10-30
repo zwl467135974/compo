@@ -188,6 +188,32 @@ function opsOf(meta) {
 const slug = (s) => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
 const plain = (s) => s.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
 
+// ---------------------------------------------------------------- ui labels
+/** Every 「label」 in a page's ui path and steps must exist in the editor
+ *  source. This is the per-page check prose cannot give: an invented menu
+ *  item is caught here, not by a reader months later. */
+function uiCheck() {
+  const dir = join(ROOT, 'editor', 'src');
+  const corpus = [
+    readFileSync(join(ROOT, 'editor', 'index.html'), 'utf8'),
+    ...readdirSync(dir).filter((f) => f.endsWith('.ts')).map((f) => readFileSync(join(dir, f), 'utf8')),
+  ].join('\n');
+  const problems = [];
+  for (const p of pages('zh-CN')) {
+    const secs = sections(p.body);
+    for (const src of [p.meta.ui ?? '', section(secs, 'steps')]) {
+      for (const m of src.matchAll(/「([^」]+)」/g)) {
+        for (const part of m[1].split(/[\/→+、]/)) {
+          const label = part.replace(/（[^）]*）/g, '').replace(/\([^)]*\)/g, '').replace(/…/g, '').trim();
+          if (label.length < 2) continue;
+          if (!corpus.includes(label)) problems.push(`${p.meta.id}: 「${label}」 is not a label in the editor source`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 // ---------------------------------------------------------------- check
 function check() {
   const problems = [];
@@ -253,6 +279,8 @@ function check() {
       if (!expected.has(f)) problems.push(`skills/${f}: no source page — remove it or restore the page`);
     }
   }
+
+  problems.push(...uiCheck());
 
   if (problems.length) {
     console.error(`manual:check — ${problems.length} problem(s)`);
@@ -459,8 +487,16 @@ const cmd = process.argv[2] ?? 'check';
 if (cmd === 'build') build();
 else if (cmd === 'check') check();
 else if (cmd === 'coverage') coverage();
+else if (cmd === 'ui') {
+  const problems = uiCheck();
+  if (problems.length) {
+    console.error(`manual:ui — ${problems.length} problem(s)`);
+    for (const p of problems) console.error('  - ' + p);
+    process.exitCode = 1;
+  } else console.log('manual:ui — every quoted UI label exists in the editor source');
+}
 else if (cmd === 'stubs') stubs();
 else {
-  console.error('usage: node scripts/manual.mjs <build|check|coverage|stubs>');
+  console.error('usage: node scripts/manual.mjs <build|check|coverage|ui|stubs>');
   process.exitCode = 2;
 }

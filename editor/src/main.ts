@@ -14,6 +14,7 @@ import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
 import { Navigator, Rulers, CommandPalette, toggleFullscreen, type PaletteCommand } from './navigator.js';
+import { openHelp } from './help.js';
 import { parsePsdFlattened, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
@@ -3960,7 +3961,7 @@ function buildMenuBar(): void {
     if (!key) return '';
     // single letters display uppercase, PS menu style (Ctrl+N)
     const parts = key.split('+').map((part, i) => i === key.split('+').length - 1 && part.length === 1 ? part.toUpperCase() : part);
-    return parts.map((part) => part.replace('ctrl', 'Ctrl').replace('shift', 'Shift').replace('alt', 'Alt')).join('+');
+    return parts.map((part) => /^f\d+$/.test(part) ? part.toUpperCase() : part.replace('ctrl', 'Ctrl').replace('shift', 'Shift').replace('alt', 'Alt')).join('+');
   };
   const hasDoc = (): boolean => !!doc.manifest;
   const hasSel = (): boolean => !!selection?.active;
@@ -4194,6 +4195,9 @@ function buildMenuBar(): void {
       ['快捷键…', () => openKeymapDialog(), 'settings'],
       ['性能（GPU 加速）…', () => openPerformanceDialog(), undefined],
       ['命令面板', () => palette.open(), 'palette'],
+    ] },
+    { title: '帮助', items: [
+      ['操作手册…', () => openHelp(), 'help'],
     ] },
     ];
   };
