@@ -7,6 +7,18 @@ Photoshop-consistent habits — a Windows Compositor.** The project file stays a
 open folder agents can edit, but human editing is the product; agent-side
 optimization comes last.
 
+## 2026-10-31 campaign decision — the task-corpus program (work-first research)
+
+Settled with the project owner. The manual and skills speak the product's
+language; the missing layer is the user's work: profession → position →
+direction → task (materials, deliverable, acceptance). Tasks mined from real
+occupations become the training set — a task that fails is either a software
+defect (fix it) or a skill defect (train it), no third excuse. The
+accumulated corpus — not the code — is the moat: what makes compo surpass
+Photoshop rather than clone it. Phase 0 is the occupation map v1; first pilot
+loop recommended on e-commerce design + portrait retouching. Full origin
+note: docs/task-corpus-2026-10-31.md.
+
 ## 2026-10-26 phase decision — the three-layer model; both surfaces to 100% with the core frozen
 
 Settled with the project owner after the 73-finding UI-audit fix campaign
