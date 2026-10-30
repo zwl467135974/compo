@@ -30,6 +30,7 @@ import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
 import * as liquifyMod from '../../src/paint/liquify.js';
+import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
 import { selectObject, selectSubject, contentAwareFill } from './smart.js';
@@ -4974,6 +4975,20 @@ async function boot(): Promise<void> {
     }
     const l = doc.activeLayer();
     doc.addDocPath(subs, l?.name ? `${l.name} 路径` : undefined);
+  });
+  ($('btn-path-from-sel') as HTMLButtonElement).addEventListener('click', () => {
+    const sel = selection;
+    const m = doc.manifest;
+    if (!sel?.active || !sel.mask || !m) {
+      doc.onStatusHint?.('没有活动选区');
+      return;
+    }
+    const subs = traceMaskToSubpaths(sel.mask, m.canvas.width, m.canvas.height);
+    if (!subs.length) {
+      doc.onStatusHint?.('选区太小，追踪不到轮廓');
+      return;
+    }
+    doc.addDocPath(subs, `选区 ${doc.docPaths.length + 1}`);
   });
   ($('btn-path-select') as HTMLButtonElement).addEventListener('click', () => {
     if (!activePathId) return;

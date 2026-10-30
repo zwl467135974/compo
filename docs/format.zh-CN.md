@@ -433,6 +433,7 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `updatePath { id, name?, subpaths? }` | 重命名和/或替换路径几何（校验同 addPath；id 不变） |
 | `deletePath { id }` | 删除路径；删掉最后一条时整个 `paths` 数组移除 |
 | `pathToMask { pathId, layerId, invert? }` | 经共享子路径内核（布尔语义生效）把存储路径栅格化为灰度图层蒙版——luma 即显现强度，路径上的 subtract 洞在蒙版上仍是洞；`invert` 填充路径的反相 |
+| `pathFromImage { image, threshold?, tolerance?, name? }` | 选区转工作路径的无头版：把画布尺寸的项目图像 ALPHA 追踪成贝塞尔子路径（裂缝点阵轮廓跟随、按 `tolerance` 像素 DP 简化——即 PS 容差；洞自动成为 subtract 环，角点保持角锚点，光滑段带三次手柄）；存为命名路径，首次使用升到 v10。编辑器的 选区→路径 按钮在同一内核上跑活动选区 |
 
 `imageSource` / `source` 原样接受 16-bit PNG、EXR 与 Radiance `.hdr` 文件
 （写入前完整解码验证；项目自动升到版本 5）。`replaceImage` 的源改变容器

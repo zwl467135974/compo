@@ -2154,3 +2154,27 @@ px; 载入选区 → ring inside 255 / hole 0 / outside 0; rename; delete → pa
 array dropped; undo → path restored named. Node: the paths op test probes the
 pathToMask render (inside visible, hole and outside alpha 0) plus CRUD and
 atomicity — suite 230 green.
+
+### V3 landed 2026-10-30 — 选区转路径 (selection → path, potrace-lite)
+
+`src/paint/trace.ts`, pure and dual-target: crack-lattice boundary
+following over a binary mask (each unit edge tested against its two
+adjacent pixels, right-turn-first — loops close by construction, holes
+wind opposite and become `subtract` subpaths, runs never double-trace via
+a visited top-edge set), Douglas–Peucker at `tolerance` px, then corner
+detection (>60° keeps a corner anchor) with Catmull–Rom cubic handles on
+smooth vertices. Circles trace to ~12 smooth anchors at IoU ≥0.93 through
+the fill kernel; rects to exactly their four corners; donuts to
+combine+subtract; disjoint blobs all combine.
+
+Surfaces: the paths panel's 选区→路径 button (live selection → named doc
+path, one undo step) and the `pathFromImage` op — a canvas-sized image's
+ALPHA traced through the same kernel (PS's 等值线/logo 描摹 headless),
+threshold/tolerance parameters, size mismatch refused loudly.
+
+Verified in-browser: an elliptical selection traced to 选区 1 (24 smooth
+anchors, v10 bump), then 载入选区 round-tripped the coverage exactly
+(center/far-inside 255, outside 0). Node: test/trace.test.ts — kernel
+invariants (corner/smooth/holes/tolerance monotonicity), the op e2e, and
+the pathFromImage → pathToMask render round-trip (ring band visible,
+hole hidden) — suite 236 green.

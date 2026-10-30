@@ -12,6 +12,7 @@ import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath } from './types.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
+import { traceMaskToSubpaths } from './paint/trace.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
@@ -66,6 +67,15 @@ export type Op =
   | { op: 'pathToMask'; pathId: string; layerId: string;
       /** fill the mask with the path's INVERSE (erase inside the path) */
       invert?: boolean }
+  | { op: 'pathFromImage';
+      /** project-relative image (images/*.png) whose ALPHA becomes the path */
+      image: string;
+      /** alpha threshold 1..254 (default 128) */
+      threshold?: number;
+      /** simplification tolerance in px (default 2, PS 容差 ballpark) */
+      tolerance?: number;
+      /** stored path name (default "描摹 n") */
+      name?: string }
   | { op: 'cleanMatte'; id: string;
       /** recolor semi-transparent pixels from the nearest opaque pixel
        *  within this radius (PS Layer > Matting > Defringe) */
@@ -619,6 +629,43 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       layer.mask = { file: rel, enabled: true, linked: true };
       // a masked group is the v3 addition — same loud-bump rule as setMask
       if (layer.isGroup === true && m.version < 3) m.version = 3;
+      break;
+    }
+    case 'pathFromImage': {
+      // the image must be a project asset the loader already validates
+      if (!op.image.startsWith('images/') || /[\\/]/.test(op.image.slice(7)) || op.image.includes('..') || !op.image.endsWith('.png')) {
+        throw new Error('pathFromImage: image must be an images/*.png project path');
+      }
+      const abs = resolve(root, op.image);
+      if (!existsSync(abs)) throw new Error(`pathFromImage: ${op.image} not found`);
+      const threshold = op.threshold ?? 128;
+      if (!Number.isInteger(threshold) || threshold < 1 || threshold > 254) {
+        throw new Error('pathFromImage: threshold must be an integer in 1..254');
+      }
+      const tolerance = op.tolerance ?? 2;
+      if (!(tolerance >= 0.5 && tolerance <= 20)) {
+        throw new Error('pathFromImage: tolerance must be in 0.5..20 px');
+      }
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(abs);
+      if (img.width !== m.canvas.width || img.height !== m.canvas.height) {
+        throw new Error(`pathFromImage: image is ${img.width}×${img.height} but the canvas is ${m.canvas.width}×${m.canvas.height} (trace from a canvas-sized alpha)`);
+      }
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, img.width, img.height).data;
+      const alpha = new Uint8Array(img.width * img.height);
+      for (let p = 0; p < alpha.length; p++) alpha[p] = d[p * 4 + 3];
+      const subpaths = traceMaskToSubpaths(alpha, img.width, img.height, threshold, tolerance);
+      if (!subpaths.length) throw new Error(`pathFromImage: no area above threshold ${threshold}`);
+      const used = new Set((m.paths ?? []).map((p) => p.id));
+      let n = (m.paths?.length ?? 0) + 1;
+      while (used.has(`trace-${n}`)) n++;
+      const entry: DocPath = { id: `trace-${n}`, name: op.name ?? `描摹 ${n}`, subpaths };
+      checkDocPath(entry, m.paths ?? [], 'pathFromImage');
+      m.paths = [...(m.paths ?? []), entry];
+      if (m.version < 10) m.version = 10;
       break;
     }
     case 'cleanMatte': {

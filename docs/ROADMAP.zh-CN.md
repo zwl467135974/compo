@@ -1664,3 +1664,24 @@ manifest v10、一条路径、ops [combine, subtract] 按文档像素保留；�
 选区 → 环内 255 / 洞 0 / 外部 0；重命名；删除 → paths 数组移除；撤销
 → 路径按名字恢复。Node 侧路径 op 测试探针 pathToMask 渲染（内可见、洞
 与外部 alpha 0）外加增删改与原子性——测试 230 全绿。
+
+### V3 于 2026-10-30 落地 —— 选区转路径（potrace 简化版）
+
+`src/paint/trace.ts`，纯函数双目标：二值蒙版上的裂缝点阵轮廓跟随
+（每条单位边按两侧像素判定、右转优先——环天然闭合，洞反向环绕自动成
+为 subtract 子路径，visited 顶边集合防止跑段重复追踪），按 `tolerance`
+像素 Douglas–Peucker 简化，再做角点检测（>60° 保留角锚点）与
+Catmull–Rom 三次手柄拟合。圆追踪为约 12 个光滑锚点、经填充内核
+IoU ≥0.93；矩形恰为四个角点；环为 combine+subtract；分离色块全部
+combine。
+
+两个面：路径面板的 选区→路径 按钮（活动选区 → 命名文档路径，单撤销
+步），以及 `pathFromImage` op——画布尺寸图像的 ALPHA 经同一内核追踪
+（PS 等值线/logo 描摹的无头版），带 threshold/tolerance 参数，尺寸不
+符明确拒绝。
+
+浏览器验证：椭圆选区追踪为 选区 1（24 个光滑锚点、升版 v10），再
+载入选区 回环覆盖精确（中心/远内 255、外部 0）。Node 侧
+test/trace.test.ts——内核不变量（角点/光滑/洞/容差单调）、op 端到端、
+pathFromImage → pathToMask 渲染回环（环带可见、洞隐藏）——测试 236
+全绿。

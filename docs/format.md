@@ -497,6 +497,7 @@ and back on the way out (so paper shows as screen white in proofs).
 | `updatePath { id, name?, subpaths? }` | rename and/or replace a path's geometry (same validation as addPath; the id never moves) |
 | `deletePath { id }` | remove a path; deleting the last one drops the `paths` array entirely |
 | `pathToMask { pathId, layerId, invert? }` | rasterize a stored path through the shared subpath kernel (booleans honored) into a grayscale layer mask — luma = reveal strength, so a subtract hole in the path stays a hole in the mask; `invert` fills the mask with the path's inverse |
+| `pathFromImage { image, threshold?, tolerance?, name? }` | 选区转工作路径 headless: trace a canvas-sized project image's ALPHA into bezier subpaths (crack-lattice boundary following, DP at `tolerance` px — PS 容差, holes become subtract loops, corners stay corner anchors, smooth runs carry cubic handles); stored as a named path, first use bumps to v10. The editor's 选区→路径 button runs the same kernel on the live selection |
 
 `imageSource` / `source` accept 16-bit PNGs, EXR and Radiance `.hdr` files
 verbatim (a full decode validates them before anything is written; the
