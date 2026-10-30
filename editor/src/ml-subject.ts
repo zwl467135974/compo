@@ -7,7 +7,7 @@
  * missing, old engine) returns null and the caller falls back to the
  * region-grow heuristic.
  */
-import { mlPreprocess, mlPostprocess, ML_INPUT } from '../../src/ml-matte-core.js';
+import { mlPreprocess, mlPostprocess, ML_MODELS } from '../../src/ml-matte-core.js';
 
 interface OrtTensorLike {
   data: Float32Array;
@@ -61,12 +61,15 @@ export async function mlSubjectMask(
     const session = await loadSession();
     if (!session) return null;
     const ort = (await import('onnxruntime-web/wasm')) as unknown as OrtLike;
-    const chw = mlPreprocess(rgba, W, H);
+    // the wasm tier stays on u2netp: the 88 MB full model is a multi-second
+    // wasm inference — the GUI upgrade path is the native bridge, not this
+    const spec = ML_MODELS.u2netp;
+    const chw = mlPreprocess(rgba, W, H, spec);
     const feeds: Record<string, unknown> = {};
-    feeds[session.inputNames[0]] = new ort.Tensor('float32', chw, [1, 3, ML_INPUT, ML_INPUT]);
+    feeds[session.inputNames[0]] = new ort.Tensor('float32', chw, [1, 3, spec.input, spec.input]);
     const out = await session.run(feeds);
     const raw = out[session.outputNames[0]].data;
-    return mlPostprocess(raw, { data: rgba, width: W, height: H });
+    return mlPostprocess(raw, { data: rgba, width: W, height: H }, spec);
   } catch {
     return null;
   }

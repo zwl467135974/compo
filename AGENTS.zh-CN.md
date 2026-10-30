@@ -70,7 +70,8 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   服务；重资产（模型等）随安装包内置，Tauri 壳内优先原生推理而非 wasm。
   引擎现状：像素用 `@napi-rs/canvas`（Skia），agent 面用 MCP SDK，ML 主体
   抠图经 `onnxruntime-node`（CLI/MCP）与 `onnxruntime-web` 的 /wasm 入口
-  （编辑器）跑内置 `models/u2netp.onnx`（4.6 MB），深色深（16-bit PNG /
+  （编辑器）跑内置模型（`models/u2net.onnx` fp16 88 MB 是 CLI/MCP 默认，
+  `u2netp` 4.6 MB 是兜底与编辑器 wasm 档；birefnet_lite 需显式 id 可选），深色深（16-bit PNG /
   EXR 编解码、半浮点数学、float 合成器）为手写双目标、零图像库依赖——
   能买到真能力的新依赖欢迎加入。
 - **当前阶段（2026-10-26 拍板，2026-10-29 收官——详见

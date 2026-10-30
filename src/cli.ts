@@ -8,7 +8,7 @@
  *   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject]
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
  *   compo batch  <script.json>                in-process pipeline: [{new},{apply},{render}...]
- *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (bundled u2netp)
+ *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (u2net, falls back to u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  */
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -20,7 +20,8 @@ import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr,
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
-import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
+import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
+import { ML_MODELS } from './ml-matte-core.js';
 
 /** Where bundled models live: beside the package root (repo dev + installed). */
 function modelsRoot(): string {
@@ -52,7 +53,7 @@ function usage(): never {
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
-  compo cut-subject <dir> [--layer id]       ML subject matte → layer mask (bundled u2netp)
+  compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
   process.exit(1);
 }
@@ -206,26 +207,31 @@ try {
       const dir = resolve(rest[0] ?? usage());
       const p = loadProject(dir);
       if (!mlModelAvailable(modelsRoot())) {
-        throw new Error(`no bundled model at ${modelsRoot()} — expected models/u2netp.onnx`);
+        throw new Error(`no bundled model at ${modelsRoot()} — expected models/u2net.onnx or models/u2netp.onnx`);
       }
       const lIdx = rest.indexOf('--layer');
       const wanted = lIdx >= 0 ? rest[lIdx + 1] : undefined;
+      const mIdx = rest.indexOf('--model');
+      const modelId = mIdx >= 0 ? rest[mIdx + 1] : undefined;
+      if (modelId && mlResolveModel(modelsRoot(), modelId) === null) {
+        throw new Error(`unknown or missing model "${modelId}" — known ids: ${Object.keys(ML_MODELS).join(', ')} (file must exist at models/<id>.onnx)`);
+      }
       const layer = wanted
         ? p.manifest.layers.find((l) => l.id === wanted)
         : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
       if (!layer || layer.kind !== 'image' || !layer.imageFile) {
         throw new Error(wanted ? `layer "${wanted}" is not a pixel layer` : 'no pixel layer to matte');
       }
-      const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), modelsRoot());
-      if (!matte) throw new Error('matte inference failed');
+      const res = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), modelsRoot(), modelId);
+      if (!res) throw new Error('matte inference failed');
       const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
-      writeFileSync(tmp, matte);
+      writeFileSync(tmp, res.matte);
       const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmp }];
       await applyOps(dir, ops); // copies into images/<id>.mask.png, validates, saves
       const { rmSync } = await import('node:fs');
       rmSync(tmp, { force: true });
       const after = loadProject(dir);
-      console.log(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' }));
+      console.log(JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: res.model }));
       break;
     }
     case 'batch': {

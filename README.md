@@ -65,7 +65,7 @@ for the honest known-gaps list of this release.
   (paint from any history state), three-mode spot healing + clone stamp,
   content-aware fill, marquee/ellipse/lasso/poly-lasso/wand selections
   (feather, expand, contract, color range), ML subject select (bundled
-  model — offline), multi-stop gradients with transparent stops, shapes,
+  u2net full — offline, ~0.2 s CPU), multi-stop gradients with transparent stops, shapes,
   re-editable text runs (per-run styling, underline/strikethrough, all
   fifteen Warp Text presets), crop, free transform incl. corner-distort
   warp.

@@ -1720,3 +1720,33 @@ pathFromImage）、V4 描边路径（strokePath pathId + 对话框）、V5a 形�
 描边。**唯一 postponed 的既定项：**视口内按屏幕分辨率的活矢量渲染**
 （V5b——渲染器特性：路径图层在 >100% 缩放时按目标分辨率重光栅；与数
 据模型正交，单独追踪）。测试 238 全绿。
+
+
+## 2026-10-30 ML 抠图模型升级 — u2net full（fp16）成为默认档
+
+本阶段第二战役：在不破坏"人人可跑"底线的前提下提升 agent 面的抠图
+质量。以本机实测决策（1200×900 引导图，onnxruntime-node CPU）：
+
+- **BiRefNet_lite fp32**（213.6 MB，1024²）：推理 31.5 秒——质量上限
+  （明显比 u2netp 锐）但不能当默认。int8 动态量化反而更慢（59.5 秒；
+  注意力量化受损）。Rust ort + DirectML（核显）：载入 48 秒 + 推理
+  7.5 秒——DML 桥暂缓，直到有独显用户需要。
+- **u2net full fp32**（rembg 导出，176 MB，320²）：推理 176 毫秒——
+  仅 u2netp（100 毫秒）的 1.8 倍。int8（44 MB）退化到 2.16 秒（同样
+  的动态量化病灶）——弃。
+- **u2net full fp16**（88 MB）：推理 178 毫秒，与 fp32 蒙版平均差
+  0.1/255（>32 差异像素 0.0%）——质量等价、体积减半，且低于 gitee
+  远端 100 MB 单文件上限。**以 `models/u2net.onnx` 落地，成为新默认。**
+
+相对 u2netp 的质量：主体覆盖率一致（均 24.9%），分歧 85% 集中在边界
+带，视觉模型评级为"中"档提升（指缝更干净、晕边渗漏更少）。管线泛化：
+`src/ml-matte-core.ts` 的 `ML_MODELS` 表驱动输入分辨率 + 归一化
+（unit / ImageNet）+ 后归一化（minmax / direct），双目标、与编辑器逐字
+共享；`mlSubjectMatte` 解析默认档（`u2net` → `u2netp` 兜底）或显式
+`--model` / MCP `model` id；处处改为输入名内省（u2net-full 导出名是
+`input.1` 不是 `input`）。**birefnet_lite 仅显式 id 可选**（自行放入
+models/；文档标注 GPU 级、CPU 30 秒+）——绝不自动选中，避免半分钟的
+默认惊吓。GUI 编辑器的 wasm 档有意停留在 u2netp（88 MB 过单线程 wasm
+是数秒级；GUI 升级路径是被搁置的原生桥，不是 wasm）。GUI 安装包体积
+不变（vite 仍只打包 u2netp）；88 MB 模型随 CLI/MCP 侧分发。测试 241
+全绿。

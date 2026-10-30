@@ -13,7 +13,8 @@ import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
-import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from './ml-matte.js';
+import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
+import { ML_MODELS } from './ml-matte-core.js';
 
 const server = new McpServer({ name: 'compo', version: '0.1.0' });
 
@@ -91,12 +92,15 @@ server.tool(
 
 server.tool(
   'compo_cut_subject',
-  'ML subject matte (bundled u2netp, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. Combine with compo_probe to verify coverage.',
-  { projectDir: z.string(), layerId: z.string().optional(), opId: OP_ID },
-  async ({ projectDir, layerId, opId }) => withLedger('compo_cut_subject', opId, async () => {
+  'ML subject matte (bundled u2net full by default, u2netp fallback, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. model: explicit id override — u2net, u2netp, or birefnet_lite (GPU-class, opt-in: needs models/birefnet_lite.onnx dropped in; ~30 s+ on CPU). Combine with compo_probe to verify coverage.',
+  { projectDir: z.string(), layerId: z.string().optional(), model: z.string().optional(), opId: OP_ID },
+  async ({ projectDir, layerId, model, opId }) => withLedger('compo_cut_subject', opId, async () => {
     const dir = resolve(projectDir);
     const models = process.env.COMPO_MODELS ?? resolve('models');
-    if (!mlModelAvailable(models)) return `FAILED: no bundled model at ${models} — expected models/u2netp.onnx`;
+    if (model && mlResolveModel(models, model) === null) {
+      return `FAILED: unknown or missing model "${model}" — known ids: ${Object.keys(ML_MODELS).join(', ')} (file must exist at models/<id>.onnx)`;
+    }
+    if (!mlModelAvailable(models)) return `FAILED: no bundled model at ${models} — expected models/u2net.onnx or models/u2netp.onnx`;
     const p = loadProject(dir);
     const layer = layerId
       ? p.manifest.layers.find((l) => l.id === layerId)
@@ -104,14 +108,14 @@ server.tool(
     if (!layer || layer.kind !== 'image' || !layer.imageFile) {
       return `FAILED: ${layerId ? `layer "${layerId}" is not a pixel layer` : 'no pixel layer to matte'}`;
     }
-    const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), models);
-    if (!matte) return 'FAILED: matte inference failed';
+    const res = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), models, model);
+    if (!res) return 'FAILED: matte inference failed';
     const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
-    writeFileSync(tmp, matte);
+    writeFileSync(tmp, res.matte);
     await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp } as Op]);
     rmSync(tmp, { force: true });
     const after = loadProject(dir);
-    return JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: 'u2netp' });
+    return JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: res.model });
   }),
 );
 

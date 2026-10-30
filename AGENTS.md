@@ -84,7 +84,9 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   prefers native inference over wasm. Engine today: `@napi-rs/canvas`
   (Skia) for pixels, MCP SDK for the agent surface, ML subject matting via
   `onnxruntime-node` (CLI/MCP) and `onnxruntime-web`'s /wasm entry (editor)
-  over the bundled `models/u2netp.onnx` (4.6 MB), and deep color (16-bit
+  over the bundled models (`models/u2net.onnx` fp16 88 MB is the CLI/MCP
+  default, `u2netp` 4.6 MB the fallback and the editor's wasm tier;
+  birefnet_lite is opt-in by explicit id); and deep color (16-bit
   PNG / EXR codecs, half-float math, the float compositor) hand-rolled
   dual-target with zero image-library deps — new deps
   are welcome when they buy real capability.

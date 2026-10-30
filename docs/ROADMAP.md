@@ -2221,3 +2221,41 @@ strokes.** The one scoped item deferred as its own follow-up: **live
 screen-resolution vector rendering in the viewport** (V5b — a renderer
 feature: path layers re-raster at target resolution on zoom >100%;
 orthogonal to the data model, tracked separately). Suite 238 green.
+
+
+## 2026-10-30 ML matte model upgrade — u2net full (fp16) as the default tier
+
+The second campaign of the phase: raise agent-surface matte quality without
+breaking the 平民 floor. Decision by measurement on this machine (1200×900
+guide, onnxruntime-node CPU):
+
+- **BiRefNet_lite fp32** (213.6 MB, 1024²): 31.5 s infer — the quality
+  ceiling (visibly crisper than u2netp) but unusable as a default. int8
+  dynamic quant made it *slower* (59.5 s; attention quantizes badly).
+  Rust ort + DirectML on the integrated GPU: 48 s load + 7.5 s infer —
+  the DML bridge idea is parked until someone has a discrete GPU to
+  justify it.
+- **u2net full fp32** (rembg export, 176 MB, 320²): 176 ms infer — only
+  1.8× u2netp's 100 ms. int8 (44 MB) regressed to 2.16 s (dynamic-quant
+  pathology again) — dropped.
+- **u2net full fp16** (88 MB): 178 ms infer, matte differs from fp32 by
+  mean 0.1/255 (0.0% of pixels >32) — quality parity, half the size, and
+  under the 100 MB single-file limit of our gitee remote. **Shipped as
+  `models/u2net.onnx`, the new default.**
+
+Quality vs u2netp on the benchmark photo: same subject coverage
+(24.9% both), disagreements 85% confined to boundary bands, and the
+vision-model verdict rates the step "medium" (cleaner finger gaps, less
+halo bleed). Pipeline generalized: `ML_MODELS` table drives input
+resolution + normalization (unit vs ImageNet) + post-normalization
+(minmax vs direct) from `src/ml-matte-core.ts` (dual-target, shared with
+the editor verbatim); `mlSubjectMatte` resolves the default tier
+(`u2net` → `u2netp` fallback) or an explicit `--model` / MCP `model` id;
+input-name introspection everywhere (u2net-full exports `input.1`, not
+`input`). **birefnet_lite is opt-in by explicit id** (drop the onnx into
+models/; documented GPU-class, ~30 s+ CPU) — never auto-picked, so
+nobody gets a half-minute surprise default. The GUI editor's wasm tier
+stays on u2netp deliberately (88 MB through single-thread wasm is
+multi-second; the GUI upgrade path is the parked native bridge, not the
+wasm path). GUI installer size unchanged (vite still bundles only
+u2netp); the 88 MB model rides with the CLI/MCP side. Suite 241 green.

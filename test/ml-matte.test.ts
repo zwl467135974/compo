@@ -1,16 +1,18 @@
 /**
- * ML subject matte — bundled u2netp through onnxruntime-node. Asserts the
- * pipeline mechanics: model present, matte size matches the layer, inference
+ * ML subject matte — bundled u2net (full, fp16; u2netp fallback) through
+ * onnxruntime-node. Asserts the pipeline mechanics: model table resolution,
+ * per-model pre/post spec behavior, matte size matches the layer, inference
  * deterministic, and the setMask op flow leaves a valid masked project whose
  * render changed. Matte QUALITY on real photographs is the model's own
- * property (u2netp's public benchmarks); on synthetic fixtures we only
- * assert sane dynamic range after normalization.
+ * property; on synthetic fixtures we only assert sane dynamic range after
+ * normalization.
  * Run: npx tsx test/ml-matte.test.ts
  */
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { mlModelAvailable, mlSubjectMatte, layerPngBytes } from '../src/ml-matte.js';
+import { mlModelAvailable, mlResolveModel, mlSubjectMatte, layerPngBytes } from '../src/ml-matte.js';
+import { mlPreprocess, mlPostprocess, ML_MODELS, ML_MODEL_ORDER } from '../src/ml-matte-core.js';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
@@ -31,7 +33,43 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
 }
 
 await test('ml: bundled model is present', () => {
-  if (!mlModelAvailable(MODELS)) throw new Error(`models/u2netp.onnx missing at ${MODELS}`);
+  if (!mlModelAvailable(MODELS)) throw new Error(`models/u2net.onnx / u2netp.onnx missing at ${MODELS}`);
+});
+
+await test('ml: model table resolution prefers u2net, explicit ids win, unknown fails', () => {
+  const def = mlResolveModel(MODELS);
+  if (def !== 'u2net' && def !== 'u2netp') throw new Error(`default resolution got ${def}`);
+  if (mlResolveModel(MODELS, 'u2netp') !== 'u2netp') throw new Error('explicit u2netp must win');
+  if (mlResolveModel(MODELS, 'bogus') !== null) throw new Error('unknown id must fail');
+  if (mlResolveModel(MODELS, 'birefnet_lite') !== null) throw new Error('missing opt-in model must fail');
+  // GPU-class tier is never auto-picked even when present on disk
+  if ((ML_MODEL_ORDER as readonly string[]).includes('birefnet_lite')) throw new Error('GPU-class tier must not be in the auto order');
+});
+
+await test('ml: preprocess honors spec (input size + normalization)', () => {
+  const W = 16, H = 16;
+  const rgba = new Uint8ClampedArray(W * H * 4).fill(128);
+  const unit = mlPreprocess(rgba, W, H, ML_MODELS.u2netp);
+  if (unit.length !== 3 * 320 * 320) throw new Error(`u2netp chw length ${unit.length}`);
+  if (Math.abs(unit[0] - 128 / 255) > 1e-6) throw new Error(`unit norm value ${unit[0]}`);
+  const imgnet = mlPreprocess(rgba, W, H, ML_MODELS.birefnet_lite);
+  if (imgnet.length !== 3 * 1024 * 1024) throw new Error(`birefnet chw length ${imgnet.length}`);
+  const expect = (128 / 255 - 0.485) / 0.229;
+  if (Math.abs(imgnet[0] - expect) > 1e-4) throw new Error(`imagenet norm value ${imgnet[0]} vs ${expect}`);
+});
+
+await test('ml: postprocess minmax stretches, direct keeps the map', () => {
+  const W = 32, H = 32;
+  const guide = { data: new Uint8ClampedArray(W * H * 4).fill(128), width: W, height: H };
+  const raw = new Float32Array(320 * 320);
+  for (let y = 0; y < 320; y++) for (let x = 0; x < 320; x++) raw[y * 320 + x] = x < 160 ? 0.2 : 0.8;
+  let hi = 0, lo = 0;
+  for (const v of mlPostprocess(raw, guide, ML_MODELS.u2netp)) { if (v > hi) hi = v; if (v < lo) lo = v; }
+  if (hi < 240 || lo > 15) throw new Error(`minmax must span 0..255, got ${lo}..${hi}`);
+  let hiD = 0;
+  for (const v of mlPostprocess(raw, guide, ML_MODELS.birefnet_lite)) { if (v > hiD) hiD = v; }
+  // direct (0.2..0.8, never stretched) must top out well below the minmax one
+  if (hiD >= hi - 30) throw new Error(`direct peak ${hiD} must sit below minmax peak ${hi}`);
 });
 
 await test('ml: matte matches layer size, deterministic, normalized', async () => {
@@ -47,8 +85,9 @@ await test('ml: matte matches layer size, deterministic, normalized', async () =
   const a = await mlSubjectMatte(png, MODELS);
   const b = await mlSubjectMatte(png, MODELS);
   if (!a || !b) throw new Error('matte returned null');
-  if (Buffer.from(a).equals(Buffer.from(b)) !== true) throw new Error('two runs must be byte-identical');
-  const img = await loadImage(a);
+  if (a.model !== b.model) throw new Error('same input must resolve the same model');
+  if (Buffer.from(a.matte).equals(Buffer.from(b.matte)) !== true) throw new Error('two runs must be byte-identical');
+  const img = await loadImage(a.matte);
   if (img.width !== 128 || img.height !== 96) throw new Error(`matte size ${img.width}x${img.height}`);
   const d = cv.getContext('2d');
   void d;
@@ -71,10 +110,11 @@ await test('ml: cut-subject flow masks a project through the ops pipeline', asyn
   const before = await renderProjectPng(loadProject(dir));
   const p = loadProject(dir);
   const layer = [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile)!;
-  const matte = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile!), MODELS);
-  if (!matte) throw new Error('matte null');
+  const res = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile!), MODELS);
+  if (!res) throw new Error('matte null');
+  if (res.model !== 'u2net' && res.model !== 'u2netp') throw new Error(`unexpected model ${res.model}`);
   const tmp = join(tmpdir(), `compo-ml-test-${layer.id}.png`);
-  writeFileSync(tmp, matte);
+  writeFileSync(tmp, res.matte);
   await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp }]);
   rmSync(tmp, { force: true });
   const after = loadProject(dir);

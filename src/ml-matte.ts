@@ -1,41 +1,72 @@
 /**
- * Bundled subject-matte inference — node side (CLI + MCP). The model is
- * u2netp (4.6 MB, Apache-2.0): CPU-fast and small enough to ship inside the
+ * Bundled subject-matte inference — node side (CLI + MCP). Default tier is
+ * u2net full (fp16, 88 MB, Apache-2.0): ~180 ms CPU inference at 320², a
+ * visible quality step over u2netp, still small enough to ship inside the
  * installer (the settled priorities: capability first, but everyone's
- * machine must run it). Pre/post-processing lives in the dual-target
- * ml-matte-core (shared verbatim with the editor's onnxruntime-web wrapper,
- * so both surfaces produce identical mattes).
+ * machine must run it — u2netp stays bundled as the fallback tier and the
+ * editor's wasm default). GPU-class models (birefnet_lite) are opt-in by
+ * explicit id. Pre/post-processing lives in the dual-target ml-matte-core
+ * (shared verbatim with the editor's onnxruntime-web wrapper, so both
+ * surfaces produce identical mattes for the same model).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as ort from 'onnxruntime-node';
-import { mlPreprocess, mlPostprocess, ML_INPUT, ML_MODEL } from './ml-matte-core.js';
+import { mlPreprocess, mlPostprocess, ML_MODELS, ML_MODEL_ORDER, type MlModelId } from './ml-matte-core.js';
 
-let session: ort.InferenceSession | null = null;
+const sessions = new Map<string, ort.InferenceSession>();
+
+/** Resolve the model to run: an explicit id (unknown or missing → null), else
+ *  the first bundled tier present on disk. */
+export function mlResolveModel(modelRoot: string, requested?: string): MlModelId | null {
+  if (requested) {
+    if (!(requested in ML_MODELS) || !existsSync(`${modelRoot}/${requested}.onnx`)) return null;
+    return requested as MlModelId;
+  }
+  for (const id of ML_MODEL_ORDER) {
+    if (existsSync(`${modelRoot}/${id}.onnx`)) return id;
+  }
+  return null;
+}
 
 export function mlModelAvailable(modelRoot: string): boolean {
-  return existsSync(`${modelRoot}/${ML_MODEL}.onnx`);
+  return mlResolveModel(modelRoot) !== null;
+}
+
+export interface MlMatteResult {
+  matte: Uint8Array;
+  model: MlModelId;
 }
 
 /** Matte (white = subject) as a PNG for the given layer PNG bytes, or null
- *  when the model is missing or the image degenerate. */
-export async function mlSubjectMatte(pngBytes: Uint8Array, modelRoot: string): Promise<Uint8Array | null> {
+ *  when no usable model is present or the image degenerate. */
+export async function mlSubjectMatte(pngBytes: Uint8Array, modelRoot: string, requested?: string): Promise<MlMatteResult | null> {
   const img = await loadImage(pngBytes);
   const W = img.width;
   const H = img.height;
   if (W < 8 || H < 8) return null;
-  if (!existsSync(`${modelRoot}/${ML_MODEL}.onnx`)) return null;
-  if (!session) session = await ort.InferenceSession.create(`${modelRoot}/${ML_MODEL}.onnx`);
+  const id = mlResolveModel(modelRoot, requested);
+  if (!id) return null;
+  const spec = ML_MODELS[id];
+  let session = sessions.get(id);
+  if (!session) {
+    session = await ort.InferenceSession.create(`${modelRoot}/${id}.onnx`);
+    sessions.set(id, session);
+  }
 
   const cv = createCanvas(W, H);
   const ctx = cv.getContext('2d');
   ctx.drawImage(img, 0, 0);
   const rgba = ctx.getImageData(0, 0, W, H).data;
 
-  const chw = mlPreprocess(rgba, W, H);
-  const out = await session.run({ input: new ort.Tensor('float32', chw, [1, 3, ML_INPUT, ML_INPUT]) });
+  const chw = mlPreprocess(rgba, W, H, spec);
+  // model exports disagree on the input name (u2netp "input", u2net-full
+  // "input.1", birefnet "input_image") — always introspect
+  const feeds: Record<string, ort.Tensor> = {};
+  feeds[session.inputNames[0]] = new ort.Tensor('float32', chw, [1, 3, spec.input, spec.input]);
+  const out = await session.run(feeds);
   const raw = out[session.outputNames[0]].data as Float32Array; // d0: final sigmoid
-  const refined = mlPostprocess(raw, { data: rgba, width: W, height: H });
+  const refined = mlPostprocess(raw, { data: rgba, width: W, height: H }, spec);
 
   // white × mask, luma = reveal strength
   const outCv = createCanvas(W, H);
@@ -48,7 +79,7 @@ export async function mlSubjectMatte(pngBytes: Uint8Array, modelRoot: string): P
     oput.data[i * 4 + 3] = 255;
   }
   octx.putImageData(oput, 0, 0);
-  return outCv.encode('png');
+  return { matte: await outCv.encode('png'), model: id };
 }
 
 /** Convenience for callers that already hold a project: PNG bytes of a
