@@ -5,9 +5,9 @@
   <link rel="icon" href="data:," />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>compo</title>
-  <script type="module" crossorigin src="/assets/index-pCeTzq6P.js"></script>
+  <script type="module" crossorigin src="/assets/index-D8SXrSFe.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dd_uD5pT.js">
-  <link rel="stylesheet" crossorigin href="/assets/index-C6g6A2IB.css">
+  <link rel="stylesheet" crossorigin href="/assets/index-DbEBdm74.css">
 </head>
 <body>
   <div id="app">
@@ -131,6 +131,15 @@
         <label title="拖动移动当前选中的图层；勾选后改为自动选择点击处最上层图层（PS 默认关闭）"><input id="opt-auto-select" type="checkbox"> 自动选择</label>
         <label title="显示活动图层的边界与手柄（仅显示；双击图层或 Ctrl+T 进入变换）"><input id="opt-show-bounds" type="checkbox"> 显示变换控件</label>
         <button id="btn-align-layers" title="对齐与分布所选图层">对齐/分布 ▾</button>
+      </span>
+      <span id="opt-pen" class="opt-group" hidden>
+        <label>路径操作 <select id="opt-pen-op" title="钢笔路径操作（PS 合并形状）——后四项合并进活动的路径图层">
+          <option value="new">新建图层</option>
+          <option value="combine">合并形状</option>
+          <option value="subtract">减去顶层形状</option>
+          <option value="intersect">与形状区域相交</option>
+          <option value="exclude">排除重叠形状</option>
+        </select></label>
       </span>
       <span id="opt-crop" class="opt-group" hidden>
         <label>比例 <select id="opt-crop-ratio" title="裁剪比例">
@@ -282,6 +291,19 @@
           <label>混合 <select id="blend-select"></select></label>
         </div>
         <div id="layer-list"></div>
+        <div id="paths-panel">
+          <div class="paths-head">
+            <span class="panel-title">路径</span>
+            <span class="panel-actions">
+              <button id="btn-path-save" title="把活动形状图层的路径存储为文档路径（图层几何不变）">存储形状</button>
+              <button id="btn-path-from-sel" title="把当前选区转为路径（轮廓追踪，容差 2px）">选区→路径</button>
+              <button id="btn-path-stroke" title="沿选中路径描边（画笔/橡皮，密度引擎）">描边…</button>
+              <button id="btn-path-select" title="路径载入选区（取代当前选区）">载入选区</button>
+              <button id="btn-path-del" title="删除选中的路径">删</button>
+            </span>
+          </div>
+          <div id="path-list"></div>
+        </div>
       </aside>
     </div>
     <div id="timeline" hidden>
