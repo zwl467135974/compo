@@ -594,6 +594,70 @@ export class PaintTools {
   /** Last eyedropper sample — the overlay draws a color ring here (PS habit). */
   sampleRing: { x: number; y: number; color: [number, number, number] } | null = null;
 
+  /** 描边路径: stroke doc-space closed polylines onto a layer with the
+   *  density engine — the pointer brush's own begin/feed/commit path, every
+   *  polyline its own Stroke, all landing as ONE undo entry. */
+  strokeDocPath(
+    layerId: string,
+    polys: Array<Array<{ x: number; y: number }>>,
+    opts: { eraser: boolean; size: number; hardness: number; opacity: number; color: [number, number, number] },
+  ): boolean {
+    const layer = this.doc.layers.find((l) => l.id === layerId);
+    if (!layer || layer.kind !== 'image' || layer.isGroup) return false;
+    if (layer.locked) return false;
+    const store = this.doc.getRaster(layerId);
+    if (!store) return false;
+    let selMask: Uint8Array | null = null;
+    let selW = 0;
+    if (this.selection.active) {
+      selMask = this.localSelectionFor(layerId, store);
+      selW = store.width;
+    }
+    const before = new Map<string, Uint8ClampedArray>();
+    const after = new Map<string, Uint8ClampedArray>();
+    const keys = new Set<string>();
+    let any = false;
+    for (const poly of polys) {
+      if (poly.length < 2) continue;
+      const local: Array<{ x: number; y: number }> = [];
+      let scale = 1;
+      for (const q of poly) {
+        const mm = this.doc.docToLocal(layerId, q.x, q.y);
+        if (!mm) return false;
+        scale = mm.scale;
+        local.push({ x: mm.x, y: mm.y });
+      }
+      const diameter = Math.max(1, opts.size / Math.max(scale, 1e-6));
+      const s = new Stroke(store, {
+        opacity: opts.opacity, eraser: opts.eraser, color: opts.color,
+        selection: selMask, ...(selMask ? { selectionWidth: selW } : {}),
+      }, { diameter, hardness: opts.hardness });
+      s.lineTo(local[0].x, local[0].y, 1);
+      for (let i = 1; i < local.length; i++) s.lineTo(local[i].x, local[i].y, 1);
+      s.lineTo(local[0].x, local[0].y, 1); // closed path: close the stroke
+      const c = s.commit();
+      if (c.keys.length === 0) continue;
+      any = true;
+      for (const k of c.keys) {
+        if (!keys.has(k)) {
+          keys.add(k);
+          const b = c.before.get(k);
+          if (b) before.set(k, b);
+        }
+        const a = c.after.get(k);
+        if (a) after.set(k, a);
+      }
+    }
+    if (!any) return false;
+    this.doc.pushPaintHistory(layerId, opts.eraser ? '描边路径（橡皮）' : '描边路径', before, after, [...keys]);
+    // mark the committed tiles dirty + invalidate + recompose in one — the
+    // interactive brush gets this from its live phase; a headless stroke
+    // must ask for it explicitly (the manifest didn't change)
+    this.doc.strokeTilesUpdated(layerId, [...keys], new Map(), 'pixels');
+    this.doc.endStrokeVisual(layerId, 'pixels');
+    return true;
+  }
+
   private pick(x: number, y: number, target: 'fg' | 'bg' = 'fg'): boolean {
     const rgba = this.compositePixels();
     if (!rgba) return false;

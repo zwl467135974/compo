@@ -17,7 +17,7 @@ import { probeProject } from '../src/probe.js';
 import type { ShapeSubpath } from '../src/types.js';
 
 let passed = 0, failed = 0;
-const planned = 6;
+const planned = 7;
 let chain: Promise<void> = Promise.resolve(); // tests share a project — run serially
 function test(name: string, fn: () => void | Promise<void>): void {
   chain = chain.then(async () => {
@@ -149,6 +149,40 @@ test('op: pathFromImage traces an alpha PNG into a stored path', async () => {
     await applyOps(small, [{ op: 'pathFromImage', image: 'images/s.png' }]);
   } catch { threw = true; }
   assert(threw, 'size mismatch rejected');
+});
+
+test('op: strokePath pathId — every subpath strokes, nothing connects', async () => {
+  const proj = join(root, 's.compo');
+  mkdirSync(join(proj, 'images'), { recursive: true });
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const cv = createCanvas(W, H);
+  const c2 = cv.getContext('2d');
+  c2.fillStyle = '#ffffff';
+  c2.fillRect(0, 0, W, H);
+  writeFileSync(join(proj, 'images', 'w.png'), cv.toBuffer('image/png'));
+  writeFileSync(join(proj, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 2,
+    canvas: { width: W, height: H },
+    layers: [{ id: 'l1', kind: 'image', imageFile: 'images/w.png' }],
+  }));
+  const sq = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  await applyOps(proj, [{ op: 'addPath', path: { id: 'ring', name: '环', subpaths: [
+    { op: 'combine', points: sq(8, 8, 40, 40) },
+    { op: 'subtract', points: sq(18, 18, 30, 30) },
+  ] } }]);
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l1', tool: 'brush', pathId: 'ring',
+    size: 5, hardness: 1, opacity: 1, color: [255, 0, 0],
+  }]);
+  const p = await probeProject(proj, { points: [{ x: 24, y: 8 }, { x: 24, y: 18 }, { x: 24, y: 24 }, { x: 24, y: 13 }, { x: 55, y: 50 }] });
+  const [outerEdge, holeEdge, holeDeep, midGap, farOut] = p.points;
+  // density-engine soft edge: a probe half a pixel off the path line blends
+  // a few grays of white — "clearly red, not white" is the right bar
+  assert(outerEdge.r === 255 && outerEdge.g < 80, `outer edge stroked red (${outerEdge.r},${outerEdge.g})`);
+  assert(holeEdge.r === 255 && holeEdge.g < 80, `hole edge stroked too (${holeEdge.r},${holeEdge.g})`);
+  assert(holeDeep.r === 255 && holeDeep.g === 255, `deep inside the hole stays white (${holeDeep.r},${holeDeep.g})`);
+  assert(midGap.r === 255 && midGap.g === 255, `the gap between subpaths never connects (${midGap.r},${midGap.g})`);
+  assert(farOut.g === 255, 'far outside untouched');
 });
 
 test('op: pathFromImage → pathToMask round-trip gates a layer', async () => {

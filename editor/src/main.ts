@@ -4990,6 +4990,38 @@ async function boot(): Promise<void> {
     }
     doc.addDocPath(subs, `选区 ${doc.docPaths.length + 1}`);
   });
+  ($('btn-path-stroke') as HTMLButtonElement).addEventListener('click', () => {
+    const path = doc.docPaths.find((p) => p.id === activePathId);
+    const layer = doc.activeLayer();
+    if (!path) { doc.onStatusHint?.('先选中一条路径'); return; }
+    if (!layer || layer.kind !== 'image' || layer.isGroup) { doc.onStatusHint?.('描边需要一个位图图层'); return; }
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog';
+    box.innerHTML = `<div class="dialog-head"><span>描边路径 — ${path.name}</span><span class="dialog-actions"><button data-act="ok">描边</button><button data-act="cancel">取消</button></span></div>
+      <div class="dialog-body">
+        <div class="dlg-row"><span>工具</span><select id="sp-tool"><option value="brush">画笔（前景色）</option><option value="eraser">橡皮</option></select></div>
+        <div class="dlg-row"><span>大小</span><input id="sp-size" type="number" min="1" max="5000" step="1" value="${Math.round(paintState.size)}" style="width:70px"> px</div>
+        <div class="dlg-row"><span>硬度</span><input id="sp-hard" type="number" min="0" max="100" step="1" value="${Math.round(paintState.hardness * 100)}" style="width:70px"> %</div>
+        <div class="dlg-row"><span>不透明度</span><input id="sp-op" type="number" min="1" max="100" step="1" value="${Math.round(paintState.opacity * 100)}" style="width:70px"> %</div>
+      </div>`;
+    wrap.append(box);
+    document.body.append(wrap);
+    const close = (): void => wrap.remove();
+    box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+      const eraser = (box.querySelector('#sp-tool') as HTMLSelectElement).value === 'eraser';
+      const size = Math.max(1, Number((box.querySelector('#sp-size') as HTMLInputElement).value) || 8);
+      const hardness = Math.min(1, Math.max(0, (Number((box.querySelector('#sp-hard') as HTMLInputElement).value) || 65) / 100));
+      const opacity = Math.min(1, Math.max(0.01, (Number((box.querySelector('#sp-op') as HTMLInputElement).value) || 100) / 100));
+      close();
+      const polys = path.subpaths.map((s) => flattenPathAnchors(s.points).map((q) => ({ x: q.x, y: q.y })));
+      const ok = paint.strokeDocPath(layer.id, polys, { eraser, size, hardness, opacity, color: paintState.fg });
+      doc.onStatusHint?.(ok ? (eraser ? '描边路径（橡皮）' : '描边路径') : '描边没有落到像素上');
+    });
+    (box.querySelector('#sp-size') as HTMLInputElement).focus();
+  });
   ($('btn-path-select') as HTMLButtonElement).addEventListener('click', () => {
     if (!activePathId) return;
     const cov = doc.pathCoverageDoc(activePathId);

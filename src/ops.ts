@@ -104,8 +104,13 @@ export type Op =
        *  construction. clone stamps source pixels along the path (needs
        *  `source`) */
       tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp';
-      /** document-space polyline the stroke follows (>= 1 point) */
-      points: Array<{ x: number; y: number }>;
+      /** document-space polyline the stroke follows — required unless
+       *  `pathId` sources a stored document path (描边路径: its subpaths
+       *  each stroke separately, holes never connect) */
+      points?: Array<{ x: number; y: number }>;
+      /** stroke a STORED document path instead of `points` (flattened per
+       *  subpath, boolean ops' geometry as drawn) */
+      pathId?: string;
       /** clone only: the sampling anchor in doc px (PS Alt+click) — the
        *  offset is source − points[0] and stays aligned along the path */
       source?: { x: number; y: number };
@@ -786,7 +791,19 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const target = op.target ?? 'pixels';
       if (target !== 'pixels' && target !== 'mask') throw new Error('strokePath: target must be "pixels" or "mask"');
       if (layer.locked) throw new Error('strokePath: layer is locked (advisory — clear it first if the edit is deliberate)');
-      if (!op.points.length) throw new Error('strokePath: needs at least one point');
+      // polyline source: the stored path's flattened subpaths (描边路径 — each
+      // subpath is its own stroke, holes never connect), or the raw points
+      let polys: Array<Array<{ x: number; y: number }>>;
+      if (op.pathId) {
+        const p = m.paths?.find((q) => q.id === op.pathId);
+        if (!p) throw new Error(`strokePath: no path "${op.pathId}"`);
+        const { flattenPathAnchors } = await import('./paint/pathfill.js');
+        polys = p.subpaths.map((s) => flattenPathAnchors(s.points).map((q) => ({ x: q.x, y: q.y })));
+      } else {
+        if (!op.points?.length) throw new Error('strokePath: needs points or pathId');
+        polys = [op.points];
+      }
+      if (!polys.length || polys.some((q) => q.length < 1)) throw new Error('strokePath: empty polyline');
       if (target === 'mask' && op.tool !== 'brush' && op.tool !== 'eraser')
         throw new Error('strokePath: target "mask" accepts brush/eraser only — the editor routes the same two');
       if (op.tool === 'clone' && (!op.source || !Number.isFinite(op.source.x) || !Number.isFinite(op.source.y)))
@@ -835,36 +852,39 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const ctx = cv.getContext('2d');
       ctx.drawImage(img, 0, 0);
       const id = ctx.getImageData(0, 0, img.width, img.height);
-      const nw = img.width, nh = img.height;
+      const nw = img.width;
+      const nh = img.height;
       // doc→local mapping — pixels only: the editor's paint-target rule
       // (uniform scale + flips); anisotropic layers are refused rather than
       // painted skewed. Mask strokes stay doc-space (scale 1, no transform):
       // masks stretch with the layer, so the raster is painted 1:1.
-      let local: Array<{ x: number; y: number }>;
+      const t = layer.transform;
+      let sx = 1;
+      let sy = 1;
+      const toLocal = (p: { x: number; y: number }): { x: number; y: number } => {
+        let lx = (p.x - (t?.x ?? 0)) / sx;
+        let ly = (p.y - (t?.y ?? 0)) / sy;
+        if (t?.flipX) lx = nw - lx;
+        if (t?.flipY) ly = nh - ly;
+        return { x: lx, y: ly };
+      };
+      let selLocal: Uint8Array | null = null;
       let localSize = size;
       let localSource: { x: number; y: number } | null = null;
-      let selLocal: Uint8Array | null = null;
+      let firstLocal: { x: number; y: number };
       if (target === 'mask') {
         if (nw !== m.canvas.width || nh !== m.canvas.height)
           throw new Error(`strokePath: mask raster is ${nw}×${nh} but the canvas is ${m.canvas.width}×${m.canvas.height} — re-create it at canvas size first (setMask fill)`);
-        local = op.points;
         selLocal = selDoc; // mask strokes are doc-space; the raster IS canvas-size
+        firstLocal = polys[0][0];
       } else {
-        if (layer.transform?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
-        const t = layer.transform;
-        const sx = (t?.width ?? nw) / nw;
-        const sy = (t?.height ?? nh) / nh;
+        if (t?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
+        sx = (t?.width ?? nw) / nw;
+        sy = (t?.height ?? nh) / nh;
         if (Math.abs(sx - sy) > 1e-6) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
-        const toLocal = (p: { x: number; y: number }): { x: number; y: number } => {
-          let lx = (p.x - (t?.x ?? 0)) / sx;
-          let ly = (p.y - (t?.y ?? 0)) / sy;
-          if (t?.flipX) lx = nw - lx;
-          if (t?.flipY) ly = nh - ly;
-          return { x: lx, y: ly };
-        };
-        local = op.points.map(toLocal);
-        if (op.source) localSource = toLocal(op.source);
         localSize = size / sx;
+        if (op.source) localSource = toLocal(op.source);
+        firstLocal = toLocal(polys[0][0]);
         if (selDoc) {
           // localSelectionFor's remap: each local pixel center maps back to
           // doc space and samples the selection mask (nearest)
@@ -880,192 +900,196 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           }
         }
       }
-      if (op.tool === 'brush' || op.tool === 'eraser') {
-        const { RasterStore } = await import('./paint/tiles.js');
-        const store = new RasterStore(nw, nh);
-        store.loadFrom(id.data, nw);
-        // the shared density-integration engine — the interactive brush's own
-        let color = op.color ?? [0, 0, 0];
-        if (target === 'mask') {
-          // masks are grayscale: the colour's luma is the reveal strength
-          const luma = Math.round(0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]);
-          color = [luma, luma, luma];
-        }
-        const { Stroke } = await import('./paint/stroke.js');
-        const stroke = new Stroke(store, {
-          opacity: Math.min(1, Math.max(0, op.opacity ?? 1)),
-          eraser: op.tool === 'eraser',
-          color: color as [number, number, number],
-          selection: selLocal,
-          ...(selLocal ? { selectionWidth: nw } : {}),
-        }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
-        for (const p of local) stroke.lineTo(p.x, p.y);
-        stroke.commit();
-        store.exportTo(id.data, nw);
-      } else if (op.tool === 'clone') {
-        // PS's aligned clone stamp: the offset anchors at source −
-        // points[0] and every stamp samples the PRE-stroke pixels (the
-        // editor reads the untouched store until pointer-up; frozen here),
-        // compositing sampled colour through the hardness/opacity coverage
-        const orig = new Uint8ClampedArray(id.data);
-        const buf = id.data;
-        const r = localSize / 2;
-        const core = Math.min(1, Math.max(0, op.hardness ?? 0.65)) * r;
-        const opacity = Math.min(1, Math.max(0, op.opacity ?? 1));
-        const offX = localSource!.x - local[0].x;
-        const offY = localSource!.y - local[0].y;
-        const stamp = (cx: number, cy: number): void => {
-          const x0 = Math.max(0, Math.floor(cx - r));
-          const x1 = Math.min(nw, Math.ceil(cx + r));
-          const y0 = Math.max(0, Math.floor(cy - r));
-          const y1 = Math.min(nh, Math.ceil(cy + r));
-          for (let yy = y0; yy < y1; yy++) {
-            for (let xx = x0; xx < x1; xx++) {
-              const d = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy);
-              if (d >= r) continue;
-              let a = d <= core ? 1 : 1 - (d - core) / Math.max(r - core, 0.5);
-              a *= opacity;
-              if (a <= 0.004) continue;
-              // the editor stamp's selection rule: below 8/255 the pixel is
-              // outside the clip entirely
-              if (selLocal && selLocal[yy * nw + xx] < 8) continue;
-              const sx = Math.round(xx + offX);
-              const sy = Math.round(yy + offY);
-              if (sx < 0 || sy < 0 || sx >= nw || sy >= nh) continue;
-              const si = (sy * nw + sx) * 4;
-              const di = (yy * nw + xx) * 4;
-              const ba = buf[di + 3] / 255;
-              const na = a + ba * (1 - a);
-              if (na > 0) {
-                buf[di] = (orig[si] * a + buf[di] * ba * (1 - a)) / na;
-                buf[di + 1] = (orig[si + 1] * a + buf[di + 1] * ba * (1 - a)) / na;
-                buf[di + 2] = (orig[si + 2] * a + buf[di + 2] * ba * (1 - a)) / na;
+      for (const poly of polys) {
+        const local = target === 'mask' ? poly : poly.map(toLocal);
+        if (op.tool === 'brush' || op.tool === 'eraser') {
+          const { RasterStore } = await import('./paint/tiles.js');
+          const store = new RasterStore(nw, nh);
+          store.loadFrom(id.data, nw);
+          // the shared density-integration engine — the interactive brush's own
+          let color = op.color ?? [0, 0, 0];
+          if (target === 'mask') {
+            // masks are grayscale: the colour's luma is the reveal strength
+            const luma = Math.round(0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2]);
+            color = [luma, luma, luma];
+          }
+          const { Stroke } = await import('./paint/stroke.js');
+          const stroke = new Stroke(store, {
+            opacity: Math.min(1, Math.max(0, op.opacity ?? 1)),
+            eraser: op.tool === 'eraser',
+            color: color as [number, number, number],
+            selection: selLocal,
+            ...(selLocal ? { selectionWidth: nw } : {}),
+          }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
+          for (const p of local) stroke.lineTo(p.x, p.y);
+          stroke.commit();
+          store.exportTo(id.data, nw);
+        } else if (op.tool === 'clone') {
+          // PS's aligned clone stamp: the offset anchors at source − the
+          // FIRST polyline's start and every stamp samples the PRE-stroke
+          // pixels (the editor reads the untouched store until pointer-up;
+          // frozen here), compositing sampled colour through the
+          // hardness/opacity coverage
+          const orig = new Uint8ClampedArray(id.data);
+          const buf = id.data;
+          const r = localSize / 2;
+          const core = Math.min(1, Math.max(0, op.hardness ?? 0.65)) * r;
+          const opacity = Math.min(1, Math.max(0, op.opacity ?? 1));
+          const offX = localSource!.x - firstLocal.x;
+          const offY = localSource!.y - firstLocal.y;
+          const stamp = (cx: number, cy: number): void => {
+            const x0 = Math.max(0, Math.floor(cx - r));
+            const x1 = Math.min(nw, Math.ceil(cx + r));
+            const y0 = Math.max(0, Math.floor(cy - r));
+            const y1 = Math.min(nh, Math.ceil(cy + r));
+            for (let yy = y0; yy < y1; yy++) {
+              for (let xx = x0; xx < x1; xx++) {
+                const d = Math.hypot(xx + 0.5 - cx, yy + 0.5 - cy);
+                if (d >= r) continue;
+                let a = d <= core ? 1 : 1 - (d - core) / Math.max(r - core, 0.5);
+                a *= opacity;
+                if (a <= 0.004) continue;
+                // the editor stamp's selection rule: below 8/255 the pixel is
+                // outside the clip entirely
+                if (selLocal && selLocal[yy * nw + xx] < 8) continue;
+                const sxp = Math.round(xx + offX);
+                const syp = Math.round(yy + offY);
+                if (sxp < 0 || syp < 0 || sxp >= nw || syp >= nh) continue;
+                const si = (syp * nw + sxp) * 4;
+                const di = (yy * nw + xx) * 4;
+                const ba = buf[di + 3] / 255;
+                const na = a + ba * (1 - a);
+                if (na > 0) {
+                  buf[di] = (orig[si] * a + buf[di] * ba * (1 - a)) / na;
+                  buf[di + 1] = (orig[si + 1] * a + buf[di + 1] * ba * (1 - a)) / na;
+                  buf[di + 2] = (orig[si + 2] * a + buf[di + 2] * ba * (1 - a)) / na;
+                }
+                buf[di + 3] = na * 255;
               }
-              buf[di + 3] = na * 255;
+            }
+          };
+          const spacing = Math.max(1, localSize * 0.15);
+          stamp(local[0].x, local[0].y);
+          for (let i = 1; i < local.length; i++) {
+            const a = local[i - 1];
+            const b = local[i];
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / spacing));
+            for (let k = 1; k <= steps; k++) {
+              stamp(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
             }
           }
-        };
-        const spacing = Math.max(1, localSize * 0.15);
-        stamp(local[0].x, local[0].y);
-        for (let i = 1; i < local.length; i++) {
-          const a = local[i - 1];
-          const b = local[i];
-          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / spacing));
-          for (let k = 1; k <= steps; k++) {
-            stamp(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+        } else if (op.tool === 'color-replace') {
+          const { RasterStore } = await import('./paint/tiles.js');
+          const store = new RasterStore(nw, nh);
+          store.loadFrom(id.data, nw);
+          // the shared kernel — the editor's interactive tool stamps through
+          // the same dab math (src/paint/replace.ts)
+          const { replaceStamp } = await import('./paint/replace.js');
+          const st: import('./paint/replace.js').ReplaceStroke = {
+            settings: {
+              mode: op.mode ?? 'color',
+              sampling: op.sampling ?? 'continuous',
+              limits: op.limits ?? 'contiguous',
+              tolerance: Math.min(1, Math.max(0, op.tolerance ?? 0.3)),
+              antiAlias: true,
+              color: op.color ?? [255, 0, 0],
+              background: op.background ?? [255, 255, 255],
+            },
+            pre: new Uint8ClampedArray(id.data), // matching reads pre-stroke pixels
+            preW: nw,
+            once: null,
+            radius: localSize / 2,
+            hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
+            alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
+            selLocal,
+          };
+          const crSpacing = Math.max(1, localSize * 0.15);
+          replaceStamp(store, st, local[0].x, local[0].y);
+          for (let i = 1; i < local.length; i++) {
+            const a = local[i - 1];
+            const b = local[i];
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
+            for (let k = 1; k <= steps; k++) {
+              replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+            }
           }
-        }
-      } else if (op.tool === 'color-replace') {
-        const { RasterStore } = await import('./paint/tiles.js');
-        const store = new RasterStore(nw, nh);
-        store.loadFrom(id.data, nw);
-        // the shared kernel — the editor's interactive tool stamps through
-        // the same dab math (src/paint/replace.ts)
-        const { replaceStamp } = await import('./paint/replace.js');
-        const st: import('./paint/replace.js').ReplaceStroke = {
-          settings: {
-            mode: op.mode ?? 'color',
-            sampling: op.sampling ?? 'continuous',
-            limits: op.limits ?? 'contiguous',
-            tolerance: Math.min(1, Math.max(0, op.tolerance ?? 0.3)),
-            antiAlias: true,
-            color: op.color ?? [255, 0, 0],
-            background: op.background ?? [255, 255, 255],
-          },
-          pre: new Uint8ClampedArray(id.data), // matching reads pre-stroke pixels
-          preW: nw,
-          once: null,
-          radius: localSize / 2,
-          hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
-          alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
-          selLocal,
-        };
-        const crSpacing = Math.max(1, localSize * 0.15);
-        replaceStamp(store, st, local[0].x, local[0].y);
-        for (let i = 1; i < local.length; i++) {
-          const a = local[i - 1];
-          const b = local[i];
-          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
-          for (let k = 1; k <= steps; k++) {
-            replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          store.exportTo(id.data, nw);
+        } else if (op.tool === 'stamp') {
+          if (!op.image || typeof op.image !== 'string')
+            throw new Error('strokePath stamp: needs image — a project-relative source (stage one with importImage)');
+          const abs = resolve(root, op.image);
+          if (!(abs + '').startsWith(resolve(root) + sep))
+            throw new Error('strokePath stamp: image must live inside the project (the loader path-jails outside files)');
+          if (!existsSync(abs)) throw new Error(`strokePath stamp: no such image "${op.image}"`);
+          const { RasterStore } = await import('./paint/tiles.js');
+          const store = new RasterStore(nw, nh);
+          store.loadFrom(id.data, nw);
+          // the headless history brush — the shared aligned-source stamp
+          const { loadImage: loadSrc } = await import('@napi-rs/canvas');
+          const { restoreStamp } = await import('./paint/restore.js');
+          const simg = await loadSrc(abs);
+          const scv = createCanvas(simg.width, simg.height);
+          const sctx = scv.getContext('2d');
+          sctx.drawImage(simg, 0, 0);
+          const sid = sctx.getImageData(0, 0, simg.width, simg.height);
+          // the source keeps its own origin; pixels outside it stay transparent
+          const srcBuf = new Uint8ClampedArray(nw * nh * 4);
+          const cw = Math.min(nw, simg.width);
+          const ch = Math.min(nh, simg.height);
+          for (let y = 0; y < ch; y++) {
+            srcBuf.set(sid.data.subarray(y * simg.width * 4, (y * simg.width + cw) * 4), y * nw * 4);
           }
-        }
-        store.exportTo(id.data, nw);
-      } else if (op.tool === 'stamp') {
-        if (!op.image || typeof op.image !== 'string')
-          throw new Error('strokePath stamp: needs image — a project-relative source (stage one with importImage)');
-        const abs = resolve(root, op.image);
-        if (!(abs + '').startsWith(resolve(root) + sep))
-          throw new Error('strokePath stamp: image must live inside the project (the loader path-jails outside files)');
-        if (!existsSync(abs)) throw new Error(`strokePath stamp: no such image "${op.image}"`);
-        const { RasterStore } = await import('./paint/tiles.js');
-        const store = new RasterStore(nw, nh);
-        store.loadFrom(id.data, nw);
-        // the headless history brush — the shared aligned-source stamp
-        const { loadImage } = await import('@napi-rs/canvas');
-        const { restoreStamp } = await import('./paint/restore.js');
-        const simg = await loadImage(abs);
-        const scv = createCanvas(simg.width, simg.height);
-        const sctx = scv.getContext('2d');
-        sctx.drawImage(simg, 0, 0);
-        const sid = sctx.getImageData(0, 0, simg.width, simg.height);
-        // the source keeps its own origin; pixels outside it stay transparent
-        const srcBuf = new Uint8ClampedArray(nw * nh * 4);
-        const cw = Math.min(nw, simg.width);
-        const ch = Math.min(nh, simg.height);
-        for (let y = 0; y < ch; y++) {
-          srcBuf.set(sid.data.subarray(y * simg.width * 4, (y * simg.width + cw) * 4), y * nw * 4);
-        }
-        const st: import('./paint/restore.js').RestoreStroke = {
-          src: srcBuf,
-          srcW: nw,
-          mode: op.stampMode ?? 'normal',
-          radius: localSize / 2,
-          hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
-          alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
-          selLocal,
-        };
-        const stampSpacing = Math.max(1, localSize * 0.15);
-        restoreStamp(store, st, local[0].x, local[0].y);
-        for (let i = 1; i < local.length; i++) {
-          const a = local[i - 1];
-          const b = local[i];
-          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / stampSpacing));
-          for (let k = 1; k <= steps; k++) {
-            restoreStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          const st: import('./paint/restore.js').RestoreStroke = {
+            src: srcBuf,
+            srcW: nw,
+            mode: op.stampMode ?? 'normal',
+            radius: localSize / 2,
+            hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
+            alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
+            selLocal,
+          };
+          const stampSpacing = Math.max(1, localSize * 0.15);
+          restoreStamp(store, st, local[0].x, local[0].y);
+          for (let i = 1; i < local.length; i++) {
+            const a = local[i - 1];
+            const b = local[i];
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / stampSpacing));
+            for (let k = 1; k <= steps; k++) {
+              restoreStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+            }
           }
-        }
-        store.exportTo(id.data, nw);
-      } else {
-        const { RasterStore } = await import('./paint/tiles.js');
-        const store = new RasterStore(nw, nh);
-        store.loadFrom(id.data, nw);
-        // convolution family — the same kernels the editor's brush calls
-        const { convStamp } = await import('./paint/conv.js');
-        const strength = Math.min(1, Math.max(0, op.strength ?? 0.5));
-        const st: import('./paint/conv.js').ConvStroke = {
-          kind: op.tool,
-          radius: Math.max(1, localSize / 2),
-          strength,
-          spacing: Math.max(2, localSize * 0.15),
-          last: null, selLocal,
-          before: new Map(), touched: new Set(),
-          tip: null, tipW: 0, tipH: 0,
-        };
-        convStamp(store, st, local[0].x, local[0].y);
-        for (let i = 1; i < local.length; i++) {
-          const a = local[i - 1];
-          const b = local[i];
-          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / st.spacing));
-          for (let k = 1; k <= steps; k++) {
-            convStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          store.exportTo(id.data, nw);
+        } else {
+          const { RasterStore } = await import('./paint/tiles.js');
+          const store = new RasterStore(nw, nh);
+          store.loadFrom(id.data, nw);
+          // convolution family — the same kernels the editor's brush calls
+          const { convStamp } = await import('./paint/conv.js');
+          const strength = Math.min(1, Math.max(0, op.strength ?? 0.5));
+          const st: import('./paint/conv.js').ConvStroke = {
+            kind: op.tool,
+            radius: Math.max(1, localSize / 2),
+            strength,
+            spacing: Math.max(2, localSize * 0.15),
+            last: null, selLocal,
+            before: new Map(), touched: new Set(),
+            tip: null, tipW: 0, tipH: 0,
+          };
+          convStamp(store, st, local[0].x, local[0].y);
+          for (let i = 1; i < local.length; i++) {
+            const a = local[i - 1];
+            const b = local[i];
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / st.spacing));
+            for (let k = 1; k <= steps; k++) {
+              convStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+            }
           }
+          store.exportTo(id.data, nw);
         }
-        store.exportTo(id.data, nw);
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, relFile), cv.encodeSync('png'));
-      console.log(`strokePath ${op.id}: ${op.tool}${target === 'mask' ? '→mask' : ''} over ${op.points.length} pts`);
+      console.log(`strokePath ${op.id}: ${op.tool}${target === 'mask' ? '→mask' : ''} over ${polys.reduce((s, q) => s + q.length, 0)} pts (${polys.length} 子路径)`);
       break;
     }
     case 'paintGradient': {

@@ -1685,3 +1685,20 @@ combine。
 test/trace.test.ts——内核不变量（角点/光滑/洞/容差单调）、op 端到端、
 pathFromImage → pathToMask 渲染回环（环带可见、洞隐藏）——测试 236
 全绿。
+
+### V4 于 2026-10-30 落地 —— 描边路径
+
+`strokePath` 新增 `pathId`:折线源改为存储文档路径——每条子路径经同一
+引擎独立描画（密度 brush/eraser、卷积族、clone、color-replace、stamp
+——整个 case 重构为逐折线循环，映射/选区前置；clone 的对齐偏移锚定在
+首条子路径起点），洞绝不连线。编辑器路径面板新增 描边…：对话框（工具
+画笔/橡皮、大小、硬度、不透明度）把图层自己的栅格喂给密度 Stroke 引
+擎——每条子路径一笔、单条撤销（before 瓦片取先写者、after 取后写者），
+以画笔自己的 dirty/invalidate 管线落到 painted 瓦片（无头描边必须显式
+调 strokeTilesUpdated——manifest 没变，pushPaintHistory 本身不标脏瓦
+片；浏览器里抓到：描边进了 store 但合成层一直用缓存 flatten，直到
+undo/redo 才强制刷新）。
+
+浏览器验证：钢笔方块 → 存储形状 → 描边… 红 12px → 路径边缘合成图即刻
+读出 [255,0,0,255]、内部保持白、撤销还原。Node 侧环路径 pathId 测试探
+针双沿皆红、子路径间隙保持白。测试 237 全绿。

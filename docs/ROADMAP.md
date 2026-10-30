@@ -2178,3 +2178,25 @@ anchors, v10 bump), then 载入选区 round-tripped the coverage exactly
 invariants (corner/smooth/holes/tolerance monotonicity), the op e2e, and
 the pathFromImage → pathToMask render round-trip (ring band visible,
 hole hidden) — suite 236 green.
+
+### V4 landed 2026-10-30 — 描边路径 (stroke path)
+
+`strokePath` gains `pathId`: the polyline source becomes a STORED document
+path — every subpath strokes separately through the same engines (density
+brush/eraser, convolution family, clone, color-replace, stamp — the whole
+case restructured into a per-polyline loop with the mapping/selection
+hoisted; clone's aligned offset anchors on the FIRST subpath's start), so
+holes never connect. The editor's paths panel gains 描边…: a dialog (tool
+brush/eraser, size, hardness, opacity) that feeds the layer's own raster
+through the density `Stroke` engine — every subpath its own stroke, ONE
+undo entry (before-tiles first-writer, after-tiles last-writer), landing
+as painted tiles with the live stroke's own dirty/invalidate pipeline
+(the headless stroke must ask `strokeTilesUpdated` explicitly — the
+manifest didn't change, and pushPaintHistory alone doesn't mark tiles
+dirty; caught in-browser: the stroke landed in the store but the
+composite kept the cached flatten until undo/redo forced the flush).
+
+Verified in-browser: pen square → 存储形状 → 描边… red 12px → the path
+edge reads [255,0,0,255] from the composite immediately, interior stays
+white, undo restores. Node: the ring pathId test probes both edges red,
+the gap between subpaths stays white. Suite 243 green.
