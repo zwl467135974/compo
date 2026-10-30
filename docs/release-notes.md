@@ -1,5 +1,39 @@
 # Release notes
 
+## v0.3.0 (2026-10-30) — the vector stack + ML matte upgrade
+
+Everything below landed since v0.2.0 (2026-10-29), probe-verified and
+browser-tested:
+
+- **Vector paths end-to-end (format v10)** — the four Photoshop path
+  booleans (合并/减去/相交/排除; the first subpath always combines), the
+  路径 panel (存储形状 / 选区转路径 / 描边… / 载入选区 / 删除) with four
+  new ops (`addPath` `updatePath` `deletePath` `pathToMask`), selection→
+  path tracing (`pathFromImage` — crack-lattice contour tracing with
+  Douglas-Peucker + corner detection, tolerance-adjustable), 描边路径
+  (`strokePath pathId` — every subpath strokes independently, holes never
+  connect), and shape strokes (PS 图层 › 描边: width/colour, inside/
+  centre/outside alignment, solid/dashed/dotted, the ink box auto-pads so
+  outward strokes never clip).
+- **Live vector rendering (V5b)** — past 100% zoom, shape layers
+  re-rasterize at screen resolution: vectors stay razor-sharp instead of
+  showing the doc-res raster's bilinear smear (edge transition 4-5 device
+  px → ~1.5, measured at 337% with sub-pixel panning).
+- **ML subject matte upgraded** — u2net full (fp16, 88 MB, ~0.2 s CPU
+  inference) is the CLI/MCP default tier, with u2netp kept as the
+  fallback and the editor's wasm tier; birefnet_lite is opt-in by
+  explicit model id. `compo cut-subject --model <id>` and the MCP
+  `model` parameter select tiers; the pipeline is driven by a per-model
+  spec table (resolution / normalization / post-normalization).
+- **PSD import** — the bevel Contour **Range** semantics cracked (the
+  input window on the height; the new `contourRange` field — both public
+  references had this open), and gradient/pattern FILL layers import as
+  editable shape layers (gradient overlay / pattern overlay effects)
+  instead of baked pixels.
+- **Editor polish** — dark thin scrollbars everywhere (the v0.2.0 trial
+  feedback), README demo GIF rebuilt with per-frame palettes + Floyd-
+  Steinberg dithering + k-means quantization.
+
 ## v0.2.0 (2026-10-29) — the PS-parity push
 
 Everything below landed since v0.1.0 (2026-10-14), each verified against
