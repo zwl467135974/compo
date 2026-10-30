@@ -270,7 +270,9 @@ carrying v2 fields are rejected).
   (`style: "outer" | "inner" | "emboss" | "pillow" | "stroke"`, size, depth
   0..1000, angle, `altitude`, `technique: "smooth" | "chiselHard" |
   "chiselSoft"`, `direction`, `soften`, `contour` — the Contour element's
-  curve, applied to the height profile —, `glossContour` — the Shading
+  curve, applied to the height profile —, `contourRange` 0.01..1 (optional,
+  PS default 0.5 — the contour's input window on the height: 0.5 reads
+  `2h−1`, 1.0 reads `h`), `glossContour` — the Shading
   section's curve —, highlightColor, shadowColor, opacity) and `outerGlow` /
   `innerGlow` (size 0..500, color, opacity; optional `technique: "softer" |
   "precise"`, `spread`, `range` 0.01..1 with PS's default 0.5, `contour`,

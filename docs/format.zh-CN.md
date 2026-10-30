@@ -240,7 +240,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   `bevelEmboss`（`style: "outer" | "inner" | "emboss" | "pillow" |
   "stroke"`、size、depth 0..1000、angle、`altitude`、`technique:
   "smooth" | "chiselHard" | "chiselSoft"`、`direction`、`soften`、
-  `contour`——等高线元素的曲线，作用于高度剖面——、`glossContour`——
+  `contour`——等高线元素的曲线，作用于高度剖面——、`contourRange`
+  0.01..1（可选，PS 默认 0.5——等高线在高度上的输入窗口：0.5 读
+  `2h−1`，1.0 读 `h`）、`glossContour`——
   明暗部分的曲线——、highlightColor、shadowColor、opacity）与
   `outerGlow` / `innerGlow`（size 0..500、color、opacity；可选
   `technique: "softer" | "precise"`、`spread`、`range` 0.01..1（PS 默认

@@ -2259,3 +2259,45 @@ stays on u2netp deliberately (88 MB through single-thread wasm is
 multi-second; the GUI upgrade path is the parked native bridge, not the
 wasm path). GUI installer size unchanged (vite still bundles only
 u2netp); the 88 MB model rides with the CLI/MCP side. Suite 241 green.
+
+
+## 2026-10-30 PSD bevel campaign — round 1: the Contour Range semantics cracked
+
+Baseline: effects 19/37, the bevel family the largest cluster. The
+diagnostic loop that worked: psd-triage hot blocks → scanline profiles of
+stored-vs-ours with the layer's own pixels as base (the effect extracts
+H/S by inverting screen/multiply per pixel) → parameter sweeps against
+the single-file oracle.
+
+**Landed — Contour `Range` is the input window on the height**: input =
+`(h − (1−range)) / range`. The default 0.5 is exactly the classic `2h−1`
+renormalization (why every default file passed without the field); 1.0
+reads the raw tent height. Evidence: sweeping the window over
+bevel-inner-contour-double-ring-aa-r70 bottoms out exactly at the file's
+own Range 0.7 — 13.2 → 3.2 with a clean V (0.5:13.2, 0.6:7.6, **0.7:3.2**,
+0.8:5.9, 1.0:11.5). Both prior references had this open (photocraft: "what
+Range does instead is still open"; we had "Range is NOT a v/range
+stretch" — the output-stretch version indeed fails, the input-window
+version is the answer). New additive manifest field
+`effects.bevelEmboss.contourRange` (skipped at import when 0.5, so
+nothing changes for default files); loader validates 0.01..1; format.md
+bilingual.
+
+**Measured dead ends (so nobody retries them):** distance-ramp contour
+input (din/(size/2)) — matches the thin-bar profile in isolation but
+globally 2.0→11.6 (EDT circles ≠ tent on curves, and the tent IS what
+plain-smooth passes with); raw-height input 2.0→11.9 (inverts the
+double-band on wide edges); satin blur-radius 0.5/0.75/0.25× and angle
+flip — all regress the passing satin-linear-screen; satin invert read
+from the curve's near end 2.7→26.8. The incumbent satin construction
+(|c(1−v)−c(1)| far-end, output-inverted) is confirmed right at its
+residual level.
+
+**Still open in the family** (fail→best-known): thin-feature contour
+collapse (the tent never reaches its plateau on ~size-wide strokes, so
+the contour clamps to 0 and paints nothing where PS paints strong bands —
+bevel-inner-contour-ramp-peak's 2.0 is mostly this, on the glyph's 8px
+underline bar), stroke emboss inside/center (8.9/7.9), chisel soft ×5
+(1.2–2.3), chisel on emboss/pillow pairs (~2.1), outer-glow gradient
+(4.4), gloss double-ring (2.2), combo (3.2). Corpus: 222/258 (count
+unchanged — the Range win is real but no file crossed the gate yet).

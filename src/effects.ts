@@ -1100,17 +1100,21 @@ export function applyEffectsSplit(
       // across a straight edge); emboss styles keep the blur
       if (soft && paint === 'both') tentBlur(height, W, H, chiselSoft);
     }
-    // the Contour element remaps the height profile itself (its Range is NOT a
-    // v/range stretch — that made bevels half as wide as Photoshop's).
-    // Photoshop's profile runs 0 at the shape's edge to 1 at Size inside; the
-    // smooth technique's tent blur sits at 0.5 there, so renormalize before the
-    // curve — feeding 0.5 into ramp_peak lands on its peak and flattens the
-    // outer half (measured: the highlight ridge Photoshop shows at the edge
-    // disappeared entirely)
+    // the Contour element remaps the height profile itself. Range is the
+    // input WINDOW on the tent height: input = (h − (1−range)) / range —
+    // the default 0.5 is the classic 2h−1 renormalization, 1.0 reads the
+    // raw height (measured on the corpus: sweeping the window over
+    // bevel-inner-contour-double-ring-aa-r70 bottoms out exactly at the
+    // file's own Range 0.7, 13.2 → 3.2, with a clean V; a v/range output
+    // stretch instead had made bevels half as wide as Photoshop's).
+    // Where fields from two edges overlap (thin strokes) the tent never
+    // reaches its plateau — that residual is the one still-open part.
     if (e.contour && e.contour.length >= 2) {
       const cl = contourSplineLut(e.contour);
       if (smooth) {
-        for (let i = 0; i < height.length; i++) height[i] = lutAt(cl, clamp(2 * height[i] / 255 - 1, 0, 1));
+        const r = e.contourRange ?? 0.5;
+        const lo = 1 - r;
+        for (let i = 0; i < height.length; i++) height[i] = lutAt(cl, clamp((height[i] / 255 - lo) / r, 0, 1));
       } else {
         planeLut(height, cl);
       }

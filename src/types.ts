@@ -225,6 +225,7 @@ export interface LayerEffects {
     direction?: 'up' | 'down'; // default up
     soften?: number; // extra tent blur on the height field, px
     contour?: Array<{ x: number; y: number }>; // the Contour element's curve in 0..255 space — the height profile runs through it
+    contourRange?: number; // 0.01..1, default 0.5 — the contour's input window on the height (0.5 → 2h−1, 1.0 → h)
     glossContour?: Array<{ x: number; y: number }>; // the Shading section's curve — applied to the highlight/shadow maps
     highlightColor: [number, number, number];
     shadowColor: [number, number, number];

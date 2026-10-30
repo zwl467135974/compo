@@ -189,6 +189,7 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
     highlightBlendMode?: string; shadowBlendMode?: string;
     altitude?: number; technique?: string; direction?: string; soften?: unknown;
     contour?: { curve?: Array<{ x?: number; y?: number }> } | null;
+    range?: number;
     useShape?: boolean;
   } | undefined;
   if (bev && bev.enabled !== false) {
@@ -211,6 +212,7 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
       direction: bev.direction === 'down' ? 'down' : 'up',
       soften: clamp(uv(bev.soften), 0, 100),
       contour: bev.useShape ? curve : undefined,
+      ...(bev.useShape && bev.range !== undefined && bev.range !== 0.5 ? { contourRange: Math.max(0.01, Math.min(1, bev.range)) } : {}),
       glossContour: bev.useShape ? undefined : curve,
       highlightColor: rgb(bev.highlightColor),
       shadowColor: rgb(bev.shadowColor),

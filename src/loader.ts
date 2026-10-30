@@ -1100,6 +1100,7 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
         issues.push(`${label}: effects.bevelEmboss.glossContour must be >= 2 {x,y} points`);
       }
     }
+    if (s.contourRange !== undefined) num(s.contourRange as number, 'effects.bevelEmboss.contourRange', 0.01, 1);
     num(s.size, 'effects.bevelEmboss.size', 0, 500);
     num(s.depth, 'effects.bevelEmboss.depth', 0, 1000);
     num(s.angle, 'effects.bevelEmboss.angle', -360, 360);
