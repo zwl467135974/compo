@@ -7,3 +7,10 @@ src-tauri/gen/schemas/
 .playwright-mcp/
 scratch/
 tmp/
+
+# Proprietary art-team assets: local test material only, never distributed.
+# The case write-up and scripts stay tracked; the images and .compo projects
+# (which embed them) do not.
+cases/roguelike/*.compo/
+cases/roguelike/masks/
+cases/roguelike/*.png

@@ -100,8 +100,9 @@ npx tsx src/cli.ts probe demo/scene.compo --at 256,128 --region 0,0,512,512
 
 项目格式见 [docs/format.zh-CN.md](docs/format.zh-CN.md)；代理编辑项目要
 遵守的规则在 [AGENTS.zh-CN.md](AGENTS.zh-CN.md)。一个真实案例——对一款
-已上线游戏的精灵条 QA 与图标变体——在
-[`cases/roguelike/`](cases/roguelike/)。
+已上线游戏的精灵条 QA 与图标变体——写在
+[`cases/roguelike/`](cases/roguelike/)；素材属于美工团队、不随仓库分发，
+所以其中的命令只在本地有这些资产时才能跑。
 
 ```bash
 npm run demo                                # 用 ops API 端到端构建 sunset 演示

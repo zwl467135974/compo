@@ -1,6 +1,6 @@
 [
-  { "op": "addLayer", "layer": { "id": "cell0", "name": "original", "kind": "image", "transform": { "x": 0, "y": 0, "width": 96, "height": 96 } }, "imageSource": "D:/work/roguelike-build/web/public/assets/icons/elite/灼烧.png" },
-  { "op": "addLayer", "layer": { "id": "cell1", "name": "locked", "kind": "image", "transform": { "x": 96, "y": 0, "width": 96, "height": 96 } }, "imageSource": "D:/work/roguelike-build/web/public/assets/icons/elite/灼烧.png" },
-  { "op": "addLayer", "layer": { "id": "cell2", "name": "active", "kind": "image", "transform": { "x": 192, "y": 0, "width": 96, "height": 96 } }, "imageSource": "D:/work/roguelike-build/web/public/assets/icons/elite/灼烧.png" },
-  { "op": "addLayer", "layer": { "id": "cell3", "name": "overcharged", "kind": "image", "transform": { "x": 288, "y": 0, "width": 96, "height": 96 } }, "imageSource": "D:/work/roguelike-build/web/public/assets/icons/elite/灼烧.png" }
+  { "op": "addLayer", "layer": { "id": "cell0", "name": "original", "kind": "image", "transform": { "x": 0, "y": 0, "width": 96, "height": 96 } }, "imageSource": "<GAME_REPO>/web/public/assets/icons/elite/灼烧.png" },
+  { "op": "addLayer", "layer": { "id": "cell1", "name": "locked", "kind": "image", "transform": { "x": 96, "y": 0, "width": 96, "height": 96 } }, "imageSource": "<GAME_REPO>/web/public/assets/icons/elite/灼烧.png" },
+  { "op": "addLayer", "layer": { "id": "cell2", "name": "active", "kind": "image", "transform": { "x": 192, "y": 0, "width": 96, "height": 96 } }, "imageSource": "<GAME_REPO>/web/public/assets/icons/elite/灼烧.png" },
+  { "op": "addLayer", "layer": { "id": "cell3", "name": "overcharged", "kind": "image", "transform": { "x": 288, "y": 0, "width": 96, "height": 96 } }, "imageSource": "<GAME_REPO>/web/public/assets/icons/elite/灼烧.png" }
 ]

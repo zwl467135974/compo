@@ -113,8 +113,9 @@ npx tsx src/cli.ts probe demo/scene.compo --at 256,128 --region 0,0,512,512
 
 The project schema is [docs/format.md](docs/format.md); the rules an agent
 follows when editing projects are [AGENTS.md](AGENTS.md). A worked example —
-sprite-strip QA and icon variants against a shipped game's assets — lives in
-[`cases/roguelike/`](cases/roguelike/).
+sprite-strip QA and icon variants against a shipped game's assets — is written
+up in [`cases/roguelike/`](cases/roguelike/); its art is proprietary and not
+distributed, so the commands run only where those assets exist locally.
 
 ```bash
 npm run demo                              # build the sunset demo via the ops API
