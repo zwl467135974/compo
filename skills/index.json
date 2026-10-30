@@ -208,6 +208,20 @@
       "file": "color-balance.md"
     },
     {
+      "id": "color-replace",
+      "title": "Colour replacement tool",
+      "kind": "capability",
+      "family": "basics",
+      "op": [
+        "strokePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「颜色替换」(Shift+B)；选项栏调限制与容差",
+      "when": "Recolour one family of similar colours to the foreground while keeping the shading. Clothing swaps, UI accent changes.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "color-replace.md"
+    },
+    {
       "id": "content-aware-fill",
       "title": "Content-aware fill",
       "kind": "capability",
@@ -218,6 +232,18 @@
       "when": "Remove a whole region: passers-by, signs, clutter. Faster than cloning, but it needs usable surrounding texture.",
       "verify": "compo probe <dir> --region 300,220,120,80",
       "file": "content-aware-fill.md"
+    },
+    {
+      "id": "crop-canvas",
+      "title": "Crop and canvas size",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「裁剪」(C)；图像 › 画布大小… / 图像大小… / 裁掉透明边",
+      "when": "Change the frame: cut what is extra, leave room around a subject, trim transparent edges.",
+      "verify": "compo validate <dir>",
+      "file": "crop-canvas.md"
     },
     {
       "id": "curves-levels",
@@ -337,6 +363,18 @@
       "file": "exposure.md"
     },
     {
+      "id": "eyedropper-color",
+      "title": "Eyedropper and foreground/background colour",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「吸管」(I)，Alt+点击取背景色；D 复位 / X 互换",
+      "when": "Pick an exact colour from the canvas for painting, filling or as a reference.",
+      "verify": "compo validate <dir>",
+      "file": "eyedropper-color.md"
+    },
+    {
       "id": "feather",
       "title": "Feather and edge-aware feather",
       "kind": "capability",
@@ -439,6 +477,20 @@
       "when": "When clean texture nearby can be borrowed: photo restoration, skin, removing wires.",
       "verify": "compo probe <dir> --region 300,220,40,40",
       "file": "healing-brush.md"
+    },
+    {
+      "id": "history-brush",
+      "title": "History brush",
+      "kind": "capability",
+      "family": "basics",
+      "op": [
+        "strokePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「历史记录画笔」(Y)；设置 › 历史记录… 选源状态",
+      "when": "Paint part of the image back to an earlier state instead of undoing everything. The best fix when you over-edited.",
+      "verify": "compo validate <dir>",
+      "file": "history-brush.md"
     },
     {
       "id": "hsl",
@@ -658,6 +710,18 @@
       "file": "merge-down.md"
     },
     {
+      "id": "move-transform",
+      "title": "Move and free transform",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「移动」(V) 拖动；编辑 › 自由变换 (Ctrl+T) / 变换精确值…",
+      "when": "Put a layer where it belongs, scale and rotate it. The first move of almost every job.",
+      "verify": "compo validate <dir>",
+      "file": "move-transform.md"
+    },
+    {
       "id": "new-open-save",
       "title": "New, open, save",
       "kind": "capability",
@@ -718,6 +782,21 @@
       "when": "Hard-edged products (boxes, bottles, hardware) come out cleaner with the pen than with a matte model.",
       "verify": "compo probe <dir> --subject --region 0,0,120,120",
       "file": "path-cutout.md"
+    },
+    {
+      "id": "path-select",
+      "title": "Path selection and editing",
+      "kind": "capability",
+      "family": "basics",
+      "op": [
+        "updatePath",
+        "deletePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「路径选择」(A，再按换直接选择)；拖锚点或手柄调整",
+      "when": "When a pen outline needs adjusting: move a point, reshape a curve, drop a stray anchor.",
+      "verify": "compo validate <dir>",
+      "file": "path-select.md"
     },
     {
       "id": "path-to-mask",
@@ -1072,6 +1151,30 @@
       "when": "A health check after structural edits: every problem at once, not just the first.",
       "verify": "compo validate <dir>",
       "file": "validate.md"
+    },
+    {
+      "id": "view-aids",
+      "title": "Grid, guides and soft proof",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "视图 › 网格 开/关 / 新建参考线… / 清除参考线；视图 › CMYK 软打样…",
+      "when": "Grids and guides for layout alignment; soft proof to see how CMYK will shift the colour.",
+      "verify": "compo validate <dir>",
+      "file": "view-aids.md"
+    },
+    {
+      "id": "view-navigate",
+      "title": "Zoom, hand and rotate view",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「缩放」(Z) / 「抓手」(H，空格同效) / 「旋转视图」(R 拖动，Esc 复位)",
+      "when": "Find your way around a large canvas: zoom in for detail, out for the whole, rotate temporarily to draw a diagonal.",
+      "verify": "compo validate <dir>",
+      "file": "view-navigate.md"
     },
     {
       "id": "warp",

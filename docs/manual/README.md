@@ -120,13 +120,14 @@ stroke, layer ops); the rest share plain probes. A scenario is what turns
 (`editor/index.html` + `editor/src/*.ts`). An invented menu item is caught
 here, not by a reader months later.
 
-## How to finish — 8 families, 60 pages, 24 recipes
+## How to finish — 9 families, 68 pages, 24 recipes
 
 The work is finite. Every capability page belongs to one family; each family
 shares a template, a screenshot set, and a reviewer.
 
 | # | Family | Pages | Recipes | Source of truth |
 |---|---|---|---|---|
+| 0 | Basics (navigation, document, colour) | 8 | 0 | `index.html` toolbar, `main.ts` menus, `navigator.ts` |
 | 1 | Selection & masks | 8 | 3 | `selection.ts`, `smart.ts`, `ml-subject.ts`, `setMask`/`cleanMatte` |
 | 2 | Layers, groups, blend | 8 | 3 | `document.ts`, `layers-panel.ts`, 24 blend modes |
 | 3 | Tone & color | 8 | 3 | `adjustments.ts`, 27 adjustment kinds, `camera-raw.ts` |
@@ -135,20 +136,20 @@ shares a template, a screenshot set, and a reviewer.
 | 6 | Filters & effects | 8 | 3 | `effects.ts`, `pblur.ts`, `lens-effects.ts`, `distort.ts` |
 | 7 | Files, import, export | 6 | 3 | `psd.ts`, `psb.ts`, `pdf.ts`, `gif.ts`, `rawheif.ts`, `psd-write.ts` |
 | 8 | Batch & agent | 6 | 3 | `ops.ts`, `cli.ts`, `mcp.ts`, `batch` |
-| | **total** | **60** | **24** | |
+| | **total** | **68** | **24** | |
 
 A family batch is done when: every page is `status: done`, every page's
 `verify` runs green against a real project, `manual:coverage` reports zero
 missing for that family, and both language siblings exist.
 
-Order matters: 1 → 2 → 3 first (they are the three things every job needs),
+Order matters: 0 first (it is onboarding), then 1 → 2 → 3 (they are the three things every job needs),
 then 4 → 5 → 6 (craft), then 7 → 8 (plumbing, mostly mechanical).
 
 ## Current state
 
-Complete: 60/60 capability pages, 24/24 recipes, both languages (168 page
-files), 86 generated skill files, the PS index, and the in-app help panel
+Complete: 68/68 capability pages, 24/24 recipes, both languages (184 page
+files), 94 generated skill files, the PS index, and the in-app help panel
 (帮助 › 操作手册, F1). `manual:coverage` reports 22/22 ops and 8/8 MCP tools;
 `manual:ui` finds every quoted UI label in the editor source; `manual:verify`
-runs 84/84 pages green (27 unique runs) with parsed-output assertions, five of
+runs 92/92 pages green (27 unique runs) with parsed-output assertions, five of
 them exercising a scenario instead of only probing the fixture.

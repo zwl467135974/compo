@@ -27,6 +27,7 @@ const TOOLS = new Set([...mcpSrc.matchAll(/server\.tool\(\s*'([a-z_]+)'/g)].map(
 
 /** Family targets from docs/manual/README.md — the "how to finish" counter. */
 const FAMILIES = {
+  basics: 8,
   'selection-mask': 8,
   'layers-blend': 8,
   'tone-color': 8,

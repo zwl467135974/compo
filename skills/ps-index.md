@@ -18,7 +18,9 @@
 | Clipping mask | Same as Photoshop’s clipping mask | clipping-mask |
 | Clone stamp | Same as Photoshop’s Clone Stamp | clone-stamp |
 | Colour balance and photo filter | Same as Photoshop’s Colour Balance and Photo Filter | color-balance |
+| Colour replacement tool | Same as Photoshop’s Colour Replacement tool | color-replace |
 | Content-aware fill | Same as Photoshop’s Content-Aware Fill | content-aware-fill |
+| Crop and canvas size | Same as Photoshop’s crop and canvas size | crop-canvas |
 | Curves and levels | Same as Photoshop’s curves and levels | curves-levels |
 | Cut out a subject | Select Subject / Select and Mask | cut-subject |
 | Fake depth of field | Photoshop uses Lens Blur with a depth map | depth-blur |
@@ -28,6 +30,7 @@
 | Export an image | Same as Photoshop’s Export As / Save As | export |
 | Export PSD | Same as Photoshop’s Save As PSD | export-psd |
 | Exposure | Same as Photoshop’s Exposure | exposure |
+| Eyedropper and foreground/background colour | Same as Photoshop’s eyedropper | eyedropper-color |
 | Feather and edge-aware feather | Same as Photoshop’s feather | feather |
 | Fill with foreground or background | Same shortcuts as Photoshop | fill-color |
 | Geometry correction | Same as Photoshop’s perspective correction | geometry |
@@ -36,6 +39,7 @@
 | Gradient map and black & white | Same as Photoshop’s Gradient Map and Black & White | gradient-map |
 | Groups and ungrouping | Same as Photoshop’s groups | groups |
 | Healing brush | Same as Photoshop’s Healing Brush | healing-brush |
+| History brush | Same as Photoshop’s History Brush | history-brush |
 | Hue/saturation and vibrance | Same as Photoshop’s Hue/Saturation | hsl |
 | Draw an icon shape | Same as Photoshop’s shape tools | icon-shape |
 | Import images and replace pixels | Same as Photoshop’s Place and Replace Contents | image-import |
@@ -52,11 +56,13 @@
 | Fade with a mask | Same as a mask gradient in Photoshop | mask-soft-fade |
 | Unlink and relink a mask | Same as Photoshop’s mask link | mask-unlink |
 | Merge down | Same as Photoshop’s merge down | merge-down |
+| Move and free transform | Same as Photoshop’s move and free transform | move-transform |
 | New, open, save | Photoshop’s document model, but the save unit is a project folder; a PSD is a single file. | new-open-save |
 | Remove clutter | Same as Photoshop’s Content-Aware Fill | object-remove |
 | Restore an old photo | Photoshop has Neural Filters’ Photo Restoration; we have no AI restoration — it is all manual. | old-photo |
 | opId idempotency and status | Photoshop actions have no idempotency | opid-idempotency |
 | Pen-cut a product | Same as pen cutouts in Photoshop | path-cutout |
+| Path selection and editing | Same as Photoshop’s path selection and direct selection | path-select |
 | Path to mask | Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection. | path-to-mask |
 | Pen and paths | Same as Photoshop’s pen | pen-path |
 | Fix building perspective | Same as Photoshop’s perspective crop and Upright | perspective-fix |
@@ -85,4 +91,6 @@
 | Align a button row | Same as Photoshop’s align/distribute | ui-button-set |
 | Auto Upright | Same as Photoshop’s Upright | upright |
 | Structure check: compo validate | Photoshop has no equivalent | validate |
+| Grid, guides and soft proof | Same as Photoshop’s grid, guides and proof setup | view-aids |
+| Zoom, hand and rotate view | Same as Photoshop’s zoom, hand and rotate view | view-navigate |
 | Free transform and four-corner warp | Same as Photoshop’s free transform and warp | warp |
