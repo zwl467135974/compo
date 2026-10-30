@@ -88,8 +88,9 @@ exist in the source, so a renamed op cannot leave a stale page behind.
 
 ```
 npm run manual:check      # frontmatter valid + every op/tool exists + skills up to date
-npm run manual:build      # regenerate skills/ from the pages
+npm run manual:build      # regenerate skills/ + ps-index.md from the pages
 npm run manual:coverage   # which ops/tools still have no page
+npm run manual:verify     # run every page's verify: against a fixture project
 ```
 
 `manual:check` is the gate that keeps this from rotting. It fails on:
@@ -98,6 +99,11 @@ npm run manual:coverage   # which ops/tools still have no page
 - a page missing `id`, `kind`, `status`, `ui`, or `verify`
 - a `status: done` page whose `verify` command is empty
 - `skills/` out of date with the pages
+
+`manual:verify` closes the loop the prose cannot: every `status: done` page's
+command is executed against `demo/sunset.compo` (override with
+`--fixture`). Commands are deduped, so a full run is ~30 s. A page whose
+command stops running is a broken page even when its prose still reads well.
 
 ## How to finish — 8 families, 60 pages, 24 recipes
 
@@ -125,6 +131,8 @@ then 4 → 5 → 6 (craft), then 7 → 8 (plumbing, mostly mechanical).
 
 ## Current state
 
-Pilot slice: `capabilities/cut-subject.md` + `tasks/portrait-swap-bg.md`,
-both languages, plus the build/check pipeline. Everything else is `stub`
-until its family batch lands.
+Complete: 60/60 capability pages, 24/24 recipes, both languages (168 page
+files), 86 generated skill files, and the PS index. `manual:coverage` reports
+22/22 ops and 8/8 MCP tools covered; `manual:verify` runs 84/84 pages green
+against the fixture. In-app help is the one projection still open — the pages
+are ready for it, the viewer is not built.

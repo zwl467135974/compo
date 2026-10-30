@@ -18,7 +18,8 @@
     "manual:build": "node scripts/manual.mjs build",
     "manual:check": "node scripts/manual.mjs check",
     "manual:coverage": "node scripts/manual.mjs coverage",
-    "manual:stubs": "node scripts/manual.mjs stubs"
+    "manual:stubs": "node scripts/manual.mjs stubs",
+    "manual:verify": "node scripts/manual-verify.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",

@@ -1,0 +1,88 @@
+# Photoshop to compo
+
+| compo page | Photoshop | id |
+|---|---|---|
+| Adjustment layers | Same as Photoshop’s adjustment layers | adjustment-layer |
+| The agent surface | Photoshop has no agent surface | agent-surface |
+| Align and distribute | Same as Photoshop’s align/distribute | align-distribute |
+| Multi-size export | Photoshop uses Export As or Image Processor | batch-export |
+| Batch resize and watermark | Photoshop’s Image Processor plus an action | batch-resize |
+| Clean up a portrait | Photoshop’s frequency separation and neutral-grey are more professional; we ship the tools, not a one-click action. | blemish-clean |
+| Blend modes | 24 modes, covering Photoshop’s common set | blend-modes |
+| Blur and smudge | Same as Photoshop’s blur and smudge tools | blur-smudge |
+| Brush | Same as Photoshop’s brush | brush |
+| Camera Raw adjustments | Same as Photoshop’s Camera Raw filter | camera-raw |
+| Batch edits: compo apply | Photoshop’s Actions and batch | cli-apply |
+| Pipelines: compo batch | Photoshop’s Batch with an action | cli-batch |
+| Measure: compo probe | Photoshop has no equivalent; this is the agent’s eyes and the basis of every verify in this manual. | cli-probe |
+| Clipping mask | Same as Photoshop’s clipping mask | clipping-mask |
+| Clone stamp | Same as Photoshop’s Clone Stamp | clone-stamp |
+| Colour balance and photo filter | Same as Photoshop’s Colour Balance and Photo Filter | color-balance |
+| Content-aware fill | Same as Photoshop’s Content-Aware Fill | content-aware-fill |
+| Curves and levels | Same as Photoshop’s curves and levels | curves-levels |
+| Cut out a subject | Select Subject / Select and Mask | cut-subject |
+| Fake depth of field | Photoshop uses Lens Blur with a depth map | depth-blur |
+| Direct filter | Same as Photoshop’s Filter menu | direct-filter |
+| Dodge and burn | Same as Photoshop’s Dodge and Burn | dodge-burn |
+| Eraser | Same as Photoshop’s eraser | eraser |
+| Export an image | Same as Photoshop’s Export As / Save As | export |
+| Export PSD | Same as Photoshop’s Save As PSD | export-psd |
+| Exposure | Same as Photoshop’s Exposure | exposure |
+| Feather and edge-aware feather | Same as Photoshop’s feather | feather |
+| Fill with foreground or background | Same shortcuts as Photoshop | fill-color |
+| Geometry correction | Same as Photoshop’s perspective correction | geometry |
+| GIF animation delivery | Same as Photoshop’s Save for Web | gif-delivery |
+| Gradient | Same as Photoshop’s gradient | gradient |
+| Gradient map and black & white | Same as Photoshop’s Gradient Map and Black & White | gradient-map |
+| Groups and ungrouping | Same as Photoshop’s groups | groups |
+| Healing brush | Same as Photoshop’s Healing Brush | healing-brush |
+| Hue/saturation and vibrance | Same as Photoshop’s Hue/Saturation | hsl |
+| Draw an icon shape | Same as Photoshop’s shape tools | icon-shape |
+| Import images and replace pixels | Same as Photoshop’s Place and Replace Contents | image-import |
+| Lasso and polygonal lasso | Same as Photoshop’s lasso group | lasso |
+| Layer effects | Same as Photoshop’s layer styles | layer-effects |
+| Opacity and fill opacity | Same as Photoshop’s opacity and fill | layer-properties |
+| Layer stack: add, duplicate, delete, reorder | Same as Photoshop’s layer stack | layer-stack |
+| Lens distortion and vignetting | Same as Photoshop’s lens correction | lens-fix |
+| Lens correction (lensfun) | Same as Photoshop’s lens correction | lens-profile |
+| Liquify | Same as Photoshop’s liquify | liquify |
+| Magic wand | Same as Photoshop’s wand | magic-wand |
+| Marquee and elliptical marquee | Same as Photoshop’s marquee tools | marquee |
+| Paint on a mask | Same as painting a mask in Photoshop | mask-paint |
+| Fade with a mask | Same as a mask gradient in Photoshop | mask-soft-fade |
+| Unlink and relink a mask | Same as Photoshop’s mask link | mask-unlink |
+| Merge down | Same as Photoshop’s merge down | merge-down |
+| New, open, save | Photoshop’s document model, but the save unit is a project folder; a PSD is a single file. | new-open-save |
+| Remove clutter | Same as Photoshop’s Content-Aware Fill | object-remove |
+| Restore an old photo | Photoshop has Neural Filters’ Photo Restoration; we have no AI restoration — it is all manual. | old-photo |
+| opId idempotency and status | Photoshop actions have no idempotency | opid-idempotency |
+| Pen-cut a product | Same as pen cutouts in Photoshop | path-cutout |
+| Path to mask | Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection. | path-to-mask |
+| Pen and paths | Same as Photoshop’s pen | pen-path |
+| Fix building perspective | Same as Photoshop’s perspective crop and Upright | perspective-fix |
+| Swap a portrait background, keep the hair | Select and Mask + background replacement | portrait-swap-bg |
+| Poster title layout | Same as Photoshop’s type and warp | poster-title |
+| Print delivery (CMYK) | Same as Photoshop’s Convert to Profile | print-cmyk |
+| Product cutout on white | Photoshop goes Select Subject → Select and Mask → output mask; we skip a step but have no live edge preview. | product-cutout |
+| Add a grounded shadow | Photoshop uses a Drop Shadow style or builds it by hand | product-shadow |
+| Progressive blur | Photoshop uses Lens Blur or a third-party plugin for this; we have no equivalent one-shot filter. | progressive-blur |
+| Scaffold an empty project (agent) | Photoshop’s New Document | project-scaffold |
+| Take over a PSD | Same as Photoshop’s Open | psd-handoff |
+| PSD/PSB import | Same as Photoshop’s Open | psd-import |
+| Render, probe, correct | Photoshop has no programmable acceptance | qa-loop |
+| Grade a RAW frame | Photoshop does it in one Camera Raw pass; we stack adjustment layers — revisitable, but without demosaic controls. | raw-grade |
+| Remove subject | Photoshop does it in two steps (Select Subject, then Content-Aware Fill); we ship one command, and an agent composes `compo cut-subject` + `heal`. | remove-subject |
+| Selection to layer mask | Same as Photoshop’s “Add Layer Mask” | selection-to-mask |
+| Selective colour | Same as Photoshop’s Selective Colour | selective-color |
+| Shape tools | Same as Photoshop’s shape tools | shape-tools |
+| Split toning | Photoshop uses Colour Balance plus Gradient Map | split-tone |
+| Spot healing | Same as Photoshop’s Spot Healing Brush | spot-heal |
+| Sprite-sheet batch | Photoshop has no sprite-sheet concept | sprite-sheet |
+| Type over a photo | Same as Photoshop’s type plus layer styles | text-on-photo |
+| Warp text | Same as Photoshop’s warp text | text-warp |
+| Exact transform | Same as Photoshop’s transform numeric fields | transform-exact |
+| Type | Same as Photoshop’s type tool | type |
+| Align a button row | Same as Photoshop’s align/distribute | ui-button-set |
+| Auto Upright | Same as Photoshop’s Upright | upright |
+| Structure check: compo validate | Photoshop has no equivalent | validate |
+| Free transform and four-corner warp | Same as Photoshop’s free transform and warp | warp |

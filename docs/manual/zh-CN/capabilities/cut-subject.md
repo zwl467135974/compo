@@ -4,6 +4,8 @@ kind: capability
 status: done
 family: selection-mask
 op: setMask
+ops: cleanMatte
+ops: cleanMatte
 tool: compo_cut_subject
 ui: 选择 › 选择主体 → 选择 › 选区 → 图层蒙版
 verify: compo probe <dir> --subject --region 0,0,160,160

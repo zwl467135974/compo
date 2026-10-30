@@ -3,18 +3,764 @@
   "generatedFrom": "docs/manual/en",
   "skills": [
     {
+      "id": "adjustment-layer",
+      "title": "Adjustment layers",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "addLayer",
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」下拉 → 选类型；双击调整层重新打开参数",
+      "when": "The first thing to reach for when grading: non-destructive, revisitable, and maskable.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "adjustment-layer.md"
+    },
+    {
+      "id": "agent-surface",
+      "title": "The agent surface",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_manifest",
+      "ui": "MCP：compo_new / manifest / apply / cut_subject / render / export_psd / status / probe",
+      "when": "Eight tools cover the whole loop: create, read, edit, cut, render, deliver, check status, verify.",
+      "verify": "compo validate <dir>",
+      "file": "agent-surface.md"
+    },
+    {
+      "id": "align-distribute",
+      "title": "Align and distribute",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层 › 对齐 — 左/水平居中/右/顶/垂直居中/底；分布 — 水平/垂直中心/等间距",
+      "when": "When several layers must line up: button rows, card grids, callouts.",
+      "verify": "compo validate <dir>",
+      "file": "align-distribute.md"
+    },
+    {
+      "id": "batch-export",
+      "title": "Multi-size export",
+      "kind": "task",
+      "family": "files",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 导出… 选缩放 100/200/50/25%；或 `compo batch`",
+      "when": "One asset, several sizes: store images, thumbnails, 2x slices.",
+      "verify": "compo render <dir> -o /tmp/manual-1x.png",
+      "file": "batch-export.md"
+    },
+    {
+      "id": "batch-resize",
+      "title": "Batch resize and watermark",
+      "kind": "task",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "`compo batch script.json`：new → apply（importImage/文字）→ render",
+      "when": "Dozens of images at one size with one corner mark — a single command.",
+      "verify": "compo validate <dir>",
+      "file": "batch-resize.md"
+    },
+    {
+      "id": "blemish-clean",
+      "title": "Clean up a portrait",
+      "kind": "task",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "斑点修复 (Shift+J) → 修复画笔 (J) → 减淡/加深塑形",
+      "when": "Blemishes, stray hair, shine: spot first, then texture, then sculpt.",
+      "verify": "compo probe <dir> --region 300,220,60,60",
+      "file": "blemish-clean.md"
+    },
+    {
+      "id": "blend-modes",
+      "title": "Blend modes",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板顶部的混合模式下拉（24 种）",
+      "when": "When two layers should interact optically instead of one covering the other: texture, darkening, lightening, tinting.",
+      "verify": "compo validate <dir>",
+      "file": "blend-modes.md"
+    },
+    {
+      "id": "blur-smudge",
+      "title": "Blur and smudge",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「模糊画笔」(Shift+B) / 「涂抹」",
+      "when": "Soften locally, push texture around, fake a depth-of-field transition. A brush, not a filter — it goes exactly where you paint.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "blur-smudge.md"
+    },
+    {
+      "id": "brush",
+      "title": "Brush",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "strokePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量",
+      "when": "Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colour.",
+      "verify": "compo probe <dir> --region 200,150,120,120",
+      "file": "brush.md"
+    },
+    {
+      "id": "camera-raw",
+      "title": "Camera Raw adjustments",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [],
+      "tool": null,
+      "ui": "滤镜 › Camera Raw 调整…（对活动图层）",
+      "when": "When you want a camera-like grade in one pass: exposure, contrast, highlights/shadows, clarity, dehaze.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "camera-raw.md"
+    },
+    {
+      "id": "cli-apply",
+      "title": "Batch edits: compo apply",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "`compo apply <dir> <ops.json | ->`；MCP `compo_apply`",
+      "when": "Submit a batch of structural edits that either all apply or none do. The agent’s main editing entry.",
+      "verify": "compo validate <dir>",
+      "file": "cli-apply.md"
+    },
+    {
+      "id": "cli-batch",
+      "title": "Pipelines: compo batch",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": null,
+      "ui": "`compo batch <script.json>`，脚本是 [{new},{apply},{render}...]",
+      "when": "One production line over dozens or hundreds of images: scaffold, edit, render — in a single process.",
+      "verify": "compo validate <dir>",
+      "file": "cli-batch.md"
+    },
+    {
+      "id": "cli-probe",
+      "title": "Measure: compo probe",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_probe",
+      "ui": "`compo probe <dir> --at x,y --region x,y,w,h --subject --deep`",
+      "when": "Numbers instead of eyes: colour, coverage, subject bounds, HDR floats.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "cli-probe.md"
+    },
+    {
+      "id": "clipping-mask",
+      "title": "Clipping mask",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层 › 剪贴到下层；面板底部剪贴按钮",
+      "when": "Confine the upper layer to the shape below: texture on type, colour on a product.",
+      "verify": "compo validate <dir>",
+      "file": "clipping-mask.md"
+    },
+    {
+      "id": "clone-stamp",
+      "title": "Clone stamp",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「仿制图章」(S)，Alt+点击取样，再涂抹",
+      "when": "When exact pixels must be copied: removing a person, duplicating texture, extending a background. Healing blends; the stamp does not.",
+      "verify": "compo probe <dir> --region 300,220,40,40",
+      "file": "clone-stamp.md"
+    },
+    {
+      "id": "color-balance",
+      "title": "Colour balance and photo filter",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 色彩平衡 / 照片滤镜",
+      "when": "Fix a cast or warm/cool the image. Photo Filter simulates tinted glass; Colour Balance pushes shadows, midtones and highlights separately.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "color-balance.md"
+    },
+    {
+      "id": "content-aware-fill",
+      "title": "Content-aware fill",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "编辑 › 内容感知填充（需选区）",
+      "when": "Remove a whole region: passers-by, signs, clutter. Faster than cloning, but it needs usable surrounding texture.",
+      "verify": "compo probe <dir> --region 300,220,120,80",
+      "file": "content-aware-fill.md"
+    },
+    {
+      "id": "curves-levels",
+      "title": "Curves and levels",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 曲线 / 色阶；双击调整层改参数",
+      "when": "Overall contrast, black/white points, per-channel casts. Curves is freer, levels is faster.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "curves-levels.md"
+    },
+    {
       "id": "cut-subject",
       "title": "Cut out a subject",
       "kind": "capability",
       "family": "selection-mask",
       "op": [
-        "setMask"
+        "setMask",
+        "cleanMatte"
       ],
       "tool": "compo_cut_subject",
       "ui": "选择 › 选择主体 → 选择 › 选区 → 图层蒙版",
       "when": "Swapping backgrounds, grading only the subject, extracting an element before compositing, adding an effect to the subject without touching the backdrop.",
       "verify": "compo probe <dir> --subject --region 0,0,160,160",
       "file": "cut-subject.md"
+    },
+    {
+      "id": "depth-blur",
+      "title": "Fake depth of field",
+      "kind": "task",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 渐进模糊；移动工具拖渐变线",
+      "when": "Give a flat phone photo a large-sensor look: sharp near, soft far, with a continuous ramp.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "depth-blur.md"
+    },
+    {
+      "id": "direct-filter",
+      "title": "Direct filter",
+      "kind": "capability",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "滤镜 › 直接滤镜…（烘进像素），选滤镜与强度",
+      "when": "When a filter result must be baked into pixels: blur, sharpen, noise. Not revisitable, but it can be masked.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "direct-filter.md"
+    },
+    {
+      "id": "dodge-burn",
+      "title": "Dodge and burn",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「减淡」(O) / 「加深」(Shift+O)，选项栏调范围与曝光",
+      "when": "Sculpt with local light: portrait volume, guiding the eye in a landscape. The lightweight alternative to neutral-grey or double-curve dodge and burn.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "dodge-burn.md"
+    },
+    {
+      "id": "eraser",
+      "title": "Eraser",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "strokePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「橡皮」(E)；选项栏调大小/硬度",
+      "when": "Erase pixels or mask. On a pixel layer it erases to transparency; on a mask it paints black.",
+      "verify": "compo probe <dir> --region 200,150,120,120",
+      "file": "eraser.md"
+    },
+    {
+      "id": "export",
+      "title": "Export an image",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": "compo_render",
+      "ui": "文件 › 导出…，选格式（PNG/JPEG/PDF/GIF/PSD/CMYK/16-bit/EXR/HDR）",
+      "when": "Deliver the result: web images, print files, animation, HDR, layered PSD.",
+      "verify": "compo render <dir> -o /tmp/manual-export.png",
+      "file": "export.md"
+    },
+    {
+      "id": "export-psd",
+      "title": "Export PSD",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": "compo_export_psd",
+      "ui": "文件 › 导出… → 格式选「PSD（分层交付）」；agent 用 `compo export-psd`",
+      "when": "Hand the project back to Photoshop or downstream: layers, groups, masks and blend modes survive.",
+      "verify": "compo export-psd <dir> -o /tmp/manual-export.psd",
+      "file": "export-psd.md"
+    },
+    {
+      "id": "exposure",
+      "title": "Exposure",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 曝光",
+      "when": "Rescuing an over- or under-exposed frame in stops — more direct than curves.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "exposure.md"
+    },
+    {
+      "id": "feather",
+      "title": "Feather and edge-aware feather",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [],
+      "tool": null,
+      "ui": "选择 › 羽化… / 羽化（边缘感知）…",
+      "when": "When a selection edge needs to blend: compositing, local grading, texture blending.",
+      "verify": "compo probe <dir> --region 100,100,200,200",
+      "file": "feather.md"
+    },
+    {
+      "id": "fill-color",
+      "title": "Fill with foreground or background",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [],
+      "tool": null,
+      "ui": "编辑 › 填充前景色 (Alt+Backspace) / 填充背景色 (Ctrl+Delete)",
+      "when": "Quick colour over a layer or selection. Faster than a brush, more direct than a shape layer.",
+      "verify": "compo probe <dir> --region 100,100,80,80",
+      "file": "fill-color.md"
+    },
+    {
+      "id": "geometry",
+      "title": "Geometry correction",
+      "kind": "capability",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "滤镜 › 几何校正（活动图层）…，调透视/旋转/缩放滑杆",
+      "when": "Perspective correction for architecture, skew for scans. More controllable than free transform.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "geometry.md"
+    },
+    {
+      "id": "gif-delivery",
+      "title": "GIF animation delivery",
+      "kind": "task",
+      "family": "files",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 导出… → GIF（动画）；只有带动画帧的工程才出现",
+      "when": "Chat stickers, loading spinners, simple motion: one project with several frames exported as a looping GIF.",
+      "verify": "compo validate <dir>",
+      "file": "gif-delivery.md"
+    },
+    {
+      "id": "gradient",
+      "title": "Gradient",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "paintGradient"
+      ],
+      "tool": null,
+      "ui": "工具栏「渐变」(G)，拖出方向；选项栏选线性/径向与颜色",
+      "when": "Background transitions, mask ramps, light on a flat surface. A black-to-white gradient on a mask is the workhorse soft transition.",
+      "verify": "compo probe <dir> --region 100,100,200,200",
+      "file": "gradient.md"
+    },
+    {
+      "id": "gradient-map",
+      "title": "Gradient map and black & white",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 渐变映射 / 黑白",
+      "when": "Recolour luminance (duotones, split tones) or convert to black and white with control.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "gradient-map.md"
+    },
+    {
+      "id": "groups",
+      "title": "Groups and ungrouping",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "addLayer"
+      ],
+      "tool": null,
+      "ui": "图层 › 成组 / 解组；面板底部同名按钮",
+      "when": "Once a stack grows, collect layers by role: subject, background, type, grading.",
+      "verify": "compo validate <dir>",
+      "file": "groups.md"
+    },
+    {
+      "id": "healing-brush",
+      "title": "Healing brush",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [
+        "heal"
+      ],
+      "tool": null,
+      "ui": "工具栏「修复画笔」(J)，Alt+点击取样，再涂抹",
+      "when": "When clean texture nearby can be borrowed: photo restoration, skin, removing wires.",
+      "verify": "compo probe <dir> --region 300,220,40,40",
+      "file": "healing-brush.md"
+    },
+    {
+      "id": "hsl",
+      "title": "Hue/saturation and vibrance",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 色相/饱和度 或 自然饱和度",
+      "when": "Shift hue, mute saturation, lift colour in the shadows. Vibrance is kinder to skin.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "hsl.md"
+    },
+    {
+      "id": "icon-shape",
+      "title": "Draw an icon shape",
+      "kind": "task",
+      "family": "draw-type",
+      "op": [
+        "addLayer"
+      ],
+      "tool": null,
+      "ui": "形状工具 (U) → 圆角矩形/椭圆 → 选项栏调圆角与颜色",
+      "when": "The base geometry of a UI icon: plate, ring, dot. Shape layers stay editable.",
+      "verify": "compo validate <dir>",
+      "file": "icon-shape.md"
+    },
+    {
+      "id": "image-import",
+      "title": "Import images and replace pixels",
+      "kind": "capability",
+      "family": "files",
+      "op": [
+        "importImage",
+        "replaceImage"
+      ],
+      "tool": null,
+      "ui": "文件 › 导入图像…（PNG/JPEG/WebP/GIF/BMP/SVG/RAW/HEIF）；替换用右键「替换图像」",
+      "when": "Bring an external image in, or swap a layer’s pixels while keeping its id, mask and effects.",
+      "verify": "compo validate <dir>",
+      "file": "image-import.md"
+    },
+    {
+      "id": "lasso",
+      "title": "Lasso and polygonal lasso",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「套索」自由拖；Shift+L 切多边形套索，逐点点击后回到起点闭合",
+      "when": "Objects with an irregular but clear outline. Polygonal suits hard edges (buildings, products); freehand suits hand-drawn contours.",
+      "verify": "compo probe <dir> --region 120,120,180,180",
+      "file": "lasso.md"
+    },
+    {
+      "id": "layer-effects",
+      "title": "Layer effects",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [],
+      "tool": null,
+      "ui": "图层面板 fx 按钮 / 图层 › 图层效果",
+      "when": "Drop shadow, outer glow, stroke, bevel and emboss, colour/gradient overlay — the workhorse for UI assets and titles.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "layer-effects.md"
+    },
+    {
+      "id": "layer-properties",
+      "title": "Opacity and fill opacity",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "updateLayer",
+        "setLayerAnimation"
+      ],
+      "tool": null,
+      "ui": "图层面板顶部的不透明度 / 填充两个滑杆；双击图层名重命名",
+      "when": "When a layer should fade but keep its effects, or its pixels should fade while effects stay.",
+      "verify": "compo validate <dir>",
+      "file": "layer-properties.md"
+    },
+    {
+      "id": "layer-stack",
+      "title": "Layer stack: add, duplicate, delete, reorder",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "addLayer",
+        "removeLayer",
+        "reorderLayer"
+      ],
+      "tool": null,
+      "ui": "图层 › 新建图层 / 复制图层 / 删除图层；面板里拖拽重排",
+      "when": "The starting point of any multi-layer job. Stack order decides what covers what.",
+      "verify": "compo validate <dir>",
+      "file": "layer-stack.md"
+    },
+    {
+      "id": "lens-fix",
+      "title": "Lens distortion and vignetting",
+      "kind": "task",
+      "family": "filters",
+      "op": [
+        "applyLensProfile"
+      ],
+      "tool": null,
+      "ui": "滤镜 › 镜头配置库（lensfun）… → 选相机/镜头",
+      "when": "Barrel distortion at the edges, corner falloff and purple fringing — fixed in one pass.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "lens-fix.md"
+    },
+    {
+      "id": "lens-profile",
+      "title": "Lens correction (lensfun)",
+      "kind": "capability",
+      "family": "filters",
+      "op": [
+        "applyLensProfile"
+      ],
+      "tool": null,
+      "ui": "滤镜 › 镜头配置库（lensfun）…，选相机/镜头后应用",
+      "when": "Fix barrel/pincushion distortion, vignetting and chromatic aberration from a real lens database — not by hand.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "lens-profile.md"
+    },
+    {
+      "id": "liquify",
+      "title": "Liquify",
+      "kind": "capability",
+      "family": "filters",
+      "op": [
+        "liquify"
+      ],
+      "tool": null,
+      "ui": "工具栏「液化（向前变形）」拖动；或 滤镜 › 液化…（网格位移场）",
+      "when": "Push and pull form: slim a face, enlarge eyes, adjust a product curve. Local, not global.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "liquify.md"
+    },
+    {
+      "id": "magic-wand",
+      "title": "Magic wand",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「魔棒」(W)，选项栏调容差，点击取样",
+      "when": "Fastest way to select when the background is flat or a gradient and the subject contrasts with it.",
+      "verify": "compo probe <dir> --region 0,0,160,160",
+      "file": "magic-wand.md"
+    },
+    {
+      "id": "marquee",
+      "title": "Marquee and elliptical marquee",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「矩形选框」拖动；Shift+M 切椭圆；Shift 加选 / Alt 减选",
+      "when": "When you need a regular region: grading a block, blurring an area, cutting a chunk.",
+      "verify": "compo probe <dir> --region 100,100,200,200",
+      "file": "marquee.md"
+    },
+    {
+      "id": "mask-paint",
+      "title": "Paint on a mask",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [
+        "setMask",
+        "setMaskSource"
+      ],
+      "tool": null,
+      "ui": "图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效",
+      "when": "When a mask edge is wrong and a patch needs to come back or go away. Much faster than re-cutting.",
+      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "file": "mask-paint.md"
+    },
+    {
+      "id": "mask-soft-fade",
+      "title": "Fade with a mask",
+      "kind": "task",
+      "family": "selection-mask",
+      "op": [],
+      "tool": null,
+      "ui": "选择 › 选区 → 图层蒙版 → 渐变工具在蒙版上拉黑白",
+      "when": "Blend an image edge into a background, stitch a long image, create a fade. Reversible, unlike the eraser.",
+      "verify": "compo probe <dir> --region 0,200,80,80",
+      "file": "mask-soft-fade.md"
+    },
+    {
+      "id": "mask-unlink",
+      "title": "Unlink and relink a mask",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [
+        "setMask"
+      ],
+      "tool": null,
+      "ui": "图层面板蒙版缩略图旁的链图标，点击切换",
+      "when": "When the mask should stay put while the layer content moves (offsets, frames).",
+      "verify": "compo validate <dir>",
+      "file": "mask-unlink.md"
+    },
+    {
+      "id": "merge-down",
+      "title": "Merge down",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [],
+      "tool": null,
+      "ui": "图层 › 合并向下",
+      "when": "When two layers no longer need separate editing and the stack should shrink.",
+      "verify": "compo validate <dir>",
+      "file": "merge-down.md"
+    },
+    {
+      "id": "new-open-save",
+      "title": "New, open, save",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 新建… / 打开… / 保存 / 另存为…；启动页也有「新建/打开项目」",
+      "when": "The everyday entry point. A project is a folder: manifest.json plus images/.",
+      "verify": "compo validate <dir>",
+      "file": "new-open-save.md"
+    },
+    {
+      "id": "object-remove",
+      "title": "Remove clutter",
+      "kind": "task",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "选区 → 编辑 › 内容感知填充；或 滤镜 › 移除主体",
+      "when": "Passers-by, wires, bins: leave only the subject.",
+      "verify": "compo probe <dir> --region 280,200,160,120",
+      "file": "object-remove.md"
+    },
+    {
+      "id": "old-photo",
+      "title": "Restore an old photo",
+      "kind": "task",
+      "family": "retouch",
+      "op": [],
+      "tool": null,
+      "ui": "修复画笔 + 图章 + 黑白/曲线调整层",
+      "when": "Scratches, creases, fading: repair structure first, tone second.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "old-photo.md"
+    },
+    {
+      "id": "opid-idempotency",
+      "title": "opId idempotency and status",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_status",
+      "ui": "MCP：每个改动调用都带 `opId`；不确定是否执行过就问 `compo_status`",
+      "when": "After a timeout the danger is double-applying. Re-sending the same opId replays the recorded result instead of executing twice.",
+      "verify": "compo validate <dir>",
+      "file": "opid-idempotency.md"
+    },
+    {
+      "id": "path-cutout",
+      "title": "Pen-cut a product",
+      "kind": "task",
+      "family": "draw-type",
+      "op": [
+        "pathToMask"
+      ],
+      "tool": null,
+      "ui": "钢笔 (P) 逐点勾轮廓 → 闭合 → 路径转蒙版",
+      "when": "Hard-edged products (boxes, bottles, hardware) come out cleaner with the pen than with a matte model.",
+      "verify": "compo probe <dir> --subject --region 0,0,120,120",
+      "file": "path-cutout.md"
+    },
+    {
+      "id": "path-to-mask",
+      "title": "Path to mask",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "pathToMask",
+        "pathFromImage"
+      ],
+      "tool": null,
+      "ui": "agent-only：`compo apply` 的 `pathToMask`（桌面端用钢笔闭合后走「选区 → 蒙版」）",
+      "when": "Turn a vector outline into a mask while keeping the edge precise and re-editable. Especially useful in batch.",
+      "verify": "compo validate <dir>",
+      "file": "path-to-mask.md"
+    },
+    {
+      "id": "pen-path",
+      "title": "Pen and paths",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "addPath",
+        "updatePath",
+        "deletePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「钢笔」(P)：点击落点，回到起点/Enter/双击闭合，Esc 取消",
+      "when": "When the outline must be exact: product silhouettes, logos, path-to-mask. More precise than the lasso, more controllable than the wand.",
+      "verify": "compo validate <dir>",
+      "file": "pen-path.md"
+    },
+    {
+      "id": "perspective-fix",
+      "title": "Fix building perspective",
+      "kind": "task",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "滤镜 › 自动 Upright 预填 → 几何校正微调 → 裁剪",
+      "when": "A tower shot from below must stand vertical; wide-angle distortion must be straightened.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "perspective-fix.md"
     },
     {
       "id": "portrait-swap-bg",
@@ -27,6 +773,319 @@
       "when": "E-commerce portraits, ID-photo background swaps, extracting a person before a composite. Not for a subject that matches the background colour, or one that is largely translucent — draw a rough selection first in those cases.",
       "verify": "compo probe <dir> --subject --region 0,0,160,160",
       "file": "portrait-swap-bg.md"
+    },
+    {
+      "id": "poster-title",
+      "title": "Poster title layout",
+      "kind": "task",
+      "family": "draw-type",
+      "op": [],
+      "tool": null,
+      "ui": "文字工具 (T) → 变形文字 (⌒) → 图层效果",
+      "when": "A poster title must own the frame without burying the subject.",
+      "verify": "compo probe <dir> --region 100,80,300,120",
+      "file": "poster-title.md"
+    },
+    {
+      "id": "print-cmyk",
+      "title": "Print delivery (CMYK)",
+      "kind": "task",
+      "family": "tone-color",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 导出… → CMYK TIFF / CMYK PDF，选 ICC 配置文件",
+      "when": "Convert RGB to CMYK before handing off to a printer, and soft-proof first.",
+      "verify": "compo render <dir> --cmyk -o /tmp/manual-cmyk.tif",
+      "file": "print-cmyk.md"
+    },
+    {
+      "id": "product-cutout",
+      "title": "Product cutout on white",
+      "kind": "task",
+      "family": "selection-mask",
+      "op": [],
+      "tool": "compo_cut_subject",
+      "ui": "选择 › 选择主体 → 选区 → 图层蒙版 → 导出 PNG",
+      "when": "E-commerce hero images: lift a product off any background onto white or a new one.",
+      "verify": "compo probe <dir> --subject --region 0,0,120,120",
+      "file": "product-cutout.md"
+    },
+    {
+      "id": "product-shadow",
+      "title": "Add a grounded shadow",
+      "kind": "task",
+      "family": "layers-blend",
+      "op": [],
+      "tool": null,
+      "ui": "图层 › 图层效果 → 投影；或复制层 + 变形 + 模糊",
+      "when": "A product should look like it sits on a surface; a grounded shadow reads better than a flat one.",
+      "verify": "compo probe <dir> --region 240,380,160,60",
+      "file": "product-shadow.md"
+    },
+    {
+      "id": "progressive-blur",
+      "title": "Progressive blur",
+      "kind": "capability",
+      "family": "filters",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 渐进模糊；用移动工具拖渐变线控制方向",
+      "when": "Fake depth of field or speed: a continuous sharp-to-blurred ramp, more natural than a uniform Gaussian.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "progressive-blur.md"
+    },
+    {
+      "id": "project-scaffold",
+      "title": "Scaffold an empty project (agent)",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": "compo_new",
+      "ui": "agent：`compo new <dir> --width W --height H`，或 MCP `compo_new`",
+      "when": "The first step of any batch job: scaffold an empty project at the right size, then add layers.",
+      "verify": "compo new /tmp/manual-new --width 64 --height 64",
+      "file": "project-scaffold.md"
+    },
+    {
+      "id": "psd-handoff",
+      "title": "Take over a PSD",
+      "kind": "task",
+      "family": "files",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 导入图像… 选 PSD → 看转换报告 → 继续编辑",
+      "when": "A PSD from a colleague or vendor: keep editing it instead of receiving a flat image.",
+      "verify": "compo validate <dir>",
+      "file": "psd-handoff.md"
+    },
+    {
+      "id": "psd-import",
+      "title": "PSD/PSB import",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": null,
+      "ui": "文件 › 导入图像…，选 .psd / .psb；大文件会先问「完整导入 / 只拼合」",
+      "when": "Take over someone else’s PSD while keeping layers, groups, masks, adjustments and layer styles.",
+      "verify": "compo validate <dir>",
+      "file": "psd-import.md"
+    },
+    {
+      "id": "qa-loop",
+      "title": "Render, probe, correct",
+      "kind": "task",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_probe",
+      "ui": "`compo render` → `compo probe` → `compo apply` → 再 probe",
+      "when": "Let an agent accept its own work: every change is confirmed by numbers, not by “looks right”.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "qa-loop.md"
+    },
+    {
+      "id": "raw-grade",
+      "title": "Grade a RAW frame",
+      "kind": "task",
+      "family": "tone-color",
+      "op": [],
+      "tool": null,
+      "ui": "打开 RAW → 曝光/曲线调整层 → 导出",
+      "when": "The first pass on a camera raw: fix exposure and white balance before style.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "raw-grade.md"
+    },
+    {
+      "id": "remove-subject",
+      "title": "Remove subject",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [],
+      "tool": "compo_cut_subject",
+      "ui": "滤镜 › 移除主体（内容感知填充）",
+      "when": "One command to delete a person or object: cut the subject, then content-aware fill the hole it leaves.",
+      "verify": "compo probe <dir> --region 200,160,200,160",
+      "file": "remove-subject.md"
+    },
+    {
+      "id": "selection-to-mask",
+      "title": "Selection to layer mask",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [
+        "setMask",
+        "clearMask"
+      ],
+      "tool": null,
+      "ui": "选择 › 选区 → 图层蒙版；或右键菜单同一项",
+      "when": "When a one-off selection should become a mask you can keep editing. This is the entry point to non-destructive work.",
+      "verify": "compo probe <dir> --subject --region 0,0,160,160",
+      "file": "selection-to-mask.md"
+    },
+    {
+      "id": "selective-color",
+      "title": "Selective colour",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "updateLayer"
+      ],
+      "tool": null,
+      "ui": "图层面板「＋调」→ 可选颜色",
+      "when": "Adjust CMYK within one colour family: deepen reds, cool the neutrals. The print-correction workhorse.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "selective-color.md"
+    },
+    {
+      "id": "shape-tools",
+      "title": "Shape tools",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "addLayer"
+      ],
+      "tool": null,
+      "ui": "工具栏「矩形/圆角矩形/椭圆/直线」(U)，拖出形状",
+      "when": "Geometry you can still edit: buttons, cards, callout boxes, rules. Not pixels — a shape layer.",
+      "verify": "compo validate <dir>",
+      "file": "shape-tools.md"
+    },
+    {
+      "id": "split-tone",
+      "title": "Split toning",
+      "kind": "task",
+      "family": "tone-color",
+      "op": [],
+      "tool": null,
+      "ui": "曲线（单通道）+ 色彩平衡 + 渐变映射，配合蒙版",
+      "when": "Cinematic grading: cool shadows, warm highlights, neutral midtones.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "split-tone.md"
+    },
+    {
+      "id": "spot-heal",
+      "title": "Spot healing",
+      "kind": "capability",
+      "family": "retouch",
+      "op": [
+        "heal"
+      ],
+      "tool": null,
+      "ui": "工具栏「斑点修复」(Shift+J)，在瑕疵上点或拖",
+      "when": "Blemishes, dust, small scratches — one click, no source sampling.",
+      "verify": "compo probe <dir> --region 300,220,40,40",
+      "file": "spot-heal.md"
+    },
+    {
+      "id": "sprite-sheet",
+      "title": "Sprite-sheet batch",
+      "kind": "task",
+      "family": "batch",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "`compo apply` 批量加层/对齐/导出；配合 probe 检查每个格子",
+      "when": "Game assets: dozens of frames on one sheet with even spacing, one background and per-cell acceptance.",
+      "verify": "compo validate <dir>",
+      "file": "sprite-sheet.md"
+    },
+    {
+      "id": "text-on-photo",
+      "title": "Type over a photo",
+      "kind": "task",
+      "family": "layers-blend",
+      "op": [],
+      "tool": null,
+      "ui": "文字工具 (T) → 输入 → 图层 › 图层效果（投影/描边）",
+      "when": "Posters, covers, social images: type must sit on a photo and stay readable.",
+      "verify": "compo probe <dir> --region 100,60,300,100",
+      "file": "text-on-photo.md"
+    },
+    {
+      "id": "text-warp",
+      "title": "Warp text",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [],
+      "tool": null,
+      "ui": "文字工具选项栏「⌒（变形文字…）」，选样式并调弯曲/水平/垂直扭曲",
+      "when": "Bend a title along an arc, a flag or a bulge. A staple of posters and UI headlines.",
+      "verify": "compo validate <dir>",
+      "file": "text-warp.md"
+    },
+    {
+      "id": "transform-exact",
+      "title": "Exact transform",
+      "kind": "capability",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "编辑 › 变换精确值…，输入位置/尺寸/旋转",
+      "when": "When the numbers matter: UI slices, multi-size assets, reproducible offsets.",
+      "verify": "compo validate <dir>",
+      "file": "transform-exact.md"
+    },
+    {
+      "id": "type",
+      "title": "Type",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [],
+      "tool": null,
+      "ui": "工具栏「文字」(T)，点击画布输入；选项栏调字体/字号/颜色",
+      "when": "Titles, captions, layout. A text layer keeps its TextSpec and can be reopened — not a one-off raster.",
+      "verify": "compo validate <dir>",
+      "file": "type.md"
+    },
+    {
+      "id": "ui-button-set",
+      "title": "Align a button row",
+      "kind": "task",
+      "family": "layers-blend",
+      "op": [],
+      "tool": null,
+      "ui": "多选形状层 → 图层 › 对齐 — 顶边 / 分布 — 水平等间距",
+      "when": "UI slices: three or more buttons must share a height, a baseline and even spacing.",
+      "verify": "compo validate <dir>",
+      "file": "ui-button-set.md"
+    },
+    {
+      "id": "upright",
+      "title": "Auto Upright",
+      "kind": "capability",
+      "family": "filters",
+      "op": [],
+      "tool": null,
+      "ui": "滤镜 › 自动 Upright（检测透视，预填几何滑杆）…",
+      "when": "A starting point instead of hand-tuning: detect vanishing points and pre-fill the geometry sliders.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "upright.md"
+    },
+    {
+      "id": "validate",
+      "title": "Structure check: compo validate",
+      "kind": "capability",
+      "family": "batch",
+      "op": [],
+      "tool": null,
+      "ui": "`compo validate <dir>`",
+      "when": "A health check after structural edits: every problem at once, not just the first.",
+      "verify": "compo validate <dir>",
+      "file": "validate.md"
+    },
+    {
+      "id": "warp",
+      "title": "Free transform and four-corner warp",
+      "kind": "capability",
+      "family": "filters",
+      "op": [
+        "warp"
+      ],
+      "tool": null,
+      "ui": "编辑 › 自由变换；拖动四角做透视变形，Enter 提交",
+      "when": "Map a flat image onto a perspective surface: a screen, a wall, a box. Four-corner warp is the most direct mapping.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "warp.md"
     }
   ]
 }

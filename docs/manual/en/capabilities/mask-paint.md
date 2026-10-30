@@ -1,0 +1,40 @@
+---
+id: mask-paint
+kind: capability
+status: done
+family: selection-mask
+ops: setMask, setMaskSource
+ui: 图层面板「蒙版绘画 / 像素绘画」切换按钮，选中蒙版缩略图后画笔生效
+verify: compo probe <dir> --subject --region 0,0,160,160
+ps: Same as painting a mask in Photoshop; the difference: an explicit panel toggle instead of implicit thumbnail targeting.
+---
+# Paint on a mask
+
+## When to use it
+
+When a mask edge is wrong and a patch needs to come back or go away. Much faster than re-cutting.
+
+## Three steps
+
+1. Click the mask thumbnail to target the mask
+2. White paints back, black removes
+3. 0-hardness for transitions, 100 for hard edges
+
+## Parameters
+
+No standalone parameters — use the tool options bar or the menu value.
+
+## Traps
+
+- The usual mistake is still being in pixel-paint mode
+- Colour is meaningless on a mask — only luminance matters
+
+## Difference from Photoshop
+
+Same as painting a mask in Photoshop; the difference: an explicit panel toggle instead of implicit thumbnail targeting.
+
+## Verify
+
+```
+compo probe <dir> --subject --region 0,0,160,160
+```

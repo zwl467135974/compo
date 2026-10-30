@@ -79,8 +79,9 @@ ps: 选择主体 / 选择并遮住
 
 ```
 npm run manual:check      # frontmatter 合法 + 每个 op/tool 存在 + skills 是最新的
-npm run manual:build      # 从页面重新生成 skills/
+npm run manual:build      # 从页面重新生成 skills/ 和 ps-index.md
 npm run manual:coverage   # 还有哪些 op/tool 没有页面
+npm run manual:verify     # 逐页跑 verify: 命令（对 fixture 工程）
 ```
 
 `manual:check` 是防止这份文档烂掉的闸门。以下情况直接失败：
@@ -89,6 +90,10 @@ npm run manual:coverage   # 还有哪些 op/tool 没有页面
 - 页面缺 `id`、`kind`、`status`、`ui`、`verify`
 - `status: done` 的页面 `verify` 为空
 - `skills/` 与页面不同步
+
+`manual:verify` 补上文字验证不了的那一环：每个 `status: done` 页面的命令都会
+在 `demo/sunset.compo` 上真跑一遍（可用 `--fixture` 换工程）。命令会去重，
+整轮约 30 秒。命令跑不动的页面就是坏页面，哪怕文字还读得通。
 
 ## 怎么做完 —— 8 个家族，60 页，24 条配方
 
@@ -114,5 +119,7 @@ npm run manual:coverage   # 还有哪些 op/tool 没有页面
 
 ## 当前状态
 
-试点切片：`capabilities/cut-subject.md` + `tasks/portrait-swap-bg.md`，
-中英两份，加上构建/校验管道。其余在各自家族批次落地前都是 `stub`。
+已完成：60/60 能力页、24/24 配方、中英双份（168 个页面文件）、86 个生成的
+skill 文件、PS 对照索引。`manual:coverage` 报 22/22 个 op、8/8 个 MCP 工具已覆盖；
+`manual:verify` 84/84 页在 fixture 上跑绿。唯一还没做的是应用内帮助——页面已经
+就绪，查看器还没建。

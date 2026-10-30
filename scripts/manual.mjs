@@ -351,6 +351,15 @@ function buildFiles() {
   }
   index.sort((a, b) => a.id.localeCompare(b.id));
   out.set('index.json', JSON.stringify({ version: 1, generatedFrom: 'docs/manual/en', skills: index }, null, 2) + '\n');
+
+  // PS translation index — a projection, never hand-written
+  const psLines = ['# Photoshop to compo', '', '| compo page | Photoshop | id |', '|---|---|---|'];
+  for (const s of index) {
+    const page = en.find((p) => p.meta.id === s.id);
+    const ps = (page?.meta.ps ?? '').split(/；差别|; the difference/)[0];
+    psLines.push(`| ${s.title} | ${ps} | ${s.id} |`);
+  }
+  out.set('ps-index.md', psLines.join('\n') + '\n');
   return out;
 }
 
@@ -364,11 +373,13 @@ function build() {
 
 // ---------------------------------------------------------------- coverage
 function coverage() {
-  const zh = pages('zh-CN').filter((p) => p.meta.kind === 'capability' || p.meta.kind === 'task');
+  const zh = pages('zh-CN');
   const done = zh.filter((p) => p.meta.status === 'done');
+  const caps = done.filter((p) => p.meta.kind === 'capability');
+  const tasks = done.filter((p) => p.meta.kind === 'task');
   const byFamily = {};
   for (const f of Object.keys(FAMILIES)) byFamily[f] = 0;
-  for (const p of done) if (p.meta.family in byFamily) byFamily[p.meta.family]++;
+  for (const p of caps) if (p.meta.family in byFamily) byFamily[p.meta.family]++;
 
   const coveredOps = new Set();
   for (const p of done) for (const op of opsOf(p.meta)) coveredOps.add(op);
@@ -386,6 +397,7 @@ function coverage() {
     console.log(`${f.padEnd(22)}${String(byFamily[f]).padStart(3)}/${t}`);
   }
   console.log(`${'TOTAL'.padEnd(22)}${String(sum).padStart(3)}/${target}`);
+  console.log(`${'recipes'.padEnd(22)}${String(tasks.length).padStart(3)}/24`);
   console.log('');
   console.log(`ops covered      ${coveredOps.size}/${OPS.size}`);
   if (missingOps.length) console.log(`  missing: ${missingOps.join(', ')}`);
