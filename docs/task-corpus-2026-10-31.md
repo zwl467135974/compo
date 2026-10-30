@@ -77,6 +77,8 @@ case crystallized.
   direction), one-line job description, user-scale estimate, task
   frequency, compo-coverage first cut per direction. This is the index for
   all later research; bilingual, in repo.
+  **Landed 2026-10-31:** [docs/occupation-map.md](occupation-map.md) —
+  34 directions scored, three pilots recommended.
 - **Phase 1 — pilot the full loop** on 2–3 directions. Standing
   recommendation: **e-commerce design + portrait retouching** (largest user
   blocks, most structured tasks, best match to current capability). The

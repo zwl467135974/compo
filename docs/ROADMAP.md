@@ -15,8 +15,9 @@ direction → task (materials, deliverable, acceptance). Tasks mined from real
 occupations become the training set — a task that fails is either a software
 defect (fix it) or a skill defect (train it), no third excuse. The
 accumulated corpus — not the code — is the moat: what makes compo surpass
-Photoshop rather than clone it. Phase 0 is the occupation map v1; first pilot
-loop recommended on e-commerce design + portrait retouching. Full origin
+Photoshop rather than clone it. Phase 0 landed the same day —
+docs/occupation-map.md, 34 directions scored; recommended pilots:
+e-commerce listing, wedding retouch, creator thumbnails. Full origin
 note: docs/task-corpus-2026-10-31.md.
 
 ## 2026-10-26 phase decision — the three-layer model; both surfaces to 100% with the core frozen
