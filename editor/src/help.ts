@@ -29,6 +29,7 @@ interface HelpPage {
 }
 
 const FAMILY_LABEL: Record<string, string> = {
+  basics: '基础操作',
   'selection-mask': '选择与蒙版',
   'layers-blend': '图层与混合',
   'tone-color': '影调与色彩',
