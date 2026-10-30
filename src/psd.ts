@@ -1007,13 +1007,90 @@ export async function convertPsd(
         noteClip(child, id, clipScope);
         continue;
       }
-      // gradient (GdFl) and pattern (PtFl) fill layers: rasterized into their
-      // bounds as plain image layers — editable via paint, noted in the report
-      if (vf && vf.type !== 'color' && assetOf) {
+      // gradient (GdFl) and pattern (PtFl) fill layers: a bounds-sized rect
+      // shape whose paint comes from an effect — gradientOverlay (same axis
+      // convention: 0° left→right) or patternOverlay (the tile stored as a
+      // project asset, flipped like the effect import — PS stores patterns
+      // bottom-up). Falls back to rasterized pixels when the mapping can't
+      // build (no stops / pattern missing from the file).
+      if (vf && vf.type !== 'color' && assetOf && shapeRasterOf) {
         const left = child.left ?? 0;
         const top = child.top ?? 0;
         const w = Math.max(1, (child.right ?? psd.width) - left) || psd.width;
         const h = Math.max(1, (child.bottom ?? psd.height) - top) || psd.height;
+        let editable: { effects: NonNullable<Layer['effects']>; note: string } | null = null;
+        if (vf.type === 'solid') {
+          const g = child.vectorFill as { angle?: number; reverse?: boolean; colorStops?: GradientStopLike[] };
+          const stops = (g.colorStops ?? [])
+            .map((st) => ({
+              pos: st.location === undefined ? 0 : st.location <= 1 ? st.location : st.location / 100,
+              color: [Math.round(st.color?.r ?? 0), Math.round(st.color?.g ?? 0), Math.round(st.color?.b ?? 0)] as [number, number, number],
+            }))
+            .sort((a, b) => a.pos - b.pos)
+            .filter((st, i, arr) => i === 0 || st.pos !== arr[i - 1].pos);
+          if (g.reverse === true) stops.reverse();
+          if (stops.length >= 2) {
+            editable = {
+              effects: { gradientOverlay: { angle: Math.round(g.angle ?? 0), stops, opacity: 1 } },
+              note: '渐变填充 → 可编辑形状 + 渐变叠加',
+            };
+          }
+        } else if (vf.type === 'pattern') {
+          const p = child.vectorFill as { pattern?: { id?: string }; scale?: number };
+          const info = (psd as { patterns?: Array<{ id: string; data: Uint8Array; bounds?: { w?: number; h?: number } }> }).patterns
+            ?.find((pt) => pt.id === p.pattern?.id);
+          const pw = info?.bounds?.w ?? 0;
+          const ph = info?.bounds?.h ?? 0;
+          if (info && pw > 0 && ph > 0) {
+            // NOT flipped: the fill-raster path tiling this same data passes
+            // the corpus oracle as stored (the effect-import flip is its own
+            // measured convention — kept separate, not reconciled here)
+            const tileUrl = assetOf(info.data as unknown as Uint8ClampedArray, pw, ph);
+            if (tileUrl) {
+              layerAssets.push({ id: `${id}.pattern`, dataUrl: tileUrl });
+              const scalePct = Math.round(p.scale ?? 100);
+              editable = {
+                effects: {
+                  patternOverlay: {
+                    patternFile: `images/${id}.pattern.png`,
+                    scale: Math.max(1, Math.min(1000, scalePct || 100)),
+                    opacity: 1,
+                  },
+                },
+                note: '图案填充 → 可编辑形状 + 图案叠加',
+              };
+            }
+          }
+        }
+        if (editable) {
+          // the base fill under the effect: the first gradient stop's colour
+          // (what the artist sees with the overlay toggled off) / neutral for
+          // patterns (the tile covers it fully)
+          const baseColor = editable.effects.gradientOverlay
+            ? editable.effects.gradientOverlay.stops[0].color
+            : ([128, 128, 128] as [number, number, number]);
+          const shape: LayerShape = { kind: 'rect', x0: 0, y0: 0, x1: w, y1: h, color: baseColor };
+          layers.push({
+            id,
+            name: child.name || `填充 ${id}`,
+            kind: 'image',
+            imageFile: `images/${id}.png`,
+            visible: child.hidden !== true,
+            opacity: child.opacity ?? 1,
+            ...fillOf(child),
+            transform: { x: left, y: top, width: w, height: h },
+            shape,
+            parentId: parentId ?? undefined,
+          });
+          layerAssets.push({ id, dataUrl: shapeRasterOf(shape, w, h) });
+          report.layersCreated++;
+          report.notes.push(`填充层 "${child.name}" → ${editable.note}`);
+          layers[layers.length - 1].effects = { ...editable.effects, ...mapEffects(child, droppedEffects) };
+          attachPixelMask(child, id);
+          attachVectorMask(child, id);
+          noteClip(child, id, clipScope);
+          continue;
+        }
         let rgba: Uint8ClampedArray | null = null;
         let kindNote = '';
         if (vf.type === 'solid') {

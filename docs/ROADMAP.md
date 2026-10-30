@@ -2349,3 +2349,19 @@ untouched and CLI/export renders are byte-identical):
   viewport resolution, covering blended/masked vectors too) remains the
   long-term roadmap item; this pass is exact for everything it takes and
   falls back to the old look for the rest.
+
+
+## 2026-10-30 vectorFill gradient/pattern fills — editable import (the
+recorded pure-workload follow-up)
+
+GdFl/PtFl fill layers now map to a bounds-sized rect shape whose paint
+comes from an effect: `gradientOverlay` for gradients (same axis
+convention, reverse = stops reversed, base fill = the first stop's
+colour) and `patternOverlay` for patterns (the tile written as a project
+asset `images/<id>.pattern.png`, stored UNflipped — the fill-raster path
+tiling the same data passes the corpus oracle as stored; the
+effect-import flip stays its own separate convention). Rasterized-pixel
+fallback when the mapping can't build (single stop / pattern missing).
+Both tests upgraded from raster assertions to editable-structure +
+pixel probes (the effect rendering reproduces the same pixels); corpus
+222/258 unchanged (render-neutral on real files).

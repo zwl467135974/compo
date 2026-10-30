@@ -323,7 +323,7 @@ await test('psd: vector mask (vmsk) clips a pixel layer to its subpath', async (
   if (!approx(right.b, 255, 3) || right.r > 5) throw new Error(`right rgb(${right.r},${right.g},${right.b}) — vector mask must hide the right half`);
 });
 
-await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async () => {
+await test('psd: gradient fill layer (GdFl) maps to an editable shape + gradient overlay', async () => {
   const psd = {
     width: 64,
     height: 64,
@@ -341,7 +341,14 @@ await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async (
       },
     ],
   } as never;
-  const { manifest, layerAssets, report  } = await convertPsd(psd, 'grad.psd', () => null, undefined, undefined, (rgba, w, h) => {
+  const shapeRaster = (shape: { color: [number, number, number] }, w: number, h: number): string => {
+    const cv = createCanvas(w, h);
+    const x = cv.getContext('2d')!;
+    x.fillStyle = `rgb(${shape.color.join(',')})`;
+    x.fillRect(0, 0, w, h);
+    return cv.toDataURL('image/png');
+  };
+  const { manifest, layerAssets, report  } = await convertPsd(psd, 'grad.psd', () => null, shapeRaster, undefined, (rgba, w, h) => {
     const cv = createCanvas(w, h);
     const idata = cv.getContext('2d')!.createImageData(w, h);
     idata.data.set(rgba);
@@ -350,7 +357,13 @@ await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async (
   });
   const grad = manifest.layers.find((l) => l.name === 'Grad');
   if (!grad || grad.kind !== 'image' || !grad.imageFile) throw new Error('gradient fill must become an image layer');
-  if (!report.notes.some((n) => n.includes('渐变'))) throw new Error('gradient rasterization must be noted');
+  if (grad.shape?.kind !== 'rect') throw new Error('gradient fill must carry an editable rect shape');
+  const ov = grad.effects?.gradientOverlay;
+  if (!ov) throw new Error('gradient fill must map to effects.gradientOverlay');
+  if (ov.stops.length !== 2 || ov.stops[0].pos !== 0 || ov.stops[0].color[0] !== 0) throw new Error(`stops ${JSON.stringify(ov.stops)}`);
+  if (ov.stops[1].pos !== 1 || ov.stops[1].color[0] !== 255) throw new Error(`end stop ${JSON.stringify(ov.stops[1])}`);
+  if (ov.angle !== 0) throw new Error(`angle ${ov.angle}`);
+  if (!report.notes.some((n) => n.includes('渐变填充') && n.includes('可编辑'))) throw new Error('editable gradient mapping must be noted');
   const dir = 'tmp-psd-grad.compo';
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'images'), { recursive: true });
@@ -367,7 +380,7 @@ await test('psd: gradient fill layer (GdFl) rasterizes into its bounds', async (
   if (bright.r < 243) throw new Error(`right edge rgb(${bright.r}) — gradient must end white`);
 });
 
-await test('psd: pattern fill layer (PtFl) tiles the document pattern', async () => {
+await test('psd: pattern fill layer (PtFl) maps to an editable shape + pattern overlay', async () => {
   // 2×2 checker pattern: red / blue / blue / red
   const data = new Uint8Array(2 * 2 * 4);
   const put = (px: number, py: number, r: number, g: number, b: number) => {
@@ -386,7 +399,14 @@ await test('psd: pattern fill layer (PtFl) tiles the document pattern', async ()
       },
     ],
   } as never;
-  const { manifest, layerAssets  } = await convertPsd(psd, 'pat.psd', () => null, undefined, undefined, (rgba, w, h) => {
+  const shapeRaster = (shape: { color: [number, number, number] }, w: number, h: number): string => {
+    const cv = createCanvas(w, h);
+    const x = cv.getContext('2d')!;
+    x.fillStyle = `rgb(${shape.color.join(',')})`;
+    x.fillRect(0, 0, w, h);
+    return cv.toDataURL('image/png');
+  };
+  const { manifest, layerAssets  } = await convertPsd(psd, 'pat.psd', () => null, shapeRaster, undefined, (rgba, w, h) => {
     const cv = createCanvas(w, h);
     const idata = cv.getContext('2d')!.createImageData(w, h);
     idata.data.set(rgba);
@@ -395,6 +415,10 @@ await test('psd: pattern fill layer (PtFl) tiles the document pattern', async ()
   });
   const pat = manifest.layers.find((l) => l.name === 'Pat');
   if (!pat || pat.kind !== 'image') throw new Error('pattern fill must become an image layer');
+  if (pat.shape?.kind !== 'rect') throw new Error('pattern fill must carry an editable rect shape');
+  const pov = pat.effects?.patternOverlay;
+  if (!pov || !pov.patternFile.endsWith('.pattern.png') || pov.scale !== 100) throw new Error(`patternOverlay ${JSON.stringify(pov)}`);
+  if (!layerAssets.some((a) => a.id === `${pat.id}.pattern` && a.dataUrl)) throw new Error('the pattern tile must be written as a project asset');
   const dir = 'tmp-psd-pat.compo';
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'images'), { recursive: true });
