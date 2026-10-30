@@ -222,6 +222,18 @@
       "file": "color-replace.md"
     },
     {
+      "id": "command-palette",
+      "title": "Command palette",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "设置 › 命令面板 (Ctrl+Shift+P)；输入关键字过滤所有动作",
+      "when": "For keyboard users: summon any command, jump to a layer or switch a tool by typing a few characters.",
+      "verify": "compo validate <dir>",
+      "file": "command-palette.md"
+    },
+    {
       "id": "content-aware-fill",
       "title": "Content-aware fill",
       "kind": "capability",
@@ -397,6 +409,18 @@
       "when": "Quick colour over a layer or selection. Faster than a brush, more direct than a shape layer.",
       "verify": "compo probe <dir> --region 100,100,80,80",
       "file": "fill-color.md"
+    },
+    {
+      "id": "flip-canvas",
+      "title": "Flip canvas",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "编辑 › 水平翻转画布 / 垂直翻转画布；工具栏「水平翻转」「垂直翻转」按钮",
+      "when": "Mirror the whole image: flip horizontal for a symmetric layout, vertical for a reflection.",
+      "verify": "compo validate <dir>",
+      "file": "flip-canvas.md"
     },
     {
       "id": "geometry",
@@ -830,6 +854,18 @@
       "file": "pen-path.md"
     },
     {
+      "id": "performance",
+      "title": "Performance (GPU acceleration)",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "设置 › 性能（GPU 加速）…；开关「GPU 笔画加速」",
+      "when": "The toggle when big brushes or long strokes stutter: turn on WebGPU brush acceleration to move painting to the GPU.",
+      "verify": "compo validate <dir>",
+      "file": "performance.md"
+    },
+    {
       "id": "perspective-fix",
       "title": "Fix building perspective",
       "kind": "task",
@@ -976,6 +1012,18 @@
       "file": "raw-grade.md"
     },
     {
+      "id": "redo",
+      "title": "Redo",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "编辑 › 重做 (Ctrl+Shift+Z / Ctrl+Y)；工具栏/菜单的「重做」项",
+      "when": "After undo, bring the step back: re-apply what you just undid.",
+      "verify": "compo validate <dir>",
+      "file": "redo.md"
+    },
+    {
       "id": "remove-subject",
       "title": "Remove subject",
       "kind": "capability",
@@ -986,6 +1034,18 @@
       "when": "One command to delete a person or object: cut the subject, then content-aware fill the hole it leaves.",
       "verify": "compo probe <dir> --region 200,160,200,160",
       "file": "remove-subject.md"
+    },
+    {
+      "id": "select-all",
+      "title": "Select all and invert",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": null,
+      "ui": "选择 › 全选 (Ctrl+A) / 反选 (Ctrl+Shift+I)",
+      "when": "Select the whole canvas in one key (global adjust, border stroke), or invert the current selection (keep the background, drop the subject).",
+      "verify": "compo validate <dir>",
+      "file": "select-all.md"
     },
     {
       "id": "selection-to-mask",
@@ -1041,6 +1101,20 @@
       "when": "Cinematic grading: cool shadows, warm highlights, neutral midtones.",
       "verify": "compo probe <dir> --at 320,240",
       "file": "split-tone.md"
+    },
+    {
+      "id": "sponge",
+      "title": "Sponge tool (saturation)",
+      "kind": "capability",
+      "family": "basics",
+      "op": [
+        "strokePath"
+      ],
+      "tool": null,
+      "ui": "工具栏「海绵」(O 循环 减淡→加深→海绵)",
+      "when": "Add saturation locally without shifting hue. Deepen a sunset sky, brighten a dull UI.",
+      "verify": "compo probe <dir> --at 320,240",
+      "file": "sponge.md"
     },
     {
       "id": "spot-heal",

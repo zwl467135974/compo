@@ -123,7 +123,7 @@ fixture 的副本上执行再跑命令——和 `expect:`——`point[i].r>200;p
 | 6 | 滤镜与特效 | 8 | 3 | `effects.ts`、`pblur.ts`、`lens-effects.ts`、`distort.ts` |
 | 7 | 文件、导入、导出 | 6 | 3 | `psd.ts`、`psb.ts`、`pdf.ts`、`gif.ts`、`rawheif.ts`、`psd-write.ts` |
 | 8 | 批量与 agent | 6 | 3 | `ops.ts`、`cli.ts`、`mcp.ts`、`batch` |
-| | **合计** | **68** | **24** | |
+| | **合计** | **74** | **24** | |
 
 一个家族算做完的条件：每页 `status: done`、每页的 `verify` 在真实工程上跑绿、
 `manual:coverage` 对该家族报零缺失、中英两份都在。
@@ -133,8 +133,8 @@ fixture 的副本上执行再跑命令——和 `expect:`——`point[i].r>200;p
 
 ## 当前状态
 
-已完成：68/68 能力页、24/24 配方、中英双份（184 个页面文件）、94 个生成的
+已完成：74/74 能力页、24/24 配方、中英双份（196 个页面文件）、100 个生成的
 skill 文件、PS 对照索引，以及应用内帮助面板（帮助 › 操作手册，F1）。
 `manual:coverage` 报 22/22 个 op、8/8 个 MCP 工具；`manual:ui` 每个引用的界面
-标签都能在源码里找到；`manual:verify` 92/92 页跑绿（27 次唯一执行），且解析
+标签都能在源码里找到；`manual:verify` 98/98 页跑绿（27 次唯一执行），且解析
 输出做断言，其中 5 页跑的是真实场景而不只是探针。

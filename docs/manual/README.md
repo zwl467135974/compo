@@ -136,7 +136,7 @@ shares a template, a screenshot set, and a reviewer.
 | 6 | Filters & effects | 8 | 3 | `effects.ts`, `pblur.ts`, `lens-effects.ts`, `distort.ts` |
 | 7 | Files, import, export | 6 | 3 | `psd.ts`, `psb.ts`, `pdf.ts`, `gif.ts`, `rawheif.ts`, `psd-write.ts` |
 | 8 | Batch & agent | 6 | 3 | `ops.ts`, `cli.ts`, `mcp.ts`, `batch` |
-| | **total** | **68** | **24** | |
+| | **total** | **74** | **24** | |
 
 A family batch is done when: every page is `status: done`, every page's
 `verify` runs green against a real project, `manual:coverage` reports zero
@@ -147,9 +147,9 @@ then 4 → 5 → 6 (craft), then 7 → 8 (plumbing, mostly mechanical).
 
 ## Current state
 
-Complete: 68/68 capability pages, 24/24 recipes, both languages (184 page
-files), 94 generated skill files, the PS index, and the in-app help panel
+Complete: 74/74 capability pages, 24/24 recipes, both languages (196 page
+files), 100 generated skill files, the PS index, and the in-app help panel
 (帮助 › 操作手册, F1). `manual:coverage` reports 22/22 ops and 8/8 MCP tools;
 `manual:ui` finds every quoted UI label in the editor source; `manual:verify`
-runs 92/92 pages green (27 unique runs) with parsed-output assertions, five of
+runs 98/98 pages green (27 unique runs) with parsed-output assertions, five of
 them exercising a scenario instead of only probing the fixture.

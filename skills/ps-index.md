@@ -19,6 +19,7 @@
 | Clone stamp | Same as Photoshop’s Clone Stamp | clone-stamp |
 | Colour balance and photo filter | Same as Photoshop’s Colour Balance and Photo Filter | color-balance |
 | Colour replacement tool | Same as Photoshop’s Colour Replacement tool | color-replace |
+| Command palette | Same as Photoshop’s quick search (Shift+Shift) | command-palette |
 | Content-aware fill | Same as Photoshop’s Content-Aware Fill | content-aware-fill |
 | Crop and canvas size | Same as Photoshop’s crop and canvas size | crop-canvas |
 | Curves and levels | Same as Photoshop’s curves and levels | curves-levels |
@@ -33,6 +34,7 @@
 | Eyedropper and foreground/background colour | Same as Photoshop’s eyedropper | eyedropper-color |
 | Feather and edge-aware feather | Same as Photoshop’s feather | feather |
 | Fill with foreground or background | Same shortcuts as Photoshop | fill-color |
+| Flip canvas | Same as Photoshop’s Image › Image Rotation › Flip Canvas | flip-canvas |
 | Geometry correction | Same as Photoshop’s perspective correction | geometry |
 | GIF animation delivery | Same as Photoshop’s Save for Web | gif-delivery |
 | Gradient | Same as Photoshop’s gradient | gradient |
@@ -65,6 +67,7 @@
 | Path selection and editing | Same as Photoshop’s path selection and direct selection | path-select |
 | Path to mask | Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection. | path-to-mask |
 | Pen and paths | Same as Photoshop’s pen | pen-path |
+| Performance (GPU acceleration) | Same as Photoshop’s Preferences › Performance › GPU settings | performance |
 | Fix building perspective | Same as Photoshop’s perspective crop and Upright | perspective-fix |
 | Swap a portrait background, keep the hair | Select and Mask + background replacement | portrait-swap-bg |
 | Poster title layout | Same as Photoshop’s type and warp | poster-title |
@@ -77,11 +80,14 @@
 | PSD/PSB import | Same as Photoshop’s Open | psd-import |
 | Render, probe, correct | Photoshop has no programmable acceptance | qa-loop |
 | Grade a RAW frame | Photoshop does it in one Camera Raw pass; we stack adjustment layers — revisitable, but without demosaic controls. | raw-grade |
+| Redo | Same as Photoshop’s redo | redo |
 | Remove subject | Photoshop does it in two steps (Select Subject, then Content-Aware Fill); we ship one command, and an agent composes `compo cut-subject` + `heal`. | remove-subject |
+| Select all and invert | Same as Photoshop’s Select All / Inverse | select-all |
 | Selection to layer mask | Same as Photoshop’s “Add Layer Mask” | selection-to-mask |
 | Selective colour | Same as Photoshop’s Selective Colour | selective-color |
 | Shape tools | Same as Photoshop’s shape tools | shape-tools |
 | Split toning | Photoshop uses Colour Balance plus Gradient Map | split-tone |
+| Sponge tool (saturation) | Same as Photoshop’s Sponge | sponge |
 | Spot healing | Same as Photoshop’s Spot Healing Brush | spot-heal |
 | Sprite-sheet batch | Photoshop has no sprite-sheet concept | sprite-sheet |
 | Type over a photo | Same as Photoshop’s type plus layer styles | text-on-photo |
