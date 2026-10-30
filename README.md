@@ -69,6 +69,11 @@ for the honest known-gaps list of this release.
   re-editable text runs (per-run styling, underline/strikethrough, all
   fifteen Warp Text presets), crop, free transform incl. corner-distort
   warp.
+- **Vector paths** — the pen draws bezier curves with PS's four path
+  booleans (合并/减去/相交/排除), a 路径 panel stores named document
+  paths, selections trace to editable paths (and load back as selections),
+  paths stroke through any brush tool, and path shapes carry live stroke
+  options (align/dash) — all of it agent-scriptable through the same ops.
 - **Retouch engines** — Liquify (滤镜 › 液化): the full Photoshop tool
   strip (forward warp, twirl, pucker/bloat, push-left, reconstruct,
   smooth, freeze) over a dense displacement field with replayable

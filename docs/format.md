@@ -207,6 +207,15 @@ same space — `h2` steers toward the next anchor, `h1` arrives from the
 previous; absent = straight segment (corner). Readers that only know the
 four rect-family kinds reject a `path` shape.
 
+`stroke` (path shapes, v10) is PS's 图层 › 描边: `{ width 1..500
+layer-local px, color [r,g,b], align: "center" | "inside" | "outside"
+(default center), style: "solid" | "dashed" | "dotted" (default solid) }`
+— a distance band around the flattened boundary (round joins by the
+distance metric; the dash phase restarts per subpath, PS's pattern:
+dashed 3w/2w, dotted 0.5w disc/2w). Inside recolours the fill's rim,
+outside/center extend coverage past the boundary; the stroke colour wins
+where they overlap.
+
 `subpaths` (v10) is the multi-subpath form and Photoshop's path boolean
 workflow: `[{ op, points }, …]`, each `op` one of `combine | subtract |
 intersect | exclude` — the subpath composes with the area before it at fill

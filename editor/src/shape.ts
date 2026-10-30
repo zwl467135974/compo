@@ -5,11 +5,61 @@
  * drift apart. No DOM imports: this module is safe for workers and Node
  * tests too (the text rasterizer in text-tool.ts follows the same split).
  */
-import type { LayerShape, PathAnchor, ShapeSubpath } from '../../src/types.js';
+import type { LayerShape, PathAnchor, ShapeSubpath, ShapeStrokeSpec } from '../../src/types.js';
 import { flattenPathAnchors, rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
 
 export type { PathAnchor } from '../../src/types.js';
 export { flattenPathAnchors } from '../../src/paint/pathfill.js';
+
+/** Stroke coverage of a flattened closed boundary: per-segment distance
+ *  field (round caps per segment → round joins), dash phase carried along
+ *  the boundary arc (dashed 3w/2w, dotted 0.5w disc/2w — the line shape's
+ *  pattern). Binary, same contract as the fill kernel. */
+function strokeCoverage(boundary: Array<{ x: number; y: number }>, W: number, H: number, spec: ShapeStrokeSpec): Uint8Array {
+  const cov = new Uint8Array(W * H);
+  const lw = Math.min(500, Math.max(1, spec.width));
+  const half = lw / 2;
+  const style = spec.style ?? 'solid';
+  let phase = 0; // arc length consumed so far (dash continuity)
+  const n = boundary.length;
+  for (let s = 0; s < n; s++) {
+    const a = boundary[s];
+    const b = boundary[(s + 1) % n];
+    const vx = b.x - a.x;
+    const vy = b.y - a.y;
+    const l2 = vx * vx + vy * vy;
+    if (l2 === 0) continue;
+    const len = Math.sqrt(l2);
+    const x0 = Math.max(0, Math.floor(Math.min(a.x, b.x) - half - 1));
+    const x1 = Math.min(W - 1, Math.ceil(Math.max(a.x, b.x) + half + 1));
+    const y0 = Math.max(0, Math.floor(Math.min(a.y, b.y) - half - 1));
+    const y1 = Math.min(H - 1, Math.ceil(Math.max(a.y, b.y) + half + 1));
+    const on = style === 'dashed' ? Math.max(4, lw * 3) : Math.max(1, lw * 0.5);
+    const off = style === 'dashed' ? Math.max(3, lw * 2) : Math.max(3, lw * 2);
+    const seg = style === 'solid' ? 0 : on + off;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const dx = x + 0.5 - a.x;
+        const dy = y + 0.5 - a.y;
+        const tRaw = (dx * vx + dy * vy) / l2;
+        const t = Math.max(0, Math.min(1, tRaw));
+        const cx = a.x + vx * t;
+        const cy = a.y + vy * t;
+        if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 > half * half) continue;
+        if (style !== 'solid') {
+          // dash gate by arc position (t=1 endpoint disc closes dotted spans)
+          const sAt = phase + t * len;
+          const p = ((sAt % seg) + seg) % seg;
+          const atEnd = tRaw > 1 || (t === 1 && Math.hypot(x + 0.5 - b.x, y + 0.5 - b.y) <= half);
+          if (p > on && !atEnd) continue;
+        }
+        cov[y * W + x] = 1;
+      }
+    }
+    phase += len;
+  }
+  return cov;
+}
 
 /** A path shape's subpaths, normalized: the `points` shorthand reads as one
  *  combine subpath. All anchor editing works on this flat view. */
@@ -161,13 +211,37 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
       shape.subpaths ?? (shape.points ? [{ op: 'combine' as const, points: shape.points }] : []),
       W, H)
     : null;
+  // the shape stroke (PS 图层 › 描边): a distance band around every
+  // subpath's flattened boundary, dash phase restarting per subpath (PS
+  // restarts each path component); the fill/stroke combine runs per align
+  const strokeSpec = isPath ? shape.stroke : undefined;
+  let strokeCov: Uint8Array | null = null;
+  if (strokeSpec && isPath) {
+    strokeCov = new Uint8Array(W * H);
+    for (const sub of shapeSubpaths(shape)) {
+      const cov = strokeCoverage(flattenPathAnchors(sub.points), W, H, strokeSpec);
+      for (let i = 0; i < cov.length; i++) if (cov[i]) strokeCov[i] = 1;
+    }
+  }
+  const [sr, sg, sb] = strokeSpec ? strokeSpec.color : [0, 0, 0];
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const dx = x + 0.5;
       const dy = y + 0.5;
       let inside = false;
+      let strokePx = false;
       if (isPath) {
-        inside = pathCov !== null && pathCov[y * W + x] > 0;
+        const fill = pathCov !== null && pathCov[y * W + x] > 0;
+        const stk = strokeCov !== null && strokeCov[y * W + x] > 0;
+        if (!strokeCov) {
+          inside = fill;
+        } else {
+          const align = strokeSpec!.align ?? 'center';
+          // inside: the band only recolours (it is clipped to the fill);
+          // outside/center: the band extends coverage past the boundary
+          inside = align === 'inside' ? fill : fill || stk;
+          strokePx = align === 'outside' ? stk && !fill : stk && (align !== 'inside' || fill);
+        }
       } else if (kind === 'rect') {
         inside = dx >= x0 && dx <= x1 && dy >= y0 && dy <= y1;
       } else if (kind === 'roundrect') {
@@ -237,7 +311,12 @@ export function rasterizeShapePixels(data: Uint8ClampedArray, W: number, H: numb
       }
       if (!inside) continue;
       const i = (y * W + x) * 4;
-      data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      if (strokePx) {
+        data[i] = sr; data[i + 1] = sg; data[i + 2] = sb;
+      } else {
+        data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      }
+      data[i + 3] = 255;
     }
   }
 }

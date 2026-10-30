@@ -186,6 +186,13 @@ smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 `h1` 来自上一锚点；缺省即直线段（角点）。只认识四种矩形族 kind 的旧
 读取器会拒绝 `path` 形状。
 
+`stroke`（path 形状，v10）即 PS 的 图层 › 描边：`{ width 1..500
+图层本地像素, color [r,g,b], align: "center" | "inside" | "outside"
+（缺省 center）, style: "solid" | "dashed" | "dotted"（缺省 solid）}`
+——沿拍平边界的距离带（距离度量天然圆角连接；虚线相位每条子路径
+重起，PS 节奏：虚线 3w/2w、点线 0.5w 圆点/2w）。inside 只重着色填充
+的边缘带，outside/center 把覆盖扩展到边界之外；重叠处描边色优先。
+
 `subpaths`（v10）是多子路径形式，即 PS 的路径布尔工作流：
 `[{ op, points }, …]`，`op` 为 `combine | subtract | intersect | exclude`
 之一——该子路径在填充期与之前的面积合成（并集/挖除/保交/异或）。

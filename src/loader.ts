@@ -822,6 +822,22 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
                 });
               }
             }
+            const stroke = s.stroke;
+            if (stroke !== undefined) {
+              const st = stroke as Record<string, unknown>;
+              if (!isFiniteNumber(st.width) || (st.width as number) < 1 || (st.width as number) > 500) {
+                issues.push(`${label}: shape.stroke.width must be in 1..500 (layer-local px)`);
+              }
+              if (!Array.isArray(st.color) || (st.color as unknown[]).length !== 3 || !(st.color as unknown[]).every((c) => isFiniteNumber(c) && (c as number) >= 0 && (c as number) <= 255)) {
+                issues.push(`${label}: shape.stroke.color must be [r,g,b] in 0..255`);
+              }
+              if (st.align !== undefined && st.align !== 'center' && st.align !== 'inside' && st.align !== 'outside') {
+                issues.push(`${label}: shape.stroke.align must be center | inside | outside`);
+              }
+              if (st.style !== undefined && st.style !== 'solid' && st.style !== 'dashed' && st.style !== 'dotted') {
+                issues.push(`${label}: shape.stroke.style must be solid | dashed | dotted`);
+              }
+            }
           }
         }
       }

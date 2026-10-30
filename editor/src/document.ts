@@ -9,7 +9,7 @@
 import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, PathAnchor } from '../../src/types.js';
+import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -230,7 +230,7 @@ export class DocumentModel {
    * endpoints there). `before` overrides the undo snapshot — callers that
    * mutate the shape BEFORE calling (anchor edits) must pass the pre-edit
    * snapshot or undo would restore the already-mutated state. */
-  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string; replace?: LayerShape; origin?: { x: number; y: number } }): Promise<void> {
+  async reRasterShapeLayer(layerId: string, opts: { w: number; h: number; fromW?: number; fromH?: number; color?: [number, number, number]; radius?: number; smooth?: boolean; lineWidth?: number; lineStyle?: 'solid' | 'dashed' | 'dotted'; lineCap?: 'butt' | 'round' | 'square'; label?: string; before?: string; replace?: LayerShape; origin?: { x: number; y: number }; stroke?: ShapeStrokeSpec | null }): Promise<void> {
     const layer = this.layers.find((l) => l.id === layerId);
     if (!layer?.shape || !this.dir) return;
     const prev = layer.shape;
@@ -257,6 +257,10 @@ export class DocumentModel {
         ...(opts.lineWidth !== undefined ? { lineWidth: opts.lineWidth } : {}),
         ...(opts.lineStyle !== undefined ? { lineStyle: opts.lineStyle } : {}),
         ...(opts.lineCap !== undefined ? { lineCap: opts.lineCap } : {}),
+        // the shape stroke lives in local px — scale with the box, or the
+        // widened shape would re-stroke at the OLD width
+        ...(prev.stroke ? { stroke: { ...prev.stroke, width: Math.max(1, prev.stroke.width * (w / (opts.fromW ?? (prev.x1 || w)))) } } : {}),
+        ...(opts.stroke !== undefined ? { stroke: opts.stroke ?? undefined } : {}),
       };
       if (shape.kind === 'path' && shape.points) {
         shape.points = shape.points.map((p) => ({
@@ -279,11 +283,27 @@ export class DocumentModel {
         shape.x0 *= sx; shape.y0 *= sy; shape.x1 *= sx; shape.y1 *= sy;
       }
     }
+    // a stroke that leaves the geometry (center/outside) needs room outside
+    // the old ink box: pad the raster and rebase the geometry into it
+    const pad = shape.kind === 'path' && shape.stroke && (shape.stroke.align ?? 'center') !== 'inside'
+      ? Math.ceil(shape.stroke.width / 2) : 0;
+    if (pad > 0) {
+      const off = (p: PathAnchor): PathAnchor => ({
+        x: p.x + pad, y: p.y + pad,
+        ...(p.h1 ? { h1: { x: p.h1.x + pad, y: p.h1.y + pad } } : {}),
+        ...(p.h2 ? { h2: { x: p.h2.x + pad, y: p.h2.y + pad } } : {}),
+      });
+      if (shape.points) shape.points = shape.points.map(off);
+      if (shape.subpaths) shape.subpaths = shape.subpaths.map((s) => ({ op: s.op, points: s.points.map(off) }));
+      shape.x0 += pad; shape.y0 += pad; shape.x1 += 2 * pad; shape.y1 += 2 * pad;
+    }
+    const pw = w + 2 * pad;
+    const ph = h + 2 * pad;
     const cv = document.createElement('canvas');
-    cv.width = w;
-    cv.height = h;
-    const idata = cv.getContext('2d')!.createImageData(w, h);
-    rasterizeShapePixels(idata.data, w, h, shape);
+    cv.width = pw;
+    cv.height = ph;
+    const idata = cv.getContext('2d')!.createImageData(pw, ph);
+    rasterizeShapePixels(idata.data, pw, ph, shape);
     cv.getContext('2d')!.putImageData(idata, 0, 0);
     const dataUrl = cv.toDataURL('image/png');
     const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-t`).slice(0, 8);
@@ -297,8 +317,10 @@ export class DocumentModel {
       if (!target) return;
       target.imageFile = rel;
       target.shape = shape;
-      if (target.transform) target.transform = { ...target.transform, width: w, height: h };
-      if (opts.origin && target.transform) target.transform = { ...target.transform, x: opts.origin.x, y: opts.origin.y };
+      if (target.transform) target.transform = { ...target.transform, width: pw, height: ph };
+      // the padded raster keeps the geometry at the same doc position
+      if (pad > 0 && target.transform) target.transform = { ...target.transform, x: (target.transform.x ?? 0) - pad, y: (target.transform.y ?? 0) - pad };
+      if (opts.origin && target.transform) target.transform = { ...target.transform, x: opts.origin.x - pad, y: opts.origin.y - pad };
       // subpaths are the v10 form — first use bumps the file (readers ≤9 reject loudly)
       if (shape.subpaths && (this.manifest!.version as number) < 10) this.manifest!.version = 10;
     };

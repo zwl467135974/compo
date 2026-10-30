@@ -2200,3 +2200,24 @@ Verified in-browser: pen square → 存储形状 → 描边… red 12px → the 
 edge reads [255,0,0,255] from the composite immediately, interior stays
 white, undo restores. Node: the ring pathId test probes both edges red,
 the gap between subpaths stays white. Suite 243 green.
+
+### V5a landed 2026-10-30 — shape strokes (PS 图层 › 描边); campaign wrap
+
+`shape.stroke` on path shapes (folded into v10 — the version never shipped
+in a release, no external readers): `{width 1..500 local px, color, align
+center/inside/outside, style solid/dashed/dotted}`. Rasterized as a
+per-segment distance band around the flattened boundary (round joins by
+the distance metric, dash phase restarting per subpath — PS's 3w/2w and
+0.5w-disc/2w rhythms); inside recolours the fill's rim, outside/center
+extend coverage, and reRaster PADS the ink box by half the width so an
+outward stroke is never clipped (the box grows [76,76,248,148] around a
+240×140 square at width 8 — probed in-browser). Loader validates every
+field; the shape dialog gains the 描边 section (enable/width/colour/
+align/dash) for path layers; agents patch it through `updateLayer`.
+
+**Campaign complete: V1 booleans, V2 paths panel + ops, V3 selection→path
+(+ pathFromImage), V4 描边路径 (strokePath pathId + dialog), V5a shape
+strokes.** The one scoped item deferred as its own follow-up: **live
+screen-resolution vector rendering in the viewport** (V5b — a renderer
+feature: path layers re-raster at target resolution on zoom >100%;
+orthogonal to the data model, tracked separately). Suite 238 green.

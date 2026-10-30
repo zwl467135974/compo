@@ -4,7 +4,7 @@
  * composite updates as you drag — that's the preview); OK takes one undo
  * entry with the pre-dialog snapshot, Cancel restores it.
  */
-import type { Adjustment, BlendMode, Layer, LayerEffects } from '../../src/types.js';
+import type { Adjustment, BlendMode, Layer, LayerEffects, ShapeStrokeSpec } from '../../src/types.js';
 import { BLEND_MODES } from '../../src/types.js';
 import { applyAdjustment } from '../../src/adjustments.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -1010,7 +1010,7 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
   const { body, close } = openShell(`形状 — ${shape.kind}`);
 
   colorRow(body, '颜色', hex(color), (v) => (color = toHex(v)));
-  const num = (label: string, value: number, apply: (v: number) => void): void => {
+  const num = (parent: HTMLElement, label: string, value: number, apply: (v: number) => void): void => {
     const row = document.createElement('label');
     row.className = 'dlg-row';
     row.innerHTML = `<span>${label}</span>`;
@@ -1025,15 +1025,15 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
     });
     makeScrubbable(input);
     row.append(input);
-    body.append(row);
+    parent.append(row);
   };
-  num('宽', origW, (v) => (w = Math.round(v)));
-  num('高', origH, (v) => (h = Math.round(v)));
+  num(body, '宽', origW, (v) => (w = Math.round(v)));
+  num(body, '高', origH, (v) => (h = Math.round(v)));
   let lineW = shape.lineWidth ?? 2;
   let lineStyle = shape.lineStyle ?? 'solid';
   let lineCap = shape.lineCap ?? 'butt';
   if (shape.kind === 'line') {
-    num('线宽', lineW, (v) => (lineW = Math.round(v)));
+    num(body, '线宽', lineW, (v) => (lineW = Math.round(v)));
     const row = document.createElement('label');
     row.className = 'dlg-row';
     row.innerHTML = '<span>样式 / 端点</span>';
@@ -1060,6 +1060,49 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
     row.append(input);
     body.append(row);
   }
+  // 形状描边 (PS 图层 › 描边): path shapes carry a stroke band around the
+  // boundary — enable/width/colour/align/dash
+  let stroke: ShapeStrokeSpec | null = layer.shape!.stroke
+    ? { ...layer.shape!.stroke, color: [...layer.shape!.stroke.color] as [number, number, number] }
+    : null;
+  if (shape.kind === 'path') {
+    const enableRow = document.createElement('label');
+    enableRow.className = 'dlg-row';
+    enableRow.innerHTML = '<span>描边</span>';
+    const enable = document.createElement('input');
+    enable.type = 'checkbox';
+    enable.checked = stroke !== null;
+    enableRow.append(enable);
+    body.append(enableRow);
+    const strokeBox = document.createElement('div');
+    body.append(strokeBox);
+    const renderStrokeRows = (): void => {
+      strokeBox.innerHTML = '';
+      if (!stroke) return;
+      num(strokeBox, '描边宽度', stroke.width, (v) => (stroke!.width = Math.round(v)));
+      colorRow(strokeBox, '描边颜色', hex(stroke.color), (v) => (stroke!.color = toHex(v)));
+      const srow = document.createElement('label');
+      srow.className = 'dlg-row';
+      srow.innerHTML = '<span>对齐 / 样式</span>';
+      const alignSel = document.createElement('select');
+      alignSel.innerHTML = '<option value="center">居中</option><option value="inside">内部</option><option value="outside">外部</option>';
+      alignSel.value = stroke.align ?? 'center';
+      alignSel.addEventListener('change', () => (stroke!.align = alignSel.value as ShapeStrokeSpec['align']));
+      const styleSel = document.createElement('select');
+      styleSel.innerHTML = '<option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option>';
+      styleSel.value = stroke.style ?? 'solid';
+      styleSel.addEventListener('change', () => (stroke!.style = styleSel.value as ShapeStrokeSpec['style']));
+      srow.append(alignSel, styleSel);
+      strokeBox.append(srow);
+    };
+    enable.addEventListener('change', () => {
+      stroke = enable.checked
+        ? stroke ?? { width: 4, color: [0, 0, 0], align: 'center', style: 'solid' }
+        : null;
+      renderStrokeRows();
+    });
+    renderStrokeRows();
+  }
   const hint = document.createElement('p');
   hint.className = 'hint';
   hint.textContent = shape.kind === 'path'
@@ -1073,6 +1116,7 @@ export function openShapeDialog(doc: DocumentModel, layer: Layer, onClosed: () =
       w, h, fromW: origW, fromH: origH, color,
       ...(shape.kind === 'roundrect' ? { radius, smooth } : {}),
       ...(shape.kind === 'line' ? { lineWidth: lineW, lineStyle, lineCap } : {}),
+      ...(shape.kind === 'path' ? { stroke } : {}),
       label: '编辑形状',
     }).then(() => {
       close();

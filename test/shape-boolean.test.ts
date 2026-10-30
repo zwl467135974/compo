@@ -31,7 +31,7 @@ function test(name: string, fn: () => void | Promise<void>): void {
     }
   })();
 }
-const planned = 7;
+const planned = 8;
 function finish(): void {
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
@@ -232,6 +232,41 @@ test('ops: document paths — add/update/delete + pathToMask gates the layer', a
   m = loadProject(proj).manifest;
   assert(m.paths === undefined, 'paths array dropped when empty');
   void renderProjectPng;
+});
+
+test('shape stroke: align bands + dash gates (PS 图层 › 描边)', () => {
+  const W = 40, H = 40;
+  const draw = (stroke: Partial<import('../src/types.js').ShapeStrokeSpec>): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    rasterizeShapePixels(d, W, H, {
+      kind: 'path', x0: 0, y0: 0, x1: W, y1: H, color: [255, 255, 255],
+      points: [{ x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 30 }, { x: 10, y: 30 }],
+      stroke: { width: 6, color: [255, 0, 0], align: 'center', style: 'solid', ...stroke } as import('../src/types.js').ShapeStrokeSpec,
+    });
+    return d;
+  };
+  const at = (d: Uint8ClampedArray, x: number, y: number): number[] => [d[(y * W + x) * 4], d[(y * W + x) * 4 + 1], d[(y * W + x) * 4 + 2], d[(y * W + x) * 4 + 3]];
+  // inside: the band recolours the fill's rim; nothing appears outside
+  const inside = draw({ align: 'inside' });
+  assert(JSON.stringify(at(inside, 20, 11)) === JSON.stringify([255, 0, 0, 255]), 'inside: rim is stroke colour');
+  assert(JSON.stringify(at(inside, 20, 20)) === JSON.stringify([255, 255, 255, 255]), 'inside: interior stays fill');
+  assert(JSON.stringify(at(inside, 20, 7)) === JSON.stringify([0, 0, 0, 0]), 'inside: nothing outside the shape');
+  // outside: coverage grows past the boundary, all of it stroke colour
+  const outside = draw({ align: 'outside' });
+  assert(JSON.stringify(at(outside, 20, 8)) === JSON.stringify([255, 0, 0, 255]), 'outside: band outside the shape');
+  assert(JSON.stringify(at(outside, 20, 20)) === JSON.stringify([255, 255, 255, 255]), 'outside: interior stays fill');
+  assert(JSON.stringify(at(outside, 20, 5)) === JSON.stringify([0, 0, 0, 0]), 'outside: beyond the band blank');
+  // center spans both sides
+  const center = draw({ align: 'center' });
+  assert(JSON.stringify(at(center, 20, 8)) === JSON.stringify([255, 0, 0, 255]), 'center: outer half');
+  assert(JSON.stringify(at(center, 20, 11)) === JSON.stringify([255, 0, 0, 255]), 'center: inner half');
+  // dashed: gaps along the edge (top edge y=10; probe two x positions — the
+  // 3w/2w pattern guarantees an off-span within the first 30px)
+  const dashed = draw({ style: 'dashed', width: 4 });
+  const row: number[][] = [];
+  for (let x = 10; x < 30; x++) row.push(at(dashed, x, 10));
+  assert(row.some((c) => c[3] === 255 && c[1] === 0), 'dashed: some on-spans');
+  assert(row.some((c) => c[3] === 255 && c[1] === 255), 'dashed: some off-spans (fill shows through)');
 });
 
 test('ops: a failed subpath batch changes nothing (atomicity holds)', async () => {

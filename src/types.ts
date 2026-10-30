@@ -445,6 +445,10 @@ export interface LayerShape {
    *  geometry of record; `points` above stays as the single-subpath
    *  shorthand older files (and simple pen paths) use. */
   subpaths?: ShapeSubpath[];
+  /** 'path' only (additive): PS's shape stroke — drawn around the geometry's
+   *  boundary ON TOP of the fill. Joins render round (distance metric);
+   *  dash phase runs along the flattened boundary. */
+  stroke?: ShapeStrokeSpec;
 }
 
 /** A pen-path vertex: position plus optional cubic control handles
@@ -456,6 +460,17 @@ export interface PathAnchor {
   h1?: { x: number; y: number };
   /** outgoing handle (shapes the segment TO the next anchor) */
   h2?: { x: number; y: number };
+}
+
+/** PS's shape-stroke options (图层 › 描边), for path shapes. */
+export interface ShapeStrokeSpec {
+  /** stroke width in layer-LOCAL px, 1..500 */
+  width: number;
+  color: [number, number, number];
+  /** which side of the boundary the stroke sits on (default 'center') */
+  align?: 'center' | 'inside' | 'outside';
+  /** dash pattern along the boundary (default 'solid') */
+  style?: 'solid' | 'dashed' | 'dotted';
 }
 
 /** Frame animation on an image layer (v7, the GIF timeline). Every frame is
