@@ -10,8 +10,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { rasterizeSubpathsCoverage } from '../src/paint/pathfill.js';
 import { rasterizeShapePixels } from '../editor/src/shape.js';
-import { validateProject, CompoValidationError } from '../src/loader.js';
+import { validateProject, CompoValidationError, loadProject } from '../src/loader.js';
 import { applyOps } from '../src/ops.js';
+import { probeProject } from '../src/probe.js';
+import { renderProjectPng } from '../src/render.js';
 import type { LayerShape, PathOp } from '../src/types.js';
 
 let passed = 0, failed = 0;
@@ -29,7 +31,7 @@ function test(name: string, fn: () => void | Promise<void>): void {
     }
   })();
 }
-const planned = 6;
+const planned = 7;
 function finish(): void {
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
@@ -172,9 +174,64 @@ test('ops: updateLayer with shape.subpaths bumps the file to v10', async () => {
       },
     },
   }]);
-  const { loadProject } = await import('../src/loader.js');
   const m = loadProject(proj).manifest;
   assert(m.version === 10, `version bumped to 10 (got ${String(m.version)})`);
+});
+
+test('ops: document paths — add/update/delete + pathToMask gates the layer', async () => {
+  const proj = join(root, 'paths.compo');
+  mkdirSync(join(proj, 'images'), { recursive: true });
+  const { createCanvas } = await import('@napi-rs/canvas');
+  // a solid red 64×48 photo layer
+  const cv = createCanvas(64, 48);
+  const c2 = cv.getContext('2d');
+  c2.fillStyle = '#ff0000';
+  c2.fillRect(0, 0, 64, 48);
+  writeFileSync(join(proj, 'images', 'a.png'), cv.toBuffer('image/png'));
+  writeFileSync(join(proj, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 2,
+    canvas: { width: 64, height: 48 },
+    layers: [{ id: 'l1', kind: 'image', imageFile: 'images/a.png' }],
+  }));
+  // addPath: doc-px geometry, version bumps to 10
+  await applyOps(proj, [{ op: 'addPath', path: { id: 'ring', name: '圆环', subpaths: [
+    { op: 'combine', points: sq(4, 4, 44, 44) },
+    { op: 'subtract', points: sq(14, 14, 34, 34) },
+  ] } }]);
+  let m = loadProject(proj).manifest;
+  assert(m.version === 10, `addPath bumps to v10 (got ${String(m.version)})`);
+  assert(m.paths?.length === 1 && m.paths[0].name === '圆环', 'path stored');
+  // duplicate id rejected, batch atomic
+  let threw = false;
+  try {
+    await applyOps(proj, [{ op: 'addPath', path: { id: 'ring', name: 'dup', subpaths: [{ op: 'combine', points: sq(0, 0, 8, 8) }] } }]);
+  } catch { threw = true; }
+  assert(threw, 'duplicate path id rejected');
+  // updatePath: rename + replace geometry (still a ring, tighter)
+  await applyOps(proj, [
+    { op: 'updatePath', id: 'ring', name: ' renamed ring ' },
+    { op: 'updatePath', id: 'ring', subpaths: [
+      { op: 'combine', points: sq(8, 8, 40, 40) },
+      { op: 'subtract', points: sq(18, 18, 30, 30) },
+    ] },
+  ]);
+  m = loadProject(proj).manifest;
+  assert(m.paths?.[0].name === ' renamed ring ', 'rename stored verbatim');
+  assert(m.paths?.[0].subpaths.length === 2, 'subpaths replaced');
+  // pathToMask: ring mask — inside visible, hole hidden, outside hidden
+  await applyOps(proj, [{ op: 'pathToMask', pathId: 'ring', layerId: 'l1' }]);
+  const p = await probeProject(proj, { points: [{ x: 10, y: 10 }, { x: 24, y: 24 }, { x: 60, y: 40 }] });
+  const [inA, hole, out] = p.points;
+  assert(inA.r === 255 && inA.a === 255, `inside the ring visible (got ${inA.r},${inA.a})`);
+  assert(hole.a === 0, `the subtract hole hides (got alpha ${hole.a})`);
+  assert(out.a === 0, `outside the path hides (got alpha ${out.a})`);
+  const layer = loadProject(proj).manifest.layers[0];
+  assert(layer.mask?.file === 'images/l1.mask.png' && layer.mask.enabled, 'mask attached');
+  // deletePath removes; deleting the last drops the array
+  await applyOps(proj, [{ op: 'deletePath', id: 'ring' }]);
+  m = loadProject(proj).manifest;
+  assert(m.paths === undefined, 'paths array dropped when empty');
+  void renderProjectPng;
 });
 
 test('ops: a failed subpath batch changes nothing (atomicity holds)', async () => {

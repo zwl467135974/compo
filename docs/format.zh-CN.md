@@ -429,6 +429,10 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `applyLensProfile { id, model, maker?, focal?, parts? }` | 按内置 lensfun 数据库（1250+ 支镜头，CC-BY-SA——见 NOTICE.md）应用逐镜头标定：型号模糊匹配、按拍摄焦距插值；`parts` 分开控制 畸变（ptlens/poly3/poly5）、色散（逐通道 poly3）与暗角（pa）——默认全开。编辑器 滤镜 › 镜头配置库 对话框驱动同一套数学 |
 | `liquify { id, strokes, cell? }` | PS 液化的可重放笔画序列，作用于稠密位移场（`src/paint/liquify.ts`——编辑器的 液化… 对话框跑同一套走笔，同笔画逐位一致）。工具：向前变形/顺旋/逆旋/收缩/膨胀/左推/重建/平滑/冻结/解冻 画笔加全局 重建全部/冻结全部/解冻全部/反选冻结；每笔画 `{tool, size, pressure, rate?, density?, points, amount?}`，文档像素 |
 | `paintGradient { id, from, to, colors?, stops?, type?, reverse? }` | 渐变工具的无头驱动：fg→bg 线性（默认）或径向扫过图层，`from`/`to` 为文档空间端点；`reverse` 反转色带。`stops` 以编辑器工具的多停靠色带覆盖 `colors`（pos 0..1 排序、可选每停靠 alpha 0..1——绘制 alpha 随之，透明停靠即淡出至无） |
+| `addPath { path }` | 存储命名文档路径（路径面板的数据，v10）：`{id, name 1..80, subpaths}`，几何为文档像素；id 在路径内唯一；首次使用把文件升到 10 |
+| `updatePath { id, name?, subpaths? }` | 重命名和/或替换路径几何（校验同 addPath；id 不变） |
+| `deletePath { id }` | 删除路径；删掉最后一条时整个 `paths` 数组移除 |
+| `pathToMask { pathId, layerId, invert? }` | 经共享子路径内核（布尔语义生效）把存储路径栅格化为灰度图层蒙版——luma 即显现强度，路径上的 subtract 洞在蒙版上仍是洞；`invert` 填充路径的反相 |
 
 `imageSource` / `source` 原样接受 16-bit PNG、EXR 与 Radiance `.hdr` 文件
 （写入前完整解码验证；项目自动升到版本 5）。`replaceImage` 的源改变容器

@@ -1645,3 +1645,22 @@ v5 → v10、ops [combine, subtract] 持久化、墨迹盒为并集
 paintState.penOp。Node 测试：test/shape-boolean.test.ts（内核四种
 操作、effective_op、光栅化器颜色、loader 校验含重复 id 与短子路径、
 updateLayer 升版、批次原子性）——总计 228 全绿。
+
+### V2 于 2026-10-30 落地 —— 路径面板 + 路径 ops（同 v10）
+
+编辑器右栏在图层列表下方新增路径面板（随图层面板一起折叠）：条目列出
+文档命名路径（单击选中、双击经应用内对话框重命名），存储形状把活动
+路径图层的几何拉成文档像素路径——子路径与其布尔操作原样保留，图层本
+身不动——载入选区经共享子路径内核栅格化为选区（路径上的 subtract 洞
+在选区上仍是洞）。每个动作都是撤销点；首次使用升版到 10。
+
+ops（agent 侧，同一份数据）：addPath / updatePath / deletePath 的增删改
+（loader 校验本地化到 op，重复 id 原子拒绝），以及 pathToMask——把存储
+路径栅格化成灰度图层蒙版（luma 即显现强度、布尔语义生效、invert 取
+反）。
+
+已在浏览器里对真实文档端到端验证：钢笔方块 + 减去方块 → 存储形状 →
+manifest v10、一条路径、ops [combine, subtract] 按文档像素保留；载入
+选区 → 环内 255 / 洞 0 / 外部 0；重命名；删除 → paths 数组移除；撤销
+→ 路径按名字恢复。Node 侧路径 op 测试探针 pathToMask 渲染（内可见、洞
+与外部 alpha 0）外加增删改与原子性——测试 230 全绿。

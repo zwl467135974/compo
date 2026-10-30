@@ -269,6 +269,7 @@ function renderChrome(): void {
     backend.setWindowTitle(winTitle);
   }
   panel.render();
+  renderPathList();
   viewport.draw();
   refreshTimeline();
   renderTabs(); // active-tab dirty dot (✗41)
@@ -1920,6 +1921,50 @@ function openKeymapDialog(): void {
     keymap.reset();
     render();
   });
+}
+
+/** 路径面板 (v10) — the document's named paths. 存储形状 pulls the active
+ *  path layer's geometry into a doc-px path (layer untouched); 载入选区
+ *  rasterizes through the shared subpath kernel; rows rename on dblclick. */
+let activePathId: string | null = null;
+function renderPathList(): void {
+  const list = $('path-list') as HTMLElement | null;
+  if (!list) return;
+  const paths = doc.docPaths;
+  list.innerHTML = '';
+  if (!doc.manifest) return;
+  if (!activePathId && paths.length) activePathId = paths[0].id;
+  if (activePathId && !paths.some((p) => p.id === activePathId)) activePathId = paths[0]?.id ?? null;
+  for (const p of paths) {
+    const row = document.createElement('div');
+    row.className = 'path-row' + (p.id === activePathId ? ' active' : '');
+    const name = document.createElement('span');
+    name.className = 'path-name';
+    name.textContent = p.name;
+    const meta = document.createElement('span');
+    meta.className = 'path-meta';
+    meta.textContent = `${p.subpaths.length} 子路径`;
+    row.append(name, meta);
+    row.addEventListener('click', () => {
+      activePathId = p.id;
+      renderPathList();
+    });
+    row.addEventListener('dblclick', () => {
+      void promptText('重命名路径', p.name).then((v) => {
+        if (v && v.trim()) doc.renameDocPath(p.id, v.trim());
+      });
+    });
+    list.append(row);
+  }
+  if (!paths.length) {
+    const empty = document.createElement('div');
+    empty.className = 'path-row';
+    empty.style.color = 'var(--fg-dim, #768390)';
+    empty.textContent = '无路径 — 用钢笔画一个形状后点「存储形状」';
+    list.append(empty);
+  }
+  (list.parentElement?.querySelector('#btn-path-select') as HTMLButtonElement | null)!.disabled = !activePathId;
+  (list.parentElement?.querySelector('#btn-path-del') as HTMLButtonElement | null)!.disabled = !activePathId;
 }
 
 /** A proper in-app input dialog — window.prompt is unreliable in webviews
@@ -4917,6 +4962,28 @@ async function boot(): Promise<void> {
   const penOpSel = $('opt-pen-op') as HTMLSelectElement;
   penOpSel.addEventListener('change', () => {
     paintState.penOp = penOpSel.value as typeof paintState.penOp;
+  });
+
+  // 路径面板 (v10): store the active shape's geometry as a named doc path,
+  // load one as the selection, delete one
+  ($('btn-path-save') as HTMLButtonElement).addEventListener('click', () => {
+    const subs = doc.activeShapeAsDocSubpaths();
+    if (!subs) {
+      doc.onStatusHint?.('活动图层不是路径形状');
+      return;
+    }
+    const l = doc.activeLayer();
+    doc.addDocPath(subs, l?.name ? `${l.name} 路径` : undefined);
+  });
+  ($('btn-path-select') as HTMLButtonElement).addEventListener('click', () => {
+    if (!activePathId) return;
+    const cov = doc.pathCoverageDoc(activePathId);
+    if (!cov) return;
+    selection?.combinePublic(cov, 0);
+    renderChrome();
+  });
+  ($('btn-path-del') as HTMLButtonElement).addEventListener('click', () => {
+    if (activePathId) doc.deleteDocPath(activePathId);
   });
 
   // crop ratios: 自由/画布/预设/自定义(w:h)

@@ -402,3 +402,31 @@ body.hide-panels #topbar { display: none; }
 .liquify-opts input[type="range"] { width: 110px; vertical-align: middle; }
 .liquify-canvas-wrap { padding: 10px; display: flex; justify-content: center; background: #111; }
 .liquify-canvas { max-width: 100%; max-height: 60vh; image-rendering: auto; cursor: crosshair; border: 1px solid var(--line); }
+
+/* 路径 panel (v10) — the layers panel's sibling; collapsed state hides it too */
+body.layers-collapsed #paths-panel { display: none; }
+#paths-panel {
+  flex: 0 0 auto; max-height: 30%;
+  display: flex; flex-direction: column;
+  border-top: 1px solid var(--edge, #2b2f36);
+}
+.paths-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 8px; font-size: 12px; color: var(--fg-dim, #9aa4b2);
+}
+.paths-head .panel-actions button {
+  font-size: 11px; padding: 1px 6px; margin-left: 3px;
+  background: var(--panel-2, #23262d); color: var(--fg, #d5dbe3);
+  border: 1px solid var(--edge, #2b2f36); border-radius: 3px; cursor: pointer;
+}
+.paths-head .panel-actions button:hover { background: var(--panel-3, #2d313a); }
+#path-list { flex: 1; overflow-y: auto; padding: 0 4px 4px; min-height: 24px; }
+.path-row {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 6px; margin-bottom: 2px; border-radius: 3px;
+  border: 1px solid transparent; cursor: pointer; font-size: 12px;
+  color: var(--fg, #d5dbe3);
+}
+.path-row.active { background: var(--panel-3, #2d313a); border-color: var(--edge, #3a4048); }
+.path-row .path-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.path-row .path-meta { color: var(--fg-dim, #768390); font-size: 10px; }

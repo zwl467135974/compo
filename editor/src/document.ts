@@ -9,11 +9,12 @@
 import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import type { Layer, LayerShape, Manifest } from '../../src/types.js';
+import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData } from './backend.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
-import { rasterizeShapePixels } from './shape.js';
+import { rasterizeShapePixels, shapeSubpaths } from './shape.js';
+import { rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
 import { decodePng16, pngInfo, encodePng16 } from '../../src/png16.js';
 import { readExr, writeExr } from '../../src/exr.js';
 import { readHdr, writeHdr } from '../../src/hdr.js';
@@ -849,6 +850,73 @@ export class DocumentModel {
     const before = this.snapshot();
     fn(this.manifest);
     this.pushManifestHistory(before, label);
+  }
+
+  // ---- document paths (v10, the 路径 panel) --------------------------------
+
+  get docPaths(): DocPath[] {
+    return this.manifest?.paths ?? [];
+  }
+
+  /** store a named doc-px path (first use bumps the file to v10) */
+  addDocPath(subpaths: ShapeSubpath[], name?: string): string {
+    const m = this.manifest;
+    if (!m) return '';
+    const used = new Set(m.paths?.map((p) => p.id) ?? []);
+    let n = (m.paths?.length ?? 0) + 1;
+    while (used.has(`path-${n}`)) n++;
+    const entry: DocPath = { id: `path-${n}`, name: name ?? `路径 ${n}`, subpaths };
+    this.withUndo('存储路径', (mm) => {
+      mm.paths = [...(mm.paths ?? []), entry];
+      if (mm.version < 10) mm.version = 10;
+    });
+    return entry.id;
+  }
+
+  renameDocPath(id: string, name: string): void {
+    this.withUndo('重命名路径', (mm) => {
+      const p = mm.paths?.find((q) => q.id === id);
+      if (p) p.name = name;
+    });
+  }
+
+  deleteDocPath(id: string): void {
+    this.withUndo('删除路径', (mm) => {
+      if (mm.paths) {
+        mm.paths = mm.paths.filter((q) => q.id !== id);
+        if (mm.paths.length === 0) delete mm.paths;
+      }
+    });
+  }
+
+  /** the active path shape layer's geometry in DOC px (its subpaths, ops kept) */
+  activeShapeAsDocSubpaths(): ShapeSubpath[] | null {
+    const l = this.layers.find((x) => x.id === this.activeLayerId);
+    const shape = l?.shape;
+    const t = l?.transform;
+    if (!l || shape?.kind !== 'path' || !t || !(shape.points?.length || shape.subpaths?.length)) return null;
+    const tw = t.width ?? shape.x1;
+    const th = t.height ?? shape.y1;
+    const sx = tw / (shape.x1 || tw);
+    const sy = th / (shape.y1 || th);
+    const toDoc = (a: PathAnchor): PathAnchor => ({
+      x: (t.x ?? 0) + a.x * sx, y: (t.y ?? 0) + a.y * sy,
+      ...(a.h1 ? { h1: { x: (t.x ?? 0) + a.h1.x * sx, y: (t.y ?? 0) + a.h1.y * sy } } : {}),
+      ...(a.h2 ? { h2: { x: (t.x ?? 0) + a.h2.x * sx, y: (t.y ?? 0) + a.h2.y * sy } } : {}),
+    });
+    return shapeSubpaths(shape).map((s) => ({ op: s.op, points: s.points.map(toDoc) }));
+  }
+
+  /** coverage plane (0/255) of a stored path in DOC px — the selection feed */
+  pathCoverageDoc(id: string): Uint8Array | null {
+    const m = this.manifest;
+    const p = m?.paths?.find((q) => q.id === id);
+    if (!m || !p) return null;
+    const cov = rasterizeSubpathsCoverage(p.subpaths, m.canvas.width, m.canvas.height);
+    if (!cov) return null;
+    const out = new Uint8Array(cov.length);
+    for (let i = 0; i < cov.length; i++) out[i] = Math.round(cov[i] * 255);
+    return out;
   }
 
   pushManifestHistory(before: string, label: string): void {

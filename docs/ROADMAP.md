@@ -2132,3 +2132,25 @@ paintState.penOp. Node suite: test/shape-boolean.test.ts (kernel ops,
 effective_op, rasterizer colour, loader validation incl. duplicates and
 short subpaths, the updateLayer version bump, and batch atomicity) — 228
 total green.
+
+### V2 landed 2026-10-30 — the 路径 panel + path ops (same v10)
+
+The editor's right rail gains the paths panel under the layer list (collapses
+with it): rows list the document's named paths (click selects, dblclick
+renames through the in-app dialog), 存储形状 pulls the ACTIVE path layer's
+geometry into a doc-px path — subpaths and their boolean ops verbatim, the
+layer untouched — and 载入选区 rasterizes through the shared subpath kernel
+into the selection (a subtract hole in the path stays a hole in the
+selection). Every action is an undo point; first use bumps the file to 10.
+
+Ops (agent-side, same data): `addPath` / `updatePath` / `deletePath` CRUD
+with the loader's validation localized to the op (duplicate ids rejected
+atomically), and `pathToMask` — a stored path rasterized into a grayscale
+layer mask (luma = reveal, booleans honored, `invert` for the inverse).
+
+Verified in-browser end to end on a real doc: pen square + subtract square →
+存储形状 → manifest v10, one path, ops [combine, subtract] preserved at doc
+px; 载入选区 → ring inside 255 / hole 0 / outside 0; rename; delete → paths
+array dropped; undo → path restored named. Node: the paths op test probes the
+pathToMask render (inside visible, hole and outside alpha 0) plus CRUD and
+atomicity — suite 230 green.

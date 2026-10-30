@@ -288,6 +288,17 @@
           <label>混合 <select id="blend-select"></select></label>
         </div>
         <div id="layer-list"></div>
+        <div id="paths-panel">
+          <div class="paths-head">
+            <span class="panel-title">路径</span>
+            <span class="panel-actions">
+              <button id="btn-path-save" title="把活动形状图层的路径存储为文档路径（图层几何不变）">存储形状</button>
+              <button id="btn-path-select" title="路径载入选区（取代当前选区）">载入选区</button>
+              <button id="btn-path-del" title="删除选中的路径">删</button>
+            </span>
+          </div>
+          <div id="path-list"></div>
+        </div>
       </aside>
     </div>
     <div id="timeline" hidden>

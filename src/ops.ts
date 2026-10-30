@@ -10,7 +10,8 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
-import type { Layer, Manifest } from './types.js';
+import type { Layer, Manifest, DocPath, ShapeSubpath } from './types.js';
+import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
@@ -57,6 +58,14 @@ export type Op =
        *  mask (linked masks follow the layer transform and need no rect). */
       maskPlacement?: { x: number; y: number; width: number; height: number } }
   | { op: 'clearMask'; id: string }
+  | { op: 'addPath';
+      /** the named document path to store (geometry in DOC px, v10) */
+      path: DocPath }
+  | { op: 'updatePath'; id: string; name?: string; subpaths?: ShapeSubpath[] }
+  | { op: 'deletePath'; id: string }
+  | { op: 'pathToMask'; pathId: string; layerId: string;
+      /** fill the mask with the path's INVERSE (erase inside the path) */
+      invert?: boolean }
   | { op: 'cleanMatte'; id: string;
       /** recolor semi-transparent pixels from the nearest opaque pixel
        *  within this radius (PS Layer > Matting > Defringe) */
@@ -316,8 +325,41 @@ function checkFill(f: FillSpec, label: string): void {
 }
 
 /** Renders a procedural PNG (background + shapes) to abs. */
-function synthesizePng(abs: string, fill: FillSpec): void {
-  const cv = createCanvas(fill.width, fill.height);
+/** doc-path op validation — the loader's paths[] rules, localized to the op
+ *  (`others` = entries the id must not collide with). */
+function checkDocPath(path: DocPath, others: DocPath[], label: string): void {
+  if (typeof path.id !== 'string' || path.id.length === 0) throw new Error(`${label}: id must be a non-empty string`);
+  if (others.some((p) => p.id === path.id)) throw new Error(`${label}: id "${path.id}" already exists`);
+  if (typeof path.name !== 'string' || path.name.length === 0 || path.name.length > 80) {
+    throw new Error(`${label}: name must be a string of 1..80 chars`);
+  }
+  if (!Array.isArray(path.subpaths) || path.subpaths.length === 0) {
+    throw new Error(`${label}: subpaths must be a non-empty array`);
+  }
+  const anchor = (a: unknown, what: string): void => {
+    const q = a as Record<string, unknown>;
+    if (typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y)) {
+      throw new Error(`${what}: anchors need finite {x, y}`);
+    }
+    for (const key of ['h1', 'h2'] as const) {
+      const h = q[key] as Record<string, unknown> | undefined;
+      if (h !== undefined && (typeof h !== 'object' || h === null || !Number.isFinite(h.x) || !Number.isFinite(h.y))) {
+        throw new Error(`${what}: handles need finite {x, y}`);
+      }
+    }
+  };
+  path.subpaths.forEach((s, i) => {
+    if (s.op !== 'combine' && s.op !== 'subtract' && s.op !== 'intersect' && s.op !== 'exclude') {
+      throw new Error(`${label}.subpaths[${i}].op must be combine | subtract | intersect | exclude`);
+    }
+    if (!Array.isArray(s.points) || s.points.length < 3) {
+      throw new Error(`${label}.subpaths[${i}].points must hold >= 3 anchors`);
+    }
+    s.points.forEach((a, k) => anchor(a, `${label}.subpaths[${i}].points[${k}]`));
+  });
+}
+
+function synthesizePng(abs: string, fill: FillSpec): void {  const cv = createCanvas(fill.width, fill.height);
   const ctx = cv.getContext('2d');
   if (fill.background !== undefined) {
     ctx.fillStyle = fill.background;
@@ -523,6 +565,60 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'clearMask': {
       delete m.layers[findIndex(m, op.id)].mask;
+      break;
+    }
+    case 'addPath': {
+      checkDocPath(op.path, m.paths ?? [], 'addPath.path');
+      m.paths = [...(m.paths ?? []), structuredClone(op.path)];
+      // document paths are the v10 form — readers ≤9 reject loudly
+      if (m.version < 10) m.version = 10;
+      break;
+    }
+    case 'updatePath': {
+      const list = m.paths ?? [];
+      const i = list.findIndex((p) => p.id === op.id);
+      if (i < 0) throw new Error(`updatePath: no path "${op.id}"`);
+      const next: DocPath = {
+        ...list[i],
+        ...(op.name !== undefined ? { name: op.name } : {}),
+        ...(op.subpaths !== undefined ? { subpaths: structuredClone(op.subpaths) } : {}),
+      };
+      checkDocPath(next, list.filter((_, k) => k !== i), `updatePath "${op.id}"`);
+      list[i] = next;
+      break;
+    }
+    case 'deletePath': {
+      if (!(m.paths ?? []).some((p) => p.id === op.id)) {
+        throw new Error(`deletePath: no path "${op.id}"`);
+      }
+      m.paths = m.paths!.filter((p) => p.id !== op.id);
+      if (m.paths.length === 0) delete m.paths;
+      break;
+    }
+    case 'pathToMask': {
+      const path = (m.paths ?? []).find((p) => p.id === op.pathId);
+      if (!path) throw new Error(`pathToMask: no path "${op.pathId}"`);
+      const layer = m.layers[findIndex(m, op.layerId)];
+      if (layer.kind !== 'image') throw new Error('pathToMask: needs an image layer');
+      const W = m.canvas.width;
+      const H = m.canvas.height;
+      // coverage is binary (the shared kernel's scanline fill); luma = reveal
+      const cov = rasterizeSubpathsCoverage(path.subpaths, W, H);
+      if (!cov) throw new Error(`pathToMask: path "${op.pathId}" paints no area`);
+      const rel = `images/${layer.id}.mask.png`;
+      const cv = createCanvas(W, H);
+      const idata = cv.getContext('2d').createImageData(W, H);
+      const d = idata.data;
+      for (let p = 0; p < W * H; p++) {
+        const v = op.invert ? 255 - Math.round(cov[p] * 255) : Math.round(cov[p] * 255);
+        d[p * 4] = v; d[p * 4 + 1] = v; d[p * 4 + 2] = v; d[p * 4 + 3] = 255;
+      }
+      cv.getContext('2d').putImageData(idata, 0, 0);
+      mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      layer.mask = { file: rel, enabled: true, linked: true };
+      // a masked group is the v3 addition — same loud-bump rule as setMask
+      if (layer.isGroup === true && m.version < 3) m.version = 3;
       break;
     }
     case 'cleanMatte': {
