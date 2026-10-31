@@ -21,9 +21,10 @@ done, in order.
 | T02 | transparent variant 透明底图 | **DONE** ✅ | 5 PASS / 2 attributed SKIP (shared matte; alpha instrument) — T02-transparent/runs/ |
 | T03 | shadow & reflection 投影/倒影合成 | **DONE** ✅ (projection half; reflection variant folded into F8 follow-up) | 5 PASS / 2 attributed SKIP — T03-shadow/runs/; F8 acceptance designed + landed as accept/shadow.mjs |
 | T04 | benefit frames 主图 2–4 卖点图 | **DONE** ✅ | 5/5 PASS — T04-benefit-frames/runs/; F9 answered: CJK type NOT gating; F10 raised (fringe glows on dark bg) |
-| T05 | detail long-page 详情页长图 | **IN PROGRESS** 进行中 | — |
-| T06 | batch normalize 批量规格化 | pending | — |
-| T07 | ad variants 推广图变体 | pending | — |
+| T05 | detail long-page 详情页长图 | **DONE** ✅ | 5/5 PASS — T05-detail-longpage/runs/; sidecar-spec pattern (generator declares, instrument verifies) |
+| T06 | batch normalize 批量规格化 | **DONE** ✅ | batch 5/5 with independent re-verification — T06-batch/batch-report.json |
+| T07 | ad variants 推广图变体 | **DONE** ✅ | 15/15 PASS (5 materials × 3 variants, subject-hash consistency) — T07-ad-variants/runs/ |
+| — | **方向任务队列 T01–T07 全部完成** | ✅ | 待人工确认成品;HARD 素材回炉等 F3/F5/F7 |
 
 ## Fix queue 待修队列 (recorded, deferred; fix AFTER the queue or when blocking)
 
@@ -39,7 +40,8 @@ done, in order.
 | F8 | shadow/reflection naturalness acceptance instrument (needed before T03 opens) | map open items | acceptance design |
 | F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
 | F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
-| F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
+| F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04/T05/T07 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
+| F12 | 方向人工确认门 — 全部成品已入库,待所有者逐一目检(通过/不通过以人工确认为准) | direction closure | human gate |
 
 ## Material tier notes (stable, from T01) 素材档位结论
 
