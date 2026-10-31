@@ -35,6 +35,8 @@ const [HR, HG, HB] = (arg("hue", "0,0,0") || "0,0,0").split(",").map(Number);
 const TOL = Number(arg("tol", 60));
 const DIL = Number(arg("dilate", 2));
 const CLOSE = Number(arg("close", 0));
+const KEEP_LARGEST = process.argv.includes("--keep-largest");
+const FLATTEN = process.argv.includes("--flatten");
 
 const manifest = JSON.parse(readFileSync(join(proj, "manifest.json"), "utf8"));
 const subj = manifest.layers.find((l) => l.id === layer);
@@ -44,6 +46,12 @@ const tf = subj.transform;
 const render = await loadImage(readFileSync(renderPath));
 const W = render.width, H = render.height;
 const rc = createCanvas(W, H); const rx = rc.getContext("2d");
+if (FLATTEN) {
+  // transparent deliverables: residual-bg detection needs an opaque proxy —
+  // flatten the alpha render over white first (alpha-0 px would otherwise
+  // carry undefined RGB)
+  rx.fillStyle = "#ffffff"; rx.fillRect(0, 0, W, H);
+}
 rx.drawImage(render, 0, 0);
 const D = rx.getImageData(0, 0, W, H).data;
 
@@ -125,6 +133,32 @@ if (CLOSE > 0) {
   };
   const bridged = ero(dil(dil(bin)));
   for (let j = 0; j < LW * LH; j++) { const v = bridged[j] ? 255 : 0; mOut.data[j * 4] = v; mOut.data[j * 4 + 1] = v; mOut.data[j * 4 + 2] = v; mOut.data[j * 4 + 3] = 255; }
+}
+// --keep-largest: everything disconnected from the main mask component is
+// debris the closing re-added over hole slivers — invisible on the white
+// deliverable, floating garbage on the transparent one (T02 run #1)
+if (KEEP_LARGEST) {
+  const bin = new Uint8Array(LW * LH);
+  for (let j = 0; j < LW * LH; j++) bin[j] = mOut.data[j * 4] > 128 ? 1 : 0;
+  const label = new Int32Array(LW * LH);
+  const st = new Int32Array(LW * LH);
+  let bestN = 0, bestId = 0, next = 0;
+  for (let s0 = 0; s0 < LW * LH; s0++) {
+    if (!bin[s0] || label[s0]) continue;
+    next++; let top = 0, n = 0;
+    st[top++] = s0; label[s0] = next;
+    while (top > 0) {
+      const p = st[--top]; n++;
+      const py = (p / LW) | 0, px = p - py * LW;
+      for (let ny = Math.max(0, py - 1); ny <= Math.min(LH - 1, py + 1); ny++)
+        for (let nx = Math.max(0, px - 1); nx <= Math.min(LW - 1, px + 1); nx++) {
+          const q = ny * LW + nx;
+          if (bin[q] && !label[q]) { label[q] = next; st[top++] = q; }
+        }
+    }
+    if (n > bestN) { bestN = n; bestId = next; }
+  }
+  for (let j = 0; j < LW * LH; j++) { const v = label[j] === bestId ? 255 : 0; mOut.data[j * 4] = v; mOut.data[j * 4 + 1] = v; mOut.data[j * 4 + 2] = v; mOut.data[j * 4 + 3] = 255; }
 }
 mx.putImageData(mOut, 0, 0);
 

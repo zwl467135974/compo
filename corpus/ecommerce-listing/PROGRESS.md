@@ -1,0 +1,49 @@
+# PROGRESS — ecommerce-listing direction 进度与队列
+
+Working rules agreed with the project owner (2026-10-31):
+**one task at a time, to completion** — the task queue below runs strictly
+serially; a task closes only when its card + acceptance + full material
+runs + records are done, then the next opens. Defects found along the way
+are RECORDED into the fix queue, not fixed mid-task (unless they block the
+current task entirely). Nothing gets dropped: everything listed here gets
+done, in order.
+
+与所有者约定的推进纪律(2026-10-31):**一次一项,做完为止**——下方任务
+队列严格串行;一项任务在其卡 + 验收器 + 全素材执行 + 记录齐备后才收口,
+然后才开下一项。执行途中发现的问题一律记入待修队列,不在任务中途修
+(除非完全阻塞当前任务)。列出的每一项都会逐个完成,没有例外。
+
+## Task queue 任务队列 (serial 串行)
+
+| # | task 任务 | status 状态 | runs 执行 |
+|---|---|---|---|
+| T01 | cutout → white 抠图换白底 | **DONE** ✅ | 7/7 materials, 4 PASS / 3 attributed FAIL — runs/2026-10-31-* |
+| T02 | transparent variant 透明底图 | **DONE** ✅ | 5 PASS / 2 attributed SKIP (shared matte; alpha instrument) — T02-transparent/runs/ |
+| T03 | shadow & reflection 投影/倒影合成 | **IN PROGRESS** 进行中 | needs F8 (naturalness acceptance) designed first |
+| T04 | benefit frames 主图 2–4 卖点图 | pending | — |
+| T05 | detail long-page 详情页长图 | pending | — |
+| T06 | batch normalize 批量规格化 | pending | — |
+| T07 | ad variants 推广图变体 | pending | — |
+
+## Fix queue 待修队列 (recorded, deferred; fix AFTER the queue or when blocking)
+
+| # | item 项 | source 来源 | kind |
+|---|---|---|---|
+| F1 | ~~RGB JPEG export~~ | T01 run#1 | **FIXED** ✅ render -o out.jpg |
+| F2 | ~~native-size mask painting~~ | T01 run#1 | **FIXED** ✅ linked-transform mapping |
+| F3 | promptable matting (box/point hint) — u2net chose pavement over the shoe in a cluttered scene | T01 run#6a | capability |
+| F4 | magic-wand / color-key op (UI-only today; the agent had to bring its own tool) | T01 run#2 | agent surface |
+| F5 | birefnet_lite tier not bundled (hair/translucency/low-contrast) | T01 run#2 | model tier |
+| F6 | product/props semantic step — the flow needs the product stated per task card + prop-erase passes | T01 run#5 | flow/skill |
+| F7 | material reshoots: watch (low contrast) + urban (clutter) — or human path work | T01 runs#2/#6a | materials |
+| F8 | shadow/reflection naturalness acceptance instrument (needed before T03 opens) | map open items | acceptance design |
+| F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
+| F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
+
+## Material tier notes (stable, from T01) 素材档位结论
+
+- T1 usable: headphones-yellow, perfume-pink, sneaker-red
+- T2 usable: sneaker-soft (props caveat → F6)
+- HARD (agent flow blocked): watch-gray (low contrast), sneaker-urban
+  (clutter) — carried as attributed skips until F3/F5/F7 land
+- T3 usable: display-multi-object (product set, --multi-ok)

@@ -27,6 +27,15 @@ cp "$REPO/corpus/ecommerce-listing/materials/raw/$STEM.jpg" "$R/input/"
 cd "$R"
 node "$TSX" "$CLI" new . --width 800 --height 800 >/dev/null
 
+# TARGET=white (default, T01 白底图) | transparent (T02 透明底图: no white base, PNG out)
+TARGET=${TARGET:-white}
+if [ "$TARGET" = "transparent" ]; then
+cat > ops-1.json <<EOF
+[
+  { "op": "addLayer", "layer": { "id": "subject", "kind": "image", "transform": { "x": 0, "y": 0, "width": $RW, "height": $RH } }, "imageSource": "input/$STEM.jpg" }
+]
+EOF
+else
 cat > ops-1.json <<EOF
 [
   { "op": "importImage", "as": "white-base", "fill": { "width": 800, "height": 800, "background": "#ffffff" } },
@@ -34,6 +43,7 @@ cat > ops-1.json <<EOF
   { "op": "addLayer", "layer": { "id": "subject", "kind": "image", "transform": { "x": 0, "y": 0, "width": $RW, "height": $RH } }, "imageSource": "input/$STEM.jpg" }
 ]
 EOF
+fi
 node "$TSX" "$CLI" apply . ops-1.json >/dev/null
 # matte: ML cut-subject by default; COLORKEY=1 for uniform backgrounds where
 # ML matting fails (low-contrast subject) — see tools/color-key-mask.mjs
@@ -74,10 +84,11 @@ node "$TSX" "$CLI" apply . ops-fit.json >/dev/null
 node "$TSX" "$CLI" render . -o pass1.png >/dev/null
 
 # render-feedback hole cleanup (pass 2); guard against bg≈subject color
-CLEAN=$(node "$T/mask-clean-render.mjs" . pass1.png --hue "$HR,$HG,$HB" --tol "$TOL" --dilate 1 --close 3)
+FLATTEN=""
+[ "${TARGET:-white}" = "transparent" ] && FLATTEN="--flatten"
+CLEAN=$(node "$T/mask-clean-render.mjs" . pass1.png --hue "$HR,$HG,$HB" --tol "$TOL" --dilate 1 --close 3 $FLATTEN ${CLEANUP_EXTRA:-})
 echo "cleanup: $CLEAN"
 RESIDUAL=$(echo "$CLEAN" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).residualPx)')
-SKIP=$(echo "$CLEAN" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).erasedMaskPx)')
 if [ "$RESIDUAL" -gt 240000 ]; then
   echo "CLEANUP SKIPPED: residual $RESIDUAL > 240000 — background ≈ subject color"
 else
@@ -89,11 +100,17 @@ EOF
   node "$TSX" "$CLI" apply . ops-4.json >/dev/null
 fi
 
-# RGB JPEG straight from the CLI (corpus defect #1 fixed 2026-10-31):
-# alpha flattens over white inside the render path, quality via --quality
-node "$TSX" "$CLI" render . -o deliverable.jpg --quality 95 >/dev/null
 cd "$REPO"
 MULTI_FLAG=""
 [ "${MULTIOK:-0}" = "1" ] && MULTI_FLAG="--multi-ok"
-node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" $MULTI_FLAG > "$R/verdict.json" || true
+if [ "${TARGET:-white}" = "transparent" ]; then
+  # T02 透明底图: PNG with alpha straight from the render path
+  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.png" >/dev/null
+  node corpus/ecommerce-listing/accept/transparent.mjs "$R/deliverable.png" $MULTI_FLAG > "$R/verdict.json" || true
+else
+  # RGB JPEG straight from the CLI (corpus defect #1 fixed 2026-10-31):
+  # alpha flattens over white inside the render path, quality via --quality
+  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.jpg" --quality 95 >/dev/null
+  node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" $MULTI_FLAG > "$R/verdict.json" || true
+fi
 node -e 'const v=require(process.env.WORK+"/"+process.argv[1]+"/verdict.json");console.log("VERDICT pass:",v.pass,"| parts:",v.components.parts,"| occ:",JSON.stringify(v.occupancy));(v.failures||[]).forEach(f=>console.log("  -",f))' "$STEM"

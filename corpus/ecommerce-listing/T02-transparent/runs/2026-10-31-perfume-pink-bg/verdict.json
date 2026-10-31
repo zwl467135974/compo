@@ -1,0 +1,32 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/perfume-pink-bg/deliverable.png",
+  "size": "800x800",
+  "bbox": {
+    "x": 119,
+    "y": 0,
+    "w": 563,
+    "h": 800,
+    "touch": {
+      "l": false,
+      "r": false,
+      "t": true,
+      "b": true
+    }
+  },
+  "occupancy": {
+    "w": 0.704,
+    "h": 1
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 283277,
+    "multiOk": false
+  },
+  "pass": true,
+  "failures": []
+}
