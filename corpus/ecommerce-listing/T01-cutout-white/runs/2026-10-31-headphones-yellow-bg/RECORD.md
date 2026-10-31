@@ -49,16 +49,19 @@ Residual bg-color px: 223,539 (v1) → 1,804 (final, 0.28% — edge blend only).
    re-import via setMask). Raw-space color-family morphology
    (`tools/mask-cleanup.mjs`) was tried first and REJECTED — it under-detects
    through lighting shifts and eats warm-lit subject pixels.
-2. **software-defect candidate #2 — doc-space mask painting refuses
-   non-canvas masks.** `strokePath target:mask` errors "mask raster is
-   1200×800 but the canvas is 800×800" — blocking op-native hole cleanup on
-   native-size layers, the normal state after cut-subject. The mask IS
-   linked (follows the layer transform), so the mapping is well-defined.
-   Workaround: setMask source re-import. → file to the agent-surface gap
-   list.
-3. **software-defect candidate #1 — no RGB JPEG export.** The 白底图 spec
-   requires JPG; the CLI only renders PNG (--cmyk-jpeg is CMYK-only). Every
-   run needs an out-of-band flatten+convert step. → file to the gap list.
+2. **software-defect #2 — doc-space mask painting refuses non-canvas
+   masks. FIXED 2026-10-31.** `strokePath target:mask` errored "mask raster
+   is 1200×800 but the canvas is 800×800" — blocking op-native hole cleanup
+   on native-size layers, the normal state after cut-subject. Fix: canvas-
+   sized masks keep doc-space painting; native-size (linked) masks map doc
+   strokes through the layer transform (mean scale, sub-0.1% rounding
+   tolerance); malformed points (array pairs instead of {x,y}) are refused
+   loudly instead of NaN-painting nothing. Regression tests in
+   test/stroke-op.test.ts.
+3. **software-defect #1 — no RGB JPEG export. FIXED 2026-10-31.** The 白底图
+   spec requires JPG; the CLI only rendered PNG. Fix: `render -o out.jpg`
+   (RGB JPEG, alpha over white, --quality), test/jpg-export.test.ts. The
+   out-of-band flatten+convert step is gone from the flow.
 
 Attribution loop notes (instrument): the components clause caught a REAL
 subject split when cleanup params severed the yoke connector (erode 1 +

@@ -124,6 +124,19 @@ export async function renderProjectPng(project: LoadedProject, depth: 8 | 16 = 8
   return await canvas.encode('png');
 }
 
+/** Renders and encodes as an RGB JPEG (the 白底图 listing-deliverable
+ *  format). JPEG has no alpha, so the composite flattens over white — the
+ *  Photoshop save-a-JPG habit — with --quality 1-100. */
+export async function renderProjectJpg(project: LoadedProject, quality = 90): Promise<Buffer> {
+  const src = await renderProjectCanvas(project);
+  const flat = createCanvas(src.width, src.height);
+  const fx = flat.getContext('2d');
+  fx.fillStyle = '#ffffff';
+  fx.fillRect(0, 0, src.width, src.height);
+  fx.drawImage(src, 0, 0);
+  return Buffer.from(await flat.encode('jpeg', quality));
+}
+
 /** Renders and encodes as linear-light half-float EXR (HDR preserved). */
 export async function renderProjectExr(project: LoadedProject): Promise<Buffer> {
   const plane = await renderProjectDeep(project);

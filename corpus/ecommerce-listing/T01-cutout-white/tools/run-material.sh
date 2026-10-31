@@ -89,16 +89,9 @@ EOF
   node "$TSX" "$CLI" apply . ops-4.json >/dev/null
 fi
 
-node "$TSX" "$CLI" render . -o deliverable.png >/dev/null
+# RGB JPEG straight from the CLI (corpus defect #1 fixed 2026-10-31):
+# alpha flattens over white inside the render path, quality via --quality
+node "$TSX" "$CLI" render . -o deliverable.jpg --quality 95 >/dev/null
 cd "$REPO"
-R="$R" node --input-type=module -e '
-import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { writeFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-const img = await loadImage(readFileSync(join(process.env.R, "deliverable.png")));
-const c = createCanvas(img.width, img.height); const x = c.getContext("2d");
-x.fillStyle = "#ffffff"; x.fillRect(0,0,img.width,img.height); x.drawImage(img,0,0);
-writeFileSync(join(process.env.R, "deliverable.jpg"), c.toBuffer("image/jpeg", 95));
-'
 node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" > "$R/verdict.json" || true
 node -e 'const v=require(process.env.WORK+"/"+process.argv[1]+"/verdict.json");console.log("VERDICT pass:",v.pass,"| parts:",v.components.parts,"| occ:",JSON.stringify(v.occupancy));(v.failures||[]).forEach(f=>console.log("  -",f))' "$STEM"

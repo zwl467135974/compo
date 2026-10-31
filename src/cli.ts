@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif, renderProjectJpg } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
@@ -39,7 +39,8 @@ function usage(): never {
                                              --exr = linear half-float EXR, --hdr = Radiance HDR,
                                              --cmyk = flattened CMYK TIFF through the output profile,
                                              --cmyk-jpeg / --pdf-cmyk = the same inks as an Adobe
-                                             CMYK JPEG / a print PDF; -o out.pdf = RGB PDF)
+                                             CMYK JPEG / a print PDF; -o out.pdf = RGB PDF;
+                                             -o out.jpg = RGB JPEG, alpha over white, --quality)
   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject] [--deep] [--cmyk [profile]]
                                              exact pixels / region stats of the render
                                              (--subject: bbox, feet anchor, core height, color;
@@ -122,11 +123,12 @@ try {
       }
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
         : out.toLowerCase().endsWith('.gif') ? await renderProjectGif(p)
+        : out.toLowerCase().match(/\.jpe?g$/) ? await renderProjectJpg(p, quality)
         : asExr ? await renderProjectExr(p)
         : asHdr ? await renderProjectHdr(p)
         : await renderProjectPng(p, deep16 ? 16 : 8);
       writeFileSync(out, bytes);
-      console.log(`${out} (${bytes.byteLength} bytes)`);
+      console.log(`${out} (${bytes.byteLength} bytes${out.toLowerCase().match(/\.jpe?g$/) ? `, quality ${quality}` : ''})`);
       break;
     }
     case 'export-psd': {

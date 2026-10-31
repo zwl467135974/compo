@@ -7,7 +7,7 @@
  * routed at the layer's mask raster (doc-space, brush/eraser only).
  * Run: npx tsx test/stroke-op.test.ts
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas } from '@napi-rs/canvas';
@@ -357,6 +357,53 @@ await test('guards: locked layer and anisotropic transform are refused atomicall
     threw = String(e).includes('anisotropic');
   }
   assert(threw, 'anisotropic refused');
+});
+
+await test('target:"mask" on a native-size mask maps doc strokes through the layer transform', async () => {
+  // source 128×128, canvas 64×64, transform shifts by (−32,−32): doc(32,32)
+  // is mask px (64,64) — the linked mask stretches with the layer, so the
+  // stroke maps like a pixel stroke (corpus run #1: cut-subject produces
+  // source-sized masks; hole cleanup paints them in place)
+  const proj = makeProject('nmask', 'white');
+  const big = createCanvas(128, 128);
+  const bc = big.getContext('2d');
+  bc.fillStyle = '#000000'; bc.fillRect(0, 0, 128, 128);
+  writeFileSync(join(TMP, 'nmask-big.png'), big.toBuffer('image/png'));
+  await applyOps(proj, [{
+    op: 'addLayer',
+    layer: { id: 'l', kind: 'image', transform: { x: -32, y: -32, width: 128, height: 128 } },
+    imageSource: join(TMP, 'nmask-big.png'),
+  }]);
+  // the addLayer import created no mask — write one at source size
+  const mask = createCanvas(128, 128);
+  const mc = mask.getContext('2d');
+  mc.fillStyle = '#ffffff'; mc.fillRect(0, 0, 128, 128);
+  writeFileSync(join(proj, 'images', 'l.mask.png'), mask.toBuffer('image/png'));
+  await applyOps(proj, [{ op: 'setMask', id: 'l', file: 'images/l.mask.png' }]);
+  await applyOps(proj, [{ op: 'strokePath', id: 'l', tool: 'brush', target: 'mask', points: [{ x: 32, y: 32 }], size: 8, color: [0, 0, 0], hardness: 1 }]);
+  const { loadImage } = await import('@napi-rs/canvas');
+  const m = await loadImage(readFileSync(join(proj, 'images', 'l.mask.png')));
+  const mc2 = createCanvas(m.width, m.height);
+  const mx = mc2.getContext('2d');
+  mx.drawImage(m, 0, 0);
+  const md = mx.getImageData(0, 0, m.width, m.height).data;
+  const at = (x: number, y: number): number => md[(y * m.width + x) * 4];
+  assert(at(64, 64) < 250, `mapped center (64,64) dark, got ${at(64, 64)}`);
+  assert(at(80, 64) === 255, `outside the stamp (80,64) untouched, got ${at(80, 64)}`);
+});
+
+await test('malformed points (array pairs, not {x,y}) are refused loudly, not NaN-silently', async () => {
+  const proj = makeProject('badpts', 'white');
+  await addLayer(proj, 'badpts');
+  let threw = false;
+  try {
+    await applyOps(proj, [{ op: 'strokePath', id: 'l', tool: 'brush', points: [[8, 8]] as never }]);
+  } catch (e) {
+    threw = String(e).includes('non-finite');
+  }
+  assert(threw, 'array-points refused with the shape hint');
+  const p = await probeProject(proj, { points: [{ x: 8, y: 8 }] });
+  assert(p.points[0].r === 255, 'refusal changed nothing');
 });
 
 rmSync(TMP, { recursive: true, force: true });

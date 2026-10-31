@@ -29,10 +29,13 @@ FAIL (watch — band ≡ bg color, re-tiered HARD). The loop produced: 1 skill
 tool crystallized (`tools/mask-clean-render.mjs` render-feedback hole
 cleanup + `tools/color-key-mask.mjs` uniform-bg alternative + driver
 `tools/run-material.sh`), 2 instrument clauses (bg-clue #8; bg floor
-248→245), 4 software/agent-surface gap candidates (RGB-JPEG export,
-doc-space mask painting on native-size masks, magic-wand op, birefnet_lite
-tier). First full campaign loop closed: run → verify → attribute → fix →
-re-verify. 首个完整战役闭环已跑通。
+248→245), 4 software/agent-surface gap candidates — **2 fixed same day** by
+the attribution loop: RGB-JPEG export landed (`render -o out.jpg`, alpha
+over white, quality flag; test/jpg-export.test.ts) and native-size mask
+painting (strokePath target:mask maps through the linked layer transform,
+sub-0.1% rounding-tolerant; malformed points now refused loudly instead of
+NaN-silently). Remaining gaps: magic-wand op, birefnet_lite tier.
+首个完整战役闭环已跑通,闭环产出的缺陷在同日修复。
 
 ## Platform spec digest 平台规范摘要(2026-10 查证)
 

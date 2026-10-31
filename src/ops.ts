@@ -115,10 +115,11 @@ export type Op =
        *  offset is source − points[0] and stays aligned along the path */
       source?: { x: number; y: number };
       /** target: which raster the stroke lands on: the layer's pixels
-       *  (default) or its mask — mask strokes stay doc-space (scale 1, no
-       *  transform mapping) and accept brush/eraser only, exactly like the
-       *  editor's mask painting; a missing mask is created full-white on
-       *  first stroke */
+       *  (default) or its mask — a canvas-sized mask paints doc-space
+       *  (scale 1), a native-size mask is linked and maps through the layer
+       *  transform like pixel strokes do; both accept brush/eraser only,
+       *  exactly like the editor's mask painting; a missing mask is created
+       *  full-white on first stroke */
       target?: 'pixels' | 'mask';
       /** doc-space clip rect {x, y, w, h} — the stroke only lands inside
        *  (the interactive brush's selection rule; remapped through the same
@@ -804,6 +805,11 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         polys = [op.points];
       }
       if (!polys.length || polys.some((q) => q.length < 1)) throw new Error('strokePath: empty polyline');
+      // a malformed point silently paints NaN-nothing (the stroke integrates
+      // density, touched stays empty) — refuse loudly instead
+      const bad = polys.findIndex((q) => q.some((p) => !Number.isFinite(p?.x) || !Number.isFinite(p?.y)));
+      if (bad >= 0)
+        throw new Error(`strokePath: points[${bad}] has a non-finite coordinate — points is Array<{x, y}> (objects, not [x, y] pairs), and the values must be numbers`);
       if (target === 'mask' && op.tool !== 'brush' && op.tool !== 'eraser')
         throw new Error('strokePath: target "mask" accepts brush/eraser only — the editor routes the same two');
       if (op.tool === 'clone' && (!op.source || !Number.isFinite(op.source.x) || !Number.isFinite(op.source.y)))
@@ -856,11 +862,15 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const nh = img.height;
       // doc→local mapping — pixels only: the editor's paint-target rule
       // (uniform scale + flips); anisotropic layers are refused rather than
-      // painted skewed. Mask strokes stay doc-space (scale 1, no transform):
-      // masks stretch with the layer, so the raster is painted 1:1.
+      // painted skewed. A canvas-sized mask paints doc-space (the raster IS
+      // the canvas); a native-size mask is LINKED — it stretches with the
+      // layer — so doc strokes map through the layer transform exactly like
+      // pixel strokes (run #1 corpus attribution: cut-subject produces
+      // source-sized masks, and hole cleanup paints them in place).
       const t = layer.transform;
       let sx = 1;
       let sy = 1;
+      const maskDocSpace = target === 'mask' && nw === m.canvas.width && nh === m.canvas.height;
       const toLocal = (p: { x: number; y: number }): { x: number; y: number } => {
         let lx = (p.x - (t?.x ?? 0)) / sx;
         let ly = (p.y - (t?.y ?? 0)) / sy;
@@ -872,16 +882,24 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       let localSize = size;
       let localSource: { x: number; y: number } | null = null;
       let firstLocal: { x: number; y: number };
-      if (target === 'mask') {
-        if (nw !== m.canvas.width || nh !== m.canvas.height)
-          throw new Error(`strokePath: mask raster is ${nw}×${nh} but the canvas is ${m.canvas.width}×${m.canvas.height} — re-create it at canvas size first (setMask fill)`);
-        selLocal = selDoc; // mask strokes are doc-space; the raster IS canvas-size
+      if (target === 'mask' && maskDocSpace) {
+        selLocal = selDoc; // doc-space; the raster IS canvas-size
         firstLocal = polys[0][0];
       } else {
         if (t?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
         sx = (t?.width ?? nw) / nw;
         sy = (t?.height ?? nh) / nh;
-        if (Math.abs(sx - sy) > 1e-6) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+        if (target === 'mask') {
+          // agent fit transforms round width/height independently — sub-0.1%
+          // anisotropy is rounding, not intent (1690/1200 vs 1127/800): paint
+          // with the mean scale; beyond that, refused like the editor's rule
+          if (Math.abs(sx / sy - 1) > 1e-3)
+            throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+          const s = (sx + sy) / 2;
+          sx = s; sy = s;
+        } else if (Math.abs(sx - sy) > 1e-6) {
+          throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+        }
         localSize = size / sx;
         if (op.source) localSource = toLocal(op.source);
         firstLocal = toLocal(polys[0][0]);
@@ -901,7 +919,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         }
       }
       for (const poly of polys) {
-        const local = target === 'mask' ? poly : poly.map(toLocal);
+        const local = maskDocSpace ? poly : poly.map(toLocal);
         if (op.tool === 'brush' || op.tool === 'eraser') {
           const { RasterStore } = await import('./paint/tiles.js');
           const store = new RasterStore(nw, nh);

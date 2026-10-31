@@ -72,11 +72,10 @@ product front-facing; apparel shows no mannequin/hanger; not over-edited
    is the ruler (mind the cut-subject traps: edge-touch clipping, grey
    fringe → feather)
 6. pure-white base below the subject layer
-7. `compo render <run> -o deliverable.png` → JPEG 800×800
-   **⚠ known open item:** the CLI has no RGB JPEG export yet (only
-   `--cmyk-jpeg`). First run confirms; if missing → **corpus defect #1**:
-   either land RGB JPG in the render path, or record the conversion step
-   as part of the skill. Attribution decides, the record files it.
+7. `compo render <run> -o deliverable.jpg` — RGB JPEG direct from the CLI
+   (alpha flattens over white, `--quality` carries; shipped 2026-10-31 —
+   **corpus defect #1 fixed** by the run-#1 attribution. The old
+   flatten+convert out-of-band step is gone.)
 8. `node ../../accept/white-bg.mjs <run>/deliverable.jpg > verdict.json`
 9. write `runs/<date>-<material>.md` from
    [runs/RECORD-template.md](runs/RECORD-template.md)
