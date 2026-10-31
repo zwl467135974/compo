@@ -51,7 +51,7 @@ without a target.
 | F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
 | F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
 | F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04/T05/T07 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
-| F12 | 方向人工确认门 — 全部成品已入库,待所有者逐一目检(通过/不通过以人工确认为准) | direction closure | human gate |
+| F12 | 方向人工确认门 — **二轮已就绪**:rembg vs 豆包头对头完成(豆包胜出:watch/urban 主体完整度碾压;rembg 全素材零彩边+全羽化);豆包定为最终对照锚点;15 张对照面板(OURS|DOUBAO)生成于 materials/reference/gate2/ — **待所有者目检二轮**(对比式评审,不再盲审) | direction closure | human gate |
 
 ## Material tier notes (stable, from T01) 素材档位结论
 

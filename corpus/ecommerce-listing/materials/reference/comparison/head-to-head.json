@@ -1,0 +1,135 @@
+[
+  {
+    "material": "headphones-yellow-bg",
+    "rembg": {
+      "boundary": 2849,
+      "midAlpha": 2849,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 422361,
+      "fringeRatio": 0
+    },
+    "doubao": {
+      "boundary": 4191,
+      "midAlpha": 4191,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 203425,
+      "fringeRatio": 0
+    }
+  },
+  {
+    "material": "perfume-pink-bg",
+    "rembg": {
+      "boundary": 2360,
+      "midAlpha": 2360,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 288835,
+      "fringeRatio": 0
+    },
+    "doubao": {
+      "boundary": 2363,
+      "midAlpha": 2363,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 277739,
+      "fringeRatio": 0
+    }
+  },
+  {
+    "material": "sneaker-red-bg",
+    "rembg": {
+      "boundary": 2114,
+      "midAlpha": 2114,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 298914,
+      "fringeRatio": "n/a (undecidable)"
+    },
+    "doubao": {
+      "boundary": 2078,
+      "midAlpha": 2078,
+      "fringe": 62,
+      "parts": 1,
+      "largest": 290507,
+      "fringeRatio": "n/a (undecidable)"
+    }
+  },
+  {
+    "material": "sneaker-soft-bg",
+    "rembg": {
+      "boundary": 2600,
+      "midAlpha": 2600,
+      "fringe": 0,
+      "parts": 3,
+      "largest": 183747,
+      "fringeRatio": "n/a (undecidable)"
+    },
+    "doubao": {
+      "boundary": 2492,
+      "midAlpha": 2492,
+      "fringe": 0,
+      "parts": 2,
+      "largest": 172326,
+      "fringeRatio": "n/a (undecidable)"
+    }
+  },
+  {
+    "material": "display-multi-object",
+    "rembg": {
+      "boundary": 2342,
+      "midAlpha": 2342,
+      "fringe": 0,
+      "parts": 1,
+      "largest": 257971,
+      "fringeRatio": "n/a (undecidable)"
+    },
+    "doubao": {
+      "boundary": 2347,
+      "midAlpha": 2347,
+      "fringe": 1910,
+      "parts": 1,
+      "largest": 251505,
+      "fringeRatio": "n/a (undecidable)"
+    }
+  },
+  {
+    "material": "watch-gray-bg",
+    "rembg": {
+      "boundary": 2139,
+      "midAlpha": 2139,
+      "fringe": 0,
+      "parts": 3,
+      "largest": 82588,
+      "fringeRatio": 0
+    },
+    "doubao": {
+      "boundary": 2658,
+      "midAlpha": 2566,
+      "fringe": 2178,
+      "parts": 2,
+      "largest": 56496,
+      "fringeRatio": 0.819
+    }
+  },
+  {
+    "material": "sneaker-urban-bg",
+    "rembg": {
+      "boundary": 4612,
+      "midAlpha": 4612,
+      "fringe": 2,
+      "parts": 32,
+      "largest": 85707,
+      "fringeRatio": "n/a (undecidable)"
+    },
+    "doubao": {
+      "boundary": 2497,
+      "midAlpha": 734,
+      "fringe": 340,
+      "parts": 1,
+      "largest": 435400,
+      "fringeRatio": "n/a (undecidable)"
+    }
+  }
+]
