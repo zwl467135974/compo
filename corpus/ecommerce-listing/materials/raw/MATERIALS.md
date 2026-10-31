@@ -13,9 +13,9 @@ enters this index BEFORE it enters any task card.
 | headphones-yellow-bg.jpg | 1200×800 | T1(带封闭孔洞,已过) | unsplash | 543341f8…de594c41 |
 | sneaker-red-bg.jpg | 1200×800 | T1(红底红鞋,已过 — bg-clue 判定靠 tol 40 色差) | unsplash | 30fda6e4…7cec5ec4 |
 | perfume-pink-bg.jpg | 1200×900 | T1(已过,对照案例) | unsplash | 364e2ff1…597a983 |
-| sneaker-soft-bg.jpg | 1200×1500 | T2 | unsplash | 6e4a13e5…2e006a42 |
-| sneaker-urban-bg.jpg | 1200×1500 | T3 | pexels | ff8e3d94…8b8dbe2a |
-| display-multi-object.jpg | 1200×1800 | T3 | pexels | a990c2d2…b2bee6 |
+| sneaker-soft-bg.jpg | 1200×1500 | T2(已过;道具桃子触发 product/props 决策) | unsplash | 6e4a13e5…2e006a42 |
+| sneaker-urban-bg.jpg | 1200×1500 | T3(**HARD**; run #6a: u2net 选中路缘石 — 杂乱场景主体歧义,需可提示抠图) | pexels | ff8e3d94…8b8dbe2a |
+| display-multi-object.jpg | 1200×1800 | T3(已过 — 多物体产品组,bg-clue 豁免改判) | pexels | a990c2d2…b2bee6 |
 
 完整 sha256(排序同上 / full hashes, same order):
 

@@ -24,28 +24,33 @@ deliverable (淘宝/天猫 白底图).
 |---|---|---|
 | 1 | format + size | JPEG, exactly 800×800 |
 | 2 | edge-touch 贴边 | bbox touches L&R **or** T&B within 2px |
-| 3 | occupancy 占比 | bbox ≥ 70% in **both** dimensions |
+| 3 | occupancy 占比 | the non-touched axis ≥ 50% (anti-speck); the touched axis is full by clause 2 — the official spec fills the LONG axis for non-square products (run #5: a wide shoe cannot reach 70% height) |
 | 4 | background purity 背景纯白 | outside bbox(+4px): every channel ≥ 245 (JPEG-honest; was 248 — run #4 attribution: a single 246px of JPEG ringing tripped it; real ghosts sit 200–240) |
 | 5 | edge ring 边缘 | 4px band around bbox: ≥ 240 |
 | 6 | background removed | content must not touch all 4 edges |
 | 7 | single component 单连通体 | disconnected part ≥1280px = shadow/debris → fail; product sets pass `--multi-ok` (union bbox still obeys 2–3) |
-| 8 | bg-clue 背景指纹 | `--bg r,g,b --bg-tol N --bg-max 2%`: ≤2% of canvas within the material's bg color — catches raw photos whose bg travels INSIDE the content bbox (clauses 2–4 are blind to it; run #2 false pass). Undecidable when the subject legitimately wears the bg color → matte provenance + visual review decide |
+| 8 | bg-clue 背景指纹 | `--bg r,g,b --bg-tol N --bg-max 2%`: ≤2% of canvas within the material's bg color, near-white (≥248) excluded — catches raw photos whose bg travels INSIDE the content bbox (run #2 false pass). Undecidable when the product wears the bg's color family (watch band ≡ gray; display set: cream products ≡ warm surface, run #6) → pass `--bg-max 1`, matte provenance + visual review decide |
 
 Instrument calibration provenance: [../accept/CALIBRATION.md](../accept/CALIBRATION.md)
 (6 fixtures, 2026-10-31; lesson: dark disconnected shadows read as content —
 clause 7 exists for them; attached shadows stay with the human clauses).
 Clause 8 added after run #2's false pass; clause 4 retuned after run #4.
 
-## T1 ladder results (2026-10-31) T1 阶梯战报
+## Ladder results (2026-10-31, full 7) 素材阶梯战报
 
-| material | verdict | attribution |
-|---|---|---|
-| headphones-yellow-bg | PASS | 1 skill defect fixed (hole cleanup → tools/mask-clean-render.mjs); 2 software-defect candidates filed |
-| watch-gray-bg | FAIL (attributed) | ML fails on low contrast; band ≡ bg color; material re-tiered T1→HARD (pen-tool territory); 2 gap-list candidates + instrument clause 8 |
-| perfume-pink-bg | PASS | control case — driver lands first try |
-| sneaker-red-bg | PASS | 1px JPEG noise → instrument tuning (248→245); perforation cleanup validated |
+| material | tier | verdict | attribution |
+|---|---|---|---|
+| headphones-yellow-bg | T1 | PASS | hole-cleanup skill tool born; 2 software defects fixed same day |
+| watch-gray-bg | T1→HARD | FAIL (attributed) | ML speck on low contrast; band ≡ bg; pen-tool territory |
+| perfume-pink-bg | T1 | PASS | control case — driver lands first try |
+| sneaker-red-bg | T1 | PASS | 1px JPEG noise → floor 248→245; perforation cleanup validated |
+| sneaker-soft-bg | T2 | PASS (instrument) / FAIL (human: props shipped) | 2 instrument fixes (bg-clue white exclusion; occupancy anti-speck floor); product/props decision added to flow |
+| sneaker-urban-bg | T3 | FAIL (attributed) | u2net chose PAVEMENT — wrong subject in a cluttered scene; gap: promptable matting |
+| display-multi-object | T3 | PASS (bg-clue exemption) | multi-object set shape works; color-identity undecidability exercised |
 
-Runs: [runs/](runs/) — each with deliverable.jpg + verdict.json + RECORD.md.
+Score: 4 PASS / 3 attributed FAIL across the full ladder — every failure
+carries a named cause, a fix, or a filed gap. Runs: [runs/](runs/) — each
+with deliverable.jpg + verdict.json + RECORD.md.
 
 Tolerances (248/240) exist because JPEG is lossy — pure 255 is unreachable.
 If a real run trips them wrongly, that is an **attribution event**: tune the

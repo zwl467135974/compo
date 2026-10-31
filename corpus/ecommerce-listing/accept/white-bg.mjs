@@ -44,7 +44,10 @@ const opt = (name, dflt) => {
 };
 
 const SIZE = opt("size", 800);
-const OCC = opt("occ", 0.7);
+// clause 3: the official spec fills the LONG axis for non-square products —
+// the touched axis is enforced by clause 2, so this floor is anti-speck only
+// (run #5: a wide shoe physically cannot reach 70% in both dimensions)
+const OCC = opt("occ", 0.5);
 const TOUCH = opt("touch-tol", 2);
 const BG_MIN = opt("bg-min", 245); // JPEG-honest floor; real ghosts sit 200-240
                                    // (run #4: a single 246px tripped 248 — tuned
@@ -104,8 +107,12 @@ const touchT = minY <= TOUCH, touchB = H - 1 - maxY <= TOUCH;
 if (maxX >= 0) {
   if (!((touchL && touchR) || (touchT && touchB)))
     checks.push(`edge-touch: bbox [${minX},${minY} ${bw}x${bh}] must touch L&R or T&B within ${TOUCH}px (official: 上下贴边或左右贴边)`);
-  if (bw < OCC * W || bh < OCC * H)
-    checks.push(`occupancy: bbox ${bw}x${bh} = ${(bw / W).toFixed(2)}x${(bh / H).toFixed(2)}, want both >= ${OCC}`);
+  // occupancy floor on the NON-touched axis (the touched one is full by
+  // clause 2); a wide product fills L&R and legitimately sits lower in height
+  const otherMin = (touchL && touchR) ? bh / H : (touchT && touchB) ? bw / W : Math.min(bw / W, bh / H);
+  if (otherMin < OCC)
+    checks.push(`occupancy: bbox ${bw}x${bh} = ${(bw / W).toFixed(2)}x${(bh / H).toFixed(2)}, the non-touched axis must be >= ${OCC} (anti-speck)`);
+
   if (touchL && touchR && touchT && touchB)
     checks.push("background: content touches all 4 edges — background not removed?");
 }
@@ -174,11 +181,14 @@ if (maxX >= 0) {
     checks.push(`components: ${partCount} parts >= ${MIN_PART}px (largest ${largestPart}) — disconnected shadow/debris? cut it or pass --multi-ok for product sets`);
 }
 
-// clause 8: material bg-color fingerprint
+// clause 8: material bg-color fingerprint — near-white px are the REMOVED
+// background (the flattened canvas), never residue: without this exclusion
+// a light bg (237,228,225) fingerprints the white canvas itself (run #5)
 let bgFrac = null;
 if (BG && BG.length === 3) {
   let n = 0;
   for (let i = 0; i < W * H; i++) {
+    if (d[i * 4] >= 248 && d[i * 4 + 1] >= 248 && d[i * 4 + 2] >= 248) continue;
     if (Math.abs(d[i * 4] - BG[0]) <= BG_TOL && Math.abs(d[i * 4 + 1] - BG[1]) <= BG_TOL && Math.abs(d[i * 4 + 2] - BG[2]) <= BG_TOL) n++;
   }
   bgFrac = +(n / (W * H)).toFixed(4);

@@ -1,0 +1,42 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/display-multi-object/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 122,
+    "w": 800,
+    "h": 556,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.695
+  },
+  "background": {
+    "badPx": 0,
+    "worstPx": 255,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 247234,
+    "multiOk": true
+  },
+  "bgClue": {
+    "hue": [
+      182,
+      164,
+      144
+    ],
+    "tol": 45,
+    "frac": 0.2844,
+    "max": 1
+  },
+  "pass": true,
+  "failures": []
+}

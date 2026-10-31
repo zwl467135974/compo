@@ -1,0 +1,45 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-urban-bg/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 232,
+    "w": 800,
+    "h": 336,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.42
+  },
+  "background": {
+    "badPx": 0,
+    "worstPx": 255,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 2,
+    "largest": 136071,
+    "multiOk": false
+  },
+  "bgClue": {
+    "hue": [
+      48,
+      41,
+      29
+    ],
+    "tol": 40,
+    "frac": 0.0046,
+    "max": 0.02
+  },
+  "pass": false,
+  "failures": [
+    "occupancy: bbox 800x336 = 1.00x0.42, the non-touched axis must be >= 0.5 (anti-speck)",
+    "components: 2 parts >= 1280px (largest 136071) — disconnected shadow/debris? cut it or pass --multi-ok for product sets"
+  ]
+}

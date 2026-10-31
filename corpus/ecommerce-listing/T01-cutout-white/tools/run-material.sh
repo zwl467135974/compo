@@ -93,5 +93,7 @@ fi
 # alpha flattens over white inside the render path, quality via --quality
 node "$TSX" "$CLI" render . -o deliverable.jpg --quality 95 >/dev/null
 cd "$REPO"
-node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" > "$R/verdict.json" || true
+MULTI_FLAG=""
+[ "${MULTIOK:-0}" = "1" ] && MULTI_FLAG="--multi-ok"
+node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" $MULTI_FLAG > "$R/verdict.json" || true
 node -e 'const v=require(process.env.WORK+"/"+process.argv[1]+"/verdict.json");console.log("VERDICT pass:",v.pass,"| parts:",v.components.parts,"| occ:",JSON.stringify(v.occupancy));(v.failures||[]).forEach(f=>console.log("  -",f))' "$STEM"

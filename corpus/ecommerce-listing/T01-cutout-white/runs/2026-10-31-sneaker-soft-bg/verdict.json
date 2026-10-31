@@ -1,0 +1,42 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-soft-bg/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 184,
+    "w": 800,
+    "h": 433,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.541
+  },
+  "background": {
+    "badPx": 0,
+    "worstPx": 255,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 214159,
+    "multiOk": false
+  },
+  "bgClue": {
+    "hue": [
+      237,
+      228,
+      225
+    ],
+    "tol": 45,
+    "frac": 0.0177,
+    "max": 0.02
+  },
+  "pass": true,
+  "failures": []
+}
