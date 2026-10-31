@@ -1,0 +1,30 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/display-multi-object/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 25,
+    "y": 235,
+    "w": 750,
+    "h": 531,
+    "margin": 32
+  },
+  "feetY": 759,
+  "subjectX": [
+    44,
+    756
+  ],
+  "shadow": {
+    "px": 567,
+    "gradient": {
+      "top": 230.5,
+      "bottom": 243.5
+    }
+  },
+  "components": {
+    "parts": 1,
+    "largest": 239240,
+    "multiOk": true
+  },
+  "pass": true,
+  "failures": []
+}

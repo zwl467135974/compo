@@ -19,8 +19,8 @@ done, in order.
 |---|---|---|---|
 | T01 | cutout → white 抠图换白底 | **DONE** ✅ | 7/7 materials, 4 PASS / 3 attributed FAIL — runs/2026-10-31-* |
 | T02 | transparent variant 透明底图 | **DONE** ✅ | 5 PASS / 2 attributed SKIP (shared matte; alpha instrument) — T02-transparent/runs/ |
-| T03 | shadow & reflection 投影/倒影合成 | **IN PROGRESS** 进行中 | needs F8 (naturalness acceptance) designed first |
-| T04 | benefit frames 主图 2–4 卖点图 | pending | — |
+| T03 | shadow & reflection 投影/倒影合成 | **DONE** ✅ (projection half; reflection variant folded into F8 follow-up) | 5 PASS / 2 attributed SKIP — T03-shadow/runs/; F8 acceptance designed + landed as accept/shadow.mjs |
+| T04 | benefit frames 主图 2–4 卖点图 | **IN PROGRESS** 进行中 | F9 (CJK type depth) verifies here |
 | T05 | detail long-page 详情页长图 | pending | — |
 | T06 | batch normalize 批量规格化 | pending | — |
 | T07 | ad variants 推广图变体 | pending | — |

@@ -1,0 +1,30 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-red-bg/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 25,
+    "y": 73,
+    "w": 750,
+    "h": 695,
+    "margin": 32
+  },
+  "feetY": 760,
+  "subjectX": [
+    43,
+    755
+  ],
+  "shadow": {
+    "px": 1741,
+    "gradient": {
+      "top": 222,
+      "bottom": 241
+    }
+  },
+  "components": {
+    "parts": 1,
+    "largest": 278809,
+    "multiOk": false
+  },
+  "pass": true,
+  "failures": []
+}

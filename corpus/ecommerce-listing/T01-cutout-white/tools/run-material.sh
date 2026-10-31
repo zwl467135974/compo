@@ -56,9 +56,11 @@ else
   cd "$R"
 fi
 
-# fit: largest bbox dimension fills the 800 canvas, subject centered
+# fit: largest bbox dimension fills the 800 canvas, subject centered;
+# FEET=<y> anchors the subject's bottom at that row (T03 shadow mode lifts
+# the product to leave shadow room below)
 cd "$REPO"
-R="$R" node --input-type=module -e '
+R="$R" FEET="${FEET:-}" node --input-type=module -e '
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,12 +74,18 @@ for (let py=0; py<H; py++) for (let px=0; px<W; px++) {
   if (d[(py*W+px)*4] > 128) { if(px<minX)minX=px; if(px>maxX)maxX=px; if(py<minY)minY=py; if(py>maxY)maxY=py; }
 }
 const bw=maxX-minX+1, bh=maxY-minY+1;
-const scale = 800/Math.max(bw,bh);
+// shadow mode: the long axis must fit INSIDE the feet budget minus the
+// shadow blur halo reaching above the top (blur ≈ 32px scaled) —
+// filling 800 with feet at 760 would clip both the top and the halo
+const budget = process.env.FEET ? Number(process.env.FEET) - 48 : 800;
+const scale = budget/Math.max(bw,bh);
 const tx = Math.round(400 - (minX+bw/2)*scale);
-const ty = Math.round(400 - (minY+bh/2)*scale);
+const ty = process.env.FEET
+  ? Math.round(Number(process.env.FEET) - (minY+bh)*scale)
+  : Math.round(400 - (minY+bh/2)*scale);
 writeFileSync(join(P, "ops-fit.json"), JSON.stringify([{ op:"updateLayer", id:"subject",
   patch:{ transform:{ x:tx, y:ty, width:Math.round(W*scale), height:Math.round(H*scale) } } }]));
-console.log(JSON.stringify({ bbox:[minX,minY,bw,bh], scale:+scale.toFixed(4) }));
+console.log(JSON.stringify({ bbox:[minX,minY,bw,bh], scale:+scale.toFixed(4), feetTarget: process.env.FEET ?? "center" }));
 '
 cd "$R"
 node "$TSX" "$CLI" apply . ops-fit.json >/dev/null
@@ -103,7 +111,20 @@ fi
 cd "$REPO"
 MULTI_FLAG=""
 [ "${MULTIOK:-0}" = "1" ] && MULTI_FLAG="--multi-ok"
-if [ "${TARGET:-white}" = "transparent" ]; then
+if [ "${TARGET:-white}" = "shadow" ]; then
+  # T03 落地阴影: the PS drop-shadow layer effect, under-effect (never
+  # darkens the product); straight down = angle −90 in compo's geometry
+  cat > "$R/ops-shadow.json" <<'EOF'
+[
+  { "op": "updateLayer", "id": "subject", "patch": { "effects": { "shadow": { "angle": -90, "distance": 14, "blur": 24, "color": [0, 0, 0], "opacity": 0.45 } } } }
+]
+EOF
+  node "$TSX" "$CLI" apply "$R" "$R/ops-shadow.json" >/dev/null
+  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.jpg" --quality 95 >/dev/null
+  SHADOW_FLAG="--min-shadow 250"
+  [ "${MULTIOK:-0}" = "1" ] && SHADOW_FLAG="$SHADOW_FLAG --multi-ok"
+  node corpus/ecommerce-listing/accept/shadow.mjs "$R/deliverable.jpg" "$R" $SHADOW_FLAG > "$R/verdict.json" || true
+elif [ "${TARGET:-white}" = "transparent" ]; then
   # T02 透明底图: PNG with alpha straight from the render path
   node "$TSX" "$CLI" render "$R" -o "$R/deliverable.png" >/dev/null
   node corpus/ecommerce-listing/accept/transparent.mjs "$R/deliverable.png" $MULTI_FLAG > "$R/verdict.json" || true
