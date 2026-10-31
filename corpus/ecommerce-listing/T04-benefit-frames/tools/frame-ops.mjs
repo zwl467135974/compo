@@ -20,7 +20,7 @@ const CONFIG = {
   "perfume-pink-bg":      { headline: "黑金限量款",     spec1: "东方木质调",   spec2: "留香12小时",    bg: "#1a1512", text: [238, 230, 218], accent: [217, 179, 108] },
   "sneaker-red-bg":       { headline: "轻量缓震跑鞋",   spec1: "网面透气",     spec2: "回弹大底",      bg: "#f4f0ea", text: [28, 28, 30],    accent: [176, 42, 38] },
   "sneaker-soft-bg":      { headline: "英伦麂皮",       spec1: "复古楦型",     spec2: "软底舒适",      bg: "#eef0f2", text: [28, 28, 30],    accent: [42, 98, 92] },
-  "display-multi-object": { headline: "出行三件套",     spec1: "一盒收纳",     spec2: "随行随用",      bg: "#101820", text: [240, 240, 240], accent: [120, 190, 200] },
+  "display-multi-object": { headline: "出行三件套",     spec1: "一盒收纳",     spec2: "随行随用",      bg: "#101820", text: [240, 240, 240], accent: [120, 190, 200], scale: 0.8 },
 };
 
 const stem = process.argv[2];
@@ -58,7 +58,7 @@ const blocks = [
 const ops = [
   { op: "importImage", as: "frame-bg", fill: { width: 800, height: 800, background: cfg.bg } },
   { op: "addLayer", layer: { id: "bg", kind: "image", imageFile: "images/frame-bg.png" } },
-  { op: "addLayer", layer: { id: "subject", kind: "image", transform: { x: 136, y: 170, width: 528, height: 528 } }, imageSource: "input/subject.png" },
+  { op: "addLayer", layer: { id: "subject", kind: "image", transform: { x: Math.round(400 - 400 * (cfg.scale ?? 0.66)), y: Math.round(400 - 400 * (cfg.scale ?? 0.66)), width: Math.round(800 * (cfg.scale ?? 0.66)), height: Math.round(800 * (cfg.scale ?? 0.66)) } }, imageSource: "input/subject.png" },
   ...blocks.map((b) => ({
     op: "addLayer",
     layer: {

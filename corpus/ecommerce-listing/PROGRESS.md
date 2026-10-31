@@ -24,7 +24,7 @@ done, in order.
 | T05 | detail long-page 详情页长图 | **DONE** ✅ | 5/5 PASS — T05-detail-longpage/runs/; sidecar-spec pattern (generator declares, instrument verifies) |
 | T06 | batch normalize 批量规格化 | **DONE** ✅ | batch 5/5 with independent re-verification — T06-batch/batch-report.json |
 | T07 | ad variants 推广图变体 | **DONE** ✅ | 15/15 PASS (5 materials × 3 variants, subject-hash consistency) — T07-ad-variants/runs/ |
-| — | **方向任务队列 T01–T07 全部完成** | ✅ | 待人工确认成品;HARD 素材回炉等 F3/F5/F7 |
+| — | **方向任务队列 T01–T07 全部完成** | ✅ | **人审门第一轮(2026-10-31):边角毛躁,交付不通过——根因归因:修边工序缺失(技能)+ 修边标准未定义(审美)+ F3 底层**。修边管线落地(erode shift-edge + feather 抗锯齿 + 色相靶向去污 + cleanMatte defringe + keep-largest 保羽化),验收器加边质量条款(E1 零彩边/E2 过渡),全梯重跑通过,**已重新交人工确认(F12 二轮)** |
 
 ## Fix queue 待修队列 (recorded, deferred; fix AFTER the queue or when blocking)
 

@@ -2,17 +2,17 @@
   "variants": [
     {
       "v": "a",
-      "hash": "fed77f5ec1af65fd",
+      "hash": "a7dc0941bb9697f1",
       "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
     },
     {
       "v": "b",
-      "hash": "fed77f5ec1af65fd",
+      "hash": "a7dc0941bb9697f1",
       "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
     },
     {
       "v": "c",
-      "hash": "fed77f5ec1af65fd",
+      "hash": "a7dc0941bb9697f1",
       "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
     }
   ],

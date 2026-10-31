@@ -1,21 +1,21 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-soft-bg/deliverable.png",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-sneaker-soft-bg/deliverable-transparent.png",
   "size": "800x800",
   "bbox": {
-    "x": 0,
-    "y": 176,
-    "w": 800,
-    "h": 446,
+    "x": 28,
+    "y": 395,
+    "w": 743,
+    "h": 397,
     "touch": {
-      "l": true,
-      "r": true,
+      "l": false,
+      "r": false,
       "t": false,
       "b": false
     }
   },
   "occupancy": {
-    "w": 1,
-    "h": 0.557
+    "w": 0.929,
+    "h": 0.496
   },
   "background": {
     "badPx": 0,
@@ -24,8 +24,15 @@
   },
   "components": {
     "parts": 1,
-    "largest": 226914,
-    "multiOk": true
+    "largest": 174206,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 2931,
+    "midAlpha": 1727,
+    "fringe": 7,
+    "feather": 0.589,
+    "jag": 0.022
   },
   "pass": true,
   "failures": []

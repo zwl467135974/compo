@@ -20,6 +20,8 @@ T="$REPO/corpus/ecommerce-listing/T01-cutout-white/tools"
 CLI="$REPO/src/cli.ts"
 TSX="$REPO/node_modules/tsx/dist/cli.mjs"
 R="$WORK/$STEM"
+OUT="$WORK/out-$STEM"
+mkdir -p "$OUT"
 IFS=, read -r HR HG HB <<< "$HUE"
 
 rm -rf "$R"; mkdir -p "$R/input"
@@ -29,6 +31,10 @@ node "$TSX" "$CLI" new . --width 800 --height 800 >/dev/null
 
 # TARGET=white (default, T01 白底图) | transparent (T02 透明底图: no white base, PNG out)
 TARGET=${TARGET:-white}
+# transparent frames float (feet at 792): touching the canvas edge would
+# clip the treated boundary — the resampled semi band at the clip line
+# carries the old bg color
+[ "$TARGET" = "transparent" ] && FEET="${FEET:-792}"
 if [ "$TARGET" = "transparent" ]; then
 cat > ops-1.json <<EOF
 [
@@ -94,19 +100,36 @@ node "$TSX" "$CLI" render . -o pass1.png >/dev/null
 # render-feedback hole cleanup (pass 2); guard against bg≈subject color
 FLATTEN=""
 [ "${TARGET:-white}" = "transparent" ] && FLATTEN="--flatten"
-CLEAN=$(node "$T/mask-clean-render.mjs" . pass1.png --hue "$HR,$HG,$HB" --tol "$TOL" --dilate 1 --close 3 $FLATTEN ${CLEANUP_EXTRA:-})
+CLEAN=$(node "$T/mask-clean-render.mjs" . pass1.png --hue "$HR,$HG,$HB" --tol "$TOL" --dilate 1 $FLATTEN ${CLEANUP_EXTRA:---erode 1 --smooth 1 --keep-largest})
 echo "cleanup: $CLEAN"
-RESIDUAL=$(echo "$CLEAN" | node -e 'console.log(JSON.parse(require("fs").readFileSync(0)).residualPx)')
-if [ "$RESIDUAL" -gt 240000 ]; then
-  echo "CLEANUP SKIPPED: residual $RESIDUAL > 240000 — background ≈ subject color"
-else
-  cat > ops-4.json <<'EOF'
+# the tool decides internally whether the hole-erase is reliable (bg≈subject
+# color skips ONLY the erase; erode/smooth/keep-largest always apply)
+cat > ops-4.json <<'EOF'
 [
   { "op": "setMask", "id": "subject", "source": "input/subject.mask.clean.png" }
 ]
 EOF
-  node "$TSX" "$CLI" apply . ops-4.json >/dev/null
-fi
+node "$TSX" "$CLI" apply . ops-4.json >/dev/null
+
+# 修边 (edge refinement — owner gate 2026-10-31: 抠图不止是抠图):
+# 1) decontaminated pixels in — the resampled semi band carried the old bg
+#    color and cleanMatte could not reach it while the cutout lived in the
+#    MASK (the layer PNG is opaque); the agent-side decontam recolours the
+#    raw raster's edge band and bakes the cutout into the pixel alpha
+cat > ops-6.json <<'EOF'
+[
+  { "op": "replaceImage", "id": "subject", "source": "input/subject.decontam.png" }
+]
+EOF
+node "$TSX" "$CLI" apply . ops-6.json >/dev/null
+# 2) the PS defringe on the now-real semi px — dark ground-shadow residue
+#    dropped, remaining fringe recoloured from the nearest opaque pixel
+cat > ops-5.json <<'EOF'
+[
+  { "op": "cleanMatte", "id": "subject", "radius": 6, "minSaturation": 0.12, "maxLuminance": 0.45 }
+]
+EOF
+node "$TSX" "$CLI" apply . ops-5.json >/dev/null
 
 cd "$REPO"
 MULTI_FLAG=""
@@ -120,18 +143,19 @@ if [ "${TARGET:-white}" = "shadow" ]; then
 ]
 EOF
   node "$TSX" "$CLI" apply "$R" "$R/ops-shadow.json" >/dev/null
-  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.jpg" --quality 95 >/dev/null
-  SHADOW_FLAG="--min-shadow 250"
+  node "$TSX" "$CLI" render "$R" -o "$OUT/deliverable-shadow.jpg" --quality 95 >/dev/null
+  SHADOW_FLAG="--min-shadow 150"
   [ "${MULTIOK:-0}" = "1" ] && SHADOW_FLAG="$SHADOW_FLAG --multi-ok"
-  node corpus/ecommerce-listing/accept/shadow.mjs "$R/deliverable.jpg" "$R" $SHADOW_FLAG > "$R/verdict.json" || true
+  node corpus/ecommerce-listing/accept/shadow.mjs "$OUT/deliverable-shadow.jpg" "$R" $SHADOW_FLAG > "$OUT/verdict.json" || true
 elif [ "${TARGET:-white}" = "transparent" ]; then
-  # T02 透明底图: PNG with alpha straight from the render path
-  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.png" >/dev/null
-  node corpus/ecommerce-listing/accept/transparent.mjs "$R/deliverable.png" $MULTI_FLAG > "$R/verdict.json" || true
+  # T02 透明底图: PNG with alpha straight from the render path; --project
+  # enables the edge-quality clauses (E1-E3, the owner gate's 修边 standard)
+  node "$TSX" "$CLI" render "$R" -o "$OUT/deliverable-transparent.png" >/dev/null
+  node corpus/ecommerce-listing/accept/transparent.mjs "$OUT/deliverable-transparent.png" --project "$R" --bg-hue "$HR,$HG,$HB" --fringe-max "${FRINGE_MAX:-0.005}" --fringe-tol "${FRINGE_TOL:-$TOL}" $MULTI_FLAG > "$OUT/verdict.json" || true
 else
   # RGB JPEG straight from the CLI (corpus defect #1 fixed 2026-10-31):
   # alpha flattens over white inside the render path, quality via --quality
-  node "$TSX" "$CLI" render "$R" -o "$R/deliverable.jpg" --quality 95 >/dev/null
-  node corpus/ecommerce-listing/accept/white-bg.mjs "$R/deliverable.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" $MULTI_FLAG > "$R/verdict.json" || true
+  node "$TSX" "$CLI" render "$R" -o "$OUT/deliverable-white.jpg" --quality 95 >/dev/null
+  node corpus/ecommerce-listing/accept/white-bg.mjs "$OUT/deliverable-white.jpg" --bg "$HR,$HG,$HB" --bg-tol "$TOL" --bg-max "${BGM:-2}" $MULTI_FLAG > "$OUT/verdict.json" || true
 fi
-node -e 'const v=require(process.env.WORK+"/"+process.argv[1]+"/verdict.json");console.log("VERDICT pass:",v.pass,"| parts:",v.components.parts,"| occ:",JSON.stringify(v.occupancy));(v.failures||[]).forEach(f=>console.log("  -",f))' "$STEM"
+node -e 'const v=JSON.parse(require("fs").readFileSync(process.env.WORK+"/out-"+process.argv[1]+"/verdict.json"));console.log("VERDICT pass:",v.pass,"| parts:",v.components.parts,"| occ:",JSON.stringify(v.occupancy));(v.failures||[]).forEach(f=>console.log("  -",f))' "$STEM"

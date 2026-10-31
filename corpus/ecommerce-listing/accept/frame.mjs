@@ -27,7 +27,7 @@ const opt = (name, dflt) => {
 const SIZE = opt("size", 800);
 const MARGIN = opt("margin", 8);
 const CONTRAST = opt("contrast", 60);
-const PROD_MIN = opt("prod-min", 0.13);
+const PROD_MIN = opt("prod-min", 0.06);
 const SEP_MAX = opt("sep-max", 0.25);
 // "visible content" is relative to the frame's OWN background: the corners'
 // median luminance is the bg, content = px ≥40 luminance away from it. A

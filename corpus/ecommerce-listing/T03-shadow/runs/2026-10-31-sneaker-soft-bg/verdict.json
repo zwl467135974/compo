@@ -1,29 +1,38 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-soft-bg/deliverable.jpg",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-sneaker-soft-bg/deliverable-transparent.png",
   "size": "800x800",
   "bbox": {
-    "x": 25,
-    "y": 348,
-    "w": 749,
-    "h": 420,
-    "margin": 33
-  },
-  "feetY": 759,
-  "subjectX": [
-    44,
-    755
-  ],
-  "shadow": {
-    "px": 1175,
-    "gradient": {
-      "top": 187.5,
-      "bottom": 245
+    "x": 28,
+    "y": 395,
+    "w": 743,
+    "h": 397,
+    "touch": {
+      "l": false,
+      "r": false,
+      "t": false,
+      "b": false
     }
+  },
+  "occupancy": {
+    "w": 0.929,
+    "h": 0.496
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
   },
   "components": {
     "parts": 1,
-    "largest": 207244,
-    "multiOk": true
+    "largest": 174206,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 2931,
+    "midAlpha": 1727,
+    "fringe": 7,
+    "feather": 0.589,
+    "jag": 0.022
   },
   "pass": true,
   "failures": []

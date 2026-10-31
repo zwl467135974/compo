@@ -1,21 +1,21 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-red-bg/deliverable.png",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-sneaker-red-bg/deliverable-transparent.png",
   "size": "800x800",
   "bbox": {
-    "x": 0,
-    "y": 30,
-    "w": 800,
-    "h": 740,
+    "x": 30,
+    "y": 107,
+    "w": 742,
+    "h": 684,
     "touch": {
-      "l": true,
-      "r": true,
+      "l": false,
+      "r": false,
       "t": false,
       "b": false
     }
   },
   "occupancy": {
-    "w": 1,
-    "h": 0.925
+    "w": 0.927,
+    "h": 0.855
   },
   "background": {
     "badPx": 0,
@@ -24,8 +24,15 @@
   },
   "components": {
     "parts": 1,
-    "largest": 273338,
+    "largest": 254526,
     "multiOk": false
+  },
+  "edges": {
+    "boundary": 2143,
+    "midAlpha": 1484,
+    "fringe": 0,
+    "feather": 0.692,
+    "jag": 0.0318
   },
   "pass": true,
   "failures": []

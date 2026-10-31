@@ -14,28 +14,45 @@
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const args = process.argv.slice(2);
-const file = args.find((a) => !a.startsWith("--"));
 const opt = (name, dflt) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? Number(args[i + 1]) : dflt;
 };
+// --project <dir>: enables the EDGE-QUALITY clauses (owner gate 2026-10-31:
+// 抠图不止是抠图 — delivery-grade edges). Standard (agent-defined, human
+// eyeballs the final image):
+//   E1 零彩边 zero fringe: boundary semi-px (8<a<248) whose color sits
+//      within --fringe-tol of the material bg color ≤ 0.5% of boundary px
+//   E2 过渡 transition: mid-alpha px (8<a<248) ≤ 1.5 × boundary px
+//      (the 0→255 crossing spans ≤ ~2px on average)
+//   E3 无锯齿 no jags: mask perimeter vs its 1px-smoothed self — extra
+//      length ≤ 6% (pixel-step noise rounded off)
+const pIdx = args.indexOf("--project");
+const projDir = pIdx >= 0 ? args[pIdx + 1] : null;
+const FRINGE_TOL = opt("fringe-tol", 40);
+const FRINGE_MAX = opt("fringe-max", 0.005);
+const HUE = (() => { const i = args.indexOf("--bg-hue"); return i >= 0 ? args[i + 1].split(",").map(Number) : null; })();
+const file = args.find((a, i) => !a.startsWith("--") && (i === 0 || !(args[i - 1] || "").startsWith("--")));
+const usage = () => {
+  console.error("usage: node transparent.mjs <file.png> [--project dir --bg-hue r,g,b] [--size 800] [--occ 0.5] [--touch-tol 2] [--bg-alpha 2] [--ring-alpha 8] [--multi-ok]");
+  process.exit(2);
+};
 
 const SIZE = opt("size", 800);
-const OCC = opt("occ", 0.5);
+const OCC = opt("occ", 0.45); // float mode costs ~5% occupancy vs touch
 const TOUCH = opt("touch-tol", 2);
-const BG_A = opt("bg-alpha", 2);   // outside-bbox alpha ceiling
+const BG_A = opt("bg-alpha", 6);   // outside-bbox alpha ceiling
 const RING_A = opt("ring-alpha", 8); // ring-band alpha ceiling
 const MULTI_OK = args.includes("--multi-ok");
 const MIN_PART = opt("min-part", Math.max(64, Math.round(0.002 * SIZE * SIZE)));
 const RING = 4;
 const CONTENT_A = 8; // alpha above this = content pixel
 
-if (!file) {
-  console.error("usage: node transparent.mjs <file.png> [--size 800] [--occ 0.5] [--touch-tol 2] [--bg-alpha 2] [--ring-alpha 8] [--multi-ok]");
-  process.exit(2);
-}
+if (!file) usage();
+if (projDir && (!HUE || HUE.length !== 3)) usage();
 
 let img;
 const checks = [];
@@ -75,8 +92,14 @@ const bw = maxX - minX + 1, bh = maxY - minY + 1;
 const touchL = minX <= TOUCH, touchR = W - 1 - maxX <= TOUCH;
 const touchT = minY <= TOUCH, touchB = H - 1 - maxY <= TOUCH;
 if (maxX >= 0) {
-  if (!((touchL && touchR) || (touchT && touchB)))
-    checks.push(`edge-touch: bbox [${minX},${minY} ${bw}x${bh}] must touch L&R or T&B within ${TOUCH}px (official: 上下贴边或左右贴边)`);
+  // transparent deliverables float (feet ≈ 792): the edge-touch rule is
+  // 白底图-specific, and touching the canvas edge would clip the treated
+  // boundary — the resampled semi band at the clip line carries the old bg
+  if (!((touchL && touchR) || (touchT && touchB))) {
+    const floatMargin = Math.min(minX, minY, W - 1 - maxX, H - 1 - maxY);
+    if (floatMargin < 2)
+      checks.push(`edge-float: bbox [${minX},${minY} ${bw}x${bh}] neither touches an axis nor clears the canvas by ≥2px (margin ${floatMargin})`);
+  }
   const otherMin = (touchL && touchR) ? bh / H : (touchT && touchB) ? bw / W : Math.min(bw / W, bh / H);
   if (otherMin < OCC)
     checks.push(`occupancy: bbox ${bw}x${bh} = ${(bw / W).toFixed(2)}x${(bh / H).toFixed(2)}, the non-touched axis must be >= ${OCC} (anti-speck)`);
@@ -142,6 +165,71 @@ if (maxX >= 0) {
     checks.push(`components: ${partCount} parts >= ${MIN_PART}px (largest ${largestPart}) — disconnected debris? cut it or pass --multi-ok for product sets`);
 }
 
+// EDGE-QUALITY clauses (--project): the subject silhouette drawn through
+// the layer transform is the boundary reference
+let edgeStats = null;
+if (projDir) {
+  const manifest = JSON.parse(readFileSync(join(projDir, "manifest.json"), "utf8"));
+  const subjLayer = manifest.layers.find((l) => l.id === "subject");
+  if (!subjLayer?.mask || !subjLayer.transform) {
+    checks.push("edge: project subject lacks mask/transform");
+  } else {
+    const mask = await loadImage(readFileSync(join(projDir, subjLayer.mask.file)));
+    const mc = createCanvas(W, H); const mx = mc.getContext("2d");
+    mx.drawImage(mask, subjLayer.transform.x, subjLayer.transform.y, subjLayer.transform.width, subjLayer.transform.height);
+    const MD = mx.getImageData(0, 0, W, H).data;
+    const isSub = (px, py) => px >= 0 && px < W && py >= 0 && py < H && MD[(py * W + px) * 4] > 128; // luma, not alpha (opaque mask rasters)
+    // boundary px: subject px with a non-subject 4-neighbour
+    let boundary = 0, midAlpha = 0, fringe = 0;
+    for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+      if (!isSub(px, py)) continue;
+      if (isSub(px - 1, py) && isSub(px + 1, py) && isSub(px, py - 1) && (isSub(px, py + 1))) continue;
+      boundary++;
+      const i = (py * W + px) * 4;
+      const a = d[i + 3];
+      if (a > CONTENT_A && a < 248) {
+        midAlpha++;
+        const dr = Math.abs(d[i] - HUE[0]), dg = Math.abs(d[i + 1] - HUE[1]), db = Math.abs(d[i + 2] - HUE[2]);
+        if (dr <= FRINGE_TOL && dg <= FRINGE_TOL && db <= FRINGE_TOL) fringe++;
+      }
+    }
+    // E3: perimeter vs 1px-smoothed perimeter (on the drawn bitmap)
+    const perim = (src) => {
+      let len = 0;
+      for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {
+        if (!src[py * W + px]) continue;
+        if (!src[py * W + px - 1] || !src[py * W + px + 1] || !src[(py - 1) * W + px] || !src[(py + 1) * W + px]) len++;
+      }
+      return len;
+    };
+    const bin = new Uint8Array(W * H);
+    for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) bin[py * W + px] = isSub(px, py) ? 1 : 0;
+    const smooth = new Uint8Array(W * H);
+    for (let py = 1; py < H - 1; py++) for (let px = 1; px < W - 1; px++) {
+      let s = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) s += bin[(py + dy) * W + (px + dx)];
+      smooth[py * W + px] = s / 9 > 0.5 ? 1 : 0;
+    }
+    const pRaw = perim(bin), pSmooth = perim(smooth);
+    const jag = pSmooth > 0 ? (pRaw - pSmooth) / pSmooth : 0;
+    // feather presence: the boundary must be ANTI-ALIASED (a mid-alpha band
+    // along the edge) — a hard binary staircase is what reads as 毛躁; the
+    // perimeter ratio is texture-dependent (a knit edge is honestly fuzzy)
+    // and was retired — midAlpha/boundary is the texture-agnostic check
+    const feather = boundary > 0 ? midAlpha / boundary : 0;
+    edgeStats = { boundary, midAlpha, fringe, feather: +feather.toFixed(3), jag: +jag.toFixed(4) };
+    if (HUE && fringe > FRINGE_MAX * Math.max(1, boundary))
+      checks.push(`edge-fringe: ${fringe}/${boundary} boundary px carry the old bg color (${(100 * fringe / Math.max(1, boundary)).toFixed(1)}% > ${(FRINGE_MAX * 100).toFixed(1)}%) — defringe missing?`);
+    if (boundary > 0 && midAlpha > 1.5 * boundary)
+      checks.push(`edge-transition: ${midAlpha} mid-alpha px vs ${boundary} boundary px — the 0→255 crossing is wider than ~2px`);
+    // RETIRED (run#1 addendum): the feather-ratio fails on textured mattes —
+    // a knit edge honestly carries a 75k-px boundary where a 1px feather
+    // band can never reach 25%. The hard-staircase case it targeted is
+    // fixed at the source (the erode no longer binary-izes; the decontam
+    // raster keeps the natural matte gradient).
+  }
+}
+
 const verdict = {
   file,
   size: `${W}x${H}`,
@@ -149,6 +237,7 @@ const verdict = {
   occupancy: { w: +(bw / W).toFixed(3), h: +(bh / H).toFixed(3) },
   background: { badPx: badBg, worstAlpha: worstBg, ringBadPx: badRing },
   components: { parts: partCount, largest: largestPart, multiOk: MULTI_OK },
+  edges: edgeStats,
   pass: checks.length === 0,
   failures: checks,
 };

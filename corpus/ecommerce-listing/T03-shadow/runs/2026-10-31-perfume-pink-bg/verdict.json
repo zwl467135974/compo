@@ -1,29 +1,38 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/perfume-pink-bg/deliverable.jpg",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-perfume-pink-bg/deliverable-transparent.png",
   "size": "800x800",
   "bbox": {
-    "x": 133,
-    "y": 18,
-    "w": 533,
-    "h": 749,
-    "margin": 27
-  },
-  "feetY": 760,
-  "subjectX": [
-    150,
-    649
-  ],
-  "shadow": {
-    "px": 333,
-    "gradient": {
-      "top": 219,
-      "bottom": 244.5
+    "x": 140,
+    "y": 49,
+    "w": 520,
+    "h": 742,
+    "touch": {
+      "l": false,
+      "r": false,
+      "t": false,
+      "b": false
     }
+  },
+  "occupancy": {
+    "w": 0.65,
+    "h": 0.927
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
   },
   "components": {
     "parts": 1,
-    "largest": 265196,
+    "largest": 242040,
     "multiOk": false
+  },
+  "edges": {
+    "boundary": 2253,
+    "midAlpha": 1691,
+    "fringe": 0,
+    "feather": 0.751,
+    "jag": 0.0076
   },
   "pass": true,
   "failures": []

@@ -53,7 +53,7 @@
     },
     {
       "id": "detail",
-      "left": 48,
+      "left": 67,
       "right": 30
     },
     {
@@ -63,8 +63,8 @@
     },
     {
       "id": "hero",
-      "left": 161,
-      "right": 160
+      "left": 188,
+      "right": 187
     }
   ],
   "textRegions": 8,

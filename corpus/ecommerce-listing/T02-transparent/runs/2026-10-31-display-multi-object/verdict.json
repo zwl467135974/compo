@@ -1,21 +1,21 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/display-multi-object/deliverable.png",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-display-multi-object/deliverable-transparent.png",
   "size": "800x800",
   "bbox": {
-    "x": 0,
-    "y": 122,
-    "w": 800,
-    "h": 556,
+    "x": 29,
+    "y": 276,
+    "w": 743,
+    "h": 515,
     "touch": {
-      "l": true,
-      "r": true,
+      "l": false,
+      "r": false,
       "t": false,
       "b": false
     }
   },
   "occupancy": {
-    "w": 1,
-    "h": 0.695
+    "w": 0.929,
+    "h": 0.644
   },
   "background": {
     "badPx": 0,
@@ -23,9 +23,16 @@
     "ringBadPx": 0
   },
   "components": {
-    "parts": 1,
-    "largest": 247148,
+    "parts": 8,
+    "largest": 30798,
     "multiOk": true
+  },
+  "edges": {
+    "boundary": 75871,
+    "midAlpha": 1335,
+    "fringe": 468,
+    "feather": 0.018,
+    "jag": 0.3272
   },
   "pass": true,
   "failures": []

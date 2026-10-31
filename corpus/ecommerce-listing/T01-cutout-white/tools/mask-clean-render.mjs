@@ -19,7 +19,7 @@
 // (a 1-2px bite of dark subject edge is invisible on white).
 
 import { createCanvas, loadImage } from "@napi-rs/canvas";
-import { readFileSync, writeFileSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const proj = process.argv[2];
@@ -36,6 +36,11 @@ const TOL = Number(arg("tol", 60));
 const DIL = Number(arg("dilate", 2));
 const CLOSE = Number(arg("close", 0));
 const KEEP_LARGEST = process.argv.includes("--keep-largest");
+const SMOOTH = Number(arg("smooth", 0)); // 1 = de-jag: blur the mask luma 1px then re-threshold
+const ERODE = Number(arg("erode", 0)); // shift-edge inward: the raw photo's own
+                                       // antialiasing bakes bg color INTO the
+                                       // opaque edge px — eroding 1px removes
+                                       // that band (PS "Shift Edge")
 const FLATTEN = process.argv.includes("--flatten");
 
 const manifest = JSON.parse(readFileSync(join(proj, "manifest.json"), "utf8"));
@@ -82,10 +87,14 @@ const M = mx.getImageData(0, 0, LW, LH).data;
 const mOut = mx.createImageData(LW, LH);
 const sx = LW / tf.width, sy = LH / tf.height; // doc → layer scale
 let erased = 0;
+// the hole-erase is conditional (bg ≈ subject color makes the residual
+// detection unreliable) — but the GEOMETRY passes (erode/smooth/keep-
+// largest) always apply: they are the 修边 craft, not hole repair
+const eraseSkipped = bgN > 240000;
 for (let y = 0; y < H; y++) {
   for (let x = 0; x < W; x++) {
     const i = y * W + x;
-    if (!bgd[i]) continue;
+    if (eraseSkipped || !bgd[i]) continue;
     const lx = Math.round((x - tf.x) * sx), ly = Math.round((y - tf.y) * sy);
     if (lx < 0 || lx >= LW || ly < 0 || ly >= LH) continue;
     const j = ly * LW + lx;
@@ -158,13 +167,132 @@ if (KEEP_LARGEST) {
     }
     if (n > bestN) { bestN = n; bestId = next; }
   }
-  for (let j = 0; j < LW * LH; j++) { const v = label[j] === bestId ? 255 : 0; mOut.data[j * 4] = v; mOut.data[j * 4 + 1] = v; mOut.data[j * 4 + 2] = v; mOut.data[j * 4 + 3] = 255; }
+  for (let j = 0; j < LW * LH; j++) {
+    if (label[j] === bestId) continue; // kept: preserve the FEATHERED value (the binary rewrite killed the anti-aliasing — T02 edge-feather run)
+    mOut.data[j * 4] = 0; mOut.data[j * 4 + 1] = 0; mOut.data[j * 4 + 2] = 0; mOut.data[j * 4 + 3] = 255;
+  }
+}
+// --erode: shift-edge inward BEFORE smoothing — the raw photo's own
+// antialiasing bakes bg color into the OPAQUE edge px, which cleanMatte's
+// semi-px defringe cannot reach
+if (ERODE > 0) {
+  const bin = new Uint8Array(LW * LH);
+  for (let j = 0; j < LW * LH; j++) bin[j] = mOut.data[j * 4] > 128 ? 1 : 0;
+  let cur = bin;
+  for (let k = 0; k < ERODE; k++) {
+    const out = new Uint8Array(LW * LH);
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+      const i = y * LW + x;
+      if (!cur[i] || x === 0 || x === LW - 1 || y === 0 || y === LH - 1) continue;
+      if (cur[i - 1] && cur[i + 1] && cur[i - LW] && cur[i + LW]) out[i] = 1;
+    }
+    cur = out;
+  }
+  for (let j = 0; j < LW * LH; j++) { const v = cur[j] ? 255 : 0; mOut.data[j * 4] = v; mOut.data[j * 4 + 1] = v; mOut.data[j * 4 + 2] = v; mOut.data[j * 4 + 3] = 255; }
+}
+// --smooth 1: de-jag the boundary (owner gate 2026-10-31: edges 毛躁, not
+// delivery-grade) — a 1px box blur over the luma then re-threshold rounds
+// the pixel-step noise off the silhouette
+if (SMOOTH > 0) {
+  const src = new Uint8Array(LW * LH);
+  for (let j = 0; j < LW * LH; j++) src[j] = mOut.data[j * 4];
+  const out = new Uint8Array(LW * LH);
+  for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const ny = y + dy, nx = x + dx;
+      if (ny < 0 || ny >= LH || nx < 0 || nx >= LW) continue;
+      s += src[ny * LW + nx]; n++;
+    }
+    out[y * LW + x] = Math.round(s / n); // FEATHER: keep the gradient — a binary re-threshold is the staircase that reads as 毛躁
+  }
+  for (let j = 0; j < LW * LH; j++) { const v = out[j] ? 255 : 0; mOut.data[j * 4] = v; mOut.data[j * 4 + 1] = v; mOut.data[j * 4 + 2] = v; mOut.data[j * 4 + 3] = 255; }
 }
 mx.putImageData(mOut, 0, 0);
 
 const outPath = join(proj, "input", `${layer}.mask.clean.png`);
 writeFileSync(outPath, mc.toBuffer("image/png"));
+
+// DECONTAMINATE (修边核心): the raw photo's edge px carry the old bg color
+// (antialiasing + light spill), and cleanMatte can't reach them — the layer
+// PNG is fully opaque (the cutout lives in the MASK, not the pixel alpha).
+// Recolor every boundary-band px (mask luma < 250 within 3px of a fully-
+// inside px) from its nearest fully-inside neighbour (radius 5), then write
+// the decontaminated raster — the driver swaps it in with replaceImage, so
+// the resampled semi band carries PRODUCT colors at composite time.
+const rawPathJpg = join(proj, "images", `${layer}.jpg`);
+const rawPath = existsSync(rawPathJpg) ? rawPathJpg : join(proj, "images", `${layer}.png`);
+const raw = await loadImage(readFileSync(rawPath));
+const rw = raw.width, rh = raw.height;
+const rc2 = createCanvas(rw, rh); const rx2 = rc2.getContext("2d");
+rx2.drawImage(raw, 0, 0);
+const RD = rx2.getImageData(0, 0, rw, rh).data;
+const luma = new Uint8Array(rw * rh);
+for (let j = 0; j < rw * rh; j++) luma[j] = mOut.data[j * 4];
+const recolored = { n: 0 };
+// boundary band = mask-edge px + up to 4px inside (light spill goes deep:
+// the yellow glow on the black headphones tints px that are FULLY inside —
+// targeted recolor by COLOR, source = the nearest deep px that is NOT
+// bg-colored)
+const isEdgeBand = new Uint8Array(rw * rh);
+for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+  const j = y * rw + x;
+  if (luma[j] < 250) { isEdgeBand[j] = 1; continue; }
+  let edge = false;
+  for (let dy = -4; dy <= 4 && !edge; dy++) for (let dx = -4; dx <= 4; dx++) {
+    const ny = y + dy, nx = x + dx;
+    if (ny < 0 || ny >= rh || nx < 0 || nx >= rw) continue;
+    if (luma[ny * rw + nx] < 250) { edge = true; break; }
+  }
+  if (edge) isEdgeBand[j] = 1;
+}
+for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+  const j = y * rw + x;
+  if (!isEdgeBand[j]) continue;
+  const i = j * 4;
+  // bg-colored = HUE-family match (within 25° of the bg hue, saturated):
+  // robust across the luminance gradient where channel distances leak
+  const hsvOf = (r, g, b) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+    let h = 0;
+    if (dd > 0) { h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; h *= 60; if (h < 0) h += 360; }
+    return [h, mx === 0 ? 0 : dd / mx, mx / 255];
+  };
+  const hueDist = (a, b) => { const d2 = Math.abs(a - b) % 360; return d2 > 180 ? 360 - d2 : d2; };
+  const [ph, ps] = hsvOf(HR, HG, HB);
+  const [h1, s1] = hsvOf(RD[i], RD[i + 1], RD[i + 2]);
+  if (!(hueDist(h1, ph) <= 25 && s1 >= 0.15)) continue; // not bg-colored — keep
+  let fi = -1;
+  search: for (let r = 4; r <= 10; r++) {
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const ny = y + dy, nx = x + dx;
+      if (ny < 0 || ny >= rh || nx < 0 || nx >= rw) continue;
+      const k = (ny * rw + nx) * 4;
+      const kdr = Math.abs(RD[k] - HR), kdg = Math.abs(RD[k + 1] - HG), kdb = Math.abs(RD[k + 2] - HB);
+      if (luma[ny * rw + nx] >= 250 && !(kdr <= TOL && kdg <= TOL && kdb <= TOL)) { fi = k; break search; }
+    }
+  }
+  if (fi >= 0) {
+    RD[i] = RD[fi]; RD[i + 1] = RD[fi + 1]; RD[i + 2] = RD[fi + 2];
+    recolored.n++;
+  }
+}
+rx2.putImageData(rx2.createImageData(rw, rh), 0, 0);
+{
+  // rebuild: recoloured raw RGB + cleaned-mask luma as alpha — a
+  // decontaminated CUTOUT raster (belt and braces with the setMask)
+  const out2 = rx2.createImageData(rw, rh);
+  for (let j = 0; j < rw * rh; j++) {
+    out2.data[j * 4] = RD[j * 4];
+    out2.data[j * 4 + 1] = RD[j * 4 + 1];
+    out2.data[j * 4 + 2] = RD[j * 4 + 2];
+    out2.data[j * 4 + 3] = luma[j];
+  }
+  rx2.putImageData(out2, 0, 0);
+}
+const deconPath = join(proj, "input", `${layer}.decontam.png`);
+writeFileSync(deconPath, rc2.toBuffer("image/png"));
 console.log(JSON.stringify({
   render: `${W}x${H}`, mask: `${LW}x${LH}`, bgHue: [HR, HG, HB], tol: TOL, dilate: DIL,
-  residualPx: bgN, erasedMaskPx: erased, out: outPath,
+  residualPx: bgN, eraseSkipped, erasedMaskPx: erased, decontamPx: recolored.n, out: outPath,
 }));
