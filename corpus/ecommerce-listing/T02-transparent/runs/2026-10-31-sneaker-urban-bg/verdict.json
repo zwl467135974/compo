@@ -1,0 +1,11 @@
+{
+  "ours": {
+    "wrapPx": 48850
+  },
+  "reference": {
+    "wrapPx": 0
+  },
+  "floor": 1000,
+  "pass": true,
+  "failures": []
+}

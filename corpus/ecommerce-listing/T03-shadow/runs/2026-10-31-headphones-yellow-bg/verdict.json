@@ -1,30 +1,11 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-headphones-yellow-bg/deliverable-shadow.jpg",
-  "size": "800x800",
-  "bbox": {
-    "x": 53,
-    "y": 17,
-    "w": 702,
-    "h": 750,
-    "margin": 25
+  "ours": {
+    "wrapPx": 111627
   },
-  "feetY": 758,
-  "subjectX": [
-    72,
-    734
-  ],
-  "shadow": {
-    "px": 288,
-    "gradient": {
-      "top": 243,
-      "bottom": 248.5
-    }
+  "reference": {
+    "wrapPx": 1318
   },
-  "components": {
-    "parts": 1,
-    "largest": 260840,
-    "multiOk": false
-  },
+  "floor": 1000,
   "pass": true,
   "failures": []
 }

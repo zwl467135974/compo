@@ -1,27 +1,11 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-perfume-pink-bg/deliverable-shadow.jpg",
-  "size": "800x800",
-  "bbox": {
-    "x": 134,
-    "y": 19,
-    "w": 532,
-    "h": 745,
-    "margin": 27
+  "ours": {
+    "wrapPx": 59226
   },
-  "feetY": 759,
-  "subjectX": [
-    151,
-    649
-  ],
-  "shadow": {
-    "px": 265,
-    "gradient": null
+  "reference": {
+    "wrapPx": 2881
   },
-  "components": {
-    "parts": 1,
-    "largest": 264540,
-    "multiOk": false
-  },
+  "floor": 1152,
   "pass": true,
   "failures": []
 }

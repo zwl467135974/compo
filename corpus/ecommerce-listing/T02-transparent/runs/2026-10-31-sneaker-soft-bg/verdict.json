@@ -1,30 +1,11 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-sneaker-soft-bg/deliverable-shadow.jpg",
-  "size": "800x800",
-  "bbox": {
-    "x": 25,
-    "y": 348,
-    "w": 749,
-    "h": 420,
-    "margin": 33
+  "ours": {
+    "wrapPx": 68797
   },
-  "feetY": 759,
-  "subjectX": [
-    44,
-    755
-  ],
-  "shadow": {
-    "px": 976,
-    "gradient": {
-      "top": 235,
-      "bottom": 245.5
-    }
+  "reference": {
+    "wrapPx": 3164
   },
-  "components": {
-    "parts": 1,
-    "largest": 204168,
-    "multiOk": false
-  },
+  "floor": 1266,
   "pass": true,
   "failures": []
 }

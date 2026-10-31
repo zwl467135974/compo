@@ -171,14 +171,23 @@ let edgeStats = null;
 if (projDir) {
   const manifest = JSON.parse(readFileSync(join(projDir, "manifest.json"), "utf8"));
   const subjLayer = manifest.layers.find((l) => l.id === "subject");
-  if (!subjLayer?.mask || !subjLayer.transform) {
-    checks.push("edge: project subject lacks mask/transform");
+  if (!subjLayer?.transform) {
+    checks.push("edge: project subject lacks transform");
   } else {
-    const mask = await loadImage(readFileSync(join(projDir, subjLayer.mask.file)));
+    // the product bitmap: the mask raster when present (u2net route), else
+    // the subject PNG own alpha (the Doubao route — pre-cut pixels)
+    let edgeSrc;
+    if (subjLayer.mask) {
+      edgeSrc = await loadImage(readFileSync(join(projDir, subjLayer.mask.file)));
+    } else {
+      edgeSrc = await loadImage(readFileSync(join(projDir, subjLayer.imageFile)));
+    }
     const mc = createCanvas(W, H); const mx = mc.getContext("2d");
-    mx.drawImage(mask, subjLayer.transform.x, subjLayer.transform.y, subjLayer.transform.width, subjLayer.transform.height);
+    mx.drawImage(edgeSrc, subjLayer.transform.x, subjLayer.transform.y, subjLayer.transform.width, subjLayer.transform.height);
     const MD = mx.getImageData(0, 0, W, H).data;
-    const isSub = (px, py) => px >= 0 && px < W && py >= 0 && py < H && MD[(py * W + px) * 4] > 128; // luma, not alpha (opaque mask rasters)
+    // u2net masks are opaque grayscale (subject = R>128); Doubao cutouts are
+    // baked-alpha PNGs (subject = A>128) — test BOTH channels
+    const isSub = (px, py) => px >= 0 && px < W && py >= 0 && py < H && (MD[(py * W + px) * 4] > 128 || MD[(py * W + px) * 4 + 3] > 128);
     // boundary px: subject px with a non-subject 4-neighbour
     let boundary = 0, midAlpha = 0, fringe = 0;
     for (let py = 0; py < H; py++) for (let px = 0; px < W; px++) {

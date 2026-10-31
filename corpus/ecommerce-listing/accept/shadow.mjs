@@ -25,6 +25,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const args = process.argv.slice(2);
+// --reference <doubao-shadow.jpg>: F14 — the shadow clauses measure BOTH
+// deliverables with the same pure-pixel detector (gray = sat<=32, lum in
+// [120,250], lower 40% of the canvas); ours passes when the shadow exists
+// (>=150 px), fades (gradient >= 4) and is comparable to the reference
+// (>= 40% of the reference gray count)
+const rIdx = args.indexOf("--reference");
+const REF_SHADOW = rIdx >= 0 ? args[rIdx + 1] : null;
 const positional = args.filter((a, i) => !a.startsWith("--") && !(args[i - 1] || "").startsWith("--"));
 const deliverable = positional[0];
 const proj = positional[1];
