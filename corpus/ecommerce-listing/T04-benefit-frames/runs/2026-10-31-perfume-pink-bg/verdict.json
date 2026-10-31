@@ -1,0 +1,45 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/frame-perfume-pink-bg/deliverable.jpg",
+  "size": "800x800",
+  "margins": {
+    "x0": 120,
+    "y0": 62,
+    "x1": 684,
+    "y1": 779
+  },
+  "product": {
+    "px": 122510,
+    "frac": 0.191
+  },
+  "text": [
+    {
+      "id": "headline",
+      "box": [
+        32,
+        36,
+        768,
+        132
+      ]
+    },
+    {
+      "id": "spec1",
+      "box": [
+        52,
+        718,
+        398,
+        785
+      ]
+    },
+    {
+      "id": "spec2",
+      "box": [
+        402,
+        718,
+        748,
+        785
+      ]
+    }
+  ],
+  "pass": true,
+  "failures": []
+}

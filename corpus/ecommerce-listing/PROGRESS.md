@@ -20,8 +20,8 @@ done, in order.
 | T01 | cutout → white 抠图换白底 | **DONE** ✅ | 7/7 materials, 4 PASS / 3 attributed FAIL — runs/2026-10-31-* |
 | T02 | transparent variant 透明底图 | **DONE** ✅ | 5 PASS / 2 attributed SKIP (shared matte; alpha instrument) — T02-transparent/runs/ |
 | T03 | shadow & reflection 投影/倒影合成 | **DONE** ✅ (projection half; reflection variant folded into F8 follow-up) | 5 PASS / 2 attributed SKIP — T03-shadow/runs/; F8 acceptance designed + landed as accept/shadow.mjs |
-| T04 | benefit frames 主图 2–4 卖点图 | **IN PROGRESS** 进行中 | F9 (CJK type depth) verifies here |
-| T05 | detail long-page 详情页长图 | pending | — |
+| T04 | benefit frames 主图 2–4 卖点图 | **DONE** ✅ | 5/5 PASS — T04-benefit-frames/runs/; F9 answered: CJK type NOT gating; F10 raised (fringe glows on dark bg) |
+| T05 | detail long-page 详情页长图 | **IN PROGRESS** 进行中 | — |
 | T06 | batch normalize 批量规格化 | pending | — |
 | T07 | ad variants 推广图变体 | pending | — |
 
@@ -39,6 +39,7 @@ done, in order.
 | F8 | shadow/reflection naturalness acceptance instrument (needed before T03 opens) | map open items | acceptance design |
 | F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
 | F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
+| F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
 
 ## Material tier notes (stable, from T01) 素材档位结论
 
