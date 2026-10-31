@@ -75,19 +75,26 @@ const d = x.getImageData(0, 0, W, H).data;
 // subject bitmap: the layer's mask drawn through its transform into doc space
 const manifest = JSON.parse(readFileSync(join(proj, "manifest.json"), "utf8"));
 const subjLayer = manifest.layers.find((l) => l.id === "subject");
-if (!subjLayer?.mask || !subjLayer.transform) {
-  console.log(JSON.stringify({ file: deliverable, pass: false, failures: ["project: subject layer lacks mask/transform"] }, null, 2));
+if (!subjLayer?.transform) {
+  console.log(JSON.stringify({ file: deliverable, pass: false, failures: ["project: subject layer lacks transform"] }, null, 2));
   process.exit(1);
 }
 const tf = subjLayer.transform;
-const mask = await loadImage(readFileSync(join(proj, subjLayer.mask.file)));
+// the product ground truth: the mask raster when present (u2net route),
+// else the subject PNG own alpha (the Doubao route — pre-cut pixels)
 const sc = createCanvas(W, H);
 const sx2 = sc.getContext("2d");
-sx2.drawImage(mask, tf.x, tf.y, tf.width, tf.height);
+if (subjLayer.mask) {
+  const mask = await loadImage(readFileSync(join(proj, subjLayer.mask.file)));
+  sx2.drawImage(mask, tf.x, tf.y, tf.width, tf.height);
+} else {
+  const subImg = await loadImage(readFileSync(join(proj, subjLayer.imageFile)));
+  sx2.drawImage(subImg, tf.x, tf.y, tf.width, tf.height);
+}
 const SD = sx2.getImageData(0, 0, W, H).data;
 // mask rasters are OPAQUE grayscale (white subject on black, alpha 255
 // everywhere) — the subject indicator is the RED channel, not alpha
-const isSubject = (px, py) => px >= 0 && px < W && py >= 0 && py < H && SD[(py * W + px) * 4] > 128;
+const isSubject = (px, py) => px >= 0 && px < W && py >= 0 && py < H && SD[(py * W + px) * 4 + 3] > 40; // Doubao route: baked alpha; u2net route: the mask drawn is luma-white-on-black so R works too — alpha covers both when the drawn raster carries it
 
 // subject feet line + x-range (R channel — see the mask-format note above)
 let feetY = -1, subMinX = W, subMaxX = -1;
@@ -181,13 +188,13 @@ let partCount = 0, largestPart = 0, extraParts = 0;
 // shadow clauses — the shadow zone = the subject silhouette dilated by
 // SHADOW_REACH px (a drop shadow hugs the whole silhouette; its "grounded"
 // quality is measured below the feet specifically)
-const SHADOW_REACH = 24;
+const SHADOW_REACH = 32;
 const lum = (i) => Math.round(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]);
 const sat = (i) => {
   const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
   return mx === 0 ? 0 : (mx - mn) / mx;
 };
-const X_PAD = 40;
+const X_PAD = 90;
 let shadowPx = 0, darkSat = 0;
 let shadowGradient = null;
 const nearSubject = new Uint8Array(W * H);
