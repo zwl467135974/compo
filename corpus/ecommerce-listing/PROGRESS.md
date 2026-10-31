@@ -51,6 +51,7 @@ without a target.
 | F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
 | F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
 | F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04/T05/T07 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
+| F3+ | **升级为阻塞项:u2net 蒙版源的白上白限制(实锤:软鞋鞋底/display 白鞋在 fresh u2net 蒙版中即缺失,--skip-erase 实验证明与工序无关);rembg(已装,本地模型)在两素材上验证完整——修复 = 驱动接入 MATTE=rembg 备选蒙版源 | T04 gate2 软鞋/display + --skip-erase 实验 | capability(阻塞) |
 | F13 | 语义级洞/阴影判别缺失——擦除的逐像素颜色测试在同族色材料上误删产品(软鞋鞋底、display 白鞋被打碎);修复 = 任务卡声明产品区域 + 擦除区域受限(--protect),长期 = F3 可提示抠图 | T04 gate2 软鞋/display | capability+flow |
 | F12 | 方向人工确认门 — **二轮判定:香水/红鞋 PASS(与豆包相当);display/耳机/软鞋 FAIL(根因 F13 + 去污深度)** — 三轮待修复后重跑:rembg vs 豆包头对头完成(豆包胜出:watch/urban 主体完整度碾压;rembg 全素材零彩边+全羽化);豆包定为最终对照锚点;15 张对照面板(OURS|DOUBAO)生成于 materials/reference/gate2/ — **待所有者目检二轮**(对比式评审,不再盲审) | direction closure | human gate |
 

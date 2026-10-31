@@ -37,7 +37,9 @@ const DIL = Number(arg("dilate", 2));
 const CLOSE = Number(arg("close", 0));
 const KEEP_LARGEST = process.argv.includes("--keep-largest");
 const SMOOTH = Number(arg("smooth", 0)); // 1 = de-jag: blur the mask luma 1px then re-threshold
-const ERODE = Number(arg("erode", 0)); // shift-edge inward: the raw photo's own
+const ERODE = Number(arg("erode", 0));
+const SKIP_ERASE = process.argv.includes("--skip-erase"); // materials with no enclosed holes: the erase cannot be trusted on same-family colors
+const PROTECT = (() => { const i = process.argv.indexOf("--protect"); return i >= 0 ? process.argv[i + 1] : null; })(); // "x0,y0,x1,y1;..." layer-space product rects — the erase never touches inside (F6/F13: the card declares the products) // shift-edge inward: the raw photo's own
                                        // antialiasing bakes bg color INTO the
                                        // opaque edge px — eroding 1px removes
                                        // that band (PS "Shift Edge")
@@ -90,11 +92,13 @@ let erased = 0;
 // the hole-erase is conditional (bg ≈ subject color makes the residual
 // detection unreliable) — but the GEOMETRY passes (erode/smooth/keep-
 // largest) always apply: they are the 修边 craft, not hole repair
-const eraseSkipped = bgN > 240000;
+const eraseSkipped = SKIP_ERASE || bgN > 240000;
+const protRects = PROTECT ? PROTECT.split(";").map((r) => r.split(",").map(Number)) : [];
+const inProtect = (x, y) => protRects.some((r) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]);
 for (let y = 0; y < H; y++) {
   for (let x = 0; x < W; x++) {
     const i = y * W + x;
-    if (eraseSkipped || !bgd[i]) continue;
+    if (eraseSkipped || inProtect(x, y) || !bgd[i]) continue;
     const lx = Math.round((x - tf.x) * sx), ly = Math.round((y - tf.y) * sy);
     if (lx < 0 || lx >= LW || ly < 0 || ly >= LH) continue;
     const j = ly * LW + lx;
@@ -239,7 +243,7 @@ for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
   const j = y * rw + x;
   if (luma[j] < 250) { isEdgeBand[j] = 1; continue; }
   let edge = false;
-  for (let dy = -4; dy <= 4 && !edge; dy++) for (let dx = -4; dx <= 4; dx++) {
+  for (let dy = -8; dy <= 8 && !edge; dy++) for (let dx = -8; dx <= 8; dx++) {
     const ny = y + dy, nx = x + dx;
     if (ny < 0 || ny >= rh || nx < 0 || nx >= rw) continue;
     if (luma[ny * rw + nx] < 250) { edge = true; break; }
@@ -263,7 +267,7 @@ for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
   const [h1, s1] = hsvOf(RD[i], RD[i + 1], RD[i + 2]);
   if (!(hueDist(h1, ph) <= 25 && s1 >= 0.15)) continue; // not bg-colored — keep
   let fi = -1;
-  search: for (let r = 4; r <= 10; r++) {
+  search: for (let r = 4; r <= 14; r++) {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       const ny = y + dy, nx = x + dx;
       if (ny < 0 || ny >= rh || nx < 0 || nx >= rw) continue;
