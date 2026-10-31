@@ -1,38 +1,29 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-display-multi-object/deliverable-transparent.png",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-display-multi-object/deliverable-shadow.jpg",
   "size": "800x800",
   "bbox": {
-    "x": 29,
-    "y": 276,
-    "w": 743,
-    "h": 515,
-    "touch": {
-      "l": false,
-      "r": false,
-      "t": false,
-      "b": false
+    "x": 26,
+    "y": 236,
+    "w": 748,
+    "h": 530,
+    "margin": 33
+  },
+  "feetY": 759,
+  "subjectX": [
+    45,
+    755
+  ],
+  "shadow": {
+    "px": 499,
+    "gradient": {
+      "top": 242,
+      "bottom": 247.5
     }
   },
-  "occupancy": {
-    "w": 0.929,
-    "h": 0.644
-  },
-  "background": {
-    "badPx": 0,
-    "worstAlpha": 0,
-    "ringBadPx": 0
-  },
   "components": {
-    "parts": 8,
-    "largest": 30798,
+    "parts": 1,
+    "largest": 236496,
     "multiOk": true
-  },
-  "edges": {
-    "boundary": 75871,
-    "midAlpha": 1335,
-    "fringe": 468,
-    "feather": 0.018,
-    "jag": 0.3272
   },
   "pass": true,
   "failures": []

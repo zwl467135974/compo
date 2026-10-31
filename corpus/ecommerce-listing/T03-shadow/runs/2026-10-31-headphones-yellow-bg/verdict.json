@@ -1,38 +1,29 @@
 {
-  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-headphones-yellow-bg/deliverable-transparent.png",
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/out-headphones-yellow-bg/deliverable-shadow.jpg",
   "size": "800x800",
   "bbox": {
-    "x": 56,
-    "y": 49,
-    "w": 695,
-    "h": 742,
-    "touch": {
-      "l": false,
-      "r": false,
-      "t": false,
-      "b": false
+    "x": 53,
+    "y": 17,
+    "w": 702,
+    "h": 750,
+    "margin": 25
+  },
+  "feetY": 758,
+  "subjectX": [
+    72,
+    734
+  ],
+  "shadow": {
+    "px": 288,
+    "gradient": {
+      "top": 243,
+      "bottom": 248.5
     }
-  },
-  "occupancy": {
-    "w": 0.869,
-    "h": 0.927
-  },
-  "background": {
-    "badPx": 0,
-    "worstAlpha": 0,
-    "ringBadPx": 0
   },
   "components": {
     "parts": 1,
-    "largest": 187995,
+    "largest": 260840,
     "multiOk": false
-  },
-  "edges": {
-    "boundary": 4326,
-    "midAlpha": 3726,
-    "fringe": 0,
-    "feather": 0.861,
-    "jag": 0.015
   },
   "pass": true,
   "failures": []

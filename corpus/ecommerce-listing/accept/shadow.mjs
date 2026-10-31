@@ -38,7 +38,7 @@ const OCC = opt("occ", 0.5);
 const MULTI_OK = args.includes("--multi-ok");
 const MIN_PART = opt("min-part", Math.max(64, Math.round(0.002 * SIZE * SIZE)));
 const MIN_SHADOW = opt("min-shadow", 250);
-const GRAD_MIN = opt("grad-min", 6);
+const GRAD_MIN = opt("grad-min", 4);
 const SAT_MAX = 32;        // shadow neutrality ceiling
 const LUM_LO = 120, LUM_HI = 250; // the gray band's luminance window
 const VIS_MAX = 230;       // "visible content" — the blurred shadow's tail
