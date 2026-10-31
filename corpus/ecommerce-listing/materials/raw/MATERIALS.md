@@ -57,3 +57,11 @@ display-multi-object.jpg https://www.pexels.com/photo/white-sneakers-with-perfum
   derived 素材入库前必须逐个核对作者授权。
 - 每次核对过的属性(尺寸/四角/均色)由引擎实测,记录于 2026-10-31
   的入库脚本输出,不靠目测。
+
+## Reference deliverables 参照交付件 (2026-10-31)
+
+`materials/reference/rembg/` — 7 张行业工具参照件(rembg/U²-Net,开源行业标准;
+本地模型),每素材 transparent-ref.png + white-ref.jpg。用途:验收锚点(边缘
+质量定标)+ 人审对比目标。授权:由原始素材派生,随素材同源。发现:rembg
+同样保留封闭背景(U²-Net 系共性——孔洞清理确认为修边工序而非软件缺陷);
+rembg 对 watch(低对比)成功抠出——HARD 素材回炉路径。
