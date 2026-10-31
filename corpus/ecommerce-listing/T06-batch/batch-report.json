@@ -1,0 +1,58 @@
+{
+  "generated": "2026-10-31T07:21:12.015Z",
+  "task": "T06 batch normalize",
+  "pipeline": "run-material.sh TARGET=white → white-bg.mjs re-verification",
+  "rows": [
+    {
+      "material": "perfume-pink-bg",
+      "pass": true,
+      "size": "800x800",
+      "bytes": 70895,
+      "inputSha256": "364e2ff186b0b924918b4e04610e8e731bab2b456cc67110a05e5c491597a983",
+      "outputSha256": "b4d9d2654e679b9010249be8d11461c926c81c0a0a664a957dad4b94f67529d5",
+      "bgClueFrac": 0.001,
+      "failures": []
+    },
+    {
+      "material": "headphones-yellow-bg",
+      "pass": true,
+      "size": "800x800",
+      "bytes": 124954,
+      "inputSha256": "543341f84c460bdd13d266dcf85cb284bc010bce8d4c03372449dfd3de594c41",
+      "outputSha256": "888894b2fbd9327c156aeafd27e056c9447c24ce56a063dab1305f650f54f809",
+      "bgClueFrac": 0.0197,
+      "failures": []
+    },
+    {
+      "material": "sneaker-red-bg",
+      "pass": true,
+      "size": "800x800",
+      "bytes": 191364,
+      "inputSha256": "30fda6e4d61b2b659e4d81cb7d9882a1b48b91ac01571f58ae9ff0297cec5ec4",
+      "outputSha256": "e350f01750546c3ae375d8cf52d91b12a0e1dda0d776c6e8e7ab1b5a699ea3d4",
+      "bgClueFrac": 0.0093,
+      "failures": []
+    },
+    {
+      "material": "sneaker-soft-bg",
+      "pass": true,
+      "size": "800x800",
+      "bytes": 101550,
+      "inputSha256": "6e4a13e5e302330976d7c2b8af448e42adffc7baa98ddf62489d98f02e006a42",
+      "outputSha256": "e277cf4ca10693bde9924ef498399ea662d436788999b7fe9cf16b32c5a8e32e",
+      "bgClueFrac": 0.0177,
+      "failures": []
+    },
+    {
+      "material": "display-multi-object",
+      "pass": true,
+      "size": "800x800",
+      "bytes": 76484,
+      "inputSha256": "a990c2d29d2bbe780ca2237dcc8a0536921782fd960cfa5bc8dffb652ab2bee6",
+      "outputSha256": "39c237dabe28c4643499e34cc40953d1b42e0c9a2b663785009e9bf17a3962b5",
+      "bgClueFrac": 0.2844,
+      "failures": []
+    }
+  ],
+  "pass": true
+}
