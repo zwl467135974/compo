@@ -120,6 +120,8 @@ scores — a pilot per shape teaches us a different part of the machine):
 
 1. **E-commerce product listing** (volume pixel-ops shape) — cutout, shadow,
    callouts, batch across SKUs; RAW/batch folds in here (same machinery).
+   Materials phase landed 2026-10-31:
+   [corpus/ecommerce-listing/](../corpus/ecommerce-listing/README.md).
 2. **Wedding/studio portrait retouch** (craft-judgment shape) — forces the
    acceptance-instrument problem to be solved for real; skin/liquify/tone.
 3. **Creator thumbnails/covers** (composition-speed shape) — subject + text
