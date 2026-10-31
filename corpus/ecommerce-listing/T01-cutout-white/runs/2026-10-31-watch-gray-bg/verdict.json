@@ -1,0 +1,44 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/watch-gray-bg/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 104,
+    "w": 800,
+    "h": 582,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.728
+  },
+  "background": {
+    "badPx": 0,
+    "worstPx": 255,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 463732,
+    "multiOk": false
+  },
+  "bgClue": {
+    "hue": [
+      218,
+      218,
+      218
+    ],
+    "tol": 30,
+    "frac": 0.6779,
+    "max": 0.02
+  },
+  "pass": false,
+  "failures": [
+    "bg-clue: 67.8% of canvas within tol 30 of material bg [218,218,218] (max 2%) — background not removed?"
+  ]
+}

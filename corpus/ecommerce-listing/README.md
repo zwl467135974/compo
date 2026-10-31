@@ -23,8 +23,16 @@ order 研究岗位 → 分析任务 → 找素材 → 设计任务卡 → 训练
 图谱判断成立。
 
 **Task cards 任务卡:** [T01-cutout-white](T01-cutout-white/TASK.md) — card +
-instrument (`accept/white-bg.mjs`, calibrated) landed 2026-10-31; first real
-run pending. 卡 + 验收器已落地;首次真实执行待启动。
+instrument (`accept/white-bg.mjs`, calibrated) landed 2026-10-31; **T1 ladder
+executed same day**: 3/4 PASS (headphones / perfume / sneaker), 1 attributed
+FAIL (watch — band ≡ bg color, re-tiered HARD). The loop produced: 1 skill
+tool crystallized (`tools/mask-clean-render.mjs` render-feedback hole
+cleanup + `tools/color-key-mask.mjs` uniform-bg alternative + driver
+`tools/run-material.sh`), 2 instrument clauses (bg-clue #8; bg floor
+248→245), 4 software/agent-surface gap candidates (RGB-JPEG export,
+doc-space mask painting on native-size masks, magic-wand op, birefnet_lite
+tier). First full campaign loop closed: run → verify → attribute → fix →
+re-verify. 首个完整战役闭环已跑通。
 
 ## Platform spec digest 平台规范摘要(2026-10 查证)
 

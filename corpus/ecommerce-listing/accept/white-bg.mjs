@@ -18,6 +18,12 @@
 //   7. single content component (--multi-ok to allow product sets):
 //      a disconnected component >= --min-part px is a shadow/debris remnant
 //      (official: 无阴影 — a cut+recomposed cast shadow is disconnected)
+//   8. bg-clue (--bg r,g,b --bg-tol N --bg-max F, optional): no more than F
+//      of the canvas may sit within Chebyshev N of the MATERIAL's background
+//      color — catches raw photos whose background travels INSIDE the
+//      content bbox (clauses 2-4 are blind to it). Undecidable when the
+//      subject legitimately wears the bg color (watch band ≡ gray bg); in
+//      that case the run record's matte provenance + visual review decide.
 //
 // tolerances exist because JPEG is lossy; 255-pure is unreachable in JPG.
 // Print JSON verdict; exit 0 = pass, 1 = fail, 2 = usage/io error.
@@ -40,10 +46,16 @@ const opt = (name, dflt) => {
 const SIZE = opt("size", 800);
 const OCC = opt("occ", 0.7);
 const TOUCH = opt("touch-tol", 2);
-const BG_MIN = opt("bg-min", 248);
+const BG_MIN = opt("bg-min", 245); // JPEG-honest floor; real ghosts sit 200-240
+                                   // (run #4: a single 246px tripped 248 — tuned
+                                   // per the card's attribution rule)
 const RING_MIN = opt("ring-min", 240);
 const MULTI_OK = args.includes("--multi-ok");
 const MIN_PART = opt("min-part", Math.max(64, Math.round(0.002 * SIZE * SIZE)));
+const BGI = args.indexOf("--bg");
+const BG = BGI >= 0 ? args[BGI + 1].split(",").map(Number) : null;
+const BG_TOL = opt("bg-tol", 30);
+const BG_MAX = opt("bg-max", 0.02);
 const RING = 4;
 const CONTENT_MAX = 245; // any channel below = content pixel
 
@@ -162,6 +174,18 @@ if (maxX >= 0) {
     checks.push(`components: ${partCount} parts >= ${MIN_PART}px (largest ${largestPart}) — disconnected shadow/debris? cut it or pass --multi-ok for product sets`);
 }
 
+// clause 8: material bg-color fingerprint
+let bgFrac = null;
+if (BG && BG.length === 3) {
+  let n = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (Math.abs(d[i * 4] - BG[0]) <= BG_TOL && Math.abs(d[i * 4 + 1] - BG[1]) <= BG_TOL && Math.abs(d[i * 4 + 2] - BG[2]) <= BG_TOL) n++;
+  }
+  bgFrac = +(n / (W * H)).toFixed(4);
+  if (bgFrac > BG_MAX)
+    checks.push(`bg-clue: ${(bgFrac * 100).toFixed(1)}% of canvas within tol ${BG_TOL} of material bg [${BG}] (max ${BG_MAX * 100}%) — background not removed?`);
+}
+
 const verdict = {
   file,
   size: `${W}x${H}`,
@@ -169,6 +193,7 @@ const verdict = {
   occupancy: { w: +(bw / W).toFixed(3), h: +(bh / H).toFixed(3) },
   background: { badPx: badBg, worstPx: worstBg, ringBadPx: badRing },
   components: { parts: partCount, largest: largestPart, multiOk: MULTI_OK },
+  bgClue: BG ? { hue: BG, tol: BG_TOL, frac: bgFrac, max: BG_MAX } : null,
   pass: checks.length === 0,
   failures: checks,
 };

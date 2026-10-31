@@ -9,10 +9,10 @@ enters this index BEFORE it enters any task card.
 
 | 文件 File | 尺寸 Size | 档 Tier | 授权 License | sha256 |
 |---|---|---|---|---|
-| watch-gray-bg.jpg | 1200×872 | T1 | unsplash | 4c249a0c…c7723283 |
-| headphones-yellow-bg.jpg | 1200×800 | T1 | unsplash | 543341f8…de594c41 |
-| sneaker-red-bg.jpg | 1200×800 | T1 | unsplash | 30fda6e4…7cec5ec4 |
-| perfume-pink-bg.jpg | 1200×900 | T1 | unsplash | 364e2ff1…597a983 |
+| watch-gray-bg.jpg | 1200×872 | **HARD**(was T1; run #2: band ≡ bg color, ML 返回碎片 — 笔工具领地) | unsplash | 4c249a0c…c7723283 |
+| headphones-yellow-bg.jpg | 1200×800 | T1(带封闭孔洞,已过) | unsplash | 543341f8…de594c41 |
+| sneaker-red-bg.jpg | 1200×800 | T1(红底红鞋,已过 — bg-clue 判定靠 tol 40 色差) | unsplash | 30fda6e4…7cec5ec4 |
+| perfume-pink-bg.jpg | 1200×900 | T1(已过,对照案例) | unsplash | 364e2ff1…597a983 |
 | sneaker-soft-bg.jpg | 1200×1500 | T2 | unsplash | 6e4a13e5…2e006a42 |
 | sneaker-urban-bg.jpg | 1200×1500 | T3 | pexels | ff8e3d94…8b8dbe2a |
 | display-multi-object.jpg | 1200×1800 | T3 | pexels | a990c2d2…b2bee6 |

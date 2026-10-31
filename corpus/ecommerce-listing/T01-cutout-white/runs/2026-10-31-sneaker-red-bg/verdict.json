@@ -1,0 +1,42 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-t01/sneaker-red-bg/deliverable.jpg",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 30,
+    "w": 800,
+    "h": 741,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.926
+  },
+  "background": {
+    "badPx": 0,
+    "worstPx": 255,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 279198,
+    "multiOk": false
+  },
+  "bgClue": {
+    "hue": [
+      203,
+      4,
+      27
+    ],
+    "tol": 40,
+    "frac": 0.0093,
+    "max": 0.02
+  },
+  "pass": true,
+  "failures": []
+}

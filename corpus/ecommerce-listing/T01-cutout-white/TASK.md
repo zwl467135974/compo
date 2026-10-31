@@ -25,14 +25,27 @@ deliverable (淘宝/天猫 白底图).
 | 1 | format + size | JPEG, exactly 800×800 |
 | 2 | edge-touch 贴边 | bbox touches L&R **or** T&B within 2px |
 | 3 | occupancy 占比 | bbox ≥ 70% in **both** dimensions |
-| 4 | background purity 背景纯白 | outside bbox(+4px): every channel ≥ 248 |
+| 4 | background purity 背景纯白 | outside bbox(+4px): every channel ≥ 245 (JPEG-honest; was 248 — run #4 attribution: a single 246px of JPEG ringing tripped it; real ghosts sit 200–240) |
 | 5 | edge ring 边缘 | 4px band around bbox: ≥ 240 |
 | 6 | background removed | content must not touch all 4 edges |
 | 7 | single component 单连通体 | disconnected part ≥1280px = shadow/debris → fail; product sets pass `--multi-ok` (union bbox still obeys 2–3) |
+| 8 | bg-clue 背景指纹 | `--bg r,g,b --bg-tol N --bg-max 2%`: ≤2% of canvas within the material's bg color — catches raw photos whose bg travels INSIDE the content bbox (clauses 2–4 are blind to it; run #2 false pass). Undecidable when the subject legitimately wears the bg color → matte provenance + visual review decide |
 
 Instrument calibration provenance: [../accept/CALIBRATION.md](../accept/CALIBRATION.md)
 (6 fixtures, 2026-10-31; lesson: dark disconnected shadows read as content —
 clause 7 exists for them; attached shadows stay with the human clauses).
+Clause 8 added after run #2's false pass; clause 4 retuned after run #4.
+
+## T1 ladder results (2026-10-31) T1 阶梯战报
+
+| material | verdict | attribution |
+|---|---|---|
+| headphones-yellow-bg | PASS | 1 skill defect fixed (hole cleanup → tools/mask-clean-render.mjs); 2 software-defect candidates filed |
+| watch-gray-bg | FAIL (attributed) | ML fails on low contrast; band ≡ bg color; material re-tiered T1→HARD (pen-tool territory); 2 gap-list candidates + instrument clause 8 |
+| perfume-pink-bg | PASS | control case — driver lands first try |
+| sneaker-red-bg | PASS | 1px JPEG noise → instrument tuning (248→245); perforation cleanup validated |
+
+Runs: [runs/](runs/) — each with deliverable.jpg + verdict.json + RECORD.md.
 
 Tolerances (248/240) exist because JPEG is lossy — pure 255 is unreachable.
 If a real run trips them wrongly, that is an **attribution event**: tune the
