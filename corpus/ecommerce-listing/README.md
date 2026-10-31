@@ -22,6 +22,10 @@ order 研究岗位 → 分析任务 → 找素材 → 设计任务卡 → 训练
 尺寸、JPG 合规),是三个试点里指标型比例最高的——首个试点选它的
 图谱判断成立。
 
+**Task cards 任务卡:** [T01-cutout-white](T01-cutout-white/TASK.md) — card +
+instrument (`accept/white-bg.mjs`, calibrated) landed 2026-10-31; first real
+run pending. 卡 + 验收器已落地;首次真实执行待启动。
+
 ## Platform spec digest 平台规范摘要(2026-10 查证)
 
 **淘宝/天猫主图**:
