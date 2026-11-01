@@ -101,6 +101,66 @@ AA + paint-modulation rounding closures (evidence captured; needs
 Skia store-pipeline source-level alignment), the budget-to-zero
 sprint. Rotation resampling rides with the transform increment.
 
+## 2026-11-01 R2 CLOSED (byte-exact) + R3 CLOSED (bit-identical matte) — battle report
+
+**The compose path went 0-delta everywhere** (was budget 8): the Rust
+accumulator IS the Skia premul-u8 store now, and every canvas operation
+compose.ts performs maps to a MEASURED u8 stage (canvas.data() exposes
+the raw store): P(c,a) drawImage/putImageData premultiply (identical),
+U getImageData unpremul, U_enc the encoder's unpremul, M/M_a the
+globalAlpha modulation, D div255(x·y). srcover = M(k,s) + D(255−M_a, d);
+screen = s+d−D(s,d) — verified 0/4096 on random pixels
+(scripts/skia-compose-tables.mjs, tables regenerated on Skia bumps).
+
+**The downscale ±2 frontier (standing since R1) fell**: brute force
+against a knife-edge banded fixture (random content never lands on
+ties) pinned the bicubic sampler exactly — CubicResamplerMatrix rows
+evaluated Horner-fma, mad coordinates, P texels × 1/255, fma
+accumulation, clamp_gamut (colour ≤ filtered alpha; the negative lobes
+overshoot on semi pixels), and the store is v·255 rounded
+nearest-ties-EVEN (cvtps2dq, same as getImageData — '+0.5 truncate' was
+wrong at every exact .5).
+
+**The op surface is COMPLETE and byte-exact**: liquify landed (the
+displacement field, all 14 tools, 8/8 stroke batteries 0 delta); the
+earlier increments fixed heal (halved alpha write-back, the
+arithmetic-vs-logical xorshift, f64 membrane — all 19 PatchMatch stages
+checksum-identical), brush/eraser (JS f64 semantics), blur/smudge
+(Float32Array tip, f64 accumulators), V8 Math.hypot ported (naive
+sqrt(a²+b²) disagrees 38% at the ULP level), and the ops gate now
+compares every layer FILE raw (the render comparison was blind to a
+masked-out 127/255 heal divergence — corrected the earlier battle
+report's 'zero new drift' claim).
+
+**Also found and fixed: the Rust render ignored layer.visible** (read a
+nonexistent 'hidden' field — hidden layers were composited; found by a
+layer-visibility render bisect).
+
+Gates: render 7/7 fixtures 0 delta; ops 6/6 layer files byte-identical
++ render 0; lens 12/12; render bisect 6/6 visibility variants 0.
+
+**R3 (ML matte) closed**:  runs the bundled models
+through the SAME onnxruntime.dll onnxruntime-node ships (ort crate,
+load-dynamic) — bit-identical kernels by construction. Two landmines
+pinned by the raw-tensor diff: ort's  is ORT_ENABLE_LAYOUT
+(the 1.21+ level), not ALL — only ALL runs the CPU NCHWc layout
+transform the fp16 models' sums depend on; and the guided-filter
+box_mean clamps negative window indices to 0 in TS (a usize cast read
+the far edge — 8140 refined pixels, invisible in IoU 0.9986 but real).
+Gate: u2netp / u2net / birefnet_lite × two photos — six mattes 0 delta
+(IoU 1.000000). Native inference is also ~1.8× faster than the TS path
+(u2net 721 vs 1278 ms).
+
+**R2 remainder (honest list, all staged behind loud refusals):** the
+ellipse fill's path AA (Skia's analytic rasterizer — 42/1512 edge
+pixels on one mask the batch then replaces), importImage/replaceImage
+ synthesis, GIF staging, JPEG imageSource (needs libjpeg-turbo
+IDCT parity), rotated-layer resampling (the affine draw). These are the
+last items between the Rust engine and the full current capability;
+everything else the TS engine does, the Rust engine now does
+bit-identically on both gates.
+
+
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 
 Settled with the project owner. The manual and skills speak the product's
