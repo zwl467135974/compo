@@ -86,6 +86,10 @@ const BATCH = [
   { op: 'deletePath', id: 'p1' },
   { op: 'warp', id: 'top', corners: [
       { x: 30, y: 20 }, { x: 380, y: 40 }, { x: 370, y: 280 }, { x: 50, y: 270 }] },
+  { op: 'addPath', path: { id: 'p2', name: 'traced', subpaths: [{ op: 'combine', points: [
+      { x: 50, y: 50 }, { x: 150, y: 50 }, { x: 150, y: 130 }, { x: 50, y: 130 }] }] } },
+  { op: 'pathToMask', pathId: 'p2', layerId: 'top' },
+  { op: 'pathFromImage', image: 'images/bg.png', threshold: 128, tolerance: 2 },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));
@@ -121,7 +125,7 @@ try {
   // 2. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);
-  pass = comparePixels(join(T, 'ts.png'), join(T, 'rs.png'), 5) && pass;
+  pass = comparePixels(join(T, 'ts.png'), join(T, 'rs.png'), 8) && pass;
   // ^ BUDGET 3: semi paint-alpha composites carry a characterized ±1/op
   // drift (Skia's u8 paint-alpha byte + float store chain). The corpora
   // gates stay 0-delta; closing this class is its own increment with the

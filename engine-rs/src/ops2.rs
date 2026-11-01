@@ -70,13 +70,13 @@ fn fill_poly(poly: &[Pt], w: usize, h: usize, cov: &mut [f32]) {
         min_x = min_x.min(p.0); max_x = max_x.max(p.0);
         min_y = min_y.min(p.1); max_y = max_y.max(p.1);
     }
+    // TS: minX = max(0, floor); maxX = min(W-1, ceil) — INCLUSIVE bounds
     let min_x = (min_x.floor().max(0.0)) as usize;
-    let max_x = ((max_x.ceil() as usize) + 1).min(w); // exclusive-ish: TS maxX = min(W-1, ceil) inclusive
-    let max_x = max_x.min(w);
+    let max_x = ((max_x.ceil() as usize).min(w.saturating_sub(1))) as usize;
     let min_y = (min_y.floor().max(0.0)) as usize;
-    let max_y = ((max_y.ceil() as usize) + 1).min(h);
+    let max_y = ((max_y.ceil() as usize).min(h.saturating_sub(1))) as usize;
     let mut xs: Vec<f64> = Vec::new();
-    for y in min_y..max_y.min(h) {
+    for y in min_y..=max_y {
         let sy = y as f64 + 0.5;
         xs.clear();
         for i in 0..poly.len() {
@@ -92,8 +92,7 @@ fn fill_poly(poly: &[Pt], w: usize, h: usize, cov: &mut [f32]) {
         let mut k = 0;
         while k + 1 < xs.len() {
             let from = (xs[k] - 0.5).ceil().max(min_x as f64) as i64;
-            let to = (xs[k + 1] - 0.5).floor().min(max_x as f64 - 1.0) as i64;
-            let to = to.min((w - 1) as i64);
+            let to = (xs[k + 1] - 0.5).floor().min(max_x as f64) as i64;
             let mut x = from;
             while x <= to {
                 if x >= 0 { cov[y * w + x as usize] = 1.0; }
@@ -477,4 +476,165 @@ pub fn warp_pixels(src: &[u8], sw: usize, sh: usize, corners: &[Pt; 4], flip_x: 
         }
     }
     Some(Warped { rgba: out, x: min_x, y: min_y, w, h })
+}
+
+// ---- the mask tracer (paint/trace.ts, verbatim) ----------------------------
+
+fn trace_loop(sx: i64, sy: i64, inside: &impl Fn(i64, i64) -> bool, visited: &mut std::collections::HashSet<(i64, i64)>, max_steps: u64) -> Vec<Pt> {
+    let edge_ok = |x: i64, y: i64, dx: i64, dy: i64| -> bool {
+        if dx == 1 { inside(x, y) && !inside(x, y - 1) }
+        else if dx == -1 { inside(x - 1, y - 1) && !inside(x - 1, y) }
+        else if dy == 1 { inside(x - 1, y) && !inside(x, y) }
+        else { inside(x, y - 1) && !inside(x - 1, y - 1) }
+    };
+    let mut pts = vec![(sx as f64, sy as f64)];
+    let (mut px, mut py) = (sx + 1, sy);
+    let (mut dx, mut dy) = (1i64, 0i64);
+    visited.insert((sx, sy));
+    for _ in 0..max_steps {
+        if px == sx && py == sy { break; }
+        let (mut ndx, mut ndy) = (-dy, dx);
+        if !edge_ok(px, py, ndx, ndy) {
+            if edge_ok(px, py, dx, dy) { ndx = dx; ndy = dy; }
+            else { ndx = dy; ndy = -dx; }
+        }
+        if ndx != dx || ndy != dy { pts.push((px as f64, py as f64)); }
+        dx = ndx; dy = ndy;
+        if dx == 1 { visited.insert((px, py)); }
+        px += dx; py += dy;
+    }
+    pts
+}
+
+fn simplify_dp(pts: Vec<Pt>, tol: f64) -> Vec<Pt> {
+    let n = pts.len();
+    if n <= 4 || tol <= 0.0 { return pts; }
+    let mut far = 1usize;
+    let mut far_d = -1.0f64;
+    for i in 1..n {
+        let d = (pts[i].0 - pts[0].0).powi(2) + (pts[i].1 - pts[0].1).powi(2);
+        if d > far_d { far_d = d; far = i; }
+    }
+    let mut out: Vec<Pt> = Vec::new();
+    let mut span: Box<dyn FnMut(usize, usize)> = Box::new(|_a, _b| {});
+    let span_impl = |out: &mut Vec<Pt>, a: usize, b: usize| {
+        let count = (b + n - a) % n;
+        if count <= 1 { return; }
+        let (ax, ay) = pts[a];
+        let vx = pts[b].0 - ax;
+        let vy = pts[b].1 - ay;
+        let l2 = vx * vx + vy * vy;
+        let l2 = if l2 == 0.0 { 1.0 } else { l2 };
+        let mut worst_i: isize = -1;
+        let mut worst_d = tol * tol;
+        for k in 1..count {
+            let i = (a + k) % n;
+            let qx = pts[i].0 - ax;
+            let qy = pts[i].1 - ay;
+            let d = (qx * vy - qy * vx).powi(2) / l2;
+            if d > worst_d { worst_d = d; worst_i = i as isize; }
+        }
+        if worst_i >= 0 {
+            // recursive: rebuild via an explicit stack
+        }
+        let _ = out;
+    };
+    // iterative DP with a work stack (the TS recursion is mutual with out)
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    out.push(pts[0]);
+    // emulate: span(0, far) + push(far) + span(far, 0)
+    stack.push((0usize, far));
+    stack.push((far, 0usize));
+    while let Some((a, b)) = stack.pop() {
+        let count = (b + n - a) % n;
+        if count <= 1 { continue; }
+        let (ax, ay) = pts[a];
+        let vx = pts[b].0 - ax;
+        let vy = pts[b].1 - ay;
+        let l2 = vx * vx + vy * vy;
+        let l2 = if l2 == 0.0 { 1.0 } else { l2 };
+        let mut worst_i: isize = -1;
+        let mut worst_d = tol * tol;
+        for k in 1..count {
+            let i = (a + k) % n;
+            let qx = pts[i].0 - ax;
+            let qy = pts[i].1 - ay;
+            let d = (qx * vy - qy * vx).powi(2) / l2;
+            if d > worst_d { worst_d = d; worst_i = i as isize; }
+        }
+        if worst_i >= 0 {
+            let wi = worst_i as usize;
+            // TS order: span(a, worst) then OUT.push(worst) then span(worst, b)
+            // with the stack (LIFO), reverse the push order
+            stack.push((wi, b));
+            out.push(pts[wi]);
+            stack.push((a, wi));
+        }
+    }
+    let _ = &mut span;
+    let _ = span_impl;
+    out
+}
+
+fn decorate(pts: Vec<Pt>, corner_deg: f64) -> Vec<serde_json::Value> {
+    let n = pts.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let prev = pts[(i + n - 1) % n];
+        let cur = pts[i];
+        let next = pts[(i + 1) % n];
+        let l1 = ((cur.0 - prev.0).powi(2) + (cur.1 - prev.1).powi(2)).sqrt().max(1.0);
+        let l2 = ((next.0 - cur.0).powi(2) + (next.1 - cur.1).powi(2)).sqrt().max(1.0);
+        let cos = (((cur.0 - prev.0) * (next.0 - cur.0) + (cur.1 - prev.1) * (next.1 - cur.1)) / (l1 * l2)).clamp(-1.0, 1.0);
+        let turn = cos.acos().to_degrees();
+        if turn > corner_deg {
+            out.push(serde_json::json!({ "x": cur.0, "y": cur.1 }));
+        } else {
+            let tx = (next.0 - prev.0) / 6.0;
+            let ty = (next.1 - prev.1) / 6.0;
+            out.push(serde_json::json!({
+                "x": cur.0, "y": cur.1,
+                "h1": { "x": cur.0 - tx, "y": cur.1 - ty },
+                "h2": { "x": cur.0 + tx, "y": cur.1 + ty }
+            }));
+        }
+    }
+    out
+}
+
+/// Trace a coverage mask to bezier subpaths (holes wind against the majority).
+pub fn trace_mask_to_subpaths(mask: &[u8], w: usize, h: usize, threshold: u8, tolerance: f64) -> Vec<serde_json::Value> {
+    let inside = |x: i64, y: i64| -> bool {
+        x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h
+            && mask[(y as usize) * w + x as usize] >= threshold
+    };
+    let mut visited = std::collections::HashSet::new();
+    let mut loops: Vec<(Vec<Pt>, f64)> = Vec::new();
+    let max_steps = 4 * ((w + 1) * (h + 1)) as u64 + 8;
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            if !inside(x, y) || inside(x, y - 1) || visited.contains(&(x, y)) { continue; }
+            let pts = trace_loop(x, y, &inside, &mut visited, max_steps);
+            if pts.len() >= 4 {
+                let mut area = 0.0f64;
+                for i in 0..pts.len() {
+                    let p = pts[i];
+                    let q = pts[(i + 1) % pts.len()];
+                    area += p.0 * q.1 - q.0 * p.1;
+                }
+                loops.push((pts, area / 2.0));
+            }
+        }
+    }
+    if loops.is_empty() { return vec![]; }
+    let best = loops.iter().fold(0.0f64, |b, l| if l.1.abs() > b.abs() { l.1 } else { b });
+    let ref_sign = if best >= 0.0 { 1.0 } else { -1.0 };
+    let mut subs = Vec::new();
+    for (pts, area) in &loops {
+        let simple = simplify_dp(pts.clone(), tolerance);
+        if simple.len() < 3 { continue; }
+        let op = if area.signum() == ref_sign { "combine" } else { "subtract" };
+        subs.push(serde_json::json!({ "op": op, "points": decorate(simple, 60.0) }));
+    }
+    subs
 }

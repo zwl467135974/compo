@@ -369,7 +369,7 @@ fn main() {
                 if !(0.0..=1.0).contains(&op) {
                     fail(&format!("layer {}: opacity {op} out of range", layer.id));
                 }
-                let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, w, h, &layer.id);
+                let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, img.w, img.h, &layer.id);
                 let blend: Option<Blend> = match layer.blend_mode.as_deref() {
                     None | Some("normal") | Some("source-over") => None,
                     Some("screen") => Some(Blend::Screen),
@@ -384,12 +384,13 @@ fn main() {
                         if sx < 0 || sx >= img.w as i64 { continue; }
                         let si = ((sy * img.w as i64 + sx) * 4) as usize;
                         let di = ((py * w as i64 + px) * 4) as usize;
-                        let p = (di / 4) as usize;
+                        // the mask plane lives in the LAYER raster frame
+                        let mp = (sy * img.w as i64 + sx) as usize;
                         // multiplyAlpha runs in u8 (ties-even) inside the TS
                         // flatten; opacity modulates as the paint alpha
                         let a_masked: u32 = match &mask_luma {
                             None => img.px[si + 3] as u32,
-                            Some(m) => ties_even_u8(img.px[si + 3] as f32 * m[p] as f32 / 255.0) as u32,
+                            Some(m) => ties_even_u8(img.px[si + 3] as f32 * m[mp] as f32 / 255.0) as u32,
                         };
                         match blend {
                             None => over_pm(
@@ -570,9 +571,12 @@ fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id
     }
     let mf = m.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
     let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-    let img = decode_png(&bytes, mf);
+    let mut img = decode_png(&bytes, mf);
+    // linked masks sample through the layer transform: a canvas-size mask
+    // on a transformed layer resamples to the layer raster's own frame
+    // (drawImage 'high' = the same Mitchell path the pixels take)
     if img.w != w || img.h != h {
-        fail(&format!("layer {id}: mask {}x{} ≠ canvas {w}x{h} — mask resample lands with transforms", img.w, img.h));
+        img = resample_high(&img, w, h);
     }
     Some(img.px.chunks_exact(4)
         .map(|p| ties_even_u8(0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32))

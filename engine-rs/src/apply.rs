@@ -612,6 +612,40 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 "width": warped.w as f64, "height": warped.h as f64
             }));
         }
+        "pathFromImage" => {
+            let image_rel = op.get("image").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !image_rel.starts_with("images/") || image_rel.contains("..") || !image_rel.ends_with(".png") {
+                fail("pathFromImage: image must be an images/*.png project path");
+            }
+            if image_rel[7..].contains('/') || image_rel[7..].contains('\\') {
+                fail("pathFromImage: image must be an images/*.png project path");
+            }
+            let threshold = op.get("threshold").and_then(|v| v.as_i64()).unwrap_or(128);
+            if !(1..=254).contains(&threshold) { fail("pathFromImage: threshold must be an integer in 1..254"); }
+            let tolerance = op.get("tolerance").and_then(|v| v.as_f64()).unwrap_or(2.0);
+            if !(0.5..=20.0).contains(&tolerance) { fail("pathFromImage: tolerance must be in 0.5..20 px"); }
+            let bytes = fs::read(root.join(&image_rel)).unwrap_or_else(|e| fail(&format!("{image_rel}: {e}")));
+            let img = crate::decode_png(&bytes, &image_rel);
+            let cw = m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let ch = m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            if img.w as usize != cw || img.h as usize != ch {
+                fail("pathFromImage: image must be canvas-sized (trace from a canvas-sized alpha)");
+            }
+            let alpha: Vec<u8> = img.px.chunks_exact(4).map(|p| p[3]).collect();
+            let subs = crate::ops2::trace_mask_to_subpaths(&alpha, cw, ch, threshold as u8, tolerance);
+            if subs.is_empty() { fail(&format!("pathFromImage: no area above threshold {threshold}")); }
+            let obj = m.as_object_mut().unwrap();
+            let mut list = obj.get("paths").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let used: Vec<String> = list.iter().filter_map(|p| p.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
+            let mut n = list.len() + 1;
+            while used.contains(&format!("trace-{n}")) { n += 1; }
+            let name = op.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let entry = serde_json::json!({ "id": format!("trace-{n}"), "name": if name.is_empty() { format!("描摹 {n}") } else { name }, "subpaths": subs });
+            list.push(entry);
+            obj.insert("paths".into(), serde_json::Value::Array(list));
+            let ver = obj.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if ver < 10 { obj.insert("version".into(), serde_json::Value::from(10)); }
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {
