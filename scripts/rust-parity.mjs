@@ -1,0 +1,123 @@
+/**
+ * rust-parity — the Rust engine's parity gate (docs/ROADMAP.md 2026-11-01, R1).
+ * Builds fixtures, renders each through the TS engine (npx tsx src/cli.ts)
+ * and the native engine (engine-rs/target/release/compo-rs), decodes both
+ * PNGs and compares every pixel. PNG files differ byte-wise (encoders), so
+ * the comparison is on decoded pixels — exact 0 delta for the gates marked
+ * exact; semi-alpha fixtures report the measured frontier (max delta) until
+ * the rounding convention is proven identical.
+ *
+ * Run: node scripts/rust-parity.mjs   (builds the Rust binary if missing)
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createCanvas } from '@napi-rs/canvas';
+
+import { fileURLToPath } from 'node:url';
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const RUST = join(repo, 'engine-rs', 'target', 'release', 'compo-rs.exe');
+if (!existsSync(RUST)) {
+  console.log('building engine-rs …');
+  const b = spawnSync('cargo', ['build', '--release', '--manifest-path', join(repo, 'engine-rs', 'Cargo.toml')], { stdio: 'inherit', shell: true });
+  if (b.status !== 0) process.exit(1);
+}
+
+function tsCli(args) {
+  const r = spawnSync('npx', ['tsx', 'src/cli.ts', ...args], { cwd: repo, encoding: 'utf8', shell: true });
+  if (r.status !== 0) throw new Error(`ts cli failed: ${r.stderr || r.stdout}`);
+  return r.stdout;
+}
+function rustCli(args) {
+  const r = spawnSync(RUST, args, { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`rust cli failed: ${r.stderr || r.stdout}`);
+  return r.stdout;
+}
+
+/** A deterministic "photo": smooth gradients + hard edges + a colour wheel,
+ *  fully opaque — no rounding ambiguity anywhere. */
+function makePhoto(w, h) {
+  const cv = createCanvas(w, h);
+  const x = cv.getContext('2d');
+  for (let y = 0; y < h; y++) {
+    for (let gx = 0; gx < 4; gx++) {
+      x.fillStyle = `rgb(${(y * 7 + gx * 61) % 256},${(y * 3 + gx * 127) % 256},${(y * 11 + gx * 29) % 256})`;
+      x.fillRect(Math.floor((gx * w) / 4), y, Math.ceil(w / 4), 1);
+    }
+  }
+  return cv.toBuffer('image/png');
+}
+
+function makeProject(dir, layers) {
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'photo.png'), makePhoto(800, 800));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 3,
+    canvas: { width: 800, height: 800 },
+    layers,
+  }) + '\n');
+}
+
+function decodePixels(pngPath) {
+  // async loadImage wrapped sync-ish: spawn a tiny helper instead of
+  // restructuring this script around await at top level
+  const helper = `
+    const { loadImage, createCanvas } = require('@napi-rs/canvas');
+    loadImage(process.argv[1]).then((img) => {
+      const c = createCanvas(img.width, img.height);
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0);
+      const d = x.getImageData(0, 0, img.width, img.height).data;
+      process.stdout.write(JSON.stringify([...d]));
+    }).catch((e) => { console.error(e); process.exit(1); });
+  `;
+  const r = spawnSync('node', ['-e', helper, pngPath], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (r.status !== 0) throw new Error(`decode failed: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+
+function compare(name, tsPng, rsPng, expectExact) {
+  const a = decodePixels(tsPng);
+  const b = decodePixels(rsPng);
+  if (a.length !== b.length) {
+    console.error(`FAIL  ${name}: pixel count ${a.length} vs ${b.length}`);
+    return false;
+  }
+  let max = 0, count = 0, first = -1;
+  for (let i = 0; i < a.length; i++) {
+    const d = Math.abs(a[i] - b[i]);
+    if (d > 0) { count++; if (first < 0) first = i; if (d > max) max = d; }
+  }
+  if (max === 0) { console.log(`  ok  ${name}: 0 delta across ${a.length / 4} px`); return true; }
+  const px = first / 4, x = px % 800, y = Math.floor(px / 800);
+  const tag = expectExact ? 'FAIL' : 'NOTE';
+  console.log(`  ${tag}  ${name}: max delta ${max}/255 on ${count} channels (first @ ${x},${y})`);
+  return !expectExact;
+}
+
+const T = mkdtempSync(join(tmpdir(), 'compo-parity-'));
+let pass = true;
+try {
+  // fixture 1 — single opaque layer (the no-rounding gate)
+  const f1 = join(T, 'single');
+  makeProject(f1, [{ id: 'p', kind: 'image', imageFile: 'images/photo.png' }]);
+  tsCli(['render', f1, '-o', join(f1, 'ts.png')]);
+  rustCli(['render', f1, '-o', join(f1, 'rs.png')]);
+  pass = compare('single opaque layer', join(f1, 'ts.png'), join(f1, 'rs.png'), true) && pass;
+
+  // fixture 2 — two layers, top at opacity 0.5 (the src-over frontier;
+  // measured, not gated: Skia's blend rounding vs f32 src_over)
+  const f2 = join(T, 'stacked');
+  makeProject(f2, [
+    { id: 'base', kind: 'image', imageFile: 'images/photo.png' },
+    { id: 'top', kind: 'image', imageFile: 'images/photo.png', opacity: 0.5 },
+  ]);
+  tsCli(['render', f2, '-o', join(f2, 'ts.png')]);
+  rustCli(['render', f2, '-o', join(f2, 'rs.png')]);
+  pass = compare('stacked, top @ 0.5 (frontier)', join(f2, 'ts.png'), join(f2, 'rs.png'), false) && pass;
+} finally {
+  rmSync(T, { recursive: true, force: true });
+}
+console.log(pass ? '\nparity gate: PASS' : '\nparity gate: FAIL');
+process.exit(pass ? 0 : 1);

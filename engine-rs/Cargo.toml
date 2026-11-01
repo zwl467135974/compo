@@ -1,0 +1,21 @@
+[package]
+name = "compo-rs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# R1 of the Rust-engine campaign (docs/ROADMAP.md 2026-11-01): the native
+# core that must be pixel-identical to the TS engine (src/compose.ts) before
+# it may replace anything. Parity gates are exit criteria, not aspirations.
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "0.17"
+
+[[bin]]
+name = "compo-rs"
+path = "src/main.rs"
+
+[profile.release]
+lto = true

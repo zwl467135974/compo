@@ -14,3 +14,4 @@ tmp/
 cases/roguelike/*.compo/
 cases/roguelike/masks/
 cases/roguelike/*.png
+engine-rs/target/

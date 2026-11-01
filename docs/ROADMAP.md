@@ -7,6 +7,51 @@ Photoshop-consistent habits — a Windows Compositor.** The project file stays a
 open folder agents can edit, but human editing is the product; agent-side
 optimization comes last.
 
+## 2026-11-01 campaign decision — the Rust engine (owner: time no object, "我要最好的")
+
+Settled with the project owner after the C1/C2 packaging review
+(installer ships models ✓, but the agent surface still lives only in the
+repo and the GUI's inference is WASM-slow). Three paths were laid out
+(node sidecar ~270 MB / inference-only Rust ~200 MB / full native
+rewrite ~170 MB); the owner chose **the full Rust engine** explicitly on
+"时间问题我不在意，我要最好的" — the node-free, single-native-core
+end-state, even though it is the months-long path.
+
+**What "best" means operationally (non-negotiable): the Rust engine is
+"better", never "different".** Every phase crosses a parity gate before
+the next opens — pixel-exact against the TS engine on fixtures, then the
+corpora, then the 256-test suite semantics, then the 258-file PSD oracle.
+The TS engine stays the product until the Rust engine matches it; the
+corpus campaign (Phase 1–3) runs in parallel on the TS engine and is NOT
+blocked — task cards, acceptance instruments and materials carry over to
+the new engine untouched (the moat is the corpus, not the code).
+
+Phases (each gated; gates are exit criteria, not aspirations):
+
+- **R1 — core skeleton**: Rust workspace `engine-rs/`; manifest
+  load/validate (format v10) + atomic save; PNG/JPEG codecs; the
+  flatten walk for image layers (opacity/masks/normal blend); a
+  pixel-exact parity harness (`scripts/rust-parity.mjs`, decode-both-
+  compare, since PNG encoders differ byte-wise). Exit: parity on
+  hand-built fixtures, then `cases/parity-opaque.compo` +
+  `demo/sunset.compo`.
+- **R2 — the op surface**: all op kinds ported with the TS test suite
+  as the oracle (fixtures replayed through both engines). Exit: every
+  TS op test green against the Rust engine.
+- **R3 — ML matte via the ort crate**: the bundled models, native
+  inference; exit: cut-subject IoU 1.0 vs the TS outputs (the watch
+  fixture already proved pixel-identical rembg; same bar here).
+- **R4 — effects/adjustments/text**: the deep water (bevel Contour
+  Range semantics, blend families, text raster). Exit: the PSD-oracle
+  residuals carry over at ≤ current levels, no regressions.
+- **R5 — PSD import**: the 258-file corpus is the gate. Exit: ≥ the
+  TS engine's 222/258 on the same gate.
+- **R6 — cutover**: the CLI/installer switch to the native binary
+  (installer shrinks toward ~170 MB, no node, no JS runtime); the
+  editor keeps its DOM UI and calls the native engine for pixels;
+  WASM stays only as the no-engine fallback. TS engine → frozen
+  reference.
+
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 
 Settled with the project owner. The manual and skills speak the product's
