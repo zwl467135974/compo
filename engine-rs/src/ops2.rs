@@ -303,3 +303,178 @@ pub fn op_path_to_mask(m: &serde_json::Value, op: &serde_json::Value) -> (Vec<u8
     }
     (px, cw as u32, ch as u32)
 }
+
+// ---- the four-corner warp (editor/src/distort.ts, verbatim) ----------------
+
+type M3 = [f64; 9];
+
+fn tri_area(a: Pt, b: Pt, c: Pt) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn is_usable(c: &[Pt; 4]) -> bool {
+    if c.iter().any(|p| !p.0.is_finite() || !p.1.is_finite() || p.0.abs() > 1e6 || p.1.abs() > 1e6) {
+        return false;
+    }
+    tri_area(c[0], c[1], c[2]).abs() > 0.01 && tri_area(c[0], c[2], c[3]).abs() > 0.01
+}
+
+fn is_convex(c: &[Pt; 4]) -> bool {
+    if !is_usable(c) { return false; }
+    let mut sign = 0i32;
+    for i in 0..4 {
+        let a = c[i];
+        let b = c[(i + 1) % 4];
+        let d2 = c[(i + 2) % 4];
+        let cross = (b.0 - a.0) * (d2.1 - b.1) - (b.1 - a.1) * (d2.0 - b.0);
+        if cross.abs() <= 0.01 { return false; }
+        if sign == 0 { sign = if cross < 0.0 { -1 } else { 1 }; }
+        else if (cross < 0.0) != (sign < 0) { return false; }
+    }
+    true
+}
+
+fn invert3(m: &M3) -> Option<M3> {
+    let (a, b, c, d, e, f, g, h, i) = (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+    let ma = e * i - f * h;
+    let mb = c * h - b * i;
+    let mc = b * f - c * e;
+    let md = f * g - d * i;
+    let me = a * i - c * g;
+    let mf = c * d - a * f;
+    let mg = d * h - e * g;
+    let mh = b * g - a * h;
+    let mi = a * e - b * d;
+    let det = a * ma + b * md + c * mg;
+    if det.abs() < 1e-12 { return None; }
+    Some([ma / det, mb / det, mc / det, md / det, me / det, mf / det, mg / det, mh / det, mi / det])
+}
+
+fn homography(c: &[Pt; 4]) -> M3 {
+    let sx = c[0].0 - c[1].0 + c[2].0 - c[3].0;
+    let sy = c[0].1 - c[1].1 + c[2].1 - c[3].1;
+    let mut g = 0.0;
+    let mut h = 0.0;
+    if sx.abs() > 1e-9 || sy.abs() > 1e-9 {
+        let dx1 = c[1].0 - c[2].0;
+        let dx2 = c[3].0 - c[2].0;
+        let dy1 = c[1].1 - c[2].1;
+        let dy2 = c[3].1 - c[2].1;
+        let den = dx1 * dy2 - dx2 * dy1;
+        if den.abs() > 1e-12 {
+            g = (sx * dy2 - dx2 * sy) / den;
+            h = (dx1 * sy - sx * dy1) / den;
+        }
+    }
+    let a = c[1].0 - c[0].0 + g * c[1].0;
+    let b = c[3].0 - c[0].0 + h * c[3].0;
+    let d = c[1].1 - c[0].1 + g * c[1].1;
+    let e = c[3].1 - c[0].1 + h * c[3].1;
+    [a, b, c[0].0, d, e, c[0].1, g, h, 1.0]
+}
+
+fn apply3(m: &M3, x: f64, y: f64) -> Pt {
+    let w = m[6] * x + m[7] * y + m[8];
+    ((m[0] * x + m[1] * y + m[2]) / w, (m[3] * x + m[4] * y + m[5]) / w)
+}
+
+fn affine_from3(src: &[Pt; 3], dst: &[Pt; 3]) -> Option<[f64; 6]> {
+    let (ux, uy) = (src[1].0 - src[0].0, src[1].1 - src[0].1);
+    let (vx, vy) = (src[2].0 - src[0].0, src[2].1 - src[0].1);
+    let (uux, uuy) = (dst[1].0 - dst[0].0, dst[1].1 - dst[0].1);
+    let (vvx, vvy) = (dst[2].0 - dst[0].0, dst[2].1 - dst[0].1);
+    let det = ux * vy - vx * uy;
+    if det.abs() < 1e-9 { return None; }
+    let a = (uux * vy - vvx * uy) / det;
+    let c = (vvx * ux - uux * vx) / det;
+    let b = (uuy * vy - vvy * uy) / det;
+    let d = (vvy * ux - uuy * vx) / det;
+    Some([a, c, dst[0].0 - (a * src[0].0 + c * src[0].1), b, d, dst[0].1 - (b * src[0].0 + d * src[0].1)])
+}
+
+fn sample_bilinear(src: &[u8], sw: usize, sh: usize, px: f64, py: f64, out: &mut [u8], di: usize) {
+    let gx = px - 0.5;
+    let gy = py - 0.5;
+    if gx < -0.5 || gy < -0.5 || gx > sw as f64 - 0.5 || gy > sh as f64 - 0.5 {
+        out[di] = 0; out[di + 1] = 0; out[di + 2] = 0; out[di + 3] = 0;
+        return;
+    }
+    let cx = gx.clamp(0.0, (sw - 1) as f64);
+    let cy = gy.clamp(0.0, (sh - 1) as f64);
+    let x0 = cx.floor() as usize;
+    let y0 = cy.floor() as usize;
+    let x1 = (x0 + 1).min(sw - 1);
+    let y1 = (y0 + 1).min(sh - 1);
+    let fx = cx - x0 as f64;
+    let fy = cy - y0 as f64;
+    for c in 0..4 {
+        let a00 = src[(y0 * sw + x0) * 4 + c] as f64;
+        let a10 = src[(y0 * sw + x1) * 4 + c] as f64;
+        let a01 = src[(y1 * sw + x0) * 4 + c] as f64;
+        let a11 = src[(y1 * sw + x1) * 4 + c] as f64;
+        let v = (a00 * (1.0 - fx) + a10 * fx) * (1.0 - fy) + (a01 * (1.0 - fx) + a11 * fx) * fy;
+        // Uint8ClampedArray assignment
+        out[di + c] = ties_even_u8(v as f32);
+    }
+}
+
+pub struct Warped { pub rgba: Vec<u8>, pub x: i64, pub y: i64, pub w: usize, pub h: usize }
+
+pub fn warp_pixels(src: &[u8], sw: usize, sh: usize, corners: &[Pt; 4], flip_x: bool, flip_y: bool) -> Option<Warped> {
+    if !is_usable(corners) { return None; }
+    let min_x = corners.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).floor() as i64;
+    let min_y = corners.iter().map(|p| p.1).fold(f64::INFINITY, f64::min).floor() as i64;
+    let max_x = corners.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
+    let max_y = corners.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max).ceil() as i64;
+    let w = (max_x - min_x).max(1) as usize;
+    let h = (max_y - min_y).max(1) as usize;
+    let mut out = vec![0u8; w * h * 4];
+    // imageCorners: a flipped layer shows its pixels mirrored
+    let pick = |x: usize, y: usize| -> Pt {
+        let u = if flip_x { 1 - x } else { x };
+        let v = if flip_y { 1 - y } else { y };
+        corners[[0usize, 1, 3, 2][v * 2 + u]]
+    };
+    let target = [pick(0, 0), pick(1, 0), pick(1, 1), pick(0, 1)];
+    let convex = is_convex(corners);
+    let inv = if convex { invert3(&homography(corners)) } else { None };
+    let src_c: [Pt; 4] = [(0.0, 0.0), (sw as f64, 0.0), (sw as f64, sh as f64), (0.0, sh as f64)];
+    let halves: [([Pt; 3], [Pt; 3]); 2] = [
+        ([src_c[0], src_c[1], src_c[2]], [target[0], target[1], target[2]]),
+        ([src_c[0], src_c[2], src_c[3]], [target[0], target[2], target[3]]),
+    ];
+    let affines: [Option<[f64; 6]>; 2] = [
+        affine_from3(&halves[0].1, &halves[0].0),
+        affine_from3(&halves[1].1, &halves[1].0),
+    ];
+    for y in 0..h {
+        for x in 0..w {
+            let dx = min_x as f64 + x as f64 + 0.5;
+            let dy = min_y as f64 + y as f64 + 0.5;
+            let di = (y * w + x) * 4;
+            if convex {
+                if let Some(inv) = &inv {
+                    let p = apply3(inv, dx, dy);
+                    sample_bilinear(src, sw, sh, p.0 * sw as f64, p.1 * sh as f64, &mut out, di);
+                }
+            } else {
+                let mut done = false;
+                for t in 0..2 {
+                    if done { break; }
+                    let (a, b, c) = (halves[t].1[0], halves[t].1[1], halves[t].1[2]);
+                    let d1 = tri_area(a, b, (dx, dy));
+                    let d2 = tri_area(b, c, (dx, dy));
+                    let d3 = tri_area(c, a, (dx, dy));
+                    let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+                    let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+                    if neg && pos { continue; }
+                    if let Some(m) = &affines[t] {
+                        sample_bilinear(src, sw, sh, m[0] * dx + m[1] * dy + m[2], m[3] * dx + m[4] * dy + m[5], &mut out, di);
+                        done = true;
+                    }
+                }
+            }
+        }
+    }
+    Some(Warped { rgba: out, x: min_x, y: min_y, w, h })
+}

@@ -566,6 +566,52 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
             if is_group && ver < 3 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3)); }
         }
+        "warp" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage, ltransform) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                let l = &layers[li];
+                (l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("transform").cloned())
+            };
+            if lkind != "image" || limage.is_empty() { fail("warp: needs an image layer"); }
+            let rot = ltransform.as_ref().and_then(|t| t.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if rot != 0.0 { fail("warp: layer rotation must be 0 — bake the rotation first"); }
+            if limage.to_lowercase().ends_with(".exr") || limage.to_lowercase().ends_with(".hdr") {
+                fail("warp: deep layers are not supported");
+            }
+            let corners_v = op.get("corners").and_then(|v| v.as_array()).cloned()
+                .unwrap_or_else(|| fail("warp: needs exactly 4 corners (TL, TR, BR, BL)"));
+            if corners_v.len() != 4 { fail("warp: needs exactly 4 corners (TL, TR, BR, BL)"); }
+            let corners: [(f64, f64); 4] = std::array::from_fn(|i| {
+                (corners_v[i].get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+                 corners_v[i].get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN))
+            });
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let img = crate::decode_png(&bytes, &limage);
+            let t = ltransform.unwrap_or_default();
+            let gx = |k: &str| t.get(k).and_then(|v| v.as_f64());
+            let (x0, y0) = (gx("x").unwrap_or(0.0), gx("y").unwrap_or(0.0));
+            let target: [(f64, f64); 4] = std::array::from_fn(|i| {
+                (corners[i].0 - x0, corners[i].1 - y0)
+            });
+            let flip_x = t.get("flipX").and_then(|v| v.as_bool()).unwrap_or(false);
+            let flip_y = t.get("flipY").and_then(|v| v.as_bool()).unwrap_or(false);
+            let warped = crate::ops2::warp_pixels(&img.px, img.w as usize, img.h as usize, &target, flip_x, flip_y)
+                .unwrap_or_else(|| fail("warp: corners are degenerate (zero area or non-finite)"));
+            let rel = limage.replace(".png", ".warped.png");
+            crate::encode_png(&root.join(&rel), warped.w as u32, warped.h as u32, &warped.rgba);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let lobj = layers[li].as_object_mut().unwrap();
+            lobj.insert("imageFile".into(), serde_json::Value::String(rel));
+            lobj.insert("transform".into(), serde_json::json!({
+                "x": x0 + warped.x as f64, "y": y0 + warped.y as f64,
+                "width": warped.w as f64, "height": warped.h as f64
+            }));
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {

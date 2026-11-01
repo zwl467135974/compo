@@ -84,6 +84,8 @@ const BATCH = [
   { op: 'updatePath', id: 'p1', name: 'renamed' },
   { op: 'cleanMatte', id: 'bg', minSaturation: 0.2, maxLuminance: 0.4, radius: 3 },
   { op: 'deletePath', id: 'p1' },
+  { op: 'warp', id: 'top', corners: [
+      { x: 30, y: 20 }, { x: 380, y: 40 }, { x: 370, y: 280 }, { x: 50, y: 270 }] },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));
