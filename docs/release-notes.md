@@ -1,5 +1,39 @@
 # Release notes
 
+## v0.4.0 (2026-11-01) — the ecommerce-corpus fix round
+
+Everything below came out of the first task-corpus direction
+(`corpus/ecommerce-listing`, T01–T07, round-3 human gate passed): each
+item traces to a defect the agent actually hit while producing
+industry-grade deliverables, then got fixed with tests (256 ok / 0 fail).
+
+- **Color-key masking (`setMask keyColor`)** — the magic-wand as an op:
+  key a background colour out of a layer's own pixels (`keyColor` +
+  `keyTolerance`, Chebyshev distance), `invert` flips keyed-out/revealed;
+  the exactly-one-of rule now spans file/source/fill/region/keyColor.
+- **Live text layers from ops** — `addLayer` with a `text` spec and no
+  imageFile auto-rasterizes the glyphs Node-side (measure-wrapping at
+  `boxW`, CJK-capable via system fonts); the live spec stays the source
+  of truth and the editor re-rasterizes on edit.
+- **RGB JPEG render** — `compo render <dir> -o out.jpg` (alpha flattens
+  over white, `-quality` respected) — the commerce deliverable format.
+- **`cut-subject --engine rembg`** — the alternative matte source: the
+  installed Python rembg generates the alpha for the materials the
+  bundled u2net tier cannot solve (white-on-light). The engine pins an
+  explicit model id (default `u2net`), refuses to run models that are
+  not already on disk (no implicit GB-scale downloads), and converts
+  rembg's RGBA cutout to a grayscale matte — validated pixel-identical
+  (IoU 1.0) against the reference on the watch material.
+- **birefnet_lite tier landed** — `models/birefnet_lite.onnx` (fp16, 114 MB)
+  joins u2net/u2netp in the model tier directory; on the hardest corpus
+  material (the low-contrast watch) the bundled u2net finds nothing (0.02%
+  coverage) while birefnet_lite finds the subject (17.7%) — opt-in via
+  `compo cut-subject --model birefnet_lite`.
+- **Native-size (linked) mask painting** — `strokePath target:mask` on a
+  linked mask now maps the native-size raster through the layer
+  transform (canvas-sized masks keep painting doc-space), replacing the
+  hard raster-size refusal.
+
 ## v0.3.0 (2026-10-30) — the vector stack + ML matte upgrade
 
 Everything below landed since v0.2.0 (2026-10-29), probe-verified and

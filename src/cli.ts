@@ -11,8 +11,8 @@
  *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (u2net, falls back to u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  */
-import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
@@ -208,6 +208,68 @@ try {
     case 'cut-subject': {
       const dir = resolve(rest[0] ?? usage());
       const p = loadProject(dir);
+      const engineIdx = rest.indexOf('--engine');
+      const engine = engineIdx >= 0 ? rest[engineIdx + 1] : undefined;
+      if (engine === 'rembg') {
+        // F3a: the alternative matte source — the installed rembg (Python)
+        // generates the alpha; composited as [rembg alpha, original RGB] it
+        // sidesteps the white-on-light matte failures (watch/urban/soft sole)
+        const lIdx2 = rest.indexOf('--layer');
+        const wanted = lIdx2 >= 0 ? rest[lIdx2 + 1] : undefined;
+        const rIdx = rest.indexOf('--model');
+        const rembgModel = rIdx >= 0 ? rest[rIdx + 1] : 'u2net';
+        const layer = wanted
+          ? p.manifest.layers.find((l) => l.id === wanted)
+          : [...p.manifest.layers].reverse().find((l) => l.kind === 'image' && !l.isGroup && l.imageFile);
+        if (!layer || layer.kind !== 'image' || !layer.imageFile) {
+          throw new Error(wanted ? `layer "${wanted}" is not a pixel layer` : 'no pixel layer to matte');
+        }
+        // rembg silently downloads models on first use (GBs, over the user's
+        // network). Only run models that are already on disk — the u2net
+        // family's flat legacy layout is ~/.u2net/<model>.onnx; newer rembg
+        // keeps per-model dirs under $REMBG_HOME/models/<model>/.
+        const home = process.env.REMBG_HOME
+          ? resolve(process.env.REMBG_HOME)
+          : join(homedir(), '.rembg');
+        const legacy = process.env.U2NET_HOME ? resolve(process.env.U2NET_HOME) : join(homedir(), '.u2net');
+        const candidates = [
+          join(legacy, `${rembgModel}.onnx`),
+          join(home, 'models', rembgModel, `${rembgModel}.onnx`),
+          join(home, 'models', rembgModel, 'model.onnx'),
+        ];
+        if (!candidates.some((c) => existsSync(c))) {
+          throw new Error(
+            `rembg model "${rembgModel}" is not on disk (looked in ${candidates.join(', ')}) — ` +
+            `fetch it once yourself, e.g. python -c "from rembg import new_session; new_session('${rembgModel}')", then re-run`
+          );
+        }
+        const { execFileSync } = await import('node:child_process');
+        // unique per run — leftover temp from a killed run must not collide
+        const tag = `${Date.now()}-${process.pid}`;
+        const tmpIn = join(tmpdir(), `compo-rembg-in-${tag}.png`);
+        writeFileSync(tmpIn, layerPngBytes(dir, layer.imageFile));
+        const tmpOut = join(tmpdir(), `compo-rembg-out-${tag}.png`);
+        const py = 'import sys, io\n' +
+          'from rembg import new_session, remove\n' +
+          'from PIL import Image\n' +
+          `session = new_session("${rembgModel}")\n` +
+          'raw = remove(open(sys.argv[1], "rb").read(), session=session)\n' +
+          // masks are grayscale: the cutout's alpha plane IS the matte
+          'Image.open(io.BytesIO(raw)).getchannel("A").save(sys.argv[2])\n';
+        const pyFile = join(tmpdir(), 'compo-rembg-run.py');
+        writeFileSync(pyFile, py);
+        execFileSync('python', [pyFile, tmpIn, tmpOut], { stdio: 'inherit' });
+        const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmpOut }];
+        await applyOps(dir, ops);
+        // fresh temp files can still be held by the AV scanner on Windows —
+        // a plain rmSync EPERMs even though the work already landed
+        const { rmSync } = await import('node:fs');
+        rmSync(pyFile, { force: true });
+        rmSync(tmpIn, { force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(tmpOut, { force: true, maxRetries: 10, retryDelay: 100 });
+        console.log(JSON.stringify({ layer: layer.id, engine: 'rembg', model: rembgModel }));
+        break;
+      }
       if (!mlModelAvailable(modelsRoot())) {
         throw new Error(`no bundled model at ${modelsRoot()} — expected models/u2net.onnx or models/u2netp.onnx`);
       }

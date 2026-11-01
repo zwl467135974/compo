@@ -41,8 +41,9 @@ await test('ml: model table resolution prefers u2net, explicit ids win, unknown 
   if (def !== 'u2net' && def !== 'u2netp') throw new Error(`default resolution got ${def}`);
   if (mlResolveModel(MODELS, 'u2netp') !== 'u2netp') throw new Error('explicit u2netp must win');
   if (mlResolveModel(MODELS, 'bogus') !== null) throw new Error('unknown id must fail');
-  if (mlResolveModel(MODELS, 'birefnet_lite') !== null) throw new Error('missing opt-in model must fail');
-  // GPU-class tier is never auto-picked even when present on disk
+  // v0.4.0: the fp16 birefnet_lite is bundled — an explicit id with the file
+  // on disk resolves; the GPU-class tier still never auto-picks
+  if (mlResolveModel(MODELS, 'birefnet_lite') !== 'birefnet_lite') throw new Error('bundled explicit id must resolve');
   if ((ML_MODEL_ORDER as readonly string[]).includes('birefnet_lite')) throw new Error('GPU-class tier must not be in the auto order');
 });
 

@@ -38,23 +38,29 @@ without a target.
 
 ## Fix queue 待修队列 (recorded, deferred; fix AFTER the queue or when blocking)
 
+**2026-11-01 fix round (owner: "都修复吧，打一版最新包") — software-capability
+items closed in one pass: F3a/F4/F5/F11 fixed with tests (256 ok / 0 fail,
+typecheck clean), v0.4.0 build. Attribution discipline held: every fix below
+traces to a recorded defect, and items that are NOT software (F6/F7/F13)
+stay out of the code.**
+
 | # | item 项 | source 来源 | kind |
 |---|---|---|---|
 | F1 | ~~RGB JPEG export~~ | T01 run#1 | **FIXED** ✅ render -o out.jpg |
 | F2 | ~~native-size mask painting~~ | T01 run#1 | **FIXED** ✅ linked-transform mapping |
-| F3 | promptable matting (box/point hint) — u2net chose pavement over the shoe in a cluttered scene | T01 run#6a | capability |
-| F4 | magic-wand / color-key op (UI-only today; the agent had to bring its own tool) | T01 run#2 | agent surface |
-| F5 | birefnet_lite tier not bundled (hair/translucency/low-contrast) | T01 run#2 | model tier |
-| F6 | product/props semantic step — the flow needs the product stated per task card + prop-erase passes | T01 run#5 | flow/skill |
-| F7 | material reshoots: watch (low contrast) + urban (clutter) — or human path work | T01 runs#2/#6a | materials |
-| F8 | shadow/reflection naturalness acceptance instrument (needed before T03 opens) | map open items | acceptance design |
-| F9 | CJK typography depth check (T04 卖点图 is text-heavy; type may gate) | map open items | verify in T04 |
-| F10 | transparent-deliverable edge fringe (warm halo on mask edges) — `cleanMatte` defringe pass | T02 run#1 | polish/flow |
-| F11 | Node-side text rasterization missing — a text layer needs imageFile pixels + live spec; agents must bring their own canvas fillText (T04/T05/T07 workaround) — an op-level text-create (rasterize spec → imageFile) closes it | T04 build | agent surface |
-| F3+ | **升级为阻塞项:u2net 蒙版源的白上白限制(实锤:软鞋鞋底/display 白鞋在 fresh u2net 蒙版中即缺失,--skip-erase 实验证明与工序无关);rembg(已装,本地模型)在两素材上验证完整——修复 = 驱动接入 MATTE=rembg 备选蒙版源 | T04 gate2 软鞋/display + --skip-erase 实验 | capability(阻塞) |
-| F13 | 语义级洞/阴影判别缺失——擦除的逐像素颜色测试在同族色材料上误删产品(软鞋鞋底、display 白鞋被打碎);修复 = 任务卡声明产品区域 + 擦除区域受限(--protect),长期 = F3 可提示抠图 | T04 gate2 软鞋/display | capability+flow |
-| F14 | shadow.mjs 的豆包路线校准 — 蒙版路线的阴影计数逻辑(presence/gradient 以蒙版 feetY 为参照)在豆包路线上失准(阴影肉眼已渲染,计数为 0);下一轮:豆包路线的阴影验收以成品像素直接量测(脚下灰带存在性/梯度),不再依赖蒙版参照 | T03 doubao-route | instrument |
-| F12 | 方向人工确认门 — **三轮 PASSED(2026-11-01):7 素材全梯通过,业主评价"比豆包版本还好一点,但不多"——达到行业参照水准并略有超出。方向收口。** 一轮(盲审,边角毛躁不通过)→ 归因(修边工序缺失+标准未定义)→ 参照驱动方法确立(豆包锚点+rembg 交叉)→ 修边管线四工序(erode/feather/去污/cleanMatte)→ 二轮(2 过 3 不过,根因=u2net 白上白蒙版限制)→ 豆包蒙版路线 → 三轮全过。F 队列承接后续优化(见下) — 二轮判定:香水/红鞋 PASS(与豆包相当);display/耳机/软鞋 FAIL(根因 F13 + 去污深度)** — 三轮待修复后重跑:rembg vs 豆包头对头完成(豆包胜出:watch/urban 主体完整度碾压;rembg 全素材零彩边+全羽化);豆包定为最终对照锚点;15 张对照面板(OURS|DOUBAO)生成于 materials/reference/gate2/ — **待所有者目检二轮**(对比式评审,不再盲审) | direction closure | human gate |
+| F3 | promptable matting (box/point hint) — u2net chose pavement over the shoe in a cluttered scene | T01 run#6a | capability — **OPEN (next cycle; needs a promptable model, see F3a for the engine plumbing that landed)** |
+| F4 | ~~magic-wand / color-key op~~ | T01 run#2 | **FIXED** ✅ `setMask keyColor` + `keyTolerance` (Chebyshev, invert-aware, exactly-one-of) — test/color-key.test.ts 4/4 |
+| F5 | ~~birefnet_lite tier not bundled~~ | T01 run#2 | **FIXED** ✅ bundled `models/birefnet_lite.onnx` (fp16 114 MB, onnx-community via hf-mirror); end-to-end smoke-tested on watch (hardest material): u2net coverage 0.0002 finds NOTHING, birefnet_lite 0.177 — the only bundled tier that finds the subject (IoU 0.48 vs rembg ref = rough but present) |
+| F6 | product/props semantic step — the flow needs the product stated per task card + prop-erase passes | T01 run#5 | flow/skill — **adopted as standing practice**: T04–T07 cards declare products + prop-erase; no code owed |
+| F7 | material reshoots: watch (low contrast) + urban (clutter) — or human path work | T01 runs#2/#6a | materials — **OBSOLETE ✅**: both recovered by the rembg/Doubao matte route in round 3, no reshoot needed |
+| F8 | ~~shadow/reflection naturalness acceptance instrument~~ | map open items | **DONE** ✅ landed as accept/shadow.mjs (T03) + shadow-ref v4 wrap-around verification (F14) |
+| F9 | ~~CJK typography depth check~~ | map open items | **ANSWERED** ✅ T04: CJK type NOT gating (owner: "文字还可以") |
+| F10 | ~~transparent-deliverable edge fringe (warm halo on mask edges)~~ | T02 run#1 | **FIXED** ✅ cleanMatte defringe + hue-targeted decontam in the edge pipeline; round-3 gates pass dark-bg frames |
+| F11 | ~~Node-side text rasterization missing~~ | T04 build | **FIXED** ✅ `rasterizeTextPng` (Node) + addLayer hook: a text spec without imageFile auto-rasterizes to `images/<id>.png`, live spec survives, editor re-rasterizes on edit — test/text-raster.test.ts 2/2 (CJK ink verified) |
+| F3a | ~~u2net 白上白限制 → rembg 备选蒙版源~~ | T04 gate2 软鞋/display + --skip-erase 实验 | **FIXED** ✅ `cut-subject --engine rembg [--model u2net]`: explicit model id defaulting to u2net, strict on-disk pre-check (refuses implicit GB-scale model downloads), alpha→grayscale matte conversion; validated on watch at **IoU 1.0 vs the rembg reference** (pixel-identical). Two real defects found in validation: silent model download + RGB-luma matte misread — both fixed |
+| F13 | 语义级洞/阴影判别缺失——擦除的逐像素颜色测试在同族色材料上误删产品(软鞋鞋底、display 白鞋被打碎) | T04 gate2 软鞋/display | capability+flow — **DEFERRED (recorded)**: craft mitigation is standing practice (task card declares product region + `--protect` rects in mask-clean-render.mjs); semantic discrimination needs the promptable/model era (F3), not a heuristic patch |
+| F14 | ~~shadow.mjs 的豆包路线校准~~ | T03 doubao-route | **FIXED** ✅ shadow-ref v4: wrap-around gray-band measurement against the Doubao reference, texture-agnostic, reference-calibrated floor |
+| F12 | 方向人工确认门 — **三轮 PASSED(2026-11-01):7 素材全梯通过,业主评价"比豆包版本还好一点,但不多"——达到行业参照水准并略有超出。方向收口。** 一轮(盲审,边角毛躁不通过)→ 归因(修边工序缺失+标准未定义)→ 参照驱动方法确立(豆包锚点+rembg 交叉)→ 修边管线四工序(erode/feather/去污/cleanMatte)→ 二轮(2 过 3 不过,根因=u2net 白上白蒙版限制)→ 豆包蒙版路线 → 三轮全过 | direction closure | human gate |
 
 ## Material tier notes (stable, from T01) 素材档位结论
 

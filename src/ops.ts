@@ -18,6 +18,7 @@ import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
 import { readHdr } from './hdr.js';
+import { rasterizeTextPng } from './text-raster.js';
 
 /** One procedural shape inside a `fill` spec. */
 export interface ShapeSpec {
@@ -55,6 +56,13 @@ export type Op =
       invert?: boolean;
       /** with region: shrink the rect by N px before snapping (halo tighten) */
       contract?: number;
+      /** color-key mask (F4, the agent-surface magic wand): px within `tolerance`
+       *  (Chebyshev, 0..255, default 40) of `keyColor` on the layer's own pixels
+       *  become concealing (black), everything else revealing — the uniform-bg
+       *  one-click cutout; `invert: true` flips (key the subject instead) */
+      keyColor?: [number, number, number];
+      /** with keyColor: the Chebyshev tolerance (default 40) */
+      keyTolerance?: number;
       /** document-space rect the mask keeps on its own. Presence UNLINKS the
        *  mask (linked masks follow the layer transform and need no rect). */
       maskPlacement?: { x: number; y: number; width: number; height: number } }
@@ -469,6 +477,15 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             if (staged.deep) bumpDeep(m);
           }
         }
+        if (!layer.imageFile && layer.text) {
+          // F11: Node-side text rasterization — a text layer's pixels are a
+          // rasterization of its spec; the editor re-rasterizes on edit. The
+          // agent surface can now create live text layers without an
+          // out-of-band fillText pass.
+          const rel = `images/${layer.id}.png`;
+          rasterizeTextPng(resolve(root, rel), layer.text as { content: string; font: string; size: number; color: [number, number, number] }, m.canvas.width);
+          layer.imageFile = rel;
+        }
         if (!layer.imageFile) {
           throw new Error('addLayer: image layers need imageFile or imageSource');
         }
@@ -531,7 +548,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill, op.region].filter((v) => v !== undefined).length;
+      const given = [op.file, op.source, op.fill, op.region, op.keyColor].filter((v) => v !== undefined).length;
       if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region');
       let file = op.file;
       if (op.source) {
@@ -559,6 +576,32 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         if (r.w <= 2 * c || r.h <= 2 * c) throw new Error('setMask region: contract eats the whole rect');
         const rel = `images/${op.id}.mask.png`;
         await regionMaskPng(resolve(root, rel), resolve(root, layer.imageFile), m.canvas, r, c, op.snap ?? false, op.invert ?? false);
+        file = rel;
+      }
+      if (op.keyColor) {
+        // F4, the agent-surface magic wand: px within Chebyshev tolerance of
+        // the key color conceal, everything else reveals — the uniform-bg
+        // one-click cutout. The mask raster is baked from the layer's own
+        // pixels; refinement (debris, fringe) rides the usual downstream ops.
+        if (layer.kind !== 'image' || !layer.imageFile)
+          throw new Error('setMask keyColor: needs an image layer with pixels to key against');
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(resolve(root, layer.imageFile));
+        const cv = createCanvas(img.width, img.height);
+        const cx = cv.getContext('2d');
+        cx.drawImage(img, 0, 0);
+        const px = cx.getImageData(0, 0, img.width, img.height).data;
+        const tol = Math.max(0, Math.min(255, op.keyTolerance ?? 40));
+        const [kr, kg, kb] = op.keyColor;
+        const rel = `images/${op.id}.mask.png`;
+        const mid = cx.createImageData(img.width, img.height);
+        for (let p = 0; p < px.length; p += 4) {
+          const onKey = Math.abs(px[p] - kr) <= tol && Math.abs(px[p + 1] - kg) <= tol && Math.abs(px[p + 2] - kb) <= tol;
+          const v = (onKey !== (op.invert ?? false)) ? 0 : 255; // keyed-out conceals
+          mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
+        }
+        cx.putImageData(mid, 0, 0);
+        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
         file = rel;
       }
       if (op.maskPlacement) {

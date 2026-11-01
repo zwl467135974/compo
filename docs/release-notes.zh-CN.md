@@ -1,5 +1,34 @@
 # 发行说明
 
+## v0.4.0（2026-11-01）—— 电商语料修复轮
+
+以下内容全部源自第一个任务语料方向（`corpus/ecommerce-listing`，
+T01–T07，三轮人审通过）：每一项都对应 agent 在产出行业标准交付件时
+真实踩到的缺陷，修复均带测试（256 通过 / 0 失败）。
+
+- **色键蒙版（`setMask keyColor`）**——魔棒成为 op：按颜色从图层自身
+  像素中键出背景（`keyColor` + `keyTolerance`，切比雪夫距离），
+  `invert` 翻转键出/保留；exactly-one-of 规则扩展到
+  file/source/fill/region/keyColor 五选一。
+- **ops 创建活文字层**——`addLayer` 带文字规格且无 imageFile 时，
+  Node 侧自动栅格化字形（按 `boxW` 换行测量，系统字体支持 CJK）；
+  活规格仍是唯一事实源，编辑器在编辑时重新栅格化。
+- **RGB JPEG 渲染**——`compo render <dir> -o out.jpg`（透明压平到
+  白底，`-quality` 生效）——电商交付格式。
+- **`cut-subject --engine rembg`**——备选蒙版源：用已安装的 Python
+  rembg 生成 alpha，解决内置 u2net 档位搞不定的材料（白上白）。
+  引擎显式钉死模型 id（默认 `u2net`），模型不在磁盘上就拒绝运行
+  （绝不隐式下载 GB 级模型），并把 rembg 的 RGBA 抠图转成灰度蒙版
+  ——在手表素材上与参照逐像素一致（IoU 1.0）。
+- **birefnet_lite 档位落地**——`models/birefnet_lite.onnx`（fp16，
+  114 MB）加入 u2net/u2netp 模型档位目录；在最难的语料素材（低对比
+  手表）上，u2net 一无所获（覆盖率 0.02%），birefnet_lite 找到了
+  主体（17.7%）——通过 `compo cut-subject --model birefnet_lite`
+  显式选用。
+- **原生尺寸（链接）蒙版绘制**——`strokePath target:mask` 在链接
+  蒙版上现在把原生尺寸栅格经图层变换映射（画布尺寸蒙版仍按文档
+  空间绘制），取代原先的硬性栅格尺寸拒绝。
+
 ## v0.3.0（2026-10-30）—— 矢量全栈 + ML 抠图升级
 
 以下为 v0.2.0（2026-10-29）之后的全部变更，均经探针验证与浏览器实测：
