@@ -295,6 +295,7 @@ enum Blend {
 }
 
 mod apply;
+mod stroke;
 use apply::apply_command;
 
 fn main() {
@@ -418,6 +419,18 @@ fn main() {
                 for (d, s) in snap.chunks_exact_mut(4).zip(acc.chunks_exact(4)) {
                     d[0] = round255(s[0]); d[1] = round255(s[1]); d[2] = round255(s[2]); d[3] = round255(s[3]);
                 }
+                // getImageData reads the PREMULTIPLIED store: premul -> unpm
+                // (two roundings on semi pixels — the straight acc skipped
+                // them and drifted 1-2/255 under every later op)
+                for d in snap.chunks_exact_mut(4) {
+                    let a = d[3] as u32;
+                    if a > 0 {
+                        for c in 0..3 {
+                            let pm = muldiv255round(d[c] as u32, a);
+                            d[c] = ((pm * 255 + a / 2) / a) as u8;
+                        }
+                    } else { d[0] = 0; d[1] = 0; d[2] = 0; }
+                }
                 let orig = snap.clone();
                 for px in snap.chunks_exact_mut(4) {
                     px[0] = lut[px[0] as usize];
@@ -446,10 +459,21 @@ fn main() {
         }
     }
 
-    // straight-alpha encode
+    // straight-alpha encode — the canvas PM store premultiplies on write
+    // and the PNG encode un-premultiplies: the roundtrip darkens low-alpha
+    // RGB (Skia's own loss), zero at alpha 0
     let mut out_px = vec![0u8; acc.len()];
     for (o, d) in out_px.chunks_exact_mut(4).zip(acc.chunks_exact(4)) {
-        o[0] = round255(d[0]); o[1] = round255(d[1]); o[2] = round255(d[2]); o[3] = round255(d[3]);
+        let a = round255(d[3]) as u32;
+        o[3] = a as u8;
+        if a == 0 {
+            o[0] = 0; o[1] = 0; o[2] = 0;
+        } else {
+            for c in 0..3 {
+                let pm = muldiv255round(round255(d[c]) as u32, a);
+                o[c] = ((pm * 255 + a / 2) / a) as u8;
+            }
+        }
     }
     encode_png(&out, w, h, &out_px);
     println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());

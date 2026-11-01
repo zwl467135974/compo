@@ -214,6 +214,215 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let li = find_idx(layers, id);
             layers[li].as_object_mut().unwrap().remove("mask");
         }
+        "strokePath" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("strokePath without id")).to_string();
+            let (lkind, llocked, lmask_file, limage, lis_group) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false),
+                 layers[li].get("mask").and_then(|v| v.get("file")).and_then(|v| v.as_str()).map(String::from),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).map(String::from),
+                 layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false))
+            };
+            if lkind != "image" {
+                fail("strokePath: needs an image layer");
+            }
+            if llocked {
+                fail("strokePath: layer is locked");
+            }
+            let target = op.get("target").and_then(|v| v.as_str()).unwrap_or("pixels").to_string();
+            if target != "pixels" && target != "mask" { fail("strokePath: target must be pixels or mask"); }
+            let tool = op.get("tool").and_then(|v| v.as_str()).unwrap_or("brush").to_string();
+            if target == "mask" && tool != "brush" && tool != "eraser" {
+                fail("strokePath: target mask accepts brush/eraser only");
+            }
+            if tool == "clone" && op.get("source").is_none() {
+                fail("strokePath clone: needs source {x, y}");
+            }
+            let points: Vec<(f64, f64)> = op.get("points").and_then(|v| v.as_array()).map(|arr|
+                arr.iter().map(|p| (p.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+                                    p.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN))).collect()
+            ).unwrap_or_default();
+            if points.is_empty() { fail("strokePath: needs points or pathId"); }
+            if op.get("pathId").is_some() { fail("strokePath pathId — lands with the path ops increment"); }
+            if points.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
+                fail("strokePath: non-finite coordinate in points");
+            }
+            let size = op.get("size").and_then(|v| v.as_f64()).unwrap_or(40.0);
+            if !(1.0..=5000.0).contains(&size) { fail("strokePath: size must be in [1, 5000]"); }
+            let (cw, ch) = (m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                            m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as u32);
+            let sel_doc: Option<Vec<u8>> = op.get("selection").map(|r| {
+                let g = |k: &str| r.get(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                let (rx, ry, rw, rh) = (g("x"), g("y"), g("w"), g("h"));
+                if !(rx.is_finite() && ry.is_finite() && rw > 0.0 && rh > 0.0) {
+                    fail("strokePath selection: {x, y, w, h} with w/h > 0");
+                }
+                let mut sel = vec![0u8; (cw * ch) as usize];
+                let x0 = rx.floor().max(0.0) as i64;
+                let y0 = ry.floor().max(0.0) as i64;
+                let x1 = ((rx + rw).ceil() as i64).min(cw as i64);
+                let y1 = ((ry + rh).ceil() as i64).min(ch as i64);
+                for y in y0..y1 { for x in x0..x1 { sel[(y * cw as i64 + x) as usize] = 255; } }
+                sel
+            });
+            let rel_file: String;
+            {
+                if target == "mask" {
+                    match &lmask_file {
+                        Some(f) => rel_file = f.clone(),
+                        None => {
+                            let rf = format!("images/{id}.mask.png");
+                            let abs = root.join(&rf);
+                            let mut white = vec![255u8; (cw * ch * 4) as usize];
+                            for p in white.chunks_exact_mut(4) { p[3] = 255; }
+                            crate::encode_png(&abs, cw, ch, &white);
+                            let li2 = find_idx(layers_mut(m), &id);
+                            let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
+                            lobj.insert("mask".into(), serde_json::json!({"file": rf, "enabled": true, "linked": true}));
+                            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if lis_group && ver < 3 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3)); }
+                            rel_file = rf;
+                        }
+                    }
+                } else {
+                    rel_file = limage.unwrap_or_else(|| fail("strokePath: needs an image layer"));
+                }
+            }
+            let bytes = fs::read(root.join(&rel_file)).unwrap_or_else(|e| fail(&format!("{rel_file}: {e}")));
+            let mut img = crate::decode_png(&bytes, &rel_file);
+            let (nw, nh) = (img.w as usize, img.h as usize);
+            let li_t = find_idx(layers_mut(m), &id);
+            let t = layers_mut(m)[li_t].get("transform").cloned();
+            let gt = |k: &str| t.as_ref().and_then(|tt| tt.get(k)).and_then(|v| v.as_f64());
+            let gb = |k: &str| t.as_ref().and_then(|tt| tt.get(k)).and_then(|v| v.as_bool()).unwrap_or(false);
+            let mask_doc_space = target == "mask" && nw == cw as usize && nh == ch as usize;
+            let (mut sx, mut sy) = (1.0f64, 1.0f64);
+            let flip_x = gb("flipX");
+            let flip_y = gb("flipY");
+            if !(target == "mask" && mask_doc_space) {
+                if gt("rotation").map(|v| v != 0.0).unwrap_or(false) {
+                    fail("strokePath: rotated layers are not stroke-targetable");
+                }
+                sx = gt("width").unwrap_or(nw as f64) / nw as f64;
+                sy = gt("height").unwrap_or(nh as f64) / nh as f64;
+                if target == "mask" {
+                    if (sx / sy - 1.0).abs() > 1e-3 { fail("strokePath: anisotropic transform"); }
+                    let sm = (sx + sy) / 2.0; sx = sm; sy = sm;
+                } else if (sx - sy).abs() > 1e-6 {
+                    fail("strokePath: anisotropic transform");
+                }
+            }
+            let to_local = |p: (f64, f64)| -> (f64, f64) {
+                let mut lx = (p.0 - gt("x").unwrap_or(0.0)) / sx;
+                let mut ly = (p.1 - gt("y").unwrap_or(0.0)) / sy;
+                if flip_x { lx = nw as f64 - lx; }
+                if flip_y { ly = nh as f64 - ly; }
+                (lx, ly)
+            };
+            let sel_local: Option<Vec<u8>> = if target == "mask" && mask_doc_space {
+                sel_doc
+            } else {
+                sel_doc.map(|sd| {
+                    let mut sl = vec![0u8; nw * nh];
+                    for y in 0..nh {
+                        for x in 0..nw {
+                            let dx = (if flip_x { nw as f64 - (x as f64 + 0.5) } else { x as f64 + 0.5 }) * sx + gt("x").unwrap_or(0.0);
+                            let dy = (if flip_y { nh as f64 - (y as f64 + 0.5) } else { y as f64 + 0.5 }) * sy + gt("y").unwrap_or(0.0);
+                            if dx < 0.0 || dy < 0.0 || dx >= cw as f64 || dy >= ch as f64 { continue; }
+                            sl[y * nw + x] = sd[((dy as i64) * cw as i64 + dx as i64) as usize];
+                        }
+                    }
+                    sl
+                })
+            };
+            let local: Vec<(f64, f64)> = if mask_doc_space { points.clone() } else { points.iter().map(|p| to_local(*p)).collect() };
+            let local_size = size / sx;
+            let hardness = op.get("hardness").and_then(|v| v.as_f64()).unwrap_or(0.65).clamp(0.0, 1.0);
+            let opacity = op.get("opacity").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let tip = crate::stroke::Tip { diameter: local_size, hardness };
+            let sel_ref = sel_local.as_deref();
+            match tool.as_str() {
+                "brush" | "eraser" => {
+                    let mut color = op.get("color").and_then(|v| v.as_array()).map(|a|
+                        [a.get(0).and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+                         a.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+                         a.get(2).and_then(|v| v.as_u64()).unwrap_or(0) as u8]).unwrap_or([0, 0, 0]);
+                    if target == "mask" {
+                        let luma = (0.2126 * color[0] as f64 + 0.7152 * color[1] as f64 + 0.0722 * color[2] as f64).round() as u8;
+                        color = [luma, luma, luma];
+                    }
+                    let mut st = crate::stroke::Stroke::new(&mut img.px, nw, nh, tip, opacity,
+                        tool == "eraser", color, sel_ref);
+                    for p in &local { st.line_to(p.0, p.1); }
+                    st.render();
+                }
+                "clone" => {
+                    let srcv = op.get("source").unwrap();
+                    let src_anchor = (srcv.get("x").and_then(|v| v.as_f64()).unwrap_or(f64::NAN),
+                                      srcv.get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN));
+                    if !src_anchor.0.is_finite() || !src_anchor.1.is_finite() { fail("strokePath clone: needs source {x, y}"); }
+                    let orig = img.px.clone();
+                    let ls = to_local(src_anchor);
+                    crate::stroke::clone_stroke(&mut img.px, &orig, nw, nh, &local, (ls.0, ls.1),
+                        &tip, opacity, hardness, sel_ref);
+                }
+                "color-replace" => {
+                    let pre = img.px.clone();
+                    let mode = op.get("mode").and_then(|v| v.as_str()).unwrap_or("color").to_string();
+                    let sampling = op.get("sampling").and_then(|v| v.as_str()).unwrap_or("continuous").to_string();
+                    let limits = op.get("limits").and_then(|v| v.as_str()).unwrap_or("contiguous").to_string();
+                    let tolerance = op.get("tolerance").and_then(|v| v.as_f64()).unwrap_or(0.3);
+                    let col = op.get("color").and_then(|v| v.as_array()).map(|a|
+                        [a.get(0).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                         a.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+                         a.get(2).and_then(|v| v.as_u64()).unwrap_or(0) as u8]).unwrap_or([255, 0, 0]);
+                    let bgs = op.get("background").and_then(|v| v.as_array()).map(|a|
+                        [a.get(0).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                         a.get(1).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                         a.get(2).and_then(|v| v.as_u64()).unwrap_or(255) as u8]).unwrap_or([255, 255, 255]);
+                    let mut once: Option<[f64; 3]> = None;
+                    let spacing = (local_size * 0.15).max(1.0);
+                    crate::stroke::walk_poly(&local, spacing, |x, y| {
+                        crate::stroke::replace_stamp(&mut img.px, &pre, nw, nh, x, y, &tip,
+                            opacity, hardness, &mode, &sampling, &limits, tolerance, col, bgs,
+                            &mut once, sel_ref);
+                    });
+                }
+                "stamp" => {
+                    let image_rel = op.get("image").and_then(|v| v.as_str())
+                        .unwrap_or_else(|| fail("strokePath stamp: needs image")).to_string();
+                    let sbytes = fs::read(root.join(&image_rel)).unwrap_or_else(|e| fail(&format!("{image_rel}: {e}")));
+                    let simg = crate::decode_png(&sbytes, &image_rel);
+                    let mut src = vec![0u8; nw * nh * 4];
+                    let cw2 = nw.min(simg.w as usize);
+                    let ch2 = nh.min(simg.h as usize);
+                    for y in 0..ch2 {
+                        src[y * nw * 4..y * nw * 4 + cw2 * 4]
+                            .copy_from_slice(&simg.px[y * simg.w as usize * 4..y * simg.w as usize * 4 + cw2 * 4]);
+                    }
+                    let smode = op.get("stampMode").and_then(|v| v.as_str()).unwrap_or("normal").to_string();
+                    let spacing = (local_size * 0.15).max(1.0);
+                    crate::stroke::walk_poly(&local, spacing, |x, y| {
+                        crate::stroke::restore_stamp(&mut img.px, &src, nw, nh, x, y, &tip,
+                            opacity, hardness, &smode, sel_ref);
+                    });
+                }
+                "blur" | "smudge" | "warp" | "dodge" | "burn" | "sponge" => {
+                    let mut st = crate::stroke::ConvState {
+                        kind: tool.clone(), strength: op.get("strength").and_then(|v| v.as_f64()).unwrap_or(0.5).clamp(0.0, 1.0),
+                        last: None, tip: None, tip_w: 0, tip_h: 0,
+                    };
+                    let spacing = (local_size * 0.15).max(2.0);
+                    crate::stroke::walk_poly(&local, spacing, |x, y| {
+                        crate::stroke::conv_stamp(&mut img.px, &mut st, nw, nh, x, y, (local_size / 2.0).max(1.0), sel_ref);
+                    });
+                }
+                other => fail(&format!("strokePath: unknown tool {other:?}")),
+            }
+            crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {
@@ -250,8 +459,8 @@ use crate::{decode_png, encode_png, muldiv255round, ties_even_u8, Rgba};
 
 fn hex(c: &str) -> [u8; 3] {
     let h = c.trim_start_matches('#');
-    if h.len() == 7 {
-        (1..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0))
+    if h.len() == 6 {
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0))
             .collect::<Vec<u8>>().try_into().unwrap_or([255, 255, 255])
     } else { [255, 255, 255] }
 }
