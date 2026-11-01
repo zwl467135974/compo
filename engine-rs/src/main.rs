@@ -222,6 +222,7 @@ fn muldiv255round(a: u32, b: u32) -> u32 {
 /// identical in straight space (4 fixtures, 0 delta) — only blend modes go
 /// through this chain.
 fn blend_over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f64, mode: Blend) {
+    let paint_alpha = ((paint_alpha as f32 * 255.0).round() as u32) as f64 / 255.0;
     // the decode premultiplies in INTEGER; the paint alpha multiplies in
     // FLOAT (the raster pipeline keeps it float) — mixing those up costs
     // ±1 on every semi pixel
@@ -259,6 +260,9 @@ fn blend_over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f6
 /// why texture-alpha layers need the chain while pure paint-alpha layers
 /// (the float path) match the straight f32 form exactly.
 fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
+    // the paint alpha byte converts at F32 precision: 0.9f32*255 = 229.4999
+    // -> 229, while f64 0.9*255 = 229.5 -> 230 (the captured 44-channel class)
+    let paint_alpha = (paint_alpha * 255.0).round() as u32 as f32 / 255.0;
     let spm_i = [
         muldiv255round(c255[0], a_masked),
         muldiv255round(c255[1], a_masked),
