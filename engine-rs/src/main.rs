@@ -301,6 +301,7 @@ enum Blend {
 
 mod apply;
 mod gif;
+mod jpeg;
 mod stroke;
 mod ops2;
 mod patchfill;
@@ -323,6 +324,20 @@ fn main() {
         let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
         let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
         cut_subject(&dir, flag("--layer").as_deref(), flag("--model").as_deref());
+        return;
+    }
+    if cmd == "__jpeg" {
+        // campaign probe: decode <in.jpg> → <out.rgba> raw (R2 jpeg parity)
+        let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("__jpeg <in> <out.rgba>")))
+            .unwrap_or_else(|e| fail(&format!("read: {e}")));
+        let j = jpeg::decode_jpeg(&bytes).unwrap_or_else(|e| fail(&e));
+        let mut rgba = vec![255u8; j.rgb.len() / 3 * 4];
+        for (i, px) in j.rgb.chunks_exact(3).enumerate() {
+            rgba[i * 4..i * 4 + 3].copy_from_slice(px);
+        }
+        fs::write(args.get(3).unwrap_or_else(|| fail("__jpeg <in> <out.rgba>")), &rgba)
+            .unwrap_or_else(|e| fail(&format!("write: {e}")));
+        println!("{}x{}", j.width, j.height);
         return;
     }
     if cmd != "render" {

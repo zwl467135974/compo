@@ -15,3 +15,8 @@ cases/roguelike/*.compo/
 cases/roguelike/masks/
 cases/roguelike/*.png
 engine-rs/target/
+# jpeg parity campaign: reference decode dumps + the libjpeg-turbo clone are
+# regenerable (node .probe/jpeg-corpus.mjs rebuilds both sides of the corpus)
+.probe/jpeg-corpus/*.rgba
+.probe/jpeg-corpus/skia-rgba/
+.probe/libjpeg-ref/
