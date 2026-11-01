@@ -25,7 +25,8 @@ if (!existsSync(RUST)) {
 }
 
 function tsCli(args) {
-  const r = spawnSync('npx', ['tsx', 'src/cli.ts', ...args], { cwd: repo, encoding: 'utf8', shell: true });
+  // no shell: corpus paths contain spaces and shell-join would break them
+  const r = spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', ...args], { cwd: repo, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`ts cli failed: ${r.stderr || r.stdout}`);
   return r.stdout;
 }
@@ -137,6 +138,16 @@ try {
   tsCli(['render', f3, '-o', join(f3, 'ts.png')]);
   rustCli(['render', f3, '-o', join(f3, 'rs.png')]);
   pass = compare('masked layer (gradient luma)', join(f3, 'ts.png'), join(f3, 'rs.png'), false) && pass;
+  // the parity corpora — R1's exit gates (rendered into the corpus dirs,
+  // compared, cleaned up)
+  for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {
+    const cd = join(repo, corpus);
+    tsCli(['render', cd, '-o', join(cd, 'ts-parity.png')]);
+    rustCli(['render', cd, '-o', join(cd, 'rs-parity.png')]);
+    pass = compare(corpus, join(cd, 'ts-parity.png'), join(cd, 'rs-parity.png'), true) && pass;
+    rmSync(join(cd, 'ts-parity.png'), { force: true });
+    rmSync(join(cd, 'rs-parity.png'), { force: true });
+  }
 } finally {
   rmSync(T, { recursive: true, force: true });
 }
