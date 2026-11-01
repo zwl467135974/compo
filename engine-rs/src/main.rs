@@ -221,39 +221,34 @@ fn muldiv255round(a: u32, b: u32) -> u32 {
 /// kernel in PM → src-over alpha → un-premultiply. Normal blends are proven
 /// identical in straight space (4 fixtures, 0 delta) — only blend modes go
 /// through this chain.
-fn blend_over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: u32, mode: Blend) {
-    let spm0 = [
-        muldiv255round(c255[0], a_masked),
-        muldiv255round(c255[1], a_masked),
-        muldiv255round(c255[2], a_masked),
-    ];
+fn blend_over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f64, mode: Blend) {
+    // the decode premultiplies in INTEGER; the paint alpha multiplies in
+    // FLOAT (the raster pipeline keeps it float) — mixing those up costs
+    // ±1 on every semi pixel
     let spm = [
-        muldiv255round(spm0[0], paint_alpha),
-        muldiv255round(spm0[1], paint_alpha),
-        muldiv255round(spm0[2], paint_alpha),
+        muldiv255round(c255[0], a_masked) as f64 * paint_alpha,
+        muldiv255round(c255[1], a_masked) as f64 * paint_alpha,
+        muldiv255round(c255[2], a_masked) as f64 * paint_alpha,
     ];
-    let sa = muldiv255round(a_masked, paint_alpha);
+    let sa_f = a_masked as f64 / 255.0 * paint_alpha;
     let da255 = (dst[3] * 255.0).round() as u32;
     let dpm = [
-        muldiv255round((dst[0] * 255.0).round() as u32, da255),
-        muldiv255round((dst[1] * 255.0).round() as u32, da255),
-        muldiv255round((dst[2] * 255.0).round() as u32, da255),
+        muldiv255round((dst[0] * 255.0).round() as u32, da255) as f64,
+        muldiv255round((dst[1] * 255.0).round() as u32, da255) as f64,
+        muldiv255round((dst[2] * 255.0).round() as u32, da255) as f64,
     ];
-    let mut opm = [0u32; 3];
-    for c in 0..3 {
-        opm[c] = match mode {
-            Blend::Screen => spm[c] + dpm[c] - muldiv255round(spm[c], dpm[c]),
-        };
-    }
-    let opa = sa + muldiv255round(da255, 255 - sa);
+    let opa_f = sa_f * 255.0 + da255 as f64 * (1.0 - sa_f);
+    let opa = ties_even_u8_f64(opa_f) as u32;
     if opa == 0 {
         dst.fill(0.0);
         return;
     }
     for c in 0..3 {
-        // un-premultiply: round-half-up division (empirically matches Skia's
-        // exact unpm on every value the corpora exercise)
-        dst[c] = ((opm[c] * 255 + opa / 2) / opa) as f32 / 255.0;
+        let opm = match mode {
+            Blend::Screen => spm[c] + dpm[c] - spm[c] * dpm[c] / 255.0,
+        };
+        let opm = ties_even_u8_f64(opm) as u32;
+        dst[c] = ((opm * 255 + opa / 2) / opa) as f32 / 255.0;
     }
     dst[3] = opa as f32 / 255.0;
 }
@@ -295,11 +290,21 @@ enum Blend {
     Screen,
 }
 
+mod apply;
+use apply::apply_command;
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png>"));
+    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json>"));
+    if cmd == "apply" {
+        apply_command(
+            &PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir"))),
+            &PathBuf::from(args.get(3).unwrap_or_else(|| fail("missing ops file"))),
+        );
+        return;
+    }
     if cmd != "render" {
-        fail(&format!("unknown command {cmd:?} — v0 renders only"));
+        fail(&format!("unknown command {cmd:?}"));
     }
     let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
     let oi = args.iter().position(|a| a == "-o").unwrap_or_else(|| fail("missing -o <out.png>"));
@@ -389,7 +394,7 @@ fn main() {
                                 &mut acc[di..di + 4],
                                 [img.px[si] as u32, img.px[si + 1] as u32, img.px[si + 2] as u32],
                                 a_masked,
-                                paint_alpha,
+                                op as f64,
                                 mode,
                             ),
                         }
@@ -501,3 +506,4 @@ fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {
     let mut writer = enc.write_header().unwrap_or_else(|e| fail(&format!("png header: {e}")));
     writer.write_image_data(px).unwrap_or_else(|e| fail(&format!("png write: {e}")));
 }
+
