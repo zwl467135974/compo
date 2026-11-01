@@ -23,7 +23,7 @@ Swapping backgrounds, grading only the subject, extracting an element before com
 |---|---|---|
 | u2netp | Desktop default: 4.6 MB, local WASM, offline | Loses some hair and sheer fabric |
 | u2net | Agent default (`compo cut-subject`), more accurate | 3–5× slower, more memory |
-| birefnet_lite | Hair, sheer fabric, translucency | Model file must be dropped in; 30 s+ on CPU |
+| birefnet_lite | Hair, sheer fabric, translucency | 30 s+ on CPU (WASM tens of seconds) |
 
 ## Traps
 - **Subject touches the edge**: coverage reads high and the canvas clips the edge. Grow the canvas by 20 px (**Image › Canvas Size**) before cutting.

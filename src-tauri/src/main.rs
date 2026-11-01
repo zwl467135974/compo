@@ -326,6 +326,20 @@ fn read_project_file(dir: String, rel: String) -> Result<String, String> {
     Ok(BASE64.encode(bytes))
 }
 
+/// Resource-dir path for an installed ML model tier (models/<name>.onnx), or
+/// None when the tier is not in the installed resources — the editor's wasm
+/// tier then falls back to the app assets it already ships (u2netp).
+#[tauri::command]
+fn ml_model_path(app: AppHandle, name: String) -> Option<String> {
+    // tier ids are engine constants ([a-z0-9_]) — nothing else reaches a path
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+        return None;
+    }
+    let dir = app.path().resource_dir().ok()?;
+    let p = dir.join("models").join(format!("{name}.onnx"));
+    if p.exists() { Some(p.to_string_lossy().into_owned()) } else { None }
+}
+
 #[tauri::command]
 fn write_image(dir: String, rel: String, data_url: String) -> Result<(), String> {
     let root = PathBuf::from(&dir);
@@ -410,6 +424,7 @@ fn main() {
             manifest_stat,
             read_project,
             read_project_file,
+            ml_model_path,
             write_manifest,
             write_image,
             write_images,

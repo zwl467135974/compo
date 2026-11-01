@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/pdf-DyM5xKhN.js","assets/index-DOLOI9sA.js","assets/rolldown-runtime-Dd_uD5pT.js","assets/index-D6uNo6hi.css"])))=>i.map(i=>d[i]);
-import{n as e}from"./index-DOLOI9sA.js";var t=null;async function n(){return t||=(async()=>{let t=await e(()=>import(`./pdf-DyM5xKhN.js`),__vite__mapDeps([0,1,2,3]));try{let n=await e(()=>import(`./pdf.worker.min--Ao2iAXA.js`),[]);t.GlobalWorkerOptions.workerSrc=n.default}catch{}return t})(),t}export{n as loadPdfjs};

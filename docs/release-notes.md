@@ -1,5 +1,25 @@
 # Release notes
 
+## v0.4.1 (2026-11-01) — the installer carries the models
+
+v0.4.0's installer (12 MB) shipped **without the model tiers** — an
+installed machine could not run the ML matte the release advertised,
+which broke the standing hard floor ("heavy assets ship inside the
+installer, no runtime downloads"). Fixed for real:
+
+- **models/ ships in the bundle resources** — u2netp (4.6 MB), u2net
+  (88 MB) and birefnet_lite (114 MB) all ride inside the installer
+  (~190 MB now); nothing downloads at runtime, ever.
+- **The desktop can reach every tier** — a `ml_model_path` shell command
+  resolves an installed tier through the asset protocol; the editor's
+  options bar gains a **主体模型** dropdown (u2netp instant default /
+  u2net / birefnet_lite, with a progress toast on the slow tiers);
+  per-tier sessions are cached. Agent surfaces point `COMPO_MODELS` at
+  the install dir (models sit in `models\` next to compo-gui.exe).
+- The u2netp tier is still copied into the app assets for the instant
+  default; the heavy tiers ship once (resources) so the installer does
+  not carry 200 MB of onnx twice.
+
 ## v0.4.0 (2026-11-01) — the ecommerce-corpus fix round
 
 Everything below came out of the first task-corpus direction

@@ -169,17 +169,26 @@ function devApi(): Plugin {
  *  tables): each is served from the repo in dev, and the build copies it
  *  into gui/ (the Tauri frontendDist) so the desktop shell ships it
  *  verbatim — no runtime downloads. The onnxruntime-web wasm binary is
- *  emitted by vite itself as a code-split asset; nothing to configure. */
+ *  emitted by vite itself as a code-split asset; nothing to configure.
+ *  Only the editor's default tier (u2netp, 4.6 MB) is COPIED into the
+ *  app assets — the heavy tiers (u2net 88 MB, birefnet_lite 114 MB) ship
+ *  once, via the Tauri bundle resources, and the editor loads them from
+ *  the resource dir; copying them here too would put 200 MB of onnx in
+ *  the installer twice. Dev still serves every tier from the repo. */
 function mlAssets(): Plugin {
   const bundled: Array<[string, string]> = [
     ['/models/u2netp.onnx', 'models/u2netp.onnx'],
     ['/assets/camera-raw-tables.gz', 'assets/camera-raw-tables.gz'],
   ];
+  const devOnly: Array<[string, string]> = [
+    ['/models/u2net.onnx', 'models/u2net.onnx'],
+    ['/models/birefnet_lite.onnx', 'models/birefnet_lite.onnx'],
+  ];
   return {
     name: 'compo-ml-assets',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const hit = bundled.find(([route]) => req.url === route);
+        const hit = [...bundled, ...devOnly].find(([route]) => req.url === route);
         if (hit) {
           try {
             const bytes = readFileSync(resolve(repo, hit[1]));

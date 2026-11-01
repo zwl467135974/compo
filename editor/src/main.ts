@@ -321,7 +321,7 @@ async function saveAndSync(): Promise<void> {
 
 /** Transient status pill — the save-success feedback (and any future
  *  non-modal notice). Errors keep using showError: they must persist. */
-function showToast(text: string): void {
+function showToast(text: string, holdMs = 1600): void {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -332,7 +332,15 @@ function showToast(text: string): void {
   el.classList.add('show');
   clearTimeout((el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t);
   (el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t =
-    setTimeout(() => el!.classList.remove('show'), 1600);
+    setTimeout(() => el!.classList.remove('show'), holdMs);
+}
+
+function hideToast(): void {
+  const el = document.getElementById('toast');
+  if (el) {
+    clearTimeout((el as HTMLElement & { __t?: ReturnType<typeof setTimeout> }).__t);
+    el.classList.remove('show');
+  }
 }
 
 async function openProject(dir: string): Promise<void> {
@@ -1326,13 +1334,19 @@ function wireActions(): ShortcutActions {
         selectSubject({ data: d, width: c.width, height: c.height }, selection, paintState.tolerance);
         renderChrome();
       };
-      // ML-first with heuristic fallback: the bundled u2netp runs on WASM
-      // (see ml-subject.ts); null = unavailable/offline → region-grow
-      void mlSubjectMask(d, c.width, c.height).then((mask) => {
+      // ML-first with heuristic fallback: the selected bundled tier runs on
+      // WASM (see ml-subject.ts); null = unavailable/offline → region-grow.
+      // The heavy tiers load 88–114 MB and take tens of seconds — say so.
+      const tierBox = $('opt-ml-tier') as HTMLSelectElement | null;
+      const tier = (tierBox?.value ?? 'u2netp') as Parameters<typeof mlSubjectMask>[3];
+      if (tier !== 'u2netp') showToast(`正在加载 ${tier} 模型并推理（WASM，可能要几十秒）…`, 120000);
+      void mlSubjectMask(d, c.width, c.height, tier).then((mask) => {
+        if (tier !== 'u2netp') hideToast();
         if (mask) {
           selection.combinePublic(mask, 0);
           renderChrome();
         } else {
+          if (tier !== 'u2netp') showToast(`${tier} 不可用，已退回区域生长`);
           heuristic();
         }
       });

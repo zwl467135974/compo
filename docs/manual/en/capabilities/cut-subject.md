@@ -43,10 +43,16 @@ selection first, then let this refine it.
 |---|---|---|
 | u2netp | Desktop default: 4.6 MB, local WASM, offline | Loses some hair and sheer fabric |
 | u2net | Agent default (`compo cut-subject`), more accurate | 3–5× slower, more memory |
-| birefnet_lite | Hair, sheer fabric, translucency | Model file must be dropped in; 30 s+ on CPU |
+| birefnet_lite | Hair, sheer fabric, translucency | 30 s+ on CPU (WASM tens of seconds) |
 
-The desktop and the agent default to different models on purpose: the desktop
-needs instant feedback, the agent can wait.
+All three ship inside the desktop installer (v0.4.1+): the editor's
+**主体模型** dropdown in the options bar picks the tier for **Select
+Subject** — u2netp answers instantly, the heavier tiers load from the
+install resources on first use and stay cached for the session. The agent
+surface (CLI/MCP) picks a tier with `compo cut-subject --model <id>`; on
+an installed machine point `COMPO_MODELS` at the install dir (the models
+sit in `models\` next to compo-gui.exe). The desktop and the agent default to different models on purpose:
+the desktop needs instant feedback, the agent can wait.
 
 ## Traps
 

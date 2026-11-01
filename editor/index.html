@@ -59,6 +59,11 @@
           <option value="layer">当前图层</option>
           <option value="all">拼合颜色</option>
         </select></label>
+        <label>主体模型 <select id="opt-ml-tier" title="选择主体用的识别模型：u2netp 秒级默认；u2net 更准（数秒）；birefnet_lite 最强（发丝/半透明，WASM 上要等几十秒）">
+          <option value="u2netp">u2netp（默认·快）</option>
+          <option value="u2net">u2net（更准）</option>
+          <option value="birefnet_lite">birefnet_lite（最强·慢）</option>
+        </select></label>
       </span>
       <span id="opt-selmode" class="opt-group" hidden>
         <span class="selmode-buttons">

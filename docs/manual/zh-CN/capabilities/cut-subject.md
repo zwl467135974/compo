@@ -35,9 +35,14 @@ ps: 选择主体 / 选择并遮住
 |---|---|---|
 | u2netp | 桌面端默认，4.6 MB，本地 WASM，不联网 | 发丝和薄纱会丢一些 |
 | u2net | agent 默认（`compo cut-subject`），更准 | 慢 3–5 倍，内存更高 |
-| birefnet_lite | 发丝、薄纱、半透明 | 需要单独放模型文件，CPU 上 30 秒起 |
+| birefnet_lite | 发丝、薄纱、半透明 | CPU 上 30 秒起（WASM 几十秒） |
 
-桌面端和 agent 的默认模型不一样，这是有意的：桌面要即时反馈，agent 可以等。
+三档模型都随桌面安装包携带（v0.4.1+）：选项栏的**主体模型**下拉为
+**选择主体**挑档位——u2netp 即时响应，重档首次使用时从安装资源目录
+加载并缓存整个会话。agent 面（CLI/MCP）用 `compo cut-subject --model
+<id>` 挑档；装机机器上把 `COMPO_MODELS` 指到安装目录（模型就放在
+compo-gui.exe 旁的 `models\` 文件夹）。桌面端和 agent 的默认模型不一样，这是有意的：
+桌面要即时反馈，agent 可以等。
 
 ## 常见坑
 
