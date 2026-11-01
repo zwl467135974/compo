@@ -54,8 +54,9 @@ struct Layer {
     transform: Option<Transform>,
     #[serde(rename = "blendMode", default)]
     blend_mode: Option<String>,
-    #[serde(rename = "hidden", default)]
-    hidden: bool,
+    /// format: `visible` (default true); compose.ts skips `visible === false`
+    #[serde(default)]
+    visible: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -330,7 +331,7 @@ fn main() {
     // mis-rendering silently would poison the parity gate.
     let mut acc = vec![0.0f32; (w as usize) * (h as usize) * 4];
     for layer in &m.layers {
-        if layer.hidden {
+        if layer.visible == Some(false) {
             continue;
         }
         if layer.is_group || layer.clip_to.is_some() || layer.text.is_some() || layer.shape.is_some() || layer.effects.is_some() {
@@ -555,10 +556,35 @@ pub fn ties_even_u8(v: f32) -> u8 {
 
 /// JS arithmetic is f64; the strength mix must be too — f32 perturbs exact
 /// .5 ties (44-channel class of drift on the vignette).
-fn ties_even_u8_f64(v: f64) -> u8 {
+pub fn ties_even_u8_f64(v: f64) -> u8 {
     if v <= 0.0 { return 0; }
     if v >= 255.0 { return 255; }
     v.round_ties_even() as u8
+}
+
+/// V8's Math.hypot (builtins/math.tq MathHypot), two-argument form:
+/// normalize by the larger magnitude, Kahan-sum the squares, scale back.
+/// Not sqrt(a²+b²) — the last bits differ, and the ported kernels feed the
+/// result into tie-sensitive stores.
+pub fn js_hypot(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        if a.is_infinite() || b.is_infinite() { return f64::INFINITY; }
+        return f64::NAN;
+    }
+    let (aa, ab) = (a.abs(), b.abs());
+    let max = aa.max(ab);
+    if max == f64::INFINITY { return f64::INFINITY; }
+    if max == 0.0 { return 0.0; }
+    let mut sum = 0.0f64;
+    let mut compensation = 0.0f64;
+    for v in [aa, ab] {
+        let n = v / max;
+        let summand = n * n - compensation;
+        let preliminary = sum + summand;
+        compensation = (preliminary - sum) - summand;
+        sum = preliminary;
+    }
+    sum.sqrt() * max
 }
 
 /// A linked, canvas-size mask's luma plane (white = reveal). Unlinked
@@ -602,4 +628,27 @@ pub fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {
     let mut writer = enc.write_header().unwrap_or_else(|e| fail(&format!("png header: {e}")));
     writer.write_image_data(px).unwrap_or_else(|e| fail(&format!("png write: {e}")));
 }
+
+// The measured Skia canvas boundary transforms (scripts/skia-tables.mjs).
+// The TS engine's pixel ops read their layer file through
+// loadImage -> drawImage -> getImageData and write it back through
+// putImageData -> encodeSync — premul/unpremul roundtrips that cost low
+// alpha its RGB (32640/65536 entries non-identity each). Embedding the
+// measured tables makes the Rust op path bit-identical BY CONSTRUCTION —
+// Skia's f32 pipeline defies closed-form fits (best fround model: 191
+// residual mismatches). Regenerate on any @napi-rs/canvas bump.
+pub static SKIA_READ: &[u8] = include_bytes!("../tables/skia-read.bin");
+pub static SKIA_WRITE: &[u8] = include_bytes!("../tables/skia-write.bin");
+
+/// One canvas boundary pass over straight RGBA (RGB only; alpha rides).
+pub fn canvas_boundary(px: &mut [u8], table: &[u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3] as usize;
+        if a >= 255 { continue; } // identity at full alpha
+        p[0] = table[(a << 8) | p[0] as usize];
+        p[1] = table[(a << 8) | p[1] as usize];
+        p[2] = table[(a << 8) | p[2] as usize];
+    }
+}
+
 

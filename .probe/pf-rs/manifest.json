@@ -1,0 +1,18 @@
+{
+  "format": "compo-project",
+  "version": 3,
+  "canvas": {
+    "width": 350,
+    "height": 260
+  },
+  "layers": [
+    {
+      "id": "top",
+      "kind": "image",
+      "name": "top",
+      "imageFile": "images/top.png",
+      "opacity": 1,
+      "visible": true
+    }
+  ]
+}

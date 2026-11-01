@@ -1,0 +1,45 @@
+{
+  "format": "compo-project",
+  "version": 3,
+  "canvas": {
+    "width": 400,
+    "height": 300
+  },
+  "layers": [
+    {
+      "id": "top",
+      "kind": "image",
+      "opacity": 0.6,
+      "transform": {
+        "x": 50,
+        "y": 40
+      },
+      "blendMode": "screen",
+      "imageFile": "images/top.png"
+    },
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg.png",
+      "name": "Backdrop",
+      "opacity": 0.9,
+      "mask": {
+        "file": "images/bg.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "adjust",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "levels",
+        "inBlack": 8,
+        "inWhite": 248,
+        "gamma": 1.1,
+        "outBlack": 4,
+        "outWhite": 252
+      }
+    }
+  ]
+}

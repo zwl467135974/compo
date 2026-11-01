@@ -92,6 +92,7 @@ const BATCH = [
   { op: 'pathFromImage', image: 'images/bg.png', threshold: 128, tolerance: 2 },
   { op: 'heal', id: 'top', region: { x: 100, y: 100, w: 60, h: 45 }, mode: 'content-aware', seed: 7 },
   { op: 'heal', id: 'top', region: { x: 220, y: 180, w: 50, h: 40 }, mode: 'proximity', seed: 11 },
+  { op: 'applyLensProfile', id: 'bg', model: 'Canon EF-M 18-55mm f/3.5-5.6 IS STM', focal: 35 },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));
@@ -124,7 +125,25 @@ try {
     console.log(`  ok  manifests semantically equal${ka === kb ? ' (key order identical)' : ' (key ORDER differs — noted)'}`);
   }
 
-  // 2. render parity
+  // 2. layer FILE parity — every PNG the batch produced, raw bytes (no canvas
+  //    decode in the way: T_read is not injective and could hide a diff)
+  const { readdirSync } = await import('node:fs');
+  const { inflateSync } = await import('node:zlib');
+  const files = readdirSync(join(a, 'images')).filter((f) => f.endsWith('.png')).sort();
+  let fileDiffs = 0;
+  for (const f of files) {
+    const pa = decodePngRaw(readFileSync(join(a, 'images', f)), inflateSync);
+    const pb = existsSync(join(b, 'images', f)) ? decodePngRaw(readFileSync(join(b, 'images', f)), inflateSync) : null;
+    if (!pb) { console.log(`FAIL  images/${f}: missing on the rust side`); fileDiffs++; continue; }
+    if (pa.w !== pb.w || pa.h !== pb.h) { console.log(`FAIL  images/${f}: size ${pa.w}x${pa.h} vs ${pb.w}x${pb.h}`); fileDiffs++; continue; }
+    let max = 0, n = 0;
+    for (let i = 0; i < pa.px.length; i++) { const d = Math.abs(pa.px[i] - pb.px[i]); if (d > max) max = d; if (d > 0) n++; }
+    if (max === 0) console.log(`  ok  images/${f}: 0 delta (raw bytes)`);
+    else { console.log(`  ~~  images/${f}: max ${max}/255 on ${n} channels`); fileDiffs++; }
+  }
+  if (fileDiffs === 0) console.log('  ok  all ' + files.length + ' layer files byte-identical');
+
+  // 3. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);
   pass = comparePixels(join(T, 'ts.png'), join(T, 'rs.png'), 8) && pass;
@@ -137,6 +156,41 @@ try {
 }
 console.log(pass ? '\nops parity gate: PASS' : '\nops parity gate: FAIL');
 process.exit(pass ? 0 : 1);
+
+/** Full PNG decode to straight RGBA — 8-bit RGBA, any filter. */
+function decodePngRaw(buf, inflateSync) {
+  let off = 8, w = 0, h = 0;
+  const idat = [];
+  while (off < buf.length) {
+    const len = buf.readUInt32BE(off);
+    const type = buf.toString('ascii', off + 4, off + 8);
+    if (type === 'IHDR') {
+      w = buf.readUInt32BE(off + 8); h = buf.readUInt32BE(off + 12);
+      if (buf[off + 16] !== 8 || buf[off + 17] !== 6) throw new Error(`IHDR ${buf[off + 16]}/${buf[off + 17]} — expected 8-bit RGBA`);
+    }
+    if (type === 'IDAT') idat.push(buf.subarray(off + 8, off + 8 + len));
+    off += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * 4, bpp = 4;
+  const px = Buffer.alloc(w * h * 4);
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const line = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const A = i >= bpp ? line[i - bpp] : 0, B = prev[i], C = i >= bpp ? prev[i - bpp] : 0;
+      let v = line[i];
+      if (f === 1) v += A; else if (f === 2) v += B; else if (f === 3) v += (A + B) >> 1;
+      else if (f === 4) { const p = A + B - C; const pa = Math.abs(p - A), pb = Math.abs(p - B), pc = Math.abs(p - C); v += pa <= pb && pa <= pc ? A : pb <= pc ? B : C; }
+      else if (f !== 0) throw new Error(`filter ${f}`);
+      line[i] = v & 255;
+    }
+    line.copy(px, y * stride);
+    prev = line;
+  }
+  return { w, h, px };
+}
 
 function comparePixels(tsPng, rsPng, budget = 0) {
   const helper = `

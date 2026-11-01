@@ -4,7 +4,7 @@
 // Ported formula-for-formula from src/paint/pathfill.ts, src/paint/ramp.ts
 // and src/ops.ts.
 
-use crate::{fail, muldiv255round, ties_even_u8, Rgba};
+use crate::{fail, js_hypot, muldiv255round, ties_even_u8, ties_even_u8_f64, Rgba};
 use std::fs;
 use std::path::Path;
 
@@ -13,7 +13,8 @@ use std::path::Path;
 type Pt = (f64, f64);
 
 fn flatten_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, out: &mut Vec<Pt>, depth: u32) {
-    let chord = ((p3.0 - p0.0).powi(2) + (p3.1 - p0.1).powi(2)).sqrt().max(1.0);
+    // pathfill.ts: `Math.hypot(...) || 1` — only a ZERO chord becomes 1
+    let chord = { let c = js_hypot(p3.0 - p0.0, p3.1 - p0.1); if c == 0.0 { 1.0 } else { c } };
     let d1 = ((p1.0 - p0.0) * (p3.1 - p0.1) - (p1.1 - p0.1) * (p3.0 - p0.0)).abs() / chord;
     let d2 = ((p2.0 - p0.0) * (p3.1 - p0.1) - (p2.1 - p0.1) * (p3.0 - p0.0)).abs() / chord;
     if depth >= 16 || (d1 <= tol && d2 <= tol) {
@@ -167,6 +168,7 @@ pub fn op_paint_gradient(m: &serde_json::Value, root: &Path, op: &serde_json::Va
     }
     let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
     let mut img = crate::decode_png(&bytes, image_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
     let (nw, nh) = (img.w as usize, img.h as usize);
     let t = layer.get("transform");
     let gt = |k: &str| t.and_then(|tt| tt.get(k)).and_then(|v| v.as_f64());
@@ -217,7 +219,7 @@ pub fn op_paint_gradient(m: &serde_json::Value, root: &Path, op: &serde_json::Va
         for x in 0..nw {
             let i = (y * nw + x) * 4;
             let tt = if radial {
-                (((x as f64 + 0.5 - a.0).powi(2) + (y as f64 + 0.5 - a.1).powi(2)).sqrt() / rlen).clamp(0.0, 1.0)
+                (js_hypot(x as f64 + 0.5 - a.0, y as f64 + 0.5 - a.1) / rlen).clamp(0.0, 1.0)
             } else {
                 (((x as f64 + 0.5 - a.0) * dx + (y as f64 + 0.5 - a.1) * dy) / len2).clamp(0.0, 1.0)
             };
@@ -237,12 +239,14 @@ pub fn op_paint_gradient(m: &serde_json::Value, root: &Path, op: &serde_json::Va
             }
         }
     }
+    crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
     crate::encode_png(&root.join(image_file), nw as u32, nh as u32, &img.px);
 }
 
 pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
     let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
     let mut img = crate::decode_png(&bytes, image_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
     let (w, h) = (img.w as usize, img.h as usize);
     let min_sat = op.get("minSaturation").and_then(|v| v.as_f64()).unwrap_or(0.25);
     let max_lum = op.get("maxLuminance").and_then(|v| v.as_f64()).unwrap_or(0.45);
@@ -281,6 +285,7 @@ pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
             }
         }
     }
+    crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
     crate::encode_png(&root.join(image_file), w as u32, h as u32, &img.px);
 }
 
@@ -412,8 +417,8 @@ fn sample_bilinear(src: &[u8], sw: usize, sh: usize, px: f64, py: f64, out: &mut
         let a01 = src[(y1 * sw + x0) * 4 + c] as f64;
         let a11 = src[(y1 * sw + x1) * 4 + c] as f64;
         let v = (a00 * (1.0 - fx) + a10 * fx) * (1.0 - fy) + (a01 * (1.0 - fx) + a11 * fx) * fy;
-        // Uint8ClampedArray assignment
-        out[di + c] = ties_even_u8(v as f32);
+        // Uint8ClampedArray assignment: f64 straight to the ties-even store
+        out[di + c] = ties_even_u8_f64(v);
     }
 }
 
@@ -560,8 +565,9 @@ fn decorate(pts: Vec<Pt>, corner_deg: f64) -> Vec<serde_json::Value> {
         let prev = pts[(i + n - 1) % n];
         let cur = pts[i];
         let next = pts[(i + 1) % n];
-        let l1 = ((cur.0 - prev.0).powi(2) + (cur.1 - prev.1).powi(2)).sqrt().max(1.0);
-        let l2 = ((next.0 - cur.0).powi(2) + (next.1 - cur.1).powi(2)).sqrt().max(1.0);
+        // trace.ts: `Math.hypot(...) || 1` — only a zero length becomes 1
+        let l1 = { let l = js_hypot(cur.0 - prev.0, cur.1 - prev.1); if l == 0.0 { 1.0 } else { l } };
+        let l2 = { let l = js_hypot(next.0 - cur.0, next.1 - cur.1); if l == 0.0 { 1.0 } else { l } };
         let cos = (((cur.0 - prev.0) * (next.0 - cur.0) + (cur.1 - prev.1) * (next.1 - cur.1)) / (l1 * l2)).clamp(-1.0, 1.0);
         let turn = cos.acos().to_degrees();
         if turn > corner_deg {
@@ -668,8 +674,10 @@ fn bilinear_at(d: &[u8], w: usize, h: usize, x: f64, y: f64, ch: usize) -> f64 {
     let fx = x - x0;
     let fy = y - y0;
     let at = |xx: i64, yy: i64| -> f64 {
-        let cx = (xx as usize).min(w - 1);
-        let cy = (yy as usize).min(h - 1);
+        // clamp both sides: a negative i64 cast straight to usize wraps to
+        // the far edge (the 156/255 class on left/top edge pixels)
+        let cx = (xx.max(0) as usize).min(w - 1);
+        let cy = (yy.max(0) as usize).min(h - 1);
         d[(cy * w + cx) * 4 + ch] as f64
     };
     let x0 = x0 as i64;
@@ -683,19 +691,19 @@ pub fn apply_lens_profile_rgba(data: &mut [u8], w: usize, h: usize, profile: &se
     let want = |k: &str| parts.and_then(|p| p.get(k)).and_then(|v| v.as_bool()).unwrap_or(true);
     let cx = w as f64 / 2.0;
     let cy = h as f64 / 2.0;
-    let half_diag = (cx * cx + cy * cy).sqrt();
+    let half_diag = js_hypot(cx, cy);
     if want("vignette") {
         if let Some(v) = profile.get("vignette").and_then(|v| v.as_array()) {
             let k: Vec<f64> = v.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
             for y in 0..h {
                 for x in 0..w {
-                    let r = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt() / half_diag;
+                    let r = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy) / half_diag;
                     let f = 1.0 + k[0] * r * r + k[1] * r.powi(4) + k[2] * r.powi(6);
                     let g = if f > 0.05 { 1.0 / f } else { 20.0 };
                     let i = (y * w + x) * 4;
                     for c in 0..3 {
-                        // Uint8ClampedArray multiply-assign
-                        data[i + c] = ties_even_u8((data[i + c] as f64 * g) as f32);
+                        // Uint8ClampedArray multiply-assign: pure f64, ties-even
+                        data[i + c] = ties_even_u8_f64(data[i + c] as f64 * g);
                     }
                 }
             }
@@ -709,12 +717,13 @@ pub fn apply_lens_profile_rgba(data: &mut [u8], w: usize, h: usize, profile: &se
                 let dy = y as f64 + 0.5 - cy;
                 for x in 0..w {
                     let dx = x as f64 + 0.5 - cx;
-                    let r = (dx * dx + dy * dy).sqrt() / half_diag;
+                    let r = js_hypot(dx, dy) / half_diag;
                     let rd = if eval_distortion(&co, r) != 0.0 { eval_distortion(&co, r) } else { 1.0 };
                     let s = rd / if r == 0.0 { 1.0 } else { r };
                     let i = (y * w + x) * 4;
                     for c in 0..3 {
-                        data[i + c] = bilinear_at(&src, w, h, cx + dx * s - 0.5, cy + dy * s - 0.5, c) as u8;
+                        // Uint8ClampedArray store, not a truncating cast
+                        data[i + c] = ties_even_u8_f64(bilinear_at(&src, w, h, cx + dx * s - 0.5, cy + dy * s - 0.5, c));
                     }
                 }
             }
@@ -729,13 +738,13 @@ pub fn apply_lens_profile_rgba(data: &mut [u8], w: usize, h: usize, profile: &se
                 let dy = y as f64 + 0.5 - cy;
                 for x in 0..w {
                     let dx = x as f64 + 0.5 - cx;
-                    let r = (dx * dx + dy * dy).sqrt() / half_diag;
+                    let r = js_hypot(dx, dy) / half_diag;
                     let r3 = r * r * r;
                     let sr = (vr * r + br * r3) / if r == 0.0 { 1.0 } else { r };
                     let sb = (vb * r + bb * r3) / if r == 0.0 { 1.0 } else { r };
                     let i = (y * w + x) * 4;
-                    data[i] = bilinear_at(&src, w, h, cx + dx * sr - 0.5, cy + dy * sr - 0.5, 0) as u8;
-                    data[i + 2] = bilinear_at(&src, w, h, cx + dx * sb - 0.5, cy + dy * sb - 0.5, 2) as u8;
+                    data[i] = ties_even_u8_f64(bilinear_at(&src, w, h, cx + dx * sr - 0.5, cy + dy * sr - 0.5, 0));
+                    data[i + 2] = ties_even_u8_f64(bilinear_at(&src, w, h, cx + dx * sb - 0.5, cy + dy * sb - 0.5, 2));
                 }
             }
         }

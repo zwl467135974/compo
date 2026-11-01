@@ -299,6 +299,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             }
             let bytes = fs::read(root.join(&rel_file)).unwrap_or_else(|e| fail(&format!("{rel_file}: {e}")));
             let mut img = crate::decode_png(&bytes, &rel_file);
+            // every TS pixel op reads through getImageData (measured T_read)
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ);
             let (nw, nh) = (img.w as usize, img.h as usize);
             let li_t = find_idx(layers_mut(m), &id);
             let t = layers_mut(m)[li_t].get("transform").cloned();
@@ -401,7 +403,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     let image_rel = op.get("image").and_then(|v| v.as_str())
                         .unwrap_or_else(|| fail("strokePath stamp: needs image")).to_string();
                     let sbytes = fs::read(root.join(&image_rel)).unwrap_or_else(|e| fail(&format!("{image_rel}: {e}")));
-                    let simg = crate::decode_png(&sbytes, &image_rel);
+                    let mut simg = crate::decode_png(&sbytes, &image_rel);
+                    crate::canvas_boundary(&mut simg.px, crate::SKIA_READ); // TS: getImageData
                     let mut src = vec![0u8; nw * nh * 4];
                     let cw2 = nw.min(simg.w as usize);
                     let ch2 = nh.min(simg.h as usize);
@@ -428,6 +431,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 }
                 other => fail(&format!("strokePath: unknown tool {other:?}")),
             }
+            crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
             crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
         }
         "paintGradient" => {
@@ -597,7 +601,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                  corners_v[i].get("y").and_then(|v| v.as_f64()).unwrap_or(f64::NAN))
             });
             let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
-            let img = crate::decode_png(&bytes, &limage);
+            let mut img = crate::decode_png(&bytes, &limage);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
             let t = ltransform.unwrap_or_default();
             let gx = |k: &str| t.get(k).and_then(|v| v.as_f64());
             let (x0, y0) = (gx("x").unwrap_or(0.0), gx("y").unwrap_or(0.0));
@@ -606,9 +611,10 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             });
             let flip_x = t.get("flipX").and_then(|v| v.as_bool()).unwrap_or(false);
             let flip_y = t.get("flipY").and_then(|v| v.as_bool()).unwrap_or(false);
-            let warped = crate::ops2::warp_pixels(&img.px, img.w as usize, img.h as usize, &target, flip_x, flip_y)
+            let mut warped = crate::ops2::warp_pixels(&img.px, img.w as usize, img.h as usize, &target, flip_x, flip_y)
                 .unwrap_or_else(|| fail("warp: corners are degenerate (zero area or non-finite)"));
             let rel = limage.replace(".png", ".warped.png");
+            crate::canvas_boundary(&mut warped.rgba, crate::SKIA_WRITE); // TS: putImageData + encode
             crate::encode_png(&root.join(&rel), warped.w as u32, warped.h as u32, &warped.rgba);
             let layers = layers_mut(m);
             let li = find_idx(layers, &id);
@@ -693,8 +699,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             });
             let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
             let mut img = crate::decode_png(&bytes, &limage);
+            // the TS op reads/writes through the canvas (getImageData /
+            // putImageData + encode) — apply its measured boundaries
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ);
             crate::ops2::apply_lens_profile_rgba(&mut img.px, img.w as usize, img.h as usize, &profile,
                 op.get("parts"));
+            crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
             crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
         }
         "heal" => {
@@ -708,6 +718,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             if lkind != "image" || limage.is_empty() { fail("heal: needs an image layer"); }
             let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
             let mut img = crate::decode_png(&bytes, &limage);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
             let (w, h) = (img.w as usize, img.h as usize);
             let region = op.get("region").unwrap_or_else(|| fail("heal: needs region"));
             let g = |k: &str| region.get(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
@@ -725,22 +736,26 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 healed = crate::patchfill::patch_fill(&mut img.px, w, h, &coverage, seed);
             }
             if !healed {
-                // heal.ts is premultiplied; coverage carries the full rect
+                // heal.ts is premultiplied; coverage carries the full rect.
+                // Both conversions are Uint8ClampedArray stores in TS: f64,
+                // ties-even — not truncating f32 casts
                 let mut prem = vec![0u8; w * h * 4];
                 for i in 0..w * h {
                     let a = img.px[i * 4 + 3] as f64 / 255.0;
-                    prem[i * 4] = ((img.px[i * 4] as f64 * a) as f32) as u8;
-                    prem[i * 4 + 1] = ((img.px[i * 4 + 1] as f64 * a) as f32) as u8;
-                    prem[i * 4 + 2] = ((img.px[i * 4 + 2] as f64 * a) as f32) as u8;
+                    prem[i * 4] = crate::ties_even_u8_f64(img.px[i * 4] as f64 * a);
+                    prem[i * 4 + 1] = crate::ties_even_u8_f64(img.px[i * 4 + 1] as f64 * a);
+                    prem[i * 4 + 2] = crate::ties_even_u8_f64(img.px[i * 4 + 2] as f64 * a);
                     prem[i * 4 + 3] = img.px[i * 4 + 3];
                 }
                 let sm: u32 = if mode == "texture" { 1 } else if mode == "proximity" { 2 } else { 0 };
                 if crate::heal::spot_heal(&mut prem, &coverage, w, h, 1.0, sm, seed) {
                     for i in 0..w * h {
                         let a = prem[i * 4 + 3] as f64;
-                        img.px[i * 4] = if a > 0.0 { ((prem[i * 4] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
-                        img.px[i * 4 + 1] = if a > 0.0 { ((prem[i * 4 + 1] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
-                        img.px[i * 4 + 2] = if a > 0.0 { ((prem[i * 4 + 2] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
+                        for c in 0..3 {
+                            img.px[i * 4 + c] = if a > 0.0 {
+                                crate::ties_even_u8_f64((prem[i * 4 + c] as f64 * 255.0 / a).min(255.0))
+                            } else { 0 };
+                        }
                         img.px[i * 4 + 3] = prem[i * 4 + 3];
                     }
                     healed = true;
@@ -749,6 +764,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             if !healed {
                 fail("heal: no usable context around the region — erase instead");
             }
+            crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
             crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
         }
         "importImage" => {
@@ -885,7 +901,8 @@ fn region_mask(abs: &std::path::Path, dir: &Path, layer_file: &str, canvas: (u32
 fn key_color_mask(abs: &std::path::Path, dir: &Path, layer_file: &str,
                   key: [f64; 3], tol_in: f64, invert: bool) {
     let bytes = fs::read(dir.join(layer_file)).unwrap_or_else(|e| fail(&format!("{layer_file}: {e}")));
-    let img = decode_png(&bytes, layer_file);
+    let mut img = decode_png(&bytes, layer_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS keys the getImageData bytes
     let tol = tol_in.clamp(0.0, 255.0);
     let mut px = img.px.clone();
     for p in px.chunks_exact_mut(4) {

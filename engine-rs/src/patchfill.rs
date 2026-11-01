@@ -26,6 +26,20 @@ pub struct Level {
     pub source_count: usize,
 }
 
+/// Stage checksums for the TS-vs-Rust trace (COMPO_PF_TRACE=1): exact
+/// bit-pattern sums, position-weighted, so any single-value divergence
+/// shows at the first stage it appears.
+fn trace(label: &str, l: &Level) {
+    if std::env::var_os("COMPO_PF_TRACE").is_none() { return; }
+    let mut c: u64 = 0;
+    for (i, v) in l.color.iter().enumerate() { c = c.wrapping_add((v.to_bits() as u64).wrapping_mul(i as u64 + 1)); }
+    let mut mm: u64 = 0;
+    for (i, v) in l.mmatch.iter().enumerate() { mm = mm.wrapping_add((*v as u32 as u64).wrapping_mul(i as u64 + 1)); }
+    let mut d: u64 = 0;
+    for (i, v) in l.distance.iter().enumerate() { d = d.wrapping_add((v.to_bits() as u64).wrapping_mul(i as u64 + 1)); }
+    eprintln!("PF {label} {}x{} color={c:016x} match={mm:016x} dist={d:016x} src={}", l.w, l.h, l.source_count);
+}
+
 fn level_alloc(l: &mut Level, w: usize, h: usize) {
     let n = w * h;
     l.w = w;
@@ -46,7 +60,7 @@ fn level_alloc(l: &mut Level, w: usize, h: usize) {
 fn next_random(state: i32) -> i32 {
     let mut x = state;
     x ^= x << 13;
-    x ^= x >> 17;
+    x ^= ((x as u32) >> 17) as i32; // JS `>>>`: logical, not arithmetic
     x ^= x << 5;
     if x == 0 { 0x9e3779b9u32 as i32 } else { x }
 }
@@ -276,8 +290,10 @@ fn heal_membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32)
         for y in 0..ch {
             for x in 0..cw {
                 let (mut known, mut hole) = (0, 0);
-                let mut known_sum = [0.0f32; 4];
-                let mut hole_sum = [0.0f32; 4];
+                // JS accumulates in f64 plain numbers; the Float32Array store
+                // rounds once
+                let mut known_sum = [0.0f64; 4];
+                let mut hole_sum = [0.0f64; 4];
                 for j in 0..2 {
                     for i in 0..2 {
                         let fx = x * 2 + i;
@@ -286,20 +302,20 @@ fn heal_membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32)
                         let p = fy * w + fx;
                         if role[p] == RING {
                             known += 1;
-                            for c in 0..4 { known_sum[c] += value[p * 4 + c]; }
+                            for c in 0..4 { known_sum[c] += value[p * 4 + c] as f64; }
                         } else if role[p] == HOLE {
                             hole += 1;
-                            for c in 0..4 { hole_sum[c] += value[p * 4 + c]; }
+                            for c in 0..4 { hole_sum[c] += value[p * 4 + c] as f64; }
                         }
                     }
                 }
                 let q = y * cw + x;
                 if known != 0 {
                     coarse_role[q] = RING;
-                    for c in 0..4 { coarse[q * 4 + c] = known_sum[c] / known as f32; }
+                    for c in 0..4 { coarse[q * 4 + c] = (known_sum[c] / known as f64) as f32; }
                 } else if hole != 0 {
                     coarse_role[q] = HOLE;
-                    for c in 0..4 { coarse[q * 4 + c] = hole_sum[c] / hole as f32; }
+                    for c in 0..4 { coarse[q * 4 + c] = (hole_sum[c] / hole as f64) as f32; }
                 }
             }
         }
@@ -315,13 +331,13 @@ fn heal_membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32)
         }
         iterations = 40;
     }
-    let omega = 1.8f32;
+    let omega = 1.8f64;
     for _ in 0..iterations {
         for y in 0..h {
             for x in 0..w {
                 let p = y * w + x;
                 if role[p] != HOLE { continue; }
-                let mut sum0 = [0.0f32; 4];
+                let mut sum0 = [0.0f64; 4];
                 let mut n = 0;
                 for k in 0..4i64 {
                     let nx = x as i64 + if k == 0 { -1 } else if k == 1 { 1 } else { 0 };
@@ -329,11 +345,14 @@ fn heal_membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32)
                     if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 { continue; }
                     let q = (ny as usize) * w + nx as usize;
                     if role[q] == OUTSIDE { continue; }
-                    for c in 0..4 { sum0[c] += value[q * 4 + c]; }
+                    for c in 0..4 { sum0[c] += value[q * 4 + c] as f64; }
                     n += 1;
                 }
                 if n == 0 { continue; }
-                for c in 0..4 { value[p * 4 + c] += omega * (sum0[c] / n as f32 - value[p * 4 + c]); }
+                for c in 0..4 {
+                    let v = value[p * 4 + c] as f64;
+                    value[p * 4 + c] = (v + omega * (sum0[c] / n as f64 - v)) as f32;
+                }
             }
         }
     }
@@ -380,7 +399,8 @@ fn adapt_color(l: &mut Level) {
             if !touches || !predict(l, x, y, spread, &mut predicted) { continue; }
             role[p] = RING;
             for c in 0..4 {
-                offset[p * 4 + c] = l.color[p * CH + c] - predicted[c] as f32;
+                // f32 - f64 evaluates in f64 in JS; one rounding at the store
+                offset[p * 4 + c] = (l.color[p * CH + c] as f64 - predicted[c]) as f32;
                 mean[c] += offset[p * 4 + c] as f64;
             }
             edges += 1;
@@ -656,6 +676,7 @@ pub fn patch_fill(rgba: &mut [u8], w: usize, h: usize, hole: &[u8], seed: i32) -
     }
     level_classify(fine);
     measure_texture(fine);
+    trace("init", fine);
     if fine.source_count == 0 { return false; }
     let mut count = 1usize;
     let mut span = size as i64;
@@ -678,15 +699,20 @@ pub fn patch_fill(rgba: &mut [u8], w: usize, h: usize, hole: &[u8], seed: i32) -
             source_count: levels[count - 1].source_count,
         };
         downsample(&f_clone, &mut levels[count]);
+        trace(&format!("down{count}"), &levels[count]);
         if levels[count].source_count == 0 { break; }
         count += 1;
         span >>= 1;
     }
     let coarsest_idx = count - 1;
     fill_inward(&mut levels[coarsest_idx]);
+    trace("fill", &levels[coarsest_idx]);
     match_randomly(&mut levels[coarsest_idx], seed);
+    trace("rand", &levels[coarsest_idx]);
     measure(&mut levels[coarsest_idx]);
+    trace("meas-c", &levels[coarsest_idx]);
     settle(&mut levels[coarsest_idx], 12, seed);
+    trace("settle-c", &levels[coarsest_idx]);
     for i in (0..count - 1).rev() {
         let c_clone = Level {
             w: levels[i + 1].w, h: levels[i + 1].h,
@@ -703,25 +729,35 @@ pub fn patch_fill(rgba: &mut [u8], w: usize, h: usize, hole: &[u8], seed: i32) -
             source_count: levels[i + 1].source_count,
         };
         upsample(&c_clone, &mut levels[i], seed.wrapping_add(i as i32));
+        trace(&format!("up{i}"), &levels[i]);
         measure(&mut levels[i]);
+        trace(&format!("meas{i}a"), &levels[i]);
         vote(&mut levels[i], 1.0);
+        trace(&format!("vote{i}"), &levels[i]);
         measure(&mut levels[i]);
+        trace(&format!("meas{i}b"), &levels[i]);
         settle(&mut levels[i], if i == 0 { 4 } else { 6 }, seed.wrapping_add(0x1000 * (i as i32 + 1)));
+        trace(&format!("settle{i}"), &levels[i]);
     }
     vote(&mut levels[0], SHARP_FINISH);
+    trace("votefinal", &levels[0]);
     adapt_color(&mut levels[0]);
+    trace("adapt", &levels[0]);
     let fine = &levels[0];
     for y in 0..fine.h {
         for x in 0..fine.w {
             let p = y * fine.w + x;
             if fine.hole[p] == 0 { continue; }
             let t = ((by0 + y) * w + bx0 + x) * 4;
-            let alpha = (fine.color[p * CH + 3].clamp(0.0, 255.0)) as i64;
-            rgba[t + 3] = ((alpha + 1) / 2).clamp(0, 255) as u8; // Math.round
+            // patchfill.ts: float alpha, Math.round; RGB un-premultiplies by the
+            // FLOAT alpha in f64 and stores ties-even (a NaN alpha stores zeros)
+            let a_raw = fine.color[p * CH + 3];
+            let alpha = if a_raw.is_nan() { 0.0f32 } else { a_raw.clamp(0.0, 255.0) };
+            rgba[t + 3] = (alpha as f64 + 0.5).floor() as u8;
             for c in 0..3 {
-                let prem = fine.color[p * CH + c].clamp(0.0, alpha as f32) as f64;
-                let v = if alpha > 0 { prem * 255.0 / alpha as f64 } else { 0.0 };
-                rgba[t + c] = crate::ties_even_u8(v as f32);
+                let prem = fine.color[p * CH + c].clamp(0.0, alpha);
+                let v = if alpha > 0.0 { (prem as f64 * 255.0) / alpha as f64 } else { 0.0 };
+                rgba[t + c] = crate::ties_even_u8_f64(v);
             }
         }
     }

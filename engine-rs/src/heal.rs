@@ -72,8 +72,10 @@ fn membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32) {
         for y in 0..ch {
             for x in 0..cw {
                 let (mut known, mut hole) = (0i32, 0i32);
-                let mut known_sum = [0.0f32; 4];
-                let mut hole_sum = [0.0f32; 4];
+                // heal.ts accumulates in plain f64; the Float32Array store
+                // rounds once
+                let mut known_sum = [0.0f64; 4];
+                let mut hole_sum = [0.0f64; 4];
                 for j in 0..2 {
                     for i in 0..2 {
                         let fx = x * 2 + i;
@@ -82,20 +84,20 @@ fn membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32) {
                         let p = fy * w + fx;
                         if role[p] == RING {
                             known += 1;
-                            for c in 0..4 { known_sum[c] += value[p * 4 + c]; }
+                            for c in 0..4 { known_sum[c] += value[p * 4 + c] as f64; }
                         } else if role[p] == HOLE {
                             hole += 1;
-                            for c in 0..4 { hole_sum[c] += value[p * 4 + c]; }
+                            for c in 0..4 { hole_sum[c] += value[p * 4 + c] as f64; }
                         }
                     }
                 }
                 let q = y * cw + x;
                 if known != 0 {
                     coarse_role[q] = RING;
-                    for c in 0..4 { coarse[q * 4 + c] = known_sum[c] / known as f32; }
+                    for c in 0..4 { coarse[q * 4 + c] = (known_sum[c] / known as f64) as f32; }
                 } else if hole != 0 {
                     coarse_role[q] = HOLE;
-                    for c in 0..4 { coarse[q * 4 + c] = hole_sum[c] / hole as f32; }
+                    for c in 0..4 { coarse[q * 4 + c] = (hole_sum[c] / hole as f64) as f32; }
                 }
             }
         }
@@ -111,13 +113,13 @@ fn membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32) {
         }
         iterations = 40;
     }
-    let omega = 1.8f32;
+    let omega = 1.8f64;
     for _ in 0..iterations {
         for y in 0..h {
             for x in 0..w {
                 let p = y * w + x;
                 if role[p] != HOLE { continue; }
-                let mut sum = [0.0f32; 4];
+                let mut sum = [0.0f64; 4];
                 let mut n = 0usize;
                 for (nx, ny) in [
                     (x as i64 - 1, y as i64),
@@ -128,11 +130,14 @@ fn membrane(value: &mut [f32], role: &[u8], w: usize, h: usize, depth: u32) {
                     if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 { continue; }
                     let q = (ny as usize) * w + nx as usize;
                     if role[q] == OUTSIDE { continue; }
-                    for c in 0..4 { sum[c] += value[q * 4 + c]; }
+                    for c in 0..4 { sum[c] += value[q * 4 + c] as f64; }
                     n += 1;
                 }
                 if n == 0 { continue; }
-                for c in 0..4 { value[p * 4 + c] += omega * (sum[c] / n as f32 - value[p * 4 + c]); }
+                for c in 0..4 {
+                    let v = value[p * 4 + c] as f64;
+                    value[p * 4 + c] = (v + omega * (sum[c] / n as f64 - v)) as f32;
+                }
             }
         }
     }

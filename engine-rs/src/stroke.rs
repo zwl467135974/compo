@@ -4,17 +4,18 @@
 // kernels) — the tile machinery collapses to one full-raster buffer here
 // because the op path never renders incrementally.
 
-use crate::{fail, ties_even_u8};
+use crate::{fail, js_hypot, ties_even_u8, ties_even_u8_f64};
 use std::collections::HashMap;
 
 pub type Buf = Vec<u8>; // straight RGBA, w*h*4
 
-/// coverage LUT — 1 - exp(-10·i/2048), f32 like the TS Float32Array
+/// coverage LUT — 1 - exp(-10·i/2048): JS computes in f64 and the
+/// Float32Array store rounds once (an f32 exp lands a bit off)
 const LUT_N: usize = 2048;
 const DENSITY_MAX: f32 = 10.0;
-const DENSITY_SAT: f32 = 6.92;
+const DENSITY_SAT: f64 = 6.92;
 fn lut_cov(i: usize) -> f32 {
-    1.0 - (-DENSITY_MAX * i as f32 / LUT_N as f32).exp()
+    (1.0 - (-(DENSITY_MAX as f64) * i as f64 / LUT_N as f64).exp()) as f32
 }
 
 pub struct Tip {
@@ -56,7 +57,7 @@ pub struct Stroke<'a> {
     pub h: usize,
     density: Vec<f32>,
     kern: Kernel,
-    pub opacity: f32,
+    pub opacity: f64,
     pub eraser: bool,
     pub color: [u8; 3],
     pub sel: Option<&'a [u8]>,
@@ -67,7 +68,7 @@ impl<'a> Stroke<'a> {
     pub fn new(base: &'a mut Buf, w: usize, h: usize, params: Tip, opacity: f64, eraser: bool,
                color: [u8; 3], sel: Option<&'a [u8]>) -> Self {
         Self { base, w, h, density: vec![0.0; w * h], kern: build_kernel(&params),
-               opacity: opacity.clamp(0.0, 1.0) as f32, eraser, color, sel, last: None }
+               opacity: opacity.clamp(0.0, 1.0), eraser, color, sel, last: None }
     }
 
     fn add_stamp(&mut self, cx: f64, cy: f64) {
@@ -99,39 +100,55 @@ impl<'a> Stroke<'a> {
     }
 
     pub fn render(&mut self) {
-        let lut_scale = LUT_N as f32 / DENSITY_MAX;
+        // stroke.ts render(): the density and LUT are Float32Arrays, every
+        // other operand is a JS number — f64 — and the Uint8ClampedArray
+        // store rounds ties-even once. The eraser's `/ 255` and the brush's
+        // `* (1 / 255)` are NOT the same f64 value; keep each as written.
+        let lut_scale = LUT_N as f64 / DENSITY_MAX as f64;
+        let inv255 = 1.0f64 / 255.0;
         let sel = self.sel;
-        let sel_w = self.w;
+        let op = self.opacity;
         for p in 0..self.w * self.h {
             let d = self.density[p];
             if d <= 0.0 { continue; }
-            let cov = if d >= DENSITY_MAX { lut_cov(LUT_N) } else { lut_cov((d * lut_scale) as usize) };
-            let mut a = if d >= DENSITY_SAT { self.opacity } else { cov * self.opacity };
-            if let Some(s) = sel { a *= s[p] as f32 / 255.0; }
+            let dd = d as f64;
+            let mut a = if dd >= DENSITY_SAT { op } else {
+                let idx = if d >= DENSITY_MAX { LUT_N } else { (dd * lut_scale) as usize };
+                lut_cov(idx) as f64 * op
+            };
+            if let Some(s) = sel { a *= s[p] as f64 / 255.0; }
             if a <= 0.0 { continue; }
             let i = p * 4;
-            let ba = self.base[i + 3] as f32 / 255.0;
             if self.eraser {
-                let na = if a >= 0.9995 { 0.0 } else { ba * (1.0 - a) };
+                if a >= 0.9995 {
+                    self.base[i] = 0; self.base[i + 1] = 0; self.base[i + 2] = 0; self.base[i + 3] = 0;
+                    continue;
+                }
+                let ba = self.base[i + 3] as f64 / 255.0;
+                let na = ba * (1.0 - a);
                 if ba > 0.0 {
                     let kk = na / ba;
-                    for c in 0..3 { self.base[i + c] = ties_even_u8(self.base[i + c] as f32 * kk); }
+                    for c in 0..3 { self.base[i + c] = ties_even_u8_f64(self.base[i + c] as f64 * kk); }
                 } else {
                     self.base[i] = 0; self.base[i + 1] = 0; self.base[i + 2] = 0;
                 }
-                self.base[i + 3] = ties_even_u8(na * 255.0);
+                self.base[i + 3] = ties_even_u8_f64(na * 255.0);
             } else {
-                let na = a + ba * (1.0 - a);
                 if a >= 0.9995 {
                     self.base[i] = self.color[0]; self.base[i + 1] = self.color[1]; self.base[i + 2] = self.color[2];
-                } else if na > 0.0 {
+                    self.base[i + 3] = 255;
+                    continue;
+                }
+                let ba = self.base[i + 3] as f64 * inv255;
+                let na = a + ba * (1.0 - a);
+                if na > 0.0 {
                     let inv = 1.0 / na;
                     let wgt = ba * (1.0 - a);
                     for c in 0..3 {
-                        self.base[i + c] = ties_even_u8((self.color[c] as f32 * a + self.base[i + c] as f32 * wgt) * inv);
+                        self.base[i + c] = ties_even_u8_f64((self.color[c] as f64 * a + self.base[i + c] as f64 * wgt) * inv);
                     }
                 }
-                self.base[i + 3] = ties_even_u8(na * 255.0);
+                self.base[i + 3] = ties_even_u8_f64(na * 255.0);
             }
         }
     }
@@ -153,7 +170,7 @@ pub fn clone_stroke(buf: &mut Buf, orig: &Buf, w: usize, h: usize, poly: &[(f64,
         let y1 = (cy + r).ceil().min(h as f64) as i64;
         for yy in y0..y1 {
             for xx in x0..x1 {
-                let d = (((xx as f64 + 0.5 - cx).powi(2)) + ((yy as f64 + 0.5 - cy).powi(2))).sqrt();
+                let d = js_hypot(xx as f64 + 0.5 - cx, yy as f64 + 0.5 - cy);
                 if d >= r { continue; }
                 let mut a = if d <= core { 1.0 } else { 1.0 - (d - core) / (r - core).max(0.5) };
                 a *= opacity;
@@ -168,10 +185,10 @@ pub fn clone_stroke(buf: &mut Buf, orig: &Buf, w: usize, h: usize, poly: &[(f64,
                 let na = a + ba * (1.0 - a);
                 if na > 0.0 {
                     for c in 0..3 {
-                        buf[di + c] = ties_even_u8(((orig[si + c] as f64 * a + buf[di + c] as f64 * ba * (1.0 - a)) / na) as f32);
+                        buf[di + c] = ties_even_u8_f64((orig[si + c] as f64 * a + buf[di + c] as f64 * ba * (1.0 - a)) / na);
                     }
                 }
-                buf[di + 3] = ties_even_u8((na * 255.0) as f32);
+                buf[di + 3] = ties_even_u8_f64(na * 255.0);
             }
         }
     };
@@ -184,7 +201,7 @@ pub fn walk_poly(poly: &[(f64, f64)], spacing: f64, mut f: impl FnMut(f64, f64))
     f(poly[0].0, poly[0].1);
     for i in 1..poly.len() {
         let (a, b) = (poly[i - 1], poly[i]);
-        let steps = (((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt() / spacing).ceil().max(1.0) as i64;
+        let steps = (js_hypot(b.0 - a.0, b.1 - a.1) / spacing).ceil().max(1.0) as i64;
         for k in 1..=steps {
             let t = k as f64 / steps as f64;
             f(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
@@ -281,7 +298,7 @@ pub fn replace_stamp(buf: &mut Buf, pre: &Buf, w: usize, h: usize, cx: f64, cy: 
     let mut weight = vec![0.0f32; bw * bh];
     for y in y0..y1 {
         for x in x0..x1 {
-            let d = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
+            let d = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
             if d >= r { continue; }
             let i = ((y as usize) * w + x as usize) * 4;
             if pre[i + 3] <= 0 { continue; }
@@ -317,7 +334,7 @@ pub fn replace_stamp(buf: &mut Buf, pre: &Buf, w: usize, h: usize, cx: f64, cy: 
     let alpha_scale = opacity.clamp(0.0, 1.0);
     for y in y0..y1 {
         for x in x0..x1 {
-            let d = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
+            let d = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
             if d >= r { continue; }
             let mut a = if d <= core { 1.0 } else { 1.0 - (d - core) / (r - core).max(0.5) };
             a *= alpha_scale;
@@ -329,7 +346,7 @@ pub fn replace_stamp(buf: &mut Buf, pre: &Buf, w: usize, h: usize, cx: f64, cy: 
             let cb = [buf[di] as f64 / 255.0, buf[di + 1] as f64 / 255.0, buf[di + 2] as f64 / 255.0];
             let o = blend_nonseparable(mode, &cb, &cs);
             for c in 0..3 {
-                buf[di + c] = ties_even_u8(((cb[c] + (o[c] - cb[c]) * k) * 255.0) as f32);
+                buf[di + c] = ties_even_u8_f64((cb[c] + (o[c] - cb[c]) * k) * 255.0);
             }
         }
     }
@@ -348,7 +365,7 @@ pub fn restore_stamp(buf: &mut Buf, src: &Buf, w: usize, h: usize, cx: f64, cy: 
     let y1 = (cy + r).ceil().min(h as f64) as i64;
     for y in y0..y1 {
         for x in x0..x1 {
-            let d = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt();
+            let d = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
             if d >= r { continue; }
             let mut a = if d <= core { 1.0 } else { 1.0 - (d - core) / (r - core).max(0.5) };
             a *= alpha_scale;
@@ -358,20 +375,21 @@ pub fn restore_stamp(buf: &mut Buf, src: &Buf, w: usize, h: usize, cx: f64, cy: 
             if si + 3 >= src.len() { continue; }
             let di = ((y as usize) * w + x as usize) * 4;
             if mode == "normal" {
-                let ba = buf[di + 3] as f32 / 255.0;
-                let na = a as f32 + ba * (1.0 - a as f32);
+                // restore.ts: f64 source-over, Uint8ClampedArray stores
+                let ba = buf[di + 3] as f64 / 255.0;
+                let na = a + ba * (1.0 - a);
                 if na > 0.0 {
                     for c in 0..3 {
-                        buf[di + c] = ties_even_u8((src[si + c] as f32 * a as f32 + buf[di + c] as f32 * ba * (1.0 - a as f32)) / na);
+                        buf[di + c] = ties_even_u8_f64((src[si + c] as f64 * a + buf[di + c] as f64 * ba * (1.0 - a)) / na);
                     }
                 }
-                buf[di + 3] = ties_even_u8(na * 255.0);
+                buf[di + 3] = ties_even_u8_f64(na * 255.0);
             } else {
                 let cb = [buf[di] as f64 / 255.0, buf[di + 1] as f64 / 255.0, buf[di + 2] as f64 / 255.0];
                 let cs = [src[si] as f64 / 255.0, src[si + 1] as f64 / 255.0, src[si + 2] as f64 / 255.0];
                 let o = blend_nonseparable(mode, &cb, &cs);
                 for c in 0..3 {
-                    buf[di + c] = ties_even_u8(((cb[c] + (o[c] - cb[c]) * a) * 255.0) as f32);
+                    buf[di + c] = ties_even_u8_f64((cb[c] + (o[c] - cb[c]) * a) * 255.0);
                 }
             }
         }
@@ -383,7 +401,7 @@ pub struct ConvState {
     pub kind: String,
     pub strength: f64,
     pub last: Option<(f64, f64)>,
-    pub tip: Option<Buf>,
+    pub tip: Option<Vec<f32>>,
     pub tip_w: usize,
     pub tip_h: usize,
 }
@@ -414,7 +432,7 @@ pub fn conv_stamp(buf: &mut Buf, st: &mut ConvState, w: usize, h: usize, lx: f64
             };
             st.last = Some((lx, ly));
             if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
-                let m = ((dx.powi(2) + dy.powi(2)).sqrt().ceil()) as i64 + 1;
+                let m = js_hypot(dx, dy).ceil() as i64 + 1;
                 let mx0 = (lx - r - m as f64).floor().max(0.0) as i64;
                 let my0 = (ly - r - m as f64).floor().max(0.0) as i64;
                 let mx1 = (lx + r + m as f64).ceil().min(w as f64) as i64;
@@ -452,7 +470,7 @@ pub fn conv_stamp(buf: &mut Buf, st: &mut ConvState, w: usize, h: usize, lx: f64
                         for x in (lx - r).ceil().max(0.0) as i64..((lx + r).ceil().min(w as f64) as i64) {
                             let fx = x as f64 + 0.5 - lx;
                             let fy = y as f64 + 0.5 - ly;
-                            let dist = (fx * fx + fy * fy).sqrt();
+                            let dist = js_hypot(fx, fy);
                             if dist >= r { continue; }
                             let falloff = ((dist / r) * (std::f64::consts::PI / 2.0)).cos().powf(1.5) * strength;
                             let selv = sel.map(|s| s[(y as usize) * w + x as usize] as f64 / 255.0).unwrap_or(1.0);
@@ -474,25 +492,28 @@ pub fn conv_stamp(buf: &mut Buf, st: &mut ConvState, w: usize, h: usize, lx: f64
             let radius = (r * 0.35).round().max(1.0) as i64;
             let mut src = region.clone();
             let mut tmp = vec![0.0f32; bw * bh * 4];
+            // conv.ts accumulates in JS numbers (f64) and divides in f64;
+            // only the Float32Array store rounds
+            let n = (2 * radius + 1) as f64;
             for _ in 0..3 {
                 for y in 0..bh {
                     for x in 0..bw {
-                        let mut acc = [0.0f32; 4];
+                        let mut acc = [0.0f64; 4];
                         for k in -radius..=radius {
                             let sx = (x as i64 + k).clamp(0, bw as i64 - 1) as usize;
-                            for c in 0..4 { acc[c] += src[(y * bw + sx) * 4 + c]; }
+                            for c in 0..4 { acc[c] += src[(y * bw + sx) * 4 + c] as f64; }
                         }
-                        for c in 0..4 { tmp[(y * bw + x) * 4 + c] = acc[c] / (2 * radius + 1) as f32; }
+                        for c in 0..4 { tmp[(y * bw + x) * 4 + c] = (acc[c] / n) as f32; }
                     }
                 }
                 for x in 0..bw {
                     for y in 0..bh {
-                        let mut acc = [0.0f32; 4];
+                        let mut acc = [0.0f64; 4];
                         for k in -radius..=radius {
                             let sy = (y as i64 + k).clamp(0, bh as i64 - 1) as usize;
-                            for c in 0..4 { acc[c] += tmp[(sy * bw + x) * 4 + c]; }
+                            for c in 0..4 { acc[c] += tmp[(sy * bw + x) * 4 + c] as f64; }
                         }
-                        for c in 0..4 { src[(y * bw + x) * 4 + c] = acc[c] / (2 * radius + 1) as f32; }
+                        for c in 0..4 { src[(y * bw + x) * 4 + c] = (acc[c] / n) as f32; }
                     }
                 }
             }
@@ -514,9 +535,11 @@ pub fn conv_stamp(buf: &mut Buf, st: &mut ConvState, w: usize, h: usize, lx: f64
             write_mixed(buf, &out, &region, w, x0, y0, bw, bh, lx, ly, r, strength, sel);
         }
         _ => {
-            // smudge: deposit the carried tip, then pick the written mix up
+            // smudge: deposit the carried tip, then pick the written mix up.
+            // The tip is a Float32Array in conv.ts — it carries FRACTIONAL
+            // colour between stamps; quantizing it to u8 per stamp drifts
             if st.tip.is_none() || st.tip_w != bw || st.tip_h != bh {
-                st.tip = Some(region.iter().map(|v| *v as u8).collect());
+                st.tip = Some(region.clone());
                 st.tip_w = bw; st.tip_h = bh;
             }
             let mut tip = st.tip.take().unwrap();
@@ -524,12 +547,11 @@ pub fn conv_stamp(buf: &mut Buf, st: &mut ConvState, w: usize, h: usize, lx: f64
             for i in (0..bw * bh * 4).step_by(4) {
                 let ta = tip[i + 3] as f64 / 255.0;
                 for c in 0..3 {
-                    tip[i + c] = ties_even_u8((region[i + c] as f64 + (tip[i + c] as f64 - region[i + c] as f64) * mix * ta) as f32);
+                    tip[i + c] = (region[i + c] as f64 + (tip[i + c] as f64 - region[i + c] as f64) * mix * ta) as f32;
                 }
-                tip[i + 3] = ties_even_u8((region[i + 3] as f64 + (tip[i + 3] as f64 - region[i + 3] as f64) * mix) as f32);
+                tip[i + 3] = (region[i + 3] as f64 + (tip[i + 3] as f64 - region[i + 3] as f64) * mix) as f32;
             }
-            let tipf: Vec<f32> = tip.iter().map(|v| *v as f32).collect();
-            write_mixed(buf, &tipf, &region, w, x0, y0, bw, bh, lx, ly, r, strength, sel);
+            write_mixed(buf, &tip, &region, w, x0, y0, bw, bh, lx, ly, r, strength, sel);
             st.tip = Some(tip);
         }
     }
@@ -546,14 +568,17 @@ fn write_mixed(buf: &mut Buf, src: &[f32], orig: &[f32], w: usize,
             let dy = y0 as f64 + y as f64 + 0.5 - ly;
             let d = (dx * dx + dy * dy).sqrt() / r;
             if d >= 1.0 { continue; }
-            let falloff = ((d.min(1.0)) * (std::f64::consts::PI / 2.0)).cos().powf(1.5);
+            // conv.ts: `Math.cos(Math.min(1, d) * Math.PI / 2)` — (d·π)/2,
+            // left to right; d·(π/2) is an ULP away and moves ties
+            let falloff = (d.min(1.0) * std::f64::consts::PI / 2.0).cos().powf(1.5);
             let selv = sel.map(|s| s[((y0 as usize) + y) * w + (x0 as usize) + x] as f64 / 255.0).unwrap_or(1.0);
             let s = falloff * strength * selv;
             if s <= 0.0 { continue; }
             let i = (y * bw + x) * 4;
             let di = (((y0 as usize) + y) * w + (x0 as usize) + x) * 4;
             for c in 0..4 {
-                buf[di + c] = ties_even_u8((orig[i + c] as f64 + (src[i + c] as f64 - orig[i + c] as f64) * s) as f32);
+                // f64 all the way to the Uint8ClampedArray store
+                buf[di + c] = ties_even_u8_f64(orig[i + c] as f64 + (src[i + c] as f64 - orig[i + c] as f64) * s);
             }
         }
     }
