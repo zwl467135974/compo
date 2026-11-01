@@ -301,6 +301,7 @@ mod ops2;
 mod patchfill;
 mod heal;
 mod liquify;
+mod ml;
 use apply::apply_command;
 
 fn main() {
@@ -311,6 +312,12 @@ fn main() {
             &PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir"))),
             &PathBuf::from(args.get(3).unwrap_or_else(|| fail("missing ops file"))),
         );
+        return;
+    }
+    if cmd == "cut-subject" {
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+        cut_subject(&dir, flag("--layer").as_deref(), flag("--model").as_deref());
         return;
     }
     if cmd != "render" {
@@ -472,6 +479,119 @@ fn main() {
     }
     encode_png(&out, w, h, &out_px);
     println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
+}
+
+/// R3 — ML subject matte over the SAME onnxruntime.dll the TS engine loads
+/// (onnxruntime-node 1.30, found next to the exe / COMPO_ORT / the dev
+/// node_modules), the ml-matte-core pre/post port, and the mask lands
+/// through the same setMask op the TS CLI runs (atomic + validated).
+fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
+    use ort::session::builder::GraphOptimizationLevel;
+    let dylib = {
+        if let Ok(env) = std::env::var("COMPO_ORT") {
+            PathBuf::from(env)
+        } else if let Ok(exe) = std::env::current_exe() {
+            let p = exe.parent().unwrap().join("onnxruntime.dll");
+            if p.exists() { p } else { PathBuf::from("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll") }
+        } else {
+            PathBuf::from("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll")
+        }
+    };
+    let models_root = std::env::var("COMPO_MODELS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("models"));
+    let model_id = match requested {
+        Some(id) => {
+            if !["u2net", "u2netp", "birefnet_lite"].contains(&id) || !models_root.join(format!("{id}.onnx")).exists() {
+                fail(&format!("no usable model \"{}\" at {}", id, models_root.display()));
+            }
+            id.to_string()
+        }
+        None => ["u2net", "u2netp"].iter()
+            .find(|id| models_root.join(format!("{id}.onnx")).exists())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| fail(&format!("no bundled model at {} — expected models/u2net.onnx or models/u2netp.onnx", models_root.display()))),
+    };
+    // the layer: explicit id, else the LAST image layer (the TS walk)
+    let mpath = dir.join("manifest.json");
+    let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+    let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    let layer = match wanted {
+        Some(id) => m.layers.iter().find(|l| &l.id == id)
+            .unwrap_or_else(|| fail(&format!("no layer \"{id}\""))),
+        None => m.layers.iter().rev()
+            .find(|l| l.kind == "image" && !l.is_group && l.image_file.is_some())
+            .unwrap_or_else(|| fail("no pixel layer to matte")),
+    };
+    if layer.kind != "image" || layer.image_file.is_none() {
+        fail(&format!("layer \"{}\" is not a pixel layer", layer.id));
+    }
+    let image_file = layer.image_file.clone().unwrap_or_default();
+    let layer_id = layer.id.clone();
+
+    let bytes = fs::read(safe_join(dir, &image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = decode_png(&bytes, &image_file);
+    canvas_boundary(&mut img.px, crate::SKIA_READ); // the TS reads via getImageData
+    let (w, h) = (img.w as usize, img.h as usize);
+    if w < 8 || h < 8 { fail("image too small to matte"); }
+
+    let spec = ml::spec_for(&model_id);
+    let chw = ml::ml_preprocess(&img.px, w, h, &spec);
+    let env = ort::init_from(&dylib)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
+        .build()
+        .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
+    let builder = ort::session::Session::builder(&env)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
+    // onnxruntime-node's default graph optimization is ORT_ENABLE_ALL — note
+    // ort's Level3 is ORT_ENABLE_LAYOUT (the 1.21+ level), a DIFFERENT thing:
+    // only ALL runs the CPU NCHWc layout transform that reorders the fp16
+    // models' conv sums (the raw tensors diverge at 1e-7 without it)
+    let mut builder = builder.with_optimization_level(GraphOptimizationLevel::All)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")));
+    let mut session = builder.commit_from_file(models_root.join(format!("{model_id}.onnx")))
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
+    let input_name = session.inputs().first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| fail("model has no inputs"));
+    let output_name = session.outputs().first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| fail("model has no outputs"));
+    let tensor = ort::value::Tensor::from_array(([1usize, 3, spec.input, spec.input], chw))
+        .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
+    let outputs = session.run(ort::inputs![input_name => tensor])
+        .unwrap_or_else(|e| fail(&format!("inference: {e}")));
+    let raw = outputs[output_name.as_str()]
+        .try_extract_tensor::<f32>()
+        .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
+        .1
+        .to_vec();
+    let refined = ml::ml_postprocess(&raw, &img.px, w, h, &spec);
+
+    // white × matte, alpha 255 — the mask PNG (alpha-255 rides the T_write boundary unchanged)
+    let mut px = vec![0u8; w * h * 4];
+    for i in 0..w * h {
+        px[i * 4] = refined[i];
+        px[i * 4 + 1] = refined[i];
+        px[i * 4 + 2] = refined[i];
+        px[i * 4 + 3] = 255;
+    }
+    let tmp = std::env::temp_dir().join(format!("compo-rs-matte-{}.png", std::process::id()));
+    encode_png(&tmp, w as u32, h as u32, &px);
+    let ops_file = std::env::temp_dir().join(format!("compo-rs-matte-{}.json", std::process::id()));
+    fs::write(&ops_file, serde_json::to_string(&serde_json::json!([
+        { "op": "setMask", "id": layer_id, "source": tmp.to_string_lossy() }
+    ])).unwrap_or_else(|e| fail(&format!("ops json: {e}")))).unwrap_or_else(|e| fail(&format!("ops write: {e}")));
+    apply_command(dir, &ops_file);
+    let _ = fs::remove_file(&tmp);
+    let _ = fs::remove_file(&ops_file);
+    // report the mask path the way the TS does: read it back from the manifest
+    let raw2 = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+    let m2: Manifest = serde_json::from_slice(&raw2).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    let mask = m2.layers.iter().find(|l| l.id == layer_id)
+        .and_then(|l| l.mask.as_ref())
+        .and_then(|mk| mk.get("file"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    println!("{{\"layer\":\"{layer_id}\",\"mask\":\"{mask}\",\"model\":\"{model_id}\"}}");
 }
 
 
@@ -775,5 +895,6 @@ pub fn canvas_boundary(px: &mut [u8], table: &[u8]) {
         p[2] = table[(a << 8) | p[2] as usize];
     }
 }
+
 
 

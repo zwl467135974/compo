@@ -12,6 +12,10 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.17"
+# R3 (docs/ROADMAP.md): the SAME onnxruntime.dll the TS engine loads
+# (onnxruntime-node 1.30) via load-dynamic — bit-identical kernels, no
+# second runtime shipped.
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
 
 [[bin]]
 name = "compo-rs"

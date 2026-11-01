@@ -1,0 +1,23 @@
+{
+  "format": "compo-project",
+  "version": 3,
+  "canvas": {
+    "width": 360,
+    "height": 300
+  },
+  "layers": [
+    {
+      "id": "p",
+      "kind": "image",
+      "name": "p",
+      "imageFile": "images/photo.png",
+      "opacity": 1,
+      "visible": true,
+      "mask": {
+        "file": "images/p.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}
