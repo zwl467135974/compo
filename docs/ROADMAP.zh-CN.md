@@ -46,6 +46,27 @@ C1/C2 发布工程评审后与所有者定案（安装包已带模型 ✓，但 
   （战役中途不追神谕），移植期间不造任何新功能。
   "按当前已有能力下，完成出一个完美的产品。" 
 
+## 2026-11-01 R1 收口 + R2 op 面——Rust 引擎战报
+
+**R1（收口，b1d0814）：** 两个 parity 语料 0 delta。舍入模型实测并编码：
+PNG 纹理 alpha 整数预乘（SkMulDiv255Round = (a·b+128)·257>>16）、paint
+alpha 按 F32 精度字节化再调制、混合模式走 PM 整数内核、存储 ties-to-even
+舍入、JS 强度混算是 f64。f32-vs-f64 的区分就是捕获的 44 通道类；两条
+被否路径（PM-u8 累加器、spec 直色域式）已记录勿重试。
+
+**R2（推进中，门全程绿）：** apply 命令 + op 面逐族移植，每族都过双引擎门
+（scripts/rust-ops-parity.mjs——同批 op 双引擎执行，清单语义+键序相等 +
+逐像素比对）：结构族、setMask 全族、strokePath 十工具、paintGradient、
+cleanMatte、setLayerAnimation、setMaskSource、路径三 op、pathToMask
+（钢笔填充核）、pathFromImage（裂纹点阵描摹）、warp（单应/折叠核）、
+applyLensProfile（lensfun 库 JSON 嵌入）；重采样 Mitchell F32 管线——
+上行精确 0 delta、下行 ±2 记录；变换层链接蒙版重采样到图层框。
+检查点门况：两语料 0 delta；32-op 全族批次预算内（max 8/255）。
+
+**R2 余量（下一批增量）：** heal（PatchMatch，1031 行——最大单体）、
+GIF/16-bit staging、lensProfile 单 op 验证、椭圆 AA + 调制舍入收口
+（证据已捕获）、预算归零冲刺。旋转重采样随变换增量。
+
 ## 2026-10-31 战役决策——任务语料计划（工作优先的研究）
 
 与项目所有者定案。手册和技能说的是产品语言；缺的一层是用户的工作：

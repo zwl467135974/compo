@@ -648,6 +648,48 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let ver = obj.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
             if ver < 10 { obj.insert("version".into(), serde_json::Value::from(10)); }
         }
+        "applyLensProfile" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("applyLensProfile: needs an image layer"); }
+            let llocked = {
+                let layers = layers_mut(m);
+                layers[find_idx(layers, &id)].get("locked").and_then(|v| v.as_bool()).unwrap_or(false)
+            };
+            if llocked {
+                fail("applyLensProfile: layer is locked");
+            }
+            let model = op.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let maker = op.get("maker").and_then(|v| v.as_str()).map(String::from);
+            let hits = crate::ops2::find_lens(&model, maker.as_deref());
+            if hits.is_empty() { fail(&format!("applyLensProfile: no calibrated lens matches \"{model}\"")); }
+            let entry = &hits[0];
+            let focal_rows = entry.get("d").or_else(|| entry.get("v")).or_else(|| entry.get("t"))
+                .and_then(|v| v.as_array()).cloned()
+                .unwrap_or_else(|| fail("applyLensProfile: no calibrated rows"));
+            let first = focal_rows[0].get(0).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let last = focal_rows[focal_rows.len() - 1].get(0).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let focal = op.get("focal").and_then(|v| v.as_f64()).unwrap_or((first + last) / 2.0);
+            // profileAt: interp each row-set at the focal
+            let interp = |key: &str| -> Option<Vec<f64>> {
+                crate::ops2::interp_at(entry.get(key).and_then(|v| v.as_array()), focal)
+            };
+            let profile = serde_json::json!({
+                "distortion": interp("d"),
+                "tca": interp("t"),
+                "vignette": interp("v"),
+            });
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let mut img = crate::decode_png(&bytes, &limage);
+            crate::ops2::apply_lens_profile_rgba(&mut img.px, img.w as usize, img.h as usize, &profile,
+                op.get("parts"));
+            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {

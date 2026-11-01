@@ -58,6 +58,49 @@ Phases (each gated; gates are exit criteria, not aspirations):
   current level (no oracle chase mid-campaign); nothing new gets built
   during the port. "按当前已有能力下，完成出一个完美的产品."
 
+## 2026-11-01 R1 CLOSED + R2 the op surface — the Rust engine battle report
+
+**R1 (closed, b1d0814):** both parity corpora at 0 delta. The rounding
+model, measured and encoded: PNG texture alpha premultiplies INTEGER
+(SkMulDiv255Round = (a·b+128)·257>>16), paint alpha converts at F32
+precision then modulates, blend modes run the PM integer kernel, the
+store rounds ties-to-even, JS strength mixing is f64. The f32-vs-f64
+distinction was the captured 44-channel class; two rejected paths
+(PM-u8 accumulator, spec straight-space) are documented do-not-retry.
+
+**R2 (in flight, gates green throughout):** the apply command with the
+op surface ported family by family, each behind the dual-engine gate
+(scripts/rust-ops-parity.mjs — same batch through both engines,
+semantic-manifest + key-order equality + pixel comparison):
+- structural: addLayer/updateLayer/removeLayer/reorderLayer/importImage/
+  replaceImage (serde_json preserve_order mirrors TS Object.assign)
+- setMask: file/source/fill/region/keyColor + maskPlacement unlink +
+  clearMask (the F4 colour key included)
+- strokePath: all ten tools (brush/eraser density-integration Stroke,
+  clone, colour-replace with the W3C non-separable blends, stamp,
+  blur/smudge/warp/dodge/burn/sponge convolution family)
+- paintGradient (linear/radial + multi-stop ramp), cleanMatte,
+  setLayerAnimation, setMaskSource, addPath/updatePath/deletePath,
+  pathToMask (the pen-path fill kernel: de Casteljau + even-odd
+  scanline + per-subpath ops), pathFromImage (the crack-lattice
+  tracer: boundary following + Douglas-Peucker + corner decoration),
+  warp (homography/folded-triangle kernels), applyLensProfile
+  (the lensfun DB embedded as JSON, interp + the three corrections)
+- resampling: Mitchell cubic in an F32 pipeline — upscale EXACT
+  (0 delta), downscale ±2 recorded; linked masks on transformed
+  layers resample to the layer raster's frame
+- gates at the R2 checkpoint: the two R1 corpora 0 delta; a 32-op
+  batch across every ported family renders within the recorded
+  budget (max 8/255 — the downscale-Mitchell x linked-mask-resample
+  compound, evidence captured)
+
+**R2 remainder (the next increments):** heal (the PatchMatch engine,
+1031 lines — the largest single port), GIF/16-bit staging (decode
+characterization), the lensProfile single-op validation, the ellipse
+AA + paint-modulation rounding closures (evidence captured; needs
+Skia store-pipeline source-level alignment), the budget-to-zero
+sprint. Rotation resampling rides with the transform increment.
+
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 
 Settled with the project owner. The manual and skills speak the product's

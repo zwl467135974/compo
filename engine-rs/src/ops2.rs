@@ -615,3 +615,129 @@ pub fn trace_mask_to_subpaths(mask: &[u8], w: usize, h: usize, threshold: u8, to
     }
     subs
 }
+
+// ---- the lens profile (lensfun.ts, verbatim; the DB embeds as JSON) --------
+
+const LENS_DB_JSON: &str = include_str!("../lens-data.json");
+
+pub fn find_lens(query: &str, maker: Option<&str>) -> Vec<serde_json::Value> {
+    let db: serde_json::Value = serde_json::from_str(LENS_DB_JSON).expect("lens db");
+    let q = query.trim().to_lowercase();
+    let mk = maker.map(|m| m.trim().to_lowercase());
+    db.get("lenses").and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter()
+        .filter(|l| {
+            let m = l.get("m").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            let n = l.get("n").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            if let Some(mk) = &mk { if !m.contains(mk.as_str()) { return false; } }
+            n == q || n.contains(&q) || q.contains(&n)
+        })
+        .collect()
+}
+
+pub fn interp_at(rows: Option<&Vec<serde_json::Value>>, focal: f64) -> Option<Vec<f64>> {
+    let rows = rows?;
+    let rows: Vec<Vec<f64>> = rows.iter().map(|r|
+        r.as_array().map(|a| a.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect()).unwrap_or_default()
+    ).collect();
+    if rows.is_empty() { return None; }
+    if rows.len() == 1 { return Some(rows[0][1..].to_vec()); }
+    if focal <= rows[0][0] { return Some(rows[0][1..].to_vec()); }
+    let last = rows.len() - 1;
+    if focal >= rows[last][0] { return Some(rows[last][1..].to_vec()); }
+    for i in 1..rows.len() {
+        if focal <= rows[i][0] {
+            let a = &rows[i - 1];
+            let b = &rows[i];
+            let t = (focal - a[0]) / (b[0] - a[0]);
+            return Some(a[1..].iter().enumerate().map(|(k, v)| v + (b[k + 1] - v) * t).collect());
+        }
+    }
+    Some(rows[last][1..].to_vec())
+}
+
+fn eval_distortion(coeffs: &[f64], r: f64) -> f64 {
+    let model = coeffs[0];
+    if model == 0.0 { coeffs[1] * r.powi(3) + coeffs[2] * r.powi(2) + coeffs[3] * r + 1.0 }
+    else if model == 1.0 { 1.0 + coeffs[1] * r.powi(3) }
+    else { 1.0 + coeffs[1] * r.powi(2) + coeffs[2] * r.powi(4) }
+}
+
+fn bilinear_at(d: &[u8], w: usize, h: usize, x: f64, y: f64, ch: usize) -> f64 {
+    let x0 = x.floor();
+    let y0 = y.floor();
+    let fx = x - x0;
+    let fy = y - y0;
+    let at = |xx: i64, yy: i64| -> f64 {
+        let cx = (xx as usize).min(w - 1);
+        let cy = (yy as usize).min(h - 1);
+        d[(cy * w + cx) * 4 + ch] as f64
+    };
+    let x0 = x0 as i64;
+    let y0 = y0 as i64;
+    (at(x0, y0) * (1.0 - fx) + at(x0 + 1, y0) * fx) * (1.0 - fy)
+        + (at(x0, y0 + 1) * (1.0 - fx) + at(x0 + 1, y0 + 1) * fx) * fy
+}
+
+pub fn apply_lens_profile_rgba(data: &mut [u8], w: usize, h: usize, profile: &serde_json::Value,
+                               parts: Option<&serde_json::Value>) {
+    let want = |k: &str| parts.and_then(|p| p.get(k)).and_then(|v| v.as_bool()).unwrap_or(true);
+    let cx = w as f64 / 2.0;
+    let cy = h as f64 / 2.0;
+    let half_diag = (cx * cx + cy * cy).sqrt();
+    if want("vignette") {
+        if let Some(v) = profile.get("vignette").and_then(|v| v.as_array()) {
+            let k: Vec<f64> = v.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
+            for y in 0..h {
+                for x in 0..w {
+                    let r = ((x as f64 + 0.5 - cx).powi(2) + (y as f64 + 0.5 - cy).powi(2)).sqrt() / half_diag;
+                    let f = 1.0 + k[0] * r * r + k[1] * r.powi(4) + k[2] * r.powi(6);
+                    let g = if f > 0.05 { 1.0 / f } else { 20.0 };
+                    let i = (y * w + x) * 4;
+                    for c in 0..3 {
+                        // Uint8ClampedArray multiply-assign
+                        data[i + c] = ties_even_u8((data[i + c] as f64 * g) as f32);
+                    }
+                }
+            }
+        }
+    }
+    if want("distortion") {
+        if let Some(co) = profile.get("distortion").and_then(|v| v.as_array()) {
+            let co: Vec<f64> = co.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
+            let src = data.to_vec();
+            for y in 0..h {
+                let dy = y as f64 + 0.5 - cy;
+                for x in 0..w {
+                    let dx = x as f64 + 0.5 - cx;
+                    let r = (dx * dx + dy * dy).sqrt() / half_diag;
+                    let rd = if eval_distortion(&co, r) != 0.0 { eval_distortion(&co, r) } else { 1.0 };
+                    let s = rd / if r == 0.0 { 1.0 } else { r };
+                    let i = (y * w + x) * 4;
+                    for c in 0..3 {
+                        data[i + c] = bilinear_at(&src, w, h, cx + dx * s - 0.5, cy + dy * s - 0.5, c) as u8;
+                    }
+                }
+            }
+        }
+    }
+    if want("tca") {
+        if let Some(t) = profile.get("tca").and_then(|v| v.as_array()) {
+            let t: Vec<f64> = t.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect();
+            let (vr, vb, br, bb) = (t[0], t[1], t[2], t[3]);
+            let src = data.to_vec();
+            for y in 0..h {
+                let dy = y as f64 + 0.5 - cy;
+                for x in 0..w {
+                    let dx = x as f64 + 0.5 - cx;
+                    let r = (dx * dx + dy * dy).sqrt() / half_diag;
+                    let r3 = r * r * r;
+                    let sr = (vr * r + br * r3) / if r == 0.0 { 1.0 } else { r };
+                    let sb = (vb * r + bb * r3) / if r == 0.0 { 1.0 } else { r };
+                    let i = (y * w + x) * 4;
+                    data[i] = bilinear_at(&src, w, h, cx + dx * sr - 0.5, cy + dy * sr - 0.5, 0) as u8;
+                    data[i + 2] = bilinear_at(&src, w, h, cx + dx * sb - 0.5, cy + dy * sb - 0.5, 2) as u8;
+                }
+            }
+        }
+    }
+}
