@@ -607,9 +607,11 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let li = find_idx(layers, &id);
             let lobj = layers[li].as_object_mut().unwrap();
             lobj.insert("imageFile".into(), serde_json::Value::String(rel));
+            // whole values serialize as JS integers (TS warped dims are ints)
+            let jn = |v: f64| if v.fract() == 0.0 { serde_json::Value::from(v as i64) } else { serde_json::Value::from(v) };
             lobj.insert("transform".into(), serde_json::json!({
-                "x": x0 + warped.x as f64, "y": y0 + warped.y as f64,
-                "width": warped.w as f64, "height": warped.h as f64
+                "x": jn(x0 + warped.x as f64), "y": jn(y0 + warped.y as f64),
+                "width": jn(warped.w as f64), "height": jn(warped.h as f64)
             }));
         }
         "pathFromImage" => {

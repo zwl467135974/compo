@@ -515,9 +515,9 @@ fn simplify_dp(pts: Vec<Pt>, tol: f64) -> Vec<Pt> {
         let d = (pts[i].0 - pts[0].0).powi(2) + (pts[i].1 - pts[0].1).powi(2);
         if d > far_d { far_d = d; far = i; }
     }
-    let mut out: Vec<Pt> = Vec::new();
-    let mut span: Box<dyn FnMut(usize, usize)> = Box::new(|_a, _b| {});
-    let span_impl = |out: &mut Vec<Pt>, a: usize, b: usize| {
+    // the TS recursion, order-exact: out=[0], span(0,far), push(far), span(far,0)
+    fn dp_span(pts: &[Pt], a: usize, b: usize, tol: f64, out: &mut Vec<Pt>) {
+        let n = pts.len();
         let count = (b + n - a) % n;
         if count <= 1 { return; }
         let (ax, ay) = pts[a];
@@ -535,48 +535,25 @@ fn simplify_dp(pts: Vec<Pt>, tol: f64) -> Vec<Pt> {
             if d > worst_d { worst_d = d; worst_i = i as isize; }
         }
         if worst_i >= 0 {
-            // recursive: rebuild via an explicit stack
-        }
-        let _ = out;
-    };
-    // iterative DP with a work stack (the TS recursion is mutual with out)
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    out.push(pts[0]);
-    // emulate: span(0, far) + push(far) + span(far, 0)
-    stack.push((0usize, far));
-    stack.push((far, 0usize));
-    while let Some((a, b)) = stack.pop() {
-        let count = (b + n - a) % n;
-        if count <= 1 { continue; }
-        let (ax, ay) = pts[a];
-        let vx = pts[b].0 - ax;
-        let vy = pts[b].1 - ay;
-        let l2 = vx * vx + vy * vy;
-        let l2 = if l2 == 0.0 { 1.0 } else { l2 };
-        let mut worst_i: isize = -1;
-        let mut worst_d = tol * tol;
-        for k in 1..count {
-            let i = (a + k) % n;
-            let qx = pts[i].0 - ax;
-            let qy = pts[i].1 - ay;
-            let d = (qx * vy - qy * vx).powi(2) / l2;
-            if d > worst_d { worst_d = d; worst_i = i as isize; }
-        }
-        if worst_i >= 0 {
             let wi = worst_i as usize;
-            // TS order: span(a, worst) then OUT.push(worst) then span(worst, b)
-            // with the stack (LIFO), reverse the push order
-            stack.push((wi, b));
+            dp_span(pts, a, wi, tol, out);
             out.push(pts[wi]);
-            stack.push((a, wi));
+            dp_span(pts, wi, b, tol, out);
         }
     }
-    let _ = &mut span;
-    let _ = span_impl;
+    let mut out = vec![pts[0]];
+    dp_span(&pts, 0, far, tol, &mut out);
+    out.push(pts[far]);
+    dp_span(&pts, far, 0, tol, &mut out);
     out
 }
 
 fn decorate(pts: Vec<Pt>, corner_deg: f64) -> Vec<serde_json::Value> {
+    // crack-lattice coordinates are integers in JS — whole f64s serialize
+    // as ints so the manifests stay byte-comparable
+    let jn = |v: f64| -> serde_json::Value {
+        if v.fract() == 0.0 && v.abs() < 9e15 { serde_json::Value::from(v as i64) } else { serde_json::Value::from(v) }
+    };
     let n = pts.len();
     let mut out = Vec::new();
     for i in 0..n {
@@ -588,14 +565,14 @@ fn decorate(pts: Vec<Pt>, corner_deg: f64) -> Vec<serde_json::Value> {
         let cos = (((cur.0 - prev.0) * (next.0 - cur.0) + (cur.1 - prev.1) * (next.1 - cur.1)) / (l1 * l2)).clamp(-1.0, 1.0);
         let turn = cos.acos().to_degrees();
         if turn > corner_deg {
-            out.push(serde_json::json!({ "x": cur.0, "y": cur.1 }));
+            out.push(serde_json::json!({ "x": jn(cur.0), "y": jn(cur.1) }));
         } else {
             let tx = (next.0 - prev.0) / 6.0;
             let ty = (next.1 - prev.1) / 6.0;
             out.push(serde_json::json!({
-                "x": cur.0, "y": cur.1,
-                "h1": { "x": cur.0 - tx, "y": cur.1 - ty },
-                "h2": { "x": cur.0 + tx, "y": cur.1 + ty }
+                "x": jn(cur.0), "y": jn(cur.1),
+                "h1": { "x": jn(cur.0 - tx), "y": jn(cur.1 - ty) },
+                "h2": { "x": jn(cur.0 + tx), "y": jn(cur.1 + ty) }
             }));
         }
     }
