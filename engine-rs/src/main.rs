@@ -136,10 +136,10 @@ fn main() {
         if layer.is_group || layer.kind != "image" {
             fail(&format!("layer {}: kind {:?}/group — R1 v0 renders plain image layers only", layer.id, layer.kind));
         }
-        if layer.mask.is_some() || layer.clip_to.is_some() || layer.text.is_some()
+        if layer.clip_to.is_some() || layer.text.is_some()
             || layer.shape.is_some() || layer.adjustment.is_some() || layer.effects.is_some()
         {
-            fail(&format!("layer {}: uses mask/clip/text/shape/adjustment/effects — R1 v0 renders plain image layers only", layer.id));
+            fail(&format!("layer {}: uses clip/text/shape/adjustment/effects — R1 v0 renders plain image layers only", layer.id));
         }
         let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
         let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
@@ -153,8 +153,34 @@ fn main() {
         if !(0.0..=1.0).contains(&op) {
             fail(&format!("layer {}: opacity {op} out of range", layer.id));
         }
-        let src: Vec<f32> = img.px.chunks_exact(4)
-            .flat_map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0, p[3] as f32 / 255.0 * op as f32])
+        // mask (v0: linked, canvas-size, 1:1) — luma plane rounds to u8 with
+        // JS's ties-to-even (Uint8ClampedArray), then scales the alpha
+        let mask_luma: Option<Vec<u8>> = match layer.mask.as_ref() {
+            None => None,
+            Some(m) => {
+                if m.get("enabled") != Some(&serde_json::Value::Bool(true)) {
+                    None
+                } else if m.get("maskLinked") == Some(&serde_json::Value::Bool(false)) || m.get("maskPlacement").is_some() {
+                    fail(&format!("layer {}: unlinked masks land with the transform path", layer.id));
+                } else {
+                    let mf = m.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
+                    let mbytes = fs::read(safe_join(&dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+                    let mimg = decode_png(&mbytes, mf);
+                    if mimg.w != w || mimg.h != h {
+                        fail(&format!("layer {}: mask {}x{} ≠ canvas {w}x{h} — mask resample lands with transforms", layer.id, mimg.w, mimg.h));
+                    }
+                    Some(mimg.px.chunks_exact(4)
+                        .map(|p| ties_even_u8(0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32))
+                        .collect())
+                }
+            }
+        };
+        let src: Vec<f32> = img.px.chunks_exact(4).enumerate()
+            .flat_map(|(p, px)| {
+                let mask = mask_luma.as_ref().map(|m| m[p] as f32 / 255.0).unwrap_or(1.0);
+                [px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0,
+                 px[3] as f32 / 255.0 * op as f32 * mask]
+            })
             .collect();
         for (d, s) in acc.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
             src_over(d, s);
@@ -172,6 +198,13 @@ fn main() {
 
 fn round255(v: f32) -> u8 {
     (v * 255.0 + 0.5).min(255.0) as u8
+}
+
+/// JS Uint8ClampedArray assignment: clamp 0..255, round ties to EVEN.
+fn ties_even_u8(v: f32) -> u8 {
+    if v <= 0.0 { return 0; }
+    if v >= 255.0 { return 255; }
+    v.round_ties_even() as u8
 }
 
 /// The loader's path jail: project-relative, no escapes.

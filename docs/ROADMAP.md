@@ -51,6 +51,12 @@ Phases (each gated; gates are exit criteria, not aspirations):
   editor keeps its DOM UI and calls the native engine for pixels;
   WASM stays only as the no-engine fallback. TS engine → frozen
   reference.
+- **R7 — last, by owner re-prioritization (same day): the PSD-oracle
+  chase (222→258) and the corpus program (Phase 1–3 pilots) resume
+  AFTER the product is complete.** Scope of R1–R6 is exactly the
+  CURRENT capability, both surfaces (gui+cli): PSD import ports at its
+  current level (no oracle chase mid-campaign); nothing new gets built
+  during the port. "按当前已有能力下，完成出一个完美的产品."
 
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 

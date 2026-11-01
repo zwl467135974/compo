@@ -116,6 +116,27 @@ try {
   tsCli(['render', f2, '-o', join(f2, 'ts.png')]);
   rustCli(['render', f2, '-o', join(f2, 'rs.png')]);
   pass = compare('stacked, top @ 0.5 (frontier)', join(f2, 'ts.png'), join(f2, 'rs.png'), false) && pass;
+  // fixture 3 — masked layer: a gradient-luma mask scales the alpha
+  // (v0 masks are canvas-size and linked). Measures the Skia
+  // premultiply-roundtrip frontier on semi pixels.
+  const f3 = join(T, 'masked');
+  mkdirSync(join(f3, 'images'), { recursive: true });
+  writeFileSync(join(f3, 'images', 'photo.png'), makePhoto(800, 800));
+  const mk = createCanvas(800, 800);
+  const mx = mk.getContext('2d');
+  const g = mx.createLinearGradient(0, 0, 800, 800);
+  g.addColorStop(0, '#000'); g.addColorStop(0.5, '#808080'); g.addColorStop(1, '#fff');
+  mx.fillStyle = g; mx.fillRect(0, 0, 800, 800);
+  writeFileSync(join(f3, 'images', 'mask.png'), mk.toBuffer('image/png'));
+  writeFileSync(join(f3, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 3,
+    canvas: { width: 800, height: 800 },
+    layers: [{ id: 'p', kind: 'image', imageFile: 'images/photo.png',
+               mask: { enabled: true, file: 'images/mask.png' } }],
+  }) + '\n');
+  tsCli(['render', f3, '-o', join(f3, 'ts.png')]);
+  rustCli(['render', f3, '-o', join(f3, 'rs.png')]);
+  pass = compare('masked layer (gradient luma)', join(f3, 'ts.png'), join(f3, 'rs.png'), false) && pass;
 } finally {
   rmSync(T, { recursive: true, force: true });
 }
