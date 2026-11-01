@@ -296,6 +296,7 @@ enum Blend {
 
 mod apply;
 mod stroke;
+mod ops2;
 use apply::apply_command;
 
 fn main() {

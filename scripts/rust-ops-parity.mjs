@@ -75,6 +75,15 @@ const BATCH = [
   { op: 'strokePath', id: 'bg', tool: 'clone', points: [{ x: 60, y: 60 }, { x: 150, y: 90 }], source: { x: 20, y: 20 }, size: 38, hardness: 0.6 },
   { op: 'strokePath', id: 'top', tool: 'stamp', points: [{ x: 200, y: 220 }, { x: 300, y: 260 }], image: 'images/spare.png', size: 50, hardness: 0.8, opacity: 0.9 },
   { op: 'strokePath', id: 'top', tool: 'warp', points: [{ x: 180, y: 100 }, { x: 240, y: 140 }], size: 55, strength: 0.75 },
+  { op: 'paintGradient', id: 'top', type: 'linear', from: { x: 0, y: 0 }, to: { x: 400, y: 300 }, colors: [[20, 30, 40], [200, 210, 220]] },
+  { op: 'paintGradient', id: 'top', type: 'radial', from: { x: 200, y: 150 }, to: { x: 320, y: 150 }, colors: [[255, 0, 0], [0, 0, 255]] },
+  { op: 'setMaskSource', id: 'bg', sourceLayerId: null },
+  { op: 'addPath', path: { id: 'p1', name: 'shape', subpaths: [{ op: 'combine', points: [
+      { x: 100, y: 60 }, { x: 300, y: 60, h2: { x: 240, y: 20 } }, { x: 300, y: 200 }, { x: 100, y: 200, h2: { x: 60, y: 220 } }] }] } },
+  { op: 'pathToMask', pathId: 'p1', layerId: 'bg' },
+  { op: 'updatePath', id: 'p1', name: 'renamed' },
+  { op: 'cleanMatte', id: 'bg', minSaturation: 0.2, maxLuminance: 0.4, radius: 3 },
+  { op: 'deletePath', id: 'p1' },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));

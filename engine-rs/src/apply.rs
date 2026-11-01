@@ -423,6 +423,149 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             }
             crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
         }
+        "paintGradient" => {
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("paintGradient: needs an image layer"); }
+            let li = find_idx(layers_mut(m), op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+            let lclone = layers_mut(m)[li].clone();
+            crate::ops2::op_paint_gradient(m, root, op, &lclone, &limage);
+        }
+        "cleanMatte" => {
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("cleanMatte: needs an image layer"); }
+            crate::ops2::op_clean_matte(root, op, &limage);
+        }
+        "setLayerAnimation" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            if layers[li].get("kind").and_then(|v| v.as_str()) != Some("image")
+                || layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) {
+                fail("setLayerAnimation: the layer must be a plain image layer");
+            }
+            if op.get("animation").map(|v| v.is_null()).unwrap_or(false) {
+                layers[li].as_object_mut().unwrap().remove("animation");
+            } else {
+                let anim = op.get("animation").cloned().unwrap_or_else(|| fail("setLayerAnimation without animation"));
+                let frames = anim.get("frames").and_then(|v| v.as_array())
+                    .unwrap_or_else(|| fail("setLayerAnimation: frames must hold 1..400 entries")).clone();
+                if frames.is_empty() || frames.len() > 400 { fail("setLayerAnimation: frames must hold 1..400 entries"); }
+                for (fi, f) in frames.iter().enumerate() {
+                    let file = f.get("file").and_then(|v| v.as_str()).unwrap_or("");
+                    if !file.starts_with("images/") || file.contains("..") || !file.ends_with(".png") {
+                        fail(&format!("setLayerAnimation: frames[{fi}].file must be an images/*.png project path"));
+                    }
+                    let delay = f.get("delayMs").and_then(|v| v.as_i64()).unwrap_or(-1);
+                    if !(50..=10000).contains(&delay) {
+                        fail(&format!("setLayerAnimation: frames[{fi}].delayMs must be an integer in [50, 10000]"));
+                    }
+                }
+                let loop_count = anim.get("loopCount").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if !(0..=65535).contains(&loop_count) { fail("setLayerAnimation: loopCount must be in [0, 65535]"); }
+                let first = frames[0].get("file").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let lobj = layers[li].as_object_mut().unwrap();
+                lobj.insert("animation".into(), anim);
+                lobj.insert("imageFile".into(), serde_json::Value::String(first));
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 7 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(7)); }
+            }
+        }
+        "setMaskSource" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            if layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) {
+                fail("setMaskSource: group layers cannot carry a live mask");
+            }
+            let src_id = op.get("sourceLayerId").and_then(|v| v.as_str()).map(String::from);
+            match src_id {
+                None => { layers[li].as_object_mut().unwrap().remove("maskSourceId"); }
+                Some(sid) => {
+                    if sid == id { fail("setMaskSource: a layer cannot mask itself"); }
+                    let src_ok = layers.iter().any(|l| l.get("id").and_then(|v| v.as_str()) == Some(&sid)
+                        && l.get("kind").and_then(|v| v.as_str()) == Some("image")
+                        && !l.get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false));
+                    if !src_ok { fail(&format!("setMaskSource: unknown or invalid source layer \"{sid}\"")); }
+                    let mut cur = sid.clone();
+                    for _ in 0..256 {
+                        let next = layers.iter().find(|l| l.get("id").and_then(|v| v.as_str()) == Some(&cur))
+                            .and_then(|l| l.get("maskSourceId").and_then(|v| v.as_str()).map(String::from));
+                        match next {
+                            Some(n) => { if n == id { fail("setMaskSource: this link would form a mask cycle"); } cur = n; }
+                            None => break,
+                        }
+                    }
+                    layers[li].as_object_mut().unwrap().insert("maskSourceId".into(), serde_json::Value::String(sid));
+                    let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                    if ver < 4 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(4)); }
+                }
+            }
+        }
+        "addPath" | "updatePath" | "deletePath" => {
+            if kind == "addPath" {
+                let path = op.get("path").cloned().unwrap_or_else(|| fail("addPath without path"));
+                if path.get("id").and_then(|v| v.as_str()).is_none() { fail("addPath: path.id required"); }
+                if path.get("subpaths").and_then(|v| v.as_array()).map(|s| s.is_empty()).unwrap_or(true) {
+                    fail("addPath: subpaths required");
+                }
+                let obj = m.as_object_mut().unwrap();
+                let mut list = obj.get("paths").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                if list.iter().any(|p| p.get("id") == path.get("id")) { fail("addPath: duplicate path id"); }
+                list.push(path);
+                obj.insert("paths".into(), serde_json::Value::Array(list));
+                let ver = obj.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 10 { obj.insert("version".into(), serde_json::Value::from(10)); }
+            } else if kind == "updatePath" {
+                let pid = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let obj = m.as_object_mut().unwrap();
+                let list = obj.get("paths").and_then(|v| v.as_array()).cloned()
+                    .unwrap_or_else(|| fail(&format!("updatePath: no path \"{}\"", pid)));
+                let i = list.iter().position(|p| p.get("id").and_then(|v| v.as_str()) == Some(&pid))
+                    .unwrap_or_else(|| fail(&format!("updatePath: no path \"{}\"", pid)));
+                let mut next = list[i].clone();
+                if let Some(name) = op.get("name") { next.as_object_mut().unwrap().insert("name".into(), name.clone()); }
+                if let Some(subs) = op.get("subpaths") { next.as_object_mut().unwrap().insert("subpaths".into(), subs.clone()); }
+                let mut nl = list.clone();
+                nl[i] = next;
+                obj.insert("paths".into(), serde_json::Value::Array(nl));
+            } else {
+                let pid = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let obj = m.as_object_mut().unwrap();
+                let list = obj.get("paths").and_then(|v| v.as_array()).cloned()
+                    .unwrap_or_else(|| fail(&format!("deletePath: no path \"{}\"", pid)));
+                let nl: Vec<serde_json::Value> = list.into_iter()
+                    .filter(|p| p.get("id").and_then(|v| v.as_str()) != Some(&pid)).collect();
+                if nl.is_empty() { obj.remove("paths"); } else { obj.insert("paths".into(), serde_json::Value::Array(nl)); }
+            }
+        }
+        "pathToMask" => {
+            let layer_id = op.get("layerId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (px, cw, ch) = crate::ops2::op_path_to_mask(m, op);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &layer_id);
+            if layers[li].get("kind").and_then(|v| v.as_str()) != Some("image") {
+                fail("pathToMask: needs an image layer");
+            }
+            let rel = format!("images/{layer_id}.mask.png");
+            let abs = root.join(&rel);
+            fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+            crate::encode_png(&abs, cw, ch, &px);
+            layers[li].as_object_mut().unwrap().insert("mask".into(),
+                serde_json::json!({"file": rel, "enabled": true, "linked": true}));
+            let is_group = layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
+            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if is_group && ver < 3 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3)); }
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {

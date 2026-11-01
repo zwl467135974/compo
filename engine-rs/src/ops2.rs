@@ -1,0 +1,305 @@
+// R2.5 — the remaining op families: the pen-path fill kernel, the gradient
+// ramp, and the paintGradient / cleanMatte / setLayerAnimation /
+// setMaskSource / addPath / updatePath / deletePath / pathToMask arms.
+// Ported formula-for-formula from src/paint/pathfill.ts, src/paint/ramp.ts
+// and src/ops.ts.
+
+use crate::{fail, muldiv255round, ties_even_u8, Rgba};
+use std::fs;
+use std::path::Path;
+
+// ---- the pen-path fill kernel (pathfill.ts, verbatim) ----------------------
+
+type Pt = (f64, f64);
+
+fn flatten_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, out: &mut Vec<Pt>, depth: u32) {
+    let chord = ((p3.0 - p0.0).powi(2) + (p3.1 - p0.1).powi(2)).sqrt().max(1.0);
+    let d1 = ((p1.0 - p0.0) * (p3.1 - p0.1) - (p1.1 - p0.1) * (p3.0 - p0.0)).abs() / chord;
+    let d2 = ((p2.0 - p0.0) * (p3.1 - p0.1) - (p2.1 - p0.1) * (p3.0 - p0.0)).abs() / chord;
+    if depth >= 16 || (d1 <= tol && d2 <= tol) {
+        out.push(p3);
+        return;
+    }
+    let mid = |a: Pt, b: Pt| ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+    let m01 = mid(p0, p1);
+    let m12 = mid(p1, p2);
+    let m23 = mid(p2, p3);
+    let m012 = mid(m01, m12);
+    let m123 = mid(m12, m23);
+    let m = mid(m012, m123);
+    flatten_cubic(p0, m01, m012, m, tol, out, depth + 1);
+    flatten_cubic(m, m123, m23, p3, tol, out, depth + 1);
+}
+
+/// anchors: [{x, y, h1?: {x,y}, h2?: {x,y}}] — handles make cubics
+fn flatten_path_anchors(anchors: &[serde_json::Value]) -> Vec<Pt> {
+    let get = |a: &serde_json::Value, k: &str| -> Option<Pt> {
+        a.get(k).and_then(|h| Some((h.get("x")?.as_f64()?, h.get("y")?.as_f64()?)))
+    };
+    let pt = |a: &serde_json::Value| -> Pt {
+        (a.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0), a.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0))
+    };
+    if anchors.len() < 2 {
+        return anchors.iter().map(|a| pt(a)).collect();
+    }
+    let mut out = vec![pt(&anchors[0])];
+    let n = anchors.len();
+    for i in 1..=n {
+        let a = &anchors[i - 1];
+        let b = &anchors[i % n];
+        let c1 = get(a, "h2").unwrap_or_else(|| pt(a));
+        let c2 = get(b, "h1").unwrap_or_else(|| pt(b));
+        let a0 = pt(a);
+        let b0 = pt(b);
+        if c1 == a0 && c2 == b0 {
+            out.push(b0);
+        } else {
+            flatten_cubic(a0, c1, c2, b0, 0.25, &mut out, 0);
+        }
+    }
+    out
+}
+
+fn fill_poly(poly: &[Pt], w: usize, h: usize, cov: &mut [f32]) {
+    if poly.len() < 3 { return; }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for p in poly {
+        min_x = min_x.min(p.0); max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1); max_y = max_y.max(p.1);
+    }
+    let min_x = (min_x.floor().max(0.0)) as usize;
+    let max_x = ((max_x.ceil() as usize) + 1).min(w); // exclusive-ish: TS maxX = min(W-1, ceil) inclusive
+    let max_x = max_x.min(w);
+    let min_y = (min_y.floor().max(0.0)) as usize;
+    let max_y = ((max_y.ceil() as usize) + 1).min(h);
+    let mut xs: Vec<f64> = Vec::new();
+    for y in min_y..max_y.min(h) {
+        let sy = y as f64 + 0.5;
+        xs.clear();
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            let lo = a.1.min(b.1);
+            let hi = a.1.max(b.1);
+            if sy < lo || sy >= hi { continue; }
+            let t = (sy - a.1) / (b.1 - a.1);
+            xs.push(a.0 + t * (b.0 - a.0));
+        }
+        xs.sort_by(|p, q| p.total_cmp(q));
+        let mut k = 0;
+        while k + 1 < xs.len() {
+            let from = (xs[k] - 0.5).ceil().max(min_x as f64) as i64;
+            let to = (xs[k + 1] - 0.5).floor().min(max_x as f64 - 1.0) as i64;
+            let to = to.min((w - 1) as i64);
+            let mut x = from;
+            while x <= to {
+                if x >= 0 { cov[y * w + x as usize] = 1.0; }
+                x += 1;
+            }
+            k += 2;
+        }
+    }
+}
+
+/// Even-odd scanline coverage composed by per-subpath op (first = combine).
+pub fn rasterize_subpaths_coverage(subs: &[serde_json::Value], w: usize, h: usize) -> Option<Vec<f32>> {
+    if w < 1 || h < 1 || subs.is_empty() { return None; }
+    let mut acc = vec![0.0f32; w * h];
+    let mut cov = vec![0.0f32; w * h];
+    let mut drew = false;
+    for (s, sub) in subs.iter().enumerate() {
+        let points = sub.get("points").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        if points.len() < 3 { continue; }
+        cov.fill(0.0);
+        fill_poly(&flatten_path_anchors(&points), w, h, &mut cov);
+        if !cov.iter().any(|c| *c > 0.0) { continue; }
+        drew = true;
+        let op_str = if s == 0 { "combine" } else { sub.get("op").and_then(|v| v.as_str()).unwrap_or("combine") };
+        for i in 0..acc.len() {
+            acc[i] = match op_str {
+                "subtract" => acc[i] * (1.0 - cov[i]),
+                "intersect" => acc[i] * cov[i],
+                "exclude" => acc[i] * (1.0 - cov[i]) + cov[i] * (1.0 - acc[i]),
+                _ => acc[i].max(cov[i]),
+            };
+        }
+    }
+    if drew { Some(acc) } else { None }
+}
+
+// ---- the gradient ramp (ramp.ts, verbatim) ---------------------------------
+
+pub fn eval_ramp(stops: &[(f64, [f64; 3], f64)], t: f64) -> [u8; 4] {
+    if stops.is_empty() { return [0, 0, 0, 255]; }
+    let tt = t.clamp(0.0, 1.0);
+    let round = |v: f64| -> u8 { (v + 0.5).floor().clamp(0.0, 255.0) as u8 };
+    if tt <= stops[0].0 {
+        let s = stops[0];
+        return [round(s.1[0]), round(s.1[1]), round(s.1[2]), round((s.2) * 255.0)];
+    }
+    for i in 1..stops.len() {
+        if tt <= stops[i].0 {
+            let a = stops[i - 1];
+            let b = stops[i];
+            let span = if b.0 - a.0 == 0.0 { 1.0 } else { b.0 - a.0 };
+            let k = (tt - a.0) / span;
+            return [
+                round(a.1[0] + (b.1[0] - a.1[0]) * k),
+                round(a.1[1] + (b.1[1] - a.1[1]) * k),
+                round(a.1[2] + (b.1[2] - a.1[2]) * k),
+                round((a.2 + (b.2 - a.2) * k) * 255.0),
+            ];
+        }
+    }
+    let s = stops[stops.len() - 1];
+    [round(s.1[0]), round(s.1[1]), round(s.1[2]), round(s.2 * 255.0)]
+}
+
+// ---- op arms ---------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+pub fn op_paint_gradient(m: &serde_json::Value, root: &Path, op: &serde_json::Value,
+                         layer: &serde_json::Value, image_file: &str) {
+    if layer.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
+        fail("paintGradient: layer is locked");
+    }
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = crate::decode_png(&bytes, image_file);
+    let (nw, nh) = (img.w as usize, img.h as usize);
+    let t = layer.get("transform");
+    let gt = |k: &str| t.and_then(|tt| tt.get(k)).and_then(|v| v.as_f64());
+    let sx = gt("width").unwrap_or(nw as f64) / nw as f64;
+    let sy = gt("height").unwrap_or(nh as f64) / nh as f64;
+    if (sx - sy).abs() > 1e-6 { fail("paintGradient: anisotropic transform — not paint-targetable"); }
+    if gt("rotation").map(|v| v != 0.0).unwrap_or(false) { fail("paintGradient: rotated layers are not paint-targetable"); }
+    let to_local = |p: &serde_json::Value| -> (f64, f64) {
+        let px = p.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let py = p.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let mut lx = (px - gt("x").unwrap_or(0.0)) / sx;
+        let mut ly = (py - gt("y").unwrap_or(0.0)) / sy;
+        if t.and_then(|tt| tt.get("flipX")).and_then(|v| v.as_bool()).unwrap_or(false) { lx = nw as f64 - lx; }
+        if t.and_then(|tt| tt.get("flipY")).and_then(|v| v.as_bool()).unwrap_or(false) { ly = nh as f64 - ly; }
+        (lx, ly)
+    };
+    let a = to_local(op.get("from").unwrap_or(&serde_json::Value::Null));
+    let b = to_local(op.get("to").unwrap_or(&serde_json::Value::Null));
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let len2 = if dx * dx + dy * dy == 0.0 { 1.0 } else { dx * dx + dy * dy };
+    let rlen = len2.sqrt();
+    let radial = op.get("type").and_then(|v| v.as_str()) == Some("radial");
+    let rev = op.get("reverse").and_then(|v| v.as_bool()).unwrap_or(false);
+    let c0 = op.get("colors").and_then(|v| v.get(0)).map(|c| [
+        c.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0),
+        c.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0),
+        c.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)]).unwrap_or([0.0, 0.0, 0.0]);
+    let c1 = op.get("colors").and_then(|v| v.get(1)).map(|c| [
+        c.get(0).and_then(|v| v.as_f64()).unwrap_or(255.0),
+        c.get(1).and_then(|v| v.as_f64()).unwrap_or(255.0),
+        c.get(2).and_then(|v| v.as_f64()).unwrap_or(255.0)]).unwrap_or([255.0, 255.0, 255.0]);
+    let stops: Option<Vec<(f64, [f64; 3], f64)>> = op.get("stops").and_then(|v| v.as_array()).filter(|s| !s.is_empty()).map(|arr| {
+        let mut v: Vec<(f64, [f64; 3], f64)> = arr.iter().map(|st| {
+            let pos = st.get("pos").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if !(0.0..=1.0).contains(&pos) { fail("paintGradient stops: pos must be in 0..1"); }
+            let col = st.get("color").and_then(|c| c.as_array()).map(|ca| [
+                ca.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                ca.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                ca.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)]).unwrap_or([0.0, 0.0, 0.0]);
+            let alpha = st.get("alpha").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            (pos, col, alpha)
+        }).collect();
+        v.sort_by(|x, y| x.0.total_cmp(&y.0));
+        v
+    });
+    for y in 0..nh {
+        for x in 0..nw {
+            let i = (y * nw + x) * 4;
+            let tt = if radial {
+                (((x as f64 + 0.5 - a.0).powi(2) + (y as f64 + 0.5 - a.1).powi(2)).sqrt() / rlen).clamp(0.0, 1.0)
+            } else {
+                (((x as f64 + 0.5 - a.0) * dx + (y as f64 + 0.5 - a.1) * dy) / len2).clamp(0.0, 1.0)
+            };
+            let tt = if rev { 1.0 - tt } else { tt };
+            match &stops {
+                Some(st) => {
+                    let [rr, gg, bb, aa] = eval_ramp(st, tt);
+                    img.px[i] = rr; img.px[i + 1] = gg; img.px[i + 2] = bb; img.px[i + 3] = aa;
+                }
+                None => {
+                    // JS Math.round = half-away-from-zero; values here >= 0
+                    img.px[i] = (c0[0] + (c1[0] - c0[0]) * tt + 0.5).floor().clamp(0.0, 255.0) as u8;
+                    img.px[i + 1] = (c0[1] + (c1[1] - c0[1]) * tt + 0.5).floor().clamp(0.0, 255.0) as u8;
+                    img.px[i + 2] = (c0[2] + (c1[2] - c0[2]) * tt + 0.5).floor().clamp(0.0, 255.0) as u8;
+                    if img.px[i + 3] == 0 { img.px[i + 3] = 255; }
+                }
+            }
+        }
+    }
+    crate::encode_png(&root.join(image_file), nw as u32, nh as u32, &img.px);
+}
+
+pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = crate::decode_png(&bytes, image_file);
+    let (w, h) = (img.w as usize, img.h as usize);
+    let min_sat = op.get("minSaturation").and_then(|v| v.as_f64()).unwrap_or(0.25);
+    let max_lum = op.get("maxLuminance").and_then(|v| v.as_f64()).unwrap_or(0.45);
+    let radius = (op.get("radius").and_then(|v| v.as_f64()).unwrap_or(3.0).max(1.0)) as i64;
+    let d = &mut img.px;
+    let sat_at = |dv: &[u8], i: usize| -> f64 {
+        let mx = dv[i].max(dv[i + 1]).max(dv[i + 2]) as f64;
+        let mn = dv[i].min(dv[i + 1]).min(dv[i + 2]) as f64;
+        if mx > 0.0 { (mx - mn) / mx } else { 0.0 }
+    };
+    for i in (0..d.len()).step_by(4) {
+        let lum = (d[i] as f64 * 0.299 + d[i + 1] as f64 * 0.587 + d[i + 2] as f64 * 0.114) / 255.0;
+        if d[i + 3] > 8 && d[i + 3] <= 200 && sat_at(d, i) < min_sat && lum < max_lum {
+            d[i + 3] = 0;
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            if d[i + 3] > 8 && d[i + 3] <= 200 {
+                let mut found: Option<usize> = None;
+                'search: for r in 1..=radius {
+                    for dy in -r..=r {
+                        for dx in -r..=r {
+                            let nx = x as i64 + dx;
+                            let ny = y as i64 + dy;
+                            if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 { continue; }
+                            let j = ((ny as usize) * w + nx as usize) * 4;
+                            if d[j + 3] > 200 { found = Some(j); break 'search; }
+                        }
+                    }
+                }
+                if let Some(j) = found {
+                    d[i] = d[j]; d[i + 1] = d[j + 1]; d[i + 2] = d[j + 2];
+                }
+            }
+        }
+    }
+    crate::encode_png(&root.join(image_file), w as u32, h as u32, &img.px);
+}
+
+pub fn op_path_to_mask(m: &serde_json::Value, op: &serde_json::Value) -> (Vec<u8>, u32, u32) {
+    let path_id = op.get("pathId").and_then(|v| v.as_str()).unwrap_or("");
+    let path = m.get("paths").and_then(|v| v.as_array()).and_then(|arr|
+        arr.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(path_id)).cloned());
+    let path = path.unwrap_or_else(|| fail(&format!("pathToMask: no path \"{path_id}\"")));
+    let cw = m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let ch = m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let subs = path.get("subpaths").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let cov = rasterize_subpaths_coverage(&subs, cw, ch)
+        .unwrap_or_else(|| fail(&format!("pathToMask: path \"{path_id}\" paints no area")));
+    let invert = op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut px = vec![0u8; cw * ch * 4];
+    for (p, c) in cov.iter().enumerate() {
+        let v = if invert { 255 - (c * 255.0).round() as u8 } else { (c * 255.0).round() as u8 };
+        px[p * 4] = v; px[p * 4 + 1] = v; px[p * 4 + 2] = v; px[p * 4 + 3] = 255;
+    }
+    (px, cw as u32, ch as u32)
+}
