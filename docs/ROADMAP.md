@@ -139,10 +139,10 @@ layer-visibility render bisect).
 Gates: render 7/7 fixtures 0 delta; ops 6/6 layer files byte-identical
 + render 0; lens 12/12; render bisect 6/6 visibility variants 0.
 
-**R3 (ML matte) closed**:  runs the bundled models
+**R3 (ML matte) closed**: `compo-rs cut-subject` runs the bundled models
 through the SAME onnxruntime.dll onnxruntime-node ships (ort crate,
 load-dynamic) — bit-identical kernels by construction. Two landmines
-pinned by the raw-tensor diff: ort's  is ORT_ENABLE_LAYOUT
+pinned by the raw-tensor diff: ort's `Level3` is ORT_ENABLE_LAYOUT
 (the 1.21+ level), not ALL — only ALL runs the CPU NCHWc layout
 transform the fp16 models' sums depend on; and the guided-filter
 box_mean clamps negative window indices to 0 in TS (a usize cast read
@@ -154,7 +154,7 @@ Gate: u2netp / u2net / birefnet_lite × two photos — six mattes 0 delta
 **R2 remainder (honest list, all staged behind loud refusals):** the
 ellipse fill's path AA (Skia's analytic rasterizer — 42/1512 edge
 pixels on one mask the batch then replaces), importImage/replaceImage
- synthesis, GIF staging, JPEG imageSource (needs libjpeg-turbo
+`fill` synthesis, GIF staging, JPEG imageSource (needs libjpeg-turbo
 IDCT parity), rotated-layer resampling (the affine draw). These are the
 last items between the Rust engine and the full current capability;
 everything else the TS engine does, the Rust engine now does
