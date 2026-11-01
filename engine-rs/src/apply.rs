@@ -690,6 +690,60 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 op.get("parts"));
             crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
         }
+        "heal" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("heal: needs an image layer"); }
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let mut img = crate::decode_png(&bytes, &limage);
+            let (w, h) = (img.w as usize, img.h as usize);
+            let region = op.get("region").unwrap_or_else(|| fail("heal: needs region"));
+            let g = |k: &str| region.get(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+            let x0 = (g("x").round().max(0.0)) as usize;
+            let y0 = (g("y").round().max(0.0)) as usize;
+            let x1 = ((g("x") + g("w")).round() as usize).min(w);
+            let y1 = ((g("y") + g("h")).round() as usize).min(h);
+            if x1 <= x0 || y1 <= y0 { fail("heal: region does not intersect the layer"); }
+            let seed = op.get("seed").and_then(|v| v.as_i64()).unwrap_or(7) as i32;
+            let mut coverage = vec![0u8; w * h];
+            for y in y0..y1 { for x in x0..x1 { coverage[y * w + x] = 255; } }
+            let mode = op.get("mode").and_then(|v| v.as_str()).unwrap_or("content-aware").to_string();
+            let mut healed = false;
+            if mode == "content-aware" {
+                healed = crate::patchfill::patch_fill(&mut img.px, w, h, &coverage, seed);
+            }
+            if !healed {
+                // heal.ts is premultiplied; coverage carries the full rect
+                let mut prem = vec![0u8; w * h * 4];
+                for i in 0..w * h {
+                    let a = img.px[i * 4 + 3] as f64 / 255.0;
+                    prem[i * 4] = ((img.px[i * 4] as f64 * a) as f32) as u8;
+                    prem[i * 4 + 1] = ((img.px[i * 4 + 1] as f64 * a) as f32) as u8;
+                    prem[i * 4 + 2] = ((img.px[i * 4 + 2] as f64 * a) as f32) as u8;
+                    prem[i * 4 + 3] = img.px[i * 4 + 3];
+                }
+                let sm: u32 = if mode == "texture" { 1 } else if mode == "proximity" { 2 } else { 0 };
+                if crate::heal::spot_heal(&mut prem, &coverage, w, h, 1.0, sm, seed) {
+                    for i in 0..w * h {
+                        let a = prem[i * 4 + 3] as f64;
+                        img.px[i * 4] = if a > 0.0 { ((prem[i * 4] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
+                        img.px[i * 4 + 1] = if a > 0.0 { ((prem[i * 4 + 1] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
+                        img.px[i * 4 + 2] = if a > 0.0 { ((prem[i * 4 + 2] as f64 * 255.0 / a) as f32).min(255.0) as u8 } else { 0 };
+                        img.px[i * 4 + 3] = prem[i * 4 + 3];
+                    }
+                    healed = true;
+                }
+            }
+            if !healed {
+                fail("heal: no usable context around the region — erase instead");
+            }
+            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {

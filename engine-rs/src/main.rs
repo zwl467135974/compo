@@ -297,6 +297,8 @@ enum Blend {
 mod apply;
 mod stroke;
 mod ops2;
+mod patchfill;
+mod heal;
 use apply::apply_command;
 
 fn main() {

@@ -90,6 +90,8 @@ const BATCH = [
       { x: 50, y: 50 }, { x: 150, y: 50 }, { x: 150, y: 130 }, { x: 50, y: 130 }] }] } },
   { op: 'pathToMask', pathId: 'p2', layerId: 'top' },
   { op: 'pathFromImage', image: 'images/bg.png', threshold: 128, tolerance: 2 },
+  { op: 'heal', id: 'top', region: { x: 100, y: 100, w: 60, h: 45 }, mode: 'content-aware', seed: 7 },
+  { op: 'heal', id: 'top', region: { x: 220, y: 180, w: 50, h: 40 }, mode: 'proximity', seed: 11 },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));
