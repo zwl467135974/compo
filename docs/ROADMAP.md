@@ -151,15 +151,18 @@ Gate: u2netp / u2net / birefnet_lite × two photos — six mattes 0 delta
 (IoU 1.000000). Native inference is also ~1.8× faster than the TS path
 (u2net 721 vs 1278 ms).
 
-**R2 remainder (honest list, all staged behind loud refusals):** the
-ellipse fill's path AA (Skia's analytic rasterizer — 42/1512 edge
-pixels on one mask the batch then replaces), importImage/replaceImage
-`fill` synthesis, GIF staging, JPEG imageSource (needs libjpeg-turbo
-IDCT parity), rotated-layer resampling (the affine draw). These are the
-last items between the Rust engine and the full current capability;
-everything else the TS engine does, the Rust engine now does
-bit-identically on both gates.
-
+**R2 remainder after the affine + fill increment (R2.14):** rotated/flipped
+layers now render through the general affine draw (90° and flips exact;
+arbitrary angles exact in the interior) and `fill` synthesis is
+byte-identical. What stands between the Rust engine and the full current
+capability is three items: (1) **the AAA rasterizer port** — Skia's
+analytic anti-aliasing accumulates straight-edge coverage in fixed point
+and lands up to ~21/255 BELOW the exact polygon area (measured on a plain
+rotated solid rect); the same single port makes rotated-layer edges and
+the ellipse fill (conics flattened, then AAA) bit-exact; (2) **GIF
+staging** — a verbatim port of the hand-rolled src/gif.ts decoder (pure
+TS, exact by construction); (3) **JPEG imageSource** — a decoder gated
+against Skia's libjpeg-turbo (islow IDCT + fancy upsampling) output.
 
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 
