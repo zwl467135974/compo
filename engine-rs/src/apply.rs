@@ -87,6 +87,13 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if let Some(src) = op.get("imageSource").and_then(|v| v.as_str()) {
                     let rel = stage_external(root, &id, src);
                     layer.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rel));
+                    // 16-bit PNG stages verbatim as a deep layer (v5) — the
+                    // deep float compositor is its own campaign increment
+                    let bytes = fs::read(src).unwrap_or_default();
+                    if bytes.len() > 24 && bytes[24] == 16 {
+                        let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                        if ver < 5 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(5)); }
+                    }
                 }
                 if layer.get("imageFile").is_none() {
                     if layer.get("text").is_some() {
