@@ -59,6 +59,13 @@ const BATCH = [
   { op: 'addLayer', layer: { id: 'adjust', kind: 'adjustment', adjustment: { type: 'levels', inBlack: 8, inWhite: 248, gamma: 1.1, outBlack: 4, outWhite: 252 } }, above: 'bg' },
   { op: 'reorderLayer', id: 'top', above: null },
   { op: 'replaceImage', id: 'top', source: 'SRC/photo.png' },
+  { op: 'setMask', id: 'top', fill: [
+      { shape: 'rect', x: 60, y: 50, width: 200, height: 120, color: '#ffffff' },
+      { shape: 'ellipse', x: 180, y: 90, width: 160, height: 140, color: '#c0c0c0' },
+  ] },
+  { op: 'setMask', id: 'bg', keyColor: [52, 68, 212], keyTolerance: 30 },
+  { op: 'setMask', id: 'top', region: { x: 40, y: 30, w: 320, h: 240 }, snap: true, contract: 2 },
+  { op: 'clearMask', id: 'top' },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));

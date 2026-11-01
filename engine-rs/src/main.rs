@@ -165,12 +165,12 @@ struct Rgba {
     px: Vec<u8>,
 }
 
-fn fail(msg: &str) -> ! {
+pub fn fail(msg: &str) -> ! {
     eprintln!("compo-rs: {msg}");
     std::process::exit(1);
 }
 
-fn decode_png(bytes: &[u8], what: &str) -> Rgba {
+pub fn decode_png(bytes: &[u8], what: &str) -> Rgba {
     let decoder = png::Decoder::new(bytes);
     let mut reader = decoder.read_info().unwrap_or_else(|e| fail(&format!("{what}: {e}")));
     let mut buf = vec![0u8; reader.output_buffer_size()];
@@ -210,7 +210,7 @@ fn src_over(dst: &mut [f32], src: &[f32]) {
 }
 
 /// Skia's MulDiv255Round — the exact integer the CPU blend pipeline uses.
-fn muldiv255round(a: u32, b: u32) -> u32 {
+pub fn muldiv255round(a: u32, b: u32) -> u32 {
     ((a * b + 128) * 257) >> 16
 }
 
@@ -458,7 +458,7 @@ fn round255(v: f32) -> u8 {
 }
 
 /// JS Uint8ClampedArray assignment: clamp 0..255, round ties to EVEN.
-fn ties_even_u8(v: f32) -> u8 {
+pub fn ties_even_u8(v: f32) -> u8 {
     if v <= 0.0 { return 0; }
     if v >= 255.0 { return 255; }
     v.round_ties_even() as u8
@@ -502,7 +502,7 @@ fn safe_join(root: &Path, rel: &str) -> PathBuf {
     if p.starts_with(root) { p } else { fail(&format!("path jail: {rel:?}")) }
 }
 
-fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {
+pub fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {
     let file = fs::File::create(out).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
     let mut enc = png::Encoder::new(file, w, h);
     enc.set_color(ColorType::Rgba);

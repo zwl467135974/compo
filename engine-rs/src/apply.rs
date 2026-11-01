@@ -129,6 +129,91 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             };
             layers.insert(at, layer);
         }
+        "setMask" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("setMask without id")).to_string();
+            let given = ["file", "source", "fill", "region", "keyColor"].iter()
+                .filter(|k| op.get(**k).map(|v| !v.is_null()).unwrap_or(false)).count();
+            if given != 1 { fail("setMask: needs exactly one of file / source / fill / region / keyColor"); }
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let (lkind, lfile) = {
+                let l = &layers[li];
+                (l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            let rel = format!("images/{id}.mask.png");
+            let abs = root.join(&rel);
+            let mut file: Option<String> = None;
+            if let Some(src) = op.get("source").and_then(|v| v.as_str()) {
+                let ext = src.rsplit('.').next().unwrap_or("").to_lowercase();
+                if ext != "png" { fail("setMask: masks are 8-bit grayscale PNG — R2 stages .png verbatim"); }
+                let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
+                fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+                fs::write(&abs, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", abs.display())));
+                file = Some(rel.clone());
+            }
+            if op.get("file").and_then(|v| v.as_str()).is_some() {
+                file = Some(op.get("file").and_then(|v| v.as_str()).unwrap().to_string());
+            }
+            if let Some(fill) = op.get("fill").and_then(|v| v.as_array()) {
+                // fill shapes validate minimally here; the deep validator lands later
+                let (cw, ch) = (m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                                m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as u32);
+                synthesize_mask(&abs, cw, ch, "#000000", fill);
+                file = Some(rel.clone());
+            }
+            if let Some(r) = op.get("region") {
+                if lkind != "image" || lfile.is_empty() {
+                    fail("setMask region: needs an image layer with pixels to snap/erase against");
+                }
+                let (cw, ch) = (m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                                m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as u32);
+                region_mask(&abs, root, &lfile, (cw, ch), r,
+                    op.get("contract").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    op.get("snap").and_then(|v| v.as_bool()).unwrap_or(false),
+                    op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false));
+                file = Some(rel.clone());
+            }
+            if let Some(kc) = op.get("keyColor") {
+                if lkind != "image" || lfile.is_empty() {
+                    fail("setMask keyColor: needs an image layer with pixels to key against");
+                }
+                let kv = kc.as_array().cloned().unwrap_or_else(|| fail("setMask keyColor must be [r,g,b]"));
+                let key = [kv.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                           kv.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                           kv.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)];
+                key_color_mask(&abs, root, &lfile, key,
+                    op.get("keyTolerance").and_then(|v| v.as_f64()).unwrap_or(40.0),
+                    op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false));
+                file = Some(rel.clone());
+            }
+            let file = file.unwrap_or_else(|| fail("setMask: unreachable — exactly-one-of guarantees a source"));
+            if let Some(mp) = op.get("maskPlacement") {
+                let g = |k: &str| mp.get(k).and_then(|v| v.as_f64());
+                if !(g("x").is_some() && g("y").is_some() && g("width").unwrap_or(0.0) > 0.0 && g("height").unwrap_or(0.0) > 0.0) {
+                    fail("setMask maskPlacement: {x, y, width, height} with width/height > 0");
+                }
+            }
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let is_group = layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut mask = serde_json::json!({ "file": file, "enabled": op.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true), "linked": true });
+            if let Some(mp) = op.get("maskPlacement") {
+                mask.as_object_mut().unwrap().insert("maskLinked".into(), serde_json::Value::Bool(false));
+                mask.as_object_mut().unwrap().insert("maskPlacement".into(), mp.clone());
+            }
+            layers[li].as_object_mut().unwrap().insert("mask".into(), mask);
+            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if (is_group || op.get("maskPlacement").is_some()) && ver < 3 {
+                m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3));
+            }
+        }
+        "clearMask" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("clearMask without id"));
+            let layers = layers_mut(m);
+            let li = find_idx(layers, id);
+            layers[li].as_object_mut().unwrap().remove("mask");
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {
@@ -156,4 +241,122 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         }
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),
     }
+}
+
+// setMask family — masks synthesize from shapes (rect exact, ellipse by
+// area coverage), snap against the layer's own alpha, or key a colour out.
+
+use crate::{decode_png, encode_png, muldiv255round, ties_even_u8, Rgba};
+
+fn hex(c: &str) -> [u8; 3] {
+    let h = c.trim_start_matches('#');
+    if h.len() == 7 {
+        (1..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0))
+            .collect::<Vec<u8>>().try_into().unwrap_or([255, 255, 255])
+    } else { [255, 255, 255] }
+}
+
+/// rect: exact fillRect; ellipse: the pixel-square coverage of the ellipse
+/// (Skia's analytic AA — measured on the gate).
+fn draw_shape(px: &mut [u8], w: u32, h: u32, sh: &serde_json::Value) {
+    let g = |k: &str| sh.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let color = hex(sh.get("color").and_then(|v| v.as_str()).unwrap_or("#ffffff"));
+    let (x, y, sw, shh) = (g("x"), g("y"), g("width"), g("height"));
+    let is_ellipse = sh.get("shape").and_then(|v| v.as_str()) == Some("ellipse");
+    let x0 = x.floor().max(0.0) as i64;
+    let y0 = y.floor().max(0.0) as i64;
+    let x1 = (x + sw).ceil().min(w as f64) as i64;
+    let y1 = (y + shh).ceil().min(h as f64) as i64;
+    // the mask canvas is opaque (black bg): the shape colour simply blends
+    // over it at the coverage — rect coverage is 1, ellipse is supersampled
+    for py in y0..y1 {
+        for pxx in x0..x1 {
+            let cov = if is_ellipse {
+                let (cx, cy) = (x + sw / 2.0, y + shh / 2.0);
+                let (rx, ry) = (sw / 2.0, shh / 2.0);
+                let mut hits = 0u32;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let dx = (pxx as f64 + (sx as f64 + 0.5) / 4.0 - cx) / rx;
+                        let dy = (py as f64 + (sy as f64 + 0.5) / 4.0 - cy) / ry;
+                        if dx * dx + dy * dy <= 1.0 { hits += 1; }
+                    }
+                }
+                hits as f32 / 16.0
+            } else { 1.0 };
+            let i = ((py * w as i64 + pxx) * 4) as usize;
+            for c in 0..3 {
+                px[i + c] = ties_even_u8(color[c] as f32 * cov + px[i + c] as f32 * (1.0 - cov));
+            }
+            px[i + 3] = 255;
+        }
+    }
+}
+
+fn synthesize_mask(abs: &std::path::Path, w: u32, h: u32, background: &str, shapes: &[serde_json::Value]) {
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    let bg = hex(background);
+    for p in px.chunks_exact_mut(4) { p[0] = bg[0]; p[1] = bg[1]; p[2] = bg[2]; p[3] = 255; }
+    for sh in shapes { draw_shape(&mut px, w, h, sh); }
+    encode_png(abs, w, h, &px);
+}
+
+/// regionMaskPng: white inside the contracted rect; snap gates each pixel on
+/// the layer's own alpha > 60 (unscaled 1:1 for R2 — the transform-aware
+/// unscale is the resample increment's neighbour).
+fn region_mask(abs: &std::path::Path, dir: &Path, layer_file: &str, canvas: (u32, u32),
+               r: &serde_json::Value, contract: f64, snap: bool, invert: bool) {
+    let g = |k: &str| r.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (rx, ry, rw, rh) = (g("x"), g("y"), g("w"), g("h"));
+    if rw <= 2.0 * contract || rh <= 2.0 * contract {
+        fail("setMask region: contract eats the whole rect");
+    }
+    let alpha: Option<Rgba> = if snap {
+        let bytes = fs::read(dir.join(layer_file)).unwrap_or_else(|e| fail(&format!("{layer_file}: {e}")));
+        Some(decode_png(&bytes, layer_file))
+    } else { None };
+    let (cw, ch) = canvas;
+    let x0 = (rx + contract).round().max(0.0) as i64;
+    let y0 = (ry + contract).round().max(0.0) as i64;
+    let x1 = ((rx + rw - contract).round() as i64).min(cw as i64);
+    let y1 = ((ry + rh - contract).round() as i64).min(ch as i64);
+    let on = if invert { 0u8 } else { 255u8 };
+    let off = if invert { 255u8 } else { 0u8 };
+    let mut px = vec![off; (cw * ch * 4) as usize];
+    for p in px.chunks_exact_mut(4) { p[3] = 255; p[0] = off; p[1] = off; p[2] = off; }
+    for py in y0..y1 {
+        for pxx in x0..x1 {
+            let inside = match &alpha {
+                None => true,
+                Some(a) => {
+                    let lw = a.w as i64;
+                    let lh = a.h as i64;
+                    let lx = (pxx * lw / cw as i64).clamp(0, lw - 1);
+                    let ly = (py * lh / ch as i64).clamp(0, lh - 1);
+                    a.px[((ly * lw + lx) * 4 + 3) as usize] > 60
+                }
+            };
+            if inside {
+                let i = ((py * cw as i64 + pxx) * 4) as usize;
+                px[i] = on; px[i + 1] = on; px[i + 2] = on;
+            }
+        }
+    }
+    encode_png(abs, cw, ch, &px);
+}
+
+fn key_color_mask(abs: &std::path::Path, dir: &Path, layer_file: &str,
+                  key: [f64; 3], tol_in: f64, invert: bool) {
+    let bytes = fs::read(dir.join(layer_file)).unwrap_or_else(|e| fail(&format!("{layer_file}: {e}")));
+    let img = decode_png(&bytes, layer_file);
+    let tol = tol_in.clamp(0.0, 255.0);
+    let mut px = img.px.clone();
+    for p in px.chunks_exact_mut(4) {
+        let on_key = (p[0] as f64 - key[0]).abs() <= tol
+            && (p[1] as f64 - key[1]).abs() <= tol
+            && (p[2] as f64 - key[2]).abs() <= tol;
+        let v = if on_key != invert { 0u8 } else { 255u8 };
+        p[0] = v; p[1] = v; p[2] = v; p[3] = 255;
+    }
+    encode_png(abs, img.w, img.h, &px);
 }
