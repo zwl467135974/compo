@@ -354,13 +354,15 @@ fn main() {
                 let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
                 let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
                 let img = decode_png(&bytes, rel);
+                let mut img = img;
                 if let Some(t) = &layer.transform {
                     let dw = t.width.unwrap_or(img.w as f64);
                     let dh = t.height.unwrap_or(img.h as f64);
                     if dw != img.w as f64 || dh != img.h as f64 {
-                        fail(&format!("layer {}: scaled placement {}x{} (natural {}x{}) — resample increment", layer.id, dw, dh, img.w, img.h));
+                        img = resample_high(&img, dw.round() as u32, dh.round() as u32);
                     }
                 }
+                let img = &img;
                 let op = layer.opacity;
                 if !(0.0..=1.0).contains(&op) {
                     fail(&format!("layer {}: opacity {op} out of range", layer.id));
@@ -451,6 +453,65 @@ fn main() {
     }
     encode_png(&out, w, h, &out_px);
     println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
+}
+
+
+/// Skia 'high' quality = Mitchell cubic (B=C=1/3) in PREMULTIPLIED space;
+/// the result un-premultiplies to the straight raster the composite chain
+/// consumes (the layer canvas store semantics).
+fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
+    // Skia's SkCubicResampler::Mitchell runs the whole filter in F32 — the
+    // weights, the products and the accumulator; f64 drifts 1-3/255 on the
+    // downscale path (f32 keeps the upscale bit-exact too)
+    #[inline] fn mitchell(x: f32) -> f32 {
+        let (b, c) = (1.0f32 / 3.0, 1.0f32 / 3.0);
+        let x = x.abs();
+        if x < 1.0 {
+            ((12.0 - 9.0 * b - 6.0 * c) * x * x * x + (-18.0 + 12.0 * b + 6.0 * c) * x * x + (6.0 - 2.0 * b)) / 6.0
+        } else if x < 2.0 {
+            ((-b - 6.0 * c) * x * x * x + (6.0 * b + 30.0 * c) * x * x + (-12.0 * b - 48.0 * c) * x + (8.0 * b + 24.0 * c)) / 6.0
+        } else { 0.0 }
+    }
+    let (sw, sh) = (img.w as usize, img.h as usize);
+    let (dw, dh) = (dw as usize, dh as usize);
+    let mut pm = vec![0.0f32; sw * sh * 4];
+    for (d, s) in pm.chunks_exact_mut(4).zip(img.px.chunks_exact(4)) {
+        let a = s[3] as f32 / 255.0;
+        d[0] = s[0] as f32 * a; d[1] = s[1] as f32 * a; d[2] = s[2] as f32 * a; d[3] = s[3] as f32;
+    }
+    let mut out = vec![0u8; dw * dh * 4];
+    let xr = sw as f32 / dw as f32;
+    let yr = sh as f32 / dh as f32;
+    for dy in 0..dh {
+        let sy = (dy as f32 + 0.5) * yr - 0.5;
+        let y0 = sy.floor() as i64 - 1;
+        let fy = sy - sy.floor();
+        let mut wy = [0.0f32; 4];
+        for (k, w) in wy.iter_mut().enumerate() { *w = mitchell(fy - k as f32 + 1.0); }
+        for dx in 0..dw {
+            let sx = (dx as f32 + 0.5) * xr - 0.5;
+            let x0 = sx.floor() as i64 - 1;
+            let fx = sx - sx.floor();
+            let mut wx = [0.0f32; 4];
+            for (k, w) in wx.iter_mut().enumerate() { *w = mitchell(fx - k as f32 + 1.0); }
+            let mut acc = [0.0f32; 4];
+            for j in 0..4 {
+                let yy = (y0 + j as i64).clamp(0, sh as i64 - 1) as usize;
+                for i in 0..4 {
+                    let xx = (x0 + i as i64).clamp(0, sw as i64 - 1) as usize;
+                    let wgt = wy[j] * wx[i];
+                    for c in 0..4 { acc[c] += pm[(yy * sw + xx) * 4 + c] * wgt; }
+                }
+            }
+            let a = acc[3].clamp(0.0, 255.0);
+            let o = (dy * dw + dx) * 4;
+            for c in 0..3 {
+                out[o + c] = if a > 0.0 { ties_even_u8(acc[c] * 255.0 / a) } else { 0 };
+            }
+            out[o + 3] = ties_even_u8(a);
+        }
+    }
+    Rgba { w: dw as u32, h: dh as u32, px: out }
 }
 
 fn round255(v: f32) -> u8 {

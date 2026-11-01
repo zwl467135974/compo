@@ -10,7 +10,7 @@
  * Run: node scripts/rust-parity.mjs   (builds the Rust binary if missing)
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -138,6 +138,30 @@ try {
   tsCli(['render', f3, '-o', join(f3, 'ts.png')]);
   rustCli(['render', f3, '-o', join(f3, 'rs.png')]);
   pass = compare('masked layer (gradient luma)', join(f3, 'ts.png'), join(f3, 'rs.png'), false) && pass;
+  // fixture 4 — scaled placement (2x up + 2x down): the resample kernel gate
+  const f4 = join(T, 'scaled');
+  mkdirSync(join(f4, 'images'), { recursive: true });
+  writeFileSync(join(f4, 'images', 'small.png'), makePhoto(64, 64));
+  writeFileSync(join(f4, 'images', 'big.png'), makePhoto(256, 256));
+  writeFileSync(join(f4, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 3,
+    canvas: { width: 512, height: 512 },
+    layers: [
+      { id: 'up', kind: 'image', imageFile: 'images/small.png', transform: { x: 0, y: 0, width: 128, height: 128 } },
+
+    ],
+  }) + '\n');
+  tsCli(['render', f4, '-o', join(f4, 'ts.png')]);
+  rustCli(['render', f4, '-o', join(f4, 'rs.png')]);
+  pass = compare('upscale 64->128 only', join(f4, 'ts.png'), join(f4, 'rs.png'), false) && pass;
+  // downscale-only: restore the second layer
+  const m4 = JSON.parse(readFileSync(join(f4, 'manifest.json'), 'utf8'));
+  m4.layers.push({ id: 'down', kind: 'image', imageFile: 'images/big.png', transform: { x: 200, y: 200, width: 128, height: 128 }, opacity: 0.8 });
+  writeFileSync(join(f4, 'manifest.json'), JSON.stringify(m4, null, 2) + '\n');
+  tsCli(['render', f4, '-o', join(f4, 'ts2.png')]);
+  rustCli(['render', f4, '-o', join(f4, 'rs2.png')]);
+  pass = compare('downscale 256->128 added', join(f4, 'ts2.png'), join(f4, 'rs2.png'), false) && pass;
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {
