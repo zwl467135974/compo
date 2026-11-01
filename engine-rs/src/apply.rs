@@ -818,28 +818,34 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
-            if op.get("fill").is_some() {
-                fail("importImage fill synthesis lands with the paint increment");
+            if let Some(fill) = op.get("fill") {
+                synthesize_png(root, &format!("images/{as_name}.png"), fill);
+            } else {
+                let src = op.get("source").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage needs exactly one of source / fill"));
+                stage_external(root, as_name, src);
             }
-            let src = op.get("source").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage needs exactly one of source / fill"));
-            stage_external(root, as_name, src);
         }
         "replaceImage" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("replaceImage without id"));
-            if op.get("fill").is_some() {
-                fail("replaceImage fill synthesis lands with the paint increment");
+            if let Some(fill) = op.get("fill") {
+                let layers = layers_mut(m);
+                let i = find_idx(layers, id);
+                let file = layers[i].get("imageFile").and_then(|v| v.as_str())
+                    .unwrap_or_else(|| fail(&format!("replaceImage: \"{id}\" is not an image layer carrying pixels"))).to_string();
+                synthesize_png(root, &file, fill);
+            } else {
+                let src = op.get("source").and_then(|v| v.as_str()).unwrap_or_else(|| fail("replaceImage needs exactly one of source / fill"));
+                let layers = layers_mut(m);
+                let i = find_idx(layers, id);
+                let file = layers[i].get("imageFile").and_then(|v| v.as_str())
+                    .unwrap_or_else(|| fail(&format!("replaceImage: \"{id}\" is not an image layer carrying pixels"))).to_string();
+                let ext = src.rsplit('.').next().unwrap_or("").to_lowercase();
+                if ext != "png" {
+                    fail(&format!("replaceImage .{ext} — R2 stages .png verbatim"));
+                }
+                let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
+                fs::write(root.join(&file), &bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
             }
-            let src = op.get("source").and_then(|v| v.as_str()).unwrap_or_else(|| fail("replaceImage needs exactly one of source / fill"));
-            let layers = layers_mut(m);
-            let i = find_idx(layers, id);
-            let file = layers[i].get("imageFile").and_then(|v| v.as_str())
-                .unwrap_or_else(|| fail(&format!("replaceImage: \"{id}\" is not an image layer carrying pixels"))).to_string();
-            let ext = src.rsplit('.').next().unwrap_or("").to_lowercase();
-            if ext != "png" {
-                fail(&format!("replaceImage .{ext} — R2 stages .png verbatim"));
-            }
-            let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
-            fs::write(root.join(&file), &bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
         }
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),
     }
@@ -850,12 +856,85 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
 
 use crate::{decode_png, encode_png, muldiv255round, ties_even_u8, Rgba};
 
-fn hex(c: &str) -> [u8; 3] {
+/// CSS hex colour: #rgb / #rgba / #rrggbb / #rrggbbaa → straight RGBA
+/// (the TS validates the same four forms)
+fn hex_rgba(c: &str) -> [u8; 4] {
     let h = c.trim_start_matches('#');
-    if h.len() == 6 {
-        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0))
-            .collect::<Vec<u8>>().try_into().unwrap_or([255, 255, 255])
-    } else { [255, 255, 255] }
+    let nib = |i: usize| u8::from_str_radix(&h[i..i + 1], 16).unwrap_or(0);
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
+    match h.len() {
+        3 => [nib(0) * 17, nib(1) * 17, nib(2) * 17, 255],
+        4 => [nib(0) * 17, nib(1) * 17, nib(2) * 17, nib(3) * 17],
+        6 => [byte(0), byte(2), byte(4), 255],
+        8 => [byte(0), byte(2), byte(4), byte(6)],
+        _ => [255, 255, 255, 255],
+    }
+}
+
+fn hex(c: &str) -> [u8; 3] {
+    let v = hex_rgba(c);
+    [v[0], v[1], v[2]]
+}
+
+/// synthesizePng: a canvas filled with the background (optional) and the
+/// shapes, encoded. The canvas is the premul STORE: a solid fill at alpha a
+/// stores P(c,a); shapes source-over in u8 with integer-rect coverage 1
+/// (fractional rects / ellipses sit behind the AAA rasterizer frontier).
+fn synthesize_png(root: &Path, rel: &str, fill: &serde_json::Value) {
+    let w = fill.get("width").and_then(|v| v.as_u64()).unwrap_or_else(|| fail("fill.width")) as u32;
+    let h = fill.get("height").and_then(|v| v.as_u64()).unwrap_or_else(|| fail("fill.height")) as u32;
+    let mut store = vec![0u8; (w * h * 4) as usize];
+    if let Some(bg) = fill.get("background").and_then(|v| v.as_str()) {
+        let c = hex_rgba(bg);
+        let a = c[3];
+        let pm = [crate::sk_p_pub(c[0], a), crate::sk_p_pub(c[1], a), crate::sk_p_pub(c[2], a), a];
+        for p in store.chunks_exact_mut(4) { p.copy_from_slice(&pm); }
+    }
+    let empty = Vec::new();
+    for sh in fill.get("shapes").and_then(|v| v.as_array()).unwrap_or(&empty) {
+        let c = hex_rgba(sh.get("color").and_then(|v| v.as_str()).unwrap_or("#ffffff"));
+        let g = |k: &str| sh.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let (x, y, sw, shh) = (g("x"), g("y"), g("width"), g("height"));
+        let is_ellipse = sh.get("shape").and_then(|v| v.as_str()) == Some("ellipse");
+        let x0 = x.floor().max(0.0) as i64;
+        let y0 = y.floor().max(0.0) as i64;
+        let x1 = (x + sw).ceil().min(w as f64) as i64;
+        let y1 = (y + shh).ceil().min(h as f64) as i64;
+        let src_pm = [crate::sk_p_pub(c[0], c[3]), crate::sk_p_pub(c[1], c[3]), crate::sk_p_pub(c[2], c[3]), c[3]];
+        for py in y0..y1 {
+            for pxx in x0..x1 {
+                let cov = if is_ellipse {
+                    let (cx, cy) = (x + sw / 2.0, y + shh / 2.0);
+                    let (rx, ry) = (sw / 2.0, shh / 2.0);
+                    let mut hits = 0u32;
+                    for sy in 0..4 { for sx in 0..4 {
+                        let dx = (pxx as f64 + (sx as f64 + 0.5) / 4.0 - cx) / rx;
+                        let dy = (py as f64 + (sy as f64 + 0.5) / 4.0 - cy) / ry;
+                        if dx * dx + dy * dy <= 1.0 { hits += 1; }
+                    } }
+                    hits as f64 / 16.0
+                } else { 1.0 };
+                if cov <= 0.0 { continue; }
+                let cov_byte = (cov * 255.0).round() as u8;
+                let i = ((py * w as i64 + pxx) * 4) as usize;
+                // source-over at coverage: the src premul scales by the
+                // coverage byte (div255), then the measured srcover
+                let s: [u8; 4] = [crate::sk_d_pub(src_pm[0], cov_byte), crate::sk_d_pub(src_pm[1], cov_byte),
+                                  crate::sk_d_pub(src_pm[2], cov_byte), crate::sk_d_pub(src_pm[3], cov_byte)];
+                crate::sk_composite_pub(&mut store[i..i + 4], s);
+            }
+        }
+    }
+    // the encoder un-premultiplies the store
+    let mut out = vec![0u8; store.len()];
+    for (o, d) in out.chunks_exact_mut(4).zip(store.chunks_exact(4)) {
+        let a = d[3];
+        o[3] = a;
+        o[0] = crate::sk_uenc_pub(a, d[0]); o[1] = crate::sk_uenc_pub(a, d[1]); o[2] = crate::sk_uenc_pub(a, d[2]);
+    }
+    let abs = root.join(rel);
+    fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+    encode_png(&abs, w, h, &out);
 }
 
 /// rect: exact fillRect; ellipse: the pixel-square coverage of the ellipse

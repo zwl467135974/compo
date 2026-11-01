@@ -162,6 +162,38 @@ try {
   rustCli(['render', f4, '-o', join(f4, 'rs2.png')]);
   pass = compare('downscale 256->128 added', join(f4, 'ts2.png'), join(f4, 'rs2.png'), false) && pass;
 
+  // fixture 5 — the affine draw: rotation, flips, a rotated+masked layer,
+  // subpixel placement (the quad edges carry Skia's analytic AA coverage)
+  const f5 = join(T, 'affine');
+  mkdirSync(join(f5, 'images'), { recursive: true });
+  writeFileSync(join(f5, 'images', 'photo.png'), makePhoto(120, 90));
+  {
+    const mk = createCanvas(120, 90); const mx = mk.getContext('2d');
+    const g = mx.createLinearGradient(0, 0, 120, 0);
+    g.addColorStop(0, '#fff'); g.addColorStop(1, '#222');
+    mx.fillStyle = g; mx.fillRect(0, 0, 120, 90);
+    writeFileSync(join(f5, 'images', 'mask.png'), mk.toBuffer('image/png'));
+  }
+  const affineCases = [
+    ['rotate 37°', { x: 40, y: 30, rotation: 37 }],
+    ['rotate 90°', { x: 60, y: 20, rotation: 90 }],
+    ['flipX', { x: 20, y: 20, flipX: true }],
+    ['rotate -23° + flipY + scale', { x: 30, y: 40, width: 180, height: 120, rotation: -23, flipY: true }],
+    ['rotate 15° + mask + opacity', { x: 50, y: 30, rotation: 15, width: 150, height: 100 }, { mask: true, opacity: 0.7 }],
+    ['subpixel rotate 0.5°', { x: 40.5, y: 30.25, rotation: 0.5 }],
+  ];
+  for (const [name, transform, extra] of affineCases) {
+    const layer = { id: 'p', kind: 'image', imageFile: 'images/photo.png', transform };
+    if (extra?.mask) layer.mask = { enabled: true, file: 'images/mask.png' };
+    if (extra?.opacity !== undefined) layer.opacity = extra.opacity;
+    writeFileSync(join(f5, 'manifest.json'), JSON.stringify({
+      format: 'compo-project', version: 3, canvas: { width: 320, height: 240 }, layers: [layer],
+    }) + '\n');
+    tsCli(['render', f5, '-o', join(f5, 'ts.png')]);
+    rustCli(['render', f5, '-o', join(f5, 'rs.png')]);
+    pass = compare('affine: ' + name, join(f5, 'ts.png'), join(f5, 'rs.png'), false) && pass;
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

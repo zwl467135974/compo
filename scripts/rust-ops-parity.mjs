@@ -93,6 +93,12 @@ const BATCH = [
   { op: 'heal', id: 'top', region: { x: 100, y: 100, w: 60, h: 45 }, mode: 'content-aware', seed: 7 },
   { op: 'heal', id: 'top', region: { x: 220, y: 180, w: 50, h: 40 }, mode: 'proximity', seed: 11 },
   { op: 'applyLensProfile', id: 'bg', model: 'Canon EF-M 18-55mm f/3.5-5.6 IS STM', focal: 35 },
+  { op: 'importImage', as: 'synth', fill: { width: 120, height: 80, background: '#33669980', shapes: [
+      { shape: 'rect', x: 10, y: 10, width: 60, height: 40, color: '#ffcc00' },
+      { shape: 'rect', x: 50, y: 30, width: 50, height: 40, color: '#ff336699' }] } },
+  { op: 'replaceImage', id: 'top', fill: { width: 400, height: 300, shapes: [
+      { shape: 'rect', x: 0, y: 0, width: 400, height: 150, color: '#204060' },
+      { shape: 'rect', x: 100, y: 100, width: 200, height: 150, color: '#e0c0a0c0' }] } },
 ];
 
 const withSrc = (batch, dir) => JSON.parse(JSON.stringify(batch).replaceAll('SRC/', dir.replaceAll('\\', '/') + '/'));

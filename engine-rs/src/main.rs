@@ -69,6 +69,10 @@ struct Transform {
     height: Option<f64>,
     #[serde(default)]
     rotation: f64,
+    #[serde(rename = "flipX", default)]
+    flip_x: bool,
+    #[serde(rename = "flipY", default)]
+    flip_y: bool,
 }
 
 /// The three pointwise tone kernels the parity corpora need (levels /
@@ -352,6 +356,63 @@ fn main() {
                 }
                 // transform: translation only. Skia resamples on any size or
                 // rotation change — that filter-alignment is its own increment.
+                // rotation / flips: the general affine draw (the TS draws the
+                // layer and its mask through the same CTM)
+                if let Some(t) = &layer.transform {
+                    if t.rotation != 0.0 || t.flip_x || t.flip_y {
+                        let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
+                        let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
+                        let src = decode_png(&bytes, rel);
+                        let Some((rx0, ry0, rw, rh, mut surf)) = affine_surface(&src, t, w, h) else { continue; };
+                        if let Some(mk) = layer.mask.as_ref() {
+                            if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
+                                if mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) || mk.get("maskPlacement").is_some() {
+                                    fail(&format!("layer {}: unlinked mask placement — transform path", layer.id));
+                                }
+                                let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
+                                let mbytes = fs::read(safe_join(&dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+                                let msrc = decode_png(&mbytes, mf);
+                                if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, w, h) {
+                                    // the mask surface shares the rect (same transform, same clamp)
+                                    for y in 0..rh {
+                                        for x in 0..rw {
+                                            let (gx, gy) = (rx0 + x as i64 - mx0, ry0 + y as i64 - my0);
+                                            let l = if gx >= 0 && gy >= 0 && (gx as usize) < mw && (gy as usize) < mh {
+                                                let mi = ((gy as usize) * mw + gx as usize) * 4;
+                                                let ma = mstore[mi + 3];
+                                                let (r, g2, b2) = (sk_u(ma, mstore[mi]) as f64, sk_u(ma, mstore[mi + 1]) as f64, sk_u(ma, mstore[mi + 2]) as f64);
+                                                ties_even_u8_f64(0.2126 * r + 0.7152 * g2 + 0.0722 * b2)
+                                            } else { 0 };
+                                            let si = (y * rw + x) * 4;
+                                            let a = surf[si + 3];
+                                            if l == 255 || a == 0 { continue; }
+                                            let c = [sk_u(a, surf[si]), sk_u(a, surf[si + 1]), sk_u(a, surf[si + 2])];
+                                            let a2 = ties_even_u8_f64(a as f64 * (l as f64) / 255.0);
+                                            surf[si] = sk_p(c[0], a2); surf[si + 1] = sk_p(c[1], a2); surf[si + 2] = sk_p(c[2], a2);
+                                            surf[si + 3] = a2;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let op = layer.opacity;
+                        let blend: Option<Blend> = match layer.blend_mode.as_deref() {
+                            None | Some("normal") | Some("source-over") => None,
+                            Some("screen") => Some(Blend::Screen),
+                            Some(other) => fail(&format!("layer {}: blend mode {other:?} — non-separable/remaining modes land in R4", other)),
+                        };
+                        let k = paint_byte(op);
+                        for y in 0..rh {
+                            for x in 0..rw {
+                                let si = (y * rw + x) * 4;
+                                if surf[si + 3] == 0 { continue; }
+                                let di = (((ry0 + y as i64) * w as i64 + rx0 + x as i64) * 4) as usize;
+                                sk_composite(&mut acc[di..di + 4], [surf[si], surf[si + 1], surf[si + 2], surf[si + 3]], k, blend);
+                            }
+                        }
+                        continue;
+                    }
+                }
                 let (dx, dy) = match &layer.transform {
                     None => (0i64, 0i64),
                     Some(t) => {
@@ -666,6 +727,165 @@ fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
     Rgba { w: dw as u32, h: dh as u32, px: out }
 }
 
+/// A layer (or its mask) drawn through a general affine — rotation and/or
+/// flips: the canvas CTM composed in f32 the way the canvas composes it
+/// (translate(-rect) · translate(centre) · rotate · scale(flips) ·
+/// [drawImage: translate(-w/2,-h/2) · scale(w/sw, h/sh)]), inverted per
+/// SkMatrix::invert, every device pixel centre mapped back through it and
+/// bicubic-sampled; the image quad's partial edge pixels carry the exact
+/// polygon coverage (Skia's analytic AA on straight edges), applied in f32
+/// before the store like the pipeline's coverage stage. Returns the
+/// surface rect (canvas coords) and its premul STORE.
+fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i64, usize, usize, Vec<u8>)> {
+    let (sw, sh) = (src.w as f64, src.h as f64);
+    let w = t.width.unwrap_or(sw);
+    let h = t.height.unwrap_or(sh);
+    let (cx, cy) = (t.x + w / 2.0, t.y + h / 2.0);
+    let rad = t.rotation * std::f64::consts::PI / 180.0;
+    let (cs, sn) = (rad.cos(), rad.sin());
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (px, py) in [(t.x, t.y), (t.x + w, t.y), (t.x, t.y + h), (t.x + w, t.y + h)] {
+        let (dx, dy) = (px - cx, py - cy);
+        let rx = cx + dx * cs - dy * sn;
+        let ry = cy + dx * sn + dy * cs;
+        x0 = x0.min(rx); y0 = y0.min(ry); x1 = x1.max(rx); y1 = y1.max(ry);
+    }
+    let rx0 = x0.floor().max(0.0) as i64;
+    let ry0 = y0.floor().max(0.0) as i64;
+    let rx1 = (x1.ceil()).min(cw as f64) as i64;
+    let ry1 = (y1.ceil()).min(ch as f64) as i64;
+    if rx1 <= rx0 || ry1 <= ry0 { return None; }
+    let (rw, rh) = ((rx1 - rx0) as usize, (ry1 - ry0) as usize);
+
+    // the CTM: [a b c d e f] with x' = a·x + c·y + e, y' = b·x + d·y + f
+    fn translate(m: &mut [f32; 6], tx: f32, ty: f32) { m[4] = m[0] * tx + m[2] * ty + m[4]; m[5] = m[1] * tx + m[3] * ty + m[5]; }
+    fn rotate(m: &mut [f32; 6], cs: f32, sn: f32) {
+        let (a, b, c, d) = (m[0], m[1], m[2], m[3]);
+        m[0] = a * cs + c * sn; m[1] = b * cs + d * sn;
+        m[2] = -a * sn + c * cs; m[3] = -b * sn + d * cs;
+    }
+    fn scale(m: &mut [f32; 6], sx: f32, sy: f32) { m[0] *= sx; m[1] *= sx; m[2] *= sy; m[3] *= sy; }
+    // SkMatrix::setRotate snaps near-zero sin/cos to exact zero
+    fn snap(v: f32) -> f32 { if v.abs() <= 1.0 / 4096.0 { 0.0 } else { v } }
+    let mut m = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0];
+    translate(&mut m, -(rx0 as f32), -(ry0 as f32));
+    translate(&mut m, cx as f32, cy as f32);
+    if t.rotation != 0.0 {
+        let r32 = rad as f32;
+        rotate(&mut m, snap(r32.cos()), snap(r32.sin()));
+    }
+    scale(&mut m, if t.flip_x { -1.0 } else { 1.0 }, if t.flip_y { -1.0 } else { 1.0 });
+    translate(&mut m, -(w as f32) / 2.0, -(h as f32) / 2.0);
+    scale(&mut m, w as f32 / sw as f32, h as f32 / sh as f32);
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det == 0.0 || !det.is_finite() { return None; }
+    let idet = 1.0f32 / det;
+    let inv = [m[3] * idet, -m[1] * idet, -m[2] * idet, m[0] * idet,
+               (m[2] * m[5] - m[3] * m[4]) * idet, (m[1] * m[4] - m[0] * m[5]) * idet];
+    // the image quad in surface space (f64 geometry for the coverage clip)
+    let quad: Vec<(f64, f64)> = [(0.0, 0.0), (sw, 0.0), (sw, sh), (0.0, sh)].iter().map(|&(x, y)| {
+        (m[0] as f64 * x + m[2] as f64 * y + m[4] as f64, m[1] as f64 * x + m[3] as f64 * y + m[5] as f64)
+    }).collect();
+    // Sutherland–Hodgman: pixel square ∩ convex quad → area
+    let coverage = |px: f64, py: f64| -> f64 {
+        let mut poly: Vec<(f64, f64)> = vec![(px, py), (px + 1.0, py), (px + 1.0, py + 1.0), (px, py + 1.0)];
+        for i in 0..4 {
+            let (ax, ay) = quad[i];
+            let (bx, by) = quad[(i + 1) % 4];
+            // orientation of the quad: keep the side the next corner lies on
+            let (ox, oy) = quad[(i + 2) % 4];
+            let side = |x: f64, y: f64| (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+            let inside_sign = side(ox, oy) >= 0.0;
+            let mut out: Vec<(f64, f64)> = Vec::with_capacity(8);
+            for j in 0..poly.len() {
+                let (sx, sy) = poly[j];
+                let (ex, ey) = poly[(j + 1) % poly.len()];
+                let si = (side(sx, sy) >= 0.0) == inside_sign;
+                let ei = (side(ex, ey) >= 0.0) == inside_sign;
+                if ei {
+                    if !si {
+                        let (ts, te) = (side(sx, sy), side(ex, ey));
+                        let tt = ts / (ts - te);
+                        out.push((sx + (ex - sx) * tt, sy + (ey - sy) * tt));
+                    }
+                    out.push((ex, ey));
+                } else if si {
+                    let (ts, te) = (side(sx, sy), side(ex, ey));
+                    let tt = ts / (ts - te);
+                    out.push((sx + (ex - sx) * tt, sy + (ey - sy) * tt));
+                }
+            }
+            poly = out;
+            if poly.is_empty() { return 0.0; }
+        }
+        let mut area = 0.0;
+        for j in 0..poly.len() {
+            let (ax, ay) = poly[j];
+            let (bx, by) = poly[(j + 1) % poly.len()];
+            area += ax * by - bx * ay;
+        }
+        (area / 2.0).abs().clamp(0.0, 1.0)
+    };
+    // the bicubic sampler (same stages as resample_high, per-pixel weights)
+    let (swi, shi) = (src.w as usize, src.h as usize);
+    let (b, c) = (1.0f32 / 3.0, 1.0f32 / 3.0);
+    let rows: [[f32; 4]; 4] = [
+        [(1.0f32 / 6.0) * b, -(3.0f32 / 6.0) * b - c, (3.0f32 / 6.0) * b + 2.0 * c, -(1.0f32 / 6.0) * b - c],
+        [1.0 - (2.0f32 / 6.0) * b, 0.0, -3.0 + (12.0f32 / 6.0) * b + c, 2.0 - (9.0f32 / 6.0) * b - c],
+        [(1.0f32 / 6.0) * b, (3.0f32 / 6.0) * b + c, 3.0 - (15.0f32 / 6.0) * b - 2.0 * c, -2.0 + (9.0f32 / 6.0) * b + c],
+        [0.0, 0.0, -c, (1.0f32 / 6.0) * b + c],
+    ];
+    let inv255 = 1.0f32 / 255.0;
+    let tex: Vec<[f32; 4]> = src.px.chunks_exact(4).map(|p| {
+        let a = p[3];
+        [sk_p(p[0], a) as f32 * inv255, sk_p(p[1], a) as f32 * inv255, sk_p(p[2], a) as f32 * inv255, a as f32 * inv255]
+    }).collect();
+    #[inline] fn wts(t: f32, row: &[f32; 4]) -> f32 { t.mul_add(t.mul_add(t.mul_add(row[3], row[2]), row[1]), row[0]) }
+    #[inline] fn fract(v: f32) -> f32 { v - v.floor() }
+    let tap = |coord: f32, k: f32, n: usize| -> usize { ((coord + k * 0.5).floor().max(0.0) as usize).min(n - 1) };
+    let mut out = vec![0u8; rw * rh * 4];
+    // flips without scale/rotation keep smoothing OFF in the TS (nearest
+    // copy); any resampling turns 'high' on
+    let nearest = t.rotation == 0.0 && w == sw && h == sh;
+    for dy in 0..rh {
+        for dx in 0..rw {
+            let cov = coverage(dx as f64, dy as f64);
+            if cov <= 0.0 { continue; }
+            let cov_byte = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+            let (xx, yy) = (dx as f32 + 0.5, dy as f32 + 0.5);
+            let r = xx.mul_add(inv[0], yy.mul_add(inv[2], inv[4]));
+            let g = yy.mul_add(inv[3], xx.mul_add(inv[1], inv[5]));
+            let covf = cov_byte as f32 * inv255; // the pipeline's coverage stage: from_byte
+            let o = (dy * rw + dx) * 4;
+            let mut acc = [0.0f32; 4];
+            if nearest {
+                let tx = (r.floor().max(0.0) as usize).min(swi - 1);
+                let ty = (g.floor().max(0.0) as usize).min(shi - 1);
+                acc = tex[ty * swi + tx];
+            } else {
+                let (fx, fy) = (fract(r + 0.5), fract(g + 0.5));
+                let wx = [wts(fx, &rows[0]), wts(fx, &rows[1]), wts(fx, &rows[2]), wts(fx, &rows[3])];
+                let wy = [wts(fy, &rows[0]), wts(fy, &rows[1]), wts(fy, &rows[2]), wts(fy, &rows[3])];
+                let xs = [tap(r, -3.0, swi), tap(r, -1.0, swi), tap(r, 1.0, swi), tap(r, 3.0, swi)];
+                let ys = [tap(g, -3.0, shi), tap(g, -1.0, shi), tap(g, 1.0, shi), tap(g, 3.0, shi)];
+                for j in 0..4 {
+                    for i in 0..4 {
+                        let wgt = wx[i] * wy[j];
+                        let tx = &tex[ys[j] * swi + xs[i]];
+                        for ch in 0..4 { acc[ch] = wgt.mul_add(tx[ch], acc[ch]); }
+                    }
+                }
+            }
+            let a = acc[3].clamp(0.0, 1.0);
+            for ch in 0..4 {
+                let v = if ch < 3 { acc[ch].clamp(0.0, a) } else { a };
+                out[o + ch] = store255_rne(v * covf);
+            }
+        }
+    }
+    Some((rx0, ry0, rw, rh, out))
+}
+
 /// The raster pipeline's u8 store: v·255 in f32, then cvtps2dq —
 /// nearest integer, ties to even.
 #[inline]
@@ -866,6 +1086,13 @@ static SKIA_DIV: &[u8] = include_bytes!("../tables/skia-div.bin");
 /// the paint alpha byte: Skia converts the f64 globalAlpha at F32 precision
 /// (0.9f32·255 = 229.4999 → 229 where f64 gives 230)
 #[inline] fn paint_byte(opacity: f64) -> u8 { ((opacity as f32) * 255.0).round() as u8 }
+
+// the same stages for the op surface (apply.rs synthesizes canvases too)
+pub fn sk_p_pub(c: u8, a: u8) -> u8 { sk_p(c, a) }
+pub fn sk_d_pub(x: u8, y: u8) -> u8 { sk_d(x, y) }
+pub fn sk_uenc_pub(a: u8, pm: u8) -> u8 { sk_uenc(a, pm) }
+/// source-over of a premul src at paint alpha 1 (normal blend)
+pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, None) }
 
 /// One layer surface pixel (premul store) composited into the accumulator.
 #[inline]
