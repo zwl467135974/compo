@@ -767,6 +767,55 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
             crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
         }
+        "liquify" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("liquify: needs an image layer"); }
+            let llocked = {
+                let layers = layers_mut(m);
+                layers[find_idx(layers, &id)].get("locked").and_then(|v| v.as_bool()).unwrap_or(false)
+            };
+            if llocked { fail("liquify: layer is locked"); }
+            let strokes = op.get("strokes").and_then(|v| v.as_array()).cloned()
+                .unwrap_or_else(|| fail("liquify: needs at least one stroke"));
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let mut img = crate::decode_png(&bytes, &limage);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
+            let (w, h) = (img.w as usize, img.h as usize);
+            let cell = op.get("cell").and_then(|v| v.as_f64()).unwrap_or_else(|| crate::liquify::auto_cell(w, h));
+            let mut field = crate::liquify::LiquifyField::new(0.0, 0.0, w, h, cell);
+            for st in &strokes {
+                let tool = st.get("tool").and_then(|v| v.as_str())
+                    .unwrap_or_else(|| fail("liquify: every stroke needs a tool")).to_string();
+                let size = st.get("size").and_then(|v| v.as_f64())
+                    .unwrap_or_else(|| fail("liquify: stroke size must be > 0"));
+                if !(size.is_finite() && size > 0.0) { fail("liquify: stroke size must be > 0"); }
+                let pressure = st.get("pressure").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let pts = st.get("points").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                let points: Vec<(f64, f64, f64)> = pts.iter().map(|p| {
+                    let arr = p.as_array().cloned().unwrap_or_default();
+                    let g = |k: usize| arr.get(k).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+                    (g(0), g(1), if arr.len() >= 3 { g(2) } else { 1.0 })
+                }).collect();
+                field.apply_stroke(&crate::ops2::LiquifyStrokeData {
+                    tool, size, pressure,
+                    rate: st.get("rate").and_then(|v| v.as_f64()),
+                    density: st.get("density").and_then(|v| v.as_f64()),
+                    amount: st.get("amount").and_then(|v| v.as_f64()),
+                    points,
+                });
+            }
+            if let Some(out) = crate::liquify::apply_liquify_to_rgba(&img.px, w, h, &field) {
+                img.px = out;
+            }
+            crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
+            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+        }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
             if op.get("fill").is_some() {

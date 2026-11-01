@@ -300,6 +300,7 @@ mod stroke;
 mod ops2;
 mod patchfill;
 mod heal;
+mod liquify;
 use apply::apply_command;
 
 fn main() {

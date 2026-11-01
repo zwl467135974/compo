@@ -624,6 +624,17 @@ pub fn trace_mask_to_subpaths(mask: &[u8], w: usize, h: usize, threshold: u8, to
 
 // ---- the lens profile (lensfun.ts, verbatim; the DB embeds as JSON) --------
 
+/// One liquify stroke in replayable form (liquify.ts LiquifyStroke).
+pub struct LiquifyStrokeData {
+    pub tool: String,
+    pub size: f64,
+    pub pressure: f64,
+    pub rate: Option<f64>,
+    pub density: Option<f64>,
+    pub amount: Option<f64>,
+    pub points: Vec<(f64, f64, f64)>, // x, y, per-point pressure (default 1)
+}
+
 const LENS_DB_JSON: &str = include_str!("../lens-data.json");
 
 pub fn find_lens(query: &str, maker: Option<&str>) -> Vec<serde_json::Value> {
