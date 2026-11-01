@@ -325,11 +325,11 @@ fn main() {
     let (w, h) = (m.canvas.width, m.canvas.height);
 
     // The flatten walk, bottom-up (manifest order = bottom first, PS panel
-    // shows the reverse). v0 honours plain image layers (translate-only
-    // transforms + linked canvas-size masks) and the three pointwise
-    // adjustments the parity corpora use; anything else refuses LOUDLY —
-    // mis-rendering silently would poison the parity gate.
-    let mut acc = vec![0.0f32; (w as usize) * (h as usize) * 4];
+    // shows the reverse). The accumulator IS the Skia premul store; every
+    // step is a measured u8 stage (see the SKIA_P/U/... tables). Anything
+    // outside the ported surface refuses LOUDLY — mis-rendering silently
+    // would poison the parity gate.
+    let mut acc = vec![0u8; (w as usize) * (h as usize) * 4];
     for layer in &m.layers {
         if layer.visible == Some(false) {
             continue;
@@ -365,20 +365,43 @@ fn main() {
                     let dh = t.height.unwrap_or(img.h as f64);
                     if dw != img.w as f64 || dh != img.h as f64 {
                         img = resample_high(&img, dw.round() as u32, dh.round() as u32);
+                    } else {
+                        // identity size: the surface store is P(c,a) per channel
+                        for p in img.px.chunks_exact_mut(4) {
+                            let a = p[3];
+                            p[0] = sk_p(p[0], a); p[1] = sk_p(p[1], a); p[2] = sk_p(p[2], a);
+                        }
+                    }
+                } else {
+                    for p in img.px.chunks_exact_mut(4) {
+                        let a = p[3];
+                        p[0] = sk_p(p[0], a); p[1] = sk_p(p[1], a); p[2] = sk_p(p[2], a);
                     }
                 }
-                let img = &img;
                 let op = layer.opacity;
                 if !(0.0..=1.0).contains(&op) {
                     fail(&format!("layer {}: opacity {op} out of range", layer.id));
                 }
                 let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, img.w, img.h, &layer.id);
+                if let Some(m) = &mask_luma {
+                    // multiplyAlpha: getImageData (U) → a×=luma/255 (ties-even)
+                    // → putImageData (P) — straight-space, alpha only
+                    for (s, l) in img.px.chunks_exact_mut(4).zip(m.iter()) {
+                        let a = s[3];
+                        if *l == 255 || a == 0 { continue; }
+                        let c = [sk_u(a, s[0]), sk_u(a, s[1]), sk_u(a, s[2])];
+                        let a2 = ties_even_u8_f64(a as f64 * (*l as f64) / 255.0);
+                        s[0] = sk_p(c[0], a2); s[1] = sk_p(c[1], a2); s[2] = sk_p(c[2], a2);
+                        s[3] = a2;
+                    }
+                }
+                let img = &img;
                 let blend: Option<Blend> = match layer.blend_mode.as_deref() {
                     None | Some("normal") | Some("source-over") => None,
                     Some("screen") => Some(Blend::Screen),
                     Some(other) => fail(&format!("layer {}: blend mode {other:?} — non-separable/remaining modes land in R4", other)),
                 };
-                let paint_alpha = (op * 255.0).round() as u32;
+                let k = paint_byte(op);
                 for py in 0..h as i64 {
                     let sy = py - dy;
                     if sy < 0 || sy >= img.h as i64 { continue; }
@@ -387,54 +410,28 @@ fn main() {
                         if sx < 0 || sx >= img.w as i64 { continue; }
                         let si = ((sy * img.w as i64 + sx) * 4) as usize;
                         let di = ((py * w as i64 + px) * 4) as usize;
-                        // the mask plane lives in the LAYER raster frame
-                        let mp = (sy * img.w as i64 + sx) as usize;
-                        // multiplyAlpha runs in u8 (ties-even) inside the TS
-                        // flatten; opacity modulates as the paint alpha
-                        let a_masked: u32 = match &mask_luma {
-                            None => img.px[si + 3] as u32,
-                            Some(m) => ties_even_u8(img.px[si + 3] as f32 * m[mp] as f32 / 255.0) as u32,
-                        };
-                        match blend {
-                            None => over_pm(
-                                &mut acc[di..di + 4],
-                                [img.px[si] as u32, img.px[si + 1] as u32, img.px[si + 2] as u32],
-                                a_masked,
-                                op as f32,
-                            ),
-                            Some(mode) => blend_over_pm(
-                                &mut acc[di..di + 4],
-                                [img.px[si] as u32, img.px[si + 1] as u32, img.px[si + 2] as u32],
-                                a_masked,
-                                op as f64,
-                                mode,
-                            ),
-                        }
+                        if img.px[si + 3] == 0 { continue; }
+                        sk_composite(
+                            &mut acc[di..di + 4],
+                            [img.px[si], img.px[si + 1], img.px[si + 2], img.px[si + 3]],
+                            k,
+                            blend,
+                        );
                     }
                 }
             }
             "adjustment" => {
                 let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
                 let lut = build_lut(adj).unwrap_or_else(|| fail(&format!("layer {}: adjustment kind {:?} — not ported yet", layer.id, adj.get("type").and_then(|v| v.as_str()).unwrap_or("?"))));
-                // applyAdjustmentLayer: snapshot the composite, apply the LUT
-                // full-strength, then mix orig↔adjusted by
-                // opacity × maskLuma (colour mix only, alpha untouched)
+                // applyAdjustmentLayer: snapshot = getImageData (U), LUT at
+                // full strength, mix orig↔adjusted by opacity × maskLuma
+                // (colour only), putImageData (P) — alpha untouched
                 let n = (w * h) as usize;
                 let mut snap = vec![0u8; n * 4];
                 for (d, s) in snap.chunks_exact_mut(4).zip(acc.chunks_exact(4)) {
-                    d[0] = round255(s[0]); d[1] = round255(s[1]); d[2] = round255(s[2]); d[3] = round255(s[3]);
-                }
-                // getImageData reads the PREMULTIPLIED store: premul -> unpm
-                // (two roundings on semi pixels — the straight acc skipped
-                // them and drifted 1-2/255 under every later op)
-                for d in snap.chunks_exact_mut(4) {
-                    let a = d[3] as u32;
-                    if a > 0 {
-                        for c in 0..3 {
-                            let pm = muldiv255round(d[c] as u32, a);
-                            d[c] = ((pm * 255 + a / 2) / a) as u8;
-                        }
-                    } else { d[0] = 0; d[1] = 0; d[2] = 0; }
+                    let a = s[3];
+                    d[3] = a;
+                    d[0] = sk_u(a, s[0]); d[1] = sk_u(a, s[1]); d[2] = sk_u(a, s[2]);
                 }
                 let orig = snap.clone();
                 for px in snap.chunks_exact_mut(4) {
@@ -448,37 +445,29 @@ fn main() {
                         * mask_luma.as_ref().map(|m| m[p] as f64 / 255.0).unwrap_or(1.0);
                     if s >= 1.0 { continue; }
                     for c in 0..3 {
-                        let o = orig[p * 4 + c] as f32;
-                        let a = snap[p * 4 + c] as f32;
-                        snap[p * 4 + c] = ties_even_u8_f64(o as f64 + (a as f64 - o as f64) * s as f64);
+                        let o = orig[p * 4 + c] as f64;
+                        let a2 = snap[p * 4 + c] as f64;
+                        snap[p * 4 + c] = ties_even_u8_f64(o + (a2 - o) * s);
                     }
                 }
                 for (d, s) in acc.chunks_exact_mut(4).zip(snap.chunks_exact(4)) {
-                    d[0] = s[0] as f32 / 255.0;
-                    d[1] = s[1] as f32 / 255.0;
-                    d[2] = s[2] as f32 / 255.0;
-                    d[3] = s[3] as f32 / 255.0;
+                    let a = s[3];
+                    d[3] = a;
+                    d[0] = sk_p(s[0], a); d[1] = sk_p(s[1], a); d[2] = sk_p(s[2], a);
                 }
             }
             other => fail(&format!("layer {}: kind {other:?} — not ported yet", layer.id)),
         }
     }
 
-    // straight-alpha encode — the canvas PM store premultiplies on write
-    // and the PNG encode un-premultiplies: the roundtrip darkens low-alpha
-    // RGB (Skia's own loss), zero at alpha 0
+    // the PNG encoder un-premultiplies the store: U_enc
     let mut out_px = vec![0u8; acc.len()];
     for (o, d) in out_px.chunks_exact_mut(4).zip(acc.chunks_exact(4)) {
-        let a = round255(d[3]) as u32;
-        o[3] = a as u8;
-        if a == 0 {
-            o[0] = 0; o[1] = 0; o[2] = 0;
-        } else {
-            for c in 0..3 {
-                let pm = muldiv255round(round255(d[c]) as u32, a);
-                o[c] = ((pm * 255 + a / 2) / a) as u8;
-            }
-        }
+        let a = d[3];
+        o[3] = a;
+        o[0] = sk_uenc(a, d[0]);
+        o[1] = sk_uenc(a, d[1]);
+        o[2] = sk_uenc(a, d[2]);
     }
     encode_png(&out, w, h, &out_px);
     println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
@@ -488,7 +477,87 @@ fn main() {
 /// Skia 'high' quality = Mitchell cubic (B=C=1/3) in PREMULTIPLIED space;
 /// the result un-premultiplies to the straight raster the composite chain
 /// consumes (the layer canvas store semantics).
+/// Skia's bicubic sampler, for a scale-at-origin draw (drawImage(img, 0, 0,
+/// dw, dh) — the layer flatten translates in integer pixels around it).
+/// Every piece below was pinned by brute force against the real canvas
+/// (scripts/.bicubic-brute.mjs, the banded 256→128 draw — knife-edge ties
+/// that random content never produces):
+///   coords   r = mad(x + 0.5, 1/(dw/sw), 0)     (SkMatrix::invert of RectToRect)
+///   t        = fract(r + 0.5)
+///   weights  CubicResamplerMatrix(B=C=1/3) rows, Horner with fma:
+///              w = mad(t, mad(t, mad(t, D, C), B), A)
+///   taps     floor(r + k·0.5), k ∈ {−3,−1,+1,+3}, clamped to the image
+///   texels   the premul store (P) × 1/255 in f32
+///   accum    dr = fma(wx·wy, texel, dr) over 16 taps, y outer, x inner
+///   gamut    alpha→[0,1], colour→[0,alpha] (the negative lobes overshoot)
+///   store    v·255 rounded to the nearest integer, ties to EVEN — the
+///            cvtps2dq conversion, same as the getImageData store; the
+///            "+0.5 then truncate" form is wrong at every exact .5 (4330
+///            channels on the banded fixture, all ties, all one direction)
+/// Output: the premul STORE of the resampled surface.
 fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
+    let (sw, sh) = (img.w as usize, img.h as usize);
+    let (dw, dh) = (dw as usize, dh as usize);
+    let (b, c) = (1.0f32 / 3.0, 1.0f32 / 3.0);
+    let rows: [[f32; 4]; 4] = [
+        [(1.0f32 / 6.0) * b, -(3.0f32 / 6.0) * b - c, (3.0f32 / 6.0) * b + 2.0 * c, -(1.0f32 / 6.0) * b - c],
+        [1.0 - (2.0f32 / 6.0) * b, 0.0, -3.0 + (12.0f32 / 6.0) * b + c, 2.0 - (9.0f32 / 6.0) * b - c],
+        [(1.0f32 / 6.0) * b, (3.0f32 / 6.0) * b + c, 3.0 - (15.0f32 / 6.0) * b - 2.0 * c, -2.0 + (9.0f32 / 6.0) * b + c],
+        [0.0, 0.0, -c, (1.0f32 / 6.0) * b + c],
+    ];
+    let inv255 = 1.0f32 / 255.0;
+    let tex: Vec<[f32; 4]> = img.px.chunks_exact(4).map(|p| {
+        let a = p[3];
+        [sk_p(p[0], a) as f32 * inv255, sk_p(p[1], a) as f32 * inv255, sk_p(p[2], a) as f32 * inv255, a as f32 * inv255]
+    }).collect();
+    let inv_x = 1.0f32 / (dw as f32 / sw as f32);
+    let inv_y = 1.0f32 / (dh as f32 / sh as f32);
+    #[inline] fn wts(t: f32, row: &[f32; 4]) -> f32 { t.mul_add(t.mul_add(t.mul_add(row[3], row[2]), row[1]), row[0]) }
+    #[inline] fn fract(v: f32) -> f32 { v - v.floor() }
+    let tap = |coord: f32, k: f32, n: usize| -> usize { ((coord + k * 0.5).floor().max(0.0) as usize).min(n - 1) };
+    let mut out = vec![0u8; dw * dh * 4];
+    for dy in 0..dh {
+        let g = (dy as f32 + 0.5).mul_add(inv_y, 0.0);
+        let fy = fract(g + 0.5);
+        let wy = [wts(fy, &rows[0]), wts(fy, &rows[1]), wts(fy, &rows[2]), wts(fy, &rows[3])];
+        let ys = [tap(g, -3.0, sh), tap(g, -1.0, sh), tap(g, 1.0, sh), tap(g, 3.0, sh)];
+        for dx in 0..dw {
+            let r = (dx as f32 + 0.5).mul_add(inv_x, 0.0);
+            let fx = fract(r + 0.5);
+            let wx = [wts(fx, &rows[0]), wts(fx, &rows[1]), wts(fx, &rows[2]), wts(fx, &rows[3])];
+            let xs = [tap(r, -3.0, sw), tap(r, -1.0, sw), tap(r, 1.0, sw), tap(r, 3.0, sw)];
+            let mut acc = [0.0f32; 4];
+            for j in 0..4 {
+                for i in 0..4 {
+                    let w = wx[i] * wy[j];
+                    let t = &tex[ys[j] * sw + xs[i]];
+                    for ch in 0..4 { acc[ch] = w.mul_add(t[ch], acc[ch]); }
+                }
+            }
+            let o = (dy * dw + dx) * 4;
+            let a = acc[3].clamp(0.0, 1.0);
+            for ch in 0..4 {
+                let v = if ch < 3 { acc[ch].clamp(0.0, a) } else { a };
+                out[o + ch] = store255_rne(v);
+            }
+        }
+    }
+    Rgba { w: dw as u32, h: dh as u32, px: out }
+}
+
+/// The raster pipeline's u8 store: v·255 in f32, then cvtps2dq —
+/// nearest integer, ties to even.
+#[inline]
+fn store255_rne(v: f32) -> u8 {
+    let x = v * 255.0;
+    let fl = x.floor();
+    let d = x - fl;
+    let r = if d > 0.5 { fl + 1.0 } else if d < 0.5 { fl } else if fl % 2.0 == 0.0 { fl } else { fl + 1.0 };
+    r.clamp(0.0, 255.0) as u8
+}
+
+#[allow(dead_code)]
+fn resample_high_legacy(img: &Rgba, dw: u32, dh: u32) -> Rgba {
     // Skia's SkCubicResampler::Mitchell runs the whole filter in F32 — the
     // weights, the products and the accumulator; f64 drifts 1-3/255 on the
     // downscale path (f32 keeps the upscale bit-exact too)
@@ -532,12 +601,11 @@ fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
                     for c in 0..4 { acc[c] += pm[(yy * sw + xx) * 4 + c] * wgt; }
                 }
             }
-            let a = acc[3].clamp(0.0, 255.0);
             let o = (dy * dw + dx) * 4;
-            for c in 0..3 {
-                out[o + c] = if a > 0.0 { ties_even_u8(acc[c] * 255.0 / a) } else { 0 };
+            // the raster pipeline stores half-up on the f32 accumulator
+            for c in 0..4 {
+                out[o + c] = (acc[c] + 0.5).min(255.0) as u8;
             }
-            out[o + 3] = ties_even_u8(a);
         }
     }
     Rgba { w: dw as u32, h: dh as u32, px: out }
@@ -600,14 +668,23 @@ fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id
     let mf = m.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
     let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
     let mut img = decode_png(&bytes, mf);
-    // linked masks sample through the layer transform: a canvas-size mask
-    // on a transformed layer resamples to the layer raster's own frame
-    // (drawImage 'high' = the same Mitchell path the pixels take)
+    // the mask canvas: drawImage (store = P, or the Mitchell store when a
+    // canvas-size mask on a transformed layer resamples to the layer frame),
+    // then getImageData (U) and the f64 luma, ties-even into the plane
     if img.w != w || img.h != h {
         img = resample_high(&img, w, h);
+    } else {
+        for p in img.px.chunks_exact_mut(4) {
+            let a = p[3];
+            p[0] = sk_p(p[0], a); p[1] = sk_p(p[1], a); p[2] = sk_p(p[2], a);
+        }
     }
     Some(img.px.chunks_exact(4)
-        .map(|p| ties_even_u8(0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32))
+        .map(|p| {
+            let a = p[3];
+            let (r, g, b) = (sk_u(a, p[0]) as f64, sk_u(a, p[1]) as f64, sk_u(a, p[2]) as f64);
+            ties_even_u8_f64(0.2126 * r + 0.7152 * g + 0.0722 * b)
+        })
         .collect())
 }
 
@@ -639,6 +716,53 @@ pub fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {
 // residual mismatches). Regenerate on any @napi-rs/canvas bump.
 pub static SKIA_READ: &[u8] = include_bytes!("../tables/skia-read.bin");
 pub static SKIA_WRITE: &[u8] = include_bytes!("../tables/skia-write.bin");
+
+// The compose path's stage functions, measured through canvas.data() (the
+// raw premultiplied store) — scripts/skia-compose-tables.mjs. The Rust
+// accumulator IS the Skia store (premul u8); every canvas operation
+// compose.ts performs maps to one of these:
+//   P(c,a)      drawImage / putImageData premultiply (identical, measured)
+//   U(a,pm)     getImageData un-premultiply
+//   U_enc(a,pm) the PNG encoder's un-premultiply
+//   M(k,pm)     globalAlpha modulation of a colour channel (k = paint byte)
+//   M_a(k,a)    the same for alpha
+//   D(x,y)      div255(x·y) — the srcover dst term and the screen cross term
+// source-over: c' = M(k,s_c) + D(255−M_a(k,s_a), d_c); a' likewise
+// screen:      c' = s'_c + d_c − D(s'_c, d_c)           (verified 0/4096)
+static SKIA_P: &[u8] = include_bytes!("../tables/skia-pdraw.bin");
+static SKIA_U: &[u8] = include_bytes!("../tables/skia-u.bin");
+static SKIA_UENC: &[u8] = include_bytes!("../tables/skia-uenc.bin");
+static SKIA_MOD: &[u8] = include_bytes!("../tables/skia-mod.bin");
+static SKIA_MODA: &[u8] = include_bytes!("../tables/skia-moda.bin");
+static SKIA_DIV: &[u8] = include_bytes!("../tables/skia-div.bin");
+#[inline] fn sk_p(c: u8, a: u8) -> u8 { SKIA_P[((a as usize) << 8) | c as usize] }
+#[inline] fn sk_u(a: u8, pm: u8) -> u8 { if a == 0 { 0 } else { SKIA_U[((a as usize) << 8) | (pm.min(a)) as usize] } }
+#[inline] fn sk_uenc(a: u8, pm: u8) -> u8 { if a == 0 { 0 } else { SKIA_UENC[((a as usize) << 8) | (pm.min(a)) as usize] } }
+#[inline] fn sk_m(k: u8, pm: u8) -> u8 { SKIA_MOD[((k as usize) << 8) | pm as usize] }
+#[inline] fn sk_ma(k: u8, a: u8) -> u8 { SKIA_MODA[((k as usize) << 8) | a as usize] }
+#[inline] fn sk_d(x: u8, y: u8) -> u8 { SKIA_DIV[((x as usize) << 8) | y as usize] }
+
+/// the paint alpha byte: Skia converts the f64 globalAlpha at F32 precision
+/// (0.9f32·255 = 229.4999 → 229 where f64 gives 230)
+#[inline] fn paint_byte(opacity: f64) -> u8 { ((opacity as f32) * 255.0).round() as u8 }
+
+/// One layer surface pixel (premul store) composited into the accumulator.
+#[inline]
+fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, blend: Option<Blend>) {
+    let sa = sk_ma(k, s[3]);
+    let sc = [sk_m(k, s[0]), sk_m(k, s[1]), sk_m(k, s[2])];
+    match blend {
+        None => {
+            let inv = 255 - sa;
+            for c in 0..3 { acc[c] = sc[c].wrapping_add(sk_d(inv, acc[c])); }
+            acc[3] = sa.wrapping_add(sk_d(inv, acc[3]));
+        }
+        Some(Blend::Screen) => {
+            for c in 0..3 { acc[c] = (sc[c] as u16 + acc[c] as u16 - sk_d(sc[c], acc[c]) as u16) as u8; }
+            acc[3] = (sa as u16 + acc[3] as u16 - sk_d(sa, acc[3]) as u16) as u8;
+        }
+    }
+}
 
 /// One canvas boundary pass over straight RGBA (RGB only; alpha rides).
 pub fn canvas_boundary(px: &mut [u8], table: &[u8]) {
