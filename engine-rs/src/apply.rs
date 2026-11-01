@@ -85,14 +85,26 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             }
             if lkind == "image" {
                 if let Some(src) = op.get("imageSource").and_then(|v| v.as_str()) {
-                    let rel = stage_external(root, &id, src);
-                    layer.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rel));
-                    // 16-bit PNG stages verbatim as a deep layer (v5) — the
-                    // deep float compositor is its own campaign increment
-                    let bytes = fs::read(src).unwrap_or_default();
-                    if bytes.len() > 24 && bytes[24] == 16 {
-                        let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-                        if ver < 5 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(5)); }
+                    let ext = src.rsplit('.').next().unwrap_or("").to_lowercase();
+                    if ext == "gif" {
+                        // GIF stages as per-frame PNGs + the v7 animation block
+                        let (rel, animation) = crate::gif::import_gif_frames(root, &id, src);
+                        layer.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rel));
+                        if let Some(anim) = animation {
+                            layer.as_object_mut().unwrap().insert("animation".into(), anim);
+                            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if ver < 7 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(7)); }
+                        }
+                    } else {
+                        let rel = stage_external(root, &id, src);
+                        layer.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rel));
+                        // 16-bit PNG stages verbatim as a deep layer (v5) — the
+                        // deep float compositor is its own campaign increment
+                        let bytes = fs::read(src).unwrap_or_default();
+                        if bytes.len() > 24 && bytes[24] == 16 {
+                            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if ver < 5 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(5)); }
+                        }
                     }
                 }
                 if layer.get("imageFile").is_none() {

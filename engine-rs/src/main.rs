@@ -300,6 +300,7 @@ enum Blend {
 }
 
 mod apply;
+mod gif;
 mod stroke;
 mod ops2;
 mod patchfill;
