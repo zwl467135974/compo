@@ -155,14 +155,62 @@ Gate: u2netp / u2net / birefnet_lite × two photos — six mattes 0 delta
 layers now render through the general affine draw (90° and flips exact;
 arbitrary angles exact in the interior) and `fill` synthesis is
 byte-identical. What stood between the Rust engine and the full current
-capability was three items: (1) **the AAA rasterizer port** — Skia's
-analytic anti-aliasing accumulates straight-edge coverage in fixed point
-and lands up to ~21/255 BELOW the exact polygon area (measured on a plain
-rotated solid rect); the same single port makes rotated-layer edges and
-the ellipse fill (conics flattened, then AAA) bit-exact — **still open**;
-(2) **GIF staging** — closed in R2.15 (verbatim src/gif.ts port,
-9/9 structural fixtures); (3) **JPEG imageSource** — closed in R2.16
-(battle report below).
+capability was three items: (1) **the AAA rasterizer port** — closed in
+R2.17 (battle report below; the ellipse fill is gate-exact, rotated-solid
+coverage 0-delta, two bounded residual classes documented); (2) **GIF
+staging** — closed in R2.15 (verbatim src/gif.ts port, 9/9 structural
+fixtures); (3) **JPEG imageSource** — closed in R2.16 (battle report
+above). **R2 is closed.**
+
+## 2026-11-02 R2.17 CLOSED — Skia's analytic-AA rasterizer ported — battle report
+
+engine-rs/src/aaa.rs ports the convex-path core of Skia's analytic
+anti-aliasing statement-for-statement: SkAnalyticEdge (FDot6 truncating
+point quantization ×4, SnapY quarter-grid, quick_inverse/quick_div slope
+fixed point), SkAnalyticQuadraticEdge (the mid-curve y-snapping walk),
+the conic→quad machinery (SkConic Floater-error subdivision at tol 0.25
+with the y-monotonicity fixups, SkChopQuadAtYExtrema), and
+aaa_walk_convex_edges with blit_trapezoid_row /
+blit_aaa_trapezoid_row (the excluded-triangle alpha formulas, the 1/16-px
+X snap, the 3-stage partial/full/partial strip flow, the vertical
+rectangle fast path, the mask-vs-RLE blitter semantics as additive-/
+direct-write ops). The oval entry builds the exact path a full-circle
+ctx.ellipse produces (SkPathBuilder::arcTo → addOval CW from
+(right,centre) with RECT-CORNER control points, w = √2/2, centre from
+(l+r)·0.5 in f32). Version-pinned: fetched at rust-skia's m148 submodule
+commit and diffed against main — functionally identical.
+
+Two porting bugs the brute force caught: the meet-branch's two
+exclusion tails must use their OWN pixel bases (uL = floor(ul),
+uR = floor(ur) — sharing one base garbles the right tail exactly at
+apex/vertex pixels), and blit_two_alphas scales by fullAlpha on the
+non-mask partial path while the mask path takes the pair as computed.
+
+Wired into affine_surface (the rotated image's device quad — built in
+f32 exactly as the CTM maps the source rect), and both ellipse fills
+(setMask fill + fill synthesis — the 4×4 supersample is gone).
+
+Gates: the ops gate's mask/synthesis files went byte-identical (7/7
+files, render 0 — the corpus ellipses are exact); the solid rotated
+rect at 37° renders 0-delta (coverage exact); affine parity moved from
+max-255/1389-1902 channels to 38/13 (37° photo — the residual is the
+bicubic edge-SAMPLE class at partially covered pixels, not coverage),
+1/3 (−23°+flipY+scale), 3/1 (15°+mask); lens/jpeg/parity/npm gates all
+green.
+
+**Two bounded residual classes remain, both reproduced and priced**
+(.probe/aaa-oval.mjs / aaa-quad.mjs / aaa-probe.mjs sweep random shapes
+against real canvas): (a) SLIVERS — on very shallow edges Skia writes 0
+where the port writes 3-6/255 (~2 px per shape; the 0.5° subpixel affine
+case shows it as 255-level channel deltas after unpremultiplied PNG
+comparison); (b) vertex strips ±1-6 at ~2 px per shape — Skia's output
+there implies full-row writes where the walked C model produces partial
+strips (the real blitter's composite order over prior partials is not
+observable black-box; a compile-the-actual-C reference harness is the
+recorded next move if the class ever matters). The random-shape sweeps:
+3/80 ellipses and 7/80 quads fully exact; typical misses are 1-15 px at
+Δ≤6, worst 29 px at Δ70 (a 3.7-px-tall ellipse) — while the ops corpus
+ellipses and the task shapes render byte-exact.
 
 ## 2026-11-02 R2.16 CLOSED — the JPEG decoder byte-exact, progressive included — battle report
 

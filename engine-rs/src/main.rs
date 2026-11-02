@@ -299,6 +299,7 @@ enum Blend {
     Screen,
 }
 
+mod aaa;
 mod apply;
 mod gif;
 mod jpeg;
@@ -338,6 +339,29 @@ fn main() {
         fs::write(args.get(3).unwrap_or_else(|| fail("__jpeg <in> <out.rgba>")), &rgba)
             .unwrap_or_else(|e| fail(&format!("write: {e}")));
         println!("{}x{}", j.width, j.height);
+        return;
+    }
+    if cmd == "__aaa" {
+        // campaign probe: dump AAA coverage for a shape over a canvas rect.
+        //   __aaa oval <w> <h> <cx> <cy> <rx> <ry> <out.cov>
+        //   __aaa quad <w> <h> <x0> <y0> <x1> <y1> <x2> <y2> <x3> <y3> <out.cov>
+        // output: "l t bw" then the coverage bytes
+        let kind = args.get(2).unwrap_or_else(|| fail("__aaa oval|quad ...")).clone();
+        let w: i32 = args.get(3).unwrap_or_else(|| fail("w")).parse().unwrap();
+        let h: i32 = args.get(4).unwrap_or_else(|| fail("h")).parse().unwrap();
+        let (buf, l, t, bw) = if kind == "oval" {
+            let v: Vec<f32> = args[5..9].iter().map(|s| s.parse().unwrap()).collect();
+            aaa::aaa_oval_coverage(v[0], v[1], v[2], v[3], w, h)
+        } else {
+            let v: Vec<f32> = args[5..13].iter().map(|s| s.parse().unwrap()).collect();
+            aaa::aaa_polygon_coverage(&[(v[0], v[1]), (v[2], v[3]), (v[4], v[5]), (v[6], v[7])], w, h)
+        };
+        let out = args.last().unwrap();
+        fs::write(out, format!("{l} {t} {bw}\n").as_bytes()).unwrap();
+        let mut f = fs::OpenOptions::new().append(true).open(out).unwrap();
+        use std::io::Write;
+        f.write_all(&buf).unwrap();
+        println!("{} bytes", buf.len());
         return;
     }
     if cmd != "render" {
@@ -798,50 +822,16 @@ fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i
     let idet = 1.0f32 / det;
     let inv = [m[3] * idet, -m[1] * idet, -m[2] * idet, m[0] * idet,
                (m[2] * m[5] - m[3] * m[4]) * idet, (m[1] * m[4] - m[0] * m[5]) * idet];
-    // the image quad in surface space (f64 geometry for the coverage clip)
-    let quad: Vec<(f64, f64)> = [(0.0, 0.0), (sw, 0.0), (sw, sh), (0.0, sh)].iter().map(|&(x, y)| {
-        (m[0] as f64 * x + m[2] as f64 * y + m[4] as f64, m[1] as f64 * x + m[3] as f64 * y + m[5] as f64)
-    }).collect();
-    // Sutherland–Hodgman: pixel square ∩ convex quad → area
-    let coverage = |px: f64, py: f64| -> f64 {
-        let mut poly: Vec<(f64, f64)> = vec![(px, py), (px + 1.0, py), (px + 1.0, py + 1.0), (px, py + 1.0)];
-        for i in 0..4 {
-            let (ax, ay) = quad[i];
-            let (bx, by) = quad[(i + 1) % 4];
-            // orientation of the quad: keep the side the next corner lies on
-            let (ox, oy) = quad[(i + 2) % 4];
-            let side = |x: f64, y: f64| (bx - ax) * (y - ay) - (by - ay) * (x - ax);
-            let inside_sign = side(ox, oy) >= 0.0;
-            let mut out: Vec<(f64, f64)> = Vec::with_capacity(8);
-            for j in 0..poly.len() {
-                let (sx, sy) = poly[j];
-                let (ex, ey) = poly[(j + 1) % poly.len()];
-                let si = (side(sx, sy) >= 0.0) == inside_sign;
-                let ei = (side(ex, ey) >= 0.0) == inside_sign;
-                if ei {
-                    if !si {
-                        let (ts, te) = (side(sx, sy), side(ex, ey));
-                        let tt = ts / (ts - te);
-                        out.push((sx + (ex - sx) * tt, sy + (ey - sy) * tt));
-                    }
-                    out.push((ex, ey));
-                } else if si {
-                    let (ts, te) = (side(sx, sy), side(ex, ey));
-                    let tt = ts / (ts - te);
-                    out.push((sx + (ex - sx) * tt, sy + (ey - sy) * tt));
-                }
-            }
-            poly = out;
-            if poly.is_empty() { return 0.0; }
-        }
-        let mut area = 0.0;
-        for j in 0..poly.len() {
-            let (ax, ay) = poly[j];
-            let (bx, by) = poly[(j + 1) % poly.len()];
-            area += ax * by - bx * ay;
-        }
-        (area / 2.0).abs().clamp(0.0, 1.0)
-    };
+    // the image quad in surface space — f32 exactly as Skia's path transform
+    // maps the source rect (the draw becomes a path fill through the CTM)
+    let quad: Vec<(f32, f32)> = [(0.0f32, 0.0), (sw as f32, 0.0), (sw as f32, sh as f32), (0.0, sh as f32)]
+        .iter()
+        .map(|&(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+        .collect();
+    // Skia's analytic AA on the quad (the ported SkScan_AAAPath convex walk);
+    // the interior is exact, vertex strips carry the fixed-point coverage
+    let (aaa_cov, aaa_l, aaa_t, aaa_bw) = aaa::aaa_polygon_coverage(&quad, rw as i32, rh as i32);
+    let aaa_h = if aaa_bw > 0 { aaa_cov.len() / aaa_bw as usize } else { 0 };
     // the bicubic sampler (same stages as resample_high, per-pixel weights)
     let (swi, shi) = (src.w as usize, src.h as usize);
     let (b, c) = (1.0f32 / 3.0, 1.0f32 / 3.0);
@@ -865,9 +855,10 @@ fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i
     let nearest = t.rotation == 0.0 && w == sw && h == sh;
     for dy in 0..rh {
         for dx in 0..rw {
-            let cov = coverage(dx as f64, dy as f64);
-            if cov <= 0.0 { continue; }
-            let cov_byte = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+            let (gx, gy) = (dx as i32 - aaa_l, dy as i32 - aaa_t);
+            if gx < 0 || gy < 0 || gx >= aaa_bw || (gy as usize) >= aaa_h { continue; }
+            let cov_byte = aaa_cov[gy as usize * aaa_bw as usize + gx as usize];
+            if cov_byte == 0 { continue; }
             let (xx, yy) = (dx as f32 + 0.5, dy as f32 + 0.5);
             let r = xx.mul_add(inv[0], yy.mul_add(inv[2], inv[4]));
             let g = yy.mul_add(inv[3], xx.mul_add(inv[1], inv[5]));

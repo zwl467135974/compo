@@ -890,8 +890,8 @@ fn hex(c: &str) -> [u8; 3] {
 
 /// synthesizePng: a canvas filled with the background (optional) and the
 /// shapes, encoded. The canvas is the premul STORE: a solid fill at alpha a
-/// stores P(c,a); shapes source-over in u8 with integer-rect coverage 1
-/// (fractional rects / ellipses sit behind the AAA rasterizer frontier).
+/// stores P(c,a); shapes source-over in u8 — rect coverage 1, ellipse
+/// coverage from the ported Skia analytic-AA rasterizer (crate::aaa).
 fn synthesize_png(root: &Path, rel: &str, fill: &serde_json::Value) {
     let w = fill.get("width").and_then(|v| v.as_u64()).unwrap_or_else(|| fail("fill.width")) as u32;
     let h = fill.get("height").and_then(|v| v.as_u64()).unwrap_or_else(|| fail("fill.height")) as u32;
@@ -913,21 +913,23 @@ fn synthesize_png(root: &Path, rel: &str, fill: &serde_json::Value) {
         let x1 = (x + sw).ceil().min(w as f64) as i64;
         let y1 = (y + shh).ceil().min(h as f64) as i64;
         let src_pm = [crate::sk_p_pub(c[0], c[3]), crate::sk_p_pub(c[1], c[3]), crate::sk_p_pub(c[2], c[3]), c[3]];
+        // the canvas draw: ctx.ellipse(x+w/2, y+h/2, w/2, h/2, 0, 0, 2π)
+        // with f64 args saturated to f32 — the AAA coverage reproduces it
+        let oval = if is_ellipse {
+            let (cov, cl, ct, cbw) = crate::aaa::aaa_oval_coverage(
+                (x + sw / 2.0) as f32, (y + shh / 2.0) as f32, (sw / 2.0) as f32, (shh / 2.0) as f32,
+                w as i32, h as i32,
+            );
+            Some((cov, cl, ct, cbw))
+        } else { None };
         for py in y0..y1 {
             for pxx in x0..x1 {
-                let cov = if is_ellipse {
-                    let (cx, cy) = (x + sw / 2.0, y + shh / 2.0);
-                    let (rx, ry) = (sw / 2.0, shh / 2.0);
-                    let mut hits = 0u32;
-                    for sy in 0..4 { for sx in 0..4 {
-                        let dx = (pxx as f64 + (sx as f64 + 0.5) / 4.0 - cx) / rx;
-                        let dy = (py as f64 + (sy as f64 + 0.5) / 4.0 - cy) / ry;
-                        if dx * dx + dy * dy <= 1.0 { hits += 1; }
-                    } }
-                    hits as f64 / 16.0
-                } else { 1.0 };
-                if cov <= 0.0 { continue; }
-                let cov_byte = (cov * 255.0).round() as u8;
+                let cov_byte = if let Some((cov, cl, ct, cbw)) = &oval {
+                    let (gx, gy) = (pxx as i32 - cl, py as i32 - ct);
+                    if gx < 0 || gy < 0 || gx >= *cbw || (gy as usize) >= cov.len() / (*cbw as usize).max(1) { continue; }
+                    cov[gy as usize * *cbw as usize + gx as usize]
+                } else { 255u8 };
+                if cov_byte == 0 { continue; }
                 let i = ((py * w as i64 + pxx) * 4) as usize;
                 // source-over at coverage: the src premul scales by the
                 // coverage byte (div255), then the measured srcover
@@ -949,8 +951,8 @@ fn synthesize_png(root: &Path, rel: &str, fill: &serde_json::Value) {
     encode_png(&abs, w, h, &out);
 }
 
-/// rect: exact fillRect; ellipse: the pixel-square coverage of the ellipse
-/// (Skia's analytic AA — measured on the gate).
+/// rect: exact fillRect; ellipse: Skia's analytic AA (crate::aaa — the
+/// ported rasterizer, matching the canvas ctx.ellipse fill).
 fn draw_shape(px: &mut [u8], w: u32, h: u32, sh: &serde_json::Value) {
     let g = |k: &str| sh.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
     let color = hex(sh.get("color").and_then(|v| v.as_str()).unwrap_or("#ffffff"));
@@ -961,25 +963,25 @@ fn draw_shape(px: &mut [u8], w: u32, h: u32, sh: &serde_json::Value) {
     let x1 = (x + sw).ceil().min(w as f64) as i64;
     let y1 = (y + shh).ceil().min(h as f64) as i64;
     // the mask canvas is opaque (black bg): the shape colour simply blends
-    // over it at the coverage — rect coverage is 1, ellipse is supersampled
+    // over it at the coverage — rect coverage is 1, ellipse is the AAA byte
+    let oval = if is_ellipse {
+        Some(crate::aaa::aaa_oval_coverage(
+            (x + sw / 2.0) as f32, (y + shh / 2.0) as f32, (sw / 2.0) as f32, (shh / 2.0) as f32,
+            w as i32, h as i32,
+        ))
+    } else { None };
     for py in y0..y1 {
         for pxx in x0..x1 {
-            let cov = if is_ellipse {
-                let (cx, cy) = (x + sw / 2.0, y + shh / 2.0);
-                let (rx, ry) = (sw / 2.0, shh / 2.0);
-                let mut hits = 0u32;
-                for sy in 0..4 {
-                    for sx in 0..4 {
-                        let dx = (pxx as f64 + (sx as f64 + 0.5) / 4.0 - cx) / rx;
-                        let dy = (py as f64 + (sy as f64 + 0.5) / 4.0 - cy) / ry;
-                        if dx * dx + dy * dy <= 1.0 { hits += 1; }
-                    }
-                }
-                hits as f32 / 16.0
-            } else { 1.0 };
+            let (cov, covf) = if let Some((cv, cl, ct, cbw)) = &oval {
+                let (gx, gy) = (pxx as i32 - cl, py as i32 - ct);
+                if gx < 0 || gy < 0 || gx >= *cbw || (gy as usize) >= cv.len() / (*cbw as usize).max(1) { continue; }
+                let b = cv[gy as usize * *cbw as usize + gx as usize];
+                (b, b as f32 / 255.0)
+            } else { (255u8, 1.0f32) };
+            let _ = cov;
             let i = ((py * w as i64 + pxx) * 4) as usize;
             for c in 0..3 {
-                px[i + c] = ties_even_u8(color[c] as f32 * cov + px[i + c] as f32 * (1.0 - cov));
+                px[i + c] = ties_even_u8(color[c] as f32 * covf + px[i + c] as f32 * (1.0 - covf));
             }
             px[i + 3] = 255;
         }

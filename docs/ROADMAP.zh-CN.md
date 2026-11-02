@@ -107,12 +107,52 @@ f64 膜迭代——PatchMatch 全部 19 个阶段校验和一致）、brush/eras
 
 **仿射 + fill 增量（R2.14）之后的 R2 尾巴：** 旋转/翻转图层已走通用
 仿射绘制（90° 与翻转精确；任意角度内部精确），`fill` 合成逐字节一致。
-Rust 引擎与"完整当前能力"之间原有三项：(1) **AAA 光栅化器移植**——Skia
-的解析抗锯齿用定点累积直线边缘覆盖，结果比精确多边形面积系统性**低**
-最多约 21/255（在纯色旋转矩形上实测）；同一个移植同时让旋转图层边缘和
-椭圆填充（圆锥曲线展平后 AAA）位级精确——**仍未关闭**；(2) **GIF 暂存**——
-R2.15 已关闭（逐行移植 src/gif.ts，9/9 结构夹具）；(3) **JPEG
-imageSource**——R2.16 已关闭（战报见下）。
+Rust 引擎与"完整当前能力"之间原有三项：(1) **AAA 光栅化器移植**——
+R2.17 已关闭（战报见下；椭圆填充过门精确，旋转纯色覆盖 0 差，两处有界
+残差类已归档）；(2) **GIF 暂存**——R2.15 已关闭（逐行移植 src/gif.ts，
+9/9 结构夹具）；(3) **JPEG imageSource**——R2.16 已关闭（战报见上）。
+**R2 至此关闭。**
+
+## 2026-11-02 R2.17 关闭——Skia 解析抗锯齿光栅化器移植——战报
+
+engine-rs/src/aaa.rs 逐语句移植 Skia 解析抗锯齿的凸路径核心：
+SkAnalyticEdge（FDot6 截断式点量化 ×4、SnapY 四分之一像素网格、
+quick_inverse/quick_div 定点斜率）、SkAnalyticQuadraticEdge（曲线中段
+y 吸附行进）、conic→quad 机制（SkConic Floater 误差细分 tol 0.25 含
+y 单调性修补、SkChopQuadAtYExtrema）、以及 aaa_walk_convex_edges 与
+blit_trapezoid_row / blit_aaa_trapezoid_row（排除三角形的 alpha 公式、
+1/16 像素 X 吸附、部分/整行/部分三段式条带流、垂直矩形快路径、
+mask 与 RLE 两种 blitter 语义化为累加/直写两种操作）。椭圆入口构建
+整圆 ctx.ellipse 产生的精确路径（SkPathBuilder::arcTo → addOval 顺时针
+从 (right,centre) 起、控制点为矩形角点、w = √2/2、中心 (l+r)·0.5 按
+f32）。版本钉死：按 rust-skia 的 m148 子模块提交取源并与 main 对比——
+功能一致。
+
+暴力对拍抓出两处移植 bug：meet 分支的两个排除尾巴必须各用自己的像素基
+（uL = floor(ul)、uR = floor(ur)——共用一个基恰好把顶点/拐角像素的右尾
+弄乱）；blit_two_alphas 在非 mask 部分行路径要乘 fullAlpha，mask 路径
+则按算出的原值入账。
+
+接线三处：affine_surface（旋转图像的设备四边形——按 CTM 映射源矩形的
+f32 精确构造）、两处椭圆填充（setMask fill 与 fill 合成——4×4 超采样
+移除）。
+
+门：ops 门的蒙版/合成文件逐字节一致（7/7 文件、渲染 0——语料椭圆全部
+精确）；37° 纯色旋转矩形渲染 0 差（覆盖精确）；affine parity 从
+max-255/1389-1902 通道降到 38/13（37° 照片——残差是部分覆盖像素上的
+双三次边缘**采样**类，与覆盖无关）、1/3（−23°+flipY+缩放）、3/1
+（15°+蒙版）；lens/jpeg/parity/npm 门全绿。
+
+**两处有界残差类留存，均已复现并定价**（.probe/aaa-oval.mjs /
+aaa-quad.mjs / aaa-probe.mjs 用随机形状对拍真实 canvas）：(a) 细条——
+极浅边缘上 Skia 写 0 而移植写 3-6/255（每形状约 2 像素；0.5° 亚像素
+affine 案例经未预乘 PNG 对比放大成 255 级通道差）；(b) 顶点条带
+±1-6、每形状约 2 像素——Skia 在此处的输出意味着整行写入，而按 C 走出
+的是部分条带（真实 blitter 对先前部分写的复合顺序黑盒不可观测；若这类
+将来要紧，已记录的下一步是编译真正的 C 参考对照）。随机形状扫描：
+椭圆 3/80、四边形 7/80 完全精确；典型误差 1-15 像素、Δ≤6，最差
+29 像素 Δ70（一个 3.7 像素高的扁椭圆）——而 ops 语料椭圆与任务形状
+逐字节精确。
 
 ## 2026-11-02 R2.16 关闭——JPEG 解码器逐字节精确（含 progressive）——战报
 

@@ -20,3 +20,4 @@ engine-rs/target/
 .probe/jpeg-corpus/*.rgba
 .probe/jpeg-corpus/skia-rgba/
 .probe/libjpeg-ref/
+.probe/skia-ref/
