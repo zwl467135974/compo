@@ -373,6 +373,115 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
     render('blended screen', { type: 'hue-saturation', hue: 180, saturation: 50, lightness: 0 }, { blendMode: 'screen', opacity: 0.8 });
   }
 
+  // fixture 9 — the render tree (R4.3): groups (pass-through, nested,
+  // masked), clipping masks, Fill Opacity and live masks. TS engine oracle.
+  {
+    const f9 = join(T, 'tree');
+    mkdirSync(join(f9, 'images'), { recursive: true });
+    writeFileSync(join(f9, 'images', 'base.png'), makePhoto(200, 150));
+    writeFileSync(join(f9, 'images', 'top.png'), makePhoto(140, 110));
+    // a smaller clip-base shape (partial coverage on purpose)
+    const shp = createCanvas(120, 90); const shx = shp.getContext('2d');
+    const rg = shx.createRadialGradient(60, 45, 5, 60, 45, 60);
+    rg.addColorStop(0, '#ffffff'); rg.addColorStop(1, '#000000');
+    shx.fillStyle = rg; shx.fillRect(0, 0, 120, 90);
+    writeFileSync(join(f9, 'images', 'shape.png'), shp.toBuffer('image/png'));
+    const mk = createCanvas(200, 150); const mx = mk.getContext('2d');
+    const lg2 = mx.createLinearGradient(0, 0, 200, 150);
+    lg2.addColorStop(0, '#404040'); lg2.addColorStop(1, '#e0e0e0');
+    mx.fillStyle = lg2; mx.fillRect(0, 0, 200, 150);
+    writeFileSync(join(f9, 'images', 'gmask.png'), mk.toBuffer('image/png'));
+    // rotated-clip carries the documented AAA vertex-strip budget (R2.17):
+    // the clip base's coverage IS the rotated surface's alpha
+    const shot = (name, layers, exact = true) => {
+      writeFileSync(join(f9, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 3, canvas: { width: 200, height: 150 }, layers,
+      }) + '\n');
+      tsCli(['render', f9, '-o', join(f9, 'ts.png')]);
+      rustCli(['render', f9, '-o', join(f9, 'rs.png')]);
+      pass = compare('tree: ' + name, join(f9, 'ts.png'), join(f9, 'rs.png'), exact) && pass;
+    };
+    shot('group passthrough 100%', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'g', kind: 'image', isGroup: true, opacity: 1 },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 8 }, parentId: 'g' },
+      { id: 't2', kind: 'image', imageFile: 'images/top.png', transform: { x: 50, y: 30 }, opacity: 0.6, blendMode: 'multiply', parentId: 'g' },
+    ]);
+    shot('group @0.5 + blended child', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'g', kind: 'image', isGroup: true, opacity: 0.5 },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 8 }, parentId: 'g' },
+      { id: 't2', kind: 'image', imageFile: 'images/top.png', transform: { x: 40, y: 20 }, blendMode: 'screen', parentId: 'g' },
+    ]);
+    shot('nested groups', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'g1', kind: 'image', isGroup: true, opacity: 0.8 },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 12, y: 6 }, parentId: 'g1' },
+      { id: 'g2', kind: 'image', isGroup: true, opacity: 0.7, parentId: 'g1' },
+      { id: 't2', kind: 'image', imageFile: 'images/top.png', transform: { x: 44, y: 32 }, parentId: 'g2' },
+      { id: 't3', kind: 'image', imageFile: 'images/shape.png', transform: { x: 60, y: 50 }, opacity: 0.9, parentId: 'g2' },
+    ]);
+    shot('masked group', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'g', kind: 'image', isGroup: true, opacity: 0.85, mask: { enabled: true, file: 'images/gmask.png' } },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 8 }, parentId: 'g' },
+      { id: 't2', kind: 'image', imageFile: 'images/shape.png', transform: { x: 40, y: 30 }, parentId: 'g' },
+    ]);
+    shot('group + adjustment inside', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'g', kind: 'image', isGroup: true, opacity: 0.6 },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 8 }, parentId: 'g' },
+      { id: 'a', kind: 'adjustment', adjustment: { type: 'hue-saturation', hue: -60, saturation: 40, lightness: 10 }, parentId: 'g' },
+    ]);
+    shot('clip image→shape', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'cbase', kind: 'image', imageFile: 'images/shape.png', transform: { x: 30, y: 20 } },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 5 }, opacity: 0.85, clipTo: 'cbase' },
+    ]);
+    shot('clip chain (two layers → one base)', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'cbase', kind: 'image', imageFile: 'images/shape.png', transform: { x: 20, y: 15 }, opacity: 0.9 },
+      { id: 't1', kind: 'image', imageFile: 'images/top.png', transform: { x: 5, y: 0 }, blendMode: 'multiply', clipTo: 'cbase' },
+      { id: 't2', kind: 'image', imageFile: 'images/shape.png', transform: { x: 40, y: 40 }, blendMode: 'screen', clipTo: 'cbase' },
+    ]);
+    shot('clip rotated layer→shape', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'cbase', kind: 'image', imageFile: 'images/shape.png', transform: { x: 30, y: 20, rotation: 21 } },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 5 }, clipTo: 'cbase' },
+    ], false);
+    shot('adjustment clipped to layer', [
+      { id: 'cbase', kind: 'image', imageFile: 'images/shape.png', transform: { x: 30, y: 20 } },
+      { id: 'a', kind: 'adjustment', adjustment: { type: 'vibrance', vibrance: 70, saturation: 10 }, clipTo: 'cbase' },
+    ]);
+    shot('fill opacity', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 20, y: 15 }, fillOpacity: 0.35, opacity: 0.9 },
+    ]);
+    shot('fill opacity + clip', [
+      { id: 'cbase', kind: 'image', imageFile: 'images/shape.png', transform: { x: 30, y: 20 } },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 5 }, fillOpacity: 0.5, clipTo: 'cbase' },
+    ]);
+    const shot4 = (name, layers, exact = true) => {
+      writeFileSync(join(f9, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 4, canvas: { width: 200, height: 150 }, layers,
+      }) + '\n');
+      tsCli(['render', f9, '-o', join(f9, 'ts.png')]);
+      rustCli(['render', f9, '-o', join(f9, 'rs.png')]);
+      pass = compare('tree: ' + name, join(f9, 'ts.png'), join(f9, 'rs.png'), exact) && pass;
+    };
+    shot4('live mask (maskSourceId)', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'src', kind: 'image', imageFile: 'images/shape.png', transform: { x: 35, y: 25 } },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 5 }, maskSourceId: 'src' },
+    ]);
+    // the rotated source's coverage carries the AAA vertex-strip budget
+    shot4('live mask + rotated source', [
+      { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+      { id: 'src', kind: 'image', imageFile: 'images/shape.png', transform: { x: 35, y: 25, rotation: -18 } },
+      { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 10, y: 5 }, blendMode: 'hard-light', maskSourceId: 'src' },
+    ], false);
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

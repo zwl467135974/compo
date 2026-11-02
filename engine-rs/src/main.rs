@@ -46,9 +46,19 @@ struct Layer {
     opacity: f64,
     #[serde(rename = "isGroup", default)]
     is_group: bool,
+    #[serde(rename = "parentId", default)]
+    parent_id: Option<String>,
     mask: Option<serde_json::Value>,
     #[serde(rename = "clipTo", default)]
     clip_to: Option<String>,
+    /// PS "Fill Opacity": scales the layer's own pixels only (effects keep
+    /// their strength) — applied after effects, before clipping
+    #[serde(rename = "fillOpacity", default)]
+    fill_opacity: Option<f64>,
+    /// live mask (v4): the referenced layer's document-space premultiplied
+    /// luma gates this layer's alpha
+    #[serde(rename = "maskSourceId", default)]
+    mask_source_id: Option<String>,
     #[serde(default)]
     text: Option<serde_json::Value>,
     #[serde(default)]
@@ -88,7 +98,7 @@ fn default_opacity() -> f64 {
 }
 
 /// The layer's blend mode — every manifest mode is ported (R4.1).
-fn blend_mode_of(layer: &Layer) -> blend::Mode {
+pub(crate) fn blend_mode_of(layer: &Layer) -> blend::Mode {
     match layer.blend_mode.as_deref() {
         None | Some("normal") | Some("source-over") => blend::Mode::Normal,
         Some(other) => {
@@ -212,6 +222,7 @@ mod blend;
 mod apply;
 mod crt;
 mod lensfx;
+mod tree;
 mod pblur;
 mod gif;
 mod jpeg;
@@ -319,213 +330,22 @@ fn main() {
     let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
     let (w, h) = (m.canvas.width, m.canvas.height);
 
-    // The flatten walk, bottom-up (manifest order = bottom first, PS panel
-    // shows the reverse). The accumulator IS the Skia premul store; every
-    // step is a measured u8 stage (see the SKIA_P/U/... tables). Anything
-    // outside the ported surface refuses LOUDLY — mis-rendering silently
-    // would poison the parity gate.
+    // The tree walk (compose.ts renderSubtree + flattenWithDeps): groups,
+    // clipping, live masks and fill opacity, bottom-up. The accumulator IS
+    // the Skia premul store; every step is a measured u8 stage (see the
+    // SKIA_P/U/... tables). Anything outside the ported surface refuses
+    // LOUDLY — mis-rendering silently would poison the parity gate.
     let mut acc = vec![0u8; (w as usize) * (h as usize) * 4];
-    for layer in &m.layers {
-        if layer.visible == Some(false) {
-            continue;
-        }
-        if layer.is_group || layer.clip_to.is_some() || layer.text.is_some() || layer.shape.is_some() || layer.effects.is_some() {
-            fail(&format!("layer {}: groups/clip/text/shape/effects — not ported yet", layer.id));
-        }
-        match layer.kind.as_str() {
-            "image" => {
-                if layer.adjustment.is_some() {
-                    fail(&format!("layer {}: image layer with adjustment field", layer.id));
-                }
-                // transform: translation only. Skia resamples on any size or
-                // rotation change — that filter-alignment is its own increment.
-                // rotation / flips: the general affine draw (the TS draws the
-                // layer and its mask through the same CTM)
-                if let Some(t) = &layer.transform {
-                    if t.rotation != 0.0 || t.flip_x || t.flip_y {
-                        let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
-                        let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
-                        let src = decode_image(&bytes, rel);
-                        let Some((rx0, ry0, rw, rh, mut surf)) = affine_surface(&src, t, w, h) else { continue; };
-                        if let Some(mk) = layer.mask.as_ref() {
-                            if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
-                                if mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) || mk.get("maskPlacement").is_some() {
-                                    fail(&format!("layer {}: unlinked mask placement — transform path", layer.id));
-                                }
-                                let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
-                                let mbytes = fs::read(safe_join(&dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-                                let msrc = decode_png(&mbytes, mf);
-                                if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, w, h) {
-                                    // the mask surface shares the rect (same transform, same clamp)
-                                    for y in 0..rh {
-                                        for x in 0..rw {
-                                            let (gx, gy) = (rx0 + x as i64 - mx0, ry0 + y as i64 - my0);
-                                            let l = if gx >= 0 && gy >= 0 && (gx as usize) < mw && (gy as usize) < mh {
-                                                let mi = ((gy as usize) * mw + gx as usize) * 4;
-                                                let ma = mstore[mi + 3];
-                                                let (r, g2, b2) = (sk_u(ma, mstore[mi]) as f64, sk_u(ma, mstore[mi + 1]) as f64, sk_u(ma, mstore[mi + 2]) as f64);
-                                                ties_even_u8_f64(0.2126 * r + 0.7152 * g2 + 0.0722 * b2)
-                                            } else { 0 };
-                                            let si = (y * rw + x) * 4;
-                                            let a = surf[si + 3];
-                                            if l == 255 || a == 0 { continue; }
-                                            let c = [sk_u(a, surf[si]), sk_u(a, surf[si + 1]), sk_u(a, surf[si + 2])];
-                                            let a2 = ties_even_u8_f64(a as f64 * (l as f64) / 255.0);
-                                            surf[si] = sk_p(c[0], a2); surf[si + 1] = sk_p(c[1], a2); surf[si + 2] = sk_p(c[2], a2);
-                                            surf[si + 3] = a2;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        let op = layer.opacity;
-                        let mode = blend_mode_of(layer);
-                        let k = paint_byte(op);
-                        for y in 0..rh {
-                            for x in 0..rw {
-                                let si = (y * rw + x) * 4;
-                                // a==0 is bit-exact identity for every pipeline
-                                // mode; only the custom modes' U/P roundtrip
-                                // can move the backdrop, so they never skip
-                                if surf[si + 3] == 0 && !blend::is_custom(mode) { continue; }
-                                let di = (((ry0 + y as i64) * w as i64 + rx0 + x as i64) * 4) as usize;
-                                sk_composite(&mut acc[di..di + 4], [surf[si], surf[si + 1], surf[si + 2], surf[si + 3]], k, op, mode);
-                            }
-                        }
-                        continue;
-                    }
-                }
-                let (dx, dy) = match &layer.transform {
-                    None => (0i64, 0i64),
-                    Some(t) => {
-                        if t.rotation != 0.0 {
-                            fail(&format!("layer {}: rotation — resample increment", layer.id));
-                        }
-                        if (t.x.fract() != 0.0) || (t.y.fract() != 0.0) {
-                            fail(&format!("layer {}: non-integer offset — subpixel placement lands with resampling", layer.id));
-                        }
-                        (t.x as i64, t.y as i64)
-                    }
-                };
-                let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
-                let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
-                let img = decode_image(&bytes, rel);
-                let mut img = img;
-                if let Some(t) = &layer.transform {
-                    let dw = t.width.unwrap_or(img.w as f64);
-                    let dh = t.height.unwrap_or(img.h as f64);
-                    if dw != img.w as f64 || dh != img.h as f64 {
-                        img = resample_high(&img, dw.round() as u32, dh.round() as u32);
-                    } else {
-                        // identity size: the surface store is P(c,a) per channel
-                        for p in img.px.chunks_exact_mut(4) {
-                            let a = p[3];
-                            p[0] = sk_p(p[0], a); p[1] = sk_p(p[1], a); p[2] = sk_p(p[2], a);
-                        }
-                    }
-                } else {
-                    for p in img.px.chunks_exact_mut(4) {
-                        let a = p[3];
-                        p[0] = sk_p(p[0], a); p[1] = sk_p(p[1], a); p[2] = sk_p(p[2], a);
-                    }
-                }
-                let op = layer.opacity;
-                if !(0.0..=1.0).contains(&op) {
-                    fail(&format!("layer {}: opacity {op} out of range", layer.id));
-                }
-                let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, img.w, img.h, &layer.id);
-                if let Some(m) = &mask_luma {
-                    // multiplyAlpha: getImageData (U) → a×=luma/255 (ties-even)
-                    // → putImageData (P) — straight-space, alpha only
-                    for (s, l) in img.px.chunks_exact_mut(4).zip(m.iter()) {
-                        let a = s[3];
-                        if *l == 255 || a == 0 { continue; }
-                        let c = [sk_u(a, s[0]), sk_u(a, s[1]), sk_u(a, s[2])];
-                        let a2 = ties_even_u8_f64(a as f64 * (*l as f64) / 255.0);
-                        s[0] = sk_p(c[0], a2); s[1] = sk_p(c[1], a2); s[2] = sk_p(c[2], a2);
-                        s[3] = a2;
-                    }
-                }
-                let img = &img;
-                let mode = blend_mode_of(layer);
-                let k = paint_byte(op);
-                for py in 0..h as i64 {
-                    let sy = py - dy;
-                    if sy < 0 || sy >= img.h as i64 { continue; }
-                    for px in 0..w as i64 {
-                        let sx = px - dx;
-                        if sx < 0 || sx >= img.w as i64 { continue; }
-                        let si = ((sy * img.w as i64 + sx) * 4) as usize;
-                        let di = ((py * w as i64 + px) * 4) as usize;
-                        if img.px[si + 3] == 0 && !blend::is_custom(mode) { continue; }
-                        sk_composite(
-                            &mut acc[di..di + 4],
-                            [img.px[si], img.px[si + 1], img.px[si + 2], img.px[si + 3]],
-                            k,
-                            op,
-                            mode,
-                        );
-                    }
-                }
-            }
-            "adjustment" => {
-                let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
-                if layer.clip_to.is_some() {
-                    fail(&format!("layer {}: adjustment clip coverage lands with the tree walk (R4.3)", layer.id));
-                }
-                let linear = m.canvas.linear;
-                let gray = m.canvas.gray;
-                let adj_mode = blend_mode_of(layer);
-                let n = (w * h) as usize;
-                let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, w, h, &layer.id);
-                // applyAdjustmentLayer over one PM buffer: snapshot = U,
-                // kernel at full strength, mix orig↔adjusted by opacity ×
-                // maskLuma (colour only), write back = P — alpha untouched
-                let adjust_into = |buf: &mut Vec<u8>| {
-                    let mut snap = vec![0u8; n * 4];
-                    for (d, s) in snap.chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
-                        let a = s[3];
-                        d[3] = a;
-                        d[0] = sk_u(a, s[0]);
-                        d[1] = sk_u(a, s[1]);
-                        d[2] = sk_u(a, s[2]);
-                    }
-                    let orig = snap.clone();
-                    adjustments::apply_adjustment(&mut snap, adj, 1.0, w as usize, h as usize, linear, gray);
-                    for p in 0..n {
-                        let s = layer.opacity as f64
-                            * mask_luma.as_ref().map(|m| m[p] as f64 / 255.0).unwrap_or(1.0);
-                        if s >= 1.0 { continue; }
-                        for c in 0..3 {
-                            let o = orig[p * 4 + c] as f64;
-                            let a2 = snap[p * 4 + c] as f64;
-                            snap[p * 4 + c] = ties_even_u8_f64(o + (a2 - o) * s);
-                        }
-                    }
-                    for (d, s) in buf.chunks_exact_mut(4).zip(snap.chunks_exact(4)) {
-                        let a = s[3];
-                        d[3] = a;
-                        d[0] = sk_p(s[0], a);
-                        d[1] = sk_p(s[1], a);
-                        d[2] = sk_p(s[2], a);
-                    }
-                };
-                if adj_mode == blend::Mode::Normal {
-                    adjust_into(&mut acc);
-                } else {
-                    // blended adjustment (PS): adjust a snapshot of the
-                    // backdrop, then composite it back through the blend
-                    // paths at the layer's effective alpha
-                    let mut adjusted = acc.clone();
-                    adjust_into(&mut adjusted);
-                    let k = paint_byte(layer.opacity);
-                    for di in (0..acc.len()).step_by(4) {
-                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, layer.opacity, adj_mode);
-                    }
-                }
-            }
-            other => fail(&format!("layer {}: kind {other:?} — not ported yet", layer.id)),
-        }
+    {
+        let ctx = tree::TreeCtx {
+            layers: &m.layers,
+            dir: &dir,
+            w: w as i64,
+            h: h as i64,
+            linear: m.canvas.linear,
+            gray: m.canvas.gray,
+        };
+        tree::render_subtree(&mut acc, &ctx, None, 1.0, 0, &mut Vec::new());
     }
 
     // the PNG encoder un-premultiplies the store: U_enc
@@ -676,7 +496,7 @@ fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
 ///            "+0.5 then truncate" form is wrong at every exact .5 (4330
 ///            channels on the banded fixture, all ties, all one direction)
 /// Output: the premul STORE of the resampled surface.
-fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
+pub(crate) fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
     let (sw, sh) = (img.w as usize, img.h as usize);
     let (dw, dh) = (dw as usize, dh as usize);
     let (b, c) = (1.0f32 / 3.0, 1.0f32 / 3.0);
@@ -735,7 +555,7 @@ fn resample_high(img: &Rgba, dw: u32, dh: u32) -> Rgba {
 /// polygon coverage (Skia's analytic AA on straight edges), applied in f32
 /// before the store like the pipeline's coverage stage. Returns the
 /// surface rect (canvas coords) and its premul STORE.
-fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i64, usize, usize, Vec<u8>)> {
+pub(crate) fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i64, usize, usize, Vec<u8>)> {
     let (sw, sh) = (src.w as f64, src.h as f64);
     let w = t.width.unwrap_or(sw);
     let h = t.height.unwrap_or(sh);
@@ -964,7 +784,7 @@ pub fn js_hypot(a: f64, b: f64) -> f64 {
 
 /// A linked, canvas-size mask's luma plane (white = reveal). Unlinked
 /// placements and non-1:1 masks need the transform path — refuse loudly.
-fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id: &str) -> Option<Vec<u8>> {
+pub(crate) fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id: &str) -> Option<Vec<u8>> {
     let m = mask?;
     if m.get("enabled") != Some(&serde_json::Value::Bool(true)) {
         return None;
@@ -996,7 +816,7 @@ fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id
 }
 
 /// The loader's path jail: project-relative, no escapes.
-fn safe_join(root: &Path, rel: &str) -> PathBuf {
+pub(crate) fn safe_join(root: &Path, rel: &str) -> PathBuf {
     if rel.contains("..") || rel.starts_with('/') || rel.contains('\\') && rel.contains("..") {
         fail(&format!("path jail: {rel:?} escapes the project"));
     }
@@ -1064,7 +884,7 @@ pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, 
 /// `op` is the raw f64 alpha (group × layer opacity) — the custom modes take
 /// it un-quantized, the pipeline modes take its paint byte.
 #[inline]
-fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, op: f64, mode: blend::Mode) {
+pub(crate) fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, op: f64, mode: blend::Mode) {
     if blend::is_custom(mode) {
         blend::custom(acc, s, op, mode);
     } else {

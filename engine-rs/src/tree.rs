@@ -1,0 +1,513 @@
+// The render tree (R4.3) — compose.ts's renderSubtree + flattenWithDeps:
+// parent-linked groups (pass-through, or isolated behind their own mask),
+// clipping masks (clipTo), live masks (maskSourceId) and Fill Opacity, over
+// bounded per-layer flatten units. Everything is the PM-store pipeline the
+// parity tables measured; the walk mirrors the TS statement for statement.
+
+use crate::{
+    adjustments, affine_surface, blend, decode_image, decode_png, fail, mask_luma_of,
+    paint_byte, resample_high, safe_join, sk_composite, sk_p, sk_u, ties_even_u8_f64, Layer,
+};
+use std::fs;
+
+pub struct TreeCtx<'a> {
+    pub layers: &'a [Layer],
+    pub dir: &'a std::path::Path,
+    pub w: i64,
+    pub h: i64,
+    pub linear: bool,
+    pub gray: bool,
+}
+
+impl<'a> TreeCtx<'a> {
+    fn by_id(&self, id: &str) -> Option<&'a Layer> {
+        // layers render bottom-up; find FIRST from the top so a clip target
+        // above still resolves (ids are unique — plain find is fine)
+        self.layers.iter().find(|l| l.id == id)
+    }
+}
+
+/// A flattened layer: its document rect (clamped to the canvas) and the PM
+/// store of its pixels (transform + raster mask + fill opacity + clip chain
+/// applied). `under` planes (the under-effects) are empty until R4.4.
+pub struct Unit {
+    pub x0: i64,
+    pub y0: i64,
+    pub bw: usize,
+    pub bh: usize,
+    pub body: Vec<u8>,
+    pub under: Vec<(Vec<u8>, Option<blend::Mode>)>,
+}
+
+/// flattenWithDeps — the layer's own pixels, then PS "Fill Opacity", then
+/// the clip chain and live mask. `chain` guards clip cycles.
+fn flatten_unit(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
+    if chain.iter().any(|c| c == &layer.id) {
+        fail(&format!("layer {}: clip chain cycle", layer.id));
+    }
+    chain.push(layer.id.clone());
+    let unit = flatten_pixels(layer, ctx, chain);
+    chain.pop();
+    let mut unit = unit?;
+
+    // PS Fill Opacity: scales the layer's own pixels AFTER the effects have
+    // been computed from the full-alpha shape (multiplyAlpha: U → a·v/255
+    // ties-even → P)
+    if let Some(fo) = layer.fill_opacity {
+        if fo < 1.0 {
+            let v = fo.max(0.0) * 255.0;
+            multiply_alpha_plane(&mut unit.body, v);
+        }
+    }
+
+    // clipping mask: the SOURCE's body coverage (its own opacity included)
+    // scales this layer's alpha in document coordinates — PS clips to the
+    // base's own pixels, under-effects do not extend the region
+    if let Some(clip_id) = &layer.clip_to {
+        if let Some(src) = ctx.by_id(clip_id) {
+            if src.kind == "image" {
+                if let Some(su) = flatten_unit(src, ctx, chain) {
+                    let plane = coverage_plane(&su, &unit, CoverageKind::Alpha, src.opacity);
+                    multiply_alpha_coverage(&mut unit.body, &plane);
+                }
+            }
+        }
+    }
+    // live mask (v4): the source's document-space PREMULTIPLIED luma gates
+    // this layer's alpha
+    if let Some(ms) = &layer.mask_source_id {
+        if let Some(src) = ctx.by_id(ms) {
+            if src.kind == "image" && src.id != layer.id {
+                if let Some(su) = flatten_unit(src, ctx, chain) {
+                    let plane = coverage_plane(&su, &unit, CoverageKind::Luma, 1.0);
+                    multiply_alpha_coverage(&mut unit.body, &plane);
+                }
+            }
+        }
+    }
+    Some(unit)
+}
+
+enum CoverageKind {
+    Alpha,
+    Luma,
+}
+
+/// The source unit's coverage sampled into the target unit's own rect
+/// (compose.ts coveragePlane): only the overlap is read; alpha = srcA·opacity,
+/// luma = straightLuma·srcA/255 — f64, ties-even stores.
+fn coverage_plane(su: &Unit, own: &Unit, kind: CoverageKind, opacity: f64) -> Vec<f64> {
+    let mut plane = vec![0.0f64; own.bw * own.bh];
+    let ix0 = own.x0.max(su.x0);
+    let iy0 = own.y0.max(su.y0);
+    let ix1 = (own.x0 + own.bw as i64).min(su.x0 + su.bw as i64);
+    let iy1 = (own.y0 + own.bh as i64).min(su.y0 + su.bh as i64);
+    if ix1 <= ix0 || iy1 <= iy0 {
+        return plane;
+    }
+    for yy in 0..(iy1 - iy0) {
+        for xx in 0..(ix1 - ix0) {
+            let si = ((iy0 - su.y0 + yy) as usize * su.bw + (ix0 - su.x0 + xx) as usize) * 4;
+            let a = su.body[si + 3] as f64;
+            let v = match kind {
+                CoverageKind::Alpha => a * opacity,
+                CoverageKind::Luma => {
+                    let (r, g, b) = (
+                        sk_u(a as u8, su.body[si]) as f64,
+                        sk_u(a as u8, su.body[si + 1]) as f64,
+                        sk_u(a as u8, su.body[si + 2]) as f64,
+                    );
+                    (0.2126 * r + 0.7152 * g + 0.0722 * b) * a / 255.0
+                }
+            };
+            let row = ((iy0 - own.y0 + yy) as usize) * own.bw + (ix0 - own.x0 + xx) as usize;
+            plane[row] = ties_even_u8_f64(v) as f64;
+        }
+    }
+    plane
+}
+
+/// multiplyAlpha over a PM surface by a CONSTANT plane value (fillOpacity).
+fn multiply_alpha_plane(body: &mut [u8], v: f64) {
+    if v >= 255.0 {
+        return;
+    }
+    for p in body.chunks_exact_mut(4) {
+        let a = p[3];
+        if a == 0 {
+            continue;
+        }
+        let c = [sk_u(a, p[0]), sk_u(a, p[1]), sk_u(a, p[2])];
+        let a2 = ties_even_u8_f64(a as f64 * v / 255.0);
+        p[0] = sk_p(c[0], a2);
+        p[1] = sk_p(c[1], a2);
+        p[2] = sk_p(c[2], a2);
+        p[3] = a2;
+    }
+}
+
+/// multiplyAlpha by a per-pixel coverage plane (clip / live mask).
+fn multiply_alpha_coverage(body: &mut [u8], plane: &[f64]) {
+    for (p, l) in body.chunks_exact_mut(4).zip(plane.iter()) {
+        let a = p[3];
+        let l8 = *l;
+        if l8 >= 255.0 || a == 0 {
+            continue;
+        }
+        let c = [sk_u(a, p[0]), sk_u(a, p[1]), sk_u(a, p[2])];
+        let a2 = ties_even_u8_f64(a as f64 * l8 / 255.0);
+        p[0] = sk_p(c[0], a2);
+        p[1] = sk_p(c[1], a2);
+        p[2] = sk_p(c[2], a2);
+        p[3] = a2;
+    }
+}
+
+/// The layer's own pixels: transform + raster mask, no clip/fill yet.
+fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
+    if layer.kind != "image" || layer.image_file.is_none() {
+        return None;
+    }
+    let rel = layer.image_file.as_deref().unwrap();
+    let bytes = fs::read(safe_join(ctx.dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
+    let img = decode_image(&bytes, rel);
+    if let Some(t) = &layer.transform {
+        if t.rotation != 0.0 || t.flip_x || t.flip_y {
+            // the general affine draw: layer and its mask through one CTM
+            let (rx0, ry0, rw, rh, mut surf) = affine_surface(&img, t, ctx.w as u32, ctx.h as u32)?;
+            if let Some(mk) = layer.mask.as_ref() {
+                if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
+                    if mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) || mk.get("maskPlacement").is_some() {
+                        fail(&format!("layer {}: unlinked mask placement on a rotated layer — not ported", layer.id));
+                    }
+                    let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
+                    let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+                    let msrc = decode_png(&mbytes, mf);
+                    if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, ctx.w as u32, ctx.h as u32) {
+                        for y in 0..rh {
+                            for x in 0..rw {
+                                let (gx, gy) = (rx0 + x as i64 - mx0, ry0 + y as i64 - my0);
+                                let l = if gx >= 0 && gy >= 0 && (gx as usize) < mw && (gy as usize) < mh {
+                                    let mi = ((gy as usize) * mw + gx as usize) * 4;
+                                    let ma = mstore[mi + 3];
+                                    let (r, g2, b2) = (sk_u(ma, mstore[mi]) as f64, sk_u(ma, mstore[mi + 1]) as f64, sk_u(ma, mstore[mi + 2]) as f64);
+                                    ties_even_u8_f64(0.2126 * r + 0.7152 * g2 + 0.0722 * b2)
+                                } else {
+                                    0
+                                };
+                                let si = (y * rw + x) * 4;
+                                let a = surf[si + 3];
+                                if l == 255 || a == 0 {
+                                    continue;
+                                }
+                                let c = [sk_u(a, surf[si]), sk_u(a, surf[si + 1]), sk_u(a, surf[si + 2])];
+                                let a2 = ties_even_u8_f64(a as f64 * (l as f64) / 255.0);
+                                surf[si] = sk_p(c[0], a2);
+                                surf[si + 1] = sk_p(c[1], a2);
+                                surf[si + 2] = sk_p(c[2], a2);
+                                surf[si + 3] = a2;
+                            }
+                        }
+                    }
+                }
+            }
+            return Some(Unit { x0: rx0, y0: ry0, bw: rw, bh: rh, body: surf, under: Vec::new() });
+        }
+    }
+    // integer placement: translation + whole-number resample only
+    let (dx, dy) = match &layer.transform {
+        None => (0i64, 0i64),
+        Some(t) => {
+            if t.rotation != 0.0 {
+                fail(&format!("layer {}: rotation — resample increment", layer.id));
+            }
+            if t.x.fract() != 0.0 || t.y.fract() != 0.0 {
+                fail(&format!("layer {}: non-integer offset — subpixel placement lands with resampling", layer.id));
+            }
+            (t.x as i64, t.y as i64)
+        }
+    };
+    let mut img = img;
+    match &layer.transform {
+        Some(t) if t.width.is_some() || t.height.is_some() => {
+            let dw = t.width.unwrap_or(img.w as f64);
+            let dh = t.height.unwrap_or(img.h as f64);
+            if dw != img.w as f64 || dh != img.h as f64 {
+                img = resample_high(&img, dw.round() as u32, dh.round() as u32);
+            } else {
+                premultiply_store(&mut img.px);
+            }
+        }
+        _ => premultiply_store(&mut img.px),
+    }
+    // linked raster mask: the luma plane scales alpha over the image extent
+    let mask_luma = mask_luma_of(layer.mask.as_ref(), ctx.dir, img.w, img.h, &layer.id);
+    if let Some(m) = &mask_luma {
+        for (s, l) in img.px.chunks_exact_mut(4).zip(m.iter()) {
+            let a = s[3];
+            if *l == 255 || a == 0 {
+                continue;
+            }
+            let c = [sk_u(a, s[0]), sk_u(a, s[1]), sk_u(a, s[2])];
+            let a2 = ties_even_u8_f64(a as f64 * (*l as f64) / 255.0);
+            s[0] = sk_p(c[0], a2);
+            s[1] = sk_p(c[1], a2);
+            s[2] = sk_p(c[2], a2);
+            s[3] = a2;
+        }
+    }
+    // the unit rect: the placement clamped to the canvas (layerRect at
+    // margin 0), body = the clipped pixel block
+    let rx0 = dx.max(0);
+    let ry0 = dy.max(0);
+    let rx1 = (dx + img.w as i64).min(ctx.w);
+    let ry1 = (dy + img.h as i64).min(ctx.h);
+    if rx1 <= rx0 || ry1 <= ry0 {
+        return None;
+    }
+    let (bw, bh) = ((rx1 - rx0) as usize, (ry1 - ry0) as usize);
+    let mut body = vec![0u8; bw * bh * 4];
+    for y in 0..bh {
+        let sy = (ry0 - dy + y as i64) as usize;
+        let src_row = sy * img.w as usize * 4;
+        let dst_row = y * bw * 4;
+        body[dst_row..dst_row + bw * 4].copy_from_slice(&img.px[src_row + (rx0 - dx) as usize * 4..src_row + ((rx0 - dx) as usize + bw) * 4]);
+    }
+    let _ = chain;
+    Some(Unit { x0: rx0, y0: ry0, bw, bh, body, under: Vec::new() })
+}
+
+fn premultiply_store(px: &mut [u8]) {
+    for p in px.chunks_exact_mut(4) {
+        let a = p[3];
+        p[0] = sk_p(p[0], a);
+        p[1] = sk_p(p[1], a);
+        p[2] = sk_p(p[2], a);
+    }
+}
+
+/// One unit composited into the accumulator (under-planes first, each with
+/// their own mode, then the body — paint byte + raw f64 alpha for the
+/// custom modes).
+fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: blend::Mode) {
+    let k = paint_byte(alpha);
+    let _ = ctx;
+    for (plane, umode) in &unit.under {
+        let um = umode.unwrap_or(blend::Mode::Normal);
+        let uk = paint_byte(alpha);
+        for y in 0..unit.bh {
+            for x in 0..unit.bw {
+                let si = (y * unit.bw + x) * 4;
+                if plane[si + 3] == 0 && !blend::is_custom(um) {
+                    continue;
+                }
+                let di = (((unit.y0 + y as i64) * ctx.w + unit.x0 + x as i64) * 4) as usize;
+                sk_composite(&mut acc[di..di + 4], [plane[si], plane[si + 1], plane[si + 2], plane[si + 3]], uk, alpha, um);
+            }
+        }
+    }
+    for y in 0..unit.bh {
+        for x in 0..unit.bw {
+            let si = (y * unit.bw + x) * 4;
+            if unit.body[si + 3] == 0 && !blend::is_custom(mode) {
+                continue;
+            }
+            let di = (((unit.y0 + y as i64) * ctx.w + unit.x0 + x as i64) * 4) as usize;
+            sk_composite(
+                &mut acc[di..di + 4],
+                [unit.body[si], unit.body[si + 1], unit.body[si + 2], unit.body[si + 3]],
+                k,
+                alpha,
+                mode,
+            );
+        }
+    }
+}
+
+/// A group mask stretched over the whole canvas (or its own placement when
+/// unlinked) — white = reveal luma plane, document-sized.
+fn group_mask_luma(mask: &serde_json::Value, ctx: &TreeCtx, id: &str) -> Option<Vec<u8>> {
+    if mask.get("enabled") != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    let mf = mask.get("file").and_then(|v| v.as_str())?;
+    let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+    let mut img = decode_png(&mbytes, mf);
+    let (px, py, pw, ph) = if mask.get("maskLinked") == Some(&serde_json::Value::Bool(false)) {
+        let mp = mask.get("maskPlacement").cloned().unwrap_or_else(|| fail(&format!("layer {id}: unlinked mask without placement")));
+        let g = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        (g("x") as i64, g("y") as i64, g("width") as i64, g("height") as i64)
+    } else {
+        (0, 0, ctx.w, ctx.h)
+    };
+    // the mask canvas: drawImage stretched (resample when the size differs)
+    if img.w as i64 != pw || img.h as i64 != ph {
+        img = resample_high(&img, pw as u32, ph as u32);
+    } else {
+        premultiply_store(&mut img.px);
+    }
+    // luma plane over the full canvas: placement clipped, outside = 0
+    let mut plane = vec![0u8; (ctx.w * ctx.h) as usize];
+    let x0 = px.max(0);
+    let y0 = py.max(0);
+    let x1 = (px + pw).min(ctx.w);
+    let y1 = (py + ph).min(ctx.h);
+    if x1 > x0 && y1 > y0 {
+        for y in 0..(y1 - y0) {
+            for x in 0..(x1 - x0) {
+                let si = ((y as usize) * img.w as usize + x as usize) * 4;
+                let a = img.px[si + 3];
+                let (r, g, b) = (
+                    sk_u(a, img.px[si]) as f64,
+                    sk_u(a, img.px[si + 1]) as f64,
+                    sk_u(a, img.px[si + 2]) as f64,
+                );
+                plane[((y0 + y) as usize) * ctx.w as usize + (x0 + x) as usize] =
+                    ties_even_u8_f64(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            }
+        }
+    }
+    Some(plane)
+}
+
+/// renderSubtree: the document's layers under `parent` (None = root), in
+/// array order (bottom first), at `inherited` group opacity.
+pub fn render_subtree(
+    acc: &mut [u8],
+    ctx: &TreeCtx,
+    parent: Option<&str>,
+    inherited: f64,
+    depth: usize,
+    chain: &mut Vec<String>,
+) {
+    if depth > 64 {
+        return;
+    }
+    let n = (ctx.w * ctx.h) as usize;
+    for layer in ctx.layers {
+        if layer.visible == Some(false) {
+            continue;
+        }
+        if layer.parent_id.as_deref() != parent {
+            continue;
+        }
+        if layer.is_group {
+            let group_opacity = inherited * layer.opacity;
+            let masked = layer
+                .mask
+                .as_ref()
+                .filter(|m| m.get("enabled") == Some(&serde_json::Value::Bool(true)))
+                .and_then(|m| group_mask_luma(m, ctx, &layer.id));
+            match masked {
+                None => {
+                    // pass-through: no isolation scratch — a 100% group is
+                    // bit-identical to the same layers ungrouped
+                    render_subtree(acc, ctx, Some(&layer.id), group_opacity, depth + 1, chain);
+                }
+                Some(plane) => {
+                    // masked group (v3): isolate onto a scratch, scale by
+                    // the mask luma, draw at the group's opacity
+                    let mut scratch = vec![0u8; n * 4];
+                    render_subtree(&mut scratch, ctx, Some(&layer.id), 1.0, depth + 1, chain);
+                    multiply_alpha_coverage(&mut scratch, &plane.iter().map(|&v| v as f64).collect::<Vec<_>>());
+                    let k = paint_byte(group_opacity);
+                    for di in (0..scratch.len()).step_by(4) {
+                        if scratch[di + 3] == 0 {
+                            continue;
+                        }
+                        sk_composite(&mut acc[di..di + 4], [scratch[di], scratch[di + 1], scratch[di + 2], scratch[di + 3]], k, group_opacity, blend::Mode::Normal);
+                    }
+                }
+            }
+            continue;
+        }
+        match layer.kind.as_str() {
+            "image" => {
+                if layer.effects.is_some() {
+                    fail(&format!("layer {}: layer effects — R4.4", layer.id));
+                }
+                let Some(unit) = flatten_unit(layer, ctx, chain) else { continue; };
+                let alpha = inherited * layer.opacity;
+                if !(0.0..=1.0).contains(&alpha) {
+                    fail(&format!("layer {}: opacity {alpha} out of range", layer.id));
+                }
+                let mode = crate::blend_mode_of(layer);
+                composite_unit(acc, ctx, &unit, alpha, mode);
+            }
+            "adjustment" => {
+                let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
+                let eff = inherited * layer.opacity;
+                if eff <= 0.0 {
+                    continue;
+                }
+                // clip coverage: the base's own alpha (× its opacity),
+                // scattered into a document-space plane
+                let mut clip: Option<Vec<u8>> = None;
+                if let Some(clip_id) = &layer.clip_to {
+                    if let Some(src) = ctx.by_id(clip_id) {
+                        if src.kind == "image" {
+                            if let Some(su) = flatten_unit(src, ctx, chain) {
+                                let mut plane = vec![0u8; n];
+                                for yy in 0..su.bh {
+                                    let row = ((su.y0 + yy as i64) * ctx.w + su.x0) as usize;
+                                    for xx in 0..su.bw {
+                                        plane[row + xx] = ties_even_u8_f64(su.body[(yy * su.bw + xx) * 4 + 3] as f64 * src.opacity);
+                                    }
+                                }
+                                clip = Some(plane);
+                            }
+                        }
+                    }
+                }
+                let mask_luma = mask_luma_of(layer.mask.as_ref(), ctx.dir, ctx.w as u32, ctx.h as u32, &layer.id);
+                let adj_mode = crate::blend_mode_of(layer);
+                let adjust_into = |buf: &mut [u8], strength: f64| {
+                    let mut snap = vec![0u8; n * 4];
+                    for (d, s) in snap.chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
+                        let a = s[3];
+                        d[3] = a;
+                        d[0] = sk_u(a, s[0]);
+                        d[1] = sk_u(a, s[1]);
+                        d[2] = sk_u(a, s[2]);
+                    }
+                    let orig = snap.clone();
+                    adjustments::apply_adjustment(&mut snap, adj, 1.0, ctx.w as usize, ctx.h as usize, ctx.linear, ctx.gray);
+                    for p in 0..n {
+                        let s = strength
+                            * mask_luma.as_ref().map(|m| m[p] as f64 / 255.0).unwrap_or(1.0)
+                            * clip.as_ref().map(|c| c[p] as f64 / 255.0).unwrap_or(1.0);
+                        if s >= 1.0 {
+                            continue;
+                        }
+                        for c in 0..3 {
+                            let o = orig[p * 4 + c] as f64;
+                            let a2 = snap[p * 4 + c] as f64;
+                            snap[p * 4 + c] = ties_even_u8_f64(o + (a2 - o) * s);
+                        }
+                    }
+                    for (d, s) in buf.chunks_exact_mut(4).zip(snap.chunks_exact(4)) {
+                        let a = s[3];
+                        d[3] = a;
+                        d[0] = sk_p(s[0], a);
+                        d[1] = sk_p(s[1], a);
+                        d[2] = sk_p(s[2], a);
+                    }
+                };
+                if adj_mode == blend::Mode::Normal {
+                    // group opacity scales the adjustment strength
+                    adjust_into(acc, eff);
+                } else {
+                    // blended adjustment: the SNAPSHOT adjusts at the
+                    // layer's own opacity, the composite applies eff
+                    let mut adjusted: Vec<u8> = acc.to_vec();
+                    adjust_into(&mut adjusted, layer.opacity);
+                    let k = paint_byte(eff);
+                    for di in (0..acc.len()).step_by(4) {
+                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, eff, adj_mode);
+                    }
+                }
+            }
+            other => fail(&format!("layer {}: kind {other:?} — not ported yet", layer.id)),
+        }
+    }
+}
