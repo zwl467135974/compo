@@ -22,3 +22,4 @@ engine-rs/target/
 .probe/libjpeg-ref/
 .probe/skia-ref/
 probe-*.bin
+.probe/skia-rgba/

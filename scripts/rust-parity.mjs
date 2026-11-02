@@ -265,6 +265,114 @@ try {
     }
   }
 
+  // fixture 8 — the adjustment families (R4.2): every manifest adjustment
+  // kind over a photo, TS engine as oracle. A few run twice with a gradient
+  // mask / partial opacity / a blend mode to gate the strength-mix, blended
+  // and neighborhood paths.
+  {
+    const f8 = join(T, 'adj');
+    mkdirSync(join(f8, 'images'), { recursive: true });
+    writeFileSync(join(f8, 'images', 'photo.png'), makePhoto(200, 150));
+    const mk = createCanvas(200, 150); const mx = mk.getContext('2d');
+    const g = mx.createLinearGradient(0, 0, 200, 150);
+    g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');
+    mx.fillStyle = g; mx.fillRect(0, 0, 200, 150);
+    writeFileSync(join(f8, 'images', 'mask.png'), mk.toBuffer('image/png'));
+const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15, mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30, bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round' };
+    const ADJ = [
+      ['exposure', { exposure: 1.4 }],
+      ['exposure+off+gam', { exposure: 0.8, offset: -0.02, gamma: 1.3 }],
+      ['levels', { inBlack: 20, inWhite: 230, gamma: 1.4, outBlack: 10, outWhite: 250 }],
+      ['curves', { points: [{ x: 0, y: 0 }, { x: 64, y: 90 }, { x: 180, y: 200 }, { x: 255, y: 255 }] }],
+      ['curves channels', { points: [{ x: 0, y: 10 }, { x: 255, y: 245 }], channels: { red: [{ x: 0, y: 30 }, { x: 255, y: 220 }], blue: [{ x: 0, y: 0 }, { x: 128, y: 140 }, { x: 255, y: 255 }] } }],
+      ['hue-sat', { hue: 40, saturation: 45, lightness: -10 }],
+      ['hue-sat colorize', { hue: 150, saturation: 60, lightness: 5, colorize: true }],
+      ['threshold', { level: 110 }],
+      ['posterize', { levels: 5 }],
+      ['channel-mixer mono', { monochrome: true, gray: { red: 60, green: 120, blue: 40, const: 10 } }],
+      ['channel-mixer', { red: { red: 100, green: 30, blue: -20, const: 0 }, blue: { red: 20, green: 0, blue: 90, const: 5 } }],
+      ['selective abs', { relative: false, ranges: { reds: [0,0,0,0], yellows: [0,0,0,0], greens: [0,0,0,0], cyans: [0,0,0,0], blues: [0,0,0,0], magentas: [0,0,0,0], whites: [0,0,0,0], neutrals: [0,0,0,0], blacks: [0,0,0,0], reds: [30, -10, 20, 0], neutrals: [0, 10, -15, 5] } }],
+      ['selective rel', { relative: true, ranges: { reds: [0,0,0,0], yellows: [0,0,0,0], greens: [0,0,0,0], cyans: [0,0,0,0], blues: [0,0,0,0], magentas: [0,0,0,0], whites: [0,0,0,0], neutrals: [0,0,0,0], blacks: [0,0,0,0], blues: [-25, 15, 30, 10], blacks: [10, 0, -20, 0] } }],
+      ['photo-filter', { color: [220, 140, 60], density: 55 }],
+      ['photo-filter noluma', { color: [60, 140, 220], density: 70, preserveLuminosity: false }],
+      ['vibrance', { vibrance: 60, saturation: -20 }],
+      ['b-c modern', { brightness: 40, contrast: 25 }],
+      ['b-c legacy', { brightness: -30, contrast: -20, legacy: true }],
+      ['invert', {}],
+      ['gradient-map', { stops: [{ pos: 0, color: [10, 20, 80] }, { pos: 0.5, color: [220, 200, 100] }, { pos: 1, color: [255, 250, 240] }] }],
+      ['gradient-map smooth', { stops: [{ pos: 0, color: [10, 20, 80] }, { pos: 0.4, color: [180, 60, 200] }, { pos: 1, color: [250, 240, 100] }], midpoints: [0.3, 0.6], smoothness: 0.7, method: 'smooth' }],
+      ['gradient-map perceptual', { stops: [{ pos: 0, color: [0, 0, 0] }, { pos: 0.5, color: [200, 40, 40] }, { pos: 1, color: [255, 255, 255] }], method: 'perceptual', reversed: true }],
+      ['black-white', { red: 0.6, green: 1.2, blue: 0.9 }],
+      ['black-white 6band', { red: 0.8, green: 1, blue: 0.9, reds: 120, cyans: -60, blues: 40 }],
+      ['black-white tint', { red: 1, green: 0.9, blue: 0.7, tintColor: [40, 60, 120] }],
+      ['color-balance', { shadow: [-20, 10, 30], mid: [15, -25, 5], highlight: [30, 10, -20] }],
+      ['color-balance luma', { shadow: [40, 0, -40], mid: [0, 30, 0], highlight: [-30, -10, 40], preserveLuminosity: true }],
+      ['gaussian-blur', { radius: 4 }],
+      ['motion-blur', { angle: 30, distance: 9 }],
+      ['progressive-blur', { from: 0, to: 6, startX: 40, startY: 20, endX: 180, endY: 120 }],
+      ['progressive-blur radial', { from: 1, to: 5, radial: true, inverted: true }],
+      ['camera-raw', { exposure: 0.7, contrast: 30, temperature: -25, saturation: 15 }],
+      ['camera-raw shadows', { shadows: 45, highlights: -30, whites: 20, blacks: -15 }],
+      ['camera-raw mixer+grading', { tint: 20, vibrance: -30, mixer: { hue: [10, 0, -10, 20, 0, 0, -15, 5], saturation: [20, 10, 0, -10, -20, 10, 0, 0], luminance: [0, 15, 0, -10, 0, 20, 0, -5] }, parametric: { shadows: 20, highlights: -15 }, grading: { shadows: { hue: 200, saturation: 40 }, highlights: { hue: 40, saturation: 30, luminance: 10 }, blending: 70, balance: -20 }, calibration: { redHue: 10, blueSaturation: -20 } }],
+      ['add-noise', { amount: 25, seed: 7 }],
+      ['add-noise mono gauss', { amount: 40, gaussian: true, monochromatic: true, seed: 3 }],
+      ['grain', { amount: 60, size: 3, seed: 11 }],
+      ['vignette', { amount: 0.6, feather: 0.5 }],
+      ['bloom', { size: 6, threshold: 180, intensity: 0.5 }],
+      ['dither', { matrix: 'bayer4', strength: 0.5 }],
+      ['scanlines', { spacing: 3, thickness: 1, opacity: 0.4 }],
+      ['tonal-contrast', { highlight: 30, mid: 20, shadow: -25 }],
+      ['rgb-split', { amount: 8, radial: true, blur: 3 }],
+      ['sharpen', { amount: 80, radius: 2 }],
+      ['denoise', { strength: 70 }],
+      ['lens-correction', { distortion: 30 }],
+      ['chromatic-aberration', { amount: 20 }],
+      ['defringe', { purpleAmount: 60, purpleHueLow: 270, purpleHueHigh: 330, greenAmount: 30, greenHueLow: 90, greenHueHigh: 150 }],
+      ['lens-vignette', { amount: -40, midpoint: 40 }],
+      ['calibration', { shadowTint: 30, redHue: 15, redSaturation: -20, greenHue: -10, greenSaturation: 10, blueHue: 20, blueSaturation: 25 }],
+      ['lens anamorphic', { ...LENS_BASE, type: 'lens-effects', effect: 'anamorphic', threshold: 92, flareAmount: 60, flareLength: 50, flareBlue: 70 }],
+      ['lens starburst', { ...LENS_BASE, type: 'lens-effects', effect: 'starburst', starAmount: 60, starLength: 18, starPoints: 6, starAngle: 20 }],
+      ['lens mist', { ...LENS_BASE, type: 'lens-effects', effect: 'mist', mistStrength: 60, mistSize: 40 }],
+      ['lens prism', { ...LENS_BASE, type: 'lens-effects', effect: 'prism', prismAmount: 70, prismCopies: 3, prismOffset: 5, prismAngle: 160, prismBlur: 10, prismFringe: 25, prismBothWays: true }],
+      ['lens bokeh', { ...LENS_BASE, type: 'lens-effects', effect: 'bokeh', bokehRadius: 2.5, bokehBrightness: 60, bokehRing: 70, bokehShape: 'hexagon' }],
+    ];
+    const TYPE_OF = {
+      'exposure+off+gam': 'exposure', 'curves channels': 'curves', 'hue-sat': 'hue-saturation',
+      'hue-sat colorize': 'hue-saturation', 'channel-mixer mono': 'channel-mixer',
+      'selective abs': 'selective-color', 'selective rel': 'selective-color',
+      'photo-filter noluma': 'photo-filter', 'b-c modern': 'brightness-contrast',
+      'b-c legacy': 'brightness-contrast', 'gradient-map smooth': 'gradient-map',
+      'gradient-map perceptual': 'gradient-map', 'black-white 6band': 'black-white',
+      'black-white tint': 'black-white', 'color-balance luma': 'color-balance',
+      'progressive-blur radial': 'progressive-blur', 'camera-raw shadows': 'camera-raw',
+      'camera-raw mixer+grading': 'camera-raw', 'add-noise mono gauss': 'add-noise',
+      'tonal-contrast': 'tonal-contrast', 'rgb-split': 'rgb-split',
+      'lens-correction': 'lens-correction', 'chromatic-aberration': 'chromatic-aberration',
+      'lens-vignette': 'lens-vignette', 'calibration': 'calibration',
+      'lens anamorphic': 'lens-effects', 'lens starburst': 'lens-effects',
+      'lens mist': 'lens-effects', 'lens prism': 'lens-effects', 'lens bokeh': 'lens-effects',
+    };
+    const render = (name, adjustment, extra) => {
+      if (!adjustment.type) adjustment.type = TYPE_OF[name] || name;
+      const layer = { id: 'a', kind: 'adjustment', adjustment };
+      Object.assign(layer, extra || {});
+      writeFileSync(join(f8, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 3, canvas: { width: 200, height: 150 },
+        layers: [
+          { id: 'p', kind: 'image', imageFile: 'images/photo.png' },
+          layer,
+        ],
+      }) + '\n');
+      tsCli(['render', f8, '-o', join(f8, 'ts.png')]);
+      rustCli(['render', f8, '-o', join(f8, 'rs.png')]);
+      pass = compare('adj: ' + name, join(f8, 'ts.png'), join(f8, 'rs.png'), true) && pass;
+    };
+    for (const [name, adjustment] of ADJ) render(name, adjustment);
+    render('masked @0.7', { type: 'exposure', exposure: -1 }, { opacity: 0.7, mask: { enabled: true, file: 'images/mask.png' } });
+    render('blended multiply', { type: 'curves', points: [{ x: 0, y: 30 }, { x: 255, y: 220 }] }, { blendMode: 'multiply' });
+    render('blended screen', { type: 'hue-saturation', hue: 180, saturation: 50, lightness: 0 }, { blendMode: 'screen', opacity: 0.8 });
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

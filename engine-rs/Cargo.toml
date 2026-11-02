@@ -12,6 +12,8 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.17"
+# R4.2: gzip inflate for the embedded camera-raw tables (same crate png rides)
+miniz_oxide = "0.8"
 # R3 (docs/ROADMAP.md): the SAME onnxruntime.dll the TS engine loads
 # (onnxruntime-node 1.30) via load-dynamic — bit-identical kernels, no
 # second runtime shipped.

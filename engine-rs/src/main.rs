@@ -27,6 +27,13 @@ struct Manifest {
 struct Canvas {
     width: u32,
     height: u32,
+    /// the document's samples are LINEAR (32-bit import) — adjustments
+    /// evaluate in linear, unclipped
+    #[serde(default)]
+    linear: bool,
+    /// GRAYSCALE working space (Dot Gain 20%)
+    #[serde(default)]
+    gray: bool,
 }
 
 #[derive(Deserialize)]
@@ -75,89 +82,6 @@ struct Transform {
     flip_y: bool,
 }
 
-/// The three pointwise tone kernels the parity corpora need (levels /
-/// curves / exposure), as 256-entry u8 LUTs built with JS storage semantics
-/// (Uint8ClampedArray: clamp + ties-to-even).
-fn build_lut(adj: &serde_json::Value) -> Option<[u8; 256]> {
-    let ty = adj.get("type")?.as_str()?;
-    let mut lut = [0u8; 256];
-    match ty {
-        "levels" => {
-            let g = |k: &str| adj.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let (ib, iw, ga, ob, ow) = (g("inBlack"), g("inWhite"), g("gamma"), g("outBlack"), g("outWhite"));
-            let range = iw - ib;
-            let out_range = ow - ob;
-            for (i, v) in lut.iter_mut().enumerate() {
-                let t = ((i as f64 - ib) / range).clamp(0.0, 1.0);
-                *v = ties_even_u8((ob + t.powf(1.0 / ga) * out_range) as f32);
-            }
-            Some(lut)
-        }
-        "exposure" => {
-            if adj.get("offset").is_some() || adj.get("gamma").is_some() {
-                fail("adjustment exposure with offset/gamma — not needed by the corpora yet");
-            }
-            let k = 2.0f64.powf(adj.get("exposure")?.as_f64()?);
-            for (i, v) in lut.iter_mut().enumerate() {
-                *v = ties_even_u8((i as f64 * k) as f32);
-            }
-            Some(lut)
-        }
-        "curves" => {
-            if adj.get("channels").is_some() {
-                fail("per-channel curves — not needed by the corpora yet");
-            }
-            let pts: Vec<(f64, f64)> = adj.get("points")?
-                .as_array()?
-                .iter()
-                .filter_map(|p| Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?)))
-                .collect();
-            let at = curve_at(pts);
-            for (i, v) in lut.iter_mut().enumerate() {
-                *v = ties_even_u8(at(i as f64) as f32);
-            }
-            Some(lut)
-        }
-        _ => None,
-    }
-}
-
-/// The TS natural cubic spline (adjustments.ts curveAt): second derivatives
-/// by tridiagonal solve, clamped ends, monotone segment cursor.
-fn curve_at(mut pts: Vec<(f64, f64)>) -> impl Fn(f64) -> f64 {
-    pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let n = pts.len();
-    let mut m2 = vec![0.0f64; n];
-    if n > 2 {
-        let mut c = vec![0.0f64; n];
-        let mut d = vec![0.0f64; n];
-        for i in 1..n - 1 {
-            let h0 = pts[i].0 - pts[i - 1].0;
-            let h1 = pts[i + 1].0 - pts[i].0;
-            let rhs = (pts[i + 1].1 - pts[i].1) / h1 - (pts[i].1 - pts[i - 1].1) / h0;
-            let denom = (h0 + h1) / 3.0 - (h0 / 6.0) * c[i - 1];
-            c[i] = (h1 / 6.0) / denom;
-            d[i] = (rhs - (h0 / 6.0) * d[i - 1]) / denom;
-        }
-        for i in (1..n - 1).rev() {
-            m2[i] = d[i] - c[i] * m2[i + 1];
-        }
-    }
-    move |i: f64| -> f64 {
-        if i <= pts[0].0 { return pts[0].1.clamp(0.0, 255.0); }
-        if i >= pts[n - 1].0 { return pts[n - 1].1.clamp(0.0, 255.0); }
-        // monotone scan: LUTs walk i ascending, a cursor is faithful
-        let mut j = 0usize;
-        while j < n - 2 && pts[j + 1].0 < i { j += 1; }
-        let (x0, y0) = pts[j];
-        let (x1, y1) = pts[j + 1];
-        let h = x1 - x0;
-        let a = (x1 - i) / h;
-        let b = (i - x0) / h;
-        let y = a * y0 + b * y1 + ((a * a * a - a) * m2[j] + (b * b * b - b) * m2[j + 1]) * h * h / 6.0;
-        y.clamp(0.0, 255.0)
-    }
-}
 
 fn default_opacity() -> f64 {
     1.0
@@ -283,8 +207,12 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
 }
 
 mod aaa;
+mod adjustments;
 mod blend;
 mod apply;
+mod crt;
+mod lensfx;
+mod pblur;
 mod gif;
 mod jpeg;
 mod stroke;
@@ -542,38 +470,58 @@ fn main() {
             }
             "adjustment" => {
                 let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
-                let lut = build_lut(adj).unwrap_or_else(|| fail(&format!("layer {}: adjustment kind {:?} — not ported yet", layer.id, adj.get("type").and_then(|v| v.as_str()).unwrap_or("?"))));
-                // applyAdjustmentLayer: snapshot = getImageData (U), LUT at
-                // full strength, mix orig↔adjusted by opacity × maskLuma
-                // (colour only), putImageData (P) — alpha untouched
+                if layer.clip_to.is_some() {
+                    fail(&format!("layer {}: adjustment clip coverage lands with the tree walk (R4.3)", layer.id));
+                }
+                let linear = m.canvas.linear;
+                let gray = m.canvas.gray;
+                let adj_mode = blend_mode_of(layer);
                 let n = (w * h) as usize;
-                let mut snap = vec![0u8; n * 4];
-                for (d, s) in snap.chunks_exact_mut(4).zip(acc.chunks_exact(4)) {
-                    let a = s[3];
-                    d[3] = a;
-                    d[0] = sk_u(a, s[0]); d[1] = sk_u(a, s[1]); d[2] = sk_u(a, s[2]);
-                }
-                let orig = snap.clone();
-                for px in snap.chunks_exact_mut(4) {
-                    px[0] = lut[px[0] as usize];
-                    px[1] = lut[px[1] as usize];
-                    px[2] = lut[px[2] as usize];
-                }
                 let mask_luma = mask_luma_of(layer.mask.as_ref(), &dir, w, h, &layer.id);
-                for p in 0..n {
-                    let s = layer.opacity as f64
-                        * mask_luma.as_ref().map(|m| m[p] as f64 / 255.0).unwrap_or(1.0);
-                    if s >= 1.0 { continue; }
-                    for c in 0..3 {
-                        let o = orig[p * 4 + c] as f64;
-                        let a2 = snap[p * 4 + c] as f64;
-                        snap[p * 4 + c] = ties_even_u8_f64(o + (a2 - o) * s);
+                // applyAdjustmentLayer over one PM buffer: snapshot = U,
+                // kernel at full strength, mix orig↔adjusted by opacity ×
+                // maskLuma (colour only), write back = P — alpha untouched
+                let adjust_into = |buf: &mut Vec<u8>| {
+                    let mut snap = vec![0u8; n * 4];
+                    for (d, s) in snap.chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
+                        let a = s[3];
+                        d[3] = a;
+                        d[0] = sk_u(a, s[0]);
+                        d[1] = sk_u(a, s[1]);
+                        d[2] = sk_u(a, s[2]);
                     }
-                }
-                for (d, s) in acc.chunks_exact_mut(4).zip(snap.chunks_exact(4)) {
-                    let a = s[3];
-                    d[3] = a;
-                    d[0] = sk_p(s[0], a); d[1] = sk_p(s[1], a); d[2] = sk_p(s[2], a);
+                    let orig = snap.clone();
+                    adjustments::apply_adjustment(&mut snap, adj, 1.0, w as usize, h as usize, linear, gray);
+                    for p in 0..n {
+                        let s = layer.opacity as f64
+                            * mask_luma.as_ref().map(|m| m[p] as f64 / 255.0).unwrap_or(1.0);
+                        if s >= 1.0 { continue; }
+                        for c in 0..3 {
+                            let o = orig[p * 4 + c] as f64;
+                            let a2 = snap[p * 4 + c] as f64;
+                            snap[p * 4 + c] = ties_even_u8_f64(o + (a2 - o) * s);
+                        }
+                    }
+                    for (d, s) in buf.chunks_exact_mut(4).zip(snap.chunks_exact(4)) {
+                        let a = s[3];
+                        d[3] = a;
+                        d[0] = sk_p(s[0], a);
+                        d[1] = sk_p(s[1], a);
+                        d[2] = sk_p(s[2], a);
+                    }
+                };
+                if adj_mode == blend::Mode::Normal {
+                    adjust_into(&mut acc);
+                } else {
+                    // blended adjustment (PS): adjust a snapshot of the
+                    // backdrop, then composite it back through the blend
+                    // paths at the layer's effective alpha
+                    let mut adjusted = acc.clone();
+                    adjust_into(&mut adjusted);
+                    let k = paint_byte(layer.opacity);
+                    for di in (0..acc.len()).step_by(4) {
+                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, layer.opacity, adj_mode);
+                    }
                 }
             }
             other => fail(&format!("layer {}: kind {other:?} — not ported yet", layer.id)),
