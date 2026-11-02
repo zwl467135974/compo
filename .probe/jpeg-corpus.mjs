@@ -205,7 +205,7 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
           plane[(by * pw + bx) * 64 + i] = v;
         }
       }
-    if (process.env.DBG2 && ci === 0) console.error("coef blk0..2:", Array.from(plane.slice(0, 3 * 64)).join(" "));
+    if (process.env.DBG2) console.error(`coef c${ci} blk0..2:`, Array.from(plane.slice(0, 3 * 64)).join(" "));
     return { plane, pw, ph, ...c };
   });
   // block base offset with edge clamping (dummy MCU blocks reuse the last real block)
@@ -308,6 +308,7 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
                 const diff = dc - pred[ci];
                 pred[ci] = dc;
                 const s = cat(diff);
+                if (DBG && my === 0 && mx < 2) console.error(`enc dc0 ci=${ci} b=${b0 / 64} dc=${dc} diff=${diff} sym=${s} m=${s ? magnitude(diff, s) : 0} bw.n=${bw.n} bytes=${bw.bytes.length}`);
                 emitSym(bw, dcTable(ci), s);
                 if (s) bw.put(magnitude(diff, s), s);
               }
@@ -331,6 +332,10 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
     // AC scans — non-interleaved (single component), stepped Al 2→1→0.
     // Bands are ≤ 5 positions wide, so run lengths stay ≤ 4 (every needed
     // symbol is in T_AC_P; ZRL never occurs).
+    // AC point transforms operate on the ABSOLUTE value with the sign kept
+    // separately (jcphuff COMPUTE_ABSVALUES_*); a JS arithmetic shift on the
+    // signed coef floors toward -inf and disagrees for negative coefs
+    const pt = (f, sh) => (f < 0 ? -(-f >> sh) : f >> sh); // sign · (|f| >> sh)
     const acFirst = (ci, ss, se, al) => {
       const p = planes[ci];
       const aT = acTable(ci);
@@ -338,7 +343,7 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
       const nBlocks = p.pw * p.ph;
       const empty = (i) => {
         const b0 = i * 64;
-        for (let k = ss; k <= se; k++) if (p.plane[b0 + k] >> al !== 0) return false;
+        for (let k = ss; k <= se; k++) if (pt(p.plane[b0 + k], al) !== 0) return false;
         return true;
       };
       // EOBn is consumed at the run's FIRST block — lookahead the run and
@@ -365,7 +370,7 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
         const b0 = b * 64;
         let run = 0;
         for (let k = ss; k <= se; k++) {
-          const v = p.plane[b0 + k] >> al;
+          const v = pt(p.plane[b0 + k], al);
           if (v === 0) { run++; continue; }
           while (run > 15) { emitSym(bw, aT, 0xf0); run -= 16; }
           const sz = cat(v);
@@ -384,19 +389,19 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
       const aT = acTable(ci);
       marker(0xda, [1, ci + 1, 0x10, ss, se, (ah << 4) | al]);
       // decoder-visible state entering the scan: bits ≥ ah known
-      // → sign * (|F| >> ah)
+      // → sign * (|F| >> ah) << ah (magnitude truncation, NOT signed floor)
       const V = new Int16Array(p.pw * p.ph * 64);
       for (let b = 0; b < p.pw * p.ph; b++)
         for (let k = ss; k <= se; k++) {
           const f = p.plane[b * 64 + k];
-          V[b * 64 + k] = (f >> ah) << ah; // EXACT decoder state entering the scan (arithmetic floor)
+          V[b * 64 + k] = pt(f, ah) << ah; // EXACT decoder state entering the scan
         }
       const nBlocks = p.pw * p.ph;
       const hasNewIn = (i) => {
         const b0 = i * 64;
         for (let k = ss; k <= se; k++) {
           const f = p.plane[b0 + k];
-          if (V[b0 + k] === 0 && ((f >> al) << al) !== 0) return true; // |F| ∈ [2^al, 2^ah)
+          if (V[b0 + k] === 0 && pt(f, al) !== 0) return true; // |F| ∈ [2^al, 2^ah)
         }
         return false;
       };
@@ -440,11 +445,13 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
           if (V[b0 + k] !== 0) {
             // old coef: one correction bit = bit `al` of the final magnitude
             pending.push(((f < 0 ? -f : f) >> al) & 1);
-          } else if (((f >> al) << al) !== 0) { // representable at this scan: |F| ∈ [2^al, 2^ah)
+          } else if (pt(f, al) !== 0) { // representable at this scan: |F| ∈ [2^al, 2^ah)
             // newly significant — the decoder reads the symbol + sign, then
             // the pending bits as its walk passes the old coefs, then places
+            // (wire sign: 1 = positive — jcphuff.c signbits is (neg ? 0 : 1))
+            if (DBG) console.error(`enc acr band=${ss}-${se} ah=${ah} al=${al} blk=${b} sym=${((r << 4) | 1).toString(16)} sign=${f < 0 ? 0 : 1} corr=[${pending.join('')}] k=${k}`);
             emitSym(bw, aT, (r << 4) | 1);
-            bw.put(f < 0 ? 1 : 0, 1);
+            bw.put(f < 0 ? 0 : 1, 1);
             for (const c of pending) bw.put(c, 1);
             pending = [];
             V[b0 + k] = f < 0 ? -(1 << al) : (1 << al);
@@ -456,6 +463,7 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
         }
         if (lastNewK < se) {
           // positions remain after the last new coef → EOB0, then its bits
+          if (DBG) console.error(`enc acr band=${ss}-${se} ah=${ah} al=${al} blk=${b} EOB0 corr=[${pending.join('')}]`);
           emitSym(bw, aT, 0x00);
           for (const c of pending) bw.put(c, 1);
         }
@@ -465,7 +473,17 @@ function encodeJpeg(rgba, w, h, comps, opts = {}) {
       bw.flushToMarker(); emitBytes();
     };
     const bands = [];
-    for (let s = 1; s <= 63; s += 5) bands.push([s, Math.min(s + 4, 63)]);
+    const bandStep = Number(process.env.PROG_BAND_STEP ?? 5);
+    const keep = Number(process.env.PROG_BAND_KEEP ?? 1); // keep every Kth band (legal: scripts needn't cover all coefs)
+    // bands per comp capped at 10 (92 scans for color): the gate's oracle
+    // (Skia's libjpeg wrapper) refuses progressive files past ~100 scans —
+    // measured 92 decode / 101 blank; real-world scripts stay far below
+    const bandMax = Number(process.env.PROG_BAND_MAX ?? 10);
+    let kept = 0;
+    for (let s = 1; s <= 63; s += bandStep) {
+      if (kept++ % keep === 0) bands.push([s, Math.min(s + bandStep - 1, 63)]);
+    }
+    bands.length = Math.min(bands.length, bandMax);
     for (let ci = 0; ci < ncomp; ci++) {
       for (const [ss, se] of bands) {
         acFirst(ci, ss, se, 2);

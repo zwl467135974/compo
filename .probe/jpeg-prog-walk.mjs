@@ -18,6 +18,7 @@ const scans = [];
 while (i + 1 < buf.length) {
   if (buf[i] !== 0xff) { i++; continue; }
   const m = buf[i + 1];
+  if (m === 0x00) { i += 2; continue; } // FF/00 stuffing inside entropy data
   if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
   if (m === 0xd9) break;
   const len = buf.readUInt16BE(i + 2);
@@ -46,7 +47,9 @@ while (i + 1 < buf.length) {
     let p = i + 4;
     while (p < i + 2 + len) {
       const tc = buf[p] >> 4, th = buf[p] & 15;
-      const bits = Array.from(buf.subarray(p + 1, p + 17));
+      // counts are 16 bytes for lengths 1..16; prepend a dummy so bits[l]
+      // is the count for length l (derive() indexes bits[1..16])
+      const bits = [0, ...Array.from(buf.subarray(p + 1, p + 17))];
       let total = bits.reduce((a, b) => a + b, 0);
       const vals = Array.from(buf.subarray(p + 17, p + 17 + total));
       (tc === 0 ? dcs : acs).set(th, { bits, vals });
@@ -131,47 +134,78 @@ class Br {
   }
 }
 
-let gS = Number(process.env.WSCAN ?? 0);
+let gS = Number(process.env.WSCAN ?? -1);
+// Cross-scan coefficient state, zigzag domain, per component:
+// coef[ci] = Int16Array(wib * hib * 64). Needed because AC-refine correction
+// bits land on the nonzero coefficients the EARLIER scans left behind — the
+// walk cannot count bits without modeling that state (exactly what jdphuff's
+// decoder does). Reconstructing it from the stream alone validates the
+// encoder end-to-end.
+const coef = frame.comps.map((c) => new Int16Array(c.wib * c.hib * 64));
+const huffExtend = (v, s) => (v < (1 << (s - 1)) ? v + (-1 << s) + 1 : v);
+const enc = process.env.WSTATE; // per-scan state dumps for the diff harness
+let encOut = null, encScan = 0;
+if (enc) { encOut = []; }
 for (let s = 0; s < scans.length; s++) {
   const sc = scans[s];
   const br = new Br(sc.dataStart);
   const isDC = sc.ss === 0;
   const single = sc.comps.length === 1;
+  const sci = single ? frame.comps.findIndex((c) => c.id === sc.comps[0].cs) : -1;
   let nMcus;
-  if (single) {
-    const comp = frame.comps.find((c) => c.id === sc.comps[0].cs);
-    nMcus = comp.wib * comp.hib;
-  } else nMcus = mcusX * mcusY;
+  if (single) nMcus = frame.comps[sci].wib * frame.comps[sci].hib;
+  else nMcus = mcusX * mcusY;
   let eobrun = 0;
-  let lastDc = [0, 0, 0, 0];
-  let m = 0;
+  let m = 0; // block/scan unit counter, hoisted for the catch reporter
+  const pred = [0, 0, 0, 0];
+  const log = (...a) => { if (s === gS) console.log(...a); };
+  log(`  scan start ${sc.dataStart} first bytes ${buf[sc.dataStart]?.toString(16)} ${buf[sc.dataStart + 1]?.toString(16)} comps ${JSON.stringify(sc.comps)}`);
+  // block index of MCU m's v-th/h-th block of comp ci (interleaved scans)
+  const blkOf = (m, ci, hh, vv) => {
+    const c = frame.comps[ci];
+    const mx = m % mcusX, my = Math.floor(m / mcusX);
+    return (my * c.v + vv) * c.wib + mx * c.h + hh;
+  };
   try {
-    for (; m < nMcus; m++) {
+    for (m = 0; m < nMcus; m++) {
       if (isDC) {
-        for (const csel of sc.comps) {
+        for (let n = 0; n < sc.comps.length; n++) {
+          const csel = sc.comps[n];
           const ci = frame.comps.findIndex((c) => c.id === csel.cs);
-          if (sc.ah === 0) {
-            const t = dcs.get(csel.td);
-            if (!t) throw new Error(`scan ${s}: missing DC table ${csel.td}`);
-            const sss = br.huff(t); if (s === gS) console.log(`  dc sym ${sss}`);
-            if (sss) br.get(sss);
-          } else {
-            br.get(1);
-          }
+          const c = frame.comps[ci];
+          for (let vv = 0; vv < c.v; vv++)
+            for (let hh = 0; hh < c.h; hh++) {
+              const b = blkOf(m, ci, hh, vv);
+              if (sc.ah === 0) {
+                const t = dcs.get(csel.td);
+                if (!t) throw new Error(`scan ${s}: missing DC table ${csel.td}`);
+                const sym = br.huff(t);
+                let v = 0;
+                if (sym) v = huffExtend(br.get(sym), sym);
+                pred[n] += v;
+                coef[ci][b * 64] = pred[n] << sc.al;
+                log(`  dc blk ${b} sym ${sym} v ${v} pred ${pred[n]}`);
+              } else {
+                coef[ci][b * 64] |= br.get(1) << sc.al;
+              }
+            }
         }
       } else if (sc.ah === 0) {
+        // decode_mcu_AC_first
         const csel = sc.comps[0];
         const t = acs.get(csel.ta);
         if (!t) throw new Error(`scan ${s}: missing AC table ${csel.ta}`);
+        const V = coef[sci];
         if (eobrun > 0) { eobrun--; continue; }
         let k = sc.ss;
         while (k <= sc.se) {
-          const sym = br.huff(t); if (s === gS) console.log(`  ac1 sym ${sym.toString(16)} k=${k}`);
+          const sym = br.huff(t);
           const r = sym >> 4, sz = sym & 15;
+          log(`  ac1 blk ${m} sym ${sym.toString(16)} k=${k}`);
           if (sz) {
             k += r;
             if (k > sc.se) throw new Error(`scan ${s} mcu ${m}: k=${k} > Se=${sc.se} (desync)`);
-            br.get(sz);
+            V[m * 64 + k] = huffExtend(br.get(sz), sz) << sc.al;
             k++;
           } else if (r === 15) k += 16;
           else {
@@ -182,42 +216,55 @@ for (let s = 0; s < scans.length; s++) {
           }
         }
       } else {
+        // decode_mcu_AC_refine — the jdphuff.c mirror (correction bits on
+        // old coefs; sign bit 1 = positive; nonzero coefs never consume r)
         const csel = sc.comps[0];
         const t = acs.get(csel.ta);
         if (!t) throw new Error(`scan ${s}: missing AC table ${csel.ta}`);
+        const V = coef[sci];
+        const p1 = 1 << sc.al, m1 = -1 << sc.al;
         let k = sc.ss;
         if (eobrun === 0) {
           for (; k <= sc.se; k++) {
             const sym = br.huff(t);
-            const r = sym >> 4, sz = sym & 15;
-            let s;
+            log(`  acr blk ${m} sym ${sym.toString(16)} k=${k}`);
+            let r = sym >> 4, sz = sym & 15;
+            let nv;
             if (sz) {
               if (sz !== 1) throw new Error(`scan ${s} mcu ${m}: refinement size ${sz} != 1 (desync)`);
-              s = br.get(1);
-            } else {
-              if (r !== 15) {
-                eobrun = 1 << r;
-                if (r) eobrun += br.get(r);
-                break;
+              nv = br.get(1) ? p1 : m1;
+            } else if (r !== 15) {
+              eobrun = 1 << r;
+              if (r) eobrun += br.get(r);
+              log(`  acr blk ${m} EOBn r=${r} run=${eobrun} k=${k}`);
+              break;
+            } else nv = 0; // ZRL
+            const corrLog = [];
+            do {
+              const v = V[m * 64 + k];
+              if (v !== 0) {
+                const b1 = br.get(1);
+                corrLog.push(b1);
+                if (b1 && (v & p1) === 0) V[m * 64 + k] = v >= 0 ? v + p1 : v + m1;
+              } else {
+                if (--r < 0) break;
               }
-              s = 0;
-            }
-            // walk over old coefs reading correction bits — we don't track
-            // coefficient state, but bit-count integrity is what we probe:
-            // read r+... we cannot know old-coef positions without state, so
-            // refinement scans only check symbol/EOB structure here
-            // real walk: V[] tracked globally for this scan
-          if (!globalThis.V) globalThis.V = new Int16Array(64 * 64 * 64);
-          const V = globalThis.V;
-          const blk = Math.floor(m / 1); // one block per MCU
-          loop2: for (;;) {
-            if (k > sc.se) break;
-            const pos = blk * 64 + NAT[globalThis.zz ? 0 : 0];
-            break loop2;
+              k++;
+            } while (k <= sc.se);
+            if (corrLog.length) log(`  acr blk ${m} corr [${corrLog.join('')}]`);
+            if (sz) V[m * 64 + k] = nv;
           }
-                  if (eobrun > 0) eobrun--;
+        }
+        if (eobrun > 0) {
+          for (; k <= sc.se; k++) {
+            const v = V[m * 64 + k];
+            if (v !== 0 && br.get(1) && (v & p1) === 0) V[m * 64 + k] = v >= 0 ? v + p1 : v + m1;
+          }
+          eobrun--;
+        }
       }
     }
+    if (encOut) encOut.push(coef.map((a) => Array.from(a)));
     const note = br.marker ? `ends at marker 0x${br.marker.toString(16)} pos ${br.p}` : `ends mid-data pos ${br.p}`;
     console.log(`scan ${s}: ns=${sc.comps.length} Ss=${sc.ss} Se=${sc.se} Ah=${sc.ah} Al=${sc.al} — ${nMcus} MCUs, ${note}`);
     if (!br.marker) {
@@ -229,6 +276,13 @@ for (let s = 0; s < scans.length; s++) {
     }
   } catch (e) {
     console.log(`scan ${s}: DESYNC at mcu ${m ?? "?"}/${nMcus} — ${e.message}`);
+    process.exitCode = 1;
     break;
   }
+}
+if (encOut) {
+  // WSTATE=<file>: dump the reconstructed per-scan coefficient state as JSON
+  // for the harness that diffs it against the decoder's per-scan state.
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(enc, JSON.stringify(encOut));
 }

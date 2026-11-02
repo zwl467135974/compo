@@ -154,15 +154,68 @@ Gate: u2netp / u2net / birefnet_lite × two photos — six mattes 0 delta
 **R2 remainder after the affine + fill increment (R2.14):** rotated/flipped
 layers now render through the general affine draw (90° and flips exact;
 arbitrary angles exact in the interior) and `fill` synthesis is
-byte-identical. What stands between the Rust engine and the full current
-capability is three items: (1) **the AAA rasterizer port** — Skia's
+byte-identical. What stood between the Rust engine and the full current
+capability was three items: (1) **the AAA rasterizer port** — Skia's
 analytic anti-aliasing accumulates straight-edge coverage in fixed point
 and lands up to ~21/255 BELOW the exact polygon area (measured on a plain
 rotated solid rect); the same single port makes rotated-layer edges and
-the ellipse fill (conics flattened, then AAA) bit-exact; (2) **GIF
-staging** — a verbatim port of the hand-rolled src/gif.ts decoder (pure
-TS, exact by construction); (3) **JPEG imageSource** — a decoder gated
-against Skia's libjpeg-turbo (islow IDCT + fancy upsampling) output.
+the ellipse fill (conics flattened, then AAA) bit-exact — **still open**;
+(2) **GIF staging** — closed in R2.15 (verbatim src/gif.ts port,
+9/9 structural fixtures); (3) **JPEG imageSource** — closed in R2.16
+(battle report below).
+
+## 2026-11-02 R2.16 CLOSED — the JPEG decoder byte-exact, progressive included — battle report
+
+The gate (`node .probe/jpeg-cmp.cjs`, oracle = Skia's libjpeg-turbo) went
+from 12/15 to **15/15 byte-exact** — every baseline fixture (444/422/420/
+411/gray, restarts, odd edges, dummy blocks, canvas q50/q92, the real
+3840×2400 wallpaper) and all three progressive fixtures. The WIP state's
+"divergence in the AC-refine walk" turned out to be three separate
+defects plus one oracle constraint, each pinned by measurement:
+
+**1. FF/00 stuffing was parsed as a segment header.** The marker scanner
+read `bytes[i+2..i+3]` as a length after any 0xFF — including entropy
+stuffing bytes — and skipped to an arbitrary offset, swallowing every
+SOS past the first garbage jump (progressive broke at scan 4 of 41;
+baseline hid it behind a single scan + EOI). Same bug lived in the walk
+validator. Fix: FF followed by 00 is stuffing — skip two bytes and keep
+scanning.
+
+**2. The AC-refine sign bit was inverted on BOTH sides.** The wire
+convention is 1 = positive (jdphuff `GET_BITS(1) ? p1 : m1`; jcphuff's
+signbits is `(negative ? 0 : 1)` — pinned from the reference source, not
+memory). Our decoder read 1 → m1 and our encoder wrote 1 = negative:
+they cancelled each other and both disagreed with Skia exactly at
+newly-nonzero refine coefficients.
+
+**3. The corpus encoder applied AC point transforms as signed arithmetic
+shifts.** jcphuff's COMPUTE_ABSVALUES_* truncate the MAGNITUDE and carry
+the sign separately; `(f >> Al) << Al` floors negatives toward −∞ and
+disagrees everywhere |f| is not a multiple of 2^Al (f = −1 at Al=2 gives
+−4 vs the true decoder state 0). The refine V-model, hasNewIn, the AC-first
+band-empty test and the coded values all switched to
+sign·(|f|>>sh). (DC point transforms ARE arithmetic shifts on the signed
+value — jdphuff/jcphuff agree — that path was already right.)
+
+**The walk validator was rebuilt** (the WIP commit left it syntactically
+broken): the DHT count table was indexed off-by-one (every code length
+shifted — it "walked cleanly" while misdecoding every symbol), plus the
+FF/00 bug, plus an MCU→block transposition. It now mirrors jdphuff
+exactly with cross-scan coefficient state (the only way to count refine
+correction bits) and validates every fixture end-to-end: each scan ends
+exactly at its next marker, 32/92/92 scans for gray/420/444.
+
+**Standing constraint — the oracle caps progressive files at ~100
+scans.** The 13-band × 3-level × 3-comp scripts (119 scans) decoded as
+blank in Skia while every byte-identical prefix truncation below scan 99
+decoded; a band-count sweep pinned it at 92 decode / 101 blank, and the
+"poison" scan's entropy was byte-identical to its neighbors — a pure
+count limit in Skia's libjpeg wrapper, not content. libjpeg-turbo itself
+has no such limit (checked the reference). Corpus scripts now cap at 10
+bands/comp (92 scans, coefficients 51-63 stay at their first refinement —
+legal script); real-world progressive scripts (Photoshop's default) sit
+far below, so the fixture space still spans everything production files
+use.
 
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 

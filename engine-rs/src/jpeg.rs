@@ -399,6 +399,13 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<Jpeg, String> {
             continue;
         }
         let m = bytes[i + 1];
+        // FF/00 inside entropy data is byte stuffing, not a marker — skipping
+        // it as a segment would swallow later SOS markers (progressive files
+        // walk entropy between every scan; baseline hid this behind one scan)
+        if m == 0x00 {
+            i += 2;
+            continue;
+        }
         if m == 0xd8 || m == 0x01 || (0xd0..=0xd7).contains(&m) {
             i += 2;
             continue;
@@ -859,7 +866,9 @@ pub fn decode_jpeg(bytes: &[u8]) -> Result<Jpeg, String> {
                             if sz != 0 {
                                 // size must be 1 in refinement; the C warns on
                                 // other values and uses the bit anyway
-                                s = if br.get(1) != 0 { m1 } else { p1 };
+                                // (wire sign: 1 = positive — jdphuff.c
+                                // GET_BITS(1) ? p1 : m1)
+                                s = if br.get(1) != 0 { p1 } else { m1 };
                             } else if r != 15 {
                                 eobrun = 1u32 << r;
                                 if r > 0 {
