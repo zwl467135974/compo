@@ -119,8 +119,74 @@ R2.17 已关闭（战报见下；椭圆填充过门精确，旋转纯色覆盖 0
 渲染端按内容嗅探走移植的解码器（蒙版仍只收灰度 PNG）。parity 门新增
 JPEG 图层夹具：纯放置 0 差、旋转 21° 载已记录的 AAA 细条预算。仍按
 设计拒答、各标明归属增量的：.webp/.svg 的渲染解码（各自的解码器）、
-RAW/HEIF、EXR/HDR（deep）、渲染期群组/裁剪/文字/形状/效果与非可分离
-混合（R4）。
+RAW/HEIF、EXR/HDR（deep）。**渲染期的拒答清单已在 R4 关闭**（见下）：
+全部混合模式、全部调整类型、渲染树与效果栈均已移植并过门。
+
+## 2026-11-02 R4.1–R4.4——渲染面补完：混合、调整、树、效果
+
+一天四个增量，每个都在双引擎 parity 门后（TS 引擎为 oracle）；门现在
+跑 **161 个夹具**，155 个精确 0 差（6 个 NOTE 是旋转表面上已记录的
+AAA 覆盖预算，自 R2.17 未变）。
+
+**R4.1——混合全家族（ae3ec56）。** engine-rs/src/blend.rs 按三个家族
+移植清单里的每种混合模式。Canvas2D 算子模式跑 Skia 自家内核：
+multiply/screen/overlay/darken/lighten/difference/exclusion/hard-light
+走 u16 整数管线（精确 u32 乘积、div255 (x+255)>>8、内核明写处用精确
+形式——chrome/m128 的 SkRasterPipeline_opts.h，即 napi 构建的结构）；
+color-dodge/color-burn/soft-light 与四个非可分离模式没有 lowp 阶段，
+整条 draw 走浮点管线：字节 ×(1/255.f)、mul_add 的 FMA（正确舍入＝硬件
+指令）、rcp_fast 按原生 rcp 指令并照 SkOpts 分发（完整 avx512 → rcp14，
+否则 sse rcp——同一块硅、同一些位）、IEEE sqrt、cvtps 就偶存储。该
+路径的画布 α 先量化为字节再以 f32 k/255 表达——由 α 扫描钉死：Blink
+的 image_flags_ 有意量化 drawImage 的 α，napi 的 image_global_alpha
+做 f32 除法。Canvas2D 没有的八种模式（linear-burn…divide）逐行移植
+compose.ts 的 blendCustom：直通 f64 空间走 P/U 表、原始 f64 图层 α、
+src α=0 不跳过（那里的 U/P 往返可让背景移 ±1——跳过是静默错误）。
+门：.probe/blend-cmp.cjs——15 个算子模式 ×（全枚举 256×256 内核表 +
+26.2 万随机记录）× 6 个 α 值，0 失配通道；parity 夹具 7 再加全部 23
+个非 normal 模式 ×（纯放置 + 蒙版 @0.7）端到端。
+
+**R4.2——调整（ab4f393）。** engine-rs/src/adjustments.rs 逐行移植
+src/adjustments.ts——清单里的每种类型，JS 语义精确（f64 算术、f32 平面
+存储、clamped 存储就偶舍入、Math.round 远离零、V8 hypot、带种子的
+mulberry32）。四个依赖模块一并落地：pblur.rs（前缀和变宽盒滤波）、
+crt.rs（763 张实测 17³ 表以 gz 资产内嵌、miniz_oxide 解压——png 已带
+该 crate——跑差重建、级合成 33³ LUT、三线性查找、自适应统计、以及
+带 CRS2 表的逐区域阴影通道，表解码到 tables/crt-shadows.bin 与引导
+滤波模型）、lensfx.rs（五个镜头效果）。渲染分支按 applyAdjustmentLayer
+语义接线性/灰度文档标志，带 blendMode 的调整图层（混合调整）把调整后
+快照经 R4.1 路径合成。门抓到一个真移植 bug：lensfx 的 resample y 轴
+误用 dw 而非 dh。门：夹具 8——57 个调整夹具覆盖每种类型，全部 0 差。
+
+**R4.3——渲染树（809a57a）。** engine-rs/src/tree.rs 移植 renderSubtree
++ flattenWithDeps：父子链接的群组（直通——100% 群组与散层逐位相同——
+外加隔离在自己 luma 缩放 scratch 后的蒙版群组）、裁剪蒙版（基底的
+body 覆盖，含其透明度、不含 under 效果）、实时蒙版（maskSourceId 量
+预混合成 full 的预乘 luma）、PS 填充不透明度（效果之后、裁剪链之前）。
+调整图层经文档空间平面裁剪、以群组不透明度为强度；混合调整按图层自
+身不透明度做快照、按有效值合成。环守卫大声失败；text/shape 元数据不
+再拒答（那些图层按设计就是普通图像图层——像素即栅格）。门：夹具
+9——14 个树夹具，12 个精确；两个 NOTE 是旋转表面覆盖（AAA 预算类，
+非新错）。
+
+**R4.4——图层效果（c768bb4）。** engine-rs/src/effects.rs 逐行移植
+src/effects.ts：tent 模糊、带最近种子索引的 Felzenszwalb EDT、亚像素
+播种的 chamfer（扩展/收窄）、凿刻斜面机械（锐边提取、最小二乘法线
+修正、边/垂足距离场、按样式的线性坡道）、带辉光 Range 窗与缎面远端
+读的轮廓，以及每个效果——阴影、辉光（柔和/精确/渐变/中心）、三个
+位置的描边、颜色/渐变/图案叠加、缎面，和跨五种样式 × 三种工艺的
+bevelEmboss：高度角光照、单符号贴图光泽轮廓（128=中性）、Contour
+Range 输入窗、每侧模式/不透明度、描边浮雕与软化。树按 effects_margin
+扩大 flatten 矩形，under 平面（各自带混合模式）先于 body 合成。门：
+夹具 10——36 个效果夹具含斜面矩阵，首跑全部 0 差。
+
+**R4.5 待做：** op 侧文字栅格化（带 text spec 的 addLayer——
+rasterizeTextPng 依赖 napi 的 fillText）。渲染路径已完备：text/shape
+图层就是图像图层；只有创建它们的 agent-op 面仍拒答。字体栈决策已记：
+文字不存在跨表面位对齐契约（编辑器的 DOM canvas 与 CLI 的 napi 本就
+各自栅格化），Rust 字体栈只需确定且好，不必与 napi 逐位相同——
+DirectWrite 与 Skia-on-Windows 的解析一致，或纯 Rust（整形+光栅）栈；
+实现时定夺。
 
 ## 2026-11-02 R2.17 关闭——Skia 解析抗锯齿光栅化器移植——战报
 

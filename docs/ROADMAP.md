@@ -170,8 +170,97 @@ the render decodes JPEG by content sniff through the ported decoder
 (masks stay grayscale-PNG-only). Parity gate grew a JPEG-layer fixture:
 plain placement 0-delta, rotated 21° carries the recorded AAA sliver
 budget. Still refused by design, each labelled with its increment:
-.webp/.svg render decoding (their decoders), RAW/HEIF, EXR/HDR (deep),
-render-time groups/clip/text/shape/effects + non-separable blends (R4).
+.webp/.svg render decoding (their decoders), RAW/HEIF, EXR/HDR (deep).
+**The render-time refusal list closed in R4** (2026-11-02, below): all
+blend modes, every adjustment kind, the render tree and the effects
+stack are ported and gated.
+
+## 2026-11-02 R4.1–R4.4 — the render surface complete: blends, adjustments, the tree, the effects
+
+Four increments in one day, each behind the dual-engine parity gate
+(TS engine = oracle); the gate now runs **161 fixtures**, 155 of them
+exact-0-delta (the six NOTEs are the recorded AAA coverage budgets on
+rotated surfaces, unchanged since R2.17).
+
+**R4.1 — blend families (ae3ec56).** engine-rs/src/blend.rs ports every
+manifest blend mode in three families. The Canvas2D-operator modes run
+Skia's own kernels: the u16 integer pipeline for multiply/screen/overlay/
+darken/lighten/difference/exclusion/hard-light (exact u32 products,
+div255 (x+255)>>8 with the accurate form where the kernel spells it —
+chrome/m128's SkRasterPipeline_opts.h, the structure napi's build uses),
+and the FLOAT pipeline for color-dodge/color-burn/soft-light plus the
+four non-separables (those modes have no lowp stage): bytes ×(1/255.f),
+FMA via mul_add (correctly rounded = the hardware instruction), rcp_fast
+as the RAW rcp instruction dispatched like SkOpts (full avx512 → rcp14,
+else sse rcp — same silicon, same bits), IEEE sqrt, cvtps ties-even
+store. The paint alpha on that path is BYTE-quantized first then
+re-expressed as f32 k/255 — pinned by the α-sweep: Blink's image_flags_
+quantizes drawImage alpha on purpose, napi's image_global_alpha does the
+f32 division. The eight modes Canvas2D lacks (linear-burn…divide) port
+compose.ts's blendCustom verbatim: straight-space f64 through the P/U
+tables, raw f64 layer alpha, and no skip at src-alpha-0 (the U/P
+roundtrip can move the backdrop ±1 there — skipping was silently wrong).
+Gate: .probe/blend-cmp.cjs — 15 operator modes × (exhaustive 256×256
+kernel table + 262k random records) × 6 alpha values, 0 mismatched
+channels; parity fixture 7 adds all 23 non-normal modes × (plain +
+masked @0.7) end-to-end.
+
+**R4.2 — adjustments (ab4f393).** engine-rs/src/adjustments.rs ports
+src/adjustments.ts verbatim — every manifest kind, JS semantics exact
+(f64 arithmetic, f32 plane stores, ties-even clamped stores, Math.round
+half-away, V8 hypot, mulberry32 with seed). The four dependency modules
+land alongside: pblur.rs (prefix-sum variable-width box), crt.rs (the
+763 measured 17³ tables embedded as the gz asset, miniz_oxide inflate —
+the crate png already rides — running-difference reconstruction, stage
+composition into 33³ LUTs, trilinear lookup, adaptive statistics, and
+the region-adaptive Shadows pass with its CRS2 tables decoded to
+tables/crt-shadows.bin and the guided-filter model), lensfx.rs (the five
+lens effects). The render arm runs applyAdjustmentLayer semantics with
+the linear/gray document flags, and blended adjustments (a blendMode on
+the adjustment layer) composite the adjusted snapshot through the R4.1
+paths. One real port bug caught by the gate: lensfx resample's y axis
+divided by dw instead of dh. Gate: fixture 8 — 57 adjustment fixtures
+covering every kind, all 0 delta.
+
+**R4.3 — the render tree (809a57a).** engine-rs/src/tree.rs ports
+renderSubtree + flattenWithDeps: parent-linked groups (pass-through — a
+100% group is bit-identical to the same layers ungrouped — plus masked
+groups behind their own luma-scaled scratch), clipping masks (the base's
+body coverage, its opacity included, under-effects excluded), live masks
+(maskSourceId measures the source's PREMULTIPLIED luma over the
+pre-blended full), and PS Fill Opacity (after effects, before the clip
+chain). Adjustment layers clip through a document-space plane and take
+group opacity as strength; blended adjustments snapshot at the layer's
+own opacity and composite at the effective one. Cycle guards fail
+loudly; text/shape metadata no longer refuses (those layers are plain
+image layers by design — the pixels are the raster). Gate: fixture 9 —
+14 tree fixtures, 12 exact; the two NOTEs are rotated-surface coverage
+(the AAA budget class, not new error).
+
+**R4.4 — layer effects (c768bb4).** engine-rs/src/effects.rs ports
+src/effects.ts verbatim: the tent blur, Felzenszwalb EDT with
+nearest-seed indices, the sub-pixel-seeded chamfer (spread/choke), the
+chisel bevel machinery (sharp-edge extraction, least-squares normal
+refinement, edge/foot distance fields, per-style linear ramps), contours
+with the glow Range window and satin's far-end read, and every effect —
+shadows, glows (softer/precise/gradient/centre), strokes at three
+positions, colour/gradient/pattern overlay, satin, and bevelEmboss
+across all five styles × three techniques with altitude lighting, the
+ONE-signed-map gloss contour (128 = neutral), the Contour Range input
+window, per-side modes/opacities, stroke emboss and soften. The tree
+grows the flatten rect by effects_margin and composites the under planes
+(each with its own blend mode) before the body. Gate: fixture 10 — 36
+effects fixtures including the bevel matrix, ALL 0 delta first run.
+
+**R4.5 remains:** op-side text rasterization (addLayer with a text spec —
+rasterizeTextPng rides napi's fillText). The render path is complete:
+text/shape layers ARE image layers; only the agent-op surface that
+CREATES them still refuses. Font-stack decision documented: no
+cross-surface bit-parity contract exists for text (the editor's DOM
+canvas and the CLI's napi already rasterize independently), so a Rust
+stack needs to be deterministic and good, not bit-identical — DirectWrite
+matches what Skia-on-Windows resolves, or a pure-Rust (shaping +
+rasterizer) stack; pick at implementation time.
 
 ## 2026-11-02 R2.17 CLOSED — Skia's analytic-AA rasterizer ported — battle report
 
