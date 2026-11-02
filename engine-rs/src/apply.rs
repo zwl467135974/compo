@@ -20,12 +20,16 @@ fn find_idx(layers: &[serde_json::Value], id: &str) -> usize {
 /// decoded re-encodes for jpg/webp land with the colour-management
 /// characterization; deep/GIF formats refuse loudly).
 fn stage_external(root: &Path, name: &str, source: &str) -> String {
+    // the TS stages the COPYABLE set verbatim (decode happens at render:
+    // .jpg via the ported jpeg.rs decoder, .webp/.svg pending theirs);
+    // 16-bit PNG takes the deep path in the caller
+    const COPYABLE: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
     let ext = source.rsplit('.').next().unwrap_or("").to_lowercase();
-    if ext != "png" {
-        fail(&format!("imageSource .{ext} — R2 stages .png verbatim; decoded formats land with the resample/CM increment"));
+    if !COPYABLE.contains(&ext.as_str()) {
+        fail(&format!("imageSource .{ext} — R2 stages the copyable set (.png/.jpg/.jpeg/.webp/.svg); RAW/HEIF land with the resample/CM increment"));
     }
     let bytes = fs::read(source).unwrap_or_else(|e| fail(&format!("{source}: {e}")));
-    let rel = format!("images/{name}.png");
+    let rel = format!("images/{name}.{ext}");
     let abs = root.join(&rel);
     fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
     fs::write(&abs, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", abs.display())));
@@ -851,9 +855,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 let i = find_idx(layers, id);
                 let file = layers[i].get("imageFile").and_then(|v| v.as_str())
                     .unwrap_or_else(|| fail(&format!("replaceImage: \"{id}\" is not an image layer carrying pixels"))).to_string();
+                // the TS copies the copyable set verbatim INTO the existing
+                // file path (the container may legitimately keep a stale ext;
+                // decoders sniff content, not names)
                 let ext = src.rsplit('.').next().unwrap_or("").to_lowercase();
-                if ext != "png" {
-                    fail(&format!("replaceImage .{ext} — R2 stages .png verbatim"));
+                if !["png", "jpg", "jpeg", "webp", "svg"].contains(&ext.as_str()) {
+                    fail(&format!("replaceImage .{ext} — the copyable set is .png/.jpg/.jpeg/.webp/.svg"));
                 }
                 let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
                 fs::write(root.join(&file), &bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));

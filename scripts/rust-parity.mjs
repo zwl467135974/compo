@@ -194,6 +194,37 @@ try {
     pass = compare('affine: ' + name, join(f5, 'ts.png'), join(f5, 'rs.png'), false) && pass;
   }
 
+  // fixture 6 — JPEG layers: the copyable staging keeps .jpg verbatim and
+  // the render decodes through the ported libjpeg-turbo (R2.16's decoder,
+  // byte-exact vs Skia) at plain and rotated placements
+  {
+    const f6 = join(T, 'jpeglayer');
+    mkdirSync(join(f6, 'images'), { recursive: true });
+    const ph = createCanvas(120, 90);
+    const pj = ph.getContext('2d');
+    for (let y = 0; y < 90; y++) {
+      for (let gx = 0; gx < 4; gx++) {
+        pj.fillStyle = `rgb(${(y * 7 + gx * 61) % 256},${(y * 3 + gx * 127) % 256},${(y * 11 + gx * 29) % 256})`;
+        pj.fillRect(Math.floor((gx * 120) / 4), y, 30, 1);
+      }
+    }
+    writeFileSync(join(f6, 'images', 'photo.jpg'), ph.toBuffer('image/jpeg', { quality: 0.87 }));
+    for (const [name, transform] of [
+      ['jpg plain', { x: 30, y: 20 }],
+      ['jpg rotated 21°', { x: 40, y: 30, rotation: 21 }],
+    ]) {
+      writeFileSync(join(f6, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 3, canvas: { width: 320, height: 240 },
+        layers: [{ id: 'j', kind: 'image', imageFile: 'images/photo.jpg', transform }],
+      }) + '\n');
+      tsCli(['render', f6, '-o', join(f6, 'ts.png')]);
+      rustCli(['render', f6, '-o', join(f6, 'rs.png')]);
+      // rotated carries the documented AAA sliver class (ROADMAP R2.17) —
+      // recorded budget like the PNG-photo rotations; plain must be exact
+      pass = compare('jpeg layer: ' + name, join(f6, 'ts.png'), join(f6, 'rs.png'), name === 'jpg plain') && pass;
+    }
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

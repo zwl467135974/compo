@@ -162,6 +162,17 @@ staging** — closed in R2.15 (verbatim src/gif.ts port, 9/9 structural
 fixtures); (3) **JPEG imageSource** — closed in R2.16 (battle report
 above). **R2 is closed.**
 
+**Post-closure sweep (same day):** the one loose wire the closure audit
+found — R2.16's decoder existed but the staging still refused .jpg — is
+connected: the staging copies the TS's copyable set (.png/.jpg/.jpeg/
+.webp/.svg) verbatim (decode happens at render, matching the TS), and
+the render decodes JPEG by content sniff through the ported decoder
+(masks stay grayscale-PNG-only). Parity gate grew a JPEG-layer fixture:
+plain placement 0-delta, rotated 21° carries the recorded AAA sliver
+budget. Still refused by design, each labelled with its increment:
+.webp/.svg render decoding (their decoders), RAW/HEIF, EXR/HDR (deep),
+render-time groups/clip/text/shape/effects + non-separable blends (R4).
+
 ## 2026-11-02 R2.17 CLOSED — Skia's analytic-AA rasterizer ported — battle report
 
 engine-rs/src/aaa.rs ports the convex-path core of Skia's analytic

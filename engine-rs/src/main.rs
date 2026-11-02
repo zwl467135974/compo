@@ -175,6 +175,23 @@ pub fn fail(msg: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Layer pixels by content sniff (decoders don't care about file names —
+/// the TS stages the copyable set verbatim and replaceImage may leave a
+/// stale extension): JPEG goes through the ported libjpeg-turbo decoder
+/// (gate: byte-exact vs Skia, .probe/jpeg-cmp.cjs), everything else PNG.
+pub fn decode_image(bytes: &[u8], what: &str) -> Rgba {
+    if bytes.len() > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let j = jpeg::decode_jpeg(bytes).unwrap_or_else(|e| fail(&format!("{what}: {e}")));
+        let mut px = vec![0u8; j.rgb.len() / 3 * 4];
+        for (i, p) in j.rgb.chunks_exact(3).enumerate() {
+            px[i * 4..i * 4 + 3].copy_from_slice(p);
+            px[i * 4 + 3] = 255;
+        }
+        return Rgba { w: j.width as u32, h: j.height as u32, px };
+    }
+    decode_png(bytes, what)
+}
+
 pub fn decode_png(bytes: &[u8], what: &str) -> Rgba {
     let decoder = png::Decoder::new(bytes);
     let mut reader = decoder.read_info().unwrap_or_else(|e| fail(&format!("{what}: {e}")));
@@ -402,7 +419,7 @@ fn main() {
                     if t.rotation != 0.0 || t.flip_x || t.flip_y {
                         let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
                         let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
-                        let src = decode_png(&bytes, rel);
+                        let src = decode_image(&bytes, rel);
                         let Some((rx0, ry0, rw, rh, mut surf)) = affine_surface(&src, t, w, h) else { continue; };
                         if let Some(mk) = layer.mask.as_ref() {
                             if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
@@ -467,7 +484,7 @@ fn main() {
                 };
                 let rel = layer.image_file.as_deref().unwrap_or_else(|| fail(&format!("layer {}: image layer without imageFile", layer.id)));
                 let bytes = fs::read(safe_join(&dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
-                let img = decode_png(&bytes, rel);
+                let img = decode_image(&bytes, rel);
                 let mut img = img;
                 if let Some(t) = &layer.transform {
                     let dw = t.width.unwrap_or(img.w as f64);
@@ -629,7 +646,7 @@ fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
     let layer_id = layer.id.clone();
 
     let bytes = fs::read(safe_join(dir, &image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
-    let mut img = decode_png(&bytes, &image_file);
+    let mut img = decode_image(&bytes, &image_file);
     canvas_boundary(&mut img.px, crate::SKIA_READ); // the TS reads via getImageData
     let (w, h) = (img.w as usize, img.h as usize);
     if w < 8 || h < 8 { fail("image too small to matte"); }
@@ -1015,7 +1032,7 @@ fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id
     }
     let mf = m.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
     let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-    let mut img = decode_png(&bytes, mf);
+    let mut img = decode_image(&bytes, mf);
     // the mask canvas: drawImage (store = P, or the Mitchell store when a
     // canvas-size mask on a transformed layer resamples to the layer frame),
     // then getImageData (U) and the f64 luma, ties-even into the plane
