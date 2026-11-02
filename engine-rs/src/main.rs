@@ -235,6 +235,10 @@ mod heal;
 mod liquify;
 mod ml;
 mod psd;
+mod mcp;
+mod probe;
+mod validate;
+mod pdf;
 use apply::apply_command;
 
 fn main() {
@@ -245,6 +249,121 @@ fn main() {
             &PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir"))),
             &PathBuf::from(args.get(3).unwrap_or_else(|| fail("missing ops file"))),
         );
+        return;
+    }
+    if cmd == "new" {
+        // compo new <dir> --width W --height H
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+        let w: u32 = flag("--width").and_then(|v| v.parse().ok()).unwrap_or(512);
+        let h: u32 = flag("--height").and_then(|v| v.parse().ok()).unwrap_or(512);
+        fs::create_dir_all(dir.join("images")).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+        fs::write(dir.join("manifest.json"), format!(
+            "{}
+",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "format": "compo-project", "version": 10,
+                "canvas": { "width": w, "height": h }, "layers": [],
+            })).unwrap()
+        )).unwrap_or_else(|e| fail(&format!("write: {e}")));
+        println!("created {} ({w}×{h})", dir.display());
+        return;
+    }
+    if cmd == "validate" {
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let raw = fs::read(dir.join("manifest.json")).unwrap_or_else(|e| fail(&format!("manifest read: {e}")));
+        let m: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest parse: {e}")));
+        validate::validate_project(&dir, &m);
+        let (w, h) = (m.pointer("/canvas/width").and_then(|v| v.as_i64()).unwrap_or(0), m.pointer("/canvas/height").and_then(|v| v.as_i64()).unwrap_or(0));
+        let n = m.get("layers").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+        println!("OK {w}×{h}, {n} layers");
+        return;
+    }
+    if cmd == "probe" {
+        // compo probe <dir> --at x,y [--region x,y,w,h ...] [--subject]
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let rest = &args[3..];
+        let mut points: Vec<(i64, i64)> = vec![];
+        let mut regions: Vec<(i64, i64, i64, i64)> = vec![];
+        let mut i = 0;
+        while i < rest.len() {
+            let parse4 = |s: &str| -> Vec<i64> { s.split(',').filter_map(|t| t.trim().parse().ok()).collect() };
+            if rest[i] == "--at" {
+                let v = parse4(rest.get(i + 1).unwrap_or_else(|| fail("--at needs x,y")));
+                if v.len() < 2 { fail("--at needs x,y"); }
+                points.push((v[0], v[1]));
+                i += 2;
+            } else if rest[i] == "--region" {
+                let v = parse4(rest.get(i + 1).unwrap_or_else(|| fail("--region needs x,y,w,h")));
+                if v.len() < 4 { fail("--region needs x,y,w,h"); }
+                regions.push((v[0], v[1], v[2], v[3]));
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        let subject = rest.iter().any(|a| a == "--subject");
+        let (w, h, px) = render_project(&dir);
+        let out = probe::probe_json(w as usize, h as usize, &px, &points, &regions, subject);
+        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        return;
+    }
+    if cmd == "batch" {
+        // compo batch <script.json>: [{new:{dir,width,height}},{apply:{dir,ops}},{render:{dir,out}}...]
+        let path = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing batch script")));
+        let raw = fs::read(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        let script: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("batch parse: {e}")));
+        let steps = script.as_array().unwrap_or_else(|| fail("batch: script must be an array of steps"));
+        for (i, step) in steps.iter().enumerate() {
+            let obj = step.as_object().unwrap_or_else(|| fail(&format!("batch[{i}]: step must be an object")));
+            let (kind, body) = match obj.iter().next() {
+                Some((k, v)) => (k.clone(), v.clone()),
+                None => fail(&format!("batch[{i}]: empty step")),
+            };
+            match kind.as_str() {
+                "new" => {
+                    let dir = PathBuf::from(body.get("dir").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("batch[{i}].new: dir required"))));
+                    let w = body.get("width").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
+                    let h = body.get("height").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
+                    fs::create_dir_all(dir.join("images")).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+                    fs::write(dir.join("manifest.json"), format!(
+                        "{}
+",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "format": "compo-project", "version": 10,
+                            "canvas": { "width": w, "height": h }, "layers": [],
+                        })).unwrap()
+                    )).unwrap_or_else(|e| fail(&format!("write: {e}")));
+                }
+                "apply" => {
+                    let dir = PathBuf::from(body.get("dir").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("batch[{i}].apply: dir required"))));
+                    let ops = body.get("ops").cloned().unwrap_or_else(|| fail(&format!("batch[{i}].apply: ops required")));
+                    let tmp = std::env::temp_dir().join(format!("compo-batch-{i}-{}.json", std::process::id()));
+                    fs::write(&tmp, serde_json::to_vec(&ops).unwrap()).unwrap_or_else(|e| fail(&format!("ops write: {e}")));
+                    apply_command(&dir, &tmp);
+                    let _ = fs::remove_file(&tmp);
+                }
+                "render" => {
+                    let dir = PathBuf::from(body.get("dir").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("batch[{i}].render: dir required"))));
+                    let out = PathBuf::from(body.get("out").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("batch[{i}].render: out required"))));
+                    let quality = body.get("quality").and_then(|v| v.as_u64()).unwrap_or(90) as u8;
+                    let (w, h, px) = render_project(&dir);
+                    let s = out.to_string_lossy().to_lowercase();
+                    if s.ends_with(".jpg") || s.ends_with(".jpeg") {
+                        encode_jpg(&out, w, h, &px, quality);
+                    } else {
+                        encode_png(&out, w, h, &px);
+                    }
+                }
+                other => fail(&format!("batch[{i}]: unknown step \"{other}\" (new | apply | render)")),
+            }
+        }
+        println!("{{\"applied\":{}}}", steps.len());
+        return;
+    }
+    if cmd == "mcp" {
+        // the agent surface (src/mcp.ts port) — stdio JSON-RPC
+        mcp::serve();
         return;
     }
     if cmd == "cut-subject" {
@@ -356,12 +475,104 @@ fn main() {
         fail(&format!("unknown command {cmd:?}"));
     }
     let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
-    let oi = args.iter().position(|a| a == "-o").unwrap_or_else(|| fail("missing -o <out.png>"));
-    let out = PathBuf::from(args.get(oi + 1).unwrap_or_else(|| fail("missing output path")));
+    let flag_of = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let deep16 = has("--depth") && flag_of("--depth").as_deref() == Some("16");
+    let (as_exr, as_hdr, as_cmyk, as_cmyk_jpeg, as_pdf_cmyk) =
+        (has("--exr"), has("--hdr"), has("--cmyk"), has("--cmyk-jpeg"), has("--pdf-cmyk"));
+    let quality = flag_of("--quality").and_then(|s| s.parse::<u32>().ok()).filter(|q| *q > 0).unwrap_or(90);
+    let default_name = if as_exr { "out.exr" } else if as_hdr { "out.hdr" }
+        else if as_pdf_cmyk { "out-cmyk.pdf" } else if as_cmyk_jpeg { "out-cmyk.jpg" }
+        else if as_cmyk { "out-cmyk.tif" } else if deep16 { "out-16.png" } else { "out.png" };
+    let out: PathBuf = match args.iter().position(|a| a == "-o") {
+        Some(i) => PathBuf::from(args.get(i + 1).unwrap_or_else(|| fail("missing output path"))),
+        None => dir.parent().unwrap_or(&dir).join(default_name),
+    };
+    let ext = out.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if as_cmyk || as_cmyk_jpeg || as_pdf_cmyk {
+        fail("cmyk render: not yet in the native engine — the frozen TS reference still serves it (node src/cli.ts render --cmyk)");
+    }
+    match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let (w, h, px) = render_project(&dir);
+            encode_jpg(&out, w, h, &px, quality.clamp(1, 100) as u8);
+            println!("{} ({}, quality {quality})", out.display(), std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0));
+        }
+        "gif" => {
+            let bytes = render_project_gif(&dir);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
+        }
+        "pdf" => {
+            let (w, h, px) = render_project(&dir);
+            let bytes = pdf::encode_pdf(&px, w as usize, h as usize);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
+        }
+        "exr" | "hdr" => {
+            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is a later campaign increment — the frozen TS reference still serves it (node src/cli.ts render --exr)");
+        }
+        "png" if deep16 => {
+            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is a later campaign increment — the frozen TS reference still serves it (node src/cli.ts render --depth 16)");
+        }
+        _ => {
+            let (w, h, px) = render_project(&dir);
+            encode_png(&out, w, h, &px);
+            println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
+        }
+    }
+}
 
+pub fn render_project_pub(dir: &Path) -> (u32, u32, Vec<u8>) {
+    render_project(dir)
+}
+
+/// Renders the document's animation to a GIF (render.ts renderProjectGif):
+/// the timeline is the topmost animated visible layer; every frame re-renders
+/// the tree with the timeline layer's pixels switched to frames[k].file
+/// (other animated layers stay at pick 0 — their imageFile IS f0).
+fn render_project_gif(dir: &Path) -> Vec<u8> {
+    let mpath = dir.join("manifest.json");
+    let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+    let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    let layers = v.get("layers").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let ti = layers.iter().rposition(|l| {
+        l.get("animation").map(|a| !a.is_null()).unwrap_or(false)
+            && l.get("visible").map(|b| b.as_bool() != Some(false)).unwrap_or(true)
+    }).unwrap_or_else(|| fail("GIF 导出需要动画图层（先导入一个 GIF）"));
+    let frames_arr = layers[ti].pointer("/animation/frames").and_then(|f| f.as_array()).cloned()
+        .unwrap_or_else(|| fail("timeline layer without animation.frames"));
+    let loop_count = layers[ti].pointer("/animation/loopCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+    let w = v.pointer("/canvas/width").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let h = v.pointer("/canvas/height").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let mut frames: Vec<(Vec<u8>, u32)> = Vec::with_capacity(frames_arr.len());
+    for kf in &frames_arr {
+        let file = kf.get("file").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let delay = kf.get("delayMs").and_then(|x| x.as_u64()).unwrap_or(100) as u32;
+        let mut v2 = v.clone();
+        if let Some(l) = v2.get_mut("layers").and_then(|x| x.as_array_mut()).and_then(|a| a.get_mut(ti)) {
+            l.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(file));
+        }
+        let m2: Manifest = serde_json::from_value(v2).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        let (_, _, px) = render_project_manifest(&m2, dir);
+        frames.push((px, delay));
+    }
+    let opts = gif::GifEncodeOpts { loop_count, ..Default::default() };
+    let refs: Vec<(&[u8], u32)> = frames.iter().map(|(px, d)| (px.as_slice(), *d)).collect();
+    gif::encode_gif(w, h, &refs, &opts)
+}
+
+/// The full flatten walk (compose.ts renderSubtree + flattenWithDeps) —
+/// shared by the render command, probe and the MCP surface. Returns the
+/// straight-RGBA store (U_enc applied).
+fn render_project(dir: &Path) -> (u32, u32, Vec<u8>) {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
     let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    render_project_manifest(&m, dir)
+}
+
+fn render_project_manifest(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
     let (w, h) = (m.canvas.width, m.canvas.height);
 
     // The tree walk (compose.ts renderSubtree + flattenWithDeps): groups,
@@ -391,15 +602,14 @@ fn main() {
         o[1] = sk_uenc(a, d[1]);
         o[2] = sk_uenc(a, d[2]);
     }
-    encode_png(&out, w, h, &out_px);
-    println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
+    (w, h, out_px)
 }
 
 /// R3 — ML subject matte over the SAME onnxruntime.dll the TS engine loads
 /// (onnxruntime-node 1.30, found next to the exe / COMPO_ORT / the dev
 /// node_modules), the ml-matte-core pre/post port, and the mask lands
 /// through the same setMask op the TS CLI runs (atomic + validated).
-fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
+pub fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
     use ort::session::builder::GraphOptimizationLevel;
     let dylib = {
         if let Ok(env) = std::env::var("COMPO_ORT") {
@@ -856,6 +1066,21 @@ pub(crate) fn safe_join(root: &Path, rel: &str) -> PathBuf {
     }
     let p = root.join(rel);
     if p.starts_with(root) { p } else { fail(&format!("path jail: {rel:?}")) }
+}
+
+pub fn encode_jpg(out: &Path, w: u32, h: u32, px: &[u8], quality: u8) {
+    // straight RGBA → RGB; the encoder maps quality to its q-tables
+    if w > 65535 || h > 65535 {
+        fail(&format!("jpg output is limited to 65535×65535 (got {w}×{h})"));
+    }
+    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+    for p in px.chunks_exact(4) {
+        rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+    }
+    let file = std::fs::File::create(out).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+    let encoder = jpeg_encoder::Encoder::new(std::io::BufWriter::new(file), quality.clamp(1, 100));
+    encoder.encode(&rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
+        .unwrap_or_else(|e| fail(&format!("jpg encode: {e}")));
 }
 
 pub fn encode_png(out: &Path, w: u32, h: u32, px: &[u8]) {

@@ -23,3 +23,6 @@ engine-rs/target/
 .probe/skia-ref/
 probe-*.bin
 .probe/skia-rgba/
+
+# engine gates: regenerable debug/gate artifacts (KEEP=1 keeps them here)
+.probe/

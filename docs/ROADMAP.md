@@ -412,6 +412,60 @@ legal script); real-world progressive scripts (Photoshop's default) sit
 far below, so the fixture space still spans everything production files
 use.
 
+## 2026-11-03 R5 CLOSED + R6 in flight — the agent surface, GIF/PDF render, the CLI — battle report
+
+**R5 (closed in 580d473, gates re-verified green):** the full ag-psd-parity
+PSD/PSB import chain — reader (RLE with the row-carried cursor, ZIP +
+prediction, channel assembly), descriptor OSType tree, the 15 adjustment
+blocks, lrFX/lfx2 effects, engineData text, vector masks, pattern/linked
+assets, and convert.rs mapping psd.ts 1:1 (blend map, TEXT_COVERAGE curve,
+mask baking, the D50→D65 Bradford Lab path). The gate
+(`node scripts/rust-psd-parity.mjs`) authors 12 feature PSDs with ag-psd's
+WRITER, runs the same bytes through TS convertPsd and Rust psd-import, and
+requires semantic-manifest equality + per-PNG 0 delta: **12/12 byte-exact**
+(basic→hidden/opacity→masks→groups→clipping→adjustments→effects→text→
+gray-16→psb→adjustments-wide→rle-300). `scripts/psd-oracle.ts --engine
+native` now re-scores the 258-file corpus where it lives, natively.
+
+**R6 in flight (this session):**
+- **The agent surface is native.** `engine-rs/src/mcp.rs` — stdio JSON-RPC
+  MCP server, the 9 tools, and the timeout-idempotency ledger exactly per
+  the control-protocol lesson: a mutating call records its opId; re-sending
+  the SAME opId replays the recorded outcome instead of executing again;
+  `compo_status` answers "did it run?". Every tool call panic-isolated.
+  New gate `node scripts/rust-mcp-smoke.mjs` — 10/10 (initialize →
+  tools/list → new → apply → SAME-opId replay does not double-apply →
+  status → render → probe → validate). `apply.rs` gained the TS-matching
+  `if (!layer.id) layer.id = randomUUID()` autogen (ids only need
+  project-local uniqueness: SplitMix64 over time/pid/counter, no dep).
+- **The CLI completes.** `validate.rs` (format v1..v10 rules, the full
+  validate-intos), `probe.rs` (points/regions/subject — the probe.ts
+  readout), `new`/`batch`/`mcp` commands; render routes by extension:
+  png/jpg native (jpeg-encoder 0.6, quality in the constructor — no
+  `set_quality`), **gif animated render native** and **pdf native**
+  (below); exr/hdr/16-bit-PNG and cmyk refuse LOUDLY until the deep float
+  compositor + the ICC port land (the frozen TS reference still serves
+  them) — mis-rendering silently would poison the gates.
+- **The GIF encoder half ported verbatim.** gif.rs gains encodeGif +
+  medianCut (exact / weighted-median-cut / weighted-Lloyd refine) +
+  lzwEncode (the encoder-side one-entry-ahead width growth), and main.rs
+  gains renderProjectGif (timeline = the topmost animated visible layer;
+  every frame re-renders the tree with frames[k].file swapped in; other
+  animated layers stay at pick 0). Gate extended: the animated project
+  through each engine's FULL gif render path → **byte-identical GIF89a**
+  (multi 2717 B; two animated layers + pick-0 second layer 1098 B).
+- **The PDF writer ported verbatim.** src/pdf.ts → pdf.rs (rgbRows bottom-up
+  flip, assemble/xref, the DCT variant). The deflate is injected in TS;
+  node zlib and flate2 are both level-6 but not byte-identical streams —
+  the pixel payload they carry may not differ (the walk parity gates
+  guarantee the pixels), so the pdf gate compares decoded images.
+
+**Gates green:** psd 12/12 byte-exact · render 0 delta (16384+262144 px) ·
+ops 0 delta · gif staging+encode PASS · mcp smoke 10/10 · npm test green.
+
+**R6 remainder:** export-psd (psd-write.ts port), cmyk/deep decision,
+watch, the Tauri sidecar → native binary + the no-node installer.
+
 ## 2026-10-31 campaign decision — the task-corpus program (work-first research)
 
 Settled with the project owner. The manual and skills speak the product's

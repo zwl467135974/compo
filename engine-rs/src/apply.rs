@@ -73,13 +73,43 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
         serde_json::to_string(&ids).unwrap());
 }
 
+/// TS: `randomUUID()` — a UUID-v4-shaped id; ids only need to be unique
+/// within the project (no cryptographic contract), so SplitMix64 over
+/// time/pid/counter entropy is enough without pulling a dep.
+fn uuid_v4() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut z = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64).unwrap_or(0)
+        ^ ((std::process::id() as u64) << 32)
+        ^ SEQ.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed);
+    let mut bytes = [0u8; 16];
+    for b in bytes.iter_mut() {
+        z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut x = z;
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^= x >> 31;
+        *b = x as u8;
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+    let h: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{}-{}-{}-{}-{}",
+        h[0..4].concat(), h[4..6].concat(), h[6..8].concat(), h[8..10].concat(), h[10..16].concat())
+}
+
 fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
     let kind = op.get("op").and_then(|v| v.as_str()).unwrap_or_else(|| fail("op without kind"));
     match kind {
         "addLayer" => {
             let mut layer = op.get("layer").cloned().unwrap_or_else(|| fail("addLayer without layer"));
-            let id = layer.get("id").and_then(|v| v.as_str())
-                .unwrap_or_else(|| fail("addLayer: layer.id is required in the Rust engine (TS autogenerates a UUID)")).to_string();
+            // TS: if (!layer.id) layer.id = randomUUID()
+            let id = match layer.get("id").and_then(|v| v.as_str()) {
+                Some(s) if !s.is_empty() => s.to_string(),
+                _ => uuid_v4(),
+            };
+            layer.as_object_mut().unwrap().insert("id".into(), serde_json::Value::String(id.clone()));
             let lkind = layer.get("kind").and_then(|v| v.as_str()).unwrap_or("");
             if lkind != "image" && lkind != "adjustment" {
                 fail("addLayer: layer.kind must be \"image\" or \"adjustment\"");

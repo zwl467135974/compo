@@ -308,6 +308,53 @@ gray/420/444 各 32/92/92 个扫描，每个都恰好终结在下一个标记上
 停留在第一级 refine——合法脚本）；真实世界的 progressive 脚本
 （Photoshop 默认）远低于此，夹具空间仍覆盖生产文件用到的一切。
 
+## 2026-11-03 R5 关闭 + R6 进行中——agent 面、GIF/PDF 渲染、CLI——战报
+
+**R5（580d473 收口，门禁复验全绿）：** 完整的 ag-psd 对齐 PSD/PSB 导入链
+——reader（行游标跨行携带的 RLE、ZIP + 预测、通道组装）、描述子 OSType
+树、15 个调整块、lrFX/lfx2 效果、engineData 文本、矢量蒙版、图案/链接
+资产，以及与 psd.ts 1:1 的 convert.rs（混合映射、TEXT_COVERAGE 曲线、
+蒙版烘焙、D50→D65 Bradford Lab 路径）。门禁
+（`node scripts/rust-psd-parity.mjs`）用 ag-psd 的 WRITER 产出 12 个特性
+PSD，同一份字节分别过 TS convertPsd 与 Rust psd-import，要求清单语义
+相等 + 每张 PNG 0 delta：**12/12 逐字节精确**（basic→hidden/opacity→
+masks→groups→clipping→adjustments→effects→text→gray-16→psb→
+adjustments-wide→rle-300）。`scripts/psd-oracle.ts --engine native` 现在
+就在语料所在处原生重测 258 文件语料库。
+
+**R6 进行中（本节）：**
+- **Agent 面已原生化。** `engine-rs/src/mcp.rs`——stdio JSON-RPC MCP
+  服务器、9 个工具、严格按控制协议教训实现的超时幂等账本：变更调用记录
+  opId；重发同一 opId 回放已记录的结果而不是再执行一次；
+  `compo_status` 回答"它跑过没有？"。每个工具调用做了 panic 隔离。
+  新门禁 `node scripts/rust-mcp-smoke.mjs`——10/10（initialize →
+  tools/list → new → apply → 同 opId 重发不会双重应用 → status →
+  render → probe → validate）。`apply.rs` 补上与 TS 一致的
+  `if (!layer.id) layer.id = randomUUID()` 自动生成（id 只需项目内唯一：
+  时间/pid/计数器的 SplitMix64，不引依赖）。
+- **CLI 补完。** `validate.rs`（format v1..v10 规则、完整 validate）、
+  `probe.rs`（点/区域/主体——probe.ts 读数）、`new`/`batch`/`mcp` 命令；
+  render 按扩展名路由：png/jpg 原生（jpeg-encoder 0.6，quality 走构造
+  器——没有 `set_quality`）、**gif 动图渲染原生**、**pdf 原生**（见下）；
+  exr/hdr/16 位 PNG 与 cmyk 在深色浮点合成器 + ICC 移植落地前大声拒绝
+  （冻结的 TS 参考引擎仍然服务它们）——悄悄错渲会污染门禁。
+- **GIF 编码半边逐字移植。** gif.rs 增 encodeGif + medianCut（精确 /
+  加权中位切分 / 加权 Lloyd refine）+ lzwEncode（编码器侧超前一项的
+  位宽增长），main.rs 增 renderProjectGif（时间线 = 最上层的动画可见
+  图层；每帧换入 frames[k].file 重渲整棵树；其他动画图层停在 pick 0）。
+  门禁扩展：动画工程走两台引擎各自的完整 GIF 渲染路径 → **GIF89a
+  逐字节相同**（multi 2717 B；双层动画 + pick-0 副图层 1098 B）。
+- **PDF 写入器逐字移植。** src/pdf.ts → pdf.rs（rgbRows 自下而上翻转、
+  assemble/xref、DCT 变体）。TS 侧 deflate 是注入的；node zlib 与
+  flate2 同为 level 6 但流不逐字节相同——它们承载的像素不许有差异
+  （走查对齐门禁保证像素），所以 pdf 门禁比较解码后的图像。
+
+**门禁全绿：** psd 12/12 逐字节精确 · render 0 delta（16384+262144 px）·
+ops 0 delta · gif staging+encode PASS · mcp smoke 10/10 · npm test 绿。
+
+**R6 余项：** export-psd（psd-write.ts 移植）、cmyk/深色决策、watch、
+Tauri sidecar → 原生二进制 + 无 node 安装器。
+
 ## 2026-10-31 战役决策——任务语料计划（工作优先的研究）
 
 与项目所有者定案。手册和技能说的是产品语言；缺的一层是用户的工作：

@@ -307,6 +307,47 @@ try {
     if (bad === 0) console.log('  ok  render of the animated layer (still = f0): 0 delta');
     else { console.error('FAIL  render of the animated layer differs'); pass = false; }
   }
+
+  // ------------------------------------------------ gif ENCODE (R6): the
+  // animated project through each engine's full GIF render path — the tree
+  // walk is already bit-identical (gates above), so encodeGif must emit
+  // byte-identical GIF89a files.
+  for (const [label, projectName] of [['multi', 'multi'], ['over-gradient', null]]) {
+    let aDir, bDir;
+    if (projectName) {
+      aDir = join(T, projectName + '-ts'); bDir = join(T, projectName + '-rs');
+    } else {
+      // photo layer over the animation: richer palettes through median cut
+      aDir = join(T, 'grad-ts'); bDir = join(T, 'grad-rs');
+      for (const d of [aDir, bDir]) {
+        mkdirSync(join(d, 'images'), { recursive: true });
+        writeFileSync(join(d, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: 3, canvas: { width: 120, height: 90 }, layers: [],
+        }) + '\n');
+      }
+      const gifRel = join(src, 'multi.gif').replaceAll('\\', '/');
+      const ops = [
+        { op: 'addLayer', layer: { id: 'g', kind: 'image' }, imageSource: gifRel },
+        { op: 'addLayer', layer: { id: 'ph', kind: 'image' }, imageSource: gifRel }, // second animated layer stays at pick 0
+      ];
+      writeFileSync(join(T, 'ops-grad.json'), JSON.stringify(ops));
+      tsCli(['apply', aDir, join(T, 'ops-grad.json')]);
+      rustCli(['apply', bDir, join(T, 'ops-grad.json')]);
+    }
+    tsCli(['render', aDir, '-o', join(T, label + '-ts.gif')]);
+    rustCli(['render', bDir, '-o', join(T, label + '-rs.gif')]);
+    const ta = readFileSync(join(T, label + '-ts.gif'));
+    const tb = readFileSync(join(T, label + '-rs.gif'));
+    if (ta.equals(tb)) {
+      console.log(`  ok  gif encode ${label}: byte-identical (${ta.length} bytes)`);
+    } else {
+      console.error(`FAIL  gif encode ${label}: ${ta.length} vs ${tb.length} bytes`);
+      let first = -1;
+      for (let i = 0; i < Math.min(ta.length, tb.length); i++) if (ta[i] !== tb[i]) { first = i; break; }
+      console.error(`      first diff @ byte ${first}`);
+      pass = false;
+    }
+  }
 } finally {
   rmSync(T, { recursive: true, force: true });
 }
