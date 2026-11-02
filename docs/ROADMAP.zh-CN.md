@@ -180,13 +180,51 @@ Range 输入窗、每侧模式/不透明度、描边浮雕与软化。树按 eff
 扩大 flatten 矩形，under 平面（各自带混合模式）先于 body 合成。门：
 夹具 10——36 个效果夹具含斜面矩阵，首跑全部 0 差。
 
-**R4.5 待做：** op 侧文字栅格化（带 text spec 的 addLayer——
-rasterizeTextPng 依赖 napi 的 fillText）。渲染路径已完备：text/shape
-图层就是图像图层；只有创建它们的 agent-op 面仍拒答。字体栈决策已记：
-文字不存在跨表面位对齐契约（编辑器的 DOM canvas 与 CLI 的 napi 本就
-各自栅格化），Rust 字体栈只需确定且好，不必与 napi 逐位相同——
-DirectWrite 与 Skia-on-Windows 的解析一致，或纯 Rust（整形+光栅）栈；
-实现时定夺。
+**R4.5——op 侧文字（已收口；战报见下）。** 最后一个拒答消失：带
+text spec 的 addLayer 经 DirectWrite 栅格化。
+
+## 2026-11-02 R4 关闭——R4.5 op 侧文字：DirectWrite 栅格化——战报
+
+engine-rs/src/text.rs 移植 op 侧文字表面（src/text-raster.ts）：带
+text spec 的 `addLayer` 把像素物化为 images/<id>.png（目录按需创建
+——apply.rs 接线该分支）。栈选 DirectWrite——正是 Skia-on-Windows
+解析字体走的路：CreateTextFormat（CSS 通用名 → DW 字族，缺失族回退
+Segoe UI），measure 行宽用不换行 layout 的
+widthIncludingTrailingWhitespace，实现与 TS 一致的逐字符 boxW 换行；
+每行一个 CreateTextLayout，textBaseline 'top' 由 Draw origin 只携带
+行偏移（lines×lh+2）。`#[implement(IDWriteTextRenderer)]` 捕获器收集
+每个 glyph run；IDWriteGlyphRunAnalysis 以
+CLEARTYPE_NATURAL_SYMMETRIC 栅格化，3×1 纹理是**每像素交错 RGB**（亚
+像素 AA：边缘形如 (43,128,213)，实心 = 255³），通道平均即灰度覆盖，
+经与合成画布同一条 PM-store 管线合成（sk_p → sk_composite → sk_uenc
+→ PNG）。文字保持无跨表面位对齐契约；栈只需确定且好。
+
+**战斗过程：**（1）首次栅格化尺寸正确但墨水为零——真计数器（同一
+作用域的局部变量；此前分属不同 if 块的 `static AtomicU64` 是不同的
+static，永远读零——Rust 词法作用域，值得记录的调试陷阱）显示
+ClearType 纹理边界落在 87px 画布的 y 86..151，2147 个墨水像素里
+2145 个被裁掉。原因：CreateTextLayout 本就把首行 baseline 放在行
+度量的 ascent 处，而 Draw origin 又带了一次 ascent——双重施加，墨水
+低了 75px。现 origin 只携带行偏移。（2）3×1 纹理起初按平面布局读；
+原始行转储钉死为交错。（3）一个忽略 PNG 行过滤器的 python 计墨脚本
+把正确的 png 误读成空——测量要用真解码器。
+
+**基线前沿（实测，不设闸）：** 五个文字夹具上 x 几何完全精确（居中
+/对齐 dx = 0px，换行一致——两引擎画布尺寸相同），墨水量差
+0.9–13.3%（小字形上 AA 引擎有差），但垂直基线分歧 3–16px：napi 的
+canvas-'top' 用的是 Skia/FreeType 的 hinting 后 ascent——一个光栅器
+内部数值，字体相关地漂移在 0.72–0.91em 之间，与任何字体表都不合
+（OS/2 typoAsc、winAsc、capHeight、hhea ascender 全部从真实字体文件
+解析过、全部排除）——而 DWrite 用自己的行度量。按文字契约（每个表
+面各自栅格化），闸门把 dy 记为实测前沿，其余全部设闸：画布尺寸精
+确、墨水 18% 内、x bbox ±3px、两引擎墨水都完整落在画布内。编辑器
+DOM canvas 与 CLI 原则上本就有这类分歧；R6 时若编辑期重栅格化的跳
+动真成了困扰，可以再回头。
+
+门：夹具 11——五个文字夹具在两引擎上过 `apply`（CJK 标题加粗居中
+boxW 720、拉丁换行、中英混排行、右对齐、斜体小字）；一致性闸门现
+跑 166 夹具，PASS；npm test 绿（text-raster 契约存活：CJK 栅格物化
+>500 不透明像素），typecheck 绿。
 
 ## 2026-11-02 R2.17 关闭——Skia 解析抗锯齿光栅化器移植——战报
 

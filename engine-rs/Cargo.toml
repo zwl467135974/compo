@@ -14,6 +14,9 @@ serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.17"
 # R4.2: gzip inflate for the embedded camera-raw tables (same crate png rides)
 miniz_oxide = "0.8"
+# R4.5: DirectWrite text rasterization (the same font stack Skia-on-Windows resolves)
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_DirectWrite"] }
+windows-core = "0.61"
 # R3 (docs/ROADMAP.md): the SAME onnxruntime.dll the TS engine loads
 # (onnxruntime-node 1.30) via load-dynamic — bit-identical kernels, no
 # second runtime shipped.

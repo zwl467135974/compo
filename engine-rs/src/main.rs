@@ -223,6 +223,7 @@ mod apply;
 mod crt;
 mod effects;
 mod lensfx;
+mod text;
 mod tree;
 mod pblur;
 mod gif;

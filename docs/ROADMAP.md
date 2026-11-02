@@ -252,15 +252,62 @@ grows the flatten rect by effects_margin and composites the under planes
 (each with its own blend mode) before the body. Gate: fixture 10 — 36
 effects fixtures including the bevel matrix, ALL 0 delta first run.
 
-**R4.5 remains:** op-side text rasterization (addLayer with a text spec —
-rasterizeTextPng rides napi's fillText). The render path is complete:
-text/shape layers ARE image layers; only the agent-op surface that
-CREATES them still refuses. Font-stack decision documented: no
-cross-surface bit-parity contract exists for text (the editor's DOM
-canvas and the CLI's napi already rasterize independently), so a Rust
-stack needs to be deterministic and good, not bit-identical — DirectWrite
-matches what Skia-on-Windows resolves, or a pure-Rust (shaping +
-rasterizer) stack; pick at implementation time.
+**R4.5 — op-side text (closed; battle report below).** the last refusal
+is gone: addLayer with a text spec rasterizes through DirectWrite.
+
+## 2026-11-02 R4 CLOSED — R4.5 op-side text: DirectWrite rasterization — battle report
+
+engine-rs/src/text.rs ports the op-side text surface
+(src/text-raster.ts): `addLayer` with a text spec materializes its
+pixels to images/<id>.png (the dir is created on demand — apply.rs
+wires the branch). DirectWrite is the stack, mirroring what
+Skia-on-Windows resolves fonts through: CreateTextFormat (generic CSS
+names → DW families, missing families fall back to Segoe UI),
+measure-line through a no-wrap layout's widthIncludingTrailingWhitespace
+for the TS-identical per-CHARACTER wrap at boxW, per-line
+CreateTextLayout, textBaseline 'top' via the Draw origin carrying the
+line offset (lines×lh+2). A `#[implement(IDWriteTextRenderer)]` catcher
+captures each glyph run; IDWriteGlyphRunAnalysis rasterizes it at
+CLEARTYPE_NATURAL_SYMMETRIC and the 3×1 texture — INTERLEAVED RGB per
+pixel (subpixel AA: edges like (43,128,213), solid = 255³), channel
+average = grayscale coverage — composites through the same PM-store
+pipeline the synth canvases use (sk_p → sk_composite → sk_uenc → PNG).
+Text keeps NO cross-surface bit-parity contract; the stack must be
+deterministic and good.
+
+**The battle:** (1) the first raster had correct dimensions and NO ink —
+real counters (locals in ONE scope; the earlier `static AtomicU64`s in
+separate if-blocks were DISTINCT statics and always read zero — Rust
+lexical scoping, a debugging trap worth recording) showed the ClearType
+texture bounds at y 86..151 on an 87-px canvas, 2145 of 2147 inked px
+clipped. Cause: CreateTextLayout already places line 0's baseline at its
+line-metrics ascent, and the Draw origin carried the ascent AGAIN —
+double-applied, ink 75 px low. The origin now carries only the line
+offset. (2) the 3×1 texture was first read as planar; a raw row dump
+pinned it interleaved. (3) a python ink-count that ignored PNG row
+filters misread a CORRECT png as empty — measure with a real decoder.
+
+**The baseline frontier (measured, not gated):** on the five text
+fixtures the x geometry is EXACT (centering/align dx = 0 px, wrap
+identical — same canvas dims on both engines) and ink counts sit within
+0.9–13.3% (the AA engines differ on small glyphs), but the vertical
+baseline diverges 3–16 px: napi's canvas-'top' uses Skia/FreeType's
+hinted ascent — a scaler-internal number, font-dependent between
+0.72–0.91 em, matching NO font table (OS/2 typoAsc, winAsc, capHeight
+and hhea ascender were all parsed from the actual font files and all
+ruled out) — while DWrite uses its own line metrics. Per the text
+contract (each surface rasterizes its own) the gate reports the dy as a
+measured frontier and gates the rest: canvas dims exact, ink within
+18%, x bbox ±3 px, ink fully inside the canvas on both engines. The
+editor's DOM canvas already disagrees with the CLI this way in
+principle; R6 can revisit if the edit-time re-raster jump ever proves
+annoying.
+
+Gate: fixture 11 — five text fixtures through `apply` on both engines
+(CJK headline bold centered boxW 720, latin wrap, mixed CJK/latin
+lines, right-aligned, italic small); the parity gate now runs 166
+fixtures, PASS; npm test green (the text-raster contract survives: the
+CJK raster materializes >500 opaque px), typecheck green.
 
 ## 2026-11-02 R2.17 CLOSED — Skia's analytic-AA rasterizer ported — battle report
 

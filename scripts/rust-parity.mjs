@@ -70,7 +70,7 @@ function decodePixels(pngPath) {
       const x = c.getContext('2d');
       x.drawImage(img, 0, 0);
       const d = x.getImageData(0, 0, img.width, img.height).data;
-      process.stdout.write(JSON.stringify([...d]));
+      process.stdout.write(JSON.stringify({ w: img.width, h: img.height, data: [...d] }));
     }).catch((e) => { console.error(e); process.exit(1); });
   `;
   const r = spawnSync('node', ['-e', helper, pngPath], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -81,20 +81,64 @@ function decodePixels(pngPath) {
 function compare(name, tsPng, rsPng, expectExact) {
   const a = decodePixels(tsPng);
   const b = decodePixels(rsPng);
-  if (a.length !== b.length) {
-    console.error(`FAIL  ${name}: pixel count ${a.length} vs ${b.length}`);
+  if (a.data.length !== b.data.length) {
+    console.error(`FAIL  ${name}: pixel count ${a.data.length} vs ${b.data.length}`);
     return false;
   }
   let max = 0, count = 0, first = -1;
-  for (let i = 0; i < a.length; i++) {
-    const d = Math.abs(a[i] - b[i]);
+  for (let i = 0; i < a.data.length; i++) {
+    const d = Math.abs(a.data[i] - b.data[i]);
     if (d > 0) { count++; if (first < 0) first = i; if (d > max) max = d; }
   }
-  if (max === 0) { console.log(`  ok  ${name}: 0 delta across ${a.length / 4} px`); return true; }
-  const px = first / 4, x = px % 800, y = Math.floor(px / 800);
+  if (max === 0) { console.log(`  ok  ${name}: 0 delta across ${a.data.length / 4} px`); return true; }
+  const px = first / 4, x = px % a.w, y = Math.floor(px / a.w);
   const tag = expectExact ? 'FAIL' : 'NOTE';
   console.log(`  ${tag}  ${name}: max delta ${max}/255 on ${count} channels (first @ ${x},${y})`);
   return !expectExact;
+}
+
+/** Text has no cross-surface bit-parity contract (napi/Skia fillText vs
+ *  DirectWrite rasterize their own), so the text gate asserts what must hold
+ *  across surfaces: identical canvas dimensions (the mirrored layout math —
+ *  per-char wrap, lh, lines×lh+4), the inked pixel count within budget (the
+ *  AA engines differ ~10% on small glyphs), exact x geometry (centering,
+ *  alignment, wrap), and ink fully inside the canvas on both sides. The
+ *  vertical baseline is a measured frontier, not a gate: napi's canvas-'top'
+ *  uses Skia/FreeType's hinted ascent (font-dependent 0.72–0.91 em, no font
+ *  table predicts it), DWrite uses its own line metrics — a self-consistent
+ *  placement, the same class of per-surface difference the editor's DOM
+ *  canvas already has against the CLI. */
+function compareText(name, tsPng, rsPng, budget = 0.18) {
+  const a = decodePixels(tsPng);
+  const b = decodePixels(rsPng);
+  if (a.w !== b.w || a.h !== b.h) {
+    console.error(`FAIL  ${name}: canvas ${a.w}x${a.h} vs ${b.w}x${b.h} (wrap diverged)`);
+    return false;
+  }
+  const ink = (p) => {
+    let x0 = p.w, y0 = p.h, x1 = -1, y1 = -1, n = 0;
+    for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+      if (p.data[(y * p.w + x) * 4 + 3] > 0) {
+        n++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+    return { x0, y0, x1, y1, n };
+  };
+  const ia = ink(a), ib = ink(b);
+  if (!ia.n || !ib.n) {
+    console.error(`FAIL  ${name}: no ink (ts ${ia.n} px, rs ${ib.n} px)`);
+    return false;
+  }
+  const dc = Math.abs(ia.n - ib.n) / Math.max(ia.n, ib.n);
+  const dx = Math.max(Math.abs(ia.x0 - ib.x0), Math.abs(ia.x1 - ib.x1));
+  const inside = (q) => q.x0 >= 0 && q.y0 >= 0 && q.x1 < a.w && q.y1 < a.h;
+  const overlap = ia.y0 <= ib.y1 && ib.y0 <= ia.y1;
+  const ok = dc <= budget && dx <= 3 && inside(ia) && inside(ib) && overlap;
+  const dy = Math.abs(ia.y0 - ib.y0);
+  console.log(`  ${ok ? 'ok' : 'FAIL'}  ${name}: ink ts=${ia.n} rs=${ib.n} (${(dc * 100).toFixed(1)}%), dx=${dx}px, baseline dy=${dy}px (frontier), canvas ${a.w}x${a.h}`);
+  return ok;
 }
 
 const T = mkdtempSync(join(tmpdir(), 'compo-parity-'));
@@ -577,6 +621,33 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
       tsCli(['render', f10, '-o', join(f10, 'ts.png')]);
       rustCli(['render', f10, '-o', join(f10, 'rs.png')]);
       pass = compare('fx: effects in group @0.6', join(f10, 'ts.png'), join(f10, 'rs.png'), true) && pass;
+    }
+  }
+
+  // fixture 11 — text rasterization (R4.5): apply materializes a text
+  // layer's pixels — TS through src/text-raster.ts (napi/Skia fillText),
+  // Rust through engine-rs text.rs (DirectWrite glyph runs). Text has no
+  // cross-surface bit-parity contract, so the gate is structural
+  // (compareText): same canvas, same ink footprint.
+  {
+    const f11 = join(T, 'text');
+    const blank = JSON.stringify({ format: 'compo-project', version: 3, canvas: { width: 800, height: 600 }, layers: [] }) + '\n';
+    const cases = [
+      ['cjk headline', { content: '静界·主动降噪', font: '"Microsoft YaHei"', size: 66, color: [20, 20, 20], align: 'center', boxW: 720, bold: true }],
+      ['latin wrap', { content: 'Hello compo world, a longish latin line that wraps', font: 'Arial', size: 32, color: [10, 10, 10], align: 'left', boxW: 300 }],
+      ['mixed lines', { content: '标题 Title 123\n第二段 mixed 中英 line', font: '"Microsoft YaHei"', size: 28, color: [200, 40, 40], align: 'left', boxW: 400 }],
+      ['right aligned', { content: 'signed off', font: 'Georgia', size: 24, color: [0, 0, 0], align: 'right', boxW: 260 }],
+      ['italic small', { content: 'The quick brown fox', font: 'Arial', size: 18, color: [30, 60, 90], align: 'left', italic: true }],
+    ];
+    for (const [name, text] of cases) {
+      for (const eng of ['ts', 'rs']) {
+        const dir = join(f11, eng);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'manifest.json'), blank);
+        writeFileSync(join(dir, 'ops.json'), JSON.stringify([{ op: 'addLayer', layer: { id: 'tx', kind: 'image', transform: { x: 40, y: 44 }, text } }]));
+        (eng === 'ts' ? tsCli : rustCli)(['apply', dir, join(dir, 'ops.json')]);
+      }
+      pass = compareText('text: ' + name, join(f11, 'ts', 'images', 'tx.png'), join(f11, 'rs', 'images', 'tx.png')) && pass;
     }
   }
 

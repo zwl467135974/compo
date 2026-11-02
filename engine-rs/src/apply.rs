@@ -113,9 +113,17 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 }
                 if layer.get("imageFile").is_none() {
                     if layer.get("text").is_some() {
-                        fail("addLayer: text rasterization lands in R4");
+                        // F11: rasterize the live text spec to images/{id}.png
+                        // (the TS rides napi's fillText; DirectWrite here —
+                        // text has no cross-surface bit-parity contract)
+                        let id = layer.get("id").and_then(|v| v.as_str()).unwrap_or("layer").to_string();
+                        let rel = format!("images/{id}.png");
+                        let cw = m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        crate::text::rasterize_text_png(&root.join(&rel), layer.get("text").unwrap(), cw);
+                        layer.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(rel));
+                    } else {
+                        fail("addLayer: image layers need imageFile or imageSource");
                     }
-                    fail("addLayer: image layers need imageFile or imageSource");
                 }
             }
             let at = match op.get("above").and_then(|v| v.as_str()) {
