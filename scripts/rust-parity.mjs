@@ -482,6 +482,104 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
     ], false);
   }
 
+  // fixture 10 — layer effects (R4.4): every effect kind and the bevel
+  // matrix (styles × techniques × contours × Range), on plain and rotated
+  // layers, plus fill-opacity and clip interactions. TS engine oracle.
+  {
+    const f10 = join(T, 'fx');
+    mkdirSync(join(f10, 'images'), { recursive: true });
+    writeFileSync(join(f10, 'images', 'base.png'), makePhoto(200, 150));
+    // a shape with soft + hard edges for the effect kernels
+    const shp = createCanvas(140, 110); const shx = shp.getContext('2d');
+    const rg = shx.createRadialGradient(70, 55, 8, 70, 55, 66);
+    rg.addColorStop(0, 'rgba(255,250,240,1)'); rg.addColorStop(0.6, 'rgba(240,180,90,0.95)'); rg.addColorStop(1, 'rgba(240,180,90,0)');
+    shx.fillStyle = rg; shx.fillRect(0, 0, 140, 110);
+    shx.fillStyle = '#2a6ea0'; shx.fillRect(16, 12, 44, 30);
+    shx.fillStyle = '#c03040'; shx.fillRect(70, 60, 50, 36);
+    writeFileSync(join(f10, 'images', 'shape.png'), shp.toBuffer('image/png'));
+    // a small tile for pattern overlay
+    const pat = createCanvas(24, 24); const ptx = pat.getContext('2d');
+    for (let y = 0; y < 24; y += 8) for (let x = 0; x < 24; x += 8) {
+      ptx.fillStyle = (x + y) % 16 ? '#38706a' : '#d8b058';
+      ptx.fillRect(x, y, 8, 8);
+    }
+    writeFileSync(join(f10, 'images', 'tile.png'), pat.toBuffer('image/png'));
+    const shot = (name, effects, extra = {}) => {
+      const layer = { id: 't', kind: 'image', imageFile: 'images/shape.png', transform: { x: 24, y: 18, ...(extra.transform || {}) }, effects };
+      delete extra.transform;
+      Object.assign(layer, extra);
+      writeFileSync(join(f10, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 2, canvas: { width: 200, height: 150 },
+        layers: [
+          { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+          layer,
+        ],
+      }) + '\n');
+      tsCli(['render', f10, '-o', join(f10, 'ts.png')]);
+      rustCli(['render', f10, '-o', join(f10, 'rs.png')]);
+      const exact = extra.__budget !== true;
+      delete extra.__budget;
+      pass = compare('fx: ' + name, join(f10, 'ts.png'), join(f10, 'rs.png'), exact) && pass;
+    };
+    shot('drop shadow', { shadow: { angle: 120, distance: 9, blur: 7, color: [10, 12, 40], opacity: 0.75 } });
+    shot('shadow tight', { shadow: { angle: -35, distance: 3, blur: 2, color: [0, 0, 0], opacity: 1 } });
+    shot('outer glow', { outerGlow: { size: 12, color: [120, 255, 190], opacity: 0.8 } });
+    shot('outer glow precise+spread', { outerGlow: { size: 10, color: [255, 200, 60], opacity: 0.9, technique: 'precise', spread: 0.4, range: 0.7 } });
+    shot('outer glow gradient', { outerGlow: { size: 14, color: [255, 200, 80], opacity: 0.85, range: 0.5, gradient: { stops: [{ pos: 0, color: [255, 240, 180] }, { pos: 0.5, color: [255, 120, 40] }, { pos: 1, color: [180, 20, 60] }] } } });
+    shot('outer glow contour', { outerGlow: { size: 12, color: [90, 200, 255], opacity: 0.85, contour: [{ x: 0, y: 0 }, { x: 90, y: 220 }, { x: 190, y: 30 }, { x: 255, y: 255 }] } });
+    shot('inner shadow', { innerShadow: { angle: 60, distance: 8, blur: 6, color: [20, 0, 30], opacity: 0.7 } });
+    shot('inner glow', { innerGlow: { size: 8, color: [255, 220, 120], opacity: 0.8 } });
+    shot('inner glow center', { innerGlow: { size: 10, color: [140, 255, 140], opacity: 0.7, source: 'center', technique: 'precise', range: 0.6 } });
+    shot('stroke outside', { stroke: { size: 5, color: [250, 240, 210], opacity: 1, inside: false, position: 'outside' } });
+    shot('stroke center', { stroke: { size: 6, color: [40, 200, 240], opacity: 0.95, inside: false, position: 'center' } });
+    shot('stroke inside', { stroke: { size: 4, color: [255, 255, 255], opacity: 1, inside: true } });
+    shot('color overlay', { colorOverlay: { color: [200, 60, 160], opacity: 0.55 } });
+    shot('gradient overlay', { gradientOverlay: { angle: 30, stops: [{ pos: 0, color: [255, 80, 80] }, { pos: 1, color: [40, 40, 200] }], opacity: 0.85 } });
+    shot('pattern overlay', { patternOverlay: { patternFile: 'images/tile.png', scale: 75, opacity: 0.8 } });
+    shot('pattern overlay multiply', { patternOverlay: { patternFile: 'images/tile.png', scale: 120, opacity: 0.9, blend: 'multiply' } });
+    shot('satin', { satin: { color: [255, 240, 240], opacity: 0.7, angle: 19, distance: 12, blur: 8 } });
+    shot('satin invert+contour', { satin: { color: [200, 255, 220], opacity: 0.75, angle: -60, distance: 16, blur: 10, contour: [{ x: 0, y: 255 }, { x: 128, y: 30 }, { x: 255, y: 255 }], invert: true } });
+    const bevel = (o) => ({ style: 'inner', size: 8, depth: 120, angle: 120, altitude: 30, highlightColor: [255, 255, 240], shadowColor: [30, 20, 10], opacity: 0.75, ...o });
+    shot('bevel inner smooth', { bevelEmboss: bevel({}) });
+    shot('bevel outer smooth', { bevelEmboss: bevel({ style: 'outer' }) });
+    shot('bevel emboss smooth', { bevelEmboss: bevel({ style: 'emboss', size: 12 }) });
+    shot('bevel pillow smooth', { bevelEmboss: bevel({ style: 'pillow', size: 10 }) });
+    shot('bevel chisel hard', { bevelEmboss: bevel({ technique: 'chiselHard' }) });
+    shot('bevel chisel soft', { bevelEmboss: bevel({ technique: 'chiselSoft', size: 14 }) });
+    shot('bevel emboss chisel', { bevelEmboss: bevel({ style: 'emboss', technique: 'chiselHard', size: 12 }) });
+    shot('bevel down', { bevelEmboss: bevel({ direction: 'down' }) });
+    shot('bevel contour+range', { bevelEmboss: bevel({ size: 14, contour: [{ x: 0, y: 0 }, { x: 128, y: 255 }, { x: 255, y: 0 }], contourRange: 0.7 }) });
+    shot('bevel gloss contour', { bevelEmboss: bevel({ glossContour: [{ x: 0, y: 0 }, { x: 128, y: 210 }, { x: 255, y: 255 }] }) });
+    shot('bevel custom modes', { bevelEmboss: bevel({ highlightBlend: 'overlay', shadowBlend: 'color', highlightOpacity: 0.9, shadowOpacity: 0.6, altitude: 55 }) });
+    shot('bevel soften', { bevelEmboss: bevel({ soften: 3, size: 10 }) });
+    shot('stroke emboss', { stroke: { size: 6, color: [255, 250, 240], opacity: 1, inside: false, position: 'outside' }, bevelEmboss: bevel({ style: 'stroke', size: 8 }) });
+    shot('stack: overlay+shadow+glow+bevel', {
+      colorOverlay: { color: [240, 200, 120], opacity: 0.4 },
+      shadow: { angle: 135, distance: 7, blur: 6, color: [0, 10, 20], opacity: 0.7 },
+      outerGlow: { size: 9, color: [255, 170, 60], opacity: 0.6 },
+      bevelEmboss: bevel({ style: 'emboss', size: 7 }),
+    });
+    shot('fill opacity keeps effects', { shadow: { angle: 90, distance: 8, blur: 5, color: [10, 10, 30], opacity: 0.8 } }, { fillOpacity: 0.0 });
+    shot('effects + clip', { shadow: { angle: 90, distance: 6, blur: 5, color: [0, 0, 0], opacity: 0.8 } }, { clipTo: 'b' });
+    shot('effects on rotated layer', { shadow: { angle: 120, distance: 8, blur: 6, color: [0, 0, 0], opacity: 0.75 }, bevelEmboss: bevel({ size: 6 }) }, { transform: { x: 30, y: 20, rotation: 18 }, __budget: true });
+    // effects inside a group at partial opacity (the group's opacity
+    // multiplies the under-planes' paint alpha too)
+    {
+      writeFileSync(join(f10, 'manifest.json'), JSON.stringify({
+        format: 'compo-project', version: 2, canvas: { width: 200, height: 150 },
+        layers: [
+          { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+          { id: 'g', kind: 'image', isGroup: true, opacity: 0.6 },
+          { id: 't', kind: 'image', imageFile: 'images/shape.png', transform: { x: 24, y: 18 }, parentId: 'g',
+            effects: { shadow: { angle: 90, distance: 6, blur: 5, color: [0, 0, 0], opacity: 0.8 }, outerGlow: { size: 8, color: [255, 200, 100], opacity: 0.7 } } },
+        ],
+      }) + '\n');
+      tsCli(['render', f10, '-o', join(f10, 'ts.png')]);
+      rustCli(['render', f10, '-o', join(f10, 'rs.png')]);
+      pass = compare('fx: effects in group @0.6', join(f10, 'ts.png'), join(f10, 'rs.png'), true) && pass;
+    }
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

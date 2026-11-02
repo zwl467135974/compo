@@ -221,6 +221,7 @@ mod adjustments;
 mod blend;
 mod apply;
 mod crt;
+mod effects;
 mod lensfx;
 mod tree;
 mod pblur;

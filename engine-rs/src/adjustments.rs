@@ -80,6 +80,7 @@ fn smooth_ease(u: f64) -> f64 {
     SMOOTH_EASE[i] + (SMOOTH_EASE[i + 1] - SMOOTH_EASE[i]) * (x - i as f64)
 }
 
+#[derive(Clone, Copy)]
 pub struct Stop {
     pub pos: f64,
     pub color: [f64; 3],

@@ -46,9 +46,68 @@ fn flatten_unit(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option
         fail(&format!("layer {}: clip chain cycle", layer.id));
     }
     chain.push(layer.id.clone());
-    let unit = flatten_pixels(layer, ctx, chain);
+    let margin = layer.effects.as_ref().map(crate::effects::effects_margin).unwrap_or(0.0);
+    let unit = flatten_pixels(layer, ctx, chain, margin);
     chain.pop();
     let mut unit = unit?;
+
+    // the effects stack (R4.4): base written back into the body, the
+    // colorized under-planes ride the unit
+    if let Some(efx) = layer.effects.as_ref() {
+        let pattern = efx
+            .get("patternOverlay")
+            .filter(|p| p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true))
+            .and_then(|p| p.get("patternFile"))
+            .and_then(|v| v.as_str())
+            .map(|pf| {
+                let bytes = fs::read(safe_join(ctx.dir, pf)).unwrap_or_else(|e| fail(&format!("{pf}: {e}")));
+                let img = decode_png(&bytes, pf);
+                // patternPixels: drawImage at native size (store P) then
+                // getImageData (U) — the P/U roundtrip applies
+                let mut px = vec![0u8; img.px.len()];
+                for (d, s) in px.chunks_exact_mut(4).zip(img.px.chunks_exact(4)) {
+                    let a = s[3];
+                    d[0] = sk_u(a, sk_p(s[0], a));
+                    d[1] = sk_u(a, sk_p(s[1], a));
+                    d[2] = sk_u(a, sk_p(s[2], a));
+                    d[3] = a;
+                }
+                crate::effects::PatternPx { data: px, w: img.w as usize, h: img.h as usize }
+            });
+        // applyEffectsSplit runs on the STRAIGHT pixels (getImageData of
+        // the layer canvas); results go back through putImageData (P)
+        let mut straight = vec![0u8; unit.body.len()];
+        for (d, s) in straight.chunks_exact_mut(4).zip(unit.body.chunks_exact(4)) {
+            let a = s[3];
+            d[0] = sk_u(a, s[0]);
+            d[1] = sk_u(a, s[1]);
+            d[2] = sk_u(a, s[2]);
+            d[3] = a;
+        }
+        let split = crate::effects::apply_effects_split(&straight, unit.bw, unit.bh, efx, pattern.as_ref());
+        for (d, s) in unit.body.chunks_exact_mut(4).zip(split.base.chunks_exact(4)) {
+            let a = s[3];
+            d[0] = sk_p(s[0], a);
+            d[1] = sk_p(s[1], a);
+            d[2] = sk_p(s[2], a);
+            d[3] = a;
+        }
+        unit.under = split
+            .under
+            .into_iter()
+            .map(|(buf, mode)| {
+                let mut pm = vec![0u8; buf.len()];
+                for (d, s) in pm.chunks_exact_mut(4).zip(buf.chunks_exact(4)) {
+                    let a = s[3];
+                    d[0] = sk_p(s[0], a);
+                    d[1] = sk_p(s[1], a);
+                    d[2] = sk_p(s[2], a);
+                    d[3] = a;
+                }
+                (pm, mode)
+            })
+            .collect();
+    }
 
     // PS Fill Opacity: scales the layer's own pixels AFTER the effects have
     // been computed from the full-alpha shape (multiplyAlpha: U → a·v/255
@@ -79,7 +138,9 @@ fn flatten_unit(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option
         if let Some(src) = ctx.by_id(ms) {
             if src.kind == "image" && src.id != layer.id {
                 if let Some(su) = flatten_unit(src, ctx, chain) {
-                    let plane = coverage_plane(&su, &unit, CoverageKind::Luma, 1.0);
+                    let full = unit_full(&su);
+                    let fu = Unit { x0: su.x0, y0: su.y0, bw: su.bw, bh: su.bh, body: full, under: Vec::new() };
+                    let plane = coverage_plane(&fu, &unit, CoverageKind::Luma, 1.0);
                     multiply_alpha_coverage(&mut unit.body, &plane);
                 }
             }
@@ -164,7 +225,7 @@ fn multiply_alpha_coverage(body: &mut [u8], plane: &[f64]) {
 }
 
 /// The layer's own pixels: transform + raster mask, no clip/fill yet.
-fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
+fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin: f64) -> Option<Unit> {
     if layer.kind != "image" || layer.image_file.is_none() {
         return None;
     }
@@ -211,6 +272,36 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Opti
                     }
                 }
             }
+            if margin > 0.0 {
+                // grow the rect by the effect reach; the surface keeps its
+                // position inside the bigger canvas
+                let m = margin.floor() as i64;
+                let gx0 = (rx0 - m).max(0);
+                let gy0 = (ry0 - m).max(0);
+                let gx1 = (rx0 + rw as i64 + m).min(ctx.w);
+                let gy1 = (ry0 + rh as i64 + m).min(ctx.h);
+                if gx1 <= gx0 || gy1 <= gy0 {
+                    return None;
+                }
+                let (gw, gh) = ((gx1 - gx0) as usize, (gy1 - gy0) as usize);
+                let mut grown = vec![0u8; gw * gh * 4];
+                for y in 0..rh {
+                    let ty = ry0 + y as i64 - gy0;
+                    if ty < 0 || ty as usize >= gh {
+                        continue;
+                    }
+                    for x in 0..rw {
+                        let tx = rx0 + x as i64 - gx0;
+                        if tx < 0 || tx as usize >= gw {
+                            continue;
+                        }
+                        let di = (ty as usize * gw + tx as usize) * 4;
+                        let si = (y * rw + x) * 4;
+                        grown[di..di + 4].copy_from_slice(&surf[si..si + 4]);
+                    }
+                }
+                return Some(Unit { x0: gx0, y0: gy0, bw: gw, bh: gh, body: grown, under: Vec::new() });
+            }
             return Some(Unit { x0: rx0, y0: ry0, bw: rw, bh: rh, body: surf, under: Vec::new() });
         }
     }
@@ -256,22 +347,32 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Opti
             s[3] = a2;
         }
     }
-    // the unit rect: the placement clamped to the canvas (layerRect at
-    // margin 0), body = the clipped pixel block
-    let rx0 = dx.max(0);
-    let ry0 = dy.max(0);
-    let rx1 = (dx + img.w as i64).min(ctx.w);
-    let ry1 = (dy + img.h as i64).min(ctx.h);
+    // the unit rect: layerRect(margin) — the placement grown by the effect
+    // reach and clamped to the canvas; body = the clipped pixel block over
+    // transparent padding
+    let m = margin.floor() as i64;
+    let rx0 = (dx - m).max(0);
+    let ry0 = (dy - m).max(0);
+    let rx1 = (dx + img.w as i64 + m).min(ctx.w);
+    let ry1 = (dy + img.h as i64 + m).min(ctx.h);
     if rx1 <= rx0 || ry1 <= ry0 {
         return None;
     }
     let (bw, bh) = ((rx1 - rx0) as usize, (ry1 - ry0) as usize);
     let mut body = vec![0u8; bw * bh * 4];
-    for y in 0..bh {
-        let sy = (ry0 - dy + y as i64) as usize;
-        let src_row = sy * img.w as usize * 4;
-        let dst_row = y * bw * 4;
-        body[dst_row..dst_row + bw * 4].copy_from_slice(&img.px[src_row + (rx0 - dx) as usize * 4..src_row + ((rx0 - dx) as usize + bw) * 4]);
+    let ix0 = dx.max(rx0);
+    let iy0 = dy.max(ry0);
+    let ix1 = (dx + img.w as i64).min(rx1);
+    let iy1 = (dy + img.h as i64).min(ry1);
+    if ix1 > ix0 && iy1 > iy0 {
+        for y in 0..(iy1 - iy0) {
+            let sy = (iy0 - dy + y) as usize;
+            let src_row = sy * img.w as usize * 4;
+            let dst_row = ((iy0 - ry0 + y) as usize) * bw * 4 + (ix0 - rx0) as usize * 4;
+            let span = (ix1 - ix0) as usize * 4;
+            body[dst_row..dst_row + span]
+                .copy_from_slice(&img.px[src_row + (ix0 - dx) as usize * 4..src_row + (ix0 - dx) as usize * 4 + span]);
+        }
     }
     let _ = chain;
     Some(Unit { x0: rx0, y0: ry0, bw, bh, body, under: Vec::new() })
@@ -284,6 +385,28 @@ fn premultiply_store(px: &mut [u8]) {
         p[1] = sk_p(p[1], a);
         p[2] = sk_p(p[2], a);
     }
+}
+
+/// The unit's FULL pixels (compose.ts `full`): the under planes
+/// pre-blended over the body — what a live mask measures.
+fn unit_full(u: &Unit) -> Vec<u8> {
+    let mut full = vec![0u8; u.body.len()];
+    for (plane, mode) in &u.under {
+        let m = mode.unwrap_or(blend::Mode::Normal);
+        for di in (0..full.len()).step_by(4) {
+            if plane[di + 3] == 0 && !blend::is_custom(m) {
+                continue;
+            }
+            sk_composite(&mut full[di..di + 4], [plane[di], plane[di + 1], plane[di + 2], plane[di + 3]], 255, 1.0, m);
+        }
+    }
+    for di in (0..full.len()).step_by(4) {
+        if u.body[di + 3] == 0 {
+            continue;
+        }
+        sk_composite(&mut full[di..di + 4], [u.body[di], u.body[di + 1], u.body[di + 2], u.body[di + 3]], 255, 1.0, blend::Mode::Normal);
+    }
+    full
 }
 
 /// One unit composited into the accumulator (under-planes first, each with
@@ -423,9 +546,6 @@ pub fn render_subtree(
         }
         match layer.kind.as_str() {
             "image" => {
-                if layer.effects.is_some() {
-                    fail(&format!("layer {}: layer effects — R4.4", layer.id));
-                }
                 let Some(unit) = flatten_unit(layer, ctx, chain) else { continue; };
                 let alpha = inherited * layer.opacity;
                 if !(0.0..=1.0).contains(&alpha) {
