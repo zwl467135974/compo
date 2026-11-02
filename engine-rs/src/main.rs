@@ -234,6 +234,7 @@ mod patchfill;
 mod heal;
 mod liquify;
 mod ml;
+mod psd;
 use apply::apply_command;
 
 fn main() {
@@ -250,6 +251,37 @@ fn main() {
         let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
         let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
         cut_subject(&dir, flag("--layer").as_deref(), flag("--model").as_deref());
+        return;
+    }
+    if cmd == "psd-import" {
+        // R5: <in.psd|psb> into <project-dir> — the import the editor drives
+        let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("psd-import <in> <dir>"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
+        let dir = PathBuf::from(args.get(3).unwrap_or_else(|| fail("psd-import <in> <dir>")));
+        fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("mkdir: {e}")));
+        let psd = psd::parse(&bytes, false);
+        let converted = psd::convert::convert(&psd);
+        psd::convert::write_project(&dir, &converted);
+        return;
+    }
+    if cmd == "__psd" {
+        // campaign probe: parse <in.psd> and dump the tree (R5)
+        let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("__psd <in>"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
+        let psd = psd::parse(&bytes, false);
+        println!("{}x{} mode {} depth {} ch {}", psd.width, psd.height, psd.color_mode, psd.bits_per_channel, psd.channels);
+        fn dump(layers: &[psd::model::PsdLayer], d: usize) {
+            for l in layers {
+                let kind = if l.divider_type == 3 { "bound" } else if l.children.is_some() { "group" } else { "layer" };
+                let px = l.canvas.as_ref().map(|p| p.dims()).unwrap_or((0, 0));
+                println!("{}{} '{}' blend={} op={:.2} hidden={} clip={} px={:?} mask={:?} adj={:?} text={:?} fx={:?} vfill={} vmask={} fillop={:?}",
+                    "  ".repeat(d), kind, l.name, l.blend_mode, l.opacity, l.hidden, l.clipping, px,
+                    l.mask.as_ref().map(|m| ((m.left, m.top, m.right, m.bottom), m.default_color, m.disabled)),
+                    l.adjustment.as_ref().map(|a| &a.kind), l.text.as_ref().map(|t| &t.text),
+                    l.effects.as_ref().map(|e| format!("{:?}", e)).unwrap_or_default().len() != 0,
+                    l.vector_fill.is_some(), l.vector_mask.is_some(), l.fill_opacity);
+                if let Some(kids) = &l.children { dump(kids, d + 1); }
+            }
+        }
+        dump(&psd.children, 0);
         return;
     }
     if cmd == "__jpeg" {

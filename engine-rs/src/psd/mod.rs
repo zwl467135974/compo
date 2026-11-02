@@ -1,0 +1,873 @@
+//! psd — the PSD/PSB import port (R5). Structure mirrors ag-psd's reader:
+//! mod.rs = document walk (header, resources, layer info, composite);
+//! reader.rs = binary primitives + channel decode; descriptor.rs = the
+//! OSType tree; info.rs = additional-info handlers; convert.rs = psd.ts's
+//! conversion to a compo project. ag-psd's quirks are the spec.
+
+pub mod convert;
+pub mod descriptor;
+pub mod info;
+pub mod model;
+pub mod reader;
+
+use crate::fail;
+use model::*;
+use descriptor::{Desc, DescObj};
+use reader::{read_data_raw, read_data_rle};
+use reader::*;
+use reader::{offset_for_channel, setup_grayscale};
+
+pub fn parse(bytes: &[u8], skip_layer_image_data: bool) -> Psd {
+    let mut r = Reader::new(bytes);
+    let sig = r.sig();
+    if sig != "8BPS" {
+        fail("PSD: not a PSD file");
+    }
+    let version = r.u16();
+    if version != 1 && version != 2 {
+        fail(&format!("PSD: unknown version {version}"));
+    }
+    r.large = version == 2;
+    r.skip(6); // reserved
+    let channels = r.u16() as usize;
+    let height = r.u32() as usize;
+    let width = r.u32() as usize;
+    let depth = r.u16();
+    let color_mode = r.u16();
+    if width == 0 || height == 0 {
+        fail("PSD: zero-sized canvas");
+    }
+    let mut psd = Psd { large: version == 2, width, height, channels, bits_per_channel: depth, color_mode, ..Default::default() };
+
+    // color mode data (indexed palettes — skipped, indexed never converts)
+    let _len = r.u32();
+    // image resources
+    {
+        let end = r.section(false, false); // resources stay 4-byte (ag-psd)
+        read_resources(&mut r, end, &mut psd);
+        r.p = end;
+    }
+    // layer and mask information
+    let had_layers = {
+        let end = r.section(false, r.large);
+        if end > r.p {
+            read_layer_and_mask(&mut r, end, &mut psd, skip_layer_image_data);
+            true
+        } else {
+            false
+        }
+    };
+    // composite image data (ag-psd's canvas) — raw + RLE only
+    if r.p < bytes.len() {
+        psd.canvas = read_composite(&mut r, &psd);
+    }
+    if !had_layers && psd.children.is_empty() && psd.canvas.is_none() {
+        fail("PSD: no layers and no composite");
+    }
+    psd
+}
+
+fn read_resources(r: &mut Reader, end: usize, psd: &mut Psd) {
+    while r.left_in(end) >= 12 {
+        let sig = r.sig();
+        if sig != "8BIM" {
+            break;
+        }
+        let _id = r.u16();
+        let _name = r.pascal(2);
+        let len = (r.u32() as usize + 1) & !1;
+        let data_end = (r.p + len).min(end);
+        if len > r.left_in(end) {
+            break;
+        }
+        // 0x0421/0x0422: layer group info (visibility states) — the corpus
+        // reader reads them; psd.ts ignores them, so we skip everything
+        let _ = psd;
+        r.p = data_end;
+    }
+}
+
+fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: bool) {
+    // layer info section
+    if r.left_in(end) < 4 {
+        return;
+    }
+    let li_end = r.section(true, r.large);
+    if li_end <= r.p {
+        return;
+    }
+    let mut layer_count = r.i16() as i32;
+    if layer_count < 0 {
+        r.global_alpha = true;
+        layer_count = -layer_count;
+    }
+    let mut raw: Vec<RawLayer> = Vec::with_capacity(layer_count as usize);
+    for _ in 0..layer_count {
+        raw.push(read_layer_record(r, psd));
+    }
+    if !skip_pixels {
+        for rl in raw.iter_mut() {
+            read_layer_channels(r, rl, psd);
+        }
+    } else {
+        // still must consume the channel bytes to keep offsets right
+        for rl in raw.iter_mut() {
+            for ch in rl.channels.iter_mut() {
+                r.skip(ch.length);
+            }
+        }
+    }
+    // decode pixels per layer (ag-psd decodeLayerImageData)
+    if !skip_pixels {
+        for rl in raw.iter_mut() {
+            decode_layer_pixels(rl, psd);
+        }
+    }
+    // assemble the tree: file order is bottom-to-top with the group's
+    // BOUNDING divider before its children and its OPEN record after them
+    // (verified against ag-psd's writer) — a forward accumulator stack
+    // reproduces ag-psd's reverse-unshift result
+    assemble_tree(raw, psd);
+}
+
+fn assemble_tree(raw: Vec<RawLayer>, psd: &mut Psd) {
+    let mut root: Vec<PsdLayer> = Vec::new();
+    let mut stack: Vec<Vec<PsdLayer>> = Vec::new();
+    for rl in raw {
+        let t = rl.record.divider_type;
+        if t == 3 {
+            stack.push(Vec::new());
+            continue;
+        }
+        let is_group = t == 1 || t == 2;
+        let mut l = rl.record;
+        if is_group {
+            l.children = Some(stack.pop().unwrap_or_default());
+            l.opened = t == 1;
+        }
+        match stack.last_mut() {
+            Some(frame) => frame.push(l),
+            None => root.push(l),
+        }
+    }
+    psd.children = root;
+}
+
+fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
+    let top = r.i32();
+    let left = r.i32();
+    let bottom = r.i32();
+    let right = r.i32();
+    let width = (right - left).max(0) as usize;
+    let height = (bottom - top).max(0) as usize;
+    let max_side = if r.large { 300000 } else { 30000 };
+    if width > max_side || height > max_side {
+        fail("PSD: invalid layer size");
+    }
+    let channel_count = r.u16() as usize;
+    let mut channels = Vec::with_capacity(channel_count);
+    for _ in 0..channel_count {
+        let id = r.i16();
+        let mut length = r.u32() as usize;
+        if r.large {
+            if length != 0 {
+                fail("PSD: sizes larger than 4GB are not supported");
+            }
+            length = r.u32() as usize;
+        }
+        channels.push(ChannelData { id, compression: 0, data: vec![], length });
+    }
+    let sig = r.sig();
+    if sig != "8BIM" && sig != "8B64" {
+        fail(&format!("PSD: invalid blend-mode signature '{sig}'"));
+    }
+    let blend_sig = r.sig();
+    let blend_mode = to_blend_mode(&blend_sig).unwrap_or_else(|| fail(&format!("PSD: invalid blend mode '{blend_sig}'"))).to_string();
+    let opacity = r.u8() as f64 / 255.0;
+    let clipping = r.u8() == 1;
+    let flags = r.u8();
+    let hidden = (flags & 0x02) != 0;
+    r.skip(1);
+    // extra data section
+    let extra_end = r.section(true, false);
+    // layer mask data
+    let mut mask: Option<LayerMask> = None;
+    {
+        let mend = r.section(true, false);
+        if r.left_in(mend) > 0 {
+            let mut m = LayerMask {
+                top: r.i32(), left: r.i32(), bottom: r.i32(), right: r.i32(),
+                default_color: 0, disabled: false,
+                canvas: None,
+            };
+            let mw = (m.right - m.left).max(0) as usize;
+            let mh = (m.bottom - m.top).max(0) as usize;
+            if mw > max_side || mh > max_side {
+                fail("PSD: invalid layer mask size");
+            }
+            m.default_color = r.u8();
+            let mflags = r.u8();
+            m.disabled = (mflags & 2) != 0;
+            if r.left_in(mend) >= 18 {
+                // real mask: flags + defaultColor + rect (unused downstream)
+                r.skip(2 + 16);
+            }
+            if mflags & 0x10 != 0 {
+                let params = r.u8();
+                if params & 1 != 0 {
+                    r.u8();
+                }
+                if params & 2 != 0 {
+                    r.f64();
+                }
+                if params & 4 != 0 {
+                    r.u8();
+                }
+                if params & 8 != 0 {
+                    r.f64();
+                }
+            }
+            mask = Some(m);
+        }
+        r.p = mend;
+    }
+    // blending ranges
+    {
+        let bend = r.section(true, false);
+        r.p = bend;
+    }
+    // Pascal name (padded to 4, sometimes not)
+    let short_name = r.pascal(4);
+    // ag-psd's fix: scan forward to the next valid signature
+    while r.left_in(extra_end) > 4 && !r.valid_sig_at(r.p) {
+        r.p += 1;
+    }
+    let mut layer = PsdLayer {
+        name: short_name,
+        left, top, right, bottom,
+        blend_mode,
+        opacity,
+        clipping,
+        hidden,
+        ..Default::default()
+    };
+    layer.mask = mask;
+    // additional layer info blocks
+    while r.left_in(extra_end) >= 12 {
+        let sig = r.sig();
+        if sig != "8BIM" && sig != "8B64" {
+            break;
+        }
+        let key = r.sig();
+        let four = r.u32() as usize;
+        let key_is_len = matches!(key.as_str(), "LMsk" | "Lr16" | "Lr32" | "Layr" | "Mt16" | "Mt32" | "Mtrn" | "Alph" | "FMsk" | "lnk2" | "FEid" | "FXid" | "PxSD" | "cinf");
+        let mut len = if key_is_len {
+            r.u32() as usize;
+            four
+        } else {
+            four
+        };
+        if len % 2 == 1 {
+            len += 1;
+        }
+        let data_end = (r.p + len).min(extra_end);
+        read_info_block(&key, r, data_end, &mut layer, psd);
+        r.p = data_end;
+    }
+    r.p = extra_end;
+    RawLayer { record: layer, channels }
+}
+
+fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, psd: &Psd) {
+    if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("info block {key} at {} end {end}", r.p); }
+    match key {
+        "luni" => {
+            layer.name = r.unicode();
+        }
+        "lsct" | "lsdk" => {
+            let t = r.u32();
+            layer.divider_type = t;
+            if r.left_in(end) >= 4 {
+                let sig = r.sig();
+                if sig == "8BIM" {
+                    // ag-psd: toBlendMode[key] overrides whenever a key exists
+                    // ('pass' → "pass through", 'norm' → "normal")
+                    let k = r.sig();
+                    if let Some(m) = to_blend_mode(&k) {
+                        layer.blend_mode = m.to_string();
+                    }
+                }
+            }
+        }
+        "iOpa" => {
+            layer.fill_opacity = Some(r.u8() as f64 / 255.0);
+        }
+        "lfx2" => {
+            if r.u32() != 0 {
+                // ag-psd throws; swallowed → effects stay as lrFX set them
+                return;
+            }
+            let desc = info::read_version_and_descriptor(r);
+            layer.effects = Some(info::parse_effects(&desc));
+        }
+        "lmfx" => {
+            let _version = r.u32();
+            let desc = info::read_version_and_descriptor(r);
+            layer.effects = Some(info::parse_effects(&desc));
+        }
+        "lrFX" => {
+            if layer.effects.is_none() {
+                if let Some(e) = info::read_effects(r) {
+                    layer.effects = Some(e);
+                }
+            }
+        }
+        "TySh" => {
+            if r.i16() != 1 {
+                fail("PSD: invalid TySh version");
+            }
+            let mut t = TextLayer::default();
+            for i in 0..6 {
+                t.transform[i] = r.f64();
+            }
+            if r.i16() != 50 {
+                fail("PSD: invalid TySh text version");
+            }
+            let text_desc = info::read_version_and_descriptor(r);
+            if r.i16() != 1 {
+                fail("PSD: invalid TySh warp version");
+            }
+            let _warp = info::read_version_and_descriptor(r);
+            t.left = r.f32() as f64;
+            t.top = r.f32() as f64;
+            t.right = r.f32() as f64;
+            t.bottom = r.f32() as f64;
+            if let Some(Desc::Text(txt)) = text_desc.get("Txt ") {
+                t.text = txt.replace('\r', "\n");
+            }
+            if let Some(Desc::Raw(ed)) = text_desc.get("EngineData") {
+                let parsed = info::parse_ed(ed);
+                info::decode_text_fields(&parsed, &mut t);
+            }
+            layer.text = Some(t);
+        }
+        "SoCo" => {
+            let desc = info::read_version_and_descriptor(r);
+            if let Some(clr) = desc.get("Clr ") {
+                layer.vector_fill = Some(VectorFill::Color { color: info::parse_color(clr) });
+            }
+        }
+        "GdFl" => {
+            let desc = info::read_version_and_descriptor(r);
+            layer.vector_fill = Some(vector_fill_from_gradient(&desc));
+        }
+        "PtFl" => {
+            let desc = info::read_version_and_descriptor(r);
+            if let Some(p) = desc.obj("Ptrn") {
+                layer.vector_fill = Some(VectorFill::Pattern {
+                    pattern_id: p.text("Idnt").unwrap_or("").to_string(),
+                    scale: desc.get("Scl ").map(|v| match v {
+                        Desc::UnitFloat(_, val) => *val * 100.0,
+                        Desc::Float(f) => *f,
+                        _ => 100.0,
+                    }).unwrap_or(100.0),
+                });
+            }
+        }
+        "vmsk" | "vsms" => {
+            if r.u32() != 3 {
+                fail("PSD: invalid vmsk version");
+            }
+            let flags = r.u32();
+            let disable = (flags & 4) != 0;
+            let vm = info::read_vector_mask(r, psd.width, psd.height, end);
+            layer.vector_mask = Some(VectorMask { invert: flags & 1 != 0, disable, paths: vm.paths });
+        }
+        "Patt" | "Pat2" | "Pat3" => {
+            while r.left_in(end) > 8 {
+                let pat = read_pattern(r);
+                match pat {
+                    Some(p) => psd_patterns_push(p),
+                    None => break,
+                }
+            }
+        }
+        "lnk2" | "lnkD" | "lnkE" => {
+            read_linked_files(r, end, psd);
+        }
+        "PlLd" | "SoLd" => {
+            let sig = r.sig();
+            if sig == "plcL" && r.i32() == 3 {
+                let id = r.pascal(1);
+                let _page = r.i32();
+                let _pages = r.i32();
+                r.i32(); // anti-alias policy
+                let _placed_type = r.i32();
+                let mut transform = [0.0f64; 8];
+                for i in 0..8 {
+                    transform[i] = r.f64();
+                }
+                let warp_version = r.i32();
+                if warp_version == 0 {
+                    let _warp = info::read_version_and_descriptor(r);
+                }
+                layer.placed_layer = Some(PlacedLayer { id, transform, filter_mask_enabled: false });
+            }
+        }
+        "brit" | "levl" | "curv" | "expA" | "vibA" | "hue2" | "blnc" | "blwh" | "phfl"
+        | "mixr" | "clrL" | "nvrt" | "post" | "thrs" | "grdm" | "selc" => {
+            let adj = info::read_adjustment(key, r, end);
+            if layer.adjustment.is_none() || key != "brit" {
+                layer.adjustment = Some(adj);
+            }
+        }
+        _ => {} // everything else the conversion ignores
+    }
+}
+
+// patterns/linked files attach to the document — the reader threads them
+// through thread-locals because the info-block walk holds &mut PsdLayer
+use std::cell::RefCell;
+thread_local! {
+    static PATTERNS: RefCell<Vec<Pattern>> = const { RefCell::new(Vec::new()) };
+    static LINKED: RefCell<Vec<LinkedFile>> = const { RefCell::new(Vec::new()) };
+}
+
+fn psd_patterns_push(p: Pattern) {
+    PATTERNS.with(|ps| ps.borrow_mut().push(p));
+}
+
+pub fn take_patterns() -> Vec<Pattern> {
+    PATTERNS.with(|ps| std::mem::take(&mut *ps.borrow_mut()))
+}
+
+pub fn take_linked() -> Vec<LinkedFile> {
+    LINKED.with(|ps| std::mem::take(&mut *ps.borrow_mut()))
+}
+
+fn read_pattern(r: &mut Reader) -> Option<Pattern> {
+    let mut length = r.u32() as usize;
+    while length % 4 != 0 {
+        length += 1;
+    }
+    let end = r.p + length;
+    if r.u32() != 1 {
+        return None; // invalid pattern version
+    }
+    let color_mode = r.u32();
+    if color_mode != 3 && color_mode != 1 && color_mode != 2 {
+        return None;
+    }
+    let _x = r.i16();
+    let _y = r.i16();
+    let name = r.unicode();
+    let id = r.pascal(1);
+    if color_mode == 2 {
+        r.skip(256 * 3 + 4);
+    }
+    if r.u32() != 3 {
+        return None;
+    }
+    let _ = r.u32(); // length
+    let top = r.u32();
+    let left = r.u32();
+    let bottom = r.u32();
+    let right = r.u32();
+    let channels_count = r.u32() as usize;
+    let width = (right - left) as usize;
+    let height = (bottom - top) as usize;
+    let mut data = vec![0u8; width * height * 4];
+    for i in (3..data.len()).step_by(4) {
+        data[i] = 255;
+    }
+    for ch in 0..channels_count + 2 {
+        let has = r.u32();
+        if has == 0 {
+            continue;
+        }
+        let plen = r.u32() as usize;
+        let _depth = r.u32();
+        let ctop = r.u32();
+        let cleft = r.u32();
+        let cbottom = r.u32();
+        let cright = r.u32();
+        let _depth2 = r.u16();
+        let compression = r.u8();
+        let data_len = plen.saturating_sub(4 + 16 + 2 + 1);
+        let cdata = r.bytes(data_len).to_vec();
+        if cdata.is_empty() {
+            continue;
+        }
+        let cw = (cright - cleft) as usize;
+        let chh = (cbottom - ctop) as usize;
+        let ox = (cleft - left) as usize;
+        let oy = (ctop - top) as usize;
+        let plane: Vec<u8> = match compression {
+            0 => cdata,
+            1 => {
+                let mut mr = Reader::new(&cdata);
+                let mut lengths = vec![0usize; chh];
+                for l in lengths.iter_mut() {
+                    *l = mr.u16() as usize;
+                }
+                let mut out = vec![0u8; cw * chh];
+                for (y, l) in lengths.iter().enumerate() {
+                    let row = mr.bytes(*l);
+                    rle_row(row, &mut out[y * cw..(y + 1) * cw]);
+                }
+                out
+            }
+            _ => continue,
+        };
+        // channel ch (0=R,1=G,2=B,3=A) into the RGBA tile
+        let slot = match (color_mode, ch) {
+            (3, 0..=2) => ch as usize,
+            (3, _) if ch == channels_count => 3, // alpha channel comes last
+            (1, 0) => 0,                         // gray → R,G,B
+            (1, 1) => 3,                         // alpha
+            _ => continue,
+        };
+        for y in 0..chh.min(height - oy.min(height)) {
+            for x in 0..cw.min(width - ox.min(width)) {
+                let s = y * cw + x;
+                let d = ((oy + y) * width + ox + x) * 4 + slot;
+                if d + 3 < data.len() {
+                    if slot < 3 && color_mode == 1 {
+                        data[d] = plane[s];
+                        data[d + 1] = plane[s];
+                        data[d + 2] = plane[s];
+                    } else {
+                        data[d] = plane[s];
+                    }
+                }
+            }
+        }
+    }
+    r.p = end;
+    Some(Pattern { id, name, color_mode, top, left, bottom, right, data })
+}
+
+fn rle_row(row: &[u8], out: &mut [u8]) {
+    let mut i = 0usize;
+    let mut x = 0usize;
+    while i < row.len() && x < out.len() {
+        let mut header = row[i] as i32;
+        if header > 128 {
+            i += 1;
+            let value = *row.get(i).unwrap_or(&0);
+            header = 256i32 - header as i32;
+            for _ in 0..=header as usize {
+                if x < out.len() {
+                    out[x] = value;
+                    x += 1;
+                }
+            }
+            i += 1;
+        } else if header < 128 {
+            for _ in 0..=header as usize {
+                if x < out.len() {
+                    out[x] = *row.get(i + 1).unwrap_or(&0);
+                    x += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn read_linked_files(r: &mut Reader, end: usize, _psd: &Psd) {
+    while r.left_in(end) > 8 {
+        let size = r.u64_len();
+        let start = r.p;
+        let kind = r.sig();
+        let version = r.i32();
+        let id = r.pascal(1);
+        let name = r.unicode();
+        let file_type = r.sig().trim().to_string();
+        let _creator = r.sig().trim().to_string();
+        let data_size = r.u64_len();
+        let has_desc = r.u8();
+        if has_desc != 0 {
+            let _ = info::read_version_and_descriptor(r);
+        }
+        if kind == "liFE" {
+            let _ = info::read_version_and_descriptor(r);
+            if version > 3 {
+                r.skip(8 + 8); // date fields
+                r.f64();
+            }
+        }
+        let _file_size = if kind == "liFE" { r.u64_len() } else { 0 };
+        if kind == "liFA" {
+            r.skip(8);
+        }
+        let data = if kind == "liFD" {
+            r.bytes(data_size).to_vec()
+        } else {
+            vec![]
+        };
+        if version >= 5 {
+            let _ = r.unicode();
+        }
+        if version >= 6 {
+            r.f64();
+        }
+        if version >= 7 {
+            r.u8();
+        }
+        if kind == "liFE" && version == 2 {
+            let _ = r.bytes(_file_size);
+        }
+        LINKED.with(|ls| ls.borrow_mut().push(LinkedFile { id, name, kind: kind.clone(), file_type, data, version }));
+        let mut sz = size;
+        while sz % 4 != 0 {
+            sz += 1;
+        }
+        r.p = start + sz;
+    }
+}
+
+fn vector_fill_from_gradient(desc: &DescObj) -> VectorFill {
+    let angle = desc.get("Angl").map(|v| match v {
+        Desc::UnitFloat(_, val) => *val,
+        Desc::Float(f) => *f,
+        _ => 0.0,
+    }).unwrap_or(0.0);
+    let reverse = desc.boolean("Rvrs");
+    let mut stops: Vec<GradientStop> = desc.obj("Grad")
+        .and_then(|g| g.list("Clrs"))
+        .map(|l| l.iter().filter_map(|s| match s {
+            Desc::Desc(s) => Some(GradientStop {
+                location: s.get("Lctn").map(|v| match v {
+                    Desc::UnitFloat(_, val) => *val,
+                    Desc::Float(f) => *f,
+                    _ => 0.0,
+                }).unwrap_or(0.0),
+                midpoint: s.get("Mdt ").map(|v| match v {
+                    Desc::UnitFloat(_, val) => *val,
+                    Desc::Float(f) => *f,
+                    _ => 0.5,
+                }).unwrap_or(0.5),
+                color: s.get("Clr ").and_then(info::parse_color),
+            }),
+            _ => None,
+        }).collect())
+        .unwrap_or_default();
+    // psd.ts's fill-layer mapping normalizes locations ≤1 as fractions
+    for s in stops.iter_mut() {
+        if s.location > 1.0 {
+            s.location /= 100.0;
+        }
+    }
+    stops.sort_by(|a, b| a.location.partial_cmp(&b.location).unwrap_or(std::cmp::Ordering::Equal));
+    let style = desc.text("Type").unwrap_or("linear").to_string();
+    VectorFill::Gradient { angle, reverse, stops, pub_style: style }
+}
+
+fn read_layer_channels(r: &mut Reader, rl: &mut RawLayer, psd: &Psd) {
+    for ch in rl.channels.iter_mut() {
+        let start = r.p;
+        if ch.length == 1 {
+            fail("PSD: invalid channel length");
+        }
+        if ch.length != 0 {
+            ch.compression = r.u16();
+            // ag-psd's broken-file recovery: retry shifted by 1, then 3
+            if ch.compression > 3 {
+                r.p -= 1;
+                ch.compression = r.u16();
+            }
+            if ch.compression > 3 {
+                r.p -= 3;
+                ch.compression = r.u16();
+            }
+            if ch.compression > 3 {
+                fail(&format!("PSD: invalid compression {}", ch.compression));
+            }
+            if ch.length > 2 {
+                ch.data = r.bytes(ch.length - 2).to_vec();
+            }
+        }
+        r.p = start + ch.length;
+    }
+    let _ = psd;
+}
+
+fn decode_layer_pixels(rl: &mut RawLayer, psd: &Psd) {
+    let lw = (rl.record.right - rl.record.left).max(0) as usize;
+    let lh = (rl.record.bottom - rl.record.top).max(0) as usize;
+    let (mw, mh) = rl.record.mask.as_ref()
+        .map(|m| ((m.right - m.left).max(0) as usize, (m.bottom - m.top).max(0) as usize))
+        .unwrap_or((0, 0));
+    // 8-bit CMYK layers decode through the 5-slot layout then cmykToRgb;
+    // 16/32-bit CMYK refuses exactly like ag-psd (bitsPerChannel not supported)
+    if psd.color_mode == 4 {
+        if psd.bits_per_channel != 8 {
+            fail("PSD: CMYK 16/32-bit layers need the planes walker (psd-planes port)");
+        }
+        rl.record.canvas = decode_cmyk8(&rl.channels, lw, lh);
+    } else {
+        rl.record.canvas = layer_pixels(psd.color_mode, psd.bits_per_channel, psd.large, &rl.channels, lw, lh, Some((mw, mh)), 0);
+    }
+    if let Some(mask) = rl.record.mask.as_mut() {
+        mask.canvas = layer_pixels(psd.color_mode, psd.bits_per_channel, psd.large, &rl.channels, mw, mh, Some((mw, mh)), 1);
+    }
+}
+
+/// ag-psd's CMYK8 layer path: 5-slot interleaved decode + naive cmyk→rgb.
+fn decode_cmyk8(channels: &[ChannelData], w: usize, h: usize) -> Option<Pixels> {
+    // decode each channel into its own plane
+    let mut planes: Vec<Option<Vec<u8>>> = vec![None; 5];
+    for ch in channels {
+        if ch.data.is_empty() {
+            continue;
+        }
+        let offset = offset_for_channel(ch.id, true) as usize;
+        if offset >= 5 {
+            continue;
+        }
+        let mut px = Some(Pixels::U8 { w, h, data: vec![0; w * h * 5] });
+        let mut dr = Reader::new(&ch.data);
+        read_channel_into(&mut dr, ch, &mut px, w, h, 8, offset, 5);
+        if let Some(Pixels::U8 { data, .. }) = px {
+            let mut plane = vec![255u8; w * h];
+            for i in 0..w * h {
+                plane[i] = data[i * 5 + offset];
+            }
+            planes[offset] = Some(plane);
+        }
+    }
+    let c = planes[0].clone().unwrap_or_else(|| vec![0; w * h]);
+    let m = planes[1].clone().unwrap_or_else(|| vec![0; w * h]);
+    let y = planes[2].clone().unwrap_or_else(|| vec![0; w * h]);
+    let k = planes[3].clone().unwrap_or_else(|| vec![0; w * h]);
+    let a = planes[4].clone().unwrap_or_else(|| vec![255; w * h]);
+    let mut out = vec![0u8; w * h * 4];
+    for i in 0..w * h {
+        // helpers cmykToRgb (naive, per-ag-psd)
+        let (r, g, b) = crate::psd::convert::cmyk_to_rgb_naive_u8(c[i], m[i], y[i], k[i]);
+        out[i * 4] = r;
+        out[i * 4 + 1] = g;
+        out[i * 4 + 2] = b;
+        out[i * 4 + 3] = a[i];
+    }
+    Some(Pixels::U8 { w, h, data: out })
+}
+
+fn read_composite(r: &mut Reader, psd: &Psd) -> Option<Pixels> {
+    let compression = r.u16();
+    if compression > 1 {
+        return None; // ag-psd reads raw/rle composites only
+    }
+    let w = psd.width;
+    let h = psd.height;
+    let depth = psd.bits_per_channel;
+    if psd.color_mode != 1 && psd.color_mode != 3 {
+        // CMYK/Lab/multichannel composites decode through the planes walker
+        return None;
+    }
+    let cmyk = false;
+    let mut ids: Vec<i16> = match psd.color_mode {
+        1 => vec![0],
+        _ => vec![0, 1, 2],
+    };
+    if (psd.color_mode == 1 && psd.channels > 2) || (psd.color_mode == 3 && psd.channels > 3) || r.global_alpha {
+        ids.push(-1);
+    }
+    let mut wrapper: Option<Pixels> = Some(create_pixels(depth, w, h));
+    for id in ids {
+        let offset = offset_for_channel(id, cmyk) as usize;
+        match compression {
+            0 => {
+                let n = w * h * (depth as usize / 8).max(1);
+                let data = r.bytes(n).to_vec();
+                read_data_raw(&data, &mut wrapper, depth, 4, offset);
+            }
+            _ => {
+                read_data_rle(r, &mut wrapper, w, h, 4, &[offset], r.large);
+            }
+        }
+    }
+    if psd.color_mode == 1 {
+        setup_grayscale(wrapper.as_mut().unwrap());
+    }
+    wrapper
+}
+
+pub use reader::{layer_pixels, read_channel_into, ChannelData as RawChannel, Pixels as PsdPixels};
+
+/// vectormask.ts rasterizeVectorMask — paths → a canvas-space white-on-black
+/// RGBA raster. The bezier flattening + scanline fill port; returns None when
+/// no path carries knots.
+pub fn rasterize_vector_mask(paths: &[BezierPath], w: usize, h: usize) -> Option<Vec<u8>> {
+    let mut rgba = vec![0u8; w * h * 4]; // black = conceal
+    let mut any = false;
+    // Flatten beziers to polylines and fill with the nonzero winding rule
+    // (the compo shape rasterizer's convention; the vectormask port refines
+    // fill-rule handling per path).
+    struct Seg { x0: f64, y0: f64, x1: f64, y1: f64 }
+    let mut segs: Vec<Seg> = vec![];
+    for p in paths {
+        for k in &p.knots {
+            any = true;
+            // anchor→next of the same knot, and prev knot's next→this anchor
+        }
+        let n = p.knots.len();
+        for i in 0..n {
+            let cur = &p.knots[i];
+            let next = &p.knots[(i + 1) % n];
+            let (ax, ay) = cur.points[1];
+            let (cx, cy) = cur.points[2];
+            let (bx, by) = next.points[0];
+            let (dx, dy) = next.points[1];
+            // cubic bezier (ax,ay)-(cx,cy)-(bx,by)-(dx,dy), 16 subdivisions
+            let steps = 16;
+            let (mut px, mut py) = (ax, ay);
+            for s in 1..=steps {
+                let t = s as f64 / steps as f64;
+                let mt = 1.0 - t;
+                let x = mt * mt * mt * ax + 3.0 * mt * mt * t * cx + 3.0 * mt * t * t * bx + t * t * t * dx;
+                let y = mt * mt * mt * ay + 3.0 * mt * mt * t * cy + 3.0 * mt * t * t * by + t * t * t * dy;
+                segs.push(Seg { x0: px, y0: py, x1: x, y1: y });
+                px = x;
+                py = y;
+            }
+            if p.open {
+                // (open paths still contribute their outline segments)
+            }
+        }
+    }
+    if !any {
+        return None;
+    }
+    // scanline nonzero fill
+    for y in 0..h {
+        let yc = y as f64 + 0.5;
+        let mut xs: Vec<f64> = vec![];
+        for s in &segs {
+            let (y0, y1) = (s.y0.min(s.y1), s.y0.max(s.y1));
+            if yc >= y0 && yc < y1 {
+                let t = (yc - s.y0) / (s.y1 - s.y0);
+                xs.push(s.x0 + t * (s.x1 - s.x0));
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut i = 0;
+        while i + 1 < xs.len() {
+            let (xa, xb) = (xs[i], xs[i + 1]);
+            let (x0, x1) = ((xa.max(0.0) as usize), (xb.min(w as f64).ceil() as usize).min(w));
+            for x in x0..x1 {
+                let o = (y * w + x) * 4;
+                rgba[o] = 255;
+                rgba[o + 1] = 255;
+                rgba[o + 2] = 255;
+                rgba[o + 3] = 255;
+            }
+            i += 2;
+        }
+    }
+    Some(rgba)
+}

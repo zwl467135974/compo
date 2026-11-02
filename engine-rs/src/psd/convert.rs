@@ -1,0 +1,1096 @@
+//! psd/convert.rs — psd.ts's conversion, 1:1: the ag-psd-shaped document
+//! tree becomes a compo manifest + staged PNG assets. Asset bytes pass the
+//! measured Skia write boundary (putImageData → PNG encode, the same chain
+//! canvas.toDataURL runs on the TS side), so files land bit-identical.
+
+use super::model::*;
+use super::reader::Pixels;
+use crate::fail;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+pub struct Converted {
+    pub manifest: Value,
+    /// (project-relative asset path, RGBA8 straight pixels, w, h)
+    pub assets: Vec<(String, Vec<u8>, u32, u32)>,
+    pub notes: Vec<String>,
+    pub layers_created: usize,
+    pub groups_created: usize,
+    pub masks_imported: usize,
+}
+
+pub fn cmyk_to_rgb_naive_u8(c: u8, m: u8, y: u8, k: u8) -> (u8, u8, u8) {
+    let f = |v: u8| 1.0 - (v as f64 / 255.0);
+    let kk = f(k);
+    (
+        (255.0 * f(c) * kk).round() as u8,
+        (255.0 * f(m) * kk).round() as u8,
+        (255.0 * f(y) * kk).round() as u8,
+    )
+}
+
+/// psd.ts BLEND_MAP.
+fn blend_map(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "normal" => "normal",
+        "multiply" => "multiply",
+        "screen" => "screen",
+        "overlay" => "overlay",
+        "darken" => "darken",
+        "lighten" => "lighten",
+        "difference" => "difference",
+        "exclusion" => "exclusion",
+        "color dodge" => "color-dodge",
+        "color burn" => "color-burn",
+        "linear dodge" => "linear-dodge",
+        "linear burn" => "linear-burn",
+        "soft light" => "soft-light",
+        "hard light" => "hard-light",
+        "vivid light" => "vivid-light",
+        "linear light" => "linear-light",
+        "pin light" => "pin-light",
+        "hard mix" => "hard-mix",
+        "subtract" => "subtract",
+        "divide" => "divide",
+        "hue" => "hue",
+        "saturation" => "saturation",
+        "color" => "color",
+        "luminosity" => "luminosity",
+        _ => return None,
+    })
+}
+
+/// psd.ts's TEXT_COVERAGE alpha remap (unstyled text composites).
+const TEXT_COVERAGE: [(u8, f64); 17] = [
+    (0, 0.0), (16, 0.039), (32, 0.082), (48, 0.125), (64, 0.169), (80, 0.216),
+    (96, 0.263), (112, 0.310), (128, 0.361), (144, 0.414), (160, 0.473),
+    (176, 0.531), (192, 0.598), (208, 0.673), (224, 0.757), (240, 0.861), (255, 1.0),
+];
+
+fn remap_text_coverage(px: &mut [u8]) {
+    for p in (0..px.len()).step_by(4) {
+        let a = px[p + 3];
+        if a == 0 || a == 255 {
+            continue;
+        }
+        let mut j = 1;
+        while j < TEXT_COVERAGE.len() - 1 && TEXT_COVERAGE[j].0 < a {
+            j += 1;
+        }
+        let (a0, f0) = TEXT_COVERAGE[j - 1];
+        let (a1, f1) = TEXT_COVERAGE[j];
+        let t = (a - a0) as f64 / (a1 - a0).max(1) as f64;
+        px[p + 3] = ((f0 + (f1 - f0) * t) * 255.0).round() as u8;
+    }
+}
+
+/// Pixels → straight RGBA8 (the ag-psd canvas form), applying the depth
+/// downconversions of helpers.imageDataToCanvas. `styled_text` skips the
+/// coverage remap (styled text composites through PS's layer-style
+/// pipeline, where the stored grid alpha already matches).
+fn pixels_to_rgba8(px: &Pixels, is_text: bool, styled_text: bool) -> (Vec<u8>, u32, u32) {
+    let (w, h) = px.dims();
+    let mut out = match px {
+        Pixels::U8 { data, .. } => data.clone(),
+        Pixels::U16 { data, .. } => data.iter().map(|v| (*v >> 8) as u8).collect(),
+        Pixels::F32 { data, .. } => {
+            let mut o = Vec::with_capacity(data.len());
+            for (i, v) in data.iter().enumerate() {
+                o.push(if i % 4 == 3 {
+                    (v * 255.0).round().clamp(0.0, 255.0) as u8
+                } else {
+                    (v.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8
+                });
+            }
+            o
+        }
+    };
+    if is_text && !styled_text {
+        remap_text_coverage(&mut out);
+    }
+    (out, w as u32, h as u32)
+}
+
+struct Ctx {
+    assets: Vec<(String, Vec<u8>, u32, u32)>,
+    notes: Vec<String>,
+    layers_created: usize,
+    groups_created: usize,
+    masks_imported: usize,
+    counter: usize,
+    /// PS clipping resolves on the flattened stack (psd.ts clipScope)
+    clip_base: Option<String>,
+    dropped_effects: usize,
+    has_group_mask: bool,
+}
+
+impl Ctx {
+    fn next_id(&mut self) -> String {
+        let id = format!("psd{:03}", self.counter);
+        self.counter += 1;
+        id
+    }
+    fn push_asset(&mut self, name: String, rgba: Vec<u8>, w: u32, h: u32) {
+        self.assets.push((name, rgba, w, h));
+    }
+}
+
+pub fn convert(psd: &Psd) -> Converted {
+    let mut ctx = Ctx {
+        assets: vec![], notes: vec![], layers_created: 0, groups_created: 0,
+        masks_imported: 0, counter: 0, clip_base: None, dropped_effects: 0,
+        has_group_mask: false,
+    };
+    let mut layers: Vec<Value> = Vec::new();
+    walk_children(psd, &psd.children, None, &mut layers, &mut ctx);
+    if ctx.dropped_effects > 0 {
+        ctx.notes.push(format!("{} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过", ctx.dropped_effects));
+    }
+    let needs_v3 = ctx.has_group_mask;
+    let mut canvas = json!({ "width": psd.width, "height": psd.height });
+    if psd.bits_per_channel == 32 {
+        canvas["linear"] = json!(true);
+    }
+    if psd.color_mode == 1 {
+        canvas["gray"] = json!(true);
+    }
+    let manifest = json!({
+        "format": "compo-project",
+        "version": if needs_v3 { 3 } else { 2 },
+        "canvas": canvas,
+        "layers": layers,
+    });
+    Converted {
+        manifest,
+        assets: ctx.assets,
+        notes: ctx.notes,
+        layers_created: ctx.layers_created,
+        groups_created: ctx.groups_created,
+        masks_imported: ctx.masks_imported,
+    }
+}
+
+fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx) {
+    // psd.ts keeps ag-psd's bottom-first order verbatim
+    for child in children {
+        let id = ctx.next_id();
+        if child.children.is_some() && child.divider_type != 3 {
+            let mut layer = Map::new();
+            layer.insert("id".into(), json!(id));
+            layer.insert("name".into(), json!(if child.name.is_empty() { format!("组 {id}") } else { child.name.clone() }));
+            layer.insert("kind".into(), json!("image"));
+            layer.insert("isGroup".into(), json!(true));
+            if let Some(p) = parent {
+                layer.insert("parentId".into(), json!(p));
+            }
+            layer.insert("visible".into(), json!(!child.hidden));
+            layer.insert("opacity".into(), json!(child.opacity));
+            out.push(Value::Object(layer));
+            ctx.groups_created += 1;
+            // group pixel masks bake to the canvas (compo composites a masked
+            // group on a scratch surface — the exact analogue)
+            attach_pixel_mask(psd, child, &id, true, out.last_mut().unwrap(), ctx);
+            attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
+            walk_children(psd, child.children.as_ref().unwrap(), Some(&id), out, ctx);
+            continue;
+        }
+        if child.divider_type == 3 {
+            continue; // bounding divider records never convert
+        }
+        // adjustment layers
+        if let Some(adj) = &child.adjustment {
+            let gray_doc = psd.color_mode == 1;
+            match map_adjustment(adj, &child.name, &mut ctx.notes, gray_doc) {
+                Some(mapped) => {
+                    let mut layer = Map::new();
+                    layer.insert("id".into(), json!(id));
+                    layer.insert("name".into(), json!(if child.name.is_empty() { format!("调整 {id}") } else { child.name.clone() }));
+                    layer.insert("kind".into(), json!("adjustment"));
+                    layer.insert("adjustment".into(), mapped);
+                    layer.insert("visible".into(), json!(!child.hidden));
+                    layer.insert("opacity".into(), json!(child.opacity));
+                    if let Some(f) = fill_opacity_of(child) {
+                        layer.insert("fillOpacity".into(), json!(f));
+                    }
+                    if let Some(p) = parent {
+                        layer.insert("parentId".into(), json!(p));
+                    }
+                    let adj_blend = blend_map(&child.blend_mode);
+                    if let Some(b) = adj_blend {
+                        if b != "normal" {
+                            layer.insert("blendMode".into(), json!(b));
+                        }
+                    } else if !child.blend_mode.is_empty() && child.blend_mode != "normal" {
+                        ctx.notes.push(format!("调整层 \"{}\" 的混合模式 \"{}\" 映射为 normal", child.name, child.blend_mode));
+                    }
+                    if let Some(m) = &child.mask {
+                        if !m.disabled && m.canvas.is_some() {
+                            // bake to the canvas (adjustment masks stretch at composite time)
+                            let name = format!("images/{id}.mask.png");
+                            if bake_mask_asset(psd, child, psd.width, psd.height, 0, 0, &name, ctx) {
+                                layer.insert("mask".into(), json!({
+                                    "file": name, "enabled": true, "linked": true
+                                }));
+                                ctx.masks_imported += 1;
+                            }
+                        }
+                    }
+                    out.push(Value::Object(layer));
+                    ctx.layers_created += 1;
+                    attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
+                    note_clip(child, &id, ctx, out.last_mut().unwrap(), false);
+                    continue;
+                }
+                None => {
+                    ctx.notes.push(format!("跳过调整层 \"{}\"（类型 \"{}\" 无对应调整）", child.name, adj.kind));
+                    continue;
+                }
+            }
+        }
+        // fill layers (SoCo/GdFl/PtFl)
+        if let Some(vf) = &child.vector_fill {
+            if handle_fill_layer(psd, child, vf, &id, parent, out, ctx) {
+                continue;
+            }
+        }
+        // raster layers
+        let Some(canvas_px) = &child.canvas else {
+            ctx.notes.push(format!("跳过空图层 \"{}\"", child.name));
+            continue;
+        };
+        let styled_text = child.effects.as_ref().map(effects_enabled).unwrap_or(false);
+        let (mut rgba, w, h) = pixels_to_rgba8(canvas_px, child.text.is_some(), styled_text);
+        let mut mask_rgba: Option<(Vec<u8>, u32, u32)> = None;
+        if let Some(m) = &child.mask {
+            if !m.disabled {
+                if let Some(mc) = &m.canvas {
+                    mask_rgba = Some(pixels_to_rgba8(mc, false, false));
+                }
+            }
+        }
+        crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
+        if let Some((mr, _, _)) = mask_rgba.as_mut() {
+            crate::canvas_boundary(mr, crate::SKIA_WRITE);
+        }
+        let mut layer = Map::new();
+        layer.insert("id".into(), json!(id));
+        layer.insert("name".into(), json!(if child.name.is_empty() { format!("图层 {id}") } else { child.name.clone() }));
+        layer.insert("kind".into(), json!("image"));
+        layer.insert("imageFile".into(), json!(format!("images/{id}.png")));
+        layer.insert("visible".into(), json!(!child.hidden));
+        layer.insert("opacity".into(), json!(child.opacity));
+        if let Some(f) = fill_opacity_of(child) {
+            layer.insert("fillOpacity".into(), json!(f));
+        }
+        if let Some(p) = parent {
+            layer.insert("parentId".into(), json!(p));
+        }
+        if let Some(b) = blend_map(&child.blend_mode) {
+            if b != "normal" {
+                layer.insert("blendMode".into(), json!(b));
+            }
+        } else if !child.blend_mode.is_empty() && child.blend_mode != "normal" {
+            ctx.notes.push(format!("图层 \"{}\" 的混合模式 \"{}\" 映射为 normal", child.name, child.blend_mode));
+        }
+        let fx = map_effects(child, ctx);
+        if let Some(f) = fx {
+            layer.insert("effects".into(), f);
+        }
+        let left = child.left;
+        let top = child.top;
+        if left != 0 || top != 0 || w != psd.width as u32 || h != psd.height as u32 {
+            layer.insert("transform".into(), json!({ "x": left, "y": top, "width": w, "height": h }));
+        }
+        // masks bake to the layer rect with the defaultColor surround
+        if let Some((mr, mw, mh)) = mask_rgba {
+            let m = child.mask.as_ref().unwrap();
+            let name = format!("images/{id}.mask.png");
+            if bake_mask_from(&mr, mw, mh, m, w, h, (m.left - left, m.top - top), &name, ctx) {
+                layer.insert("mask".into(), json!({ "file": name, "enabled": true, "linked": true }));
+                ctx.masks_imported += 1;
+            }
+        }
+        // text layers keep their spec
+        if let Some(td) = &child.text {
+            layer.insert("text".into(), json!({
+                "content": td.text,
+                "font": match &td.font_name {
+                    Some(n) => format!("\"{n}\", system-ui, sans-serif"),
+                    None => "\"Microsoft YaHei\", system-ui, sans-serif".to_string(),
+                },
+                "size": (td.font_size.unwrap_or(48.0).round() as i32).clamp(1, 1000),
+                "color": match td.fill_color {
+                    Some(c) => [c[0].round() as i64, c[1].round() as i64, c[2].round() as i64],
+                    None => [0, 0, 0],
+                },
+                "align": "left",
+                "originX": td.left.round() as i64,
+                "originY": td.top.round() as i64,
+            }));
+            ctx.notes.push(format!("文本层 \"{}\" 已映射为可编辑 TextSpec", child.name));
+        }
+        ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
+        out.push(Value::Object(layer));
+        ctx.layers_created += 1;
+        attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
+        note_clip(child, &id, ctx, out.last_mut().unwrap(), true);
+    }
+}
+
+/// psd.ts's fill-layer arms (SoCo shape / GdFl shape+overlay / PtFl tile /
+/// rasterized gradient). Returns false when the fill falls through to pixels.
+fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx) -> bool {
+    let left = child.left;
+    let top = child.top;
+    let w = ((child.right - left).max(1)).max(psd.width as i32) as u32;
+    let h = ((child.bottom - top).max(1)).max(psd.height as i32) as u32;
+    match vf {
+        VectorFill::Color { color } => {
+            let (r, g, b) = color_and_rgb(color);
+            let mut layer = base_fill_layer(child, id, parent, w, h);
+            layer.insert("shape".into(), json!({ "kind": "rect", "x0": 0, "y0": 0, "x1": w, "y1": h, "color": [r, g, b] }));
+            let mut rgba = solid_rgba(r, g, b, w, h);
+            crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
+            ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
+            ctx.notes.push(format!("填充层 \"{}\" → 可编辑形状图层", child.name));
+            out.push(Value::Object(layer));
+            ctx.layers_created += 1;
+            let last = out.last_mut().unwrap();
+            if let Some(f) = map_effects(child, ctx) {
+                last["effects"] = f;
+            }
+            attach_pixel_mask(psd, child, id, false, last, ctx);
+            attach_vector_mask(psd, child, id, last, ctx);
+            note_clip(child, id, ctx, last, true);
+            true
+        }
+        VectorFill::Gradient { angle, reverse, stops, .. } => {
+            let mut mapped: Vec<(f64, [u8; 3])> = stops.iter().filter_map(|s| {
+                s.color.map(|c| {
+                    let (r, g, b) = color_and_rgb(&Some(c));
+                    (s.location, [r, g, b])
+                })
+            }).collect();
+            mapped.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            if *reverse {
+                mapped.reverse();
+            }
+            if mapped.len() < 2 {
+                return false; // rasterized-pixel fallback (also a no-op here → skip)
+            }
+            let stops_json: Vec<Value> = mapped.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect();
+            let base = mapped[0].1;
+            let mut layer = base_fill_layer(child, id, parent, w, h);
+            layer.insert("shape".into(), json!({ "kind": "rect", "x0": 0, "y0": 0, "x1": w, "y1": h, "color": base }));
+            let mut rgba = solid_rgba(base[0], base[1], base[2], w, h);
+            crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
+            ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
+            ctx.notes.push(format!("填充层 \"{}\" → 渐变填充 → 可编辑形状 + 渐变叠加", child.name));
+            layer.insert("effects".into(), json!({
+                "gradientOverlay": { "angle": (*angle).round(), "stops": stops_json, "opacity": 1 }
+            }));
+            out.push(Value::Object(layer));
+            ctx.layers_created += 1;
+            let last = out.last_mut().unwrap();
+            if let Some(f) = map_effects(child, ctx) {
+                let mut merged = last.get("effects").cloned().unwrap_or(json!({}));
+                if let (Some(m), Some(f)) = (merged.as_object_mut(), f.as_object()) {
+                    for (k, v) in f {
+                        m.insert(k.clone(), v.clone());
+                    }
+                }
+                last["effects"] = merged;
+            }
+            attach_pixel_mask(psd, child, id, false, last, ctx);
+            attach_vector_mask(psd, child, id, last, ctx);
+            note_clip(child, id, ctx, last, true);
+            true
+        }
+        VectorFill::Pattern { .. } => false,
+    }
+}
+
+fn base_fill_layer(child: &PsdLayer, id: &str, parent: Option<&str>, w: u32, h: u32) -> Map<String, Value> {
+    let mut layer = Map::new();
+    layer.insert("id".into(), json!(id));
+    layer.insert("name".into(), json!(if child.name.is_empty() { format!("填充 {id}") } else { child.name.clone() }));
+    layer.insert("kind".into(), json!("image"));
+    layer.insert("imageFile".into(), json!(format!("images/{id}.png")));
+    layer.insert("visible".into(), json!(!child.hidden));
+    layer.insert("opacity".into(), json!(child.opacity));
+    if let Some(f) = fill_opacity_of(child) {
+        layer.insert("fillOpacity".into(), json!(f));
+    }
+    layer.insert("transform".into(), json!({ "x": child.left, "y": child.top, "width": w, "height": h }));
+    if let Some(p) = parent {
+        layer.insert("parentId".into(), json!(p));
+    }
+    layer
+}
+
+fn solid_rgba(r: u8, g: u8, b: u8, w: u32, h: u32) -> Vec<u8> {
+    let mut rgba = vec![0u8; (w * h * 4) as usize];
+    for p in (0..rgba.len()).step_by(4) {
+        rgba[p] = r;
+        rgba[p + 1] = g;
+        rgba[p + 2] = b;
+        rgba[p + 3] = 255;
+    }
+    rgba
+}
+
+fn color_and_rgb(color: &Option<PsColor>) -> (u8, u8, u8) {
+    match color {
+        Some(PsColor::Rgb { r, g, b }) => (
+            r.round().clamp(0.0, 255.0) as u8,
+            g.round().clamp(0.0, 255.0) as u8,
+            b.round().clamp(0.0, 255.0) as u8,
+        ),
+        Some(PsColor::Gray { k }) => {
+            let v = (255.0 - k).round().clamp(0.0, 255.0) as u8;
+            (v, v, v)
+        }
+        _ => (0, 0, 0),
+    }
+}
+
+fn fill_opacity_of(child: &PsdLayer) -> Option<f64> {
+    let f = child.fill_opacity?;
+    (f < 1.0).then(|| f.max(0.0))
+}
+
+fn effects_enabled(e: &Effects) -> bool {
+    let shadow_on = |v: &Option<Vec<ShadowEffect>>| v.as_ref().map(|s| s.iter().any(|x| x.enabled)).unwrap_or(false);
+    shadow_on(&e.drop_shadow) || shadow_on(&e.inner_shadow)
+        || e.outer_glow.as_ref().map(|g| g.enabled).unwrap_or(false)
+        || e.inner_glow.as_ref().map(|g| g.enabled).unwrap_or(false)
+        || e.bevel.as_ref().map(|b| b.enabled).unwrap_or(false)
+        || e.solid_fill.as_ref().map(|s| s.iter().any(|x| x.enabled)).unwrap_or(false)
+        || e.pattern_overlay.as_ref().map(|p| p.enabled).unwrap_or(false)
+        || e.gradient_overlay.as_ref().map(|g| g.iter().any(|x| x.enabled)).unwrap_or(false)
+        || e.satin.as_ref().map(|s| s.enabled).unwrap_or(false)
+        || e.stroke.as_ref().map(|s| s.iter().any(|x| x.enabled)).unwrap_or(false)
+}
+
+fn note_clip(child: &PsdLayer, id: &str, ctx: &mut Ctx, layer: &mut Value, can_be_base: bool) {
+    if child.clipping {
+        if let Some(base) = &ctx.clip_base {
+            layer["clipTo"] = json!(base);
+        } else {
+            ctx.notes.push(format!("图层 \"{}\" 的剪贴蒙版基底不支持，已忽略", child.name));
+        }
+    } else {
+        ctx.clip_base = if can_be_base { Some(id.to_string()) } else { None };
+    }
+}
+
+/// psd.ts attachPixelMask: undecoded/uniform-contradictory folder masks are
+/// dropped; image masks bake to the layer rect with the defaultColor fill.
+fn attach_pixel_mask(psd: &Psd, child: &PsdLayer, id: &str, is_group: bool, layer: &mut Value, ctx: &mut Ctx) {
+    let Some(m) = &child.mask else { return };
+    if m.disabled {
+        return;
+    }
+    let Some(mc) = &m.canvas else { return };
+    let (mr, mw, mh) = pixels_to_rgba8(mc, false, false);
+    // maskIsUndecoded: a fully transparent canvas, or a FOLDER mask that is
+    // uniform and disagrees with the record's defaultColor
+    {
+        let mut opaque = false;
+        let mut first: i32 = -1;
+        let mut uniform = true;
+        for p in (0..mr.len()).step_by(4) {
+            if mr[p + 3] > 0 {
+                opaque = true;
+            }
+            if first < 0 {
+                first = mr[p] as i32;
+            } else if mr[p] as i32 != first {
+                uniform = false;
+            }
+        }
+        if !opaque || (is_group && uniform && first != m.default_color as i32) {
+            ctx.notes.push(format!("图层 \"{}\" 的蒙版数据无法解码，已按无蒙版导入", child.name));
+            return;
+        }
+    }
+    let (lw, lh): (u32, u32) = if is_group {
+        (psd.width as u32, psd.height as u32)
+    } else {
+        ((child.right - child.left).max(0) as u32, (child.bottom - child.top).max(0) as u32)
+    };
+    let name = format!("images/{id}.mask.png");
+    let dx = if is_group { 0 } else { m.left - child.left };
+    let dy = if is_group { 0 } else { m.top - child.top };
+    if lw > 0 && lh > 0 && bake_mask_from(&mr, mw, mh, m, lw, lh, (dx, dy), &name, ctx) {
+        layer["mask"] = json!({ "file": name, "enabled": true, "linked": true });
+        ctx.masks_imported += 1;
+        if is_group {
+            ctx.has_group_mask = true;
+        }
+    }
+}
+
+/// bakedMaskDataUrl: the mask pasted at (dx,dy) into a w×h canvas filled
+/// with the mask's defaultColor (the surround ships inside the asset).
+fn bake_mask_asset(psd: &Psd, child: &PsdLayer, w: usize, h: usize, dx: i32, dy: i32, name: &str, ctx: &mut Ctx) -> bool {
+    let Some(m) = &child.mask else { return false };
+    let Some(mc) = &m.canvas else { return false };
+    let (src, mw, mh) = pixels_to_rgba8(mc, false, false);
+    bake_mask_from(&src, mw, mh, m, w as u32, h as u32, (dx, dy), name, ctx)
+}
+
+fn bake_mask_from(src: &[u8], mw: u32, mh: u32, m: &LayerMask, w: u32, h: u32, d: (i32, i32), name: &str, ctx: &mut Ctx) -> bool {
+    if w == 0 || h == 0 || mw == 0 || mh == 0 {
+        return false;
+    }
+    let fill = m.default_color;
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for p in (0..out.len()).step_by(4) {
+        out[p] = fill;
+        out[p + 1] = fill;
+        out[p + 2] = fill;
+        out[p + 3] = 255;
+    }
+    let (dx, dy) = d;
+    let x0 = dx.max(0) as u32;
+    let y0 = dy.max(0) as u32;
+    let x1 = w.min((dx + mw as i32).max(0) as u32);
+    let y1 = h.min((dy + mh as i32).max(0) as u32);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let s = (((y as i32 - dy) as u32 * mw + (x - dx as u32) * 0 + ((x as i32 - dx) as u32)) * 4) as usize;
+            let t = ((y * w + x) * 4) as usize;
+            if s + 2 < src.len() && t + 2 < out.len() {
+                out[t] = src[s];
+                out[t + 1] = src[s + 1];
+                out[t + 2] = src[s + 2];
+            }
+        }
+    }
+    crate::canvas_boundary(&mut out, crate::SKIA_WRITE);
+    ctx.push_asset(name.to_string(), out, w, h);
+    true
+}
+
+/// psd.ts attachVectorMask — a whole-canvas raster is "reveal all" (no-op).
+fn attach_vector_mask(psd: &Psd, child: &PsdLayer, id: &str, layer: &mut Value, ctx: &mut Ctx) {
+    let Some(vm) = &child.vector_mask else { return };
+    if vm.disable || vm.paths.is_empty() {
+        return;
+    }
+    match crate::psd::rasterize_vector_mask(&vm.paths, psd.width, psd.height) {
+        Some(mut rgba) => {
+            crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
+            let mut covered = 0usize;
+            for p in (0..rgba.len()).step_by(4) {
+                if rgba[p] > 8 {
+                    covered += 1;
+                }
+            }
+            if covered >= psd.width * psd.height * 999 / 1000 {
+                return;
+            }
+            let name = format!("images/{id}.mask.png");
+            if layer.get("mask").is_some() {
+                ctx.notes.push(format!("图层 \"{}\" 同时带有像素与矢量蒙版，仅导入像素蒙版", child.name));
+                return;
+            }
+            ctx.push_asset(name.clone(), rgba, psd.width as u32, psd.height as u32);
+            layer["mask"] = json!({
+                "file": name, "enabled": true, "linked": true,
+                "maskLinked": false,
+                "maskPlacement": { "x": 0, "y": 0, "width": psd.width, "height": psd.height },
+            });
+            ctx.masks_imported += 1;
+        }
+        None => {
+            ctx.notes.push(format!("图层 \"{}\" 的矢量蒙版未导入（路径栅格化待接入）", child.name));
+        }
+    }
+}
+
+// ------------------------------------------------------------- effects map
+
+/// psd.ts mapEffects → compo LayerEffects JSON.
+fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
+    let e = child.effects.as_ref()?;
+    let mut out = Map::new();
+    let rgb = |c: &Option<PsColor>| -> [i64; 3] { let (r, g, b) = color_and_rgb(c); [r as i64, g as i64, b as i64] };
+    let clamp = |v: f64, lo: f64, hi: f64| v.max(lo).min(hi);
+    let insert_shadow = |list: &Option<Vec<ShadowEffect>>, kind: &str, out: &mut Map<String, Value>| {
+        if let Some(l) = list {
+            if let Some(s) = l.iter().find(|s| s.enabled).or_else(|| l.first()) {
+                if s.size > 0.0 || s.distance > 0.0 {
+                    out.insert(kind.to_string(), json!({
+                        "angle": s.angle.round(),
+                        "distance": clamp(s.distance, 0.0, 5000.0),
+                        "blur": clamp(s.size, 0.0, 5000.0),
+                        "color": rgb(&s.color),
+                        "opacity": s.opacity,
+                    }));
+                }
+            }
+        }
+    };
+    insert_shadow(&e.drop_shadow, "shadow", &mut out);
+    insert_shadow(&e.inner_shadow, "innerShadow", &mut out);
+    if let Some(list) = &e.stroke {
+        let st = list.iter().find(|s| s.enabled).or_else(|| list.first());
+        if let Some(st) = st {
+            if st.size > 0.0 {
+                if st.fill_type != "color" {
+                    ctx.dropped_effects += 1;
+                }
+                out.insert("stroke".into(), json!({
+                    "size": clamp(st.size, 0.0, 500.0),
+                    "color": rgb(&st.color),
+                    "opacity": st.opacity,
+                    "inside": st.position == "inside",
+                    "position": st.position,
+                }));
+            }
+        }
+    }
+    if let Some(fills) = &e.solid_fill {
+        // multiple overlays fold into one equivalent (psd.ts's measured blend)
+        let active: Vec<&SolidFillEffect> = fills.iter().filter(|f| f.enabled && f.color.is_some()).collect();
+        if !active.is_empty() {
+            let mut color = rgb(&active[0].color);
+            let mut op = active[0].opacity;
+            for f in &active[1..] {
+                let o = f.opacity;
+                let c = rgb(&f.color);
+                let next_op = o + op * (1.0 - o);
+                if next_op > 0.0 {
+                    for k in 0..3 {
+                        color[k] = ((c[k] as f64 * o + color[k] as f64 * op * (1.0 - o)) / next_op).round() as i64;
+                    }
+                    op = next_op;
+                }
+            }
+            out.insert("colorOverlay".into(), json!({ "color": color, "opacity": op }));
+        }
+    }
+    let curve_of = |c: &Option<ContourCurve>| -> Option<Value> {
+        let mut pts: Vec<(i64, i64)> = c.as_ref()?.iter()
+            .map(|(x, y)| ((*x).round().clamp(0.0, 255.0) as i64, (*y).round().clamp(0.0, 255.0) as i64))
+            .collect();
+        pts.sort();
+        pts.dedup_by_key(|p| p.0);
+        if pts.len() < 2 {
+            return None;
+        }
+        if pts.len() == 2 && pts[0] == (0, 0) && pts[1] == (255, 255) {
+            return None;
+        }
+        Some(json!(pts.iter().map(|(x, y)| json!({ "x": x, "y": y })).collect::<Vec<_>>()))
+    };
+    let glow_of = |g: &GlowEffect, kind: &str, out: &mut Map<String, Value>| {
+        if !g.enabled || g.size <= 0.0 {
+            return;
+        }
+        let mut v = json!({
+            "size": clamp(g.size, 0.0, 500.0),
+            "color": rgb(&g.color),
+            "opacity": g.opacity,
+            "technique": if g.technique.as_deref() == Some("precise") { "precise" } else { "softer" },
+            "spread": clamp(g.choke.unwrap_or(0.0) / 100.0, 0.0, 1.0),
+            "range": clamp(g.range.unwrap_or(0.5), 0.01, 1.0),
+            "blend": if g.blend_mode == "normal" { "normal" } else { "screen" },
+        });
+        if let Some(c) = curve_of(&g.contour) {
+            v["contour"] = c;
+        }
+        if let Some(grad) = &g.gradient {
+            let mut stops: Vec<(f64, [i64; 3])> = grad.stops.iter().map(|(p, c)| (*p, rgb(c))).collect();
+            stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            if stops.len() >= 2 {
+                v["gradient"] = json!(stops.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect::<Vec<_>>());
+            }
+        }
+        if kind == "innerGlow" {
+            v["source"] = json!(if g.source.as_deref() == Some("center") { "center" } else { "edge" });
+        }
+        out.insert(kind.to_string(), v);
+    };
+    if let Some(g) = &e.outer_glow {
+        glow_of(g, "outerGlow", &mut out);
+    }
+    if let Some(g) = &e.inner_glow {
+        glow_of(g, "innerGlow", &mut out);
+    }
+    if let Some(list) = &e.gradient_overlay {
+        let go = list.iter().find(|g| g.enabled).or_else(|| list.first());
+        if let Some(go) = go {
+            if go.stops.len() >= 2 {
+                let mut stops: Vec<(f64, [i64; 3])> = go.stops.iter().map(|(p, c, _)| (*p, rgb(c))).collect();
+                stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                out.insert("gradientOverlay".into(), json!({
+                    "angle": go.angle.round(),
+                    "stops": stops.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect::<Vec<_>>(),
+                    "opacity": go.opacity,
+                }));
+            }
+        }
+    }
+    if let Some(s) = &e.satin {
+        if s.enabled && s.color.is_some() {
+            let mut v = json!({
+                "color": rgb(&s.color),
+                "opacity": s.opacity,
+                "angle": s.angle.round(),
+                "distance": clamp(s.distance, 0.0, 5000.0),
+                "blur": clamp(s.size, 0.0, 5000.0),
+                "blend": if s.blend_mode == "screen" { "screen" } else if s.blend_mode == "normal" { "normal" } else { "multiply" },
+            });
+            if s.invert {
+                v["invert"] = json!(true);
+            }
+            if let Some(c) = curve_of(&s.contour) {
+                v["contour"] = c;
+            }
+            out.insert("satin".into(), v);
+        }
+    }
+    if let Some(b) = &e.bevel {
+        if b.enabled {
+            let curve = curve_of(&b.contour.clone().or_else(|| b.gloss_contour.clone()));
+            let hi_blend = blend_map(&b.highlight_blend_mode).unwrap_or("screen");
+            let sh_blend = blend_map(&b.shadow_blend_mode).unwrap_or("multiply");
+            let mut v = json!({
+                "style": match b.style.as_str() {
+                    "outer bevel" => "outer",
+                    "pillow emboss" => "pillow",
+                    "stroke emboss" => "stroke",
+                    "emboss" => "emboss",
+                    _ => "inner",
+                },
+                "size": clamp(b.size, 0.0, 500.0),
+                "depth": clamp(b.strength * 100.0, 0.0, 1000.0),
+                "angle": b.angle.round(),
+                "altitude": b.altitude.unwrap_or(30.0).clamp(0.0, 90.0),
+                "technique": match b.technique.as_deref() {
+                    Some("chisel hard") => "chiselHard",
+                    Some("chisel soft") => "chiselSoft",
+                    _ => "smooth",
+                },
+                "direction": if b.direction == "down" { "down" } else { "up" },
+                "soften": clamp(b.soften.unwrap_or(0.0), 0.0, 100.0),
+                "highlightColor": rgb(&b.highlight_color),
+                "shadowColor": rgb(&b.shadow_color),
+                "opacity": b.highlight_opacity.max(b.shadow_opacity),
+            });
+            if b.use_shape {
+                if let Some(c) = curve {
+                    v["contour"] = c;
+                }
+                if let Some(r) = b.contour_range {
+                    if r != 0.5 {
+                        v["contourRange"] = json!(r.clamp(0.01, 1.0));
+                    }
+                }
+            } else if let Some(c) = curve {
+                v["glossContour"] = c;
+            }
+            if hi_blend != "screen" {
+                v["highlightBlend"] = json!(hi_blend);
+            }
+            if sh_blend != "multiply" {
+                v["shadowBlend"] = json!(sh_blend);
+            }
+            out.insert("bevelEmboss".into(), v);
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(Value::Object(out))
+    }
+}
+
+// ---------------------------------------------------------- adjustments map
+
+/// psd.ts mapPsdAdjustment → compo Adjustment JSON.
+fn map_adjustment(adj: &Adjustment, name: &str, notes: &mut Vec<String>, gray_doc: bool) -> Option<Value> {
+    let clampf = |v: f64, lo: f64, hi: f64| v.max(lo).min(hi);
+    match adj.kind.as_str() {
+        "levels" => {
+            let ch = if gray_doc { adj.red.or(adj.rgb) } else { adj.rgb.or(adj.red) }?;
+            if !gray_doc && (adj.red.is_some() || adj.green.is_some() || adj.blue.is_some()) {
+                notes.push(format!("调整层 \"{name}\"：色阶的逐通道设置未导入（仅 RGB 主通道）"));
+            }
+            Some(json!({
+                "type": "levels",
+                "inBlack": ch.shadow_input.clamp(0, 254),
+                "inWhite": ch.shadow_input.max(1).max(ch.highlight_input).min(255),
+                "gamma": clampf(if ch.midtone_input == 0.0 { 1.0 } else { ch.midtone_input }, 0.01, 10.0),
+                "outBlack": ch.shadow_output.clamp(0, 255),
+                "outWhite": ch.highlight_output.clamp(0, 255),
+            }))
+        }
+        "curves" => {
+            let norm = |ch: &Option<Vec<(i32, i32)>>| -> Option<Vec<(i64, i64)>> {
+                let mut pts: Vec<(i64, i64)> = ch.as_ref()?.iter()
+                    .map(|(i, o)| ((*i).clamp(0, 255) as i64, (*o).clamp(0, 255) as i64))
+                    .collect();
+                pts.sort();
+                pts.dedup_by_key(|p| p.0);
+                if pts.len() < 2 {
+                    return None;
+                }
+                pts.truncate(32);
+                Some(pts)
+            };
+            let red_pick = if gray_doc { &adj.curve_red } else { &adj.curve_rgb };
+            let master = norm(red_pick);
+            let channels = if gray_doc {
+                None
+            } else {
+                let r = norm(&adj.curve_red);
+                let g = norm(&adj.curve_green);
+                let b = norm(&adj.curve_blue);
+                if r.is_none() && g.is_none() && b.is_none() {
+                    None
+                } else {
+                    let mut m = Map::new();
+                    let put = |m: &mut Map<String, Value>, k: &str, c: Option<Vec<(i64, i64)>>| {
+                        if let Some(c) = c {
+                            m.insert(k.to_string(), json!(c.iter().map(|(x, y)| json!({ "x": x, "y": y })).collect::<Vec<_>>()));
+                        }
+                    };
+                    put(&mut m, "red", r);
+                    put(&mut m, "green", g);
+                    put(&mut m, "blue", b);
+                    Some(m)
+                }
+            };
+            let has_channels = channels.is_some();
+            let master = master.unwrap_or_else(|| vec![(0, 0), (255, 255)]);
+            let mut v = json!({
+                "type": "curves",
+                "points": master.iter().map(|(x, y)| json!({ "x": x, "y": y })).collect::<Vec<_>>(),
+            });
+            if has_channels {
+                v["channels"] = Value::Object(channels.unwrap());
+            }
+            Some(v)
+        }
+        "exposure" => Some(json!({
+            "type": "exposure",
+            "exposure": clampf(adj.exposure.unwrap_or(0.0), -10.0, 10.0),
+            "offset": adj.offset.filter(|o| *o != 0.0).map(|o| clampf(o, -0.5, 0.5)),
+            "gamma": adj.gamma.filter(|g| *g != 1.0).map(|g| clampf(g, 0.1, 9.99)),
+        })),
+        "invert" => Some(json!({ "type": "invert" })),
+        "hue/saturation" => {
+            let m = adj.master?;
+            if m[0] == 256 {
+                return Some(json!({
+                    "type": "hue-saturation",
+                    "hue": clampf(m[4] as f64, -180.0, 180.0),
+                    "saturation": clampf(m[5] as f64, -100.0, 100.0),
+                    "lightness": clampf(m[6] as f64, -100.0, 100.0),
+                    "colorize": true,
+                }));
+            }
+            if adj.reds.is_some() || adj.yellows.is_some() || adj.greens.is_some() || adj.cyans.is_some() || adj.blues.is_some() || adj.magentas.is_some() {
+                notes.push(format!("调整层 \"{name}\"：色相/饱和度的按色相范围设置未导入（仅主通道）"));
+            }
+            Some(json!({
+                "type": "hue-saturation",
+                "hue": clampf(m[4] as f64, -180.0, 180.0),
+                "saturation": clampf(m[5] as f64, -100.0, 100.0),
+                "lightness": clampf(m[6] as f64, -100.0, 100.0),
+            }))
+        }
+        "color balance" => Some(json!({
+            "type": "color-balance",
+            "shadow": adj.shadows.unwrap_or([0; 3]).map(|v| v as i64),
+            "mid": adj.midtones.unwrap_or([0; 3]).map(|v| v as i64),
+            "highlight": adj.highlights.unwrap_or([0; 3]).map(|v| v as i64),
+            "preserveLuminosity": adj.preserve_luminosity,
+        })),
+        "black & white" => {
+            let mut v = json!({
+                "type": "black-white",
+                "red": adj.bw_reds.unwrap_or(40.0) / 100.0,
+                "green": adj.bw_greens.unwrap_or(60.0) / 100.0,
+                "blue": adj.bw_blues.unwrap_or(20.0) / 100.0,
+                "reds": adj.bw_reds.map(|v| v as i64),
+                "yellows": adj.bw_yellows.map(|v| v as i64),
+                "greens": adj.bw_greens.map(|v| v as i64),
+                "cyans": adj.bw_cyans.map(|v| v as i64),
+                "blues": adj.bw_blues.map(|v| v as i64),
+                "magentas": adj.bw_magentas.map(|v| v as i64),
+            });
+            if adj.use_tint {
+                if let Some(t) = adj.tint_color {
+                    v["tintColor"] = json!([t[0].round() as i64, t[1].round() as i64, t[2].round() as i64]);
+                }
+            }
+            Some(v)
+        }
+        "selective color" => {
+            let ranges = adj.selc.as_ref()?;
+            let keys = ["reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"];
+            let mut m = Map::new();
+            for (k, r) in keys.iter().zip(ranges) {
+                m.insert(k.to_string(), json!([r[0], r[1], r[2], r[3]]));
+            }
+            Some(json!({
+                "type": "selective-color",
+                "relative": !adj.selc_absolute,
+                "ranges": Value::Object(m),
+            }))
+        }
+        "threshold" => Some(json!({ "type": "threshold", "level": adj.level.clamp(1, 255) })),
+        "posterize" => Some(json!({ "type": "posterize", "levels": adj.levels.clamp(2, 255) })),
+        "channel mixer" => {
+            let row = |c: &Option<MixrChannel>| -> Option<Value> {
+                c.map(|c| json!({ "red": c.red, "green": c.green, "blue": c.blue, "const": c.constant }))
+            };
+            let mut v = json!({ "type": "channel-mixer" });
+            if adj.monochrome {
+                v["monochrome"] = json!(true);
+            }
+            if let Some(r) = row(&adj.mix_red) { v["red"] = r; }
+            if let Some(g) = row(&adj.mix_green) { v["green"] = g; }
+            if let Some(b) = row(&adj.mix_blue) { v["blue"] = b; }
+            if let Some(g) = row(&adj.mix_gray) { v["gray"] = g; }
+            Some(v)
+        }
+        "photo filter" => {
+            let rgb: Option<[i64; 3]> = match adj.ph_color {
+                Some(PsColor::Rgb { r, g, b }) => Some([r.round() as i64, g.round() as i64, b.round() as i64]),
+                Some(PsColor::Lab { l, a, b }) => {
+                    // psd.ts: the a/b pair recovers by ×127 (the ag-psd reader
+                    // divides by 12700, not 10000) — verified on a corpus file
+                    let (r, g, b2) = lab_d50_to_srgb(l * 100.0, a * 127.0, b * 127.0);
+                    Some([(r * 255.0).round() as i64, (g * 255.0).round() as i64, (b2 * 255.0).round() as i64])
+                }
+                _ => None,
+            };
+            let rgb = rgb?;
+            let density = adj.density;
+            Some(json!({
+                "type": "photo-filter",
+                "color": rgb,
+                "density": clampf(if density <= 1.0 { density * 100.0 } else { density }, 0.0, 100.0),
+                "preserveLuminosity": adj.preserve_luminosity,
+            }))
+        }
+        "vibrance" => Some(json!({
+            "type": "vibrance",
+            "vibrance": clampf(adj.vibrance.unwrap_or(0.0), -100.0, 100.0),
+            "saturation": adj.saturation.map(|s| clampf(s, -100.0, 100.0)),
+        })),
+        "brightness/contrast" => Some(json!({
+            "type": "brightness-contrast",
+            "brightness": adj.brightness.clamp(-255, 255),
+            "contrast": adj.contrast.clamp(-100, 100),
+            "legacy": adj.use_legacy.then_some(true),
+        })),
+        "gradient map" => {
+            if adj.gradient_type == "noise" {
+                notes.push(format!("调整层 \"{name}\"：杂色渐变映射未导入（仅实色渐变）"));
+                return None;
+            }
+            let mut stops: Vec<(f64, [i64; 3])> = adj.color_stops.iter().filter_map(|s| {
+                match s.color? {
+                    PsColor::Rgb { r, g, b } => Some((s.location.clamp(0.0, 1.0), [r.round() as i64, g.round() as i64, b.round() as i64])),
+                    PsColor::Gray { k } => {
+                        let v = (255.0 - k).round() as i64;
+                        Some((s.location.clamp(0.0, 1.0), [v, v, v]))
+                    }
+                    _ => None,
+                }
+            }).collect();
+            stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            stops.dedup_by_key(|s| (s.0 * 1e6) as i64);
+            if stops.len() < 2 {
+                return None;
+            }
+            let mut midpoints: Vec<f64> = adj.color_stops.iter().map(|s| s.midpoint.clamp(0.0, 1.0)).collect();
+            midpoints.pop();
+            let smoothness = adj.smoothness.clamp(0.0, 1.0);
+            let method = adj.method.clone().unwrap_or_else(|| "classic".into());
+            let interpolation = smoothness > 0.0 || method != "classic" || midpoints.iter().any(|m| (m - 0.5).abs() > 1e-3);
+            let mut v = json!({
+                "type": "gradient-map",
+                "stops": stops.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect::<Vec<_>>(),
+            });
+            if adj.reverse {
+                v["reversed"] = json!(true);
+            }
+            if interpolation {
+                v["midpoints"] = json!(midpoints);
+                v["smoothness"] = json!(smoothness);
+                v["method"] = json!(method);
+            }
+            Some(v)
+        }
+        _ => None,
+    }
+}
+
+/// src/cmyk.ts labD50ToSrgb (D50 → D65 Bradford + sRGB matrix + gamma).
+pub fn lab_d50_to_srgb(l: f64, a: f64, b: f64) -> (f64, f64, f64) {
+    let fy = (l + 16.0) / 116.0;
+    let fx = fy + a / 500.0;
+    let fz = fy - b / 200.0;
+    let inv = |t: f64| {
+        let t3 = t * t * t;
+        if t3 > 0.008856 {
+            t3
+        } else {
+            (t - 4.0 / 29.0) * (108.0 / 841.0)
+        }
+    };
+    let xr = inv(fx);
+    let yr = if l > 8.0 { fy.powi(3) } else { l * (27.0 / 24389.0) };
+    let zr = inv(fz);
+    let x = xr * 0.9642;
+    let y = yr;
+    let z = zr * 0.8251;
+    let m = [
+        [0.9555766, -0.0230393, 0.0631636],
+        [-0.0282895, 1.0099416, 0.0210077],
+        [0.0122982, -0.0204830, 1.3299098],
+    ];
+    let (x65, y65, z65) = (
+        m[0][0] * x + m[0][1] * y + m[0][2] * z,
+        m[1][0] * x + m[1][1] * y + m[1][2] * z,
+        m[2][0] * x + m[2][1] * y + m[2][2] * z,
+    );
+    let rl = 3.2404542 * x65 - 1.5371385 * y65 - 0.4985314 * z65;
+    let gl = -0.9692660 * x65 + 1.8760108 * y65 + 0.0415560 * z65;
+    let bl = 0.0556434 * x65 - 0.2040259 * y65 + 1.0572252 * z65;
+    let gam = |v: f64| {
+        if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    (gam(rl).clamp(0.0, 1.0), gam(gl).clamp(0.0, 1.0), gam(bl).clamp(0.0, 1.0))
+}
+
+/// Writes the converted project to disk (manifest + PNG assets).
+pub fn write_project(root: &Path, c: &Converted) {
+    std::fs::create_dir_all(root.join("images")).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+    for (name, rgba, w, h) in &c.assets {
+        crate::encode_png(&root.join(name), *w, *h, rgba);
+    }
+    let out = serde_json::to_string_pretty(&c.manifest).unwrap_or_else(|e| fail(&format!("serialize: {e}"))) + "\n";
+    let tmp = root.join("manifest.json.tmp");
+    std::fs::write(&tmp, out).unwrap_or_else(|e| fail(&format!("write: {e}")));
+    std::fs::rename(&tmp, root.join("manifest.json")).unwrap_or_else(|e| fail(&format!("rename: {e}")));
+    let report = json!({
+        "layersCreated": c.layers_created,
+        "groupsCreated": c.groups_created,
+        "masksImported": c.masks_imported,
+        "notes": c.notes,
+    });
+    println!("{report}");
+}

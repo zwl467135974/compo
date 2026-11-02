@@ -26,6 +26,8 @@ const CORPUS = resolve(envRoot);
 initializeCanvas((w: number, h: number) => createCanvas(w, h) as never);
 
 const args = process.argv.slice(2);
+const nativeEngine = args.includes('--engine') && args[args.indexOf('--engine') + 1] === 'native';
+const RUST = (() => { const p = require('node:path').resolve(__dirname, '..', 'engine-rs', 'target', 'release', 'compo-rs.exe'); return require('node:fs').existsSync(p) ? p : null; })();
 const catFilter = args.includes('--cat') ? args[args.indexOf('--cat') + 1] : '';
 const limit = args.includes('--limit') ? parseInt(args[args.indexOf('--limit') + 1], 10) : Infinity;
 
@@ -321,6 +323,32 @@ for (const f of selected) {
     // materialize a project, render through the real engine
     const dir = mkdtempSync(join(tmpdir(), 'compo-oracle-'));
     try {
+      if (nativeEngine && RUST) {
+        writeFileSync(join(dir, 'in.psd'), buf);
+        const r2 = require('node:child_process').spawnSync(RUST, ['psd-import', join(dir, 'in.psd'), dir], { encoding: 'utf8' });
+        if (r2.status !== 0) { results.push({ file: rel, cat, mean: -2, max: -2, p98: -2, note: 'native import: ' + String(r2.stderr).slice(0, 70) }); continue; }
+        const rendered2 = await renderProjectPng(loadProject(dir));
+        const oImg0 = await loadImage(toPng(oc as Cv));
+        const rImg0 = await loadImage(rendered2);
+        if (oImg0.width !== rImg0.width || oImg0.height !== rImg0.height) {
+          results.push({ file: rel, cat, mean: -1, max: -1, p98: -1, note: `size ${oImg0.width}x${oImg0.height} vs ${rImg0.width}x${rImg0.height}` });
+          continue;
+        }
+        const W0 = oImg0.width, H0 = oImg0.height;
+        const oa0 = createCanvas(W0, H0).getContext('2d'); oa0.drawImage(oImg0, 0, 0);
+        const ra0 = createCanvas(W0, H0).getContext('2d'); ra0.drawImage(rImg0, 0, 0);
+        const od0 = oa0.getImageData(0, 0, W0, H0).data;
+        const rd0 = ra0.getImageData(0, 0, W0, H0).data;
+        let sum0 = 0, mx0 = 0;
+        const diffs0 = new Float64Array(W0 * H0);
+        for (let i = 0; i < W0 * H0; i++) {
+          const d = Math.max(Math.abs(od0[i*4] - rd0[i*4]), Math.abs(od0[i*4+1] - rd0[i*4+1]), Math.abs(od0[i*4+2] - rd0[i*4+2]));
+          sum0 += d; if (d > mx0) mx0 = d; diffs0[i] = d;
+        }
+        diffs0.sort();
+        results.push({ file: rel, cat, mean: sum0 / (W0 * H0), max: mx0, p98: diffs0[Math.floor(W0 * H0 * 0.98)] });
+        continue;
+      }
       mkdirSync(join(dir, 'images'), { recursive: true });
       for (const a of layerAssets) {
         if (a.dataUrl) writeFileSync(join(dir, `images/${a.id}.png`), Buffer.from(a.dataUrl.split(',')[1], 'base64'));
