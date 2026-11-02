@@ -225,6 +225,46 @@ try {
     }
   }
 
+  // fixture 7 — the blend families (R4.1): photo-over-photo at every
+  // manifest blend mode. The 15 Canvas2D-operator modes are additionally
+  // kernel-gated exhaustively (.probe/blend-cmp.cjs); this end-to-end pass
+  // covers the compositor chain (M tables, alpha combines, the custom
+  // modes' straight-space f64 path incl. masked semi-alpha sources).
+  {
+    const f7 = join(T, 'blends');
+    mkdirSync(join(f7, 'images'), { recursive: true });
+    writeFileSync(join(f7, 'images', 'base.png'), makePhoto(200, 150));
+    writeFileSync(join(f7, 'images', 'top.png'), makePhoto(160, 120));
+    const mk = createCanvas(160, 120); const mx = mk.getContext('2d');
+    const g = mx.createLinearGradient(0, 0, 160, 120);
+    g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');
+    mx.fillStyle = g; mx.fillRect(0, 0, 160, 120);
+    writeFileSync(join(f7, 'images', 'mask.png'), mk.toBuffer('image/png'));
+    const MODES = [
+      'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference', 'exclusion',
+      'hard-light', 'color-dodge', 'color-burn', 'soft-light', 'hue', 'saturation',
+      'color', 'luminosity', 'linear-burn', 'linear-dodge', 'vivid-light',
+      'linear-light', 'pin-light', 'hard-mix', 'subtract', 'divide',
+    ];
+    for (const mode of MODES) {
+      for (const extra of [{ opacity: 1 }, { opacity: 0.7, mask: true }]) {
+        const top = { id: 't', kind: 'image', imageFile: 'images/top.png', transform: { x: 20, y: 15 }, blendMode: mode };
+        if (extra.opacity !== 1) top.opacity = extra.opacity;
+        if (extra.mask) top.mask = { enabled: true, file: 'images/mask.png' };
+        writeFileSync(join(f7, 'manifest.json'), JSON.stringify({
+          format: 'compo-project', version: 3, canvas: { width: 240, height: 180 },
+          layers: [
+            { id: 'b', kind: 'image', imageFile: 'images/base.png' },
+            top,
+          ],
+        }) + '\n');
+        tsCli(['render', f7, '-o', join(f7, 'ts.png')]);
+        rustCli(['render', f7, '-o', join(f7, 'rs.png')]);
+        pass = compare(`blend ${mode}${extra.mask ? ' + mask @0.7' : ''}`, join(f7, 'ts.png'), join(f7, 'rs.png'), true) && pass;
+      }
+    }
+  }
+
   // the parity corpora — R1's exit gates (rendered into the corpus dirs,
   // compared, cleaned up)
   for (const corpus of ['cases/parity-opaque.compo', 'demo/sunset.compo']) {

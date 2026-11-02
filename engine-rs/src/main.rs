@@ -163,6 +163,16 @@ fn default_opacity() -> f64 {
     1.0
 }
 
+/// The layer's blend mode — every manifest mode is ported (R4.1).
+fn blend_mode_of(layer: &Layer) -> blend::Mode {
+    match layer.blend_mode.as_deref() {
+        None | Some("normal") | Some("source-over") => blend::Mode::Normal,
+        Some(other) => {
+            blend::parse(other).unwrap_or_else(|| fail(&format!("layer {}: unknown blend mode {other:?}", layer.id)))
+        }
+    }
+}
+
 struct Rgba {
     w: u32,
     h: u32,
@@ -236,45 +246,6 @@ pub fn muldiv255round(a: u32, b: u32) -> u32 {
     ((a * b + 128) * 257) >> 16
 }
 
-/// The blend composite in Skia's premultiplied integer domain: the canvas
-/// store and the kScreen kernel both run there, so a straight-f32 screen is
-/// ±1 off wherever the PM rounding lands differently. Chain: decode
-/// premultiply (c·a_masked) → paint-alpha modulation (·opacity) → the mode
-/// kernel in PM → src-over alpha → un-premultiply. Normal blends are proven
-/// identical in straight space (4 fixtures, 0 delta) — only blend modes go
-/// through this chain.
-fn blend_over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f64, mode: Blend) {
-    let paint_alpha = ((paint_alpha as f32 * 255.0).round() as u32) as f64 / 255.0;
-    // the decode premultiplies in INTEGER; the paint alpha multiplies in
-    // FLOAT (the raster pipeline keeps it float) — mixing those up costs
-    // ±1 on every semi pixel
-    let spm = [
-        muldiv255round(c255[0], a_masked) as f64 * paint_alpha,
-        muldiv255round(c255[1], a_masked) as f64 * paint_alpha,
-        muldiv255round(c255[2], a_masked) as f64 * paint_alpha,
-    ];
-    let sa_f = a_masked as f64 / 255.0 * paint_alpha;
-    let da255 = (dst[3] * 255.0).round() as u32;
-    let dpm = [
-        muldiv255round((dst[0] * 255.0).round() as u32, da255) as f64,
-        muldiv255round((dst[1] * 255.0).round() as u32, da255) as f64,
-        muldiv255round((dst[2] * 255.0).round() as u32, da255) as f64,
-    ];
-    let opa_f = sa_f * 255.0 + da255 as f64 * (1.0 - sa_f);
-    let opa = ties_even_u8_f64(opa_f) as u32;
-    if opa == 0 {
-        dst.fill(0.0);
-        return;
-    }
-    for c in 0..3 {
-        let opm = match mode {
-            Blend::Screen => spm[c] + dpm[c] - spm[c] * dpm[c] / 255.0,
-        };
-        let opm = ties_even_u8_f64(opm) as u32;
-        dst[c] = ((opm * 255 + opa / 2) / opa) as f32 / 255.0;
-    }
-    dst[3] = opa as f32 / 255.0;
-}
 
 /// Normal blend through the Skia PM chain: the PNG decode premultiplies in
 /// INTEGER (the swizzler rounds c·a/255), the paint alpha (opacity) is a
@@ -311,12 +282,8 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
     dst[3] = opa as f32 / 255.0;
 }
 
-#[derive(Clone, Copy)]
-enum Blend {
-    Screen,
-}
-
 mod aaa;
+mod blend;
 mod apply;
 mod gif;
 mod jpeg;
@@ -379,6 +346,37 @@ fn main() {
         use std::io::Write;
         f.write_all(&buf).unwrap();
         println!("{} bytes", buf.len());
+        return;
+    }
+    if cmd == "__blend" {
+        // campaign probe (R4.1): composite N records through one blend mode.
+        //   __blend <mode> <records.bin> <out.bin> [alpha]
+        // record: [src rgba straight ×4][dst rgba straight ×4] (putImageData
+        // semantics — the engine premultiplies through P); output = the
+        // composited store read back through U (getImageData), 4 bytes each.
+        let mode = blend::parse(args.get(2).unwrap_or_else(|| fail("__blend <mode> <in> <out>")))
+            .unwrap_or_else(|| fail("__blend: unknown mode"));
+        let rec = fs::read(args.get(3).unwrap_or_else(|| fail("missing records"))).unwrap_or_else(|e| fail(&format!("records: {e}")));
+        let alpha: f64 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let k = paint_byte(alpha);
+        if rec.len() % 8 != 0 {
+            fail("records: every record is 8 bytes (src rgba + dst rgba)");
+        }
+        let mut out = Vec::with_capacity(rec.len() / 8 * 4);
+        for r in rec.chunks_exact(8) {
+            let mut px = [
+                sk_p(r[4], r[7]), sk_p(r[5], r[7]), sk_p(r[6], r[7]), r[7],
+            ];
+            let src = [r[0], r[1], r[2], r[3]];
+            if src[3] != 0 || blend::is_custom(mode) {
+                let s = [sk_p(src[0], src[3]), sk_p(src[1], src[3]), sk_p(src[2], src[3]), src[3]];
+                sk_composite(&mut px, s, k, alpha, mode);
+            }
+            out.extend_from_slice(&[sk_u(px[3], px[0]), sk_u(px[3], px[1]), sk_u(px[3], px[2]), px[3]]);
+        }
+        fs::write(args.get(4).unwrap_or_else(|| fail("missing out")), &out)
+            .unwrap_or_else(|e| fail(&format!("write: {e}")));
+        println!("{} records", rec.len() / 8);
         return;
     }
     if cmd != "render" {
@@ -453,18 +451,17 @@ fn main() {
                             }
                         }
                         let op = layer.opacity;
-                        let blend: Option<Blend> = match layer.blend_mode.as_deref() {
-                            None | Some("normal") | Some("source-over") => None,
-                            Some("screen") => Some(Blend::Screen),
-                            Some(other) => fail(&format!("layer {}: blend mode {other:?} — non-separable/remaining modes land in R4", other)),
-                        };
+                        let mode = blend_mode_of(layer);
                         let k = paint_byte(op);
                         for y in 0..rh {
                             for x in 0..rw {
                                 let si = (y * rw + x) * 4;
-                                if surf[si + 3] == 0 { continue; }
+                                // a==0 is bit-exact identity for every pipeline
+                                // mode; only the custom modes' U/P roundtrip
+                                // can move the backdrop, so they never skip
+                                if surf[si + 3] == 0 && !blend::is_custom(mode) { continue; }
                                 let di = (((ry0 + y as i64) * w as i64 + rx0 + x as i64) * 4) as usize;
-                                sk_composite(&mut acc[di..di + 4], [surf[si], surf[si + 1], surf[si + 2], surf[si + 3]], k, blend);
+                                sk_composite(&mut acc[di..di + 4], [surf[si], surf[si + 1], surf[si + 2], surf[si + 3]], k, op, mode);
                             }
                         }
                         continue;
@@ -522,11 +519,7 @@ fn main() {
                     }
                 }
                 let img = &img;
-                let blend: Option<Blend> = match layer.blend_mode.as_deref() {
-                    None | Some("normal") | Some("source-over") => None,
-                    Some("screen") => Some(Blend::Screen),
-                    Some(other) => fail(&format!("layer {}: blend mode {other:?} — non-separable/remaining modes land in R4", other)),
-                };
+                let mode = blend_mode_of(layer);
                 let k = paint_byte(op);
                 for py in 0..h as i64 {
                     let sy = py - dy;
@@ -536,12 +529,13 @@ fn main() {
                         if sx < 0 || sx >= img.w as i64 { continue; }
                         let si = ((sy * img.w as i64 + sx) * 4) as usize;
                         let di = ((py * w as i64 + px) * 4) as usize;
-                        if img.px[si + 3] == 0 { continue; }
+                        if img.px[si + 3] == 0 && !blend::is_custom(mode) { continue; }
                         sk_composite(
                             &mut acc[di..di + 4],
                             [img.px[si], img.px[si + 1], img.px[si + 2], img.px[si + 3]],
                             k,
-                            blend,
+                            op,
+                            mode,
                         );
                     }
                 }
@@ -913,7 +907,7 @@ fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Option<(i64, i
 /// The raster pipeline's u8 store: v·255 in f32, then cvtps2dq —
 /// nearest integer, ties to even.
 #[inline]
-fn store255_rne(v: f32) -> u8 {
+pub(crate) fn store255_rne(v: f32) -> u8 {
     let x = v * 255.0;
     let fl = x.floor();
     let d = x - fl;
@@ -1100,39 +1094,33 @@ static SKIA_UENC: &[u8] = include_bytes!("../tables/skia-uenc.bin");
 static SKIA_MOD: &[u8] = include_bytes!("../tables/skia-mod.bin");
 static SKIA_MODA: &[u8] = include_bytes!("../tables/skia-moda.bin");
 static SKIA_DIV: &[u8] = include_bytes!("../tables/skia-div.bin");
-#[inline] fn sk_p(c: u8, a: u8) -> u8 { SKIA_P[((a as usize) << 8) | c as usize] }
-#[inline] fn sk_u(a: u8, pm: u8) -> u8 { if a == 0 { 0 } else { SKIA_U[((a as usize) << 8) | (pm.min(a)) as usize] } }
+#[inline] pub(crate) fn sk_p(c: u8, a: u8) -> u8 { SKIA_P[((a as usize) << 8) | c as usize] }
+#[inline] pub(crate) fn sk_u(a: u8, pm: u8) -> u8 { if a == 0 { 0 } else { SKIA_U[((a as usize) << 8) | (pm.min(a)) as usize] } }
 #[inline] fn sk_uenc(a: u8, pm: u8) -> u8 { if a == 0 { 0 } else { SKIA_UENC[((a as usize) << 8) | (pm.min(a)) as usize] } }
-#[inline] fn sk_m(k: u8, pm: u8) -> u8 { SKIA_MOD[((k as usize) << 8) | pm as usize] }
-#[inline] fn sk_ma(k: u8, a: u8) -> u8 { SKIA_MODA[((k as usize) << 8) | a as usize] }
-#[inline] fn sk_d(x: u8, y: u8) -> u8 { SKIA_DIV[((x as usize) << 8) | y as usize] }
+#[inline] pub(crate) fn sk_m(k: u8, pm: u8) -> u8 { SKIA_MOD[((k as usize) << 8) | pm as usize] }
+#[inline] pub(crate) fn sk_ma(k: u8, a: u8) -> u8 { SKIA_MODA[((k as usize) << 8) | a as usize] }
+#[inline] pub(crate) fn sk_d(x: u8, y: u8) -> u8 { SKIA_DIV[((x as usize) << 8) | y as usize] }
 
 /// the paint alpha byte: Skia converts the f64 globalAlpha at F32 precision
 /// (0.9f32·255 = 229.4999 → 229 where f64 gives 230)
-#[inline] fn paint_byte(opacity: f64) -> u8 { ((opacity as f32) * 255.0).round() as u8 }
+#[inline] pub(crate) fn paint_byte(opacity: f64) -> u8 { ((opacity as f32) * 255.0).round() as u8 }
 
 // the same stages for the op surface (apply.rs synthesizes canvases too)
 pub fn sk_p_pub(c: u8, a: u8) -> u8 { sk_p(c, a) }
 pub fn sk_d_pub(x: u8, y: u8) -> u8 { sk_d(x, y) }
 pub fn sk_uenc_pub(a: u8, pm: u8) -> u8 { sk_uenc(a, pm) }
 /// source-over of a premul src at paint alpha 1 (normal blend)
-pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, None) }
+pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, 1.0, blend::Mode::Normal) }
 
 /// One layer surface pixel (premul store) composited into the accumulator.
+/// `op` is the raw f64 alpha (group × layer opacity) — the custom modes take
+/// it un-quantized, the pipeline modes take its paint byte.
 #[inline]
-fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, blend: Option<Blend>) {
-    let sa = sk_ma(k, s[3]);
-    let sc = [sk_m(k, s[0]), sk_m(k, s[1]), sk_m(k, s[2])];
-    match blend {
-        None => {
-            let inv = 255 - sa;
-            for c in 0..3 { acc[c] = sc[c].wrapping_add(sk_d(inv, acc[c])); }
-            acc[3] = sa.wrapping_add(sk_d(inv, acc[3]));
-        }
-        Some(Blend::Screen) => {
-            for c in 0..3 { acc[c] = (sc[c] as u16 + acc[c] as u16 - sk_d(sc[c], acc[c]) as u16) as u8; }
-            acc[3] = (sa as u16 + acc[3] as u16 - sk_d(sa, acc[3]) as u16) as u8;
-        }
+fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, op: f64, mode: blend::Mode) {
+    if blend::is_custom(mode) {
+        blend::custom(acc, s, op, mode);
+    } else {
+        blend::composite(acc, s, k, op, mode);
     }
 }
 
