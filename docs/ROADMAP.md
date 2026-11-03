@@ -3210,12 +3210,26 @@ Metal-first with a C fallback (Reduce Noise's non-local means ~4× on the
 GPU) — and its macOS-26 BGRA kernel bug is the standing warning on what
 dual-path maintenance costs.
 
+**Owner-settled policy (2026-11-03): CPU does everything, GPU only
+accelerates.** Every feature ships CPU-complete and CPU is the
+authority; a GPU path is a drop-in accelerator with constructed CPU
+fallback, never a prerequisite. This supersedes the earlier
+"Reduce Noise GPU-first, no pure-CPU version" note — that feature (and
+every future one) lands with its CPU version in the same commit.
+
 Cheapest wins, in order: (1) **matting on the DirectML execution
 provider** — near-zero cost, the ort session is load-dynamic already and
 the DLL ships; CPU fallback exists by construction; (2) the blur family
 and the glow/bevel distance fields, following photocraft's
-output-identical dual-path shape; (3) port Reduce Noise GPU-first per
-Compositor's Metal+C layout when that feature lands, no pure-CPU version.
+output-identical dual-path shape; (3) Reduce Noise ships its CPU kernel
+plus a DirectML/wgpu accelerator per this policy.
+
+**Release state (verified 2026-11-03): shipped.** v0.4.0 and v0.4.1
+installers are built and published (v0.4.1's 182 MB MSI carried all
+three model tiers in-bundle); the packaging then moved to the
+gitee-friendly split — the bundle carries u2netp + onnxruntime, and
+u2net/birefnet_lite ride as separate release assets into models/ (the
+100 MB/file attachment cap). No installer work is pending.
 
 
 ## 2026-11-03 R7 opened — the Lab campaign: 206→220 — battle report

@@ -2498,10 +2498,22 @@ alpha 差一级，这正是它默认关的原因，与 Photoshop 的 GPU 模式�
 Compositor 是 Metal 优先 + C 兜底（Reduce Noise 的非局部均值 GPU 上约
 4×）——它那个 macOS 26 的 BGRA 内核坑，是双路维护成本的长鸣警告。
 
+**所有者定案（2026-11-03）：CPU 保证全能，GPU 只做加速。** 每个功能
+都以 CPU 完整交付、CPU 是权威路径；GPU 路径是即插式加速器、CPU 回退
+构造性存在、永远不是前置条件。此条取代早先"Reduce Noise 落地时
+GPU 优先、不做纯 CPU 版"的记录——该特性（及今后所有特性）与其 CPU
+版本同一提交落地。
+
 最便宜的赢面，按序：(1) **抠图换 DirectML 执行提供者**——近零成本，
 ort 本就 load-dynamic、DLL 已随包，CPU 回退天然存在；(2) 模糊家族与
-发光/斜面的距离场，按 photocraft 输出一致的双路形态；(3) 将来落地
-Reduce Noise 时按 Compositor 的 Metal+C 布局 GPU 优先，不做纯 CPU 版。
+发光/斜面的距离场，按 photocraft 输出一致的双路形态；(3) Reduce
+Noise 按此策略交付 CPU 内核 + DirectML/wgpu 加速选项。
+
+**发布状态（2026-11-03 核实）：已发布。** v0.4.0 与 v0.4.1 安装器均已
+构建并发布（v0.4.1 的 182 MB MSI 曾把三个模型档全部打进包）；打包
+随后改为适配 gitee 的拆分——bundle 带 u2netp + onnxruntime，
+u2net/birefnet_lite 作为独立 release 资产进 models/（附件单文件
+100 MB 上限）。无待办的安装器工作。
 
 
 ## 2026-11-03 R7 开战——Lab 战役：206→220——战报

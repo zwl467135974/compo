@@ -2,6 +2,13 @@
 
 ## v0.4.1 (2026-11-01) — the installer carries the models
 
+> **Packaging addendum (2026-11-03):** the published release moved to the
+> gitee-friendly split — the installer carries u2netp + onnxruntime, and
+> u2net / birefnet_lite download separately into models/ (gitee caps
+> release attachments at 100 MB/file). The hard floor is unchanged: the
+> CPU-only baseline always works, and the instant u2netp tier is in the
+> bundle with zero runtime downloads.
+
 v0.4.0's installer (12 MB) shipped **without the model tiers** — an
 installed machine could not run the ML matte the release advertised,
 which broke the standing hard floor ("heavy assets ship inside the
