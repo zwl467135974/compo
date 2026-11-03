@@ -2481,3 +2481,24 @@ Compositor 快照已删除）。
 R7 阅读顺序：先 Lab 移植，再 rgb32 外插，再 effects diff——每步带语料
 门增量。上面的功能缺口是路线图素材（Volumetric Light 与 Reduce Noise
 是两个用户可见大头；`.atn` 回放是 agent 面最大的杠杆），不属于 R7。
+
+### GPU 加速——两份参考都有而 compo 没有的那一块
+
+compo 的计算几乎全是 CPU，只有一个 opt-in 例外：编辑器画笔跑 WebGPU
+compute shader（`editor/src/gpu-stroke.ts`，设置 › 性能，**默认关**
+——CPU 笔画引擎始终是基线与权威，GPU 上 f32 对 CPU 上 f64 可让软边缘
+alpha 差一级，这正是它默认关的原因，与 Photoshop 的 GPU 模式同一策
+略）。其余按定过的硬地板全 CPU（GPU 永不是前置条件）：合成器与全部滤
+镜是手写内核 / Skia-CPU，`engine-rs` 零 GPU 依赖；ML 抠图跑 CPU 执行
+提供者——编辑器甚至显式钉死 `executionProviders: ['wasm']`，而随包
+`onnxruntime.dll` 旁边的 `DirectML.dll` 从未被请求过。
+
+两份参考把我们选的范式走得更远：photocraft 有 `wgpu` crate，CPU/GPU
+双路保持输出一致（#8831 的盒滤波采样器），另有可选的 Intel IPP crate；
+Compositor 是 Metal 优先 + C 兜底（Reduce Noise 的非局部均值 GPU 上约
+4×）——它那个 macOS 26 的 BGRA 内核坑，是双路维护成本的长鸣警告。
+
+最便宜的赢面，按序：(1) **抠图换 DirectML 执行提供者**——近零成本，
+ort 本就 load-dynamic、DLL 已随包，CPU 回退天然存在；(2) 模糊家族与
+发光/斜面的距离场，按 photocraft 输出一致的双路形态；(3) 将来落地
+Reduce Noise 时按 Compositor 的 Metal+C 布局 GPU 优先，不做纯 CPU 版。

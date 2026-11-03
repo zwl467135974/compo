@@ -3188,3 +3188,31 @@ effects diff third — each with a corpus-gate increment. The feature gaps
 above are roadmap material (Volumetric Light and Reduce Noise are the
 two user-visible ones; `.atn` playback is the biggest agent-surface
 lever), not part of R7.
+
+### GPU acceleration — the one gap both references fill and compo doesn't
+
+Compo's compute is CPU everywhere but one opt-in spot: the editor's brush
+runs WebGPU compute shaders (`editor/src/gpu-stroke.ts`, 设置 › 性能,
+**default off** — the CPU stroke engine stays the baseline and the
+authority, and f32-on-GPU vs f64-on-CPU can move soft-edge alpha by a
+level, which is exactly why it is opt-in, like Photoshop's GPU mode).
+Everything else is CPU by the settled hard floor (GPU is never a
+prerequisite): the compositor and every filter are hand-rolled kernels /
+Skia-CPU with zero GPU deps in `engine-rs`, and ML matting runs the CPU
+execution provider — the editor even pins `executionProviders:
+['wasm']`, and the `DirectML.dll` that ships beside the bundled
+`onnxruntime.dll` has never been requested.
+
+The references run the same pattern we chose, further: photocraft has a
+`wgpu` crate with CPU/GPU dual paths kept output-identical (#8831's
+box-filter samplers), plus an optional Intel IPP crate; Compositor is
+Metal-first with a C fallback (Reduce Noise's non-local means ~4× on the
+GPU) — and its macOS-26 BGRA kernel bug is the standing warning on what
+dual-path maintenance costs.
+
+Cheapest wins, in order: (1) **matting on the DirectML execution
+provider** — near-zero cost, the ort session is load-dynamic already and
+the DLL ships; CPU fallback exists by construction; (2) the blur family
+and the glow/bevel distance fields, following photocraft's
+output-identical dual-path shape; (3) port Reduce Noise GPU-first per
+Compositor's Metal+C layout when that feature lands, no pure-CPU version.
