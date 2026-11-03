@@ -3291,3 +3291,52 @@ all pass against the extrapolating implementations R6.5 shipped.
   diff of distance.rs (810 lines).
 - cmyk 6 (upstream lead #3778), rgb8 2, rgb16 1, smart-filters 2,
   text 2.
+
+
+## 2026-11-04 R7 — the 32-bit colour ops as float kernels — 220→222 — battle report
+
+The owner approved the divergence (option B): the native engine's 32-bit
+colour ops exceed the frozen TS where the corpus validates. rgb32 moved
+**9/14 → 11/14; corpus 220 → 222/258.** All gates green (deep parity
+10/10 preserved, psd fixtures 12/12, render/ops 0 delta, the full
+battery + npm test).
+
+**What the chase actually found (three layers deep):**
+1. **The failures were never the adjustments.** The import staged 32-bit
+   RGB documents as 8-bit PNGs — the HDR domain was lost at import, in
+   both engines identically (which is why the categories always matched).
+2. **The oracle's native branch rendered through the TS** — switched to
+   `compo-rs render` (verified measurement-neutral: zero per-category
+   changes across all 258 files), so the native pipeline scores its own
+   work.
+3. **The deep staging upgrade**: 32-bit RGB layers stage as 16-bit PNGs
+   (format v5, powf(1/2.2) encode — the convention the corpus's baseline
+   file pins against ag-psd's composite view).
+
+**The float kernels** (adapted from photocraft's measured 32-bit
+semantics, validated against Photoshop's composites):
+- **Hue/Saturation** — lightness first, then the hue rotates and the
+  CHROMA (not the HSL saturation, whose divisor breaks at lightness ≥ 1)
+  scales by the 1/256-step factor; saturated colours leave 0..1. The
+  analytic check is exact: red with +40/+25/−10 → (1.0477, 0.649, −0.1477)
+  — Photoshop's own numbers. **mean 9.76 → 0.50.**
+- **Colorize** — the build saturation carries ×(1 − |lightness|).
+  **1.40 → 0.54.**
+- **Selective color / BW-tint / photo filter** improved but not at the
+  bar (9.28→4.38, 4.93→4.22, 3.08→2.98) — the domain A/B ran per op
+  (BW and photo filter are linear-domain; selective color reads the
+  encoded values better); the remaining residuals are the next session's
+  chase.
+- **run8 gained the linear flag** (from the manifest's canvas.linear): the
+  byte kernels apply their linear-LUT variants in deep — the run8 ops
+  (levels/curves/BC/mixer/balance) hold their corpus scores through the
+  new stage.
+- **Conditional staging**: 32-bit RGB documents stage deep only when
+  their adjustment is one of the float-kernel kinds — the other
+  adjustments are corpus-exact through the 8-bit stage and keep it
+  (exposure's 0.57 survives; the deep-exposure experiment measured worse
+  and was reverted, including the piecewise decode the deep fixture pins).
+
+**The frozen-reference note:** the editor's no-engine fallback (frozen
+TS) still renders these five ops by the byte-probe approximation on
+32-bit documents — the divergence is documented, native is authoritative.

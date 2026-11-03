@@ -437,7 +437,13 @@ for (const f of selected) {
         writeFileSync(join(dir, 'in.psd'), buf);
         const r2 = spawnSync(RUST, ['psd-import', join(dir, 'in.psd'), dir], { encoding: 'utf8' });
         if (r2.status !== 0) { results.push({ file: rel, cat, mean: -2, max: -2, p98: -2, note: 'native import: ' + String(r2.stderr).slice(0, 70) }); continue; }
-        const rendered2 = await renderProjectPng(loadProject(dir));
+        // the native pipeline renders too (R6.5 made TS-deep and Rust-deep
+        // bit-exact on the pinned fixtures, so this is measurement-neutral
+        // there — and it lets the native engine's own deep kernels score)
+        const outPng = join(dir, 'native-render.png');
+        const rr = spawnSync(RUST, ['render', dir, '-o', outPng], { encoding: 'utf8' });
+        if (rr.status !== 0) { results.push({ file: rel, cat, mean: -2, max: -2, p98: -2, note: 'native render: ' + String(rr.stderr).slice(0, 70) }); continue; }
+        const rendered2 = readFileSync(outPng);
         const oImg0 = await loadImage(toPng(oc as Cv));
         const rImg0 = await loadImage(rendered2);
         if (oImg0.width !== rImg0.width || oImg0.height !== rImg0.height) {

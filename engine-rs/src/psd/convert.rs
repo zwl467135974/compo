@@ -13,6 +13,8 @@ pub struct Converted {
     pub manifest: Value,
     /// (project-relative asset path, RGBA8 straight pixels, w, h)
     pub assets: Vec<(String, Vec<u8>, u32, u32)>,
+    /// R7: 32-bit RGB layers staged as 16-bit PNGs (format v5)
+    pub deep_assets: Vec<(String, Vec<u16>, u32, u32)>,
     pub notes: Vec<String>,
     pub layers_created: usize,
     pub groups_created: usize,
@@ -111,8 +113,37 @@ fn pixels_to_rgba8(px: &Pixels, is_text: bool, styled_text: bool) -> (Vec<u8>, u
     (out, w as u32, h as u32)
 }
 
+/// 32-bit RGB planes → 16-bit RGBA (the deep staging). The float samples are
+/// linear; the 16-bit PNG stores the ENCODED value with the same powf(1/2.2)
+/// convention the 8-bit staging has always used (it matches the composite
+/// view — the rgb32 baseline file pins it). Values outside 0..1 clamp here;
+/// the render-side float kernels reintroduce the out-of-range results.
+fn pixels_to_rgba16(px: &Pixels) -> (Vec<u16>, u32, u32) {
+    let (w, h) = px.dims();
+    let out = match px {
+        Pixels::U8 { data, .. } => data.iter().map(|&v| (v as u16) * 257).collect(),
+        Pixels::U16 { data, .. } => data.clone(),
+        Pixels::F32 { data, .. } => data
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                if i % 4 == 3 {
+                    (*v * 65535.0).round().clamp(0.0, 65535.0) as u16
+                } else {
+                    (f64::from(*v).powf(1.0 / 2.2) * 65535.0).round().clamp(0.0, 65535.0) as u16
+                }
+            })
+            .collect(),
+    };
+    (out, w as u32, h as u32)
+}
+
 struct Ctx {
     assets: Vec<(String, Vec<u8>, u32, u32)>,
+    /// R7: 32-bit RGB documents stage their layers as 16-bit PNGs (format v5)
+    deep_assets: Vec<(String, Vec<u16>, u32, u32)>,
+    /// the document takes the deep stage (the float-kernel kinds only)
+    deep32: bool,
     notes: Vec<String>,
     layers_created: usize,
     groups_created: usize,
@@ -132,6 +163,9 @@ impl Ctx {
     }
     fn push_asset(&mut self, name: String, rgba: Vec<u8>, w: u32, h: u32) {
         self.assets.push((name, rgba, w, h));
+    }
+    fn push_deep_asset(&mut self, name: String, rgba: Vec<u16>, w: u32, h: u32) {
+        self.deep_assets.push((name, rgba, w, h));
     }
 }
 
@@ -397,10 +431,18 @@ pub fn convert(psd: &Psd) -> Converted {
     } else {
         &psd.children
     };
+    // R7: 32-bit RGB documents stage deep ONLY when their adjustment is one
+    // of the float-kernel kinds — those render better in the float walk; the
+    // other adjustments are corpus-exact through the 8-bit stage and keep it
+    let deep32 = psd.color_mode == 3
+        && psd.bits_per_channel == 32
+        && psd.children.iter().any(|l| {
+            l.adjustment.as_ref().map(|a| matches!(a.kind.as_str(), "hue/saturation" | "selective color" | "black & white" | "photo filter")).unwrap_or(false)
+        });
     let mut ctx = Ctx {
         assets: vec![], notes: vec![], layers_created: 0, groups_created: 0,
         masks_imported: 0, counter: 0, clip_base: None, dropped_effects: 0,
-        has_group_mask: false,
+        has_group_mask: false, deep_assets: vec![], deep32,
     };
     let mut layers: Vec<Value> = Vec::new();
     walk_children(psd, children, None, &mut layers, &mut ctx);
@@ -417,13 +459,14 @@ pub fn convert(psd: &Psd) -> Converted {
     }
     let manifest = json!({
         "format": "compo-project",
-        "version": if needs_v3 { 3 } else { 2 },
+        "version": if !ctx.deep_assets.is_empty() { 5 } else if needs_v3 { 3 } else { 2 },
         "canvas": canvas,
         "layers": layers,
     });
     Converted {
         manifest,
         assets: ctx.assets,
+        deep_assets: ctx.deep_assets,
         notes: ctx.notes,
         layers_created: ctx.layers_created,
         groups_created: ctx.groups_created,
@@ -520,6 +563,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             continue;
         };
         let styled_text = child.effects.as_ref().map(effects_enabled).unwrap_or(false);
+        let deep32 = ctx.deep32;
         let (mut rgba, w, h) = pixels_to_rgba8(canvas_px, child.text.is_some(), styled_text);
         let mut mask_rgba: Option<(Vec<u8>, u32, u32)> = None;
         if let Some(m) = &child.mask {
@@ -590,7 +634,12 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             }));
             ctx.notes.push(format!("文本层 \"{}\" 已映射为可编辑 TextSpec", child.name));
         }
-        ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
+        if deep32 {
+            let (rgba16, w16, h16) = pixels_to_rgba16(canvas_px);
+            ctx.push_deep_asset(format!("images/{id}.png"), rgba16, w16, h16);
+        } else {
+            ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
+        }
         out.push(Value::Object(layer));
         ctx.layers_created += 1;
         attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
@@ -1350,6 +1399,10 @@ pub fn write_project(root: &Path, c: &Converted) {
     std::fs::create_dir_all(root.join("images")).unwrap_or_else(|e| fail(&format!("images/: {e}")));
     for (name, rgba, w, h) in &c.assets {
         crate::encode_png(&root.join(name), *w, *h, rgba);
+    }
+    for (name, rgba, w, h) in &c.deep_assets {
+        let bytes = crate::png16::encode_png16(rgba, *w, *h);
+        std::fs::write(root.join(name), &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", root.join(name).display())));
     }
     let out = serde_json::to_string_pretty(&c.manifest).unwrap_or_else(|e| fail(&format!("serialize: {e}"))) + "\n";
     let tmp = root.join("manifest.json.tmp");

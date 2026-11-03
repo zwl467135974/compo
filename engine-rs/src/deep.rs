@@ -177,7 +177,7 @@ fn build_probe(plane: &[f32], lows: &[i32], step: i32, channel: i32) -> Vec<u8> 
 /// Runs an 8-bit adjustment over a deep plane in place. Non-mixing ops: four
 /// probes (all channels stepped together); mixing ops: a base probe plus
 /// three stepped runs per input channel, contributions summed.
-fn run8(plane: &mut [f32], width: usize, height: usize, adj: &serde_json::Value) {
+fn run8(plane: &mut [f32], width: usize, height: usize, adj: &serde_json::Value, linear: bool) {
     let n = width * height;
     // probe domain is STRAIGHT color (how adjustments.ts treats ImageData) —
     // unpremultiply first, re-premultiply when writing back
@@ -196,7 +196,7 @@ fn run8(plane: &mut [f32], width: usize, height: usize, adj: &serde_json::Value)
     }
     let run_op = |probe: &[u8]| -> Vec<u8> {
         let mut copy = probe.to_vec();
-        adjustments::apply_adjustment(&mut copy, adj, 1.0, width, height, false, false);
+        adjustments::apply_adjustment(&mut copy, adj, 1.0, width, height, linear, false);
         copy
     };
     let mixing = MIXING.contains(&adj.get("type").and_then(|v| v.as_str()).unwrap_or(""));
@@ -380,6 +380,9 @@ pub struct DeepCtx<'a> {
     pub deep_assets: &'a HashMap<String, DeepAsset>,
     /// the 8-bit drawables promoted to float (the promoteDrawable cache)
     pub promoted: &'a HashMap<String, DeepAsset>,
+    /// the document's samples are LINEAR (32-bit sources): the byte kernels
+    /// are sRGB-domain, so run8 wraps them with encode/decode
+    pub linear: bool,
 }
 
 fn layer_asset<'a>(layer: &Layer, ctx: &'a DeepCtx) -> Option<&'a DeepAsset> {
@@ -910,7 +913,25 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
     } else if ty == "exposure" {
-        apply_exposure_deep(&mut adjusted, adj.get("exposure").and_then(|v| v.as_f64()).unwrap_or(0.0));
+        let stops = adj.get("exposure").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if ctx.linear {
+            // the document declares its samples linear (32-bit import): the
+            // exposure multiplies the 2.2-decoded value (the corpus rgb32
+            // exposure pins the pair; matches the tree path's linear LUTs)
+            let k = 2.0f64.powf(stops);
+            for px in adjusted.chunks_exact_mut(4) {
+                let a = px[3];
+                if !(a > 0.0) {
+                    continue;
+                }
+                for c in 0..3 {
+                    let lin = crate::adjustments::view_to_lin(f64::from(px[c]) / f64::from(a)) * k;
+                    px[c] = (crate::adjustments::lin_to_view(lin) * f64::from(a)) as f32;
+                }
+            }
+        } else {
+            apply_exposure_deep(&mut adjusted, stops);
+        }
     } else if ty == "camera-raw" {
         // the composed measured-table LUT evaluated at float coordinates — the
         // same 33³ bytes the 8-bit path reads, at full precision; HDR wraps in
@@ -965,10 +986,14 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         if let Some(scales) = scales {
             hdr_restore(&mut adjusted, w, h, &scales);
         }
+    } else if matches!(ty, "hue-saturation" | "selective-color" | "black-white" | "photo-filter") {
+        // R7: true float kernels — the probe trick quantizes HDR samples at
+        // 255 before these colour maths read them
+        deep_color_op(&mut adjusted, w, h, adj);
     } else {
         let hdr = plane_is_hdr(&adjusted);
         let scales = if hdr { Some(hdr_normalize(&mut adjusted, w, h)) } else { None };
-        run8(&mut adjusted, w, h, adj);
+        run8(&mut adjusted, w, h, adj, ctx.linear);
         if let Some(scales) = scales {
             hdr_restore(&mut adjusted, w, h, &scales);
         }
@@ -1164,6 +1189,7 @@ pub fn compose_deep(
         assets,
         deep_assets,
         promoted,
+        linear: manifest.canvas.linear,
     };
     let mut by_id: HashMap<&str, &Layer> = HashMap::new();
     for l in manifest.layers.iter() {
@@ -1204,4 +1230,222 @@ pub fn plane_to_linear_float(plane: &[f32]) -> Vec<f32> {
         }
     }
     out
+}
+
+/* ---------- R7: the 32-bit colour ops as true float kernels ----------
+ * run8 probes the kernel at 8-bit points, which quantizes HDR samples at
+ * 255 before the colour math reads them — the hue rotation's weights, the
+ * selective-colour inks and the photo-filter matrix all read the clamped
+ * values. These five ops run directly on the straight float values instead
+ * (kernels adapted from photocraft's measured float semantics; the
+ * Photoshop composites of the corpus's rgb32 fixtures are the gate). */
+
+/// Hue/Saturation's 32-bit saturation factor: lowering cuts to 1/256 steps,
+/// raising takes 255/(255−steps) to 1/256 and stops at 32767/256.
+fn hdr_saturation_factor(s: f64) -> f64 {
+    let s = s.clamp(-1.0, 1.0);
+    if s <= 0.0 {
+        return 1.0 - (-s * 256.0 + 1e-4).floor() / 256.0;
+    }
+    let steps = (s * 254.0 + 1e-4).floor() as i64;
+    let denom = (255 - steps).max(1);
+    ((65280 / denom).min(32767)) as f64 / 256.0
+}
+
+fn rgb_to_hsl_f(c: [f64; 3]) -> (f64, f64, f64) {
+    let max = c[0].max(c[1]).max(c[2]);
+    let min = c[0].min(c[1]).min(c[2]);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-7 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == c[0] {
+        ((c[1] - c[2]) / d).rem_euclid(6.0)
+    } else if max == c[1] {
+        (c[2] - c[0]) / d + 2.0
+    } else {
+        (c[0] - c[1]) / d + 4.0
+    };
+    (h / 6.0, s, l)
+}
+
+/// The colour of hue `h` (0..1) with its smallest channel at `p`, largest at `q`.
+fn hue_rgb_f(h: f64, p: f64, q: f64) -> [f64; 3] {
+    let f = |mut t: f64| {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    [f(h + 1.0 / 3.0), f(h), f(h - 1.0 / 3.0)]
+}
+
+fn hsl_to_rgb_f(h: f64, s: f64, l: f64) -> [f64; 3] {
+    if s <= 0.0 {
+        return [l, l, l];
+    }
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    hue_rgb_f(h, 2.0 * l - q, q)
+}
+
+fn hs_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    // the kernels evaluate on the document's LINEAR samples (Photoshop's
+    // 32-bit domain; photocraft's buffers are linear there too) — the planes
+    // are sRGB-encoded → decode, math, encode
+    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+    let hue = adj.get("hue").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let ds = adj.get("saturation").and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0;
+    let dl = adj.get("lightness").and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0;
+    let colorize = adj.get("colorize").and_then(|v| v.as_bool()).unwrap_or(false);
+    let lighten = |v: f64| if dl > 0.0 { v + (1.0 - v) * dl } else { v * (1.0 + dl) };
+    if colorize {
+        // 32-bit colorize builds its colour at the saturation times
+        // (1 − |lightness|) — corpus rgb32: Saturation 40, Lightness +5
+        // carries 0.95 of the chroma at every lightness
+        let s = ds.clamp(-1.0, 1.0) * (1.0 - dl.abs().min(1.0));
+        let (_, _, ll) = rgb_to_hsl_f(c);
+        let h2 = (((hue % 360.0) + 360.0) % 360.0) / 360.0;
+        let o = hsl_to_rgb_f(h2, s.abs().min(1.0), lighten(ll));
+        return [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])];
+    }
+    // Lightness first, then the hue rotates and the CHROMA (not the HSL s,
+    // whose divisor breaks at lightness ≥ 1) scales around the lightness —
+    // saturated colours leave 0..1 and hues at lightness ≥ 1 survive.
+    let lc = [lighten(c[0]), lighten(c[1]), lighten(c[2])];
+    let (hh, _, ll) = rgb_to_hsl_f(lc);
+    let hh = ((hh + hue / 360.0) % 1.0 + 1.0) % 1.0;
+    let d = (lc[0].max(lc[1]).max(lc[2]) - lc[0].min(lc[1]).min(lc[2])) * hdr_saturation_factor(ds);
+    let o = hue_rgb_f(hh, ll - d / 2.0, ll + d / 2.0);
+    [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+}
+
+fn selective_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let c = c_enc;
+    let relative = adj.get("relative").and_then(|v| v.as_bool()).unwrap_or(true);
+    let ranges = adj.get("ranges").cloned().unwrap_or_default();
+    let names = ["reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks"];
+    let max = c[0].max(c[1]).max(c[2]);
+    let min = c[0].min(c[1]).min(c[2]);
+    let mid = c[0] + c[1] + c[2] - max - min;
+    let top = |i: usize| if c[i] >= max { max - mid } else { 0.0 };
+    let bottom = |i: usize| if c[i] <= min { mid - min } else { 0.0 };
+    let weights = [
+        top(0), bottom(2), top(1), bottom(0), top(2), bottom(1),
+        ((min - 0.5) * 2.0).max(0.0),
+        (1.0 - (max - 0.5).abs() - (min - 0.5).abs()).clamp(0.0, 1.0),
+        ((0.5 - max) * 2.0).max(0.0),
+    ];
+    let mut delta = [0.0f64; 3];
+    for (r, wr) in weights.iter().enumerate() {
+        if *wr <= 0.0 {
+            continue;
+        }
+        let rr = ranges.get(names[r]).cloned().unwrap_or_default();
+        let a = [
+            rr.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0,
+            rr.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0,
+            rr.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0,
+            rr.get(3).and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0,
+        ];
+        for i in 0..3 {
+            let ink = 1.0 - c[i];
+            let d = a[i] + a[3];
+            let d = if relative {
+                d * ink
+            } else if d > 0.0 {
+                d * (2.0 * (1.0 - ink)).min(1.0)
+            } else {
+                d * (2.0 * ink).min(1.0)
+            };
+            delta[i] += d * wr;
+        }
+    }
+    [(c[0] - delta[0]).clamp(0.0, 1.0), (c[1] - delta[1]).clamp(0.0, 1.0), (c[2] - delta[2]).clamp(0.0, 1.0)]
+}
+
+fn bw_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+    let w = |name: &str, dflt: f64| adj.get(name).and_then(|v| v.as_f64()).unwrap_or(dflt);
+    let weights = [
+        w("reds", 40.0), w("yellows", 60.0), w("greens", 40.0), w("cyans", 60.0), w("blues", 20.0), w("magentas", 80.0),
+    ];
+    let (r, g, b) = (c[0], c[1], c[2]);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let mid = r + g + b - max - min;
+    let primary = if r >= g && r >= b { 0 } else if g >= b { 2 } else { 4 };
+    let secondary = if b <= r && b <= g { 1 } else if r <= g { 3 } else { 5 };
+    // 32-bit greys keep their superwhites (capped at 16; negatives to 0)
+    let grey = (min + (mid - min) * weights[secondary] / 100.0 + (max - mid) * weights[primary] / 100.0).clamp(0.0, 16.0);
+    let tint = adj.get("tintColor").and_then(|v| v.as_array()).map(|a| [0, 1, 2].map(|i| a.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0) / 255.0));
+    match tint {
+        // the tint works like the Color blend — its hue/saturation at the
+        // grey's luminosity, ClipColor UNclipped in 32-bit (white tints to
+        // 1.05, 1.00, 0.87 in Photoshop's own composite)
+        Some(t) => {
+            let lum = 0.3 * t[0] + 0.59 * t[1] + 0.11 * t[2];
+            let shifted = [t[0] + grey - lum, t[1] + grey - lum, t[2] + grey - lum];
+            // ClipColor toward the luminance with no ceiling
+            let n = shifted[0].min(shifted[1]).min(shifted[2]);
+            let x = shifted[0].max(shifted[1]).max(shifted[2]);
+            let mut out = shifted;
+            if n < 0.0 {
+                let dd = lum - n;
+                for k in 0..3 {
+                    out[k] = if lum > 0.0 && dd > 0.0 { lum + ((out[k] - lum) * lum) / dd } else { lum };
+                }
+            }
+            [crate::adjustments::lin_to_view(out[0]), crate::adjustments::lin_to_view(out[1]), crate::adjustments::lin_to_view(out[2])]
+        }
+        None => {
+            let o = [grey, grey, grey];
+            [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+        }
+    }
+}
+
+fn pf_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+    // the RGB filter colour's linear-light matrix (32-bit Preserve
+    // Luminosity normalizes Y); the result is unclipped — white filters to
+    // 1.19 red in Photoshop's own composite. The Lab-direct XYZ variant
+    // measured 34.6 and the encoded-tint variant 26 — the RGB colour and
+    // the encoded-domain tint are the corpus verdicts.
+    let color = adj.get("color").and_then(|v| v.as_array()).map(|a| [0, 1, 2].map(|i| a.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0))).unwrap_or([255.0, 200.0, 0.0]);
+    let density = adj.get("density").and_then(|v| v.as_f64()).unwrap_or(25.0) / 100.0;
+    let preserve = adj.get("preserveLuminosity").and_then(|v| v.as_bool()).unwrap_or(true);
+    let m = crate::adjustments::photo_filter_matrix([color[0] / 255.0, color[1] / 255.0, color[2] / 255.0], density, preserve);
+    let o = [0, 1, 2].map(|r| m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2]);
+    [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+}
+
+/// The float-kernel dispatcher (run8 bypass for the five colour ops).
+fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {
+    let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let n = w * h;
+    for i in 0..n {
+        let p = i * 4;
+        let a = plane[p + 3];
+        if !(a > 0.0) {
+            continue;
+        }
+        let c = [(plane[p] / a) as f64, (plane[p + 1] / a) as f64, (plane[p + 2] / a) as f64];
+        let out = match ty.as_str() {
+            "hue-saturation" => hs_float(c, adj),
+            "selective-color" => selective_float(c, adj),
+            "black-white" => bw_float(c, adj),
+            "photo-filter" => pf_float(c, adj),
+            _ => c,
+        };
+        for k in 0..3 {
+            plane[p + k] = (out[k] * f64::from(a)) as f32;
+        }
+    }
 }

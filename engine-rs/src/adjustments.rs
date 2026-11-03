@@ -33,14 +33,14 @@ fn js_round(v: f64) -> f64 {
 
 // ── Photoshop's gradient interpolation (sampleGradient) ────────────────────
 
-fn srgb_to_lin(c: f64) -> f64 {
+pub(crate) fn srgb_to_lin(c: f64) -> f64 {
     if c <= 0.04045 {
         c / 12.92
     } else {
         ((c + 0.055) / 1.055).powf(2.4)
     }
 }
-fn lin_to_srgb(c: f64) -> f64 {
+pub(crate) fn lin_to_srgb(c: f64) -> f64 {
     let v = clamp(c, 0.0, 1.0);
     if v <= 0.0031308 {
         12.92 * v
@@ -319,14 +319,14 @@ fn bc_lut(b: f64, c: f64, legacy: bool) -> [u8; 256] {
 }
 
 /// 32-bit documents: ag-psd's view transfer is a plain 1/2.2 power.
-fn view_to_lin(v: f64) -> f64 {
+pub(crate) fn view_to_lin(v: f64) -> f64 {
     if v <= 0.0 {
         0.0
     } else {
         v.powf(2.2)
     }
 }
-fn lin_to_view(c: f64) -> f64 {
+pub(crate) fn lin_to_view(c: f64) -> f64 {
     if c <= 0.0 {
         0.0
     } else {
@@ -486,7 +486,7 @@ fn set_lum(c: &[f64; 3], l: f64) -> [f64; 3] {
     clip_color(&[c[0] + d, c[1] + d, c[2] + d], 1.0)
 }
 /// Photo Filter as one linear-light matrix.
-fn photo_filter_matrix(color: [f64; 3], density: f64, normalize_y: bool) -> [[f64; 3]; 3] {
+pub(crate) fn photo_filter_matrix(color: [f64; 3], density: f64, normalize_y: bool) -> [[f64; 3]; 3] {
     let d = clamp(density, 0.0, 1.0);
     let lin = [
         srgb_to_lin(clamp(color[0], 0.0, 1.0)),
