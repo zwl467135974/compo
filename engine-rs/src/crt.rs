@@ -35,7 +35,7 @@ const ADAPTIVE_VALUES: [f64; 7] = [-100.0, -50.0, -25.0, 0.0, 25.0, 50.0, 100.0]
 
 /// One blended lookup: up to 8 (table index, weight) parts.
 #[derive(Clone)]
-struct CrtStage {
+pub(crate) struct CrtStage {
     parts: Vec<(usize, f64)>,
 }
 
@@ -94,7 +94,7 @@ pub struct CrtStats {
 }
 
 /// The reconstructed tables, inflated + decoded once.
-fn tables() -> &'static Vec<u8> {
+pub(crate) fn tables() -> &'static Vec<u8> {
     static T: OnceLock<Vec<u8>> = OnceLock::new();
     T.get_or_init(|| {
         const GZ: &[u8] = include_bytes!("../../assets/camera-raw-tables.gz");
@@ -182,7 +182,7 @@ fn f_of(v: &serde_json::Value, k: &str) -> Option<f64> {
 
 /// crtStages: every stage for the settings, in application order; Shadows
 /// runs between the halves (part splits the list).
-fn crt_stages(settings: &serde_json::Value, stats: &CrtStats, part: Option<bool>) -> Vec<CrtStage> {
+pub(crate) fn crt_stages(settings: &serde_json::Value, stats: &CrtStats, part: Option<bool>) -> Vec<CrtStage> {
     let mut stages: Vec<CrtStage> = Vec::new();
     if let Some(cal) = settings.get("calibration") {
         for (key, start) in [
@@ -400,7 +400,7 @@ fn stage_color(tables: &[u8], s: &CrtStage, c: &mut [f64; 3]) {
 }
 
 /// Composes every stage into one 33³ LUT (3 bytes/cell, red slowest).
-fn compose_crt_lut(tables: &[u8], stages: &[CrtStage]) -> Vec<u8> {
+pub(crate) fn compose_crt_lut(tables: &[u8], stages: &[CrtStage]) -> Vec<u8> {
     let mut lut = vec![0u8; GRID_CELLS * 3];
     let mut c = [0.0f64; 3];
     let mut n = 0usize;
@@ -424,7 +424,7 @@ fn compose_crt_lut(tables: &[u8], stages: &[CrtStage]) -> Vec<u8> {
 }
 
 /// Trilinear lookup in the composed 33³ LUT at an sRGB-encoded 0..255 color.
-fn crt_lookup(lut: &[u8], r: f64, g: f64, b: f64) -> [f64; 3] {
+pub(crate) fn crt_lookup(lut: &[u8], r: f64, g: f64, b: f64) -> [f64; 3] {
     let x = r.clamp(0.0, 255.0) / 255.0 * (CRT_GRID - 1) as f64;
     let y = g.clamp(0.0, 255.0) / 255.0 * (CRT_GRID - 1) as f64;
     let z = b.clamp(0.0, 255.0) / 255.0 * (CRT_GRID - 1) as f64;
@@ -879,6 +879,302 @@ pub fn crt_shadows_apply8(amount: f64, data: &mut [u8], w: usize, h: usize) {
             data[i] = (srgb_encode((r * gain).min(4.0)) * 255.0).round().min(255.0) as u8;
             data[i + 1] = (srgb_encode((g * gain).min(4.0)) * 255.0).round().min(255.0) as u8;
             data[i + 2] = (srgb_encode((b * gain).min(4.0)) * 255.0).round().min(255.0) as u8;
+        }
+    }
+}
+
+// ── the deep (float) variants — deepcompose.ts's camera-raw arm ────────────
+
+fn srgb_decode(v: f64) -> f64 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// crtStatistics over a float straight buffer (values 0..255, the deep
+/// path's snapshot layout) — same math as the u8 arm, float samples.
+pub fn crt_statistics_f64(straight: &[f64]) -> CrtStats {
+    let enc = |v: f64| -> f64 {
+        let e = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (e * 255.0).clamp(0.0, 255.0)
+    };
+    let (mut mean_top, mut mean_luma, mut log_sum, mut w) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    for p in straight.chunks_exact(4) {
+        let a = p[3];
+        if !(a > 0.0) {
+            continue;
+        }
+        let aw = a / 255.0;
+        let (r, g, b) = (
+            srgb_decode(p[0].max(0.0) / 255.0),
+            srgb_decode(p[1].max(0.0) / 255.0),
+            srgb_decode(p[2].max(0.0) / 255.0),
+        );
+        let top = r.max(g).max(b);
+        mean_top += top * aw;
+        mean_luma += (0.2126 * r + 0.7152 * g + 0.0722 * b) * aw;
+        log_sum += (top + 3e-4).ln() * aw;
+        w += aw;
+    }
+    if w <= 0.0 {
+        return CrtStats { contrast: 128.0, highlights: 128.0, shadows: 128.0 };
+    }
+    CrtStats {
+        contrast: enc(mean_top / w),
+        shadows: enc(mean_luma / w),
+        highlights: enc((log_sum / w).exp() - 3e-4),
+    }
+}
+
+/// boxMeanPlane over f32 planes (Float32Array stores; f64 running sums).
+fn box_mean_f32(src: &mut [f32], dst: &mut [f32], w: usize, h: usize, radius: usize) {
+    let mut temp = vec![0f32; w * h];
+    for y in 0..h {
+        let row = y * w;
+        let (mut sum, mut lo, mut hi) = (0.0f64, 0usize, 0usize);
+        for x in 0..w {
+            let want_lo = if x > radius { x - radius } else { 0 };
+            let want_hi = if x + radius + 1 < w { x + radius + 1 } else { w };
+            while hi < want_hi {
+                sum += src[row + hi] as f64;
+                hi += 1;
+            }
+            while lo < want_lo {
+                sum -= src[row + lo] as f64;
+                lo += 1;
+            }
+            temp[row + x] = (sum / (hi - lo) as f64) as f32;
+        }
+    }
+    for x in 0..w {
+        let (mut sum, mut lo, mut hi) = (0.0f64, 0usize, 0usize);
+        for y in 0..h {
+            let want_lo = if y > radius { y - radius } else { 0 };
+            let want_hi = if y + radius + 1 < h { y + radius + 1 } else { h };
+            while hi < want_hi {
+                sum += temp[hi * w + x] as f64;
+                hi += 1;
+            }
+            while lo < want_lo {
+                sum -= temp[lo * w + x] as f64;
+                lo += 1;
+            }
+            dst[y * w + x] = (sum / (hi - lo) as f64) as f32;
+        }
+    }
+}
+
+/// crtShadowsGainAt over the model (shared with the 8-bit arm).
+fn shadows_gain_at(model: &ShadowsModel, x: usize, y: usize, level: f64) -> f64 {
+    let lw = model.lw;
+    let lh = model.lh;
+    let fx = ((x as f64 + 0.5) / model.scale as f64 - 0.5).clamp(0.0, lw as f64 - 1.0);
+    let fy = ((y as f64 + 0.5) / model.scale as f64 - 0.5).clamp(0.0, lh as f64 - 1.0);
+    let (x0, y0) = (fx as usize, fy as usize);
+    let (x1, y1) = (if x0 + 1 < lw { x0 + 1 } else { x0 }, if y0 + 1 < lh { y0 + 1 } else { y0 });
+    let (tx, ty) = (fx - x0 as f64, fy - y0 as f64);
+    let lerp2 = |p: &[f32]| -> f64 {
+        ((p[y0 * lw + x0] as f64 * (1.0 - tx) + p[y0 * lw + x1] as f64 * tx) * (1.0 - ty)
+            + (p[y1 * lw + x0] as f64 * (1.0 - tx) + p[y1 * lw + x1] as f64 * tx) * ty)
+    };
+    let va = lerp2(&model.sa);
+    let vb = lerp2(&model.sb);
+    let region = va * level + vb;
+    let detail = level - region;
+    let xp = ((region - model.key - model.x_low) / model.x_step).clamp(0.0, model.x_count as f64 - 1.0);
+    let x0c = (xp as usize).min(model.x_count - 2);
+    let xt = xp - x0c as f64;
+    let plane = model.x_count * model.k_count;
+    let mut lift = 0.0f64;
+    for term in 0..3 {
+        let c = term * plane;
+        let row0 = model.coeff[c + model.k0 * model.x_count + x0c] as f64 * (1.0 - xt)
+            + model.coeff[c + model.k0 * model.x_count + x0c + 1] as f64 * xt;
+        let row1 = model.coeff[c + model.k1 * model.x_count + x0c] as f64 * (1.0 - xt)
+            + model.coeff[c + model.k1 * model.x_count + x0c + 1] as f64 * xt;
+        let t = row0 * (1.0 - model.kt) + row1 * model.kt;
+        lift += if term == 1 {
+            t * detail.max(0.0)
+        } else if term == 2 {
+            t * detail.min(0.0)
+        } else {
+            t
+        };
+    }
+    2.0f64.powf(lift)
+}
+
+/// crtShadowsApplyFloat (src/crt-shadows.ts): Shadows over a premultiplied
+/// sRGB float plane — straight color decoded for the model, results written
+/// back premultiplied, HDR ratios survive (min(4, ·) caps the gain).
+pub fn crt_shadows_apply_float(amount: f64, plane: &mut [f32], w: usize, h: usize) {
+    let t = shadows_tables();
+    if amount == 0.0 {
+        return;
+    }
+    let rec709 = |r: f64, g: f64, b: f64| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let lum_at = |p: usize| -> f64 {
+        let a = plane[p + 3] as f64;
+        let inv = if a > 0.0 { 1.0 / a } else { 0.0 };
+        rec709(
+            srgb_decode((plane[p] as f64 * inv).min(1.0)),
+            srgb_decode((plane[p + 1] as f64 * inv).min(1.0)),
+            srgb_decode((plane[p + 2] as f64 * inv).min(1.0)),
+        )
+    };
+
+    // the key: mean linear luminance of textured pixels (decoded green ±1e-4)
+    let g_at = |xx: usize, yy: usize| -> f64 {
+        let q = (yy * w + xx) * 4;
+        let qa = plane[q + 3] as f64;
+        if qa > 0.0 {
+            plane[q + 1] as f64 / qa
+        } else {
+            -1.0
+        }
+    };
+    let textured_at = |x: usize, y: usize| -> bool {
+        let p = (y * w + x) * 4;
+        let g0 = g_at(x, y);
+        (x > 0 && g_at(x - 1, y) >= 0.0 && (g_at(x - 1, y) - g0).abs() > 1e-4)
+            || (x + 1 < w && g_at(x + 1, y) >= 0.0 && (g_at(x + 1, y) - g0).abs() > 1e-4)
+            || (y > 0 && g_at(x, y - 1) >= 0.0 && (g_at(x, y - 1) - g0).abs() > 1e-4)
+            || (y + 1 < h && g_at(x, y + 1) >= 0.0 && (g_at(x, y + 1) - g0).abs() > 1e-4)
+    };
+    let (mut total, mut count, mut all, mut all_count) = (0.0f64, 0usize, 0.0f64, 0usize);
+    for y in 0..h {
+        for x in 0..w {
+            let p = (y * w + x) * 4;
+            if !(plane[p + 3] > 0.0) {
+                continue;
+            }
+            let lum = lum_at(p);
+            all += lum;
+            all_count += 1;
+            if textured_at(x, y) {
+                total += lum;
+                count += 1;
+            }
+        }
+    }
+    let key = (if count > 0 {
+        total / count as f64
+    } else if all_count > 0 {
+        all / all_count as f64
+    } else {
+        0.18
+    })
+    .max(FLOOR_Y)
+    .log2();
+
+    let short_side = w.min(h);
+    let scale = if short_side as f64 / 384.0 > 1.0 {
+        (short_side as f64 / 384.0).floor() as usize
+    } else {
+        1
+    };
+    let lw = ((w as f64) / scale as f64).ceil() as usize;
+    let lh = ((h as f64) / scale as f64).ceil() as usize;
+    let coeff = shadows_coefficients(amount, if w.max(h) as f64 >= t.normal_from { 1 } else { 0 }, t);
+    let mut model = ShadowsModel {
+        key,
+        lw,
+        lh,
+        scale,
+        sa: vec![0.0; lw * lh],
+        sb: vec![0.0; lw * lh],
+        coeff,
+        x_count: t.x_count,
+        k_count: t.k_count,
+        x_low: t.x_low,
+        x_step: t.x_step,
+        k0: 0,
+        k1: 0,
+        kt: 0.0,
+    };
+    let kp = ((key - t.k_low) / t.k_step).clamp(0.0, t.k_count as f64 - 1.0);
+    let k0 = (kp.floor() as usize).min(t.k_count - 1);
+    model.k0 = k0;
+    model.k1 = if k0 + 1 < t.k_count { k0 + 1 } else { k0 };
+    model.kt = kp - k0 as f64;
+
+    // the low plane: log2 luminance accumulated onto the grid (f32 stores)
+    let mut low = vec![0f32; lw * lh];
+    let mut weight = vec![0f32; lw * lh];
+    for y in 0..h {
+        let low_row = (y / scale) * lw;
+        for x in 0..w {
+            let p = (y * w + x) * 4;
+            if !(plane[p + 3] > 0.0) {
+                continue;
+            }
+            let lum = lum_at(p);
+            if lum <= FLOOR_Y {
+                continue;
+            }
+            let cell = low_row + x / scale;
+            low[cell] += (lum.log2()) as f32;
+            weight[cell] += 1.0;
+        }
+    }
+    // fillCrtShadowsPlane: guided-filter the low plane (f32 stores)
+    let cells = lw * lh;
+    for i in 0..cells {
+        low[i] = if weight[i] > 0.0 { low[i] / weight[i] } else { key as f32 };
+    }
+    let low_short = lw.min(lh);
+    let mut radius = ((0.25 * low_short as f64 + 0.5).floor()) as usize;
+    if radius < 1 {
+        radius = 1;
+    }
+    let epsilon = 1.5f64;
+    let mut mean = vec![0f32; cells];
+    let mut square = vec![0f32; cells];
+    let mut a = vec![0f32; cells];
+    let mut b = vec![0f32; cells];
+    box_mean_f32(&mut low, &mut mean, lw, lh, radius);
+    for i in 0..cells {
+        a[i] = low[i] * low[i];
+    }
+    box_mean_f32(&mut a, &mut square, lw, lh, radius);
+    for i in 0..cells {
+        let variance = (square[i] as f64 - mean[i] as f64 * mean[i] as f64).max(0.0);
+        a[i] = (variance / (variance + epsilon)) as f32;
+        b[i] = (mean[i] as f64 - a[i] as f64 * mean[i] as f64) as f32;
+    }
+    box_mean_f32(&mut a, &mut model.sa, lw, lh, radius);
+    box_mean_f32(&mut b, &mut model.sb, lw, lh, radius);
+
+    let srgb_encode = |v: f64| -> f64 {
+        if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let p = (y * w + x) * 4;
+            let alpha = plane[p + 3] as f64;
+            if !(alpha > 0.0) {
+                continue;
+            }
+            let inv = 1.0 / alpha;
+            let (r, g, b) = (
+                srgb_decode((plane[p] as f64 * inv).min(1.0)),
+                srgb_decode((plane[p + 1] as f64 * inv).min(1.0)),
+                srgb_decode((plane[p + 2] as f64 * inv).min(1.0)),
+            );
+            let lum = rec709(r, g, b);
+            if lum <= FLOOR_Y {
+                continue;
+            }
+            let gain = shadows_gain_at(&model, x, y, lum.log2());
+            plane[p] = (srgb_encode((r * gain).min(4.0)).min(1.0) * alpha) as f32;
+            plane[p + 1] = (srgb_encode((g * gain).min(4.0)).min(1.0) * alpha) as f32;
+            plane[p + 2] = (srgb_encode((b * gain).min(4.0)).min(1.0) * alpha) as f32;
         }
     }
 }

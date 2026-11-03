@@ -117,6 +117,73 @@ fn region_stats(d: &[u8], w: usize, r: (i64, i64, i64, i64)) -> Value {
     })
 }
 
+/// Math.round: half toward +∞ (f64::round goes half away from zero).
+fn js_round_f64(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// The deep probe (probe.ts's --deep): points and regions read the float
+/// composite — straight color 0..1, HDR above 1, 5-decimal rounding.
+pub fn probe_deep_json(
+    w: usize,
+    h: usize,
+    plane: &[f32],
+    points: &[(i64, i64)],
+    regions: &[(i64, i64, i64, i64)],
+) -> Value {
+    for (x, y) in points {
+        if *x < 0 || *y < 0 || *x >= w as i64 || *y >= h as i64 {
+            crate::fail(&format!("probe point ({x}, {y}) is outside the {w}×{h} canvas"));
+        }
+    }
+    for (i, (x, y, rw, rh)) in regions.iter().enumerate() {
+        if *x < 0 || *y < 0 || *rw < 1 || *rh < 1 || x + rw > w as i64 || y + rh > h as i64 {
+            crate::fail(&format!("probe region {i} ({x}, {y}, {rw}, {rh}) is outside the {w}×{h} canvas"));
+        }
+    }
+    let pts: Vec<Value> = points
+        .iter()
+        .map(|&(x, y)| {
+            let i = (y as usize * w + x as usize) * 4;
+            let a = plane[i + 3] as f64;
+            let ch = |c: usize| if a > 0.0 { plane[i + c] as f64 / a } else { 0.0 };
+            json!({ "x": x, "y": y, "r": round5(ch(0)), "g": round5(ch(1)), "b": round5(ch(2)), "a": round5(a) })
+        })
+        .collect();
+    let regs: Vec<Value> = regions
+        .iter()
+        .map(|&(x, y, rw, rh)| {
+            let (mut mn, mut mx, mut sum) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], [0.0f64; 3]);
+            let (mut counted, mut covered) = (0usize, 0usize);
+            for yy in y..(y + rh) {
+                for xx in x..(x + rw) {
+                    let i = (yy as usize * w + xx as usize) * 4;
+                    if plane[i + 3] as f64 > 0.5 {
+                        covered += 1;
+                        let a = plane[i + 3] as f64;
+                        for ch in 0..3 {
+                            let v = if a > 0.0 { plane[i + ch] as f64 / a } else { 0.0 };
+                            sum[ch] += v;
+                            mn[ch] = mn[ch].min(v);
+                            mx[ch] = mx[ch].max(v);
+                        }
+                        counted += 1;
+                    }
+                }
+            }
+            let area = (rw * rh) as f64;
+            json!({
+                "x": x, "y": y, "w": rw, "h": rh,
+                "mean": if counted > 0 { [round5(sum[0] / counted as f64), round5(sum[1] / counted as f64), round5(sum[2] / counted as f64)] } else { [0.0, 0.0, 0.0] },
+                "min": if counted > 0 { [round5(mn[0]), round5(mn[1]), round5(mn[2])] } else { [0.0, 0.0, 0.0] },
+                "max": if counted > 0 { [round5(mx[0]), round5(mx[1]), round5(mx[2])] } else { [0.0, 0.0, 0.0] },
+                "coverage": if area > 0.0 { covered as f64 / area } else { 0.0 },
+            })
+        })
+        .collect();
+    json!({ "canvas": { "width": w, "height": h }, "points": pts, "regions": regs })
+}
+
 /// The probe output (render must already have run; px = straight RGBA).
 pub fn probe_json(
     w: usize,

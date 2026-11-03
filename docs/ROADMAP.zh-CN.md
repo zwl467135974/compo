@@ -39,7 +39,7 @@ C1/C2 发布工程评审后与所有者定案（安装包已带模型 ✓，但 
   达成：原生引擎 **206/258，与 TS 引擎完全持平**——同门下全部 100+
   行逐类别零偏差（TS 数字为 Lab oracle 刻度修复退役 16 个黑对黑
   无意义通过后的诚实重测值）。
-- **R6——切换（2026-11-03 关账；deep 独立为 R6.5）**：CLI/安装包切
+- **R6——切换（2026-11-03 关账；deep 当日以 R6.5 落地，见下文）**：CLI/安装包切
   原生二进制（无 node、无 JS 运行时）；编辑器保留 DOM UI、推理走
   原生（native_matte sidecar），WASM 仅作回退。TS 引擎转冻结参照。
 - **R7——放最后（所有者同日再排序）：PSD 神谕攻坚（222→258）与
@@ -2338,7 +2338,7 @@ npm test + typecheck 绿 · manual 98/98。
 **deep 决策（路线图 R6 自己的条目）：** float 合成器（composeDeep 的
 24 种 float 混合模式、run8 探针重构、抖动哈希、PNG-16/EXR/HDR 容器）
 是一个完整子系统，其精确性值得自己的战役而不是收尾时的仓促——独立
-为 **R6.5**（下一个增量），落地前 TS 参照继续服务 deep 文档。原生 CLI
+为 **R6.5**（下一个增量）。（当日落地——见下方 R6.5 战报；下文的拒绝段落在发布前已被取代。）
 对 `--depth 16 / --exr / --hdr` 保持响亮拒绝（悄悄渲染错会毒化门）；
 编辑器与 Tauri 壳在此期间照常服务 deep 文档。R7（神谕攻坚 52→0 与
 语料程序）按 owner 优先级排在其后。
@@ -2346,3 +2346,55 @@ npm test + typecheck 绿 · manual 98/98。
 **全门绿：** export 往返 6/6 · cmyk 4/4 字节一致 · watch 5/5 ·
 psd fixtures 12/12 · render/ops 0 delta · gif 字节一致 · lens PASS ·
 mcp 10/10 · npm test + typecheck 绿 · manual 98/98。
+
+## 2026-11-03 R6.5——deep 浮点合成器原生化——战报
+
+搁置的增量一轮拿下：**deep 文档现在原生渲染，与 TS 参照逐位一致**。R6
+关账时摸过底的 deep 子系统（deepcompose 643 + deepcore 302 + exr 329 +
+png16 307 + hdr 193 行）现已全部移植：
+
+- **deep.rs**（deepcore.ts + deepcompose.ts 逐句移植）：跑在预乘 sRGB
+  f32 平面上的浮点走查——**24 种 W3C 混合模式**（可分离 + 非可分离的
+  setLum/setSat/clipColor，保留 JS 稳定排序的并列顺序）、直通 alpha 浮
+  点域的 Catmull-Rom 变换、剪贴链／实时蒙版／栅格蒙版（链接走图层变换、
+  非链接走 placement）、带蒙版分组在暂存画布上隔离、混合型调整图层、
+  图层效果经 8 位抖动副本再回浮点、**run8**（low/+1/+2/+4 探针的最小二
+  乘直线拟合；混通道算子 10 次探针）、**ditherQuantize**（三角 hash 噪
+  声，恰在 8 位档位上的值保持原样）、**曝光在线性光中精确**、camera-raw
+  以浮点坐标查 LUT 且阴影作为独立的自适应浮点阶段，以及 HDR
+  normalize → op → restore（>1 的比例穿过 0..1 受限核）。
+- **容器与 TS 一样手写（零图像库依赖）：** `png16.rs`（16 位 PNG、自适
+  应滤波、zlib IDAT）、`exr.rs`（读 NONE/RLE/ZIPS/ZIP half+float；写
+  ZIPS half）、`hdr.rs`（RGBE RLE 双向）、`halffloat.rs`（就近偶数舍
+  入）。
+- **接线：** deep 资产装载（16 位 PNG 头嗅探 / .exr / .hdr → sRGB 编码
+  浮点，alpha 一并编码，与 TS 装载一致）、8 位视图走实测的 Skia 往返
+  （putImageData 写入时预乘、PNG 编码时反预乘——sk_p → sk_uenc，实测
+  0 字节偏差证实）、watch / CMYK / PDF / JPG 全部共用抖动路径、
+  **probe --deep** 与 MCP `compo_probe deep:true` 读浮点合成、GIF 在双
+  引擎上都对 deep 文档大声拒绝。
+- **移植顺带记录的两条格式怪癖：** 分组蒙版仅限 v3、实时蒙版仅限 v4，
+  所以合法的 deep 文档带不了它们——走查仍实现了两者（代码对齐），只是
+  双引擎都无法用合法文档驱动到。
+
+**配得上「战报」的坑：**
+- camera-raw 夹具二分抓到一个 /255：浮点统计助手把 0..255 的样本直接喂
+  进分段 sRGB 解码器——统计偏差几个数量级、自适应阶段全错、整幅漂移。
+  「只有阴影」的文档全对而「只有 LUT」的文档漂移，一轮定位。
+- EXR 写出器的组装最初把 chunk 偏移表 push 到了载荷之后（需要游标写入
+  的地方用了追加式 writer）；现在偏移表先占位、原地回填。
+- bevel `hglO`/`sdwO` 经 psd 门复跑暴露了一处潜伏的导入分歧：原生读取
+  把可选不透明度默认成 1.0 且总是输出；现改为「有才输出」，与 TS 一致
+  （psd 门恢复 PASS）。
+
+**门:** 新增 `scripts/rust-deep-parity.mjs` **10/10**——HDR 字节一致
+（纯 RLE），PNG-16 与 EXR **解码后逐位一致**（zlib 流按设计不同：node
+与 flate2 是两个实现；像素不差），8 位抖动视图逐像素一致，probe --deep
+精确相等——夹具覆盖：裸 16 位资产、HDR >1 带曝光与 levels run8、以及
+大杂烩文档（Catmull-Rom 变换、color 混合 + 剪贴、旋转 + 链接蒙版、
+非链接 placement + 投影、带蒙版 camera-raw、hard-light 混合曲线）。
+全套复绿：parity/ops/gif/lens/psd/export 6/6/cmyk 4/4/watch 5/5/mcp
+PASS，npm test + typecheck 绿，manual 98/98，语料 **206/258** 不变。
+
+R1–R5 关、R6 关、**R6.5 关——Rust 重构至此完成。** R7（神谕攻坚 52→0
+与语料程序）仍在，按 owner 优先级排队。

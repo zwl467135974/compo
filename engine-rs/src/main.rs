@@ -8,6 +8,7 @@
 // them loudly rather than silently mis-rendering.
 use png::ColorType;
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -244,6 +245,11 @@ mod pdf;
 mod tiff;
 mod jpegcmk;
 mod watch;
+mod deep;
+mod halffloat;
+mod png16;
+mod exr;
+mod hdr;
 use apply::apply_command;
 
 fn main() {
@@ -308,6 +314,14 @@ fn main() {
             }
         }
         let subject = rest.iter().any(|a| a == "--subject");
+        // --deep: the float composite — straight color 0..1, HDR > 1
+        if rest.iter().any(|a| a == "--deep") {
+            let m = manifest_of(&dir);
+            let (w, h, plane) = compose_deep_project(&m, &dir);
+            let out = probe::probe_deep_json(w, h, &plane, &points, &regions);
+            println!("{}", serde_json::to_string_pretty(&out).unwrap());
+            return;
+        }
         let (w, h, px) = render_project(&dir);
         let as_cmyk_probe = args.iter().any(|a| a == "--cmyk");
         let out = probe::probe_json(w as usize, h as usize, &px, &points, &regions, subject, if as_cmyk_probe { psd::cmyk::profile() } else { None });
@@ -627,11 +641,26 @@ fn main() {
             fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
             println!("{} ({} bytes)", out.display(), bytes.len());
         }
-        "exr" | "hdr" => {
-            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is its own gated increment (R6.5, see docs/ROADMAP.md) — the frozen TS reference still serves it (node src/cli.ts render --exr)");
+        _ if as_exr => {
+            let m = manifest_of(&dir);
+            let (w, h, plane) = compose_deep_project(&m, &dir);
+            let bytes = exr::write_exr(&deep::plane_to_linear_float(&plane), w as u32, h as u32);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
+        }
+        _ if as_hdr => {
+            let m = manifest_of(&dir);
+            let (w, h, plane) = compose_deep_project(&m, &dir);
+            let bytes = hdr::write_hdr(&deep::plane_to_linear_float(&plane), w as u32, h as u32);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
         }
         "png" if deep16 => {
-            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is its own gated increment (R6.5, see docs/ROADMAP.md) — the frozen TS reference still serves it (node src/cli.ts render --depth 16)");
+            let m = manifest_of(&dir);
+            let (w, h, plane) = compose_deep_project(&m, &dir);
+            let bytes = png16::encode_png16(&deep::plane_to_uint16(&plane), w as u32, h as u32);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
         }
         _ => {
             let (w, h, px) = render_project(&dir);
@@ -802,6 +831,12 @@ fn render_project_gif(dir: &Path) -> Vec<u8> {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
     let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    {
+        let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        if project_is_deep(&m, dir) {
+            fail("GIF 导出暂不支持深色文档（请先转为 8 位）");
+        }
+    }
     let layers = v.get("layers").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let ti = layers.iter().rposition(|l| {
         l.get("animation").map(|a| !a.is_null()).unwrap_or(false)
@@ -852,6 +887,134 @@ fn separate_cmyk_inks(px: &[u8], w: usize, h: usize, profile_name: Option<String
     (inks, "RSWOP".to_string())
 }
 
+// ── deep (R6.5) — the float compositor's project surface (render.ts) ──────────
+
+/// The document's referenced image files (image layers, enabled masks,
+/// pattern overlays) in first-seen order.
+fn wanted_files(m: &Manifest) -> Vec<String> {
+    let mut wanted: Vec<String> = Vec::new();
+    {
+        let mut push = |file: &str, wanted: &mut Vec<String>| {
+            if !wanted.iter().any(|f| f == file) {
+                wanted.push(file.to_string());
+            }
+        };
+        for l in &m.layers {
+            if l.kind == "image" {
+                if let Some(f) = &l.image_file {
+                    push(f, &mut wanted);
+                }
+            }
+            if let Some(mk) = &l.mask {
+                if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
+                    if let Some(f) = mk.get("file").and_then(|v| v.as_str()) {
+                        push(f, &mut wanted);
+                    }
+                }
+            }
+            if let Some(pf) = l
+                .effects
+                .as_ref()
+                .and_then(|e| e.get("patternOverlay"))
+                .and_then(|p| p.get("patternFile"))
+                .and_then(|v| v.as_str())
+            {
+                push(pf, &mut wanted);
+            }
+        }
+    }
+    wanted
+}
+
+fn manifest_of(dir: &Path) -> Manifest {
+    let mpath = dir.join("manifest.json");
+    let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+    serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")))
+}
+
+/// Does this document carry deep pixels (16-bit PNG / EXR / HDR layer
+/// images)? The walk lives in deep.rs — this only routes the render.
+fn project_is_deep(m: &Manifest, dir: &Path) -> bool {
+    for file in wanted_files(m) {
+        let lower = file.to_lowercase();
+        if lower.ends_with(".exr") || lower.ends_with(".hdr") {
+            return true;
+        }
+        let Ok(bytes) = fs::read(safe_join(dir, &file)) else { continue };
+        if let Some(info) = png16::png_info(&bytes) {
+            if info.bit_depth == 16 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// PNG-16 / EXR / HDR bytes → deep asset (straight sRGB float). EXR/HDR
+/// arrive LINEAR — every channel rides srgbEncoded, alpha included (the TS
+/// staging maps the whole buffer).
+fn deep_asset_from_bytes(bytes: &[u8], file: &str) -> Option<deep::DeepAsset> {
+    if let Some(info) = png16::png_info(bytes) {
+        if info.bit_depth == 16 {
+            let r = png16::decode_png16(bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+            let rgba = r.rgba16.iter().map(|&v| v as f32 / 65535.0).collect();
+            return Some(deep::DeepAsset { w: r.width as usize, h: r.height as usize, rgba });
+        }
+    }
+    let lower = file.to_lowercase();
+    if lower.ends_with(".exr") {
+        let r = exr::read_exr(bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let rgba = r.rgba.iter().map(|&v| deep::srgb_encoded(v as f64) as f32).collect();
+        return Some(deep::DeepAsset { w: r.width as usize, h: r.height as usize, rgba });
+    }
+    if lower.ends_with(".hdr") {
+        let r = hdr::read_hdr(bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let rgba = r.rgba.iter().map(|&v| deep::srgb_encoded(v as f64) as f32).collect();
+        return Some(deep::DeepAsset { w: r.width as usize, h: r.height as usize, rgba });
+    }
+    None
+}
+
+/// preloadAssetsDeep: 8-bit drawables + the deep planes + the promoted
+/// float copies of the 8-bit ones (the promoteDrawable cache, eager).
+fn preload_deep(
+    m: &Manifest,
+    dir: &Path,
+) -> (
+    HashMap<String, Rgba>,
+    HashMap<String, deep::DeepAsset>,
+    HashMap<String, deep::DeepAsset>,
+) {
+    let mut assets: HashMap<String, Rgba> = HashMap::new();
+    let mut deep_assets: HashMap<String, deep::DeepAsset> = HashMap::new();
+    let mut promoted: HashMap<String, deep::DeepAsset> = HashMap::new();
+    for file in wanted_files(m) {
+        if deep_assets.contains_key(&file) || assets.contains_key(&file) {
+            continue;
+        }
+        let bytes = fs::read(safe_join(dir, &file)).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        if let Some(a) = deep_asset_from_bytes(&bytes, &file) {
+            deep_assets.insert(file, a);
+            continue;
+        }
+        let img = decode_image(&bytes, &file);
+        promoted.insert(
+            file.clone(),
+            deep::DeepAsset { w: img.w as usize, h: img.h as usize, rgba: deep::promote_rgba(&img.px) },
+        );
+        assets.insert(file, img);
+    }
+    (assets, deep_assets, promoted)
+}
+
+/// renderProjectDeep: the full-precision float composite (premultiplied,
+/// sRGB-encoded, HDR > 1) — probe's deep readout and deep export read here.
+pub(crate) fn compose_deep_project(m: &Manifest, dir: &Path) -> (usize, usize, Vec<f32>) {
+    let (assets, deep_assets, promoted) = preload_deep(m, dir);
+    let plane = deep::compose_deep(m, &assets, &deep_assets, &promoted, dir);
+    (m.canvas.width as usize, m.canvas.height as usize, plane)
+}
+
 fn render_project(dir: &Path) -> (u32, u32, Vec<u8>) {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
@@ -865,6 +1028,25 @@ pub fn render_project_manifest_pub(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u
 
 fn render_project_manifest(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
     let (w, h) = (m.canvas.width, m.canvas.height);
+
+    // Deep documents (16-bit PNG / EXR / HDR layers) composite in float
+    // (deepcompose.ts) and land on the 8-bit view through the dithered
+    // quantizer — the canvas path below is never touched by them.
+    if project_is_deep(m, dir) {
+        let (dw, dh, plane) = compose_deep_project(m, dir);
+        let dithered = deep::dither_quantize(&plane, dw, dh);
+        // putImageData → canvas → PNG encode: Skia premultiplies on write,
+        // unpremultiplies (U_enc) on encode
+        let mut out_px = vec![0u8; dithered.len()];
+        for (o, d) in out_px.chunks_exact_mut(4).zip(dithered.chunks_exact(4)) {
+            let a = d[3];
+            o[3] = a;
+            o[0] = sk_uenc(a, sk_p(d[0], a));
+            o[1] = sk_uenc(a, sk_p(d[1], a));
+            o[2] = sk_uenc(a, sk_p(d[2], a));
+        }
+        return (dw as u32, dh as u32, out_px);
+    }
 
     // The tree walk (compose.ts renderSubtree + flattenWithDeps): groups,
     // clipping, live masks and fill opacity, bottom-up. The accumulator IS

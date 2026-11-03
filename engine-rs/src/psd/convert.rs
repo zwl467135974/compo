@@ -865,10 +865,14 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
                 "soften": clamp(b.soften.unwrap_or(0.0), 0.0, 100.0),
                 "highlightColor": rgb(&b.highlight_color),
                 "shadowColor": rgb(&b.shadow_color),
-                "opacity": b.highlight_opacity.max(b.shadow_opacity),
-                "highlightOpacity": b.highlight_opacity,
-                "shadowOpacity": b.shadow_opacity,
+                "opacity": b.highlight_opacity.unwrap_or(1.0).max(b.shadow_opacity.unwrap_or(1.0)),
             });
+            if let Some(ho) = b.highlight_opacity {
+                v["highlightOpacity"] = json!(ho);
+            }
+            if let Some(so) = b.shadow_opacity {
+                v["shadowOpacity"] = json!(so);
+            }
             if b.use_shape {
                 if let Some(c) = curve {
                     v["contour"] = c;

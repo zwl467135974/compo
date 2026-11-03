@@ -1,0 +1,160 @@
+/**
+ * deep-fixtures — builds the R6.5 parity fixtures (temp dir, one project
+ * per deep feature). Run: node_modules/.bin/tsx scripts/deep-fixtures.ts <dir>
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { encodePng16 } from '../src/png16.js';
+import { createCanvas } from '@napi-rs/canvas';
+import { writeExr } from '../src/exr.js';
+import { writeHdr } from '../src/hdr.js';
+
+const root = process.argv[2];
+if (!root) throw new Error('usage: tsx scripts/deep-fixtures.ts <dir>');
+
+function png8(w: number, h: number, fill: (x: number, y: number) => [number, number, number, number]): Buffer {
+  const cv = createCanvas(w, h);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(w, h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a] = fill(x, y);
+      const i = (y * w + x) * 4;
+      id.data[i] = r; id.data[i + 1] = g; id.data[i + 2] = b; id.data[i + 3] = a;
+    }
+  }
+  ctx.putImageData(id as never, 0, 0);
+  return cv.toBuffer('image/png');
+}
+
+function project(name: string, canvas: { width: number; height: number }, layers: object[]): string {
+  const dir = join(root, name);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 5, canvas, layers,
+  }) + '\n');
+  return dir;
+}
+
+/* A — png16-basic: a 16-bit gradient with partial alpha and exact 8-bit
+ * levels (the dither must leave on-level tones exactly as they are). */
+const WA = 48, HA = 36;
+{
+  const rgba16 = new Uint16Array(WA * HA * 4);
+  for (let y = 0; y < HA; y++) {
+    for (let x = 0; x < WA; x++) {
+      const i = (y * WA + x) * 4;
+      rgba16[i] = Math.round((x / (WA - 1)) * 65535);
+      rgba16[i + 1] = Math.round((y / (HA - 1)) * 65535);
+      rgba16[i + 2] = Math.round(((x + y) / (WA + HA - 2)) * 65535);
+      // alpha: bottom half partial, a few rows exactly on 8-bit levels
+      rgba16[i + 3] = y < HA / 2 ? 65535 : Math.round(((y - HA / 2) / (HA / 2)) * 65535 * 0.7);
+    }
+  }
+  const dir = project('png16-basic', { width: WA, height: HA }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/grad16.png', opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'grad16.png'), Buffer.from(await encodePng16(rgba16, WA, HA)));
+}
+
+/* B — exr-hdr: linear half floats above white, an exposure adjustment
+ * (exact in linear light) and a levels adjustment (run8 + normalize). */
+{
+  const W = 24, H = 24;
+  const rgba = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = (x + y) / (W + H - 2);
+      rgba[i] = 0.05 + 3.5 * t; // HDR > 1 in the lower-right
+      rgba[i + 1] = 0.02 + 1.2 * t;
+      rgba[i + 2] = 0.1 + 0.5 * (1 - t);
+      rgba[i + 3] = 1;
+    }
+  }
+  const dir = project('exr-hdr', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/sun.exr', opacity: 1 },
+    { id: 'exp', kind: 'adjustment', name: 'exp', adjustment: { type: 'exposure', exposure: 0.8 }, opacity: 1 },
+    { id: 'lvl', kind: 'adjustment', name: 'lvl', adjustment: { type: 'levels', inBlack: 0, inWhite: 240, gamma: 1, outBlack: 0, outWhite: 255 }, opacity: 0.85 },
+  ]);
+  writeFileSync(join(dir, 'images', 'sun.exr'), Buffer.from(await writeExr(rgba, W, H)));
+}
+
+/* C — hdr-container: RGBE round trip. */
+{
+  const W = 20, H = 14;
+  const rgba = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      rgba[i] = 0.01 * (x + 1);
+      rgba[i + 1] = 2.0 * ((y + 1) / H);
+      rgba[i + 2] = 0.3;
+      rgba[i + 3] = 1;
+    }
+  }
+  const dir = project('hdr-container', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/room.hdr', opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'room.hdr'), Buffer.from(writeHdr(rgba, W, H)));
+}
+
+/* D — kitchen sink (v5): 16-bit base through a transform (Catmull-Rom),
+ * an 8-bit overlay on the color blend with partial opacity clipped to the
+ * base, a rotated layer with a linked mask, an unlinked-placement mask
+ * with a drop shadow, a camera-raw layer (float LUT + shadows) with a
+ * linked mask and a curves layer blended hard-light (run8 on a snapshot).
+ * (Group masks are v3-only and live masks v4-only per the loader — the
+ * deep walk still implements them, but no valid deep document can carry
+ * one, on either engine.) */
+{
+  const W = 64, H = 48;
+  // 16-bit base photo-ish
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      rgba16[i] = Math.round(((x * 7) % 256) / 255 * 65535);
+      rgba16[i + 1] = Math.round(((y * 11) % 256) / 255 * 65535);
+      rgba16[i + 2] = Math.round((((x + y) * 5) % 256) / 255 * 65535);
+      rgba16[i + 3] = 65535;
+    }
+  }
+  // 8-bit overlay (promoted path) with alpha
+  const over = png8(W, H, (x, y) => [220 - y, 30 + x * 2, 90, x < W / 2 ? 255 : 160]);
+  // luma mask (linked)
+  const mask = png8(W, H, (x) => {
+    const v = Math.round(255 * (x / (W - 1)));
+    return [v, v, v, 255];
+  });
+  // placement mask (unlinked)
+  const gmask = png8(32, 24, (_x, y) => {
+    const v = Math.round(255 * (y / 23));
+    return [v, v, v, 255];
+  });
+  const dir = project('kitchen', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/base16.png', opacity: 1, transform: { x: 4, y: 3, width: 56, height: 42 } },
+    {
+      id: 'ov', kind: 'image', name: 'ov', imageFile: 'images/over8.png',
+      opacity: 0.7, blendMode: 'color', clipTo: 'bg',
+    },
+    {
+      id: 'fx', kind: 'image', name: 'fx', imageFile: 'images/over8.png',
+      opacity: 1, transform: { x: 8, y: 6, width: 40, height: 30 },
+      mask: { enabled: true, file: 'images/gmask.png', maskLinked: false, maskPlacement: { x: 0, y: 0, width: 48, height: 36 } },
+      effects: { dropShadow: { enabled: true, x: 3, y: 3, blur: 4, color: [0, 0, 0], opacity: 0.6 } },
+    },
+    {
+      id: 'rot', kind: 'image', name: 'rot', imageFile: 'images/base16.png',
+      opacity: 0.9, blendMode: 'multiply', transform: { x: 10, y: 8, width: 44, height: 33, rotation: 7 },
+      mask: { enabled: true, file: 'images/mask.png', maskLinked: true },
+    },
+    { id: 'cam', kind: 'adjustment', name: 'cam', adjustment: { type: 'camera-raw', exposure: 0.25, contrast: 15, shadows: 0.4 }, opacity: 0.8, mask: { enabled: true, file: 'images/mask.png', maskLinked: true } },
+    { id: 'adj', kind: 'adjustment', name: 'adj', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 128, y: 118 }, { x: 255, y: 255 }] }, opacity: 0.6, blendMode: 'hard-light' },
+  ]);
+  writeFileSync(join(dir, 'images', 'base16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+  writeFileSync(join(dir, 'images', 'over8.png'), over);
+  writeFileSync(join(dir, 'images', 'mask.png'), mask);
+  writeFileSync(join(dir, 'images', 'gmask.png'), gmask);
+}
+console.log('fixtures built at', root);

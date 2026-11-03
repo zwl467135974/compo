@@ -49,7 +49,7 @@ Phases (each gated; gates are exit criteria, not aspirations):
   exactly** on the same gate — zero per-category mismatches across all
   100+ rows (the TS number is the honest re-measure after the Lab oracle
   scale fix retired 16 vacuous black-vs-black passes).
-- **R6 — cutover (CLOSED 2026-11-03; deep staged as R6.5)**: the
+- **R6 — cutover (CLOSED 2026-11-03; deep landed the same day as R6.5, see below)**: the
   CLI/installer switch to the native binary (no node, no JS runtime);
   the editor keeps its DOM UI and prefers the native engine
   (native_matte sidecar for inference, wasm only as the fallback).
@@ -3012,13 +3012,77 @@ deliberately staged increment.
 (composeDeep's 24 float blend modes, the run8 probe-reconstruction
 harness, the dither hash, PNG-16/EXR/HDR containers) is a full
 subsystem whose exactness deserves its own battle, not a tail-end
-rush — it is staged as **R6.5**, the next increment, with the TS
-reference serving deep documents until it lands. The native CLI keeps
-refusing `--depth 16 / --exr / --hdr` LOUDLY (mis-rendering silently
-would poison the gates); the editor and the Tauri shell serve deep
-documents in the meantime. R7 (the oracle chase, 52→0, and the corpus
+rush — it is staged as **R6.5**, the next increment. (Landed the same
+day — the R6.5 report below closes it; the refusal paragraph that
+followed was superseded before it shipped.) R7 (the oracle chase, 52→0, and the corpus
 program) stays queued behind it by owner priority.
 
 **Gates green:** export round-trip 6/6 · cmyk 4/4 byte-exact · watch
 5/5 · psd fixtures 12/12 · render/ops 0 delta · gif byte-identical ·
 lens PASS · mcp 10/10 · npm test + typecheck green · manual 98/98.
+
+## 2026-11-03 R6.5 — the deep float compositor native — battle report
+
+The staged increment landed in one round: **deep documents now render
+natively, bit-exact against the TS reference**. The deep subsystem was
+surveyed at R6 close (deepcompose 643 + deepcore 302 + exr 329 + png16
+307 + hdr 193 lines) and is now fully ported:
+
+- **deep.rs** (deepcore.ts + deepcompose.ts verbatim): the float walk
+  over premultiplied-sRGB f32 planes — the **24 W3C blend modes**
+  (separable + non-separable setLum/setSat/clipColor, JS stable-sort
+  tie order preserved), Catmull-Rom transforms in straight-alpha
+  float, clip chains / live masks / raster masks (linked via the
+  layer transform, unlinked via placement), masked groups isolated on
+  a scratch, blended adjustments, layer effects through the dithered
+  8-bit copy and back to float, **run8** (the LSQ line fit over the
+  low/+1/+2/+4 probes; mixing ops at 10 runs), **ditherQuantize**
+  (triangular hash noise, on-level tones exact), **exposure exact in
+  linear light**, camera-raw evaluated at float LUT coordinates with
+  the shadows pass as its own adaptive float stage, and HDR
+  normalize → op → restore so >1 ratios survive 0..1-bound kernels.
+- **Containers, hand-rolled like the TS (zero image-library deps):**
+  `png16.rs` (16-bit PNG, adaptive filters, zlib IDAT), `exr.rs`
+  (read NONE/RLE/ZIPS/ZIP half+float; write ZIPS half), `hdr.rs`
+  (RGBE RLE both ways), `halffloat.rs` (round-to-nearest-even).
+- **Wiring:** deep asset staging (16-bit-PNG sniff / .exr / .hdr →
+  sRGB-encoded float, alpha included, mirroring the TS staging), the
+  8-bit view lands through the measured Skia roundtrip (putImageData
+  premultiplies on write, the PNG encode unpremultiplies — sk_p →
+  sk_uenc, confirmed empirically at 0 bytes delta), watch / CMYK /
+  PDF / JPG all ride the same dithered path, **probe --deep** and the
+  MCP `compo_probe deep:true` read the float composite, and GIF
+  refuses deep documents loudly on both engines.
+- **Two loader quirks documented by the port:** group masks are
+  v3-only and live masks v4-only in the format loader, so no valid
+  deep document can carry one — the walk implements both anyway (code
+  parity), untestable through valid documents by either engine.
+
+**The traps worth the name:**
+- The camera-raw fixture bisection caught a /255: the float stats
+  helper fed 0..255 samples into the piecewise sRGB decoder raw —
+  stats off by orders of magnitude, wrong adaptive stages, whole-plane
+  drift. The shadows-only document matched while the LUT-only document
+  diverged, which isolated it in one round.
+- The EXR writer's assembly initially pushed the chunk-offset table
+  after the payload (a push-based writer where a cursor was needed);
+  the offset table is now patched in place, placeholder-first.
+- Bevel `hglO`/`sdwO` surfaced a latent importer divergence the psd
+  gate caught on the re-run: the native reader defaulted the optional
+  opacities to 1.0 and always emitted them; now only-if-carried, like
+  the TS (psd gate back to PASS).
+
+**Gates:** new `scripts/rust-deep-parity.mjs` **10/10** — HDR
+byte-identical (pure RLE), PNG-16 and EXR **decoded-bit identical**
+(zlib streams differ by design between node and flate2; the pixels do
+not), 8-bit dither views pixel-identical, probe --deep exact — over
+fixtures covering the raw 16-bit asset, HDR >1 with exposure and a
+levels run8, and the kitchen sink (Catmull-Rom transform, color blend
++ clip, rotation + linked mask, unlinked placement + drop shadow,
+masked camera-raw, blended curves). Full suite re-green: parity/ops/
+gif/lens/psd/export 6/6/cmyk 4/4/watch 5/5/mcp PASS, npm test +
+typecheck green, manual 98/98, corpus **206/258** unchanged.
+
+R1–R5 closed, R6 closed, **R6.5 closed — the Rust rewrite is
+complete.** R7 (the PSD-oracle chase 52→0 and the corpus program)
+remains, queued by owner priority.

@@ -1,0 +1,1207 @@
+//! deep — the float compositor (src/deepcore.ts + src/deepcompose.ts
+//! verbatim): the layer walk for documents carrying deep pixels (16-bit
+//! PNG / EXR layers). The 8-bit canvas path (tree.rs) is untouched; deep
+//! documents never touch it — every plane here is RGBA Float32,
+//! PREMULTIPLIED, sRGB-encoded, nominal 0..1 with HDR highlights above 1.
+//!
+//! Semantics mirror renderSubtree: groups are pass-through (a masked group
+//! isolates onto a scratch first), clipping chains contribute coverage,
+//! live masks gate alpha, adjustment layers remap color with opacity ×
+//! mask luma strength. Differences by design (ports of Compositor's deep
+//! model): adjustments over deep data run through the probe trick (run8)
+//! at ~16-bit precision; exposure is exact in linear light and HDR planes
+//! run normalize → op → restore; layer effects render on the dithered
+//! 8-bit copy and come back as float; transforms resample with
+//! Catmull-Rom bicubic in straight-alpha float.
+
+use crate::{adjustments, affine_surface, crt, pblur, resample_high, sk_p, sk_u, Layer, Rgba};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// A layer's source pixels: straight alpha, sRGB-encoded float (HDR >1).
+pub struct DeepAsset {
+    pub w: usize,
+    pub h: usize,
+    pub rgba: Vec<f32>,
+}
+
+/// JS Math.round: half toward +∞ (f64::round goes half away from zero).
+#[inline]
+fn jsr(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// Math.imul: wrapping u32 multiply.
+#[inline]
+fn imul(a: u32, b: u32) -> u32 {
+    a.wrapping_mul(b)
+}
+
+/* ---------- deepcore ---------- */
+
+/// Deterministic pixel/channel hash, 0..1 (deep_noise in DeepPixels.c).
+fn hash_noise(x: usize, y: usize, channel: usize) -> f64 {
+    let mut h = imul(x as u32, 0x9e37_79b1) ^ imul(y as u32, 0x85eb_ca77) ^ imul(channel as u32 + 1, 0xc2b2_ae3d);
+    h ^= h >> 15;
+    h = imul(h, 0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = imul(h, 0x297a_2d39);
+    h ^= h >> 15;
+    (h >> 8) as f64 / 16777216.0
+}
+
+/// Deep plane (premultiplied, sRGB-encoded) → straight-alpha 8-bit bytes.
+/// Triangular noise (sum of two uniforms − 1, centered on the half step)
+/// breaks the steps a deep band would quantize onto; the same input always
+/// dithers identically on every target.
+pub fn dither_quantize(plane: &[f32], width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0u8; width * height * 4];
+    for y in 0..height {
+        for x in 0..width {
+            let p = (y * width + x) * 4;
+            let alpha = jsr(plane[p + 3] as f64 * 255.0).min(255.0) as u8;
+            out[p + 3] = alpha;
+            if alpha == 0 {
+                continue;
+            }
+            let alpha_f = alpha as f64;
+            for c in 0..3 {
+                let premult = plane[p + c] as f64 * 255.0;
+                // a tone already on an 8-bit level (8-bit content promoted
+                // into a deep document) is left exactly as it is — noise can
+                // never move it (the reference caps its noise under half a
+                // level for the same guarantee)
+                let exact = jsr(premult);
+                let mut rounded;
+                if (premult - exact).abs() <= 1.0 / 1024.0 {
+                    rounded = exact;
+                } else {
+                    let value = premult + hash_noise(x, y, c) + hash_noise(x, y, c + 3) - 1.0;
+                    rounded = jsr(value);
+                }
+                if rounded < 0.0 {
+                    rounded = 0.0;
+                }
+                if rounded > alpha_f {
+                    rounded = alpha_f;
+                }
+                // back to straight color, clamped like a PNG would
+                out[p + c] = jsr(rounded * 255.0 / alpha_f).min(255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// A channel's probe base: one step below its dither-rounded 8-bit value
+/// (so probes sit 0..2 steps above it), in the STRAIGHT 0..255 domain.
+fn probe_low(straight8: f64, x: usize, y: usize, channel: usize) -> i32 {
+    let low = (straight8 + hash_noise(x, y, channel)).floor() as i32 - 1;
+    low.clamp(0, 255)
+}
+
+/// How an input channel moves an output one — the LSQ line through the
+/// low/+1/+2/+4 probe results, evaluated `past` steps above low; bends (any
+/// run >1 off the line) fall back to piecewise interpolation between the
+/// steps the value lies between. Port of deep_change; `offset` reports where
+/// low's own result lies against its run.
+struct Change {
+    change: f64,
+    offset: f64,
+    fitted: bool,
+}
+
+fn deep_change(l: f64, s1: f64, s2: f64, s4: f64, past: f64, room: f64) -> Change {
+    if room <= 0.0 {
+        return Change { change: 0.0, offset: 0.0, fitted: false };
+    }
+    let steps = Change {
+        change: if room == 1.0 || past < 1.0 {
+            (s1 - l) * past.min(1.0)
+        } else {
+            s1 - l + (s2 - s1) * (past - 1.0)
+        },
+        offset: 0.0,
+        fitted: false,
+    };
+    // too near the top for the far probes to exist
+    if room < 4.0 {
+        return steps;
+    }
+    // least squares through (0,l),(1,s1),(2,s2),(4,s4): mean 1.75, spread 8.75
+    let mean = (l + s1 + s2 + s4) / 4.0;
+    let slope = (-1.75 * l - 0.75 * s1 + 0.25 * s2 + 2.25 * s4) / 8.75;
+    let start = mean - slope * 1.75;
+    let off = (l - start)
+        .abs()
+        .max((s1 - start - slope).abs())
+        .max((s2 - start - 2.0 * slope).abs())
+        .max((s4 - start - 4.0 * slope).abs());
+    if off > 1.0 {
+        return steps;
+    }
+    Change { change: slope * past, offset: start - l, fitted: true }
+}
+
+/// Adjustments whose output channels mix input channels — they probe each
+/// input channel separately (10 runs instead of 4).
+const MIXING: [&str; 9] = [
+    "black-white",
+    "gradient-map",
+    "color-balance",
+    "hue-saturation",
+    "calibration",
+    "defringe",
+    "tonal-contrast",
+    "dither",
+    "scanlines",
+];
+
+/// Builds one straight-alpha 8-bit probe image: every channel at
+/// low(+step for `channel`, or all when −1).
+fn build_probe(plane: &[f32], lows: &[i32], step: i32, channel: i32) -> Vec<u8> {
+    let mut probe = vec![0u8; plane.len()];
+    for (p, chunk) in probe.chunks_exact_mut(4).enumerate() {
+        for c in 0..3 {
+            let mut v = lows[p * 3 + c] + if channel < 0 || channel == c as i32 { step } else { 0 };
+            if v > 255 {
+                v = 255;
+            }
+            chunk[c] = v as u8;
+        }
+        chunk[3] = jsr(plane[p * 4 + 3] as f64 * 255.0).min(255.0) as u8;
+    }
+    probe
+}
+
+/// Runs an 8-bit adjustment over a deep plane in place. Non-mixing ops: four
+/// probes (all channels stepped together); mixing ops: a base probe plus
+/// three stepped runs per input channel, contributions summed.
+fn run8(plane: &mut [f32], width: usize, height: usize, adj: &serde_json::Value) {
+    let n = width * height;
+    // probe domain is STRAIGHT color (how adjustments.ts treats ImageData) —
+    // unpremultiply first, re-premultiply when writing back
+    let mut straight = vec![0f32; n * 3];
+    let mut lows = vec![0i32; n * 3];
+    for i in 0..n {
+        let p = i * 4;
+        let x = i % width;
+        let y = i / width;
+        let alpha = plane[p + 3] as f64;
+        for c in 0..3 {
+            let s8 = if alpha > 0.0 { (plane[p + c] as f64 / alpha) * 255.0 } else { 0.0 };
+            straight[i * 3 + c] = s8 as f32;
+            lows[i * 3 + c] = probe_low(s8, x, y, c);
+        }
+    }
+    let run_op = |probe: &[u8]| -> Vec<u8> {
+        let mut copy = probe.to_vec();
+        adjustments::apply_adjustment(&mut copy, adj, 1.0, width, height, false, false);
+        copy
+    };
+    let mixing = MIXING.contains(&adj.get("type").and_then(|v| v.as_str()).unwrap_or(""));
+    let base = run_op(&build_probe(plane, &lows, 0, -1));
+    let mut near: Vec<Vec<u8>> = Vec::new();
+    let mut mid: Vec<Vec<u8>> = Vec::new();
+    let mut far: Vec<Vec<u8>> = Vec::new();
+    if mixing {
+        for k in 0..3 {
+            near.push(run_op(&build_probe(plane, &lows, 1, k)));
+            mid.push(run_op(&build_probe(plane, &lows, 2, k)));
+            far.push(run_op(&build_probe(plane, &lows, 4, k)));
+        }
+    } else {
+        near.push(run_op(&build_probe(plane, &lows, 1, -1)));
+        mid.push(run_op(&build_probe(plane, &lows, 2, -1)));
+        far.push(run_op(&build_probe(plane, &lows, 4, -1)));
+    }
+    for i in 0..n {
+        let p = i * 4;
+        let x = i % width;
+        let y = i / width;
+        for c in 0..3 {
+            let l = base[p + c] as f64;
+            let mut value = l;
+            let mut offset = 0.0;
+            let mut fits = 0.0;
+            let (first_k, last_k) = if mixing { (0usize, 3usize) } else { (c, c + 1) };
+            for k in first_k..last_k {
+                let r = if mixing { k } else { 0 };
+                let past = (straight[i * 3 + k] as f64 - lows[i * 3 + k] as f64).clamp(0.0, 2.0);
+                let room = (255 - lows[i * 3 + k]) as f64;
+                let change = deep_change(
+                    l,
+                    near[r][p + c] as f64,
+                    mid[r][p + c] as f64,
+                    far[r][p + c] as f64,
+                    past,
+                    room,
+                );
+                value += change.change;
+                if change.fitted {
+                    offset += change.offset;
+                    fits += 1.0;
+                }
+            }
+            if fits > 0.0 {
+                value += offset / fits;
+            }
+            plane[p + c] = (value / 255.0).clamp(0.0, 1.0) as f32 * plane[p + 3];
+        }
+    }
+}
+
+/* ---- extended sRGB (sign-mirrored, unclamped past white) ---- */
+
+pub fn srgb_linear(encoded: f64) -> f64 {
+    let magnitude = encoded.abs();
+    let linear = if magnitude <= 0.04045 {
+        magnitude / 12.92
+    } else {
+        ((magnitude + 0.055) / 1.055).powf(2.4)
+    };
+    if encoded < 0.0 {
+        -linear
+    } else {
+        linear
+    }
+}
+
+pub fn srgb_encoded(linear: f64) -> f64 {
+    let magnitude = linear.abs();
+    let encoded = if magnitude <= 0.0031308 {
+        magnitude * 12.92
+    } else {
+        1.055 * magnitude.powf(1.0 / 2.4) - 0.055
+    };
+    if linear < 0.0 {
+        -encoded
+    } else {
+        encoded
+    }
+}
+
+/// Exposure on a deep plane, exact through linear light (deep_hdr_exposure):
+/// linear·2^stops, re-encoded — highlights above white scale in proportion
+/// and are never clipped to it.
+fn apply_exposure_deep(plane: &mut [f32], stops: f64) {
+    let k = 2.0f64.powf(stops);
+    for p in plane.chunks_exact_mut(4) {
+        let alpha = p[3] as f64;
+        if !(alpha > 0.0) {
+            continue;
+        }
+        for c in 0..3 {
+            let linear = srgb_linear(p[c] as f64 / alpha).max(0.0) * k;
+            p[c] = (srgb_encoded(linear) * alpha) as f32;
+        }
+    }
+}
+
+/// Per-pixel scale = brightest channel (≥1) of the unpremultiplied color.
+/// `scales` is returned for restore(); normalize writes colors ≤ 1 so 0..1
+/// bound kernels (the probe trick) can run, then restore multiplies back —
+/// a Levels pulling white down pulls HDR highlights down in proportion.
+fn hdr_normalize(plane: &mut [f32], w: usize, h: usize) -> Vec<f32> {
+    let mut scales = vec![0f32; w * h];
+    for (i, s) in scales.iter_mut().enumerate() {
+        let p = i * 4;
+        let alpha = plane[p + 3].clamp(0.0, 1.0) as f64;
+        let mut brightest = 0.0f64;
+        for c in 0..3 {
+            let v = if alpha > 0.0 { (plane[p + c] as f64).max(0.0) / alpha } else { 0.0 };
+            if v > brightest && v.is_finite() {
+                brightest = v;
+            }
+        }
+        let scale = if brightest > 1.0 { brightest } else { 1.0 };
+        *s = scale as f32;
+        for c in 0..3 {
+            plane[p + c] = ((plane[p + c] as f64).max(0.0) / scale).min(1.0) as f32;
+        }
+        plane[p + 3] = alpha as f32;
+    }
+    scales
+}
+
+fn hdr_restore(plane: &mut [f32], w: usize, h: usize, scales: &[f32]) {
+    for i in 0..w * h {
+        let p = i * 4;
+        let scale = scales[i] as f64;
+        if scale == 1.0 {
+            continue;
+        }
+        for c in 0..3 {
+            plane[p + c] = (plane[p + c] as f64 * scale) as f32;
+        }
+    }
+}
+
+/// Does this plane hold values above white (extended-sRGB HDR)?
+fn plane_is_hdr(plane: &[f32]) -> bool {
+    for p in plane.chunks_exact(4) {
+        if p[3] <= 0.0 {
+            continue;
+        }
+        for c in 0..3 {
+            let v = p[c] as f64 / p[3] as f64;
+            if v > 1.001 && v.is_finite() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/* ---------- deepcompose ---------- */
+
+/// 8-bit drawable → DeepAsset (the drawImage→getImageData roundtrip the TS
+/// promote does: PNG straight → Skia premul store → getImageData straight).
+pub fn promote_rgba(px: &[u8]) -> Vec<f32> {
+    let mut rgba = vec![0f32; px.len()];
+    for (d, s) in rgba.chunks_exact_mut(4).zip(px.chunks_exact(4)) {
+        let a = s[3];
+        d[0] = sk_u(a, sk_p(s[0], a)) as f32 / 255.0;
+        d[1] = sk_u(a, sk_p(s[1], a)) as f32 / 255.0;
+        d[2] = sk_u(a, sk_p(s[2], a)) as f32 / 255.0;
+        d[3] = a as f32 / 255.0;
+    }
+    rgba
+}
+
+pub struct DeepCtx<'a> {
+    pub layers: &'a [Layer],
+    pub dir: &'a Path,
+    pub w: usize,
+    pub h: usize,
+    /// 8-bit drawables (masks, patterns, promoted layers), straight RGBA
+    pub assets: &'a HashMap<String, Rgba>,
+    /// deep layer planes by imageFile
+    pub deep_assets: &'a HashMap<String, DeepAsset>,
+    /// the 8-bit drawables promoted to float (the promoteDrawable cache)
+    pub promoted: &'a HashMap<String, DeepAsset>,
+}
+
+fn layer_asset<'a>(layer: &Layer, ctx: &'a DeepCtx) -> Option<&'a DeepAsset> {
+    if layer.kind != "image" {
+        return None;
+    }
+    let file = layer.image_file.as_deref()?;
+    ctx.deep_assets.get(file).or_else(|| ctx.promoted.get(file))
+}
+
+/* ---------- Catmull-Rom resampling ---------- */
+
+fn cr_sample(src: &[f32], sw: usize, sh: usize, x: f64, y: f64, ch: usize) -> f64 {
+    // bicubic (a = -0.5); outside the source = transparent black
+    let x0 = x.floor() as i64 - 1;
+    let y0 = y.floor() as i64 - 1;
+    let fx = x - (x0 + 1) as f64;
+    let fy = y - (y0 + 1) as f64;
+    let wx = [cr_tap(fx + 1.0), cr_tap(fx), cr_tap(1.0 - fx), cr_tap(2.0 - fx)];
+    let wy = [cr_tap(fy + 1.0), cr_tap(fy), cr_tap(1.0 - fy), cr_tap(2.0 - fy)];
+    let mut acc = 0.0;
+    for j in 0..4 {
+        let sy = y0 + j as i64;
+        if sy < 0 || sy >= sh as i64 {
+            continue;
+        }
+        let mut row = 0.0;
+        for i in 0..4 {
+            let sx = x0 + i as i64;
+            if sx < 0 || sx >= sw as i64 {
+                continue;
+            }
+            row += wx[i] * src[(sy as usize * sw + sx as usize) * 4 + ch] as f64;
+        }
+        acc += wy[j] * row;
+    }
+    acc
+}
+
+fn cr_tap(t: f64) -> f64 {
+    let at = t.abs();
+    if at <= 1.0 {
+        1.5 * at * at * at - 2.5 * at * at + 1.0
+    } else if at < 2.0 {
+        -0.5 * at * at * at + 2.5 * at * at - 4.0 * at + 2.0
+    } else {
+        0.0
+    }
+}
+
+/// Renders a layer's straight-alpha float pixels into a document-size
+/// premultiplied plane (None when the layer has no pixels).
+fn flatten_layer_deep(layer: &Layer, ctx: &DeepCtx) -> Option<Vec<f32>> {
+    let asset = layer_asset(layer, ctx)?;
+    let (w, h) = (ctx.w, ctx.h);
+    let t = layer.transform.as_ref();
+    let lw = t.and_then(|t| t.width).unwrap_or(asset.w as f64);
+    let lh = t.and_then(|t| t.height).unwrap_or(asset.h as f64);
+    let plane = vec![0f32; w * h * 4];
+    let rot = (t.map(|t| t.rotation).unwrap_or(0.0)) * std::f64::consts::PI / 180.0;
+    let (cos, sin) = ((-rot).cos(), (-rot).sin()); // inverse rotation
+    let fx = if t.map(|t| t.flip_x).unwrap_or(false) { -1.0 } else { 1.0 };
+    let fy = if t.map(|t| t.flip_y).unwrap_or(false) { -1.0 } else { 1.0 };
+    let cx = t.map(|t| t.x).unwrap_or(0.0) + lw / 2.0;
+    let cy = t.map(|t| t.y).unwrap_or(0.0) + lh / 2.0;
+
+    // dest bounding box of the rotated rect (clamped to canvas)
+    let corners = [(-lw / 2.0, -lh / 2.0), (lw / 2.0, -lh / 2.0), (lw / 2.0, lh / 2.0), (-lw / 2.0, lh / 2.0)];
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let (rc, rs) = (rot.cos(), rot.sin());
+    for (ux, uy) in corners {
+        let (dx, dy) = (ux * rc - uy * rs, ux * rs + uy * rc);
+        let (px, py) = (cx + dx, cy + dy);
+        min_x = min_x.min(px);
+        max_x = max_x.max(px);
+        min_y = min_y.min(py);
+        max_y = max_y.max(py);
+    }
+    let x_start = min_x.floor().max(0.0) as i64;
+    let x_end = max_x.ceil().min(w as f64 - 1.0) as i64;
+    let y_start = min_y.floor().max(0.0) as i64;
+    let y_end = max_y.ceil().min(h as f64 - 1.0) as i64;
+    let mut plane = plane;
+    if x_end < x_start || y_end < y_start {
+        return Some(plane);
+    }
+
+    let tx = t.map(|t| t.x).unwrap_or(0.0);
+    let ty = t.map(|t| t.y).unwrap_or(0.0);
+    let identity = lw == asset.w as f64
+        && lh == asset.h as f64
+        && rot == 0.0
+        && fx == 1.0
+        && fy == 1.0
+        && tx.fract() == 0.0
+        && tx.is_finite()
+        && ty.fract() == 0.0
+        && ty.is_finite();
+    for y in y_start..=y_end {
+        for x in x_start..=x_end {
+            // dest → layer-local unit square → source pixels (inverse transform)
+            let (x, y) = (x as usize, y as usize);
+            let (dx, dy) = (x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            let lx = (dx * cos - dy * sin) * fx / lw + 0.5;
+            let ly = (dx * sin + dy * cos) * fy / lh + 0.5;
+            if lx < 0.0 || ly < 0.0 || lx > 1.0 || ly > 1.0 {
+                continue;
+            }
+            let p = (y * w + x) * 4;
+            if identity {
+                let sx = ((lx * asset.w as f64).floor() as usize).min(asset.w - 1);
+                let sy = ((ly * asset.h as f64).floor() as usize).min(asset.h - 1);
+                let s = (sy * asset.w + sx) * 4;
+                let a = asset.rgba[s + 3];
+                plane[p] = asset.rgba[s] * a;
+                plane[p + 1] = asset.rgba[s + 1] * a;
+                plane[p + 2] = asset.rgba[s + 2] * a;
+                plane[p + 3] = a;
+            } else {
+                let (sx, sy) = (lx * asset.w as f64 - 0.5, ly * asset.h as f64 - 0.5);
+                let a = cr_sample(&asset.rgba, asset.w, asset.h, sx, sy, 3);
+                if a <= 0.0 {
+                    continue;
+                }
+                plane[p] = (cr_sample(&asset.rgba, asset.w, asset.h, sx, sy, 0).max(0.0) * a) as f32;
+                plane[p + 1] = (cr_sample(&asset.rgba, asset.w, asset.h, sx, sy, 1).max(0.0) * a) as f32;
+                plane[p + 2] = (cr_sample(&asset.rgba, asset.w, asset.h, sx, sy, 2).max(0.0) * a) as f32;
+                plane[p + 3] = a.min(1.0) as f32;
+            }
+        }
+    }
+    Some(plane)
+}
+
+/* ---------- blending (W3C, all 24 modes, straight domain) ---------- */
+
+fn color_dodge(d: f64, s: f64) -> f64 {
+    if s >= 1.0 {
+        1.0
+    } else {
+        (d / (1.0 - s)).min(1.0)
+    }
+}
+fn color_burn(d: f64, s: f64) -> f64 {
+    if s <= 0.0 {
+        0.0
+    } else {
+        1.0 - ((1.0 - d) / s).min(1.0)
+    }
+}
+
+fn blend_channel(mode: &str, d: f64, s: f64) -> Option<f64> {
+    Some(match mode {
+        "normal" => s,
+        "multiply" => d * s,
+        "screen" => d + s - d * s,
+        "darken" => d.min(s),
+        "lighten" => d.max(s),
+        "difference" => (d - s).abs(),
+        "exclusion" => d + s - 2.0 * d * s,
+        "overlay" => {
+            if d <= 0.5 {
+                2.0 * d * s
+            } else {
+                1.0 - 2.0 * (1.0 - d) * (1.0 - s)
+            }
+        }
+        "hard-light" => {
+            if s <= 0.5 {
+                2.0 * d * s
+            } else {
+                1.0 - 2.0 * (1.0 - d) * (1.0 - s)
+            }
+        }
+        "soft-light" => {
+            if d <= 0.5 {
+                d - (1.0 - 2.0 * s) * d * (1.0 - d)
+            } else {
+                let base = if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { d.sqrt() };
+                d + (2.0 * s - 1.0) * (base - d)
+            }
+        }
+        "color-dodge" => color_dodge(d, s),
+        "color-burn" => color_burn(d, s),
+        "linear-burn" => (s + d - 1.0).max(0.0),
+        "linear-dodge" => (s + d).min(1.0),
+        "vivid-light" => {
+            if s <= 0.5 {
+                color_burn(d, 2.0 * s)
+            } else {
+                color_dodge(d, 2.0 * s - 1.0)
+            }
+        }
+        "linear-light" => (s + 2.0 * d - 1.0).clamp(0.0, 1.0),
+        "pin-light" => {
+            if s <= 0.5 {
+                d.min(2.0 * s)
+            } else {
+                d.max(2.0 * s - 1.0)
+            }
+        }
+        "hard-mix" => {
+            if (if s <= 0.5 { color_burn(d, 2.0 * s) } else { color_dodge(d, 2.0 * s - 1.0) }) >= 0.5 {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        "subtract" => (d - s).max(0.0),
+        "divide" => {
+            if s >= 1.0 {
+                if d > 0.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                (d / (1.0 - s)).min(1.0)
+            }
+        }
+        _ => return None, // non-separable handled by the caller
+    })
+}
+
+/* W3C non-separable blend helpers (Rec.601 luma, per the compositing spec) */
+fn lum(r: f64, g: f64, b: f64) -> f64 {
+    0.3 * r + 0.59 * g + 0.11 * b
+}
+fn clip_color(mut r: f64, mut g: f64, mut b: f64) -> [f64; 3] {
+    let l = lum(r, g, b);
+    let n = r.min(g).min(b);
+    let c = r.max(g).max(b);
+    if n < 0.0 {
+        r = l + ((r - l) * l) / (l - n);
+        g = l + ((g - l) * l) / (l - n);
+        b = l + ((b - l) * l) / (l - n);
+    }
+    if c > 1.0 && c > l {
+        r = l + ((r - l) * (1.0 - l)) / (c - l);
+        g = l + ((g - l) * (1.0 - l)) / (c - l);
+        b = l + ((b - l) * (1.0 - l)) / (c - l);
+    }
+    [r.clamp(0.0, 1.0), g.clamp(0.0, 1.0), b.clamp(0.0, 1.0)]
+}
+fn set_lum(r: f64, g: f64, b: f64, l: f64) -> [f64; 3] {
+    let d = l - lum(r, g, b);
+    clip_color(r + d, g + d, b + d)
+}
+fn sat(r: f64, g: f64, b: f64) -> f64 {
+    r.max(g).max(b) - r.min(g).min(b)
+}
+fn set_sat(mut r: f64, mut g: f64, mut b: f64, s: f64) -> [f64; 3] {
+    // JS sorts [0,1,2] by the channel values (Array.sort, ties keep order)
+    let mut idx = [0usize, 1, 2];
+    let vals = [r, g, b];
+    idx.sort_by(|&a, &b2| vals[a].partial_cmp(&vals[b2]).unwrap_or(std::cmp::Ordering::Equal));
+    let (min, mid, max) = (idx[0], idx[1], idx[2]);
+    let mut out = [r, g, b];
+    if out[max] > out[min] {
+        out[mid] = ((out[mid] - out[min]) * s) / (out[max] - out[min]);
+        out[max] = s;
+    } else {
+        out[mid] = 0.0;
+        out[max] = 0.0;
+    }
+    out[min] = 0.0;
+    [out[0], out[1], out[2]]
+}
+
+fn is_non_separable(mode: &str) -> bool {
+    matches!(mode, "hue" | "saturation" | "color" | "luminosity")
+}
+
+/// Composites `src` over `dst` (premultiplied planes) with mode and opacity.
+fn blend_deep(dst: &mut [f32], src: &[f32], mode: &str, opacity: f64) {
+    let non_sep = is_non_separable(mode);
+    for (dp, sp) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        let (ds, db) = (sp[3] as f64 * opacity, dp[3] as f64);
+        let ao = ds + db * (1.0 - ds);
+        if ao <= 0.0 {
+            dp[0] = 0.0;
+            dp[1] = 0.0;
+            dp[2] = 0.0;
+            dp[3] = 0.0;
+            continue;
+        }
+        if non_sep {
+            // unpremultiply by the SOURCE'S OWN alpha (opacity scales coverage,
+            // not color), blend in straight space, re-premultiply
+            let sa = sp[3] as f64;
+            let cs = [
+                if sa > 0.0 { sp[0] as f64 / sa } else { 0.0 },
+                if sa > 0.0 { sp[1] as f64 / sa } else { 0.0 },
+                if sa > 0.0 { sp[2] as f64 / sa } else { 0.0 },
+            ];
+            let cb = [
+                if db > 0.0 { dp[0] as f64 / db } else { 0.0 },
+                if db > 0.0 { dp[1] as f64 / db } else { 0.0 },
+                if db > 0.0 { dp[2] as f64 / db } else { 0.0 },
+            ];
+            let mixed = match mode {
+                "hue" => {
+                    let [r, g, b] = set_sat(cs[0], cs[1], cs[2], sat(cb[0], cb[1], cb[2]));
+                    set_lum(r, g, b, lum(cb[0], cb[1], cb[2]))
+                }
+                "saturation" => {
+                    let [r, g, b] = set_sat(cb[0], cb[1], cb[2], sat(cs[0], cs[1], cs[2]));
+                    set_lum(r, g, b, lum(cb[0], cb[1], cb[2]))
+                }
+                "color" => set_lum(cs[0], cs[1], cs[2], lum(cb[0], cb[1], cb[2])),
+                _ => set_lum(cb[0], cb[1], cb[2], lum(cs[0], cs[1], cs[2])),
+            };
+            for ch in 0..3 {
+                let straight = ((1.0 - db) * ds * cs[ch] + (1.0 - ds) * db * cb[ch] + ds * db * mixed[ch]) / ao;
+                dp[ch] = (straight * ao) as f32;
+            }
+        } else {
+            let sa = sp[3] as f64;
+            for ch in 0..3 {
+                let cs = if sa > 0.0 { sp[ch] as f64 / sa } else { 0.0 };
+                let cb = if db > 0.0 { dp[ch] as f64 / db } else { 0.0 };
+                let b = blend_channel(mode, cb, cs).unwrap_or(cb);
+                let straight = ((1.0 - db) * ds * cs + (1.0 - ds) * db * cb + ds * db * b) / ao;
+                dp[ch] = (straight * ao) as f32;
+            }
+        }
+        dp[3] = ao as f32;
+    }
+}
+
+/* ---------- alpha planes (masks, clipping, live masks) ---------- */
+
+/// A mask Rgba (PM store, e.g. from resample_high) scattered into a
+/// document-size luma plane at (px, py, pw, ph).
+fn luma_plane_of(img: &Rgba, px: i64, py: i64, pw: i64, ph: i64, w: usize, h: usize) -> Vec<f32> {
+    let mut plane = vec![0f32; w * h];
+    let x0 = px.max(0);
+    let y0 = py.max(0);
+    let x1 = (px + pw).min(w as i64);
+    let y1 = (py + ph).min(h as i64);
+    if x1 > x0 && y1 > y0 {
+        for y in 0..(y1 - y0) {
+            for x in 0..(x1 - x0) {
+                let si = ((y as usize) * img.w as usize + x as usize) * 4;
+                let a = img.px[si + 3];
+                let (r, g, b) = (
+                    sk_u(a, img.px[si]) as f64,
+                    sk_u(a, img.px[si + 1]) as f64,
+                    sk_u(a, img.px[si + 2]) as f64,
+                );
+                plane[((y0 + y) as usize) * w + (x0 + x) as usize] =
+                    ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0) as f32;
+            }
+        }
+    }
+    plane
+}
+
+/// A stretched-to-canvas mask (drawImage 0,0,W,H, smoothing when the size
+/// differs) as a document-size luma plane.
+fn mask_luma_stretched(mask: &serde_json::Value, ctx: &DeepCtx) -> Option<Vec<f32>> {
+    let mf = mask.get("file").and_then(|v| v.as_str())?;
+    let img = ctx.assets.get(mf)?;
+    let stretched = if img.w as usize != ctx.w || img.h as usize != ctx.h {
+        resample_high(img, ctx.w as u32, ctx.h as u32)
+    } else {
+        let mut px = img.px.clone();
+        for p in px.chunks_exact_mut(4) {
+            let a = p[3];
+            p[0] = sk_p(p[0], a);
+            p[1] = sk_p(p[1], a);
+            p[2] = sk_p(p[2], a);
+        }
+        Rgba { w: img.w, h: img.h, px }
+    };
+    let mut plane = vec![0f32; ctx.w * ctx.h];
+    for (d, s) in plane.iter_mut().zip(stretched.px.chunks_exact(4)) {
+        let a = s[3];
+        let (r, g, b) = (sk_u(a, s[0]) as f64, sk_u(a, s[1]) as f64, sk_u(a, s[2]) as f64);
+        *d = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0) as f32;
+    }
+    Some(plane)
+}
+
+/// The layer's raster mask as a coverage plane (white = reveal).
+fn mask_coverage(layer: &Layer, ctx: &DeepCtx) -> Option<Vec<f32>> {
+    let mask = layer.mask.as_ref()?;
+    if mask.get("enabled") != Some(&serde_json::Value::Bool(true)) {
+        return None;
+    }
+    let mf = mask.get("file").and_then(|v| v.as_str())?;
+    let mimg = ctx.assets.get(mf)?;
+    if mask.get("maskLinked") == Some(&serde_json::Value::Bool(false)) {
+        if let Some(mp) = mask.get("maskPlacement") {
+            let g = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let (px, py, pw, ph) = (g("x") as i64, g("y") as i64, g("width") as i64, g("height") as i64);
+            if pw <= 0 || ph <= 0 {
+                return Some(vec![0f32; ctx.w * ctx.h]);
+            }
+            // drawImage with a dest rect: smoothing iff the size differs
+            let placed = if mimg.w as i64 != pw || mimg.h as i64 != ph {
+                resample_high(mimg, pw.max(0) as u32, ph.max(0) as u32)
+            } else {
+                let mut pxv = mimg.px.clone();
+                for p in pxv.chunks_exact_mut(4) {
+                    let a = p[3];
+                    p[0] = sk_p(p[0], a);
+                    p[1] = sk_p(p[1], a);
+                    p[2] = sk_p(p[2], a);
+                }
+                Rgba { w: mimg.w, h: mimg.h, px: pxv }
+            };
+            return Some(luma_plane_of(&placed, px, py, pw, ph, ctx.w, ctx.h));
+        }
+    }
+    // linked: the mask drawn through the layer's own transform (drawWithTransform
+    // with no transform = native size at the origin, smoothing off)
+    let identity_t = crate::Transform {
+        x: 0.0,
+        y: 0.0,
+        width: None,
+        height: None,
+        rotation: 0.0,
+        flip_x: false,
+        flip_y: false,
+    };
+    match affine_surface(mimg, layer.transform.as_ref().unwrap_or(&identity_t), ctx.w as u32, ctx.h as u32) {
+        Some((ax, ay, aw, ah, store)) => {
+            let surf = Rgba { w: aw as u32, h: ah as u32, px: store };
+            let mut plane = vec![0f32; ctx.w * ctx.h];
+            // scatter the rect's luma into the document plane
+            let rect = luma_plane_of(&surf, 0, 0, aw as i64, ah as i64, aw as usize, ah as usize);
+            for y in 0..ah {
+                for x in 0..aw {
+                    let gx = ax + x as i64;
+                    let gy = ay + y as i64;
+                    if gx < 0 || gy < 0 || gx >= ctx.w as i64 || gy >= ctx.h as i64 {
+                        continue;
+                    }
+                    plane[(gy as usize) * ctx.w + gx as usize] = rect[y * aw + x];
+                }
+            }
+            Some(plane)
+        }
+        None => Some(vec![0f32; ctx.w * ctx.h]),
+    }
+}
+
+/// Multiplies a plane's premultiplied pixels by a 0..1 coverage plane.
+fn multiply_alpha_plane(plane: &mut [f32], coverage: &[f32]) {
+    for (p, &cover) in plane.chunks_exact_mut(4).zip(coverage.iter()) {
+        for c in 0..4 {
+            p[c] *= cover;
+        }
+    }
+}
+
+fn pattern_pixels_deep<'a>(
+    effects: Option<&serde_json::Value>,
+    ctx: &DeepCtx<'a>,
+) -> Option<crate::effects::PatternPx> {
+    let fx = effects?;
+    let file = fx.get("patternOverlay").and_then(|p| p.get("patternFile")).and_then(|v| v.as_str())?;
+    if fx.get("patternOverlay").and_then(|p| p.get("enabled")).and_then(|v| v.as_bool()) == Some(false) {
+        return None;
+    }
+    let draw = ctx.assets.get(file)?;
+    // patternPixels: drawImage at native size (store P) then getImageData (U)
+    let mut px = vec![0u8; draw.px.len()];
+    for (d, s) in px.chunks_exact_mut(4).zip(draw.px.chunks_exact(4)) {
+        let a = s[3];
+        d[0] = sk_u(a, sk_p(s[0], a));
+        d[1] = sk_u(a, sk_p(s[1], a));
+        d[2] = sk_u(a, sk_p(s[2], a));
+        d[3] = a;
+    }
+    Some(crate::effects::PatternPx { data: px, w: draw.w as usize, h: draw.h as usize })
+}
+
+/* ---------- effects (8-bit pass-through, then back to float) ---------- */
+
+fn apply_effects_to_plane(plane: &mut [f32], layer: &Layer, ctx: &DeepCtx) {
+    let Some(effects) = layer.effects.as_ref() else {
+        return;
+    };
+    let (w, h) = (ctx.w, ctx.h);
+    let dithered = dither_quantize(plane, w, h);
+    let pattern = pattern_pixels_deep(Some(effects), ctx);
+    let with_fx = crate::effects::apply_effects_split(&dithered, w, h, effects, pattern.as_ref()).base;
+    for (p, s) in plane.chunks_exact_mut(4).zip(with_fx.chunks_exact(4)) {
+        let a = s[3] as f64 / 255.0;
+        p[3] = a as f32;
+        for c in 0..3 {
+            p[c] = (s[c] as f64 / 255.0 * a) as f32;
+        }
+    }
+}
+
+/* ---------- adjustment layers ---------- */
+
+/// Applies an adjustment layer to the accumulator plane (alpha untouched).
+/// `opacity` overrides the layer's own (group opacity folded in, as the TS
+/// spread {...layer, opacity: eff} does).
+fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, opacity: f64) {
+    let Some(adj) = layer.adjustment.as_ref() else {
+        return;
+    };
+    if layer.kind != "adjustment" {
+        return;
+    }
+    if opacity <= 0.0 {
+        return;
+    }
+    let (w, h) = (ctx.w, ctx.h);
+
+    let mut mask_luma: Option<Vec<f32>> = None;
+    if let Some(mask) = layer.mask.as_ref() {
+        if mask.get("enabled") == Some(&serde_json::Value::Bool(true)) && mask.get("file").and_then(|v| v.as_str()).is_some() {
+            mask_luma = mask_luma_stretched(mask, ctx);
+        }
+    }
+
+    let mut adjusted = acc.to_vec(); // snapshot
+    let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if ty == "progressive-blur" {
+        // spatial: the masked variable blur runs on the premultiplied plane
+        // directly — full float precision, no 8-bit probe round-trip (the
+        // probe trick only reconstructs pointwise kernels)
+        pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
+    } else if ty == "exposure" {
+        apply_exposure_deep(&mut adjusted, adj.get("exposure").and_then(|v| v.as_f64()).unwrap_or(0.0));
+    } else if ty == "camera-raw" {
+        // the composed measured-table LUT evaluated at float coordinates — the
+        // same 33³ bytes the 8-bit path reads, at full precision; HDR wraps in
+        // normalize → LUT → restore so >1 ratios survive the 0..255 tables.
+        // Shadows runs as its own adaptive pass between the stages (1.5.3)
+        let n = w * h;
+        let mut straight = vec![0f64; n * 4];
+        for i in 0..n {
+            let p = i * 4;
+            let a = adjusted[p + 3] as f64;
+            for c in 0..3 {
+                straight[p + c] = if a > 0.0 { (adjusted[p + c] as f64 / a) * 255.0 } else { 0.0 };
+            }
+            straight[p + 3] = a * 255.0;
+        }
+        // Float32Array stores on the TS side
+        for v in straight.iter_mut() {
+            *v = *v as f32 as f64;
+        }
+        let stats = crt::crt_statistics_f64(&straight);
+        let amount = adj.get("shadows").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let scales = if plane_is_hdr(&adjusted) {
+            Some(hdr_normalize(&mut adjusted, w, h))
+        } else {
+            None
+        };
+        let lut_plane = |adjusted: &mut [f32], which: &[u8]| {
+            for i in 0..n {
+                let p = i * 4;
+                let a = adjusted[p + 3] as f64;
+                if !(a > 0.0) {
+                    continue;
+                }
+                let rgb = crt::crt_lookup(
+                    which,
+                    (adjusted[p] as f64 / a) * 255.0,
+                    (adjusted[p + 1] as f64 / a) * 255.0,
+                    (adjusted[p + 2] as f64 / a) * 255.0,
+                );
+                adjusted[p] = (rgb[0] / 255.0 * a) as f32;
+                adjusted[p + 1] = (rgb[1] / 255.0 * a) as f32;
+                adjusted[p + 2] = (rgb[2] / 255.0 * a) as f32;
+            }
+        };
+        let lut = crt::compose_crt_lut(crt::tables(), &crt::crt_stages(adj, &stats, if amount != 0.0 { Some(true) } else { None }));
+        lut_plane(&mut adjusted, &lut);
+        if amount != 0.0 {
+            crt::crt_shadows_apply_float(amount, &mut adjusted, w, h);
+            let after = crt::compose_crt_lut(crt::tables(), &crt::crt_stages(adj, &stats, Some(false)));
+            lut_plane(&mut adjusted, &after);
+        }
+        if let Some(scales) = scales {
+            hdr_restore(&mut adjusted, w, h, &scales);
+        }
+    } else {
+        let hdr = plane_is_hdr(&adjusted);
+        let scales = if hdr { Some(hdr_normalize(&mut adjusted, w, h)) } else { None };
+        run8(&mut adjusted, w, h, adj);
+        if let Some(scales) = scales {
+            hdr_restore(&mut adjusted, w, h, &scales);
+        }
+    }
+
+    for (q, ap) in acc.chunks_exact_mut(4).enumerate() {
+        let s = opacity * mask_luma.as_ref().map(|m| m[q] as f64).unwrap_or(1.0);
+        // alpha follows the adjusted result (blur family redistributes
+        // coverage) exactly as the 8-bit path's putImageData does; pointwise
+        // ops never touch alpha so this is a no-op for them
+        let a0 = [ap[0] as f64, ap[1] as f64, ap[2] as f64, ap[3] as f64];
+        let a1 = [adjusted[q * 4] as f64, adjusted[q * 4 + 1] as f64, adjusted[q * 4 + 2] as f64, adjusted[q * 4 + 3] as f64];
+        if s >= 1.0 {
+            ap[0] = a1[0] as f32;
+            ap[1] = a1[1] as f32;
+            ap[2] = a1[2] as f32;
+            ap[3] = a1[3] as f32;
+            continue;
+        }
+        for ch in 0..4 {
+            ap[ch] = (a0[ch] + (a1[ch] - a0[ch]) * s) as f32;
+        }
+    }
+}
+
+/* ---------- the walk ---------- */
+
+struct Walk<'a> {
+    ctx: &'a DeepCtx<'a>,
+    by_id: HashMap<&'a str, &'a Layer>,
+    memo: HashMap<String, Option<Vec<f32>>>,
+}
+
+impl<'a> Walk<'a> {
+    /// Flattens a layer including effects and clipping chain (memoized).
+    fn flatten_with_deps_deep(&mut self, layer: &'a Layer, depth: usize) -> Option<Vec<f32>> {
+        if depth > 256 {
+            return None;
+        }
+        if let Some(hit) = self.memo.get(&layer.id) {
+            return hit.clone();
+        }
+        self.memo.insert(layer.id.clone(), None); // cycle guard; replaced below
+
+        let mut out: Option<Vec<f32>> = None;
+        if let Some(mut base) = self.ctx_plane(layer) {
+            self.apply_effects(&mut base, layer);
+            if let Some(clip_id) = &layer.clip_to {
+                let src: Option<&'a Layer> = self.by_id.get(clip_id.as_str()).copied();
+                if let Some(src) = src {
+                    if src.kind == "image" {
+                        let src_opacity = src.opacity;
+                        if let Some(src_plane) = self.flatten_with_deps_deep(src, depth + 1) {
+                            for i in (3..base.len()).step_by(4) {
+                                let cover = src_plane[i] as f64 * src_opacity;
+                                base[i] = (base[i] as f64 * cover) as f32;
+                                base[i - 1] = (base[i - 1] as f64 * cover) as f32;
+                                base[i - 2] = (base[i - 2] as f64 * cover) as f32;
+                                base[i - 3] = (base[i - 3] as f64 * cover) as f32;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(ms) = &layer.mask_source_id {
+                let src: Option<&'a Layer> = self.by_id.get(ms.as_str()).copied();
+                if let Some(src) = src {
+                    if src.kind == "image" && src.id != layer.id {
+                        if let Some(src_plane) = self.flatten_with_deps_deep(src, depth + 1) {
+                            // premultiplied luma of the source gates alpha (white = reveal)
+                            for p in (0..base.len()).step_by(4) {
+                                let gate = (0.2126 * src_plane[p] as f64
+                                    + 0.7152 * src_plane[p + 1] as f64
+                                    + 0.0722 * src_plane[p + 2] as f64)
+                                    * src_plane[p + 3] as f64;
+                                for c in 0..4 {
+                                    base[p + c] = (base[p + c] as f64 * gate) as f32;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(coverage) = mask_coverage(layer, self.ctx) {
+                multiply_alpha_plane(&mut base, &coverage);
+            }
+            out = Some(base);
+        }
+        self.memo.insert(layer.id.clone(), out.clone());
+        out
+    }
+
+    fn ctx_plane(&self, layer: &Layer) -> Option<Vec<f32>> {
+        flatten_layer_deep(layer, self.ctx)
+    }
+
+    fn apply_effects(&self, base: &mut [f32], layer: &Layer) {
+        apply_effects_to_plane(base, layer, self.ctx);
+    }
+
+    fn render_subtree_deep(&mut self, acc: &mut [f32], parent: Option<&'a str>, inherited: f64, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        for layer in self.ctx.layers.iter() {
+            if layer.visible == Some(false) {
+                continue;
+            }
+            if layer.parent_id.as_deref() != parent {
+                continue;
+            }
+            if layer.is_group {
+                let group_opacity = inherited * layer.opacity;
+                let has_mask = layer
+                    .mask
+                    .as_ref()
+                    .filter(|m| m.get("enabled") == Some(&serde_json::Value::Bool(true)))
+                    .and_then(|m| m.get("file").and_then(|v| v.as_str()))
+                    .and_then(|f| self.ctx.assets.get(f));
+                let Some(mimg) = has_mask else {
+                    self.render_subtree_deep(acc, Some(&layer.id), group_opacity, depth + 1);
+                    continue;
+                };
+                let mut scratch = vec![0f32; self.ctx.w * self.ctx.h * 4];
+                self.render_subtree_deep(&mut scratch, Some(&layer.id), 1.0, depth + 1);
+                // a masked group's mask stretches over the whole canvas
+                let stretched = {
+                    let stretched_img = if mimg.w as usize != self.ctx.w || mimg.h as usize != self.ctx.h {
+                        resample_high(mimg, self.ctx.w as u32, self.ctx.h as u32)
+                    } else {
+                        let mut px = mimg.px.clone();
+                        for p in px.chunks_exact_mut(4) {
+                            let a = p[3];
+                            p[0] = sk_p(p[0], a);
+                            p[1] = sk_p(p[1], a);
+                            p[2] = sk_p(p[2], a);
+                        }
+                        Rgba { w: mimg.w, h: mimg.h, px }
+                    };
+                    let mut plane = vec![0f32; self.ctx.w * self.ctx.h];
+                    for (d, s) in plane.iter_mut().zip(stretched_img.px.chunks_exact(4)) {
+                        let a = s[3];
+                        let (r, g, b) = (sk_u(a, s[0]) as f64, sk_u(a, s[1]) as f64, sk_u(a, s[2]) as f64);
+                        *d = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0) as f32;
+                    }
+                    plane
+                };
+                multiply_alpha_plane(&mut scratch, &stretched);
+                blend_deep(acc, &scratch, "normal", group_opacity);
+                continue;
+            }
+            if layer.kind == "adjustment" {
+                let eff = inherited * layer.opacity;
+                if eff <= 0.0 {
+                    continue;
+                }
+                let mode = layer.blend_mode.as_deref().unwrap_or("normal");
+                if mode == "normal" {
+                    apply_adjustment_layer_deep(acc, layer, self.ctx, eff);
+                    continue;
+                }
+                // blended adjustment (PS): adjust a snapshot, blend it back
+                // through the mode — same model as the 8-bit path, opacity
+                // already baked in
+                let mut backdrop = acc.to_vec();
+                apply_adjustment_layer_deep(acc, layer, self.ctx, eff);
+                blend_deep(&mut backdrop, acc, mode, 1.0);
+                acc.copy_from_slice(&backdrop);
+                continue;
+            }
+            let flat = self.flatten_with_deps_deep(layer, depth);
+            if flat.is_none() {
+                continue;
+            }
+            blend_deep(acc, flat.as_ref().unwrap(), layer.blend_mode.as_deref().unwrap_or("normal"), inherited * layer.opacity);
+        }
+    }
+}
+
+/// Composites a deep document to a premultiplied float plane.
+pub fn compose_deep(
+    manifest: &crate::Manifest,
+    assets: &HashMap<String, Rgba>,
+    deep_assets: &HashMap<String, DeepAsset>,
+    promoted: &HashMap<String, DeepAsset>,
+    dir: &Path,
+) -> Vec<f32> {
+    let ctx = DeepCtx {
+        layers: &manifest.layers,
+        dir,
+        w: manifest.canvas.width as usize,
+        h: manifest.canvas.height as usize,
+        assets,
+        deep_assets,
+        promoted,
+    };
+    let mut by_id: HashMap<&str, &Layer> = HashMap::new();
+    for l in manifest.layers.iter() {
+        by_id.insert(l.id.as_str(), l);
+    }
+    let mut walk = Walk { ctx: &ctx, by_id, memo: HashMap::new() };
+    let mut acc = vec![0f32; ctx.w * ctx.h * 4];
+    walk.render_subtree_deep(&mut acc, None, 1.0, 0);
+    acc
+}
+
+/// Deep plane → straight-alpha uint16 (PNG-16 container; HDR clips to white).
+pub fn plane_to_uint16(plane: &[f32]) -> Vec<u16> {
+    let mut out = vec![0u16; plane.len()];
+    for (p, o) in plane.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        let a = (p[3] as f64).min(1.0);
+        o[3] = jsr(a * 65535.0) as u16;
+        for c in 0..3 {
+            let straight = if a > 0.0 {
+                ((p[c] as f64 / a).clamp(0.0, 1.0)) * 65535.0
+            } else {
+                0.0
+            };
+            o[c] = jsr(straight) as u16;
+        }
+    }
+    out
+}
+
+/// Deep plane → straight-alpha linear-light float (EXR container).
+pub fn plane_to_linear_float(plane: &[f32]) -> Vec<f32> {
+    let mut out = vec![0f32; plane.len()];
+    for (p, o) in plane.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        let a = (p[3] as f64).min(1.0);
+        o[3] = a as f32;
+        for c in 0..3 {
+            o[c] = srgb_linear(if a > 0.0 { p[c] as f64 / a } else { 0.0 }) as f32;
+        }
+    }
+    out
+}

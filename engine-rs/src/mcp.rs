@@ -124,7 +124,8 @@ fn tools_list() -> Value {
                 "projectDir": { "type": "string" },
                 "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
                 "regions": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } },
-                "subject": { "type": "boolean", "default": false }
+                "subject": { "type": "boolean", "default": false },
+                "deep": { "type": "boolean", "default": false }
             }), &["projectDir"]),
         }),
         json!({
@@ -250,7 +251,16 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
         }),
         "compo_probe" => {
             let dir = args.get("projectDir").and_then(|v| v.as_str()).unwrap_or_else(|| fail("compo_probe: projectDir required"));
-            let (w, h, px) = crate::render_project_pub(&abs(dir));
+            // deep: true reads the float composite (0..1 floats, HDR > 1)
+            let deep = args.get("deep").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (w, h, px, plane) = if deep {
+                let m = crate::manifest_of(&abs(dir));
+                let (w, h, plane) = crate::compose_deep_project(&m, &abs(dir));
+                (w as u32, h as u32, Vec::new(), Some(plane))
+            } else {
+                let (w, h, px) = crate::render_project_pub(&abs(dir));
+                (w, h, px, None)
+            };
             let parse2 = |v: &Value| -> (i64, i64) {
                 let a = v.as_array().cloned().unwrap_or_default();
                 (a.first().and_then(|x| x.as_f64()).unwrap_or(0.0) as i64, a.get(1).and_then(|x| x.as_f64()).unwrap_or(0.0) as i64)
@@ -264,8 +274,12 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
             };
             let points: Vec<(i64, i64)> = args.get("points").and_then(|v| v.as_array()).map(|a| a.iter().map(&parse2).collect()).unwrap_or_default();
             let regions: Vec<(i64, i64, i64, i64)> = args.get("regions").and_then(|v| v.as_array()).map(|a| a.iter().map(&parse4).collect()).unwrap_or_default();
-            text(crate::probe::probe_json(w as usize, h as usize, &px, &points, &regions,
-                args.get("subject").and_then(|v| v.as_bool()).unwrap_or(false), None).to_string())
+            if let Some(plane) = &plane {
+                text(crate::probe::probe_deep_json(w as usize, h as usize, plane, &points, &regions).to_string())
+            } else {
+                text(crate::probe::probe_json(w as usize, h as usize, &px, &points, &regions,
+                    args.get("subject").and_then(|v| v.as_bool()).unwrap_or(false), None).to_string())
+            }
         }
         "compo_validate" => {
             let dir = args.get("projectDir").and_then(|v| v.as_str()).unwrap_or_else(|| fail("compo_validate: projectDir required"));
