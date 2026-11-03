@@ -35,9 +35,10 @@ C1/C2 发布工程评审后与所有者定案（安装包已带模型 ✓，但 
   一致，同一标准）。
 - **R4——特效/调整层/文字**：深水区（bevel Contour Range 语义、混合
   族、文字栅格）。退出条件：PSD 神谕残差不超过现有水平，零回退。
-- **R5——PSD 导入**：258 文件语料即门。退出条件：同门下不低于 TS
-  引擎（2026-11-03 重测为 **206/258**——Lab oracle 刻度修复退役了
-  16 个黑对黑的无意义通过）。
+- **R5——PSD 导入（2026-11-03 关账）**：258 文件语料即门。退出条件
+  达成：原生引擎 **206/258，与 TS 引擎完全持平**——同门下全部 100+
+  行逐类别零偏差（TS 数字为 Lab oracle 刻度修复退役 16 个黑对黑
+  无意义通过后的诚实重测值）。
 - **R6——切换**：CLI/安装包切原生二进制（安装包缩向 ~170MB，无
   node、无 JS 运行时）；编辑器保留 DOM UI、像素走原生引擎；WASM
   仅作无引擎时的回退。TS 引擎转冻结参照。
@@ -2235,3 +2236,59 @@ GdFl/PtFl 填充层现在映射为边界矩形形状层 + 效果上色：渐变�
 定）。映射无法构建时（单停靠/图案缺失）回退栅格化像素。两条测试从
 栅格断言升级为可编辑结构 + 像素探针（效果渲染复现相同像素）；语料
 222/258 不变（对真实文件渲染中性）。
+
+## 2026-11-03 R5 语料门达成——158→206，四条战线
+
+R5 退出条件（同门下不低于 TS）以完全持平收官：**原生引擎 206/258，
+与 TS 引擎逐类别零偏差**（闸门全部 100+ 行——类别计数与共享失败文件
+的逐文件均值——完全一致）。四条战线，每条都由 fixture 门看不见的
+结构性缺口打开：
+
+1. **ICC 移植（cmyk8/16——29 文件 → 24 过）。** `psd/icc.rs` 逐字
+   移植 src/icc.ts（头部+标签表、`mft2` lut16 / `mAB `/`mBA ` 管线、
+   curv/para 曲线、多线性 CLUT、v2 16 位 Lab PCS 编码）；`psd/cmyk.rs`
+   新增 RSWOP 发现（System32/spool/drivers/color，零下载）、cmyk.ts
+   的 inksToRgb（A2B 管线 → lut16ToLab → mediaScale → labD50ToSrgb）
+   与存储值 planes → canvas 换算。mod.rs 长出 16 位 CMYK 图层的
+   planes walker（ag-psd 拒绝该位深，walker 即移植——cmyk16Tree 路径
+   丢弃调整层，与 TS 共享的诚实缺口）。**11 个 CMYK bake 核**逐字
+   移植 psd-oracle.ts：invert/posterize；threshold 按纸张缩放亮度
+   （30R+59G+11B，stored·K）切分；渐变映射直接插值墨量停靠点
+   （Photoshop 存盘时已换算）由 stored·K 的 Rec.601 亮度驱动；
+   levels/curves/亮度对比在 STORED 字节上读色调表；色相饱和/色彩
+   平衡/可选颜色走伪 RGBA 缓冲；通道混合器混墨量加 const·2.55。
+   精确性证明：每个共享文件均值与 TS 小数点后两位一致
+   （可选颜色 1.42=1.42、照片滤镜 8.07=8.07、渐变映射 0.80=0.80、
+   色相饱和 0.46=0.46——含 TS 自己也失败的三个文件）。
+
+2. **CgEd——现代亮度/对比度（8 文件）。** rgb8/gray8/rgb16/rgb32/
+   gray16/gray32/cmyk8 的 BC 在均值 11–14 处失败而 TS 0.13 通过。
+   ag-psd 的 brit 处理器读原始 legacy 字段并硬编码 useLegacy=true，
+   但只在无调整时填充——CS3+ 的 **CgEd 块**（现代校正描述符）携带
+   真实 Brgh/Cntr/useLegacy，Photoshop 把 legacy 字段写成零。Rust
+   读取器没有 CgEd 处理器。同一趟里的第二个 bug：colorize 的参数
+   停在 master.b/c/d（a=256 是旗标），读恒为零的 hue/saturation/
+   lightness 字段让 colorize 变成空操作。两修齐下 → rgb/gray 长尾
+   一次全闭；调整层 74 → **105/135 = TS 完全一致**。
+
+3. **描述符枚举表（16 个 effects 文件）。** 效果的样式、技法、方向、
+   混合模式、辉光光源、描边位置都是枚举型描述符值（BlnM/BESl/BESs/
+   bvlT/BETE/IGSr/FStl/FrFl/GrdT）；d.text() 全部落空，每个外斜面/
+   浮雕/枕状/描边浮雕都读成 "inner"、每个 screen 辉光读成 "normal"、
+   每个 "down" 读成 "up"。同趟：辉光渐变停靠点位置按 Intr 缩放
+   （/100 读法落在 20.48/40.96，触发 pos 0..1 模式规则）、辉光渐变
+   发射 `{ stops: [...] }`（裸数组过不了校验）、逐侧高光/阴影不
+   透明度现在随身携带（colored-normal 是 0.6/0.9，不是 max()）。
+   16 个清单全部与 TS 精确一致；effects 3 → **19 过**。
+
+4. **FEid 智能滤镜蒙版（最后一个缺口，sf-filter-mask-gradient）。**
+   Photoshop 存盘的图层像素已经过滤；原图在内嵌 PSB 链接文件里，
+   文件级 FEid 块携带按 placed GUID 索引的蒙版平面。移植
+   readFilterEffectMasks（签名字节扫描、u64 长度项遍历、尾部 "extra"
+   平面、结构化校验）、SoLd 描述符形态（Idnt/placed GUID +
+   filterFX.**filterMaskEnable**——不是 "filter" 子对象）、文件级
+   lnk2 读取（图层级分支对这些文件从不触发）。22.30 → **0.17 过**。
+
+**全门绿：** 语料 206/258 = TS（零偏差）· psd fixtures 12/12 ·
+render/ops 0 delta · gif 字节一致 · lens PASS · mcp 10/10 ·
+npm test + typecheck 绿 · manual 98/98。

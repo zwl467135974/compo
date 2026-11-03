@@ -44,9 +44,11 @@ Phases (each gated; gates are exit criteria, not aspirations):
 - **R4 — effects/adjustments/text**: the deep water (bevel Contour
   Range semantics, blend families, text raster). Exit: the PSD-oracle
   residuals carry over at ≤ current levels, no regressions.
-- **R5 — PSD import**: the 258-file corpus is the gate. Exit: ≥ the
-  TS engine on the same gate (re-measured 2026-11-03 at **206/258** —
-  the Lab oracle scale fix retired 16 vacuous black-vs-black passes).
+- **R5 — PSD import (CLOSED 2026-11-03)**: the 258-file corpus is the
+  gate. Exit met: the native engine scores **206/258 = the TS engine
+  exactly** on the same gate — zero per-category mismatches across all
+  100+ rows (the TS number is the honest re-measure after the Lab oracle
+  scale fix retired 16 vacuous black-vs-black passes).
 - **R6 — cutover**: the CLI/installer switch to the native binary
   (installer shrinks toward ~170 MB, no node, no JS runtime); the
   editor keeps its DOM UI and calls the native engine for pixels;
@@ -2887,3 +2889,70 @@ fallback when the mapping can't build (single stop / pattern missing).
 Both tests upgraded from raster assertions to editable-structure +
 pixel probes (the effect rendering reproduces the same pixels); corpus
 222/258 unchanged (render-neutral on real files).
+
+## 2026-11-03 the R5 corpus gate MET — 158→206, the four fronts
+
+The R5 exit (≥ TS on the same 258-file gate) closed with exact parity:
+**the native engine scores 206/258 = the TS engine, zero per-category
+mismatches** (every one of the 100+ gate rows — category counts and
+per-file means on the shared failures — identical). Four fronts, each
+opened by one structural gap the fixture gate could not see:
+
+1. **The ICC port (cmyk8/16 — 29 files → 24 pass).** `psd/icc.rs` is
+   src/icc.ts verbatim (header + tag table, `mft2` lut16 / `mAB `/`mBA `
+   pipelines, curv/para curves, multilinear CLUT, the v2 16-bit Lab PCS
+   encoding); `psd/cmyk.rs` adds the RSWOP discovery
+   (System32/spool/drivers/color, no downloads), cmyk.ts's inksToRgb
+   (A2B pipeline → lut16ToLab → mediaScale → labD50ToSrgb), and the
+   stored-value planes → canvas conversion. mod.rs grew the planes
+   walker for 16-bit CMYK layers (ag-psd refuses the depth; the walker
+   is the port — the cmyk16Tree path drops adjustment layers, the honest
+   gap TS shares). The **11 CMYK bake kernels** port psd-oracle.ts
+   verbatim: invert/posterize; threshold splitting on the paper-scaled
+   luma (30R+59G+11B, stored·K); gradient map interpolating INK stops
+   (Photoshop converted them at save time) driven by the Rec.601 luma of
+   stored·K; levels/curves/brightness-contrast reading the tone LUT on
+   the STORED byte; hue-saturation/color-balance/selective-color through
+   the pseudo-RGBA buffer; channel mixer mixing inks with const·2.55.
+   The proof of exactness: every shared file's mean matches TS to the
+   second decimal (selective-color 1.42=1.42, photo-filter 8.07=8.07,
+   gradient-map 0.80=0.80, hue-saturation 0.46=0.46 — including the
+   three TS itself fails).
+
+2. **CgEd — the modern brightness-contrast (8 files).** rgb8/gray8/
+   rgb16/rgb32/gray16/gray32/cmyk8 BC failed at mean 11–14 while TS
+   passed at 0.13. ag-psd's brit handler reads the raw legacy fields and
+   hardcodes useLegacy=true, but only fills when no adjustment exists —
+   the CS3+ **CgEd block** (the modern correction descriptor) carries
+   the real Brgh/Cntr/useLegacy and Photoshop writes the legacy fields
+   as zeros. The Rust reader had no CgEd handler. Second bug in the same
+   walk: colorize parks its params in master.b/c/d (a=256 is the flag);
+   reading the always-zero hue/saturation/lightness fields made colorize
+   a no-op. Both fixed → the whole rgb/gray long tail closed at once;
+   adjustments 74 → **105/135 = TS exactly**.
+
+3. **The descriptor enum tables (16 effects files).** Effect styles,
+   techniques, directions, blend modes, glow sources, stroke positions
+   are ENUM-typed descriptor values (BlnM/BESl/BESs/bvlT/BETE/IGSr/
+   FStl/FrFl/GrdT); d.text() missed them all, so every outer/emboss/
+   pillow/stroke bevel read as "inner", every screen glow as "normal",
+   every "down" as "up". Same walk: the glow-gradient stop locations
+   scale by Intr (the /100 read landed 20.48/40.96 and tripped the pos
+   0..1 schema rule), the glow gradient emits `{ stops: [...] }` (a bare
+   array fails validation), and the per-side highlight/shadow opacities
+   now carry (colored-normal is 0.6/0.9, not max()). All 16 manifests
+   now match TS exactly; effects 3 → **19 passes**.
+
+4. **FEid smart-filter masks (the last gap, sf-filter-mask-gradient).**
+   Photoshop stores the layer's pixels ALREADY FILTERED; the original
+   lives in the embedded PSB linked file and the file-level FEid block
+   carries the mask plane keyed by the placed GUID. Ported
+   readFilterEffectMasks (signature byte-scan, the u64-length item walk,
+   the trailing "extra" plane, structurally validated), the SoLd
+   descriptor form (Idnt/placed GUIDs + filterFX.**filterMaskEnable** —
+   not a "filter" sub-object), and the file-level lnk2 read (the
+   layer-level arm never fires for these). 22.30 → **0.17 PASS**.
+
+**Gates green:** corpus 206/258 = TS (zero mismatches) · psd fixtures
+12/12 · render/ops 0 delta · gif byte-identical · lens PASS · mcp 10/10 ·
+npm test + typecheck green · manual 98/98.

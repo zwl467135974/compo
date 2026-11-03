@@ -306,8 +306,22 @@ pub struct BezierKnot {
 #[derive(Clone, Default)]
 pub struct PlacedLayer {
     pub id: String,
+    /// the smart object GUID — the key the file-level FEid filter masks use
+    pub placed: String,
     pub transform: [f64; 8],
     pub filter_mask_enabled: bool,
+}
+
+/// psd-planes.ts FilterEffectMask — a smart filter's mask plane from a
+/// file-level 'FEid' block (255 = the filter applies).
+#[derive(Clone)]
+pub struct FilterMask {
+    pub uuid: String,
+    pub left: i32,
+    pub top: i32,
+    pub width: usize,
+    pub height: usize,
+    pub plane: Vec<u8>,
 }
 
 #[derive(Clone)]

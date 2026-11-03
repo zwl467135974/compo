@@ -208,6 +208,17 @@ pub fn convert(psd: &Psd) -> Converted {
     let children: &Vec<PsdLayer> = if psd.color_mode == 9 {
         children_baked = lab_native_bake(psd).unwrap_or_else(|| psd.children.clone());
         &children_baked
+    } else if psd.color_mode == 4 {
+        children_baked = match crate::psd::cmyk::cmyk_native_bake(psd) {
+            Some(baked) => baked,
+            None if psd.bits_per_channel == 16 => {
+                // the walker fallback carries no adjustment records (the TS
+                // oracle's cmyk16Tree — the honest gap): pixel layers only
+                psd.children.iter().filter(|l| l.adjustment.is_none()).cloned().collect()
+            }
+            None => psd.children.clone(),
+        };
+        &children_baked
     } else {
         &psd.children
     };
@@ -781,7 +792,7 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
             let mut stops: Vec<(f64, [i64; 3])> = grad.stops.iter().map(|(p, c)| (*p, rgb(c))).collect();
             stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
             if stops.len() >= 2 {
-                v["gradient"] = json!(stops.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect::<Vec<_>>());
+                v["gradient"] = json!({ "stops": stops.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect::<Vec<_>>() });
             }
         }
         if kind == "innerGlow" {
@@ -855,6 +866,8 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
                 "highlightColor": rgb(&b.highlight_color),
                 "shadowColor": rgb(&b.shadow_color),
                 "opacity": b.highlight_opacity.max(b.shadow_opacity),
+                "highlightOpacity": b.highlight_opacity,
+                "shadowOpacity": b.shadow_opacity,
             });
             if b.use_shape {
                 if let Some(c) = curve {
@@ -887,7 +900,7 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
 // ---------------------------------------------------------- adjustments map
 
 /// psd.ts mapPsdAdjustment → compo Adjustment JSON.
-fn map_adjustment(adj: &Adjustment, name: &str, notes: &mut Vec<String>, gray_doc: bool) -> Option<Value> {
+pub fn map_adjustment(adj: &Adjustment, name: &str, notes: &mut Vec<String>, gray_doc: bool) -> Option<Value> {
     let clampf = |v: f64, lo: f64, hi: f64| v.max(lo).min(hi);
     match adj.kind.as_str() {
         "levels" => {
@@ -961,11 +974,13 @@ fn map_adjustment(adj: &Adjustment, name: &str, notes: &mut Vec<String>, gray_do
         "hue/saturation" => {
             let m = adj.master?;
             if m[0] == 256 {
+                // colorize: Photoshop parks the flag in master.a (=256) and
+                // the params in b/c/d — the H/S/L fields stay at zero
                 return Some(json!({
                     "type": "hue-saturation",
-                    "hue": clampf(m[4] as f64, -180.0, 180.0),
-                    "saturation": clampf(m[5] as f64, -100.0, 100.0),
-                    "lightness": clampf(m[6] as f64, -100.0, 100.0),
+                    "hue": clampf(m[1] as f64, -180.0, 180.0),
+                    "saturation": clampf(m[2] as f64, -100.0, 100.0),
+                    "lightness": clampf(m[3] as f64, -100.0, 100.0),
                     "colorize": true,
                 }));
             }

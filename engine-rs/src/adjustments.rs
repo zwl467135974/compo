@@ -341,6 +341,12 @@ fn lut_for_linear_kernel(g: impl Fn(f64) -> f64) -> [u8; 256] {
     lut
 }
 
+/// toneLut — the encoded-space tone table (buildLut's default sRGB mode),
+/// read on the stored byte by the CMYK ink-space bakes (psd-oracle.ts).
+pub fn tone_lut(adj: &serde_json::Value) -> Option<[u8; 256]> {
+    build_lut(adj, false, false)
+}
+
 /// buildLut — the pointwise tone table for a kernel that collapses to one,
 /// or None for the per-pixel kinds.
 fn build_lut(adj: &serde_json::Value, linear: bool, gray: bool) -> Option<[u8; 256]> {
@@ -1793,3 +1799,4 @@ fn json_color(v: Option<&serde_json::Value>) -> [f64; 3] {
 fn json_triple(v: Option<&serde_json::Value>) -> [f64; 3] {
     json_color(v)
 }
+

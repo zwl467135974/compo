@@ -5,7 +5,9 @@
 //! conversion to a compo project. ag-psd's quirks are the spec.
 
 pub mod convert;
+pub mod cmyk;
 pub mod descriptor;
+pub mod icc;
 pub mod info;
 pub mod model;
 pub mod reader;
@@ -132,6 +134,10 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         let block_end = (r.p + len).min(end);
         if key == "Lr16" || key == "Lr32" {
             read_layer_info_body(r, block_end, psd, skip_pixels, true);
+        } else if key == "lnk2" || key == "lnkD" || key == "lnkE" {
+            // embedded smart objects live at the FILE level (ag-psd's
+            // additionalInfo) — the layer-level lnk2 arm never fires here
+            read_linked_files(r, block_end, psd);
         }
         r.p = block_end;
     }
@@ -453,22 +459,73 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
             read_linked_files(r, end, psd);
         }
         "PlLd" | "SoLd" => {
-            let sig = r.sig();
-            if sig == "plcL" && r.i32() == 3 {
-                let id = r.pascal(1);
-                let _page = r.i32();
-                let _pages = r.i32();
-                r.i32(); // anti-alias policy
-                let _placed_type = r.i32();
+            let inner_sig = r.sig();
+            if inner_sig == "plcL" {
+                if r.i32() == 3 {
+                    let id = r.pascal(1);
+                    let _page = r.i32();
+                    let _pages = r.i32();
+                    r.i32(); // anti-alias policy
+                    let _placed_type = r.i32();
+                    let mut transform = [0.0f64; 8];
+                    for i in 0..8 {
+                        transform[i] = r.f64();
+                    }
+                    let warp_version = r.i32();
+                    if warp_version == 0 {
+                        let _warp = info::read_version_and_descriptor(r);
+                    }
+                    layer.placed_layer = Some(PlacedLayer { id, placed: String::new(), transform, filter_mask_enabled: false });
+                }
+            } else if inner_sig == "soLD" {
+                // the descriptor form (CS3+): Idnt/placed GUIDs + the filterFX
+                // block carries maskEnabled
+                let version = r.i32();
+                if version != 4 && version != 5 {
+                    fail("PSD: invalid SoLd version");
+                }
+                let desc = info::read_version_and_descriptor(r);
                 let mut transform = [0.0f64; 8];
-                for i in 0..8 {
-                    transform[i] = r.f64();
+                if let Some(Desc::List(l)) = desc.get("Trnf") {
+                    for (i, v) in l.iter().take(8).enumerate() {
+                        transform[i] = match v {
+                            Desc::Float(f) => *f,
+                            Desc::Int(n) => f64::from(*n),
+                            _ => 0.0,
+                        };
+                    }
                 }
-                let warp_version = r.i32();
-                if warp_version == 0 {
-                    let _warp = info::read_version_and_descriptor(r);
-                }
-                layer.placed_layer = Some(PlacedLayer { id, transform, filter_mask_enabled: false });
+                layer.placed_layer = Some(PlacedLayer {
+                    id: desc.text("Idnt").unwrap_or_default().to_string(),
+                    placed: desc.text("placed").unwrap_or_default().to_string(),
+                    transform,
+                    // parseFilterFX: maskEnabled = filterFX.filterMaskEnable
+                    filter_mask_enabled: desc.obj("filterFX").map(|f| f.boolean("filterMaskEnable")).unwrap_or(false),
+                });
+            }
+        }
+        "CgEd" => {
+            // CS3+ modern correction: replaces brit's raw legacy values
+            // (ag-psd's CgEd handler — brit only fills in when no adjustment
+            // exists yet, so stream order resolves to CgEd winning)
+            let desc = info::read_version_and_descriptor(r);
+            let int_of = |k: &str| desc.get(k).and_then(|v| match v {
+                Desc::Int(i) => Some(*i as i32),
+                _ => None,
+            }).unwrap_or(0);
+            if int_of("Vrsn") != 1 {
+                fail("PSD: invalid CgEd version");
+            }
+            if desc.get("presetFileName").is_none()
+                && desc.get("curvesPresetFileName").is_none()
+                && desc.get("mixerPresetFileName").is_none()
+            {
+                let mut adj = Adjustment::default();
+                adj.kind = "brightness/contrast".into();
+                adj.brightness = int_of("Brgh");
+                adj.contrast = int_of("Cntr");
+                adj.use_legacy = desc.boolean("useLegacy");
+                layer.adjustment = Some(adj);
             }
         }
         "brit" | "levl" | "curv" | "expA" | "vibA" | "hue2" | "blnc" | "blwh" | "phfl"
@@ -499,7 +556,283 @@ pub fn take_patterns() -> Vec<Pattern> {
 }
 
 pub fn take_linked() -> Vec<LinkedFile> {
-    LINKED.with(|ps| std::mem::take(&mut *ps.borrow_mut()))
+    LINKED.with(|ls| std::mem::take(&mut *ls.borrow_mut()))
+}
+
+// ------------------------------------------------------ smart filter masks
+
+/// psd-planes.ts readFilterEffectMasks — the file-level 'FEid' blocks carry
+/// each smart object's filter mask (the trailing "extra" plane, keyed by the
+/// object's GUID). A byte scan for the signature is the robust locator; each
+/// hit is structurally validated before use.
+pub fn read_filter_effect_masks(buf: &[u8]) -> Vec<FilterMask> {
+    let mut out = Vec::new();
+    let mut p = 0usize;
+    loop {
+        let Some(hit) = find_bytes(buf, p, b"FEid") else { break };
+        if hit < 4 || hit + 8 > buf.len() {
+            break;
+        }
+        let sig = &buf[hit - 4..hit];
+        if sig != b"8BIM" && sig != b"8B64" {
+            p = hit + 1;
+            continue;
+        }
+        if let Some(m) = read_one_filter_effect(buf, hit - 4) {
+            out.push(m);
+        }
+        p = hit + 4;
+    }
+    out
+}
+
+fn find_bytes(buf: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    (from..buf.len().saturating_sub(needle.len()) + 1).find(|&i| &buf[i..i + needle.len()] == needle)
+}
+
+/// Bounds-checked big-endian cursor over the FEid block.
+struct FeidR<'a> {
+    b: &'a [u8],
+    p: usize,
+}
+
+impl FeidR<'_> {
+    fn u8(&mut self) -> Option<u8> {
+        let v = *self.b.get(self.p)?;
+        self.p += 1;
+        Some(v)
+    }
+    fn u16(&mut self) -> Option<u16> {
+        let s = self.b.get(self.p..self.p + 2)?;
+        self.p += 2;
+        Some(u16::from_be_bytes([s[0], s[1]]))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let s = self.b.get(self.p..self.p + 4)?;
+        self.p += 4;
+        Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+    }
+    fn i32(&mut self) -> Option<i32> {
+        self.u32().map(|v| v as i32)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        let s = self.b.get(self.p..self.p + 8)?;
+        self.p += 8;
+        Some(u64::from_be_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
+    }
+    fn skip(&mut self, n: usize) -> Option<()> {
+        if self.p + n <= self.b.len() {
+            self.p += n;
+            Some(())
+        } else {
+            None
+        }
+    }
+}
+
+/// psd-planes.ts readOneFilterEffect.
+fn read_one_filter_effect(buf: &[u8], base: usize) -> Option<FilterMask> {
+    let mut r = FeidR { b: buf, p: base + 12 };
+    let version = r.u32()?;
+    if !(1..=3).contains(&version) {
+        return None;
+    }
+    // one length-prefixed item per smart object (u64, padded to 4)
+    let item_len = r.u64()?;
+    if item_len == 0 || r.p + item_len as usize > buf.len() + 8 {
+        return None;
+    }
+    let item_end = r.p + item_len as usize;
+    let uuid_len = r.u8()?;
+    if uuid_len > 64 {
+        return None;
+    }
+    let uuid_bytes = r.b.get(r.p..r.p + uuid_len as usize)?;
+    r.p += uuid_len as usize;
+    let uuid = String::from_utf8_lossy(uuid_bytes).to_string();
+    let item_version = r.u32()?;
+    if item_version > 1 {
+        return None;
+    }
+    let _body_len = r.u64()?;
+    let top = r.i32()?;
+    let left = r.i32()?;
+    let bottom = r.i32()?;
+    let right = r.i32()?;
+    let depth = r.u32()?;
+    let max_channels = r.u32()?;
+    let w = (right - left).max(0) as usize;
+    let h = (bottom - top).max(0) as usize;
+    if depth != 8 || w == 0 || h == 0 || w > 300000 || h > 300000 || max_channels > 56 {
+        return None;
+    }
+    // (maxChannels + 2) channel slots: 0..2 hold the RGB PREVIEW of the
+    // filtered result; the mask is the trailing "extra" plane
+    let mut decode = |r: &mut FeidR| -> Option<Vec<u8>> {
+        let compression = r.u16()?;
+        if compression == 0 {
+            let s = r.b.get(r.p..r.p + w * h)?;
+            r.p += w * h;
+            return Some(s.to_vec());
+        }
+        if compression != 1 {
+            return None;
+        }
+        let mut total = 0usize;
+        let mut counts = Vec::with_capacity(h);
+        for _ in 0..h {
+            let c = r.u16()? as usize;
+            total += c;
+            counts.push(c);
+        }
+        let mut o = vec![0u8; w * h];
+        let mut p = r.p;
+        for (y, clen) in counts.iter().enumerate() {
+            let mut x = 0usize;
+            let row_end = p + *clen;
+            while x < w && p < row_end {
+                let b = *buf.get(p)?;
+                p += 1;
+                if b < 128 {
+                    for _ in 0..=u32::from(b) {
+                        if x < w {
+                            o[y * w + x] = *buf.get(p)?;
+                            p += 1;
+                            x += 1;
+                        }
+                    }
+                } else if b > 128 {
+                    let v = *buf.get(p)?;
+                    p += 1;
+                    for _ in 0..=(255 - u32::from(b)) {
+                        if x < w {
+                            o[y * w + x] = v;
+                            x += 1;
+                        }
+                    }
+                }
+            }
+            p = row_end;
+        }
+        r.p += total;
+        Some(o)
+    };
+    for _ in 0..max_channels + 2 {
+        let written = r.u32()?;
+        if written == 0 {
+            continue;
+        }
+        let clen = r.u64()?;
+        let cend = r.p + clen as usize;
+        let _ = decode(&mut r); // preview channels are skipped
+        r.p = cend;
+    }
+    if r.p >= item_end {
+        return None;
+    }
+    let extra_written = r.u8()?;
+    if extra_written == 0 {
+        return None;
+    }
+    r.skip(16)?; // extra rect (same size as the item rect)
+    let _elen = r.u64()?;
+    let plane = decode(&mut r)?;
+    let nonzero = plane.iter().filter(|&&v| v > 8).count();
+    if nonzero == 0 {
+        return None; // Photoshop writes empty extras when there is no mask
+    }
+    Some(FilterMask { uuid, left, top, width: w, height: h, plane })
+}
+
+/// psd.ts applySmartFilterMasks: Photoshop stores the layer's pixels ALREADY
+/// FILTERED and keeps the smart object's ORIGINAL in the embedded linked
+/// file (8BPB); the FEid mask says where the filter applied — mix the
+/// original back in under the mask (corpus-measured to 1/255).
+pub fn apply_smart_filter_masks(psd: &mut Psd, raw: &[u8]) {
+    if psd.linked_files.is_empty() {
+        return;
+    }
+    // with one linked file per masked object the pairing is unambiguous
+    let Some(linked) = psd.linked_files.iter().find(|f| f.file_type == "8BPB" && !f.data.is_empty()) else {
+        return;
+    };
+    // our parse exits the process on malformed input (the TS port try/catches)
+    // — the 8BPS/v2 header check is the cheap guard before committing
+    if linked.data.len() < 26 || linked.data[0..4] != *b"8BPS" {
+        return;
+    }
+    let inner = parse(&linked.data, false);
+    let Some(original) = inner.children.iter().find(|l| l.canvas.is_some()) else {
+        return;
+    };
+    let Some(Pixels::U8 { w: ow, h: oh, data: o }) = &original.canvas else {
+        return;
+    };
+    let masks = read_filter_effect_masks(raw);
+    if std::env::var("COMPO_PSD_DBG").is_ok() {
+        eprintln!("filter masks: {} found, uuids {:?}", masks.len(), masks.iter().map(|m| m.uuid.as_str()).collect::<Vec<_>>());
+    }
+    if masks.is_empty() {
+        return;
+    }
+    apply_mask_walk(&mut psd.children, &masks, o, *ow, *oh);
+}
+
+fn apply_mask_walk(children: &mut [PsdLayer], masks: &[FilterMask], o: &[u8], ow: usize, oh: usize) {
+    for l in children.iter_mut() {
+        if let Some(kids) = l.children.as_mut() {
+            apply_mask_walk(kids, masks, o, ow, oh);
+            continue;
+        }
+        let (guid, enabled) = match &l.placed_layer {
+            Some(p) => (p.placed.clone(), p.filter_mask_enabled),
+            None => continue,
+        };
+        if !enabled || guid.is_empty() {
+            continue;
+        }
+        let Some(Pixels::U8 { w, h, data: d }) = &mut l.canvas else {
+            continue;
+        };
+        let Some(mask) = masks.iter().find(|m| m.uuid == guid) else {
+            continue;
+        };
+        // the smart object's content may differ in size from the layer rect —
+        // nearest-sample into place
+        for y in 0..*h {
+            let my = y as i64 - i64::from(mask.top);
+            let sy: i64 = if (y as i64) < oh as i64 { y as i64 } else { -1 };
+            for x in 0..*w {
+                let i = (y * *w + x) * 4;
+                let mx = x as i64 - i64::from(mask.left);
+                let m = if mx >= 0 && my >= 0 && (mx as usize) < mask.width && (my as usize) < mask.height {
+                    f64::from(mask.plane[my as usize * mask.width + mx as usize]) / 255.0
+                } else {
+                    1.0
+                };
+                if m >= 1.0 {
+                    continue;
+                }
+                if sy < 0 || x as i64 >= ow as i64 {
+                    continue;
+                }
+                let j = (sy as usize * ow + x) * 4;
+                let la = f64::from(d[i + 3]) / 255.0;
+                let oa = f64::from(o[j + 3]) / 255.0;
+                let ma = la * m + oa * (1.0 - m);
+                if ma <= 0.0 {
+                    d[i + 3] = 0;
+                    continue;
+                }
+                for (c, slot) in d[i..i + 3].iter_mut().enumerate() {
+                    *slot = ((f64::from(*slot) * la * m + f64::from(o[j + c]) * oa * (1.0 - m)) / ma)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+                d[i + 3] = (ma * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
 }
 
 fn read_pattern(r: &mut Reader) -> Option<Pattern> {
@@ -760,12 +1093,50 @@ fn decode_layer_pixels(rl: &mut RawLayer, psd: &Psd) {
         .map(|m| ((m.right - m.left).max(0) as usize, (m.bottom - m.top).max(0) as usize))
         .unwrap_or((0, 0));
     // 8-bit CMYK layers decode through the 5-slot layout then cmykToRgb;
-    // 16/32-bit CMYK refuses exactly like ag-psd (bitsPerChannel not supported)
+    // 16-bit CMYK converts through the ICC pipeline (ag-psd refuses the
+    // depth — psd-planes.ts's walker is the port). Both keep the normalized
+    // stored-value planes (1 = paper) for the channel-native bake.
     if psd.color_mode == 4 {
-        if psd.bits_per_channel != 8 {
-            fail("PSD: CMYK 16/32-bit layers need the planes walker (psd-planes port)");
+        if psd.bits_per_channel == 32 {
+            fail("PSD: 32-bit CMYK layers are not supported");
         }
-        rl.record.canvas = decode_cmyk8(&rl.channels, lw, lh);
+        let depth = psd.bits_per_channel;
+        let mut planes: Vec<Option<Vec<f32>>> = vec![None; 5];
+        for ch in &rl.channels {
+            if ch.data.is_empty() || lw == 0 || lh == 0 {
+                continue;
+            }
+            let offset = offset_for_channel(ch.id, true) as usize;
+            if offset >= 5 {
+                continue;
+            }
+            let mut px = Some(match depth {
+                16 => Pixels::U16 { w: lw, h: lh, data: vec![0; lw * lh * 5] },
+                _ => Pixels::U8 { w: lw, h: lh, data: vec![0; lw * lh * 5] },
+            });
+            let mut dr = Reader::new(&ch.data);
+            dr.large = psd.large;
+            read_channel_into(&mut dr, ch, &mut px, lw, lh, depth, offset, 5);
+            let plane: Vec<f32> = match px {
+                Some(Pixels::U8 { data, .. }) => (0..lw * lh).map(|i| f32::from(data[i * 5 + offset]) / 255.0).collect(),
+                Some(Pixels::U16 { data, .. }) => (0..lw * lh).map(|i| data[i * 5 + offset] as f32 / 65535.0).collect(),
+                _ => continue,
+            };
+            planes[offset] = Some(plane);
+        }
+        let alpha = planes[4].clone();
+        if planes[..4].iter().all(|p| p.is_some()) {
+            rl.record.planes = Some(planes[..4].iter().map(|p| p.clone().unwrap()).collect());
+        }
+        if depth == 16 {
+            rl.record.canvas = rl.record.planes.as_ref().map(|p| Pixels::U8 {
+                w: lw,
+                h: lh,
+                data: crate::psd::cmyk::planes_to_rgba8(p, lw, lh, alpha.as_deref()),
+            });
+        } else {
+            rl.record.canvas = decode_cmyk8(&rl.channels, lw, lh);
+        }
     } else {
         rl.record.canvas = layer_pixels(psd.color_mode, psd.bits_per_channel, psd.large, &rl.channels, lw, lh, Some((mw, mh)), 0);
         if psd.color_mode == 9 {

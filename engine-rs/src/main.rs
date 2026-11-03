@@ -377,7 +377,9 @@ fn main() {
         let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("psd-import <in> <dir>"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
         let dir = PathBuf::from(args.get(3).unwrap_or_else(|| fail("psd-import <in> <dir>")));
         fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("mkdir: {e}")));
-        let psd = psd::parse(&bytes, false);
+        let mut psd = psd::parse(&bytes, false);
+        psd.linked_files = psd::take_linked();
+        psd::apply_smart_filter_masks(&mut psd, &bytes);
         let converted = psd::convert::convert(&psd);
         psd::convert::write_project(&dir, &converted);
         return;

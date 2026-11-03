@@ -240,6 +240,76 @@ pub fn read_color(r: &mut Reader) -> Option<PsColor> {
     Some(c)
 }
 
+/* ---- descriptor enum tables (ag-psd descriptor.js parseEffects decode).
+ * Enum values arrive as Desc::Enum("TYPE.code"); d.text misses them, so
+ * every enum-keyed read goes through enum_or_text with its table. ---- */
+
+fn enum_or_text(d: &DescObj, key: &str, table: fn(&str) -> Option<&'static str>) -> Option<String> {
+    match d.get(key) {
+        Some(Desc::Enum(s)) => {
+            let code = s.split_once('.').map(|(_, v)| v).unwrap_or(s);
+            Some(table(code).unwrap_or(code).to_string())
+        }
+        Some(Desc::Text(s)) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn blnm(v: &str) -> Option<&'static str> {
+    Some(match v {
+        "Nrml" => "normal", "Dslv" => "dissolve", "Drkn" => "darken", "Mltp" => "multiply",
+        "CBrn" => "color burn", "linearBurn" => "linear burn", "darkerColor" => "darker color",
+        "Lghn" => "lighten", "Scrn" => "screen", "CDdg" => "color dodge",
+        "linearDodge" => "linear dodge", "lighterColor" => "lighter color", "Ovrl" => "overlay",
+        "SftL" => "soft light", "HrdL" => "hard light", "vividLight" => "vivid light",
+        "linearLight" => "linear light", "pinLight" => "pin light", "hardMix" => "hard mix",
+        "Dfrn" => "difference", "Xclu" => "exclusion", "blendSubtraction" => "subtract",
+        "blendDivide" => "divide", "H   " => "hue", "Strt" => "saturation",
+        "Clr " => "color", "Lmns" => "luminosity",
+        _ => return None,
+    })
+}
+
+fn besl(v: &str) -> Option<&'static str> {
+    Some(match v {
+        "InrB" => "inner bevel", "OtrB" => "outer bevel", "Embs" => "emboss",
+        "PlEb" => "pillow emboss", "strokeEmboss" => "stroke emboss",
+        _ => return None,
+    })
+}
+
+fn bess(v: &str) -> Option<&'static str> {
+    Some(match v { "In  " => "up", "Out " => "down", _ => return None })
+}
+
+fn bvlt(v: &str) -> Option<&'static str> {
+    Some(match v { "SfBL" => "smooth", "PrBL" => "chisel hard", "Slmt" => "chisel soft", _ => return None })
+}
+
+fn bete(v: &str) -> Option<&'static str> {
+    Some(match v { "SfBL" => "softer", "PrBL" => "precise", _ => return None })
+}
+
+fn igsr(v: &str) -> Option<&'static str> {
+    Some(match v { "SrcE" => "edge", "SrcC" => "center", _ => return None })
+}
+
+fn fstl(v: &str) -> Option<&'static str> {
+    Some(match v { "OutF" => "outside", "CtrF" => "center", "InsF" => "inside", _ => return None })
+}
+
+fn frfl(v: &str) -> Option<&'static str> {
+    Some(match v { "SClr" => "color", "GrFl" => "gradient", "Ptrn" => "pattern", _ => return None })
+}
+
+fn grdt(v: &str) -> Option<&'static str> {
+    Some(match v {
+        "Lnr " => "linear", "Rdl " => "radial", "Angl" => "angle",
+        "Rflc" => "reflected", "Dmnd" => "diamond",
+        _ => return None,
+    })
+}
+
 /// descriptor.js parseEffects → Effects (the descriptor form used by lfx2/lmfx).
 pub fn parse_effects(info: &DescObj) -> Effects {
     let mut e = Effects::default();
@@ -254,7 +324,7 @@ pub fn parse_effects(info: &DescObj) -> Effects {
         distance: d.num("Dstn").unwrap_or(0.0),
         angle: d.num("lagl").or_else(|| d.num("Angl")).unwrap_or(0.0), // #Ang degrees, raw
         color: d.get("Clr ").and_then(parse_color),
-        blend_mode: d.text("Md  ").unwrap_or("normal").to_string(),
+        blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
         enabled: d.boolean("enab"),
         use_global_light: d.boolean("uglg"),
         opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
@@ -264,16 +334,16 @@ pub fn parse_effects(info: &DescObj) -> Effects {
     let glow = |d: &DescObj| GlowEffect {
         size: d.num("blur").unwrap_or(0.0),
         color: d.get("Clr ").and_then(parse_color),
-        blend_mode: d.text("Md  ").unwrap_or("normal").to_string(),
+        blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
         enabled: d.boolean("enab"),
         opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
         choke: d.num("Ckmt"),
         range: d.get("Inpr").map(parse_percent),
-        technique: d.text("GlwT").map(String::from),
+        technique: enum_or_text(d, "GlwT", bete),
         noise: d.num("Nose"),
         contour: d.obj("TrnS").or_else(|| d.obj("MpgS")).map(contour_of),
         gradient: d.obj("Grad").map(gradient_of),
-        source: d.text("glwS").map(String::from),
+        source: enum_or_text(d, "glwS", igsr),
     };
     if let Some(Desc::Desc(d)) = info.get("DrSh") { e.drop_shadow = Some(vec![shadow(d)]); }
     if let Some(Desc::List(l)) = info.get("dropShadowMulti") {
@@ -290,18 +360,18 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             size: d.num("blur").unwrap_or(0.0),
             angle: d.num("lagl").or_else(|| d.num("Angl")).unwrap_or(0.0),
             strength: d.get("srgR").map(parse_percent).unwrap_or(0.0),
-            highlight_blend_mode: d.text("hglM").unwrap_or("screen").to_string(),
-            shadow_blend_mode: d.text("sdwM").unwrap_or("multiply").to_string(),
+            highlight_blend_mode: enum_or_text(d, "hglM", blnm).unwrap_or_else(|| "screen".into()),
+            shadow_blend_mode: enum_or_text(d, "sdwM", blnm).unwrap_or_else(|| "multiply".into()),
             highlight_color: d.get("hglC").and_then(parse_color),
             shadow_color: d.get("sdwC").and_then(parse_color),
-            style: d.text("bvlS").unwrap_or("inner bevel").to_string(),
+            style: enum_or_text(d, "bvlS", besl).unwrap_or_else(|| "inner bevel".into()),
             highlight_opacity: d.get("hglO").map(parse_percent).unwrap_or(1.0),
             shadow_opacity: d.get("sdwO").map(parse_percent).unwrap_or(1.0),
             enabled: d.boolean("enab"),
             use_global_light: d.boolean("uglg"),
-            direction: d.text("bvlD").unwrap_or("up").to_string(),
+            direction: enum_or_text(d, "bvlD", bess).unwrap_or_else(|| "up".into()),
             altitude: d.num("Lald"),
-            technique: d.text("bvlT").map(String::from),
+            technique: enum_or_text(d, "bvlT", bvlt),
             soften: d.num("Sftn"),
             contour: if d.boolean("useShape") { d.obj("TrnS").or_else(|| d.obj("MpgS")).map(contour_of) } else { None },
             contour_range: if d.boolean("useShape") { d.num("Inpr") } else { None },
@@ -310,7 +380,7 @@ pub fn parse_effects(info: &DescObj) -> Effects {
         });
     }
     let solid = |d: &DescObj| SolidFillEffect {
-        blend_mode: d.text("Md  ").unwrap_or("normal").to_string(),
+        blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
         color: d.get("Clr ").and_then(parse_color),
         opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
         enabled: d.boolean("enab"),
@@ -322,7 +392,7 @@ pub fn parse_effects(info: &DescObj) -> Effects {
     if let Some(Desc::Desc(d)) = info.get("patternFill") {
         e.pattern_overlay = Some(PatternOverlayEffect {
             enabled: d.boolean("enab"),
-            blend_mode: d.text("Md  ").unwrap_or("normal").to_string(),
+            blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
             opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
             scale: d.get("Scl ").map(parse_percent).unwrap_or(1.0),
             pattern_id: d.obj("Ptrn").and_then(|p| p.text("Idnt").map(String::from)).unwrap_or_default(),
@@ -348,7 +418,7 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
             reverse: d.boolean("Rvrs"),
             stops,
-            method: d.text("Type").map(String::from),
+            method: enum_or_text(d, "Type", grdt),
         }
     };
     if let Some(Desc::Desc(d)) = info.get("GrFl") { e.gradient_overlay = Some(vec![grad(d)]); }
@@ -364,15 +434,15 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             distance: d.num("Dstn").unwrap_or(0.0),
             size: d.num("blur").unwrap_or(0.0),
             invert: d.boolean("Invr"),
-            blend_mode: d.text("Md  ").unwrap_or("multiply").to_string(),
+            blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "multiply".into()),
             contour: d.obj("MpgS").or_else(|| d.obj("TrnS")).map(contour_of),
         });
     }
     let stroke = |d: &DescObj| StrokeEffect {
         enabled: d.boolean("enab"),
-        position: d.text("Styl").unwrap_or("outside").to_string(),
-        fill_type: d.text("PntT").unwrap_or("color").to_string(),
-        blend_mode: d.text("Md  ").unwrap_or("normal").to_string(),
+        position: enum_or_text(d, "Styl", fstl).unwrap_or_else(|| "outside".into()),
+        fill_type: enum_or_text(d, "PntT", frfl).unwrap_or_else(|| "color".into()),
+        blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
         opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
         size: d.num("Sz  ").unwrap_or(0.0),
         color: d.get("Clr ").and_then(parse_color),
@@ -392,16 +462,21 @@ fn contour_of(d: &DescObj) -> ContourCurve {
 }
 
 fn gradient_of(g: &DescObj) -> GradientStops {
+    // ag-psd parseGradient: stop locations scale by Intr (default 4096) —
+    // parse_percent's /100 lands at 20.48 for the halfway stop and trips the
+    // pos 0..1 schema rule
+    let intr = units_value(g.get("Intr"));
+    let intr = if intr > 0.0 { intr } else { 4096.0 };
     let stops = g.list("Clrs").map(|l| l.iter().filter_map(|s| match s {
         Desc::Desc(s) => Some((
-            s.get("Lctn").map(parse_percent).unwrap_or(0.0),
+            units_value(s.get("Lctn")) / intr,
             s.get("Clr ").and_then(parse_color),
         )),
         _ => None,
     }).collect()).unwrap_or_default();
     GradientStops {
         stops,
-        method: g.text("Type").map(String::from),
+        method: enum_or_text(g, "Type", grdt),
     }
 }
 
