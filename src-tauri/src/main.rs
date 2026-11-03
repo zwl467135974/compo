@@ -340,6 +340,82 @@ fn ml_model_path(app: AppHandle, name: String) -> Option<String> {
     if p.exists() { Some(p.to_string_lossy().into_owned()) } else { None }
 }
 
+/// The sidecar engine binary: beside the app exe (the bundle's externalBin)
+/// or COMPO_SIDECAR for dev runs.
+fn sidecar_path(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(env) = std::env::var("COMPO_SIDECAR") {
+        let p = PathBuf::from(env);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    for name in ["compo-rs.exe", "compo-rs"] {
+        let p = exe_dir.join(name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let dir = app.path().resource_dir().ok()?;
+    for name in ["compo-rs.exe", "compo-rs"] {
+        let p = dir.join(name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Native ML subject matte through the compo-rs sidecar (the shell prefers
+/// native inference over wasm): rgba dataURL in, matte PNG dataURL out,
+/// null when the sidecar or a model is unavailable — the editor falls back.
+#[tauri::command]
+fn native_matte(app: AppHandle, rgba: String, w: u32, h: u32, tier: String) -> Option<String> {
+    let sidecar = sidecar_path(&app)?;
+    let dir = std::env::temp_dir();
+    let tag = format!("{}-{}", std::process::id(), now_millis());
+    let input = dir.join(format!("compo-matte-in-{tag}.png"));
+    let output = dir.join(format!("compo-matte-out-{tag}.png"));
+    write_rgba_png(&input, w, h, &rgba)?;
+    let tier = if tier.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') && !tier.is_empty() { tier } else { "u2netp".into() };
+    let out = std::process::Command::new(&sidecar)
+        .args(["__matte", &input.to_string_lossy(), &output.to_string_lossy(), &tier])
+        .env("COMPO_MODELS", app.path().resource_dir().ok()?.join("models"))
+        .output()
+        .ok()?;
+    let _ = fs::remove_file(&input);
+    if !out.status.success() {
+        let _ = fs::remove_file(&output);
+        return None;
+    }
+    let bytes = fs::read(&output).ok()?;
+    let _ = fs::remove_file(&output);
+    Some(format!("data:image/png;base64,{}", BASE64.encode(bytes)))
+}
+
+fn now_millis() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+}
+
+/// Straight-RGBA (hex RGBA dataURL: raw byte base64) → PNG file.
+fn write_rgba_png(path: &Path, w: u32, h: u32, b64: &str) -> Option<()> {
+    // accept data URLs; the payload is base64 of the raw RGBA bytes
+    let payload = b64.split_once(',').map(|(_, p)| p).unwrap_or(b64);
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(payload).ok()?;
+    if bytes.len() != (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    let file = fs::File::create(path).ok()?;
+    let mut enc = png::Encoder::new(file, w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().ok()?;
+    writer.write_image_data(&bytes).ok()?;
+    Some(())
+}
+
 #[tauri::command]
 fn write_image(dir: String, rel: String, data_url: String) -> Result<(), String> {
     let root = PathBuf::from(&dir);
@@ -431,7 +507,8 @@ fn main() {
             copy_image,
             save_project_as,
             cmyk_profile_list,
-            cmyk_profile_bytes
+            cmyk_profile_bytes,
+            native_matte
         ])
         .run(tauri::generate_context!())
         .expect("error while running compo editor");

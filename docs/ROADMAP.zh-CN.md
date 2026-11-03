@@ -39,9 +39,9 @@ C1/C2 发布工程评审后与所有者定案（安装包已带模型 ✓，但 
   达成：原生引擎 **206/258，与 TS 引擎完全持平**——同门下全部 100+
   行逐类别零偏差（TS 数字为 Lab oracle 刻度修复退役 16 个黑对黑
   无意义通过后的诚实重测值）。
-- **R6——切换**：CLI/安装包切原生二进制（安装包缩向 ~170MB，无
-  node、无 JS 运行时）；编辑器保留 DOM UI、像素走原生引擎；WASM
-  仅作无引擎时的回退。TS 引擎转冻结参照。
+- **R6——切换（2026-11-03 关账；deep 独立为 R6.5）**：CLI/安装包切
+  原生二进制（无 node、无 JS 运行时）；编辑器保留 DOM UI、推理走
+  原生（native_matte sidecar），WASM 仅作回退。TS 引擎转冻结参照。
 - **R7——放最后（所有者同日再排序）：PSD 神谕攻坚（222→258）与
   语料战役（Phase 1–3 试点）等产品完成后再启动。** R1–R6 的范围
   恰好等于当前能力、两个使用面（gui+cli）：PSD 导入按现有水平移植
@@ -2292,3 +2292,57 @@ R5 退出条件（同门下不低于 TS）以完全持平收官：**原生引擎
 **全门绿：** 语料 206/258 = TS（零偏差）· psd fixtures 12/12 ·
 render/ops 0 delta · gif 字节一致 · lens PASS · mcp 10/10 ·
 npm test + typecheck 绿 · manual 98/98。
+
+## 2026-11-03 R6——export-psd、CMYK 导出、watch、sidecar——战报
+
+**R6 关账（本次提交）：** 除一个刻意分期的增量外，无 node 表面完整。
+
+- **export-psd 原生化。** `psd/write.rs`——ag-psd 写入器输出的容器
+  （header/resources/layer-info/composite、逐通道 RLE、组的 section
+  divider、部分透明合成上的 ag-psd 白色衬底）、每个展平图层的墨迹
+  边界裁剪、**12 类活动调整记录**（brit+CgEd / levl / curv / expA /
+  vibA / hue2 / blnc / mixr / nvrt / post / thrs / selc）与小型描述符
+  写入器（4 字符 id 约定：长度 0 + 原始签名）。信任门而非字节对比：
+  字节被双引擎重导入后必须合成一致。门抓出四个 bug：记录字段顺序
+  （top, left, bottom, right）、asciiOrClass 的 4 字符前缀、标记合成
+  透明度的负图层数、exposure 的 `offset ?? 0 / gamma ?? 1` 默认值
+  （写零会被读回成活的 0-gamma）。一处刻意逆着 TS 的修复：levels 的
+  midtone 字段就是 gamma×100（语料读取器与 Photoshop 存的文件都说
+  如此）——按 psd-write.ts 写 1/gamma 会让每次往返量化漂移。门
+  `scripts/rust-export-parity.mjs`：6 个 fixture（像素 / 蒙版+不透明 /
+  组 / 剪裁+效果 / 12 调整 / 文字）过双引擎导入——除 TS 的
+  flattenedUnit 自带的阴影溢出近似（max 50，mean 0.02）外**全部 0
+  偏差**。
+- **CMYK 导出原生化且字节一致。** `psd/cmyk.rs` 长出 B2A 方向
+  （rgbToInks：sRGB → Lab(D50) → 纸白缩放 → lut16 → profile 的 B2A
+  管线）；`tiff.rs` 逐字移植 src/tiff.ts；`jpegcmk.rs` 移植 Adobe CMYK
+  JPEG 编码器（APP14 transform 0、4:4:4、Annex K）——两个精确性陷阱
+  是 **u16 category 宽度**（`i16::unsigned_abs` 按 16 位数前导零；
+  clz32 是 32 位）与 **Math.round 语义**（半值向 +∞；f64::round 半值
+  远离零，会翻转负系数）。`pdf.rs` 的 DCT 变体承载印刷 PDF。probe
+  新增 `--cmyk`（逐点墨量）；CLI 新增 `cmyk [list]`。门
+  `scripts/rust-cmyk-parity.mjs`：TIFF / CMYK JPEG / 印刷 PDF **字节
+  一致**，probe 墨量 ±0.05%。
+- **watch 原生化。** `watch.rs`——纯 std 的 HTTP（页面 / render /
+  manifest / SSE）、mtime 指纹轮询 + 150 ms 防抖、编辑中途状态的校验
+  问题呈现、最后一帧好图留在屏上。门 `scripts/rust-watch-smoke.mjs`：
+  5/5（页面、PNG、manifest、SSE 首帧、编辑热重载）。
+- **Tauri sidecar 换原生二进制。** `bundle.externalBin` +
+  `scripts/stage-sidecar.cjs`（gui:build 先把 compo-rs 暂存到应用 exe
+  旁）；shell 新命令 `native_matte` 走 sidecar 的 `__matte`（抽出的
+  `ml_infer_mask` 核心）——**编辑器的主体选择现在优先原生推理、
+  wasm 作回退**，平民硬底线不变。
+- **probe --cmyk** 随 CMYK 工作落地；**probe --deep** 与 deep 渲染
+  按下面的决策保持现状。
+
+**deep 决策（路线图 R6 自己的条目）：** float 合成器（composeDeep 的
+24 种 float 混合模式、run8 探针重构、抖动哈希、PNG-16/EXR/HDR 容器）
+是一个完整子系统，其精确性值得自己的战役而不是收尾时的仓促——独立
+为 **R6.5**（下一个增量），落地前 TS 参照继续服务 deep 文档。原生 CLI
+对 `--depth 16 / --exr / --hdr` 保持响亮拒绝（悄悄渲染错会毒化门）；
+编辑器与 Tauri 壳在此期间照常服务 deep 文档。R7（神谕攻坚 52→0 与
+语料程序）按 owner 优先级排在其后。
+
+**全门绿：** export 往返 6/6 · cmyk 4/4 字节一致 · watch 5/5 ·
+psd fixtures 12/12 · render/ops 0 delta · gif 字节一致 · lens PASS ·
+mcp 10/10 · npm test + typecheck 绿 · manual 98/98。

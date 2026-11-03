@@ -12,13 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Deserialize)]
-struct Manifest {
+pub struct Manifest {
     #[allow(dead_code)]
     format: String,
     #[allow(dead_code)]
     version: u32,
-    canvas: Canvas,
-    layers: Vec<Layer>,
+    pub canvas: Canvas,
+    pub layers: Vec<Layer>,
     // unknown manifest fields are ignored on purpose: the TS engine evolves
     // additively and the loader must read every older/newer file it can
 }
@@ -243,6 +243,7 @@ mod validate;
 mod pdf;
 mod tiff;
 mod jpegcmk;
+mod watch;
 use apply::apply_command;
 
 fn main() {
@@ -387,6 +388,48 @@ fn main() {
         psd::apply_smart_filter_masks(&mut psd, &bytes);
         let converted = psd::convert::convert(&psd);
         psd::convert::write_project(&dir, &converted);
+        return;
+    }
+    if cmd == "__matte" {
+        // the Tauri sidecar entry: <in.png> <out.png> [model] — native
+        // inference for the editor's subject select (wasm stays the fallback)
+        let dylib = ort_dylib();
+        let root = models_root();
+        let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("__matte <in.png> <out.png> [model]"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
+        let mut img = decode_image(&bytes, "matte.png");
+        canvas_boundary(&mut img.px, crate::SKIA_READ);
+        let (w, h) = (img.w as usize, img.h as usize);
+        if w < 8 || h < 8 {
+            fail("image too small to matte");
+        }
+        let model_id = match args.get(4) {
+            Some(id) => id.clone(),
+            None => ["u2net", "u2netp"].iter()
+                .find(|id| root.join(format!("{id}.onnx")).exists())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| fail(&format!("no bundled model at {}", root.display()))),
+        };
+        let spec = ml::spec_for(&model_id);
+        let chw = ml::ml_preprocess(&img.px, w, h, &spec);
+        let mask = ml_infer_mask(&chw, &spec, &img.px, w, h, &model_id, &dylib, &root);
+        let mut px = vec![0u8; w * h * 4];
+        for i in 0..w * h {
+            px[i * 4] = mask[i];
+            px[i * 4 + 1] = mask[i];
+            px[i * 4 + 2] = mask[i];
+            px[i * 4 + 3] = 255;
+        }
+        encode_png(&PathBuf::from(args.get(3).unwrap_or_else(|| fail("__matte: out path required"))), w as u32, h as u32, &px);
+        return;
+    }
+    if cmd == "watch" {
+        // compo watch <dir> [--port 3987] — the live view (blocking)
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("watch <dir> [--port N]")));
+        let port = args.iter().position(|a| a == "--port")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(3987);
+        watch::start_watch(&dir, port);
         return;
     }
     if cmd == "cmyk" {
@@ -585,10 +628,10 @@ fn main() {
             println!("{} ({} bytes)", out.display(), bytes.len());
         }
         "exr" | "hdr" => {
-            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is a later campaign increment — the frozen TS reference still serves it (node src/cli.ts render --exr)");
+            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is its own gated increment (R6.5, see docs/ROADMAP.md) — the frozen TS reference still serves it (node src/cli.ts render --exr)");
         }
         "png" if deep16 => {
-            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is a later campaign increment — the frozen TS reference still serves it (node src/cli.ts render --depth 16)");
+            fail("deep render (exr/hdr/16-bit PNG): the deep float compositor is its own gated increment (R6.5, see docs/ROADMAP.md) — the frozen TS reference still serves it (node src/cli.ts render --depth 16)");
         }
         _ => {
             let (w, h, px) = render_project(&dir);
@@ -816,6 +859,10 @@ fn render_project(dir: &Path) -> (u32, u32, Vec<u8>) {
     render_project_manifest(&m, dir)
 }
 
+pub fn render_project_manifest_pub(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
+    render_project_manifest(m, dir)
+}
+
 fn render_project_manifest(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
     let (w, h) = (m.canvas.width, m.canvas.height);
 
@@ -853,19 +900,71 @@ fn render_project_manifest(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
 /// (onnxruntime-node 1.30, found next to the exe / COMPO_ORT / the dev
 /// node_modules), the ml-matte-core pre/post port, and the mask lands
 /// through the same setMask op the TS CLI runs (atomic + validated).
-pub fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
-    use ort::session::builder::GraphOptimizationLevel;
-    let dylib = {
-        if let Ok(env) = std::env::var("COMPO_ORT") {
-            PathBuf::from(env)
-        } else if let Ok(exe) = std::env::current_exe() {
-            let p = exe.parent().unwrap().join("onnxruntime.dll");
-            if p.exists() { p } else { PathBuf::from("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll") }
-        } else {
-            PathBuf::from("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll")
+fn ort_dylib() -> PathBuf {
+    if let Ok(env) = std::env::var("COMPO_ORT") {
+        return PathBuf::from(env);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let p = exe.parent().unwrap().join("onnxruntime.dll");
+        if p.exists() {
+            return p;
         }
-    };
-    let models_root = std::env::var("COMPO_MODELS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("models"));
+    }
+    PathBuf::from("node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll")
+}
+
+fn models_root() -> PathBuf {
+    std::env::var("COMPO_MODELS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("models"))
+}
+
+/// The inference core of cut_subject — also the Tauri sidecar's __matte path:
+/// preprocess → session (ORT_ENABLE_ALL, see the note) → postprocess.
+fn ml_infer_mask(
+    chw: &[f32],
+    spec: &ml::MlModelSpec,
+    guide: &[u8],
+    w: usize,
+    h: usize,
+    model_id: &str,
+    dylib: &Path,
+    models_root: &Path,
+) -> Vec<u8> {
+    use ort::session::builder::GraphOptimizationLevel;
+    let env = ort::init_from(dylib)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
+        .build()
+        .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
+    let builder = ort::session::Session::builder(&env)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
+    // onnxruntime-node's default graph optimization is ORT_ENABLE_ALL — note
+    // ort's Level3 is ORT_ENABLE_LAYOUT (the 1.21+ level), a DIFFERENT thing:
+    // only ALL runs the CPU NCHWc layout transform that reorders the fp16
+    // models' conv sums (the raw tensors diverge at 1e-7 without it)
+    let mut builder = builder.with_optimization_level(GraphOptimizationLevel::All)
+        .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")));
+    let mut session = builder.commit_from_file(models_root.join(format!("{model_id}.onnx")))
+        .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
+    let input_name = session.inputs().first()
+        .map(|i| i.name().to_string())
+        .unwrap_or_else(|| fail("model has no inputs"));
+    let output_name = session.outputs().first()
+        .map(|o| o.name().to_string())
+        .unwrap_or_else(|| fail("model has no outputs"));
+    let tensor = ort::value::Tensor::from_array(([1usize, 3, spec.input, spec.input], chw.to_vec()))
+        .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
+    let outputs = session.run(ort::inputs![input_name => tensor])
+        .unwrap_or_else(|e| fail(&format!("inference: {e}")));
+    let raw = outputs[output_name.as_str()]
+        .try_extract_tensor::<f32>()
+        .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
+        .1
+        .to_vec();
+    ml::ml_postprocess(&raw, guide, w, h, spec)
+}
+
+pub fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
+    let dylib = ort_dylib();
+    let models_root = models_root();
     let model_id = match requested {
         Some(id) => {
             if !["u2net", "u2netp", "birefnet_lite"].contains(&id) || !models_root.join(format!("{id}.onnx")).exists() {
@@ -903,36 +1002,7 @@ pub fn cut_subject(dir: &Path, wanted: Option<&str>, requested: Option<&str>) {
 
     let spec = ml::spec_for(&model_id);
     let chw = ml::ml_preprocess(&img.px, w, h, &spec);
-    let env = ort::init_from(&dylib)
-        .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
-        .build()
-        .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
-    let builder = ort::session::Session::builder(&env)
-        .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
-    // onnxruntime-node's default graph optimization is ORT_ENABLE_ALL — note
-    // ort's Level3 is ORT_ENABLE_LAYOUT (the 1.21+ level), a DIFFERENT thing:
-    // only ALL runs the CPU NCHWc layout transform that reorders the fp16
-    // models' conv sums (the raw tensors diverge at 1e-7 without it)
-    let mut builder = builder.with_optimization_level(GraphOptimizationLevel::All)
-        .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")));
-    let mut session = builder.commit_from_file(models_root.join(format!("{model_id}.onnx")))
-        .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
-    let input_name = session.inputs().first()
-        .map(|i| i.name().to_string())
-        .unwrap_or_else(|| fail("model has no inputs"));
-    let output_name = session.outputs().first()
-        .map(|o| o.name().to_string())
-        .unwrap_or_else(|| fail("model has no outputs"));
-    let tensor = ort::value::Tensor::from_array(([1usize, 3, spec.input, spec.input], chw))
-        .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
-    let outputs = session.run(ort::inputs![input_name => tensor])
-        .unwrap_or_else(|e| fail(&format!("inference: {e}")));
-    let raw = outputs[output_name.as_str()]
-        .try_extract_tensor::<f32>()
-        .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
-        .1
-        .to_vec();
-    let refined = ml::ml_postprocess(&raw, &img.px, w, h, &spec);
+    let refined = ml_infer_mask(&chw, &spec, &img.px, w, h, &model_id, &dylib, &models_root);
 
     // white × matte, alpha 255 — the mask PNG (alpha-255 rides the T_write boundary unchanged)
     let mut px = vec![0u8; w * h * 4];

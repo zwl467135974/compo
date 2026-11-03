@@ -49,11 +49,11 @@ Phases (each gated; gates are exit criteria, not aspirations):
   exactly** on the same gate — zero per-category mismatches across all
   100+ rows (the TS number is the honest re-measure after the Lab oracle
   scale fix retired 16 vacuous black-vs-black passes).
-- **R6 — cutover**: the CLI/installer switch to the native binary
-  (installer shrinks toward ~170 MB, no node, no JS runtime); the
-  editor keeps its DOM UI and calls the native engine for pixels;
-  WASM stays only as the no-engine fallback. TS engine → frozen
-  reference.
+- **R6 — cutover (CLOSED 2026-11-03; deep staged as R6.5)**: the
+  CLI/installer switch to the native binary (no node, no JS runtime);
+  the editor keeps its DOM UI and prefers the native engine
+  (native_matte sidecar for inference, wasm only as the fallback).
+  TS engine → frozen reference.
 - **R7 — last, by owner re-prioritization (same day): the PSD-oracle
   chase (222→258) and the corpus program (Phase 1–3 pilots) resume
   AFTER the product is complete.** Scope of R1–R6 is exactly the
@@ -2956,3 +2956,69 @@ opened by one structural gap the fixture gate could not see:
 **Gates green:** corpus 206/258 = TS (zero mismatches) · psd fixtures
 12/12 · render/ops 0 delta · gif byte-identical · lens PASS · mcp 10/10 ·
 npm test + typecheck green · manual 98/98.
+
+## 2026-11-03 R6 — export-psd, the CMYK exports, watch, the sidecar — battle report
+
+**R6 closed (this commit):** the no-node surface is complete except one
+deliberately staged increment.
+
+- **export-psd is native.** `psd/write.rs` — the container ag-psd's writer
+  emits (header/resources/layer-info/composite, per-channel RLE with the
+  row-carried cursor, section dividers for groups, the composite with
+  ag-psd's white matte on partial alpha), the ink-bounds crop of each
+  flattened layer, and the **12 live adjustment records** (brit+CgEd /
+  levl / curv / expA / vibA / hue2 / blnc / mixr / nvrt / post / thrs /
+  selc) with the small-descriptor writer (the 4-char-id convention:
+  length 0 + raw signature). Trust gate, not byte parity: the bytes
+  re-import through BOTH engines and must composite identically. Four
+  bugs the gate caught: the record field order (top, left, bottom,
+  right), the asciiOrClass 4-char prefix, the negative layer count that
+  flags the composite's alpha, and exposure's `offset ?? 0 / gamma ?? 1`
+  defaults (zeros read back as a live 0-gamma). One deliberate fix
+  against TS's own bug: the levels midtone field IS gamma×100 (the
+  corpus reader and Photoshop-authored files both say so) — writing
+  psd-write.ts's 1/gamma quantized every round-trip. Gate
+  `scripts/rust-export-parity.mjs`: 6 fixtures (pixels / mask+opacity /
+  group / clip+effects / the 12 adjustments / text) through both
+  importers — **0 delta everywhere** except the documented shadow-spill
+  approximation TS's flattenedUnit ships (max 50, mean 0.02).
+- **The CMYK exports are native and byte-exact.** `psd/cmyk.rs` gained
+  the B2A direction (rgbToInks: sRGB → Lab(D50) → paper-white scale →
+  lut16 → the profile's B2A pipeline); `tiff.rs` ports src/tiff.ts
+  verbatim; `jpegcmk.rs` ports the Adobe CMYK JPEG encoder (APP14
+  transform 0, 4:4:4, Annex K) — the two exactness traps were the
+  **u16 category width** (`i16::unsigned_abs` counts 16-bit leading
+  zeros; clz32 is 32-bit) and **Math.round semantics** (half toward +∞;
+  f64::round goes half away from zero and flips negative coefficients).
+  `pdf.rs`'s DCT variant carries the print PDF. probe gained `--cmyk`
+  (ink percentages per point); the CLI gained `cmyk [list]`. Gate
+  `scripts/rust-cmyk-parity.mjs`: TIFF / CMYK JPEG / print PDF
+  **byte-identical**, probe inks ±0.05%.
+- **watch is native.** `watch.rs` — std-only HTTP (page / render /
+  manifest / SSE), the mtime fingerprint poll with the 150 ms debounce,
+  validation surfacing for mid-edit states, the last good render kept
+  on screen. Gate `scripts/rust-watch-smoke.mjs`: 5/5 (page, PNG,
+  manifest, SSE first frame, hot-reload bump).
+- **The Tauri sidecar is the native binary.** `bundle.externalBin` +
+  `scripts/stage-sidecar.cjs` (gui:build stages compo-rs beside the app
+  exe); the shell's new `native_matte` command runs the sidecar's
+  `__matte` (extracted `ml_infer_mask` core) — **the editor's subject
+  select now prefers native inference and falls back to wasm**, the
+  平民 hard floor unchanged.
+- **probe --cmyk** rides with the CMYK work; **probe --deep** and the
+  deep renders stay as decided below.
+
+**The deep decision (the roadmap's own R6 item):** the float compositor
+(composeDeep's 24 float blend modes, the run8 probe-reconstruction
+harness, the dither hash, PNG-16/EXR/HDR containers) is a full
+subsystem whose exactness deserves its own battle, not a tail-end
+rush — it is staged as **R6.5**, the next increment, with the TS
+reference serving deep documents until it lands. The native CLI keeps
+refusing `--depth 16 / --exr / --hdr` LOUDLY (mis-rendering silently
+would poison the gates); the editor and the Tauri shell serve deep
+documents in the meantime. R7 (the oracle chase, 52→0, and the corpus
+program) stays queued behind it by owner priority.
+
+**Gates green:** export round-trip 6/6 · cmyk 4/4 byte-exact · watch
+5/5 · psd fixtures 12/12 · render/ops 0 delta · gif byte-identical ·
+lens PASS · mcp 10/10 · npm test + typecheck green · manual 98/98.

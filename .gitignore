@@ -26,3 +26,6 @@ probe-*.bin
 
 # engine gates: regenerable debug/gate artifacts (KEEP=1 keeps them here)
 .probe/
+
+# the staged Tauri sidecar binary (gui:build stages it from engine-rs)
+src-tauri/binaries/

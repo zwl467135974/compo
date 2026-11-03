@@ -80,6 +80,38 @@ function mlDisabled(): boolean {
   return (globalThis as unknown as { __compoMlOff?: boolean }).__compoMlOff === true;
 }
 
+/** The native-inference path (the Tauri shell prefers it over wasm): the
+ *  compo-rs sidecar runs the same models through native onnxruntime —
+ *  seconds instead of tens of seconds on the heavy tiers. Null → wasm. */
+async function nativeMatte(rgba: Uint8ClampedArray, W: number, H: number, tier: MlTier): Promise<Uint8Array | null> {
+  const t = tauri();
+  if (!t) return null;
+  try {
+    // raw RGBA bytes as base64 (chunked — the array can be multi-MB)
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < rgba.length; i += chunk) {
+      bin += String.fromCharCode(...rgba.subarray(i, Math.min(rgba.length, i + chunk)));
+    }
+    const dataUrl = await t.core.invoke<string | null>('native_matte', { rgba: btoa(bin), w: W, h: H, tier });
+    if (!dataUrl) return null;
+    const res = await fetch(dataUrl);
+    const bmp = await createImageBitmap(await res.blob());
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const x = cv.getContext('2d');
+    if (!x) return null;
+    x.drawImage(bmp, 0, 0, W, H);
+    const id = x.getImageData(0, 0, W, H);
+    const out = new Uint8Array(W * H);
+    for (let i = 0; i < out.length; i++) out[i] = id.data[i * 4]; // the mask rides R
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 /** Matte (0..255, doc size) for the composite pixels, or null when ML is
  *  unavailable/disabled — the caller then uses the heuristic subject select.
  *  tier picks the bundled model: u2netp (4.6 MB, default, seconds) /
@@ -91,6 +123,8 @@ export async function mlSubjectMask(
   tier: MlTier = 'u2netp',
 ): Promise<Uint8Array | null> {
   if (mlDisabled() || W < 8 || H < 8) return null;
+  const native = await nativeMatte(rgba, W, H, tier);
+  if (native) return native;
   try {
     const session = await loadSession(tier);
     if (!session) return null;

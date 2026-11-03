@@ -343,6 +343,7 @@ name = "compo-gui"
 version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
+ "png 0.17.16",
  "serde",
  "serde_json",
  "tauri",
