@@ -42,13 +42,16 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 ## Working on compo itself
 
 - **Local reference:** the complete source of our primary reference
-  (robbietilton/Compositor, MIT) — keep a local clone (outside this repo). Consult it BEFORE hand-designing Photoshop-parity behavior —
+  (robbietilton/Compositor, MIT) — keep a local clone at
+  `../Compositor-ref` (sibling of this checkout — see the layout block
+  below). Consult it BEFORE hand-designing Photoshop-parity behavior —
   its algorithms, UX and naming are the executable spec (the PSB field
   widths, the four-corner DistortWarp, the multi-scale PatchMatch fill in
   `editor/src/patchfill.ts`, the guided-matte refine in `editor/src/smart.ts`
   and the lens-distortion kernel in `src/adjustments.ts` all came from it).
-- **Second reference — PhotoCraft** (a sparse clone of
-  storytold/photocraft, MIT/Apache-2.0, Rust): an AI-generated clean-room
+- **Second reference — PhotoCraft** (a blobless clone of
+  storytold/photocraft at `../photocraft-ref`, MIT/Apache-2.0, Rust): an
+  AI-generated clean-room
   Photoshop clone, alpha quality — read it as a *spec*, never as a
   dependency, and verify against real files before trusting a behavior.
   Uniquely useful: `crates/psd` (full PSD-ecosystem codecs — abr/atn/aco/
@@ -57,9 +60,23 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   adjustment layers), `docs/control-protocol.md` (the most complete
   "agents drive an editor" spec — note its timeout-idempotency semantics
   and dialog-driving model), and the separate **photocraft-corpus** repo
+  (github.com/storytold/photocraft-corpus) cloned at `../photocraft-corpus`
   (258 Photoshop-authored oracle PSDs: smart filters, layer effects, text
   incl. CJK, adjustments × RGB·Gray·CMYK·Lab × 8/16/32-bit; sha256-pinned)
-  — our PSD-import parity corpus when that work starts.
+  — our PSD-import parity corpus; the gate pins commit `b2e1dcb` (see
+  scripts/psd-oracle.ts), so keep the working tree there.
+
+  Reference layout — RELATIVE sibling paths, so a new machine recreates
+  the whole set in one step:
+
+  ```sh
+  git clone https://github.com/robbietilton/Compositor.git ../Compositor-ref
+  git -C ../Compositor-ref checkout "$(git -C ../Compositor-ref tag -l | sort -V | tail -1)"  # latest release tag
+  git clone --filter=blob:none https://github.com/storytold/photocraft.git ../photocraft-ref
+  git clone https://github.com/storytold/photocraft-corpus.git ../photocraft-corpus
+  git -C ../photocraft-corpus checkout b2e1dcb                       # the import gate's pin
+  export COMPO_PSD_CORPUS=../photocraft-corpus/photoshop             # the oracle gate reads this
+  ```
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only

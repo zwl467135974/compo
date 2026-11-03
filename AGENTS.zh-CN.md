@@ -36,22 +36,35 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 
 ## 开发 compo 本身
 
-- **本地参考**：首要参考源码（robbietilton/Compositor，MIT）的完整副本在
-  本地克隆一份 `Compositor-ref`（本仓库之外）。自行设计 Photoshop 对齐行为前
+- **本地参考**：首要参考源码（robbietilton/Compositor，MIT）的完整副本克隆在
+  `../Compositor-ref`（本仓库的**兄弟目录**——见下方目录约定）。自行设计 Photoshop 对齐行为前
   先查它——其算法、UX 与命名即可执行规范（PSB 字段宽度、四角 DistortWarp、
   `editor/src/patchfill.ts` 的多尺度 PatchMatch 填充、`editor/src/smart.ts`
   的引导蒙版精修、`src/adjustments.ts` 的镜头畸变核均出自它）。
 - **第二参考——PhotoCraft**（storytold/photocraft
-  的稀疏克隆，MIT/Apache-2.0，Rust）：AI 生成的净室 Photoshop 复刻，
+  的无 blob 克隆，在 `../photocraft-ref`，MIT/Apache-2.0，Rust）：AI 生成的净室 Photoshop 复刻，
   alpha 品质——当**规范**读，绝不当依赖用，信任任何行为前先对真实文
   件验证。独特价值：`crates/psd`（完整 PSD 生态编解码——abr/atn/aco/
   grd/patterns——外加 PSD/PSB 写出器；是 Compositor 之外的第二意见）、
   `crates/compose`（33 种混合模式含 Reflect/Glow/Negation/Xor；16 种调整
   层）、`docs/control-protocol.md`（迄今最完整的"agent 驱动编辑器"规范
   ——注意其超时幂等语义与对话框驱动模型）、以及独立的
-  **photocraft-corpus** 仓库（258 张真 Photoshop 生成的 oracle PSD：智能
-  滤镜、图层样式、文字含 CJK、调整层 × RGB·Gray·CMYK·Lab × 8/16/32 位；
-  sha256 钉定）——是我们启动 PSD 导入对齐工作时的语料。
+  **photocraft-corpus** 仓库（github.com/storytold/photocraft-corpus，
+  克隆在 `../photocraft-corpus`；258 张真 Photoshop 生成的 oracle PSD：
+  智能滤镜、图层样式、文字含 CJK、调整层 × RGB·Gray·CMYK·Lab ×
+  8/16/32 位；sha256 钉定）——PSD 导入对齐的语料；门的 pin 是
+  `b2e1dcb`（见 scripts/psd-oracle.ts），工作树保持在 pin 上。
+
+  参考目录约定——一律用**相对兄弟路径**，换新电脑一条命令重建：
+
+  ```sh
+  git clone https://github.com/robbietilton/Compositor.git ../Compositor-ref
+  git -C ../Compositor-ref checkout "$(git -C ../Compositor-ref tag -l | sort -V | tail -1)"  # 最新发布 tag
+  git clone --filter=blob:none https://github.com/storytold/photocraft.git ../photocraft-ref
+  git clone https://github.com/storytold/photocraft-corpus.git ../photocraft-corpus
+  git -C ../photocraft-corpus checkout b2e1dcb                       # 导入门的 pin
+  export COMPO_PSD_CORPUS=../photocraft-corpus/photoshop             # 神谕门读这个
+  ```
 - 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。typecheck 同时覆盖
   `src/`（Node）与 `editor/`（DOM）——两边都要绿。
 - 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API
