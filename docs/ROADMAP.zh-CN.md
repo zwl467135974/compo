@@ -2502,3 +2502,53 @@ Compositor 是 Metal 优先 + C 兜底（Reduce Noise 的非局部均值 GPU 上
 ort 本就 load-dynamic、DLL 已随包，CPU 回退天然存在；(2) 模糊家族与
 发光/斜面的距离场，按 photocraft 输出一致的双路形态；(3) 将来落地
 Reduce Noise 时按 Compositor 的 Metal+C 布局 GPU 优先，不做纯 CPU 版。
+
+
+## 2026-11-03 R7 开战——Lab 战役：206→220——战报
+
+神谕攻坚从 Lab 类开始，并把这一类收口：**8/24 → 22/24，语料 206 →
+220/258。** 全部门禁复验绿（psd 夹具 12/12 · render/ops 0 delta ·
+deep 10/10 · export 6/6 · cmyk 4/4 · watch 5/5 · gif 逐字节 · lens
+PASS · mcp 10/10 · npm test + typecheck 绿）。
+
+**关掉的（14 文件，×2 位深）：**
+- **Lab 上的 Levels/Curves**（photocraft 的 `lab_stored_op` 规格）：
+  文件带逐通道 Lab 记录——通道 0 = L、1 = a、2 = b，没有复合记录
+  （master 忽略）——在存储字节值上过 RGB 内核同款的 256 级色调表。
+  8 个文件，mean ≤0.84。
+- **Lab 上的 Brightness/Contrast**（legacy 与 modern）：色调曲线只动
+  L，存储字节域。4 个文件，mean ≤0.42。
+- **Lab 上的渐变映射**（mean 曾是 76！）：渐变的 stop 是 LAB 颜色
+  （ag-psd l 0..1、a/b 带号 −1..1 = raw/127），坡度由存储 L 驱动，沿
+  Lab 通道插值，用 RGB 路径同款渐变曲线。坑在量化：Photoshop 的存储
+  结果在文档网格上**向下取整**——L 在字节网格（16 位为 32768），a/b
+  在 16 位的 RAW 整数网格（8 位两者都塌缩到字节网格）。`round` 让
+  99% 像素整整偏一级；`floor` 两个位深全关。
+- **Lab 上的着色**（corpus 拟合，本以为的深水项其实有规律）：a/b 输出
+  是常数——逐像素到样本级、9216 像素 sd 0.0000——角度 = hue+40°、
+  半径 = sat·1.166 raw（16 位文件把两者钉到 4 位小数）；L 抬升是字节
+  量化的衰减偏移：L' = L + floor(d·2.55·(1−L))，字节网格；16 位在
+  32768 网格上 ×128。同时删掉黑画面时代遗留的过期门禁规则
+  （"Lab 着色是 no-op"）——hue −160 的 composite 明摆着是青色。
+- **Lab 上的照片滤镜**（mean 曾是 11.4）：纯 XYZ 域色度缩放——
+  out_XYZ = diag(1−d+d·F_xyz/white)·in_XYZ，L 逐像素**字面保持**
+  （mean(comp−bg) = 0.00 分毫不差），a/b 在文档网格上 round（字节/
+  32768；mean 0.005/0.07）。攻坚撞上一个教科书级陷阱：bake 的
+  Lab→XYZ finv 把立方写成了立方根——首像素插桩对着探针一比就现形
+  （mean 46 → 0.19）。
+
+**验证已过**：计划里的"32 位色调外推"规格——rgb32 curves（0.22）、
+levels（0.37）、BC（0.40）、BC-legacy（0.21）在 R6.5 交付的外推实现
+上全部通过。
+
+**余下 38 败，分诊：**
+- **Lab 上的普通色相/饱和度（×2，mean 64）**——深水：实测映射既不是
+  纯旋转也不是固定色度拉近（角度随内容漂移 +24..41°），浮点无裁剪
+  RGB 往返也差 23。photocraft 也未解。
+- **rgb32 色彩类（×5：HS 9.8、可选颜色 9.3、黑白 4.9、照片滤镜 3.1、
+  着色 1.4）**——两台引擎共享 deep 数据的字节探针近似（R6.5 的
+  run8）；TS 被钉在那里，换真浮点内核是冻结参考层面的决策。
+- **效果/斜面 AA（≈12）**——下个增量：我们的 chisel 几何来自旧版
+  Compositor 快照；photocraft 的 `bevel_dists` 在亚像素 AA 边缘播种
+  距离场。需要对着 distance.rs（810 行）仔细 diff。
+- cmyk 6（上游线索 #3778）、rgb8 2、rgb16 1、智能滤镜 2、文字 2。

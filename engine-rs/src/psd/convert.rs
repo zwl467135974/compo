@@ -135,14 +135,19 @@ impl Ctx {
     }
 }
 
-/// Lab documents: Photoshop evaluates invert/threshold/posterize natively on
-/// the document's own channels — bake onto the bottom pixel layer and consume
-/// the adjustment (the same single-layer tree the oracle's native-bake emits).
-/// Kernels verbatim from psd-oracle.ts.
+/// Lab documents: Photoshop evaluates adjustments on the document's OWN
+/// channels — bake onto the bottom pixel layer and consume the adjustment
+/// (the same single-layer tree the oracle's native-bake emits). Kernels
+/// verbatim from psd-oracle.ts: invert/threshold/posterize (stored values),
+/// levels/curves per-channel Lab records, BC on L only, gradient map driven
+/// by stored L over Lab stops, and the corpus-fitted colorize.
 fn lab_native_bake(psd: &Psd) -> Option<Vec<PsdLayer>> {
-    const KINDS: [&str; 3] = ["invert", "threshold", "posterize"];
+    const KINDS: [&str; 8] = ["invert", "threshold", "posterize", "levels", "curves", "brightness/contrast", "gradient map", "photo filter"];
     let adj_layer = psd.children.iter().find(|l| {
-        l.adjustment.as_ref().is_some_and(|a| KINDS.contains(&a.kind.as_str()))
+        l.adjustment.as_ref().is_some_and(|a| {
+            KINDS.contains(&a.kind.as_str())
+                || (a.kind == "hue/saturation" && a.master.map(|m| m[0]).unwrap_or(0) == 256)
+        })
     })?;
     let adj = adj_layer.adjustment.as_ref().unwrap();
     let bg = psd.children.iter().find(|l| l.canvas.is_some() && l.adjustment.is_none())?;
@@ -156,6 +161,13 @@ fn lab_native_bake(psd: &Psd) -> Option<Vec<PsdLayer>> {
     }
     let n = planes[0].len();
     let mut pl: Vec<Vec<f32>> = planes.iter().map(|p| p.to_vec()).collect();
+    // byte LUT the tone ops read on the stored byte (the oracle's toneLut)
+    let apply_lut = |plane: &mut Vec<f32>, lut: &[u8]| {
+        for v in plane.iter_mut() {
+            let idx = ((*v * 255.0).round() as i64).clamp(0, 255) as usize;
+            *v = (f64::from(lut[idx]) / 255.0) as f32;
+        }
+    };
     match adj.kind.as_str() {
         "invert" => {
             for p in pl.iter_mut() {
@@ -181,6 +193,169 @@ fn lab_native_bake(psd: &Psd) -> Option<Vec<PsdLayer>> {
                 pl[0][i] = if white { 1.0 } else { 0.0 };
                 pl[1][i] = 0.5;
                 pl[2][i] = 0.5;
+            }
+        }
+        // levels/curves: per-channel Lab records (channel 0 = L, 1 = a, 2 = b;
+        // no composite record — the master is ignored), stored byte domain
+        "levels" => {
+            let recs = [adj.red, adj.green, adj.blue];
+            for (ch, rec) in recs.iter().enumerate() {
+                let Some(rec) = rec else { continue };
+                let json = serde_json::json!({
+                    "type": "levels",
+                    "inBlack": rec.shadow_input.clamp(0, 254),
+                    "inWhite": rec.highlight_input.max(rec.shadow_input + 1).clamp(1, 255),
+                    "gamma": rec.midtone_input.clamp(0.01, 10.0),
+                    "outBlack": rec.shadow_output.clamp(0, 255),
+                    "outWhite": rec.highlight_output.clamp(0, 255),
+                });
+                if let Some(lut) = crate::adjustments::tone_lut(&json) {
+                    apply_lut(&mut pl[ch], &lut);
+                }
+            }
+        }
+        "curves" => {
+            let recs = [adj.curve_red.as_deref(), adj.curve_green.as_deref(), adj.curve_blue.as_deref()];
+            for (ch, rec) in recs.iter().enumerate() {
+                let Some(rec) = rec else { continue };
+                if rec.len() < 2 {
+                    continue;
+                }
+                let mut pts: Vec<(i32, i32)> = rec.to_vec();
+                pts.sort_by_key(|p| (p.0, p.1));
+                pts.dedup_by_key(|p| p.0);
+                if pts.len() < 2 {
+                    continue;
+                }
+                let json = serde_json::json!({
+                    "type": "curves",
+                    "points": pts.iter().map(|(x, y)| serde_json::json!({"x": (*x).clamp(0, 255), "y": (*y).clamp(0, 255)})).collect::<Vec<_>>(),
+                });
+                if let Some(lut) = crate::adjustments::tone_lut(&json) {
+                    apply_lut(&mut pl[ch], &lut);
+                }
+            }
+        }
+        // BC (legacy and modern): the tone curve on L only
+        "brightness/contrast" => {
+            let json = serde_json::json!({
+                "type": "brightness-contrast",
+                "brightness": adj.brightness,
+                "contrast": adj.contrast,
+                "legacy": adj.use_legacy,
+            });
+            if let Some(lut) = crate::adjustments::tone_lut(&json) {
+                apply_lut(&mut pl[0], &lut);
+            }
+        }
+        // gradient map: the stops are LAB colours (l 0..1, a/b −1..1 signed);
+        // the ramp is driven by the stored L and interpolated along the Lab
+        // channels ('classic' = lerp + midpoint ease + the smoothness spline)
+        "gradient map" => {
+            let mut stops: Vec<crate::adjustments::Stop> = adj.color_stops.iter().filter_map(|s| {
+                match s.color? {
+                    crate::psd::model::PsColor::Lab { l, a, b } => Some(crate::adjustments::Stop {
+                        pos: s.location.clamp(0.0, 1.0),
+                        // plane units ×255 (sample_gradient scales by 255)
+                        color: [l * 255.0, (a * 127.0 + 128.0) / 255.0 * 255.0, (b * 127.0 + 128.0) / 255.0 * 255.0],
+                    }),
+                    _ => None,
+                }
+            }).collect();
+            stops.sort_by(|x, y| x.pos.partial_cmp(&y.pos).unwrap_or(std::cmp::Ordering::Equal));
+            let mids: Vec<f64> = adj.color_stops.iter().map(|s| s.midpoint).collect();
+            let opts = crate::adjustments::GradientOptions {
+                midpoints: if mids.len() > 1 { Some(mids[..mids.len() - 1].to_vec()) } else { None },
+                smoothness: Some(adj.smoothness),
+                method: Some("classic".into()),
+            };
+            for i in 0..n {
+                let t = if adj.reverse { 1.0 - f64::from(pl[0][i]) } else { f64::from(pl[0][i]) };
+                let t = t.clamp(0.0, 1.0);
+                for ch in 0..3 {
+                    // the stored result quantizes on the document's grids: L
+                    // floors on the byte grid (8-bit) or the 32768 grid
+                    // (16-bit); a/b floor on the RAW integer grid (16-bit Lab
+                    // a/b is integer-based) — collapsing to the byte grid at
+                    // 8-bit
+                    let v = crate::adjustments::sample_gradient(&stops, t, &opts)[ch] / 255.0;
+                    pl[ch][i] = if ch == 0 {
+                        if psd.bits_per_channel == 16 {
+                            (v * 32768.0).floor() / 32768.0
+                        } else {
+                            (v * 255.0).floor() / 255.0
+                        }
+                    } else if psd.bits_per_channel == 16 {
+                        ((v * 255.0 - 128.0).floor().clamp(-128.0, 127.0) + 128.0) / 255.0
+                    } else {
+                        (v * 255.0).floor() / 255.0
+                    } as f32;
+                }
+            }
+        }
+        // corpus-fitted constants (the 16-bit file pins them to 4 decimals):
+        // angle = hue+40°, radius = sat·1.166 raw; the byte file rounds the
+        // constant to the byte grid
+        "hue/saturation" => {
+            let m = adj.master.unwrap_or([0; 7]);
+            let (hue, sat, light) = (f64::from(m[1]), f64::from(m[2]), f64::from(m[3]));
+            let mag = sat * 1.166;
+            let th = (hue + 40.0) * std::f64::consts::PI / 180.0;
+            let q = |v: f64| if psd.bits_per_channel == 16 { v / 255.0 } else { (v.round()) / 255.0 };
+            let a_const = q(128.0 + mag * th.cos());
+            let b_const = q(128.0 + mag * th.sin());
+            for i in 0..n {
+                let l = f64::from(pl[0][i]);
+                // the byte-shift floors on the document's grid (byte at 8-bit,
+                // 32768 at 16-bit — the shift ×128 lands on the 15-bit+1 grid)
+                pl[0][i] = if psd.bits_per_channel == 16 {
+                    (l + (2.55 * light * (1.0 - l) * 128.0).floor() / 32768.0) as f32
+                } else {
+                    (l + (2.55 * light * (1.0 - l)).floor() / 255.0) as f32
+                };
+                pl[1][i] = a_const as f32;
+                pl[2][i] = b_const as f32;
+            }
+        }
+        // photo filter: pure XYZ-domain chroma scaling —
+        // out_XYZ = diag(1−d+d·F_xyz/white)·in_XYZ with L preserved LITERALLY
+        // (the corpus shows mean(comp−bg) = 0.00 exactly); no RGB roundtrip
+        "photo filter" => {
+            let (fl, fa, fb) = match adj.ph_color {
+                Some(crate::psd::model::PsColor::Lab { l, a, b }) => (l * 100.0, a * 127.0, b * 127.0),
+                _ => (67.19, 0.2609448818897638 * 127.0, 0.5731496062992126 * 127.0),
+            };
+            let lab_to_xyz = |l: f64, aa: f64, bb: f64| -> [f64; 3] {
+                let fy = (l + 16.0) / 116.0;
+                let fx = fy + aa / 500.0;
+                let fz = fy - bb / 200.0;
+                let finv = |t: f64| if t * t * t > 0.008856 { t * t * t } else { (t - 16.0 / 116.0) / 7.787 };
+                [finv(fx) * 0.9642, finv(fy), finv(fz) * 0.8251]
+            };
+            let fxyz = lab_to_xyz(fl, fa, fb);
+            // the file carries percent (40 = 40%); ag-psd normalizes to 0..1
+            let den = if adj.density > 1.0 { adj.density / 100.0 } else { adj.density };
+            let white = [0.9642, 1.0, 0.8251];
+            let sv = [0.0, 1.0, 2.0].map(|i| 1.0 - den + den * fxyz[i as usize] / white[i as usize]);
+            let f2 = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+            for i in 0..n {
+                let (l, a, b) = (f64::from(pl[0][i]), f64::from(pl[1][i]), f64::from(pl[2][i]));
+                let xyz = lab_to_xyz(l * 100.0, a * 255.0 - 128.0, b * 255.0 - 128.0);
+                let out = [xyz[0] * sv[0], xyz[1] * sv[1], xyz[2] * sv[2]];
+                let fx = f2(out[0] / 0.9642);
+                let fy = f2(out[1] / 1.0);
+                let fz = f2(out[2] / 0.8251);
+                let a2 = 500.0 * (fx - fy);
+                let b2 = 200.0 * (fy - fz);
+                let a_out = (a2 + 128.0) / 255.0;
+                let b_out = (b2 + 128.0) / 255.0;
+                // the stored chroma rounds on the document's grid (byte at
+                // 8-bit, 32768 at 16-bit — corpus: round → mean 0.005/0.31;
+                // floor → 0.6)
+                let sixteen = psd.bits_per_channel == 16;
+                let q = |v: f64| if sixteen { (v * 32768.0).round() / 32768.0 } else { (v * 255.0).round() / 255.0 };
+                pl[1][i] = q(a_out) as f32;
+                pl[2][i] = q(b_out) as f32;
             }
         }
         _ => unreachable!(),

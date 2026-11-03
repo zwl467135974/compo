@@ -3216,3 +3216,64 @@ the DLL ships; CPU fallback exists by construction; (2) the blur family
 and the glow/bevel distance fields, following photocraft's
 output-identical dual-path shape; (3) port Reduce Noise GPU-first per
 Compositor's Metal+C layout when that feature lands, no pure-CPU version.
+
+
+## 2026-11-03 R7 opened — the Lab campaign: 206→220 — battle report
+
+The oracle chase began with the Lab category and closed it: **8/24 →
+22/24, corpus 206 → 220/258.** All gates re-verified green (psd
+fixtures 12/12 · render/ops 0 delta · deep 10/10 · export 6/6 · cmyk
+4/4 · watch 5/5 · gif byte-identical · lens PASS · mcp 10/10 · npm
+test + typecheck green).
+
+**What closed (14 files, ×2 depths):**
+- **Levels/Curves on Lab** (photocraft's `lab_stored_op` spec): the
+  files carry per-channel Lab records — channel 0 = L, 1 = a, 2 = b, no
+  composite record (the master is ignored) — evaluated on the STORED
+  byte values through the same 256-entry tone tables the RGB kernels
+  build. 8 files, means ≤0.84.
+- **Brightness/Contrast on Lab** (legacy AND modern): the tone curve on
+  L only, stored byte domain. 4 files, means ≤0.42.
+- **Gradient map on Lab** (mean was 76!): the gradient's stops are LAB
+  colours (ag-psd l 0..1, a/b signed −1..1 = raw/127), the ramp is
+  driven by the stored L and interpolated along the Lab channels with
+  the same gradient curve the RGB path uses. The catch was
+  quantization: Photoshop's stored result FLOORS on the document's
+  grids — L on the byte grid (32768 at 16-bit), a/b on the RAW INTEGER
+  grid at 16-bit (both collapse to the byte grid at 8-bit). `round`
+  put 99% of pixels a full level off; `floor` closed both depths.
+- **Colorize on Lab** (corpus-fitted, the deep-water item that wasn't):
+  the a/b output is CONSTANT — to the sample, sd 0.0000 across 9216
+  pixels — at angle = hue+40° and radius = sat·1.166 raw (the 16-bit
+  file pins both to 4 decimals), and the L lift is a byte-quantized
+  attenuated offset: L' = L + floor(d·2.55·(1−L)) on the byte grid,
+  ×128 on the 32768 grid. A stale gate rule ("colorize is a no-op on
+  Lab") from the black-composite era was removed — the composite is
+  visibly cyan for hue −160.
+- **Photo filter on Lab** (mean was 11.4): PURE XYZ-domain chroma
+  scaling — out_XYZ = diag(1−d+d·F_xyz/white)·in_XYZ with L preserved
+  LITERALLY (mean(comp−bg) = 0.00 exactly, every pixel), a/b rounding
+  on the document's grid (byte/32768; mean 0.005/0.07). The chase hit
+  a textbook trap: the bake's Lab→XYZ finv inverted cubes into cube
+  roots — first-pixel instrumentation against the probe caught it
+  (46 mean → 0.19).
+
+**Verified already passing:** the plan's "32-bit tone extrapolation"
+spec — rgb32 curves (0.22), levels (0.37), BC (0.40), BC-legacy (0.21)
+all pass against the extrapolating implementations R6.5 shipped.
+
+**The 38 remaining fails, triaged:**
+- **plain Hue/Saturation on Lab (×2, mean 64)** — deep water: the
+  measured map is neither a pure rotation nor a fixed chroma pull (the
+  angle drifts +24..41° with content), and the float unclipped RGB
+  roundtrip misses by 23. Unsolved even in photocraft.
+- **rgb32 colour ops (×5: HS 9.8, selective color 9.3, BW tint 4.9,
+  photo filter 3.1, colorize 1.4)** — both engines share the byte-probe
+  approximation on deep data (R6.5's run8); the TS is pinned there, and
+  diverging to true float kernels is a frozen-reference decision.
+- **effects/bevel AA (≈12)** — the next increment: our chisel geometry
+  came from the old Compositor snapshot; photocraft's `bevel_dists`
+  seeds the distance field at the sub-pixel AA edge. Needs a careful
+  diff of distance.rs (810 lines).
+- cmyk 6 (upstream lead #3778), rgb8 2, rgb16 1, smart-filters 2,
+  text 2.

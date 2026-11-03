@@ -124,11 +124,15 @@ for (const f of selected) {
     const isCmyk = mode === 4;
     const isCmyk16 = isCmyk && depth === 16;
     // native-bake kinds: adjustments Photoshop evaluates on the document's own
-    // channels (clean-room semantics table + corpus-verified exact)
+    // channels (clean-room semantics table + corpus-verified exact). Lab adds
+    // levels/curves/BC/gradient-map (stored-value semantics, R7); plain
+    // hue/saturation on Lab is still unsolved and stays on the layered path.
     const nativeKinds = new Set(isCmyk
       ? ['invert', 'threshold', 'posterize', 'gradient map', 'hue/saturation', 'color balance',
          'levels', 'curves', 'brightness/contrast', 'selective color', 'channel mixer']
-      : ['invert', 'threshold', 'posterize']);
+      : isLab
+        ? ['invert', 'threshold', 'posterize', 'levels', 'curves', 'brightness/contrast', 'gradient map', 'photo filter']
+        : ['invert', 'threshold', 'posterize']);
     const needsNative = isLab || isCmyk;
     let nativePlanes: ReturnType<typeof readPsdPlanes> | null = null;
     let nativeKind: string | null = null;
@@ -136,10 +140,11 @@ for (const f of selected) {
     if (needsNative) {
       // peek the adjustment kinds via ag-psd (tree only)
       const peek = readPsd(buf, { skipLayerImageData: true, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: true });
-      const adj = (peek as { children?: Array<{ adjustment?: { type?: string } }> }).children?.find(c => c.adjustment);
+      const adj = (peek as { children?: Array<{ adjustment?: { type?: string; master?: { a?: number } } }> }).children?.find(c => c.adjustment);
       const adjType = adj?.adjustment?.type;
-      if (adjType && nativeKinds.has(adjType)) {
-        nativeKind = adjType;
+      const labColorize = isLab && adjType === 'hue/saturation' && adj?.adjustment?.master?.a === 256;
+      if (adjType && (nativeKinds.has(adjType) || labColorize)) {
+        nativeKind = labColorize ? 'lab-colorize' : adjType;
         nativeAdj = (adj?.adjustment ?? null) as Record<string, unknown> | null;
         nativePlanes = readPsdPlanes(buf);
       }
@@ -195,6 +200,113 @@ for (const f of selected) {
             planes[0][i] = white ? 1 : 0;
             planes[1][i] = planes[2][i] = 0.5;
           }
+        }
+      } else if (isLab && (nativeKind === 'levels' || nativeKind === 'curves')) {
+        // Lab documents: Levels/Curves carry per-channel Lab records (channel
+        // 0 = L, 1 = a, 2 = b; there is no composite record — the master is
+        // ignored) evaluated on the STORED byte values (photocraft
+        // lab_stored_op → tone_luts ignores the master in Lab). ag-psd keys
+        // channel 0 as "red"; the grayDoc slot picks one channel record.
+        const recOf = (k: number) => (k === 0 ? nativeAdj?.red : k === 1 ? nativeAdj?.green : nativeAdj?.blue);
+        for (let ch = 0; ch < 3; ch++) {
+          const mapped = nativeKind === 'levels'
+            ? mapPsdAdjustment({ type: 'levels', red: recOf(ch) } as never, 'native', [], true)
+            : mapPsdAdjustment({ type: 'curves', red: recOf(ch) } as never, 'native', [], true);
+          const lut = mapped ? toneLut(mapped) : null;
+          if (lut) for (let i = 0; i < n; i++) planes[ch][i] = lut[Math.round(planes[ch][i] * 255)] / 255;
+        }
+      } else if (isLab && nativeKind === 'brightness/contrast') {
+        // Lab BC (legacy and modern): the tone curve on L only (photocraft
+        // lab_stored_op), stored byte domain
+        const mapped = mapPsdAdjustment(nativeAdj as never, 'native', []);
+        const lut = mapped ? toneLut(mapped) : null;
+        if (lut) for (let i = 0; i < n; i++) planes[0][i] = lut[Math.round(planes[0][i] * 255)] / 255;
+      } else if (isLab && nativeKind === 'gradient map') {
+        // Lab documents: the gradient's stops are LAB colours (ag-psd l 0..1,
+        // a/b −1..1 signed) and the ramp is driven by the STORED L,
+        // interpolated along the Lab channels. Stops convert to plane units
+        // (a/b: (raw·127+128)/255; L stays 0..1); interpolation 'classic'
+        // (lerp + midpoint ease + the smoothness spline on the Lab numbers).
+        const raw = ((nativeAdj?.colorStops as Array<{ location?: number; midpoint?: number; color?: { l?: number; a?: number; b?: number } }>) ?? []);
+        const stops = raw
+          .map(s2 => ({ pos: Math.max(0, Math.min(1, s2.location ?? 0)), color: [s2.color?.l ?? 0, (s2.color?.a ?? 0) * 127 / 255 + 128 / 255, (s2.color?.b ?? 0) * 127 / 255 + 128 / 255] as [number, number, number] }))
+          .sort((a2, b2) => a2.pos - b2.pos);
+        const mids = raw.map(s2 => s2.midpoint ?? 0.5).slice(0, -1);
+        const { sampleGradient } = await import('../src/adjustments.js');
+        const opts = { midpoints: mids, smoothness: (nativeAdj?.smoothness as number | undefined) ?? 0, method: 'classic' as const };
+        const reverse = nativeAdj?.reverse === true;
+        // the stored result quantizes on the document's grids: L floors on the
+        // byte grid (8-bit) or the 32768 grid (16-bit); a/b floor on the RAW
+        // integer grid (16-bit Lab a/b is integer-based) — which collapses to
+        // the byte grid at 8-bit
+        const qL = (v: number) => Math.floor(Math.max(0, Math.min(255, depth === 16 ? v * 32768 : v * 255))) / (depth === 16 ? 32768 : 255);
+        const qAB = (v: number) => depth === 16
+          ? (Math.floor(Math.max(-128, Math.min(127, v * 255 - 128))) + 128) / 255
+          : Math.floor(Math.max(0, Math.min(255, v * 255))) / 255;
+        for (let i = 0; i < n; i++) {
+          const t0 = planes[0][i];
+          const t = Math.max(0, Math.min(1, reverse ? 1 - t0 : t0));
+          for (let ch = 0; ch < 3; ch++) {
+            const v = sampleGradient(
+              stops.map(s2 => ({ pos: s2.pos, color: [s2.color[ch] * 255, s2.color[ch] * 255, s2.color[ch] * 255] as [number, number, number] })),
+              t, opts,
+            )[0] / 255;
+            planes[ch][i] = ch === 0 ? qL(v) : qAB(v);
+          }
+        }
+      } else if (nativeKind === 'lab-colorize') {
+        // corpus-fitted (lab8/lab16 hue-saturation-colorize): the a/b output
+        // is CONSTANT to the sample across every pixel, and the L lift is a
+        // byte-quantized attenuated offset — L' = L + floor(d·2.55·(1−L)) on
+        // the byte grid, or floor(···×128) on the 32768 grid at 16-bit
+        // (d = the lightness slider −100..100 → byte units; per-pixel diff
+        // vs the composite tops at 1.0/255)
+        const m = (nativeAdj?.master ?? {}) as { b?: number; c?: number; d?: number };
+        // corpus-fitted constants (the 16-bit file pins them to 4 decimals):
+        // angle = hue+40°, radius = sat·1.166 raw; the byte file rounds the
+        // constant to the byte grid
+        const mag = (m.c ?? 0) * 1.166;
+        const th = ((m.b ?? 0) + 40) * Math.PI / 180;
+        const qC = (v: number) => depth === 16 ? v / 255 : Math.round(v) / 255;
+        const aConst = qC(128 + mag * Math.cos(th));
+        const bConst = qC(128 + mag * Math.sin(th));
+        for (let i = 0; i < n; i++) {
+          const l = planes[0][i];
+          // the byte-shift floors on the document's grid (byte at 8-bit,
+          // 32768 at 16-bit — the shift ×128 lands on the 15-bit+1 grid)
+          planes[0][i] = depth === 16
+            ? l + Math.floor(2.55 * (m.d ?? 0) * (1 - l) * 128) / 32768
+            : l + Math.floor(2.55 * (m.d ?? 0) * (1 - l)) / 255;
+          planes[1][i] = aConst;
+          planes[2][i] = bConst;
+        }
+      } else if (isLab && nativeKind === 'photo filter') {
+        // Lab documents: the filter scales the pixel's XYZ chroma by
+        // diag(1−d+d·F_xyz/white) with L preserved LITERALLY (the corpus
+        // shows mean(comp−bg) = 0.00 exactly) — pure XYZ domain, no RGB
+        // roundtrip, density = the file's 0..1 value
+        const fc = (nativeAdj?.color ?? {}) as { l?: number; a?: number; b?: number };
+        const labToXyz = (l: number, aa: number, bb: number): number[] => {
+          const fy = (l + 16) / 116, fx = fy + aa / 500, fz = fy - bb / 200;
+          const finv = (t: number) => (t * t * t > 0.008856 ? t * t * t : (t - 16 / 116) / 7.787);
+          return [finv(fx) * 0.9642, finv(fy), finv(fz) * 0.8251];
+        };
+        const Fxyz = labToXyz(fc.l !== undefined ? fc.l * 100 : 67.19, (fc.a ?? 0) * 127, (fc.b ?? 0) * 127);
+        const den = (nativeAdj?.density as number | undefined) ?? 0.4;
+        const white = [0.9642, 1.0, 0.8251];
+        const sv = [0, 1, 2].map((i) => 1 - den + (den * Fxyz[i]) / white[i]);
+        const f2 = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+        for (let i = 0; i < n; i++) {
+          const l = planes[0][i], a = planes[1][i], b = planes[2][i];
+          const xyz = labToXyz(l * 100, a * 255 - 128, b * 255 - 128);
+          const outXyz = [0, 1, 2].map((r) => sv[r] * xyz[r]);
+          const fx = f2(outXyz[0] / 0.9642), fy = f2(outXyz[1] / 1.0), fz = f2(outXyz[2] / 0.8251);
+          const a2 = 500 * (fx - fy), b2 = 200 * (fy - fz);
+          const aOut = (a2 + 128) / 255, bOut = (b2 + 128) / 255;
+          // the stored chroma rounds on the document's grid (byte at 8-bit,
+          // 32768 at 16-bit — corpus: round → mean 0.005/0.31; floor → 0.6)
+          planes[1][i] = depth === 16 ? Math.round(aOut * 32768) / 32768 : Math.round(aOut * 255) / 255;
+          planes[2][i] = depth === 16 ? Math.round(bOut * 32768) / 32768 : Math.round(bOut * 255) / 255;
         }
       } else if (nativeKind === 'gradient map' && isCmyk) {
         // in a CMYK document the gradient's STOPS ARE INK VALUES (Photoshop
@@ -296,13 +408,6 @@ for (const f of selected) {
       psd = readPsd(buf, { skipLayerImageData: false, skipThumbnail: true, skipCompositeImageData: true, skipLinkedFilesData: false });
       if (isLab) {
         fixLabLayerCanvases(psd, depth);
-        // corpus-observed Photoshop behavior: colorize is a NO-OP on Lab
-        // documents (oracle ≈ input at 0.27/255) while plain hue/sat applies
-        for (const l of (psd as { children?: Array<{ adjustment?: { type?: string; master?: { a?: number } } }> }).children ?? []) {
-          if (l.adjustment?.type === 'hue/saturation' && l.adjustment.master?.a === 256) {
-            l.adjustment = undefined as never;
-          }
-        }
       }
     }
     const { manifest, layerAssets  } = await convertPsd(psd as Psd, rel, (layer) => {
