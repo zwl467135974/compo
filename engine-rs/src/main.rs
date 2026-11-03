@@ -1096,7 +1096,20 @@ fn ort_dylib() -> PathBuf {
 }
 
 fn models_root() -> PathBuf {
-    std::env::var("COMPO_MODELS").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("models"))
+    if let Ok(env) = std::env::var("COMPO_MODELS") {
+        return PathBuf::from(env);
+    }
+    if PathBuf::from("models").exists() {
+        return PathBuf::from("models");
+    }
+    // the packaged sidecar / portable CLI keep models beside the exe
+    if let Ok(exe) = std::env::current_exe() {
+        let p = exe.parent().unwrap().join("models");
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from("models")
 }
 
 /// The inference core of cut_subject — also the Tauri sidecar's __matte path:
