@@ -3086,3 +3086,105 @@ typecheck green, manual 98/98, corpus **206/258** unchanged.
 R1–R5 closed, R6 closed, **R6.5 closed — the Rust rewrite is
 complete.** R7 (the PSD-oracle chase 52→0 and the corpus program)
 remains, queued by owner priority.
+
+## 2026-11-03 research — the references updated; the oracle chase re-planned; the capability survey
+
+All three reference clones refreshed and the relative sibling-path layout
+codified in AGENTS.md (see that file's recreate block):
+Compositor v1.5.11 → **v1.6.2** (+54 commits), photocraft 2026-10-18 →
+**2026-11-03 main** (+8463 commits), photocraft-corpus fetched (7 new
+commits: a `gimp/` XCF oracle section + CI; the pinned 258-PSD
+`photoshop/` set and our SHA256SUMS rows untouched — the 206/258 gate
+baseline stands; the old 1.4-era Compositor snapshot deleted).
+
+### The oracle chase re-planned (52 → 0, R7)
+
+The new references carry concrete specs for three residual clusters:
+
+1. **Lab adjustments (16 fails) — the big one.** photocraft added
+   `native_lab.rs` + `lab_stored_op`: Photoshop evaluates on a Lab
+   document's OWN channels — Levels/Curves arrive as **Lab-space tone
+   records** (per-channel LUTs on stored L/a/b, normalized L/100,
+   (a+128)/255, (b+128)/255); Brightness/Contrast (legacy AND modern)
+   touches **L only**; Invert/Posterize/Threshold run per-channel on the
+   stored values (our R5 native bake already covers those — the passing
+   4). The residual ~22 uniform drift on lab levels/curves/BC is exactly
+   the RGB-roundtrip gamut clipping photocraft diagnosed. Port as the
+   CMYK bake-kernel precedent (TS kernel + native kernel + gate bake
+   table): **~10–12 fails close**. hue-saturation/colorize/gradient-map
+   on Lab are unsolved even in photocraft (they fall back to the RGB
+   compositor) — first-principles per-file chasing; the gradient-map
+   flat-247 signature hints PS maps **L → gradient** on Lab docs
+   (testable).
+2. **32-bit RGB tone extrapolation (up to 5 fails) — exact spec.**
+   photocraft `float_tone_extrapolates`: in a 32-bit RGB document
+   Photoshop extends each curve past 0..1 along its end segments' slope
+   (corpus issue #7157 with exact values: `[[0,0],[255,128]]` maps −0.5
+   to −0.250980407 and 2 to 1.003921628); other modes clamp to the
+   table. Direct port.
+3. **Effects/bevel AA (18 fails) — refined spec to diff.** photocraft
+   split effects into `bevel.rs`/`distance.rs`(810)/`paint.rs`; our
+   chisel geometry came from the OLD version (same function names), the
+   fails are contour × anti-aliased-edge interactions (double-ring/gloss/
+   ramp-peak/satin AA) + the outer-glow Size semantics (#7899: "Softer
+   outer glows end before Size again"). Their `bevel_dists` seeds the
+   distance at the sub-pixel AA edge — diff our chamfer seeds against it.
+   **~10–14 fails close.**
+
+Remaining triage: CMYK 6 (upstream lead #3778, tagged-CMYK inks on
+flatten), smart-filters 2 (FEid already ported; stack×mask semantics,
+"smart object sources decode through the strip compositor" lead), text 2.
+Plausible arc: **206 → 230–240 on ports alone**, then first-principles
+chasing for the tail.
+
+### What the references gained that compo lacks (capability survey)
+
+**Compositor 1.5.12–1.6.2:**
+- **Volumetric Light** (1.6 flagship): haze lit by the photo's own
+  lights + **real depth from a 2 MB model (DepthMini, distilled from
+  Depth Anything V2 Small)**; Keep Subject Clear; per-crop person-mask
+  refinement opens finger/arm gaps; depth contrast; preview caching
+  (180 ms → 10 ms by keeping unchanged stages). compo has matting, not
+  depth — a second 2 MB model is the whole prerequisite.
+- **Reduce Noise** (adjustment layer + filter): non-local means with
+  Strength / Preserve Details / Color Noise; GPU (Metal) with a C
+  fallback; Camera Raw's Luminance NR rides it. compo has no denoiser.
+- **Rim Light** (1.5.12): up to three colored back lights worked out
+  like a game's normal-mapped sprite lighting, with Glow wrap.
+- **Depth-preserving edits**: 16-bit/HDR layers keep their depth through
+  8-bit edits (Fill, Remove Background, Dither) — only an explicit
+  Convert makes 8-bit. compo's deep is compositor-level; the
+  edit-preserving model is a step beyond.
+- Optimizations worth borrowing: document-pixel layer caches rendered
+  off the main thread (Lens Effects / Reduce Noise layers), tile decode
+  once for opened layers, selection outlines edge-cancelled on a 1/4096
+  px grid, shared edit-panel position (UX).
+
+**photocraft (8463 commits — its docs/gaps.md is a full PS-2026 parity
+worklist; they score the SAME corpus, oracle floors 145–190/258 in their
+log):**
+- Features compo lacks: **actions (`.atn`, 112–128 events mapped,
+  batch/droplets)**, **style libraries (`.asl`)**, **smart objects**
+  (incl. Cylinder warp), **Content-Aware Move / Scale** (seam carving,
+  1.65–3.6× faster), **Field Blur pins / Tilt-Shift / Radial Blur /
+  Halftone Pattern** filters, **spot channels** (PSD/TIFF extra samples),
+  **DPX / Cineon / Amiga IFF** formats, **type on a path / area type /
+  paragraph direction**, Art History Brush, Pattern Stamp, Background
+  Eraser, Camera-Raw depth (lossy DNG, sidecars, Calibration/Auto,
+  maker-note color), 21-language i18n.
+- Optimizations worth borrowing: **cancel-budgeted jobs** (a cancelled
+  24 MP blur stops in ≤44 ms), **scratch disks + streaming IO** (a
+  4.38 GB PSB opens; pause/retry on a full scratch), **sparse raster
+  reads**, **buffer reuse** so filters don't return freed memory to the
+  OS mid-run, per-filter benchmark docs with budgets, `zstd` workspaces.
+- Their G1 remaining floors read as a mirror of our residual plan (Lab
+  on stored L/a/b, CMYK inks, 32-bit unclipped tone, gradient map on the
+  W3C luminosity, mask feathers with exact variance, Threshold on
+  Photoshop's luminosity) — the two engines are chasing the same oracle
+  from opposite sides.
+
+Read-order for R7: the Lab port first, rgb32 extrapolation second,
+effects diff third — each with a corpus-gate increment. The feature gaps
+above are roadmap material (Volumetric Light and Reduce Noise are the
+two user-visible ones; `.atn` playback is the biggest agent-surface
+lever), not part of R7.

@@ -2398,3 +2398,86 @@ PASS，npm test + typecheck 绿，manual 98/98，语料 **206/258** 不变。
 
 R1–R5 关、R6 关、**R6.5 关——Rust 重构至此完成。** R7（神谕攻坚 52→0
 与语料程序）仍在，按 owner 优先级排队。
+
+## 2026-11-03 调研——参考资料更新；神谕攻坚重排；能力普查
+
+三个参考克隆全部刷新，相对兄弟路径布局已写入 AGENTS.md（重建命令见该
+文件）：Compositor v1.5.11 → **v1.6.2**（+54 提交），photocraft
+2026-10-18 → **2026-11-03 main**（+8463 提交），photocraft-corpus 已
+fetch（新 7 提交：`gimp/` XCF 神谕区 + CI；钉定的 258 张 `photoshop/`
+集合与我们的 SHA256SUMS 条目未动——206/258 门基线有效；旧 1.4 时代的
+Compositor 快照已删除）。
+
+### 神谕攻坚重排（52 → 0，R7）
+
+新参考给了三个残差簇的具体 spec：
+
+1. **Lab 调整（16 个）——最大战果。** photocraft 新增
+   `native_lab.rs` + `lab_stored_op`：Photoshop 在 Lab 文档自己的通道
+   上求值——Levels/Curves 以 **Lab 色调记录**到达（逐通道 LUT 作用在存
+   储的 L/a/b，归一化 L/100、(a+128)/255、(b+128)/255）；亮度/对比度
+   （legacy 与现代）**只动 L**；反相/阈值/色调分离逐通道作用于存储值
+   （R5 native bake 已覆盖——通过的那 4 个就是它们）。lab
+   levels/curves/BC 的 ~22 均匀漂移正是 photocraft 诊断的 RGB 往返色域
+   裁剪。按 CMYK bake 内核先例移植（TS 内核 + 原生内核 + 门烘焙表）：
+   **可关 ~10–12 个**。Lab 上的 hue-sat/colorize/gradient-map 连
+   photocraft 都没解（退回 RGB 合成器）——需第一性原理逐文件攻坚；
+   gradient-map 平坦 247 的特征暗示 PS 在 Lab 文档按 **L → 渐变**映射
+   （可验证）。
+2. **32-bit RGB 色调外插（至多 5 个）——精确 spec。**
+   photocraft `float_tone_extrapolates`：32-bit RGB 文档里 Photoshop
+   让每条曲线越过 0..1 沿端点段斜率延伸（语料 issue #7157 带精确值：
+   `[[0,0],[255,128]]` 把 −0.5 映到 −0.250980407、2 映到 1.003921628）；
+   其他模式按表格截断。直接移植。
+3. **效果/斜面 AA（18 个）——精化版 spec 可对照。** photocraft 把
+   effects 拆成 `bevel.rs`/`distance.rs`(810)/`paint.rs`；我们的
+   chisel 几何本就出自旧版（函数同名），残差是 contour × 抗锯齿边缘的
+   交互（double-ring/gloss/ramp-peak/satin AA）+ 外发光的 Size 语义
+   （#7899：「Softer 外发光重新止于 Size，不再拖尾」）。他们的
+   `bevel_dists` 把距离场种子放在子像素 AA 边缘——拿它 diff 我们的
+   chamfer 种子。**可关 ~10–14 个。**
+
+其余分诊：CMYK 6（上游线索 #3778，tagged-CMYK 合并保 inks）、智能滤镜
+2（FEid 已移植；栈×蒙版语义，「智能对象源经 strip 合成器解码」线索）、
+文字 2。可行弧线：**只靠移植就 206 → 230–240**，尾部再第一性原理攻坚。
+
+### 参考项目新增了什么、优化了什么（能力普查）
+
+**Compositor 1.5.12–1.6.2：**
+- **Volumetric Light**（1.6 旗舰）：照片自身灯光点燃的雾 + **2 MB 模型
+  的真实深度（DepthMini，蒸馏自 Depth Anything V2 Small）**；主体保清
+  晰；逐裁剪的人体蒙版精修张开指缝；深度对比；预览缓存（180 ms →
+  10 ms，保留未变阶段）。compo 有抠图没有深度——再加一个 2 MB 模型就
+  是全部前置。
+- **Reduce Noise**（调整层 + 滤镜）：非局部均值，Strength / Preserve
+  Details / Color Noise；GPU（Metal）+ C 兜底；Camera Raw 的 Luminance
+  降噪同源。compo 没有降噪器。
+- **Rim Light**（1.5.12）：至多三盏彩色背光，按游戏的法线贴图精灵光照
+  求值，带 Glow 包裹。
+- **深度保持编辑**：16-bit/HDR 图层穿过 8-bit 编辑（内容识别填充、去
+  背景、抖动）保住深度——只有显式转换才降 8 位。compo 的 deep 是合成
+  器层；编辑保持模型更进一步。
+- 值得借鉴的优化：文档像素级图层缓存主线程外渲染（Lens Effects /
+  Reduce Noise 层）、打开图层的瓦片只解码一次、选区轮廓在 1/4096 px
+  网格上边缘相消、编辑面板共享位置（UX）。
+
+**photocraft（8463 提交——它的 docs/gaps.md 是完整的 PS-2026 对齐工作
+清单；他们打同一份语料，日志里 oracle floor 145–190/258）：**
+- compo 缺的功能：**动作（`.atn`，已映射 112–128 个事件，批处理/水滴
+  ）**、**样式库（`.asl`）**、**智能对象**（含圆柱变形）、**内容识别
+  移动 / 缩放**（接缝雕刻，快 1.65–3.6×）、**场地模糊图钉 / 倾斜位移
+  / 径向模糊 / 半调图案**滤镜、**专色通道**（PSD/TIFF 附加样本）、
+  **DPX / Cineon / Amiga IFF** 格式、**路径文字 / 区域文字 / 段落方
+  向**、历史画笔、图案图章、背景橡皮擦、Camera-Raw 深度（有损 DNG、
+  sidecar、校准/自动、厂商注记色彩）、21 语言 i18n。
+- 值得借鉴的优化：**带取消预算的作业**（取消一个 24 MP 模糊 ≤44 ms 停
+  住）、**暂存盘 + 流式 IO**（4.38 GB PSB 可打开；暂存满则暂停/重试）、
+  **稀疏栅格读取**、**缓冲复用**（滤镜运行中不把释放内存还给 OS）、每
+  滤镜带预算的基准文档、`zstd` 工作区。
+- 他们 G1 剩余 floor 与我们的残差计划互为镜像（Lab 存储值、CMYK inks、
+  32-bit 不截断色调、渐变映射走 W3C 亮度、蒙版羽化精确方差、阈值按
+  Photoshop 亮度拆分）——两个引擎正从两侧追同一个神谕。
+
+R7 阅读顺序：先 Lab 移植，再 rgb32 外插，再 effects diff——每步带语料
+门增量。上面的功能缺口是路线图素材（Volumetric Light 与 Reduce Noise
+是两个用户可见大头；`.atn` 回放是 agent 面最大的杠杆），不属于 R7。
