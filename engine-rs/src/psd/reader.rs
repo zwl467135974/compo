@@ -18,7 +18,7 @@ impl<'a> Reader<'a> {
         Reader { b, p: 0, large: false, global_alpha: false }
     }
     pub fn u8(&mut self) -> u8 {
-        let v = *self.b.get(self.p).unwrap_or_else(|| fail("PSD: unexpected end of file"));
+        let v = *self.b.get(self.p).unwrap_or_else(|| fail(&format!("PSD: unexpected end of file at {}/{}", self.p, self.b.len())));
         self.p += 1;
         v
     }

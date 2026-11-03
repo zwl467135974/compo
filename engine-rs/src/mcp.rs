@@ -265,7 +265,7 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
             let points: Vec<(i64, i64)> = args.get("points").and_then(|v| v.as_array()).map(|a| a.iter().map(&parse2).collect()).unwrap_or_default();
             let regions: Vec<(i64, i64, i64, i64)> = args.get("regions").and_then(|v| v.as_array()).map(|a| a.iter().map(&parse4).collect()).unwrap_or_default();
             text(crate::probe::probe_json(w as usize, h as usize, &px, &points, &regions,
-                args.get("subject").and_then(|v| v.as_bool()).unwrap_or(false)).to_string())
+                args.get("subject").and_then(|v| v.as_bool()).unwrap_or(false), None).to_string())
         }
         "compo_validate" => {
             let dir = args.get("projectDir").and_then(|v| v.as_str()).unwrap_or_else(|| fail("compo_validate: projectDir required"));

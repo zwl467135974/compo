@@ -42,6 +42,16 @@ pub struct Unit {
 /// flattenWithDeps — the layer's own pixels, then PS "Fill Opacity", then
 /// the clip chain and live mask. `chain` guards clip cycles.
 fn flatten_unit(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
+    flatten_unit_inner(layer, ctx, chain)
+}
+
+/// The export-psd surface: the layer's flattened unit with the under-effects
+/// pre-blended over the body (compose.ts flattenedUnit's `full`).
+pub fn flatten_layer_full(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
+    flatten_unit_inner(layer, ctx, chain).map(|u| Unit { x0: u.x0, y0: u.y0, bw: u.bw, bh: u.bh, body: unit_full(&u), under: Vec::new() })
+}
+
+fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> Option<Unit> {
     if chain.iter().any(|c| c == &layer.id) {
         fail(&format!("layer {}: clip chain cycle", layer.id));
     }

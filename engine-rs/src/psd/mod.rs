@@ -11,6 +11,7 @@ pub mod icc;
 pub mod info;
 pub mod model;
 pub mod reader;
+pub mod write;
 
 use crate::fail;
 use model::*;
@@ -97,6 +98,7 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         return;
     }
     let li_end = r.section(true, r.large);
+    
     if li_end > r.p {
         read_layer_info_body(r, li_end, psd, skip_pixels, false);
     }
@@ -161,7 +163,7 @@ fn read_layer_info_body(r: &mut Reader, li_end: usize, psd: &mut Psd, skip_pixel
         layer_count = -layer_count;
     }
     let mut raw: Vec<RawLayer> = Vec::with_capacity(layer_count as usize);
-    for _ in 0..layer_count {
+    for i in 0..layer_count {
         raw.push(read_layer_record(r, psd));
     }
     if !skip_pixels {
@@ -253,6 +255,7 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
     r.skip(1);
     // extra data section
     let extra_end = r.section(true, false);
+    
     // layer mask data
     let mut mask: Option<LayerMask> = None;
     {
@@ -305,7 +308,7 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
     while r.left_in(extra_end) > 4 && !r.valid_sig_at(r.p) {
         r.p += 1;
     }
-    let mut layer = PsdLayer {
+        let mut layer = PsdLayer {
         name: short_name,
         left, top, right, bottom,
         blend_mode,
@@ -1268,6 +1271,7 @@ fn decode_cmyk8(channels: &[ChannelData], w: usize, h: usize) -> Option<Pixels> 
 
 fn read_composite(r: &mut Reader, psd: &Psd) -> Option<Pixels> {
     let compression = r.u16();
+    
     if compression > 1 {
         return None; // ag-psd reads raw/rle composites only
     }

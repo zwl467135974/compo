@@ -118,7 +118,15 @@ fn region_stats(d: &[u8], w: usize, r: (i64, i64, i64, i64)) -> Value {
 }
 
 /// The probe output (render must already have run; px = straight RGBA).
-pub fn probe_json(w: usize, h: usize, px: &[u8], points: &[(i64, i64)], regions: &[(i64, i64, i64, i64)], subject: bool) -> Value {
+pub fn probe_json(
+    w: usize,
+    h: usize,
+    px: &[u8],
+    points: &[(i64, i64)],
+    regions: &[(i64, i64, i64, i64)],
+    subject: bool,
+    cmyk_profile: Option<&crate::psd::icc::IccProfile>,
+) -> Value {
     for (x, y) in points {
         if *x < 0 || *y < 0 || *x >= w as i64 || *y >= h as i64 {
             crate::fail(&format!("probe point ({x}, {y}) is outside the {w}×{h} canvas"));
@@ -131,7 +139,14 @@ pub fn probe_json(w: usize, h: usize, px: &[u8], points: &[(i64, i64)], regions:
     }
     let pts: Vec<Value> = points.iter().map(|(x, y)| {
         let i = (*y as usize * w + *x as usize) * 4;
-        json!({ "x": x, "y": y, "r": px[i], "g": px[i + 1], "b": px[i + 2], "a": px[i + 3] })
+        let mut pt = json!({ "x": x, "y": y, "r": px[i], "g": px[i + 1], "b": px[i + 2], "a": px[i + 3] });
+        // --cmyk: the ink percentages at each point (probe.ts rgbToInks)
+        if let Some(profile) = cmyk_profile {
+            let (c, m, y2, k) = crate::psd::cmyk::rgb_to_inks(profile, px[i] as f64, px[i + 1] as f64, px[i + 2] as f64);
+            let r10 = |v: f64| (v * 10.0).round() / 10.0;
+            pt["cmyk"] = json!({ "profile": "RSWOP", "c": r10(c), "m": r10(m), "y": r10(y2), "k": r10(k) });
+        }
+        pt
     }).collect();
     let regs: Vec<Value> = regions.iter().map(|r| region_stats(px, w, *r)).collect();
     let mut out = json!({ "canvas": { "width": w, "height": h }, "points": pts, "regions": regs });

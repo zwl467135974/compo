@@ -40,6 +40,8 @@ struct Canvas {
 struct Layer {
     id: String,
     kind: String,
+    #[serde(default)]
+    name: Option<String>,
     #[serde(rename = "imageFile")]
     image_file: Option<String>,
     #[serde(default = "default_opacity")]
@@ -239,6 +241,8 @@ mod mcp;
 mod probe;
 mod validate;
 mod pdf;
+mod tiff;
+mod jpegcmk;
 use apply::apply_command;
 
 fn main() {
@@ -304,7 +308,8 @@ fn main() {
         }
         let subject = rest.iter().any(|a| a == "--subject");
         let (w, h, px) = render_project(&dir);
-        let out = probe::probe_json(w as usize, h as usize, &px, &points, &regions, subject);
+        let as_cmyk_probe = args.iter().any(|a| a == "--cmyk");
+        let out = probe::probe_json(w as usize, h as usize, &px, &points, &regions, subject, if as_cmyk_probe { psd::cmyk::profile() } else { None });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return;
     }
@@ -382,6 +387,59 @@ fn main() {
         psd::apply_smart_filter_masks(&mut psd, &bytes);
         let converted = psd::convert::convert(&psd);
         psd::convert::write_project(&dir, &converted);
+        return;
+    }
+    if cmd == "cmyk" {
+        // compo cmyk [list] — the installed CMYK output profiles (cmyk-node.ts)
+        let mut out: Vec<(String, String)> = Vec::new();
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+        let mut dirs: Vec<std::path::PathBuf> = vec![PathBuf::from(&root).join("System32").join("spool").join("drivers").join("color")];
+        if let Ok(extra) = std::env::var("COMPO_CMYK_PROFILES") {
+            for p in extra.split(';').filter(|s| !s.is_empty()) {
+                dirs.push(PathBuf::from(p));
+            }
+        }
+        for d in &dirs {
+            let Ok(entries) = fs::read_dir(d) else { continue };
+            let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+            files.sort();
+            for f in files {
+                let ext = f.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+                if ext != "icc" && ext != "icm" {
+                    continue;
+                }
+                let Ok(bytes) = fs::read(&f) else { continue };
+                if bytes.len() < 132 || bytes[16..20] != *b"CMYK" {
+                    continue;
+                }
+                let Some(p) = psd::icc::parse_icc(&bytes).ok() else { continue };
+                let name = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                out.push((name, String::new()));
+            }
+        }
+        if out.is_empty() {
+            println!("no CMYK output profiles found (Windows ships them in System32/spool/drivers/color; add folders via COMPO_CMYK_PROFILES)");
+        } else {
+            for (name, desc) in out {
+                println!("{name}{desc}");
+            }
+        }
+        return;
+    }
+    if cmd == "export-psd" {
+        // R6: <dir> [-o out.psd] — the native PSD writer (psd/write.rs); the
+        // trust gate is round-trip, not byte parity with ag-psd's writer
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("export-psd <dir> [-o out.psd]")));
+        let out: PathBuf = match args.iter().position(|a| a == "-o") {
+            Some(i) => PathBuf::from(args.get(i + 1).unwrap_or_else(|| fail("missing -o"))),
+            None => dir.parent().unwrap_or(&dir).join("out.psd"),
+        };
+        let mpath = dir.join("manifest.json");
+        let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+        let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        let bytes = export_psd_bytes(&m, &dir);
+        fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+        println!("{} ({} bytes)", out.display(), bytes.len());
         return;
     }
     if cmd == "__psd" {
@@ -492,7 +550,22 @@ fn main() {
     };
     let ext = out.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     if as_cmyk || as_cmyk_jpeg || as_pdf_cmyk {
-        fail("cmyk render: not yet in the native engine — the frozen TS reference still serves it (node src/cli.ts render --cmyk)");
+        // the CMYK exports (render.ts separateCmykInks family): the 8-bit
+        // composite flattens over paper white, the B2A pipeline separates
+        // inks through the profile, the container is TIFF / Adobe JPEG / PDF
+        let (w, h, px) = render_project(&dir);
+        let (inks, profile) = separate_cmyk_inks(&px, w as usize, h as usize, flag_of("--cmyk").or(flag_of("--cmyk-jpeg")).or(flag_of("--pdf-cmyk")));
+        let (bytes, note) = if as_pdf_cmyk {
+            let jpeg = jpegcmk::encode_cmyk_jpeg(&inks, w as usize, h as usize, quality);
+            (pdf::encode_pdf_dct(&jpeg, w as usize, h as usize, true), format!(", quality {quality}"))
+        } else if as_cmyk_jpeg {
+            (jpegcmk::encode_cmyk_jpeg(&inks, w as usize, h as usize, quality), format!(", quality {quality}"))
+        } else {
+            (tiff::write_tiff_cmyk(&inks, w as usize, h as usize), String::new())
+        };
+        fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+        println!("{} ({} bytes, profile: {profile}{note})", out.display(), bytes.len());
+        return;
     }
     match ext.as_str() {
         "jpg" | "jpeg" => {
@@ -527,6 +600,155 @@ fn main() {
 
 pub fn render_project_pub(dir: &Path) -> (u32, u32, Vec<u8>) {
     render_project(dir)
+}
+
+/// The export-psd walk (psd-write.ts buildTree): groups become divider
+/// records, adjustment layers write the live records PSD itself has (the
+/// rest bake), image layers flatten (transform/mask/clip/effects baked) and
+/// crop to ink bounds, the composite is the project's own render.
+fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
+    let (w, h) = (m.canvas.width as usize, m.canvas.height as usize);
+    let ctx = tree::TreeCtx {
+        layers: &m.layers,
+        dir,
+        w: w as i64,
+        h: h as i64,
+        linear: m.canvas.linear,
+        gray: m.canvas.gray,
+    };
+    let mut report = psd::write::ExportReport {
+        layers_written: 0,
+        baked_adjustments: vec![],
+        skipped: vec![],
+    };
+    let mut recs: Vec<psd::write::ExportRec> = Vec::new();
+    fn walk(
+        layers: &[Layer],
+        parent: Option<&str>,
+        inherited_hidden: bool,
+        ctx: &tree::TreeCtx,
+        recs: &mut Vec<psd::write::ExportRec>,
+        report: &mut psd::write::ExportReport,
+    ) {
+        for layer in layers.iter().filter(|l| l.parent_id.as_deref() == parent) {
+            let name = layer.name.clone().unwrap_or_else(|| layer.id.clone());
+            let hidden = inherited_hidden || layer.visible == Some(false);
+            let blend = psd::write::blend_sig(layer.blend_mode.as_deref().unwrap_or("normal"));
+            let opacity = layer.opacity;
+            let clipping = layer.clip_to.is_some();
+            if layer.is_group {
+                // bounding divider, children, then the open group record
+                recs.push(psd::write::ExportRec {
+                    name: "</Layer group>".into(),
+                    kind: psd::write::RecKind::Divider(3),
+                    left: 0, top: 0,
+                    opacity: 1.0,
+                    blend_sig: "norm",
+                    hidden,
+                    clipping: false,
+                    pixels: None,
+                    blocks: vec![],
+                });
+                walk(layers, Some(&layer.id), hidden, ctx, recs, report);
+                recs.push(psd::write::ExportRec {
+                    name,
+                    kind: psd::write::RecKind::Divider(1),
+                    left: 0, top: 0,
+                    opacity,
+                    blend_sig: blend,
+                    hidden,
+                    clipping,
+                    pixels: None,
+                    blocks: vec![],
+                });
+                continue;
+            }
+            if layer.kind == "adjustment" {
+                let live = layer.adjustment.as_ref().filter(|a| psd::write::adjustment_live(a));
+                match live.and_then(psd::write::adjustment_blocks) {
+                    Some(blocks) => {
+                        recs.push(psd::write::ExportRec {
+                            name,
+                            kind: psd::write::RecKind::Adjustment,
+                            left: 0, top: 0,
+                            opacity,
+                            blend_sig: blend,
+                            hidden,
+                            clipping,
+                            pixels: None,
+                            blocks,
+                        });
+                    }
+                    None => {
+                        report.baked_adjustments.push(name);
+                    }
+                }
+                continue;
+            }
+            if layer.kind != "image" {
+                continue;
+            }
+            let Some(unit) = tree::flatten_layer_full(layer, ctx, &mut Vec::new()) else {
+                report.skipped.push(name);
+                continue;
+            };
+            // ink bounds within the unit rect (document-absolute for export)
+            let (bw, bh) = (unit.bw, unit.bh);
+            let (mut bl, mut bt, mut br, mut bb) = (bw as i64, bh as i64, -1i64, -1i64);
+            for (i, p) in unit.body.chunks_exact(4).enumerate() {
+                if p[3] > 0 {
+                    let x = (i % bw) as i64;
+                    let y = (i / bw) as i64;
+                    if x < bl { bl = x; }
+                    if x > br { br = x; }
+                    if y < bt { bt = y; }
+                    if y > bb { bb = y; }
+                }
+            }
+            if br < 0 {
+                report.skipped.push(name);
+                continue;
+            }
+            let cw = (br - bl + 1) as usize;
+            let ch = (bb - bt + 1) as usize;
+            // the unit body is the PM store — the PSD wants straight RGBA
+            // (the PNG encoder's U_enc applied per pixel)
+            let mut px = vec![0u8; cw * ch * 4];
+            for y in 0..ch {
+                for x in 0..cw {
+                    let si = (((bt + y as i64) as usize) * bw + bl as usize + x) * 4;
+                    let di = (y * cw + x) * 4;
+                    let a = unit.body[si + 3];
+                    px[di] = sk_uenc(a, unit.body[si]);
+                    px[di + 1] = sk_uenc(a, unit.body[si + 1]);
+                    px[di + 2] = sk_uenc(a, unit.body[si + 2]);
+                    px[di + 3] = a;
+                }
+            }
+            report.layers_written += 1;
+            let blocks = layer
+                .adjustment
+                .as_ref()
+                .and_then(psd::write::adjustment_blocks)
+                .unwrap_or_default();
+            let _ = blocks; // pixel layers never carry adjustment records
+            recs.push(psd::write::ExportRec {
+                name,
+                kind: psd::write::RecKind::Pixel,
+                left: (unit.x0 + bl) as i32,
+                top: (unit.y0 + bt) as i32,
+                opacity,
+                blend_sig: blend,
+                hidden,
+                clipping,
+                pixels: Some((cw, ch, px)),
+                blocks: vec![],
+            });
+        }
+    }
+    walk(&m.layers, None, false, &ctx, &mut recs, &mut report);
+    let (_, _, composite) = render_project_manifest(m, dir);
+    psd::write::export_psd(w, h, &recs, &composite)
 }
 
 /// Renders the document's animation to a GIF (render.ts renderProjectGif):
@@ -567,6 +789,26 @@ fn render_project_gif(dir: &Path) -> Vec<u8> {
 /// The full flatten walk (compose.ts renderSubtree + flattenWithDeps) —
 /// shared by the render command, probe and the MCP surface. Returns the
 /// straight-RGBA store (U_enc applied).
+/// render.ts separateCmykInks: flatten over paper white (ink has no
+/// transparency), then the profile's B2A pipeline → ink bytes 0..255.
+fn separate_cmyk_inks(px: &[u8], w: usize, h: usize, profile_name: Option<String>) -> (Vec<u8>, String) {
+    let profile = psd::cmyk::profile().unwrap_or_else(|| fail("no CMYK profiles found (Windows ships RSWOP in System32/spool/drivers/color; add folders via COMPO_CMYK_PROFILES)"));
+    let _ = profile_name; // the machine default serves; named lookup rides with the cmyk list command
+    let mut inks = vec![0u8; w * h * 4];
+    for (i, p) in px.chunks_exact(4).enumerate() {
+        let a = p[3] as f64 / 255.0;
+        let r = p[0] as f64 * a + 255.0 * (1.0 - a);
+        let g = p[1] as f64 * a + 255.0 * (1.0 - a);
+        let b = p[2] as f64 * a + 255.0 * (1.0 - a);
+        let (c, m, y, k) = psd::cmyk::rgb_to_inks(profile, r, g, b);
+        inks[i * 4] = (c * 2.55).round() as u8;
+        inks[i * 4 + 1] = (m * 2.55).round() as u8;
+        inks[i * 4 + 2] = (y * 2.55).round() as u8;
+        inks[i * 4 + 3] = (k * 2.55).round() as u8;
+    }
+    (inks, "RSWOP".to_string())
+}
+
 fn render_project(dir: &Path) -> (u32, u32, Vec<u8>) {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));

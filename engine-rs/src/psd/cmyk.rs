@@ -290,3 +290,38 @@ pub fn cmyk_native_bake(psd: &Psd) -> Option<Vec<PsdLayer>> {
     layer.canvas = Some(Pixels::U8 { w, h, data });
     Some(vec![layer])
 }
+
+/* -------------------------------------------------- the B2A direction */
+
+/// sRGB 0..1 → Lab(D50) — cmyk.ts srgbToLabD50 (the published combined
+/// matrix; the ICC PCS illuminant).
+fn srgb_to_lab_d50(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    const SRGB_D65_TO_D50: [f64; 9] = [
+        0.4360747, 0.3850649, 0.1430804,
+        0.2225045, 0.7168786, 0.0606169,
+        0.0139322, 0.0971045, 0.7141733,
+    ];
+    let lin = |c: f64| {
+        let c = c.clamp(0.0, 1.0);
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(r), lin(g), lin(b));
+    let x = SRGB_D65_TO_D50[0] * r + SRGB_D65_TO_D50[1] * g + SRGB_D65_TO_D50[2] * b;
+    let y = SRGB_D65_TO_D50[3] * r + SRGB_D65_TO_D50[4] * g + SRGB_D65_TO_D50[5] * b;
+    let z = SRGB_D65_TO_D50[6] * r + SRGB_D65_TO_D50[7] * g + SRGB_D65_TO_D50[8] * b;
+    xyz_to_lab_d50(x, y, z)
+}
+
+/// cmyk.ts rgbToInks — sRGB 0..255 → ink percentages 0..100 through the
+/// profile's B2A pipeline (relative colorimetric; the PCS white scales onto
+/// the profile's paper white first).
+pub fn rgb_to_inks(profile: &IccProfile, r: f64, g: f64, b: f64) -> (f64, f64, f64, f64) {
+    let b2a = intent_slot(&profile.b2a).expect("profile has no B2A pipeline");
+    let (l0, a0, b0) = srgb_to_lab_d50(r / 255.0, g / 255.0, b / 255.0);
+    let (x, y, z) = lab_to_xyz_d50(l0, a0, b0);
+    let s = media_scale(profile);
+    let (l, a, bb) = xyz_to_lab_d50(x * s[0], y * s[1], z * s[2]);
+    let lut_in = super::icc::lab_to_lut16(l, a, bb);
+    let ink = icc_apply(b2a, &[lut_in[0], lut_in[1], lut_in[2]]);
+    (ink[0] * 100.0, ink[1] * 100.0, ink[2] * 100.0, ink[3] * 100.0)
+}
