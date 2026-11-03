@@ -7,8 +7,10 @@
  */
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { initializeCanvas, readPsd, type Psd } from 'ag-psd';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { convertPsd, remapTextCoverageForLayer, mapPsdAdjustment, type ConvertedRaster } from '../src/psd.js';
 import { toneLut } from '../src/adjustments.js';
@@ -27,7 +29,7 @@ initializeCanvas((w: number, h: number) => createCanvas(w, h) as never);
 
 const args = process.argv.slice(2);
 const nativeEngine = args.includes('--engine') && args[args.indexOf('--engine') + 1] === 'native';
-const RUST = (() => { const p = require('node:path').resolve(__dirname, '..', 'engine-rs', 'target', 'release', 'compo-rs.exe'); return require('node:fs').existsSync(p) ? p : null; })();
+const RUST = (() => { const p = resolve(fileURLToPath(new URL('../engine-rs/target/release/compo-rs.exe', import.meta.url))); return existsSync(p) ? p : null; })();
 const catFilter = args.includes('--cat') ? args[args.indexOf('--cat') + 1] : '';
 const limit = args.includes('--limit') ? parseInt(args[args.indexOf('--limit') + 1], 10) : Infinity;
 
@@ -69,7 +71,10 @@ function planesToCanvas(planes: Float32Array[], mode: number, w: number, h: numb
     else if (inkOrdered) rgb = cmykToRgbNaive(1 - planes[0][i], 1 - planes[1][i], 1 - planes[2][i], 1 - planes[3][i]);
     else if (cmykProfile) rgb = inksToRgb(cmykProfile.profile, (1 - planes[0][i]) * 100, (1 - planes[1][i]) * 100, (1 - planes[2][i]) * 100, (1 - planes[3][i]) * 100);
     else rgb = cmykToRgbNaive(planes[0][i], planes[1][i], planes[2][i], planes[3][i]);
-    im.data[i*4] = rgb[0]; im.data[i*4+1] = rgb[1]; im.data[i*4+2] = rgb[2]; im.data[i*4+3] = alpha ? Math.round(alpha[i] * 255) : 255;
+    // labToSrgb returns 0..1 (the cmyk paths are already 0..255) — scale or
+    // the whole Lab composite lands at 0/1 (the gate used to pass black-vs-black)
+    const scale = mode === 9 ? 255 : 1;
+    im.data[i*4] = Math.round(rgb[0] * scale); im.data[i*4+1] = Math.round(rgb[1] * scale); im.data[i*4+2] = Math.round(rgb[2] * scale); im.data[i*4+3] = alpha ? Math.round(alpha[i] * 255) : 255;
   }
   x.putImageData(im, 0, 0);
   return cv as unknown as Cv;
@@ -325,7 +330,7 @@ for (const f of selected) {
     try {
       if (nativeEngine && RUST) {
         writeFileSync(join(dir, 'in.psd'), buf);
-        const r2 = require('node:child_process').spawnSync(RUST, ['psd-import', join(dir, 'in.psd'), dir], { encoding: 'utf8' });
+        const r2 = spawnSync(RUST, ['psd-import', join(dir, 'in.psd'), dir], { encoding: 'utf8' });
         if (r2.status !== 0) { results.push({ file: rel, cat, mean: -2, max: -2, p98: -2, note: 'native import: ' + String(r2.stderr).slice(0, 70) }); continue; }
         const rendered2 = await renderProjectPng(loadProject(dir));
         const oImg0 = await loadImage(toPng(oc as Cv));

@@ -39,8 +39,10 @@ pub fn parse(bytes: &[u8], skip_layer_image_data: bool) -> Psd {
     }
     let mut psd = Psd { large: version == 2, width, height, channels, bits_per_channel: depth, color_mode, ..Default::default() };
 
-    // color mode data (indexed palettes — skipped, indexed never converts)
-    let _len = r.u32();
+    // color mode data (gray dot-gain/ICC, RGB ICC — skipped: the section
+    // length must be consumed or every later offset lands in it)
+    let cm_len = r.u32() as usize;
+    r.skip(cm_len);
     // image resources
     {
         let end = r.section(false, false); // resources stay 4-byte (ag-psd)
@@ -93,9 +95,60 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         return;
     }
     let li_end = r.section(true, r.large);
-    if li_end <= r.p {
-        return;
+    if li_end > r.p {
+        read_layer_info_body(r, li_end, psd, skip_pixels, false);
     }
+    // the global layer mask info rides between the layer info and the
+    // file-level additional info (SAI omits the rest)
+    if r.left_in(end) >= 4 {
+        let glm_end = r.section(false, r.large);
+        r.p = glm_end;
+    }
+    // file-level additional info: deep documents (16/32-bit) keep an EMPTY
+    // main layer info and carry the real records in an 'Lr16'/'Lr32' block —
+    // ag-psd's handlers re-run readLayerInfo into the same children
+    while r.left_in(end) >= 12 {
+        while r.left_in(end) > 0 && r.b.get(r.p) == Some(&0) {
+            r.skip(1);
+        }
+        if r.left_in(end) < 12 || !r.valid_sig_at(r.p) {
+            break;
+        }
+        let sig = r.sig();
+        let key = r.sig();
+        let four = r.u32() as usize;
+        let eight = sig == "8B64" || (r.large && large_additional_key(&key));
+        let mut len = if eight {
+            if four != 0 {
+                fail("PSD: sizes larger than 4GB are not supported");
+            }
+            r.u32() as usize
+        } else {
+            four
+        };
+        if len % 2 == 1 {
+            len += 1;
+        }
+        let block_end = (r.p + len).min(end);
+        if key == "Lr16" || key == "Lr32" {
+            read_layer_info_body(r, block_end, psd, skip_pixels, true);
+        }
+        r.p = block_end;
+    }
+    r.p = end;
+}
+
+/// ag-psd largeAdditionalInfoKeys — the 8-byte-length keys inside a
+/// large document (some lack the 8B64 signature even then).
+fn large_additional_key(key: &str) -> bool {
+    matches!(key, "LMsk" | "Lr16" | "Lr32" | "Layr" | "Mt16" | "Mt32" | "Mtrn" | "Alph" | "FMsk" | "lnk2" | "FEid" | "FXid" | "PxSD" | "cinf")
+}
+
+/// The layer-info section body: count, records, channel data, pixel decode,
+/// tree assembly. Shared by the main section and the nested Lr16/Lr32
+/// content. `nested` prepends the assembled tree to the existing children
+/// (ag-psd's stack unshifts against the live psd).
+fn read_layer_info_body(r: &mut Reader, li_end: usize, psd: &mut Psd, skip_pixels: bool, nested: bool) {
     let mut layer_count = r.i16() as i32;
     if layer_count < 0 {
         r.global_alpha = true;
@@ -107,7 +160,7 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
     }
     if !skip_pixels {
         for rl in raw.iter_mut() {
-            read_layer_channels(r, rl, psd);
+                read_layer_channels(r, rl, psd);
         }
     } else {
         // still must consume the channel bytes to keep offsets right
@@ -127,10 +180,14 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
     // BOUNDING divider before its children and its OPEN record after them
     // (verified against ag-psd's writer) — a forward accumulator stack
     // reproduces ag-psd's reverse-unshift result
-    assemble_tree(raw, psd);
+    let mut root = assemble_tree(raw);
+    if nested {
+        root.extend(psd.children.drain(..));
+    }
+    psd.children = root;
 }
 
-fn assemble_tree(raw: Vec<RawLayer>, psd: &mut Psd) {
+fn assemble_tree(raw: Vec<RawLayer>) -> Vec<PsdLayer> {
     let mut root: Vec<PsdLayer> = Vec::new();
     let mut stack: Vec<Vec<PsdLayer>> = Vec::new();
     for rl in raw {
@@ -150,7 +207,7 @@ fn assemble_tree(raw: Vec<RawLayer>, psd: &mut Psd) {
             None => root.push(l),
         }
     }
-    psd.children = root;
+    root
 }
 
 fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
@@ -711,9 +768,86 @@ fn decode_layer_pixels(rl: &mut RawLayer, psd: &Psd) {
         rl.record.canvas = decode_cmyk8(&rl.channels, lw, lh);
     } else {
         rl.record.canvas = layer_pixels(psd.color_mode, psd.bits_per_channel, psd.large, &rl.channels, lw, lh, Some((mw, mh)), 0);
+        if psd.color_mode == 9 {
+            // keep the normalized channel planes — the native bake evaluates
+            // adjustments in channel space before the sRGB conversion
+            let mut planes: Vec<Option<Vec<f32>>> = vec![None; 3];
+            for ch in &rl.channels {
+                if ch.id < 0 || ch.id > 2 || lw == 0 || lh == 0 {
+                    continue;
+                }
+                let mut px = Some(create_pixels(psd.bits_per_channel, lw, lh));
+                let mut dr = Reader::new(&ch.data);
+                dr.large = psd.large;
+                read_channel_into(&mut dr, ch, &mut px, lw, lh, psd.bits_per_channel, ch.id as usize, 4);
+                let slot = ch.id as usize;
+                let plane = match px.as_ref().unwrap() {
+                    Pixels::U8 { data, .. } => (0..lw * lh).map(|i| data[i * 4 + slot] as f32 / 255.0).collect::<Vec<f32>>(),
+                    Pixels::U16 { data, .. } => (0..lw * lh).map(|i| data[i * 4 + slot] as f32 / 65535.0).collect::<Vec<f32>>(),
+                    Pixels::F32 { data, .. } => (0..lw * lh).map(|i| data[i * 4 + slot]).collect::<Vec<f32>>(),
+                };
+                planes[ch.id as usize] = Some(plane);
+            }
+            if planes.iter().all(|p| p.is_some()) {
+                rl.record.planes = Some(planes.into_iter().map(|p| p.unwrap()).collect());
+            }
+            fix_lab_pixels(&mut rl.record.canvas);
+        }
     }
     if let Some(mask) = rl.record.mask.as_mut() {
         mask.canvas = layer_pixels(psd.color_mode, psd.bits_per_channel, psd.large, &rl.channels, mw, mh, Some((mw, mh)), 1);
+    }
+}
+
+/// Lab planes land in the RGB slots raw (ag-psd stuffs them unconverted) —
+/// run psd-planes.ts labToSrgb (D50 white, Bradford to D65, sRGB gamma), the
+/// exact conversion the oracle's planesToCanvas applies to the Lab composite.
+/// psd-planes.ts labToSrgb: normalized L/a/b planes (0.5 = neutral) →
+/// linear sRGB 0..1 (D50 white, Bradford to D65, sRGB gamma).
+pub fn lab_plane_to_srgb(l01: f64, a01: f64, b01: f64) -> (f64, f64, f64) {
+    let fy = (l01 * 100.0 + 16.0) / 116.0;
+    let fx = fy + ((a01 - 0.5) * 255.0) / 500.0;
+    let fz = fy - ((b01 - 0.5) * 255.0) / 500.0;
+    let d = 6.0 / 29.0;
+    let f_inv = |t: f64| if t > d { t * t * t } else { 3.0 * d * d * (t - 4.0 / 29.0) };
+    let x = f_inv(fx) * 0.9642;
+    let y = f_inv(fy);
+    let z = f_inv(fz) * 0.8249; // D50 white
+    let r0 = 3.1338561 * x - 1.6168667 * y - 0.4906146 * z;
+    let g0 = -0.9787684 * x + 1.9161415 * y + 0.0334540 * z;
+    let b0 = 0.0719453 * x - 0.2289914 * y + 1.4052427 * z;
+    let gam = |v: f64| if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (gam(r0.max(0.0)), gam(g0.max(0.0)), gam(b0.max(0.0)))
+}
+
+fn fix_lab_pixels(px: &mut Option<Pixels>) {
+    let Some(p) = px.as_mut() else { return };
+    let lab = lab_plane_to_srgb;
+    match p {
+        Pixels::U8 { data, .. } => {
+            for v in data.chunks_exact_mut(4) {
+                let (r, g, b) = lab(v[0] as f64 / 255.0, v[1] as f64 / 255.0, v[2] as f64 / 255.0);
+                v[0] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+                v[1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+                v[2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        Pixels::U16 { data, .. } => {
+            for v in data.chunks_exact_mut(4) {
+                let (r, g, b) = lab(v[0] as f64 / 65535.0, v[1] as f64 / 65535.0, v[2] as f64 / 65535.0);
+                v[0] = (r * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                v[1] = (g * 65535.0).round().clamp(0.0, 65535.0) as u16;
+                v[2] = (b * 65535.0).round().clamp(0.0, 65535.0) as u16;
+            }
+        }
+        Pixels::F32 { data, .. } => {
+            for v in data.chunks_exact_mut(4) {
+                let (r, g, b) = lab(v[0] as f64, v[1] as f64, v[2] as f64);
+                v[0] = r as f32;
+                v[1] = g as f32;
+                v[2] = b as f32;
+            }
+        }
     }
 }
 
@@ -744,6 +878,10 @@ fn decode_cmyk8(channels: &[ChannelData], w: usize, h: usize) -> Option<Pixels> 
     let m = planes[1].clone().unwrap_or_else(|| vec![0; w * h]);
     let y = planes[2].clone().unwrap_or_else(|| vec![0; w * h]);
     let k = planes[3].clone().unwrap_or_else(|| vec![0; w * h]);
+    if std::env::var("COMPO_PSD_DBG").is_ok() {
+        let stat = |v: &Vec<u8>, n: &str| { let mn = v.iter().min().unwrap(); let mx = v.iter().max().unwrap(); let nz = v.iter().filter(|&&b| b > 0).count(); eprintln!("cmyk8 plane {n}: min={mn} max={mx} nz={nz}/{}", v.len()); };
+        stat(&c, "C"); stat(&m, "M"); stat(&y, "Y"); stat(&k, "K");
+    }
     let a = planes[4].clone().unwrap_or_else(|| vec![255; w * h]);
     let mut out = vec![0u8; w * h * 4];
     for i in 0..w * h {
@@ -778,17 +916,17 @@ fn read_composite(r: &mut Reader, psd: &Psd) -> Option<Pixels> {
         ids.push(-1);
     }
     let mut wrapper: Option<Pixels> = Some(create_pixels(depth, w, h));
-    for id in ids {
-        let offset = offset_for_channel(id, cmyk) as usize;
-        match compression {
-            0 => {
-                let n = w * h * (depth as usize / 8).max(1);
-                let data = r.bytes(n).to_vec();
-                read_data_raw(&data, &mut wrapper, depth, 4, offset);
-            }
-            _ => {
-                read_data_rle(r, &mut wrapper, w, h, 4, &[offset], r.large);
-            }
+    if compression == 1 {
+        // the composite's RLE count table is SHARED across all channels
+        // (one nChannels×h block before any packed rows) — one call reads it
+        let offsets: Vec<usize> = ids.iter().map(|&id| offset_for_channel(id, cmyk) as usize).collect();
+        read_data_rle(r, &mut wrapper, w, h, 4, &offsets, r.large);
+    } else {
+        for id in ids {
+            let offset = offset_for_channel(id, cmyk) as usize;
+            let n = w * h * (depth as usize / 8).max(1);
+            let data = r.bytes(n).to_vec();
+            read_data_raw(&data, &mut wrapper, depth, 4, offset);
         }
     }
     if psd.color_mode == 1 {
@@ -798,6 +936,7 @@ fn read_composite(r: &mut Reader, psd: &Psd) -> Option<Pixels> {
 }
 
 pub use reader::{layer_pixels, read_channel_into, ChannelData as RawChannel, Pixels as PsdPixels};
+pub use model::PsdLayer;
 
 /// vectormask.ts rasterizeVectorMask — paths → a canvas-space white-on-black
 /// RGBA raster. The bezier flattening + scanline fill port; returns None when

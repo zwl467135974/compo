@@ -229,7 +229,14 @@ pub fn read_color(r: &mut Reader) -> Option<PsColor> {
         8 => PsColor::Gray { k: r.u16() as f64 * 255.0 / 10000.0 },
         _ => fail("PSD: invalid color space"),
     };
-    r.skip(2); // every color record pads to 10 bytes
+    // every color record is EXACTLY 10 bytes, but the internal skip differs
+    // (ag-psd readColor): CMYK reads 8 field bytes and pads nothing, gray
+    // pads 6, the rest pad 2
+    match space {
+        2 => {}
+        8 => r.skip(6),
+        _ => r.skip(2),
+    }
     Some(c)
 }
 
@@ -607,7 +614,7 @@ pub fn read_adjustment(key: &str, r: &mut Reader, end: usize) -> Adjustment {
                 let _location = r.u32();
                 let _mid = r.u32();
                 let _opacity = r.u16();
-                r.skip(2);
+                // no pad here — ag-psd's opacityStops loop has no skipBytes(2)
             }
             if r.u16() != 2 {
                 fail("PSD: invalid grdm expansion count");

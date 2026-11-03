@@ -20,12 +20,12 @@ pub struct Converted {
 }
 
 pub fn cmyk_to_rgb_naive_u8(c: u8, m: u8, y: u8, k: u8) -> (u8, u8, u8) {
-    let f = |v: u8| 1.0 - (v as f64 / 255.0);
-    let kk = f(k);
+    // helpers.js cmykToRgb on the RAW stored bytes (PS stores CMYK inverted:
+    // white = 255,255,255,255 → r = c·k/255 = 255): no ink-space inversion
     (
-        (255.0 * f(c) * kk).round() as u8,
-        (255.0 * f(m) * kk).round() as u8,
-        (255.0 * f(y) * kk).round() as u8,
+        ((c as u32 * k as u32) / 255) as u8,
+        ((m as u32 * k as u32) / 255) as u8,
+        ((y as u32 * k as u32) / 255) as u8,
     )
 }
 
@@ -135,14 +135,89 @@ impl Ctx {
     }
 }
 
+/// Lab documents: Photoshop evaluates invert/threshold/posterize natively on
+/// the document's own channels — bake onto the bottom pixel layer and consume
+/// the adjustment (the same single-layer tree the oracle's native-bake emits).
+/// Kernels verbatim from psd-oracle.ts.
+fn lab_native_bake(psd: &Psd) -> Option<Vec<PsdLayer>> {
+    const KINDS: [&str; 3] = ["invert", "threshold", "posterize"];
+    let adj_layer = psd.children.iter().find(|l| {
+        l.adjustment.as_ref().is_some_and(|a| KINDS.contains(&a.kind.as_str()))
+    })?;
+    let adj = adj_layer.adjustment.as_ref().unwrap();
+    let bg = psd.children.iter().find(|l| l.canvas.is_some() && l.adjustment.is_none())?;
+    let planes = bg.planes.as_ref()?;
+    if std::env::var("COMPO_PSD_DBG").is_ok() {
+        for (i, p) in planes.iter().enumerate() {
+            let mn = p.iter().cloned().fold(f32::MAX, f32::min);
+            let mx = p.iter().cloned().fold(f32::MIN, f32::max);
+            eprintln!("bake '{}': plane{i} min={mn} max={mx} n={} (children={} bg='{}')", adj.kind, p.len(), psd.children.len(), bg.name);
+        }
+    }
+    let n = planes[0].len();
+    let mut pl: Vec<Vec<f32>> = planes.iter().map(|p| p.to_vec()).collect();
+    match adj.kind.as_str() {
+        "invert" => {
+            for p in pl.iter_mut() {
+                for v in p.iter_mut() {
+                    *v = 1.0 - *v;
+                }
+            }
+        }
+        "posterize" => {
+            let levels = (adj.levels as usize).max(2);
+            let band = 255.0 / (levels - 1) as f64;
+            for p in pl.iter_mut() {
+                for v in p.iter_mut() {
+                    let b256 = (f64::from(*v) * 255.0).round() as u32;
+                    *v = ((f64::from((b256 * levels as u32) / 256) * band).round() / 255.0) as f32;
+                }
+            }
+        }
+        "threshold" => {
+            let lvl = f64::from(adj.level);
+            for i in 0..n {
+                let white = f64::from(pl[0][i]) >= lvl / 255.0;
+                pl[0][i] = if white { 1.0 } else { 0.0 };
+                pl[1][i] = 0.5;
+                pl[2][i] = 0.5;
+            }
+        }
+        _ => unreachable!(),
+    }
+    let w = psd.width;
+    let h = psd.height;
+    let mut data = vec![0u8; w * h * 4];
+    for i in 0..w * h {
+        let (r, g, b) = crate::psd::lab_plane_to_srgb(pl[0][i] as f64, pl[1][i] as f64, pl[2][i] as f64);
+        data[i * 4] = (r * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[i * 4 + 1] = (g * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[i * 4 + 2] = (b * 255.0).round().clamp(0.0, 255.0) as u8;
+        data[i * 4 + 3] = 255;
+    }
+    let mut layer = PsdLayer::default();
+    layer.name = format!("native-baked {}", adj.kind);
+    layer.blend_mode = "normal".into();
+    layer.opacity = 1.0;
+    layer.canvas = Some(Pixels::U8 { w, h, data });
+    Some(vec![layer])
+}
+
 pub fn convert(psd: &Psd) -> Converted {
+    let children_baked;
+    let children: &Vec<PsdLayer> = if psd.color_mode == 9 {
+        children_baked = lab_native_bake(psd).unwrap_or_else(|| psd.children.clone());
+        &children_baked
+    } else {
+        &psd.children
+    };
     let mut ctx = Ctx {
         assets: vec![], notes: vec![], layers_created: 0, groups_created: 0,
         masks_imported: 0, counter: 0, clip_base: None, dropped_effects: 0,
         has_group_mask: false,
     };
     let mut layers: Vec<Value> = Vec::new();
-    walk_children(psd, &psd.children, None, &mut layers, &mut ctx);
+    walk_children(psd, children, None, &mut layers, &mut ctx);
     if ctx.dropped_effects > 0 {
         ctx.notes.push(format!("{} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过", ctx.dropped_effects));
     }
@@ -621,7 +696,7 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
     let insert_shadow = |list: &Option<Vec<ShadowEffect>>, kind: &str, out: &mut Map<String, Value>| {
         if let Some(l) = list {
             if let Some(s) = l.iter().find(|s| s.enabled).or_else(|| l.first()) {
-                if s.size > 0.0 || s.distance > 0.0 {
+                if s.enabled && (s.size > 0.0 || s.distance > 0.0) {
                     out.insert(kind.to_string(), json!({
                         "angle": s.angle.round(),
                         "distance": clamp(s.distance, 0.0, 5000.0),
@@ -638,7 +713,7 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
     if let Some(list) = &e.stroke {
         let st = list.iter().find(|s| s.enabled).or_else(|| list.first());
         if let Some(st) = st {
-            if st.size > 0.0 {
+            if st.enabled && st.size > 0.0 {
                 if st.fill_type != "color" {
                     ctx.dropped_effects += 1;
                 }
@@ -723,7 +798,7 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
     if let Some(list) = &e.gradient_overlay {
         let go = list.iter().find(|g| g.enabled).or_else(|| list.first());
         if let Some(go) = go {
-            if go.stops.len() >= 2 {
+            if go.enabled && go.stops.len() >= 2 {
                 let mut stops: Vec<(f64, [i64; 3])> = go.stops.iter().map(|(p, c, _)| (*p, rgb(c))).collect();
                 stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
                 out.insert("gradientOverlay".into(), json!({

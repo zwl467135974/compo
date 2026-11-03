@@ -36,7 +36,8 @@ C1/C2 发布工程评审后与所有者定案（安装包已带模型 ✓，但 
 - **R4——特效/调整层/文字**：深水区（bevel Contour Range 语义、混合
   族、文字栅格）。退出条件：PSD 神谕残差不超过现有水平，零回退。
 - **R5——PSD 导入**：258 文件语料即门。退出条件：同门下不低于 TS
-  引擎的 222/258。
+  引擎（2026-11-03 重测为 **206/258**——Lab oracle 刻度修复退役了
+  16 个黑对黑的无意义通过）。
 - **R6——切换**：CLI/安装包切原生二进制（安装包缩向 ~170MB，无
   node、无 JS 运行时）；编辑器保留 DOM UI、像素走原生引擎；WASM
   仅作无引擎时的回退。TS 引擎转冻结参照。
@@ -307,6 +308,48 @@ gray/420/444 各 32/92/92 个扫描，每个都恰好终结在下一个标记上
 （参考源码核实过）。语料脚本现封顶每分量 10 频带（92 扫描，系数 51-63
 停留在第一级 refine——合法脚本）；真实世界的 progressive 脚本
 （Photoshop 默认）远低于此，夹具空间仍覆盖生产文件用到的一切。
+
+## 2026-11-03 R5 语料门重测——fixture 门看不见的四个 reader bug
+
+R5 退出闸门（psd-oracle --engine native 跑全 258 语料）此前从未真正
+跑过：--engine 分支在模块加载即炸（ESM 模块里的 CJS require）。首次
+诚实实测：**118/258**，62 个原生导入错误——12/12 的 fixture 门
+（ag-psd 写出的合成文件）根本覆盖不到语料的真实多样性。四个 reader
+bug，按闸门暴露顺序：
+
+1. **Color mode data 读了长度没跳过**——长度被消费、字节原地不动，
+   所有带非零 color mode 块的文档（全部 6 个 gray32 + 全部 14 个
+   rgb32——它们带 ICC/网点增益数据）从错误偏移解析、一路 EOF。
+2. **合成图的 RLE 计数表是全通道共享的**（所有行数据前一块
+   nChannels×height），Rust 解码按通道各读一张，每通道漂移 2·h
+   字节。fixture 门从不读合成图，所以直到上面那处修好它才现形。
+3. **read_color 的 10 字节记录补位并不统一**——ag-psd：CMYK 读
+   8 字节字段零补位，gray 补 6，其余补 2。统一补 2 打碎了 gray 文档
+   的所有渐变停靠点（a/b 轴每停靠点错 4 字节）。
+4. **grdm 透明度停靠点没有补位**（每停靠点 2 字节漂移 →
+   "invalid grdm expansion count"）。
+
+另有 effects manifest 两处：lrFX 渐变停靠点位置按渐变的 Intr 采样数
+缩放（默认 4096，不是 /100）；被禁用的效果条目不得导出（语料的
+bevel 文件带着禁用的渐变叠加；TS 的语义是找 enabled、全禁用则整条
+跳过）。
+
+**Lab 门此前的通过是黑对黑。** planesToCanvas 把 labToSrgb 的 0..1
+浮点直接赋进 u8 ImageData——每张 Lab 合成图与图层画布都落在 0/1，
+TS 的 Lab 24/24 比的是两张黑图。已在 psd-oracle.ts 修复（×255 取
+整）；TS 自身数字从 222 诚实降到 **206**，R5 退出条件改为"同门下不
+低于 TS"。Rust 侧补上了平面空间的 Lab 转换（psd-planes.ts labToSrgb
+逐字——cmyk.ts 的 labD50ToSrgb 是常数不同的另一条公式）和 **Lab
+native bake**（invert/threshold/posterize 在文档自身通道上求值、消费
+调整层、输出单层——psd-oracle.ts 逐字）。bake 立刻抓到自己的平面
+提取 bug：a/b 通道读的是 slot 0（threshold 能过只因它只碰 L）。
+
+现状：TS **206/258**，原生引擎 **158/258**；lab8/lab16 两类已与 TS
+逐文件一致（共享失败的均值完全相同）。剩余集群及其杠杆：cmyk8/16
+（planes walker + RSWOP ICC lut16 移植 + 11 个 CMYK bake 核——TS
+12/15 与 12/15）、effects 一致性（TS 通过的约 13 个文件）、rgb/gray
+长尾（约 7 个）。其余全门绿（psd 12/12、render、ops、gif、mcp
+10/10、npm test、typecheck）。
 
 ## 2026-11-03 R5 关闭 + R6 进行中——agent 面、GIF/PDF 渲染、CLI——战报
 

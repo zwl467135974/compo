@@ -351,6 +351,9 @@ pub struct PsdLayer {
     pub divider_type: u32,
     pub mask: Option<LayerMask>,
     pub canvas: Option<Pixels>,
+    /// normalized channel planes (0..1) for color modes whose adjustments
+    /// evaluate in channel space (Lab native bake)
+    pub planes: Option<Vec<Vec<f32>>>,
     pub adjustment: Option<Adjustment>,
     pub text: Option<TextLayer>,
     pub vector_fill: Option<VectorFill>,

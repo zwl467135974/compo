@@ -45,7 +45,8 @@ Phases (each gated; gates are exit criteria, not aspirations):
   Range semantics, blend families, text raster). Exit: the PSD-oracle
   residuals carry over at ≤ current levels, no regressions.
 - **R5 — PSD import**: the 258-file corpus is the gate. Exit: ≥ the
-  TS engine's 222/258 on the same gate.
+  TS engine on the same gate (re-measured 2026-11-03 at **206/258** —
+  the Lab oracle scale fix retired 16 vacuous black-vs-black passes).
 - **R6 — cutover**: the CLI/installer switch to the native binary
   (installer shrinks toward ~170 MB, no node, no JS runtime); the
   editor keeps its DOM UI and calls the native engine for pixels;
@@ -411,6 +412,55 @@ bands/comp (92 scans, coefficients 51-63 stay at their first refinement —
 legal script); real-world progressive scripts (Photoshop's default) sit
 far below, so the fixture space still spans everything production files
 use.
+
+## 2026-11-03 the R5 corpus gate re-measured — four reader bugs the fixture gate could not see
+
+The R5 exit gate (psd-oracle --engine native over the 258-file corpus)
+had never actually run: the --engine branch crashed at import (CJS
+require in an ESM module). First honest run: **118/258** with 62 native
+import errors — the 12/12 fixture gate (ag-psd-writer-authored) never
+exercises the corpus's real diversity. Four reader bugs, in gate order:
+
+1. **Color-mode data read but never skipped** — the section length was
+   consumed, the bytes were not, so every document with a nonzero
+   color-mode block (all 6 gray32 + all 14 rgb32 — they carry ICC/dot-gain
+   data) parsed from a wrong offset and died at EOF.
+2. **The composite's RLE count table is SHARED** (one nChannels×height
+   block before any packed rows); the Rust decode loop read it per
+   channel, drifting 2·h bytes per channel. The fixture gate never reads
+   the composite, so this hid until the offsets above were fixed.
+3. **read_color's 10-byte records are not uniformly padded** — ag-psd:
+   CMYK reads 8 field bytes and pads nothing, gray pads 6, the rest pad
+   2. The uniform pad-2 broke every gradient stop on gray documents
+   (the gray a/b axes shifted 4 bytes per stop).
+4. **grdm opacity stops carry no pad** (2 bytes per stop of drift →
+   "invalid grdm expansion count").
+
+Plus the effects manifests: lrFX gradient stop locations scale by the
+gradient's Intr sample count (default 4096, not /100), and a DISABLED
+effect entry must not emit (the corpus's bevel files carry disabled
+gradient overlays; TS's first-enabled-else-first-then-skip semantics).
+
+**The Lab gate was passing black-vs-black.** planesToCanvas assigned
+labToSrgb's 0..1 floats straight into the u8 ImageData — every Lab
+composite and layer canvas landed at 0/1, and TS's Lab 24/24 compared
+two black images. Fixed (×255, round) in psd-oracle.ts; TS's own number
+drops 222 → **206** honestly, and the R5 exit becomes "≥ TS on the same
+gate". The Rust side gained the planes-space Lab conversion
+(psd-planes.ts labToSrgb verbatim — cmyk.ts's labD50ToSrgb is a
+DIFFERENT formula with different constants) and the **Lab native bake**
+(invert/threshold/posterize evaluate on the document's own planes, the
+adjustment consumed, one layer emitted — psd-oracle.ts verbatim). The
+bake immediately caught its own plane-extraction bug: a/b channels were
+read from slot 0 (threshold passed because it only touches L).
+
+State: TS **206/258**, native engine **158/258**; the lab8/lab16
+categories now match TS per-file (identical means on the shared
+failures). Remaining clusters, each with its lever: cmyk8/16 (the
+planes walker + the RSWOP ICC lut16 port + the 11 CMYK bake kernels —
+TS 12/15 + 12/15), effects parity (~13 files where TS passes), the
+rgb/gray long tail (~7). All other gates green (psd 12/12, render,
+ops, gif, mcp 10/10, npm test, typecheck).
 
 ## 2026-11-03 R5 CLOSED + R6 in flight — the agent surface, GIF/PDF render, the CLI — battle report
 
