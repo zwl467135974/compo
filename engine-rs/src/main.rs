@@ -404,7 +404,7 @@ fn main() {
         psd::convert::write_project(&dir, &converted);
         return;
     }
-    if cmd == "__matte" {
+if cmd == "__matte" {
         // the Tauri sidecar entry: <in.png> <out.png> [model] — native
         // inference for the editor's subject select (wasm stays the fallback)
         let dylib = ort_dylib();

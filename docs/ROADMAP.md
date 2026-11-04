@@ -3345,3 +3345,54 @@ semantics, validated against Photoshop's composites):
 **The frozen-reference note:** the editor's no-engine fallback (frozen
 TS) still renders these five ops by the byte-probe approximation on
 32-bit documents — the divergence is documented, native is authoritative.
+
+## 2026-11-04 R7 round — the bevel contour keys were swapped; the CMYK colorize forensics — battle report
+
+The effects category's chase opened with a forensics loop (per-file pixel
+probes against Photoshop's own composites) and found a **real import bug**:
+
+- **MpgS vs TrnS read in the wrong priority.** PS stores two contours in
+  the bevel descriptor: `MpgS` = the Contour element (the height profile)
+  and `TrnS` = the Gloss Contour (the shading remap). The reader took
+  TrnS first, so every contour-carrying bevel imported the identity gloss
+  line as its height profile — `bevel-inner-contour-ramp-peak` rendered an
+  unshaped tent against a peak oracle (mean 19.4). Fixed: MpgS first when
+  the Contour element is on, TrnS read as the gloss contour regardless,
+  and the Gloss Contour now rides alongside an enabled Contour element
+  (both elements can be on at once). Means collapsed: ramp-peak 19.4 →
+  2.0, gloss-double-ring 29.8 → 2.2, satin-inverted 26.8 → 2.7,
+  pillow-gloss-and-contour 18.6 → 4.5 — the pass bar (mean ≤1.0 ∧ p98 ≤8)
+  not yet cleared; the residual band (~15-30/255 on a minority of pixels)
+  is the next session's fit.
+- **The A/B ledger** (each hypothesis tested on the corpus effects
+  category and the verdict kept in code comments): photocraft's gloss
+  difference form (lut(shade) − lut(se)) REGRESSED gloss-ramp-peak
+  (pass → 45.1) — the corpus keeps the signed-map + LUT-remap form;
+  polyline contour interpolation (worse than the spline); the satin
+  offset dy sign and the invert-before-LUT order (neutral → our forms
+  stay); the light y-sign flip (catastrophic 6/37 — our light vector is
+  right); the outside-ramp at full size+1 (neutral); the coverage-
+  complement outside region and the 1e-5 bevel eps (neutral on the
+  corpus, broke TS render parity — reverted; the parity gate is the
+  arbiter on non-divergence changes).
+- **The chisel-emboss cluster** (8 files at mean 2.2-2.4) shows a
+  measured outside-shading slope of ~half ours on the top edges — the
+  Both-arm's outside ramp needs a per-file fit, next session.
+
+**The CMYK colorize forensics (recorded for the next session):** the
+fit probe (bg inks → oracle inks per pixel) shows paper stays paper, the
+chroma takes the colorize color's inks, and K follows the pixel tone —
+the Lab-domain semantics (keep the pixel's L via A2B, park a/b at the
+colorize hue — angle hue+40°, radius sat·1.166, the Lab-doc fitted form —
+re-separate through the profile's B2A; the profile's own GCR produces the
+oracle's K). The hypothesis was implemented and tested: with the
+installed RSWOP profile it diverged (14.5 → 165 mean) because **the
+corpus files embed their own CMYK profile and our reader does not retain
+the embedded ICC block (resource 1039)** — the prerequisite is an
+embedded-profile parse plumbed to the bake, then the kernel is a
+round-trip of existing machinery (A2B → keep L → B2A). Reverted for now.
+
+**Gates:** parity PASS · ops 0 delta · psd 12/12 · deep 10/10 · export
+6/6 · cmyk 4/4 · corpus **222/258** (the contour families' means
+collapsed, pass count unchanged). Effects: 19/37 (18 fails, all with
+documented hypotheses).

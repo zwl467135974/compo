@@ -1,5 +1,29 @@
 # Release notes
 
+## v0.4.2 (2026-11-04) — the R7 first cuts
+
+PSD-import fidelity round, everything measured against the 258-file
+Photoshop oracle corpus:
+
+- **Lab documents' adjustment semantics landed** — Levels/Curves as
+  per-channel Lab records on the stored L/a/b, Brightness/Contrast on L
+  only, gradient map driven by stored L over Lab stops (floor rounding on
+  the document grids), colorize and photo filter corpus-fitted: the Lab
+  category went **8/24 → 22/24**.
+- **32-bit RGB documents stage deep** (16-bit PNG) when their adjustment
+  is one of the float-kernel kinds, and those ops run as float kernels
+  (hue-saturation unclipped, colorize ×(1−|L|)): rgb32 **9/14 → 11/14**.
+  The corpus stands at **222/258** (was 206 at the v0.4.0 line).
+- **The bevel contour keys fixed** — the Contour element (MpgS) and the
+  Gloss Contour (TrnS) were read in the wrong priority, so every
+  contour-carrying bevel imported the identity gloss line as its height
+  profile; contour-carrying bevels now shade through their real profile
+  (per-file means collapsed: ramp-peak 19.4 → 2.0, gloss-double-ring
+  29.8 → 2.2).
+- Packaging unchanged (the gitee-friendly split): the installer carries
+  u2netp + onnxruntime; u2net / birefnet_lite download separately into
+  models/ from the release assets.
+
 ## v0.4.1 (2026-11-01) — the installer carries the models (built, never published)
 
 > **Status (corrected 2026-11-04):** v0.4.1 was **never published** —

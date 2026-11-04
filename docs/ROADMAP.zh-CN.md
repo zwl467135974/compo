@@ -2606,3 +2606,43 @@ composite 逐文件验证）：
 
 **冻结参考注记**：编辑器的无引擎 fallback（冻结 TS）在 32 位文档上
 仍按字节探针近似渲染这五个算子——发散已记录，原生为准。
+
+## 2026-11-04 R7 新一轮——斜面轮廓键名弄反了；CMYK colorize 取证——战报
+
+effects 类的攻坚以取证循环开战（逐文件像素探针对 Photoshop 自存合成
+图），抓到一个**真实的导入 bug**：
+
+- **MpgS 与 TrnS 优先级读反。** PS 在斜面描述符里存两个轮廓：`MpgS` =
+  Contour 元素（高度剖面），`TrnS` = Gloss Contour（明暗重映射）。读
+  取侧先取 TrnS，于是每一条带轮廓的斜面都把恒等光泽线当成了高度剖面
+  ——`bevel-inner-contour-ramp-peak` 对着峰值神谕渲染了无形状的坡
+  （均值 19.4）。已修：Contour 元素开启时 MpgS 优先；TrnS 无论开关都
+  读作光泽轮廓；且 Gloss Contour 现在能与 Contour 元素并存同导（两者
+  可同时开启）。均值塌缩：ramp-peak 19.4 → 2.0、gloss-double-ring
+  29.8 → 2.2、satin-inverted 26.8 → 2.7、pillow-gloss-and-contour
+  18.6 → 4.5——通过线（mean ≤1.0 ∧ p98 ≤8）尚未越线；残余带（少数像
+  素 ~15-30/255）是下一轮的拟合。
+- **A/B 台账**（每条假设都在语料 effects 类上实测，结论留在代码注释
+  里）：photocraft 的 gloss 差值式（lut(shade) − lut(se))令
+  gloss-ramp-peak 回退（过 → 45.1）——语料保留带符号图 + LUT 重映射
+  式；折线轮廓插值（劣于样条）；satin 偏移 dy 符号与反序在 LUT 前
+  （中性 → 保留我们的形式）；光照 y 分量翻转（灾难性 6/37——我们的光
+  向量是对的）；外侧坡长全 size+1（中性）；外侧区域覆盖补数与 1e-5
+  斜面 eps（语料中性、破坏 TS 渲染一致性——回退；非分歧改动以一致性
+  门为裁判）。
+- **chisel-emboss 簇**（8 个文件，均值 2.2-2.4）实测顶边外侧着色坡度
+  约为我们的一半——Both 臂外侧坡需要逐文件拟合，下一轮。
+
+**CMYK colorize 取证（为下一轮记录）：**拟合探针（逐像素 bg 墨 →
+oracle 墨）显示纸保持纸、色度取 colorize 色的墨、K 随像素色调走——
+Lab 域语义（A2B 保像素自己的 L，a/b 停在 colorize 色相——angle
+hue+40°、radius sat·1.166，Lab 文档拟合的形式——过 profile 的 B2A 重
+新分墨；oracle 的 K 来自 profile 自己的 GCR）。假设已实现并实测：用系
+统 RSWOP profile 时发散（14.5 → 165 均值），因为**语料文件内嵌自己的
+CMYK profile，而读取器未保留内嵌 ICC 块（资源 1039）**——前置条件是
+内嵌 profile 解析接进 bake，之后内核只是现有机制的往返（A2B → 保 L →
+B2A）。暂回退。
+
+**门:** parity PASS · ops 0 delta · psd 12/12 · deep 10/10 · export
+6/6 · cmyk 4/4 · 语料 **222/258**（轮廓族均值塌缩、通过数不变）。
+effects：19/37（18 个失败全部有已记录的假设）。
