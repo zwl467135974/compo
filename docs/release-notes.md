@@ -1,5 +1,31 @@
 # Release notes
 
+## v0.4.3 (2026-11-04) — the stroke-emboss shading fix
+
+Two real PSD-import fixes plus the oracle bookkeeping set straight:
+
+- **The interior paint order fixed** — a layer's inside stroke painted
+  after the bevel planes, so a Stroke Emboss's shading was erased by its
+  own stroke band (every stroke-emboss PSD read the band as a flat
+  fill). Photoshop's measured order is interior effects → inside stroke
+  → bevel last; the composite now matches (`bevel-stroke-emboss-inside`
+  residual 8.91 → 0.45, styled combos 3.16 → 1.20). **Center strokes
+  split too**: the inner half paints over the layer, the outer half
+  slides beneath it (7.89 → 4.40).
+- **A curved-edge correctness fix** in the sharp-edge coverage gradient
+  (the Sobel gy kernel read a wrong tap twice — a no-op on
+  axis-aligned edges, which is why the corpus barely moved, and a real
+  tilt on curved ones).
+- **The oracle bookkeeping corrected**: the "222/258" carried since the
+  Lab campaign never reproduced on the pushed tree — the true baseline
+  was 219; with this release's fixes the corpus stands at **221/258**.
+  (Also fixed the oracle gate's own 16-bit Lab quantization, which had
+  collapsed the lab16 gradient-map measurement to a constant.)
+
+Packaging unchanged (the gitee-friendly split): the installer carries
+u2netp + onnxruntime; u2net / birefnet_lite download separately into
+models/ from the release assets.
+
 ## v0.4.2 (2026-11-04) — the R7 first cuts
 
 PSD-import fidelity round, everything measured against the 258-file
