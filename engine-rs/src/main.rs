@@ -412,8 +412,10 @@ fn main() {
             fn walk(children: &[psd::PsdLayer]) {
                 for l in children {
                     if let Some(a) = &l.adjustment {
-                        println!("kind={} master={:?} ph_color={:?} density={:?} preserve={:?} mix_gray={:?}",
-                            a.kind, a.master, a.ph_color, a.density, a.preserve_luminosity, a.mix_gray);
+                        println!(
+                            "kind={} master={:?} ph_color={:?} density={:?} preserve={:?} mix_gray={:?} selc={:?}",
+                            a.kind, a.master, a.ph_color, a.density, a.preserve_luminosity, a.mix_gray, a.selc
+                        );
                         return;
                     }
                     if let Some(kids) = &l.children {
@@ -424,7 +426,7 @@ fn main() {
             walk(&psd.children);
             return;
         }
-if cmd == "__matte" {
+    if cmd == "__matte" {
         // the Tauri sidecar entry: <in.png> <out.png> [model] — native
         // inference for the editor's subject select (wasm stays the fallback)
         let dylib = ort_dylib();

@@ -1090,7 +1090,14 @@ fn apply_kernel(
                 if colorize {
                     let (h, _s, l) = rgb_to_hsl(p[0] as f64, p[1] as f64, p[2] as f64);
                     let h2 = if hue < 0.0 { hue + 360.0 } else { hue };
-                    let l2 = l + if dl > 0.0 { (1.0 - l) * dl } else { l * dl };
+                    // A/B (COMPO_FX_COLORIZE_L=byte): the lift in the byte
+                    // domain (the rgb8 colorize oracle sits 1-3 levels off
+                    // under the 0..1 form)
+                    let l2 = if std::env::var("COMPO_FX_COLORIZE_L").as_deref() == Ok("byte") {
+                        (l * 255.0 + (255.0 - l * 255.0) * dl) / 255.0
+                    } else {
+                        l + if dl > 0.0 { (1.0 - l) * dl } else { l * dl }
+                    };
                     let (r2, g2, b2) = hsl_to_rgb(h2, clamp(ds.abs(), 0.0, 1.0), clamp(l2, 0.0, 1.0));
                     p[0] = ties_even_u8_f64(p[0] as f64 + (r2 - p[0] as f64) * strength);
                     p[1] = ties_even_u8_f64(p[1] as f64 + (g2 - p[1] as f64) * strength);

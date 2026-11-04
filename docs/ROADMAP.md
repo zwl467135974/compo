@@ -3492,3 +3492,37 @@ Corpus **222/258** unchanged this round; all gates green. The completion
 arc stands at ~4-6 rounds with the CMYK/Lab tails flagged as the
 open-research part — the rest (rgb32 trio, chisel effects, the small
 fits) remains mechanical.
+
+## 2026-11-04 round 5 — the mechanical remainder probed; the plateau decision (owner option c) — record
+
+The mechanical residuals were probed with the same forensics loop. Two
+findings, both pointing the same way:
+
+- **selective-color fails at EVERY depth** (rgb32 4.38, cmyk16 ~4.4,
+  cmyk8 1.42, rgb16 1.16, rgb8 1.07) and the forensics show a
+  systematic divergence in the saturated-clamp region: our correction
+  clamps a saturated blue's red channel to 0 where Photoshop keeps it at
+  11-27. Our RGB-sector weights model matches photocraft's and
+  psd-tools' line for line (their unit tests pass against the same
+  math), so the model is faithfully ported — the divergence is in
+  Photoshop's own semantics for the clamp region, which no public
+  reference models. There is exactly one selective file per depth and
+  none has ever passed: the kernel has never been positively validated
+  on the corpus.
+- **colorize rgb8 (1.27, p98 2)** carries only 1-3-level rounding deltas
+  (4826 pixels at ±2) — a precision archaeology dig into the HSL↔RGB
+  arithmetic, not a semantics gap. The byte-domain lightness A/B was
+  neutral; the dig continues another session.
+
+**The plateau decision (owner option c, settled 2026-11-04):** the
+open-research residuals rest as DOCUMENTED state — Lab hue-saturation ×2,
+CMYK colorize/photo-filter/selective ×6, smart-filters ×2, text ×2, and
+now the selective family (×4) and colorize rgb8 — each with its forensics
+note in these records. The corpus gate's honest ceiling within current
+knowledge is **222-233**; the remaining mechanical work (the effects
+residual bands, BW/photo-filter rgb32) continues without a deadline, and
+the plateau files get revisited if a future reference publishes the
+missing semantics. Everything else in the product moves forward.
+
+Corpus **222/258**; all gates green; the chase tooling (`__adj`, the fit
+probes) stays in the CLI/scripts.
