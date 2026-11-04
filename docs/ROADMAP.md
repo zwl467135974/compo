@@ -3465,3 +3465,30 @@ Corpus stands at **222/258**; all gates green. The family ledger: CMYK 6
 (the fits above), rgb32 3 + rgb8 2 + rgb16 1 (the same domain-A/B
 method), effects 18 (the map-dump loop on the outside-reach band), Lab
 hue-sat 2 + smart-filters 2 + text 2 (open research).
+
+## 2026-11-04 round 4 — the CMYK residual semantics are genuinely open — record
+
+The paper-consistency check cleared the corpus-defect suspicion (every
+paper pixel is paper in the composite across all three failing files),
+and the structure samples went deeper. The colorize file's regions defy
+every colorize formula: a saturated red area lands on a dark red-brown
+(L 20), a dark gray lands on a LIGHT warm gray (L 78) — neither any
+"replace chroma, keep the tone" form, nor any hue+constant-a/b form, nor
+any density lerp reproduces. The photo filter's structure (K exact,
+saturated exact, the tint on mixed inks) holds from round 3.
+
+Recorded conclusions for the next attempt:
+- the oracle pairs are self-consistent (paper = paper everywhere), so
+  the transform is REAL — Photoshop does something structured that
+  neither public reference models for CMYK documents;
+- the candidate next step is a dense dump (every pixel, both depths) +
+  a numerical fit over a wider model family (per-region chroma-domain
+  splines, ink-space polynomials) — a pure data-fitting exercise, no
+  spec to port;
+- the lab hue-saturation ×2 (64.8/63.8 means) and smart-filters/text sit
+  in the same open-research bucket.
+
+Corpus **222/258** unchanged this round; all gates green. The completion
+arc stands at ~4-6 rounds with the CMYK/Lab tails flagged as the
+open-research part — the rest (rgb32 trio, chisel effects, the small
+fits) remains mechanical.
