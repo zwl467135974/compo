@@ -1106,6 +1106,12 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
                         v["contourRange"] = json!(r.clamp(0.01, 1.0));
                     }
                 }
+                // the Gloss Contour element rides alongside the Contour
+                // element when both are on (TrnS is already in
+                // b.gloss_contour; the identity line drops out in curve_of)
+                if let Some(gc) = curve_of(&b.gloss_contour) {
+                    v["glossContour"] = gc;
+                }
             } else if let Some(c) = curve {
                 v["glossContour"] = c;
             }

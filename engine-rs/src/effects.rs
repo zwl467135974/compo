@@ -1711,7 +1711,10 @@ fn apply_bevel(
                 let shade = (-gx * lvx - gy * lvy + lvz) / len;
                 let k = shade - se;
                 // ONE signed shading map, 128 = neutral; the gloss contour is
-                // a LUT over it (the region mask never touches the input)
+                // a LUT over it (the region mask never touches the input).
+                // photocraft's difference form (lut(shade) − lut(se)) was
+                // A/B'd on the corpus and REGRESSED gloss-ramp-peak (pass →
+                // 45.13 mean) — the corpus keeps this form.
                 let region = if stroke_paint.is_some() || region_kind == 0 {
                     region_inside[i] as f64 / 255.0
                 } else if (field[i] as f64 / 255.0) < 1.0 - INSIDE_EPS && on_bevel(x as i64, y as i64) {

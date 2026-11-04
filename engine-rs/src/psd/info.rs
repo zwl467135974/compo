@@ -373,9 +373,13 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             altitude: d.num("Lald"),
             technique: enum_or_text(d, "bvlT", bvlt),
             soften: d.num("Sftn"),
-            contour: if d.boolean("useShape") { d.obj("TrnS").or_else(|| d.obj("MpgS")).map(contour_of) } else { None },
-            contour_range: if d.boolean("useShape") { d.num("Inpr") } else { None },
-            gloss_contour: if !d.boolean("useShape") { d.obj("TrnS").or_else(|| d.obj("MpgS")).map(contour_of) } else { None },
+            // PS keys: MpgS = the Contour element (the height profile),
+            // TrnS = the Gloss Contour (the shading remap) — reading TrnS
+            // first handed the identity gloss line to the height (the
+            // ramp-peak oracle landed as an unshaped tent, mean 19.4).
+            contour: if d.boolean("useShape") { d.obj("MpgS").or_else(|| d.obj("TrnS")).map(contour_of) } else { None },
+            contour_range: if d.boolean("useShape") { d.get("Inpr").map(parse_percent) } else { None },
+            gloss_contour: d.obj("TrnS").map(contour_of),
             use_shape: d.boolean("useShape"),
         });
     }
