@@ -2303,6 +2303,22 @@ evidence landed: `npx tauri build` exit=0 producing self-contained MSI
 (12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
 Remaining D5: run the installer on a clean machine.
 
+**D5 install-exercise pass (2026-11-04, v0.4.3):** the NSIS setup
+installs silently per-user (`/S`, lands wherever it last did — this box:
+`D:\compo`), registers in HKCU (DisplayVersion 0.4.3), and the installed
+layout is complete (gui + `compo-rs.exe` sidecar + `onnxruntime.dll` +
+`models/u2netp.onnx`). From the install dir, no repo in reach: the
+engine renders a project (`render` exit 0), native inference runs with
+the bundled u2netp (`__matte` → matte PNG) — the install-and-run hard
+floor holds with zero downloads — and the GUI boots and stays alive
+(WebView2 child holds the heavy memory; main process stable). Silent
+uninstall removes every installer-owned file and the HKCU entry.
+Two notes for a true clean-machine pass: the MSI is per-machine
+(silent install needs elevation; the NSIS setup is the unattended
+path), and the engine writes a `scratch/` dir next to its binary —
+fine for a per-user install, wrong for a per-machine one (should move
+to %APPDATA%/temp when a per-machine distribution is wanted).
+
 ## Round 50 — vector/pen foundation: path shape layers + crisp re-raster (2026-10-27)
 
 Gap #3 (vector/pen) usable base landed. Pen tool (P): click anchors with

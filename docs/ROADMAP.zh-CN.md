@@ -1399,7 +1399,7 @@ Skia 舍入不同）——不复刻重采样的话，纯 CPU 合成器也消不�
 | **D2 大文件会话** | **已收口（第 36–37 轮）**：671MB/1035 层弹窗——打开到可用 9.0s、最大卡顿 31ms、首展 0.1–0.3s、暖编辑 13–32ms、内存默认态 6.2MB / 编辑态 58MB+6MB memo（懒资产缓存+LRU）；【第 36 轮勘误：审计表原载第 26 轮旧数】 | 打开到可用 ≤10 秒、主线程无可感知冻结（解析进 worker+进度+取消）、首展 ≤5 秒、内存 ≤1GB |
 | **D3 健壮性** | 未测：NEF/DNG/MP4/PNG/SVG 丢进编辑器 | 错类型优雅失败（明确提示、不崩、不留脏状态）；全目录无崩溃 |
 | **D4 agent 可靠性** | MCP/CLI 面已有；control-protocol 的超时幂等/inspect 面未补齐；无回归套 | 固定 agent 任务集（打开/编辑/导出/探针）回归全绿；未执行 vs 已执行可查态 |
-| **D5 干净安装** | 安装链验证过一次，在近期引擎改动之前 | 干净机器：装完即用、CPU-only 基线、模型随包、离线首启 |
+| **D5 干净安装** | **v0.4.3 安装演练通过（2026-11-04）**：NSIS 静默安装（per-user）→ 布局完整（gui+sidecar+onnxruntime+u2netp）→ 装机目录跑通引擎渲染与原生推理（零下载）→ GUI 启动稳定 → 卸载干净；MSI 为 per-machine 需提权，静默走 NSIS | 干净机器复验一轮（本机演练已过） |
 
 建议收尾顺序：① PS 重存裁决（美工一分钟；决定 D1 最大一块残差是真
 债还是幻影——第 33/34 轮记录了为什么「在 PS 里能打开」无法裁决此事：
@@ -1791,7 +1791,14 @@ gui 包 25M 自包含（u2netp+打样表在内）、tauri 安装包构建已启�
 15/15 re-verified with the history panel and text re-raster merged; D5
 evidence landed: `npx tauri build` exit=0 producing self-contained MSI
 (12.59 MiB) and NSIS setup (11.68 MiB) installers with the models inside.
-Remaining D5: run the installer on a clean machine.
+D5 安装演练通过（2026-11-04，v0.4.3）：NSIS 静默 per-user 安装
+（/S，落在上次选择目录，本机 D:\compo）、HKCU 注册 0.4.3、布局完整
+（gui + sidecar + onnxruntime + u2netp）；装机目录内无 repo 可达——引
+擎渲染项目 exit 0、自带 u2netp 原生推理出图（装机即用硬底线成立）、
+GUI 启动稳定不崩；静默卸载清除全部安装器文件与注册项。给真净机复验
+的两条注：MSI 是 per-machine 需提权（静默路径走 NSIS）；引擎会在自
+己二进制旁写 scratch/（per-user 无碍，per-machine 分发应改写到
+%APPDATA%/temp）。
 
 ## 第 50 轮 — 矢量/钢笔基座：path 形状层 + 清晰重排（2026-10-27）
 
