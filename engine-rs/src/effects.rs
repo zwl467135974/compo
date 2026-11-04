@@ -1409,22 +1409,58 @@ pub fn apply_effects_split(
         let extent = w as f64 * ux.abs() + h as f64 * uy.abs();
         let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
         let stops = jstops(Some(go), "stops");
+        // v11: per-stop opacity scales the plane (colorize reads plane ×
+        // opacity as the alpha) — identity until a stop carries `a`
+        let raw_stops = go.get("stops").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let alphas: Vec<(f64, f64)> = raw_stops
+            .iter()
+            .filter_map(|st| {
+                let pos = st.get("pos")?.as_f64()?;
+                let a = st.get("a").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                Some((pos, a))
+            })
+            .collect();
+        let fade = alphas.iter().any(|(_, a)| *a < 1.0);
         let mut colors = vec![0u8; sil.len() * 3];
+        let mut plane = sil.clone();
         for y in 0..h {
             for x in 0..w {
+                let p = y * w + x;
                 let t = if extent > 0.0 {
                     clampf(((x as f64 - cx) * ux + (y as f64 - cy) * uy) / extent + 0.5, 0.0, 1.0)
                 } else {
                     0.0
                 };
                 let [r, g2, b2] = sample_stops(&stops, t);
-                let p3 = (y * w + x) * 3;
+                let p3 = p * 3;
                 colors[p3] = r as u8;
                 colors[p3 + 1] = g2 as u8;
                 colors[p3 + 2] = b2 as u8;
+                if fade {
+                    // same segment lerp as sample_stops, over the `a` field
+                    let a_at = |t: f64| -> f64 {
+                        if t <= alphas[0].0 {
+                            return alphas[0].1;
+                        }
+                        let last = alphas[alphas.len() - 1];
+                        if t >= last.0 {
+                            return last.1;
+                        }
+                        for s in 1..alphas.len() {
+                            if t <= alphas[s].0 {
+                                let (p0, a0) = alphas[s - 1];
+                                let (p1, a1) = alphas[s];
+                                let k = if p1 == p0 { 0.0 } else { (t - p0) / (p1 - p0) };
+                                return a0 + (a1 - a0) * k;
+                            }
+                        }
+                        last.1
+                    };
+                    plane[p] = sil[p] * a_at(t) as f32;
+                }
             }
         }
-        over.push(PlaneEffect { plane: sil.clone(), color: stops.first().map(|s| s.color).unwrap_or([0.0, 0.0, 0.0]), opacity: jf(Some(go), "opacity"), colors: Some(colors), blend: None, raw: false });
+        over.push(PlaneEffect { plane, color: stops.first().map(|s| s.color).unwrap_or([0.0, 0.0, 0.0]), opacity: jf(Some(go), "opacity"), colors: Some(colors), blend: None, raw: false });
     }
 
     if let (Some(po), Some(pat)) = (e("patternOverlay"), pattern) {

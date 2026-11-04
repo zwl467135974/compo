@@ -477,8 +477,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10) {
-    issues.push(`version must be 1..10 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10 && doc.version !== 11) {
+    issues.push(`version must be 1..11 (found ${String(doc.version)})`);
   }
 
   const canvas = doc.canvas as Record<string, unknown> | undefined;
@@ -679,7 +679,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${label}: maskSourceId must not reference the layer itself (${layer.id})`);
         }
       }
-      if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues);
+      if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues, doc.version as number);
       if (layer.text !== undefined) {
         const t = layer.text as Record<string, unknown>;
         if (typeof t.content !== 'string') issues.push(`${label}: text.content must be a string`);
@@ -952,7 +952,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   if (issues.length > 0) throw new CompoValidationError(issues);
 }
 
-function validateEffects(effects: unknown, label: string, issues: string[]): void {
+function validateEffects(effects: unknown, label: string, issues: string[], version: number): void {
   if (typeof effects !== 'object' || effects === null) {
     issues.push(`${label}: effects must be an object`);
     return;
@@ -1054,6 +1054,13 @@ function validateEffects(effects: unknown, label: string, issues: string[]): voi
       for (const st of stops as Array<Record<string, unknown>>) {
         num(st.pos, 'effects.gradientOverlay.stops[].pos', 0, 1);
         color(st.color, 'effects.gradientOverlay.stops[].color');
+        // v11: per-stop opacity (PS's gradient opacityStops) — default 1
+        if (st.a !== undefined) {
+          num(st.a, 'effects.gradientOverlay.stops[].a', 0, 1);
+          if (isFiniteNumber(st.a) && version < 11) {
+            issues.push(`${label}: effects.gradientOverlay per-stop alpha (a) requires version 11`);
+          }
+        }
         if (isFiniteNumber(st.pos) && (st.pos as number) < prev) {
           issues.push(`${label}: effects.gradientOverlay.stops must be ascending by pos`);
         }

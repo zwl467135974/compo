@@ -503,6 +503,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       // shape.subpaths is the v10 form — readers ≤9 reject loudly, so the
       // writer bumps the moment a patch carries it
       if ((m.layers[i].shape as { subpaths?: unknown } | undefined)?.subpaths && m.version < 10) m.version = 10;
+      // per-stop gradient alpha is the v11 form — same reasoning
+      const fx = (m.layers[i].effects ?? {}) as { gradientOverlay?: { stops?: Array<{ a?: number }> } };
+      if (fx.gradientOverlay?.stops?.some((st) => st.a !== undefined && st.a < 1) && m.version < 11) m.version = 11;
       break;
     }
     case 'setLayerAnimation': {

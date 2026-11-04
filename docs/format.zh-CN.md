@@ -231,7 +231,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   opacity、`inside`，可选 `position: "inside" | "center" | "outside"`——
   PS 描边对齐方式）、`shadow` / `innerShadow`（angle、distance、blur、
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
-  （angle、`stops: [{pos 0..1, color}]` 升序、≥2 个——沿用渐变映射的约定）、
+  （angle、`stops: [{pos 0..1, color, a?}]` 升序、≥2 个——沿用渐变映射的约定；`a`（v11）为
+  每停靠点不透明度 0..1，即 PS 渐变的不透明度停靠点，默认 1——沿渐变轴线性插值并缩放
+  渐变的 alpha）、
   `patternOverlay`（`patternFile`——路径监狱内的项目相对 PNG，按 `scale`
   1..1000% 于其原生像素尺寸在文档空间平铺，`opacity`、可选 `blend`
   （v6——图案瓦片的 Photoshop 混合模式，默认 source-over）；图案填满

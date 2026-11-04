@@ -260,8 +260,10 @@ carrying v2 fields are rejected).
   opacity, `inside`, optional `position: "inside" | "center" | "outside"` —
   PS stroke alignment), `shadow` / `innerShadow` (angle, distance, blur, color,
   opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
-  `stops: [{pos 0..1, color}]` ascending, ≥2 stops — gradient-map's
-  convention), `patternOverlay` (`patternFile` — a project-relative PNG under
+  `stops: [{pos 0..1, color, a?}]` ascending, ≥2 stops — gradient-map's
+  convention; `a` (v11) is the per-stop opacity 0..1, PS's gradient
+  opacityStops, default 1 — the ramp interpolates linearly and scales the
+  gradient's alpha along its axis), `patternOverlay` (`patternFile` — a project-relative PNG under
   the path jail, tiled in document space at `scale` 1..1000% of its native
   pixel size, `opacity`, optional `blend` (v6 — Photoshop's blend for
   the tile, default source-over); the tile fills the layer's coverage), `satin`

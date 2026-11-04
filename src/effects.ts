@@ -711,6 +711,21 @@ function colorize(plane: Float32Array, color: [number, number, number], opacity:
   }
 }
 
+/** Per-stop opacity at t (v11 `a`, default 1) — same segment logic as sampleStops. */
+function sampleStopsAlpha(stops: Array<{ pos: number; a?: number }>, t: number): number {
+  if (t <= stops[0].pos) return stops[0].a ?? 1;
+  const last = stops[stops.length - 1];
+  if (t >= last.pos) return last.a ?? 1;
+  for (let s = 1; s < stops.length; s++) {
+    if (t <= stops[s].pos) {
+      const A = stops[s - 1], B = stops[s];
+      const k = B.pos === A.pos ? 0 : (t - A.pos) / (B.pos - A.pos);
+      return (A.a ?? 1) + ((B.a ?? 1) - (A.a ?? 1)) * k;
+    }
+  }
+  return last.a ?? 1;
+}
+
 /** Linear-gradient sample of sorted stops (pos 0..1) — gradient-map's convention. */
 function sampleStops(stops: Array<{ pos: number; color: [number, number, number] }>, t: number): [number, number, number] {
   if (t <= stops[0].pos) return stops[0].color;
@@ -993,17 +1008,23 @@ export function applyEffectsSplit(
     const cx = W / 2;
     const cy = H / 2;
     const colors = new Uint8Array(sil.length * 3);
+    // v11: per-stop opacity scales the plane (colorize reads plane × opacity
+    // as the alpha) — identity until a stop carries `a`
+    const fade = e.stops.some((st) => st.a !== undefined && st.a < 1);
+    const plane = fade ? new Float32Array(sil.length) : sil;
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
+        const p = y * W + x;
         const t = extent > 0 ? clamp(((x - cx) * ux + (y - cy) * uy) / extent + 0.5, 0, 1) : 0;
         const [r, g, b] = sampleStops(e.stops, t);
-        const p3 = (y * W + x) * 3;
+        const p3 = p * 3;
         colors[p3] = r;
         colors[p3 + 1] = g;
         colors[p3 + 2] = b;
+        if (fade) plane[p] = sil[p] * sampleStopsAlpha(e.stops, t);
       }
     }
-    over.push({ plane: sil, color: e.stops[0].color, opacity: e.opacity, colors });
+    over.push({ plane, color: e.stops[0].color, opacity: e.opacity, colors });
   }
   if (on(effects.patternOverlay) && pattern) {
     // PS pattern overlay: the tile fills the layer's coverage, clipped to

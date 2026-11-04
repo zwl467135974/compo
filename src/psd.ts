@@ -17,6 +17,22 @@ import { parsePsb } from './psb.js';
 export { parsePsb };
 import { labD50ToSrgb } from './cmyk.js';
 
+/** Sample a sorted (pos, a) opacity ramp at pos — v11 gradient alpha. */
+function sampleOpacityRamp(ramp: Array<{ pos: number; a: number }>, pos: number): number {
+  if (ramp.length === 0) return 1;
+  if (pos <= ramp[0].pos) return ramp[0].a;
+  const last = ramp[ramp.length - 1];
+  if (pos >= last.pos) return last.a;
+  for (let i = 1; i < ramp.length; i++) {
+    if (pos <= ramp[i].pos) {
+      const A = ramp[i - 1], B = ramp[i];
+      const k = B.pos === A.pos ? 0 : (pos - A.pos) / (B.pos - A.pos);
+      return A.a + (B.a - A.a) * k;
+    }
+  }
+  return last.a;
+}
+
 export interface ConvertedRaster {
   dataUrl: string;
   width: number;
@@ -73,6 +89,21 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
   };
   const uv = (v: unknown): number => (typeof v === 'number' ? v : ((v as { value?: number })?.value ?? 0));
   const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+  // sample a sorted (pos, a) ramp at pos — the opacityStops reconstruction
+  const opacityAt = (ramp: Array<{ pos: number; a: number }>, pos: number): number => {
+    if (ramp.length === 0) return 1;
+    if (pos <= ramp[0].pos) return ramp[0].a;
+    const last = ramp[ramp.length - 1];
+    if (pos >= last.pos) return last.a;
+    for (let i = 1; i < ramp.length; i++) {
+      if (pos <= ramp[i].pos) {
+        const A = ramp[i - 1], B = ramp[i];
+        const k = B.pos === A.pos ? 0 : (pos - A.pos) / (B.pos - A.pos);
+        return A.a + (B.a - A.a) * k;
+      }
+    }
+    return last.a;
+  };
   const first = <T,>(a: unknown): T | undefined => {
     const arr = a as Array<T & { enabled?: boolean }> | undefined;
     if (!Array.isArray(arr) || arr.length === 0) return undefined;
@@ -163,11 +194,21 @@ function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects |
   };
   glowOf(e.outerGlow as never, 'outerGlow');
   glowOf(e.innerGlow as never, 'innerGlow');
-  const go = first<{ enabled?: boolean; angle?: number; opacity?: number; gradient?: { colorStops?: Array<{ color?: unknown; location?: number }> } }>(e.gradientOverlay);
+  const go = first<{ enabled?: boolean; angle?: number; opacity?: number; gradient?: { colorStops?: Array<{ color?: unknown; location?: number }>; opacityStops?: Array<{ opacity?: number; location?: unknown }> } }>(e.gradientOverlay);
   if (go && go.enabled !== false && (go.gradient?.colorStops?.length ?? 0) >= 2) {
-    const stops = go.gradient!.colorStops!
+    const stops: Array<{ pos: number; color: [number, number, number]; a?: number }> = go.gradient!.colorStops!
       .map((s) => ({ pos: clamp(uv(s.location), 0, 1), color: rgb(s.color) }))
       .sort((a, b) => a.pos - b.pos);
+    // v11: the gradient's opacityStops ride the same locations — a color
+    // stop's `a` samples the opacity ramp there (PS renders per-pixel alpha
+    // along the whole ramp; the per-stop samples reconstruct it exactly for
+    // linear opacity ramps, which is what every real file carries)
+    const opStops = (go.gradient!.opacityStops ?? [])
+      .map((s) => ({ pos: clamp(uv(s.location), 0, 1), a: clamp(s.opacity ?? 1, 0, 1) }))
+      .sort((a, b) => a.pos - b.pos);
+    if (opStops.length >= 1 && opStops.some((o) => o.a < 1)) {
+      for (const st of stops) st.a = opacityAt(opStops, st.pos);
+    }
     out.gradientOverlay = { angle: Math.round(go.angle ?? 0), stops, opacity: go.opacity ?? 1 };
   }
   const sat = e.satin as {
@@ -1020,7 +1061,7 @@ export async function convertPsd(
         const h = Math.max(1, (child.bottom ?? psd.height) - top) || psd.height;
         let editable: { effects: NonNullable<Layer['effects']>; note: string } | null = null;
         if (vf.type === 'solid') {
-          const g = child.vectorFill as { angle?: number; reverse?: boolean; colorStops?: GradientStopLike[] };
+          const g = child.vectorFill as { angle?: number; reverse?: boolean; colorStops?: GradientStopLike[]; opacityStops?: Array<{ opacity?: number; location?: number | null }> };
           const stops = (g.colorStops ?? [])
             .map((st) => ({
               pos: st.location === undefined ? 0 : st.location <= 1 ? st.location : st.location / 100,
@@ -1029,6 +1070,17 @@ export async function convertPsd(
             .sort((a, b) => a.pos - b.pos)
             .filter((st, i, arr) => i === 0 || st.pos !== arr[i - 1].pos);
           if (g.reverse === true) stops.reverse();
+          // v11: the fill's opacityStops ride the same locations (percent
+          // scale like the fill's colorStops)
+          const opStops = (g.opacityStops ?? [])
+            .map((o) => {
+              const loc = typeof o.location === 'number' ? o.location : 0;
+              return { pos: loc <= 1 ? loc : loc / 100, a: Math.max(0, Math.min(1, o.opacity ?? 1)) };
+            })
+            .sort((a, b) => a.pos - b.pos);
+          if (opStops.length >= 1 && opStops.some((o) => o.a < 1)) {
+            for (const st of stops) (st as { a?: number }).a = sampleOpacityRamp(opStops, st.pos);
+          }
           if (stops.length >= 2) {
             editable = {
               effects: { gradientOverlay: { angle: Math.round(g.angle ?? 0), stops, opacity: 1 } },
@@ -1208,9 +1260,13 @@ export async function convertPsd(
   // folder masks are the v3 addition — only claim 3 when the file actually
   // uses one, so a v2-only project stays readable by a v2 reader
   const needsV3 = layers.some((l) => l.isGroup === true && l.mask !== undefined);
+  // per-stop gradient alpha is the v11 form — claim it only when a stop
+  // actually carries one
+  const needsV11 = layers.some((l) =>
+    (l.effects?.gradientOverlay?.stops ?? []).some((st) => st.a !== undefined && st.a < 1));
   const manifest: Manifest = {
     format: 'compo-project',
-    version: needsV3 ? 3 : 2,
+    version: needsV11 ? 11 : needsV3 ? 3 : 2,
     // 32-bit documents keep linear samples: Photoshop evaluates their
     // adjustments in linear light (unclipped), and so do we
     canvas: {

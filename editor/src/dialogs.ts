@@ -807,7 +807,7 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   section('渐变叠加', 'gradientOverlay', (b, e) => {
     numSlider(b, e, 'angle', '角度', -360, 360);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
-    const stops = e.stops as Array<{ pos: number; color: [number, number, number] }>;
+    const stops = e.stops as Array<{ pos: number; color: [number, number, number]; a?: number }>;
     const rebuild = (): void => {
       b.querySelectorAll('.fx-stop').forEach((el) => el.remove());
       stops.forEach((st, i) => {
@@ -829,6 +829,25 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
         });
         row.append(pos);
         colorRow(row, '颜色', hex(st.color), (v) => { st.color = toHex(v); doc.recompose(); });
+        // v11: per-stop opacity (PS gradient opacityStops) — the field only
+        // shows once some stop carries one, keeping stock gradients clean
+        if (stops.some((x) => x.a !== undefined)) {
+          const al = document.createElement('input');
+          al.type = 'number';
+          al.min = '0';
+          al.max = '1';
+          al.step = '0.05';
+          al.title = '不透明度（v11）';
+          al.value = String(st.a ?? 1);
+          al.style.width = '56px';
+          al.addEventListener('change', () => {
+            const v = Math.max(0, Math.min(1, Number(al.value) || 1));
+            if (v >= 1) delete st.a; else st.a = v;
+            doc.recompose();
+            rebuild();
+          });
+          row.append(al);
+        }
         if (stops.length > 2) {
           const del = document.createElement('button');
           del.textContent = '删';

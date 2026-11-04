@@ -172,7 +172,9 @@ export interface LayerEffects {
   colorOverlay?: { color: [number, number, number]; opacity: number; enabled?: boolean };
   gradientOverlay?: {
     angle: number; // 0° = left→right, PS-style clockwise from the +x axis
-    stops: Array<{ pos: number; color: [number, number, number] }>; // pos 0..1 ascending, ≥2 stops (gradient-map convention)
+    // pos 0..1 ascending, ≥2 stops (gradient-map convention); `a` (v11) is
+    // the per-stop opacity 0..1 — PS's gradient opacityStops, default 1
+    stops: Array<{ pos: number; color: [number, number, number]; a?: number }>;
     opacity: number;
     enabled?: boolean;
   };
@@ -498,7 +500,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */
