@@ -3613,3 +3613,14 @@ combo 1.20.
 
 Gates: parity 0-delta (all fx cases), ops ✓, deep 10/10, tests green,
 typecheck clean. Corpus **220/258**.
+
+## 2026-11-04 round 8b — the lab16 gradient-map was a harness clamp bug — record
+
+`adjustments/lab16/gradient-map` (182.90, the corpus's worst residual)
+was never a semantics gap: the oracle harness's own 16-bit quantization
+clamped `v · 32768` against a **0..255** bound, pinning every pixel to
+255/32768 = 0.0078 — the whole bake collapsed to a constant black
+(regardless of the drive or the stops, which all probed correct).
+Clamping rides the same grid the value scales to → **182.90 → 0.78
+PASS**. The engine's own paths have no 32768 quantization (harness-only);
+the corpus recount: **221/258**.

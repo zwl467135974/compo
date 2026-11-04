@@ -238,8 +238,10 @@ for (const f of selected) {
         // the stored result quantizes on the document's grids: L floors on the
         // byte grid (8-bit) or the 32768 grid (16-bit); a/b floor on the RAW
         // integer grid (16-bit Lab a/b is integer-based) — which collapses to
-        // the byte grid at 8-bit
-        const qL = (v: number) => Math.floor(Math.max(0, Math.min(255, depth === 16 ? v * 32768 : v * 255))) / (depth === 16 ? 32768 : 255);
+        // the byte grid at 8-bit. The clamp rides the same grid the value is
+        // scaled to (a 0..255 clamp on a 32768-scaled value pins everything
+        // to 255/32768 = 0.0078 — the whole bake collapsed to black once)
+        const qL = (v: number) => Math.floor(Math.max(0, Math.min(depth === 16 ? 32768 : 255, v * (depth === 16 ? 32768 : 255)))) / (depth === 16 ? 32768 : 255);
         const qAB = (v: number) => depth === 16
           ? (Math.floor(Math.max(-128, Math.min(127, v * 255 - 128))) + 128) / 255
           : Math.floor(Math.max(0, Math.min(255, v * 255))) / 255;
