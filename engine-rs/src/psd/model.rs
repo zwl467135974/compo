@@ -389,6 +389,10 @@ pub struct Psd {
     pub canvas: Option<Pixels>,
     pub linked_files: Vec<LinkedFile>,
     pub patterns: Vec<Pattern>,
+    /// the embedded ICC profile (image resource 1039) — the document's own
+    /// separation truth; the CMYK colorize/photo-filter bakes re-separate
+    /// through it
+    pub icc_profile: Option<Vec<u8>>,
 }
 
 pub struct RawLayer {

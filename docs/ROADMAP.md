@@ -3396,3 +3396,43 @@ round-trip of existing machinery (A2B → keep L → B2A). Reverted for now.
 6/6 · cmyk 4/4 · corpus **222/258** (the contour families' means
 collapsed, pass count unchanged). Effects: 19/37 (18 fails, all with
 documented hypotheses).
+
+## 2026-11-04 round 2 — the CMYK ICC route closed; the chisel verdicts — record
+
+This round tested the remaining structural hypotheses. All negative, and
+the negatives are load-bearing knowledge:
+
+- **The CMYK ICC round trip is definitively closed.** The corpus CMYK
+  files embed NO profile (27 image resources, no 1039 — Photoshop omits
+  it for documents on the working CMYK), so the authoring separation
+  profile is unknowable; both colorize and photo-filter kernels through
+  the installed RSWOP B2A diverged hard (colorize 14.5 → 155.5,
+  photo-filter 8.1 → 88.8 — reverted). The residual CMYK adjustments
+  (6 files: colorize ×2 at 14.5/15.1, photo-filter ×2 at 8.1/12.5,
+  selective ×2 at 1.4) need INK-DOMAIN empirical kernels fitted from the
+  oracle data, the way the channel-mixer kernel was cracked. A decisive
+  A2B measurement: the oracle pixels' a/b are NOT constant under the
+  installed profile (9.7/10.9 vs −2.2/−10.8 across tone regions), so
+  "keep L, park a/b" cannot hold through any unknowable profile.
+- **The chisel-emboss profile verdicts:** the outside ramp at the full
+  size+1 (neutral), the RIDGE at the edge (regressed the whole
+  emboss/pillow chisel family 2.2-2.4 → 16-18 — the valley profile
+  stays; verdict recorded in code). The residual band (mean 2.2-2.4,
+  p98 24-26 across 8 files) sits on background pixels the oracle shades
+  ~40 px from the layer's silhouette — the outside shading's reach/
+  placement is the remaining suspect, next session with map dumps.
+- **The embedded ICC capture landed anyway** (resource 1039 →
+  `Psd.icc_profile`): harmless infrastructure, correct when files DO
+  embed a profile (non-working-space documents).
+
+Corpus stands at **222/258**; the effects category's contour-family
+means stay collapsed from the MpgS/TrnS fix (19.4 → 2.0 et al.). All
+gates green (parity · ops · psd 12/12 · deep 10/10 · export 6/6 · cmyk
+4/4 · watch · mcp · gif · lens · npm test · typecheck · manual 98/98).
+
+The honest 258 arc: CMYK ink-domain fits (+4-6) and the rgb32 trio
+(+2-3) are mechanical fits; the chisel outside-reach and the effects
+residual bands (+8-12) need the map-dump loop; Lab hue-saturation ×2
+(both references unsolved), smart-filters ×2 and text ×2 are open
+research — **~4-6 more rounds of this cadence**, with the tail
+potentially resting on new semantics nobody has published.

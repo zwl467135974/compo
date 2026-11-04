@@ -2646,3 +2646,35 @@ B2A）。暂回退。
 **门:** parity PASS · ops 0 delta · psd 12/12 · deep 10/10 · export
 6/6 · cmyk 4/4 · 语料 **222/258**（轮廓族均值塌缩、通过数不变）。
 effects：19/37（18 个失败全部有已记录的假设）。
+
+## 2026-11-04 第二轮——CMYK 的 ICC 路线判死；chisel 判决——记录
+
+本轮把剩余的结构性假设全部实测。全负，但负面是承重的知识：
+
+- **CMYK 的 ICC 往返正式判死。** 语料 CMYK 文件不内嵌 profile（27 个图
+  像资源、无 1039——Photoshop 对处于工作 CMYK 的文档省略它），authoring
+  分离 profile 不可知；colorize 与照片滤镜走系统 RSWOP B2A 的内核双双
+  大偏（colorize 14.5 → 155.5、照片滤镜 8.1 → 88.8——已回退）。残余的
+  CMYK 调整（6 个文件：colorize ×2 的 14.5/15.1、照片滤镜 ×2 的
+  8.1/12.5、selective ×2 的 1.4）需要从 oracle 数据拟合**墨域经验内核
+  **，正是当年 channel-mixer 内核的破解方式。一次决定性 A2B 测量：oracle
+  像素在系统 profile 下的 a/b 并非常量（两色调区 9.7/10.9 对
+  −2.2/−10.8），「保 L、a/b 停常量」不可能穿过任何未知 profile 成立。
+- **chisel-emboss 剖面判决：** 外侧坡全 size+1（中性）；棱在边的 RIDGE
+  形（整个 emboss/pillow chisel 族 2.2-2.4 → 16-18 大回退——谷形保留，
+  判决写入代码注释）。残余带（8 个文件均值 2.2-2.4、p98 24-26）落在
+  离图层剪影 ~40 px、oracle 却有着色的背景像素上——外侧着色的 reach/
+  落位是剩余嫌疑，下一轮带 map dump 进场。
+- **内嵌 ICC 捕获照样落地**（资源 1039 → `Psd.icc_profile`）：无害基
+  建，文件真的内嵌时（非工作空间文档）即正确。
+
+语料保持 **222/258**；effects 类的轮廓族均值维持 MpgS/TrnS 修复后的塌
+缩（19.4 → 2.0 等）。门全绿（parity · ops · psd 12/12 · deep 10/10 ·
+export 6/6 · cmyk 4/4 · watch · mcp · gif · lens · npm test ·
+typecheck · manual 98/98）。
+
+258 的诚实弧线：CMYK 墨域拟合（+4-6）与 rgb32 三件套（+2-3）是机械
+活；chisel 外侧 reach 与 effects 残余带（+8-12）需要 map-dump 循环；
+Lab hue-saturation ×2（双参考未解）、smart-filters ×2 与 text ×2 是开
+放研究——**按此节奏还需 ~4-6 轮**，尾部几条可能压在无人发表过的新语
+义上。

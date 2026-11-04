@@ -86,8 +86,13 @@ fn read_resources(r: &mut Reader, end: usize, psd: &mut Psd) {
             break;
         }
         // 0x0421/0x0422: layer group info (visibility states) — the corpus
-        // reader reads them; psd.ts ignores them, so we skip everything
-        let _ = psd;
+        // reader reads them; psd.ts ignores them, so we skip everything.
+        // 1039: the embedded ICC profile — the document's own separation
+        // truth (the CMYK bake re-separates through IT, not the installed
+        // default)
+        if _id == 1039 {
+            psd.icc_profile = Some(r.b[r.p..data_end].to_vec());
+        }
         r.p = data_end;
     }
 }

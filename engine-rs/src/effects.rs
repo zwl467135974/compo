@@ -639,6 +639,9 @@ fn bevel_chisel_h(paint: u8, size: f64, din: f64, dout: f64, soft: bool) -> f64 
         }
         2 => {
             let half = size / 2.0 + 0.5;
+            // A/B'd (COMPO_FX_CHISEL_BOTH=ridge, 2026-11-04): the ridge form
+            // regressed the whole emboss/pillow chisel family (2.2-2.4 →
+            // 16-18) — the valley profile stays.
             if din > 0.0 {
                 0.5 + 0.5 * clampf(din / half, 0.0, 1.0)
             } else {
