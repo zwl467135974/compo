@@ -3712,3 +3712,26 @@ record, so the next session with the files starts from data:
 - 弹窗 (2.39/p98 2): re-triage with psd-triage.ts on the current engine
   after 消除星星 lands (the popup's residual shares the vscg family per
   round 38's clustering).
+
+
+## 2026-11-04 (2) — 我超勇猛 text-band: the stroke-band algebra ruled out; the referee stack lands locally
+
+The text-band residual (7.87 vs the psd-tools truth in that region) was
+attacked top-down: (a) our staged text raster vs PS's stored glyph raster —
+**identical to the sample (alpha mean 0.0, max 0)** — the glyphs are not
+the residual; (b) the stroke band coverage formula — psd-tools'
+`draw_stroke_effect_split` algebra (the `_BANDS` table, the signed field
+reading each partial pixel's own `1/2 − coverage` statement, the
+`clip(hi−d+½)·clip(d−lo+½)` area product) ported into stroke_band — the
+file's score did not move (2.58 → 2.58, band formula ruled out) and the
+corpus render parity broke (the fixtures pin the morphological band the
+TS shares), so the port was reverted; (c) a placement-offset test —
+(0,0) is already optimal, no shift. The residual is downstream of the
+band: the stroke paint's compositing (the #846 inside/outside split) or
+the stroke descriptor's own parameters — and the referee that settles it
+is now local: `pip install psd-tools` (1.26, the Compositor with
+clip_compositing/seeded compositing/vector stroke reach) renders
+我超勇猛 within **0.13 mean of Photoshop's own re-save**. The next
+session's first probe: composite the 策略谋划 layer through the
+referee's own stroke path (its parsed descriptor, not a hand-built one)
+and diff the two coverages sample by sample.
