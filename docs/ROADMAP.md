@@ -3436,3 +3436,32 @@ residual bands (+8-12) need the map-dump loop; Lab hue-saturation ×2
 (both references unsolved), smart-filters ×2 and text ×2 are open
 research — **~4-6 more rounds of this cadence**, with the tail
 potentially resting on new semantics nobody has published.
+
+## 2026-11-04 round 3 — the CMYK family's empirical structure mapped — record
+
+The CMYK deep-dive completed its forensic pass. The findings pin down why
+the family resists and what its next session needs:
+
+- **The corpus CMYK files embed no profile** (verified across the
+  resource table — no 1039), so the authoring separation profile is
+  unknowable and every ICC-roundtrip kernel diverges: colorize through
+  the installed RSWOP B2A hit 155.5 mean (from 14.5), photo-filter 88.8
+  (from 8.1). Both experiments reverted; the ink planes are STORED
+  values (1 = paper) and the A2B wants ink fractions — the polarity was
+  also corrected en route.
+- **The photo filter's empirical structure mapped** (thousands of
+  bg→oracle ink pairs): the K channel passes through EXACTLY
+  (bg 0.10 → oracle 0.108 … 0.65 → 0.650 across the whole range), fully
+  saturated colors pass through exactly, and the tint lands on the
+  mixed/muted inks — a profile-dependent semantics that preserves the
+  black plate and the saturated primaries while pulling the mixed inks
+  toward the filter. The next session's fit needs a
+  profile-independent parametrization of that pull (or a known-profile
+  oracle), not another ICC attempt.
+- The `__adj` diagnostic (the adjustment record dump) joined the CLI
+  permanently — the chase's reads now share one tool.
+
+Corpus stands at **222/258**; all gates green. The family ledger: CMYK 6
+(the fits above), rgb32 3 + rgb8 2 + rgb16 1 (the same domain-A/B
+method), effects 18 (the map-dump loop on the outside-reach band), Lab
+hue-sat 2 + smart-filters 2 + text 2 (open research).
