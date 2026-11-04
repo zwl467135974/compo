@@ -1572,6 +1572,54 @@ pub fn js_hypot(a: f64, b: f64) -> f64 {
 
 /// A linked, canvas-size mask's luma plane (white = reveal). Unlinked
 /// placements and non-1:1 masks need the transform path — refuse loudly.
+/// An unlinked mask's luma plane over a document-aligned pixel rect: the
+/// mask draws at its own document placement (compose.ts drawImage(mp) into
+/// the layer's rect canvas) — it does NOT follow the layer's transform —
+/// and outside the placement the luma is 0. Bilinear when the placement
+/// size differs from the mask's own; exact at 1:1.
+pub(crate) fn placement_luma_of(
+    mask: &serde_json::Value, dir: &Path,
+    mx: f64, my: f64, mw: f64, mh: f64,
+    rx: i64, ry: i64, rw: usize, rh: usize, id: &str,
+) -> Vec<u8> {
+    let mf = mask.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
+    let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+    let img = decode_image(&bytes, mf);
+    let (iw, ih) = (img.w as usize, img.h as usize);
+    let (mw, mh) = (mw.max(1.0), mh.max(1.0));
+    let mut out = vec![0u8; rw * rh];
+    for y in 0..rh {
+        let dy = ry + y as i64;
+        for x in 0..rw {
+            let dx = rx + x as i64;
+            let u = (dx as f64 - mx) * img.w as f64 / mw;
+            let v = (dy as f64 - my) * img.h as f64 / mh;
+            if !(0.0..iw as f64).contains(&u) || !(0.0..ih as f64).contains(&v) {
+                continue;
+            }
+            let x0 = u.floor() as usize;
+            let y0 = v.floor() as usize;
+            let x1 = (x0 + 1).min(iw - 1);
+            let y1 = (y0 + 1).min(ih - 1);
+            let fx = u - x0 as f64;
+            let fy = v - y0 as f64;
+            let px = |xx: usize, yy: usize| -> [f64; 3] {
+                let i = (yy * iw + xx) * 4;
+                [img.px[i] as f64, img.px[i + 1] as f64, img.px[i + 2] as f64]
+            };
+            let (p00, p10, p01, p11) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+            let mut luma = [0.0f64; 3];
+            for k in 0..3 {
+                let top = p00[k] * (1.0 - fx) + p10[k] * fx;
+                let bot = p01[k] * (1.0 - fx) + p11[k] * fx;
+                luma[k] = top * (1.0 - fy) + bot * fy;
+            }
+            out[y * rw + x] = (0.2126 * luma[0] + 0.7152 * luma[1] + 0.0722 * luma[2]).round() as u8;
+        }
+    }
+    out
+}
+
 pub(crate) fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32, h: u32, id: &str) -> Option<Vec<u8>> {
     let m = mask?;
     if m.get("enabled") != Some(&serde_json::Value::Bool(true)) {

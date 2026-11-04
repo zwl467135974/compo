@@ -248,13 +248,31 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
             let (rx0, ry0, rw, rh, mut surf) = affine_surface(&img, t, ctx.w as u32, ctx.h as u32)?;
             if let Some(mk) = layer.mask.as_ref() {
                 if mk.get("enabled") == Some(&serde_json::Value::Bool(true)) {
-                    if mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) || mk.get("maskPlacement").is_some() {
-                        fail(&format!("layer {}: unlinked mask placement on a rotated layer — not ported", layer.id));
-                    }
-                    let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
-                    let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-                    let msrc = decode_png(&mbytes, mf);
-                    if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, ctx.w as u32, ctx.h as u32) {
+                    let unlinked = mk.get("maskLinked") == Some(&serde_json::Value::Bool(false)) && mk.get("maskPlacement").is_some();
+                    if unlinked {
+                        // the mask keeps its own document placement — it does
+                        // not ride the layer's CTM (compose.ts drawImage(mp))
+                        let mp = mk.get("maskPlacement").unwrap();
+                        let get = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                        let luma = crate::placement_luma_of(mk, ctx.dir, get("x"), get("y"), get("width"), get("height"), rx0, ry0, rw, rh, &layer.id);
+                        for (si, l) in luma.iter().enumerate() {
+                            let p = si * 4;
+                            let a = surf[p + 3];
+                            if *l == 255 || a == 0 {
+                                continue;
+                            }
+                            let cc = [sk_u(a, surf[p]), sk_u(a, surf[p + 1]), sk_u(a, surf[p + 2])];
+                            let a2 = ties_even_u8_f64(a as f64 * (*l as f64) / 255.0);
+                            surf[p] = sk_p(cc[0], a2);
+                            surf[p + 1] = sk_p(cc[1], a2);
+                            surf[p + 2] = sk_p(cc[2], a2);
+                            surf[p + 3] = a2;
+                        }
+                    } else {
+                        let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
+                        let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+                        let msrc = decode_png(&mbytes, mf);
+                        if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, ctx.w as u32, ctx.h as u32) {
                         for y in 0..rh {
                             for x in 0..rw {
                                 let (gx, gy) = (rx0 + x as i64 - mx0, ry0 + y as i64 - my0);
@@ -279,6 +297,7 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
                                 surf[si + 3] = a2;
                             }
                         }
+                    }
                     }
                 }
             }
@@ -341,8 +360,23 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
         }
         _ => premultiply_store(&mut img.px),
     }
-    // linked raster mask: the luma plane scales alpha over the image extent
-    let mask_luma = mask_luma_of(layer.mask.as_ref(), ctx.dir, img.w, img.h, &layer.id);
+    // raster mask: the luma plane scales alpha over the image extent. An
+    // UNLINKED mask keeps its own document placement (compose.ts draws it at
+    // maskPlacement into the layer's rect canvas — it does not follow the
+    // transform), so its luma maps through the layer's document origin.
+    let unlinked_placement = layer.mask.as_ref().map(|mk| {
+        mk.get("enabled") == Some(&serde_json::Value::Bool(true))
+            && mk.get("maskLinked") == Some(&serde_json::Value::Bool(false))
+            && mk.get("maskPlacement").is_some()
+    }).unwrap_or(false);
+    let mask_luma = if unlinked_placement {
+        let mk = layer.mask.as_ref().unwrap();
+        let mp = mk.get("maskPlacement").unwrap();
+        let get = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        Some(crate::placement_luma_of(mk, ctx.dir, get("x"), get("y"), get("width"), get("height"), dx, dy, img.w as usize, img.h as usize, &layer.id))
+    } else {
+        mask_luma_of(layer.mask.as_ref(), ctx.dir, img.w, img.h, &layer.id)
+    };
     if let Some(m) = &mask_luma {
         for (s, l) in img.px.chunks_exact_mut(4).zip(m.iter()) {
             let a = s[3];
@@ -589,7 +623,20 @@ pub fn render_subtree(
                         }
                     }
                 }
-                let mask_luma = mask_luma_of(layer.mask.as_ref(), ctx.dir, ctx.w as u32, ctx.h as u32, &layer.id);
+                let mask_luma = if layer.mask.as_ref().map(|mk| {
+        mk.get("enabled") == Some(&serde_json::Value::Bool(true))
+            && mk.get("maskLinked") == Some(&serde_json::Value::Bool(false))
+            && mk.get("maskPlacement").is_some()
+    }).unwrap_or(false) {
+        // a folder's unlinked mask draws at its own document placement over
+        // the canvas (compose.ts: stretching it would move every edge)
+        let mk = layer.mask.as_ref().unwrap();
+        let mp = mk.get("maskPlacement").unwrap();
+        let get = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        Some(crate::placement_luma_of(mk, ctx.dir, get("x"), get("y"), get("width"), get("height"), 0, 0, ctx.w as usize, ctx.h as usize, &layer.id))
+    } else {
+        mask_luma_of(layer.mask.as_ref(), ctx.dir, ctx.w as u32, ctx.h as u32, &layer.id)
+    };
                 let adj_mode = crate::blend_mode_of(layer);
                 let adjust_into = |buf: &mut [u8], strength: f64| {
                     let mut snap = vec![0u8; n * 4];
