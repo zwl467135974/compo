@@ -426,6 +426,19 @@ fn main() {
             walk(&psd.children);
             return;
         }
+        if cmd == "__icc" {
+            // corpus-chase diagnostic: the embedded ICC profile's size + description
+            let path = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing file")));
+            let bytes = fs::read(&path).unwrap_or_else(|e| fail(&format!("read: {e}")));
+            let psd = psd::parse(&bytes, true);
+            match &psd.icc_profile {
+                Some(ic) => {
+                    println!("embedded ICC: {} bytes, head {:02x?}, desc-ish {}", ic.len(), &ic[..16.min(ic.len())], String::from_utf8_lossy(&ic[80..140.min(ic.len())]));
+                }
+                None => println!("no embedded ICC profile"),
+            }
+            return;
+        }
     if cmd == "__matte" {
         // the Tauri sidecar entry: <in.png> <out.png> [model] — native
         // inference for the editor's subject select (wasm stays the fallback)

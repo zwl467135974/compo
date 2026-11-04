@@ -275,7 +275,7 @@ function sharpEdges(a: Float32Array, W: number, H: number): Array<SharpEdge | un
       if (!(empty && full)) continue;
       const cc = (px: number, py: number): number => covAt(clamp(px, 0, W - 1), clamp(py, 0, H - 1));
       const gx = (cc(x + 1, y - 1) + 2 * cc(x + 1, y) + cc(x + 1, y + 1)) - (cc(x - 1, y - 1) + 2 * cc(x - 1, y) + cc(x - 1, y + 1));
-      const gy = (cc(x - 1, y + 1) + 2 * cc(x, y + 1) + cc(x + 1, y + 1)) - (cc(x - 1, y - 1) + 2 * cc(x, y - 1) + cc(x - 1, y - 1));
+      const gy = (cc(x - 1, y + 1) + 2 * cc(x, y + 1) + cc(x + 1, y + 1)) - (cc(x - 1, y - 1) + 2 * cc(x, y - 1) + cc(x + 1, y - 1));
       const len = Math.hypot(gx, gy);
       const nx = len > 1e-6 ? gx / len : 0;
       const ny = len > 1e-6 ? gy / len : 0;
@@ -588,18 +588,24 @@ function satinLut(contour: Array<{ x: number; y: number }> | undefined): Float32
  *  stroke's outer boundary like a geometric dilation, which the chamfer
  *  ramp below approximates. The window model evidently matches brush/shape
  *  strokes, not tiny text strokes. */
-function strokeBand(sil: Float32Array, W: number, H: number, size: number, position: 'inside' | 'center' | 'outside'): Float32Array {
+function strokeBand(sil: Float32Array, W: number, H: number, size: number, position: 'inside' | 'center' | 'center-in' | 'center-out' | 'outside'): Float32Array {
   if (position === 'inside') {
     const er = erodePlane(sil, W, H, size);
     const band = new Float32Array(sil.length);
     for (let i = 0; i < sil.length; i++) band[i] = clamp(sil[i] - er[i], 0, 255);
     return band;
   }
-  if (position === 'center') {
+  if (position === 'center' || position === 'center-in' || position === 'center-out') {
     const grown = dilatePlane(sil, W, H, size / 2);
     const er = erodePlane(sil, W, H, size / 2);
     const band = new Float32Array(sil.length);
-    for (let i = 0; i < sil.length; i++) band[i] = clamp(grown[i] - er[i], 0, 255);
+    if (position === 'center') {
+      for (let i = 0; i < sil.length; i++) band[i] = clamp(grown[i] - er[i], 0, 255);
+    } else if (position === 'center-in') {
+      for (let i = 0; i < sil.length; i++) band[i] = clamp(sil[i] - er[i], 0, 255);
+    } else {
+      for (let i = 0; i < sil.length; i++) band[i] = clamp(grown[i] - sil[i], 0, 255);
+    }
     return band;
   }
   const grown = dilatePlane(sil, W, H, size);
@@ -968,7 +974,9 @@ export function applyEffectsSplit(
   }
   if (on(effects.stroke) && !effects.stroke!.inside) {
     const e = effects.stroke!;
-    const band = strokeBand(sil, W, H, e.size, e.position ?? 'outside');
+    // a center stroke's inner half paints OVER the layer (below, next to the
+    // inside stroke) — only its outer half slides beneath it
+    const band = strokeBand(sil, W, H, e.size, e.position === 'center' ? 'center-out' : e.position ?? 'outside');
     under.push({ plane: band, color: e.color, opacity: e.opacity });
   }
 
@@ -1043,6 +1051,43 @@ export function applyEffectsSplit(
     }
     for (let i = 0; i < bands.length; i++) bands[i] = Math.min(bands[i], sil[i]);
     over.push({ plane: bands, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : e.blend });
+  }
+  if (on(effects.innerGlow)) {
+    const e = effects.innerGlow!;
+    const plane = glowMapPlane(e, true);
+    if (e.gradient) {
+      const gain = 1 / clamp(e.range ?? 0.5, 0.01, 1) ** 2;
+      const colors = new Uint8Array(sil.length * 3);
+      const strength = new Float32Array(sil.length);
+      for (let p = 0; p < sil.length; p++) {
+        strength[p] = Math.min(255 * gain * plane[p] / 255, 255);
+        const [r, g, b] = sampleStops(e.gradient.stops, 1 - plane[p] / 255);
+        colors[p * 3] = r;
+        colors[p * 3 + 1] = g;
+        colors[p * 3 + 2] = b;
+      }
+      over.push({ plane: strength, color: e.gradient.stops[0].color, opacity: e.opacity, colors });
+    } else {
+      over.push({ plane, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : 'screen' });
+    }
+  }
+  if (on(effects.innerShadow)) {
+    const e = effects.innerShadow!;
+    const rad = (e.angle * Math.PI) / 180;
+    const occ = alphaPlaneOf(px);
+    blurPlane(occ, W, H, e.blur);
+    const shifted = offsetPlane(occ, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
+    for (let i = 0; i < shifted.length; i++) shifted[i] = clamp(sil[i] - shifted[i], 0, 255); // inside, unoccluded
+    over.push({ plane: shifted, color: e.color, opacity: e.opacity });
+  }
+  // Photoshop's interior stack paints the inside stroke UNDER the bevel
+  // (photocraft composite: interior → strokes → bevel) — the stroke emboss
+  // shades on top of the stroke band, so painting the stroke after the bevel
+  // planes erased it (corpus bevel-stroke-emboss-*: the band read flat).
+  if (on(effects.stroke) && (effects.stroke!.inside || effects.stroke!.position === 'center')) {
+    const e = effects.stroke!;
+    const band = strokeBand(sil, W, H, e.size, e.inside && e.position !== 'center' ? 'inside' : 'center-in');
+    over.push({ plane: band, color: e.color, opacity: e.opacity });
   }
   if (on(effects.bevelEmboss)) {
     // Photoshop's bevel: a height field (smooth = tent-blurred shape, chisel =
@@ -1200,40 +1245,6 @@ export function applyEffectsSplit(
       over.push({ plane: inside.sh, color: e.shadowColor, opacity: shOp, blend: shBlend, raw: true });
     }
   }
-  if (on(effects.innerShadow)) {
-    const e = effects.innerShadow!;
-    const rad = (e.angle * Math.PI) / 180;
-    const occ = alphaPlaneOf(px);
-    blurPlane(occ, W, H, e.blur);
-    const shifted = offsetPlane(occ, W, H, Math.round(Math.cos(rad) * e.distance), -Math.round(Math.sin(rad) * e.distance));
-    for (let i = 0; i < shifted.length; i++) shifted[i] = clamp(sil[i] - shifted[i], 0, 255); // inside, unoccluded
-    over.push({ plane: shifted, color: e.color, opacity: e.opacity });
-  }
-  if (on(effects.innerGlow)) {
-    const e = effects.innerGlow!;
-    const plane = glowMapPlane(e, true);
-    if (e.gradient) {
-      const gain = 1 / clamp(e.range ?? 0.5, 0.01, 1) ** 2;
-      const colors = new Uint8Array(sil.length * 3);
-      const strength = new Float32Array(sil.length);
-      for (let p = 0; p < sil.length; p++) {
-        strength[p] = Math.min(255 * gain * plane[p] / 255, 255);
-        const [r, g, b] = sampleStops(e.gradient.stops, 1 - plane[p] / 255);
-        colors[p * 3] = r;
-        colors[p * 3 + 1] = g;
-        colors[p * 3 + 2] = b;
-      }
-      over.push({ plane: strength, color: e.gradient.stops[0].color, opacity: e.opacity, colors });
-    } else {
-      over.push({ plane, color: e.color, opacity: e.opacity, blend: e.blend === 'normal' ? undefined : 'screen' });
-    }
-  }
-  if (on(effects.stroke) && effects.stroke!.inside) {
-    const e = effects.stroke!;
-    const band = strokeBand(sil, W, H, e.size, e.position ?? 'inside');
-    over.push({ plane: band, color: e.color, opacity: e.opacity });
-  }
-
   const out = new Uint8ClampedArray(base.length);
   const tmp = new Uint8ClampedArray(base.length);
   const blendInPlace = blendEffectPlane;

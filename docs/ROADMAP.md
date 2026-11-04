@@ -3540,7 +3540,9 @@ red). The next fit anchors on those constants and works the blend form
 (the luminosity coefficients / the shift-then-clip order) numerically —
 a bounded numerical exercise, not open research.
 
-Corpus **222/258**; gates green; the plateau decision (round 5) stands —
+Corpus **219/258** (recounted in round 8 — the 222 bookkeeping never
+reproduced on the pushed tree); gates green; the plateau decision (round
+5) stands —
 BW rgb32 joins the documented-residual list until the tint-blend fit
 lands.
 
@@ -3562,4 +3564,52 @@ profile hue shift or an internal degree rounding). Documented per the
 plateau decision; revisit if a second colorize hue ever appears in the
 corpus.
 
-Corpus **222/258**; gates green; tree clean.
+Corpus **219/258** (recounted in round 8); gates green; tree clean.
+
+## 2026-11-04 round 8 — the stroke-emboss shading was being painted over by its own stroke — record
+
+Two structural fixes in the effects stack, one flip:
+
+1. **The interior paint order** (both targets): photocraft's compositor
+   paints interior effects → inside strokes → bevel LAST; ours pushed the
+   inside stroke after the bevel planes, so the stroke band's opaque fill
+   erased the stroke-emboss shading above it. `bevel-stroke-emboss-inside-stroke`
+   **8.91 → 0.45 PASS** — the corpus's single biggest residual, gone with
+   a reorder. combo-bevel-satin-glows-stroke 3.16 → 1.20 rides the same
+   fix (its stroke band read flat the same way).
+2. **A center stroke splits**: the inner half paints over the layer,
+   the outer half slides beneath it (photocraft paint_inside_strokes +
+   outside_share). `bevel-stroke-emboss-center-stroke-chisel-soft`
+   7.89 → 4.40 (still failing — the remaining band error is a multi-effect
+   confound: dropShadow and gradientOverlay mix into every measured row).
+3. **A transcription bug**, both targets: the sharp-edge Sobel gy kernel
+   read `(x−1,y−1)` twice in the negative taps (should be `(x+1,y−1)`) —
+   a no-op on axis-aligned edges (why the corpus barely moved) and a
+   correctness fix for curved edges. The parity gate caught the TS/Rust
+   split mid-round (chisel cases 17-18/255) and the re-fix is verified
+   0-delta again.
+
+A/B verdicts, all negative and reverted: forcing the stroke emboss to the
+smooth tent height 7.70 (the chisel straddle stands); the stroke band as
+the height-field shape 12.35/7.09; clamped (zero-slope) spline contour
+ends 2.01 → 21.6 — catastrophic, the natural spline is Photoshop's curve;
+a 3-box Gaussian for the glow's Softer 4.44 → 30.05 — the tent stands.
+
+**The honest recount.** The "222/258" bookkeeping carried since the Lab
+campaign never reproduced on the pushed tree: the full corpus gate
+re-measured at pinned commits reads R6.5 (5a1be67) = 206, the Lab
+campaign commits (459218c..HEAD) = **219** (lab8 4→11, lab16 4→10 — the
++13 of the other machine's campaign; its "220→222" rgb32 kernel claims
+never showed under the default TS gate). The round 5-7 closing counts
+above are corrected. Round 8's net: **220/258**.
+
+Remaining effects residual map: center-stroke 4.40 (multi-effect
+confound), pillow-gloss-and-contour 4.89, outer-glow-gradient 4.44 (the
+oracle's Softer profile at size 20 reads steep-mid/long-tail against the
+tent's linear+hard-stop; fitting needs the gradient-mixing inverse
+solved), the chisel family ×6 at 2.1-2.3 (the ramp-end return shape on
+thin shapes), satin 1.22/2.70 (band lobes ±10), the contour files ×3,
+combo 1.20.
+
+Gates: parity 0-delta (all fx cases), ops ✓, deep 10/10, tests green,
+typecheck clean. Corpus **220/258**.

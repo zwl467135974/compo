@@ -400,7 +400,7 @@ fn sharp_edges(a: &F32Plane, w: usize, h: usize) -> Vec<Option<SharpEdge>> {
             let gx = (cc(x + 1, y - 1) + 2.0 * cc(x + 1, y) + cc(x + 1, y + 1))
                 - (cc(x - 1, y - 1) + 2.0 * cc(x - 1, y) + cc(x - 1, y + 1));
             let gy = (cc(x - 1, y + 1) + 2.0 * cc(x, y + 1) + cc(x + 1, y + 1))
-                - (cc(x - 1, y - 1) + 2.0 * cc(x, y - 1) + cc(x - 1, y - 1));
+                - (cc(x - 1, y - 1) + 2.0 * cc(x, y - 1) + cc(x + 1, y - 1));
             let len = js_hypot(gx, gy);
             let (nx, ny) = if len > 1e-6 { (gx / len, gy / len) } else { (0.0, 0.0) };
             slot[i] = Some(SharpEdge { off: edge_offset(nx, ny, c), nx, ny, cov: c });
@@ -787,12 +787,17 @@ fn stroke_band(sil: &F32Plane, w: usize, h: usize, size: f64, position: u8) -> F
                 *b = clampf(*s as f64 - *e as f64, 0.0, 255.0) as f32;
             }
         }
-        1 => {
-            // center
+        1 | 3 | 4 => {
+            // center (full band | inner half | outer half): a center stroke's
+            // inner half paints over the layer, its outer half slides beneath
             let grown = dilate_plane(sil, w, h, size / 2.0);
             let er = erode_plane(sil, w, h, size / 2.0);
-            for (b, (g, e)) in band.iter_mut().zip(grown.iter().zip(er.iter())) {
-                *b = clampf(*g as f64 - *e as f64, 0.0, 255.0) as f32;
+            for (b, (g, (e, s))) in band.iter_mut().zip(grown.iter().zip(er.iter().zip(sil.iter()))) {
+                *b = match position {
+                    3 => clampf(*s as f64 - *e as f64, 0.0, 255.0),
+                    4 => clampf(*g as f64 - *s as f64, 0.0, 255.0),
+                    _ => clampf(*g as f64 - *e as f64, 0.0, 255.0),
+                } as f32;
             }
         }
         _ => {
@@ -1386,7 +1391,13 @@ pub fn apply_effects_split(
     if let Some(st) = e("stroke") {
         let inside = st.get("inside").and_then(|v| v.as_bool()).unwrap_or(false);
         if !inside {
-            let band = stroke_band(&sil, w, h, jf(Some(st), "size"), stroke_pos(st));
+            // a center stroke's inner half paints over the layer (below, next
+            // to the inside stroke) — only its outer half slides beneath it
+            let pos = match stroke_pos(st) {
+                1 => 4, // center → outer half
+                other => other,
+            };
+            let band = stroke_band(&sil, w, h, jf(Some(st), "size"), pos);
             under.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: None, blend: None, raw: false });
         }
     }
@@ -1476,27 +1487,6 @@ pub fn apply_effects_split(
         over.push(PlaneEffect { plane: bands, color: jcolor(Some(sa)), opacity: jf(Some(sa), "opacity"), colors: None, blend, raw: false });
     }
 
-    if let Some(be) = e("bevelEmboss") {
-        apply_bevel(be, effects.get("stroke").filter(|v| on(Some(v))), &px, &sil, w, h, &mut under, &mut over);
-    }
-
-    if let Some(is) = e("innerShadow") {
-        let rad = jf(Some(is), "angle") * std::f64::consts::PI / 180.0;
-        let mut occ = alpha_plane_of(&px);
-        blur_plane(&mut occ, w, h, jf(Some(is), "blur"));
-        let mut shifted = offset_plane(
-            &occ,
-            w,
-            h,
-            (rad.cos() * jf(Some(is), "distance")).round() as i64,
-            (-rad.sin() * jf(Some(is), "distance")).round() as i64,
-        );
-        for (s, sv) in shifted.iter_mut().zip(sil.iter()) {
-            *s = clampf(*sv as f64 - *s as f64, 0.0, 255.0) as f32; // inside, unoccluded
-        }
-        over.push(PlaneEffect { plane: shifted, color: jcolor(Some(is)), opacity: jf(Some(is), "opacity"), colors: None, blend: None, raw: false });
-    }
-
     if let Some(ig) = e("innerGlow") {
         let plane = glow_map_plane(ig, &sil, true);
         if let Some(grad) = ig.get("gradient") {
@@ -1533,13 +1523,41 @@ pub fn apply_effects_split(
         }
     }
 
+    if let Some(is) = e("innerShadow") {
+        let rad = jf(Some(is), "angle") * std::f64::consts::PI / 180.0;
+        let mut occ = alpha_plane_of(&px);
+        blur_plane(&mut occ, w, h, jf(Some(is), "blur"));
+        let mut shifted = offset_plane(
+            &occ,
+            w,
+            h,
+            (rad.cos() * jf(Some(is), "distance")).round() as i64,
+            (-rad.sin() * jf(Some(is), "distance")).round() as i64,
+        );
+        for (s, sv) in shifted.iter_mut().zip(sil.iter()) {
+            *s = clampf(*sv as f64 - *s as f64, 0.0, 255.0) as f32; // inside, unoccluded
+        }
+        over.push(PlaneEffect { plane: shifted, color: jcolor(Some(is)), opacity: jf(Some(is), "opacity"), colors: None, blend: None, raw: false });
+    }
+
+    // Photoshop's interior stack paints the inside stroke UNDER the bevel
+    // (photocraft composite: interior → strokes → bevel) — the stroke emboss
+    // shades on top of the stroke band, so painting the stroke after the bevel
+    // planes erased it (corpus bevel-stroke-emboss-*: the band read flat).
     if let Some(st) = e("stroke") {
-        let inside = st.get("inside").and_then(|v| v.as_bool()).unwrap_or(false);
-        if inside {
-            let band = stroke_band(&sil, w, h, jf(Some(st), "size"), stroke_pos(st));
+        let pos = stroke_pos(st);
+        if pos == 0 || pos == 1 {
+            // inside strokes (and a center stroke's inner half) paint over the
+            // layer, before the bevel
+            let band = stroke_band(&sil, w, h, jf(Some(st), "size"), if pos == 1 { 3 } else { 0 });
             over.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: None, blend: None, raw: false });
         }
     }
+
+    if let Some(be) = e("bevelEmboss") {
+        apply_bevel(be, effects.get("stroke").filter(|v| on(Some(v))), &px, &sil, w, h, &mut under, &mut over);
+    }
+
 
     // assembly: under planes colorize into their own buffers; the base takes
     // px, then each over plane (clipped to the base's alpha unless raw)
