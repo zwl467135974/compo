@@ -3672,6 +3672,13 @@ gitee-cap volumes — `copy /b` protocol in the kit README), `scripts/
 ps-resave.ps1` (the COM driver), `scripts/resave-verdict.ts` (the judge),
 evidence sheets in `scratch/resave-kit/out/`.
 
+**The two received files — final status (2026-11-04):**
+
+| file | status | what remains |
+|---|---|---|
+| 卡牌数字 | **RESOLVED (phantom)** — the stored composite was stale (PS's own re-save churns it mean 191/82%); our render vs PS's current truth = **2.25 mean**, no engine defect | nothing for the engine; the text-band edges are PS-side churn |
+| 我超勇猛 | **PARTIALLY FIXED** — the import refusal (psd018 unlinked mask on a transformed layer) is ported and the file renders natively at 1920×1080; the residual vs the stable re-save oracle is REAL at **2.58 mean / p98 16** (strict bar 1.0/8 not met) | the text-stroke AA fringe + clip×stroke seeded compositor — deep-water rasterization fidelity, parked with the rest |
+
 
 ## 2026-11-04 session close — D1/32-bit wrap-up; the blocked items and their plans
 
