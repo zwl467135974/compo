@@ -404,6 +404,26 @@ fn main() {
         psd::convert::write_project(&dir, &converted);
         return;
     }
+        if cmd == "__adj" {
+            // corpus-chase diagnostic: the first adjustment record's fields
+            let path = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing file")));
+            let bytes = fs::read(&path).unwrap_or_else(|e| fail(&format!("read: {e}")));
+            let psd = psd::parse(&bytes, true);
+            fn walk(children: &[psd::PsdLayer]) {
+                for l in children {
+                    if let Some(a) = &l.adjustment {
+                        println!("kind={} master={:?} ph_color={:?} density={:?} preserve={:?} mix_gray={:?}",
+                            a.kind, a.master, a.ph_color, a.density, a.preserve_luminosity, a.mix_gray);
+                        return;
+                    }
+                    if let Some(kids) = &l.children {
+                        walk(kids);
+                    }
+                }
+            }
+            walk(&psd.children);
+            return;
+        }
 if cmd == "__matte" {
         // the Tauri sidecar entry: <in.png> <out.png> [model] — native
         // inference for the editor's subject select (wasm stays the fallback)
