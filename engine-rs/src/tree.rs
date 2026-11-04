@@ -19,6 +19,72 @@ pub struct TreeCtx<'a> {
     pub gray: bool,
 }
 
+/// Whether this PSD clip child renders folded into its base instead of as a
+/// layer of its own: a plain visible image child (no effects, no masks, no
+/// blend) whose base is a plain visible image — anything else keeps the
+/// alpha-multiply path (compose.ts's clip semantics).
+fn folds_into_base(layer: &Layer, ctx: &TreeCtx) -> bool {
+    if !layer.clip_fold || layer.kind != "image" || layer.visible == Some(false) {
+        return false;
+    }
+    if layer.effects.is_some() || layer.mask.is_some() || layer.mask_source_id.is_some() {
+        return false;
+    }
+    if !matches!(crate::blend_mode_of(layer), blend::Mode::Normal) {
+        return false;
+    }
+    let Some(base) = layer.clip_to.as_deref().and_then(|id| ctx.by_id(id)) else { return false };
+    base.kind == "image" && base.visible != Some(false) && base.clip_to.is_none()
+}
+
+/// Folds every PSD clip child of `base` into its unit body, bottom-up —
+/// psd-tools' _apply_clip_layers: each child composites over the base in
+/// premultiplied space and only the fold's straight color is adopted, at the
+/// base's own alpha (the child's ink replaces the base color inside it; its
+/// own alpha and opacity are consumed by the fold). Called before the base
+/// composites, so its under-effects (the stroke beside) stay beneath the
+/// folded ink.
+fn fold_clip_children(unit: &mut Unit, base: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) {
+    for layer in ctx.layers {
+        if layer.clip_to.as_deref() != Some(base.id.as_str()) || !folds_into_base(layer, ctx) {
+            continue;
+        }
+        let Some(cu) = flatten_unit(layer, ctx, chain) else { continue };
+        let cop = (layer.opacity.clamp(0.0, 1.0)) * layer.fill_opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+        let ix0 = unit.x0.max(cu.x0);
+        let iy0 = unit.y0.max(cu.y0);
+        let ix1 = (unit.x0 + unit.bw as i64).min(cu.x0 + cu.bw as i64);
+        let iy1 = (unit.y0 + unit.bh as i64).min(cu.y0 + cu.bh as i64);
+        for yy in 0..(iy1 - iy0).max(0) {
+            for xx in 0..(ix1 - ix0).max(0) {
+                let bi = (((iy0 - unit.y0 + yy) as usize) * unit.bw + (ix0 - unit.x0 + xx) as usize) * 4;
+                let ci = (((iy0 - cu.y0 + yy) as usize) * cu.bw + (ix0 - cu.x0 + xx) as usize) * 4;
+                let ba_raw = unit.body[bi + 3] as f64 / 255.0;
+                let ca = (cu.body[ci + 3] as f64 / 255.0) * cop;
+                // fold = child over base in premultiplied space; adopt the
+                // straight color at the base's own alpha
+                let (cr, cg, cb) = (
+                    sk_u(cu.body[ci + 3], cu.body[ci]) as f64,
+                    sk_u(cu.body[ci + 3], cu.body[ci + 1]) as f64,
+                    sk_u(cu.body[ci + 3], cu.body[ci + 2]) as f64,
+                );
+                let (br, bg, bb) = (
+                    sk_u(unit.body[bi + 3], unit.body[bi]) as f64,
+                    sk_u(unit.body[bi + 3], unit.body[bi + 1]) as f64,
+                    sk_u(unit.body[bi + 3], unit.body[bi + 2]) as f64,
+                );
+                let fold = |c: f64, b: f64| ca * c + (1.0 - ca) * ba_raw * b;
+                let fa = ca + (1.0 - ca) * ba_raw;
+                let k = if fa > 0.0 { ba_raw / fa } else { 0.0 };
+                unit.body[bi] = ties_even_u8_f64(fold(cr, br) * k);
+                unit.body[bi + 1] = ties_even_u8_f64(fold(cg, bg) * k);
+                unit.body[bi + 2] = ties_even_u8_f64(fold(cb, bb) * k);
+                // the alpha itself is untouched — the child rides in the color
+            }
+        }
+    }
+}
+
 impl<'a> TreeCtx<'a> {
     fn by_id(&self, id: &str) -> Option<&'a Layer> {
         // layers render bottom-up; find FIRST from the top so a clip target
@@ -131,7 +197,9 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
 
     // clipping mask: the SOURCE's body coverage (its own opacity included)
     // scales this layer's alpha in document coordinates — PS clips to the
-    // base's own pixels, under-effects do not extend the region
+    // base's own pixels, under-effects do not extend the region. A clipFold
+    // child never reaches this branch: it renders folded INTO its base
+    // (fold_clip_children) — this multiply is the non-foldable fallback.
     if let Some(clip_id) = &layer.clip_to {
         if let Some(src) = ctx.by_id(clip_id) {
             if src.kind == "image" {
@@ -590,7 +658,12 @@ pub fn render_subtree(
         }
         match layer.kind.as_str() {
             "image" => {
-                let Some(unit) = flatten_unit(layer, ctx, chain) else { continue; };
+                // a folded clip child already rides in its base's source
+                if folds_into_base(layer, ctx) {
+                    continue;
+                }
+                let Some(mut unit) = flatten_unit(layer, ctx, chain) else { continue; };
+                fold_clip_children(&mut unit, layer, ctx, chain);
                 let alpha = inherited * layer.opacity;
                 if !(0.0..=1.0).contains(&alpha) {
                     fail(&format!("layer {}: opacity {alpha} out of range", layer.id));

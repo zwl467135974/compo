@@ -54,6 +54,10 @@ struct Layer {
     mask: Option<serde_json::Value>,
     #[serde(rename = "clipTo", default)]
     clip_to: Option<String>,
+    /// PSD clips fold the child into the base's source color at the base's
+    /// own alpha (see tree.rs); the child's opacity is consumed there
+    #[serde(rename = "clipFold", default)]
+    clip_fold: bool,
     /// PS "Fill Opacity": scales the layer's own pixels only (effects keep
     /// their strength) — applied after effects, before clipping
     #[serde(rename = "fillOpacity", default)]

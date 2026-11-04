@@ -255,10 +255,19 @@ carrying v2 fields are rejected).
 - **Clipping masks.** `clipTo: "<layerId>"` multiplies the layer's alpha by the
   referenced non-group layer's coverage (its pixels, transform, raster mask and
   own clip chain — its opacity too — regardless of visibility). Self-links,
-  cycles and chains beyond 256 hops are rejected.
+  cycles and chains beyond 256 hops are rejected. PSD import additionally
+  writes `clipFold: true` on a plain image child (no effects, no masks, no
+  blend): the child renders folded into its base's source — composited over
+  the base in premultiplied space with only the fold's straight color
+  adopted at the base's own alpha, the child's ink replacing the base color
+  inside it and the child's opacity consumed by the fold — instead of
+  painting as a layer of its own over the base's under-effects.
 - **Layer effects.** `effects` holds independent `stroke` (size 0..500, color,
   opacity, `inside`, optional `position: "inside" | "center" | "outside"` —
-  PS stroke alignment), `shadow` / `innerShadow` (angle, distance, blur, color,
+  PS stroke alignment; optional `union`, written by PSD import: the stroke's
+  outside band shares the layer's anti-aliased boundary pixel by union —
+  applied at `clip(t/(1−a))` beneath, band + glyph fill the pixel exactly —
+  where plain-under leaves a backdrop term in the fringe), `shadow` / `innerShadow` (angle, distance, blur, color,
   opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
   `stops: [{pos 0..1, color, a?}]` ascending, ≥2 stops — gradient-map's
   convention; `a` (v11) is the per-stop opacity 0..1, PS's gradient

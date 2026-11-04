@@ -786,6 +786,11 @@ fn note_clip(child: &PsdLayer, id: &str, ctx: &mut Ctx, layer: &mut Value, can_b
     if child.clipping {
         if let Some(base) = &ctx.clip_base {
             layer["clipTo"] = json!(base);
+            // PSD clips fold the child into the base's source (the child's
+            // ink replaces the base color inside the base's own alpha) — see
+            // tree.rs; the plain alpha multiply dilutes the ink where the
+            // base carries under-effects (corpus 我超勇猛 text fringe).
+            layer["clipFold"] = json!(true);
         } else {
             ctx.notes.push(format!("图层 \"{}\" 的剪贴蒙版基底不支持，已忽略", child.name));
         }
@@ -958,6 +963,10 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
                     "opacity": st.opacity,
                     "inside": st.position == "inside",
                     "position": st.position,
+                    // PSD strokes composite their beside half the way Photoshop
+                    // does: band + layer share the boundary pixel by union, not
+                    // plain-under (see effects.rs; corpus 我超勇猛 text fringe).
+                    "union": true,
                 }));
             }
         }

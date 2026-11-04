@@ -1397,7 +1397,20 @@ pub fn apply_effects_split(
                 1 => 4, // center → outer half
                 other => other,
             };
-            let band = stroke_band(&sil, w, h, jf(Some(st), "size"), pos);
+            let mut band = stroke_band(&sil, w, h, jf(Some(st), "size"), pos);
+            // PSD strokes carry union (Photoshop's beside semantics, #846):
+            // the band is applied beneath at clip(t/(1−a)) so band + glyph
+            // fill the boundary pixel exactly, where plain-under leaves a
+            // (1−a)·t backdrop term in the AA fringe (psd-tools'
+            // _add_stroke_effects; corpus 我超勇猛 text).
+            if st.get("union").and_then(|v| v.as_bool()).unwrap_or(false) {
+                for (b, s) in band.iter_mut().zip(sil.iter()) {
+                    let sa = *s as f64;
+                    if *b > 0.0 && sa < 255.0 {
+                        *b = ((*b as f64) * 255.0 / (255.0 - sa)).min(255.0) as f32;
+                    }
+                }
+            }
             under.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: None, blend: None, raw: false });
         }
     }
@@ -1867,4 +1880,43 @@ pub fn effects_margin(effects: &serde_json::Value) -> f64 {
         m = m.max(f(be, "size") * 2.0);
     }
     m.ceil() + 2.0
+}
+
+#[cfg(test)]
+mod stroke_union_tests {
+    use super::*;
+
+    fn soft_edge() -> Vec<u8> {
+        // 16x8: hard right half, one 50% column at x=7
+        let mut px = vec![0u8; 16 * 8 * 4];
+        for y in 0..8 {
+            for x in 0..16 {
+                let i = (y * 16 + x) * 4;
+                px[i] = 40; px[i + 1] = 20; px[i + 2] = 60;
+                px[i + 3] = if x >= 8 { 255 } else if x == 7 { 128 } else { 0 };
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn union_scales_the_beside_band_to_fill_the_boundary_pixel() {
+        let fx = serde_json::json!({
+            "stroke": { "size": 8.0, "color": [208.0, 240.0, 246.0], "opacity": 1.0,
+                        "inside": false, "position": "outside", "union": true }
+        });
+        let split = apply_effects_split(&soft_edge(), 16, 8, &fx, None);
+        let plane = &split.under[0].0;
+        // boundary pixel x=7 (a=128): band 127 scaled by 255/127 -> full paint
+        assert_eq!(plane[(0 * 16 + 7) * 4 + 3], 255, "union boundary alpha");
+        let fx2 = serde_json::json!({
+            "stroke": { "size": 8.0, "color": [208.0, 240.0, 246.0], "opacity": 1.0,
+                        "inside": false, "position": "outside" }
+        });
+        let split2 = apply_effects_split(&soft_edge(), 16, 8, &fx2, None);
+        let plane2 = &split2.under[0].0;
+        assert_eq!(plane2[(0 * 16 + 7) * 4 + 3], 127, "plain-under boundary alpha");
+        // pure-outside pixels (a=0) keep the raw band in both
+        assert_eq!(plane[(0 * 16 + 3) * 4 + 3], plane2[(0 * 16 + 3) * 4 + 3]);
+    }
 }

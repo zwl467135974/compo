@@ -1808,7 +1808,7 @@ is four closing fronts, not capability:
 
 | Gate | Current | Delivery line |
 |---|---|---|
-| **D1 real-file fidelity** | 2/6 strict + 卡牌数字 PHANTOM CONFIRMED (2026-11-04: PS re-save churns mean 191/82% px — ours vs PS's current truth 2.25); 消除星星 1.80 = vscg stale rasters (root-caused); 我超勇猛 residual REAL (re-save stable at 0.13) — renders natively since the unlinked-placement mask port (psd018 gap closed), 2.58 vs the stable oracle = the text-stroke AA fringe + clip×stroke items; 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
+| **D1 real-file fidelity** | 2/6 strict + 卡牌数字 PHANTOM CONFIRMED (2026-11-04: PS re-save churns mean 191/82% px — ours vs PS's current truth 2.25); 消除星星 1.80 = vscg stale rasters (root-caused); 我超勇猛 residual REAL (re-save stable at 0.13) — renders natively since the unlinked-placement mask port (psd018 gap closed), 2.51 vs the stable oracle (was 2.58; the `union` beside fix + the `clipFold` clip fold took the text ring 19.65 → 6.3); 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
 | **D2 big-file sessions** | **CLOSED (rounds 36–37)**: 671MB/1035-layer popup — open-to-usable 9.0s, max stall 31ms, first reveal 0.1–0.3s, warm edits 13–32ms, memory default 6.2MB / editing 58MB+6MB memo (lazy asset cache + LRU); [pre-round-36 correction: the audit had round-26 numbers — see round 36] | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
@@ -3677,7 +3677,7 @@ evidence sheets in `scratch/resave-kit/out/`.
 | file | status | what remains |
 |---|---|---|
 | 卡牌数字 | **RESOLVED (phantom)** — the stored composite was stale (PS's own re-save churns it mean 191/82%); our render vs PS's current truth = **2.25 mean**, no engine defect | nothing for the engine; the text-band edges are PS-side churn |
-| 我超勇猛 | **PARTIALLY FIXED** — the import refusal (psd018 unlinked mask on a transformed layer) is ported and the file renders natively at 1920×1080; the residual vs the stable re-save oracle is REAL at **2.58 mean / p98 16** (strict bar 1.0/8 not met) | the text-stroke AA fringe + clip×stroke seeded compositor — deep-water rasterization fidelity, parked with the rest |
+| 我超勇猛 | **PARTIALLY FIXED** — the import refusal (psd018 unlinked mask on a transformed layer) is ported and the file renders natively at 1920×1080; the residual vs the stable re-save oracle is REAL at **2.51 mean / p98 16** (strict bar 1.0/8 not met; was 2.58 before the `union` + `clipFold` fixes — the text ring went 19.65 → 6.3 mean, no-texture ring pixels oracle-exact) | ~6 on texture ring pixels (fold at partial child alpha) + the background class that dominates the file mean — parked with the rest |
 
 
 ## 2026-11-04 session close — D1/32-bit wrap-up; the blocked items and their plans
@@ -3735,3 +3735,58 @@ clip_compositing/seeded compositing/vector stroke reach) renders
 session's first probe: composite the 策略谋划 layer through the
 referee's own stroke path (its parsed descriptor, not a hand-built one)
 and diff the two coverages sample by sample.
+
+
+## 2026-11-04 (3) — the referee probe executed: the stroke beside-union fixed (`union`); the clip fold built (`clipFold`) — 我超勇猛 2.58 → 2.51, ring 19.65 → 6.3
+
+The recorded first probe ran: psd-tools' own stroke path captured the
+策略谋划 layer's coverage, inside share, traced shape and bbox through its
+parsed descriptor (npz in `.probe/referee-stroke.npz`), and the two
+engines' pixels were diffed against it class by class. The glyph alpha is
+bit-exact everywhere (trace sum 64797.5 = the staged raster), the params
+match (size 8 OutF/SClr/NORMAL/100%, color 208.4/240.1/246.0), the band
+coverage matches (a 1:1 numpy port of `stroke_band` reads mean t 0.495 vs
+the referee's 0.495 at the fringe), and the class isolation put the whole
+residual on one pixel set: **the AA fringe** (band-only 0.33, interior
+0.49, clean bg 2.37, fringe 22.95). Two mechanisms, both now built:
+
+**1. The stroke beside-union (`effects.stroke.union`, PSD import only).**
+Photoshop applies an outside stroke's band beneath the layer at
+`clip(t/(1−a))` so band + glyph **fill the boundary pixel exactly** —
+psd-tools' `_apply_outer_effects` ("their coverages therefore add") —
+where plain-under leaves a `(1−a)·t` backdrop term in the fringe. The
+oracle confirms it per-pixel: at a=0.44/t=0.56 the re-save reads exactly
+`0.44·L + 0.56·S`. Fixed in `effects.rs` behind the import-written
+`union` flag; hand-authored strokes keep the shared plain-under.
+No-texture ring pixels went **oracle-exact** (the probed five read
+identical RGB); ring exact-count 1953 → 2328.
+
+**2. The clip fold (`clipFold`, PSD import only).** The tile's texture
+(`图层 7 拷贝 3`, 80% opacity) is clipped to the text, and psd-tools'
+`_apply_clip_layers` composites the child over the base **in premultiplied
+space inside the base's own source** — only the fold's straight color is
+adopted, at the base's own alpha (the child's ink replaces the base color
+inside it; the child's opacity is consumed by the fold). Verified exactly
+on four pixels: adopted k = `child_a / (child_a + (1−child_a)·base_a)`
+against the captured sources. Our per-layer source-over cannot express
+that after the base has composited (a child-side fold double-paints the
+base — measured 5.22, reverted) — the fold moved to flatten time:
+`fold_clip_children` pulls each plain image child (no effects, no masks,
+no blend) into its base's body, and the walk skips folded children. The
+base's under-effects (the stroke beside) stay beneath the folded ink,
+which is where the "clip×stroke" item actually lived.
+
+**Ledger.** 我超勇猛 vs the stable re-save oracle: **2.58 → 2.51 mean**
+(p98 16 unchanged); ring mean |d| **19.65 → 6.3**. The remaining ring ~6
+sits on texture pixels (fold subtleties at partial child alpha). The file
+mean is now dominated by the background class (~2.4 file-wide, present in
+the referee's own tile reads at 3.08) — the strict bar stays gated on the
+background items, per the parked class.
+
+**Gates.** rust-parity PASS (fixtures untouched — no hand-authored
+manifest carries the new keys), ops PASS, psd PASS, deep 10/10, npm test
+green. Corpus A/B with rebuilt binaries: the 258-file fail set is
+**byte-identical** (223/258 both sides — the current baseline after the
+other machine's pulled commits; one effects file's mean improved 4.40 →
+4.34). format.md documents both keys (additive, PSD import only, no
+version bump — the glow `technique` precedent).

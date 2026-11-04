@@ -226,10 +226,16 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   环与未知父级会被拒绝。
 - **剪贴蒙版。** `clipTo: "<layerId>"` 将图层 alpha 乘以所引用非组图层的覆盖
   （其像素、变换、光栅蒙版与自身剪贴链——连同其 opacity——无论可见与否）。
-  自引用、环与超过 256 跳的链会被拒绝。
+  自引用、环与超过 256 跳的链会被拒绝。PSD 导入还会在纯图像子层（无效果、
+  无蒙版、无混合模式）上写入 `clipFold: true`：该子层不再作为独立图层绘制，
+  而是折叠进基底的源——在预乘空间中合成到基底之上、只采纳折叠后的直色并
+  保持基底自身的 alpha（子层墨迹替换基底颜色，其 opacity 由折叠吸收）——
+  从而不再盖在基底的 under 效果之上。
 - **图层效果。** `effects` 持有相互独立的 `stroke`（size 0..500、color、
   opacity、`inside`，可选 `position: "inside" | "center" | "outside"`——
-  PS 描边对齐方式）、`shadow` / `innerShadow`（angle、distance、blur、
+  PS 描边对齐方式；可选 `union`，由 PSD 导入写入：描边的外侧条带与图层的
+  抗锯齿边界像素按并集（union）共享——以 `clip(t/(1−a))` 画在图层之下，
+  条带与字形恰好填满该像素——而普通 under 合成会在边缘留下背景色渗入）、`shadow` / `innerShadow`（angle、distance、blur、
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color, a?}]` 升序、≥2 个——沿用渐变映射的约定；`a`（v11）为
   每停靠点不透明度 0..1，即 PS 渐变的不透明度停靠点，默认 1——沿渐变轴线性插值并缩放
