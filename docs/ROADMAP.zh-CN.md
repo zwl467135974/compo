@@ -2854,3 +2854,29 @@ D1 嫌疑文件今天都过了真实 Photoshop 的往返，`scripts/resave-verdi
 合并——`copy /b` 协议见套件 README）、`scripts/ps-resave.ps1`
 （COM 驱动）、`scripts/resave-verdict.ts`（判定）、证据表在
 `scratch/resave-kit/out/`。
+
+
+## 2026-11-04 会话收尾——D1/32 位收口；受阻项与实施计划
+
+**32 位三小项（rgb32 selective 4.38 / BW 4.22 / photo filter 2.98）：**
+浮点内核 + 逐算子域 A/B 把它们从 9.28/4.93/3.08 改善到位（黑白与照片
+滤镜在 2.2 线性样本上求值，可选颜色读编码值——每项都由语料判定，不是
+拍脑袋）。残余与 plateau 决策在其他深度上留档的同类：这些内核的
+Photoshop 钳制区语义没有公开模型（photocraft 的 selective_color——我们
+忠实移植的就是他们的最佳猜测——他们的语料追的是同一个神谕）。内核
+注释里留了实测 A/B 台账，入库封存；只在有新的 PS 侧真值时重开
+（比如艺术家给一个多饱和度的探针文件）。
+
+**消除星星 + 弹窗 —— 受阻于真实文件**（本机的 D1 素材只有卡牌数字和
+我超勇猛；scratch/ 不同步）。计划留档，下次拿到文件直接从数据开始：
+- 消除星星：vscg 渐变描边栅格化器。步骤：(1) 'vscg' 过 PSB 的
+  INFO_KEYS + 解析 vectorStroke 描述子（ag-psd 的 handler 现成；我们的
+  PSD 读取器在 psd/mod.rs read_info_block 加同一块）——导出
+  矩形 10/拷贝/拷贝 2 的描边宽度、对齐与渐变 stop；(2) 形状层的
+  vmsk/vsms 路径 knot 导入（PSD 路径已在 info.rs:1093 解析；PSB 路径
+  同样转发）；(3) 环形栅格化：路径细覆盖 → chamfer 距离场播种（效果
+  距离机制现成）→ 按对齐阈值描边宽度（居中 = ±w/2；外部 = 路径..路径
+  +w 减去填充）→ 图层边界渐变填充（vectorFill 映射约定）→ 导入时替换
+  过期缓存栅格；(4) 门禁：消除星星-UI.psb 逐文件 mean。
+- 弹窗（2.39/p98 2）：消除星星落地后用 psd-triage.ts 在当前引擎上重
+  分诊（弹窗残差按 round 38 的聚类同属 vscg 家族）。

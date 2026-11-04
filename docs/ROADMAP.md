@@ -3671,3 +3671,37 @@ Kit: `materials/d1-resave/` (the files; 我超勇猛 rejoined from its five
 gitee-cap volumes — `copy /b` protocol in the kit README), `scripts/
 ps-resave.ps1` (the COM driver), `scripts/resave-verdict.ts` (the judge),
 evidence sheets in `scratch/resave-kit/out/`.
+
+
+## 2026-11-04 session close — D1/32-bit wrap-up; the blocked items and their plans
+
+**32-bit trio (rgb32 selective 4.38 / BW 4.22 / photo filter 2.98):**
+improved from 9.28/4.93/3.08 by the float kernels + per-op domain A/B
+(BW and photo filter evaluate on the 2.2-linear samples, selective color
+on the encoded values — each decided by the corpus, not by taste). The
+remaining residual is the same class the plateau decision already ruled
+to rest at other depths: Photoshop's clamp-region semantics for these
+kernels are not publicly modeled (photocraft's selective_color — which we
+port faithfully — is their own best guess and their corpus chases the
+same oracle). Parked with the measured A/B ledger in the kernels'
+comments; re-opens only with new PS-side ground truth (e.g. an artist
+probe file at several saturations).
+
+**消除星星 + 弹窗 — blocked on the real files** (the D1 materials on this
+machine are 卡牌数字 and 我超勇猛 only; scratch/ is not synced). Plans of
+record, so the next session with the files starts from data:
+- 消除星星: the vscg gradient-stroke rasterizer. Steps: (1) forward
+  'vscg' through the PSB INFO_KEYS + parse the vectorStroke descriptor
+  (ag-psd's handler exists; our PSD reader gains the same block in
+  psd/mod.rs read_info_block) — dump 矩形 10/拷贝/拷贝 2's stroke width,
+  alignment and gradient stops; (2) the vmsk/vsms path knots import for
+  shape layers (the PSD path already parses them at info.rs:1093; the PSB
+  path needs the same forwarding); (3) the ring rasterizer: rasterize the
+  path thin-coverage, seed the chamfer distance field (the effects
+  distance machinery), threshold at the stroke width per the alignment
+  (center = ±w/2; outside = path..path+w minus the fill), fill with the
+  layer-bounds gradient (the vectorFill mapping convention), replace the
+  stale cached raster at import; (4) gate: 消除星星-UI.psb per-file mean.
+- 弹窗 (2.39/p98 2): re-triage with psd-triage.ts on the current engine
+  after 消除星星 lands (the popup's residual shares the vscg family per
+  round 38's clustering).
