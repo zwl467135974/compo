@@ -3543,3 +3543,23 @@ a bounded numerical exercise, not open research.
 Corpus **222/258**; gates green; the plateau decision (round 5) stands —
 BW rgb32 joins the documented-residual list until the tint-blend fit
 lands.
+
+## 2026-11-04 round 7 — the colorize residual root-caused to a sub-degree hue offset — record
+
+The colorize rgb8 residual (1.27, p98 2) root-caused: the oracle pixels
+carry hue **201.3°** where our colorize applies hue **200°** (the slider
+−160 + 360) — a ~1.3° hue offset which, multiplied by the chroma 0.38,
+is exactly the observed constant green +2 (and the ±1 red/blue). The
+model (HSL 200°, 0.4, the (1−L)·lightness lift) fits everywhere else —
+the luminosity lift forms A-J all tie at 0.513 model-mean and the
+no-lift control explodes to 4.1 (the lift is real).
+
+The offset is NOT recoverable from the corpus: one colorize file per
+depth, one hue value each — a single data point cannot determine a
+slider→hue mapping curve (PS's internal colorize hue from slider −160 is
+201.3°, not the naive +360 normalization; the mapping may pass through a
+profile hue shift or an internal degree rounding). Documented per the
+plateau decision; revisit if a second colorize hue ever appears in the
+corpus.
+
+Corpus **222/258**; gates green; tree clean.
