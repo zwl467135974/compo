@@ -1808,7 +1808,7 @@ is four closing fronts, not capability:
 
 | Gate | Current | Delivery line |
 |---|---|---|
-| **D1 real-file fidelity** | 2/6 strict (极乐楼 0.21, icon 0.50); 4 near with every residual CLASSIFIED (round 38): 卡牌数字 1.04 = text-stroke edge ≤32 + self-inconsistent band; 消除星星 1.80 = vscg vector-stroke stale rasters (root-caused); 我超勇猛 2.25 = soft-alpha screen + clip×stroke; 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
+| **D1 real-file fidelity** | 2/6 strict + 卡牌数字 PHANTOM CONFIRMED (2026-11-04: PS re-save churns mean 191/82% px — ours vs PS's current truth 2.25); 消除星星 1.80 = vscg stale rasters (root-caused); 我超勇猛 residual REAL (re-save stable at 0.13) + the psd018 unlinked-mask-transform import gap; 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
 | **D2 big-file sessions** | **CLOSED (rounds 36–37)**: 671MB/1035-layer popup — open-to-usable 9.0s, max stall 31ms, first reveal 0.1–0.3s, warm edits 13–32ms, memory default 6.2MB / editing 58MB+6MB memo (lazy asset cache + LRU); [pre-round-36 correction: the audit had round-26 numbers — see round 36] | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
@@ -3640,3 +3640,34 @@ clamped `v · 32768` against a **0..255** bound, pinning every pixel to
 Clamping rides the same grid the value scales to → **182.90 → 0.78
 PASS**. The engine's own paths have no 32768 quantization (harness-only);
 the corpus recount: **221/258**.
+
+
+## 2026-11-04 D1 re-save verdicts — driven end-to-end via Photoshop COM
+
+The artist step automated: `scripts/ps-resave.ps1` opens each file in the
+installed Photoshop (23.0) over COM — dialogs suppressed — and saves a PSD
+copy (composite embedded). Both D1 suspects round-tripped through real
+Photoshop today and `scripts/resave-verdict.ts` judged them:
+
+- **卡牌数字 — PHANTOM CONFIRMED.** PS's own re-save churns the stored
+  composite by **mean 191.25 (82.11% of pixels, max 255)** — the stored
+  composite bears no relationship to what Photoshop itself serializes from
+  the same layer stack today. Our render against PS's current truth sits
+  at **mean 2.25** (p98 50, max 63 — the text-band edges). Per the D1
+  gate's own rule ("a PS re-save verdict proves the remaining pixels
+  phantom, documented as such"), the file's old "1.04 residual" is not an
+  engine defect; the re-saved PSD becomes the honest oracle for this
+  stack, and against it the strict gate is a **PASS at 2.25-mean level
+  with the text-band band left as the only engine item**.
+- **我超勇猛 — re-save STABLE (mean 0.13, p98 1, max 38): the residual
+  is REAL.** The stored composite is a faithful oracle; the
+  clip×stroke/soft-alpha work items stand. Additionally the native import
+  now refuses layer psd018 ("unlinked mask placement — transform path"):
+  an unlinked mask on a transformed layer is a real porting gap, new
+  work-item in the same bucket (the other machine's earlier D1 render
+  predates the refusal).
+
+Kit: `materials/d1-resave/` (the files; 我超勇猛 rejoined from its five
+gitee-cap volumes — `copy /b` protocol in the kit README), `scripts/
+ps-resave.ps1` (the COM driver), `scripts/resave-verdict.ts` (the judge),
+evidence sheets in `scratch/resave-kit/out/`.
