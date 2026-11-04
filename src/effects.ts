@@ -539,6 +539,7 @@ function contourSplineLut(points: Array<{ x: number; y: number }>, n = 1024): Fl
   return lut;
 }
 
+
 function lutAt(lut: Float32Array, v01: number): number {
   const x = clamp(v01, 0, 1) * (lut.length - 1);
   const i = Math.floor(x);
@@ -1117,6 +1118,11 @@ export function applyEffectsSplit(
       const pos = st.position ?? (st.inside ? 'inside' : 'outside');
       regionInside = strokeBand(sil, W, H, st.size, pos);
       strokePaint = pos === 'inside' ? 'inner' : pos === 'center' ? 'both' : 'outer';
+      // A/B'd (2026-11-04, corpus): the height field is the SILHOUETTE's
+      // chisel ramp — forcing the smooth tent read 7.70 and the band itself
+      // as the shape read 12.35/7.09 (vs 4.40) on
+      // bevel-stroke-emboss-center-stroke-chisel-soft; the remaining band
+      // residual is a multi-effect confound, not the height model
     }
     const isEmbossPair = e.style === 'emboss' || e.style === 'pillow';
     const paint: 'inner' | 'outer' | 'both' = strokePaint ?? (e.style === 'outer' ? 'outer' : isEmbossPair ? 'both' : 'inner');
@@ -1142,7 +1148,9 @@ export function applyEffectsSplit(
       const soft = chiselSoft > 0;
       for (let i = 0; i < height.length; i++) height[i] = 255 * bevelChiselH(paint, size, din[i], dout[i], soft);
       // inner/outer Chisel Soft are not blurred (facets equal Chisel Hard's
-      // across a straight edge); emboss styles keep the blur
+      // across a straight edge); emboss styles keep the blur — and the
+      // stroke emboss keeps it too (A/B'd 2026-11-04: skipping it there
+      // read 4.74 vs 4.40 on bevel-stroke-emboss-center-stroke-chisel-soft)
       if (soft && paint === 'both') tentBlur(height, W, H, chiselSoft);
     }
     // the Contour element remaps the height profile itself. Range is the
