@@ -3526,3 +3526,20 @@ missing semantics. Everything else in the product moves forward.
 
 Corpus **222/258**; all gates green; the chase tooling (`__adj`, the fit
 probes) stays in the CLI/scripts.
+
+## 2026-11-04 round 6 — the BW rgb32 forensic anchor — record
+
+The black-white-tint rgb32 file (4.22, p98 76) probed to its source:
+the 32-bit content includes REAL out-of-range values (superblack −0.003,
+superwhites to 2.0), the composite preserves them (superblack → warm
+tinted dark, a 0.5 grey → warm superwhite 1.052), and the divergence sits
+in the tint blend's LUMINOSITY DOMAIN: both the encoded-domain and the
+linear-domain forms of the tint shift + ClipColor miss photocraft's own
+measured constants ([255,0,0] + tint24 → [81,1,1]; ours land at 75-76.5
+red). The next fit anchors on those constants and works the blend form
+(the luminosity coefficients / the shift-then-clip order) numerically —
+a bounded numerical exercise, not open research.
+
+Corpus **222/258**; gates green; the plateau decision (round 5) stands —
+BW rgb32 joins the documented-residual list until the tint-blend fit
+lands.
