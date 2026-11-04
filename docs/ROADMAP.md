@@ -3224,12 +3224,17 @@ and the glow/bevel distance fields, following photocraft's
 output-identical dual-path shape; (3) Reduce Noise ships its CPU kernel
 plus a DirectML/wgpu accelerator per this policy.
 
-**Release state (verified 2026-11-03): shipped.** v0.4.0 and v0.4.1
-installers are built and published (v0.4.1's 182 MB MSI carried all
-three model tiers in-bundle); the packaging then moved to the
-gitee-friendly split — the bundle carries u2netp + onnxruntime, and
-u2net/birefnet_lite ride as separate release assets into models/ (the
-100 MB/file attachment cap). No installer work is pending.
+**Release state (corrected 2026-11-04): one published line.** The only
+releases on gitee are v0.1–v0.3 and **v0.4.0 (published 2026-11-03,
+gitee-friendly split packaging)** — its content is the superset: the
+11-01 ecommerce-corpus round plus the completed native rewrite, under
+one tag. The 11-01 **v0.4.1 was built and never published**: its
+all-models-in-bundle MSI (182 MB) cannot pass gitee's 100 MB/file
+attachment cap, so that packaging direction was dead on arrival and is
+superseded by the split the published v0.4.0 ships (bundle carries
+u2netp + onnxruntime; u2net/birefnet_lite ride as separate release
+assets into models/). Next version starts at v0.4.2 to keep clear of
+the collided v0.4.x memory.
 
 
 ## 2026-11-03 R7 opened — the Lab campaign: 206→220 — battle report

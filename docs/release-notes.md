@@ -1,11 +1,13 @@
 # Release notes
 
-## v0.4.1 (2026-11-01) — the installer carries the models
+## v0.4.1 (2026-11-01) — the installer carries the models (built, never published)
 
-> **Packaging addendum (2026-11-03):** the published release moved to the
-> gitee-friendly split — the installer carries u2netp + onnxruntime, and
-> u2net / birefnet_lite download separately into models/ (gitee caps
-> release attachments at 100 MB/file). The hard floor is unchanged: the
+> **Status (corrected 2026-11-04):** v0.4.1 was **never published** —
+> its all-models-in-bundle MSI (182 MB) cannot pass gitee's 100 MB/file
+> attachment cap. The direction was superseded by the gitee-friendly
+> split that the published v0.4.0 (2026-11-03) ships instead: the
+> installer carries u2netp + onnxruntime, and u2net / birefnet_lite
+> download separately into models/. The hard floor is unchanged: the
 > CPU-only baseline always works, and the instant u2netp tier is in the
 > bundle with zero runtime downloads.
 
@@ -27,7 +29,11 @@ installer, no runtime downloads"). Fixed for real:
   default; the heavy tiers ship once (resources) so the installer does
   not carry 200 MB of onnx twice.
 
-## v0.4.0 (2026-11-01) — the ecommerce-corpus fix round
+## v0.4.0 (built 2026-11-01; published 2026-11-03) — the ecommerce-corpus fix round
+
+> **Published as the gitee v0.4.0 release (2026-11-03, split packaging)
+> — a content superset:** this round plus the completed native engine
+> rewrite ship under the one tag.
 
 Everything below came out of the first task-corpus direction
 (`corpus/ecommerce-listing`, T01–T07, round-3 human gate passed): each

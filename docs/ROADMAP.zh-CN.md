@@ -2509,11 +2509,14 @@ ort 本就 load-dynamic、DLL 已随包，CPU 回退天然存在；(2) 模糊家
 发光/斜面的距离场，按 photocraft 输出一致的双路形态；(3) Reduce
 Noise 按此策略交付 CPU 内核 + DirectML/wgpu 加速选项。
 
-**发布状态（2026-11-03 核实）：已发布。** v0.4.0 与 v0.4.1 安装器均已
-构建并发布（v0.4.1 的 182 MB MSI 曾把三个模型档全部打进包）；打包
-随后改为适配 gitee 的拆分——bundle 带 u2netp + onnxruntime，
-u2net/birefnet_lite 作为独立 release 资产进 models/（附件单文件
-100 MB 上限）。无待办的安装器工作。
+**发布状态（2026-11-04 更正）：只有一条发布线。** gitee 上的 release
+只有 v0.1–v0.3 与 **v0.4.0（2026-11-03 发布，适配 gitee 的拆分打
+包）**——其内容是超集：11-01 的电商语料修复轮加上收官的原生重构，共
+用一个 tag。11-01 的 **v0.4.1 构建过但从未发布**：全模型进包的 MSI
+（182 MB）过不了 gitee 附件 100 MB/文件的上限，那条打包路线胎死腹
+中，由已发布 v0.4.0 的拆分所取代（bundle 带 u2netp + onnxruntime；
+u2net/birefnet_lite 作为独立 release 资产进 models/）。下个版本从
+v0.4.2 起号，避开撞车的 v0.4.x 记忆。
 
 
 ## 2026-11-03 R7 开战——Lab 战役：206→220——战报
