@@ -67,8 +67,9 @@ hard floor stands).
 
 ## 4. Next on the main line
 
-This machine has Photoshop 23.0 with COM — nothing above waits on the
-other machine. Immediate unblocks, in order: (1) export a real .asl and
+This is the **PS machine** (owner, 2026-11-05): this machine takes every
+Photoshop-dependent item; the other machine takes the rest (task cards,
+engine perf, corpus research). Immediate unblocks, in order: (1) export a real .asl and
 record a real .atn here (the two validations in §2), (2) lay down the
 next batch of Phase 1 task cards (e-commerce: 详情页拼图, 直通车变体;
 portrait: batch retouch) — each with materials + a probe acceptance
