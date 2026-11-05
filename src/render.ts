@@ -10,9 +10,9 @@
  */
 import { deflateSync } from 'node:zlib';
 import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { compose, TreeRenderer, type AssetMap } from './compose.js';
+import { compose, TreeRenderer, type AssetMap, type DrawableImage } from './compose.js';
 import { throwIfCancelled } from './cancel.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
@@ -48,6 +48,40 @@ function hdrToAsset(bytes: Uint8Array): DeepAsset {
   return { width, height, rgba: out };
 }
 
+/** Cross-render decode cache (mtime+size stamped, FIFO-evicted at ~512MB of
+ *  file bytes): the watch loop stops re-decoding unchanged files across
+ *  re-renders; one-shot renders are unaffected (they decode once anyway).
+ *  Loaded assets are read-only downstream (compose draws them; the deep
+ *  planes are copied out), so sharing them is pixel-neutral. */
+const assetCache = new Map<string, { stamp: string; budgetBytes: number; deep: boolean; asset: unknown }>();
+const ASSET_CACHE_BUDGET = 512 * 1024 * 1024;
+
+async function loadAssetCached<T>(
+  abs: string, deep: boolean, decode: (bytes: Uint8Array) => T | Promise<T>,
+): Promise<T> {
+  const st = statSync(abs);
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const hit = assetCache.get(abs);
+  if (hit && hit.stamp === stamp) {
+    assetCache.delete(abs);
+    assetCache.set(abs, hit); // refresh the FIFO position
+    return hit.asset as T;
+  }
+  const bytes = readFileSync(abs);
+  // deep planes are up to ×8 the file bytes (16-bit RGBA vs compressed);
+  // the budget is approximate — FIFO keeps the ceiling soft
+  const asset = await decode(new Uint8Array(bytes));
+  assetCache.set(abs, { stamp, budgetBytes: st.size * (deep ? 8 : 1), deep, asset });
+  let total = 0;
+  for (const v of assetCache.values()) total += v.budgetBytes;
+  while (total > ASSET_CACHE_BUDGET && assetCache.size > 1) {
+    const oldest = assetCache.keys().next().value as string;
+    total -= assetCache.get(oldest)!.budgetBytes;
+    assetCache.delete(oldest);
+  }
+  return asset;
+}
+
 /** Loads 8-bit drawables plus any deep layer planes for a project. */
 export async function preloadAssetsDeep(project: LoadedProject): Promise<{ assets: AssetMap; deepAssets: Map<string, DeepAsset> }> {
   const wanted = new Set<string>();
@@ -62,21 +96,32 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
   const deepAssets = new Map<string, DeepAsset>();
   for (const file of wanted) {
     throwIfCancelled();
-    const bytes = readFileSync(resolve(project.root, file));
-    const info = pngInfo(new Uint8Array(bytes));
+    const abs = resolve(project.root, file);
+    const lower = file.toLowerCase();
+    if (lower.endsWith('.exr')) {
+      deepAssets.set(file, await loadAssetCached(abs, true, (b) => exrToAsset(b)));
+      continue;
+    }
+    if (lower.endsWith('.hdr')) {
+      deepAssets.set(file, await loadAssetCached(abs, true, (b) => hdrToAsset(b)));
+      continue;
+    }
+    // the 16-bit sniff needs the bytes — a stamp-matching cached entry skips
+    // even that read by remembering which kind it decoded into
+    const st = statSync(abs);
+    const stamp = `${st.mtimeMs}:${st.size}`;
+    const cached = assetCache.get(abs);
+    if (cached?.stamp === stamp) {
+      if (cached.deep) deepAssets.set(file, cached.asset as DeepAsset);
+      else assets.set(file, cached.asset as DrawableImage);
+      continue;
+    }
+    const info = pngInfo(new Uint8Array(readFileSync(abs)));
     if (info && info.bitDepth === 16) {
-      deepAssets.set(file, await png16ToAsset(new Uint8Array(bytes)));
+      deepAssets.set(file, await loadAssetCached(abs, true, (b) => png16ToAsset(b)));
       continue;
     }
-    if (file.toLowerCase().endsWith('.exr')) {
-      deepAssets.set(file, await exrToAsset(new Uint8Array(bytes)));
-      continue;
-    }
-    if (file.toLowerCase().endsWith('.hdr')) {
-      deepAssets.set(file, hdrToAsset(new Uint8Array(bytes)));
-      continue;
-    }
-    assets.set(file, await loadImage(bytes));
+    assets.set(file, await loadAssetCached(abs, false, (b) => loadImage(b)));
   }
   return { assets, deepAssets };
 }

@@ -137,8 +137,7 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
             .and_then(|p| p.get("patternFile"))
             .and_then(|v| v.as_str())
             .map(|pf| {
-                let bytes = fs::read(safe_join(ctx.dir, pf)).unwrap_or_else(|e| fail(&format!("{pf}: {e}")));
-                let img = decode_png(&bytes, pf);
+                let img = crate::decode_png_cached(&safe_join(ctx.dir, pf), pf);
                 // patternPixels: drawImage at native size (store P) then
                 // getImageData (U) — the P/U roundtrip applies
                 let mut px = vec![0u8; img.px.len()];
@@ -309,8 +308,7 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
         return None;
     }
     let rel = layer.image_file.as_deref().unwrap();
-    let bytes = fs::read(safe_join(ctx.dir, rel)).unwrap_or_else(|e| fail(&format!("{rel}: {e}")));
-    let img = decode_image(&bytes, rel);
+    let img = crate::decode_image_cached(&safe_join(ctx.dir, rel), rel);
     if let Some(t) = &layer.transform {
         if t.rotation != 0.0 || t.flip_x || t.flip_y {
             // the general affine draw: layer and its mask through one CTM
@@ -339,8 +337,7 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
                         }
                     } else {
                         let mf = mk.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {}: mask without file", layer.id)));
-                        let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-                        let msrc = decode_png(&mbytes, mf);
+                        let msrc = crate::decode_png_cached(&safe_join(ctx.dir, mf), mf);
                         if let Some((mx0, my0, mw, mh, mstore)) = affine_surface(&msrc, t, ctx.w as u32, ctx.h as u32) {
                         for y in 0..rh {
                             for x in 0..rw {
@@ -416,7 +413,8 @@ fn flatten_pixels(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>, margin:
             (t.x as i64, t.y as i64)
         }
     };
-    let mut img = img;
+    // mutated below (the store pass / resample) — clone out of the shared cache
+    let mut img = (*img).clone();
     match &layer.transform {
         Some(t) if t.width.is_some() || t.height.is_some() => {
             let dw = t.width.unwrap_or(img.w as f64);
@@ -567,8 +565,8 @@ fn group_mask_luma(mask: &serde_json::Value, ctx: &TreeCtx, id: &str) -> Option<
         return None;
     }
     let mf = mask.get("file").and_then(|v| v.as_str())?;
-    let mbytes = fs::read(safe_join(ctx.dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-    let mut img = decode_png(&mbytes, mf);
+    // mutated below — clone out of the shared cache
+    let mut img = (*crate::decode_png_cached(&safe_join(ctx.dir, mf), mf)).clone();
     let (px, py, pw, ph) = if mask.get("maskLinked") == Some(&serde_json::Value::Bool(false)) {
         let mp = mask.get("maskPlacement").cloned().unwrap_or_else(|| fail(&format!("layer {id}: unlinked mask without placement")));
         let g = |k: &str| mp.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);

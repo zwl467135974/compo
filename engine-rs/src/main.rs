@@ -115,6 +115,7 @@ pub(crate) fn blend_mode_of(layer: &Layer) -> blend::Mode {
     }
 }
 
+#[derive(Clone)]
 struct Rgba {
     w: u32,
     h: u32,
@@ -151,6 +152,51 @@ pub fn cancel_checkpoint() {
         }
         eprintln!("compo-rs: cancelled");
         std::process::exit(130);
+    }
+}
+
+// ── the decode cache ────────────────────────────────────────────────────────
+// (path, mtime, len) → decoded pixels, process-wide: one render decodes each
+// unique file once (N layers sharing a file, clip-chain recursion re-flatten,
+// per-layer masks/patterns), and watch re-renders reuse unchanged files
+// across renders. The stamp invalidates edited files. MUTATION after decode
+// must clone — the cached Rc is shared. Bounded: >256 entries → cleared (a
+// re-decode storm is cheaper than unbounded memory on long watch sessions).
+pub fn decode_image_cached(path: &Path, what: &str) -> std::sync::Arc<Rgba> {
+    decode_cached(path, what, false)
+}
+pub fn decode_png_cached(path: &Path, what: &str) -> std::sync::Arc<Rgba> {
+    decode_cached(path, what, true)
+}
+
+fn decode_cached(path: &Path, what: &str, png_only: bool) -> std::sync::Arc<Rgba> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<(PathBuf, u128, u64), std::sync::Arc<Rgba>>>> = std::sync::OnceLock::new();
+    let stamp = file_stamp(path);
+    let key = (path.to_path_buf(), stamp.0, stamp.1);
+    let mut cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() > 256 {
+        cache.clear();
+    }
+    if let Some(img) = cache.get(&key) {
+        return std::sync::Arc::clone(img);
+    }
+    let bytes = fs::read(path).unwrap_or_else(|e| fail(&format!("{what}: {e}")));
+    let img = if png_only { decode_png(&bytes, what) } else { decode_image(&bytes, what) };
+    let arc = std::sync::Arc::new(img);
+    cache.insert(key, std::sync::Arc::clone(&arc));
+    arc
+}
+
+fn file_stamp(path: &Path) -> (u128, u64) {
+    match fs::metadata(path) {
+        Ok(m) => {
+            let mt = m.modified().map(|t| {
+                let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                ((d.as_secs() as u128) << 32) | d.subsec_nanos() as u128
+            }).unwrap_or(0);
+            (mt, m.len())
+        }
+        Err(_) => (0, 0),
     }
 }
 
@@ -1621,8 +1667,7 @@ pub(crate) fn placement_luma_of(
     rx: i64, ry: i64, rw: usize, rh: usize, id: &str,
 ) -> Vec<u8> {
     let mf = mask.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
-    let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-    let img = decode_image(&bytes, mf);
+    let img = decode_image_cached(&safe_join(dir, mf), mf);
     let (iw, ih) = (img.w as usize, img.h as usize);
     let (mw, mh) = (mw.max(1.0), mh.max(1.0));
     let mut out = vec![0u8; rw * rh];
@@ -1667,8 +1712,8 @@ pub(crate) fn mask_luma_of(mask: Option<&serde_json::Value>, dir: &Path, w: u32,
         fail(&format!("layer {id}: unlinked mask placement — transform path"));
     }
     let mf = m.get("file").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("layer {id}: mask without file")));
-    let bytes = fs::read(safe_join(dir, mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
-    let mut img = decode_image(&bytes, mf);
+    // mutated below (the store pass / resample) — clone out of the shared cache
+    let mut img = (*decode_image_cached(&safe_join(dir, mf), mf)).clone();
     // the mask canvas: drawImage (store = P, or the Mitchell store when a
     // canvas-size mask on a transformed layer resamples to the layer frame),
     // then getImageData (U) and the f64 luma, ties-even into the plane
