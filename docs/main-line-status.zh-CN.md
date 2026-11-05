@@ -30,10 +30,16 @@
   内必须定下代理指标。
 - 语料目录布局、素材授权标注、每张卡的"完成"阈值——Phase 0 排期，
   未答。
-- **.asl 样式库**（batch 2 收尾）：容器 + 键布局已设计；验证需要的真
-  PS 导出 .asl **本机就能产**（PS 23.0 + COM）。
-- **.atn 回环验收**：我们的 smoke 写出器对真 PS 录制的 .atn 仍差 4 字节
-  （value OSType）——参考 .atn 就在本机用 COM 录。
+- **.asl 样式库**（batch 2 收尾）：容器 + 键布局已设计；读取器尚未
+  实现——验收仪已到手：安装目录自带 **Abstract Styles.asl**（真
+  PS 字节）在 `Presets/Styles/`。
+- **.atn 回环验收：完成（2026-11-05，本机）。** 根因在我们而不在 PS：
+  `readValue` 消费了值的 OSType 后，`readValueModern` 又多读 4 字节当
+  自己的 OSType——每个现代描述子值偏 4 字节。已修（OSType 只消费一次
+  并透传）。验收：全部 9 个 PS 自带预设动作集
+  （`Presets/Actions/*.atn`，Adobe 自己写出器的产物——机器本地，不入库）
+  干净解析，外加 photocraft 的 7 个合成夹具与我们构建的 v16 夹具，
+  回归门 = `test/atn.test.ts`。
 - 明确推迟：photocraft 式 job 模型（`wait:false` + jobs.list/cancel——
   Phase B，等 UI 需要进度条）。
 
@@ -43,8 +49,8 @@
 
 | 项 | 需要什么 | 机器 |
 |---|---|---|
-| .asl 样式库验证 | 真 PS 导出的 .asl | **本机**——PS 23.0 + COM 已验证，脚本建样式就地导出 |
-| .atn 回环验收 | 真 PS 录制的 .atn | **本机**——用 COM ActionManager 就地录制 |
+| .asl 样式库验证 | 真 PS 字节——**已到手**：安装目录 `Presets/Styles/Abstract Styles.asl` | **本机** |
+| .atn 回环验收 | **完成**——PS 自带的 `Presets/Actions/*.atn` 就是 Adobe 写出器的产物，9 个全部解析 | **本机** |
 | 真文件取证（重存裁决、artist 探针文件——如 32-bit 色调语义的多饱和度探针） | PS COM 自动化 | **本机**（消除星星/弹窗/卡牌数字 的重存已跑通） |
 | 任务卡的**真实素材库**（真实 RAW / 多层 PSD 交付物） | 教程挖掘 + 素材收集 | 任意 |
 

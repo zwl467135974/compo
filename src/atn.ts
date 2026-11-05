@@ -192,11 +192,9 @@ function readReferenceModern(r: Reader): Record<string, unknown> {
   throw new Error(`atn: unknown reference item ${it}`);
 }
 
-function readValueModern(r: Reader, depth: number): DescriptorValue {
+function readValueModern(r: Reader, depth: number, ty: string): DescriptorValue {
   if (depth > 32) throw new Error('atn: value nesting too deep');
-  const tyAt = r.p;
-  const ty = r.four();
-  if (process.env.COMPO_ATN_TRACE) console.log(`trace: OSType ${JSON.stringify(ty)} at ${tyAt}`);
+  if (process.env.COMPO_ATN_TRACE) console.log(`trace: OSType ${JSON.stringify(ty)} at ${r.p}`);
   switch (ty) {
     case 'obj ': {
       const n = r.u32();
@@ -291,6 +289,9 @@ function readLegacyReference(r: Reader): Record<string, unknown> {
 
 function readValue(r: Reader, depth: number, legacy: boolean): DescriptorValue {
   if (depth > 32) throw new Error('atn: value nesting too deep');
+  // the OSType is consumed ONCE here — readValueModern receives it (a
+  // double read skews every value 4 bytes and breaks on real files:
+  // Adobe's shipped presets all failed with "unsupported OSType")
   const ty = r.four();
   if (legacy) {
     switch (ty) {
@@ -353,7 +354,7 @@ function readValue(r: Reader, depth: number, legacy: boolean): DescriptorValue {
         throw new Error(`atn: unsupported legacy descriptor OSType ${JSON.stringify(ty)} at ${r.p - 4}`);
     }
   }
-  return readValueModern(r, depth);
+  return readValueModern(r, depth, ty);
 }
 
 // ---- the file layout ------------------------------------------------------

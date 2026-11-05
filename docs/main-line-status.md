@@ -36,11 +36,18 @@ line**.
 - Corpus storage layout, licensing labels per material, per-card "done"
   thresholds — scheduled by Phase 0, unanswered.
 - **.asl style library** (batch 2's tail): container + key layout
-  designed; validation needs a real PS-exported .asl — **producible on
-  this machine** (PS 23.0 + COM).
-- **.atn round-trip validation**: our smoke writer vs a real PS-authored
-  .atn still differs 4 bytes at the value OSType — record the reference
-  .atn **on this machine** via COM.
+  designed; the reader is unimplemented — the acceptance instrument is in
+  hand: the install ships **Abstract Styles.asl** (real PS-authored
+  bytes) at `Presets/Styles/`.
+- **.atn round-trip validation: DONE (2026-11-05, this machine).** The
+  root cause was ours, not PS's: `readValue` consumed the value's OSType
+  and `readValueModern` consumed a SECOND four bytes as its own — a
+  4-byte skew on every modern descriptor value. Fixed (the OSType is
+  consumed once and passed through). Acceptance: all NINE shipped
+  Photoshop preset action sets (`Presets/Actions/*.atn`, Adobe's own
+  writer output — machine-local, not redistributable) parse cleanly, plus
+  photocraft's seven synthetic fixtures and our built v16 fixture,
+  gated as `test/atn.test.ts`.
 - Deferred deliberately: the photocraft job model (`wait:false` +
   jobs.list/jobs.cancel — Phase B once a UI needs progress).
 
@@ -50,8 +57,8 @@ line**.
 
 | Item | Needs | Machine |
 |---|---|---|
-| .asl style-library validation | a real PS-exported .asl | **this machine** — PS 23.0 + COM verified; script the styles and export here |
-| .atn round-trip acceptance | a real PS-recorded .atn | **this machine** — record the actions via the COM ActionManager here |
+| .asl style-library validation | a real PS-authored .asl — **already in hand**: the install's `Presets/Styles/Abstract Styles.asl` | **this machine** |
+| .atn round-trip acceptance | **DONE** — the shipped `Presets/Actions/*.atn` are Adobe's writer output; all nine parse | **this machine** |
 | Real-file forensics (re-save verdicts, artist probe files — e.g. the 32-bit clamp-semantics probe at several saturations) | PS COM automation | **this machine** (已跑通 消除星星/弹窗/卡牌数字 的重存) |
 | The task cards' **real materials library** (authentic RAW / layered PSD deliverables) | tutorial mining + collected materials | either |
 
