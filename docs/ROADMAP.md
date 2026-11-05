@@ -3924,3 +3924,29 @@ records "cancelled by the caller (nothing applied)").
 - Deferred deliberately: the full photocraft job model (`wait: false` →
   `{job, pending}` + jobs.list/jobs.cancel) — Phase B once a UI needs
   progress; the cancel budget above is the hard part and it is done.
+
+
+## 2026-11-05 batch 2b+2c — decode once, buffer reuse, zstd packs
+
+- **Decode once** (14656e5): a stamped (path, mtime, size) decode cache on
+  both engines — the Rust side process-wide (`decode_image_cached` /
+  `decode_png_cached`, mutation sites clone out), the TS side a 512 MB FIFO
+  on `preloadAssetsDeep` (a stamp match skips even the 16-bit sniff read).
+  One render decodes each unique file once (N layers sharing a file,
+  clip-chain recursion, per-layer masks/patterns); watch re-renders reuse
+  unchanged files across renders. `watch.rs`'s fingerprint gate already
+  skipped identical re-renders.
+- **Buffer reuse** (8b0f4d4): a transient full-canvas scratch pool on the
+  compositor's FlattenCtx — masked-group isolation and the two mask-luma
+  reads stop allocating fresh Skia surfaces per frame. Memoized units stay
+  out of the pool (they live as long as the layer). clearRect-on-acquire
+  reproduces a fresh canvas's transparent start exactly.
+- **zstd packs** (06c7aba): `compo pack/unpack` + MCP `compo_pack` /
+  `compo_unpack` — the whole project folder as one .compozst artifact
+  (a zstd frame over a COMPO-PACKED header + raw blobs), byte-exact
+  round-trip, path jail enforced; the open folder stays the project format
+  (documented in format.md). zstd-napi is the one new dependency.
+- Batch 2 rests on one open item: the **.asl style library** (container +
+  descriptor parse per photocraft's spec, Lefx → compo effects via ag-psd's
+  key layout) — validation needs a real PS-exported .asl from the other
+  machine, same standing as the .atn round-trip's 4-byte note.

@@ -3059,3 +3059,24 @@ agent 面可以停下自己的长任务了。对在途请求发
 - 刻意推迟：photocraft 完整 job 模型（`wait: false` → `{job, pending}`
   + jobs.list/jobs.cancel）——等有 UI 需要进度再做 Phase B；上面这条
   取消预算是硬骨头，已经啃完。
+
+
+## 2026-11-05 批次 2b+2c — 瓦片单解码、缓冲复用、zstd 打包
+
+- **单解码**（14656e5）：双端带戳 (path, mtime, size) 解码缓存——Rust
+  进程级（`decode_image_cached` / `decode_png_cached`，可变站点显式
+  clone），TS 在 `preloadAssetsDeep` 上 512MB FIFO（戳匹配连 16 位嗅探
+  的读都省掉）。一次渲染每个唯一文件只解码一次（N 层同文件、clip 链递
+  归重 flatten、逐层 mask/pattern）；watch 的重渲染跨次复用未变文件。
+  `watch.rs` 的指纹门本来就跳过未变的重渲染。
+- **缓冲复用**（8b0f4d4）：合成器 FlattenCtx 上的瞬态全画布 scratch
+  池——蒙版组的隔离面和两次 mask-luma 读取不再每帧分配新 Skia 面。
+  memo 化的单位刻意不入池（它们与图层同寿）。acquire 时 clearRect 精确
+  复现新画布的透明初始态。
+- **zstd 打包**（06c7aba）：`compo pack/unpack` + MCP `compo_pack` /
+  `compo_unpack`——整个项目文件夹变成一个 .compozst 工件（zstd 帧包着
+  COMPO-PACKED 头 + 原始文件内容），逐字节往返，路径监狱齐全；开放文件
+  夹仍是项目格式（format.md 已记录）。zstd-napi 是唯一新依赖。
+- 批次 2 留一项：**.asl 样式库**（按 photocraft 的 spec 解容器+描述符，
+  Lefx 经 ag-psd 键位映到 compo effects）——验证需要另一台机器真 PS
+  导出的 .asl，与 .atn 回环的 4 字节备注同一处理。
