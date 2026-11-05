@@ -306,6 +306,17 @@ export function flattenLayer(
   return { surf: lcv, x: rect.x, y: rect.y, w: rect.w, h: rect.h };
 }
 
+/** Takes a cleared W×H scratch from the pool (or builds one); release()
+ *  returns it. The clear is what makes reuse safe — a fresh canvas starts
+ *  transparent, so the pool must reproduce that exactly. */
+function acquireScratch(fx: FlattenCtx, w: number, h: number): { surf: Surface; release(): void } {
+  const pool = (fx.scratchPool ??= { idle: [] });
+  const i = pool.idle.findIndex((c) => c.w === w && c.h === h);
+  const surf = i >= 0 ? pool.idle.splice(i, 1)[0].surf : fx.platform.createCanvas(w, h);
+  surf.getContext('2d').clearRect(0, 0, w, h);
+  return { surf, release: () => { if (pool.idle.length < 8) pool.idle.push({ surf, w, h }); } };
+}
+
 interface FlattenCtx {
   manifest: Manifest;
   assets: AssetMap;
@@ -319,6 +330,10 @@ interface FlattenCtx {
   sigs: Map<string, string>;
   /** pattern-overlay tile cache (path → decoded pixels) */
   patterns?: Map<string, { data: Uint8ClampedArray; width: number; height: number }>;
+  /** transient full-canvas scratch surfaces (masked-group isolation, mask
+   *  luma reads), pooled by size: acquire clears, callers release right
+   *  after their last read — memoized units NEVER ride this pool */
+  scratchPool?: { idle: Array<{ surf: Surface; w: number; h: number }> };
   /** frame playback pick for animated layers (v7); absent → frame 0. The
    *  editor's live compositor and GIF export pass one; compose() doesn't,
    *  so plain renders stay deterministic on the still frame. */
@@ -521,11 +536,11 @@ function renderSubtree(
       // math, same as image-layer masks). A folder mask may carry its own
       // document rect (maskPlacement) — a group has no bounds, so stretching
       // the mask to the canvas moves every edge of it.
-      const scratch = fx.platform.createCanvas(fx.W, fx.H);
-      const sctx = scratch.getContext('2d');
+      const scratch = acquireScratch(fx, fx.W, fx.H);
+      const sctx = scratch.surf.getContext('2d');
       renderSubtree(sctx, fx, layer.id, 1, depth + 1);
-      const mcv = fx.platform.createCanvas(fx.W, fx.H);
-      const mctx = mcv.getContext('2d');
+      const mcv = acquireScratch(fx, fx.W, fx.H);
+      const mctx = mcv.surf.getContext('2d');
       mctx.imageSmoothingEnabled = mimg.width !== fx.W || mimg.height !== fx.H;
       mctx.imageSmoothingQuality = 'high';
       const mp = layer.mask?.maskLinked === false ? layer.mask.maskPlacement : undefined;
@@ -539,8 +554,10 @@ function renderSubtree(
       multiplyAlpha(sctx, plane, fx.W, fx.H);
       actx.save();
       actx.globalAlpha = groupOpacity;
-      actx.drawImage(scratch, 0, 0);
+      actx.drawImage(scratch.surf, 0, 0);
       actx.restore();
+      mcv.release();
+      scratch.release();
       continue;
     }
     if (layer.kind === 'adjustment') {
@@ -572,11 +589,11 @@ function renderSubtree(
       const adjMode = layer.blendMode ?? 'normal';
       if (!CUSTOM_BLEND.has(adjMode) && (BLEND_TO_GCO[adjMode] ?? 'source-over') === 'source-over') {
         if (eff === (layer.opacity ?? 1)) {
-          applyAdjustmentLayer(actx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
+          applyAdjustmentLayer(actx, layer, fx, fx.W, fx.H, clip, docLinear, docGray);
         } else {
           // group opacity scales the adjustment strength
           const scaled: Layer = { ...layer, opacity: eff };
-          applyAdjustmentLayer(actx, scaled, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
+          applyAdjustmentLayer(actx, scaled, fx, fx.W, fx.H, clip, docLinear, docGray);
         }
         continue;
       }
@@ -586,7 +603,7 @@ function renderSubtree(
       const adjusted = fx.platform.createCanvas(fx.W, fx.H);
       const adjctx = adjusted.getContext('2d');
       adjctx.drawImage(actx.canvas, 0, 0);
-      applyAdjustmentLayer(adjctx, layer, fx.assets, fx.platform, fx.W, fx.H, clip, docLinear, docGray);
+      applyAdjustmentLayer(adjctx, layer, fx, fx.W, fx.H, clip, docLinear, docGray);
       if (CUSTOM_BLEND.has(adjMode)) {
         blendCustom(actx, { surf: adjusted, x: 0, y: 0, w: fx.W, h: fx.H }, adjMode, eff);
       } else {
@@ -628,8 +645,7 @@ function renderSubtree(
 export function applyAdjustmentLayer(
   actx: Ctx2D,
   layer: Layer,
-  assets: AssetMap,
-  platform: ComposePlatform,
+  fx: FlattenCtx,
   W: number,
   H: number,
   /** clip-mask coverage (0..255 per pixel) — PS clips an adjustment to its
@@ -652,14 +668,15 @@ export function applyAdjustmentLayer(
   // violating "adjustments remap color only — alpha is never touched".
   let maskLuma: Uint8ClampedArray | null = null;
   if (layer.mask?.enabled) {
-    const mimg = assets.get(layer.mask.file);
+    const mimg = fx.assets.get(layer.mask.file);
     if (mimg) {
-      const mcv = platform.createCanvas(W, H);
-      const mctx = mcv.getContext('2d');
+      const mcv = acquireScratch(fx, W, H);
+      const mctx = mcv.surf.getContext('2d');
       mctx.imageSmoothingEnabled = mimg.width !== W || mimg.height !== H; // stretch = resample
       mctx.imageSmoothingQuality = 'high';
       mctx.drawImage(mimg, 0, 0, W, H); // stretch to canvas
       maskLuma = lumaPlane(mctx.getImageData(0, 0, W, H).data);
+      mcv.release();
     }
   }
 
