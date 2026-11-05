@@ -22,6 +22,8 @@ import { applyOps, type Op } from './ops.js';
 import { startWatch } from './watch.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
+import { parseAtn, itemLabel, type AtnItem } from './atn.js';
+import { planAction, summarize } from './atn-map.js';
 
 /** Where bundled models live: beside the package root (repo dev + installed). */
 function modelsRoot(): string {
@@ -55,7 +57,12 @@ function usage(): never {
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
   compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
-  compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)`);
+  compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)
+  compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,
+                                             steps, and what compo can play (agent-only)
+  compo atn-run <file.atn> <action> <dir>    play an action's mapped steps onto a project
+                                             (adjustment layers + filters; unsupported steps
+                                             fail loudly and are listed)`);
   process.exit(1);
 }
 
@@ -72,6 +79,53 @@ const [cmd, ...rest] = process.argv.slice(2);
 
 try {
   switch (cmd) {
+    case 'atn': {
+      const file = rest[0] ?? usage();
+      const f = parseAtn(new Uint8Array(readFileSync(resolve(file))));
+      console.log(`set "${f.name}" — ${f.actions.length} action(s)`);
+      for (const s of summarize(f)) {
+        const playable = s.steps.filter((x) => x.playable).length;
+        console.log(`  action "${s.action}": ${s.steps.length} step(s), ${playable} playable`);
+        for (const st of s.steps) console.log(`    ${st.playable ? '✓' : '✗'} ${st.label}`);
+      }
+      if (f.warnings.length) console.log('warnings:', f.warnings.join('; '));
+      break;
+    }
+    case 'atn-run': {
+      const [file, actionName, dir] = rest;
+      if (!file || !actionName || !dir) usage();
+      const f = parseAtn(new Uint8Array(readFileSync(resolve(file))));
+      const plan = planAction(f, actionName);
+      if (!plan) {
+        console.error(`action "${actionName}" not found; actions: ${f.actions.map((a) => a.name).join(', ')}`);
+        process.exit(1);
+      }
+      const steps: Array<Record<string, unknown>> = [];
+      let i = 0;
+      for (const st of plan.steps) {
+        const params: Record<string, unknown> = { ...(st.params as Record<string, unknown>), name: `${st.params.name ?? actionName}-${++i}` };
+        steps.push({ op: st.op, ...params } as Record<string, unknown>);
+      }
+      if (!steps.length) {
+        console.log('nothing to play (all steps unsupported or switched off)');
+        if (plan.unsupported.length) {
+          console.log('unsupported steps:');
+          for (const u of plan.unsupported) console.log(`  ${u.action} / ${u.step} (${u.event}): ${u.reason}`);
+        }
+        break;
+      }
+      const opsPath = resolve(dir, '.atn-ops.json');
+      writeFileSync(opsPath, JSON.stringify(steps, null, 1));
+      // replay through the normal apply path (validated, atomic — applyOps
+      // takes the project dir and writes the manifest itself)
+      const report = await applyOps(resolve(dir), steps as Op[]);
+      console.log(`played ${steps.length} step(s) from "${actionName}" onto ${resolve(dir)} (${report.applied} applied)`);
+      if (plan.unsupported.length) {
+        console.log(`unsupported steps NOT played (${plan.unsupported.length}):`);
+        for (const u of plan.unsupported) console.log(`  ${u.step} (${u.event}): ${u.reason}`);
+      }
+      break;
+    }
     case 'new': {
       const dir = rest[0] ?? usage();
       const w = Number(rest.includes('--width') ? rest[rest.indexOf('--width') + 1] : 512);
