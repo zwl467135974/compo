@@ -1808,7 +1808,7 @@ is four closing fronts, not capability:
 
 | Gate | Current | Delivery line |
 |---|---|---|
-| **D1 real-file fidelity** | 2/6 strict + 卡牌数字 PHANTOM CONFIRMED (2026-11-04: PS re-save churns mean 191/82% px — ours vs PS's current truth 2.25); 消除星星 1.80 = vscg stale rasters (root-caused); 我超勇猛 residual REAL (re-save stable at 0.13) — renders natively since the unlinked-placement mask port (psd018 gap closed), 2.51 vs the stable oracle (was 2.58; the `union` beside fix + the `clipFold` clip fold took the text ring 19.65 → 6.3); 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
+| **D1 real-file fidelity** | 2/6 strict + 卡牌数字 PHANTOM CONFIRMED (2026-11-04: PS re-save churns mean 191/82% px — ours vs PS's current truth 2.25); 消除星星 1.80 = vscg stale rasters (root-caused); 我超勇猛 residual REAL (re-save stable at 0.13) — 2.51 vs the stable oracle (after union+clipFold; 2026-11-05 the PO pipeline landed but the wave field's phase anchor stayed open — the ledger keeps the no-PO 2.51, see that day's record); 弹窗 2.39/p98 2 | all ≤1.0 ∧ p98≤8, OR a PS re-save verdict proves the remaining pixels phantom, documented as such |
 | **D2 big-file sessions** | **CLOSED (rounds 36–37)**: 671MB/1035-layer popup — open-to-usable 9.0s, max stall 31ms, first reveal 0.1–0.3s, warm edits 13–32ms, memory default 6.2MB / editing 58MB+6MB memo (lazy asset cache + LRU); [pre-round-36 correction: the audit had round-26 numbers — see round 36] | open-to-usable ≤10s, no main-thread freeze (parse in worker + progress + cancel), first reveal ≤5s, memory ≤1GB |
 | **D3 robustness** | untested: NEF/DNG/MP4/PNG/SVG dropped into the editor | wrong types fail gracefully (clear message, no crash, no dirty state); whole directory opens without a crash |
 | **D4 agent reliability** | MCP/CLI surface exists; timeout idempotency / inspect surface not ported from the control-protocol spec; no regression suite | a fixed agent task set (open/edit/export/probe) runs green; never-run vs dispatched is distinguishable |
@@ -3790,3 +3790,49 @@ green. Corpus A/B with rebuilt binaries: the 258-file fail set is
 other machine's pulled commits; one effects file's mean improved 4.40 →
 4.34). format.md documents both keys (additive, PSD import only, no
 version bump — the glow `technique` precedent).
+
+## 2026-11-05 我超勇猛 pattern-overlay round — the pipeline lands, the field's phase anchor stays open — record
+
+The background class root-caused to the frame layer's **patternOverlay
+(imported as nothing)**, and the fix went all the way down the stack:
+
+- **PSB patterns live at the FILE level.** The Patt dispatch existed only
+  in the layer-level info walk; PSB writers put it in the file-level
+  section, which also had its own bug — this file OMITS the global-layer
+  mask, so the walk read the additional-info signature `8B64` as the mask
+  length and landed mid-file (the walk broke at byte 1.05 GiB). The
+  file-level walk now tries absent-mask first, then both length widths,
+  then a bounded signature scan.
+- **`take_patterns()` had zero callers** — the parser parked patterns in
+  a thread-local that nobody drained into `psd.patterns`; the PO attach
+  (new, on both fill-layer exits and the raster path) always saw an empty
+  table.
+- **Hidden parent chains now propagate** into children's `visible`
+  (variant groups leaked 4 texture layers + 5 frames).
+- **PO render semantics = psd-tools' measured form** (their composite
+  sits 0.13 from PS's own re-save): the tile bilinear-resizes to
+  int(dims × scale) with PIL-style edge CLAMPING (wrap-sampling left a
+  wrong-value line at every tile seam — p98=0 once clamped), then tiles
+  1:1 from the layer origin; the descriptor's phase/align play no part.
+  Both engines, pixel-identical; the pattern asset keeps the raw decode
+  orientation (no row flip — psd-tools' own panel matches).
+
+**Where it stopped:** with PO on, the render reads 3.62/3.65 vs the
+re-save oracle (worse than the no-PO 2.51 — a wrongly-phased wave field
+is louder than none). The overlay math is pinned (k-fit 0.218 ≈ the
+declared 0.2; the tiling field matches psd-tools' at p98=0); the residual
+is the **wave field's phase anchoring** — flip, ±3px, and the stored
+phase value are all experimentally excluded, and psd-tools ignores phase
+entirely (the boundary of public knowledge). Unlock: PS-authored probes
+sweeping pattern phase. **The ledger keeps 2.51 (no-PO) as the file's
+honest best**; not closed.
+
+Gates: typecheck/tests/parity/ops/deep green; the corpus TS-gate fail
+set byte-identical (221/258). Materials: 卡牌数字 + 我超勇猛 left the
+repo (history rewritten via filter-repo, force-pushed — other clones
+must re-clone); 消除星星-UI.psb (7 vols) + 游戏内-弹窗.psd (9 vols)
+staged under materials/d1-src with the rejoin protocol.
+
+Correction to the kit commit's claim: the referee **npz evidence files
+never entered the repo** (`.probe/` is gitignored wholesale) — only the
+capture script did; the npz regenerate on the machine that runs it.
