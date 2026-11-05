@@ -24,6 +24,7 @@
 import { writePsdUint8Array, type Psd, type Layer as AgLayer } from 'ag-psd';
 import type { Layer, TextSpec } from './types.js';
 import type { AssetMap } from './compose.js';
+import { throwIfCancelled } from './cancel.js';
 import type { Manifest } from './types.js';
 import { TreeRenderer, type ComposePlatform, type Surface } from './compose.js';
 
@@ -216,6 +217,7 @@ function buildTree(
 ): AgLayer[] {
   const byParent = new Map<string | null, Layer[]>();
   for (const layer of manifest.layers) {
+    throwIfCancelled();
     const key = layer.parentId ?? null;
     const list = byParent.get(key);
     if (list) list.push(layer);
@@ -225,6 +227,7 @@ function buildTree(
     const layers = byParent.get(parentId) ?? [];
     const out: AgLayer[] = [];
     for (const layer of layers) {
+      throwIfCancelled();
       const hidden = inheritedHidden || layer.visible === false;
       if (layer.isGroup === true) {
         out.push({

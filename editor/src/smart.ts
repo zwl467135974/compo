@@ -10,6 +10,7 @@
  */
 import { Selection as SelectionCtor, type Selection } from './selection.js';
 import { patchFill } from './patchfill.js';
+import { throwIfCancelled } from '../../src/cancel.js';
 
 export interface RgbaSource {
   data: Uint8ClampedArray;
@@ -23,6 +24,7 @@ function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Arr
   const span = r * 2 + 1;
   const pass = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
+    throwIfCancelled();
     const row = y * w;
     let sum = 0;
     for (let x = -r; x <= r; x++) sum += src[row + Math.min(w - 1, Math.max(0, x))];
@@ -34,6 +36,7 @@ function boxMean(src: Float32Array, w: number, h: number, r: number): Float32Arr
   }
   const out = new Float32Array(w * h);
   for (let x = 0; x < w; x++) {
+    throwIfCancelled();
     let sum = 0;
     for (let y = -r; y <= r; y++) sum += pass[Math.min(h - 1, Math.max(0, y)) * w + x];
     for (let y = 0; y < h; y++) {
@@ -62,6 +65,7 @@ export function guidedRefine(
   const n = w * h;
   const guide = new Float32Array(n);
   const g = new Float32Array(n);
+  throwIfCancelled();
   for (let i = 0; i < n; i++) {
     const j = i * 4;
     guide[i] = (0.2126 * d[j] + 0.7152 * d[j + 1] + 0.0722 * d[j + 2]) / 255;

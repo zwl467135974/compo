@@ -3025,3 +3025,37 @@ owner 原话（实义）：*"PS 的标准也不一定完全对；我们要做的
 
 取代 R7"神谕 52→0"的优先级，但不改其记录：R7 已落的修复全部保留，其
 开放尾部归档。
+
+
+## 2026-11-05 批次 2a — 取消预算（≤44 ms）
+
+agent 面可以停下自己的长任务了。对在途请求发
+`notifications/cancelled`，内核在下一个扫描行检查点停住——实测 26 ms
+（Rust）/ 63 ms（TS，cancel→账本），预算 44 ms；被取消的变更调用
+什么都没应用（账本记录 "cancelled by the caller (nothing applied)"）。
+
+- **检查点位**（TS `src/cancel.ts` ↔ Rust `cancel_checkpoint()`，同点
+  同序）：模糊族按行、动感模糊按步/行、denoise-nlm 按位移按行（积分图
+  一起）、3×3 中值、effects 走查按行（距离变换、chamfer 扫、盒式趟、
+  大逐像素走查）、compose/deepcompose 按层、PSD 导入按子层 / 导出按
+  层、资产预载按文件、ML 引导滤波按行、ONNX 在阶段边界（session.run
+  本身不透明）。
+- **TS MCP**：compo_render 移入 worker 线程（src/render-worker-entry.mjs，
+  单 tsImport 图保证 src/cancel.ts 单例）。事件循环保持空闲——取消被
+  及时观察到，渲染期间其他工具调用照常应答。worker 的 SharedArrayBuffer
+  标志经 Atomics 到达内核（实测亚毫秒）。SDK 对已取消的请求不发回复
+  （协议行为），因此 compo_status 带上 summary（截断）——调用为什么
+  失败和有没有跑同样重要。CLI：Ctrl+C 置标志，第二次 Ctrl+C 强退
+  （同步内核会阻塞信号投递）。
+- **Rust MCP**：serve() 增加读取线程，在**读线程上**匹配在途 id 的
+  notifications/cancelled（执行器忙在工具调用里）并翻转检查点轮询的
+  AtomicBool；检查点在 serve 下 panic（payload "compo-cancelled"，捕获
+  → 回复 + 账本记录；panic hook 静音）。CLI 子命令接入 ctrlc crate
+  （下一个检查点退出码 130，绝不写一半）。
+- **顺手修掉**：Rust 账本 iso() 的 Hinnant 年份调整写反（11–2 月日期
+  全部多打一年）。
+- 门：npm test 140+ 全绿、parity 0-delta、语料 221/258 不变；新增
+  scripts/mcp-cancel-smoke.mjs（ts + rust）为 `npm run cancel-smoke`。
+- 刻意推迟：photocraft 完整 job 模型（`wait: false` → `{job, pending}`
+  + jobs.list/jobs.cancel）——等有 UI 需要进度再做 Phase B；上面这条
+  取消预算是硬骨头，已经啃完。

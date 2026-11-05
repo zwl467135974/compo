@@ -11,6 +11,7 @@ fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     let span = (r * 2 + 1) as f32;
     let mut pass = vec![0.0f32; w * h];
     for y in 0..h {
+        crate::cancel_checkpoint();
         let row = y * w;
         let mut sum = 0.0f64;
         for x in -(r as i64)..=(r as i64) {
@@ -26,6 +27,7 @@ fn box_mean(src: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
     }
     let mut out = vec![0.0f32; w * h];
     for x in 0..w {
+        crate::cancel_checkpoint();
         let mut sum = 0.0f64;
         for y in -(r as i64)..=(r as i64) {
             sum += pass[(y.max(0) as usize).min(h - 1) * w + x] as f64;

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 #[derive(Deserialize)]
 pub struct Manifest {
@@ -124,6 +125,33 @@ struct Rgba {
 pub fn fail(msg: &str) -> ! {
     eprintln!("compo-rs: {msg}");
     std::process::exit(1);
+}
+
+// ── cooperative cancellation (the ≤44 ms budget) ───────────────────────────
+// Kernels call cancel_checkpoint() at scanline/block granularity — one 24 MP
+// row costs tens of µs, so the overshoot stays far inside the budget. CLI
+// runs exit 130; the MCP serve installs panic mode, where the checkpoint
+// panics with a recognizable payload that serve's catch_unwind turns into a
+// "cancelled" reply. TS mirror: src/cancel.ts — same call sites, same order.
+pub static CANCELLED: AtomicBool = AtomicBool::new(false);
+static CANCEL_PANIC_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_cancelled(v: bool) {
+    CANCELLED.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn set_cancel_panic_mode(v: bool) {
+    CANCEL_PANIC_MODE.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn cancel_checkpoint() {
+    if CANCELLED.load(std::sync::atomic::Ordering::Relaxed) {
+        if CANCEL_PANIC_MODE.load(std::sync::atomic::Ordering::Relaxed) {
+            panic!("compo-cancelled");
+        }
+        eprintln!("compo-rs: cancelled");
+        std::process::exit(130);
+    }
 }
 
 /// Layer pixels by content sniff (decoders don't care about file names —
@@ -259,6 +287,12 @@ use apply::apply_command;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json>"));
+    // Ctrl+C stops the long walks at the next scanline checkpoint (exit 130)
+    // instead of mid-write; serve installs its own cancellation via
+    // notifications/cancelled, so the handler must not swallow it there
+    if cmd != "mcp" {
+        ctrlc::set_handler(|| crate::set_cancelled(true)).unwrap_or_else(|e| fail(&format!("ctrlc: {e}")));
+    }
     if cmd == "apply" {
         apply_command(
             &PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir"))),

@@ -9,6 +9,7 @@
  *   out = src + (adjusted - src) * strength
  */
 import type { Adjustment } from './types.js';
+import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApply8 } from './crt-shadows.js';
@@ -381,6 +382,7 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
   for (let pass = 0; pass < passes; pass++) {
     // horizontal: data -> tmp
     for (let y = 0; y < H; y++) {
+      throwIfCancelled();
       const row = y * W;
       let sr = 0, sg = 0, sb = 0, sa = 0;
       for (let x = -rr; x <= rr; x++) {
@@ -400,6 +402,7 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
     }
     // vertical: tmp -> data
     for (let x = 0; x < W; x++) {
+      throwIfCancelled();
       let sr = 0, sg = 0, sb = 0, sa = 0;
       for (let y = -rr; y <= rr; y++) {
         const i = (clamp(y, 0, H - 1) * W + x) * 4;
@@ -438,6 +441,7 @@ const NLM_PATCH = 2; // 5×5 patch
 function nlmIntegral(plane: Float64Array, W: number, H: number, ii: Float64Array): void {
   // ii is (H+1)×(W+1); row 0 and col 0 stay zero
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     const o = y * W, io = (y + 1) * (W + 1), ip = y * (W + 1);
     let rowSum = 0;
     for (let x = 0; x < W; x++) {
@@ -473,6 +477,7 @@ function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64
     for (let sx = -NLM_SEARCH; sx <= NLM_SEARCH; sx++) {
       // squared diff plane against the shifted sample (borders clamp)
       for (let y = 0; y < H; y++) {
+        throwIfCancelled();
         const ty = clamp(y + sy, 0, H - 1) * W;
         for (let x = 0; x < W; x++) {
           const q = ty + clamp(x + sx, 0, W - 1);
@@ -488,6 +493,7 @@ function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64
       }
       nlmIntegral(dP, W, H, ii);
       for (let y = 0; y < H; y++) {
+        throwIfCancelled();
         for (let x = 0; x < W; x++) {
           w[y * W + x] = Math.exp(-nlmBoxSum(ii, W, H, x, y) / hSq);
         }
@@ -498,6 +504,7 @@ function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64
         nlmIntegral(wv, W, H, iv[c]);
       }
       for (let y = 0; y < H; y++) {
+        throwIfCancelled();
         for (let x = 0; x < W; x++) {
           const p = y * W + x;
           accW[p] += nlmBoxSum(ii, W, H, x, y);
@@ -522,6 +529,7 @@ function nlmDenoise(
   const n = W * H;
   const yP = new Float64Array(n), cbP = new Float64Array(n), crP = new Float64Array(n);
   for (let p = 0; p < n; p++) {
+    if ((p & 8191) === 0) throwIfCancelled();
     const i = p * 4;
     // integer planes: y = 299r+587g+114b (Rec.601 ×1000), cb = 1000b−y,
     // cr = 1000r−y — reconstruction inverts the same three coefficients
@@ -538,6 +546,7 @@ function nlmDenoise(
     cbO = co[0]; crO = co[1];
   }
   for (let p = 0; p < n; p++) {
+    if ((p & 8191) === 0) throwIfCancelled();
     const i = p * 4;
     const y = yO[p], cb = cbO[p], cr = crO[p];
     const r = clamp((y + cr) / 1000, 0, 255);
@@ -904,6 +913,7 @@ function applyKernel(
         const ox = Math.round(dx * t);
         const oy = Math.round(dy * t);
         for (let y = 0; y < H; y++) {
+          throwIfCancelled();
           const sy = clamp(y + oy, 0, H - 1);
           for (let x = 0; x < W; x++) {
             const sx = clamp(x + ox, 0, W - 1);
@@ -1484,6 +1494,7 @@ function applyKernel(
     const med = new Uint8ClampedArray(data.length);
     const win = new Uint8Array(9);
     for (let y = 0; y < H; y++) {
+      throwIfCancelled();
       for (let x = 0; x < W; x++) {
         const i = (y * W + x) * 4;
         for (let ch = 0; ch < 3; ch++) {

@@ -52,7 +52,7 @@ fn iso(ms: u64) -> String {
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let mth = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if mth <= 10 { y } else { y + 1 };
+    let y = if mth <= 2 { y + 1 } else { y };
     format!("{y:04}-{mth:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
 }
 
@@ -308,14 +308,16 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
         }),
         "compo_status" => {
             let op_id = args.get("opId").and_then(|v| v.as_str());
+            // the summary rides along (truncated) — why a call failed matters
+            // as much as whether it ran, e.g. "cancelled by the caller"
             match op_id {
                 Some(id) => match ledger.get(id) {
-                    Some((_, tool, state, _, at)) => text(json!({ "found": true, "opId": id, "tool": tool, "state": state, "at": iso(*at) }).to_string()),
+                    Some((_, tool, state, summary, at)) => text(json!({ "found": true, "opId": id, "tool": tool, "state": state, "at": iso(*at), "summary": summary.chars().take(160).collect::<String>() }).to_string()),
                     None => text(json!({ "found": false, "opId": id }).to_string()),
                 },
                 None => {
-                    let ops: Vec<Value> = ledger.ops.iter().rev().map(|(id, tool, state, _, at)|
-                        json!({ "opId": id, "tool": tool, "state": state, "at": iso(*at) })).collect();
+                    let ops: Vec<Value> = ledger.ops.iter().rev().map(|(id, tool, state, summary, at)|
+                        json!({ "opId": id, "tool": tool, "state": state, "at": iso(*at), "summary": summary.chars().take(160).collect::<String>() })).collect();
                     text(json!({ "count": ledger.ops.len(), "ops": ops }).to_string())
                 }
             }
@@ -324,13 +326,45 @@ fn call_tool(ledger: &mut Ledger, name: &str, args: &Value) -> Value {
     }
 }
 
-/// The MCP stdio loop: newline-delimited JSON-RPC.
+/// The MCP stdio loop: newline-delimited JSON-RPC. A reader thread keeps
+/// draining stdin while a tool runs — `notifications/cancelled` for the
+/// in-flight request is matched and turned into the cancel flag ON THAT
+/// THREAD (the executor is busy inside the tool call), and the kernels stop
+/// at their next scanline checkpoint (≤44 ms budget).
 pub fn serve() {
     let mut ledger = Ledger::new();
-    let stdin = std::io::stdin();
+    crate::set_cancel_panic_mode(true);
+    // the cancelled-checkpoint panic is control flow — the reply carries the
+    // message, the default stderr print would only pollute the logs
+    std::panic::set_hook(Box::new(|_| {}));
+    // the id of the request whose tool call is executing right now
+    let current: std::sync::Arc<std::sync::Mutex<Option<Value>>> = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    {
+        let current = std::sync::Arc::clone(&current);
+        std::thread::spawn(move || {
+            let stdin = std::io::stdin();
+            for line in stdin.lock().lines() {
+                let Ok(line) = line else { break };
+                // consume cancellations right here — the executor cannot
+                if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                    if v.get("method").and_then(|m| m.as_str()) == Some("notifications/cancelled") {
+                        let rid = v.pointer("/params/requestId").cloned();
+                        let cur = current.lock().unwrap_or_else(|e| e.into_inner());
+                        if *cur == rid {
+                            crate::set_cancelled(true);
+                        }
+                        continue;
+                    }
+                }
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
     let mut out = std::io::stdout();
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else { break };
+    for line in rx {
         if line.trim().is_empty() {
             continue;
         }
@@ -346,17 +380,44 @@ pub fn serve() {
                     "serverInfo": { "name": "compo", "version": "0.1.0" },
                 },
             }),
-            "notifications/initialized" | "notifications/cancelled" => continue,
+            "notifications/initialized" => continue,
+            // cancellations are consumed on the reader thread — anything that
+            // still arrives here belongs to a finished request: drop it
+            "notifications/cancelled" => continue,
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
             "tools/list" => json!({ "jsonrpc": "2.0", "id": id, "result": tools_list() }),
             "tools/call" => {
                 let params = v.get("params").cloned().unwrap_or(json!({}));
-                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call_tool(&mut ledger, name, &args)));
+                {
+                    let mut cur = current.lock().unwrap_or_else(|e| e.into_inner());
+                    *cur = id.clone();
+                }
+                crate::set_cancelled(false);
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call_tool(&mut ledger, &name, &args)));
+                {
+                    let mut cur = current.lock().unwrap_or_else(|e| e.into_inner());
+                    *cur = None;
+                }
+                crate::set_cancelled(false);
                 match result {
                     Ok(r) => json!({ "jsonrpc": "2.0", "id": id, "result": r }),
-                    Err(_) => json!({ "jsonrpc": "2.0", "id": id, "result": fail_tool(format!("FAILED: tool {name} panicked")) }),
+                    Err(e) => {
+                        let cancelled = e.downcast_ref::<&str>().is_some_and(|s| s.contains("compo-cancelled"))
+                            || e.downcast_ref::<String>().is_some_and(|s| s.contains("compo-cancelled"));
+                        if cancelled {
+                            // the unwind skipped run_ledgered's record — the
+                            // contract (a cancelled mutating call applied
+                            // nothing) still belongs in the ledger
+                            if let Some(op_id) = args.get("opId").and_then(|v| v.as_str()) {
+                                ledger.record(op_id, &name, "failed", "FAILED: cancelled by the caller (nothing applied)");
+                            }
+                            json!({ "jsonrpc": "2.0", "id": id, "result": fail_tool("FAILED: cancelled by the caller (nothing applied)".to_string()) })
+                        } else {
+                            json!({ "jsonrpc": "2.0", "id": id, "result": fail_tool(format!("FAILED: tool {name} panicked")) })
+                        }
+                    }
                 }
             }
             other => json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("method not found: {other}") } }),

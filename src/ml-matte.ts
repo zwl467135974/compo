@@ -10,6 +10,7 @@
  * surfaces produce identical mattes for the same model).
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { throwIfCancelled } from './cancel.js';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as ort from 'onnxruntime-node';
 import { mlPreprocess, mlPostprocess, ML_MODELS, ML_MODEL_ORDER, type MlModelId } from './ml-matte-core.js';
@@ -64,7 +65,8 @@ export async function mlSubjectMatte(pngBytes: Uint8Array, modelRoot: string, re
   // "input.1", birefnet "input_image") — always introspect
   const feeds: Record<string, ort.Tensor> = {};
   feeds[session.inputNames[0]] = new ort.Tensor('float32', chw, [1, 3, spec.input, spec.input]);
-  const out = await session.run(feeds);
+  throwIfCancelled();
+  const out = await session.run(feeds); // opaque ONNX — the budget applies between stages
   const raw = out[session.outputNames[0]].data as Float32Array; // d0: final sigmoid
   const refined = mlPostprocess(raw, { data: rgba, width: W, height: H }, spec);
 

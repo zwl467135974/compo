@@ -828,6 +828,7 @@ fn box_blur3(data: &mut [u8], w: usize, h: usize, r: f64) {
     let win = (2 * rr + 1) as f32;
     for _pass in 0..passes {
         for y in 0..h {
+            crate::cancel_checkpoint();
             let row = y * w;
             let (mut sr, mut sg, mut sb, mut sa) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for x in -rr..=rr {
@@ -852,6 +853,7 @@ fn box_blur3(data: &mut [u8], w: usize, h: usize, r: f64) {
             }
         }
         for x in 0..w {
+            crate::cancel_checkpoint();
             let (mut sr, mut sg, mut sb, mut sa) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for y in -rr..=rr {
                 let i = (y.clamp(0, h as i64 - 1) as usize * w + x) * 4;
@@ -897,6 +899,7 @@ const NLM_PATCH: usize = 2; // 5×5 patch
 
 fn nlm_integral(plane: &[f64], w: usize, h: usize, ii: &mut [f64]) {
     for y in 0..h {
+        crate::cancel_checkpoint();
         let o = y * w;
         let io = (y + 1) * (w + 1);
         let ip = y * (w + 1);
@@ -935,6 +938,7 @@ fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
         for sx in -NLM_SEARCH..=NLM_SEARCH {
             // squared diff plane against the shifted sample (borders clamp)
             for y in 0..h {
+                crate::cancel_checkpoint();
                 let ty = ((y as i64 + sy).clamp(0, h as i64 - 1)) as usize * w;
                 for x in 0..w {
                     let q = ty + ((x as i64 + sx).clamp(0, w as i64 - 1)) as usize;
@@ -950,6 +954,7 @@ fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
             }
             nlm_integral(&dp, w, h, &mut ii);
             for y in 0..h {
+                crate::cancel_checkpoint();
                 for x in 0..w {
                     wt[y * w + x] = (-(nlm_box_sum(&ii, w, h, x, y) / h_sq)).exp();
                 }
@@ -962,6 +967,7 @@ fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
                 nlm_integral(&wv, w, h, &mut iv[c]);
             }
             for y in 0..h {
+                crate::cancel_checkpoint();
                 for x in 0..w {
                     let p = y * w + x;
                     acc_w[p] += nlm_box_sum(&ii, w, h, x, y);
@@ -1120,6 +1126,7 @@ fn apply_kernel(
                     let ox = (dx * t).round() as i64;
                     let oy = (dy * t).round() as i64;
                     for y in 0..h as i64 {
+                        crate::cancel_checkpoint();
                         let sy = (y + oy).clamp(0, h as i64 - 1) as usize;
                         for x in 0..w as i64 {
                             let sx = (x + ox).clamp(0, w as i64 - 1) as usize;
@@ -1834,6 +1841,7 @@ fn apply_kernel_rest(
             let mut med = vec![0u8; data.len()];
             let mut win = [0u8; 9];
             for y in 0..h {
+                crate::cancel_checkpoint();
                 for x in 0..w {
                     let i = (y * w + x) * 4;
                     for ch in 0..3 {

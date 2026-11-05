@@ -15,6 +15,7 @@
  */
 import { applyAdjustment } from './adjustments.js';
 import { applyEffectsSplit } from './effects.js';
+import { throwIfCancelled } from './cancel.js';
 import type { BlendMode, Layer, Manifest } from './types.js';
 
 /* Structural Canvas2D dialect both targets satisfy. The `any`s mark where
@@ -503,6 +504,7 @@ function renderSubtree(
 ): void {
   if (depth > 64) return;
   for (const layer of fx.manifest.layers) {
+    throwIfCancelled();
     if (layer.visible === false) continue;
     if ((layer.parentId ?? null) !== parentId) continue;
     if (layer.isGroup === true) {

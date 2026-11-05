@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
+import { CancelledError, setCancelCheck } from './cancel.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
 import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif, renderProjectJpg } from './render.js';
 import { probeProject } from './probe.js';
@@ -69,6 +70,9 @@ function usage(): never {
 function fail(e: unknown): never {
   if (e instanceof CompoValidationError) {
     console.error(e.message);
+  } else if (e instanceof CancelledError) {
+    console.error('cancelled');
+    process.exit(130);
   } else {
     console.error(e instanceof Error ? e.message : String(e));
   }
@@ -76,6 +80,19 @@ function fail(e: unknown): never {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
+
+// Ctrl+C stops the long walks at the next scanline check; a sync kernel
+// blocks signal delivery, so the SECOND Ctrl+C force-exits (the Rust CLI's
+// ctrlc runs on its own thread and never needs this)
+let interrupts = 0;
+process.on('SIGINT', () => {
+  interrupts += 1;
+  setCancelCheck(() => true);
+  if (interrupts >= 2) {
+    console.error('interrupted');
+    process.exit(130);
+  }
+});
 
 try {
   switch (cmd) {

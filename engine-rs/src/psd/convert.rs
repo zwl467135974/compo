@@ -478,6 +478,7 @@ pub fn convert(psd: &Psd) -> Converted {
 fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx, parent_hidden: bool) {
     // psd.ts keeps ag-psd's bottom-first order verbatim
     for child in children {
+        crate::cancel_checkpoint();
         let id = ctx.next_id();
         if child.children.is_some() && child.divider_type != 3 {
             let mut layer = Map::new();

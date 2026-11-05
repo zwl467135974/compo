@@ -19,6 +19,7 @@
  */
 import type { Layer, Manifest } from './types.js';
 import { applyAdjustment } from './adjustments.js';
+import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApplyFloat } from './crt-shadows.js';
@@ -497,6 +498,7 @@ function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Arra
 function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | null, inheritedOpacity: number, depth = 0): void {
   if (depth > 64) return;
   for (const layer of ctx.manifest.layers) {
+    throwIfCancelled();
     if (layer.visible === false) continue;
     if ((layer.parentId ?? null) !== parentId) continue;
     if (layer.isGroup === true) {

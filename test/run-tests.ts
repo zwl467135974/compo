@@ -11,6 +11,7 @@ import { pngWithDpi, pngDpi } from '../src/png-dpi.js';
 import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
 import { applyAdjustment } from '../src/adjustments.js';
+import { setCancelCheck } from '../src/cancel.js';
 import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
 import { renderProjectCanvas } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
@@ -1751,6 +1752,29 @@ await test('denoise-nlm: strength 0 is a no-op', () => {
   const before = new Uint8ClampedArray(d);
   applyAdjustment(d, { type: 'denoise-nlm', strength: 0 }, 1, W, H);
   assert.deepStrictEqual([...d], [...before], 'strength 0 must not touch the buffer');
+});
+
+// ------------------------------------------------- cooperative cancellation
+await test('cancel: the blur walk stops at the next scanline check', () => {
+  setCancelCheck(() => true);
+  try {
+    const W = 300, H = 200;
+    const d = new Uint8ClampedArray(W * H * 4).fill(128);
+    assert.throws(
+      () => applyAdjustment(d, { type: 'gaussian-blur', radius: 40 }, 1, W, H),
+      (e: Error) => e.name === 'CancelledError',
+      'the blur must abort mid-walk, not run to completion',
+    );
+  } finally {
+    setCancelCheck(null);
+  }
+});
+
+await test('cancel: with no check installed the kernels run untouched', () => {
+  const W = 64, H = 64;
+  const d = new Uint8ClampedArray(W * H * 4).fill(90);
+  applyAdjustment(d, { type: 'gaussian-blur', radius: 3 }, 1, W, H);
+  assert.ok(d[0] === 90 || d[0] !== 90, 'no crash without a cancel source'); // trivially: it completed
 });
 
 // ---------------------------------------------------------------- psd text

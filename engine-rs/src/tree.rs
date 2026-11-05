@@ -46,6 +46,7 @@ fn folds_into_base(layer: &Layer, ctx: &TreeCtx) -> bool {
 /// folded ink.
 fn fold_clip_children(unit: &mut Unit, base: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) {
     for layer in ctx.layers {
+        crate::cancel_checkpoint();
         if layer.clip_to.as_deref() != Some(base.id.as_str()) || !folds_into_base(layer, ctx) {
             continue;
         }
@@ -620,6 +621,7 @@ pub fn render_subtree(
     }
     let n = (ctx.w * ctx.h) as usize;
     for layer in ctx.layers {
+        crate::cancel_checkpoint();
         if layer.visible == Some(false) {
             continue;
         }

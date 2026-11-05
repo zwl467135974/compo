@@ -13,6 +13,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.17"
 flate2 = "1"
+# Ctrl+C → the kernels' cancel_checkpoint (exit 130, never mid-write)
+ctrlc = "3"
 # jpg render output (the encoder half; the decoder is the ported libjpeg path)
 jpeg-encoder = "0.6"
 # R4.2: gzip inflate for the embedded camera-raw tables (same crate png rides)

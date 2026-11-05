@@ -13,6 +13,7 @@ import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { compose, TreeRenderer, type AssetMap } from './compose.js';
+import { throwIfCancelled } from './cancel.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
 import { readExr, writeExr } from './exr.js';
@@ -60,6 +61,7 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
   const assets: AssetMap = new Map();
   const deepAssets = new Map<string, DeepAsset>();
   for (const file of wanted) {
+    throwIfCancelled();
     const bytes = readFileSync(resolve(project.root, file));
     const info = pngInfo(new Uint8Array(bytes));
     if (info && info.bitDepth === 16) {

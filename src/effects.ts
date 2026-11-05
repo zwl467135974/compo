@@ -6,6 +6,7 @@
  * approximations. Deterministic and identical across Node and browser — same
  * contract as the compositor core.
  */
+import { throwIfCancelled } from './cancel.js';
 import type { BlendMode, LayerEffects } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
@@ -49,12 +50,14 @@ function tentBlur(plane: Float32Array, W: number, H: number, w: number, pad = 0)
   };
   const tmp = new Float64Array(W * H);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     const row = new Float64Array(W);
     for (let x = 0; x < W; x++) row[x] = plane[y * W + x];
     tmp.set(tentLine(row), y * W);
   }
   const col = new Float64Array(H);
   for (let x = 0; x < W; x++) {
+    throwIfCancelled();
     for (let y = 0; y < H; y++) col[y] = tmp[y * W + x];
     const t = tentLine(col);
     for (let y = 0; y < H; y++) plane[y * W + x] = t[y];
@@ -104,6 +107,7 @@ function edtNearest(seeds: Uint8Array, W: number, H: number): { d: Float32Array;
     }
   };
   for (let x = 0; x < W; x++) {
+    throwIfCancelled();
     for (let y = 0; y < H; y++) f[y] = seeds[y * W + x] ? 0 : INF;
     dt1(H);
     for (let y = 0; y < H; y++) {
@@ -114,6 +118,7 @@ function edtNearest(seeds: Uint8Array, W: number, H: number): { d: Float32Array;
   const d = new Float32Array(n);
   const near = new Uint32Array(n);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     for (let x = 0; x < W; x++) f[x] = gc[x * H + y];
     dt1(W);
     for (let x = 0; x < W; x++) {
@@ -169,8 +174,14 @@ function chamferFrom(start: Float32Array, W: number, H: number): Float32Array {
     }
     d[i] = best;
   };
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) relax(x, y, 1);
-  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) relax(x, y, -1);
+  for (let y = 0; y < H; y++) {
+    throwIfCancelled();
+    for (let x = 0; x < W; x++) relax(x, y, 1);
+  }
+  for (let y = H - 1; y >= 0; y--) {
+    throwIfCancelled();
+    for (let x = W - 1; x >= 0; x--) relax(x, y, -1);
+  }
   return d;
 }
 
@@ -255,6 +266,7 @@ function sharpEdges(a: Float32Array, W: number, H: number): Array<SharpEdge | un
   };
   const slot: Array<SharpEdge | undefined> = new Array(W * H);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     for (let x = 0; x < W; x++) {
       if (!solid(x, y)) continue;
       let allSolid = true;
@@ -395,6 +407,7 @@ function bevelDistInside(a: Float32Array, W: number, H: number, sharp: Array<Sha
   const hasSharp = sharp.some(Boolean);
   const out = new Float32Array(a.length);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (empty[i]) {
@@ -443,6 +456,7 @@ function bevelDistOutside(a: Float32Array, W: number, H: number, sharp: Array<Sh
   const { d, near } = edtNearest(inside, W, H);
   const out = new Float32Array(a.length);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const sh = sharp[i];
@@ -622,6 +636,7 @@ function blurPlane(plane: Float32Array, W: number, H: number, r: number): void {
   const tmp = new Float32Array(plane.length);
   for (let pass = 0; pass < 3; pass++) {
     for (let y = 0; y < H; y++) {
+      throwIfCancelled();
       const row = y * W;
       let sum = 0;
       for (let x = -rr; x <= rr; x++) sum += plane[row + clamp(x, 0, W - 1)];
@@ -631,6 +646,7 @@ function blurPlane(plane: Float32Array, W: number, H: number, r: number): void {
       }
     }
     for (let x = 0; x < W; x++) {
+      throwIfCancelled();
       let sum = 0;
       for (let y = -rr; y <= rr; y++) sum += tmp[clamp(y, 0, H - 1) * W + x];
       for (let y = 0; y < H; y++) {
@@ -657,6 +673,7 @@ function offsetPlane(plane: Float32Array, W: number, H: number, dx: number, dy: 
   // content moves BY (dx, dy): out[x] samples the source at x-dx
   const out = new Float32Array(plane.length);
   for (let y = 0; y < H; y++) {
+    throwIfCancelled();
     const sy = clamp(y + dy, 0, H - 1);
     for (let x = 0; x < W; x++) {
       out[y * W + x] = plane[sy * W + clamp(x - dx, 0, W - 1)];
@@ -675,6 +692,7 @@ function dilateSilhouette(sil: Float32Array, W: number, H: number, px: number): 
   const pass = (src: Uint8Array, w: number, h: number): Uint8Array => {
     const dst = new Uint8Array(src.length);
     for (let y = 0; y < h; y++) {
+      throwIfCancelled();
       const row = y * w;
       let count = 0;
       for (let x = 0; x < w + r; x++) {
@@ -1013,6 +1031,7 @@ export function applyEffectsSplit(
     const fade = e.stops.some((st) => st.a !== undefined && st.a < 1);
     const plane = fade ? new Float32Array(sil.length) : sil;
     for (let y = 0; y < H; y++) {
+      throwIfCancelled();
       for (let x = 0; x < W; x++) {
         const p = y * W + x;
         const t = extent > 0 ? clamp(((x - cx) * ux + (y - cy) * uy) / extent + 0.5, 0, 1) : 0;
@@ -1070,6 +1089,7 @@ export function applyEffectsSplit(
     }
     const colors = new Uint8Array(sil.length * 3);
     for (let y = 0; y < H; y++) {
+      throwIfCancelled();
       const ty = ((y % th) + th) % th;
       for (let x = 0; x < W; x++) {
         const tx = ((x % tw) + tw) % tw;
@@ -1251,6 +1271,7 @@ export function applyEffectsSplit(
       const eHi = Math.max(1e-3, 1 - se);
       const eSh = Math.max(1e-3, se);
       for (let y = 0; y < H; y++) {
+        throwIfCancelled();
         for (let x = 0; x < W; x++) {
           const i = y * W + x;
           const gx = (hAt(x + 1, y) - hAt(x - 1, y)) * 0.5 * depth;

@@ -1,7 +1,7 @@
 {
   "name": "compo",
   "version": "0.4.3",
-  "description": "Compo — agent-native image editor. Headless compositing engine; the project file is the API.",
+  "description": "Compo \u2014 agent-native image editor. Headless compositing engine; the project file is the API.",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -20,7 +20,8 @@
     "manual:coverage": "node scripts/manual.mjs coverage",
     "manual:stubs": "node scripts/manual.mjs stubs",
     "manual:verify": "node scripts/manual-verify.mjs",
-    "manual:ui": "node scripts/manual.mjs ui"
+    "manual:ui": "node scripts/manual.mjs ui",
+    "cancel-smoke": "node scripts/mcp-cancel-smoke.mjs ts && node scripts/mcp-cancel-smoke.mjs rust"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.18.0",

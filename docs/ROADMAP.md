@@ -3883,3 +3883,44 @@ What this settles, operationally:
 
 Supersedes the R7 framing ("oracle chase 52→0") in priority, not in
 record: R7's landed fixes stand, its open tail is archived.
+
+
+## 2026-11-05 batch 2a — the cancel budget (≤44 ms)
+
+The agent surface can now stop its own long jobs. `notifications/cancelled`
+against the in-flight request stops the kernels at the next scanline
+checkpoint — measured 26 ms (Rust) / 63 ms (TS, cancel→ledger) against the
+44 ms budget, and a cancelled mutating call applies nothing (the ledger
+records "cancelled by the caller (nothing applied)").
+
+- **Checkpoint sites** (TS `src/cancel.ts` ↔ Rust `cancel_checkpoint()`,
+  same call sites, same order): the blur family per row, motion blur per
+  step/row, denoise-nlm per row per shift (integral images included), the
+  3×3 median, the effects walk per row (distance transforms, chamfer
+  sweeps, box passes, the big per-pixel walks), the compose/deepcompose
+  walks per layer, PSD import per child / export per layer, asset preload
+  per file, the ML guided filter per row, and ONNX at the stage boundaries
+  (a session.run itself is opaque).
+- **TS MCP**: compo_render moved into a worker thread
+  (src/render-worker-entry.mjs, one tsImport graph so src/cancel.ts stays a
+  singleton). The event loop stays free — cancelled requests are observed,
+  other tool calls answer during a render. The worker's SharedArrayBuffer
+  flag reaches the kernels through Atomics (verified sub-millisecond).
+  The SDK suppresses the reply for a cancelled request (protocol
+  behavior), so compo_status now carries the summary (truncated) — why a
+  call failed matters as much as whether it ran. CLI: Ctrl+C sets the flag,
+  a second Ctrl+C force-exits (a sync kernel blocks signal delivery).
+- **Rust MCP**: serve() gained a reader thread that matches
+  notifications/cancelled for the in-flight id on its own thread (the
+  executor is busy inside the tool call) and flips the AtomicBool the
+  checkpoints poll; the checkpoint panics in serve (payload
+  "compo-cancelled", caught → reply + ledger record; the panic hook is
+  silenced). CLI runs get the ctrlc crate (exit 130 at the next
+  checkpoint, never mid-write).
+- **Fixed en route**: the Rust ledger's iso() had Hinnant's year adjustment
+  inverted (any Nov–Feb date printed +1 year).
+- Gates: npm test 140+ green, parity 0-delta, corpus 221/258 unchanged;
+  scripts/mcp-cancel-smoke.mjs (ts + rust) added as `npm run cancel-smoke`.
+- Deferred deliberately: the full photocraft job model (`wait: false` →
+  `{job, pending}` + jobs.list/jobs.cancel) — Phase B once a UI needs
+  progress; the cancel budget above is the hard part and it is done.

@@ -5,6 +5,7 @@
  * that did not map 1:1 — the report is part of the contract.
  */
 import { readPsd, type Psd, type Layer as PsdLayer, type BlendMode, type AdjustmentLayer as PsdAdjustment } from 'ag-psd';
+import { throwIfCancelled } from './cancel.js';
 // deep import is deliberate: the allowlist lives on the reader module and the
 // root package re-exports only a subset of it. No "exports" map on ag-psd, so
 // Node and vite both resolve this to the SAME module instance the root uses.
@@ -947,6 +948,7 @@ export async function convertPsd(
     // multi-layer stack (top layer sank under the background); the oracle
     // corpus caught it (adjustments/smart-filters/text all failed at once).
     for (const child of children) {
+      throwIfCancelled();
       if (++yieldCounter % 50 === 0) await new Promise(r => setTimeout(r, 0));
       const id = `psd${String(counter++).padStart(3, '0')}`;
       if (child.children !== undefined) {

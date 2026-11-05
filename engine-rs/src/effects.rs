@@ -67,6 +67,7 @@ fn tent_blur(plane: &mut F32Plane, w: usize, h: usize, width: f64, pad: f64) {
     let mut row = vec![0.0f64; w];
     let mut out_row = vec![0.0f64; w];
     for y in 0..h {
+        crate::cancel_checkpoint();
         for (x, rv) in row.iter_mut().enumerate() {
             *rv = plane[y * w + x] as f64;
         }
@@ -78,6 +79,7 @@ fn tent_blur(plane: &mut F32Plane, w: usize, h: usize, width: f64, pad: f64) {
     let mut col = vec![0.0f64; h];
     let mut out_col = vec![0.0f64; h];
     for x in 0..w {
+        crate::cancel_checkpoint();
         for (y, cv) in col.iter_mut().enumerate() {
             *cv = tmp[y * w + x];
         }
@@ -139,6 +141,7 @@ fn edt_nearest(seeds: &[u8], w: usize, h: usize) -> (F32Plane, Vec<u32>) {
     let mut gc = vec![0.0f64; n];
     let mut nc = vec![0i64; n];
     for x in 0..w {
+        crate::cancel_checkpoint();
         for (y, fy) in f.iter_mut().enumerate().take(h) {
             *fy = if seeds[y * w + x] != 0 { 0.0 } else { inf };
         }
@@ -151,6 +154,7 @@ fn edt_nearest(seeds: &[u8], w: usize, h: usize) -> (F32Plane, Vec<u32>) {
     let mut d = vec![0.0f32; n];
     let mut near = vec![0u32; n];
     for y in 0..h {
+        crate::cancel_checkpoint();
         for (x, fx) in f.iter_mut().enumerate().take(w) {
             *fx = gc[x * h + y];
         }
@@ -229,6 +233,7 @@ fn chamfer_from(start: &F32Plane, w: usize, h: usize) -> F32Plane {
         d[i] = best;
     };
     for y in 0..h as i64 {
+        crate::cancel_checkpoint();
         for x in 0..w as i64 {
             relax(x, y, 1);
         }
@@ -357,6 +362,7 @@ fn sharp_edges(a: &F32Plane, w: usize, h: usize) -> Vec<Option<SharpEdge>> {
     };
     let mut slot: Vec<Option<SharpEdge>> = vec![None; w * h];
     for y in 0..h as i64 {
+        crate::cancel_checkpoint();
         for x in 0..w as i64 {
             if !solid(x, y) {
                 continue;
@@ -534,6 +540,7 @@ fn bevel_dist_inside(a: &F32Plane, w: usize, h: usize, sharp: &[Option<SharpEdge
     let has_sharp = sharp.iter().any(|s| s.is_some());
     let mut out = vec![0.0f32; a.len()];
     for y in 0..h {
+        crate::cancel_checkpoint();
         for x in 0..w {
             let i = y * w + x;
             if empty[i] != 0 {
@@ -590,6 +597,7 @@ fn bevel_dist_outside(a: &F32Plane, w: usize, h: usize, sharp: &[Option<SharpEdg
     let (d, near) = edt_nearest(&inside, w, h);
     let mut out = vec![0.0f32; a.len()];
     for y in 0..h {
+        crate::cancel_checkpoint();
         for x in 0..w {
             let i = y * w + x;
             if let Some(sh) = sharp[i] {
@@ -822,6 +830,7 @@ fn blur_plane(plane: &mut F32Plane, w: usize, h: usize, r: f64) {
     let mut tmp = vec![0.0f32; n];
     for _pass in 0..3 {
         for y in 0..h {
+            crate::cancel_checkpoint();
             let row = y * w;
             let mut sum = 0.0f64;
             for x in -rr..=rr {
@@ -834,6 +843,7 @@ fn blur_plane(plane: &mut F32Plane, w: usize, h: usize, r: f64) {
             }
         }
         for x in 0..w {
+            crate::cancel_checkpoint();
             let mut sum = 0.0f64;
             for y in -rr..=rr {
                 sum += tmp[(y.clamp(0, h as i64 - 1) as usize) * w + x] as f64;
@@ -861,6 +871,7 @@ fn level_plane(plane: &mut F32Plane, black: f64, slope: f64) {
 fn offset_plane(plane: &F32Plane, w: usize, h: usize, dx: i64, dy: i64) -> F32Plane {
     let mut out = vec![0.0f32; plane.len()];
     for y in 0..h as i64 {
+        crate::cancel_checkpoint();
         let sy = (y + dy).clamp(0, h as i64 - 1) as usize;
         for x in 0..w as i64 {
             let sx = (x - dx).clamp(0, w as i64 - 1) as usize;

@@ -8,7 +8,9 @@ import { z } from 'zod';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
+import { setCancelCheck, CancelledError } from './cancel.js';
 import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
@@ -36,21 +38,29 @@ const recordOp = (opId: string, tool: string, state: 'done' | 'failed', summary:
   if (opLedger.size >= LEDGER_MAX) opLedger.delete(opLedger.keys().next().value as string);
   opLedger.set(opId, { tool, state, at: Date.now(), summary });
 };
-const withLedger = async (tool: string, opId: string | undefined, run: () => Promise<string>): Promise<ReturnType<typeof text>> => {
+const withLedger = async (tool: string, opId: string | undefined, signal: AbortSignal | undefined, run: () => Promise<string>): Promise<ReturnType<typeof text>> => {
   if (opId !== undefined) {
     const prior = opLedger.get(opId);
     if (prior) {
       return text(`REPLAYED (not re-executed) opId=${opId} — ${prior.tool} ${prior.state} at ${new Date(prior.at).toISOString()}\n--- first outcome ---\n${prior.summary}`);
     }
   }
+  // the SDK aborts this signal on notifications/cancelled — the long walks
+  // stop at the next scanline check (≤44 ms budget); applyOps stays atomic,
+  // so a cancelled mutating call has applied nothing
+  setCancelCheck(signal ? () => signal.aborted : null);
   let summary: string;
   let state: 'done' | 'failed' = 'done';
   try {
     summary = await run();
     if (summary.startsWith('FAILED')) state = 'failed';
   } catch (e) {
-    summary = `FAILED: ${e instanceof Error ? e.message : String(e)}`;
+    summary = e instanceof Error && e.name === 'CancelledError'
+      ? 'FAILED: cancelled by the caller (nothing applied)'
+      : `FAILED: ${e instanceof Error ? e.message : String(e)}`;
     state = 'failed';
+  } finally {
+    setCancelCheck(null);
   }
   if (opId !== undefined) recordOp(opId, tool, state, summary);
   return summary.startsWith('FAILED') ? fail(summary) : text(summary);
@@ -61,7 +71,7 @@ server.tool(
   'compo_new',
   'Create an empty compo image project (folder with manifest.json + images/)',
   { projectDir: z.string(), width: z.number().int().min(1).max(30000).default(512), height: z.number().int().min(1).max(30000).default(512), opId: OP_ID },
-  async ({ projectDir, width, height, opId }) => withLedger('compo_new', opId, async () => {
+  async ({ projectDir, width, height, opId }, extra) => withLedger('compo_new', opId, extra?.signal, async () => {
     mkdirSync(resolve(projectDir, 'images'), { recursive: true });
     writeFileSync(resolve(projectDir, 'manifest.json'), JSON.stringify({
       format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width, height }, layers: [],
@@ -84,7 +94,7 @@ server.tool(
   'compo_apply',
   'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage). Engine re-validates before saving; on failure nothing is written.',
   { projectDir: z.string(), ops: z.array(z.record(z.any())), opId: OP_ID },
-  async ({ projectDir, ops, opId }) => withLedger('compo_apply', opId, async () => {
+  async ({ projectDir, ops, opId }, extra) => withLedger('compo_apply', opId, extra?.signal, async () => {
     const report = await applyOps(projectDir, ops as Op[]);
     return JSON.stringify(report, null, 2);
   }),
@@ -94,7 +104,7 @@ server.tool(
   'compo_cut_subject',
   'ML subject matte (bundled u2net full by default, u2netp fallback, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. model: explicit id override — u2net, u2netp, or birefnet_lite (GPU-class, opt-in: needs models/birefnet_lite.onnx dropped in; ~30 s+ on CPU). Combine with compo_probe to verify coverage.',
   { projectDir: z.string(), layerId: z.string().optional(), model: z.string().optional(), opId: OP_ID },
-  async ({ projectDir, layerId, model, opId }) => withLedger('compo_cut_subject', opId, async () => {
+  async ({ projectDir, layerId, model, opId }, extra) => withLedger('compo_cut_subject', opId, extra?.signal, async () => {
     const dir = resolve(projectDir);
     const models = process.env.COMPO_MODELS ?? resolve('models');
     if (model && mlResolveModel(models, model) === null) {
@@ -121,7 +131,7 @@ server.tool(
 
 server.tool(
   'compo_render',
-  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values; "cmyk" writes a flattened CMYK TIFF through an ICC output profile (cmykProfile: name from compo cmyk list, default the first installed).',
+  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values; "cmyk" writes a flattened CMYK TIFF through an ICC output profile (cmykProfile: name from compo cmyk list, default the first installed). Runs in a worker thread: cancelling the request (notifications/cancelled) stops the kernels within the ≤44 ms budget, and other tool calls stay responsive while it renders.',
   {
     projectDir: z.string(),
     out: z.string().optional(),
@@ -131,34 +141,26 @@ server.tool(
     cmykProfile: z.string().optional(),
     opId: OP_ID,
   },
-  async ({ projectDir, out, depth, format, quality, cmykProfile, opId }) => withLedger('compo_render', opId, async () => {
-    const p = loadProject(projectDir);
-    const name = p.root.split(/[\\/]/).pop() ?? 'render';
-    if (format === 'cmyk' || format === 'cmyk-jpeg' || format === 'pdf-cmyk') {
-      const { renderProjectCmyk, renderProjectCmykJpeg, renderProjectPdfCmyk } = await import('./render.js');
-      const { listCmykProfiles } = await import('./cmyk-node.js');
-      const which = cmykProfile ?? listCmykProfiles()[0]?.name;
-      if (!which) return 'FAILED: no CMYK profiles found on this machine (compo cmyk list shows what is installed)';
-      const { bytes, profile } = format === 'cmyk' ? await renderProjectCmyk(p, which)
-        : format === 'cmyk-jpeg' ? await renderProjectCmykJpeg(p, which, quality)
-        : await renderProjectPdfCmyk(p, which, quality);
-      const suffix = format === 'cmyk' ? '-cmyk.tif' : format === 'cmyk-jpeg' ? '-cmyk.jpg' : '-cmyk.pdf';
-      const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
-      writeFileSync(target, bytes);
-      return `${target} (${bytes.byteLength} bytes, profile: ${profile})`;
+  async ({ projectDir, out, depth, format, quality, cmykProfile, opId }, extra) => withLedger('compo_render', opId, extra?.signal, async () => {
+    // the worker keeps this process's event loop free (cancelled requests
+    // are observed, other calls stay live) and its SAB flag reaches the
+    // kernels' throwIfCancelled checks through Atomics — sub-millisecond
+    const flag = new Int32Array(new SharedArrayBuffer(4));
+    const worker = new Worker(new URL('./render-worker-entry.mjs', import.meta.url), { workerData: { sab: flag.buffer } });
+    const onAbort = (): void => { Atomics.store(flag, 0, 1); };
+    extra?.signal?.addEventListener('abort', onAbort);
+    try {
+      const msg = await new Promise<{ summary?: string; cancelled?: boolean }>((res) => {
+        worker.on('message', res);
+        worker.on('error', (e) => res({ summary: `FAILED: ${e.message}` }));
+        worker.postMessage({ args: { projectDir, out, depth, format, quality, cmykProfile } });
+      });
+      if (msg.cancelled) throw new CancelledError();
+      return msg.summary ?? 'FAILED: render worker exited without a reply';
+    } finally {
+      extra?.signal?.removeEventListener('abort', onAbort);
+      await worker.terminate();
     }
-    if (format === 'pdf') {
-      const { renderProjectPdf } = await import('./render.js');
-      const target = out ? resolve(out) : resolve(p.root, '..', `${name}.pdf`);
-      const bytes = await renderProjectPdf(p);
-      writeFileSync(target, bytes);
-      return `${target} (${bytes.byteLength} bytes)`;
-    }
-    const suffix = format === 'exr' ? '.exr' : format === 'hdr' ? '.hdr' : depth === 16 ? '-16.png' : '.png';
-    const target = out ? resolve(out) : resolve(p.root, '..', `${name}${suffix}`);
-    const bytes = format === 'exr' ? await renderProjectExr(p) : format === 'hdr' ? await renderProjectHdr(p) : await renderProjectPng(p, depth);
-    writeFileSync(target, bytes);
-    return `${target} (${bytes.byteLength} bytes)`;
   }),
 );
 
@@ -166,7 +168,7 @@ server.tool(
   'compo_export_psd',
   'Write the project as a Photoshop PSD: image layers become flattened pixel layers (transform, mask, clip chain and effects baked into the pixels, cropped to their ink bounds) keeping their name/opacity/blend mode, groups stay real groups, and the merged composite is our own render. Adjustment layers are not live in the PSD yet — they still affect the composite and are listed as baked.',
   { projectDir: z.string(), out: z.string().optional(), opId: OP_ID },
-  async ({ projectDir, out, opId }) => withLedger('compo_export_psd', opId, async () => {
+  async ({ projectDir, out, opId }, extra) => withLedger('compo_export_psd', opId, extra?.signal, async () => {
     const p = loadProject(projectDir);
     const name = p.root.split(/[\\/]/).pop() ?? 'export';
     const target = out ? resolve(out) : resolve(p.root, '..', `${name}.psd`);
@@ -185,7 +187,7 @@ server.tool(
   'Recent MUTATING operations (the timeout-idempotency ledger): after a client-side timeout on a mutating call, check here before re-sending — a recorded opId already ran, and re-sending with the same opId replays the recorded outcome instead of executing again. With opId: that one entry; without: the most recent entries, newest first. Read-only tools never appear here (retrying them is always safe).',
   { opId: z.string().optional() },
   async ({ opId }) => {
-    const row = ([id, r]: [string, OpRecord]) => ({ opId: id, tool: r.tool, state: r.state, at: new Date(r.at).toISOString() });
+    const row = ([id, r]: [string, OpRecord]) => ({ opId: id, tool: r.tool, state: r.state, at: new Date(r.at).toISOString(), summary: r.summary.slice(0, 160) });
     if (opId !== undefined) {
       const r = opLedger.get(opId);
       return text(JSON.stringify(r ? { found: true, ...row([opId, r]) } : { found: false, opId }, null, 2));
