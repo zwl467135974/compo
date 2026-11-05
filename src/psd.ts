@@ -854,6 +854,10 @@ export async function convertPsd(
   // maps the effect's pattern id to the document's decoded pattern pixels,
   // saved as one small asset per using layer
   const attachPatternOverlay = (child: PsdLayer, layer: Layer, id: string): void => {
+    const dbgArr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
+    if (process.env.COMPO_PO_DEBUG && child.name && String(child.name).includes('矩形')) {
+      console.log('PO-DBG', child.name, '| arr?', Array.isArray(dbgArr), '| present', JSON.stringify(dbgArr).slice(0, 120));
+    }
     const arr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
     const list = Array.isArray(arr) ? arr : arr ? [arr] : [];
     const e = list.find(x => !!(x as { enabled?: boolean }).enabled) ?? list[0] as
@@ -1054,6 +1058,9 @@ export async function convertPsd(
       // project asset, flipped like the effect import — PS stores patterns
       // bottom-up). Falls back to rasterized pixels when the mapping can't
       // build (no stops / pattern missing from the file).
+      if (process.env.COMPO_PO_DEBUG && child.name && String(child.name).includes('矩形')) {
+        console.log('VF-DBG', child.name, '| vf', JSON.stringify(vf).slice(0, 160), '| canvas?', !!child.canvas, '| vecMask?', !!(child as { vectorMask?: unknown }).vectorMask);
+      }
       if (vf && vf.type !== 'color' && assetOf && shapeRasterOf) {
         const left = child.left ?? 0;
         const top = child.top ?? 0;
@@ -1138,6 +1145,7 @@ export async function convertPsd(
           report.layersCreated++;
           report.notes.push(`填充层 "${child.name}" → ${editable.note}`);
           layers[layers.length - 1].effects = { ...editable.effects, ...mapEffects(child, droppedEffects) };
+          attachPatternOverlay(child, layers[layers.length - 1], id);
           attachPixelMask(child, id);
           attachVectorMask(child, id);
           noteClip(child, id, clipScope);
@@ -1162,7 +1170,7 @@ export async function convertPsd(
         }
         const dataUrl = rgba ? assetOf(rgba, w, h) : null;
         if (dataUrl) {
-          layers.push({
+          const pushed: Layer = {
             id,
             name: child.name || `填充 ${id}`,
             kind: 'image',
@@ -1172,10 +1180,12 @@ export async function convertPsd(
             ...fillOf(child),
             transform: { x: left, y: top, width: w, height: h },
             parentId: parentId ?? undefined,
-          });
+          };
+          layers.push(pushed);
           layerAssets.push({ id, dataUrl });
           report.layersCreated++;
           report.notes.push(`填充层 "${child.name}" → ${kindNote}栅格化像素图层`);
+          attachPatternOverlay(child, pushed, id);
           attachPixelMask(child, id);
           attachVectorMask(child, id);
           noteClip(child, id, clipScope);

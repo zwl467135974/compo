@@ -69,6 +69,9 @@ pub fn parse(bytes: &[u8], skip_layer_image_data: bool) -> Psd {
     if !had_layers && psd.children.is_empty() && psd.canvas.is_none() {
         fail("PSD: no layers and no composite");
     }
+    // the info-block walk parks patterns in the thread-local (the layer walk
+    // holds &mut PsdLayer) — thread them onto the document here
+    psd.patterns = take_patterns();
     psd
 }
 
@@ -108,23 +111,53 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         read_layer_info_body(r, li_end, psd, skip_pixels, false);
     }
     // the global layer mask info rides between the layer info and the
-    // file-level additional info (SAI omits the rest)
-    if r.left_in(end) >= 4 {
+    // file-level additional info — but some writers OMIT it entirely, and
+    // its length width is PSB-ambiguous. Pick the interpretation that lands
+    // the additional info on its signature: (a) mask absent — the additional
+    // info starts right here; (b) mask present, 8-byte length; (c) 4-byte
+    // length; (d) bounded forward scan.
+    if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
+        // (a) no global mask — already at the additional info
+    } else if r.left_in(end) >= 4 {
+        let saved = r.p;
         let glm_end = r.section(false, r.large);
-        r.p = glm_end;
+        if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
+            // (b)
+            r.p = r.p;
+        } else if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
+            unreachable!();
+        } else {
+            // neither landed on a signature: scan forward for the additional
+            // info's first signature (bounded — the junk region can be large)
+            r.p = saved;
+            let limit = (r.p + 8_388_608).min(end.saturating_sub(12));
+            while r.p < limit && !r.valid_sig_at(r.p) {
+                r.skip(1);
+            }
+        }
     }
     // file-level additional info: deep documents (16/32-bit) keep an EMPTY
     // main layer info and carry the real records in an 'Lr16'/'Lr32' block —
     // ag-psd's handlers re-run readLayerInfo into the same children
+    if std::env::var("COMPO_PAT_DEBUG").is_ok() {
+        eprintln!("file-level info walk: p={} end={} left={}", r.p, end, r.left_in(end));
+    }
     while r.left_in(end) >= 12 {
         while r.left_in(end) > 0 && r.b.get(r.p) == Some(&0) {
             r.skip(1);
         }
         if r.left_in(end) < 12 || !r.valid_sig_at(r.p) {
+            if std::env::var("COMPO_PAT_DEBUG").is_ok() {
+                let hex: Vec<String> = r.b[r.p..(r.p + 12).min(r.b.len())].iter().map(|b| format!("{:02x}", b)).collect();
+                eprintln!("walk break at p={}: {} | left={}", r.p, hex.join(" "), r.left_in(end));
+            }
             break;
         }
         let sig = r.sig();
         let key = r.sig();
+        if std::env::var("COMPO_PAT_DEBUG").is_ok() {
+            eprintln!("file-level info key: {} (p={} left={})", key, r.p, r.left_in(end));
+        }
         let four = r.u32() as usize;
         let eight = sig == "8B64" || (r.large && large_additional_key(&key));
         let mut len = if eight {
@@ -145,6 +178,15 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
             // embedded smart objects live at the FILE level (ag-psd's
             // additionalInfo) — the layer-level lnk2 arm never fires here
             read_linked_files(r, block_end, psd);
+        } else if key == "Patt" || key == "Pat2" || key == "Pat3" {
+            // patterns ride the FILE-level additional info too (PSB saves
+            // them here; the layer-level arm never fires for them)
+            while r.left_in(block_end) > 8 {
+                match read_pattern(r) {
+                    Some(p) => psd_patterns_push(p),
+                    None => break,
+                }
+            }
         }
         r.p = block_end;
     }
@@ -860,6 +902,9 @@ fn read_pattern(r: &mut Reader) -> Option<Pattern> {
     let _y = r.i16();
     let name = r.unicode();
     let id = r.pascal(1);
+    if std::env::var("COMPO_PAT_DEBUG").is_ok() {
+        eprintln!("read_pattern: ver-ok name={} id={} color_mode={}", name, id, color_mode);
+    }
     if color_mode == 2 {
         r.skip(256 * 3 + 4);
     }

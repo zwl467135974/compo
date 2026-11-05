@@ -255,7 +255,7 @@ fn enum_or_text(d: &DescObj, key: &str, table: fn(&str) -> Option<&'static str>)
     }
 }
 
-fn blnm(v: &str) -> Option<&'static str> {
+pub(crate) fn blnm(v: &str) -> Option<&'static str> {
     Some(match v {
         "Nrml" => "normal", "Dslv" => "dissolve", "Drkn" => "darken", "Mltp" => "multiply",
         "CBrn" => "color burn", "linearBurn" => "linear burn", "darkerColor" => "darker color",
@@ -394,6 +394,14 @@ pub fn parse_effects(info: &DescObj) -> Effects {
         e.solid_fill = Some(l.iter().filter_map(|v| match v { Desc::Desc(d) => Some(solid(d)), _ => None }).collect());
     }
     if let Some(Desc::Desc(d)) = info.get("patternFill") {
+        // align:true anchors the tile at the document origin; the stored phase
+        // is the accumulated fractional offset (ag-psd reads the same keys)
+        let phase = d.obj("phase").map(|p| {
+            (
+                units_value(p.get("Hrzn").as_deref()),
+                units_value(p.get("Vrtc").as_deref()),
+            )
+        }).unwrap_or((0.0, 0.0));
         e.pattern_overlay = Some(PatternOverlayEffect {
             enabled: d.boolean("enab"),
             blend_mode: enum_or_text(d, "Md  ", blnm).unwrap_or_else(|| "normal".into()),
@@ -401,6 +409,8 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             scale: d.get("Scl ").map(parse_percent).unwrap_or(1.0),
             pattern_id: d.obj("Ptrn").and_then(|p| p.text("Idnt").map(String::from)).unwrap_or_default(),
             pattern_name: d.obj("Ptrn").and_then(|p| p.text("Nm  ").map(String::from)).unwrap_or_default(),
+            align: d.boolean("Algn"),
+            phase,
         });
     }
     let grad = |d: &DescObj| {

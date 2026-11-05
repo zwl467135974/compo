@@ -1477,19 +1477,58 @@ pub fn apply_effects_split(
     }
 
     if let (Some(po), Some(pat)) = (e("patternOverlay"), pattern) {
-        // the tile fills the layer's coverage at `scale`% of native size
+        // PS pattern overlay, psd-tools' measured semantics (their composite
+        // sits at 0.13 from PS's own re-save): the tile RESIZES to
+        // int(dims × scale) with bilinear, then tiles 1:1 from the layer
+        // rect's origin — the descriptor's phase/align play no part in the
+        // rendered output. Nearest point sampling of the unscaled tile left
+        // the downscaled texture aliased (corpus 我超勇猛 background ±10)
         let s = (jf(Some(po), "scale") / 100.0).max(0.05);
-        let (pw, ph) = (pat.w.max(1), pat.h.max(1));
+        let pw = pat.w.max(1) as f64;
+        let ph = pat.h.max(1) as f64;
+        let tw = ((pw * s).trunc() as usize).max(1);
+        let th = ((ph * s).trunc() as usize).max(1);
+        let data = &pat.data;
+        let texel = |tx: usize, ty: usize| -> [f64; 3] {
+            let si = (ty * pw as usize + tx) * 4;
+            [data[si] as f64, data[si + 1] as f64, data[si + 2] as f64]
+        };
+        // PIL's bilinear (psd-tools resizes through it) CLAMPS at the source
+        // edges — wrap-sampling left a wrong-value line at every tile seam
+        let clampi = |v: i64, hi: i64| v.clamp(0, hi) as usize;
+        let mut tile = vec![0u8; tw * th * 4];
+        for ty in 0..th {
+            let sy = (ty as f64 + 0.5) * (ph / th as f64) - 0.5;
+            let y0 = sy.floor() as i64;
+            let ky = sy - y0 as f64;
+            let yc0 = clampi(y0, ph as i64 - 1);
+            let yc1 = clampi(y0 + 1, ph as i64 - 1);
+            for tx in 0..tw {
+                let sx = (tx as f64 + 0.5) * (pw / tw as f64) - 0.5;
+                let x0 = sx.floor() as i64;
+                let kx = sx - x0 as f64;
+                let xc0 = clampi(x0, pw as i64 - 1);
+                let xc1 = clampi(x0 + 1, pw as i64 - 1);
+                let c00 = texel(xc0, yc0); let c10 = texel(xc1, yc0);
+                let c01 = texel(xc0, yc1); let c11 = texel(xc1, yc1);
+                let ti = (ty * tw + tx) * 4;
+                for ch in 0..3 {
+                    let top = c00[ch] + (c10[ch] - c00[ch]) * kx;
+                    let bot = c01[ch] + (c11[ch] - c01[ch]) * kx;
+                    tile[ti + ch] = (top + (bot - top) * ky).round() as u8;
+                }
+            }
+        }
         let mut colors = vec![0u8; sil.len() * 3];
         for y in 0..h {
-            let py = (((y as f64 / s) % ph as f64 + ph as f64) % ph as f64).floor() as usize;
+            let ty = y % th;
             for x in 0..w {
-                let pxx = (((x as f64 / s) % pw as f64 + pw as f64) % pw as f64).floor() as usize;
-                let si = (py * pw + pxx) * 4;
+                let tx = x % tw;
+                let si = (ty * tw + tx) * 4;
                 let p3 = (y * w + x) * 3;
-                colors[p3] = pat.data[si];
-                colors[p3 + 1] = pat.data[si + 1];
-                colors[p3 + 2] = pat.data[si + 2];
+                colors[p3] = tile[si];
+                colors[p3 + 1] = tile[si + 1];
+                colors[p3 + 2] = tile[si + 2];
             }
         }
         let blend = po

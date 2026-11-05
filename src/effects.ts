@@ -1027,22 +1027,57 @@ export function applyEffectsSplit(
     over.push({ plane, color: e.stops[0].color, opacity: e.opacity, colors });
   }
   if (on(effects.patternOverlay) && pattern) {
-    // PS pattern overlay: the tile fills the layer's coverage, clipped to
-    // the silhouette, at `scale` percent of its native pixel size
+    // PS pattern overlay, psd-tools' measured semantics (their composite
+    // sits at 0.13 from PS's own re-save): the tile RESIZES to
+    // int(dims × scale) with bilinear, then tiles 1:1 from the layer
+    // rect's origin — the descriptor's phase/align play no part in the
+    // rendered output. Nearest point sampling of the unscaled tile left
+    // the downscaled texture aliased (corpus 我超勇猛 background ±10)
     const e = effects.patternOverlay!;
     const s = Math.max(0.05, e.scale / 100);
     const pw = Math.max(1, pattern.width);
     const ph = Math.max(1, pattern.height);
+    // bilinear resize to the scaled dims (dst-center mapping, wrap-sampled)
+    const tw = Math.max(1, Math.trunc(pw * s));
+    const th = Math.max(1, Math.trunc(ph * s));
+    const tile = new Uint8Array(tw * th * 4);
+    // PIL's bilinear (psd-tools resizes through it) CLAMPS at the source
+    // edges — wrap-sampling left a wrong-value line at every tile seam
+    const texel = (tx: number, ty: number): [number, number, number] => {
+      const si = ((((ty % ph) + ph) % ph) * pw + (((tx % pw) + pw) % pw)) * 4;
+      return [pattern.data[si], pattern.data[si + 1], pattern.data[si + 2]];
+    };
+    for (let ty = 0; ty < th; ty++) {
+      const sy = (ty + 0.5) * (ph / th) - 0.5;
+      const y0 = Math.floor(sy);
+      const ky = sy - y0;
+      const yc0 = Math.max(0, Math.min(ph - 1, y0));
+      const yc1 = Math.max(0, Math.min(ph - 1, y0 + 1));
+      for (let tx = 0; tx < tw; tx++) {
+        const sx = (tx + 0.5) * (pw / tw) - 0.5;
+        const x0 = Math.floor(sx);
+        const kx = sx - x0;
+        const xc0 = Math.max(0, Math.min(pw - 1, x0));
+        const xc1 = Math.max(0, Math.min(pw - 1, x0 + 1));
+        const c00 = texel(xc0, yc0), c10 = texel(xc1, yc0), c01 = texel(xc0, yc1), c11 = texel(xc1, yc1);
+        const ti = (ty * tw + tx) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          const top = c00[ch] + (c10[ch] - c00[ch]) * kx;
+          const bot = c01[ch] + (c11[ch] - c01[ch]) * kx;
+          tile[ti + ch] = Math.round(top + (bot - top) * ky);
+        }
+      }
+    }
     const colors = new Uint8Array(sil.length * 3);
     for (let y = 0; y < H; y++) {
-      const py = Math.floor((((y / s) % ph) + ph) % ph);
+      const ty = ((y % th) + th) % th;
       for (let x = 0; x < W; x++) {
-        const px = Math.floor((((x / s) % pw) + pw) % pw);
-        const si = (py * pw + px) * 4;
+        const tx = ((x % tw) + tw) % tw;
+        const si = (ty * tw + tx) * 4;
         const p3 = (y * W + x) * 3;
-        colors[p3] = pattern.data[si];
-        colors[p3 + 1] = pattern.data[si + 1];
-        colors[p3 + 2] = pattern.data[si + 2];
+        colors[p3] = tile[si];
+        colors[p3 + 1] = tile[si + 1];
+        colors[p3 + 2] = tile[si + 2];
       }
     }
     over.push({ plane: sil, color: [0, 0, 0], opacity: e.opacity, colors, blend: e.blend === 'normal' || e.blend === undefined ? undefined : e.blend });

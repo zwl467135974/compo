@@ -5,6 +5,7 @@
 
 use super::model::*;
 use super::reader::Pixels;
+use super::info::blnm;
 use crate::fail;
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -445,7 +446,7 @@ pub fn convert(psd: &Psd) -> Converted {
         has_group_mask: false, deep_assets: vec![], deep32,
     };
     let mut layers: Vec<Value> = Vec::new();
-    walk_children(psd, children, None, &mut layers, &mut ctx);
+    walk_children(psd, children, None, &mut layers, &mut ctx, false);
     if ctx.dropped_effects > 0 {
         ctx.notes.push(format!("{} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过", ctx.dropped_effects));
     }
@@ -474,7 +475,7 @@ pub fn convert(psd: &Psd) -> Converted {
     }
 }
 
-fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx) {
+fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx, parent_hidden: bool) {
     // psd.ts keeps ag-psd's bottom-first order verbatim
     for child in children {
         let id = ctx.next_id();
@@ -487,7 +488,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             if let Some(p) = parent {
                 layer.insert("parentId".into(), json!(p));
             }
-            layer.insert("visible".into(), json!(!child.hidden));
+            layer.insert("visible".into(), json!(!(child.hidden || parent_hidden)));
             layer.insert("opacity".into(), json!(child.opacity));
             out.push(Value::Object(layer));
             ctx.groups_created += 1;
@@ -495,7 +496,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
             // group on a scratch surface — the exact analogue)
             attach_pixel_mask(psd, child, &id, true, out.last_mut().unwrap(), ctx);
             attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
-            walk_children(psd, child.children.as_ref().unwrap(), Some(&id), out, ctx);
+            walk_children(psd, child.children.as_ref().unwrap(), Some(&id), out, ctx, parent_hidden || child.hidden);
             continue;
         }
         if child.divider_type == 3 {
@@ -511,7 +512,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
                     layer.insert("name".into(), json!(if child.name.is_empty() { format!("调整 {id}") } else { child.name.clone() }));
                     layer.insert("kind".into(), json!("adjustment"));
                     layer.insert("adjustment".into(), mapped);
-                    layer.insert("visible".into(), json!(!child.hidden));
+                    layer.insert("visible".into(), json!(!(child.hidden || parent_hidden)));
                     layer.insert("opacity".into(), json!(child.opacity));
                     if let Some(f) = fill_opacity_of(child) {
                         layer.insert("fillOpacity".into(), json!(f));
@@ -553,7 +554,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
         }
         // fill layers (SoCo/GdFl/PtFl)
         if let Some(vf) = &child.vector_fill {
-            if handle_fill_layer(psd, child, vf, &id, parent, out, ctx) {
+            if handle_fill_layer(psd, child, vf, &id, parent, out, ctx, parent_hidden) {
                 continue;
             }
         }
@@ -582,7 +583,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
         layer.insert("name".into(), json!(if child.name.is_empty() { format!("图层 {id}") } else { child.name.clone() }));
         layer.insert("kind".into(), json!("image"));
         layer.insert("imageFile".into(), json!(format!("images/{id}.png")));
-        layer.insert("visible".into(), json!(!child.hidden));
+        layer.insert("visible".into(), json!(!(child.hidden || parent_hidden)));
         layer.insert("opacity".into(), json!(child.opacity));
         if let Some(f) = fill_opacity_of(child) {
             layer.insert("fillOpacity".into(), json!(f));
@@ -642,14 +643,49 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
         }
         out.push(Value::Object(layer));
         ctx.layers_created += 1;
+        attach_pattern_overlay(psd, child, out.last_mut().unwrap(), &id, ctx);
         attach_vector_mask(psd, child, &id, out.last_mut().unwrap(), ctx);
         note_clip(child, &id, ctx, out.last_mut().unwrap(), true);
     }
 }
 
+/// psd.ts attachPatternOverlay: the effect's pattern id → the document's
+/// decoded pattern pixels, saved as one small asset per using layer. The
+/// rows flip once at the asset (ag-psd's pattern decode quirk — measured);
+/// the v11 phase folds into layer-local coords (doc phase − layer origin).
+fn attach_pattern_overlay(psd: &Psd, child: &PsdLayer, layer: &mut Value, id: &str, ctx: &mut Ctx) {
+    let Some(e) = child.effects.as_ref().and_then(|f| f.pattern_overlay.as_ref()) else { return };
+    if !e.enabled { return; }
+    let Some(info) = psd.patterns.iter().find(|p| p.id == e.pattern_id) else {
+        ctx.notes.push(format!("图层 \"{}\" 的图案叠加缺少图案像素，已跳过", child.name));
+        return;
+    };
+    let pw = info.right.saturating_sub(info.left).max(1) as usize;
+    let ph = info.bottom.saturating_sub(info.top).max(1) as usize;
+    if info.data.len() < pw * ph * 4 { return; }
+    // NO row flip: the raw decode = the orientation Photoshop tiles (measured
+    // against psd-tools' own panel for this very pattern — their composite
+    // sits at 0.13 from PS's re-save; the flipped asset inverted the waves)
+    ctx.push_asset(format!("images/{id}.pattern.png"), info.data.clone(), pw as u32, ph as u32);
+    let mut po = serde_json::Map::new();
+    po.insert("patternFile".into(), json!(format!("images/{id}.pattern.png")));
+    po.insert("scale".into(), json!(((e.scale * 100.0).round() as i64).clamp(1, 1000)));
+    po.insert("opacity".into(), json!(e.opacity));
+    let blend = blnm(&e.blend_mode).unwrap_or("normal");
+    if blend != "normal" {
+        po.insert("blend".into(), json!(blend));
+    }
+    po.insert("phase".into(), json!([e.phase.0 - child.left as f64, e.phase.1 - child.top as f64]));
+    let obj = layer.as_object_mut().expect("layer object");
+    let fx = obj.entry("effects").or_insert_with(|| json!({}));
+    if let Some(m) = fx.as_object_mut() {
+        m.insert("patternOverlay".into(), Value::Object(po));
+    }
+}
+
 /// psd.ts's fill-layer arms (SoCo shape / GdFl shape+overlay / PtFl tile /
 /// rasterized gradient). Returns false when the fill falls through to pixels.
-fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx) -> bool {
+fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx, parent_hidden: bool) -> bool {
     let left = child.left;
     let top = child.top;
     let w = ((child.right - left).max(1)).max(psd.width as i32) as u32;
@@ -657,7 +693,7 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
     match vf {
         VectorFill::Color { color } => {
             let (r, g, b) = color_and_rgb(color);
-            let mut layer = base_fill_layer(child, id, parent, w, h);
+            let mut layer = base_fill_layer(child, id, parent, w, h, parent_hidden);
             layer.insert("shape".into(), json!({ "kind": "rect", "x0": 0, "y0": 0, "x1": w, "y1": h, "color": [r, g, b] }));
             let mut rgba = solid_rgba(r, g, b, w, h);
             crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
@@ -669,6 +705,7 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
             if let Some(f) = map_effects(child, ctx) {
                 last["effects"] = f;
             }
+            attach_pattern_overlay(psd, child, last, id, ctx);
             attach_pixel_mask(psd, child, id, false, last, ctx);
             attach_vector_mask(psd, child, id, last, ctx);
             note_clip(child, id, ctx, last, true);
@@ -690,7 +727,7 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
             }
             let stops_json: Vec<Value> = mapped.iter().map(|(p, c)| json!({ "pos": p, "color": c })).collect();
             let base = mapped[0].1;
-            let mut layer = base_fill_layer(child, id, parent, w, h);
+            let mut layer = base_fill_layer(child, id, parent, w, h, parent_hidden);
             layer.insert("shape".into(), json!({ "kind": "rect", "x0": 0, "y0": 0, "x1": w, "y1": h, "color": base }));
             let mut rgba = solid_rgba(base[0], base[1], base[2], w, h);
             crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
@@ -711,6 +748,7 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
                 }
                 last["effects"] = merged;
             }
+            attach_pattern_overlay(psd, child, last, id, ctx);
             attach_pixel_mask(psd, child, id, false, last, ctx);
             attach_vector_mask(psd, child, id, last, ctx);
             note_clip(child, id, ctx, last, true);
@@ -720,13 +758,13 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
     }
 }
 
-fn base_fill_layer(child: &PsdLayer, id: &str, parent: Option<&str>, w: u32, h: u32) -> Map<String, Value> {
+fn base_fill_layer(child: &PsdLayer, id: &str, parent: Option<&str>, w: u32, h: u32, parent_hidden: bool) -> Map<String, Value> {
     let mut layer = Map::new();
     layer.insert("id".into(), json!(id));
     layer.insert("name".into(), json!(if child.name.is_empty() { format!("填充 {id}") } else { child.name.clone() }));
     layer.insert("kind".into(), json!("image"));
     layer.insert("imageFile".into(), json!(format!("images/{id}.png")));
-    layer.insert("visible".into(), json!(!child.hidden));
+    layer.insert("visible".into(), json!(!(child.hidden || parent_hidden)));
     layer.insert("opacity".into(), json!(child.opacity));
     if let Some(f) = fill_opacity_of(child) {
         layer.insert("fillOpacity".into(), json!(f));

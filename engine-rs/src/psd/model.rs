@@ -217,6 +217,10 @@ pub struct PatternOverlayEffect {
     pub scale: f64,
     pub pattern_id: String,
     pub pattern_name: String,
+    /// align to the document origin (PS "对齐图层"); the phase is the
+    /// accumulated fractional offset PS stores alongside
+    pub align: bool,
+    pub phase: (f64, f64),
 }
 
 #[derive(Clone, Debug)]
