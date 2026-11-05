@@ -419,6 +419,136 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
   }
 }
 
+/* ── Fast non-local means (denoise-nlm) ─────────────────────────────────────
+ * Buades' NLM in the OpenCV integral-image formulation: every shift of a
+ * 7×7 search window contributes exp(−P/h²)-weighted patch pixels, where P
+ * is the 5×5 box-sum of squared diffs between the center and the shifted
+ * patch — two integral images per shift make both box sums O(1). Luma
+ * denoises on Rec.601 Y with the strength-derived h; chroma (Cb/Cr as
+ * offsets from Y) denoises jointly with its own h — PS's Reduce Noise +
+ * Reduce Color Noise. The planes carry integers (y·1, (b−y)·1000,
+ * (r−y)·1000 scaled) so squared diffs are exact f64 integers and the
+ * integral images stay exact; exp is the one transcendental step (both
+ * engines agree, as with camera-raw). The mirror lives in
+ * engine-rs/src/adjustments.rs — same expressions, same order, move
+ * together. */
+const NLM_SEARCH = 3; // 7×7 search window
+const NLM_PATCH = 2; // 5×5 patch
+
+function nlmIntegral(plane: Float64Array, W: number, H: number, ii: Float64Array): void {
+  // ii is (H+1)×(W+1); row 0 and col 0 stay zero
+  for (let y = 0; y < H; y++) {
+    const o = y * W, io = (y + 1) * (W + 1), ip = y * (W + 1);
+    let rowSum = 0;
+    for (let x = 0; x < W; x++) {
+      rowSum += plane[o + x];
+      ii[io + x + 1] = ii[ip + x + 1] + rowSum;
+    }
+  }
+}
+
+function nlmBoxSum(ii: Float64Array, W: number, H: number, x: number, y: number): number {
+  // clamped box = only in-bounds patch pixels count (OpenCV's crop)
+  const x0 = Math.max(0, x - NLM_PATCH), x1 = Math.min(W - 1, x + NLM_PATCH);
+  const y0 = Math.max(0, y - NLM_PATCH), y1 = Math.min(H - 1, y + NLM_PATCH);
+  const a = (y1 + 1) * (W + 1), b = y0 * (W + 1);
+  return ii[a + x1 + 1] - ii[b + x1 + 1] - ii[a + x0] + ii[b + x0];
+}
+
+/** One NLM pass over `pl` (1 luma plane, or the 2 chroma planes whose joint
+ *  distances share one weight flow); returns the smoothed planes. */
+function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64Array[] {
+  const n = W * H;
+  const npl = pl.length;
+  const accW = new Float64Array(n);
+  const accV: Float64Array[] = [];
+  for (let c = 0; c < npl; c++) accV.push(new Float64Array(n));
+  const ii = new Float64Array((W + 1) * (H + 1)); // distances, then weights
+  const iv: Float64Array[] = [];
+  for (let c = 0; c < npl; c++) iv.push(new Float64Array((W + 1) * (H + 1)));
+  const w = new Float64Array(n);
+  const dP = new Float64Array(n);
+  const wv = new Float64Array(n);
+  for (let sy = -NLM_SEARCH; sy <= NLM_SEARCH; sy++) {
+    for (let sx = -NLM_SEARCH; sx <= NLM_SEARCH; sx++) {
+      // squared diff plane against the shifted sample (borders clamp)
+      for (let y = 0; y < H; y++) {
+        const ty = clamp(y + sy, 0, H - 1) * W;
+        for (let x = 0; x < W; x++) {
+          const q = ty + clamp(x + sx, 0, W - 1);
+          const p = y * W + x;
+          const d0 = pl[0][p] - pl[0][q];
+          let d = d0 * d0;
+          if (npl === 2) {
+            const d1 = pl[1][p] - pl[1][q];
+            d += d1 * d1;
+          }
+          dP[p] = d;
+        }
+      }
+      nlmIntegral(dP, W, H, ii);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          w[y * W + x] = Math.exp(-nlmBoxSum(ii, W, H, x, y) / hSq);
+        }
+      }
+      nlmIntegral(w, W, H, ii);
+      for (let c = 0; c < npl; c++) {
+        for (let p = 0; p < n; p++) wv[p] = w[p] * pl[c][p];
+        nlmIntegral(wv, W, H, iv[c]);
+      }
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const p = y * W + x;
+          accW[p] += nlmBoxSum(ii, W, H, x, y);
+          for (let c = 0; c < npl; c++) accV[c][p] += nlmBoxSum(iv[c], W, H, x, y);
+        }
+      }
+    }
+  }
+  return accV.map((a, c) => {
+    const out = new Float64Array(n);
+    for (let p = 0; p < n; p++) out[p] = a[p] / accW[p];
+    return out;
+  });
+}
+
+/** The shift (0,0) always contributes w=1, so accW never underflows. */
+function nlmDenoise(
+  data: Uint8ClampedArray, W: number, H: number,
+  hY: number, hC: number, detail: number, k: number,
+): void {
+  if (W * H * 4 !== data.length) throw new Error('denoise-nlm needs the raster dimensions (W, H)');
+  const n = W * H;
+  const yP = new Float64Array(n), cbP = new Float64Array(n), crP = new Float64Array(n);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    // integer planes: y = 299r+587g+114b (Rec.601 ×1000), cb = 1000b−y,
+    // cr = 1000r−y — reconstruction inverts the same three coefficients
+    const y = 299 * data[i] + 587 * data[i + 1] + 114 * data[i + 2];
+    yP[p] = y;
+    cbP[p] = 1000 * data[i + 2] - y;
+    crP[p] = 1000 * data[i] - y;
+  }
+  // h arrives in the 0..255 luma scale; the planes are ×1000, so h² scales ×1e6
+  const yO = nlmPass([yP], W, H, hY * hY * 1e6 * detail)[0];
+  let cbO: Float64Array = cbP, crO: Float64Array = crP;
+  if (hC > 0) {
+    const co = nlmPass([cbP, crP], W, H, hC * hC * 1e6 * detail);
+    cbO = co[0]; crO = co[1];
+  }
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const y = yO[p], cb = cbO[p], cr = crO[p];
+    const r = clamp((y + cr) / 1000, 0, 255);
+    const b = clamp((y + cb) / 1000, 0, 255);
+    const g = clamp((587 * y - 299 * cr - 114 * cb) / 587000, 0, 255);
+    data[i] += (r - data[i]) * k;
+    data[i + 1] += (g - data[i + 1]) * k;
+    data[i + 2] += (b - data[i + 2]) * k;
+  }
+}
+
 /**
  * Photoshop's curve is a NATURAL CUBIC SPLINE through the points (it may
  * overshoot between nodes, clamped 0..255), constant outside the first/last
@@ -1383,6 +1513,24 @@ function applyKernel(
     const k = (adj.strength / 100) * strength;
     for (let i = 0; i < data.length; i += 4) {
       for (let ch = 0; ch < 3; ch++) data[i + ch] += (med[i + ch] - data[i + ch]) * k;
+    }
+    return;
+  }
+  if (adj.type === 'denoise-nlm') {
+    // strength sets the filter size (h) — the mix is the layer opacity, per
+    // the standing rule; preserveDetails damps h on structure, colorNoise
+    // scales the chroma pass (0 leaves chroma untouched)
+    const s = adj.strength;
+    if (s > 0) {
+      const pd = clamp(adj.preserveDetails ?? 50, 0, 100);
+      const cn = clamp(adj.colorNoise ?? 50, 0, 100);
+      const h = 2 + s;
+      nlmDenoise(
+        data, W, H,
+        h, cn > 0 ? h * (0.4 + 2.6 * (cn / 100)) : 0,
+        1 - 0.9 * (pd / 100),
+        strength,
+      );
     }
     return;
   }

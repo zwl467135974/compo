@@ -886,6 +886,131 @@ fn opt_f(v: Option<&serde_json::Value>, k: &str) -> Option<f64> {
     v.and_then(|o| o.get(k)).and_then(|x| x.as_f64())
 }
 
+// ── Fast non-local means (denoise-nlm) — mirror of src/adjustments.ts ──────
+// Same expressions, same order: the planes are exact f64 integers (y =
+// 299r+587g+114b, cb = 1000b−y, cr = 1000r−y), the integral images and the
+// weighted accumulations run in f64, exp is the one transcendental step.
+// Move together with the TS side.
+
+const NLM_SEARCH: i64 = 3; // 7×7 search window
+const NLM_PATCH: usize = 2; // 5×5 patch
+
+fn nlm_integral(plane: &[f64], w: usize, h: usize, ii: &mut [f64]) {
+    for y in 0..h {
+        let o = y * w;
+        let io = (y + 1) * (w + 1);
+        let ip = y * (w + 1);
+        let mut row_sum = 0.0f64;
+        for x in 0..w {
+            row_sum += plane[o + x];
+            ii[io + x + 1] = ii[ip + x + 1] + row_sum;
+        }
+    }
+}
+
+fn nlm_box_sum(ii: &[f64], w: usize, h: usize, x: usize, y: usize) -> f64 {
+    // clamped box = only in-bounds patch pixels count (OpenCV's crop)
+    let x0 = x.saturating_sub(NLM_PATCH);
+    let x1 = (x + NLM_PATCH).min(w - 1);
+    let y0 = y.saturating_sub(NLM_PATCH);
+    let y1 = (y + NLM_PATCH).min(h - 1);
+    let a = (y1 + 1) * (w + 1);
+    let b = y0 * (w + 1);
+    ii[a + x1 + 1] - ii[b + x1 + 1] - ii[a + x0] + ii[b + x0]
+}
+
+/// One NLM pass over `pl` (1 luma plane, or the 2 chroma planes whose joint
+/// distances share one weight flow); returns the smoothed planes.
+fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
+    let n = w * h;
+    let npl = pl.len();
+    let mut acc_w = vec![0.0f64; n];
+    let mut acc_v: Vec<Vec<f64>> = (0..npl).map(|_| vec![0.0f64; n]).collect();
+    let mut ii = vec![0.0f64; (w + 1) * (h + 1)]; // distances, then weights
+    let mut iv: Vec<Vec<f64>> = (0..npl).map(|_| vec![0.0f64; (w + 1) * (h + 1)]).collect();
+    let mut wt = vec![0.0f64; n];
+    let mut dp = vec![0.0f64; n];
+    let mut wv = vec![0.0f64; n];
+    for sy in -NLM_SEARCH..=NLM_SEARCH {
+        for sx in -NLM_SEARCH..=NLM_SEARCH {
+            // squared diff plane against the shifted sample (borders clamp)
+            for y in 0..h {
+                let ty = ((y as i64 + sy).clamp(0, h as i64 - 1)) as usize * w;
+                for x in 0..w {
+                    let q = ty + ((x as i64 + sx).clamp(0, w as i64 - 1)) as usize;
+                    let p = y * w + x;
+                    let d0 = pl[0][p] - pl[0][q];
+                    let mut d = d0 * d0;
+                    if npl == 2 {
+                        let d1 = pl[1][p] - pl[1][q];
+                        d += d1 * d1;
+                    }
+                    dp[p] = d;
+                }
+            }
+            nlm_integral(&dp, w, h, &mut ii);
+            for y in 0..h {
+                for x in 0..w {
+                    wt[y * w + x] = (-(nlm_box_sum(&ii, w, h, x, y) / h_sq)).exp();
+                }
+            }
+            nlm_integral(&wt, w, h, &mut ii);
+            for c in 0..npl {
+                for p in 0..n {
+                    wv[p] = wt[p] * pl[c][p];
+                }
+                nlm_integral(&wv, w, h, &mut iv[c]);
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let p = y * w + x;
+                    acc_w[p] += nlm_box_sum(&ii, w, h, x, y);
+                    for c in 0..npl {
+                        acc_v[c][p] += nlm_box_sum(&iv[c], w, h, x, y);
+                    }
+                }
+            }
+        }
+    }
+    (0..npl)
+        .map(|c| (0..n).map(|p| acc_v[c][p] / acc_w[p]).collect())
+        .collect()
+}
+
+/// The shift (0,0) always contributes w=1, so acc_w never underflows.
+fn nlm_denoise(data: &mut [u8], w: usize, h: usize, h_y: f64, h_c: f64, detail: f64, k: f64) {
+    let n = w * h;
+    let mut yp = vec![0.0f64; n];
+    let mut cbp = vec![0.0f64; n];
+    let mut crp = vec![0.0f64; n];
+    for (p, px) in data.chunks_exact(4).enumerate() {
+        let y = 299.0 * px[0] as f64 + 587.0 * px[1] as f64 + 114.0 * px[2] as f64;
+        yp[p] = y;
+        cbp[p] = 1000.0 * px[2] as f64 - y;
+        crp[p] = 1000.0 * px[0] as f64 - y;
+    }
+    // h arrives in the 0..255 luma scale; the planes are ×1000, so h² scales ×1e6
+    let yo = nlm_pass(&[&yp], w, h, h_y * h_y * 1e6 * detail).remove(0);
+    let (cbo, cro): (Vec<f64>, Vec<f64>);
+    if h_c > 0.0 {
+        let mut co = nlm_pass(&[&cbp, &crp], w, h, h_c * h_c * 1e6 * detail);
+        cbo = co.remove(0);
+        cro = co.remove(0);
+    } else {
+        cbo = cbp;
+        cro = crp;
+    }
+    for (p, px) in data.chunks_exact_mut(4).enumerate() {
+        let (y, cb, cr) = (yo[p], cbo[p], cro[p]);
+        let r = clamp((y + cr) / 1000.0, 0.0, 255.0);
+        let b = clamp((y + cb) / 1000.0, 0.0, 255.0);
+        let g = clamp((587.0 * y - 299.0 * cr - 114.0 * cb) / 587000.0, 0.0, 255.0);
+        px[0] = ties_even_u8_f64(px[0] as f64 + (r - px[0] as f64) * k);
+        px[1] = ties_even_u8_f64(px[1] as f64 + (g - px[1] as f64) * k);
+        px[2] = ties_even_u8_f64(px[2] as f64 + (b - px[2] as f64) * k);
+    }
+}
+
 /// applyAdjustment: linear documents decode the buffer (except the LUT-kind
 /// short list), run the kernel, re-encode.
 pub fn apply_adjustment(
@@ -1741,6 +1866,20 @@ fn apply_kernel_rest(
                 for ch in 0..3 {
                     p[ch] = ties_even_u8_f64(p[ch] as f64 + (m[ch] as f64 - p[ch] as f64) * k);
                 }
+            }
+        }
+        "denoise-nlm" => {
+            // mirror of the TS dispatch: strength sets the filter size (h) —
+            // the mix is the layer opacity, per the standing rule;
+            // preserveDetails damps h on structure, colorNoise scales the
+            // chroma pass (0 leaves chroma untouched)
+            let s = f_of(Some(adj), "strength");
+            if s > 0.0 {
+                let pd = opt_f(Some(adj), "preserveDetails").unwrap_or(50.0).clamp(0.0, 100.0);
+                let cn = opt_f(Some(adj), "colorNoise").unwrap_or(50.0).clamp(0.0, 100.0);
+                let hl = 2.0 + s;
+                let h_c = if cn > 0.0 { hl * (0.4 + 2.6 * (cn / 100.0)) } else { 0.0 };
+                nlm_denoise(data, w, h, hl, h_c, 1.0 - 0.9 * (pd / 100.0), strength);
             }
         }
         "grain" => {

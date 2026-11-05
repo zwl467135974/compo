@@ -336,6 +336,18 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'denoise-nlm': {
+      if (!isFiniteNumber(a.strength) || (a.strength as number) < 0 || (a.strength as number) > 100) {
+        issues.push(`${label}: denoise-nlm.strength must be in [0, 100]`);
+      }
+      for (const k of ['preserveDetails', 'colorNoise'] as const) {
+        const v = a[k];
+        if (v !== undefined && (!isFiniteNumber(v) || (v as number) < 0 || (v as number) > 100)) {
+          issues.push(`${label}: denoise-nlm.${k} must be in [0, 100]`);
+        }
+      }
+      break;
+    }
     case 'lens-correction': {
       if (!isFiniteNumber(a.distortion) || (a.distortion as number) < -100 || (a.distortion as number) > 100) {
         issues.push(`${label}: lens-correction.distortion must be in [-100, 100]`);

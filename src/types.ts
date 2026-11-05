@@ -353,6 +353,7 @@ export type Adjustment =
   | { type: 'rgb-split'; amount: number; radial: boolean; blur: number } // amount 0..200 px split; radial = fan from center (linear = horizontal); blur 0..100 px streaks (Compositor 1.5.5's spectral dispersion)
   | { type: 'sharpen'; amount: number; radius: number } // unsharp mask; amount 0..100, radius 1..10 px
   | { type: 'denoise'; strength: number } // 3x3 median; 0..100
+  | { type: 'denoise-nlm'; strength: number; preserveDetails?: number; colorNoise?: number } // fast non-local means (7×7 search / 5×5 patch, integral images); 0..100 each, defaults 50/50
   | { type: 'lens-correction'; distortion: number } // -100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion), a port of Compositor's lens_distort
   | { type: 'chromatic-aberration'; amount: number } // 0..100; red samples radially inward, blue outward (port of Compositor's optics_chromatic)
   | { type: 'defringe'; purpleAmount: number; purpleHueLow: number; purpleHueHigh: number; greenAmount: number; greenHueLow: number; greenHueHigh: number } // amounts 0..100, hue ranges 0..360 deg (low > high wraps through red)

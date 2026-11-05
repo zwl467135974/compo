@@ -138,6 +138,7 @@ acting as the adjustment strength.
 | `tonal-contrast` | `highlight`, `mid`, `shadow` | −100..100 each |
 | `sharpen` | `amount`, `radius` | 0..100; 1..10 px unsharp mask |
 | `denoise` | `strength` | 0..100; 3×3 median |
+| `denoise-nlm` | `strength`, `preserveDetails?`, `colorNoise?` | 0..100 each (defaults 50/50); fast non-local means — 7×7 search window, 5×5 patches via integral images; luma denoises on Rec.601 Y, chroma (Cb/Cr offsets from Y) jointly with its own filter; `strength` sets the filter size (h = 2 + strength, in the 0..255 luma scale), `preserveDetails` damps h on structure (100 ≈ 10× less smoothing), `colorNoise` scales the chroma pass (0.4×..3× of the luma h; 0 leaves chroma untouched). The mix is the layer opacity |
 | `lens-correction` | `distortion` | −100..100; ±100 moves corners 35% of their center distance (barrel ↔ pincushion) |
 | `chromatic-aberration` | `amount` | 0..100; red samples radially inward, blue outward (shift grows with r², ~1.1 px at the corners at 100) |
 | `defringe` | `purpleAmount`, `purpleHueLow`, `purpleHueHigh`, `greenAmount`, `greenHueLow`, `greenHueHigh` | amounts 0..100, hue ranges 0..360° (low > high wraps through red); in-band pixels pull toward their luma by amount × saturation |
@@ -147,8 +148,10 @@ acting as the adjustment strength.
 Blur, motion blur, lens correction and chromatic aberration move coverage;
 they need the buffer dimensions (blur: deterministic 3-pass box; lens:
 backward-mapped bilinear around the center; CA: per-channel radial
-resampling). `add-noise`/`grain` are seeded (mulberry32), so the pattern is
-stable across sessions.
+resampling); `denoise-nlm` reads neighbors too (integral-image NLM — the
+cost is ~49 shifts × 2 passes of O(N) integral work, so it scales with
+area, not radius). `add-noise`/`grain` are seeded (mulberry32), so the
+pattern is stable across sessions.
 
 `camera-raw` rides **Photoshop's measured Camera Raw tables**: 763 17³ RGB
 LUTs (exposure −5..5, white balance 9×9, the ±100 stops, adaptive

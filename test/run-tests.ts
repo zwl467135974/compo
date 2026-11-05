@@ -1684,6 +1684,75 @@ await test('denoise: median removes impulse noise, keeps the step edge', () => {
   assert.ok(Math.abs(edge - 130) > 10 || edge < 110 || edge > 150, `edge preserved-ish (got ${edge})`);
 });
 
+await test('denoise-nlm: flattens noise fields, keeps the step edge', () => {
+  // two flat fields (100 | 160) with seeded ±20 luma noise and the step at
+  // x=24: NLM must pull each field toward its mean AND keep the 60-level edge
+  const W = 48, H = 24;
+  let seed = 7;
+  const rand = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const v = (x < 24 ? 100 : 160) + Math.round((rand() * 2 - 1) * 20);
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  applyAdjustment(d, { type: 'denoise-nlm', strength: 80, preserveDetails: 50, colorNoise: 50 }, 1, W, H);
+  let wild = 0;
+  for (let y = 2; y < H - 2; y++) for (let x = 2; x < 22; x++) {
+    if (Math.abs(d[(y * W + x) * 4] - 100) > 6) wild++;
+  }
+  assert.ok(wild <= 4, `field noise collapses (wild=${wild}/440)`);
+  const left = d[(12 * W + 22) * 4];
+  const right = d[(12 * W + 25) * 4];
+  assert.ok(right - left > 40, `edge survives (Δ=${right - left})`);
+});
+
+await test('denoise-nlm: colorNoise separates luma from chroma', () => {
+  // chroma-only noise (luma stays clean): colorNoise 0 must leave it alone,
+  // colorNoise 100 must collapse it
+  const W = 32, H = 16;
+  let seed = 11;
+  const rand = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const mk = (): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const l = 128;
+      const dz = Math.round((rand() * 2 - 1) * 25); // chroma offset
+      d[i] = l + dz; d[i + 1] = l; d[i + 2] = l - dz;
+      d[i + 3] = 255;
+    }
+    return d;
+  };
+  const keep = mk();
+  const clean = mk();
+  applyAdjustment(keep, { type: 'denoise-nlm', strength: 80, colorNoise: 0 }, 1, W, H);
+  applyAdjustment(clean, { type: 'denoise-nlm', strength: 80, colorNoise: 100 }, 1, W, H);
+  // with colorNoise 0 the red channel keeps most of its noise swing
+  let swing = 0;
+  for (let p = 0; p < W * H; p++) {
+    if (Math.abs(keep[p * 4] - 128) > 12) swing++;
+  }
+  assert.ok(swing > W * H * 0.3, `colorNoise 0 leaves chroma (swing=${swing}/${W * H})`);
+  let left1 = 0;
+  for (let p = 0; p < W * H; p++) {
+    if (Math.abs(clean[p * 4] - 128) > 6) left1++;
+  }
+  assert.ok(left1 <= W * H * 0.05, `colorNoise 100 collapses chroma (left=${left1}/${W * H})`);
+});
+
+await test('denoise-nlm: strength 0 is a no-op', () => {
+  const W = 24, H = 12;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = (i * 7) % 256; d[i + 1] = (i * 13) % 256; d[i + 2] = (i * 29) % 256; d[i + 3] = 255;
+  }
+  const before = new Uint8ClampedArray(d);
+  applyAdjustment(d, { type: 'denoise-nlm', strength: 0 }, 1, W, H);
+  assert.deepStrictEqual([...d], [...before], 'strength 0 must not touch the buffer');
+});
+
 // ---------------------------------------------------------------- psd text
 import { convertPsd } from '../src/psd.js';
 

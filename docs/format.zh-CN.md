@@ -130,6 +130,7 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `tonal-contrast` | `highlight`, `mid`, `shadow` | 各 −100..100 |
 | `sharpen` | `amount`, `radius` | 0..100；1..10 像素反锐化蒙版 |
 | `denoise` | `strength` | 0..100；3×3 中值 |
+| `denoise-nlm` | `strength`、`preserveDetails?`、`colorNoise?` | 各 0..100（默认 50/50）；快速非局部均值——7×7 搜索窗、5×5 图块，积分图实现；亮度按 Rec.601 Y 去噪，色度（相对 Y 的 Cb/Cr 偏移）联合去噪、用独立的滤波强度；`strength` 决定滤波强度（h = 2 + strength，0..255 亮度尺度），`preserveDetails` 在结构处抑制 h（100 ≈ 平滑量 ÷10），`colorNoise` 缩放色度趟（亮度的 0.4×..3×；0 = 色度不动）。混合量即图层不透明度 |
 | `lens-correction` | `distortion` | −100..100；±100 让角点移动其到中心距离的 35%（桶形 ↔ 枕形） |
 | `chromatic-aberration` | `amount` | 0..100；红通道向心采样、蓝通道离心（偏移随 r² 增长，100 时角部约 1.1 px） |
 | `defringe` | `purpleAmount`、`purpleHueLow`、`purpleHueHigh`、`greenAmount`、`greenHueLow`、`greenHueHigh` | 数量 0..100，色相范围 0..360°（下限 > 上限表示穿过红色回绕）；范围内像素按 数量×饱和度 向其亮度收拢 |
@@ -138,8 +139,9 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 
 模糊、动感模糊、镜头校正与去色差会移动覆盖；它们需要缓冲区尺寸
 （模糊：确定性三趟盒式；镜头：绕中心的后向映射双线性；去色差：
-逐通道径向重采样）。`add-noise`/`grain` 带种子（mulberry32），
-图案跨会话稳定。
+逐通道径向重采样）；`denoise-nlm` 也读取邻域（积分图 NLM——开销约
+49 个位移 × 2 趟 O(N) 积分，随面积而非半径增长）。`add-noise`/`grain`
+带种子（mulberry32），图案跨会话稳定。
 
 `camera-raw` 走 **Photoshop 实测的 Camera Raw 表**：763 条 17³ RGB
 LUT（曝光 −5..5、白平衡 9×9、各 ±100 档位、按图像亮度自适应的

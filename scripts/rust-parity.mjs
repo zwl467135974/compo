@@ -369,6 +369,9 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
       ['rgb-split', { amount: 8, radial: true, blur: 3 }],
       ['sharpen', { amount: 80, radius: 2 }],
       ['denoise', { strength: 70 }],
+      ['denoise-nlm', { strength: 60 }],
+      ['denoise-nlm max', { strength: 100, preserveDetails: 0, colorNoise: 100 }],
+      ['denoise-nlm details', { strength: 80, preserveDetails: 100, colorNoise: 0 }],
       ['lens-correction', { distortion: 30 }],
       ['chromatic-aberration', { amount: 20 }],
       ['defringe', { purpleAmount: 60, purpleHueLow: 270, purpleHueHigh: 330, greenAmount: 30, greenHueLow: 90, greenHueHigh: 150 }],
@@ -393,6 +396,7 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
       'tonal-contrast': 'tonal-contrast', 'rgb-split': 'rgb-split',
       'lens-correction': 'lens-correction', 'chromatic-aberration': 'chromatic-aberration',
       'lens-vignette': 'lens-vignette', 'calibration': 'calibration',
+      'denoise-nlm max': 'denoise-nlm', 'denoise-nlm details': 'denoise-nlm',
       'lens anamorphic': 'lens-effects', 'lens starburst': 'lens-effects',
       'lens mist': 'lens-effects', 'lens prism': 'lens-effects', 'lens bokeh': 'lens-effects',
     };

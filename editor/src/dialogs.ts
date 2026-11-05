@@ -98,7 +98,8 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
     bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
   }) },
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
-  { kind: 'denoise', label: '降噪', defaults: () => ({ type: 'denoise', strength: 50 }) },
+  { kind: 'denoise', label: '降噪（中值）', defaults: () => ({ type: 'denoise', strength: 50 }) },
+  { kind: 'denoise-nlm', label: '降噪（NLM）', defaults: () => ({ type: 'denoise-nlm', strength: 50 }) },
   { kind: 'lens-correction', label: '镜头校正', defaults: () => ({ type: 'lens-correction', distortion: 0 }) },
   { kind: 'chromatic-aberration', label: '去色差', defaults: () => ({ type: 'chromatic-aberration', amount: 100 }) },
   { kind: 'defringe', label: '去紫边/绿边', defaults: () => ({ type: 'defringe', purpleAmount: 50, purpleHueLow: 270, purpleHueHigh: 310, greenAmount: 0, greenHueLow: 60, greenHueHigh: 120 }) },
@@ -243,6 +244,10 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '半径', 1, 10, adj.radius, 1, (v) => { adj.radius = v; doc.recompose(); });
     } else if (adj.type === 'denoise') {
       slider(body, '强度', 0, 100, adj.strength, 1, (v) => { adj.strength = v; doc.recompose(); });
+    } else if (adj.type === 'denoise-nlm') {
+      slider(body, '强度', 0, 100, adj.strength, 1, (v) => { adj.strength = v; doc.recompose(); });
+      slider(body, '保留细节', 0, 100, adj.preserveDetails ?? 50, 1, (v) => { adj.preserveDetails = v; doc.recompose(); });
+      slider(body, '减少颜色杂色', 0, 100, adj.colorNoise ?? 50, 1, (v) => { adj.colorNoise = v; doc.recompose(); });
     } else if (adj.type === 'lens-correction') {
       slider(body, '移去扭曲（左桶形 右枕形）', -100, 100, adj.distortion, 1, (v) => { adj.distortion = v; doc.recompose(); });
     } else if (adj.type === 'chromatic-aberration') {
