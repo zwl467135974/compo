@@ -3836,3 +3836,37 @@ staged under materials/d1-src with the rejoin protocol.
 Correction to the kit commit's claim: the referee **npz evidence files
 never entered the repo** (`.probe/` is gitignored wholesale) — only the
 capture script did; the npz regenerate on the machine that runs it.
+
+## 2026-11-05 direction decision — PS is the teacher, not the target (owner)
+
+Stated by the owner, verbatim in substance: *"PS 的标准也不一定完全对；
+我们要做的是图片处理更好、更细致、更多能力——这些才是核心财富；支持
+agent 操作；语料任务沉淀真实能力。不是做替代版 PS——追不上，对方不开
+源，还有时间积累的差距。"*
+
+What this settles, operationally:
+
+- **The oracle chase's remaining residuals rest, documented.** The 37
+  open files are not "TODO" — they are the boundary map of public
+  knowledge (several are PS's own serialization quirks). No further
+  rounds unless a fix falls out of other work for free.
+- **The 258-corpus stays as a REGRESSION GATE, not a scoreboard.** What
+  the chase bought was never "being PS": it was a brutal, free teacher
+  that found real engine bugs (paint order, quantization, distance
+  fields, visibility chains). 221/258 is the floor that keeps the
+  compositor trustworthy; the number no longer moves work.
+- **The north star returns to the settled thesis**: capability,
+  refinement, and the agent surface — measured on real tasks, not on PS
+  agreement. The structural advantages PS cannot copy are already ours:
+  the manifest IS the API (every capability lands agent-ready by
+  construction), deterministic reproducibility, zero agent-gap. "Better
+  where we choose to be" replaces "equal everywhere."
+- **The task-corpus program (Phase 1) becomes the main line.** The
+  occupation map's #1 direction is e-commerce product listing (主图/
+  详情页, priority 100) — the pilot loop starts there: real tasks with
+  materials + deliverable + acceptance; every failure is a software
+  defect (fix) or a skill defect (train). That flywheel is the core
+  wealth the owner named.
+
+Supersedes the R7 framing ("oracle chase 52→0") in priority, not in
+record: R7's landed fixes stand, its open tail is archived.
