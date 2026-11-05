@@ -1213,6 +1213,35 @@ fn jcolor(v: Option<&serde_json::Value>) -> [f64; 3] {
         })
         .unwrap_or([0.0, 0.0, 0.0])
 }
+/// Per-pixel gradient colors along the layer bounds (the gradientOverlay
+/// axis: 0° runs left→right) — the fill for a PSD gradient stroke.
+fn stroke_gradient_colors(w: usize, h: usize, st: &serde_json::Value) -> Option<Vec<u8>> {
+    let stops = jstops(Some(st.get("gradient")?), "stops");
+    if stops.len() < 2 {
+        return None;
+    }
+    let rad = jf(st.get("gradient"), "angle") * std::f64::consts::PI / 180.0;
+    let (ux, uy) = (rad.cos(), -rad.sin());
+    let extent = w as f64 * ux.abs() + h as f64 * uy.abs();
+    let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+    let mut colors = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let t = if extent > 0.0 {
+                clampf(((x as f64 - cx) * ux + (y as f64 - cy) * uy) / extent + 0.5, 0.0, 1.0)
+            } else {
+                0.0
+            };
+            let [r, g, b] = sample_stops(&stops, t);
+            let p3 = (y * w + x) * 3;
+            colors[p3] = r as u8;
+            colors[p3 + 1] = g as u8;
+            colors[p3 + 2] = b as u8;
+        }
+    }
+    Some(colors)
+}
+
 fn jstops(v: Option<&serde_json::Value>, key: &str) -> Vec<crate::adjustments::Stop> {
     v.and_then(|o| o.get(key))
         .and_then(|s| s.as_array())
@@ -1422,7 +1451,8 @@ pub fn apply_effects_split(
                     }
                 }
             }
-            under.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: None, blend: None, raw: false });
+            let grad_colors = stroke_gradient_colors(w, h, st);
+            under.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: grad_colors, blend: None, raw: false });
         }
     }
 
@@ -1649,7 +1679,8 @@ pub fn apply_effects_split(
             // inside strokes (and a center stroke's inner half) paint over the
             // layer, before the bevel
             let band = stroke_band(&sil, w, h, jf(Some(st), "size"), if pos == 1 { 3 } else { 0 });
-            over.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: None, blend: None, raw: false });
+            let grad_colors = stroke_gradient_colors(w, h, st);
+            over.push(PlaneEffect { plane: band, color: jcolor(Some(st)), opacity: jf(Some(st), "opacity"), colors: grad_colors, blend: None, raw: false });
         }
     }
 

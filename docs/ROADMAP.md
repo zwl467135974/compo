@@ -3950,3 +3950,74 @@ records "cancelled by the caller (nothing applied)").
   descriptor parse per photocraft's spec, Lefx → compo effects via ag-psd's
   key layout) — validation needs a real PS-exported .asl from the other
   machine, same standing as the .atn round-trip's 4-byte note.
+
+
+## 2026-11-05 — ③/④ materials land: the reader fixes that unblock both real files; gradient-stroke effects wired; the 消除星星 residual decomposed to shape-layer semantics
+
+`C:\Users\46713\Desktop\d1-src` carries the two blocked files as split
+volumes; both rejoin (540.7 MB + 671.4 MB) and now flow end-to-end. The
+PSB previously **failed to import at all** ("PSD: invalid color space");
+getting to a render took five reader fixes, each a real-file pattern the
+corpus never exercises:
+
+- **legacy lrFX records: the size field counts itself.** Every effect
+  record's reads stop 4 bytes short of the record boundary; the next
+  signature then lands mid-bytes and the whole block hard-fails. The loop
+  now reads sig/key/size once and normalizes to `start + 12 + size` per
+  record (ag-psd's skipBytes(left())).
+- **unknown color spaces**: a real file carries descriptor colors outside
+  ag-psd's own list (space 18); the reader consumed the 10-byte record and
+  kept the import alive instead of failing.
+- **layer-level 8-byte lengths were inverted**: the code kept the high u32
+  as the length and dropped the low one — every large-key block read
+  length 0. Now hi must be 0 and lo carries it (the file-level walk was
+  already correct).
+- **the channel walk normalizes to li_end**: a real 消除星星 psb leaves the
+  channel phase a few bytes short of the section boundary, and the
+  global-mask read that followed landed mid-RLE.
+- **the global-mask length width is ambiguous**: this file writes a
+  4-byte length where the 8-byte reading takes the mask's own content as
+  the high word (hard fail). The decision now tries 8-byte, then 4-byte,
+  keeping whichever lands the additional info on its signature; bounded
+  forward scan otherwise.
+
+With those, 消除星星 imports **734 layers / 193 groups / 76 masks** and
+弹窗 **773 / 260 / 100**. Baselines (native vs the stored composite):
+消除星星 **21.50 / p98 91** (the recorded 1.80 predates the unanchored
+measurement), 弹窗 **2.41 / p98 2** (the recorded level, reproduced).
+
+**Gradient-stroke layer effects** (the file's 7 dropped "渐变描边" — a
+different thing from vector strokes entirely) are wired end-to-end: the
+effect descriptor's inline `Grad`/`Angl`/`Rvrs` parse into StrokeEffect,
+convert emits `effects.stroke.gradient { angle, stops }` (additive key,
+documented; reverse baked into the stop order), and the render paints the
+band with the layer-bounds gradient (the gradientOverlay axis, per-pixel
+colors through colorize). The 80 vector strokes ('vstk'/'vscg') parse into
+`PsdLayer.vector_stroke` for the shape re-render work — this file's are
+all **disabled** (verified against ag-psd), so they are not the residual.
+
+**The 消除星星 residual decomposed** (the work item, precisely): the
+re-save is STABLE (mean 0.10 — the stored composite is the truth, unlike
+卡牌数字). psd-tools (the referee) renders the same records to the same
+dark bands, so the gap is shape-layer semantics: the topmost
+`矩形 5 拷贝` paints a **gray (43,43,43) frame ring at fill-opacity
+179/255** — `0.702·43 + 0.298·bright-band = PS's (53,36,67)` exactly —
+and its vector path is a **boolean combo (outer add + inner subtract)**
+whose ring our even-odd rasterizer fills as a solid rect. Three
+re-render attempts regressed (21.50 → 65.55 → 71.15 → 150.90) and were
+reverted: routing vscg into the fill-layer path (71 layers re-rendered,
+gradient axis/rect shifts), the path-backed rect fix, and a signed-
+winding swap whose lone subtract sub-paths read as painted regions. The
+correct form, recorded for the next session: flip the subtract sub-path's
+segment direction and keep nonzero winding, live-render shape layers from
+their path + vector fill (the fill-layer machinery exists — the gray
+frame's own node came out exactly right: shape rect + the ring mask +
+fillOpacity), and keep the even-odd default for plain masks.
+
+**Tools**: `scripts/real-native.ts` — the per-file native gate (psb/psd,
+stored-composite oracle, mean/p98/max) that ran every number in this
+section.
+
+**Gates**: psd parity PASS, rust-parity PASS, ops PASS, deep 10/10, npm
+test green (after npm install for the pulled zstd-napi), corpus
+**223/258 unchanged**. format.md (+zh) documents `effects.stroke.gradient`.

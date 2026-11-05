@@ -255,6 +255,11 @@ pub struct StrokeEffect {
     pub opacity: f64,
     pub size: f64,
     pub color: Option<PsColor>,
+    /// PntT gradient fill ('Grad'/'Angl'/'Rvrs' — the ring paints the
+    /// gradient along the layer bounds, Rvrs baked into the stop order)
+    pub gradient: Option<GradientStops>,
+    pub gradient_angle: f64,
+    pub gradient_reverse: bool,
 }
 
 /// The text subset the conversion reads (psd.ts's `td`).
@@ -290,6 +295,20 @@ pub struct VectorMask {
     pub invert: bool,
     pub disable: bool,
     pub paths: Vec<BezierPath>,
+}
+
+/// PS vector stroke settings ('vstk') + paint ('vscg').
+#[derive(Clone)]
+pub struct VectorStroke {
+    pub enabled: bool,
+    pub fill_enabled: bool,
+    /// stroke width in px (Points read as px at the file's 72dpi baseline)
+    pub width: f64,
+    /// "inside" | "center" | "outside"
+    pub alignment: &'static str,
+    /// the ring's paint (solid / gradient / pattern)
+    pub content: Option<VectorFill>,
+    pub opacity: f64,
 }
 
 #[derive(Clone)]
@@ -376,6 +395,10 @@ pub struct PsdLayer {
     pub text: Option<TextLayer>,
     pub vector_fill: Option<VectorFill>,
     pub vector_mask: Option<VectorMask>,
+    /// PS vector stroke ('vstk'/'vscg'): the live ring a shape layer renders
+    /// around its path — the layer's cached raster predates the last vector
+    /// edit, so the stroke is re-rendered at import (see convert.rs).
+    pub vector_stroke: Option<VectorStroke>,
     pub effects: Option<Effects>,
     pub fill_opacity: Option<f64>,
     pub placed_layer: Option<PlacedLayer>,

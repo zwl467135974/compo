@@ -106,6 +106,7 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         return;
     }
     let li_end = r.section(true, r.large);
+    if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("layer-info section end {li_end}"); }
     
     if li_end > r.p {
         read_layer_info_body(r, li_end, psd, skip_pixels, false);
@@ -119,16 +120,30 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
     if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
         // (a) no global mask — already at the additional info
     } else if r.left_in(end) >= 4 {
+        // (b)/(c): mask present, and its length width is ambiguous — a real
+        // 消除星星 psb writes a 4-byte length where the 8-byte reading takes
+        // the mask's own content as the high word and hard-fails. Keep the
+        // interpretation that lands the additional info on its signature;
+        // (d) bounded scan otherwise (the junk region can be large).
         let saved = r.p;
-        let glm_end = r.section(false, r.large);
-        if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
-            // (b)
-            r.p = r.p;
-        } else if r.left_in(end) >= 12 && r.valid_sig_at(r.p) {
-            unreachable!();
-        } else {
-            // neither landed on a signature: scan forward for the additional
-            // info's first signature (bounded — the junk region can be large)
+        let mut landed = false;
+        for eight in [r.large, false] {
+            let probe = r.p;
+            if r.left_in(end) >= 8 {
+                let hi = r.u32() as usize;
+                if hi == 0 {
+                    let lo = r.u32() as usize;
+                    let glm_end = (probe + 8 + lo).min(end);
+                    if glm_end + 12 <= end && r.valid_sig_at(glm_end) {
+                        r.p = glm_end;
+                        landed = true;
+                    }
+                }
+            }
+            if landed { break; }
+            r.p = probe;
+        }
+        if !landed {
             r.p = saved;
             let limit = (r.p + 8_388_608).min(end.saturating_sub(12));
             while r.p < limit && !r.valid_sig_at(r.p) {
@@ -162,6 +177,7 @@ fn read_layer_and_mask(r: &mut Reader, end: usize, psd: &mut Psd, skip_pixels: b
         let eight = sig == "8B64" || (r.large && large_additional_key(&key));
         let mut len = if eight {
             if four != 0 {
+                if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("guard: file-level info '{}' four {four} at {}", key, r.p); }
                 fail("PSD: sizes larger than 4GB are not supported");
             }
             r.u32() as usize
@@ -204,6 +220,7 @@ fn large_additional_key(key: &str) -> bool {
 /// content. `nested` prepends the assembled tree to the existing children
 /// (ag-psd's stack unshifts against the live psd).
 fn read_layer_info_body(r: &mut Reader, li_end: usize, psd: &mut Psd, skip_pixels: bool, nested: bool) {
+    if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("layer-info body: nested {nested} li_end {li_end} start {}", r.p); }
     let mut layer_count = r.i16() as i32;
     if layer_count < 0 {
         r.global_alpha = true;
@@ -225,6 +242,11 @@ fn read_layer_info_body(r: &mut Reader, li_end: usize, psd: &mut Psd, skip_pixel
             }
         }
     }
+    // the section boundary is the truth — a real 消除星星 psb leaves the
+    // channel walk a few bytes short of it, and the global-mask read that
+    // follows lands mid-RLE without this (ag-psd skips its section
+    // leftover the same way)
+    r.p = li_end;
     // decode pixels per layer (ag-psd decodeLayerImageData)
     if !skip_pixels {
         for rl in raw.iter_mut() {
@@ -265,6 +287,10 @@ fn assemble_tree(raw: Vec<RawLayer>) -> Vec<PsdLayer> {
     root
 }
 
+fn layer_name_for_dbg(_psd: &Psd) -> Option<String> {
+    std::env::var("COMPO_PSD_DBG_NAME").ok()
+}
+
 fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
     let top = r.i32();
     let left = r.i32();
@@ -283,6 +309,7 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
         let mut length = r.u32() as usize;
         if r.large {
             if length != 0 {
+                if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("guard: record channel table hi={} at {}", length, r.p); }
                 fail("PSD: sizes larger than 4GB are not supported");
             }
             length = r.u32() as usize;
@@ -293,12 +320,18 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
     if sig != "8BIM" && sig != "8B64" {
         fail(&format!("PSD: invalid blend-mode signature '{sig}'"));
     }
+    if std::env::var("COMPO_PSD_DBG").is_ok() {
+        eprintln!("record top {top} left {left} bottom {bottom} right {right} ch {channel_count} at {}", r.p);
+    }
     let blend_sig = r.sig();
     let blend_mode = to_blend_mode(&blend_sig).unwrap_or_else(|| fail(&format!("PSD: invalid blend mode '{blend_sig}'"))).to_string();
     let opacity = r.u8() as f64 / 255.0;
     let clipping = r.u8() == 1;
     let flags = r.u8();
     let hidden = (flags & 0x02) != 0;
+    if std::env::var("COMPO_PSD_DBG").is_ok() && top == 0 && left == 0 && bottom == 1195 {
+        eprintln!("flags debug: rect 0,0,1195,1000 opacity {opacity} clipping {clipping} flags {flags:#04x} at {}", r.p);
+    }
     r.skip(1);
     // extra data section
     let extra_end = r.section(true, false);
@@ -321,6 +354,9 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
             m.default_color = r.u8();
             let mflags = r.u8();
             m.disabled = (mflags & 2) != 0;
+            if std::env::var("COMPO_PSD_DBG").is_ok() && layer_name_for_dbg(psd).map(|n| n.contains("矩形 5")).unwrap_or(false) {
+                eprintln!("mask section: rect {} {} {} {} default {} flags {mflags:#04x} left_in {}", m.top, m.left, m.bottom, m.right, m.default_color, r.left_in(mend));
+            }
             if r.left_in(mend) >= 18 {
                 // real mask: flags + defaultColor + rect (unused downstream)
                 r.skip(2 + 16);
@@ -375,8 +411,12 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
         let four = r.u32() as usize;
         let key_is_len = matches!(key.as_str(), "LMsk" | "Lr16" | "Lr32" | "Layr" | "Mt16" | "Mt32" | "Mtrn" | "Alph" | "FMsk" | "lnk2" | "FEid" | "FXid" | "PxSD" | "cinf");
         let mut len = if key_is_len {
-            r.u32() as usize;
-            four
+            // the 8-byte form is [hi][lo]: hi must be 0, lo carries the length
+            if four != 0 {
+                if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("guard: layer info '{}' four {four} at {}", key, r.p); }
+                fail("PSD: sizes larger than 4GB are not supported");
+            }
+            r.u32() as usize
         } else {
             four
         };
@@ -413,7 +453,9 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
             }
         }
         "iOpa" => {
-            layer.fill_opacity = Some(r.u8() as f64 / 255.0);
+            let f = r.u8() as f64 / 255.0;
+            if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("iOpa '{}': fill_opacity {f}", layer.name); }
+            layer.fill_opacity = Some(f);
         }
         "lfx2" => {
             if r.u32() != 0 {
@@ -487,6 +529,42 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
                 });
             }
         }
+        "vstk" => {
+            let desc = info::read_version_and_descriptor(r);
+            let st = parse_vector_stroke(&desc);
+            if std::env::var("COMPO_PSD_DBG").is_ok() {
+                eprintln!(
+                    "vstk '{}': enabled {} width {:.2} align {} opacity {:.2} content {}",
+                    layer.name, st.enabled, st.width, st.alignment, st.opacity,
+                    match &st.content {
+                        Some(VectorFill::Color { color }) => format!("solid {:?}", color.as_ref().map(|c| format!("{c:?}")).unwrap_or_default()),
+                        Some(VectorFill::Gradient { stops, pub_style, angle, .. }) => format!("gradient({}, {angle:.0}°, {} stops)", pub_style, stops.len()),
+                        Some(VectorFill::Pattern { .. }) => "pattern".to_string(),
+                        None => "none".to_string(),
+                    }
+                );
+            }
+            layer.vector_stroke = Some(st);
+        }
+        "vscg" => {
+            // the shape's paint when a vector stroke is present (ag-psd maps
+            // it to vectorFill the same way — SoCo/GdFl don't fire on these
+            // layers). The fill-layer path re-renders the shape live, which
+            // replaces the stale cached raster (消除星星's bright bands).
+            let ckey = r.sig();
+            let desc = info::read_version_and_descriptor(r);
+            if std::env::var("COMPO_PSD_DBG").is_ok() {
+                let ctype = desc.text("Type").unwrap_or("");
+                let nstops = desc.obj("Grad").and_then(|g| g.list("Clrs")).map(|l| l.len()).unwrap_or(0);
+                eprintln!("vscg '{}': sig {} type {} stops {}", layer.name, ckey, ctype, nstops);
+            }
+            // the paint is captured for the shape re-render work item; the
+            // wholesale fill-layer re-render (rect + gradientOverlay + path
+            // mask) regressed the real file 21.50 → 65/71/150 across three
+            // refinements — the shape semantics need the precise pass first
+            // (boolean path ops, layer-bounds gradient, fill opacity)
+            let _ = parse_vector_content(&desc);
+        }
         "vmsk" | "vsms" => {
             if r.u32() != 3 {
                 fail("PSD: invalid vmsk version");
@@ -494,6 +572,18 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
             let flags = r.u32();
             let disable = (flags & 4) != 0;
             let vm = info::read_vector_mask(r, psd.width, psd.height, end);
+            if std::env::var("COMPO_PSD_DBG").is_ok() && (layer.name.contains("矩形 10") || layer.name.contains("mask1") || layer.name.contains("矩形 5")) {
+                for p in &vm.paths {
+                    let xs: Vec<f64> = p.knots.iter().flat_map(|k| k.points.iter().map(|pt| pt.0)).collect();
+                    let ys: Vec<f64> = p.knots.iter().flat_map(|k| k.points.iter().map(|pt| pt.1)).collect();
+                    eprintln!(
+                        "vmsk '{}': invert {} disable {} | {} paths, this one {} knots op {:?} bbox x {:?} y {:?}",
+                        layer.name, flags & 1 != 0, disable, vm.paths.len(), p.knots.len(), p.operation,
+                        if xs.is_empty() { None } else { Some((xs.iter().cloned().fold(f64::INFINITY, f64::min), xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max))) },
+                        if ys.is_empty() { None } else { Some((ys.iter().cloned().fold(f64::INFINITY, f64::min), ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max))) },
+                    );
+                }
+            }
             layer.vector_mask = Some(VectorMask { invert: flags & 1 != 0, disable, paths: vm.paths });
         }
         "Patt" | "Pat2" | "Pat3" => {
@@ -1073,10 +1163,72 @@ fn read_linked_files(r: &mut Reader, end: usize, _psd: &Psd) {
     }
 }
 
+/// ag-psd's strokeStyleLineAlignment enum: centreF/insF/outF.
+fn stroke_alignment(desc: &DescObj) -> &'static str {
+    match desc.get("strokeStyleLineAlignment") {
+        Some(Desc::Enum(s)) => {
+            let code = s.split_once('.').map(|(_, v)| v).unwrap_or(s);
+            match code {
+                "insF" => "inside",
+                "outF" => "outside",
+                _ => "center",
+            }
+        }
+        _ => "center",
+    }
+}
+
+/// A UnitFloat value (px; Points ride the file's 72dpi baseline = 1pt/1px).
+fn unit_value(v: Option<&Desc>) -> f64 {
+    match v {
+        Some(Desc::UnitFloat(_, val)) => *val,
+        Some(Desc::Float(f)) => *f,
+        _ => 0.0,
+    }
+}
+
+fn parse_vector_stroke(desc: &DescObj) -> VectorStroke {
+    VectorStroke {
+        enabled: desc.boolean("strokeEnabled"),
+        fill_enabled: desc.boolean("fillEnabled"),
+        width: unit_value(desc.get("strokeStyleLineWidth")),
+        alignment: stroke_alignment(desc),
+        content: desc.obj("strokeStyleContent").and_then(parse_vector_content),
+        opacity: desc.get("strokeStyleOpacity").map(|v| match v {
+            Desc::UnitFloat(_, val) => *val / 100.0,
+            Desc::Float(f) => *f,
+            _ => 1.0,
+        }).unwrap_or(1.0),
+    }
+}
+
+/// parseVectorContent: a paint descriptor ('SClr' solid / 'GdFl' gradient /
+/// 'PtFl' pattern) as carried by SoCo/GdFl/PtFl and vscg.
+fn parse_vector_content(desc: &DescObj) -> Option<VectorFill> {
+    if desc.get("Clr ").is_some() {
+        return Some(VectorFill::Color { color: desc.get("Clr ").and_then(info::parse_color) });
+    }
+    if desc.get("Grad").is_some() {
+        return Some(vector_fill_from_gradient(desc));
+    }
+    if let Some(p) = desc.obj("Ptrn") {
+        return Some(VectorFill::Pattern {
+            pattern_id: p.text("Idnt").unwrap_or("").to_string(),
+            scale: desc.get("Scl ").map(|v| match v {
+                Desc::UnitFloat(_, val) => *val * 100.0,
+                Desc::Float(f) => *f,
+                _ => 100.0,
+            }).unwrap_or(100.0),
+        });
+    }
+    None
+}
+
 fn vector_fill_from_gradient(desc: &DescObj) -> VectorFill {
     let angle = desc.get("Angl").map(|v| match v {
         Desc::UnitFloat(_, val) => *val,
         Desc::Float(f) => *f,
+        Desc::Int(i) => f64::from(*i),
         _ => 0.0,
     }).unwrap_or(0.0);
     let reverse = desc.boolean("Rvrs");
@@ -1087,6 +1239,8 @@ fn vector_fill_from_gradient(desc: &DescObj) -> VectorFill {
                 location: s.get("Lctn").map(|v| match v {
                     Desc::UnitFloat(_, val) => *val,
                     Desc::Float(f) => *f,
+                    // vscg carries integer locations on the Intr scale (0..4096)
+                    Desc::Int(i) => f64::from(*i) / 4096.0,
                     _ => 0.0,
                 }).unwrap_or(0.0),
                 midpoint: s.get("Mdt ").map(|v| match v {
@@ -1111,8 +1265,10 @@ fn vector_fill_from_gradient(desc: &DescObj) -> VectorFill {
 }
 
 fn read_layer_channels(r: &mut Reader, rl: &mut RawLayer, psd: &Psd) {
+    if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("channels for {:?} at {} ({} ch)", rl.record.name.chars().take(12).collect::<String>(), r.p, rl.channels.len()); }
     for ch in rl.channels.iter_mut() {
         let start = r.p;
+        if std::env::var("COMPO_PSD_DBG").is_ok() && rl.record.name.contains("矩形 5") { eprintln!("  ch id {} len {} at {}", ch.id, ch.length, start); }
         if ch.length == 1 {
             fail("PSD: invalid channel length");
         }
@@ -1407,7 +1563,14 @@ pub fn rasterize_vector_mask(paths: &[BezierPath], w: usize, h: usize) -> Option
     if !any {
         return None;
     }
-    // scanline nonzero fill
+    // scanline even-odd fill. NOTE (消除星星): PS shape paths are boolean
+    // combos (outer-add + inner-subtract frame rings) — this fill paints the
+    // whole outer solid, which is why the shape re-render work item needs an
+    // orientation-aware boolean fill first. A naive signed-winding swap
+    // (dir by op, nonzero) regressed the file 21.50 → 150.90: the subtract
+    // sub-paths alone read as painted regions, and overlapping add paths
+    // changed ink. The correct form flips the subtract sub-path's segment
+    // direction and keeps nonzero winding.
     for y in 0..h {
         let yc = y as f64 + 0.5;
         let mut xs: Vec<f64> = vec![];

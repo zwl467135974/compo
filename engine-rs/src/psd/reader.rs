@@ -40,6 +40,7 @@ impl<'a> Reader<'a> {
         let hi = self.u32();
         let lo = self.u32();
         if hi != 0 {
+            if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("guard: u64_len hi={} lo={} at {}", hi, lo, self.p); }
             fail("PSD: sizes larger than 4GB are not supported");
         }
         lo as usize
@@ -100,6 +101,7 @@ impl<'a> Reader<'a> {
         let mut len = self.u32() as usize;
         if eight {
             if len != 0 {
+                if std::env::var("COMPO_PSD_DBG").is_ok() { eprintln!("guard: section(eight) len={len} at {}", self.p); }
                 fail("PSD: sizes larger than 4GB are not supported");
             }
             len = self.u32() as usize;

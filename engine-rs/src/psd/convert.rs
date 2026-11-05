@@ -153,6 +153,7 @@ struct Ctx {
     /// PS clipping resolves on the flattened stack (psd.ts clipScope)
     clip_base: Option<String>,
     dropped_effects: usize,
+    current_layer: String,
     has_group_mask: bool,
 }
 
@@ -442,7 +443,7 @@ pub fn convert(psd: &Psd) -> Converted {
         });
     let mut ctx = Ctx {
         assets: vec![], notes: vec![], layers_created: 0, groups_created: 0,
-        masks_imported: 0, counter: 0, clip_base: None, dropped_effects: 0,
+        masks_imported: 0, counter: 0, clip_base: None, dropped_effects: 0, current_layer: String::new(),
         has_group_mask: false, deep_assets: vec![], deep32,
     };
     let mut layers: Vec<Value> = Vec::new();
@@ -479,6 +480,7 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
     // psd.ts keeps ag-psd's bottom-first order verbatim
     for child in children {
         crate::cancel_checkpoint();
+        ctx.current_layer = child.name.clone();
         let id = ctx.next_id();
         if child.children.is_some() && child.divider_type != 3 {
             let mut layer = Map::new();
@@ -689,8 +691,15 @@ fn attach_pattern_overlay(psd: &Psd, child: &PsdLayer, layer: &mut Value, id: &s
 fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, parent: Option<&str>, out: &mut Vec<Value>, ctx: &mut Ctx, parent_hidden: bool) -> bool {
     let left = child.left;
     let top = child.top;
-    let w = ((child.right - left).max(1)).max(psd.width as i32) as u32;
-    let h = ((child.bottom - top).max(1)).max(psd.height as i32) as u32;
+    // a path-backed shape (vmsk knots present) keeps its own bounds — the
+    // vector mask clips the fill to the path, and enlarging to the canvas
+    // would shift the gradient axis off Photoshop's layer-bounds mapping
+    let path_backed = child.vector_mask.as_ref().map(|m| !m.paths.is_empty()).unwrap_or(false);
+    let (w, h) = if path_backed {
+        (((child.right - left).max(1)) as u32, ((child.bottom - top).max(1)) as u32)
+    } else {
+        (((child.right - left).max(1)).max(psd.width as i32) as u32, ((child.bottom - top).max(1)).max(psd.height as i32) as u32)
+    };
     match vf {
         VectorFill::Color { color } => {
             let (r, g, b) = color_and_rgb(color);
@@ -993,20 +1002,38 @@ fn map_effects(child: &PsdLayer, ctx: &mut Ctx) -> Option<Value> {
         let st = list.iter().find(|s| s.enabled).or_else(|| list.first());
         if let Some(st) = st {
             if st.enabled && st.size > 0.0 {
-                if st.fill_type != "color" {
+                let grad = st.gradient.as_ref().filter(|_| st.fill_type == "gradient");
+                if st.fill_type != "color" && grad.is_none() {
                     ctx.dropped_effects += 1;
+                    ctx.notes.push(format!("描边样式 '{}' fill_type={} size={} 已跳过", ctx.current_layer, st.fill_type, st.size));
                 }
-                out.insert("stroke".into(), json!({
-                    "size": clamp(st.size, 0.0, 500.0),
-                    "color": rgb(&st.color),
-                    "opacity": st.opacity,
-                    "inside": st.position == "inside",
-                    "position": st.position,
-                    // PSD strokes composite their beside half the way Photoshop
-                    // does: band + layer share the boundary pixel by union, not
-                    // plain-under (see effects.rs; corpus 我超勇猛 text fringe).
-                    "union": true,
-                }));
+                let mut stroke_obj = Map::new();
+                stroke_obj.insert("size".into(), json!(clamp(st.size, 0.0, 500.0)));
+                stroke_obj.insert("color".into(), json!(rgb(&st.color)));
+                stroke_obj.insert("opacity".into(), json!(st.opacity));
+                stroke_obj.insert("inside".into(), json!(st.position == "inside"));
+                stroke_obj.insert("position".into(), json!(st.position));
+                // PSD strokes composite their beside half the way Photoshop
+                // does: band + layer share the boundary pixel by union, not
+                // plain-under (see effects.rs; corpus 我超勇猛 text fringe).
+                stroke_obj.insert("union".into(), json!(true));
+                if let Some(g) = grad {
+                    // the ring paints the gradient along the layer bounds
+                    // (gradientOverlay's axis); Rvrs reverses the stop order
+                    let mut stops: Vec<&(f64, Option<PsColor>)> = g.stops.iter().collect();
+                    if st.gradient_reverse {
+                        stops.reverse();
+                    }
+                    let stop_json: Vec<Value> = stops.iter().map(|(loc, c)| json!({
+                        "pos": clamp(*loc, 0.0, 1.0),
+                        "color": json!(rgb(c)),
+                    })).collect();
+                    stroke_obj.insert("gradient".into(), json!({
+                        "angle": st.gradient_angle,
+                        "stops": stop_json,
+                    }));
+                }
+                out.insert("stroke".into(), Value::Object(stroke_obj));
             }
         }
     }

@@ -270,7 +270,11 @@ carrying v2 fields are rejected).
   PS stroke alignment; optional `union`, written by PSD import: the stroke's
   outside band shares the layer's anti-aliased boundary pixel by union —
   applied at `clip(t/(1−a))` beneath, band + glyph fill the pixel exactly —
-  where plain-under leaves a backdrop term in the fringe), `shadow` / `innerShadow` (angle, distance, blur, color,
+  where plain-under leaves a backdrop term in the fringe; optional
+  `gradient: { angle, stops: [{pos, color}] }`, written by PSD import for
+  gradient-fill strokes — the ring paints the layer-bounds gradient
+  (gradientOverlay's axis) instead of the solid color; `reverse` bakes into
+  the stop order), `shadow` / `innerShadow` (angle, distance, blur, color,
   opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
   `stops: [{pos 0..1, color, a?}]` ascending, ≥2 stops — gradient-map's
   convention; `a` (v11) is the per-stop opacity 0..1, PS's gradient

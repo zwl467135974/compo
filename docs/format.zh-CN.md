@@ -237,7 +237,10 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   opacity、`inside`，可选 `position: "inside" | "center" | "outside"`——
   PS 描边对齐方式；可选 `union`，由 PSD 导入写入：描边的外侧条带与图层的
   抗锯齿边界像素按并集（union）共享——以 `clip(t/(1−a))` 画在图层之下，
-  条带与字形恰好填满该像素——而普通 under 合成会在边缘留下背景色渗入）、`shadow` / `innerShadow`（angle、distance、blur、
+  条带与字形恰好填满该像素——而普通 under 合成会在边缘留下背景色渗入；
+  可选 `gradient: { angle, stops: [{pos, color}] }`，由 PSD 导入对渐变填充
+  描边写入——环带沿图层边界（gradientOverlay 的轴）绘制渐变而非纯色；
+  `reverse` 已烘焙进停靠点顺序）、`shadow` / `innerShadow`（angle、distance、blur、
   color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color, a?}]` 升序、≥2 个——沿用渐变映射的约定；`a`（v11）为
   每停靠点不透明度 0..1，即 PS 渐变的不透明度停靠点，默认 1——沿渐变轴线性插值并缩放

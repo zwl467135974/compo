@@ -78,14 +78,24 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
     let count = r.u16();
     let mut e = Effects::default();
     for _ in 0..count {
-        let ty = {
-            let sig = r.sig();
-            if sig != "8BIM" {
-                return None; // swallowed like ag-psd's try/catch
-            }
-            r.sig()
-        };
+        let sig = r.sig();
+        if sig != "8BIM" {
+            return None; // swallowed like ag-psd's try/catch
+        }
+        let ty = r.sig();
+        // every legacy record's size field counts itself — reads inside the
+        // arms stop short of the next record, so normalize to the boundary
+        // (ag-psd's skipBytes(left()); without it the next signature lands
+        // mid-bytes: a real 消除星星 lrFX drifted here)
+        let rec_start = r.p - 8;
+        let rec_size = r.u32() as usize;
+        let rec_end = rec_start + 12 + rec_size.max(8);
         match ty.as_str() {
+            "cmnS" => {
+                let _ver = r.u32();
+                let _visible = r.u8();
+                r.skip(2);
+            }
             "cmnS" => {
                 let _size = r.u32();
                 let _ver = r.u32();
@@ -93,9 +103,8 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 r.skip(2);
             }
             "dsdw" | "isdw" => {
-                let block = r.u32();
                 let ver = r.u32();
-                if block != 41 && block != 51 {
+                if rec_size != 41 && rec_size != 51 {
                     fail("PSD: invalid shadow size");
                 }
                 if ver != 0 && ver != 2 {
@@ -110,7 +119,7 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 let enabled = r.u8() != 0;
                 let uglg = r.u8() != 0;
                 let opacity = r.u8() as f64 / 255.0;
-                if block >= 51 {
+                if rec_size >= 51 {
                     let _ = read_color(r);
                 }
                 let sh = ShadowEffect {
@@ -121,12 +130,11 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 if ty == "dsdw" { e.drop_shadow = Some(vec![sh]); } else { e.inner_shadow = Some(vec![sh]); }
             }
             "oglw" | "iglw" => {
-                let block = r.u32();
                 let ver = r.u32();
-                if ty == "oglw" && block != 32 && block != 42 {
+                if ty == "oglw" && rec_size != 32 && rec_size != 42 {
                     fail("PSD: invalid outer glow size");
                 }
-                if ty == "iglw" && block != 32 && block != 43 {
+                if ty == "iglw" && rec_size != 32 && rec_size != 43 {
                     fail("PSD: invalid inner glow size");
                 }
                 if ver != 0 && ver != 2 {
@@ -138,7 +146,7 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 let blend = read_blend_mode(r);
                 let enabled = r.u8() != 0;
                 let opacity = r.u8() as f64 / 255.0;
-                if block >= 42 {
+                if rec_size >= 42 {
                     if ty == "iglw" {
                         r.skip(1); // inverted
                     }
@@ -152,9 +160,8 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 if ty == "oglw" { e.outer_glow = Some(glow); } else { e.inner_glow = Some(glow); }
             }
             "bevl" => {
-                let block = r.u32();
                 let ver = r.u32();
-                if block != 58 && block != 78 {
+                if rec_size != 58 && rec_size != 78 {
                     fail("PSD: invalid bevel size");
                 }
                 if ver != 0 && ver != 2 {
@@ -173,7 +180,7 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 let enabled = r.u8() != 0;
                 let uglg = r.u8() != 0;
                 let direction = if r.u8() != 0 { "down" } else { "up" };
-                if block >= 78 {
+                if rec_size >= 78 {
                     let _ = read_color(r);
                     let _ = read_color(r);
                 }
@@ -188,9 +195,8 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 });
             }
             "sofi" => {
-                let size = r.u32();
                 let ver = r.u32();
-                if size != 34 {
+                if rec_size != 34 {
                     fail("PSD: invalid effects solid fill size");
                 }
                 if ver != 2 {
@@ -204,6 +210,9 @@ pub fn read_effects(r: &mut Reader) -> Option<Effects> {
                 e.solid_fill = Some(vec![SolidFillEffect { blend_mode: blend, color, opacity, enabled }]);
             }
             other => return None, // ag-psd throws; the caller swallows
+        }
+        if r.p < rec_end {
+            r.skip(rec_end - r.p);
         }
     }
     Some(e)
@@ -227,7 +236,18 @@ pub fn read_color(r: &mut Reader) -> Option<PsColor> {
             }
         }
         8 => PsColor::Gray { k: r.u16() as f64 * 255.0 / 10000.0 },
-        _ => fail("PSD: invalid color space"),
+        other => {
+            // a real file carries a space outside ag-psd's own list — the
+            // record is still exactly 10 bytes, so consume the 8 field bytes
+            // and keep the import alive; the value is diagnostic for now
+            if std::env::var("COMPO_PSD_DBG").is_ok() {
+                let f = [r.u16(), r.u16(), r.u16(), r.u16()];
+                eprintln!("read_color: unknown space {other} fields {f:?}");
+            } else {
+                r.skip(8);
+            }
+            PsColor::Rgb { r: 0.0, g: 0.0, b: 0.0 }
+        }
     };
     // every color record is EXACTLY 10 bytes, but the internal skip differs
     // (ag-psd readColor): CMYK reads 8 field bytes and pads nothing, gray
@@ -452,7 +472,19 @@ pub fn parse_effects(info: &DescObj) -> Effects {
             contour: d.obj("MpgS").or_else(|| d.obj("TrnS")).map(contour_of),
         });
     }
-    let stroke = |d: &DescObj| StrokeEffect {
+    let stroke = |d: &DescObj| {
+        if std::env::var("COMPO_PSD_DBG").is_ok() && enum_or_text(d, "PntT", frfl).as_deref() != Some("color") {
+            let keys: Vec<&String> = d.fields.iter().map(|(k, _)| k).collect();
+            eprintln!("strokeFx paint keys: {:?}", keys);
+            if let Some(Desc::Desc(g)) = d.get("GradFill") {
+                let gkeys: Vec<&String> = g.fields.iter().map(|(k, _)| k).collect();
+                eprintln!("  GradFill keys: {:?}", gkeys);
+                if let Some(Desc::Desc(grad)) = g.get("Grad") {
+                    eprintln!("  Grad keys: {:?}", grad.fields.iter().map(|(k, _)| k).collect::<Vec<_>>());
+                }
+            }
+        }
+        StrokeEffect {
         enabled: d.boolean("enab"),
         position: enum_or_text(d, "Styl", fstl).unwrap_or_else(|| "outside".into()),
         fill_type: enum_or_text(d, "PntT", frfl).unwrap_or_else(|| "color".into()),
@@ -460,6 +492,10 @@ pub fn parse_effects(info: &DescObj) -> Effects {
         opacity: d.get("Opct").map(parse_percent).unwrap_or(1.0),
         size: d.num("Sz  ").unwrap_or(0.0),
         color: d.get("Clr ").and_then(parse_color),
+        gradient: d.obj("Grad").map(gradient_of),
+        gradient_angle: units_value(d.get("Angl")),
+        gradient_reverse: d.boolean("Rvrs"),
+    }
     };
     if let Some(Desc::Desc(d)) = info.get("FrFX") { e.stroke = Some(vec![stroke(d)]); }
     if let Some(Desc::List(l)) = info.get("frameFXMulti") {
