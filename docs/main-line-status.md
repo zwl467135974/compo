@@ -36,9 +36,11 @@ line**.
 - Corpus storage layout, licensing labels per material, per-card "done"
   thresholds — scheduled by Phase 0, unanswered.
 - **.asl style library** (batch 2's tail): container + key layout
-  designed; validation needs a real PS-exported .asl.
+  designed; validation needs a real PS-exported .asl — **producible on
+  this machine** (PS 23.0 + COM).
 - **.atn round-trip validation**: our smoke writer vs a real PS-authored
-  .atn still differs 4 bytes at the value OSType.
+  .atn still differs 4 bytes at the value OSType — record the reference
+  .atn **on this machine** via COM.
 - Deferred deliberately: the photocraft job model (`wait:false` +
   jobs.list/jobs.cancel — Phase B once a UI needs progress).
 
@@ -48,9 +50,9 @@ line**.
 
 | Item | Needs | Machine |
 |---|---|---|
-| .asl style-library validation | a real PS-exported .asl | the other machine |
-| .atn round-trip acceptance | a real PS-recorded .atn | the other machine |
-| Real-file forensics (re-save verdicts, artist probe files — e.g. the 32-bit clamp-semantics probe at several saturations) | PS COM automation | this machine has PS + COM (已跑通 消除星星/弹窗/卡牌数字) |
+| .asl style-library validation | a real PS-exported .asl | **this machine** — PS 23.0 + COM verified; script the styles and export here |
+| .atn round-trip acceptance | a real PS-recorded .atn | **this machine** — record the actions via the COM ActionManager here |
+| Real-file forensics (re-save verdicts, artist probe files — e.g. the 32-bit clamp-semantics probe at several saturations) | PS COM automation | **this machine** (已跑通 消除星星/弹窗/卡牌数字 的重存) |
 | The task cards' **real materials library** (authentic RAW / layered PSD deliverables) | tutorial mining + collected materials | either |
 
 **B. Capability gaps to build (the reference survey's list, updated):**
@@ -65,8 +67,11 @@ hard floor stands).
 
 ## 4. Next on the main line
 
-Lay down the next batch of Phase 1 task cards (e-commerce: 详情页拼图,
-直通车变体; portrait: batch retouch) — each with materials + a probe
-acceptance instrument — then run `scripts/agent-regression.ts` on them:
-every failure files a **software defect** (fix) or a **skill defect**
-(train). Settle the aesthetic-acceptance proxy within this phase.
+This machine has Photoshop 23.0 with COM — nothing above waits on the
+other machine. Immediate unblocks, in order: (1) export a real .asl and
+record a real .atn here (the two validations in §2), (2) lay down the
+next batch of Phase 1 task cards (e-commerce: 详情页拼图, 直通车变体;
+portrait: batch retouch) — each with materials + a probe acceptance
+instrument — then run `scripts/agent-regression.ts` on them: every
+failure files a **software defect** (fix) or a **skill defect** (train).
+Settle the aesthetic-acceptance proxy within this phase.
