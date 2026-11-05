@@ -416,6 +416,19 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | manifest 大小 | 4 MiB |
 | 曲线点数 | 32 |
 
+
+## 打包项目（.compozst）
+
+开放文件夹是项目格式本身；pack 只是套在外面的传输/存储壳。`compo pack
+<dir> [-o out.compozst]`（或 MCP 的 `compo_pack`）写出单个 zstd 工件；
+`compo unpack <archive> <dir>`（`compo_unpack`）逐字节还原文件夹。容器：
+一个 zstd 帧包着 `"COMPO-PACKED 1
+"` + u32LE 头部长度 + 头部 JSON
+（`{ format: "compo-packed", version: 1, entries: [{ path, size }] }`）+
+按 entries 顺序拼接的原始文件内容——文件夹下的全部普通文件，路径相对
+项目、正斜杠。unpack 执行加载器的路径监狱（拒绝 `..`、绝对路径、反斜
+杠转义）。
+
 ## 安全模型
 
 - **先验证，再做任何事。** 加载器拒绝非法结构、越界值、缺失资产、绝对路径和

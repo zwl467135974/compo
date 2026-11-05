@@ -483,6 +483,20 @@ and back on the way out (so paper shows as screen white in proofs).
 | manifest size | 4 MiB |
 | curve points | 32 |
 
+
+## Packed projects (.compozst)
+
+The open folder is the project format; a pack is a transfer/storage shell
+around it. `compo pack <dir> [-o out.compozst]` (or `compo_pack` over MCP)
+writes one zstd artifact; `compo unpack <archive> <dir>` (`compo_unpack`)
+recreates the folder byte-exact. Container: one zstd frame over
+`"COMPO-PACKED 1
+"` + u32LE header length + header JSON
+(`{ format: "compo-packed", version: 1, entries: [{ path, size }] }`) + the
+raw file blobs in entry order — every regular file under the folder,
+project-relative, forward-slashed. Unpack enforces the loader's path jail
+(no `..`, no absolute paths, no backslash escapes).
+
 ## Safety model
 
 - **Validate before anything.** Loaders reject invalid structure, out-of-range

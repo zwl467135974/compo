@@ -1,7 +1,7 @@
 {
   "name": "compo",
   "version": "0.4.3",
-  "description": "Compo \u2014 agent-native image editor. Headless compositing engine; the project file is the API.",
+  "description": "Compo — agent-native image editor. Headless compositing engine; the project file is the API.",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -32,7 +32,8 @@
     "onnxruntime-node": "^1.30.0",
     "onnxruntime-web": "^1.30.0",
     "pdfjs-dist": "^6.4.299",
-    "zod": "^3.25.0"
+    "zod": "^3.25.0",
+    "zstd-napi": "^0.0.13"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.1",

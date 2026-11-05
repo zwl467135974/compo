@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
 import { applyAdjustment } from '../src/adjustments.js';
 import { setCancelCheck } from '../src/cancel.js';
+import { packProject, unpackProject } from '../src/pack.js';
 import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
 import { renderProjectCanvas } from '../src/render.js';
 import { probeProject } from '../src/probe.js';
@@ -1768,6 +1769,36 @@ await test('cancel: the blur walk stops at the next scanline check', () => {
   } finally {
     setCancelCheck(null);
   }
+});
+
+await test('pack/unpack: a project round-trips byte-exact through one zstd artifact', async () => {
+  const { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'compo-pack-'));
+  mkdirSync(join(dir, 'notes'), { recursive: true });
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 1, canvas: { width: 8, height: 8 }, layers: [] }) + '\n');
+  const png = Buffer.alloc(4096, 7);
+  writeFileSync(join(dir, 'images', 'a.png'), png);
+  writeFileSync(join(dir, 'notes', 'readme.md'), '# task card\n');
+  const archive = join(dir, '..', 'pack-test.compozst');
+  const summary = await packProject(dir, archive);
+  assert.ok(/3 files/.test(summary), `pack lists the files (${summary})`);
+  const outDir = join(tmpdir(), 'compo-unpack-' + Date.now());
+  const unpacked = await unpackProject(archive, outDir);
+  assert.ok(/3 files/.test(unpacked), `unpack lists the files (${unpacked})`);
+  const same = (a: string, b: string): boolean => readFileSync(a).equals(readFileSync(b));
+  assert.ok(same(join(dir, 'manifest.json'), join(outDir, 'manifest.json')), 'manifest identical');
+  assert.ok(same(join(dir, 'images', 'a.png'), join(outDir, 'images', 'a.png')), 'image identical');
+  assert.ok(same(join(dir, 'notes', 'readme.md'), join(outDir, 'notes', 'readme.md')), 'nested file identical');
+  // path jail: an archive entry with ".." must be refused
+  const evil = join(dir, '..', 'evil.compozst');
+  const { compress } = await import('zstd-napi');
+  const header = Buffer.from(JSON.stringify({ format: 'compo-packed', version: 1, entries: [{ path: '../evil.png', size: 3 }] }));
+  const head = Buffer.alloc(4); head.writeUInt32LE(header.length, 0);
+  const inner = Buffer.concat([Buffer.from('COMPO-PACKED 1\n'), head, header, Buffer.from('abc')]);
+  writeFileSync(evil, Buffer.from(await compress(inner, { compressionLevel: 1 })));
+  await assert.rejects(() => unpackProject(evil, join(tmpdir(), 'compo-evil')), /path jail/, '".." entries are refused');
 });
 
 await test('cancel: with no check installed the kernels run untouched', () => {

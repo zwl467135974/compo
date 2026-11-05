@@ -20,6 +20,7 @@ import { CompoValidationError, loadProject, validateProject } from './loader.js'
 import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif, renderProjectJpg } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
+import { packProject, unpackProject } from './pack.js';
 import { startWatch } from './watch.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
@@ -55,6 +56,8 @@ function usage(): never {
                                              groups, the merged composite is our own render;
                                              adjustment layers affect the composite only)
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
+  compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
+  compo unpack <archive> <dir>               recreate the folder from a pack
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
   compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
@@ -411,6 +414,18 @@ try {
       const port = pIdx >= 0 ? Number(rest[pIdx + 1]) : 3987;
       const handle = await startWatch(dir, { port });
       console.log(`compo watch — live view at http://127.0.0.1:${handle.port} (Ctrl+C to stop)`);
+      break;
+    }
+    case 'pack': {
+      const dir = rest[0] ?? usage();
+      const oIdx = rest.indexOf('-o');
+      console.log(await packProject(dir, oIdx >= 0 ? rest[oIdx + 1] : undefined));
+      break;
+    }
+    case 'unpack': {
+      const archive = rest[0] ?? usage();
+      const dir = rest[1] ?? usage();
+      console.log(await unpackProject(archive, dir));
       break;
     }
     default:

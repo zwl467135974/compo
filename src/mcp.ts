@@ -15,6 +15,7 @@ import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
+import { packProject, unpackProject } from './pack.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
 
@@ -194,6 +195,34 @@ server.tool(
     }
     return text(JSON.stringify({ count: opLedger.size, ops: [...opLedger.entries()].reverse().map(row) }, null, 2));
   },
+);
+
+server.tool(
+  'compo_pack',
+  'Pack a project folder into one zstd artifact (.compozst) for transfer/storage — the folder stays the project format; unpack restores it exactly.',
+  { projectDir: z.string(), out: z.string().optional(), opId: OP_ID },
+  async ({ projectDir, out, opId }, extra) => withLedger('compo_pack', opId, extra?.signal, async () => {
+    setCancelCheck(extra?.signal ? () => extra.signal!.aborted : null);
+    try {
+      return await packProject(projectDir, out);
+    } finally {
+      setCancelCheck(null);
+    }
+  }),
+);
+
+server.tool(
+  'compo_unpack',
+  'Unpack a .compozst artifact into a project folder (created; path-jailed).',
+  { archive: z.string(), projectDir: z.string(), opId: OP_ID },
+  async ({ archive, projectDir, opId }, extra) => withLedger('compo_unpack', opId, extra?.signal, async () => {
+    setCancelCheck(extra?.signal ? () => extra.signal!.aborted : null);
+    try {
+      return await unpackProject(archive, projectDir);
+    } finally {
+      setCancelCheck(null);
+    }
+  }),
 );
 
 server.tool(
