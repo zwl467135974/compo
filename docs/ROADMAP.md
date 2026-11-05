@@ -3837,6 +3837,19 @@ Correction to the kit commit's claim: the referee **npz evidence files
 never entered the repo** (`.probe/` is gitignored wholesale) — only the
 capture script did; the npz regenerate on the machine that runs it.
 
+2026-11-05 — the gitee quota round: the 16 d1-src volumes (≈1.24 GB)
+breached the 1 GB repo quota (1221 MB > 1024 MB), and an over-quota repo
+refuses ALL pushes — including the force-push that would shrink it (a
+gitee deadlock, oschina/git-osc#IK31IL). Fix: volumes copied to
+`D:\work\compo-materials\d1-src` (outside the repo), filter-repo purged
+`materials/d1-src` from all 361 commits, the remote repo was DELETED AND
+RE-CREATED (the only clean escape; the old server objects went with it),
+the rewritten history (tip d63b771) pushed fresh, and v0.4.3 was
+re-published as the sole release (its MSI asset was already corrupt
+server-side — 60-byte downloads; rebuild locally on demand). The two
+shipped models (u2net 84 MB, birefnet_lite 109 MB) stay in git on
+purpose. Other machines must re-clone.
+
 ## 2026-11-05 direction decision — PS is the teacher, not the target (owner)
 
 Stated by the owner, verbatim in substance: *"PS 的标准也不一定完全对；

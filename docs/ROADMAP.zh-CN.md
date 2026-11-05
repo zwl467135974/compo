@@ -2987,6 +2987,17 @@ materials/d1-src，附合并规程。
 更正 kit 提交的说法：裁判的 **npz 证据文件从未进库**（`.probe/` 整体
 被 gitignore）——进库的只有捕获脚本；npz 在跑它的机器上再生。
 
+2026-11-05 — gitee 配额轮：d1-src 的 16 个分卷（≈1.24 GB）顶爆 1 GB
+仓库配额（1221 MB > 1024 MB），而超配额仓库拒绝一切 push——包括本可
+瘦身的 force-push（gitee 已知死锁，oschina/git-osc#IK31IL）。处置：
+分卷复制到仓库外的 `D:\work\compo-materials\d1-src`，filter-repo 从
+全部 361 个提交中清除 `materials/d1-src`，远端仓库**删除重建**（唯一
+干净的出路，服务端旧对象随之清零），重写后的历史（tip d63b771）重新
+推入，v0.4.3 作为唯一 release 重发（其 MSI 附件在服务端本就已损坏
+——下载只有 60 字节；需要时本地重打包）。两个随产品发布的模型
+（u2net 84 MB、birefnet_lite 109 MB）刻意留在 git。其他机器需重新
+clone。
+
 ## 2026-11-05 方向决定——PS 是老师，不是目标（owner）
 
 owner 原话（实义）：*"PS 的标准也不一定完全对；我们要做的是图片处理更
