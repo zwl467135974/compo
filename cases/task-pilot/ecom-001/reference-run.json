@@ -1,0 +1,53 @@
+[
+ {
+  "new": {
+   "width": 800,
+   "height": 800
+  }
+ },
+ {
+  "apply": [
+   {
+    "op": "addLayer",
+    "layer": {
+     "id": "bg",
+     "kind": "image",
+     "name": "纯白底"
+    },
+    "imageSource": "cases/task-pilot/ecom-001/images/bg-white.png"
+   },
+   {
+    "op": "addLayer",
+    "layer": {
+     "id": "shadow",
+     "kind": "image",
+     "name": "投影",
+     "transform": {
+      "x": 160,
+      "y": 600
+     },
+     "opacity": 0.6
+    },
+    "imageSource": "cases/task-pilot/ecom-001/images/shadow.png"
+   },
+   {
+    "op": "addLayer",
+    "layer": {
+     "id": "product",
+     "kind": "image",
+     "name": "产品",
+     "transform": {
+      "x": 100,
+      "y": 60,
+      "width": 600,
+      "height": 626
+     }
+    },
+    "imageSource": "cases/task-pilot/ecom-001/images/product-cut.png"
+   }
+  ]
+ },
+ {
+  "render": "deliverable.png"
+ }
+]
