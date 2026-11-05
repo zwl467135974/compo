@@ -4021,3 +4021,15 @@ section.
 **Gates**: psd parity PASS, rust-parity PASS, ops PASS, deep 10/10, npm
 test green (after npm install for the pulled zstd-napi), corpus
 **223/258 unchanged**. format.md (+zh) documents `effects.stroke.gradient`.
+
+
+## 2026-11-05 (2) — the three ledgers: done / defined / needs-PS, in one doc
+
+The two machines must read the same picture: `docs/main-line-status.md`
+(+zh) carries the standing survey — what landed (direction decision, the
+task-corpus pilot, .atn, denoise-nlm, perf batches 2a/2b/2c, the D1
+import fixes), what is defined but open (Phase 1 is one task card deep;
+the .asl/.atn validations; the aesthetic-acceptance problem), and what
+waits on Photoshop or on us (the capability-gap list, updated for
+denoise-nlm/.atn/zstd landing). Next on the main line: the next batch of
+Phase 1 task cards, each with materials + an acceptance instrument.

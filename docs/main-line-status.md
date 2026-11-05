@@ -1,0 +1,72 @@
+# Main-line status — the three ledgers (2026-11-05)
+
+[English](main-line-status.md) | [中文](main-line-status.zh-CN.md)
+
+Written so either machine reads the same picture at a glance. Settled by
+the [direction decision](ROADMAP.md) (2026-11-05): **PS is the teacher,
+not the target** — the oracle residuals rest documented, the 258-corpus is
+a regression gate, and the **task-corpus program (Phase 1) is the main
+line**.
+
+## 1. Done (both machines, latest round)
+
+| Item | Where |
+|---|---|
+| Direction decision landed; the oracle chase rests documented | ROADMAP 2026-11-05 |
+| Task-corpus Phase 1 pilot: **ecom-001 白底主图** — card + materials + agent run + probe acceptance, **PASS 6/6** | `cases/task-pilot/ecom-001/` |
+| **.atn** parser + event→op mapper + CLI (playback subset; unsupported steps fail loudly) | commit 5721b26 |
+| **denoise-nlm** (Reduce Noise): NLM adjustment kind + editor menu + exact parity gates | commit d63b771 |
+| Perf batch 2a — **cancel budget** (≤44 ms; measured 26 ms Rust / 63 ms TS), MCP both engines, CLI Ctrl+C | commit 95d6b27 |
+| Perf batch 2b — **decode-once caches** (both engines) + **transient scratch pool** | commits 14656e5, 8b0f4d4 |
+| Perf batch 2c — **zstd workspaces** (`compo pack/unpack`, byte-exact round trip) | commit 06c7aba |
+| gitee quota round: repo rebuilt, big materials live outside the repo | commit dab64c2 |
+| This machine, same day: the two blocked D1 files **import and render end-to-end** (five reader fixes the corpus never exercises), gradient-stroke layer effects wired (`effects.stroke.gradient`), baselines 消除星星 21.50/p98 91 · 弹窗 2.41/p98 2; the residual **rests documented** per the direction decision | commit b180f5a, `scripts/real-native.ts` |
+
+## 2. Defined, open
+
+- **Task corpus Phase 1 is 1 card deep.** The standing recommendation is
+  e-commerce design + portrait retouching; the occupation map ranks
+  电商主图 100 / 直通车推广图 80 / 人像影楼 75 / App 截图 75. Standing
+  rule: a task card lands **with materials and an acceptance instrument**,
+  or it does not land.
+- Phase 2 (map-wide rollout) and Phase 3 (standing flywheel) are defined,
+  not started.
+- **Aesthetic acceptance instruments** (portrait retouching's "natural or
+  not") — the named open problem; Phase 1 must settle the proxies.
+- Corpus storage layout, licensing labels per material, per-card "done"
+  thresholds — scheduled by Phase 0, unanswered.
+- **.asl style library** (batch 2's tail): container + key layout
+  designed; validation needs a real PS-exported .asl.
+- **.atn round-trip validation**: our smoke writer vs a real PS-authored
+  .atn still differs 4 bytes at the value OSType.
+- Deferred deliberately: the photocraft job model (`wait:false` +
+  jobs.list/jobs.cancel — Phase B once a UI needs progress).
+
+## 3. What needs Photoshop (or what we must build)
+
+**A. Things waiting on the Photoshop application:**
+
+| Item | Needs | Machine |
+|---|---|---|
+| .asl style-library validation | a real PS-exported .asl | the other machine |
+| .atn round-trip acceptance | a real PS-recorded .atn | the other machine |
+| Real-file forensics (re-save verdicts, artist probe files — e.g. the 32-bit clamp-semantics probe at several saturations) | PS COM automation | this machine has PS + COM (已跑通 消除星星/弹窗/卡牌数字) |
+| The task cards' **real materials library** (authentic RAW / layered PSD deliverables) | tutorial mining + collected materials | either |
+
+**B. Capability gaps to build (the reference survey's list, updated):**
+already landed — .atn parsing, denoise-nlm, cancel budgets, zstd packs,
+decode-once. Still open: **smart objects** (incl. Cylinder warp),
+**Content-Aware Move/Scale** (seam carving), the **blur family** (Field
+Blur pins / Tilt-Shift / Radial / Halftone Pattern), **spot channels**
+(PSD/TIFF extra samples), **DPX / Cineon / IFF** formats, **type on a
+path / area type**, depth-preserving edits (16-bit/HDR through 8-bit
+edits), Volumetric Light, and the wider opt-in GPU surface (the CPU
+hard floor stands).
+
+## 4. Next on the main line
+
+Lay down the next batch of Phase 1 task cards (e-commerce: 详情页拼图,
+直通车变体; portrait: batch retouch) — each with materials + a probe
+acceptance instrument — then run `scripts/agent-regression.ts` on them:
+every failure files a **software defect** (fix) or a **skill defect**
+(train). Settle the aesthetic-acceptance proxy within this phase.

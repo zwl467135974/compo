@@ -3138,3 +3138,13 @@ StrokeEffect，convert 发出 `effects.stroke.gradient { angle, stops }`
 **门槛**：psd parity PASS、rust-parity PASS、ops PASS、deep 10/10、
 npm test 绿（为拉取的 zstd-napi 跑过 npm install）、语料
 **223/258 不变**。format.md（+zh）记录 `effects.stroke.gradient`。
+
+
+## 2026-11-05 (2) — 三本台账：已完成 / 已定义 / 需 PS，一篇看齐
+
+两台机器必须读同一张图：`docs/main-line-status.zh-CN.md`（+英文）承载
+常设盘点——已落地（方向决策、语料试点、.atn、denoise-nlm、性能批次
+2a/2b/2c、D1 导入修复）、已定义未完成（Phase 1 只有一张任务卡；
+.asl/.atn 验证；审美验收问题）、以及等 PS 的或要我们造的（能力缺口
+清单，已按 denoise-nlm/.atn/zstd 落地更新）。主线下一步：下一批
+Phase 1 任务卡，每张带材料与验收仪。
