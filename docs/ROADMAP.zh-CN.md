@@ -3271,8 +3271,9 @@ Layer 字段 `smartSource`（项目相对，loader 校验：images/ 前缀、无
 protectForeground 屏蔽 `color` 容差内像素并打断泛洪；写入即橡皮擦
 语义——alpha 与 RGB 同缩）。编辑器保障：背景橡皮擦是真工具（Shift+E
 循环、共享选项面板按工具变形、双容差各自记忆），历史画笔选项栏带
-艺术历史容差；图案图章的编辑器工具在 UI 批次（图案选择器）前保持
-agent-only。Rust 逐字镜像（restore_stamp 加门、erase_stamp 新增）；
+艺术历史容差；图案图章的编辑器工具当日落地（pattern-stamp.ts——选项栏从项目资产
+选瓦片，带"对齐"与混合模式；瓦片网格与 op 一致，编辑器笔画与 agent
+op 铺同一网格；PS 的编辑→定义图案快照归后续 UI 批次）。Rust 逐字镜像（restore_stamp 加门、erase_stamp 新增）；
 ops-parity 门对对齐/非对齐/容差/带保护橡皮擦逐原始字节一致；行为
 测试 test/brush-family.test.ts。顺带修的潜在 bug：adjustments.rs 的
 js_round 声称 Math.round 是半数远离零——实际是半数朝 +∞——文档坐标

@@ -53,6 +53,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolBrush', label: '工具：画笔', key: 'b' },
   { id: 'toolEraser', label: '工具：橡皮', key: 'e' },
   { id: 'toolBackgroundEraser', label: '工具：背景橡皮擦（Shift+E 循环）', key: 'shift+e' },
+  { id: 'toolPatternStamp', label: '工具：图案图章（Shift+S 循环）', key: 'shift+s' },
   { id: 'toolMarquee', label: '工具：矩形选框', key: 'm' },
   { id: 'toolEllipseMarquee', label: '工具：椭圆选框', key: 'shift+m' },
   { id: 'toolLasso', label: '工具：套索', key: 'l' },

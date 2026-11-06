@@ -8,7 +8,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, type SKRSContext2D } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
 import { probeProject } from '../src/probe.js';
 
@@ -29,7 +29,7 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 
-function pngFile(name: string, w: number, h: number, draw: (c: ReturnType<createCanvas>['getContext']) => void): string {
+function pngFile(name: string, w: number, h: number, draw: (c: SKRSContext2D) => void): string {
   const cv = createCanvas(w, h);
   draw(cv.getContext('2d'));
   const p = join(TMP, `${name}.png`);

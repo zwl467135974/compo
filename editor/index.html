@@ -119,6 +119,17 @@
         <label>容差 <input id="opt-history-tol" type="range" min="0" max="100" value="0" title="艺术历史：只在当前像素与源相差超过容差的区域落笔（0 = 普通历史记录画笔）"><span id="opt-history-tol-v">0</span></label>
         <span class="opt-note" id="opt-history-src">源：打开时</span>
       </span>
+      <span id="opt-pattern" class="opt-group" hidden>
+        <label>图案 <select id="opt-pattern-file" title="项目里的资产都能当图案瓦片：图层图像、图案叠加文件"></select></label>
+        <label title="对齐 = 瓦片网格锚定文档原点，多笔画连续衔接（PS 默认）；取消则每笔画以起点重新锚定"><input id="opt-pattern-aligned" type="checkbox" checked> 对齐</label>
+        <label>模式 <select id="opt-pattern-mode" title="混合模式">
+          <option value="normal">正常</option>
+          <option value="hue">色相</option>
+          <option value="saturation">饱和度</option>
+          <option value="color">颜色</option>
+          <option value="luminosity">明度</option>
+        </select></label>
+      </span>
       <span id="opt-shape" class="opt-group" hidden>
         <label><input id="opt-shape-fill" type="checkbox" checked> 填充</label>
         <span id="opt-line-opts" hidden>
@@ -203,6 +214,7 @@
         <button data-tool="spot-heal" class="tool" title="斑点修复 (Shift+J)">◉</button>
         <button data-tool="color-replace" class="tool" title="颜色替换 (Shift+B · 相似色重着色)">◐</button>
         <button data-tool="history" class="tool" title="历史记录画笔 (Y · 源在历史记录面板选取)">⎌</button>
+        <button data-tool="pattern-stamp" class="tool" title="图案图章 (Shift+S · 选项栏选图案)">⧉</button>
         <button data-tool="path-select" class="tool" title="路径选择 (A · 再按换直接选择)">⇾</button>
         <button data-tool="warp" class="tool" title="液化（向前变形）">⇷</button>
         <button data-tool="rotate-view" class="tool" title="旋转视图 (R 拖动 · Esc 复位)">⟳</button>

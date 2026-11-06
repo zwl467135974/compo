@@ -4189,8 +4189,11 @@ pixels within tolerance of `color` and breaks the flood; the write is
 the eraser's — alpha and RGB scale together). Editor affordances: the
 background eraser is a real tool (Shift+E cycle, the shared options
 panel reshaping per tool with per-tool tolerances), the history brush
-carries the art-history tolerance on its options bar; the pattern
-stamp's editor tool stays agent-only until the UI batch (pattern picker).
+carries the art-history tolerance on its options bar. The pattern
+stamp's editor tool landed the same day (pattern-stamp.ts — the options
+bar picks the tile from project assets with Aligned + mode; the tile
+grid is the op's, editor strokes and agent ops lay the same grid; PS's
+编辑→定义图案 snapshot is a later UI batch).
 Rust mirrors verbatim (restore_stamp gains the gate, erase_stamp new);
 the ops-parity gate runs aligned/unaligned/tolerance/eraser-with-protect
 raw-byte identical; behavioural tests in test/brush-family.test.ts.

@@ -27,6 +27,7 @@ import { TextTool } from './text-tool.js';
 import { CloneTools } from './clone.js';
 import { ReplaceTool } from './replace.js';
 import { HistoryBrush } from './history-brush.js';
+import { PatternStamp } from './pattern-stamp.js';
 import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
@@ -76,6 +77,7 @@ let textTool: TextTool;
 let cloneTools: CloneTools;
 let replaceTool: ReplaceTool;
 let historyBrush: HistoryBrush;
+let patternStamp: PatternStamp;
 let pathSelectTool: PathSelectTool;
 const keymap = new Keymap();
 
@@ -432,7 +434,7 @@ function startExternalWatch(): void {
 /** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
  *  tool gets the size/hardness/opacity controls it actually consumes, the
  *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
-const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'history']);
+const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'pattern-stamp', 'history']);
 const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge']); // opacity = 强度
 
 /** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
@@ -446,7 +448,7 @@ const TOOL_CURSORS: Record<string, string> = {
   crop: 'crosshair',
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
   dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
-  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', 'background-eraser': 'crosshair', history: 'crosshair',
+  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', 'background-eraser': 'crosshair', 'pattern-stamp': 'crosshair', history: 'crosshair',
   marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
   'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
@@ -505,6 +507,22 @@ function setToolUI(tool: string): void {
     const ht = Math.round(historyBrush.tolerance * 100);
     ($('opt-history-tol') as HTMLInputElement).value = String(ht);
     ($('opt-history-tol-v') as HTMLElement).textContent = String(ht);
+  }
+  ($('opt-pattern') as HTMLElement | null)!.hidden = tool !== 'pattern-stamp';
+  if (tool === 'pattern-stamp') {
+    const sel = $('opt-pattern-file') as HTMLSelectElement;
+    const cands = patternStamp.candidates();
+    const prev = patternStamp.pattern;
+    sel.innerHTML = cands.map((c) => `<option value="${c}">${c.replace(/^images\//, '')}</option>`).join('');
+    if (!cands.length) {
+      patternStamp.pattern = null;
+      sel.innerHTML = '<option value="">（先放一张图像进项目）</option>';
+    } else {
+      if (!prev || !cands.includes(prev)) patternStamp.pattern = cands[0];
+      if (patternStamp.pattern) sel.value = patternStamp.pattern;
+    }
+    ($('opt-pattern-aligned') as HTMLInputElement).checked = patternStamp.aligned;
+    ($('opt-pattern-mode') as HTMLSelectElement).value = patternStamp.mode;
   }
   ($('opt-paths') as HTMLElement | null)!.hidden = tool !== 'path-select';
   if (tool === 'path-select') {
@@ -622,7 +640,7 @@ function wireCanvas(): void {
     // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
     // write into the layer, the type tool re-rasterizes it — selection tools,
     // eyedropper, hand/zoom and shape-LAYER creation stay available
-    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'history', 'type', 'transform'];
+    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'pattern-stamp', 'history', 'type', 'transform'];
     if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
       showToast('图层已锁定——点击图层面板的锁图标解锁');
       return;
@@ -676,6 +694,12 @@ function wireCanvas(): void {
     if (paint.tool === 'history' && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       historyBrush.pointerDown(p.x, p.y, doc.activeLayerId);
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'pattern-stamp' && e.button === 0) {
+      const p = viewport.toDoc(e.offsetX, e.offsetY);
+      patternStamp.pointerDown(p.x, p.y, doc.activeLayerId);
       renderChrome();
       return;
     }
@@ -741,6 +765,14 @@ function wireCanvas(): void {
       viewport.draw();
       return;
     }
+    if (paint.tool === 'pattern-stamp') {
+      if (e.buttons === 1) {
+        const p = viewport.toDoc(e.offsetX, e.offsetY);
+        patternStamp.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+      }
+      viewport.draw();
+      return;
+    }
     const pixelTool = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'rotate-view', 'marquee', 'ellipse-marquee', 'lasso', 'wand', 'gradient', 'shape-rect', 'shape-ellipse', 'shape-line', 'pen', 'eyedropper', 'hand', 'zoom', 'crop'];
     if (pixelTool.includes(paint.tool)) {
       paint.pointerMove(e);
@@ -775,6 +807,11 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'history') {
       historyBrush.pointerUp();
+      renderChrome();
+      return;
+    }
+    if (paint.tool === 'pattern-stamp') {
+      patternStamp.pointerUp();
       renderChrome();
       return;
     }
@@ -4557,6 +4594,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '背景橡皮擦（边缘感知）', run: () => actions.setPixelTool('background-eraser') },
     { label: '历史记录画笔（在历史记录面板选取源）', run: () => actions.setPixelTool('history') },
     { label: '艺术历史画笔（选项栏调容差）', run: () => actions.setPixelTool('history') },
+    { label: '图案图章（选项栏选图案）', run: () => actions.setPixelTool('pattern-stamp') },
     { label: '路径选择（A 循环 整路径/锚点）', run: () => actions.setPixelTool('path-select') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
     { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
@@ -4796,6 +4834,7 @@ async function boot(): Promise<void> {
   cloneTools = new CloneTools(doc, viewport, selection, paintState);
   replaceTool = new ReplaceTool(doc, selection, paintState);
   historyBrush = new HistoryBrush(doc, selection, paintState);
+  patternStamp = new PatternStamp(doc, selection, paintState);
   pathSelectTool = new PathSelectTool(doc, paint);
   historyBrush.onHint = (text) => { status.tool.textContent = text; };
   cloneTools.onHint = (text) => { status.tool.textContent = text; };
@@ -4884,6 +4923,16 @@ async function boot(): Promise<void> {
     const el = $('opt-history-tol') as HTMLInputElement;
     historyBrush.tolerance = Number(el.value) / 100;
     ($('opt-history-tol-v') as HTMLElement).textContent = el.value;
+  });
+  ($('opt-pattern-file') as HTMLSelectElement).addEventListener('change', (e) => {
+    const v = (e.target as HTMLSelectElement).value;
+    patternStamp.pattern = v || null;
+  });
+  ($('opt-pattern-aligned') as HTMLInputElement).addEventListener('change', (e) => {
+    patternStamp.aligned = (e.target as HTMLInputElement).checked;
+  });
+  ($('opt-pattern-mode') as HTMLSelectElement).addEventListener('change', (e) => {
+    patternStamp.mode = (e.target as HTMLSelectElement).value as PatternStamp['mode'];
   });
   ($('opt-replace-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     replaceTool.settings.mode = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['mode'];
@@ -5279,6 +5328,12 @@ async function boot(): Promise<void> {
         case 'toolMove': return (actionsRef!.setMoveTool(), true);
         case 'toolBrush': return (actionsRef!.setPixelTool('brush'), true);
         case 'toolEraser': return (actionsRef!.setPixelTool('eraser'), true);
+        case 'toolPatternStamp': {
+          // Shift+S cycles the stamp family: clone ↔ pattern stamp (PS keeps
+          // both under S)
+          const next = paint.tool === 'clone' ? 'pattern-stamp' : paint.tool === 'pattern-stamp' ? 'clone' : 'pattern-stamp';
+          return (actionsRef!.setPixelTool(next), true);
+        }
         case 'toolBackgroundEraser': {
           // Shift+E cycles eraser ↔ background-eraser (PS's eraser family)
           const next = paint.tool === 'eraser' ? 'background-eraser' : paint.tool === 'background-eraser' ? 'eraser' : 'background-eraser';

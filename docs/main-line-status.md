@@ -92,10 +92,13 @@ art-history gate — stamp + tolerance paints only where the current pixel
 differs from the source; background eraser — edge-aware erase with
 contiguity and Protect Foreground Color; editor tools for the eraser and
 the art-history tolerance; dual-engine byte-identical, behavioural tests
-in test/brush-family.test.ts). Pattern stamp's editor tool stays
-agent-only for now (the interactive pattern picker is a UI-batch item);
-PS's art-history stylized dab styles are an interactive aesthetic, not
-the headless primitive.
+in test/brush-family.test.ts). The pattern stamp's editor tool landed the
+same day (pattern-stamp.ts — the options bar picks the tile from project
+assets, Aligned + mode; the tile grid is the op's, so an editor stroke and
+an agent op lay the same grid; PS's 编辑→定义图案 snapshot is a later UI
+batch); the background eraser and the art-history tolerance landed with
+gap I itself. PS's art-history stylized dab styles remain an interactive
+aesthetic, not the headless primitive — the note stands.
 Still open — **shelved pending real acceptance instruments** (the .atn
 lesson: self-written bytes only prove the writer): **spot channels** and
 a richer smart-object PSD (Cylinder warp) (the PS machine produces the
