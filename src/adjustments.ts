@@ -260,7 +260,7 @@ function lensDistort(data: Uint8ClampedArray, W: number, H: number, k: number): 
 
 /** Hue in degrees of an rgb triple normalized to 0..1 (port of Compositor's
  *  pixel_hue_deg); achromatic input yields 0. */
-function pixelHueDeg(r: number, g: number, b: number): number {
+export function pixelHueDeg(r: number, g: number, b: number): number {
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
   const chroma = max - min;
   if (chroma < 1e-6) return 0;
@@ -273,7 +273,7 @@ function pixelHueDeg(r: number, g: number, b: number): number {
 }
 
 /** Inclusive hue range test; low > high wraps through red (e.g. 300..30). */
-function hueInRange(hue: number, low: number, high: number): boolean {
+export function hueInRange(hue: number, low: number, high: number): boolean {
   return low <= high ? hue >= low && hue <= high : hue >= low || hue <= high;
 }
 

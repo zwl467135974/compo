@@ -188,6 +188,16 @@ try {
   const probeJ = probeDeepEqual(JN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
   check('deep-colour2: probe --deep exact', probeJ === 'ok', probeJ);
 
+  /* K — deep-pointwise: vignette + lens-vignette + defringe + dither +
+   * scanlines + tonal-contrast float-direct */
+  const KN = join(root, 'deep-pointwise');
+  rustCli(['render', KN, '-o', join(KN, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', KN, '-o', join(KN, 'ts16.png'), '--depth', '16']);
+  const cmpK = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(KN, 'ts16.png'), join(KN, 'rs16.png')]);
+  check('deep-pointwise: --depth 16 decoded-bit identical (vignette+lens-vignette+defringe+dither+scanlines+tonal-contrast float-direct)', cmpK.startsWith('DIFF 0'), cmpK.trim());
+  const probeK = probeDeepEqual(KN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
+  check('deep-pointwise: probe --deep exact', probeK === 'ok', probeK);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

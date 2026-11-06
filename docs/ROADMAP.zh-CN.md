@@ -3307,3 +3307,21 @@ color-balance、gradient-map、vibrance 离开 run8，进深走查的浮点直�
 编码）。channel-mixer 留在 run8，等一条成文的量纲决定（其 32 位拟合的
 常数项假定 0..255 字节量纲——深平面是 0..1；落地时补一行语义注记）。
 deep-parity 用例 J 钉住三者——门 20/20。
+
+
+## 2026-11-06 深度三轮 — 逐像素尾部收口
+
+vignette、lens-vignette、defringe、dither、scanlines、tonal-contrast
+离开 run8，进深走查的 pointwiseFloat（deepcompose.ts + Rust 的
+pointwise_float 镜像）：各为 8-bit 内核同样的表达式作用于预乘平面——
+抬增益的算子把 RGB 钳到该像素 alpha（tonal-contrast 的增益、defringe
+的亮度拉近），纯收缩不钳任何值，lens-vignette 是校正类、如曝光一样
+不裁剪，dither 的扰动走平面自己的 0..1 量纲。deep-parity 用例 K 把六者
+堆叠——门 22/22。追一个 ULP 的过程给镜像纪律添了三条有名有姓的陷阱，
+全在 Rust 存储路径：系数先舍 f32 会双重舍入（scanlines 的 k 在 let 里
+就被 cast——TS 存储只舍一次）、`a += b as f32` 先舍再加（dither）、
+Math.sqrt(dx²+dy²) 不是 Math.hypot——vignette 内核对平方和开方，只有
+lens-vignette 的 Math.hypot 走 js_hypot。剩余 run8：bloom、denoise
+（中值）、denoise-nlm、rgb-split、add-noise、grain、halftone、
+lens-correction、chromatic-aberration（几何重采样器）与 channel-mixer
+的成文量纲决定。

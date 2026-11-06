@@ -279,3 +279,33 @@ console.log('fixtures built at', root);
   ]);
   writeFileSync(join(dir, 'images', 'col16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
 }
+
+/* K — deep-pointwise: the pointwise remainder float-direct — vignette,
+ * lens-vignette (correction, unclipped), defringe, dither, scanlines and
+ * tonal-contrast stacked on one chroma ramp with partial alpha; each is
+ * the 8-bit kernel's same expressions on the premultiplied plane. */
+{
+  const W = 48, H = 36;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      const u = y / (H - 1);
+      rgba16[i] = Math.round((0.2 + 0.6 * t) * 65535);
+      rgba16[i + 1] = Math.round((0.15 + 0.55 * Math.abs(t - u)) * 65535);
+      rgba16[i + 2] = Math.round((0.25 + 0.5 * (1 - u)) * 65535);
+      rgba16[i + 3] = y < H / 2 ? 65535 : Math.round(((y - H / 2) / (H / 2)) * 65535 * 0.8);
+    }
+  }
+  const dir = project('deep-pointwise', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/pt16.png', opacity: 1 },
+    { id: 'vg', kind: 'adjustment', name: 'vg', adjustment: { type: 'vignette', amount: 0.5, feather: 0.6 }, opacity: 1 },
+    { id: 'lv', kind: 'adjustment', name: 'lv', adjustment: { type: 'lens-vignette', amount: -20, midpoint: 50 }, opacity: 1 },
+    { id: 'df', kind: 'adjustment', name: 'df', adjustment: { type: 'defringe', purpleAmount: 30, purpleHueLow: 270, purpleHueHigh: 330, greenAmount: 10, greenHueLow: 60, greenHueHigh: 180 }, opacity: 1 },
+    { id: 'dt', kind: 'adjustment', name: 'dt', adjustment: { type: 'dither', matrix: 'bayer4', strength: 0.4 }, opacity: 1 },
+    { id: 'sl', kind: 'adjustment', name: 'sl', adjustment: { type: 'scanlines', spacing: 3, thickness: 1, opacity: 0.4 }, opacity: 1 },
+    { id: 'tc', kind: 'adjustment', name: 'tc', adjustment: { type: 'tonal-contrast', highlight: 10, mid: 20, shadow: 12 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'pt16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}

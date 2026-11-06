@@ -912,6 +912,9 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // directly — full float precision, no 8-bit probe round-trip (the
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
+    } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" {
+        // the pointwise remainder at float (see pointwise_float's contract)
+        pointwise_float(&mut adjusted, w, h, adj);
     } else if ty == "gaussian-blur" || ty == "motion-blur" || ty == "sharpen" {
         // the runsAtSixteenBits class (the reference's own classification):
         // spatial kernels that are naturally float, run straight on the
@@ -1573,6 +1576,178 @@ fn vib_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
         crate::adjustments::lin_to_view(l[1]),
         crate::adjustments::lin_to_view(l[2]),
     ]
+}
+
+/// The pointwise remainder (vignette / lens-vignette / defringe / dither /
+/// scanlines / tonal-contrast) at float — deepcompose.ts pointwiseFloat,
+/// verbatim: gain-raising ops clamp RGB to the pixel's alpha (the
+/// premultiplied invariant), pure shrinks clamp nothing, lens-vignette is
+/// a correction unclipped like exposure, dither's perturbation rides the
+/// plane's own 0..1 scale.
+fn pointwise_float(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {
+    let n = w * h;
+    let f = |k: &str| adj.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    match ty {
+        "vignette" => {
+            let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+            // Math.sqrt(dx*dx + dy*dy) — NOT js_hypot (the 8-bit vignette
+            // kernel sqrt's the sum of squares; hypot is a different f64)
+            let max_r = (cx * cx + cy * cy).sqrt();
+            let inner = (1.0 - f("feather")) * max_r;
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                for x in 0..w {
+                    let p = (y * w + x) * 4;
+                    let dx = x as f64 + 0.5 - cx;
+                    let dy = y as f64 + 0.5 - cy;
+                    let r = (dx * dx + dy * dy).sqrt();
+                    let t = if r <= inner { 0.0 } else { ((r - inner) / (max_r - inner).max(1.0)).min(1.0) };
+                    let k = 1.0 - t * t * f("amount");
+                    for ch in 0..3 {
+                        plane[p + ch] = ((plane[p + ch] as f64) * k) as f32;
+                    }
+                }
+            }
+        }
+        "lens-vignette" => {
+            let amount = f("amount");
+            if amount == 0.0 || w < 1 || h < 1 {
+                return;
+            }
+            let (hw, hh) = (w as f64 / 2.0, h as f64 / 2.0);
+            let half_diag = crate::js_hypot(hw, hh);
+            let reach = 1.0 + (50.0 - f("midpoint")) / 100.0;
+            let mag = (amount.abs() / 100.0).powf(1.15) * 1.98;
+            let sign = if amount > 0.0 { 1.0 } else { -1.0 };
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let dy = y as f64 + 0.5 - hh;
+                for x in 0..w {
+                    let dx = x as f64 + 0.5 - hw;
+                    let distance = crate::js_hypot(dx, dy) / half_diag * reach;
+                    let k = 2.0f64.powf(sign * mag * distance.powf(4.3));
+                    let p = (y * w + x) * 4;
+                    for ch in 0..3 {
+                        plane[p + ch] = ((plane[p + ch] as f64) * k) as f32;
+                    }
+                }
+            }
+        }
+        "defringe" => {
+            let p_amt = f("purpleAmount") / 100.0;
+            let g_amt = f("greenAmount") / 100.0;
+            if p_amt <= 0.0 && g_amt <= 0.0 {
+                return;
+            }
+            let (pl_lo, pl_hi) = (f("purpleHueLow"), f("purpleHueHigh"));
+            let (gl_lo, gl_hi) = (f("greenHueLow"), f("greenHueHigh"));
+            for i in 0..n {
+                let p = i * 4;
+                let a = plane[p + 3] as f64;
+                if !(a > 0.0) {
+                    continue;
+                }
+                let rn = plane[p] as f64 / a;
+                let gn = plane[p + 1] as f64 / a;
+                let bn = plane[p + 2] as f64 / a;
+                let max = rn.max(gn).max(bn);
+                let chroma = max - rn.min(gn).min(bn);
+                if chroma < 1e-6 {
+                    continue;
+                }
+                let hue = crate::adjustments::pixel_hue_deg(rn, gn, bn);
+                let mut reduce = 0.0f64;
+                if p_amt > 0.0 && crate::adjustments::hue_in_range(hue, pl_lo, pl_hi) {
+                    reduce = reduce.max(p_amt);
+                }
+                if g_amt > 0.0 && crate::adjustments::hue_in_range(hue, gl_lo, gl_hi) {
+                    reduce = reduce.max(g_amt);
+                }
+                if reduce <= 0.0 {
+                    continue;
+                }
+                let lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+                let factor = 1.0 - reduce * (chroma / max);
+                for ch in 0..3 {
+                    let v = plane[p + ch] as f64 / a;
+                    let o = lum + (v - lum) * factor;
+                    plane[p + ch] = (if o < 0.0 { 0.0 } else if o > 1.0 { 1.0 } else { o } * a) as f32;
+                }
+            }
+        }
+        "dither" => {
+            let matrix = adj.get("matrix").and_then(|v| v.as_str()).unwrap_or("");
+            let d: i64 = if matrix == "bayer2" { 2 } else if matrix == "bayer4" { 4 } else { 8 };
+            fn bayer(size: i64) -> Vec<i64> {
+                if size == 1 {
+                    return vec![0];
+                }
+                let sub = bayer(size / 2);
+                let mut out = Vec::new();
+                for y in 0..size {
+                    for x in 0..size {
+                        let q = sub[(y % (size / 2) * (size / 2) + x % (size / 2)) as usize] * 4;
+                        let ox = if x < size / 2 { 0 } else { 1 };
+                        let oy = if y < size / 2 { 0 } else { 1 };
+                        let v = oy * 2 + ox;
+                        out.push(q + if v == 0 { 0 } else if v == 3 { 3 } else if v == 1 { 2 } else { 1 });
+                    }
+                }
+                out
+            }
+            let mat = bayer(d);
+            let strength = f("strength");
+            for y in 0..h as i64 {
+                crate::cancel_checkpoint();
+                for x in 0..w as i64 {
+                    let p = ((y * w as i64 + x) * 4) as usize;
+                    let t = ((mat[((y % d) * d + (x % d)) as usize] as f64 + 0.5) / ((d * d) as f64) - 0.5);
+                    for ch in 0..3 {
+                        plane[p + ch] = ((plane[p + ch] as f64) + t * strength) as f32;
+                    }
+                }
+            }
+        }
+        "scanlines" => {
+            let spacing = f("spacing") as i64;
+            let thickness = f("thickness") as i64;
+            let k = 1.0 - f("opacity"); // stays f64 — the TS store rounds once
+            for y in 0..h as i64 {
+                if y % spacing >= thickness {
+                    continue;
+                }
+                crate::cancel_checkpoint();
+                for x in 0..w {
+                    let p = (y as usize * w + x) * 4;
+                    for ch in 0..3 {
+                        plane[p + ch] = ((plane[p + ch] as f64) * k) as f32;
+                    }
+                }
+            }
+        }
+        "tonal-contrast" => {
+            let (hi, mid, sh) = (f("highlight"), f("mid"), f("shadow"));
+            for i in 0..n {
+                let p = i * 4;
+                let a = plane[p + 3] as f64;
+                if !(a > 0.0) {
+                    continue;
+                }
+                let luma = (0.2126 * (plane[p] as f64 / a) + 0.7152 * (plane[p + 1] as f64 / a) + 0.0722 * (plane[p + 2] as f64 / a)) * 255.0;
+                let wh = if luma < 85.0 { (85.0 - luma) / 85.0 } else { 0.0 };
+                let wm_raw = 1.0 - (luma - 128.0).abs() / 85.0;
+                let wm = if wm_raw > 0.0 { wm_raw } else { 0.0 };
+                let ws = if luma > 170.0 { (luma - 170.0) / 85.0 } else { 0.0 };
+                let gain = 1.0 + (hi / 100.0) * wh + (mid / 100.0) * wm + (sh / 100.0) * ws;
+                for ch in 0..3 {
+                    let v = (plane[p + ch] as f64 / a) * gain;
+                    plane[p + ch] = (if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } * a) as f32;
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {

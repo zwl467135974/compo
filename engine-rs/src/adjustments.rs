@@ -803,7 +803,7 @@ fn lens_distort(data: &mut [u8], w: usize, h: usize, k: f64) {
     }
 }
 
-fn pixel_hue_deg(r: f64, g: f64, b: f64) -> f64 {
+pub(crate) fn pixel_hue_deg(r: f64, g: f64, b: f64) -> f64 {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let chroma = max - min;
@@ -823,7 +823,7 @@ fn pixel_hue_deg(r: f64, g: f64, b: f64) -> f64 {
     }
     hue
 }
-fn hue_in_range(hue: f64, low: f64, high: f64) -> bool {
+pub(crate) fn hue_in_range(hue: f64, low: f64, high: f64) -> bool {
     if low <= high {
         hue >= low && hue <= high
     } else {

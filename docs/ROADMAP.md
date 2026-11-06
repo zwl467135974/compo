@@ -4236,3 +4236,23 @@ encode through the mirrored curve). channel-mixer stays run8 pending a
 documented scale-domain decision (its 32-bit-fitted constant term assumes
 the 0..255 byte scale — the deep plane works 0..1; a one-line semantic
 note when it lands). Deep-parity case J pins the three — gate 20/20.
+
+
+## 2026-11-06 depth round 3 — the pointwise remainder closes
+
+vignette, lens-vignette, defringe, dither, scanlines and tonal-contrast
+leave run8 for the deep walk's pointwiseFloat (deepcompose.ts + the Rust
+pointwise_float mirror): each the 8-bit kernel's same expressions on the
+premultiplied plane — gain-raising ops clamp RGB to the pixel's alpha
+(tonal-contrast's gain, defringe's luma pull), pure shrinks clamp nothing,
+lens-vignette is a correction and runs unclipped like exposure, dither's
+perturbation rides the plane's own 0..1 scale. Deep-parity case K stacks
+all six — gate 22/22. The one-ULP chase on the way hardened the mirror
+discipline with three named traps, all in the Rust store path: a
+coefficient pre-rounded to f32 double-rounds (scanlines' k was cast in its
+let — TS stores round once), `a += b as f32` casts-then-adds (dither), and
+Math.sqrt(dx²+dy²) is not Math.hypot — the vignette kernel sqrt's the sum
+of squares, only lens-vignette's Math.hypot rides js_hypot. Remaining
+run8: bloom, denoise (median), denoise-nlm, rgb-split, add-noise, grain,
+halftone, lens-correction, chromatic-aberration (geometry resamplers) and
+channel-mixer's documented scale-domain decision.

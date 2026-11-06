@@ -17,8 +17,8 @@
  *     reference for blend modes without deep surfaces)
  *   - transforms resample with Catmull-Rom bicubic in straight-alpha float
  */
-import type { Layer, Manifest } from './types.js';
-import { applyAdjustment, pointFloatFn } from './adjustments.js';
+import type { Layer, Manifest, Adjustment } from './types.js';
+import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange } from './adjustments.js';
 import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
@@ -27,8 +27,143 @@ import { crtShadowsApplyFloat } from './crt-shadows.js';
 import { applyEffects } from './effects.js';
 import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
 import {
+
   applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear,
 } from './deepcore.js';
+
+/** The pointwise remainder (vignette / lens-vignette / defringe / dither /
+ *  scanlines / tonal-contrast) at float — each the 8-bit kernel's same
+ *  expressions on the premultiplied plane, strength folded post-arm as
+ *  always. Gain-raising ops clamp RGB to the pixel's alpha (the premultiplied
+ *  invariant); pure shrinks stay in range and clamp nothing. lens-vignette
+ *  is a correction, unclipped like exposure in the 32-bit domain; dither's
+ *  perturbation rides the plane's own 0..1 scale (the 8-bit kernel's
+ *  t·255·strength on bytes is the same t·strength here). */
+function pointwiseFloat(plane: Float32Array, W: number, H: number, adj: Adjustment): void {
+  const n = W * H;
+  switch (adj.type) {
+    case 'vignette': {
+      const cx = W / 2, cy = H / 2;
+      const maxR = Math.sqrt(cx * cx + cy * cy);
+      const inner = (1 - adj.feather) * maxR;
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        for (let x = 0; x < W; x++) {
+          const p = (y * W + x) * 4;
+          const r = Math.sqrt((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2);
+          const t = r <= inner ? 0 : Math.min(1, (r - inner) / Math.max(1, maxR - inner));
+          const k = 1 - t * t * adj.amount;
+          for (let ch = 0; ch < 3; ch++) plane[p + ch] *= k;
+        }
+      }
+      return;
+    }
+    case 'lens-vignette': {
+      if (adj.amount === 0 || W < 1 || H < 1) return;
+      const hw = W / 2, hh = H / 2;
+      const halfDiag = Math.hypot(hw, hh);
+      const reach = 1 + (50 - adj.midpoint) / 100;
+      const mag = Math.pow(Math.abs(adj.amount) / 100, 1.15) * 1.98;
+      const sign = adj.amount > 0 ? 1 : -1;
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        const dy = y + 0.5 - hh;
+        for (let x = 0; x < W; x++) {
+          const dx = x + 0.5 - hw;
+          const distance = Math.hypot(dx, dy) / halfDiag * reach;
+          const k = Math.pow(2, sign * mag * Math.pow(distance, 4.3));
+          const p = (y * W + x) * 4;
+          for (let ch = 0; ch < 3; ch++) plane[p + ch] *= k;
+        }
+      }
+      return;
+    }
+    case 'defringe': {
+      const pAmt = adj.purpleAmount / 100, gAmt = adj.greenAmount / 100;
+      if (pAmt <= 0 && gAmt <= 0) return;
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = plane[p + 3];
+        if (!(a > 0)) continue;
+        const rn = plane[p] / a, gn = plane[p + 1] / a, bn = plane[p + 2] / a;
+        const max = Math.max(rn, gn, bn);
+        const chroma = max - Math.min(rn, gn, bn);
+        if (chroma < 1e-6) continue;
+        const hue = pixelHueDeg(rn, gn, bn);
+        let reduce = 0;
+        if (pAmt > 0 && hueInRange(hue, adj.purpleHueLow, adj.purpleHueHigh)) reduce = Math.max(reduce, pAmt);
+        if (gAmt > 0 && hueInRange(hue, adj.greenHueLow, adj.greenHueHigh)) reduce = Math.max(reduce, gAmt);
+        if (reduce <= 0) continue;
+        const lum = 0.2126 * rn + 0.7152 * gn + 0.0722 * bn;
+        const factor = 1 - reduce * (chroma / max);
+        for (let ch = 0; ch < 3; ch++) {
+          const v = plane[p + ch] / a;
+          const o = lum + (v - lum) * factor;
+          plane[p + ch] = (o < 0 ? 0 : o > 1 ? 1 : o) * a;
+        }
+      }
+      return;
+    }
+    case 'dither': {
+      const d = adj.matrix === 'bayer2' ? 2 : adj.matrix === 'bayer4' ? 4 : 8;
+      const bayer = (size: number): number[] => {
+        if (size === 1) return [0];
+        const sub = bayer(size / 2);
+        const out: number[] = [];
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const q = sub[y % (size / 2) * (size / 2) + x % (size / 2)] * 4;
+            const ox = x < size / 2 ? 0 : 1;
+            const oy = y < size / 2 ? 0 : 1;
+            out.push(q + (oy * 2 + ox === 0 ? 0 : oy * 2 + ox === 3 ? 3 : oy * 2 + ox === 1 ? 2 : 1));
+          }
+        }
+        return out;
+      };
+      const mat = bayer(d);
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        for (let x = 0; x < W; x++) {
+          const p = (y * W + x) * 4;
+          const t = (mat[(y % d) * d + (x % d)] + 0.5) / (d * d) - 0.5;
+          for (let ch = 0; ch < 3; ch++) plane[p + ch] += t * adj.strength;
+        }
+      }
+      return;
+    }
+    case 'scanlines': {
+      for (let y = 0; y < H; y++) {
+        if ((y % adj.spacing) >= adj.thickness) continue;
+        throwIfCancelled();
+        const k = 1 - adj.opacity;
+        for (let x = 0; x < W; x++) {
+          const p = (y * W + x) * 4;
+          for (let ch = 0; ch < 3; ch++) plane[p + ch] *= k;
+        }
+      }
+      return;
+    }
+    case 'tonal-contrast': {
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = plane[p + 3];
+        if (!(a > 0)) continue;
+        const luma = (0.2126 * (plane[p] / a) + 0.7152 * (plane[p + 1] / a) + 0.0722 * (plane[p + 2] / a)) * 255;
+        const wh = luma < 85 ? (85 - luma) / 85 : 0;
+        const wm = 1 - Math.abs(luma - 128) / 85 > 0 ? 1 - Math.abs(luma - 128) / 85 : 0;
+        const ws = luma > 170 ? (luma - 170) / 85 : 0;
+        const gain = 1 + (adj.highlight / 100) * wh + (adj.mid / 100) * wm + (adj.shadow / 100) * ws;
+        for (let ch = 0; ch < 3; ch++) {
+          const v = (plane[p + ch] / a) * gain;
+          plane[p + ch] = (v < 0 ? 0 : v > 1 ? 1 : v) * a;
+        }
+      }
+      return;
+    }
+    default: return;
+  }
+}
+
 
 /** A layer's source pixels: straight alpha, sRGB-encoded float (HDR >1). */
 export interface DeepAsset {
@@ -379,6 +514,9 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     // directly — full float precision, no 8-bit probe round-trip (the probe
     // trick only reconstructs pointwise kernels)
     progressiveBlurPlane(adjusted, W, H, adj);
+  } else if (adj.type === 'vignette' || adj.type === 'lens-vignette' || adj.type === 'defringe' || adj.type === 'dither' || adj.type === 'scanlines' || adj.type === 'tonal-contrast') {
+    // the pointwise remainder at float (see pointwiseFloat's contract note)
+    pointwiseFloat(adjusted, W, H, adj);
   } else if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'sharpen') {
     // the runsAtSixteenBits class (the reference's own classification):
     // spatial kernels that are naturally float, run straight on the

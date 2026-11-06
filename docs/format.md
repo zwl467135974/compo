@@ -392,7 +392,9 @@ transforms. Adjustment layers over deep data:
   alpha, the premultiplied invariant); so do the point kinds' closed
   forms, the four R7 colour kernels, color-balance's folded per-channel
   Levels, gradient-map's ramp sampled at float luma (no 256-level round),
-  vibrance's linear-light shape, and camera-raw's measured-table LUT
+  vibrance's linear-light shape, the pointwise remainder (vignette,
+  lens-vignette — a correction, unclipped like exposure — defringe, dither,
+  scanlines, tonal-contrast), and camera-raw's measured-table LUT
   at float coordinates;
 - `exposure` is exact on HDR: linear-light · 2^stops through the mirrored
   extended-sRGB curve, so highlights above white scale in proportion and are
