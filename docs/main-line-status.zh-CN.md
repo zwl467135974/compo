@@ -102,3 +102,24 @@ ops parity 逐字节一致）、**智能对象原件**（PSD 导入不再丢弃�
 材料 + probe 验收仪——然后跑 `scripts/agent-regression.ts`：每个失败
 归因一条**软件缺陷**（修）或**技能缺陷**（练）。审美验收代理指标在
 本阶段内定下。
+
+## 2026-11-07 中途记录——32-bit 探针：生成器两轮深入，读回不一致，暂停
+
+PS 机器开动了 PS 侧最后一项：封存 32 位三小件的 artist 探针文件（COM
+生成 720×720 的 32-bit 文档，10×5 饱和度阶梯色块阵列，每种调整一张
+——selective / BW / photo filter——带最大兼容存储）。状态：
+
+- **已生成**：probe-selective.psd + probe-bw.psd + probe-photo.psd
+  （scratch/ps-probes/，各约 6.2 MB，不入库）。生成器
+  （`make-probe.jsx` + `ps-probe.ps1`）可用；踩过的坑都记录在文件里
+  （一个挂着的模态对话框会卡死整个 COM 会话——每轮之间杀
+  Photoshop；全程 DialogModes.NO）。
+- **问题**：存出来的文件所有读取器都读不对——ag-psd 和我们自己的
+  plane walker 看到全 117 灰的合成、0 条图层记录；psd-tools 也一样
+  （118 灰、0 图层）。32-bit + 最大兼容的存储显然没有可读合成，生成
+  器的调整层也没在往返中幸存。flatten-before-save 变体停在中途
+  （selective/bw 已重生成，photo 没跑完——COM 运行被取消）。
+- **下次会话从这里接**：验证 flatten 变体实际存了什么（图层段带栅格
+  吗？调整层能熬过 32 位拼合吗？）；如果 PSD 路线仍然不可读，把真值
+  通道换成 TIFF/PSB 导出，或干脆用 PS 自己的 COM 像素抓取
+  （artLayer 直读/histogram API）代替存储文件。

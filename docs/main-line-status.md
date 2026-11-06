@@ -129,3 +129,31 @@ portrait: batch retouch) — each with materials + a probe acceptance
 instrument — then run `scripts/agent-regression.ts` on them: every
 failure files a **software defect** (fix) or a **skill defect** (train).
 Settle the aesthetic-acceptance proxy within this phase.
+
+## 2026-11-07 interim — the 32-bit probe attempt: two generators deep, the reads disagree, PAUSED
+
+The PS machine started the last PS-side item: artist probe files for the
+parked 32-bit trio (COM-generated 720×720 32-bit documents, a 10×5
+saturation-ladder patch field, one adjustment layer per probe —
+selective / BW / photo filter — saved with Maximize Compatibility).
+Status:
+
+- **Generated**: probe-selective.psd + probe-bw.psd + probe-photo.psd
+  (scratch/ps-probes/, ~6.2 MB each, not in the repo). The generator
+  (`make-probe.jsx` + `ps-probe.ps1`) works; the gotchas it had to climb
+  are recorded in the file (a modal dialog left open wedges the COM
+  session — kill Photoshop between runs; DialogModes.NO everywhere).
+- **The problem**: the saved files read back WRONG from every reader —
+  ag-psd and our own plane walker see an all-117-grey composite with
+  ZERO layer records; psd-tools sees 118-grey and 0 layers too. A
+  32-bit save with Maximize Compatibility apparently stores no readable
+  composite and our generator's adjustment layer did not survive the
+  round trip. The flatten-before-save variant was mid-flight when this
+  paused (the selective/bw files regenerated, the photo one did not —
+  the COM run was cancelled).
+- **Next session picks up here**: verify what the flattened variant
+  actually stores (does the layer section carry the raster? does an
+  adjustment layer even survive a 32-bit flatten?), and if the PSD
+  route stays unreadable, switch the truth channel to a TIFF/PSB export
+  or read the probe through Photoshop's own COM pixel fetch
+  (artLayer.channelRegions / histogram APIs) instead of the stored file.
