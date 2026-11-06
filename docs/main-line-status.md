@@ -69,13 +69,13 @@ line**.
 
 **B. Capability gaps to build (the reference survey's list, updated):**
 already landed — .atn parsing, denoise-nlm, cancel budgets, zstd packs,
-decode-once. Still open: **smart objects** (incl. Cylinder warp),
-**Content-Aware Move/Scale** (seam carving), the **blur family** (Field
-Blur pins / Tilt-Shift / Radial / Halftone Pattern), **spot channels**
-(PSD/TIFF extra samples), **DPX / Cineon / IFF** formats, **type on a
-path / area type**, depth-preserving edits (16-bit/HDR through 8-bit
-edits), Volumetric Light, and the wider opt-in GPU surface (the CPU
-hard floor stands).
+decode-once, and (2026-11-06, commit 2a9daf1) the **blur family** (Field
+Blur pins / Tilt-Shift / Radial spin+zoom) plus **Halftone Pattern**.
+Still open: **smart objects** (incl. Cylinder warp), **Content-Aware
+Move/Scale** (seam carving), **spot channels** (PSD/TIFF extra samples),
+**DPX / Cineon / IFF** formats, **type on a path / area type**,
+depth-preserving edits (16-bit/HDR through 8-bit edits), Volumetric
+Light, and the wider opt-in GPU surface (the CPU hard floor stands).
 
 ## 4. Next on the main line
 
