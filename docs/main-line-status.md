@@ -99,6 +99,16 @@ an agent op lay the same grid; PS's 编辑→定义图案 snapshot is a later UI
 batch); the background eraser and the art-history tolerance landed with
 gap I itself. PS's art-history stylized dab styles remain an interactive
 aesthetic, not the headless primitive — the note stands.
+The architectural backlog opened with its cheapest, most load-bearing
+item: the **per-filter benchmark** (scripts/bench-filters.ts +
+docs/benchmarks.md, both languages) — every adjustment kernel and the
+operator kernels measured on one deterministic 4 MP fixture, medians
+recorded as budgets. The first run already ranked the perf backlog: the
+point kinds split into LUT-driven (6–17 ms/4 MP) and float-math colour
+kinds (1.5–5.5 s) ~300× apart, denoise-nlm (14 s) and rgb-split (5.5 s)
+lead the spatial class, contentAwareScale is super-linear by design
+(≈0.7 seams/s). Budget policy: >25% regression on the same machine class
+is a perf defect.
 Still open — **shelved pending real acceptance instruments** (the .atn
 lesson: self-written bytes only prove the writer): **spot channels** and
 a richer smart-object PSD (Cylinder warp) (the PS machine produces the
