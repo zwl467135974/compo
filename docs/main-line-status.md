@@ -19,6 +19,7 @@ line**.
 | Perf batch 2a — **cancel budget** (≤44 ms; measured 26 ms Rust / 63 ms TS), MCP both engines, CLI Ctrl+C | commit 95d6b27 |
 | Perf batch 2b — **decode-once caches** (both engines) + **transient scratch pool** | commits 14656e5, 8b0f4d4 |
 | Perf batch 2c — **zstd workspaces** (`compo pack/unpack`, byte-exact round trip) | commit 06c7aba |
+| **.asl style library** — reader + `setLayerStyle` op, validated on Adobe's shipped Abstract Styles.asl | commit db167ce |
 | gitee quota round: repo rebuilt, big materials live outside the repo | commit dab64c2 |
 | This machine, same day: the two blocked D1 files **import and render end-to-end** (five reader fixes the corpus never exercises), gradient-stroke layer effects wired (`effects.stroke.gradient`), baselines 消除星星 21.50/p98 91 · 弹窗 2.41/p98 2; the residual **rests documented** per the direction decision | commit b180f5a, `scripts/real-native.ts` |
 
@@ -35,10 +36,14 @@ line**.
   not") — the named open problem; Phase 1 must settle the proxies.
 - Corpus storage layout, licensing labels per material, per-card "done"
   thresholds — scheduled by Phase 0, unanswered.
-- **.asl style library** (batch 2's tail): container + key layout
-  designed; the reader is unimplemented — the acceptance instrument is in
-  hand: the install ships **Abstract Styles.asl** (real PS-authored
-  bytes) at `Presets/Styles/`.
+- **.asl style library: DONE (2026-11-06, the other machine).** The
+  reader is implemented and validated against the install's shipped
+  **Abstract Styles.asl** (the acceptance instrument, in
+  `test/fixtures/asl/`): container + per-record tolerance (a malformed
+  pattern record skips by its own length word), effects map through
+  ag-psd's `parseEffects` into the corpus-verified `mapEffects`, pattern
+  overlays stage the library's own pixels; op `setLayerStyle` +
+  `compo asl` list. commit db167ce; gated as `test/asl.test.ts`.
 - **.atn round-trip validation: DONE (2026-11-05, this machine).** The
   root cause was ours, not PS's: `readValue` consumed the value's OSType
   and `readValueModern` consumed a SECOND four bytes as its own — a
