@@ -207,6 +207,15 @@ try {
   const probeM = probeDeepEqual(MN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
   check('deep-gen: probe --deep exact', probeM === 'ok', probeM);
 
+  /* N — deep-tail: channel-mixer + the geometry resamplers + NLM + rgb-split */
+  const NN = join(root, 'deep-tail');
+  rustCli(['render', NN, '-o', join(NN, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', NN, '-o', join(NN, 'ts16.png'), '--depth', '16']);
+  const cmpN = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(NN, 'ts16.png'), join(NN, 'rs16.png')]);
+  check('deep-tail: --depth 16 decoded-bit identical (channel-mixer+lens-correction+chromatic-aberration+denoise-nlm+rgb-split float-direct)', cmpN.startsWith('DIFF 0'), cmpN.trim());
+  const probeN = probeDeepEqual(NN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
+  check('deep-tail: probe --deep exact', probeN === 'ok', probeN);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

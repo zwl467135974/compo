@@ -4271,3 +4271,21 @@ M stacks all five (halftone last — it overwrites) — gate 24/24, first
 pass. Remaining run8: the two geometry resamplers (lens-correction,
 chromatic-aberration), denoise-nlm, rgb-split and channel-mixer's
 scale-domain decision — the heavy tail, each a bigger mirror.
+
+
+## 2026-11-06 depth round 5 — the run8 families close, entirely
+
+The heavy tail lands and the deep walk's 8-bit fallback has no adjustment
+kinds left: channel-mixer rides the 32-bit domain (rows percent of the
+LINEAR sample — view_to_lin decoded, the constant percent of half the
+linear range at const/200, unclipped, absent rows identity — the
+scale-domain decision the ledger carried), lens-correction bilinearly
+resamples the premultiplied plane, chromatic-aberration shifts red inward
+and blue outward (js_hypot, its kernel is a Math.hypot one), denoise-nlm
+runs the exported machinery at float (the planes carry byte-scale
+straightened samples so the h²×1e6 scaling survives verbatim), rgb-split's
+spectral march samples the plane's own values (the 8-bit kernel already
+accumulated premultiplied-style — colour weighted by alpha). Deep-parity
+case N stacks all five — gate 26/26, first pass. The deep pitch is now
+whole: a 16-bit/EXR film scan edits end-to-end without a single precision
+step back to 8 bits.

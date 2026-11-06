@@ -397,7 +397,13 @@ transforms. Adjustment layers over deep data:
   scanlines, tonal-contrast), the generators (bloom's bright-pass + float
   box blur + screen, denoise's 3×3 median on the plane, halftone's cell
   marks, grain and add-noise with their seed-deterministic mulberry32
-  sequence), and camera-raw's measured-table LUT at float coordinates;
+  sequence), the geometry resamplers (lens-correction's bilinear remap,
+  chromatic-aberration's radial shift), denoise-nlm's machinery at float,
+  rgb-split's spectral march (the plane's own premultiplied values are its
+  samples), channel-mixer at the 32-bit domain (percent-of-linear rows,
+  const/200, unclipped), and camera-raw's measured-table LUT at float
+  coordinates — **every adjustment kind now evaluates float-direct on the
+  deep walk**;
 - `exposure` is exact on HDR: linear-light · 2^stops through the mirrored
   extended-sRGB curve, so highlights above white scale in proportion and are
   never clipped to it;

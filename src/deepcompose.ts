@@ -18,7 +18,7 @@
  *   - transforms resample with Catmull-Rom bicubic in straight-alpha float
  */
 import type { Layer, Manifest, Adjustment } from './types.js';
-import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange, prng } from './adjustments.js';
+import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange, prng, nlmPass, nlmIntegral, nlmBoxSum } from './adjustments.js';
 import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
@@ -30,6 +30,45 @@ import {
 
   applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear,
 } from './deepcore.js';
+
+
+/** denoise-nlm at float — the 8-bit kernel's machinery (planes carry the
+ *  byte-scale straightened samples, h² scales ×1e6 identically, the
+ *  shift-(0,0) weight keeps accW alive); the strength mix folds post-arm. */
+function nlmDenoiseF(plane: Float32Array, W: number, H: number, hY: number, hC: number, detail: number): void {
+  const n = W * H;
+  const yP = new Float64Array(n), cbP = new Float64Array(n), crP = new Float64Array(n);
+  for (let p = 0; p < n; p++) {
+    if ((p & 8191) === 0) throwIfCancelled();
+    const i = p * 4;
+    const a = plane[i + 3];
+    const r = a > 0 ? (plane[i] / a) * 255 : 0;
+    const g = a > 0 ? (plane[i + 1] / a) * 255 : 0;
+    const b = a > 0 ? (plane[i + 2] / a) * 255 : 0;
+    const y = 299 * r + 587 * g + 114 * b;
+    yP[p] = y;
+    cbP[p] = 1000 * b - y;
+    crP[p] = 1000 * r - y;
+  }
+  const yO = nlmPass([yP], W, H, hY * hY * 1e6 * detail)[0];
+  let cbO: Float64Array<ArrayBufferLike> = cbP, crO: Float64Array<ArrayBufferLike> = crP;
+  if (hC > 0) {
+    const co = nlmPass([cbP, crP], W, H, hC * hC * 1e6 * detail);
+    cbO = co[0]; crO = co[1];
+  }
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const a = plane[i + 3];
+    if (!(a > 0)) continue;
+    const y = yO[p], cb = cbO[p], cr = crO[p];
+    const r = Math.min(255, Math.max(0, (y + cr) / 1000));
+    const b2 = Math.min(255, Math.max(0, (y + cb) / 1000));
+    const g = Math.min(255, Math.max(0, (587 * y - 299 * cr - 114 * cb) / 587000));
+    plane[i] = (r / 255) * a;
+    plane[i + 1] = (g / 255) * a;
+    plane[i + 2] = (b2 / 255) * a;
+  }
+}
 
 /** The pointwise remainder (vignette / lens-vignette / defringe / dither /
  *  scanlines / tonal-contrast) at float — each the 8-bit kernel's same
@@ -321,6 +360,135 @@ function pointwiseFloat(plane: Float32Array, W: number, H: number, adj: Adjustme
             const v = plane[p + ch] + nz;
             plane[p + ch] = v < 0 ? 0 : v > a ? a : v;
           }
+        }
+      }
+      return;
+    }
+    case 'lens-correction': {
+      // the radial distortion remap — a bilinear resample of the
+      // premultiplied plane (geometry on premultiplied is the correct op)
+      const k = (adj.distortion / 100) * 0.35;
+      if (k === 0 || W < 2 || H < 2) return;
+      const src = plane.slice();
+      const cx = W * 0.5;
+      const cy = H * 0.5;
+      const hd2 = cx * cx + cy * cy;
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        const dy = y + 0.5 - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x + 0.5 - cx;
+          const scale = 1 - (k * (dx * dx + dy * dy)) / hd2;
+          const sx = cx + dx * scale - 0.5;
+          const sy = cy + dy * scale - 0.5;
+          const x0 = Math.floor(sx);
+          const y0 = Math.floor(sy);
+          const fx = sx - x0;
+          const fy = sy - y0;
+          const sums = [0, 0, 0, 0];
+          for (let j = 0; j < 2; j++) {
+            const row = y0 + j;
+            if (row < 0 || row >= H) continue;
+            const wy = j ? fy : 1 - fy;
+            if (wy === 0) continue;
+            for (let i2 = 0; i2 < 2; i2++) {
+              const column = x0 + i2;
+              if (column < 0 || column >= W) continue;
+              const weight = wy * (i2 ? fx : 1 - fx);
+              if (weight === 0) continue;
+              const si = (row * W + column) * 4;
+              for (let c = 0; c < 4; c++) sums[c] += weight * src[si + c];
+            }
+          }
+          const di = (y * W + x) * 4;
+          for (let c = 0; c < 4; c++) plane[di + c] = sums[c];
+        }
+      }
+      return;
+    }
+    case 'chromatic-aberration': {
+      // red samples radially inward, blue outward, green untouched
+      const strength = (adj.amount / 100) * 0.45;
+      if (strength <= 0 || W < 2 || H < 2) return;
+      const src = plane.slice();
+      const cx = W * 0.5;
+      const cy = H * 0.5;
+      const maxR = Math.hypot(cx, cy);
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        const dy = y + 0.5 - cy;
+        for (let x = 0; x < W; x++) {
+          const dx = x + 0.5 - cx;
+          const radial = Math.hypot(dx, dy) / maxR;
+          const shift = strength * radial * radial * 2.5;
+          if (shift < 0.5) continue;
+          const p = (y * W + x) * 4;
+          const rx = Math.min(W - 1, Math.max(0, Math.round(x - shift)));
+          const bx = Math.min(W - 1, Math.max(0, Math.round(x + shift)));
+          plane[p] = src[(y * W + rx) * 4];
+          plane[p + 2] = src[(y * W + bx) * 4 + 2];
+        }
+      }
+      return;
+    }
+    case 'rgb-split': {
+      // the spectral dispersion march — the 8-bit kernel already accumulates
+      // premultiplied-style (colour weighted by alpha), so the plane's own
+      // values are the samples; n=14 spectral, m=9 streak taps
+      if (adj.amount <= 0 && adj.blur <= 0) return;
+      const src = plane.slice();
+      const cx = W / 2;
+      const cy = H / 2;
+      const reach = Math.max(1, Math.min(W, H) / 2);
+      const nS = 14;
+      const mS = adj.blur > 0 ? 9 : 1;
+      const smoothstep = (aa: number, bb: number, x: number): number => {
+        const t = Math.max(0, Math.min(1, (x - aa) / (bb - aa)));
+        return t * t * (3 - 2 * t);
+      };
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        for (let x = 0; x < W; x++) {
+          const jitter = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1 + 1) % 1;
+          let ax = 1;
+          let ay = 0;
+          if (adj.radial) {
+            ax = (x - cx) / reach;
+            ay = (y - cy) / reach;
+          }
+          const sx = ax * adj.amount;
+          const sy = ay * adj.amount;
+          const kx = ax * adj.blur;
+          const ky = ay * adj.blur;
+          let cr = 0, cg = 0, cb2 = 0, ar = 0, ag = 0, ab = 0, tr = 0, tg = 0, tb = 0;
+          for (let i2 = 0; i2 < nS; i2++) {
+            const t = ((i2 + jitter) / nS) * 2 - 1;
+            const wr = smoothstep(-0.3, 1, t);
+            const wg = 1 - smoothstep(0, 1, Math.abs(t)) + 0.05;
+            const wb = smoothstep(-0.3, 1, -t);
+            for (let j = 0; j < mS; j++) {
+              const u = mS === 1 ? 0 : (j + jitter) / mS - 0.5;
+              const xi = x - sx * t - kx * u;
+              const yi = y - sy * t - ky * u;
+              const xc = xi < 0 ? 0 : xi >= W ? W - 1 : xi | 0;
+              const yc = yi < 0 ? 0 : yi >= H ? H - 1 : yi | 0;
+              const p = (yc * W + xc) * 4;
+              cr += wr * src[p];
+              cg += wg * src[p + 1];
+              cb2 += wb * src[p + 2];
+              ar += wr * src[p + 3];
+              ag += wg * src[p + 3];
+              ab += wb * src[p + 3];
+              tr += wr; tg += wg; tb += wb;
+            }
+          }
+          cr /= tr; cg /= tg; cb2 /= tb; ar /= tr; ag /= tg; ab /= tb;
+          const alpha = Math.max(ar, ag, ab);
+          const o = (y * W + x) * 4;
+          plane[o] = Math.min(cr, alpha);
+          plane[o + 1] = Math.min(cg, alpha);
+          plane[o + 2] = Math.min(cb2, alpha);
+          plane[o + 3] = alpha;
         }
       }
       return;
@@ -679,9 +847,24 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     // directly — full float precision, no 8-bit probe round-trip (the probe
     // trick only reconstructs pointwise kernels)
     progressiveBlurPlane(adjusted, W, H, adj);
-  } else if (adj.type === 'vignette' || adj.type === 'lens-vignette' || adj.type === 'defringe' || adj.type === 'dither' || adj.type === 'scanlines' || adj.type === 'tonal-contrast' || adj.type === 'bloom' || adj.type === 'denoise' || adj.type === 'halftone' || adj.type === 'grain' || adj.type === 'add-noise') {
+  } else if (adj.type === 'vignette' || adj.type === 'lens-vignette' || adj.type === 'defringe' || adj.type === 'dither' || adj.type === 'scanlines' || adj.type === 'tonal-contrast' || adj.type === 'bloom' || adj.type === 'denoise' || adj.type === 'halftone' || adj.type === 'grain' || adj.type === 'add-noise' || adj.type === 'lens-correction' || adj.type === 'chromatic-aberration' || adj.type === 'rgb-split') {
     // the pointwise remainder at float (see pointwiseFloat's contract note)
     pointwiseFloat(adjusted, W, H, adj);
+  } else if (adj.type === 'denoise-nlm') {
+    // the NLM machinery at float — strength sets h, the mix is the layer
+    // opacity (the standing rule), preserveDetails damps h on structure,
+    // colorNoise scales the chroma pass
+    const sn = adj.strength;
+    if (sn > 0) {
+      const pd = Math.min(100, Math.max(0, adj.preserveDetails ?? 50));
+      const cn = Math.min(100, Math.max(0, adj.colorNoise ?? 50));
+      const h = 2 + sn;
+      nlmDenoiseF(
+        adjusted, W, H,
+        h, cn > 0 ? h * (0.4 + 2.6 * (cn / 100)) : 0,
+        1 - 0.9 * (pd / 100),
+      );
+    }
   } else if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'sharpen') {
     // the runsAtSixteenBits class (the reference's own classification):
     // spatial kernels that are naturally float, run straight on the

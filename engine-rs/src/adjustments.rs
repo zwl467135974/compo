@@ -1007,7 +1007,7 @@ fn opt_f(v: Option<&serde_json::Value>, k: &str) -> Option<f64> {
 const NLM_SEARCH: i64 = 3; // 7×7 search window
 const NLM_PATCH: usize = 2; // 5×5 patch
 
-fn nlm_integral(plane: &[f64], w: usize, h: usize, ii: &mut [f64]) {
+pub(crate) fn nlm_integral(plane: &[f64], w: usize, h: usize, ii: &mut [f64]) {
     for y in 0..h {
         crate::cancel_checkpoint();
         let o = y * w;
@@ -1021,7 +1021,7 @@ fn nlm_integral(plane: &[f64], w: usize, h: usize, ii: &mut [f64]) {
     }
 }
 
-fn nlm_box_sum(ii: &[f64], w: usize, h: usize, x: usize, y: usize) -> f64 {
+pub(crate) fn nlm_box_sum(ii: &[f64], w: usize, h: usize, x: usize, y: usize) -> f64 {
     // clamped box = only in-bounds patch pixels count (OpenCV's crop)
     let x0 = x.saturating_sub(NLM_PATCH);
     let x1 = (x + NLM_PATCH).min(w - 1);
@@ -1034,7 +1034,7 @@ fn nlm_box_sum(ii: &[f64], w: usize, h: usize, x: usize, y: usize) -> f64 {
 
 /// One NLM pass over `pl` (1 luma plane, or the 2 chroma planes whose joint
 /// distances share one weight flow); returns the smoothed planes.
-fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
+pub(crate) fn nlm_pass(pl: &[&[f64]], w: usize, h: usize, h_sq: f64) -> Vec<Vec<f64>> {
     let n = w * h;
     let npl = pl.len();
     let mut acc_w = vec![0.0f64; n];

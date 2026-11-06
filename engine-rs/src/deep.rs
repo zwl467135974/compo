@@ -912,7 +912,7 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // directly — full float precision, no 8-bit probe round-trip (the
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
-    } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" || ty == "bloom" || ty == "denoise" || ty == "halftone" || ty == "grain" || ty == "add-noise" {
+    } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" || ty == "bloom" || ty == "denoise" || ty == "halftone" || ty == "grain" || ty == "add-noise" || ty == "lens-correction" || ty == "chromatic-aberration" || ty == "rgb-split" {
         // the pointwise remainder at float (see pointwise_float's contract)
         pointwise_float(&mut adjusted, w, h, adj);
     } else if ty == "gaussian-blur" || ty == "motion-blur" || ty == "sharpen" {
@@ -932,6 +932,17 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
             let radius = adj.get("radius").and_then(|v| v.as_f64()).unwrap_or(0.0);
             let amount = adj.get("amount").and_then(|v| v.as_f64()).unwrap_or(0.0);
             pblur::sharpen_plane(&mut adjusted, w, h, radius, amount);
+        }
+    } else if ty == "denoise-nlm" {
+        // the NLM machinery at float — strength sets h, the mix is the
+        // layer opacity, preserveDetails damps h on structure, colorNoise
+        // scales the chroma pass
+        let sn = adj.get("strength").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if sn > 0.0 {
+            let pd = adj.get("preserveDetails").and_then(|v| v.as_f64()).unwrap_or(50.0).clamp(0.0, 100.0);
+            let cn = adj.get("colorNoise").and_then(|v| v.as_f64()).unwrap_or(50.0).clamp(0.0, 100.0);
+            let hn = 2.0 + sn;
+            nlm_denoise_f(&mut adjusted, w, h, hn, if cn > 0.0 { hn * (0.4 + 2.6 * (cn / 100.0)) } else { 0.0 }, 1.0 - 0.9 * (pd / 100.0));
         }
     } else if ty == "exposure" {
         let stops = adj.get("exposure").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -1920,7 +1931,240 @@ fn pointwise_float(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Valu
                 }
             }
         }
+        "lens-correction" => {
+            // the radial distortion remap — a bilinear resample of the
+            // premultiplied plane
+            let k = f("distortion") / 100.0 * 0.35;
+            if k == 0.0 || w < 2 || h < 2 {
+                return;
+            }
+            let src = plane.to_vec();
+            let (cx, cy) = (w as f64 * 0.5, h as f64 * 0.5);
+            let hd2 = cx * cx + cy * cy;
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let dy = y as f64 + 0.5 - cy;
+                for x in 0..w {
+                    let dx = x as f64 + 0.5 - cx;
+                    let scale = 1.0 - (k * (dx * dx + dy * dy)) / hd2;
+                    let sx = cx + dx * scale - 0.5;
+                    let sy = cy + dy * scale - 0.5;
+                    let x0 = sx.floor();
+                    let y0 = sy.floor();
+                    let fx = sx - x0;
+                    let fy = sy - y0;
+                    let mut sums = [0.0f64; 4];
+                    for j in 0..2i64 {
+                        let row = y0 as i64 + j;
+                        if row < 0 || row >= h as i64 {
+                            continue;
+                        }
+                        let wy = if j != 0 { fy } else { 1.0 - fy };
+                        if wy == 0.0 {
+                            continue;
+                        }
+                        for i2 in 0..2i64 {
+                            let column = x0 as i64 + i2;
+                            if column < 0 || column >= w as i64 {
+                                continue;
+                            }
+                            let weight = wy * (if i2 != 0 { fx } else { 1.0 - fx });
+                            if weight == 0.0 {
+                                continue;
+                            }
+                            let si = ((row as usize) * w + column as usize) * 4;
+                            for c in 0..4 {
+                                sums[c] += weight * src[si + c] as f64;
+                            }
+                        }
+                    }
+                    let di = (y * w + x) * 4;
+                    for c in 0..4 {
+                        plane[di + c] = sums[c] as f32;
+                    }
+                }
+            }
+        }
+        "chromatic-aberration" => {
+            // red samples radially inward, blue outward, green untouched
+            let strength = f("amount") / 100.0 * 0.45;
+            if strength <= 0.0 || w < 2 || h < 2 {
+                return;
+            }
+            let src = plane.to_vec();
+            let (cx, cy) = (w as f64 * 0.5, h as f64 * 0.5);
+            let max_r = crate::js_hypot(cx, cy);
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let dy = y as f64 + 0.5 - cy;
+                for x in 0..w {
+                    let dx = x as f64 + 0.5 - cx;
+                    let radial = crate::js_hypot(dx, dy) / max_r;
+                    let shift = strength * radial * radial * 2.5;
+                    if shift < 0.5 {
+                        continue;
+                    }
+                    let p = (y * w + x) * 4;
+                    let rx = ((x as f64 - shift).round() as i64).clamp(0, w as i64 - 1) as usize;
+                    let bx = ((x as f64 + shift).round() as i64).clamp(0, w as i64 - 1) as usize;
+                    plane[p] = src[(y * w + rx) * 4];
+                    plane[p + 2] = src[(y * w + bx) * 4 + 2];
+                }
+            }
+        }
+        "rgb-split" => {
+            // the spectral dispersion march — the 8-bit kernel already
+            // accumulates premultiplied-style, so the plane's own values
+            // are the samples; n=14 spectral, m=9 streak taps
+            let amount = f("amount");
+            let blur = f("blur");
+            if amount <= 0.0 && blur <= 0.0 {
+                return;
+            }
+            let src = plane.to_vec();
+            let (cx, cy) = (w as f64 / 2.0, h as f64 / 2.0);
+            let reach = ((w.min(h) as f64) / 2.0).max(1.0);
+            let n_s = 14.0f64;
+            let m_s = if blur > 0.0 { 9.0f64 } else { 1.0 };
+            let smoothstep = |aa: f64, bb: f64, x: f64| -> f64 {
+                let t = ((x - aa) / (bb - aa)).clamp(0.0, 1.0);
+                t * t * (3.0 - 2.0 * t)
+            };
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                for x in 0..w {
+                    let jitter = ((x as f64 * 12.9898 + y as f64 * 78.233).sin() * 43758.5453) % 1.0;
+                    let jitter = (jitter + 1.0) % 1.0;
+                    let (mut ax, mut ay) = (1.0f64, 0.0f64);
+                    if adj.get("radial").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        ax = (x as f64 - cx) / reach;
+                        ay = (y as f64 - cy) / reach;
+                    }
+                    let sx = ax * amount;
+                    let sy = ay * amount;
+                    let kx = ax * blur;
+                    let ky = ay * blur;
+                    let (mut cr, mut cg, mut cb2) = (0.0f64, 0.0f64, 0.0f64);
+                    let (mut ar, mut ag, mut ab) = (0.0f64, 0.0f64, 0.0f64);
+                    let (mut tr, mut tg, mut tb) = (0.0f64, 0.0f64, 0.0f64);
+                    for i2 in 0..n_s as i64 {
+                        let t = ((i2 as f64 + jitter) / n_s) * 2.0 - 1.0;
+                        let wr = smoothstep(-0.3, 1.0, t);
+                        let wg = 1.0 - smoothstep(0.0, 1.0, t.abs()) + 0.05;
+                        let wb = smoothstep(-0.3, 1.0, -t);
+                        for j in 0..m_s as i64 {
+                            let u = if m_s == 1.0 { 0.0 } else { (j as f64 + jitter) / m_s - 0.5 };
+                            let xi = x as f64 - sx * t - kx * u;
+                            let yi = y as f64 - sy * t - ky * u;
+                            let xc = if xi < 0.0 { 0usize } else if xi >= w as f64 { w - 1 } else { xi as usize };
+                            let yc = if yi < 0.0 { 0usize } else if yi >= h as f64 { h - 1 } else { yi as usize };
+                            let p = (yc * w + xc) * 4;
+                            cr += wr * src[p] as f64;
+                            cg += wg * src[p + 1] as f64;
+                            cb2 += wb * src[p + 2] as f64;
+                            ar += wr * src[p + 3] as f64;
+                            ag += wg * src[p + 3] as f64;
+                            ab += wb * src[p + 3] as f64;
+                            tr += wr; tg += wg; tb += wb;
+                        }
+                    }
+                    cr /= tr; cg /= tg; cb2 /= tb; ar /= tr; ag /= tg; ab /= tb;
+                    let alpha = ar.max(ag).max(ab);
+                    let o = (y * w + x) * 4;
+                    plane[o] = cr.min(alpha) as f32;
+                    plane[o + 1] = cg.min(alpha) as f32;
+                    plane[o + 2] = cb2.min(alpha) as f32;
+                    plane[o + 3] = alpha as f32;
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+/// channel-mixer at the 32-bit domain: rows are percent of the LINEAR
+/// sample (a 100 row is identity), the constant is percent of half the
+/// linear range (const/200 at 0..1 — corpus-fitted on channel-mixer.psd),
+/// unclipped; absent rows are identity.
+fn cm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let row = |k: &str, ident: [f64; 4]| -> [f64; 4] {
+        match adj.get(k).and_then(|v| v.as_object()) {
+            Some(o) => {
+                let g = |n: &str| o.get(n).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let m = [g("red"), g("green"), g("blue"), g("const")];
+                if m.iter().any(|v| *v != 0.0) { m } else { ident }
+            }
+            None => ident,
+        }
+    };
+    let rr = row("red", [100.0, 0.0, 0.0, 0.0]);
+    let gg = row("green", [0.0, 100.0, 0.0, 0.0]);
+    let bb = row("blue", [0.0, 0.0, 100.0, 0.0]);
+    let gy = row("gray", [100.0, 0.0, 0.0, 0.0]);
+    let mix = |m: [f64; 4]| -> f64 {
+        crate::adjustments::view_to_lin(c[0]) * (m[0] / 100.0)
+            + crate::adjustments::view_to_lin(c[1]) * (m[1] / 100.0)
+            + crate::adjustments::view_to_lin(c[2]) * (m[2] / 100.0)
+            + m[3] / 200.0
+    };
+    let mono = adj.get("monochrome").and_then(|v| v.as_bool()).unwrap_or(false);
+    if mono {
+        let y = crate::adjustments::lin_to_view(mix(gy));
+        return [y, y, y];
+    }
+    [
+        crate::adjustments::lin_to_view(mix(rr)),
+        crate::adjustments::lin_to_view(mix(gg)),
+        crate::adjustments::lin_to_view(mix(bb)),
+    ]
+}
+
+/// denoise-nlm at float — the 8-bit kernel's machinery (planes carry the
+/// byte-scale straightened samples, h² scales ×1e6 identically, the
+/// shift-(0,0) weight keeps accW alive); the strength mix folds post-arm.
+fn nlm_denoise_f(plane: &mut [f32], w: usize, h: usize, h_y: f64, h_c: f64, detail: f64) {
+    let n = w * h;
+    let mut yp = vec![0.0f64; n];
+    let mut cbp = vec![0.0f64; n];
+    let mut crp = vec![0.0f64; n];
+    for p in 0..n {
+        if p & 8191 == 0 {
+            crate::cancel_checkpoint();
+        }
+        let i = p * 4;
+        let a = plane[i + 3] as f64;
+        let (r, g, b) = if a > 0.0 {
+            (plane[i] as f64 / a * 255.0, plane[i + 1] as f64 / a * 255.0, plane[i + 2] as f64 / a * 255.0)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let y = 299.0 * r + 587.0 * g + 114.0 * b;
+        yp[p] = y;
+        cbp[p] = 1000.0 * b - y;
+        crp[p] = 1000.0 * r - y;
+    }
+    let yo = &crate::adjustments::nlm_pass(&[&yp], w, h, h_y * h_y * 1e6 * detail)[0];
+    let (cbo, cro): (Vec<f64>, Vec<f64>) = if h_c > 0.0 {
+        {
+            let co = crate::adjustments::nlm_pass(&[&cbp, &crp], w, h, h_c * h_c * 1e6 * detail);
+            (co[0].clone(), co[1].clone())
+        }
+    } else {
+        (cbp.clone(), crp.clone())
+    };
+    for p in 0..n {
+        let i = p * 4;
+        let a = plane[i + 3] as f64;
+        if !(a > 0.0) {
+            continue;
+        }
+        let (y, cb, cr) = (yo[p], cbo[p], cro[p]); // owned Vecs after the borrow fix
+        let r = ((y + cr) / 1000.0).clamp(0.0, 255.0);
+        let b = ((y + cb) / 1000.0).clamp(0.0, 255.0);
+        let g = ((587.0 * y - 299.0 * cr - 114.0 * cb) / 587000.0).clamp(0.0, 255.0);
+        plane[i] = (r / 255.0 * a) as f32;
+        plane[i + 1] = (g / 255.0 * a) as f32;
+        plane[i + 2] = (b / 255.0 * a) as f32;
     }
 }
 
@@ -1942,6 +2186,7 @@ fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value)
             "color-balance" => cb_float(c, adj),
             "gradient-map" => gm_float(c, adj),
             "vibrance" => vib_float(c, adj),
+            "channel-mixer" => cm_float(c, adj),
             _ => c,
         };
         for k in 0..3 {

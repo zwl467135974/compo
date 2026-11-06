@@ -440,7 +440,7 @@ function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): voi
 const NLM_SEARCH = 3; // 7×7 search window
 const NLM_PATCH = 2; // 5×5 patch
 
-function nlmIntegral(plane: Float64Array, W: number, H: number, ii: Float64Array): void {
+export function nlmIntegral(plane: Float64Array, W: number, H: number, ii: Float64Array): void {
   // ii is (H+1)×(W+1); row 0 and col 0 stay zero
   for (let y = 0; y < H; y++) {
     throwIfCancelled();
@@ -453,7 +453,7 @@ function nlmIntegral(plane: Float64Array, W: number, H: number, ii: Float64Array
   }
 }
 
-function nlmBoxSum(ii: Float64Array, W: number, H: number, x: number, y: number): number {
+export function nlmBoxSum(ii: Float64Array, W: number, H: number, x: number, y: number): number {
   // clamped box = only in-bounds patch pixels count (OpenCV's crop)
   const x0 = Math.max(0, x - NLM_PATCH), x1 = Math.min(W - 1, x + NLM_PATCH);
   const y0 = Math.max(0, y - NLM_PATCH), y1 = Math.min(H - 1, y + NLM_PATCH);
@@ -463,7 +463,7 @@ function nlmBoxSum(ii: Float64Array, W: number, H: number, x: number, y: number)
 
 /** One NLM pass over `pl` (1 luma plane, or the 2 chroma planes whose joint
  *  distances share one weight flow); returns the smoothed planes. */
-function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64Array[] {
+export function nlmPass(pl: Float64Array[], W: number, H: number, hSq: number): Float64Array[] {
   const n = W * H;
   const npl = pl.length;
   const accW = new Float64Array(n);

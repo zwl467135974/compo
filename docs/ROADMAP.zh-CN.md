@@ -3338,3 +3338,16 @@ bloom、denoise（中值）、halftone、grain、add-noise 离开 run8，进浮�
 run8：两个几何重采样器（lens-correction、chromatic-aberration）、
 denoise-nlm、rgb-split 与 channel-mixer 的量纲决定——重尾段，每个都是
 更大的镜像件。
+
+
+## 2026-11-06 深度五轮 — run8 族全数收口
+
+重尾段落地，深走查的 8-bit 回退不再有任何调整类：channel-mixer 走 32 位
+域（行为线性样本的百分比——view_to_lin 解码、常数为半线性范围的百分比
+取 const/200、不裁剪、缺省行即恒等——账目上挂的量纲决定在此落定）、
+lens-correction 对预乘平面做双线性重采样、chromatic-aberration 红向内
+蓝向外移位（js_hypot——其内核本就是 Math.hypot）、denoise-nlm 的机制走
+浮点（平面携带字节量纲的直通样本，h²×1e6 的缩放原样存活）、rgb-split
+的光谱行进采样平面自身的值（8-bit 内核本就按预乘风格累计——颜色乘
+alpha）。deep-parity 用例 N 把五者堆叠——门 26/26，一次通过。深度卖点
+至此完整：16-bit/EXR 胶片扫描端到端编辑，一步都不退回 8 位精度。

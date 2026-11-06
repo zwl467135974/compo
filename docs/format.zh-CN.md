@@ -339,8 +339,12 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
   自然饱和度的线性光形状、逐像素尾部（晕影、镜头晕影——校正类如曝光
   在 32 位域不裁剪——去边、抖动、扫描线、色调对比）、生成器（bloom 的
   亮部提取 + 浮点箱式模糊 + 滤色、denoise 的 3×3 平面中值、halftone 的
-  网格标记、grain 与 add-noise 的种子确定性 mulberry32 序列），以及
-  camera-raw 的量测表 LUT（浮点坐标）同走此路；
+  网格标记、grain 与 add-noise 的种子确定性 mulberry32 序列）、几何重
+  采样器（lens-correction 的双线性重映射、chromatic-aberration 的径向
+  移位）、denoise-nlm 的机制走浮点、rgb-split 的光谱行进（平面自身的
+  预乘值即其样本）、channel-mixer 走 32 位域（线性样本行百分比、
+  const/200、不裁剪），以及 camera-raw 的量测表 LUT（浮点坐标）——
+  **深走查上每一种调整类都已是浮点直取**；
 - `exposure` 在 HDR 上是精确的：线性光 · 2^档位，经镜像扩展 sRGB 曲线，
   白以上的高光按比例缩放、永不削到白；
 - 其他色调 op 在 HDR 平面上走 normalize → op → restore（逐像素最亮通道

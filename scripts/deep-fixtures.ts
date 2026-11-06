@@ -339,3 +339,33 @@ console.log('fixtures built at', root);
   ]);
   writeFileSync(join(dir, 'images', 'gen16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
 }
+
+/* N — deep-tail: the heavy tail float-direct — channel-mixer (the 32-bit
+ * domain: percent-of-linear rows, const/200), lens-correction and
+ * chromatic-aberration (geometry resamplers on the premultiplied plane),
+ * denoise-nlm (the machinery at float) and rgb-split (the spectral march;
+ * the 8-bit kernel already accumulates premultiplied-style). */
+{
+  const W = 48, H = 36;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      const u = y / (H - 1);
+      rgba16[i] = Math.round((0.2 + 0.6 * t) * 65535);
+      rgba16[i + 1] = Math.round((0.15 + 0.6 * (1 - t) * (0.4 + 0.6 * u)) * 65535);
+      rgba16[i + 2] = Math.round((0.25 + 0.5 * u) * 65535);
+      rgba16[i + 3] = 65535;
+    }
+  }
+  const dir = project('deep-tail', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/tail16.png', opacity: 1 },
+    { id: 'cm', kind: 'adjustment', name: 'cm', adjustment: { type: 'channel-mixer', red: { red: 110, green: -10, blue: 5, const: 0 }, green: { red: 8, green: 95, blue: 0, const: 0 }, blue: { red: 0, green: 12, blue: 105, const: 3 } }, opacity: 1 },
+    { id: 'lc', kind: 'adjustment', name: 'lc', adjustment: { type: 'lens-correction', distortion: -18 }, opacity: 1 },
+    { id: 'ca', kind: 'adjustment', name: 'ca', adjustment: { type: 'chromatic-aberration', amount: 8 }, opacity: 1 },
+    { id: 'nm', kind: 'adjustment', name: 'nm', adjustment: { type: 'denoise-nlm', strength: 40, preserveDetails: 60, colorNoise: 40 }, opacity: 1 },
+    { id: 'rs', kind: 'adjustment', name: 'rs', adjustment: { type: 'rgb-split', amount: 6, radial: false, blur: 2 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'tail16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}

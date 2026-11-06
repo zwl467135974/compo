@@ -234,6 +234,31 @@ function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>): 
   return [linToView(l0), linToView(l1), linToView(l2)];
 }
 
+
+/** channel-mixer at the 32-bit domain: rows are percent of the LINEAR
+ *  sample (a 100 row is identity), the constant is percent of half the
+ *  linear range (const/200 at 0..1 — corpus-fitted on channel-mixer.psd),
+ *  unclipped; absent rows are identity, monochrome mixes through the gray
+ *  row (red-identity by default). */
+function cmFloat(c: number[], adj: Extract<Adjustment, { type: 'channel-mixer' }>): number[] {
+  const touched = (m: { red: number; green: number; blue: number; const: number }): boolean =>
+    m.red !== 0 || m.green !== 0 || m.blue !== 0 || m.const !== 0;
+  const idRow = (n: 'red' | 'green' | 'blue'): { red: number; green: number; blue: number; const: number } =>
+    ({ red: n === 'red' ? 100 : 0, green: n === 'green' ? 100 : 0, blue: n === 'blue' ? 100 : 0, const: 0 });
+  const dec = [viewToLin(c[0]), viewToLin(c[1]), viewToLin(c[2])];
+  const rr = touched(adj.red ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.red as { red: number; green: number; blue: number; const: number }) : idRow('red');
+  const gg = touched(adj.green ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.green as { red: number; green: number; blue: number; const: number }) : idRow('green');
+  const bb = touched(adj.blue ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.blue as { red: number; green: number; blue: number; const: number }) : idRow('blue');
+  const gy = touched(adj.gray ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.gray as { red: number; green: number; blue: number; const: number }) : { red: 100, green: 0, blue: 0, const: 0 };
+  const mix = (m: { red: number; green: number; blue: number; const: number }): number =>
+    dec[0] * (m.red / 100) + dec[1] * (m.green / 100) + dec[2] * (m.blue / 100) + m.const / 200;
+  if (adj.monochrome) {
+    const y = mix(gy);
+    return [linToView(y), linToView(y), linToView(y)];
+  }
+  return [linToView(mix(rr)), linToView(mix(gg)), linToView(mix(bb))];
+}
+
 /** The float-kernel dispatcher (the run8 bypass for the colour ops) —
  *  in-place on the premultiplied deep plane (alpha untouched). */
 export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
@@ -252,6 +277,7 @@ export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
       case 'color-balance': out = cbFloat(c, adj); break;
       case 'gradient-map': out = gmFloat(c, adj); break;
       case 'vibrance': out = vibFloat(c, adj); break;
+      case 'channel-mixer': out = cmFloat(c, adj); break;
       default: out = c;
     }
     for (let k = 0; k < 3; k++) {

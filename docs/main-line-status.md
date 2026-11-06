@@ -113,9 +113,10 @@ Still open — **shelved pending real acceptance instruments** (the .atn
 lesson: self-written bytes only prove the writer): **spot channels** and
 a richer smart-object PSD (Cylinder warp) (the PS machine produces the
 real PS-authored files), **IFF + old-Cineon V2** (checker.cin has no
-working decoder anywhere; need a real decodable .cin). Depth-preserving
-edits for the remaining run8 effect families and the wider opt-in GPU
-surface stay architectural backlist.
+working decoder anywhere; need a real decodable .cin). The run8 families closed
+entirely on 2026-11-06 (five rounds, deep parity 26/26 — every adjustment
+kind evaluates float-direct on the deep walk); the wider opt-in GPU
+surface stays architectural backlist.
 
 ## 4. Next on the main line
 
