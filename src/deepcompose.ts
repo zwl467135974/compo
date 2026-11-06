@@ -19,6 +19,7 @@
  */
 import type { Layer, Manifest } from './types.js';
 import { applyAdjustment, pointFloatFn } from './adjustments.js';
+import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
@@ -414,6 +415,10 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
       lutPlane(crtLutFor(adj as CrtSettings, stats, 'afterShadows'));
     }
     if (scales) hdrRestore(adjusted, W, H, scales);
+  } else if (adj.type === 'hue-saturation' || adj.type === 'selective-color' || adj.type === 'black-white' || adj.type === 'photo-filter') {
+    // R7's 32-bit float kernels — the same float-direct pass the Rust deep
+    // walk has run since R7 (the probe trick quantizes these colour maths)
+    deepColorOp(adjusted, adj);
   } else if (pointFloatFn(adj)) {
     // depth-preserving: the point kinds evaluate their closed forms at float
     // straight values — no 8-bit probe round-trip (HDR wraps in normalize →

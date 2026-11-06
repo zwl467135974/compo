@@ -4119,3 +4119,20 @@ Shelved on the same principle as recorded: spot channels / smart objects
 (real PS-authored files pending from the PS machine) and IFF + old-Cineon
 V2 (checker.cin has no working decoder on either side; need a real
 decodable .cin or shelve for good).
+
+
+## 2026-11-06 capability gap F — the R7 deep asymmetry closed
+
+A latent divergence found while scoping the depth-preserving slice: R7's
+float-direct colour kernels (hue-saturation / selective-color /
+black-white / photo-filter) existed only on the Rust deep walk — the TS
+deep walk ran the same kinds through the probe trick at ~16-bit precision,
+and no deep-parity fixture covered them, so deep documents with those
+adjustments rendered differently per engine. Fixed: the four kernels are
+now a verbatim TS mirror (src/deep-color.ts — the 32-bit verdicts intact:
+HDR superwhites capped at 16 for black-white, unclipped photo-filter,
+chroma-based hue-saturation, colorize at saturation × (1 − |lightness|);
+TS/Rust must move together), the deep walk arms them before the point
+kinds exactly as Rust does, and a deep-color parity case (HDR content, a
+tint, all nine selective ranges) pins the symmetry: decoded-bit identical,
+probe --deep exact — the deep-parity gate is 16/16.

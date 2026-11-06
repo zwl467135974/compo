@@ -159,6 +159,16 @@ try {
   const probeG = probeDeepEqual(G, ['--at', '256,256', '--at', '4,4', '--region', '0,0,64,64']);
   check('dpx: probe --deep exact', probeG === 'ok', probeG);
 
+  /* H — deep-color: the four colour kinds float-direct (the R7 symmetry
+   * pin — the case that did not exist while TS ran the probe trick) */
+  const HN = join(root, 'deep-color');
+  rustCli(['render', HN, '-o', join(HN, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', HN, '-o', join(HN, 'ts16.png'), '--depth', '16']);
+  const cmpH = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(HN, 'ts16.png'), join(HN, 'rs16.png')]);
+  check('deep-color: --depth 16 decoded-bit identical (hue-sat+selective+black-white+photo-filter float-direct)', cmpH.startsWith('DIFF 0'), cmpH.trim());
+  const probeH = probeDeepEqual(HN, ['--at', '4,4', '--at', '28,12', '--region', '0,0,32,16']);
+  check('deep-color: probe --deep exact', probeH === 'ok', probeH);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

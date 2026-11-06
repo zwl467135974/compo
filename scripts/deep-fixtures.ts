@@ -198,4 +198,30 @@ const WA = 48, HA = 36;
   mkdirSync(join(dir, 'images'), { recursive: true });
   copyFileSync(join(__dirname2, '..', 'test', 'fixtures', 'dpx', 'dpx_nuke_10bits_rgb.dpx'), join(dir, 'images', 'scan.dpx'));
 }
+/* H — deep-color: the four colour kinds run float-direct on the deep walk
+ * (R7's 32-bit verdicts — HDR superwhites for black-white, unclipped photo
+ * filter, chroma hue-saturation) — this is the case that pins the TS↔Rust
+ * symmetry the run8 gap used to hide. */
+{
+  const W = 32, H = 16;
+  const rgba = new Float32Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      rgba[i] = 0.03 + 2.2 * t * t; // HDR superwhites rightward
+      rgba[i + 1] = 0.04 + 0.8 * (1 - t);
+      rgba[i + 2] = 0.02 + 1.1 * t * (1 - t);
+      rgba[i + 3] = 1;
+    }
+  }
+  const dir = project('deep-color', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/lights.exr', opacity: 1 },
+    { id: 'hs', kind: 'adjustment', name: 'hs', adjustment: { type: 'hue-saturation', hue: 40, saturation: 35, lightness: 12 }, opacity: 1 },
+    { id: 'sc', kind: 'adjustment', name: 'sc', adjustment: { type: 'selective-color', relative: false, ranges: { reds: [30, -10, 20, 0], yellows: [10, 0, -5, 0], greens: [0, 20, 0, -10], cyans: [-25, 15, 30, 10], blues: [-25, 15, 30, 10], magentas: [15, 0, -20, 5], whites: [0, 10, -15, 5], neutrals: [5, -5, 10, 0], blacks: [10, 0, -15, 5] } }, opacity: 1 },
+    { id: 'bw', kind: 'adjustment', name: 'bw', adjustment: { type: 'black-white', red: 0.6, green: 1.0, blue: 0.7, reds: 40, yellows: 60, greens: 40, cyans: 60, blues: 20, magentas: 80, tintColor: [90, 130, 200] }, opacity: 1 },
+    { id: 'pf', kind: 'adjustment', name: 'pf', adjustment: { type: 'photo-filter', color: [220, 140, 60], density: 55, preserveLuminosity: true }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'lights.exr'), Buffer.from(await writeExr(rgba, W, H)));
+}
 console.log('fixtures built at', root);

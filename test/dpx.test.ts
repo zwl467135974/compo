@@ -15,9 +15,6 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
   try { await fn(); passed++; console.log(`  ok  ${name}`); }
   catch (e) { failed++; console.error(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`); }
 }
-function assert(cond: unknown, msg: string): asserts cond {
-  if (!cond) throw new Error(msg);
-}
 
 const FIX = resolve('test/fixtures/dpx');
 

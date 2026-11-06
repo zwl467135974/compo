@@ -149,7 +149,9 @@ function setLum(c: number[], l: number): number[] {
 }
 /** Photo Filter as one linear-light matrix: the pixel's D50 XYZ scaled by the
  *  filter colour's, mixed in by `density`. */
-function photoFilterMatrix(color: number[], density: number, normalizeY: boolean): number[][] {
+/** Exported for src/deep-color.ts (the 32-bit verdict normalizes Y —
+ *  unlike the 8-bit path's false). */
+export function photoFilterMatrix(color: number[], density: number, normalizeY: boolean): number[][] {
   const d = clamp(density, 0, 1);
   const lin = color.map((v) => srgbToLin(clamp(v, 0, 1)));
   const xyz = SRGB_TO_XYZ_D50.map((row) => row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2]);
@@ -900,8 +902,10 @@ export function applyAdjustment(
  *  piecewise), and the stored composite we are measured against went through
  *  the same power. Decoding with that same power keeps the round trip exact;
  *  using the sRGB curve instead leaves a systematic 1-3/255 bias. */
-const viewToLin = (v: number): number => (v <= 0 ? 0 : Math.pow(v, 2.2));
-const linToView = (c: number): number => (c <= 0 ? 0 : Math.pow(c, 1 / 2.2));
+/** Exported for the deep walk's float colour kernels (src/deep-color.ts,
+ *  the mirror of engine-rs deep_color_op). */
+export const viewToLin = (v: number): number => (v <= 0 ? 0 : Math.pow(v, 2.2));
+export const linToView = (c: number): number => (c <= 0 ? 0 : Math.pow(c, 1 / 2.2));
 
 function applyKernel(
   data: Uint8ClampedArray,

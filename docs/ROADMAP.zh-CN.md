@@ -3217,3 +3217,17 @@ FFmpeg 抽取的真值码（.npy fixture）全量 786,432 采样逐位一致；�
 同原则继续搁置并已记录：spot channels / smart objects（等 PS 机器的真
 PS 文件）与 IFF + 旧 Cineon V2（checker.cin 双侧都无可用解码器；需要
 一份真能解的 .cin 或永久搁置）。
+
+
+## 2026-11-06 能力缺口 F — R7 深路径不对称闭合并钉死
+
+给保精度切片定 scope 时发现的潜伏分叉：R7 的 float 直通颜色内核
+（hue-saturation / selective-color / black-white / photo-filter）只在
+Rust 深走查上有——TS 深走查把同类过探针技巧（~16-bit 精度），且
+deep-parity 没有 fixture 覆盖它们——带这些调整的深文档在两台引擎上
+渲染不同。修复：四个内核成为逐字 TS 镜像（src/deep-color.ts——32 位
+裁决原样：black-white 的 HDR 超白封顶 16、photo-filter 不裁剪、
+hue-saturation 走色度、colorize 在 saturation × (1 − |lightness|)；
+TS/Rust 必须同动），深走查按 Rust 同位次给它们让臂，并新增 deep-color
+parity 用例（HDR 内容、着色、九段选色全量）钉住对称性：解码位一致、
+probe --deep 精确——deep parity 门 16/16。
