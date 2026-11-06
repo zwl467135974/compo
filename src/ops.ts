@@ -17,6 +17,7 @@ import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects } from './asl.js';
 import { contentAwareScaleRGBA } from './cas.js';
+import { readDpx } from './dpx.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
 import { readHdr } from './hdr.js';
@@ -243,9 +244,10 @@ const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.h
 async function importExternal(root: string, name: string, source: string): Promise<{ rel: string; deep: boolean }> {
   const ext = extname(source).toLowerCase();
   const bytes = new Uint8Array(readFileSync(resolve(source)));
-  if (ext === '.exr' || ext === '.hdr') {
+  if (ext === '.exr' || ext === '.hdr' || ext === '.dpx') {
     // full decode validates before anything is written
     if (ext === '.exr') await readExr(bytes);
+    else if (ext === '.dpx') readDpx(bytes);
     else readHdr(bytes);
     const rel = `images/${name}${ext}`;
     const abs = resolve(root, rel);
@@ -272,7 +274,7 @@ async function importExternal(root: string, name: string, source: string): Promi
     return { rel, deep };
   }
   if (!COPYABLE_IMAGE_EXTS.includes(ext)) {
-    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr or ${DECODED_EXTS_DOC} (got "${source}")`);
+    throw new Error(`imageSource must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr/.dpx or ${DECODED_EXTS_DOC} (got "${source}")`);
   }
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
@@ -1463,9 +1465,10 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         const ext = extname(op.source!).toLowerCase();
         const bytes = new Uint8Array(readFileSync(resolve(op.source!)));
         const info = pngInfo(bytes);
-        const deep = ext === '.exr' || ext === '.hdr' || (info?.bitDepth === 16);
+        const deep = ext === '.exr' || ext === '.hdr' || ext === '.dpx' || (info?.bitDepth === 16);
         if (deep) {
           if (ext === '.exr') await readExr(bytes);
+          else if (ext === '.dpx') readDpx(bytes);
           else if (ext === '.hdr') readHdr(bytes);
           else await (await import('./png16.js')).decodePng16(bytes); // validate before writing
           // keep the file stem; the container may change with the depth

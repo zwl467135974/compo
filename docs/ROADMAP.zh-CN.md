@@ -3199,3 +3199,21 @@ parity 门新增 float-points 用例：半码坡道（run8 的整码与 float �
 （hue-saturation/selective-color/black-white/photo-filter）保留各自现
 有臂——TS 的探针技巧与 Rust 的 deep_color_op 是既有配对，本片不动。
 其余仍在 run8 的效果族是未来的扩展面。
+
+
+## 2026-11-06 能力缺口 E — DPX（胶片扫描仪编解码）
+
+验收仪器来自网络而非 PS 机器：OpenImageIO-images 仓库的真 Nuke 扫描
+（BSD-3-Clause，test/fixtures/dpx——材料政策下仅私库）。编解码覆盖：
+未压缩 10-bit 打印密度 log RGB 装 4 字节词、大端 "SDPX"——容器走查对
+FFmpeg 抽取的真值码（.npy fixture）全量 786,432 采样逐位一致；打印密度
+转换即文档算术（code 685 → 1.0，code 95 → ≈0.0108，每 90 码一档光圈）；
+不支持变体响亮拒绝（RLE 压缩扫描与连 FFmpeg 都拒的旧 Cineon 容器——
+两者都是 fixture，都是拒绝测试）。写→读保留 10-bit 码值；`compo --dpx`
+/ renderProjectDpx 把合成图经同一条 log 曲线导出；深走查在两台引擎上
+消费 `.dpx` 资产（deep parity 用例 G：真扫描 + levels，TS↔Rust 解码位
+一致，probe --deep 精确——14/14）。
+
+同原则继续搁置并已记录：spot channels / smart objects（等 PS 机器的真
+PS 文件）与 IFF + 旧 Cineon V2（checker.cin 双侧都无可用解码器；需要
+一份真能解的 .cin 或永久搁置）。

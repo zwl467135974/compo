@@ -300,6 +300,7 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
 mod aaa;
 mod adjustments;
 mod cas;
+mod dpx;
 mod blend;
 mod apply;
 mod crt;
@@ -715,10 +716,10 @@ fn main() {
     let flag_of = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let has = |name: &str| args.iter().any(|a| a == name);
     let deep16 = has("--depth") && flag_of("--depth").as_deref() == Some("16");
-    let (as_exr, as_hdr, as_cmyk, as_cmyk_jpeg, as_pdf_cmyk) =
-        (has("--exr"), has("--hdr"), has("--cmyk"), has("--cmyk-jpeg"), has("--pdf-cmyk"));
+    let (as_exr, as_hdr, as_dpx, as_cmyk, as_cmyk_jpeg, as_pdf_cmyk) =
+        (has("--exr"), has("--hdr"), has("--dpx"), has("--cmyk"), has("--cmyk-jpeg"), has("--pdf-cmyk"));
     let quality = flag_of("--quality").and_then(|s| s.parse::<u32>().ok()).filter(|q| *q > 0).unwrap_or(90);
-    let default_name = if as_exr { "out.exr" } else if as_hdr { "out.hdr" }
+    let default_name = if as_exr { "out.exr" } else if as_hdr { "out.hdr" } else if as_dpx { "out.dpx" }
         else if as_pdf_cmyk { "out-cmyk.pdf" } else if as_cmyk_jpeg { "out-cmyk.jpg" }
         else if as_cmyk { "out-cmyk.tif" } else if deep16 { "out-16.png" } else { "out.png" };
     let out: PathBuf = match args.iter().position(|a| a == "-o") {
@@ -772,6 +773,13 @@ fn main() {
             let m = manifest_of(&dir);
             let (w, h, plane) = compose_deep_project(&m, &dir);
             let bytes = hdr::write_hdr(&deep::plane_to_linear_float(&plane), w as u32, h as u32);
+            fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+            println!("{} ({} bytes)", out.display(), bytes.len());
+        }
+        _ if as_dpx => {
+            let m = manifest_of(&dir);
+            let (w, h, plane) = compose_deep_project(&m, &dir);
+            let bytes = dpx::write_dpx(&deep::plane_to_linear_float(&plane), w as usize, h as usize);
             fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
             println!("{} ({} bytes)", out.display(), bytes.len());
         }
@@ -1090,6 +1098,11 @@ fn deep_asset_from_bytes(bytes: &[u8], file: &str) -> Option<deep::DeepAsset> {
     if lower.ends_with(".hdr") {
         let r = hdr::read_hdr(bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
         let rgba = r.rgba.iter().map(|&v| deep::srgb_encoded(v as f64) as f32).collect();
+        return Some(deep::DeepAsset { w: r.width as usize, h: r.height as usize, rgba });
+    }
+    if lower.ends_with(".dpx") {
+        let r = dpx::read_dpx(bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let rgba = r.rgba.iter().map(|&v| deep::srgb_encoded(f64::from(v)) as f32).collect();
         return Some(deep::DeepAsset { w: r.width as usize, h: r.height as usize, rgba });
     }
     None

@@ -17,6 +17,7 @@ import { throwIfCancelled } from './cancel.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
 import { readExr, writeExr } from './exr.js';
+import { readDpx, writeDpx } from './dpx.js';
 import { readHdr, writeHdr } from './hdr.js';
 import { ditherQuantize, srgbEncoded } from './deepcore.js';
 import type { Manifest } from './types.js';
@@ -35,6 +36,14 @@ async function png16ToAsset(png: Uint8Array): Promise<DeepAsset> {
 /** EXR bytes → deep asset: linear-light half floats → extended sRGB. */
 async function exrToAsset(bytes: Uint8Array): Promise<DeepAsset> {
   const { rgba, width, height } = await readExr(bytes);
+  const out = new Float32Array(rgba.length);
+  for (let i = 0; i < rgba.length; i++) out[i] = srgbEncoded(rgba[i]);
+  return { width, height, rgba: out };
+}
+
+/** DPX bytes → deep asset: printing-density log → linear → extended sRGB. */
+function dpxToAsset(bytes: Uint8Array): DeepAsset {
+  const { rgba, width, height } = readDpx(bytes);
   const out = new Float32Array(rgba.length);
   for (let i = 0; i < rgba.length; i++) out[i] = srgbEncoded(rgba[i]);
   return { width, height, rgba: out };
@@ -104,6 +113,10 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
     }
     if (lower.endsWith('.hdr')) {
       deepAssets.set(file, await loadAssetCached(abs, true, (b) => hdrToAsset(b)));
+      continue;
+    }
+    if (lower.endsWith('.dpx')) {
+      deepAssets.set(file, await loadAssetCached(abs, true, (b) => dpxToAsset(b)));
       continue;
     }
     // the 16-bit sniff needs the bytes — a stamp-matching cached entry skips
@@ -194,6 +207,13 @@ export async function renderProjectExr(project: LoadedProject): Promise<Buffer> 
 export async function renderProjectHdr(project: LoadedProject): Promise<Buffer> {
   const plane = await renderProjectDeep(project);
   return Buffer.from(writeHdr(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
+}
+
+/** Renders and encodes as a DPX (10-bit printing-density log — the film
+ *  exchange framing the real scans carry). */
+export async function renderProjectDpx(project: LoadedProject): Promise<Buffer> {
+  const plane = await renderProjectDeep(project);
+  return Buffer.from(writeDpx(planeToLinearFloat(plane), project.manifest.canvas.width, project.manifest.canvas.height));
 }
 
 /** Renders the document's animation to a GIF. The timeline is the topmost

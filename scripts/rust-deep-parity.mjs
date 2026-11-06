@@ -150,6 +150,15 @@ try {
   const probeF = probeDeepEqual(F, ['--at', '4,4', '--at', '20,8', '--region', '0,0,32,16']);
   check('float-points: probe --deep exact', probeF === 'ok', probeF);
 
+  /* G — dpx: the REAL scan as a deep asset, both engines decode */
+  const G = join(root, 'dpx');
+  rustCli(['render', G, '-o', join(G, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', G, '-o', join(G, 'ts16.png'), '--depth', '16']);
+  const cmpG = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(G, 'ts16.png'), join(G, 'rs16.png')]);
+  check('dpx: --depth 16 decoded-bit identical (the real scan + levels)', cmpG.startsWith('DIFF 0'), cmpG.trim());
+  const probeG = probeDeepEqual(G, ['--at', '256,256', '--at', '4,4', '--region', '0,0,64,64']);
+  check('dpx: probe --deep exact', probeG === 'ok', probeG);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

@@ -4096,3 +4096,26 @@ meaningful): decoded-bit identical, probe --deep exact. The R7 color kinds
 existing arms — TS's probe trick vs the Rust deep_color_op is the
 pre-existing pairing, untouched here. The remaining run8 kinds (the wide
 effect families) are the future extension surface.
+
+
+## 2026-11-06 capability gap E — DPX (the film-scanner codec)
+
+The acceptance instrument arrived from the web, not the PS machine: the
+OpenImageIO-images repository's real Nuke-written scans (BSD-3-Clause,
+test/fixtures/dpx — private repo per the materials policy). The codec is
+uncompressed 10-bit printing-density log RGB in 4-byte words, big-endian
+"SDPX": the container walk reproduces the FFmpeg-extracted ground-truth
+codes for all 786,432 samples (the .npy fixture), the printing-density
+conversion is the documented arithmetic (code 685 → 1.0, code 95 → ≈0.0108,
+a stop per 90 codes), and the unsupported variants reject loudly (the
+RLE-compressed scan and an old Cineon container even FFmpeg refuses —
+both fixtures now, both reject tests). write→read preserves the 10-bit
+codes; `compo --dpx` / renderProjectDpx exports the composite through the
+same log curve; the deep walk consumes `.dpx` assets on both engines
+(deep-parity case G: the real scan + levels, decoded-bit identical TS↔Rust,
+probe --deep exact — 14/14).
+
+Shelved on the same principle as recorded: spot channels / smart objects
+(real PS-authored files pending from the PS machine) and IFF + old-Cineon
+V2 (checker.cin has no working decoder on either side; need a real
+decodable .cin or shelve for good).

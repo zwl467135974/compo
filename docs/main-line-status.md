@@ -80,10 +80,14 @@ picture's own light, auto-sourced or pinned). Also stale-row corrections:
 `boxW`/`boxH` paragraph boxes, with layout tests; the ledger row predates
 them.
 Still open — **shelved pending real acceptance instruments** (the .atn
-lesson: self-written bytes only prove the writer): **spot channels** (the
-PS machine produces a real spot-channel PSD), **DPX / Cineon / IFF** (need
-real film scans — none on either machine), **smart objects** (need a real
-smart-object PSD with an embedded original). Also stale: type on a path /
+lesson: self-written bytes only prove the writer): **spot channels** and
+**smart objects** (the PS machine produces the real PS-authored files),
+**IFF + old-Cineon V2** (checker.cin has no working decoder anywhere;
+need a real decodable .cin). **DPX landed 2026-11-06**: real Nuke scans
+found on the web (OpenImageIO-images, BSD-3) as the acceptance
+instrument — the codec (uncompressed 10-bit log RGB) validated against
+the FFmpeg-extracted ground truth, `--dpx` export, deep-asset support
+both engines, deep-parity case G 0-diff. Also stale: type on a path /
 area type are already in the engine (TextSpec.path + boxW/boxH, layout
 tests — the row predates them). Depth-preserving edits for the remaining
 run8 effect families and the wider opt-in GPU surface stay architectural

@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CancelledError, setCancelCheck } from './cancel.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectGif, renderProjectJpg } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { packProject, unpackProject } from './pack.js';
@@ -38,7 +38,7 @@ function usage(): never {
 
   compo new <dir> --width W --height H       create an empty project
   compo validate <dir>                       validate manifest + assets
-  compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --cmyk [profile]
+  compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --dpx | --cmyk [profile]]
                     | --cmyk-jpeg [profile] | --pdf-cmyk [profile]] [--quality 1-100]
                                              composite (8-bit PNG default; --depth 16 = PNG-16,
                                              --exr = linear half-float EXR, --hdr = Radiance HDR,
@@ -167,6 +167,7 @@ try {
       const p = loadProject(rest[0] ?? usage());
       const oIdx = rest.indexOf('-o');
       const deep16 = rest.includes('--depth') && rest[rest.indexOf('--depth') + 1] === '16';
+      const asDpx = rest.includes('--dpx');
       const asExr = rest.includes('--exr');
       const asHdr = rest.includes('--hdr');
       const cmykIdx = rest.indexOf('--cmyk');
@@ -182,7 +183,7 @@ try {
       const qualityIdx = rest.indexOf('--quality');
       const quality = qualityIdx >= 0 ? Number(rest[qualityIdx + 1]) || 90 : 90;
       const defaultName = asExr ? 'out.exr' : asHdr ? 'out.hdr'
-        : asPdfCmyk ? 'out-cmyk.pdf' : asCmykJpeg ? 'out-cmyk.jpg' : asCmyk ? 'out-cmyk.tif'
+        : asDpx ? 'out.dpx' : asPdfCmyk ? 'out-cmyk.pdf' : asCmykJpeg ? 'out-cmyk.jpg' : asCmyk ? 'out-cmyk.tif'
         : deep16 ? 'out-16.png' : 'out.png';
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
       if (asCmyk || asCmykJpeg || asPdfCmyk) {
@@ -200,6 +201,7 @@ try {
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
         : out.toLowerCase().endsWith('.gif') ? await renderProjectGif(p)
         : out.toLowerCase().match(/\.jpe?g$/) ? await renderProjectJpg(p, quality)
+        : asDpx ? await renderProjectDpx(p)
         : asExr ? await renderProjectExr(p)
         : asHdr ? await renderProjectHdr(p)
         : await renderProjectPng(p, deep16 ? 16 : 8);

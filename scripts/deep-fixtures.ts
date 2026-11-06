@@ -5,6 +5,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { encodePng16 } from '../src/png16.js';
+import { copyFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const __dirname2 = dirname(fileURLToPath(import.meta.url));
 import { createCanvas } from '@napi-rs/canvas';
 import { writeExr } from '../src/exr.js';
 import { writeHdr } from '../src/hdr.js';
@@ -181,5 +185,17 @@ const WA = 48, HA = 36;
     { id: 'po', kind: 'adjustment', name: 'po', adjustment: { type: 'posterize', levels: 5 }, opacity: 1 },
   ]);
   writeFileSync(join(dir, 'images', 'ramp16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}
+/* G — dpx: the REAL Nuke scan as the layer's deep asset (the acceptance
+ * instrument travels with the fixtures) + a levels adjustment — both
+ * engines decode the same 10-bit codes and carve the same plane. */
+{
+  const W = 512, H = 512;
+  const dir = project('dpx', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/scan.dpx', opacity: 1 },
+    { id: 'lvl', kind: 'adjustment', name: 'lvl', adjustment: { type: 'levels', inBlack: 0, inWhite: 255, gamma: 1.2, outBlack: 0, outWhite: 255 }, opacity: 0.9 },
+  ]);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  copyFileSync(join(__dirname2, '..', 'test', 'fixtures', 'dpx', 'dpx_nuke_10bits_rgb.dpx'), join(dir, 'images', 'scan.dpx'));
 }
 console.log('fixtures built at', root);

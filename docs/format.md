@@ -95,7 +95,7 @@ disagreeing on size is a silent bug agents shouldn't have to debug.
 `mask.maskPlacement: {x, y, width, height}` keeps the mask in its own
 document-space rect — it no longer follows the layer transform (the editor's
 mask-unlink, and how PSD import carries masks that live at their own rect;
-`compo_apply`'s `setMask` takes the same `maskPlacement`).
+`compo_apply`'s `setMask` takes the same `maskPlacement`). `.dpx` (DPX, SMPTE 268M — uncompressed 10-bit printing-density log RGB, the film-scanner framing; RLE-compressed and little-endian files reject loudly) stages as a deep layer too.
 
 **Blend modes.** `normal · darken · multiply · color-burn · linear-burn ·
 lighten · screen · color-dodge · linear-dodge · overlay · soft-light ·
