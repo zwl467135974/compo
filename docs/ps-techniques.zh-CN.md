@@ -38,24 +38,35 @@ ml-subject.ts / live.ts / effects）：
 - **选区类**：矩形/椭圆选框、套索、多边形套索、魔棒（在实时合成图上
   洪水填充）、加/减/羽化；智能对象选择（点击种子+边缘停止生长）、
   主体选择、引导蒙版精修（发丝边缘）。
-- **绘画类**：画笔、橡皮、模糊工具、涂抹、仿制图章、修复画笔、
-  污点修复（Create Texture / Proximity / Content-Aware 三模式）。
+- **绘画类**：画笔、橡皮、模糊、涂抹、减淡/加深/海绵、仿制图章、
+  图案图章（项目资产作瓦片按文档网格平铺）、修复画笔、污点修复
+  （Create Texture / Proximity / Content-Aware 三模式）、颜色替换、
+  背景橡皮擦（边缘感知）、历史记录画笔（带艺术历史容差）、液化的
+  向前变形。
 - **填充与形状**：油漆桶、渐变、矩形/椭圆/直线/圆角矩形。
-- **其他工具**：裁剪、文字（基础）、吸管、调色板、Camera RAW 面板、
-  自动透视、ML 主体抠图（u2net，离线）。
-- **图层面板**：穿透组、剪贴蒙版、调整图层（27 种）、24 种混合模式、
-  光栅蒙版、实时蒙版、图层效果；撤销/重做。
+- **其他工具**：裁剪、文字（可反复编辑的段落、十五种变形预设）、
+  吸管、调色板、Camera RAW 面板、自动透视、ML 主体抠图（u2net，离线）。
+- **图层面板**：穿透组、剪贴蒙版、调整图层（39 种）、24 种混合模式、
+  光栅蒙版、实时蒙版、图层效果（.asl 样式库直接装载）；撤销/重做。
 - **文件**：compo 工程、PSD/PSB 导入（矢量蒙版随导入）、RAW/HEIF
   解码、16 位/EXR 深层文档；渲染与 CLI 位一致。
 
 ## 第三层——今天 agent 经 compo 能做什么
 
-op：图层栈 op（增/改/删/排序）、蒙版（`setMask`
-file/source/fill/**region+snap+invert+contract**、`setMaskSource`
-实时蒙版）、像素 op（`cleanMatte`、三模式 `heal`、四角 `warp`）、
-`importImage`/`replaceImage`、27 种调整、24 种混合模式、编组；CLI
-`apply`/`batch`（单进程流水线）/`probe`（点/区域/**主体**/深层浮点）/
-`render`；MCP 服务器暴露同一表面。
+Ops（25 类，全部经 `compo_apply` / CLI / MCP）：图层栈（增/改/删/
+排序）、路径（增/改/删、路径⇄蒙版、路径取自图像）、蒙版（`setMask`
+file/source/fill/**region+snap+invert+contract**、keyColor、
+`setMaskSource` 实时蒙版、`clearMask`）、画笔家族的无头版
+（`strokePath`：画笔/橡皮/模糊/涂抹/变形/减淡/加深/海绵/仿制/颜色
+替换/图章——对齐源的历史画笔、图案图章、艺术历史容差与背景橡皮擦
+都与编辑器笔画走同一内核）、`paintGradient`、`liquify`（笔画可重放）、
+`heal`（三模式）、四角 `warp`、`contentAwareScale`、`contentAwareMove`、
+`applyLensProfile`、`cleanMatte`、`importImage`/`replaceImage`（含合成
+填充）、`setLayerStyle`（.asl）、`setLayerAnimation`、39 种调整、
+24 种混合模式、编组；CLI `apply`/`batch`（单进程流水线）/`probe`
+（点/区域/**主体**/深层浮点）/`render`（--depth 16、--dpx）/`asl`/
+`pack`+`unpack`；MCP 服务器暴露同一表面并带协作式取消（≤44ms 预算）。
+每种调整类在深文档上都浮点直取。
 生产实证：78 张 GPT 序列表全链修完（结构→蒙版→色彩→内容手术），
 13 张结构修复 ≈ 20 分钟 vs 人工 6–9 小时；33 张迭代饱和度校准 ≈ 10
 分钟，全程带闸门。第二战役（部件库合成战斗帧，零图像生成）：一个
@@ -69,11 +80,11 @@ file/source/fill/**region+snap+invert+contract**、`setMaskSource`
 
 | 能力 | 桌面端 | Agent | 判定 |
 |---|---|---|---|
-| 画笔/橡皮/模糊/涂抹笔画 | ✔ | ✘ 无 stroke op | **违例**——编辑器已为 GPU→CPU 回放记录 `ActiveStroke{points,tip,params}`，`stroke` op 是半成品 |
-| 仿制图章 | ✔ | ✘ | **违例**——需要 `clone` op |
-| 渐变绘画/油漆桶 | ✔ | 仅 `importImage{fill}` 形状填充 | **部分违例** |
-| 文字创作 | ✔ | ✘ 栅格化文字，无 text op | **违例** |
-| 智能对象/主体选择 | ✔ | ✘（仅 ML 抠图） | **违例**——需要 select→mask op |
+| 画笔/橡皮/模糊/涂抹笔画 | ✔ | ✔ `strokePath`（12 工具，同一内核）| 已闭合 |
+| 仿制/图案图章/历史画笔 | ✔ | ✔ `strokePath` 仿制/图章（+艺术历史容差、+背景橡皮擦）| 已闭合 |
+| 渐变绘画 | ✔ | ✔ `paintGradient` | 已闭合（油漆桶仍是形状填充）|
+| 文字创作 | ✔ | ✔ 经 `addLayer` 的 TextSpec 可创作文字图层 | 已闭合 |
+| 智能对象/主体选择 | ✔ | 部分——`setMaskSource` + probe **主体**；ML 选择本身在编辑器侧 | 部分 |
 | 矩形修复 | 污点修复画笔 | ✔ `heal` op | 同引擎双表面 ✔ |
 | 四角扭曲 | ✔ 工具 | ✔ op | 双表面 ✔ |
 | cleanMatte | ✘ 无 GUI 入口 | ✔ op | 反向违例 |

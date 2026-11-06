@@ -41,32 +41,38 @@ ml-subject.ts / live.ts / effects):
   (flood over the live composite), add/subtract, feather; smart object select
   (click-seeded edge-stopped grow), subject select, guided matte refine
   (hair edges).
-- **Paint family**: brush, eraser, blur tool, smudge, clone stamp, healing
-  brush, spot heal (Create Texture / Proximity / Content-Aware).
+- **Paint family**: brush, eraser, blur, smudge, dodge/burn/sponge, clone
+  stamp, pattern stamp (project assets as tiles on the document grid),
+  healing brush, spot heal (Create Texture / Proximity / Content-Aware),
+  color replacement, background eraser (edge-aware), history brush (with
+  the art-history tolerance), liquify's forward warp.
 - **Fill/shape**: bucket fill, gradient, rect/ellipse/line/roundrect shapes.
-- **Other tools**: crop, type (basic), eyedropper, palette, Camera RAW panel,
-  auto upright, ML subject matte (u2net, offline).
+- **Other tools**: crop, type (re-editable runs, fifteen Warp Text presets),
+  eyedropper, palette, Camera RAW panel, auto upright, ML subject matte
+  (u2net, offline).
 - **Layers panel**: groups + pass-through, clipping masks, adjustment layers
-  (27 types), 24 blend modes, raster masks, live masks, layer effects;
-  undo/redo.
+  (39 types), 24 blend modes, raster masks, live masks, layer effects
+  (.asl style libraries load straight in); undo/redo.
 - **Files**: compo project, PSD/PSB import (vector masks import as such),
   RAW/HEIF decode, 16-bit/EXR deep documents; renders bit-identical to CLI.
 
 ## Layer 3 — what an agent can do through compo today
 
-Ops: layer stack ops (add/update/remove/reorder), masks (`setMask`
-file/source/fill/**region+snap+invert+contract**, `setMaskSource` live),
-pixel ops (`cleanMatte`, `heal` 3-mode, `warp` 4-corner), `importImage` /
-`replaceImage`, 27 adjustments, 24 blend modes, groups; CLI `apply` /
-`batch` (single-process pipelines) / `probe` (points/regions/**subject**/
-deep float) / `render`; MCP server exposing the same surface.
-Production evidence: 78 GPT sprite sheets repaired end-to-end (structure →
-matte → color → content surgery), 13-sheet structural pass ≈ 20 min vs 6–9 h
-by hand; 33-sheet iterative saturation calibration ≈ 10 min, fully gated.
-Second campaign (battle-frame composition from a part library, no image
-generation): 90 frames of one school composed from 6 clean parts (head /
-torso / arm / ring weapon / legs) — route validated, finish quality below
-production bar after N refinement rounds (see the A-layer note below).
+Ops (25 kinds, all through `compo_apply` / CLI / MCP): layer stack
+(add/update/remove/reorder), paths (add/update/delete, path⇄mask,
+path-from-image), masks (`setMask` file/source/fill/**region+snap+invert+
+contract**, keyColor, `setMaskSource` live, `clearMask`), the paint family
+headless (`strokePath`: brush/eraser/blur/smudge/warp/dodge/burn/sponge/
+clone/color-replace/stamp — the aligned history brush, the pattern stamp,
+the art-history tolerance, and the background eraser all ride the same
+kernels the editor strokes use), `paintGradient`, `liquify` (replayable
+strokes), `heal` (3-mode), `warp` (4-corner), `contentAwareScale`,
+`contentAwareMove`, `applyLensProfile`, `cleanMatte`, `importImage` /
+`replaceImage` (incl. synthesized fills), `setLayerStyle` (.asl), `setLayerAnimation`, 39 adjustments, 24 blend modes, groups; CLI
+`apply` / `batch` / `probe` (points/regions/**subject**/**deep float**) /
+`render` (--depth 16, --dpx) / `asl` / `pack`+`unpack`; the MCP server
+exposes the same surface with cooperative cancellation (≤44 ms budgets).
+Every adjustment kind evaluates float-direct on deep documents.
 
 ## The invariant audit — where desktop and agent diverge
 
@@ -76,11 +82,11 @@ primitives:
 
 | Capability | Desktop | Agent | Verdict |
 |---|---|---|---|
-| brush/eraser/blur/smudge strokes | ✔ | ✘ no stroke op | **violation** — editor already records `ActiveStroke{points,tip,params}` for GPU→CPU replay; a `stroke` op is half-designed |
-| clone stamp | ✔ | ✘ | **violation** — needs a `clone` op |
-| gradient paint / bucket fill | ✔ | fill via `importImage{fill}` shapes only | **partial violation** |
-| type authoring | ✔ | ✘ rasterized text, no text op | **violation** |
-| smart object/subject select | ✔ | ✘ (ML matte only) | **violation** — needs select→mask op |
+| brush/eraser/blur/smudge strokes | ✔ | ✔ `strokePath` (12 tools, same kernels) | closed |
+| clone stamp / pattern stamp / history brush | ✔ | ✔ `strokePath` clone/stamp (+ art-history tolerance, + the background eraser) | closed |
+| gradient paint | ✔ | ✔ `paintGradient` | closed (bucket fill stays fill-shapes) |
+| type authoring | ✔ | ✔ text layers authorable via `addLayer`'s TextSpec | closed |
+| smart object/subject select | ✔ | partial — `setMaskSource` + probe **subject**; the ML select itself is editor-side | partial |
 | heal rect | spot-heal brush | ✔ `heal` op | same engine, both surfaces ✔ |
 | four-corner warp | ✔ tool | ✔ op | both ✔ |
 | cleanMatte | ✘ no GUI entry | ✔ op | reverse violation |

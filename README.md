@@ -60,10 +60,13 @@ for the honest known-gaps list of this release.
 ## What it does
 
 - **Editing** — pressure brush/eraser (smoothing, soft-edge density),
-  blur/smudge/warp brushes, color replacement (four blend modes,
-  contiguous/discontiguous, background-swatch sampling), history brush
-  (paint from any history state), three-mode spot healing + clone stamp,
-  content-aware fill, marquee/ellipse/lasso/poly-lasso/wand selections
+  blur/smudge/warp brushes, dodge/burn/sponge, color replacement (four
+  blend modes, contiguous/discontiguous, background-swatch sampling),
+  history brush (paint from any history state — with the art-history
+  tolerance), pattern stamp (any project asset as a tile, repeating on the
+  document grid), background eraser (edge-aware: erases the sampled colour,
+  the tolerance falloff preserves the subject's edges), three-mode spot
+  healing + clone stamp, content-aware fill, marquee/ellipse/lasso/poly-lasso/wand selections
   (feather, expand, contract, color range), ML subject select (bundled
   u2net full — offline, ~0.2 s CPU), multi-stop gradients with transparent stops, shapes,
   re-editable text runs (per-run styling, underline/strikethrough, all
@@ -78,22 +81,31 @@ for the honest known-gaps list of this release.
 - **Retouch engines** — Liquify (滤镜 › 液化): the full Photoshop tool
   strip (forward warp, twirl, pucker/bloat, push-left, reconstruct,
   smooth, freeze) over a dense displacement field with replayable
-  strokes; per-lens profile correction from the bundled lensfun database
-  (1250+ calibrated lenses — distortion, TCA, vignetting).
-- **Non-destructive color** — 20 live, maskable adjustment kinds (exposure,
+  strokes; content-aware fill, content-aware scale (seam carving) and
+  content-aware move; per-lens profile correction from the bundled lensfun
+  database (1250+ calibrated lenses — distortion, TCA, vignetting).
+- **Non-destructive color** — 39 live, maskable adjustment kinds (exposure,
   curves, Camera Raw with HSL mixer / grading wheels / parametric curve,
-  progressive blur, …) at layer opacity = strength; pass-through groups,
+  the blur gallery — progressive / field / tilt-shift / radial —, halftone,
+  non-local-means denoise, lens vignette & correction & chromatic
+  aberration, …) at layer opacity = strength; pass-through groups,
   clipping masks, live masks, layer locks, 9 of Photoshop's 10 layer
-  effects; path/pen shapes with anchor-level editing (path + direct
-  selection tools).
+  effects (.asl style libraries load straight into them); path/pen shapes
+  with anchor-level editing (path + direct selection tools).
 - **Print** — a full CMYK pipeline on CPU: soft proof (校样颜色 / 溢色警告)
   through installed ICC profiles, ink probing, CMYK TIFF / Adobe CMYK
   JPEG / print-PDF export. Media-relative colorimetric, like Photoshop's
   default.
-- **Deep color** — 16-bit PNG / EXR / Radiance HDR documents composite in
-  float; `.hdr` reads *and* writes.
-- **Automation** — every document is scriptable end to end (below), and the
-  open editor adopts external writes live without clobbering unsaved edits.
+- **Deep color** — 16-bit PNG / EXR / Radiance HDR / DPX documents
+  composite in float, and **every one of those 39 adjustments evaluates
+  float-direct on them** — a 16-bit scan edits end to end without a
+  precision step back to 8 bits (decoded-bit parity pinned by a 26-case
+  gate); 8-bit output lands through a deterministic dither; `.hdr` and
+  10-bit log DPX read *and* write.
+- **Automation** — every document is scriptable end to end (below): the
+  MCP server carries cooperative cancellation (a cancelled 24 MP job stops
+  in ≤44 ms) and zstd-packed project transfer; the open editor adopts
+  external writes live without clobbering unsaved edits.
 
 ## The agent loop
 
@@ -127,7 +139,7 @@ npx tsx src/cli.ts watch demo/sunset.compo  # live view; `apply` from another te
 ```bash
 npm install
 npm run typecheck   # both targets: node (src/) and browser (editor/)
-npm test            # 158 tests
+npm test            # 285 tests
 npm run editor:dev  # editor in a browser (?project=demo/sunset.compo)
 npm run gui         # native window (tauri dev)
 npm run gui:build   # release installers (NSIS + MSI)
