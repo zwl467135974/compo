@@ -179,6 +179,15 @@ try {
   const probeI = probeDeepEqual(IN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
   check('deep-blur-sharpen: probe --deep exact', probeI === 'ok', probeI);
 
+  /* J — deep-colour2: color-balance + gradient-map + vibrance float-direct */
+  const JN = join(root, 'deep-colour2');
+  rustCli(['render', JN, '-o', join(JN, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', JN, '-o', join(JN, 'ts16.png'), '--depth', '16']);
+  const cmpJ = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(JN, 'ts16.png'), join(JN, 'rs16.png')]);
+  check('deep-colour2: --depth 16 decoded-bit identical (color-balance+gradient-map+vibrance float-direct)', cmpJ.startsWith('DIFF 0'), cmpJ.trim());
+  const probeJ = probeDeepEqual(JN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
+  check('deep-colour2: probe --deep exact', probeJ === 'ok', probeJ);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

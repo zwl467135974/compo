@@ -1471,6 +1471,110 @@ fn pf_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
 }
 
 /// The float-kernel dispatcher (run8 bypass for the five colour ops).
+/// The folded per-channel Levels (black/white/gamma) at float — the 8-bit
+/// kernel's closed form, float coordinates.
+fn cb_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let tones = [
+        {
+            let t = crate::adjustments::json_triple(adj.get("shadow"));
+            [t[0].clamp(-100.0, 100.0), t[1].clamp(-100.0, 100.0), t[2].clamp(-100.0, 100.0)]
+        },
+        {
+            let t = crate::adjustments::json_triple(adj.get("mid"));
+            [t[0].clamp(-100.0, 100.0), t[1].clamp(-100.0, 100.0), t[2].clamp(-100.0, 100.0)]
+        },
+        {
+            let t = crate::adjustments::json_triple(adj.get("highlight"));
+            [t[0].clamp(-100.0, 100.0), t[1].clamp(-100.0, 100.0), t[2].clamp(-100.0, 100.0)]
+        },
+    ];
+    let pl = adj.get("preserveLuminosity").and_then(|v| v.as_bool()).unwrap_or(false);
+    let (sh, md, hl) = (tones[0], tones[1], tones[2]);
+    let own = |t: [f64; 3], ch: usize| t.get(ch).copied().unwrap_or(0.0);
+    let max_of = |t: [f64; 3]| t[0].max(t[1]).max(t[2]);
+    let min_of = |t: [f64; 3]| t[0].min(t[1]).min(t[2]);
+    let mut out = [0.0f64; 3];
+    for ch in 0..3 {
+        let black = if pl { max_of(sh) - own(sh, ch) } else { (-own(sh, ch)).max(0.0) };
+        let white = if pl { own(hl, ch) - min_of(hl) } else { own(hl, ch).max(0.0) };
+        let m = if pl {
+            own(md, ch) - (max_of(md) + min_of(md)) / 2.0
+        } else {
+            own(md, ch) + (own(sh, ch) + own(hl, ch)) / 2.0
+        };
+        let b = black / 255.0;
+        let w = 1.0 - white / 255.0;
+        let gamma = 2.0f64.powf(m / 100.0);
+        let v = c[ch];
+        let mapped = if v >= w {
+            1.0
+        } else if v <= b {
+            0.0
+        } else {
+            crate::adjustments::balance_gamma_at((v - b) / (w - b).max(1e-6), gamma)
+        };
+        out[ch] = mapped.clamp(0.0, 1.0);
+    }
+    out
+}
+
+/// The ramp sampled at the FLOAT luma — the 8-bit kernel rounds to the
+/// 256-level index; the deep walk keeps the fraction (the reference's
+/// sixteenBitLookup smooth-cube behaviour for exactly this kind).
+fn gm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let mut stops: Vec<crate::adjustments::Stop> = adj
+        .get("stops")
+        .and_then(|v| v.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|st| {
+                    Some(crate::adjustments::Stop {
+                        pos: st.get("pos")?.as_f64()?,
+                        color: crate::adjustments::json_color(st.get("color")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+    let opts = crate::adjustments::GradientOptions {
+        midpoints: adj.get("midpoints").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_f64()).collect()),
+        smoothness: adj.get("smoothness").and_then(|v| v.as_f64()),
+        method: adj.get("method").and_then(|v| v.as_str()).map(String::from),
+    };
+    let t = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).clamp(0.0, 1.0);
+    let reversed = adj.get("reversed").and_then(|v| v.as_bool()).unwrap_or(false);
+    let [r, g, b] = crate::adjustments::sample_gradient(&stops, if reversed { 1.0 - t } else { t }, &opts);
+    [r / 255.0, g / 255.0, b / 255.0]
+}
+
+/// Both sliders work in linear light (the 8-bit kernel decodes first) — the
+/// same shape at float, encoded back through the mirrored curve.
+fn vib_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+    let f = |k: &str| adj.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let v = (f("vibrance") / 100.0).clamp(-1.0, 1.0);
+    let sat = (f("saturation") / 100.0).clamp(-1.0, 1.0);
+    let mut l = [
+        crate::adjustments::view_to_lin(c[0]),
+        crate::adjustments::view_to_lin(c[1]),
+        crate::adjustments::view_to_lin(c[2]),
+    ];
+    if v != 0.0 {
+        l = crate::adjustments::vibrance_lin(&l, v);
+    }
+    if sat != 0.0 {
+        let g = 0.288 * l[0] + 0.712 * l[1];
+        for ch in 0..3 {
+            l[ch] = (g + (1.0 + sat) * (l[ch] - g)).clamp(0.0, 1.0);
+        }
+    }
+    [
+        crate::adjustments::lin_to_view(l[0]),
+        crate::adjustments::lin_to_view(l[1]),
+        crate::adjustments::lin_to_view(l[2]),
+    ]
+}
+
 fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {
     let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let n = w * h;
@@ -1486,6 +1590,9 @@ fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value)
             "selective-color" => selective_float(c, adj),
             "black-white" => bw_float(c, adj),
             "photo-filter" => pf_float(c, adj),
+            "color-balance" => cb_float(c, adj),
+            "gradient-map" => gm_float(c, adj),
+            "vibrance" => vib_float(c, adj),
             _ => c,
         };
         for k in 0..3 {

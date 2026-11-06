@@ -16,7 +16,7 @@
  *     normalized when preserve-luminosity (the 32-bit verdict); the result
  *     is unclipped (a white filter carries red past 1).
  */
-import { viewToLin, linToView, photoFilterMatrix } from './adjustments.js';
+import { viewToLin, linToView, photoFilterMatrix, sampleGradient, balanceGammaAt, vibranceLinTo, VIB_OUT } from './adjustments.js';
 import type { Adjustment } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -181,6 +181,59 @@ function pfFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'photo-filter'
   return [linToView(o[0]), linToView(o[1]), linToView(o[2])];
 }
 
+
+/** The folded per-channel Levels (black/white/gamma) at float — the 8-bit
+ *  kernel's closed form, float coordinates. */
+function cbFloat(c: number[], adj: Extract<Adjustment, { type: 'color-balance' }>): number[] {
+  const tones = [adj.shadow, adj.mid, adj.highlight].map((t) => t.map((v) => clamp(v, -100, 100)));
+  const pl = adj.preserveLuminosity ?? false;
+  const sh = tones[0], md = tones[1], hl = tones[2];
+  const own = (t: number[], ch: number): number => t[ch] ?? 0;
+  const maxOf = (t: number[]): number => Math.max(t[0], t[1], t[2]);
+  const minOf = (t: number[]): number => Math.min(t[0], t[1], t[2]);
+  const out: number[] = [0, 0, 0];
+  for (let ch = 0; ch < 3; ch++) {
+    const black = pl ? maxOf(sh) - own(sh, ch) : Math.max(-own(sh, ch), 0);
+    const white = pl ? own(hl, ch) - minOf(hl) : Math.max(own(hl, ch), 0);
+    const m = pl ? own(md, ch) - (maxOf(md) + minOf(md)) / 2 : own(md, ch) + (own(sh, ch) + own(hl, ch)) / 2;
+    const b = black / 255, w = 1 - white / 255;
+    const gamma = 2 ** (m / 100);
+    const v = c[ch];
+    out[ch] = clamp(v >= w ? 1 : v <= b ? 0 : balanceGammaAt((v - b) / Math.max(w - b, 1e-6), gamma), 0, 1);
+  }
+  return out;
+}
+
+/** The ramp sampled at the FLOAT luma — the 8-bit kernel rounds to the
+ *  256-level index; the deep walk keeps the fraction (the reference's
+ *  sixteenBitLookup smooth-cube behaviour for exactly this kind). */
+function gmFloat(c: number[], adj: Extract<Adjustment, { type: 'gradient-map' }>): number[] {
+  const stops = [...adj.stops].sort((a, b) => a.pos - b.pos);
+  const opts = { midpoints: adj.midpoints, smoothness: adj.smoothness, method: adj.method };
+  const t = clamp(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2], 0, 1);
+  const [r, g, b] = sampleGradient(stops, adj.reversed ? 1 - t : t, opts);
+  return [r / 255, g / 255, b / 255];
+}
+
+/** Both sliders work in linear light (the 8-bit kernel decodes first) —
+ *  the same shape at float, encoded back through the mirrored curve. */
+function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>): number[] {
+  const v = clamp(adj.vibrance / 100, -1, 1);
+  const s = clamp((adj.saturation ?? 0) / 100, -1, 1);
+  let l0 = viewToLin(c[0]), l1 = viewToLin(c[1]), l2 = viewToLin(c[2]);
+  if (v !== 0) {
+    vibranceLinTo(l0, l1, l2, v);
+    l0 = VIB_OUT[0]; l1 = VIB_OUT[1]; l2 = VIB_OUT[2];
+  }
+  if (s !== 0) {
+    const g = 0.288 * l0 + 0.712 * l1;
+    l0 = clamp(g + (1 + s) * (l0 - g), 0, 1);
+    l1 = clamp(g + (1 + s) * (l1 - g), 0, 1);
+    l2 = clamp(g + (1 + s) * (l2 - g), 0, 1);
+  }
+  return [linToView(l0), linToView(l1), linToView(l2)];
+}
+
 /** The float-kernel dispatcher (the run8 bypass for the colour ops) —
  *  in-place on the premultiplied deep plane (alpha untouched). */
 export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
@@ -196,6 +249,9 @@ export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
       case 'selective-color': out = selectiveFloat(c, adj); break;
       case 'black-white': out = bwFloat(c, adj); break;
       case 'photo-filter': out = pfFloat(c, adj); break;
+      case 'color-balance': out = cbFloat(c, adj); break;
+      case 'gradient-map': out = gmFloat(c, adj); break;
+      case 'vibrance': out = vibFloat(c, adj); break;
       default: out = c;
     }
     for (let k = 0; k < 3; k++) {

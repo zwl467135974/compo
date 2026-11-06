@@ -320,6 +320,33 @@ fn bc_lut(b: f64, c: f64, legacy: bool) -> [u8; 256] {
 }
 
 /// 32-bit documents: ag-psd's view transfer is a plain 1/2.2 power.
+/// The colour-balance fold's gamma curve — PS starts at slope 2^gamma and
+/// joins the power curve in a cubic Hermite at twice the input where they
+/// meet. Module-level so the 8-bit arm and the deep walk's float kernel
+/// share one implementation.
+pub(crate) fn balance_gamma_at(u: f64, gamma: f64) -> f64 {
+    let e = 1.0 / gamma.max(0.01);
+    let power = u.powf(e);
+    if gamma <= 1.0 {
+        return power;
+    }
+    let s0 = 2.0f64.powf(gamma);
+    let u0 = (2.0 * s0.powf(1.0 / (e - 1.0))).min(1.0);
+    if !(u0 > 0.0) || u0.is_nan() || u >= u0 {
+        return power;
+    }
+    let p = u0.powf(e);
+    let d = e * u0.powf(e - 1.0);
+    let t = u / u0;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    clamp(
+        (t3 - 2.0 * t2 + t) * u0 * s0 + (3.0 * t2 - 2.0 * t3) * p + (t3 - t2) * u0 * d,
+        0.0,
+        1.0,
+    )
+}
+
 pub(crate) fn view_to_lin(v: f64) -> f64 {
     if v <= 0.0 {
         0.0
@@ -618,7 +645,7 @@ fn selective_weights(c: &[f64; 3]) -> [f64; 9] {
     ]
 }
 const VIBRANCE_BOOST: [f64; 7] = [0.5001, 0.0887, 0.4374, 0.7573, -0.8113, 0.5154, 2.8026];
-fn vibrance_lin(c: &[f64; 3], v: f64) -> [f64; 3] {
+pub(crate) fn vibrance_lin(c: &[f64; 3], v: f64) -> [f64; 3] {
     let mx = c[0].max(c[1]).max(c[2]);
     let mn = c[0].min(c[1]).min(c[2]);
     if mx <= 0.0 || mx - mn <= 1e-9 {
@@ -1697,28 +1724,7 @@ fn apply_kernel_rest(
             ]
             .map(|t| [clamp(t[0], -100.0, 100.0), clamp(t[1], -100.0, 100.0), clamp(t[2], -100.0, 100.0)]);
             let pl = adj.get("preserveLuminosity").and_then(|v| v.as_bool()).unwrap_or(false);
-            let balance_gamma = |u: f64, gamma: f64| -> f64 {
-                let e = 1.0 / gamma.max(0.01);
-                let power = u.powf(e);
-                if gamma <= 1.0 {
-                    return power;
-                }
-                let s0 = 2.0f64.powf(gamma);
-                let u0 = (2.0 * s0.powf(1.0 / (e - 1.0))).min(1.0);
-                if !(u0 > 0.0) || u0.is_nan() || u >= u0 {
-                    return power;
-                }
-                let p = u0.powf(e);
-                let d = e * u0.powf(e - 1.0);
-                let t = u / u0;
-                let t2 = t * t;
-                let t3 = t2 * t;
-                clamp(
-                    (t3 - 2.0 * t2 + t) * u0 * s0 + (3.0 * t2 - 2.0 * t3) * p + (t3 - t2) * u0 * d,
-                    0.0,
-                    1.0,
-                )
-            };
+            // balance_gamma_at: the module-level curve (its comment lives there)
             let own = |t: [f64; 3], ch: usize| t.get(ch).copied().unwrap_or(0.0);
             let max_of = |t: [f64; 3]| t[0].max(t[1]).max(t[2]);
             let min_of = |t: [f64; 3]| t[0].min(t[1]).min(t[2]);
@@ -1741,7 +1747,7 @@ fn apply_kernel_rest(
                     } else if v <= b {
                         0.0
                     } else {
-                        balance_gamma((v - b) / (w - b).max(1e-6), gamma)
+                        balance_gamma_at((v - b) / (w - b).max(1e-6), gamma)
                     };
                     data[i] = ties_even_u8_f64(data[i] as f64 + (clamp(out * 255.0, 0.0, 255.0) - data[i] as f64) * strength);
                 }
@@ -2131,7 +2137,7 @@ fn apply_kernel_rest(
     }
 }
 
-fn json_color(v: Option<&serde_json::Value>) -> [f64; 3] {
+pub(crate) fn json_color(v: Option<&serde_json::Value>) -> [f64; 3] {
     v.and_then(|c| c.as_array())
         .map(|a| {
             let mut o = [0.0; 3];
@@ -2142,7 +2148,7 @@ fn json_color(v: Option<&serde_json::Value>) -> [f64; 3] {
         })
         .unwrap_or([0.0, 0.0, 0.0])
 }
-fn json_triple(v: Option<&serde_json::Value>) -> [f64; 3] {
+pub(crate) fn json_triple(v: Option<&serde_json::Value>) -> [f64; 3] {
     json_color(v)
 }
 

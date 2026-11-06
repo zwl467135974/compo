@@ -4220,3 +4220,19 @@ angles' negative halves; both engines use floor(x+0.5). Remaining run8
 families: the colour three (black-white / color-balance / gradient-map —
 the reference's sixteenBitLookup smooth-cube recipe, carried by this
 engine's own 33³ trilinear machinery) and the cheap pointwise remainder.
+
+
+## 2026-11-06 depth round 2 — the colour kinds close
+
+color-balance, gradient-map and vibrance leave run8 for the deep walk's
+float-direct colour kernels (deep-color.ts + the Rust deep_color_op): the
+folded per-channel Levels evaluated at float coordinates (balanceGammaAt
+hoisted to one implementation both engines' 8-bit arms and the float
+kernel share), gradient-map's ramp sampled at the FLOAT luma (the 8-bit
+kernel rounds to the 256-level index — the fraction is the depth that run8
+lost; the reference's sixteenBitLookup smooth-cube behaviour for exactly
+this kind), vibrance's linear-light shape at float (decode → shape →
+encode through the mirrored curve). channel-mixer stays run8 pending a
+documented scale-domain decision (its 32-bit-fitted constant term assumes
+the 0..255 byte scale — the deep plane works 0..1; a one-line semantic
+note when it lands). Deep-parity case J pins the three — gate 20/20.

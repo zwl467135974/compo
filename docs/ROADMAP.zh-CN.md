@@ -3294,3 +3294,16 @@ f64::round 在陡角的负半值会取到另一个采样；两引擎统一 floor
 剩余 run8 族：色彩三件（黑白/色彩平衡/渐变映射——参考的
 sixteenBitLookup 平滑立方体配方，由本引擎自己的 33³ 三线性机器承载）
 与便宜的逐像素尾部。
+
+
+## 2026-11-06 深度二轮 — 色彩类收口
+
+color-balance、gradient-map、vibrance 离开 run8，进深走查的浮点直取色
+彩内核（deep-color.ts + Rust 的 deep_color_op）：逐通道折叠 Levels 在浮
+点坐标求值（balanceGammaAt 提升为单一实现，两引擎的 8-bit 臂与浮点内核
+共用）、渐变映射的坡道按浮点亮度采样（8-bit 内核取整到 256 级索引——
+小数正是 run8 丢掉的深度；参考的 sixteenBitLookup 平滑立方体对这类就
+是这个行为）、vibrance 的线性光形状在浮点上（解码 → 形状 → 经镜像曲线
+编码）。channel-mixer 留在 run8，等一条成文的量纲决定（其 32 位拟合的
+常数项假定 0..255 字节量纲——深平面是 0..1；落地时补一行语义注记）。
+deep-parity 用例 J 钉住三者——门 20/20。

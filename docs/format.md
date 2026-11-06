@@ -390,7 +390,9 @@ transforms. Adjustment layers over deep data:
   gaussian/motion blur, sharpen, progressive blur — evaluate straight on
   the premultiplied float plane (sharpen's RGB clamps to the pixel's
   alpha, the premultiplied invariant); so do the point kinds' closed
-  forms, the four R7 colour kernels and camera-raw's measured-table LUT
+  forms, the four R7 colour kernels, color-balance's folded per-channel
+  Levels, gradient-map's ramp sampled at float luma (no 256-level round),
+  vibrance's linear-light shape, and camera-raw's measured-table LUT
   at float coordinates;
 - `exposure` is exact on HDR: linear-light · 2^stops through the mirrored
   extended-sRGB curve, so highlights above white scale in proportion and are

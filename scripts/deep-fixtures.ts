@@ -252,3 +252,30 @@ console.log('fixtures built at', root);
   ]);
   writeFileSync(join(dir, 'images', 'grad16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
 }
+
+/* J — deep-colour2: color-balance + gradient-map + vibrance float-direct —
+ * the closed-form fold, the ramp sampled at float luma and the linear-light
+ * vibrance shape, all straight on the deep plane (a chroma-rich 16-bit
+ * ramp so the three colour maths have something to bend). */
+{
+  const W = 48, H = 36;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      const u = y / (H - 1);
+      rgba16[i] = Math.round((0.15 + 0.7 * t) * 65535);
+      rgba16[i + 1] = Math.round((0.1 + 0.75 * (1 - t) * (0.3 + 0.7 * u)) * 65535);
+      rgba16[i + 2] = Math.round((0.2 + 0.6 * u) * 65535);
+      rgba16[i + 3] = 65535;
+    }
+  }
+  const dir = project('deep-colour2', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/col16.png', opacity: 1 },
+    { id: 'cb', kind: 'adjustment', name: 'cb', adjustment: { type: 'color-balance', shadow: [-10, 5, 12], mid: [8, -4, -6], highlight: [0, 0, 6], preserveLuminosity: true }, opacity: 1 },
+    { id: 'gm', kind: 'adjustment', name: 'gm', adjustment: { type: 'gradient-map', stops: [{ pos: 0, color: [16, 20, 48] }, { pos: 0.55, color: [180, 60, 90] }, { pos: 1, color: [250, 235, 200] }], smoothness: 0.4 }, opacity: 0.85 },
+    { id: 'vb', kind: 'adjustment', name: 'vb', adjustment: { type: 'vibrance', vibrance: 35, saturation: 10 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'col16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}

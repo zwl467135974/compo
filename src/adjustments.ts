@@ -862,7 +862,8 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 const HSL_OUT = new Float64Array(3);
 const RGB_OUT = new Float64Array(3);
 const SELW_OUT = new Float64Array(9);
-const VIB_OUT = new Float64Array(3);
+/** Scratch the deep walk's float vibrance reads back (single-threaded). */
+export const VIB_OUT = new Float64Array(3);
 
 function rgbToHslTo(r: number, g: number, b: number): void {
   const rn = r / 255, gn = g / 255, bn = b / 255;
@@ -912,8 +913,24 @@ function selectiveWeightsTo(c0: number, c1: number, c2: number): void {
   SELW_OUT[8] = Math.max((0.5 - max) * 2, 0);
 }
 
+/** The colour-balance fold's gamma curve — PS starts at slope 2^gamma and
+ *  joins the power curve in a cubic Hermite at twice the input where they
+ *  meet (gamma > 1 would start with infinite slope). Module-level so the
+ *  8-bit arm and the deep walk's float kernel share one implementation. */
+export function balanceGammaAt(u: number, gamma: number): number {
+  const e = 1 / Math.max(gamma, 0.01);
+  const power = u ** e;
+  if (gamma <= 1) return power;
+  const s0 = 2 ** gamma;
+  const u0 = Math.min(2 * s0 ** (1 / (e - 1)), 1);
+  if (!(u0 > 0) || Number.isNaN(u0) || u >= u0) return power;
+  const p = u0 ** e, d = e * u0 ** (e - 1), t = u / u0;
+  const t2 = t * t, t3 = t2 * t;
+  return clamp((t3 - 2 * t2 + t) * u0 * s0 + (3 * t2 - 2 * t3) * p + (t3 - t2) * u0 * d, 0, 1);
+}
+
 /** vibranceLin into VIB_OUT — the same expressions in the same order. */
-function vibranceLinTo(c0: number, c1: number, c2: number, v: number): void {
+export function vibranceLinTo(c0: number, c1: number, c2: number, v: number): void {
   const mx = Math.max(c0, c1, c2);
   const mn = Math.min(c0, c1, c2);
   if (mx <= 0 || mx - mn <= 1e-9) { VIB_OUT[0] = c0; VIB_OUT[1] = c1; VIB_OUT[2] = c2; return; }
@@ -1493,19 +1510,7 @@ function applyKernel(
     const maxOf = (t: number[]) => Math.max(t[0], t[1], t[2]);
     const minOf = (t: number[]) => Math.min(t[0], t[1], t[2]);
     const pl = adj.preserveLuminosity ?? false;
-    // gamma > 1 would start with infinite slope; PS starts at slope 2^gamma and
-    // joins the power curve in a cubic Hermite at twice the input where they meet
-    const balanceGamma = (u: number, gamma: number): number => {
-      const e = 1 / Math.max(gamma, 0.01);
-      const power = u ** e;
-      if (gamma <= 1) return power;
-      const s0 = 2 ** gamma;
-      const u0 = Math.min(2 * s0 ** (1 / (e - 1)), 1);
-      if (!(u0 > 0) || Number.isNaN(u0) || u >= u0) return power;
-      const p = u0 ** e, d = e * u0 ** (e - 1), t = u / u0;
-      const t2 = t * t, t3 = t2 * t;
-      return clamp((t3 - 2 * t2 + t) * u0 * s0 + (3 * t2 - 2 * t3) * p + (t3 - t2) * u0 * d, 0, 1);
-    };
+    // balanceGammaAt: the module-level curve (its comment lives there)
     for (let ch = 0; ch < 3; ch++) {
       const [sh, md, hl] = tones;
       const black = pl ? maxOf(sh) - own(sh, ch) : Math.max(-own(sh, ch), 0);
@@ -1519,7 +1524,7 @@ function applyKernel(
       const lut = new Float64Array(256);
       for (let vi = 0; vi < 256; vi++) {
         const v = vi / 255;
-        lut[vi] = v >= w ? 1 : v <= b ? 0 : balanceGamma((v - b) / Math.max(w - b, 1e-6), gamma);
+        lut[vi] = v >= w ? 1 : v <= b ? 0 : balanceGammaAt((v - b) / Math.max(w - b, 1e-6), gamma);
       }
       for (let i = ch; i < data.length; i += 4) {
         const out = lut[data[i]];
