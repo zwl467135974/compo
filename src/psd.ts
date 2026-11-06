@@ -50,7 +50,8 @@ export interface ConversionReport {
   notes: string[];
 }
 
-const BLEND_MAP: Record<string, string> = {
+/** Exported for src/asl.ts — the PSD blend-mode signature → compo blend map. */
+export const BLEND_MAP: Record<string, string> = {
   normal: 'normal',
   multiply: 'multiply',
   screen: 'screen',
@@ -80,7 +81,10 @@ const BLEND_MAP: Record<string, string> = {
 /** ag-psd effect record → compo LayerEffects (format v2). Only visually
  *  meaningful, exactly-mappable effects convert; unmappable ones are counted
  *  so the report can summarize what was dropped. */
-function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects | undefined {
+/** Exported for the .asl style-library reader (src/asl.ts): the same
+ *  corpus-verified ag-psd-effects → compo-effects mapping the PSD import
+ *  rides. */
+export function mapEffects(child: PsdLayer, dropped: { count: number }): LayerEffects | undefined {
   const e = (child as { effects?: Record<string, unknown> }).effects;
   if (!e) return undefined;
   const out: LayerEffects = {};

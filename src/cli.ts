@@ -21,6 +21,7 @@ import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr,
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { packProject, unpackProject } from './pack.js';
+import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
@@ -58,6 +59,7 @@ function usage(): never {
   compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
   compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
   compo unpack <archive> <dir>               recreate the folder from a pack
+  compo asl <file.asl>                       list a Photoshop styles library (setLayerStyle applies one)
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
   compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
@@ -414,6 +416,17 @@ try {
       const port = pIdx >= 0 ? Number(rest[pIdx + 1]) : 3987;
       const handle = await startWatch(dir, { port });
       console.log(`compo watch — live view at http://127.0.0.1:${handle.port} (Ctrl+C to stop)`);
+      break;
+    }
+    case 'asl': {
+      const file = rest[0] ?? usage();
+      const lib = parseAsl(new Uint8Array(readFileSync(resolve(file))));
+      console.log(`${lib.styles.length} styles, ${lib.patterns.length} patterns${lib.note ? ` (${lib.note})` : ''}`);
+      for (const [i, st] of lib.styles.entries()) {
+        const kinds = Object.keys(st.effects).join('+') || '—';
+        const shown = st.name.includes('=') ? st.name.split('=').pop() : st.name;
+        console.log(`  [${i}] ${shown || st.id || '(unnamed)'}  (${kinds})`);
+      }
       break;
     }
     case 'pack': {

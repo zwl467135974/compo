@@ -15,6 +15,7 @@ import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
+import { parseAsl, resolveStyleEffects } from './asl.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
 import { readHdr } from './hdr.js';
@@ -66,6 +67,11 @@ export type Op =
       /** document-space rect the mask keeps on its own. Presence UNLINKS the
        *  mask (linked masks follow the layer transform and need no rect). */
       maskPlacement?: { x: number; y: number; width: number; height: number } }
+  | { op: 'setLayerStyle'; id: string; file: string; style: string | number;
+      /** what to do with the style's own blend settings — 'keep' (default)
+       *  leaves the layer's opacity/fillOpacity alone, 'apply' takes the
+       *  style's when the library carries them */
+      blend?: 'keep' | 'apply' }
   | { op: 'clearMask'; id: string }
   | { op: 'addPath';
       /** the named document path to store (geometry in DOC px, v10) */
@@ -547,6 +553,42 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const [layer] = m.layers.splice(i, 1);
       const at = op.above == null ? 0 : findIndex(m, op.above) + 1;
       m.layers.splice(at, 0, layer);
+      break;
+    }
+    case 'setLayerStyle': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image') throw new Error('setLayerStyle: styles apply to pixel layers (effects do not render on adjustment layers)');
+      const lib = parseAsl(new Uint8Array(readFileSync(resolve(op.file))));
+      const style = typeof op.style === 'number'
+        ? lib.styles[op.style]
+        : lib.styles.find((x) => x.name === op.style || x.name.endsWith('=' + op.style) || (x.id && x.id === op.style));
+      if (!style) throw new Error(`setLayerStyle: style ${JSON.stringify(op.style)} not found in ${op.file} (${lib.styles.length} styles)`);
+      if (Object.keys(style.effects).length === 0) throw new Error(`setLayerStyle: style "${style.name}" mapped to no effects this engine can render`);
+      let k = 0;
+      const effects = resolveStyleEffects(style, lib.patterns, (pat) => {
+        // pattern rows arrive mirrored (ag-psd reads channels in file order)
+        // — flip at the asset, the measured rule from src/psd.ts
+        const flipped = new Uint8ClampedArray(pat.data.length);
+        for (let y = 0; y < pat.height; y++) {
+          flipped.set(pat.data.subarray(y * pat.width * 4, (y + 1) * pat.width * 4), (pat.height - 1 - y) * pat.width * 4);
+        }
+        const rel = `images/${op.id}.style-pattern-${k++}.png`;
+        const cv = createCanvas(pat.width, pat.height);
+        const ctx = cv.getContext('2d');
+        const id2 = ctx.createImageData(pat.width, pat.height);
+        id2.data.set(flipped);
+        ctx.putImageData(id2 as never, 0, 0);
+        const abs = resolve(root, rel);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, cv.toBuffer('image/png'));
+        return rel;
+      });
+      layer.effects = { ...effects };
+      if (op.blend === 'apply' && style.blend) {
+        if (style.blend.mode) layer.blendMode = style.blend.mode as never;
+        if (style.blend.opacity !== undefined) layer.opacity = style.blend.opacity;
+        if (style.blend.fillOpacity !== undefined) layer.fillOpacity = style.blend.fillOpacity;
+      }
       break;
     }
     case 'setMask': {

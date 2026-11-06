@@ -454,6 +454,8 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
 | `clearMask { id }` | 摘掉蒙版 |
+| `clearMask { id }` | 去掉蒙版 |
+| `setLayerStyle { id, file, style, blend? }` | 把 Photoshop 样式库（`.asl`——Styles 面板 Export Styles 的格式）里的一个样式套到像素图层上：样式的效果经 PSD 导入同一条语料验证过的映射路径进入 compo 自己的效果词汇（图案叠加把库自带的图案像素落盘为 `images/<id>.style-pattern-N.png`，与 PSD 图案一样在资产处翻转行序）。`style` 可以是零基索引、库名原文、或显示名（PS `key=name` 条目里 `=` 之后的部分）。`blend: "apply"` 表示连样式的混合模式/不透明度/填充不透明度一起接管（库里有才生效；默认 `keep`）。`compo asl <file>` 列出库内容 |
 | `cleanMatte { id, radius?, minSaturation?, maxLuminance? }` | 像素级蒙版清理（烘焙进图层 PNG）：清除"亮度低于 `maxLuminance`（默认 0.45）且饱和度低于 `minSaturation`"的暗部半透明像素（地面阴影残影），淡色辉光衰减圈不受影响；其余杂边像素从 `radius` 内最近不透明像素取色（PS 去杂边）。像素画实测主体零损失（ML 抠图会切掉 2%）；亮度门来自实战教训——无此门的第一版啃掉了金色法阵的外圈光环 |
 | `warp { id, corners }` | 四角自由扭曲（PS Ctrl 拖拽变换框角点），烘焙进图层 PNG：凸四边形 = 精确透视，翻折 = 沿 TL-BR 对角线的两三角形。transform 移到扭曲后形状的整像素包围盒；图层旋转必须为 0，深层图层拒绝。引擎即编辑器 DistortWarp 移植 |
 | `heal { id, region, mode?, seed? }` | 内容感知填充（烘焙进图层 PNG）——编辑器修复画笔的同一套引擎，可供 agent 驱动：`content-aware`（默认）用多尺度 PatchMatch 从周围纹理重建空洞，`texture` 从空洞自身边缘平滑填充，`proximity` 拷贝环匹配最佳的邻近图块。区域周围没有任何不透明像素时抛错（那种场景该用擦除而不是修复） |

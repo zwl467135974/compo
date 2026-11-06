@@ -429,13 +429,13 @@ export function itemLabel(item: AtnItem): string {
 }
 
 /** The first descriptor item's value by key, or undefined. */
-export function descGet(d: DescriptorValue, key: string): DescriptorValue | undefined {
-  if (d.type !== 'desc') return undefined;
+export function descGet(d: DescriptorValue | null, key: string): DescriptorValue | undefined {
+  if (!d || d.type !== 'desc') return undefined;
   return d.items.find(([k]) => k === key)?.[1];
 }
 
 /** The descriptor's numeric value for a key (integer, double or unitDouble). */
-export function descNum(d: DescriptorValue, key: string): number | undefined {
+export function descNum(d: DescriptorValue | null, key: string): number | undefined {
   const v = descGet(d, key);
   if (!v) return undefined;
   if (v.type === 'integer' || v.type === 'double') return v.value;
@@ -443,22 +443,22 @@ export function descNum(d: DescriptorValue, key: string): number | undefined {
   return undefined;
 }
 
-export function descList(d: DescriptorValue, key: string): DescriptorValue[] | undefined {
+export function descList(d: DescriptorValue | null, key: string): DescriptorValue[] | undefined {
   const v = descGet(d, key);
   return v && v.type === 'list' ? v.items : undefined;
 }
 
-export function descText(d: DescriptorValue, key: string): string | undefined {
+export function descText(d: DescriptorValue | null, key: string): string | undefined {
   const v = descGet(d, key);
   return v && v.type === 'text' ? v.value : undefined;
 }
 
-export function descBool(d: DescriptorValue, key: string): boolean | undefined {
+export function descBool(d: DescriptorValue | null, key: string): boolean | undefined {
   const v = descGet(d, key);
   return v && v.type === 'boolean' ? v.value : undefined;
 }
 
-export function descEnum(d: DescriptorValue, key: string): string | undefined {
+export function descEnum(d: DescriptorValue | null, key: string): string | undefined {
   const v = descGet(d, key);
   return v && v.type === 'enum' ? v.value : undefined;
 }
