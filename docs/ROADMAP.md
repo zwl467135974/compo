@@ -4152,3 +4152,49 @@ now runs the move in the batch). Behavioral tests: the object lands at the
 destination while the hole takes the field's color, the region guard, and
 the seeded-fill determinism (flat content legitimately fills identically
 for any seed — no rival patches exist). format.md (+zh) documents the op.
+
+
+## 2026-11-06 capability gap H — smart-object originals
+
+PSD import no longer drops the embedded source. ag-psd parses lnk2/lnkE/
+liFD into psd.linkedFiles (data on — skipLinkedFilesData false, the import
+flow wants the bytes); a placed layer whose linked file is a raster PNG
+stages the embedded original verbatim as images/<id>.original.png through
+the existing layerAssets flow and records the new additive Layer field
+`smartSource` (project-relative, loader-validated: images/ prefix, no ..
+in the segments). Non-PNG or missing originals note and skip. The
+acceptance instrument is real: the psd-tools fixtures (MIT,
+test/fixtures/smart-objects) — smartobject-layer.psd's embedded A.png
+stages byte-exact and the layer carries smartSource. A richer
+smart-object PSD (Cylinder warp, non-PNG originals) stays on the PS
+machine's production list.
+
+## 2026-11-06 capability gap I — the brush family
+
+The stamp family's last three PS tools, headless-first: `stamp` +
+`pattern` (the pattern stamp — a project-relative tile repeating in DOC
+space, the grid anchored at the document origin per PS's Aligned,
+`aligned: false` re-anchoring at each stroke's first point; nearest doc
+px samples the tile through the layer's transform, flips included), and
+`stamp` + `tolerance` 0..1 (the art-history gate — paint only where the
+CURRENT pixel differs from the source by more than that Chebyshev
+distance, full above it, none below ¾ of it; absent/0 stays the plain
+history brush; PS's stylized dab styles are an interactive aesthetic,
+not the headless primitive), and the new `background-eraser` tool (each
+dab samples its centre — continuous/once/background — and erases matches
+within tolerance (default 0.5) through the shared replace-kernel
+machinery (src/paint/erase.ts); the soft tolerance falloff IS the edge
+preservation; limits contiguous/discontiguous; protectForeground shields
+pixels within tolerance of `color` and breaks the flood; the write is
+the eraser's — alpha and RGB scale together). Editor affordances: the
+background eraser is a real tool (Shift+E cycle, the shared options
+panel reshaping per tool with per-tool tolerances), the history brush
+carries the art-history tolerance on its options bar; the pattern
+stamp's editor tool stays agent-only until the UI batch (pattern picker).
+Rust mirrors verbatim (restore_stamp gains the gate, erase_stamp new);
+the ops-parity gate runs aligned/unaligned/tolerance/eraser-with-protect
+raw-byte identical; behavioural tests in test/brush-family.test.ts.
+Latent fix riding along: adjustments.rs's js_round claimed Math.round is
+half-away-from-zero — it is half-toward-+infinity — both engines now use
+floor(x+0.5) where doc coordinates can go negative (pattern tiles under
+a negative layer transform).

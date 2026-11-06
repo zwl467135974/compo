@@ -3243,3 +3243,37 @@ PS 的内容识别移动落地为 `contentAwareMove` op：区域像素粘贴到�
 批次已含该移动）。行为测试：对象落到目的地、源洞取场地色、区域守卫、
 种子填充确定性（平地内容对任意 seed 合法地产出相同填充——没有可竞争
 的补丁）。format.md（+zh）记录该 op。
+
+
+## 2026-11-06 能力缺口 H — 智能对象原件
+
+PSD 导入不再丢弃内嵌原件。ag-psd 把 lnk2/lnkE/liFD 解析进
+psd.linkedFiles（数据开——skipLinkedFilesData false，导入流程要字节）；
+被置入图层其链接文件为栅格 PNG 的，把内嵌原件原封不动作为
+images/<id>.original.png 经既有 layerAssets 流暂存，并记录新增可加
+Layer 字段 `smartSource`（项目相对，loader 校验：images/ 前缀、无
+..）。非 PNG 或缺失的原件记 note 后跳过。验收仪是真的：psd-tools
+样本（MIT，test/fixtures/smart-objects）——smartobject-layer.psd 的
+内嵌 A.png 逐字节暂存，图层带上 smartSource。更完整的智能对象 PSD
+（Cylinder warp、非 PNG 原件）留在 PS 机器产出清单上。
+
+## 2026-11-06 能力缺口 I — 笔刷家族
+
+图章家族的最后三件 PS 工具，无头优先：`stamp` + `pattern`（图案图章
+——项目相对瓦片按文档空间平铺，网格锚定文档原点（PS 的"对齐"），
+`aligned: false` 时每笔画以其首点重新锚定；经图层变换（含翻转）以
+最近文档像素取样瓦片）；`stamp` + `tolerance` 0..1（艺术历史门——只在
+当前像素与源差超过该切比雪夫距离处落笔，超过即全笔、低于其 ¾ 不落
+笔；缺省/0 即普通历史画笔；PS 的程式化笔触风格属交互美学，不进无头
+原语）；新工具 `background-eraser`（每一蘸在笔心取色——连续/一次/
+背景色板——并经共享替换内核机制（src/paint/erase.ts）擦除容差（缺省
+0.5）内的匹配像素；容差末端软衰减即边缘保持；limits 邻近/不连续；
+protectForeground 屏蔽 `color` 容差内像素并打断泛洪；写入即橡皮擦
+语义——alpha 与 RGB 同缩）。编辑器保障：背景橡皮擦是真工具（Shift+E
+循环、共享选项面板按工具变形、双容差各自记忆），历史画笔选项栏带
+艺术历史容差；图案图章的编辑器工具在 UI 批次（图案选择器）前保持
+agent-only。Rust 逐字镜像（restore_stamp 加门、erase_stamp 新增）；
+ops-parity 门对对齐/非对齐/容差/带保护橡皮擦逐原始字节一致；行为
+测试 test/brush-family.test.ts。顺带修的潜在 bug：adjustments.rs 的
+js_round 声称 Math.round 是半数远离零——实际是半数朝 +∞——文档坐标
+可能为负处（负图层变换下的图案瓦片）两引擎现统一用 floor(x+0.5)。
