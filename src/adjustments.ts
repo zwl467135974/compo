@@ -203,7 +203,7 @@ function vibranceLin(c: number[], v: number): number[] {
 }
 
 /** Seeded PRNG (mulberry32) — add-noise is stable between sessions. */
-function prng(seed: number): () => number {
+export function prng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0;

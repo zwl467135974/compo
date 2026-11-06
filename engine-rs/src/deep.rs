@@ -912,7 +912,7 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // directly — full float precision, no 8-bit probe round-trip (the
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
-    } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" {
+    } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" || ty == "bloom" || ty == "denoise" || ty == "halftone" || ty == "grain" || ty == "add-noise" {
         // the pointwise remainder at float (see pointwise_float's contract)
         pointwise_float(&mut adjusted, w, h, adj);
     } else if ty == "gaussian-blur" || ty == "motion-blur" || ty == "sharpen" {
@@ -1743,6 +1743,180 @@ fn pointwise_float(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Valu
                 for ch in 0..3 {
                     let v = (plane[p + ch] as f64 / a) * gain;
                     plane[p + ch] = (if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v } * a) as f32;
+                }
+            }
+        }
+        "bloom" => {
+            // bright-pass (straight luma >= threshold) -> the float box blur
+            // -> screen-add; halo clamps to the pixel's alpha
+            let threshold = f("threshold");
+            let intensity = f("intensity");
+            let mut bright = vec![0.0f32; plane.len()];
+            for i in 0..n {
+                let p = i * 4;
+                let a = plane[p + 3] as f64;
+                let luma = if a > 0.0 {
+                    (0.2126 * (plane[p] as f64 / a) + 0.7152 * (plane[p + 1] as f64 / a) + 0.0722 * (plane[p + 2] as f64 / a)) * 255.0
+                } else {
+                    0.0
+                };
+                if luma >= threshold {
+                    bright[p] = plane[p]; bright[p + 1] = plane[p + 1]; bright[p + 2] = plane[p + 2]; bright[p + 3] = plane[p + 3];
+                }
+            }
+            pblur::box_blur3_plane(&mut bright, w, h, f("size"));
+            for i in 0..n {
+                let p = i * 4;
+                let a = plane[p + 3] as f64;
+                for ch in 0..3 {
+                    let screen = 1.0 - (1.0 - plane[p + ch] as f64) * (1.0 - bright[p + ch] as f64);
+                    let v = plane[p + ch] as f64 + (screen - plane[p + ch] as f64) * intensity;
+                    plane[p + ch] = (if v < 0.0 { 0.0 } else if v > a { a } else { v }) as f32;
+                }
+            }
+        }
+        "denoise" => {
+            // 3x3 per-channel median on the plane itself (rank filter on the
+            // premultiplied values)
+            let src = plane.to_vec();
+            let mut win = [0.0f32; 9];
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                for x in 0..w {
+                    let p = (y * w + x) * 4;
+                    if !(plane[p + 3] > 0.0) {
+                        continue;
+                    }
+                    for ch in 0..3 {
+                        let mut m = 0usize;
+                        for dyy in -1i64..=1 {
+                            let sy = (y as i64 + dyy).clamp(0, h as i64 - 1) as usize;
+                            for dxx in -1i64..=1 {
+                                let sx = (x as i64 + dxx).clamp(0, w as i64 - 1) as usize;
+                                win[m] = src[(sy * w + sx) * 4 + ch];
+                                m += 1;
+                            }
+                        }
+                        for j in 1..9usize {
+                            let v = win[j];
+                            let mut k2 = j as i64 - 1;
+                            while k2 >= 0 && win[k2 as usize] > v {
+                                win[(k2 + 1) as usize] = win[k2 as usize];
+                                k2 -= 1;
+                            }
+                            win[(k2 + 1) as usize] = v;
+                        }
+                        plane[p + ch] = win[4];
+                    }
+                }
+            }
+        }
+        "halftone" => {
+            // the generator: cell mean luma off a snapshot, RGB overwritten
+            // with color/background, alpha untouched
+            let size = (f("size").round() as i64).max(1) as usize;
+            let contrast = 1.0 + ((f("contrast")) / 100.0).clamp(-1.0, 1.0);
+            let color = adj.get("color").and_then(|v| v.as_array()).map(|a| [a.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0) / 255.0, a.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0) / 255.0, a.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0) / 255.0]).unwrap_or([0.0, 0.0, 0.0]);
+            let background = adj.get("background").and_then(|v| v.as_array()).map(|a| [a.get(0).and_then(|v| v.as_f64()).unwrap_or(255.0) / 255.0, a.get(1).and_then(|v| v.as_f64()).unwrap_or(255.0) / 255.0, a.get(2).and_then(|v| v.as_f64()).unwrap_or(255.0) / 255.0]).unwrap_or([1.0, 1.0, 1.0]);
+            let cols = ((w as f64 / size as f64).ceil()) as usize;
+            let rows = ((h as f64 / size as f64).ceil()) as usize;
+            let mut luma = vec![0.0f32; cols * rows];
+            let src = plane.to_vec();
+            for cy in 0..rows {
+                for cx in 0..cols {
+                    let mut sum = 0.0f64;
+                    let mut m = 0usize;
+                    for y in (cy * size)..((cy + 1) * size).min(h) {
+                        for x in (cx * size)..((cx + 1) * size).min(w) {
+                            let p = (y * w + x) * 4;
+                            let a = src[p + 3] as f64;
+                            let (s0, s1, s2) = if a > 0.0 {
+                                (src[p] as f64 / a, src[p + 1] as f64 / a, src[p + 2] as f64 / a)
+                            } else {
+                                (0.0, 0.0, 0.0)
+                            };
+                            sum += 0.2126 * s0 + 0.7152 * s1 + 0.0722 * s2;
+                            m += 1;
+                        }
+                    }
+                    let l = if m > 0 { sum / m as f64 } else { 1.0 };
+                    luma[cy * cols + cx] = ((l - 0.5) * contrast + 0.5).clamp(0.0, 1.0) as f32;
+                }
+            }
+            let shape = adj.get("shape").and_then(|v| v.as_str()).unwrap_or("circle").to_string();
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let cy = (y as f64 / size as f64).floor() as usize;
+                for x in 0..w {
+                    let cx = (x as f64 / size as f64).floor() as usize;
+                    let l = luma[cy * cols + cx] as f64;
+                    let p = (y * w + x) * 4;
+                    for ch in 0..3 {
+                        let v: f64;
+                        if shape == "line" {
+                            let t = l * size as f64;
+                            let dyy = y as f64 - cy as f64 * size as f64 - size as f64 / 2.0;
+                            v = if dyy.abs() * 2.0 <= t { 1.0 } else { 0.0 };
+                        } else if shape == "dot" {
+                            let side = l * size as f64;
+                            let dxx = x as f64 - cx as f64 * size as f64 - size as f64 / 2.0;
+                            let dyy = y as f64 - cy as f64 * size as f64 - size as f64 / 2.0;
+                            v = if dxx.abs() * 2.0 <= side && dyy.abs() * 2.0 <= side { 1.0 } else { 0.0 };
+                        } else {
+                            let r = (l * size as f64) / 2.0;
+                            let dxx = x as f64 - cx as f64 * size as f64 - (size as f64 - 1.0) / 2.0;
+                            let dyy = y as f64 - cy as f64 * size as f64 - (size as f64 - 1.0) / 2.0;
+                            v = if dxx * dxx + dyy * dyy <= r * r { 1.0 } else { 0.0 };
+                        }
+                        plane[p + ch] = if v == 1.0 { color[ch] as f32 } else { background[ch] as f32 };
+                    }
+                }
+            }
+        }
+        "grain" => {
+            // the mulberry32 sequence is seed-deterministic and identical per
+            // engine; the byte-scale swing rides the plane's own 0..1
+            let mut state = adj.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            let size = (f("size").round() as i64).max(1) as usize;
+            let amt = ((f("amount") / 100.0) * 128.0) / 255.0;
+            let cols = ((w as f64 / size as f64).ceil()) as usize;
+            let mut cells = vec![0.0f64; cols * ((h as f64 / size as f64).ceil()) as usize];
+            for c in cells.iter_mut() {
+                *c = (crate::adjustments::prng_next(&mut state) * 2.0 - 1.0) * amt;
+            }
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let cy = (y as f64 / size as f64).floor() as usize;
+                for x in 0..w {
+                    let p = (y * w + x) * 4;
+                    let a = plane[p + 3] as f64;
+                    let nv = cells[cy * cols + (x as f64 / size as f64).floor() as usize];
+                    for ch in 0..3 {
+                        let v = plane[p + ch] as f64 + nv;
+                        plane[p + ch] = (if v < 0.0 { 0.0 } else if v > a { a } else { v }) as f32;
+                    }
+                }
+            }
+        }
+        "add-noise" => {
+            let mut state = adj.get("seed").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+            let amt = ((f("amount") / 100.0) * 128.0) / 255.0;
+            let mono = adj.get("monochromatic").and_then(|v| v.as_bool()).unwrap_or(false);
+            for i in 0..n {
+                let p = i * 4;
+                let a = plane[p + 3] as f64;
+                if mono {
+                    let nz = (crate::adjustments::prng_next(&mut state) * 2.0 - 1.0) * amt;
+                    for ch in 0..3 {
+                        let v = plane[p + ch] as f64 + nz;
+                        plane[p + ch] = (if v < 0.0 { 0.0 } else if v > a { a } else { v }) as f32;
+                    }
+                } else {
+                    for ch in 0..3 {
+                        let nz = (crate::adjustments::prng_next(&mut state) * 2.0 - 1.0) * amt;
+                        let v = plane[p + ch] as f64 + nz;
+                        plane[p + ch] = (if v < 0.0 { 0.0 } else if v > a { a } else { v }) as f32;
+                    }
                 }
             }
         }

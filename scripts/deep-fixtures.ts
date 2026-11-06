@@ -309,3 +309,33 @@ console.log('fixtures built at', root);
   ]);
   writeFileSync(join(dir, 'images', 'pt16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
 }
+
+/* M — deep-gen: the generators and rank/blur composites float-direct —
+ * bloom (bright-pass + float box blur + screen), denoise (3x3 median on
+ * the plane), grain and add-noise (the mulberry32 sequence is
+ * seed-deterministic per engine), halftone (the generator, last in the
+ * stack since it overwrites). */
+{
+  const W = 48, H = 36;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = x / (W - 1);
+      const u = y / (H - 1);
+      rgba16[i] = Math.round((0.3 + 0.55 * t) * 65535);
+      rgba16[i + 1] = Math.round((0.25 + 0.6 * (1 - u)) * 65535);
+      rgba16[i + 2] = Math.round((0.2 + 0.65 * u) * 65535);
+      rgba16[i + 3] = y < H / 2 ? 65535 : Math.round(((y - H / 2) / (H / 2)) * 65535 * 0.8);
+    }
+  }
+  const dir = project('deep-gen', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/gen16.png', opacity: 1 },
+    { id: 'bl', kind: 'adjustment', name: 'bl', adjustment: { type: 'bloom', size: 6, threshold: 140, intensity: 0.5 }, opacity: 1 },
+    { id: 'dn', kind: 'adjustment', name: 'dn', adjustment: { type: 'denoise', strength: 50 }, opacity: 1 },
+    { id: 'gr', kind: 'adjustment', name: 'gr', adjustment: { type: 'grain', amount: 18, size: 2, seed: 7 }, opacity: 1 },
+    { id: 'an', kind: 'adjustment', name: 'an', adjustment: { type: 'add-noise', amount: 8, monochromatic: true, seed: 11 }, opacity: 1 },
+    { id: 'ht', kind: 'adjustment', name: 'ht', adjustment: { type: 'halftone', size: 6, shape: 'circle', contrast: 10, color: [30, 32, 40], background: [235, 232, 225] }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'gen16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}

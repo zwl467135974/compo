@@ -4256,3 +4256,18 @@ of squares, only lens-vignette's Math.hypot rides js_hypot. Remaining
 run8: bloom, denoise (median), denoise-nlm, rgb-split, add-noise, grain,
 halftone, lens-correction, chromatic-aberration (geometry resamplers) and
 channel-mixer's documented scale-domain decision.
+
+
+## 2026-11-06 depth round 4 — the generators close
+
+bloom, denoise (median), halftone, grain and add-noise leave run8 for
+float-direct deep arms: bloom's bright-pass reads straight luma, the halo
+runs the float box blur and clamps to the pixel's alpha; the median is a
+rank filter on the plane itself; halftone's cell means read the snapshot
+straightened, the marks overwrite RGB; grain and add-noise ride the same
+mulberry32 sequence per engine (seed-deterministic) with the byte-scale
+swing converted to the plane's 0..1 and clamps to alpha. Deep-parity case
+M stacks all five (halftone last — it overwrites) — gate 24/24, first
+pass. Remaining run8: the two geometry resamplers (lens-correction,
+chromatic-aberration), denoise-nlm, rgb-split and channel-mixer's
+scale-domain decision — the heavy tail, each a bigger mirror.

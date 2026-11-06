@@ -394,8 +394,10 @@ transforms. Adjustment layers over deep data:
   Levels, gradient-map's ramp sampled at float luma (no 256-level round),
   vibrance's linear-light shape, the pointwise remainder (vignette,
   lens-vignette — a correction, unclipped like exposure — defringe, dither,
-  scanlines, tonal-contrast), and camera-raw's measured-table LUT
-  at float coordinates;
+  scanlines, tonal-contrast), the generators (bloom's bright-pass + float
+  box blur + screen, denoise's 3×3 median on the plane, halftone's cell
+  marks, grain and add-noise with their seed-deterministic mulberry32
+  sequence), and camera-raw's measured-table LUT at float coordinates;
 - `exposure` is exact on HDR: linear-light · 2^stops through the mirrored
   extended-sRGB curve, so highlights above white scale in proportion and are
   never clipped to it;

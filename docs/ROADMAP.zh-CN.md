@@ -3325,3 +3325,16 @@ lens-vignette 的 Math.hypot 走 js_hypot。剩余 run8：bloom、denoise
 （中值）、denoise-nlm、rgb-split、add-noise、grain、halftone、
 lens-correction、chromatic-aberration（几何重采样器）与 channel-mixer
 的成文量纲决定。
+
+
+## 2026-11-06 深度四轮 — 生成器收口
+
+bloom、denoise（中值）、halftone、grain、add-noise 离开 run8，进浮点
+直取深臂：bloom 的亮部提取按直通亮度读、光晕走浮点箱式模糊并钳到该像
+素 alpha；中值是平面自身的秩滤波器；halftone 的网格均值按快照直通读、
+标记覆写 RGB；grain 与 add-noise 每引擎走同一条 mulberry32 序列（种子
+确定），字节量纲的摆幅换算到平面 0..1 并钳到 alpha。deep-parity 用例 M
+把五者堆叠（halftone 压轴——它会覆写）——门 24/24，一次通过。剩余
+run8：两个几何重采样器（lens-correction、chromatic-aberration）、
+denoise-nlm、rgb-split 与 channel-mixer 的量纲决定——重尾段，每个都是
+更大的镜像件。

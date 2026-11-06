@@ -18,7 +18,7 @@
  *   - transforms resample with Catmull-Rom bicubic in straight-alpha float
  */
 import type { Layer, Manifest, Adjustment } from './types.js';
-import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange } from './adjustments.js';
+import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange, prng } from './adjustments.js';
 import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
@@ -156,6 +156,171 @@ function pointwiseFloat(plane: Float32Array, W: number, H: number, adj: Adjustme
         for (let ch = 0; ch < 3; ch++) {
           const v = (plane[p + ch] / a) * gain;
           plane[p + ch] = (v < 0 ? 0 : v > 1 ? 1 : v) * a;
+        }
+      }
+      return;
+    }
+    case 'bloom': {
+      // bright-pass (straight luma >= threshold) -> the float box blur ->
+      // screen-add; the screen op is scale-invariant (1 - (1-d)(1-b) at the
+      // plane's 0..1 is the 8-bit kernel's 255 - (255-d)(255-b)/255), and
+      // the halo clamps to the pixel's alpha (the premultiplied invariant)
+      const bright = new Float32Array(plane.length);
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = plane[p + 3];
+        const luma = a > 0
+          ? (0.2126 * (plane[p] / a) + 0.7152 * (plane[p + 1] / a) + 0.0722 * (plane[p + 2] / a)) * 255
+          : 0;
+        if (luma >= adj.threshold) {
+          bright[p] = plane[p]; bright[p + 1] = plane[p + 1]; bright[p + 2] = plane[p + 2]; bright[p + 3] = plane[p + 3];
+        }
+      }
+      boxBlur3Plane(bright, W, H, adj.size);
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = plane[p + 3];
+        for (let ch = 0; ch < 3; ch++) {
+          const screen = 1 - (1 - plane[p + ch]) * (1 - bright[p + ch]);
+          const v = plane[p + ch] + (screen - plane[p + ch]) * adj.intensity;
+          plane[p + ch] = v < 0 ? 0 : v > a ? a : v;
+        }
+      }
+      return;
+    }
+    case 'denoise': {
+      // 3x3 per-channel median on the plane itself (a rank filter on the
+      // premultiplied values, like the blur family's convention)
+      const src = plane.slice();
+      const win = new Float64Array(9);
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        for (let x = 0; x < W; x++) {
+          const p = (y * W + x) * 4;
+          if (!(plane[p + 3] > 0)) continue;
+          for (let ch = 0; ch < 3; ch++) {
+            let m = 0;
+            for (let dyy = -1; dyy <= 1; dyy++) {
+              const sy = Math.min(H - 1, Math.max(0, y + dyy));
+              for (let dxx = -1; dxx <= 1; dxx++) {
+                const sx = Math.min(W - 1, Math.max(0, x + dxx));
+                win[m++] = src[(sy * W + sx) * 4 + ch];
+              }
+            }
+            for (let j = 1; j < 9; j++) {
+              const v = win[j];
+              let k2 = j - 1;
+              while (k2 >= 0 && win[k2] > v) { win[k2 + 1] = win[k2]; k2--; }
+              win[k2 + 1] = v;
+            }
+            plane[p + ch] = win[4];
+          }
+        }
+      }
+      return;
+    }
+    case 'halftone': {
+      // the generator: cell mean luma read off a snapshot, then RGB
+      // overwritten with color/background (alpha untouched)
+      const size = Math.max(1, Math.round(adj.size));
+      const contrast = 1 + Math.min(1, Math.max(-1, (adj.contrast ?? 0) / 100));
+      const color = (adj.color ?? ([0, 0, 0] as [number, number, number])).map((v) => v / 255);
+      const background = (adj.background ?? ([255, 255, 255] as [number, number, number])).map((v) => v / 255);
+      const cols = Math.ceil(W / size);
+      const rows = Math.ceil(H / size);
+      const luma = new Float32Array(cols * rows);
+      const src = plane.slice();
+      for (let cy = 0; cy < rows; cy++) {
+        for (let cx = 0; cx < cols; cx++) {
+          let sum = 0, m = 0;
+          for (let y = cy * size; y < Math.min((cy + 1) * size, H); y++) {
+            for (let x = cx * size; x < Math.min((cx + 1) * size, W); x++) {
+              const p = (y * W + x) * 4;
+              const a = src[p + 3];
+              const s0 = a > 0 ? src[p] / a : 0;
+              const s1 = a > 0 ? src[p + 1] / a : 0;
+              const s2 = a > 0 ? src[p + 2] / a : 0;
+              sum += 0.2126 * s0 + 0.7152 * s1 + 0.0722 * s2;
+              m++;
+            }
+          }
+          const l = m ? sum / m : 1;
+          luma[cy * cols + cx] = Math.min(1, Math.max(0, (l - 0.5) * contrast + 0.5));
+        }
+      }
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        const cy = Math.floor(y / size);
+        for (let x = 0; x < W; x++) {
+          const cx = Math.floor(x / size);
+          const l = luma[cy * cols + cx];
+          const p = (y * W + x) * 4;
+          for (let ch = 0; ch < 3; ch++) {
+            let v: number;
+            if (adj.shape === 'line') {
+              const t = l * size;
+              const dyy = y - cy * size - size / 2;
+              v = Math.abs(dyy) * 2 <= t ? 1 : 0;
+            } else if (adj.shape === 'dot') {
+              const side = l * size;
+              const dxx = x - cx * size - size / 2;
+              const dyy = y - cy * size - size / 2;
+              v = Math.abs(dxx) * 2 <= side && Math.abs(dyy) * 2 <= side ? 1 : 0;
+            } else {
+              const r = (l * size) / 2;
+              const dxx = x - cx * size - (size - 1) / 2;
+              const dyy = y - cy * size - (size - 1) / 2;
+              v = dxx * dxx + dyy * dyy <= r * r ? 1 : 0;
+            }
+            plane[p + ch] = v ? color[ch] : background[ch];
+          }
+        }
+      }
+      return;
+    }
+    case 'grain': {
+      // the mulberry32 sequence is seed-deterministic and identical per
+      // engine; the byte-scale swing (amt·128 on 0..255) rides the plane's
+      // own 0..1 (amt·128/255); the noise clamps to the pixel's alpha
+      const rand = prng(adj.seed ?? 1);
+      const size = Math.max(1, Math.round(adj.size));
+      const amt = ((adj.amount / 100) * 128) / 255;
+      const cols = Math.ceil(W / size);
+      const cells = new Float32Array(cols * Math.ceil(H / size));
+      for (let c = 0; c < cells.length; c++) cells[c] = (rand() * 2 - 1) * amt;
+      for (let y = 0; y < H; y++) {
+        throwIfCancelled();
+        const cy = Math.floor(y / size);
+        for (let x = 0; x < W; x++) {
+          const p = (y * W + x) * 4;
+          const a = plane[p + 3];
+          const nv = cells[cy * cols + Math.floor(x / size)];
+          for (let ch = 0; ch < 3; ch++) {
+            const v = plane[p + ch] + nv;
+            plane[p + ch] = v < 0 ? 0 : v > a ? a : v;
+          }
+        }
+      }
+      return;
+    }
+    case 'add-noise': {
+      const rand = prng(adj.seed ?? 1);
+      const amt = ((adj.amount / 100) * 128) / 255;
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = plane[p + 3];
+        if (adj.monochromatic) {
+          const nz = (rand() * 2 - 1) * amt;
+          for (let ch = 0; ch < 3; ch++) {
+            const v = plane[p + ch] + nz;
+            plane[p + ch] = v < 0 ? 0 : v > a ? a : v;
+          }
+        } else {
+          for (let ch = 0; ch < 3; ch++) {
+            const nz = (rand() * 2 - 1) * amt;
+            const v = plane[p + ch] + nz;
+            plane[p + ch] = v < 0 ? 0 : v > a ? a : v;
+          }
         }
       }
       return;
@@ -514,7 +679,7 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     // directly — full float precision, no 8-bit probe round-trip (the probe
     // trick only reconstructs pointwise kernels)
     progressiveBlurPlane(adjusted, W, H, adj);
-  } else if (adj.type === 'vignette' || adj.type === 'lens-vignette' || adj.type === 'defringe' || adj.type === 'dither' || adj.type === 'scanlines' || adj.type === 'tonal-contrast') {
+  } else if (adj.type === 'vignette' || adj.type === 'lens-vignette' || adj.type === 'defringe' || adj.type === 'dither' || adj.type === 'scanlines' || adj.type === 'tonal-contrast' || adj.type === 'bloom' || adj.type === 'denoise' || adj.type === 'halftone' || adj.type === 'grain' || adj.type === 'add-noise') {
     // the pointwise remainder at float (see pointwiseFloat's contract note)
     pointwiseFloat(adjusted, W, H, adj);
   } else if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'sharpen') {

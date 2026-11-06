@@ -694,7 +694,7 @@ pub(crate) fn vibrance_lin(c: &[f64; 3], v: f64) -> [f64; 3] {
 }
 
 /// Seeded PRNG (mulberry32): each call advances the state first.
-fn prng_next(a: &mut u32) -> f64 {
+pub(crate) fn prng_next(a: &mut u32) -> f64 {
     *a = a.wrapping_add(0x6d2b79f5);
     let mut t = (*a ^ (*a >> 15)).wrapping_mul(1 | *a);
     t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t)) ^ t;
