@@ -169,6 +169,16 @@ try {
   const probeH = probeDeepEqual(HN, ['--at', '4,4', '--at', '28,12', '--region', '0,0,32,16']);
   check('deep-color: probe --deep exact', probeH === 'ok', probeH);
 
+  /* I — deep-blur-sharpen: the runsAtSixteenBits class float-direct
+   * (gaussian + motion + unsharp straight on the premultiplied plane) */
+  const IN = join(root, 'deep-blur-sharpen');
+  rustCli(['render', IN, '-o', join(IN, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', IN, '-o', join(IN, 'ts16.png'), '--depth', '16']);
+  const cmpI = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(IN, 'ts16.png'), join(IN, 'rs16.png')]);
+  check('deep-blur-sharpen: --depth 16 decoded-bit identical (gaussian+motion+sharpen float-direct)', cmpI.startsWith('DIFF 0'), cmpI.trim());
+  const probeI = probeDeepEqual(IN, ['--at', '4,4', '--at', '40,30', '--region', '0,0,24,18']);
+  check('deep-blur-sharpen: probe --deep exact', probeI === 'ok', probeI);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

@@ -21,7 +21,7 @@ import type { Layer, Manifest } from './types.js';
 import { applyAdjustment, pointFloatFn } from './adjustments.js';
 import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
-import { progressiveBlurPlane } from './pblur.js';
+import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApplyFloat } from './crt-shadows.js';
 import { applyEffects } from './effects.js';
@@ -379,6 +379,15 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     // directly — full float precision, no 8-bit probe round-trip (the probe
     // trick only reconstructs pointwise kernels)
     progressiveBlurPlane(adjusted, W, H, adj);
+  } else if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'sharpen') {
+    // the runsAtSixteenBits class (the reference's own classification):
+    // spatial kernels that are naturally float, run straight on the
+    // premultiplied plane — no 8-bit probe round-trip. All three are
+    // linear, so HDR planes need no normalize/restore wrap; sharpen's RGB
+    // clamps to the pixel's alpha (the premultiplied invariant)
+    if (adj.type === 'gaussian-blur') boxBlur3Plane(adjusted, W, H, adj.radius);
+    else if (adj.type === 'motion-blur') motionBlurPlane(adjusted, W, H, adj.angle, adj.distance);
+    else sharpenPlane(adjusted, W, H, adj.radius, adj.amount);
   } else if (adj.type === 'exposure') {
     applyExposureDeep(adjusted, adj.exposure);
   } else if (adj.type === 'camera-raw') {

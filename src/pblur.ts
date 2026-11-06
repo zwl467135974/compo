@@ -266,3 +266,114 @@ export function radialBlurPlane(plane: Float32Array, W: number, H: number, spec:
   }
   for (let i = 0; i < acc.length; i++) plane[i] = acc[i] / N;
 }
+
+
+// ---- fixed-radius kernels (the deep walk's runsAtSixteenBits class) -------
+// Compositor's own classification: spatial maths whose kernels are naturally
+// float, run directly on the premultiplied plane — no 8-bit probe round-trip
+// (DeepLayer.run). Each is the 8-bit kernel's same expressions at float; the
+// deep plane is premultiplied (the 8-bit path blurs straight ImageData —
+// premultiplied is the physically right operation and this walk's convention
+// since the variable blur landed). All three are linear, so HDR planes need
+// no normalize/restore wrap.
+
+const clampi = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/** gaussian-blur: the same 3 box passes at round(radius/√3) with sliding
+ *  window sums, clamp-to-edge (boxBlur3's schedule, float samples). */
+export function boxBlur3Plane(plane: Float32Array, W: number, H: number, r: number): void {
+  if (r < 1) return;
+  const n = W * H;
+  const tmp = new Float32Array(n * 4);
+  const passes = 3;
+  const rr = Math.max(1, Math.round(r / Math.sqrt(passes)));
+  const win = 2 * rr + 1;
+  for (let pass = 0; pass < passes; pass++) {
+    // horizontal: plane -> tmp
+    for (let y = 0; y < H; y++) {
+      throwIfCancelled();
+      const row = y * W;
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let x = -rr; x <= rr; x++) {
+        const i = (row + clampi(x, 0, W - 1)) * 4;
+        sr += plane[i]; sg += plane[i + 1]; sb += plane[i + 2]; sa += plane[i + 3];
+      }
+      for (let x = 0; x < W; x++) {
+        const o = (row + x) * 4;
+        tmp[o] = sr / win; tmp[o + 1] = sg / win; tmp[o + 2] = sb / win; tmp[o + 3] = sa / win;
+        const iAdd = (row + Math.min(W - 1, x + rr + 1)) * 4;
+        const iSub = (row + Math.max(0, x - rr)) * 4;
+        sr += plane[iAdd] - plane[iSub];
+        sg += plane[iAdd + 1] - plane[iSub + 1];
+        sb += plane[iAdd + 2] - plane[iSub + 2];
+        sa += plane[iAdd + 3] - plane[iSub + 3];
+      }
+    }
+    // vertical: tmp -> plane
+    for (let x = 0; x < W; x++) {
+      throwIfCancelled();
+      let sr = 0, sg = 0, sb = 0, sa = 0;
+      for (let y = -rr; y <= rr; y++) {
+        const i = (clampi(y, 0, H - 1) * W + x) * 4;
+        sr += tmp[i]; sg += tmp[i + 1]; sb += tmp[i + 2]; sa += tmp[i + 3];
+      }
+      for (let y = 0; y < H; y++) {
+        const o = (y * W + x) * 4;
+        plane[o] = sr / win; plane[o + 1] = sg / win; plane[o + 2] = sb / win; plane[o + 3] = sa / win;
+        const iAdd = (Math.min(H - 1, y + rr + 1) * W + x) * 4;
+        const iSub = (Math.max(0, y - rr) * W + x) * 4;
+        sr += tmp[iAdd] - tmp[iSub];
+        sg += tmp[iAdd + 1] - tmp[iSub + 1];
+        sb += tmp[iAdd + 2] - tmp[iSub + 2];
+        sa += tmp[iAdd + 3] - tmp[iSub + 3];
+      }
+    }
+  }
+}
+
+/** motion-blur: the same shifted-copies sum (steps at 1px, edge clamp). */
+export function motionBlurPlane(plane: Float32Array, W: number, H: number, angle: number, distance: number): void {
+  const rad = (angle * Math.PI) / 180;
+  const dx = Math.cos(rad);
+  const dy = -Math.sin(rad); // screen y grows downward
+  const steps = Math.max(1, Math.round(distance));
+  const acc = new Float32Array(W * H * 4);
+  const w = 1 / steps;
+  for (let s = 0; s < steps; s++) {
+    const t = s - (steps - 1) / 2;
+    const ox = Math.round(dx * t);
+    const oy = Math.round(dy * t);
+    for (let y = 0; y < H; y++) {
+      throwIfCancelled();
+      const sy = clampi(y + oy, 0, H - 1);
+      for (let x = 0; x < W; x++) {
+        const sx = clampi(x + ox, 0, W - 1);
+        const si = (sy * W + sx) * 4;
+        const o = (y * W + x) * 4;
+        acc[o] += plane[si] * w;
+        acc[o + 1] += plane[si + 1] * w;
+        acc[o + 2] += plane[si + 2] * w;
+        acc[o + 3] += plane[si + 3] * w;
+      }
+    }
+  }
+  plane.set(acc);
+}
+
+/** unsharp mask: orig + amount·(orig − blurred); RGB clamps to the pixel's
+ *  alpha (the premultiplied invariant — the 8-bit path's 0..255 clamp), the
+ *  overshoot keeps the pop. */
+export function sharpenPlane(plane: Float32Array, W: number, H: number, radius: number, amount: number): void {
+  const blurred = plane.slice();
+  boxBlur3Plane(blurred, W, H, Math.max(1, Math.round(radius)));
+  const k = amount / 100;
+  const n = W * H;
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const a = plane[i + 3];
+    for (let c = 0; c < 3; c++) {
+      const v = plane[i + c] + (plane[i + c] - blurred[i + c]) * k;
+      plane[i + c] = v < 0 ? 0 : v > a ? a : v;
+    }
+  }
+}

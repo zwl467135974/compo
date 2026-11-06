@@ -3278,3 +3278,19 @@ ops-parity 门对对齐/非对齐/容差/带保护橡皮擦逐原始字节一致
 测试 test/brush-family.test.ts。顺带修的潜在 bug：adjustments.rs 的
 js_round 声称 Math.round 是半数远离零——实际是半数朝 +∞——文档坐标
 可能为负处（负图层变换下的图案瓦片）两引擎现统一用 floor(x+0.5)。
+
+
+## 2026-11-06 深度一轮 — runsAtSixteenBits 类浮点直取
+
+深走查剩余 run8 族开始收口，从参考项目自己点名的类开始：
+`runsAtSixteenBits`（Filters.swift 的分类——天然浮点的空间内核在 16 位
+像素上原生跑一遍，不走三次 DeepLayer.run）。gaussian-blur、motion-blur
+与 sharpen 现在直接在预乘浮点平面上求值（pblur.ts 的 boxBlur3Plane /
+motionBlurPlane / sharpenPlane——8-bit 内核同样的箱式调度、位移求和与
+unsharp 混合在浮点上；锐化的 RGB 钳到该像素 alpha，即预乘不变量），双
+引擎镜像，deep-parity 用例 I 钉住解码位一致（18/18）。顺带抓到一个潜
+在 parity 陷阱：运动的采样偏移经 JS Math.round 取整（半数朝 +∞）——
+f64::round 在陡角的负半值会取到另一个采样；两引擎统一 floor(x+0.5)。
+剩余 run8 族：色彩三件（黑白/色彩平衡/渐变映射——参考的
+sixteenBitLookup 平滑立方体配方，由本引擎自己的 33³ 三线性机器承载）
+与便宜的逐像素尾部。

@@ -4201,3 +4201,22 @@ Latent fix riding along: adjustments.rs's js_round claimed Math.round is
 half-away-from-zero — it is half-toward-+infinity — both engines now use
 floor(x+0.5) where doc coordinates can go negative (pattern tiles under
 a negative layer transform).
+
+
+## 2026-11-06 depth round 1 — the runsAtSixteenBits class goes float-direct
+
+The deep walk's remaining run8 families start closing with the class the
+reference itself names: `runsAtSixteenBits` (Filters.swift's classification
+— the spatial kernels that are naturally float run on 16-bit pixels once,
+rather than three times through DeepLayer.run). gaussian-blur, motion-blur
+and sharpen now run straight on the premultiplied float plane (pblur.ts's
+boxBlur3Plane / motionBlurPlane / sharpenPlane — the 8-bit kernels' same
+box schedule, shift sum and unsharp mix at float; sharpen's RGB clamps to
+the pixel's alpha, the premultiplied invariant), both engines mirrored,
+deep-parity case I pins decoded-bit identity (18/18). One latent parity
+trap caught on the way: motion's sample offsets round through JS Math.round
+(half toward +infinity) — f64::round would pick the other sample at steep
+angles' negative halves; both engines use floor(x+0.5). Remaining run8
+families: the colour three (black-white / color-balance / gradient-map —
+the reference's sixteenBitLookup smooth-cube recipe, carried by this
+engine's own 33³ trilinear machinery) and the cheap pointwise remainder.

@@ -255,3 +255,109 @@ pub fn radial_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serde_jso
         plane[i] = (a / N as f64) as f32;
     }
 }
+
+// ---- fixed-radius kernels (the deep walk's runsAtSixteenBits class) -------
+// pblur.ts's boxBlur3Plane / motionBlurPlane / sharpenPlane, verbatim —
+// f64 sliding sums, f32 stores once.
+
+fn clamp_i(v: i64, lo: i64, hi: i64) -> i64 { if v < lo { lo } else if v > hi { hi } else { v } }
+
+/// gaussian-blur: the same 3 box passes at round(radius/√3), sliding window
+/// sums, clamp-to-edge.
+pub fn box_blur3_plane(plane: &mut [f32], w: usize, h: usize, r: f64) {
+    if r < 1.0 { return; }
+    let n = w * h;
+    let mut tmp = vec![0.0f32; n * 4];
+    let passes = 3;
+    let rr = ((r / (passes as f64).sqrt()).round() as i64).max(1);
+    let win = (2 * rr + 1) as f64;
+    for _pass in 0..passes {
+        // horizontal: plane -> tmp
+        for y in 0..h as i64 {
+            crate::cancel_checkpoint();
+            let row = y * w as i64;
+            let (mut sr, mut sg, mut sb, mut sa) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for x in -rr..=rr {
+                let i = ((row + clamp_i(x, 0, w as i64 - 1)) * 4) as usize;
+                sr += plane[i] as f64; sg += plane[i + 1] as f64; sb += plane[i + 2] as f64; sa += plane[i + 3] as f64;
+            }
+            for x in 0..w as i64 {
+                let o = ((row + x) * 4) as usize;
+                tmp[o] = (sr / win) as f32; tmp[o + 1] = (sg / win) as f32; tmp[o + 2] = (sb / win) as f32; tmp[o + 3] = (sa / win) as f32;
+                let i_add = ((row + (w as i64 - 1).min(x + rr + 1)) * 4) as usize;
+                let i_sub = ((row + 0i64.max(x - rr)) * 4) as usize;
+                sr += plane[i_add] as f64 - plane[i_sub] as f64;
+                sg += plane[i_add + 1] as f64 - plane[i_sub + 1] as f64;
+                sb += plane[i_add + 2] as f64 - plane[i_sub + 2] as f64;
+                sa += plane[i_add + 3] as f64 - plane[i_sub + 3] as f64;
+            }
+        }
+        // vertical: tmp -> plane
+        for x in 0..w as i64 {
+            crate::cancel_checkpoint();
+            let (mut sr, mut sg, mut sb, mut sa) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+            for y in -rr..=rr {
+                let i = ((clamp_i(y, 0, h as i64 - 1) * w as i64 + x) * 4) as usize;
+                sr += tmp[i] as f64; sg += tmp[i + 1] as f64; sb += tmp[i + 2] as f64; sa += tmp[i + 3] as f64;
+            }
+            for y in 0..h as i64 {
+                let o = ((y * w as i64 + x) * 4) as usize;
+                plane[o] = (sr / win) as f32; plane[o + 1] = (sg / win) as f32; plane[o + 2] = (sb / win) as f32; plane[o + 3] = (sa / win) as f32;
+                let i_add = (((h as i64 - 1).min(y + rr + 1) * w as i64 + x) * 4) as usize;
+                let i_sub = ((0i64.max(y - rr) * w as i64 + x) * 4) as usize;
+                sr += tmp[i_add] as f64 - tmp[i_sub] as f64;
+                sg += tmp[i_add + 1] as f64 - tmp[i_sub + 1] as f64;
+                sb += tmp[i_add + 2] as f64 - tmp[i_sub + 2] as f64;
+                sa += tmp[i_add + 3] as f64 - tmp[i_sub + 3] as f64;
+            }
+        }
+    }
+}
+
+/// motion-blur: the same shifted-copies sum (steps at 1px, edge clamp).
+pub fn motion_blur_plane(plane: &mut [f32], w: usize, h: usize, angle: f64, distance: f64) {
+    let rad = angle * std::f64::consts::PI / 180.0;
+    let dx = rad.cos();
+    let dy = -rad.sin(); // screen y grows downward
+    let steps = (distance.round() as i64).max(1);
+    let mut acc = vec![0.0f32; w * h * 4];
+    let wt = 1.0 / steps as f64;
+    for s in 0..steps {
+        let t = s as f64 - (steps - 1) as f64 / 2.0;
+        // JS Math.round: half toward +infinity (dx*t / dy*t go negative at
+        // steep angles; f64::round would take the other half)
+        let ox = crate::stroke::js_round(dx * t);
+        let oy = crate::stroke::js_round(dy * t);
+        for y in 0..h as i64 {
+            crate::cancel_checkpoint();
+            let sy = clamp_i(y + oy as i64, 0, h as i64 - 1);
+            for x in 0..w as i64 {
+                let sx = clamp_i(x + ox as i64, 0, w as i64 - 1);
+                let si = ((sy * w as i64 + sx) * 4) as usize;
+                let o = ((y * w as i64 + x) * 4) as usize;
+                acc[o] += ((plane[si] as f64) * wt) as f32;
+                acc[o + 1] += ((plane[si + 1] as f64) * wt) as f32;
+                acc[o + 2] += ((plane[si + 2] as f64) * wt) as f32;
+                acc[o + 3] += ((plane[si + 3] as f64) * wt) as f32;
+            }
+        }
+    }
+    plane.copy_from_slice(&acc);
+}
+
+/// unsharp mask: orig + amount·(orig − blurred); RGB clamps to the pixel's
+/// alpha (the premultiplied invariant — the 8-bit path's 0..255 clamp).
+pub fn sharpen_plane(plane: &mut [f32], w: usize, h: usize, radius: f64, amount: f64) {
+    let mut blurred = plane.to_vec();
+    box_blur3_plane(&mut blurred, w, h, (radius.round() as f64).max(1.0));
+    let k = amount / 100.0;
+    let n = w * h;
+    for p in 0..n {
+        let i = p * 4;
+        let a = plane[i + 3] as f64;
+        for c in 0..3 {
+            let v = plane[i + c] as f64 + ((plane[i + c] as f64) - blurred[i + c] as f64) * k;
+            plane[i + c] = (if v < 0.0 { 0.0 } else if v > a { a } else { v }) as f32;
+        }
+    }
+}

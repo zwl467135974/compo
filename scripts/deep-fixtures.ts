@@ -225,3 +225,30 @@ const WA = 48, HA = 36;
   writeFileSync(join(dir, 'images', 'lights.exr'), Buffer.from(await writeExr(rgba, W, H)));
 }
 console.log('fixtures built at', root);
+
+/* I — deep-blur-sharpen: the runsAtSixteenBits class (the reference's
+ * classification) as float-direct deep adjustments — gaussian/motion blur
+ * and unsharp run straight on the premultiplied plane. A 16-bit gradient
+ * with half-code-ish texture and partial alpha makes run8's quantized probe
+ * round-trip visibly different from the float path, which is what the
+ * 0-diff comparison pins. */
+{
+  const W = 48, H = 36;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      rgba16[i] = Math.round((x / (W - 1)) * 65535);
+      rgba16[i + 1] = Math.round((y / (H - 1)) * 65535);
+      rgba16[i + 2] = Math.round((((x * 7 + y * 3) % 16) / 16) * 65535);
+      rgba16[i + 3] = y < H / 2 ? 65535 : Math.round(((y - H / 2) / (H / 2)) * 65535 * 0.7);
+    }
+  }
+  const dir = project('deep-blur-sharpen', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/grad16.png', opacity: 1 },
+    { id: 'gb', kind: 'adjustment', name: 'gb', adjustment: { type: 'gaussian-blur', radius: 4 }, opacity: 1 },
+    { id: 'mb', kind: 'adjustment', name: 'mb', adjustment: { type: 'motion-blur', angle: 30, distance: 24 }, opacity: 0.9 },
+    { id: 'sh', kind: 'adjustment', name: 'sh', adjustment: { type: 'sharpen', amount: 60, radius: 2 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'grad16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}

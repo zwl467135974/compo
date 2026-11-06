@@ -912,6 +912,24 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // directly — full float precision, no 8-bit probe round-trip (the
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
+    } else if ty == "gaussian-blur" || ty == "motion-blur" || ty == "sharpen" {
+        // the runsAtSixteenBits class (the reference's own classification):
+        // spatial kernels that are naturally float, run straight on the
+        // premultiplied plane — no 8-bit probe round-trip. All three are
+        // linear, so HDR planes need no normalize/restore wrap; sharpen's
+        // RGB clamps to the pixel's alpha (the premultiplied invariant)
+        if ty == "gaussian-blur" {
+            let r = adj.get("radius").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            pblur::box_blur3_plane(&mut adjusted, w, h, r);
+        } else if ty == "motion-blur" {
+            let angle = adj.get("angle").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let distance = adj.get("distance").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            pblur::motion_blur_plane(&mut adjusted, w, h, angle, distance);
+        } else {
+            let radius = adj.get("radius").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let amount = adj.get("amount").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            pblur::sharpen_plane(&mut adjusted, w, h, radius, amount);
+        }
     } else if ty == "exposure" {
         let stops = adj.get("exposure").and_then(|v| v.as_f64()).unwrap_or(0.0);
         if ctx.linear {
