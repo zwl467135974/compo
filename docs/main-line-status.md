@@ -79,10 +79,15 @@ picture's own light, auto-sourced or pinned). Also stale-row corrections:
 `TextSpec.path` (doc-space polyline, glyphs on tangents) and
 `boxW`/`boxH` paragraph boxes, with layout tests; the ledger row predates
 them.
-Still open: **smart objects** (incl. Cylinder warp), **spot channels** (PSD/TIFF extra samples),
-**DPX / Cineon / IFF** formats, **type on a path / area type**,
-depth-preserving edits for the remaining run8 effect families, and the
-wider opt-in GPU surface (the CPU hard floor stands).
+Still open — **shelved pending real acceptance instruments** (the .atn
+lesson: self-written bytes only prove the writer): **spot channels** (the
+PS machine produces a real spot-channel PSD), **DPX / Cineon / IFF** (need
+real film scans — none on either machine), **smart objects** (need a real
+smart-object PSD with an embedded original). Also stale: type on a path /
+area type are already in the engine (TextSpec.path + boxW/boxH, layout
+tests — the row predates them). Depth-preserving edits for the remaining
+run8 effect families and the wider opt-in GPU surface stay architectural
+backlist.
 
 ## 4. Next on the main line
 
