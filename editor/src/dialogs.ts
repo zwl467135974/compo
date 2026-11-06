@@ -80,6 +80,10 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'gaussian-blur', label: '高斯模糊', defaults: () => ({ type: 'gaussian-blur', radius: 4 }) },
   { kind: 'motion-blur', label: '动感模糊', defaults: () => ({ type: 'motion-blur', angle: 0, distance: 20 }) },
   { kind: 'progressive-blur', label: '渐进模糊', defaults: () => ({ type: 'progressive-blur', from: 0, to: 20 }) },
+  { kind: 'field-blur', label: '场景模糊（锚点）', defaults: () => ({ type: 'field-blur', pins: [{ x: 100, y: 80, blur: 12 }] }) },
+  { kind: 'tilt-shift', label: '倾斜位移模糊', defaults: () => ({ type: 'tilt-shift', blur: 14, band: 0.25, falloff: 0.35 }) },
+  { kind: 'radial-blur', label: '径向模糊', defaults: () => ({ type: 'radial-blur', amount: 30, mode: 'spin' }) },
+  { kind: 'halftone', label: '半调图案', defaults: () => ({ type: 'halftone', size: 6, shape: 'circle', contrast: 0 }) },
   { kind: 'camera-raw', label: 'Camera Raw', defaults: () => ({ type: 'camera-raw' }) },
   { kind: 'add-noise', label: '添加杂色', defaults: () => ({ type: 'add-noise', amount: 10, monochromatic: false, seed: 1 }) },
   { kind: 'grain', label: '颗粒', defaults: () => ({ type: 'grain', amount: 25, size: 3, seed: 1 }) },
@@ -161,50 +165,41 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       body.append(pl);
     } else if (adj.type === 'gaussian-blur') {
       slider(body, '半径', 0.1, 250, adj.radius, 0.1, (v) => { adj.radius = v; doc.recompose(); });
-    } else if (adj.type === 'progressive-blur') {
-      slider(body, '起点模糊 (px)', 0, 250, adj.from, 1, (v) => { adj.from = v; doc.recompose(); });
-      slider(body, '终点模糊 (px)', 0, 250, adj.to, 1, (v) => { adj.to = v; doc.recompose(); });
-      const hint = document.createElement('p');
-      hint.className = 'hint';
-      hint.textContent = '渐变线在画布上用移动工具拖动两端（实心=清晰端，空心=模糊端）；坐标留空走默认线。';
-      body.append(hint);
-      for (const [kx, ky, label] of [
-        ['startX', 'startY', '起点'], ['endX', 'endY', '终点'],
-      ] as Array<['startX' | 'endX', 'startY' | 'endY', string]>) {
-        const row = document.createElement('label');
-        row.className = 'dlg-row';
-        row.innerHTML = `<span>${label} x,y</span>`;
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.placeholder = '默认';
-        const cx = adj[kx];
-        const cy = adj[ky];
-        if (cx !== undefined && cy !== undefined) input.value = `${Math.round(cx)},${Math.round(cy)}`;
-        input.addEventListener('change', () => {
-          const parts = input.value.split(/[^0-9.-]+/).filter(Boolean).map(Number);
-          if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-            adj[kx] = Math.round(parts[0]);
-            adj[ky] = Math.round(parts[1]);
-            doc.recompose();
-          } else {
-            adj[kx] = undefined;
-            adj[ky] = undefined;
-            input.value = '';
-            doc.recompose();
-          }
-        });
-        row.append(input);
-        body.append(row);
-      }
-      for (const [key, label] of [['radial', '径向（从起点向外圈渐变）'], ['inverted', '反转（起点/终点互换）']] as Array<['radial' | 'inverted', string]>) {
-        const row = document.createElement('label');
-        row.className = 'dlg-row';
-        row.innerHTML = `<span>${label}</span><input type="checkbox" ${adj[key] ? 'checked' : ''}>`;
-        (row.querySelector('input') as HTMLInputElement).addEventListener('change', (e) => {
-          adj[key] = (e.target as HTMLInputElement).checked;
-          doc.recompose();
-        });
-        body.append(row);
+    } else if (adj.type === 'tilt-shift') {
+      slider(body, '模糊 (px)', 0, 250, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
+      slider(body, '角度', -180, 180, adj.angle ?? 0, 1, (v) => { adj.angle = v; doc.recompose(); });
+      slider(body, '清晰带中心', 0, 1, adj.center ?? 0.5, 0.01, (v) => { adj.center = v; doc.recompose(); });
+      slider(body, '清晰带宽', 0, 1, adj.band ?? 0.2, 0.01, (v) => { adj.band = v; doc.recompose(); });
+      slider(body, '过渡距离', 0, 1, adj.falloff ?? 0.3, 0.01, (v) => { adj.falloff = v; doc.recompose(); });
+    } else if (adj.type === 'radial-blur') {
+      slider(body, '数量', 0, adj.mode === 'zoom' ? 200 : 360, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
+      const mode = document.createElement('label');
+      mode.className = 'dlg-row';
+      mode.innerHTML = `<span>方式</span><select><option value="spin"${adj.mode === 'spin' ? ' selected' : ''}>旋转</option><option value="zoom"${adj.mode === 'zoom' ? ' selected' : ''}>缩放</option></select>`;
+      (mode.querySelector('select') as HTMLSelectElement).addEventListener('change', (e) => { adj.mode = (e.target as HTMLSelectElement).value as 'spin' | 'zoom'; doc.recompose(); });
+      body.append(mode);
+      slider(body, '中心 X', 0, 4000, adj.centerX ?? -1, 1, (v) => { adj.centerX = v < 0 ? undefined : v; doc.recompose(); });
+      slider(body, '中心 Y', 0, 4000, adj.centerY ?? -1, 1, (v) => { adj.centerY = v < 0 ? undefined : v; doc.recompose(); });
+    } else if (adj.type === 'halftone') {
+      slider(body, '单元 (px)', 1, 64, adj.size, 1, (v) => { adj.size = Math.max(1, Math.round(v)); doc.recompose(); });
+      const shape = document.createElement('label');
+      shape.className = 'dlg-row';
+      shape.innerHTML = `<span>形状</span><select><option value="circle"${adj.shape === 'circle' ? ' selected' : ''}>圆点</option><option value="dot"${adj.shape === 'dot' ? ' selected' : ''}>方点</option><option value="line"${adj.shape === 'line' ? ' selected' : ''}>线条</option></select>`;
+      (shape.querySelector('select') as HTMLSelectElement).addEventListener('change', (e) => { adj.shape = (e.target as HTMLSelectElement).value as 'circle' | 'dot' | 'line'; doc.recompose(); });
+      body.append(shape);
+      slider(body, '对比', -100, 100, adj.contrast ?? 0, 1, (v) => { adj.contrast = v; doc.recompose(); });
+      const hint2 = document.createElement('p');
+      hint2.className = 'hint';
+      hint2.textContent = '颜色用 JSON/agent 设置（color / background，各 [r,g,b]）；默认黑点白底。';
+      body.append(hint2);
+    } else if (adj.type === 'field-blur') {
+      const pins = adj.pins;
+      const hint3 = document.createElement('p');
+      hint3.className = 'hint';
+      hint3.textContent = `${pins.length} 个锚点（每点 x/y/blur px）——锚点编辑走 agent/JSON（compo_apply 的 updateLayer）。`;
+      body.append(hint3);
+      for (const [i, pin] of pins.entries()) {
+        slider(body, `锚点 ${i + 1} 模糊 (px)`, 0, 250, pin.blur, 1, (v) => { pin.blur = v; doc.recompose(); });
       }
     } else if (adj.type === 'motion-blur') {
       slider(body, '角度', -90, 90, adj.angle, 1, (v) => { adj.angle = v; doc.recompose(); });

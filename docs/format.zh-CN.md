@@ -120,6 +120,10 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
 | `progressive-blur` | `from`、`to`、`startX?`、`startY?`、`endX?`、`endY?`、`radial?`、`inverted?` | 渐变线起点/终点的模糊像素 0..250；线默认从画布 35% 高度到画底，编辑器里在画布上直接拖动；`radial` 从起点向外圈渐变到过终点的圆 |
+| `field-blur` | `pins: [{x, y, blur}]` | 1..32 个锚点，blur 0..250 px；半径图 = 各锚点的反距离平方加权——单锚点即整图均匀模糊，如 PS 的模糊画廊 |
+| `tilt-shift` | `blur`, `angle?`, `center?`, `band?`, `falloff?` | 跨梯度方向的一条全清晰带（angle 0 = 水平带，上下模糊；±180°）；blur 0..250 px 从带缘向外到过渡距离线性爬升；center/band/falloff 为轴向跨度的 0..1，默认 0.5/0.2/0.3 |
+| `radial-blur` | `amount`, `mode` (`spin`/`zoom`), `centerX?`, `centerY?` | 经典径向模糊——16 个最近邻采样取平均（粗采样就是它的味道）；spin = 弧度角 0..360（圆心保持不动）；zoom = 径向扩散百分比 0..200；中心默认画布中心 |
+| `halftone` | `size`, `shape` (`circle`/`dot`/`line`), `contrast?`, `color?`, `background?` | 半调图案生成器：单元网格（`size` 1..128 px），每个标记按其单元平均亮度定大小（contrast −100..100 绕中点重塑）；`color` 落在 `background` 上（默认黑/白）；alpha 不动 |
 | `camera-raw` | `exposure?`（±5 档）、`contrast?`/`highlights?`/`shadows?`/`whites?`/`blacks?`/`temperature?`/`tint?`/`saturation?`/`vibrance?`（±100）、`calibration?`（6 原色）、`mixer?`（8 色带 hue/saturation/luminance 数组）、`parametric?`（阴影/暗调/亮调/高光）、`grading?`（4 轮 + 混合 0..100 + 平衡 ±100） | Photoshop 自家 Camera Raw 的实测滑杆颜色（见下方实测表说明）；对比度/高光/阴影按图像自身亮度选表 |
 | `add-noise` | `amount`, `gaussian?`, `monochromatic?`, `seed?` | 0.1..400；有种子即稳定 |
 | `grain` | `amount`, `size`, `seed?` | 0..400 / 1..10 单元像素；有种子 |
@@ -449,19 +453,19 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 
 | op | 作用 |
 |----|------|
-| `addLayer { layer, imageSource? \| imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7） |
+| `addLayer { layer, imageSource? | imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7） |
 | `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更） |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
-| `setMask { id, file? \| source? \| fill? \| region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
+| `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
 | `clearMask { id }` | 摘掉蒙版 |
 | `clearMask { id }` | 去掉蒙版 |
 | `setLayerStyle { id, file, style, blend? }` | 把 Photoshop 样式库（`.asl`——Styles 面板 Export Styles 的格式）里的一个样式套到像素图层上：样式的效果经 PSD 导入同一条语料验证过的映射路径进入 compo 自己的效果词汇（图案叠加把库自带的图案像素落盘为 `images/<id>.style-pattern-N.png`，与 PSD 图案一样在资产处翻转行序）。`style` 可以是零基索引、库名原文、或显示名（PS `key=name` 条目里 `=` 之后的部分）。`blend: "apply"` 表示连样式的混合模式/不透明度/填充不透明度一起接管（库里有才生效；默认 `keep`）。`compo asl <file>` 列出库内容 |
 | `cleanMatte { id, radius?, minSaturation?, maxLuminance? }` | 像素级蒙版清理（烘焙进图层 PNG）：清除"亮度低于 `maxLuminance`（默认 0.45）且饱和度低于 `minSaturation`"的暗部半透明像素（地面阴影残影），淡色辉光衰减圈不受影响；其余杂边像素从 `radius` 内最近不透明像素取色（PS 去杂边）。像素画实测主体零损失（ML 抠图会切掉 2%）；亮度门来自实战教训——无此门的第一版啃掉了金色法阵的外圈光环 |
 | `warp { id, corners }` | 四角自由扭曲（PS Ctrl 拖拽变换框角点），烘焙进图层 PNG：凸四边形 = 精确透视，翻折 = 沿 TL-BR 对角线的两三角形。transform 移到扭曲后形状的整像素包围盒；图层旋转必须为 0，深层图层拒绝。引擎即编辑器 DistortWarp 移植 |
 | `heal { id, region, mode?, seed? }` | 内容感知填充（烘焙进图层 PNG）——编辑器修复画笔的同一套引擎，可供 agent 驱动：`content-aware`（默认）用多尺度 PatchMatch 从周围纹理重建空洞，`texture` 从空洞自身边缘平滑填充，`proximity` 拷贝环匹配最佳的邻近图块。区域周围没有任何不透明像素时抛错（那种场景该用擦除而不是修复） |
-| `importImage { as, source? \| fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
-| `replaceImage { id, source? \| fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
-| `setLayerAnimation { id, animation \| null }` | v7 GIF 时间轴整块替换（重定时/删帧/复制都是数组编辑）；重新同步 `imageFile` 到新首帧，`null` 剥离时间轴 |
+| `importImage { as, source? | fill? }` | 一次备好像素存于 `images/<as>.<ext>`，供多图层共享；重复导入即覆盖 |
+| `replaceImage { id, source? | fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
+| `setLayerAnimation { id, animation | null }` | v7 GIF 时间轴整块替换（重定时/删帧/复制都是数组编辑）；重新同步 `imageFile` 到新首帧，`null` 剥离时间轴 |
 | `strokePath { id, tool, points?, pathId?, source?, target?, selection?, mode?, tolerance?, sampling?, limits?, background?, image?, stampMode?, size?, hardness?, opacity?, strength?, color? }` | 编辑器画笔家族的无头驱动：brush/eraser 跑共享密度 `Stroke` 引擎，卷积族（blur/smudge/warp/dodge/burn/sponge）跑编辑器同款内核（`src/paint/conv.ts`），`color-replace` 经共享内核（`src/paint/replace.ts`）重着色匹配像素——切比雪夫 RGB 匹配带容差末端软衰减，`mode` 色相/饱和度/颜色/明度走 W3C 不可分混合，`sampling` 连续/一次/背景色板，`limits` 邻近/不连续/查找边缘（编辑器 Shift+B 工具图章同一套数学），`stamp` 把一张项目内图像对齐刷回图层（`image` 为项目相对路径的源——无头版历史记录画笔：先用 importImage 备好目标状态再刷回；`stampMode` 正常或不可分混合；编辑器的 Y 工具经同一内核从任意历史状态取源）。`points` 为文档空间折线；`pathId` 改为沿存储文档路径描边（描边路径——每条子路径经同一引擎独立描画，洞绝不连线；编辑器的 描边… 对话框即同一走法）。锁定图层与非均匀/带旋转变换按编辑器绘制目标规则拒绝。`clone` 沿路径图章采样源像素——`source {x, y}` 为文档空间采样锚点（PS 的 Alt+点击）；偏移（source − points[0]）全程对齐，每次图章都采样笔画前的像素。`target: "mask"` 把笔画路由到图层蒙版栅格而非像素：文档空间直写（不过图层变换）、仅接受 brush/eraser、颜色 luma 即显现强度（白显黑藏）；图层还没有蒙版时先自动建全白蒙版。`selection {x, y, w, h}` 为文档空间裁剪矩形——笔画只落在其内（交互画笔的选区规则，经同一 doc→局部映射重采样） |
 | `applyLensProfile { id, model, maker?, focal?, parts? }` | 按内置 lensfun 数据库（1250+ 支镜头，CC-BY-SA——见 NOTICE.md）应用逐镜头标定：型号模糊匹配、按拍摄焦距插值；`parts` 分开控制 畸变（ptlens/poly3/poly5）、色散（逐通道 poly3）与暗角（pa）——默认全开。编辑器 滤镜 › 镜头配置库 对话框驱动同一套数学 |
 | `liquify { id, strokes, cell? }` | PS 液化的可重放笔画序列，作用于稠密位移场（`src/paint/liquify.ts`——编辑器的 液化… 对话框跑同一套走笔，同笔画逐位一致）。工具：向前变形/顺旋/逆旋/收缩/膨胀/左推/重建/平滑/冻结/解冻 画笔加全局 重建全部/冻结全部/解冻全部/反选冻结；每笔画 `{tool, size, pressure, rate?, density?, points, amount?}`，文档像素 |

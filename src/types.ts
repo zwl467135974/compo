@@ -323,6 +323,10 @@ export type Adjustment =
       radial?: boolean; // ramp outwards from the start to the circle through the end
       inverted?: boolean; // From and To the other way round
     }
+  | { type: 'field-blur'; pins: Array<{ x: number; y: number; blur: number }> } // blur-gallery Field Blur: inverse-distance-squared weighting over the pins (one pin = uniform), 0..250 px each
+  | { type: 'tilt-shift'; blur: number; angle?: number; center?: number; band?: number; falloff?: number } // a fully sharp band across the rotated axis; blur ramps linearly from the band's edges out to the falloff distance (0..250 px; angle 0 = horizontal band; center/band/falloff 0..1, defaults 0.5/0.2/0.3)
+  | { type: 'radial-blur'; amount: number; mode: 'spin' | 'zoom'; centerX?: number; centerY?: number } // the classic Radial Blur — 16 samples averaged (the coarse sampling is the look); spin = arc in degrees 0..360, zoom = radial spread in percent 0..200; center defaults to the canvas's
+  | { type: 'halftone'; size: number; shape: 'circle' | 'dot' | 'line'; contrast?: number; color?: [number, number, number]; background?: [number, number, number] } // the Halftone Pattern generator: cell grid, each mark sized by its cell's mean luminance (contrast reshapes around mid, -100..100); color on background, defaults black/white
   | {
       /** Photoshop's Camera Raw slider colors, from the measured tables
        *  (assets/camera-raw-tables.gz). All optional; 0/absent = off. */

@@ -1755,6 +1755,95 @@ await test('denoise-nlm: strength 0 is a no-op', () => {
   assert.deepStrictEqual([...d], [...before], 'strength 0 must not touch the buffer');
 });
 
+// ------------------------------------------------- the blur family + halftone
+await test('field-blur: one zero pin is a no-op; one pin = uniform smoothing', () => {
+  const W = 60, H = 40;
+  const mk = (): Uint8ClampedArray => {
+    const d = new Uint8ClampedArray(W * H * 4);
+    let seed = 5;
+    const rand = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < d.length; i += 4) {
+      const v = 128 + Math.round((rand() * 2 - 1) * 40);
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    return d;
+  };
+  const a = mk();
+  const before = new Uint8ClampedArray(a);
+  applyAdjustment(a, { type: 'field-blur', pins: [{ x: 30, y: 20, blur: 0 }] }, 1, W, H);
+  assert.deepStrictEqual([...a], [...before], 'blur 0 = no-op');
+  const b = mk();
+  applyAdjustment(b, { type: 'field-blur', pins: [{ x: 30, y: 20, blur: 12 }] }, 1, W, H);
+  let moved = 0;
+  for (let i = 0; i < b.length; i += 4) if (Math.abs(b[i] - 128) < Math.abs(mk2At(before, i) - 128)) moved++;
+  function mk2At(buf: Uint8ClampedArray, i: number): number { return buf[i]; }
+  assert.ok(moved > (W * H) * 0.9, `uniform pin smooths everywhere (moved ${moved}/${W * H})`);
+  // IDW: near the second pin the amount is the pin's own — two pins 0/24 at
+  // opposite ends leave the 0-pin corner sharper than the 24-pin corner
+  const c = mk();
+  applyAdjustment(c, { type: 'field-blur', pins: [{ x: 6, y: 6, blur: 0 }, { x: 54, y: 34, blur: 24 }] }, 1, W, H);
+  const sharpCorner = Math.abs(c[(6 * W + 6) * 4] - 128);
+  const softCorner = Math.abs(c[(34 * W + 54) * 4] - 128);
+  assert.ok(softCorner < sharpCorner, `the 24px corner smears more (${softCorner} < ${sharpCorner})`);
+});
+
+await test('tilt-shift: the band stays sharp, the outside blurs', () => {
+  const W = 60, H = 60;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const v = (x % 4 < 2) ? 40 : 220; // a 2px vertical stripe comb
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  applyAdjustment(d, { type: 'tilt-shift', blur: 20, band: 0.2, falloff: 0.25 }, 1, W, H);
+  const contrastAt = (y: number): number => d[(y * W + 8) * 4] && Math.abs(d[(y * W + 7) * 4] - d[(y * W + 9) * 4]);
+  const inBand = contrastAt(30); // center 0.5 → the band covers the middle
+  const outside = contrastAt(4); // far above the band
+  assert.ok(inBand > 120, `the band keeps the comb (contrast ${inBand})`);
+  assert.ok(outside < 40, `the outside smears it (contrast ${outside})`);
+});
+
+await test('radial-blur: spin keeps the center, smears the corners', () => {
+  const W = 80, H = 80;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    d[i] = (x * 3) % 256;
+    d[i + 1] = (y * 5) % 256;
+    d[i + 2] = ((x + y) * 2) % 256;
+    d[i + 3] = 255;
+  }
+  applyAdjustment(d, { type: 'radial-blur', amount: 120, mode: 'spin' }, 1, W, H);
+  const centerDelta = Math.abs(d[(40 * W + 40) * 4] - ((40 * 3) % 256));
+  assert.ok(centerDelta <= 2, `the exact center stays (delta ${centerDelta})`);
+  const cornerDelta = Math.abs(d[(4 * W + 4) * 4] - ((4 * 3) % 256));
+  assert.ok(cornerDelta > 8, `the corner smears (delta ${cornerDelta})`);
+});
+
+await test('halftone: marks carry exactly the two colors, sized by luma', () => {
+  const W = 48, H = 48;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const l = Math.round((x / (W - 1)) * 255); // dark → light left to right
+    d[i] = d[i + 1] = d[i + 2] = l;
+    d[i + 3] = 255;
+  }
+  applyAdjustment(d, { type: 'halftone', size: 8, shape: 'circle' }, 1, W, H);
+  let legal = 0, total = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    total++;
+    if ((d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 0) || (d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255)) legal++;
+  }
+  assert.strictEqual(legal, total, 'only color/background values in the output');
+  // the leftmost cell (dark) keeps more background; the rightmost keeps more color
+  const darkCellColor = d[(3 * W + 3) * 4];
+  const lightCellColor = d[(3 * W + 44) * 4];
+  assert.ok(darkCellColor === 255 && lightCellColor === 0, `marks grow with luma (${darkCellColor}→${lightCellColor})`);
+});
+
 // ------------------------------------------------- cooperative cancellation
 await test('cancel: the blur walk stops at the next scanline check', () => {
   setCancelCheck(() => true);

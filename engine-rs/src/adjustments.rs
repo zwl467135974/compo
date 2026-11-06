@@ -1055,6 +1055,35 @@ pub fn apply_adjustment(
     apply_kernel(data, adj, strength, w, h, false, gray);
 }
 
+/// u8 straight → premultiplied f32 plane (the radius-field blurs' input).
+fn to_premul_plane(adjusted: &[u8]) -> Vec<f32> {
+    let mut plane = vec![0.0f32; adjusted.len()];
+    for (p, a) in plane.chunks_exact_mut(4).zip(adjusted.chunks_exact(4)) {
+        let al = a[3] as f32 / 255.0;
+        p[0] = a[0] as f32 * al;
+        p[1] = a[1] as f32 * al;
+        p[2] = a[2] as f32 * al;
+        p[3] = a[3] as f32;
+    }
+    plane
+}
+
+/// premultiplied f32 plane → u8 straight (clamped, ties-even — the
+/// Uint8ClampedArray store).
+fn from_premul_plane(adjusted: &mut [u8], plane: &[f32]) {
+    for (a, p) in adjusted.chunks_exact_mut(4).zip(plane.chunks_exact(4)) {
+        let al = p[3];
+        if al <= 0.0 {
+            a.fill(0);
+        } else {
+            a[0] = ties_even_u8_f64((p[0] * 255.0 / al) as f64);
+            a[1] = ties_even_u8_f64((p[1] * 255.0 / al) as f64);
+            a[2] = ties_even_u8_f64((p[2] * 255.0 / al) as f64);
+            a[3] = ties_even_u8_f64(al as f64);
+        }
+    }
+}
+
 fn apply_kernel(
     data: &mut [u8],
     adj: &serde_json::Value,
@@ -1074,6 +1103,9 @@ fn apply_kernel(
             | "chromatic-aberration"
             | "progressive-blur"
             | "rgb-split"
+            | "field-blur"
+            | "tilt-shift"
+            | "radial-blur"
             | "lens-effects"
     ) {
         let n = data.len();
@@ -1091,6 +1123,21 @@ fn apply_kernel(
             "lens-correction" => lens_distort(&mut adjusted, w, h, (f_of(Some(adj), "distortion") / 100.0) * 0.35),
             "chromatic-aberration" => chromatic_shift(&mut adjusted, w, h, f_of(Some(adj), "amount")),
             "gaussian-blur" => box_blur3(&mut adjusted, w, h, f_of(Some(adj), "radius")),
+            "field-blur" => {
+                let mut plane = to_premul_plane(&adjusted);
+                crate::pblur::field_blur_plane(&mut plane, w, h, adj);
+                from_premul_plane(&mut adjusted, &plane);
+            }
+            "tilt-shift" => {
+                let mut plane = to_premul_plane(&adjusted);
+                crate::pblur::tilt_shift_plane(&mut plane, w, h, adj);
+                from_premul_plane(&mut adjusted, &plane);
+            }
+            "radial-blur" => {
+                let mut plane = to_premul_plane(&adjusted);
+                crate::pblur::radial_blur_plane(&mut plane, w, h, adj);
+                from_premul_plane(&mut adjusted, &plane);
+            }
             "progressive-blur" => {
                 let mut plane = vec![0.0f32; n];
                 for (p, a) in plane.chunks_exact_mut(4).zip(adjusted.chunks_exact(4)) {
@@ -1873,6 +1920,71 @@ fn apply_kernel_rest(
             for (p, m) in data.chunks_exact_mut(4).zip(med.chunks_exact(4)) {
                 for ch in 0..3 {
                     p[ch] = ties_even_u8_f64(p[ch] as f64 + (m[ch] as f64 - p[ch] as f64) * k);
+                }
+            }
+        }
+        "halftone" => {
+            // the classic Halftone Pattern generator: a cell grid over the
+            // image, each cell's mark sized by its own mean luminance
+            // (contrast reshapes around mid) — circle / dot / line marks in
+            // `color` over `background`. Alpha is untouched. PS generates
+            // from the foreground/background pair; the agent surface passes
+            // them explicitly.
+            let size = (f_of(Some(adj), "size").round().max(1.0)) as usize;
+            let contrast = 1.0 + 0.01 * clamp(opt_f(Some(adj), "contrast").unwrap_or(0.0), -100.0, 100.0);
+            let col_default = serde_json::json!([0.0, 0.0, 0.0]);
+            let bg_default = serde_json::json!([255.0, 255.0, 255.0]);
+            let col = json_color(Some(adj.get("color").unwrap_or(&col_default)));
+            let bg = json_color(Some(adj.get("background").unwrap_or(&bg_default)));
+            let shape = adj.get("shape").and_then(|v| v.as_str()).unwrap_or("circle");
+            let cols = (w + size - 1) / size;
+            let rows = (h + size - 1) / size;
+            let mut luma = vec![0.0f32; cols * rows];
+            let src = data.to_vec();
+            for cy in 0..rows {
+                for cx in 0..cols {
+                    let mut sum = 0.0f64;
+                    let mut n = 0usize;
+                    for y in cy * size..((cy + 1) * size).min(h) {
+                        for x in cx * size..((cx + 1) * size).min(w) {
+                            let i = (y * w + x) * 4;
+                            sum += 0.2126 * src[i] as f64 + 0.7152 * src[i + 1] as f64 + 0.0722 * src[i + 2] as f64;
+                            n += 1;
+                        }
+                    }
+                    let l = if n > 0 { sum / (n as f64 * 255.0) } else { 1.0 };
+                    luma[cy * cols + cx] = clamp((l - 0.5) * contrast + 0.5, 0.0, 1.0) as f32;
+                }
+            }
+            for y in 0..h {
+                crate::cancel_checkpoint();
+                let cy = y / size;
+                for x in 0..w {
+                    let cx = x / size;
+                    let l = luma[cy * cols + cx] as f64;
+                    let i = (y * w + x) * 4;
+                    for ch in 0..3 {
+                        let on = match shape {
+                            "line" => {
+                                let t = l * size as f64;
+                                let dy = y as f64 - cy as f64 * size as f64 - size as f64 / 2.0;
+                                dy.abs() * 2.0 <= t
+                            }
+                            "dot" => {
+                                let side = l * size as f64;
+                                let dx = x as f64 - cx as f64 * size as f64 - size as f64 / 2.0;
+                                let dy = y as f64 - cy as f64 * size as f64 - size as f64 / 2.0;
+                                dx.abs() * 2.0 <= side && dy.abs() * 2.0 <= side
+                            }
+                            _ => {
+                                let r = l * size as f64 / 2.0;
+                                let dx = x as f64 - cx as f64 * size as f64 - (size as f64 - 1.0) / 2.0;
+                                let dy = y as f64 - cy as f64 * size as f64 - (size as f64 - 1.0) / 2.0;
+                                dx * dx + dy * dy <= r * r
+                            }
+                        };
+                        data[i + ch] = if on { col[ch] as u8 } else { bg[ch] as u8 };
+                    }
                 }
             }
         }

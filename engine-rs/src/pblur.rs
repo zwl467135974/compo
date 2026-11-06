@@ -1,8 +1,10 @@
-// Progressive Blur (R4.2) — a verbatim port of src/pblur.ts: one blur pass
-// whose per-pixel radius ramps along a line (or outwards from a point),
-// three box passes (H+V) at radius/√3 with per-pixel window widths from a
-// radius map, gathered from prefix sums (Float64Array in the TS — f64
-// accumulators here). Operates on a premultiplied RGBA f32 plane in place.
+// Variable-radius blurs — a verbatim port of src/pblur.ts: one blur pass
+// whose per-pixel window width comes from a radius map, three box passes
+// (H+V) at radius/√3, gathered from prefix sums (Float64Array in the TS —
+// f64 accumulators here). Premultiplied RGBA f32 plane in place. The map
+// builders: the progressive ramp, Field Blur's inverse-distance weighting
+// over the pins, Tilt-Shift's piecewise sharp band, and the classic Radial
+// sampler — mirrors, same expressions, same order.
 
 fn clamp01(v: f64) -> f64 {
     if v < 0.0 {
@@ -52,6 +54,12 @@ pub fn progressive_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serd
         }
     }
 
+    variable_blur_plane(plane, w, h, &rad);
+}
+
+/// The shared core (src/pblur.ts variableBlurPlane): three box passes at
+/// radius/√3 with per-pixel windows from the radius map.
+pub fn variable_blur_plane(plane: &mut [f32], w: usize, h: usize, rad: &[f32]) {
     let n = plane.len();
     let mut tmp = vec![0.0f32; n];
     let inv = 1.0f64 / 3.0f64.sqrt();
@@ -59,6 +67,7 @@ pub fn progressive_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serd
     for _pass in 0..3 {
         // horizontal: plane → tmp
         for y in 0..h {
+            crate::cancel_checkpoint();
             let row = y * w;
             pref[0] = 0.0;
             pref[1] = 0.0;
@@ -85,6 +94,7 @@ pub fn progressive_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serd
         }
         // vertical: tmp → plane
         for x in 0..w {
+            crate::cancel_checkpoint();
             pref[0] = 0.0;
             pref[1] = 0.0;
             pref[2] = 0.0;
@@ -108,5 +118,140 @@ pub fn progressive_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serd
                 plane[o + 3] = ((pref[(b + 1) * 4 + 3] - pref[a * 4 + 3]) * k) as f32;
             }
         }
+    }
+}
+
+fn optf(spec: &serde_json::Value, k: &str, d: f64) -> f64 {
+    spec.get(k).and_then(|v| v.as_f64()).unwrap_or(d)
+}
+
+/// Field Blur: the radius map is the inverse-distance-squared weighting over
+/// the pins' amounts — one pin blurs uniformly.
+pub fn field_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serde_json::Value) {
+    let pins = match spec.get("pins").and_then(|v| v.as_array()) {
+        Some(a) if !a.is_empty() => a,
+        _ => return,
+    };
+    let amounts: Vec<f64> = pins.iter().map(|p| p.get("blur").and_then(|v| v.as_f64()).unwrap_or(0.0)).collect();
+    let strongest = amounts.iter().cloned().fold(0.0f64, f64::max);
+    if strongest <= 0.0 {
+        return;
+    }
+    let px: Vec<f64> = pins.iter().map(|p| p.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0)).collect();
+    let py: Vec<f64> = pins.iter().map(|p| p.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0)).collect();
+    let mut rad = vec![0.0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut wsum = 0.0f64;
+            let mut vsum = 0.0f64;
+            let mut exact = false;
+            for i in 0..pins.len() {
+                let dx = x as f64 - px[i];
+                let dy = y as f64 - py[i];
+                let d2 = dx * dx + dy * dy;
+                if d2 < 1.0 {
+                    wsum = 1.0;
+                    vsum = amounts[i];
+                    exact = true;
+                    continue;
+                }
+                let wt = 1.0 / d2;
+                wsum += wt;
+                vsum += wt * amounts[i];
+            }
+            rad[y * w + x] = if exact { vsum as f32 } else { (vsum / wsum) as f32 };
+        }
+    }
+    variable_blur_plane(plane, w, h, &rad);
+}
+
+/// Tilt-Shift: a fully sharp band across the rotated axis; the radius ramps
+/// linearly from the band's edges out to the falloff distance, where it
+/// reaches `blur`.
+pub fn tilt_shift_plane(plane: &mut [f32], w: usize, h: usize, spec: &serde_json::Value) {
+    let blur = optf(spec, "blur", 0.0).max(0.0);
+    if blur <= 0.0 {
+        return;
+    }
+    let angle = optf(spec, "angle", 0.0) * std::f64::consts::PI / 180.0;
+    let center = clamp01(optf(spec, "center", 0.5));
+    let band = clamp01(optf(spec, "band", 0.2));
+    let falloff = clamp01(optf(spec, "falloff", 0.3));
+    let cx = w as f64 / 2.0;
+    let cy = h as f64 / 2.0;
+    // angle 0 = a horizontal band (the falloff runs vertically) — mirrors
+    // the TS
+    let ax = angle.sin();
+    let ay = angle.cos();
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for (px, py) in [(0.0, 0.0), (w as f64, 0.0), (0.0, h as f64), (w as f64, h as f64)] {
+        let t = (px - cx) * ax + (py - cy) * ay;
+        if t < lo {
+            lo = t;
+        }
+        if t > hi {
+            hi = t;
+        }
+    }
+    let span = (hi - lo).max(1.0);
+    let mid = lo + span * center;
+    let half = band.max(0.0) * span / 2.0;
+    let fall = (falloff * span).max(1.0);
+    let mut rad = vec![0.0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let t = (x as f64 - cx) * ax + (y as f64 - cy) * ay;
+            let dist = (t - mid).abs();
+            let d = if dist <= half { 0.0 } else { dist - half };
+            rad[y * w + x] = (blur * clamp01(d / fall)) as f32;
+        }
+    }
+    variable_blur_plane(plane, w, h, &rad);
+}
+
+/// The classic Radial Blur: 16 samples averaged — Spin samples rotations
+/// across the arc, Zoom samples radial scales across the spread. Nearest
+/// sampling: the streaking is the point. The exact center stays sharp
+/// under Spin.
+pub fn radial_blur_plane(plane: &mut [f32], w: usize, h: usize, spec: &serde_json::Value) {
+    const N: usize = 16;
+    let amount = optf(spec, "amount", 0.0).max(0.0);
+    if amount <= 0.0 {
+        return;
+    }
+    let spin = spec.get("mode").and_then(|v| v.as_str()) == Some("spin");
+    let cx = optf(spec, "centerX", w as f64 / 2.0);
+    let cy = optf(spec, "centerY", h as f64 / 2.0);
+    let mut acc = vec![0.0f64; plane.len()];
+    for k in 0..N {
+        crate::cancel_checkpoint();
+        let t = k as f64 / (N as f64 - 1.0) - 0.5;
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                let (sx, sy): (f64, f64);
+                if spin {
+                    let a = t * amount * std::f64::consts::PI / 180.0;
+                    let dx = x as f64 - cx;
+                    let dy = y as f64 - cy;
+                    sx = cx + dx * a.cos() - dy * a.sin();
+                    sy = cy + dx * a.sin() + dy * a.cos();
+                } else {
+                    let sc = 1.0 + t * (amount / 100.0);
+                    sx = cx + (x as f64 - cx) / sc;
+                    sy = cy + (y as f64 - cy) / sc;
+                }
+                let xi = ((sx.round() as i64).clamp(0, w as i64 - 1)) as usize;
+                let yi = ((sy.round() as i64).clamp(0, h as i64 - 1)) as usize;
+                let si = (yi * w + xi) * 4;
+                for ch in 0..4 {
+                    acc[o + ch] += plane[si + ch] as f64;
+                }
+            }
+        }
+    }
+    for (i, a) in acc.iter().enumerate() {
+        plane[i] = (a / N as f64) as f32;
     }
 }

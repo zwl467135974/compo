@@ -10,7 +10,7 @@
  */
 import type { Adjustment } from './types.js';
 import { throwIfCancelled } from './cancel.js';
-import { progressiveBlurPlane } from './pblur.js';
+import { progressiveBlurPlane, fieldBlurPlane, tiltShiftPlane, radialBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApply8 } from './crt-shadows.js';
 import { applyLensEffect } from './lens-effects.js';
@@ -865,22 +865,14 @@ function applyKernel(
   // double-blurring; they mix via a temp buffer
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
     || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split'
+    || adj.type === 'field-blur' || adj.type === 'tilt-shift' || adj.type === 'radial-blur'
     || adj.type === 'lens-effects') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
-    if (adj.type === 'rgb-split') {
-      rgbSplit(adjusted, W, H, adj.amount, adj.radial, adj.blur);
-    } else if (adj.type === 'lens-effects') {
-      applyLensEffect(adjusted, W, H, adj);
-    } else if (adj.type === 'lens-correction') {
-      lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
-    } else if (adj.type === 'chromatic-aberration') {
-      chromaticShift(adjusted, W, H, adj.amount);
-    } else if (adj.type === 'gaussian-blur') {
-      boxBlur3(adjusted, W, H, adj.radius);
-    } else if (adj.type === 'progressive-blur') {
-      // through the shared premultiplied float core — the same code the deep
-      // pipeline runs, so 8-bit and deep documents blur identically
+    // the radius-field blurs run on the shared premultiplied float core —
+    // the same code the deep pipeline runs, so 8-bit and deep documents
+    // blur identically
+    const toPlane = (): Float32Array => {
       const plane = new Float32Array(n);
       for (let p = 0; p < n; p += 4) {
         const a = adjusted[p + 3] / 255;
@@ -889,7 +881,9 @@ function applyKernel(
         plane[p + 2] = adjusted[p + 2] * a;
         plane[p + 3] = adjusted[p + 3];
       }
-      progressiveBlurPlane(plane, W, H, adj);
+      return plane;
+    };
+    const fromPlane = (plane: Float32Array): void => {
       for (let p = 0; p < n; p += 4) {
         const a = plane[p + 3];
         if (a <= 0) {
@@ -901,6 +895,27 @@ function applyKernel(
           adjusted[p + 3] = a;
         }
       }
+    };
+    if (adj.type === 'rgb-split') {
+      rgbSplit(adjusted, W, H, adj.amount, adj.radial, adj.blur);
+    } else if (adj.type === 'lens-effects') {
+      applyLensEffect(adjusted, W, H, adj);
+    } else if (adj.type === 'lens-correction') {
+      lensDistort(adjusted, W, H, (adj.distortion / 100) * 0.35);
+    } else if (adj.type === 'chromatic-aberration') {
+      chromaticShift(adjusted, W, H, adj.amount);
+    } else if (adj.type === 'gaussian-blur') {
+      boxBlur3(adjusted, W, H, adj.radius);
+    } else if (adj.type === 'field-blur' || adj.type === 'tilt-shift' || adj.type === 'progressive-blur') {
+      const plane = toPlane();
+      if (adj.type === 'field-blur') fieldBlurPlane(plane, W, H, adj.pins);
+      else if (adj.type === 'tilt-shift') tiltShiftPlane(plane, W, H, adj);
+      else progressiveBlurPlane(plane, W, H, adj);
+      fromPlane(plane);
+    } else if (adj.type === 'radial-blur') {
+      const plane = toPlane();
+      radialBlurPlane(plane, W, H, adj);
+      fromPlane(plane);
     } else {
       const rad = (adj.angle * Math.PI) / 180;
       const dx = Math.cos(rad);
@@ -1524,6 +1539,67 @@ function applyKernel(
     const k = (adj.strength / 100) * strength;
     for (let i = 0; i < data.length; i += 4) {
       for (let ch = 0; ch < 3; ch++) data[i + ch] += (med[i + ch] - data[i + ch]) * k;
+    }
+    return;
+  }
+  if (adj.type === 'halftone') {
+    // the classic Halftone Pattern generator: a cell grid over the image,
+    // each cell's mark sized by its own mean luminance (contrast reshapes
+    // around mid) — circle / dot / line marks in `color` over `background`.
+    // Alpha is untouched. PS generates from the foreground/background pair;
+    // compo's agent surface passes them explicitly.
+    const size = Math.max(1, Math.round(adj.size));
+    const contrast = 1 + clamp(adj.contrast ?? 0, -100, 100) / 100;
+    const color = adj.color ?? ([0, 0, 0] as [number, number, number]);
+    const background = adj.background ?? ([255, 255, 255] as [number, number, number]);
+    const cols = Math.ceil(W / size);
+    const rows = Math.ceil(H / size);
+    const luma = new Float32Array(cols * rows);
+    const src = new Uint8ClampedArray(data);
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        let sum = 0, n = 0;
+        for (let y = cy * size; y < Math.min((cy + 1) * size, H); y++) {
+          for (let x = cx * size; x < Math.min((cx + 1) * size, W); x++) {
+            const i = (y * W + x) * 4;
+            sum += 0.2126 * src[i] + 0.7152 * src[i + 1] + 0.0722 * src[i + 2];
+            n++;
+          }
+        }
+        const l = n ? sum / (n * 255) : 1;
+        luma[cy * cols + cx] = clamp((l - 0.5) * contrast + 0.5, 0, 1);
+      }
+    }
+    for (let y = 0; y < H; y++) {
+      throwIfCancelled();
+      const cy = Math.floor(y / size);
+      for (let x = 0; x < W; x++) {
+        const cx = Math.floor(x / size);
+        const l = luma[cy * cols + cx];
+        const i = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          let v: number;
+          if (adj.shape === 'line') {
+            // horizontal line thickness by luma, centered in the cell
+            const t = l * size;
+            const dy = y - cy * size - size / 2;
+            v = Math.abs(dy) * 2 <= t ? 1 : 0;
+          } else if (adj.shape === 'dot') {
+            // square dot, side by luma
+            const side = l * size;
+            const dx = x - cx * size - size / 2;
+            const dy = y - cy * size - size / 2;
+            v = Math.abs(dx) * 2 <= side && Math.abs(dy) * 2 <= side ? 1 : 0;
+          } else {
+            // circle: round mark, diameter by luma
+            const r = (l * size) / 2;
+            const dx = x - cx * size - (size - 1) / 2;
+            const dy = y - cy * size - (size - 1) / 2;
+            v = dx * dx + dy * dy <= r * r ? 1 : 0;
+          }
+          data[i + ch] = v ? color[ch] : background[ch];
+        }
+      }
     }
     return;
   }

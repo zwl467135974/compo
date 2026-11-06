@@ -4033,3 +4033,31 @@ the .asl/.atn validations; the aesthetic-acceptance problem), and what
 waits on Photoshop or on us (the capability-gap list, updated for
 denoise-nlm/.atn/zstd landing). Next on the main line: the next batch of
 Phase 1 task cards, each with materials + an acceptance instrument.
+
+
+## 2026-11-06 capability gap A — the blur family + halftone
+
+The reference survey's four missing filters land as adjustment kinds
+(format-first; the MCP surface gets them free, the editor gains dialogs):
+
+- **Field Blur** (`field-blur`): 1..32 pins, the radius map is the
+  inverse-distance-squared weighting over their amounts — one pin blurs
+  uniformly, as the gallery does.
+- **Tilt-Shift** (`tilt-shift`): a fully sharp band across the falloff
+  direction (angle 0 = horizontal band, ±180°); blur ramps linearly from
+  the band's edges out to the falloff distance.
+- **Radial Blur** (`radial-blur`, spin/zoom): the classic — 16 nearest
+  samples averaged (the coarse sampling IS the look); spin keeps the exact
+  center.
+- **Halftone Pattern** (`halftone`, circle/dot/line): the generator —
+  a cell grid, each mark sized by its cell's mean luminance, contrast
+  reshaping around mid, explicit color/background pair.
+
+Implementation: pblur's box core extracted as `variableBlurPlane` (a
+radius-map-driven variable window over prefix sums) shared by progressive/
+field/tilt; radial is its own sampler; halftone is a generator (threshold
+semantics — replaces pixels, alpha untouched). Rust mirrors same
+expressions, same order (the tilt-shift projection direction was fixed on
+both sides the same hour it was written: angle 0 = horizontal band). Parity
+fixtures ×10 all 0 delta; corpus 221/258 unchanged; behavioral tests cover
+the no-op/uniform/sharp-band/center-stays/marks-carry-two-colors contracts.

@@ -3148,3 +3148,26 @@ npm test 绿（为拉取的 zstd-napi 跑过 npm install）、语料
 .asl/.atn 验证；审美验收问题）、以及等 PS 的或要我们造的（能力缺口
 清单，已按 denoise-nlm/.atn/zstd 落地更新）。主线下一步：下一批
 Phase 1 任务卡，每张带材料与验收仪。
+
+
+## 2026-11-06 能力缺口 A — 模糊家族 + 半调
+
+参考调研点名的四个缺失滤镜以调整类型落地（格式先行；MCP 免费获得，
+编辑器加对话框）：
+
+- **Field Blur**（`field-blur`）：1..32 锚点，半径图 = 锚点量的反距离
+  平方加权——单锚点即整图均匀模糊，同模糊画廊。
+- **Tilt-Shift**（`tilt-shift`）：跨梯度方向的一条全清晰带（angle 0 =
+  水平带，±180°）；blur 从带缘向外到过渡距离线性爬升。
+- **Radial Blur**（`radial-blur`，spin/zoom）：经典款——16 个最近邻采样
+  取平均（粗采样就是它的味道）；spin 下圆心保持不动。
+- **Halftone Pattern**（`halftone`，circle/dot/line）：生成器——单元
+  网格，标记按单元平均亮度定大小，contrast 绕中点重塑，显式前景/背景
+  色对。
+
+实现：pblur 的盒核抽成 `variableBlurPlane`（半径图驱动的变量窗口，前缀
+和 gathers）供 progressive/field/tilt 共享；radial 独立采样器；halftone
+是生成器（threshold 语义——替换像素，alpha 不动）。Rust 镜像同式同序
+（tilt-shift 的投影方向写完当小时就在两侧一起修正：angle 0 = 水平带）。
+parity fixture ×10 全 0 delta；语料 221/258 不变；行为测试覆盖
+no-op/均匀/清晰带/圆心不动/标记只含两色的契约。

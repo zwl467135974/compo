@@ -348,6 +348,48 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       }
       break;
     }
+    case 'field-blur': {
+      const pins = a.pins;
+      if (!Array.isArray(pins) || pins.length === 0 || pins.length > 32) {
+        issues.push(`${label}: field-blur.pins must hold 1..32 pins`);
+        break;
+      }
+      pins.forEach((pin: unknown, i: number) => {
+        const p = pin as Record<string, unknown>;
+        if (!isFiniteNumber(p.x) || !isFiniteNumber(p.y)) issues.push(`${label}: field-blur.pins[${i}] needs numeric x/y`);
+        if (!isFiniteNumber(p.blur) || (p.blur as number) < 0 || (p.blur as number) > 250) issues.push(`${label}: field-blur.pins[${i}].blur must be in [0, 250]`);
+      });
+      break;
+    }
+    case 'tilt-shift': {
+      if (!isFiniteNumber(a.blur) || (a.blur as number) < 0 || (a.blur as number) > 250) issues.push(`${label}: tilt-shift.blur must be in [0, 250]`);
+      if (a.angle !== undefined && (!isFiniteNumber(a.angle) || (a.angle as number) < -180 || (a.angle as number) > 180)) issues.push(`${label}: tilt-shift.angle must be in [-180, 180]`);
+      for (const k of ['center', 'band', 'falloff'] as const) {
+        if (a[k] !== undefined && (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 1)) issues.push(`${label}: tilt-shift.${k} must be in [0, 1]`);
+      }
+      break;
+    }
+    case 'radial-blur': {
+      if (a.mode !== 'spin' && a.mode !== 'zoom') issues.push(`${label}: radial-blur.mode must be "spin" or "zoom"`);
+      const max = a.mode === 'zoom' ? 200 : 360;
+      if (!isFiniteNumber(a.amount) || (a.amount as number) < 0 || (a.amount as number) > max) issues.push(`${label}: radial-blur.amount must be in [0, ${max}]`);
+      for (const k of ['centerX', 'centerY'] as const) {
+        if (a[k] !== undefined && !isFiniteNumber(a[k])) issues.push(`${label}: radial-blur.${k} must be a number`);
+      }
+      break;
+    }
+    case 'halftone': {
+      if (!Number.isInteger(a.size) || (a.size as number) < 1 || (a.size as number) > 128) issues.push(`${label}: halftone.size must be an integer in [1, 128]`);
+      if (a.shape !== 'circle' && a.shape !== 'dot' && a.shape !== 'line') issues.push(`${label}: halftone.shape must be circle/dot/line`);
+      if (a.contrast !== undefined && (!isFiniteNumber(a.contrast) || (a.contrast as number) < -100 || (a.contrast as number) > 100)) issues.push(`${label}: halftone.contrast must be in [-100, 100]`);
+      for (const k of ['color', 'background'] as const) {
+        const v = a[k];
+        if (v !== undefined && !(Array.isArray(v) && v.length === 3 && (v as unknown[]).every((x) => isFiniteNumber(x) && (x as number) >= 0 && (x as number) <= 255))) {
+          issues.push(`${label}: halftone.${k} must be [r,g,b] in [0, 255]`);
+        }
+      }
+      break;
+    }
     case 'lens-correction': {
       if (!isFiniteNumber(a.distortion) || (a.distortion as number) < -100 || (a.distortion as number) > 100) {
         issues.push(`${label}: lens-correction.distortion must be in [-100, 100]`);
