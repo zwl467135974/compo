@@ -55,12 +55,16 @@
 | 任务卡的**真实素材库**（真实 RAW / 多层 PSD 交付物） | 教程挖掘 + 素材收集 | 任意 |
 
 **B. 要我们自己造的能力缺口（参考调研清单，已更新）：**
-已落地——.atn 解析、denoise-nlm、取消预算、zstd 打包、解码一次。
-仍开放：**智能对象**（含 Cylinder warp）、**Content-Aware Move/Scale**
-（接缝雕刻）、**模糊族**（Field Blur 钉点 / Tilt-Shift / Radial /
-半调图案）、**专色通道**（PSD/TIFF 附加采样）、**DPX / Cineon / IFF
-格式**、**路径文字 / 区域文字**、深度保持编辑（16-bit/HDR 穿过 8-bit
-编辑）、Volumetric Light、更广的 opt-in GPU 面（CPU 硬底线不变）。
+已落地——.atn 解析、denoise-nlm、取消预算、zstd 打包、解码一次，以及
+（2026-11-06）**模糊族**（Field Blur 钉点 / Tilt-Shift / Radial
+spin+zoom）、**半调图案**、**Content-Aware Scale**（接缝雕刻，
+`contentAwareScale` op，双引擎烘焙逐字节一致）与**体积光**（
+lens-effects 第 6 光学件——godrays 朝画面自身光源行进，自动取源或
+固定锚点）。陈旧行更正：**路径文字 / 区域文字**引擎侧早已存在
+（`TextSpec.path` 折线 + `boxW`/`boxH` 段落框，含布局测试）。
+仍开放：**智能对象**（含 Cylinder warp）、**专色通道**（PSD/TIFF
+附加采样）、**DPX / Cineon / IFF 格式**、深度保持编辑（16-bit/HDR
+穿过 8-bit 编辑）、更广的 opt-in GPU 面（CPU 硬底线不变）。
 
 ## 4. 主线下一步
 

@@ -11,7 +11,7 @@
  * a gaussian is a low-pass, so the proxy is visually the same pass.
  */
 
-export type LensEffectKind = 'anamorphic' | 'starburst' | 'mist' | 'prism' | 'bokeh';
+export type LensEffectKind = 'anamorphic' | 'starburst' | 'mist' | 'prism' | 'bokeh' | 'volumetric';
 export type BokehShape = 'round' | 'hexagon' | 'oval' | 'cats-eye';
 
 /** All parameters always present (Compositor's one-settings-struct model);
@@ -40,6 +40,11 @@ export interface LensEffectAdjustment {
   bokehBrightness: number; // 0..100
   bokehRing: number; // 0..100 — light gathering at the disc's rim
   bokehShape: BokehShape;
+  volumetricAmount: number; // 0..100
+  volumetricDecay: number; // 0..100 — the shafts' per-step falloff (100 carries far)
+  volumetricLength: number; // 1..100 — the shaft reach, % of the longer side
+  volumetricX: number; // -1 = auto (the picture's own brightest source); else 0..1 relative
+  volumetricY: number;
 }
 
 /** In-place lens effect on straight RGBA8. Alpha is never touched — the
@@ -59,6 +64,7 @@ export function applyLensEffect(data: Uint8ClampedArray, W: number, H: number, a
     case 'starburst': out = starburst(img, W, H, side, adj); break;
     case 'mist': out = mist(img, W, H, side, adj); break;
     case 'prism': out = prism(img, W, H, side, adj); break;
+    case 'volumetric': out = volumetric(img, W, H, side, adj); break;
     default: out = bokeh(img, W, H, side, adj); break;
   }
   for (let p = 0, i = 0; p < n; p++, i += 4) {
@@ -363,6 +369,11 @@ function normalized(adj: LensEffectAdjustment): LensEffectAdjustment {
     bokehRadius: clamp(adj.bokehRadius, 0.5, 6, 2),
     bokehBrightness: clamp(adj.bokehBrightness, 0, 100, 50),
     bokehRing: clamp(adj.bokehRing, 0, 100, 100),
+    volumetricAmount: clamp(adj.volumetricAmount, 0, 100, 60),
+    volumetricDecay: clamp(adj.volumetricDecay, 0, 100, 70),
+    volumetricLength: clamp(adj.volumetricLength, 1, 100, 45),
+    volumetricX: Number.isFinite(adj.volumetricX) ? adj.volumetricX : -1,
+    volumetricY: Number.isFinite(adj.volumetricY) ? adj.volumetricY : -1,
   };
 }
 
@@ -642,4 +653,93 @@ function bokeh(img: Float32Array[], W: number, H: number, side: number, a0: Lens
  * two 60° axis projections, ≤1 inside. */
 function hexDist(x: number, y: number): number {
   return Math.max(Math.abs(x), Math.abs(y), Math.abs(x * 0.866 + y * 0.5), Math.abs(x * 0.866 - y * 0.5));
+}
+
+/** Volumetric light: shafts of haze lit where the straight line to the
+ *  picture's own light passes through bright regions — the radial-scatter
+ *  march (the classic godrays) over the image's own light mask, run on a
+ *  downsampled proxy (shafts are smooth gradients) and tinted by the
+ *  source's own color. The source is the brightness-weighted centroid of
+ *  the picture's lights, unless the caller pins one (volumetricX/Y ≥ 0). */
+function volumetric(img: Float32Array[], W: number, H: number, side: number, a0: LensEffectAdjustment): Float32Array[] {
+  const a = normalized(a0);
+  const light = sources(img, W, H, side, a.threshold);
+  // the light's own color and position: brightness-weighted over the blurred
+  // sources (the same probe the pin would otherwise need)
+  const probe = light.map((ch) => {
+    const o = new Float32Array(ch);
+    blur(o, W, H, side * 0.02, side * 0.02);
+    return o;
+  });
+  let sw = 0, sx = 0, sy = 0;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      const wgt = 0.2126 * probe[0][p] + 0.7152 * probe[1][p] + 0.0722 * probe[2][p];
+      if (wgt > 0) {
+        sw += wgt;
+        sx += wgt * x;
+        sy += wgt * y;
+      }
+    }
+  }
+  if (sw <= 0) return img; // no light in the picture — no shafts to make
+  const lx = a.volumetricX >= 0 ? a.volumetricX * W : sx / sw;
+  const ly = a.volumetricY >= 0 ? a.volumetricY * H : sy / sw;
+  // the shafts march over the light mask (luma) and pick up its tint
+  const mask = new Float32Array(W * H);
+  let tr = 0, tg = 0, tb = 0, tw = 0;
+  for (let p = 0; p < mask.length; p++) {
+    mask[p] = 0.2126 * light[0][p] + 0.7152 * light[1][p] + 0.0722 * light[2][p];
+    if (mask[p] > 0.05) {
+      tr += light[0][p];
+      tg += light[1][p];
+      tb += light[2][p];
+      tw++;
+    }
+  }
+  const tint = tw > 0 ? [tr / tw / 0.7, tg / tw / 0.7, tb / tw / 0.7] : [1, 1, 1];
+  // the proxy: shafts are smooth gradients, the march is T bilinear-free
+  // nearest samples — a /k proxy is visually the same pass, as with bokeh
+  const k = Math.max(1, Math.ceil(side / 420));
+  const w2 = Math.max(1, Math.ceil(W / k));
+  const h2 = Math.max(1, Math.ceil(H / k));
+  const mask2 = new Float32Array(w2 * h2);
+  resample(mask, W, H, mask2, w2, h2);
+  const lx2 = lx / k;
+  const ly2 = ly / k;
+  const reach = side * a.volumetricLength / 100 / k;
+  const T = 32;
+  const decay = 1 - 0.55 * (a.volumetricDecay / 100); // 0.45..1 per step
+  let norm = 0;
+  for (let i = 0; i < T; i++) norm += Math.pow(decay, i);
+  const shafts = new Float32Array(w2 * h2);
+  for (let y = 0; y < h2; y++) {
+    for (let x = 0; x < w2; x++) {
+      const dx = lx2 - x;
+      const dy = ly2 - y;
+      const dist = Math.hypot(dx, dy);
+      const ux = dist > 0.5 ? dx / dist : 0;
+      const uy = dist > 0.5 ? dy / dist : 0;
+      let acc = 0;
+      for (let i = 0; i < T; i++) {
+        const step = Math.min(dist, ((i + 1) / T) * reach);
+        const sxp = Math.max(0, Math.min(w2 - 1, Math.round(x + ux * step)));
+        const syp = Math.max(0, Math.min(h2 - 1, Math.round(y + uy * step)));
+        acc += mask2[syp * w2 + sxp] * Math.pow(decay, i);
+        if (step >= dist) break; // reached the light
+      }
+      shafts[y * w2 + x] = (acc / norm) as number;
+    }
+  }
+  const back = new Float32Array(W * H);
+  resample(shafts, w2, h2, back, W, H);
+  softClip(back, 0.7);
+  const amount = a.volumetricAmount / 100;
+  return img.map((ch, c) => {
+    const o = new Float32Array(ch.length);
+    const tc = Math.max(0, Math.min(1.5, tint[c]));
+    for (let p = 0; p < o.length; p++) o[p] = ch[p] + back[p] * amount * tc * 1.5;
+    return o;
+  });
 }

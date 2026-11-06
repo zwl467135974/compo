@@ -69,10 +69,16 @@ line**.
 
 **B. Capability gaps to build (the reference survey's list, updated):**
 already landed — .atn parsing, denoise-nlm, cancel budgets, zstd packs,
-decode-once, and (2026-11-06, commits 2a9daf1+cas) the **blur family**
-(Field Blur pins / Tilt-Shift / Radial spin+zoom), **Halftone Pattern**,
-and **Content-Aware Scale** (seam carving as the `contentAwareScale` op,
-dual-engine byte-identical bakes).
+decode-once, and (2026-11-06, commits 2a9daf1+cas+volumetric) the **blur
+family** (Field Blur pins / Tilt-Shift / Radial spin+zoom), **Halftone
+Pattern**, **Content-Aware Scale** (seam carving as the
+`contentAwareScale` op, dual-engine byte-identical bakes), and
+**Volumetric Light** (lens-effects' sixth optic — godrays toward the
+picture's own light, auto-sourced or pinned). Also stale-row corrections:
+**type on a path / area type** were already in the engine —
+`TextSpec.path` (doc-space polyline, glyphs on tangents) and
+`boxW`/`boxH` paragraph boxes, with layout tests; the ledger row predates
+them.
 Still open: **smart objects** (incl. Cylinder warp), **spot channels** (PSD/TIFF extra samples),
 **DPX / Cineon / IFF** formats, **type on a path / area type**,
 depth-preserving edits (16-bit/HDR through 8-bit edits), Volumetric

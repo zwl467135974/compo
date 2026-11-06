@@ -393,6 +393,11 @@ struct Params {
     bokeh_brightness: f64,
     bokeh_ring: f64,
     bokeh_shape: String,
+    volumetric_amount: f64,
+    volumetric_decay: f64,
+    volumetric_length: f64,
+    volumetric_x: f64,
+    volumetric_y: f64,
 }
 
 fn f_of(adj: &serde_json::Value, k: &str) -> f64 {
@@ -431,6 +436,23 @@ fn normalized(adj: &serde_json::Value) -> Params {
             .and_then(|v| v.as_str())
             .unwrap_or("round")
             .to_string(),
+        volumetric_amount: clampf(f_of(adj, "volumetricAmount"), 0.0, 100.0, 60.0),
+        volumetric_decay: clampf(f_of(adj, "volumetricDecay"), 0.0, 100.0, 70.0),
+        volumetric_length: clampf(f_of(adj, "volumetricLength"), 1.0, 100.0, 45.0),
+        volumetric_x: {
+            let v = adj.get("volumetricX").and_then(|x| x.as_f64());
+            match v {
+                Some(x) if x.is_finite() => x,
+                _ => -1.0,
+            }
+        },
+        volumetric_y: {
+            let v = adj.get("volumetricY").and_then(|x| x.as_f64());
+            match v {
+                Some(x) if x.is_finite() => x,
+                _ => -1.0,
+            }
+        },
     }
 }
 
@@ -450,6 +472,7 @@ pub fn apply_lens_effect(data: &mut [u8], w: usize, h: usize, adj: &serde_json::
         "starburst" => starburst(&img, w, h, side, adj),
         "mist" => mist(&img, w, h, side, adj),
         "prism" => prism(&img, w, h, side, adj),
+        "volumetric" => volumetric(&img, w, h, side, adj),
         _ => bokeh(&img, w, h, side, adj),
     };
     for (i, p) in data.chunks_exact_mut(4).enumerate() {
@@ -690,6 +713,105 @@ fn prism(img: &Planes, w: usize, h: usize, side: f64, adj: &serde_json::Value) -
 }
 
 /// Hexagon "distance" (flat-sided aperture).
+/// Volumetric light (mirror of src/lens-effects.ts volumetric): shafts of
+/// haze lit where the straight line to the picture's own light passes
+/// through bright regions — the radial-scatter march over the image's own
+/// light mask on a downsampled proxy, tinted by the source's own color.
+fn volumetric(img: &Planes, w: usize, h: usize, side: f64, adj: &serde_json::Value) -> Planes {
+    let a = normalized(adj);
+    let light = sources(img, w, h, side, a.threshold);
+    let mut probe = light.clone();
+    for ch in probe.iter_mut() {
+        blur(ch, w, h, side * 0.02, side * 0.02);
+    }
+    let mut sw = 0.0f64;
+    let mut sx = 0.0f64;
+    let mut sy = 0.0f64;
+    for y in 0..h {
+        for x in 0..w {
+            let p = y * w + x;
+            let wgt = 0.2126 * probe[0][p] as f64 + 0.7152 * probe[1][p] as f64 + 0.0722 * probe[2][p] as f64;
+            if wgt > 0.0 {
+                sw += wgt;
+                sx += wgt * x as f64;
+                sy += wgt * y as f64;
+            }
+        }
+    }
+    if sw <= 0.0 {
+        // no light in the picture — no shafts to make
+        return [img[0].clone(), img[1].clone(), img[2].clone()];
+    }
+    let lx = if a.volumetric_x >= 0.0 { a.volumetric_x * w as f64 } else { sx / sw };
+    let ly = if a.volumetric_y >= 0.0 { a.volumetric_y * h as f64 } else { sy / sw };
+    let mut mask = vec![0.0f32; w * h];
+    let mut tr = 0.0f64;
+    let mut tg = 0.0f64;
+    let mut tb = 0.0f64;
+    let mut tw = 0.0f64;
+    for p in 0..mask.len() {
+        mask[p] = 0.2126 * light[0][p] + 0.7152 * light[1][p] + 0.0722 * light[2][p];
+        if mask[p] > 0.05 {
+            tr += light[0][p] as f64;
+            tg += light[1][p] as f64;
+            tb += light[2][p] as f64;
+            tw += 1.0;
+        }
+    }
+    let tint = if tw > 0.0 {
+        [tr / tw / 0.7, tg / tw / 0.7, tb / tw / 0.7]
+    } else {
+        [1.0, 1.0, 1.0]
+    };
+    let k = ((side / 420.0).ceil() as usize).max(1);
+    let w2 = ((w as f64 / k as f64).ceil() as usize).max(1);
+    let h2 = ((h as f64 / k as f64).ceil() as usize).max(1);
+    let mut mask2 = vec![0.0f32; w2 * h2];
+    resample(&mask, w, h, &mut mask2, w2, h2);
+    let lx2 = lx / k as f64;
+    let ly2 = ly / k as f64;
+    let reach = side * a.volumetric_length / 100.0 / k as f64;
+    let t_steps = 32usize;
+    let decay = 1.0 - 0.55 * (a.volumetric_decay / 100.0);
+    let mut norm = 0.0f64;
+    for i in 0..t_steps {
+        norm += decay.powi(i as i32);
+    }
+    let mut shafts = vec![0.0f32; w2 * h2];
+    for y in 0..h2 {
+        for x in 0..w2 {
+            let dx = lx2 - x as f64;
+            let dy = ly2 - y as f64;
+            let dist = crate::js_hypot(dx, dy);
+            let ux = if dist > 0.5 { dx / dist } else { 0.0 };
+            let uy = if dist > 0.5 { dy / dist } else { 0.0 };
+            let mut acc = 0.0f64;
+            for i in 0..t_steps {
+                let step = dist.min(((i + 1) as f64 / t_steps as f64) * reach);
+                let sxp = ((x as f64 + ux * step).round() as i64).clamp(0, w2 as i64 - 1) as usize;
+                let syp = ((y as f64 + uy * step).round() as i64).clamp(0, h2 as i64 - 1) as usize;
+                acc += mask2[syp * w2 + sxp] as f64 * decay.powi(i as i32);
+                if step >= dist {
+                    break;
+                }
+            }
+            shafts[y * w2 + x] = (acc / norm) as f32;
+        }
+    }
+    let mut back = vec![0.0f32; w * h];
+    resample(&shafts, w2, h2, &mut back, w, h);
+    soft_clip(&mut back, 0.7);
+    let amount = a.volumetric_amount / 100.0;
+    let mut o: Planes = [vec![0.0f32; w * h], vec![0.0f32; w * h], vec![0.0f32; w * h]];
+    for c in 0..3 {
+        let tc = tint[c].clamp(0.0, 1.5);
+        for p in 0..o[c].len() {
+            o[c][p] = (img[c][p] as f64 + back[p] as f64 * amount * tc * 1.5) as f32;
+        }
+    }
+    o
+}
+
 fn hex_dist(x: f64, y: f64) -> f64 {
     x.abs().max(y.abs().max((x * 0.866 + y * 0.5).abs()).max((x * 0.866 - y * 0.5).abs()))
 }

@@ -3308,6 +3308,7 @@ await test('lens effects: anamorphic streak — blue coat, off-row clean, amount
     mistStrength: 50, mistSize: 30,
     prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
     bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+    volumetricAmount: 60, volumetricDecay: 70, volumetricLength: 45, volumetricX: -1, volumetricY: -1,
   });
   const lamp = (): Uint8ClampedArray => mk((x, y) => (Math.hypot(x - 24, y - 24) < 2 ? [255, 250, 235] : [24, 24, 30]));
   const px = (d: Uint8ClampedArray, x: number, y: number) => {
@@ -3455,6 +3456,42 @@ await test('lens effects: loader validates the settings struct', async () => {
     }
     assert.ok(issues.join('\n').includes(needle), `expected "${needle}", got: ${issues.join(' | ')}`);
   }
+});
+
+await test('lens effects: volumetric shafts brighten toward the far side, no light = no-op', () => {
+  type LensEffectAdjustment = import('../src/lens-effects.js').LensEffectAdjustment;
+  const base = (): LensEffectAdjustment => ({
+    type: 'lens-effects', effect: 'volumetric',
+    threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80,
+    starAmount: 50, starLength: 12, starPoints: 6, starAngle: 0,
+    mistStrength: 50, mistSize: 30,
+    prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+    volumetricAmount: 80, volumetricDecay: 60, volumetricLength: 90, volumetricX: -1, volumetricY: -1,
+  });
+  const W = 96, H = 48;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const lit = x >= 10 && x <= 14 && y >= 20 && y <= 28;
+    d[i] = lit ? 250 : 12;
+    d[i + 1] = lit ? 245 : 12;
+    d[i + 2] = lit ? 230 : 14;
+    d[i + 3] = 255;
+  }
+  applyAdjustment(d, base(), 1, W, H);
+  const lumaAt = (x: number): number => {
+    let sum = 0;
+    for (let y = 8; y < 40; y++) sum += 0.2126 * d[(y * W + x) * 4] + 0.7152 * d[(y * W + x) * 4 + 1] + 0.0722 * d[(y * W + x) * 4 + 2];
+    return sum / 32;
+  };
+  const near = lumaAt(20), mid = lumaAt(50), far = lumaAt(88);
+  assert.ok(mid > near * 0.35, `shafts carry past the lamp (mid ${mid.toFixed(1)} vs near ${near.toFixed(1)})`);
+  assert.ok(far > near * 0.15, `shafts reach far (far ${far.toFixed(1)} vs near ${near.toFixed(1)})`);
+  const dark = new Uint8ClampedArray(W * H * 4).fill(4);
+  const clone = new Uint8ClampedArray(dark);
+  applyAdjustment(dark, base(), 1, W, H);
+  assert.deepStrictEqual([...dark], [...clone], 'no light in the picture = no-op');
 });
 
 await test('lens effects: dispatches through applyAdjustment (adjustment-layer path)', async () => {

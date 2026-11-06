@@ -140,6 +140,7 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `defringe` | `purpleAmount`、`purpleHueLow`、`purpleHueHigh`、`greenAmount`、`greenHueLow`、`greenHueHigh` | 数量 0..100，色相范围 0..360°（下限 > 上限表示穿过红色回绕）；范围内像素按 数量×饱和度 向其亮度收拢 |
 | `lens-vignette` | `amount`、`midpoint` | −100..100 / 0..100；校正型——±100 为角部 ±1.98 档曝光（distance^4.3 衰减；中点 < 50 更向内延伸） |
 | `calibration` | `shadowTint`、`redHue`、`redSaturation`、`greenHue`、`greenSaturation`、`blueHue`、`blueSaturation` | 各 −100..100；阴影（l < 0.35）在色相环上偏移 ±21.6°，三原色各自旋转 ±15°、缩放饱和度 ±45% |
+| `lens-effects` | `effect`（anamorphic/starburst/mist/prism/bokeh/volumetric）+ 单一设置结构体：`threshold` 50..100、`flareAmount`/`flareLength`/`flareBlue`、`starAmount`/`starLength`/`starPoints`/`starAngle`、`mistStrength`/`mistSize`、`prismAmount`/`prismCopies`/`prismOffset`/`prismAngle`/`prismBothWays`/`prismBlur`/`prismFringe`、`bokehRadius`/`bokehBrightness`/`bokehRing`/`bokehShape`（round/hexagon/oval/cats-eye）、`volumetricAmount`/`volumetricDecay`/`volumetricLength`/`volumetricX`/`volumetricY` | 六种光学件在线性光里、从画面自身的光出发（Compositor LensOptics 的 CPU 移植）：带镀膜蓝移的变形宽银幕耀斑、光圈衍射星芒、黑柔扩散、带色散边缘的棱镜重影、成形焦外光斑，以及体积光——godrays 朝光源行进（默认取画面自身最亮源按亮度加权重心，或 `volumetricX/Y` 0..1 固定，−1 = 自动），32 个采样带逐步衰减，跑在下采样代理上，按光源本色着色。全部字段增量可选；缺省走内核默认 |
 
 模糊、动感模糊、镜头校正与去色差会移动覆盖；它们需要缓冲区尺寸
 （模糊：确定性三趟盒式；镜头：绕中心的后向映射双线性；去色差：

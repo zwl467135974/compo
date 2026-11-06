@@ -322,7 +322,7 @@ try {
     g.addColorStop(0, '#000'); g.addColorStop(1, '#fff');
     mx.fillStyle = g; mx.fillRect(0, 0, 200, 150);
     writeFileSync(join(f8, 'images', 'mask.png'), mk.toBuffer('image/png'));
-const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15, mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30, bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round' };
+const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 80, starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15, mistStrength: 50, mistSize: 30, prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30, bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round', volumetricAmount: 60, volumetricDecay: 70, volumetricLength: 45, volumetricX: -1, volumetricY: -1, };
     const ADJ = [
       ['exposure', { exposure: 1.4 }],
       ['exposure+off+gam', { exposure: 0.8, offset: -0.02, gamma: 1.3 }],
@@ -391,6 +391,8 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
       ['lens mist', { ...LENS_BASE, type: 'lens-effects', effect: 'mist', mistStrength: 60, mistSize: 40 }],
       ['lens prism', { ...LENS_BASE, type: 'lens-effects', effect: 'prism', prismAmount: 70, prismCopies: 3, prismOffset: 5, prismAngle: 160, prismBlur: 10, prismFringe: 25, prismBothWays: true }],
       ['lens bokeh', { ...LENS_BASE, type: 'lens-effects', effect: 'bokeh', bokehRadius: 2.5, bokehBrightness: 60, bokehRing: 70, bokehShape: 'hexagon' }],
+      ['lens volumetric', { ...LENS_BASE, type: 'lens-effects', effect: 'volumetric', volumetricAmount: 70, volumetricDecay: 80, volumetricLength: 50 }],
+      ['lens volumetric pinned', { ...LENS_BASE, type: 'lens-effects', effect: 'volumetric', volumetricAmount: 50, volumetricDecay: 60, volumetricLength: 35, volumetricX: 0.25, volumetricY: 0.3 }],
     ];
     const TYPE_OF = {
       'exposure+off+gam': 'exposure', 'curves channels': 'curves', 'hue-sat': 'hue-saturation',
@@ -411,7 +413,7 @@ const LENS_BASE = { threshold: 90, flareAmount: 50, flareLength: 60, flareBlue: 
       'lens-vignette': 'lens-vignette', 'calibration': 'calibration',
       'denoise-nlm max': 'denoise-nlm', 'denoise-nlm details': 'denoise-nlm',
       'lens anamorphic': 'lens-effects', 'lens starburst': 'lens-effects',
-      'lens mist': 'lens-effects', 'lens prism': 'lens-effects', 'lens bokeh': 'lens-effects',
+      'lens mist': 'lens-effects', 'lens prism': 'lens-effects', 'lens bokeh': 'lens-effects', 'lens volumetric': 'lens-effects', 'lens volumetric pinned': 'lens-effects',
     };
     const render = (name, adjustment, extra) => {
       if (!adjustment.type) adjustment.type = TYPE_OF[name] || name;

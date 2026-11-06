@@ -292,7 +292,7 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       break;
     }
     case 'lens-effects': {
-      const EFFECTS = ['anamorphic', 'starburst', 'mist', 'prism', 'bokeh'];
+      const EFFECTS = ['anamorphic', 'starburst', 'mist', 'prism', 'bokeh', 'volumetric'];
       const SHAPES = ['round', 'hexagon', 'oval', 'cats-eye'];
       if (!EFFECTS.includes(a.effect as string)) issues.push(`${label}: lens-effects.effect must be one of ${EFFECTS.join('/')}`);
       const range = (k: string, lo: number, hi: number): void => {
@@ -319,6 +319,14 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       range('bokehBrightness', 0, 100);
       range('bokehRing', 0, 100);
       if (!SHAPES.includes(a.bokehShape as string)) issues.push(`${label}: lens-effects.bokehShape must be one of ${SHAPES.join('/')}`);
+      // additive-optional: absent fields ride the kernel's normalized() defaults
+      if (a.volumetricAmount !== undefined) range('volumetricAmount', 0, 100);
+      if (a.volumetricDecay !== undefined) range('volumetricDecay', 0, 100);
+      if (a.volumetricLength !== undefined) range('volumetricLength', 1, 100);
+      for (const k of ['volumetricX', 'volumetricY'] as const) {
+        const v = a[k];
+        if (v !== undefined && (!isFiniteNumber(v) || (v as number) < -1 || (v as number) > 1)) issues.push(`${label}: lens-effects.${k} must be -1 (auto) or in [0, 1]`);
+      }
       break;
     }
     case 'sharpen': {

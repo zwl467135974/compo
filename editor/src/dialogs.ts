@@ -99,7 +99,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
     starAmount: 50, starLength: 12, starPoints: 6, starAngle: 15,
     mistStrength: 50, mistSize: 30,
     prismAmount: 80, prismCopies: 5, prismOffset: 6, prismAngle: 180, prismBothWays: false, prismBlur: 0, prismFringe: 30,
-    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round',
+    bokehRadius: 2, bokehBrightness: 50, bokehRing: 100, bokehShape: 'round', volumetricAmount: 60, volumetricDecay: 70, volumetricLength: 45, volumetricX: -1, volumetricY: -1,
   }) },
   { kind: 'sharpen', label: '锐化', defaults: () => ({ type: 'sharpen', amount: 40, radius: 2 }) },
   { kind: 'denoise', label: '降噪（中值）', defaults: () => ({ type: 'denoise', strength: 50 }) },
@@ -284,7 +284,7 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       // Compositor's one-dialog model: pick the optic, its own sliders appear
       const EFFECTS: Array<[typeof adj.effect, string]> = [
         ['anamorphic', '变形宽银幕耀斑'], ['starburst', '星芒'], ['mist', '薄雾（黑柔）'],
-        ['prism', '棱镜'], ['bokeh', '焦外光斑'],
+        ['prism', '棱镜'], ['bokeh', '焦外光斑'], ['volumetric', '体积光'],
       ];
       const sel = document.createElement('select');
       sel.className = 'dlg-row';
@@ -346,6 +346,16 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
         body.append(bw);
         slider(body, '柔化', 0, 100, adj.prismBlur, 1, (v) => { adj.prismBlur = v; doc.recompose(); });
         slider(body, '色散边缘', 0, 100, adj.prismFringe, 1, (v) => { adj.prismFringe = v; doc.recompose(); });
+      } else if (adj.effect === 'volumetric') {
+        slider(body, '强度', 0, 100, adj.volumetricAmount, 1, (v) => { adj.volumetricAmount = v; doc.recompose(); });
+        slider(body, '衰减', 0, 100, adj.volumetricDecay, 1, (v) => { adj.volumetricDecay = v; doc.recompose(); });
+        slider(body, '延伸（% 长边）', 1, 100, adj.volumetricLength, 1, (v) => { adj.volumetricLength = v; doc.recompose(); });
+        const hint = document.createElement('p');
+        hint.className = 'hint';
+        hint.textContent = '光源默认取画面自身最亮处的重心；X/Y 各 -1 = 自动，0..1 为相对画布的固定位置（agent/JSON 也可设）。';
+        body.append(hint);
+        slider(body, '光源 X（-1 自动）', -1, 1, adj.volumetricX, 0.01, (v) => { adj.volumetricX = v; doc.recompose(); });
+        slider(body, '光源 Y（-1 自动）', -1, 1, adj.volumetricY, 0.01, (v) => { adj.volumetricY = v; doc.recompose(); });
       } else {
         slider(body, '光斑半径（% 长边）', 0.5, 6, adj.bokehRadius, 0.1, (v) => { adj.bokehRadius = v; doc.recompose(); });
         slider(body, '光斑亮度', 0, 100, adj.bokehBrightness, 1, (v) => { adj.bokehBrightness = v; doc.recompose(); });
