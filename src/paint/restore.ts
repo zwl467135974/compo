@@ -24,6 +24,19 @@ export interface RestoreStroke {
   alphaScale: number;
   /** selection mask in the same frame as the tile coords, or null */
   selLocal: Uint8Array | null;
+  /** art-history gate (PS's art history brush): paint only where the
+   *  CURRENT pixel differs from the source by more than this Chebyshev
+   *  distance 0..1 — full above it, none below ¾ of it; absent/0 paints
+   *  anywhere (the plain history brush) */
+  tolerance?: number;
+}
+
+/** The art-history gate: full paint where the Chebyshev difference exceeds
+ *  the tolerance, none below ¾ of it (tolerance 0 paints anywhere). */
+export function diffGate(d: number, tol: number): number {
+  if (tol <= 0) return 1;
+  const w = (d - tol * 0.75) / (tol * 0.25);
+  return w <= 0 ? 0 : w >= 1 ? 1 : w;
 }
 
 /** One dab at layer-local (cx, cy): blends the source pixel under each
@@ -50,11 +63,20 @@ export function restoreStamp(store: RasterStore, st: RestoreStroke, cx: number, 
         if (d >= r) continue;
         let a = d <= core ? 1 : 1 - (d - core) / Math.max(r - core, 0.5);
         a *= st.alphaScale;
-        if (a <= 0.004) continue;
-        if (st.selLocal && st.selLocal[y * W + x] < 8) continue;
         const si = (y * st.srcW + x) * 4;
         if (si + 3 >= st.src.length) continue;
         const di = (py * TILE + px) * 4;
+        if (st.tolerance !== undefined) {
+          // art-history gating: compare the CURRENT pixel against the source
+          const dg = Math.max(
+            Math.abs(dest[di] / 255 - st.src[si] / 255),
+            Math.abs(dest[di + 1] / 255 - st.src[si + 1] / 255),
+            Math.abs(dest[di + 2] / 255 - st.src[si + 2] / 255),
+          );
+          a *= diffGate(dg, st.tolerance);
+        }
+        if (a <= 0.004) continue;
+        if (st.selLocal && st.selLocal[y * W + x] < 8) continue;
         if (st.mode === 'normal') {
           // source-over through the coverage — the clone stamp's blend
           const ba = dest[di + 3] / 255;

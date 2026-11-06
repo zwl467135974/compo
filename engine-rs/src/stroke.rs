@@ -353,9 +353,12 @@ pub fn replace_stamp(buf: &mut Buf, pre: &Buf, w: usize, h: usize, cx: f64, cy: 
 }
 
 /// Aligned source stamp (history brush): source-over or colour-only blends
-/// from a full-canvas source raster.
+/// from a full-canvas source raster. `tolerance` arms the art-history gate
+/// (restore.ts diffGate): paint only where the CURRENT pixel differs from
+/// the source by more than the tolerance, soft over its last quarter.
 pub fn restore_stamp(buf: &mut Buf, src: &Buf, w: usize, h: usize, cx: f64, cy: f64,
-                     tip: &Tip, opacity: f64, hardness: f64, mode: &str, sel: Option<&[u8]>) {
+                     tip: &Tip, opacity: f64, hardness: f64, mode: &str, sel: Option<&[u8]>,
+                     tolerance: Option<f64>) {
     let r = tip.diameter / 2.0;
     let core = hardness.clamp(0.0, 1.0) * r;
     let alpha_scale = opacity.clamp(0.0, 1.0);
@@ -369,11 +372,18 @@ pub fn restore_stamp(buf: &mut Buf, src: &Buf, w: usize, h: usize, cx: f64, cy: 
             if d >= r { continue; }
             let mut a = if d <= core { 1.0 } else { 1.0 - (d - core) / (r - core).max(0.5) };
             a *= alpha_scale;
-            if a <= 0.004 { continue; }
-            if let Some(s) = sel { if s[(y as usize) * w + x as usize] < 8 { continue; } }
             let si = ((y as usize) * w + x as usize) * 4;
             if si + 3 >= src.len() { continue; }
             let di = ((y as usize) * w + x as usize) * 4;
+            if let Some(tol) = tolerance {
+                // art-history gating: compare the CURRENT pixel against the source
+                let dg = (buf[di] as f64 / 255.0 - src[si] as f64 / 255.0).abs()
+                    .max((buf[di + 1] as f64 / 255.0 - src[si + 1] as f64 / 255.0).abs())
+                    .max((buf[di + 2] as f64 / 255.0 - src[si + 2] as f64 / 255.0).abs());
+                a *= diff_gate(dg, tol);
+            }
+            if a <= 0.004 { continue; }
+            if let Some(s) = sel { if s[(y as usize) * w + x as usize] < 8 { continue; } }
             if mode == "normal" {
                 // restore.ts: f64 source-over, Uint8ClampedArray stores
                 let ba = buf[di + 3] as f64 / 255.0;
@@ -392,6 +402,130 @@ pub fn restore_stamp(buf: &mut Buf, src: &Buf, w: usize, h: usize, cx: f64, cy: 
                     buf[di + c] = ties_even_u8_f64((cb[c] + (o[c] - cb[c]) * a) * 255.0);
                 }
             }
+        }
+    }
+}
+
+/// The art-history gate — restore.ts diffGate, verbatim.
+fn diff_gate(d: f64, tol: f64) -> f64 {
+    if tol <= 0.0 { return 1.0; }
+    let w = (d - tol * 0.75) / (tol * 0.25);
+    if w <= 0.0 { 0.0 } else if w >= 1.0 { 1.0 } else { w }
+}
+
+/// JS Math.round — half toward +∞ (f64::round is half away from zero; they
+/// differ on negative halves, and the pattern stamp rounds doc coordinates
+/// that a negative layer transform can push below zero).
+pub(crate) fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// Background eraser dab — the colour-replacement matching machinery
+/// (erase.ts) with the eraser's write: alpha and RGB scale together.
+#[allow(clippy::too_many_arguments)]
+pub fn erase_stamp(buf: &mut Buf, pre: &Buf, w: usize, h: usize, cx: f64, cy: f64,
+                   tip: &Tip, opacity: f64, hardness: f64, sampling: &str,
+                   limits: &str, tolerance: f64, color: [u8; 3], background: [u8; 3],
+                   protect: bool, once: &mut Option<[f64; 3]>, sel: Option<&[u8]>) {
+    let r = tip.diameter / 2.0;
+    let core = hardness.clamp(0.0, 1.0) * r;
+    let sampled: [f64; 3] = if sampling == "background" {
+        [background[0] as f64 / 255.0, background[1] as f64 / 255.0, background[2] as f64 / 255.0]
+    } else {
+        let px = (cx.floor() as usize).min(w - 1);
+        let py = (cy.floor() as usize).min(h - 1);
+        let i = (py * w + px) * 4;
+        if sampling == "once" {
+            if let Some(o) = once { *o } else {
+                let s = [pre[i] as f64 / 255.0, pre[i + 1] as f64 / 255.0, pre[i + 2] as f64 / 255.0];
+                *once = Some(s); s
+            }
+        } else {
+            [pre[i] as f64 / 255.0, pre[i + 1] as f64 / 255.0, pre[i + 2] as f64 / 255.0]
+        }
+    };
+    let tol = tolerance.clamp(0.0, 1.0);
+    let match_w = |d: f64| -> f64 {
+        if d > tol { 0.0 }
+        else if tol > 0.0 { ((tol - d) / (tol * 0.25)).clamp(0.0, 1.0) as f32 as f64 }
+        else { 1.0 }
+    };
+    let x0 = (cx - r).floor().max(0.0) as i64;
+    let x1 = (cx + r).ceil().min(w as f64) as i64;
+    let y0 = (cy - r).floor().max(0.0) as i64;
+    let y1 = (cy + r).ceil().min(h as f64) as i64;
+    if x1 <= x0 || y1 <= y0 { return; }
+    let bw = (x1 - x0) as usize;
+    let bh = (y1 - y0) as usize;
+    let mut weight = vec![0.0f32; bw * bh];
+    let fg = [color[0] as f64 / 255.0, color[1] as f64 / 255.0, color[2] as f64 / 255.0];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            if d >= r { continue; }
+            let i = ((y as usize) * w + x as usize) * 4;
+            if pre[i + 3] <= 0 { continue; }
+            let dch = (pre[i] as f64 / 255.0 - sampled[0]).abs()
+                .max((pre[i + 1] as f64 / 255.0 - sampled[1]).abs())
+                .max((pre[i + 2] as f64 / 255.0 - sampled[2]).abs());
+            let mut mw = match_w(dch) as f32;
+            if mw > 0.0 && protect {
+                let df = (pre[i] as f64 / 255.0 - fg[0]).abs()
+                    .max((pre[i + 1] as f64 / 255.0 - fg[1]).abs())
+                    .max((pre[i + 2] as f64 / 255.0 - fg[2]).abs());
+                if df <= tol { mw = 0.0; }
+            }
+            weight[((y - y0) as usize) * bw + (x - x0) as usize] = mw;
+        }
+    }
+    if limits != "discontiguous" {
+        let mut keep = vec![0u8; bw * bh];
+        let sx = ((cx.floor() as i64 - x0) as usize).min(bw - 1);
+        let sy = ((cy.floor() as i64 - y0) as usize).min(bh - 1);
+        let si = sy * bw + sx;
+        if weight[si] > 0.0 {
+            let mut stack = vec![si];
+            keep[si] = 1;
+            while let Some(i) = stack.pop() {
+                let x = i % bw;
+                let y = i / bw;
+                let mut visit = |j: usize, keep: &mut Vec<u8>, stack: &mut Vec<usize>| {
+                    if keep[j] == 0 && weight[j] > 0.0 { keep[j] = 1; stack.push(j); }
+                };
+                if x > 0 { visit(i - 1, &mut keep, &mut stack); }
+                if x + 1 < bw { visit(i + 1, &mut keep, &mut stack); }
+                if y > 0 { visit(i - bw, &mut keep, &mut stack); }
+                if y + 1 < bh { visit(i + bw, &mut keep, &mut stack); }
+            }
+        }
+        for i in 0..weight.len() { if keep[i] == 0 { weight[i] = 0.0; } }
+    }
+    let alpha_scale = opacity.clamp(0.0, 1.0);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = js_hypot(x as f64 + 0.5 - cx, y as f64 + 0.5 - cy);
+            if d >= r { continue; }
+            let mut a = if d <= core { 1.0 } else { 1.0 - (d - core) / (r - core).max(0.5) };
+            a *= alpha_scale;
+            let wgt = weight[((y - y0) as usize) * bw + (x - x0) as usize];
+            let k = a * wgt as f64;
+            if k <= 0.004 { continue; }
+            if let Some(s) = sel { if s[(y as usize) * w + x as usize] < 8 { continue; } }
+            let di = ((y as usize) * w + x as usize) * 4;
+            // the eraser's write: alpha and RGB scale together (stroke.ts render)
+            if k >= 0.9995 {
+                buf[di] = 0; buf[di + 1] = 0; buf[di + 2] = 0; buf[di + 3] = 0;
+                continue;
+            }
+            let ba = buf[di + 3] as f64 / 255.0;
+            let na = ba * (1.0 - k);
+            if ba > 0.0 {
+                let kk = na / ba;
+                for c in 0..3 { buf[di + c] = ties_even_u8_f64(buf[di + c] as f64 * kk); }
+            } else {
+                buf[di] = 0; buf[di + 1] = 0; buf[di + 2] = 0;
+            }
+            buf[di + 3] = ties_even_u8_f64(na * 255.0);
         }
     }
 }

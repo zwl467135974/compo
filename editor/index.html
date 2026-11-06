@@ -82,7 +82,7 @@
         </select></label>
       </span>
       <span id="opt-replace" class="opt-group" hidden>
-        <label>模式 <select id="opt-replace-mode" title="混合模式（颜色 = 换色相和饱和度、保留明暗）">
+        <label id="opt-replace-mode-row" title="混合模式（颜色 = 换色相和饱和度、保留明暗）">模式 <select id="opt-replace-mode">
           <option value="color">颜色</option>
           <option value="hue">色相</option>
           <option value="saturation">饱和度</option>
@@ -96,9 +96,10 @@
         <label>限制 <select id="opt-replace-limits" title="替换范围">
           <option value="contiguous">邻近</option>
           <option value="discontiguous">不连续</option>
-          <option value="find-edges">查找边缘</option>
+          <option value="find-edges" id="opt-replace-finde">查找边缘</option>
         </select></label>
         <label>容差 <input id="opt-replace-tol" type="range" min="0" max="100" value="30"><span id="opt-replace-tol-v">30%</span></label>
+        <label id="opt-bg-erase-protect-row" hidden title="勾选后，前景色板附近（容差内）的像素不被擦除"><input id="opt-bg-erase-protect" type="checkbox"> 保护前景色</label>
       </span>
       <span id="opt-paths" class="opt-group" hidden>
         <span class="selmode-buttons">
@@ -115,6 +116,7 @@
           <option value="color">颜色</option>
           <option value="luminosity">明度</option>
         </select></label>
+        <label>容差 <input id="opt-history-tol" type="range" min="0" max="100" value="0" title="艺术历史：只在当前像素与源相差超过容差的区域落笔（0 = 普通历史记录画笔）"><span id="opt-history-tol-v">0</span></label>
         <span class="opt-note" id="opt-history-src">源：打开时</span>
       </span>
       <span id="opt-shape" class="opt-group" hidden>
@@ -190,6 +192,7 @@
         <button data-tool="crop" class="tool" title="裁剪 (C · 拖出区域，Enter 应用 / Esc 取消)">⌗</button>
         <button data-tool="brush" class="tool" title="画笔 (B)">✎</button>
         <button data-tool="eraser" class="tool" title="橡皮 (E)">⌫</button>
+        <button data-tool="background-eraser" class="tool" title="背景橡皮擦 (Shift+E · 边缘感知：擦掉取样色、保住前景边缘)">⌫✦</button>
         <button data-tool="blur" class="tool" title="模糊画笔 (Shift+B)">◍</button>
         <button data-tool="smudge" class="tool" title="涂抹">⋉</button>
         <button data-tool="dodge" class="tool" title="减淡 (O · 再按换加深/海绵)">☀</button>

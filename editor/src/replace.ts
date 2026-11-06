@@ -1,18 +1,23 @@
 /**
- * Color Replacement tool (Shift+B family) — the shared kernel's interactive
- * front (src/paint/replace.ts): strokes recolour pixels matching the sample
- * through Hue/Saturation/Color/Luminosity against the foreground colour.
- * Works layer-local like the convolution brushes; matching samples the
- * PRE-STROKE snapshot so earlier dabs of the same stroke still match.
+ * Color Replacement tool (Shift+B family) and Background Eraser (Shift+E) —
+ * the shared kernels' interactive fronts (src/paint/replace.ts,
+ * src/paint/erase.ts): strokes recolour pixels matching the sample through
+ * Hue/Saturation/Color/Luminosity against the foreground colour, or — as the
+ * background eraser — erase them through the tolerance falloff (the edge
+ * preservation). Works layer-local like the convolution brushes; matching
+ * samples the PRE-STROKE snapshot so earlier dabs of the same stroke still
+ * match.
  */
 import { tileCoordsFor, tileKey, TILE } from '../../src/paint/tiles.js';
 import { replaceStamp, type ReplaceSettings, type ReplaceStroke } from '../../src/paint/replace.js';
+import { eraseStamp, type EraseSettings, type EraseStroke } from '../../src/paint/erase.js';
 import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 
 interface ActiveStroke {
   layerId: string;
-  st: ReplaceStroke;
+  st: ReplaceStroke | EraseStroke;
+  erase: boolean;
   display: Map<string, Uint8ClampedArray>;
   before: Map<string, Uint8ClampedArray>;
   touched: Set<string>;
@@ -28,6 +33,17 @@ export class ReplaceTool {
     tolerance: 0.3,
     antiAlias: true,
   };
+  /** the background eraser keeps its own options (PS's per-tool defaults:
+   *  tolerance 50, no find-edges, Protect Foreground Color off) */
+  eraseSettings: Omit<EraseSettings, 'color' | 'background'> = {
+    sampling: 'continuous',
+    limits: 'contiguous',
+    tolerance: 0.5,
+    antiAlias: true,
+    protectForeground: false,
+  };
+  /** 'replace' = 颜色替换, 'erase' = 背景橡皮擦 (set by the active tool) */
+  mode: 'replace' | 'erase' = 'replace';
   private active: ActiveStroke | null = null;
 
   constructor(
@@ -61,9 +77,24 @@ export class ReplaceTool {
         }
       }
     }
+    const erase = this.mode === 'erase';
     this.active = {
       layerId,
-      st: {
+      erase,
+      st: erase ? {
+        settings: {
+          ...this.eraseSettings,
+          color: this.state.fg,
+          background: this.state.bg,
+        },
+        pre,
+        preW: W,
+        once: null,
+        radius: (this.state.size / 2) * local.scale,
+        hardness: this.state.hardness,
+        alphaScale: 1,
+        selLocal,
+      } : {
         settings: {
           ...this.settings,
           color: this.state.fg,
@@ -108,6 +139,7 @@ export class ReplaceTool {
   pointerUp(): void {
     if (!this.active) return;
     const { layerId, before, display, touched } = this.active;
+    const wasErase = this.active.erase;
     const store = this.doc.getRaster(layerId);
     if (store) {
       const after = new Map<string, Uint8ClampedArray>();
@@ -117,7 +149,7 @@ export class ReplaceTool {
         after.set(key, tile);
       }
       if (touched.size) {
-        this.doc.pushPaintHistory(layerId, '颜色替换', before, after, [...touched]);
+        this.doc.pushPaintHistory(layerId, wasErase ? '背景橡皮擦' : '颜色替换', before, after, [...touched]);
       }
     }
     this.active = null;
@@ -140,7 +172,11 @@ export class ReplaceTool {
       const key = tileKey(tx, ty);
       if (!a.before.has(key)) a.before.set(key, store.peek(tx, ty)?.slice() ?? new Uint8ClampedArray(TILE * TILE * 4));
     }
-    replaceStamp(store, a.st, lx, ly);
+    if (a.erase) {
+      eraseStamp(store, a.st as EraseStroke, lx, ly);
+    } else {
+      replaceStamp(store, a.st as ReplaceStroke, lx, ly);
+    }
     for (const [tx, ty] of tileCoordsFor(lx - a.st.radius, ly - a.st.radius, lx + a.st.radius, ly + a.st.radius)) {
       if (tx < 0 || ty < 0 || tx * TILE >= store.width || ty * TILE >= store.height) continue;
       const key = tileKey(tx, ty);

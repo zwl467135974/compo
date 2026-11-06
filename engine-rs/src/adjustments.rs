@@ -25,10 +25,11 @@ fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
-/// JS Math.round: half away from zero.
+/// JS Math.round — half toward +∞ (Rust's round() is half away from zero;
+/// they differ on negative halves, e.g. Math.round(-2.5) = -2).
 #[inline]
 fn js_round(v: f64) -> f64 {
-    v.round()
+    (v + 0.5).floor()
 }
 
 // ── Photoshop's gradient interpolation (sampleGradient) ────────────────────

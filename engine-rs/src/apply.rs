@@ -454,23 +454,98 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     });
                 }
                 "stamp" => {
-                    let image_rel = op.get("image").and_then(|v| v.as_str())
-                        .unwrap_or_else(|| fail("strokePath stamp: needs image")).to_string();
-                    let sbytes = fs::read(root.join(&image_rel)).unwrap_or_else(|e| fail(&format!("{image_rel}: {e}")));
-                    let mut simg = crate::decode_png(&sbytes, &image_rel);
+                    let has_image = op.get("image").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
+                    let pattern_rel = op.get("pattern").and_then(|v| v.as_str());
+                    if has_image && pattern_rel.is_some() {
+                        fail("strokePath stamp: takes `image` (1:1 aligned source) or `pattern` (repeating tile), not both");
+                    }
+                    if !has_image && pattern_rel.is_none() {
+                        fail("strokePath stamp: needs image (1:1 aligned source) or pattern (repeating tile) — stage one with importImage");
+                    }
+                    let src_rel = if has_image {
+                        op.get("image").and_then(|v| v.as_str()).unwrap().to_string()
+                    } else {
+                        pattern_rel.unwrap().to_string()
+                    };
+                    let sbytes = fs::read(root.join(&src_rel)).unwrap_or_else(|e| fail(&format!("{src_rel}: {e}")));
+                    let mut simg = crate::decode_png(&sbytes, &src_rel);
                     crate::canvas_boundary(&mut simg.px, crate::SKIA_READ); // TS: getImageData
                     let mut src = vec![0u8; nw * nh * 4];
-                    let cw2 = nw.min(simg.w as usize);
-                    let ch2 = nh.min(simg.h as usize);
-                    for y in 0..ch2 {
-                        src[y * nw * 4..y * nw * 4 + cw2 * 4]
-                            .copy_from_slice(&simg.px[y * simg.w as usize * 4..y * simg.w as usize * 4 + cw2 * 4]);
+                    if let Some(_prel) = pattern_rel {
+                        // the pattern stamp: the tile repeats in DOC space —
+                        // the layer transform maps local px to doc (flips
+                        // included; rotation/aniso rejected above). Aligned
+                        // anchors at the doc origin, unaligned at the stroke's
+                        // first point; nearest doc px samples the tile.
+                        let (tw, th) = (simg.w as usize, simg.h as usize);
+                        let aligned = op.get("aligned").and_then(|v| v.as_bool()).unwrap_or(true);
+                        let to_doc_x = |lx: f64| -> f64 {
+                            (if flip_x { nw as f64 - (lx + 0.5) } else { lx + 0.5 }) * sx + gt("x").unwrap_or(0.0)
+                        };
+                        let to_doc_y = |ly: f64| -> f64 {
+                            (if flip_y { nh as f64 - (ly + 0.5) } else { ly + 0.5 }) * sy + gt("y").unwrap_or(0.0)
+                        };
+                        let (mut ax, mut ay) = (0.0f64, 0.0f64);
+                        if !aligned {
+                            ax = crate::stroke::js_round(to_doc_x(local[0].0));
+                            ay = crate::stroke::js_round(to_doc_y(local[0].1));
+                        }
+                        for y in 0..nh {
+                            let row = ((crate::stroke::js_round(to_doc_y(y as f64)) as i64 - ay as i64).rem_euclid(th as i64)) as usize;
+                            for x in 0..nw {
+                                let col = ((crate::stroke::js_round(to_doc_x(x as f64)) as i64 - ax as i64).rem_euclid(tw as i64)) as usize;
+                                src[((y * nw) + x) * 4..((y * nw) + x) * 4 + 4]
+                                    .copy_from_slice(&simg.px[((row * tw) + col) * 4..((row * tw) + col) * 4 + 4]);
+                            }
+                        }
+                    } else {
+                        let cw2 = nw.min(simg.w as usize);
+                        let ch2 = nh.min(simg.h as usize);
+                        for y in 0..ch2 {
+                            src[y * nw * 4..y * nw * 4 + cw2 * 4]
+                                .copy_from_slice(&simg.px[y * simg.w as usize * 4..y * simg.w as usize * 4 + cw2 * 4]);
+                        }
                     }
                     let smode = op.get("stampMode").and_then(|v| v.as_str()).unwrap_or("normal").to_string();
+                    let tolerance = op.get("tolerance").and_then(|v| v.as_f64())
+                        .filter(|t| t.is_finite() && *t > 0.0).map(|t| t.min(1.0));
                     let spacing = (local_size * 0.15).max(1.0);
                     crate::stroke::walk_poly(&local, spacing, |x, y| {
                         crate::stroke::restore_stamp(&mut img.px, &src, nw, nh, x, y, &tip,
-                            opacity, hardness, &smode, sel_ref);
+                            opacity, hardness, &smode, sel_ref, tolerance);
+                    });
+                }
+                "background-eraser" => {
+                    if op.get("limits").and_then(|v| v.as_str()) == Some("find-edges") {
+                        fail("strokePath background-eraser: limits 'find-edges' is the color-replace edge preview — accepts contiguous/discontiguous");
+                    }
+                    let sampling = match op.get("sampling").and_then(|v| v.as_str()) {
+                        Some("once") => "once",
+                        Some("background") => "background",
+                        _ => "continuous",
+                    }.to_string();
+                    let limits = if op.get("limits").and_then(|v| v.as_str()) == Some("discontiguous") {
+                        "discontiguous".to_string()
+                    } else {
+                        "contiguous".to_string()
+                    };
+                    let tolerance = op.get("tolerance").and_then(|v| v.as_f64()).unwrap_or(0.5);
+                    let col = op.get("color").and_then(|v| v.as_array()).map(|a|
+                        [a.get(0).and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+                         a.get(1).and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+                         a.get(2).and_then(|v| v.as_u64()).unwrap_or(0) as u8]).unwrap_or([0, 0, 0]);
+                    let bgs = op.get("background").and_then(|v| v.as_array()).map(|a|
+                        [a.get(0).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                         a.get(1).and_then(|v| v.as_u64()).unwrap_or(255) as u8,
+                         a.get(2).and_then(|v| v.as_u64()).unwrap_or(255) as u8]).unwrap_or([255, 255, 255]);
+                    let protect = op.get("protectForeground").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let pre = img.px.clone();
+                    let mut once: Option<[f64; 3]> = None;
+                    let spacing = (local_size * 0.15).max(1.0);
+                    crate::stroke::walk_poly(&local, spacing, |x, y| {
+                        crate::stroke::erase_stamp(&mut img.px, &pre, nw, nh, x, y, &tip,
+                            opacity, hardness, &sampling, &limits, tolerance, col, bgs,
+                            protect, &mut once, sel_ref);
                     });
                 }
                 "blur" | "smudge" | "warp" | "dodge" | "burn" | "sponge" => {

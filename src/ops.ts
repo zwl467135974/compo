@@ -119,7 +119,7 @@ export type Op =
        *  the interactive brush uses (src/paint/conv.ts) — parity by
        *  construction. clone stamps source pixels along the path (needs
        *  `source`) */
-      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp';
+      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp' | 'background-eraser';
       /** document-space polyline the stroke follows — required unless
        *  `pathId` sources a stored document path (描边路径: its subpaths
        *  each stroke separately, holes never connect) */
@@ -141,27 +141,50 @@ export type Op =
        *  (the interactive brush's selection rule; remapped through the same
        *  doc→local mapping) */
       selection?: { x: number; y: number; w: number; h: number };
-      /** color-replace only: which components move (default 'color' —
-       *  hue+sat from `color`, luminosity of the original kept) */
+      /** color-replace / background-eraser only: which components move
+       *  (color-replace default 'color' — hue+sat from `color`, luminosity
+       *  of the original kept); not a background-eraser option */
       mode?: 'hue' | 'saturation' | 'color' | 'luminosity';
-      /** color-replace only: 0..1 match tolerance (Chebyshev RGB distance,
-       *  default 0.3) with a soft falloff over its last quarter */
+      /** color-replace / background-eraser only: 0..1 match tolerance
+       *  (Chebyshev RGB distance; color-replace default 0.3, background-
+       *  eraser default 0.5 — PS's 50%) with a soft falloff over its last
+       *  quarter — that falloff is the background-eraser's edge preservation */
       tolerance?: number;
-      /** color-replace only: what to match against (default 'continuous' —
-       *  resample under the brush every dab; 'once' samples at points[0];
-       *  'background' matches the `background` colour) */
+      /** color-replace / background-eraser only: what to match against
+       *  (default 'continuous' — resample under the brush every dab;
+       *  'once' samples at points[0]; 'background' matches the `background`
+       *  colour) */
       sampling?: 'continuous' | 'once' | 'background';
-      /** color-replace only: 'contiguous' (default) keeps matches connected
-       *  to the stroke, 'discontiguous' recolours any match under the brush,
-       *  'find-edges' is contiguous with a hard tolerance edge */
+      /** color-replace / background-eraser only: 'contiguous' (default)
+       *  keeps matches connected to the stroke, 'discontiguous' acts on any
+       *  match under the brush; 'find-edges' is color-replace-only
+       *  (contiguous with a hard tolerance edge) */
       limits?: 'contiguous' | 'discontiguous' | 'find-edges';
-      /** color-replace only: the swatch for sampling 'background' */
+      /** color-replace / background-eraser only: the swatch for sampling
+       *  'background' */
       background?: [number, number, number];
+      /** background-eraser only: shield pixels within `tolerance` of `color`
+       *  (PS's Protect Foreground Color — a shielded pixel also breaks the
+       *  contiguity flood; default false) */
+      protectForeground?: boolean;
       /** stamp only: project-relative source image (e.g. "images/x.png") —
        *  its pixels are brushed onto the layer 1:1 aligned (the headless
        *  history brush: stage the state you want with importImage, then
        *  stamp it back) */
       image?: string;
+      /** stamp only: project-relative pattern tile (e.g. "images/tile.png")
+       *  — the pattern stamp: the tile repeats across the layer in doc space
+       *  (PS's aligned grid anchors at the document origin; `aligned: false`
+       *  re-anchors at each stroke's first point). Exactly one of
+       *  `image`/`pattern`. */
+      pattern?: string;
+      /** stamp only (pattern): false re-anchors the tile grid at each
+       *  stroke's first point (PS's unchecked Aligned; default true) */
+      aligned?: boolean;
+      /** stamp only: art-history gate 0..1 — paint only where the CURRENT
+       *  pixel differs from the source by more than this Chebyshev distance
+       *  (PS's art history brush Tolerance; absent/0 = the plain history
+       *  brush, paints everywhere). Shares `tolerance` with the erasers. */
       /** stamp only: 'normal' (default — source-over incl. alpha) or a
        *  non-separable blend taking hue/saturation/luminosity components
        *  from the source */
@@ -1126,16 +1149,20 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           }
           store.exportTo(id.data, nw);
         } else if (op.tool === 'stamp') {
-          if (!op.image || typeof op.image !== 'string')
-            throw new Error('strokePath stamp: needs image — a project-relative source (stage one with importImage)');
-          const abs = resolve(root, op.image);
+          if (op.image !== undefined && op.pattern !== undefined)
+            throw new Error('strokePath stamp: takes `image` (1:1 aligned source) or `pattern` (repeating tile), not both');
+          if (op.pattern !== undefined && typeof op.pattern !== 'string')
+            throw new Error('strokePath stamp: pattern must be a project-relative tile path');
+          if (op.pattern === undefined && (typeof op.image !== 'string' || !op.image))
+            throw new Error('strokePath stamp: needs image (1:1 aligned source) or pattern (repeating tile) — stage one with importImage');
+          const srcRel = (op.pattern ?? op.image)!;
+          const abs = resolve(root, srcRel);
           if (!(abs + '').startsWith(resolve(root) + sep))
-            throw new Error('strokePath stamp: image must live inside the project (the loader path-jails outside files)');
-          if (!existsSync(abs)) throw new Error(`strokePath stamp: no such image "${op.image}"`);
+            throw new Error('strokePath stamp: source must live inside the project (the loader path-jails outside files)');
+          if (!existsSync(abs)) throw new Error(`strokePath stamp: no such image "${srcRel}"`);
           const { RasterStore } = await import('./paint/tiles.js');
           const store = new RasterStore(nw, nh);
           store.loadFrom(id.data, nw);
-          // the headless history brush — the shared aligned-source stamp
           const { loadImage: loadSrc } = await import('@napi-rs/canvas');
           const { restoreStamp } = await import('./paint/restore.js');
           const simg = await loadSrc(abs);
@@ -1143,13 +1170,40 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           const sctx = scv.getContext('2d');
           sctx.drawImage(simg, 0, 0);
           const sid = sctx.getImageData(0, 0, simg.width, simg.height);
-          // the source keeps its own origin; pixels outside it stay transparent
           const srcBuf = new Uint8ClampedArray(nw * nh * 4);
-          const cw = Math.min(nw, simg.width);
-          const ch = Math.min(nh, simg.height);
-          for (let y = 0; y < ch; y++) {
-            srcBuf.set(sid.data.subarray(y * simg.width * 4, (y * simg.width + cw) * 4), y * nw * 4);
+          if (op.pattern !== undefined) {
+            // the pattern stamp: the tile repeats in DOC space — the layer
+            // transform maps local px to doc (flips included; rotation and
+            // anisotropic scales are rejected above). Aligned anchors the
+            // grid at the doc origin; unaligned at the stroke's first point
+            // (the doc px of local[0]). Nearest doc px samples the tile.
+            const tw = simg.width;
+            const th = simg.height;
+            const toDocX = (lx: number): number => (t?.flipX ? nw - (lx + 0.5) : lx + 0.5) * sx + (t?.x ?? 0);
+            const toDocY = (ly: number): number => (t?.flipY ? nh - (ly + 0.5) : ly + 0.5) * sy + (t?.y ?? 0);
+            let ax = 0;
+            let ay = 0;
+            if (op.aligned === false) {
+              ax = Math.round(toDocX(local[0].x));
+              ay = Math.round(toDocY(local[0].y));
+            }
+            for (let y = 0; y < nh; y++) {
+              const row = (((Math.round(toDocY(y)) - ay) % th) + th) % th;
+              for (let x = 0; x < nw; x++) {
+                const col = (((Math.round(toDocX(x)) - ax) % tw) + tw) % tw;
+                srcBuf.set(sid.data.subarray((row * tw + col) * 4, (row * tw + col) * 4 + 4), (y * nw + x) * 4);
+              }
+            }
+          } else {
+            // the headless history brush — the source keeps its own origin;
+            // pixels outside it stay transparent
+            const cw = Math.min(nw, simg.width);
+            const ch = Math.min(nh, simg.height);
+            for (let y = 0; y < ch; y++) {
+              srcBuf.set(sid.data.subarray(y * simg.width * 4, (y * simg.width + cw) * 4), y * nw * 4);
+            }
           }
+          const tol = op.tolerance;
           const st: import('./paint/restore.js').RestoreStroke = {
             src: srcBuf,
             srcW: nw,
@@ -1158,6 +1212,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
             alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
             selLocal,
+            ...(typeof tol === 'number' && Number.isFinite(tol) && tol > 0 ? { tolerance: Math.min(1, tol) } : {}),
           };
           const stampSpacing = Math.max(1, localSize * 0.15);
           restoreStamp(store, st, local[0].x, local[0].y);
@@ -1167,6 +1222,44 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / stampSpacing));
             for (let k = 1; k <= steps; k++) {
               restoreStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+            }
+          }
+          store.exportTo(id.data, nw);
+        } else if (op.tool === 'background-eraser') {
+          if (op.limits === 'find-edges')
+            throw new Error("strokePath background-eraser: limits 'find-edges' is the color-replace edge preview — accepts contiguous/discontiguous");
+          const { RasterStore } = await import('./paint/tiles.js');
+          const store = new RasterStore(nw, nh);
+          store.loadFrom(id.data, nw);
+          // the shared kernel — the editor's interactive tool stamps through
+          // the same dab math (src/paint/erase.ts)
+          const { eraseStamp } = await import('./paint/erase.js');
+          const st: import('./paint/erase.js').EraseStroke = {
+            settings: {
+              sampling: op.sampling === 'once' || op.sampling === 'background' ? op.sampling : 'continuous',
+              limits: op.limits === 'discontiguous' ? 'discontiguous' : 'contiguous',
+              tolerance: Math.min(1, Math.max(0, op.tolerance ?? 0.5)),
+              antiAlias: true,
+              color: op.color ?? [0, 0, 0],
+              protectForeground: op.protectForeground === true,
+              background: op.background ?? [255, 255, 255],
+            },
+            pre: new Uint8ClampedArray(id.data), // matching reads pre-stroke pixels
+            preW: nw,
+            once: null,
+            radius: localSize / 2,
+            hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)),
+            alphaScale: Math.min(1, Math.max(0, op.opacity ?? 1)),
+            selLocal,
+          };
+          const beSpacing = Math.max(1, localSize * 0.15);
+          eraseStamp(store, st, local[0].x, local[0].y);
+          for (let i = 1; i < local.length; i++) {
+            const a = local[i - 1];
+            const b = local[i];
+            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / beSpacing));
+            for (let k = 1; k <= steps; k++) {
+              eraseStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
             }
           }
           store.exportTo(id.data, nw);

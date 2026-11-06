@@ -40,10 +40,23 @@ function makePhoto(w, h) {
   return cv.toBuffer('image/png');
 }
 
+/** the pattern stamp's tile: 4 columns, 4 colours — any tiling-phase drift
+ *  moves whole pixels' colours */
+function makeTile() {
+  const cv = createCanvas(4, 4);
+  const x = cv.getContext('2d');
+  x.fillStyle = '#ff0000'; x.fillRect(0, 0, 4, 4);
+  x.fillStyle = '#00ff00'; x.fillRect(1, 0, 1, 4);
+  x.fillStyle = '#0000ff'; x.fillRect(2, 0, 1, 4);
+  x.fillStyle = '#ffffff'; x.fillRect(3, 0, 1, 4);
+  return cv.toBuffer('image/png');
+}
+
 function makeProject(dir) {
   mkdirSync(join(dir, 'images'), { recursive: true });
   writeFileSync(join(dir, 'photo.png'), makePhoto(400, 300));
   writeFileSync(join(dir, 'photo2.png'), makePhoto(400, 300));
+  writeFileSync(join(dir, 'images', 'tile.png'), makeTile());
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
     format: 'compo-project', version: 3,
     canvas: { width: 400, height: 300 },
@@ -77,6 +90,14 @@ const BATCH = [
   { op: 'strokePath', id: 'top', tool: 'color-replace', points: [{ x: 100, y: 100 }, { x: 260, y: 150 }], size: 46, color: [30, 200, 120], tolerance: 0.35 },
   { op: 'strokePath', id: 'bg', tool: 'clone', points: [{ x: 60, y: 60 }, { x: 150, y: 90 }], source: { x: 20, y: 20 }, size: 38, hardness: 0.6 },
   { op: 'strokePath', id: 'top', tool: 'stamp', points: [{ x: 200, y: 220 }, { x: 300, y: 260 }], image: 'images/spare.png', size: 50, hardness: 0.8, opacity: 0.9 },
+  // the brush family — pattern stamp (aligned + unaligned tiling), the
+  // art-history gate (stamp + tolerance), the background eraser (edge-aware
+  // erase: sampling/limits/protect). Raw-byte gates on both engines' bakes.
+  { op: 'strokePath', id: 'top', tool: 'stamp', points: [{ x: 40, y: 40 }, { x: 150, y: 80 }], pattern: 'images/tile.png', size: 46, hardness: 0.75, opacity: 0.9 },
+  { op: 'strokePath', id: 'top', tool: 'stamp', points: [{ x: 220, y: 40 }, { x: 320, y: 90 }], pattern: 'images/tile.png', aligned: false, size: 40, hardness: 0.7 },
+  { op: 'strokePath', id: 'bg', tool: 'stamp', points: [{ x: 100, y: 180 }, { x: 220, y: 220 }], image: 'images/bg.png', tolerance: 0.35, size: 50, hardness: 0.8 },
+  { op: 'strokePath', id: 'bg', tool: 'background-eraser', points: [{ x: 180, y: 150 }, { x: 260, y: 190 }], size: 44, hardness: 0.6, opacity: 0.85, tolerance: 0.4 },
+  { op: 'strokePath', id: 'top', tool: 'background-eraser', points: [{ x: 60, y: 240 }, { x: 120, y: 270 }], sampling: 'once', limits: 'discontiguous', tolerance: 0.3, protectForeground: true, color: [200, 120, 60], size: 40 },
   { op: 'strokePath', id: 'top', tool: 'warp', points: [{ x: 180, y: 100 }, { x: 240, y: 140 }], size: 55, strength: 0.75 },
   { op: 'paintGradient', id: 'top', type: 'linear', from: { x: 0, y: 0 }, to: { x: 400, y: 300 }, colors: [[20, 30, 40], [200, 210, 220]] },
   { op: 'paintGradient', id: 'top', type: 'radial', from: { x: 200, y: 150 }, to: { x: 320, y: 150 }, colors: [[255, 0, 0], [0, 0, 255]] },

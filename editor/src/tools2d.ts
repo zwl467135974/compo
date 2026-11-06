@@ -16,7 +16,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'history' | 'path-select' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'background-eraser' | 'history' | 'path-select' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
 
 export interface PaintState {
   fg: [number, number, number];

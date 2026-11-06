@@ -31,6 +31,9 @@ export class HistoryBrush {
   /** its label, for the status bar */
   sourceLabel = '打开时';
   mode: RestoreMode = 'normal';
+  /** art-history gate 0..1 — paint only where the current pixel differs
+   *  from the source by more than this (0 = the plain history brush) */
+  tolerance = 0;
   private active: ActiveStroke | null = null;
   /** events buffered while the source raster builds (async) */
   private pending: { layerId: string; pts: Array<{ x: number; y: number; p: number }>; done: boolean } | null = null;
@@ -105,6 +108,7 @@ export class HistoryBrush {
         hardness: this.state.hardness,
         alphaScale: 1,
         selLocal,
+        ...(this.tolerance > 0 ? { tolerance: this.tolerance } : {}),
       },
       display: new Map(),
       before: new Map(),
@@ -160,7 +164,7 @@ export class HistoryBrush {
         after.set(key, tile);
       }
       if (touched.size) {
-        this.doc.pushPaintHistory(layerId, '历史记录画笔', before, after, [...touched]);
+        this.doc.pushPaintHistory(layerId, this.tolerance > 0 ? '艺术历史画笔' : '历史记录画笔', before, after, [...touched]);
       }
     }
     this.active = null;

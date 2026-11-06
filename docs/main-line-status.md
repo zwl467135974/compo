@@ -79,19 +79,30 @@ picture's own light, auto-sourced or pinned). Also stale-row corrections:
 `TextSpec.path` (doc-space polyline, glyphs on tangents) and
 `boxW`/`boxH` paragraph boxes, with layout tests; the ledger row predates
 them.
+Then the 2026-11-06 capability-gap sweep closed the rest of the
+buildable list: the **R7 deep asymmetry** (the four float-direct colour
+kernels mirrored to TS, deep parity 16/16), **Content-Aware Move** (the
+region pastes at the destination, the hole content-aware fills before
+the paste — ops-parity byte-identical), **smart-object originals** (PSD
+import no longer drops the embedded source; validated against real
+psd-tools fixtures), **DPX** (real Nuke scans from OpenImageIO-images as
+the acceptance instrument, FFmpeg-extracted ground truth), and the
+**brush family** (pattern stamp — doc-anchored tiling with PS's Aligned;
+art-history gate — stamp + tolerance paints only where the current pixel
+differs from the source; background eraser — edge-aware erase with
+contiguity and Protect Foreground Color; editor tools for the eraser and
+the art-history tolerance; dual-engine byte-identical, behavioural tests
+in test/brush-family.test.ts). Pattern stamp's editor tool stays
+agent-only for now (the interactive pattern picker is a UI-batch item);
+PS's art-history stylized dab styles are an interactive aesthetic, not
+the headless primitive.
 Still open — **shelved pending real acceptance instruments** (the .atn
 lesson: self-written bytes only prove the writer): **spot channels** and
-**smart objects** (the PS machine produces the real PS-authored files),
-**IFF + old-Cineon V2** (checker.cin has no working decoder anywhere;
-need a real decodable .cin). **DPX landed 2026-11-06**: real Nuke scans
-found on the web (OpenImageIO-images, BSD-3) as the acceptance
-instrument — the codec (uncompressed 10-bit log RGB) validated against
-the FFmpeg-extracted ground truth, `--dpx` export, deep-asset support
-both engines, deep-parity case G 0-diff. Also stale: type on a path /
-area type are already in the engine (TextSpec.path + boxW/boxH, layout
-tests — the row predates them). Depth-preserving edits for the remaining
-run8 effect families and the wider opt-in GPU surface stay architectural
-backlist.
+a richer smart-object PSD (Cylinder warp) (the PS machine produces the
+real PS-authored files), **IFF + old-Cineon V2** (checker.cin has no
+working decoder anywhere; need a real decodable .cin). Depth-preserving
+edits for the remaining run8 effect families and the wider opt-in GPU
+surface stay architectural backlist.
 
 ## 4. Next on the main line
 

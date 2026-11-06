@@ -432,7 +432,7 @@ function startExternalWatch(): void {
 /** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
  *  tool gets the size/hardness/opacity controls it actually consumes, the
  *  gradient/view/hint groups cover the rest — no tool shows a blank bar. */
-const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace', 'history']);
+const TIP_TOOLS = new Set(['brush', 'eraser', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'history']);
 const STRENGTH_TOOLS = new Set(['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge']); // opacity = 强度
 
 /** Per-tool canvas cursors (audit ✗47): PS gives every tool its precise
@@ -446,7 +446,7 @@ const TOOL_CURSORS: Record<string, string> = {
   crop: 'crosshair',
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
   dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
-  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', history: 'crosshair',
+  clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', 'background-eraser': 'crosshair', history: 'crosshair',
   marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
   'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
@@ -482,9 +482,30 @@ function setToolUI(tool: string): void {
   if (!hint.hidden) hint.textContent = HINTS[tool];
   ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
-  ($('opt-replace') as HTMLElement | null)!.hidden = tool !== 'color-replace';
+  const isReplace = tool === 'color-replace' || tool === 'background-eraser';
+  replaceTool.mode = tool === 'background-eraser' ? 'erase' : 'replace';
+  ($('opt-replace') as HTMLElement | null)!.hidden = !isReplace;
+  // the shared panel reshapes per tool: the colour mode and find-edges are
+  // colour-replace-only, Protect Foreground Color is background-eraser-only;
+  // the tolerance slider follows each tool's stored value (PS keeps per-tool)
+  ($('opt-replace-mode-row') as HTMLElement | null)!.hidden = tool !== 'color-replace';
+  ($('opt-replace-finde') as HTMLElement | null)!.hidden = tool !== 'color-replace';
+  ($('opt-bg-erase-protect-row') as HTMLElement | null)!.hidden = tool !== 'background-eraser';
+  if (isReplace) {
+    const tol = Math.round((tool === 'background-eraser' ? replaceTool.eraseSettings.tolerance : replaceTool.settings.tolerance) * 100);
+    ($('opt-replace-tol') as HTMLInputElement).value = String(tol);
+    ($('opt-replace-tol-v') as HTMLElement).textContent = `${tol}%`;
+    if (tool === 'background-eraser') ($('opt-bg-erase-protect') as HTMLInputElement).checked = replaceTool.eraseSettings.protectForeground;
+    const lim = $('opt-replace-limits') as HTMLSelectElement;
+    if ((lim.value === 'find-edges') && tool !== 'color-replace') lim.value = 'contiguous';
+  }
   ($('opt-history') as HTMLElement | null)!.hidden = tool !== 'history';
-  if (tool === 'history') ($('opt-history-src') as HTMLElement | null)!.textContent = `源：${historyBrush.sourceLabel}`;
+  if (tool === 'history') {
+    ($('opt-history-src') as HTMLElement | null)!.textContent = `源：${historyBrush.sourceLabel}`;
+    const ht = Math.round(historyBrush.tolerance * 100);
+    ($('opt-history-tol') as HTMLInputElement).value = String(ht);
+    ($('opt-history-tol-v') as HTMLElement).textContent = String(ht);
+  }
   ($('opt-paths') as HTMLElement | null)!.hidden = tool !== 'path-select';
   if (tool === 'path-select') {
     ($('ps-path') as HTMLElement).classList.toggle('active', pathSelectTool.mode === 'path');
@@ -601,7 +622,7 @@ function wireCanvas(): void {
     // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
     // write into the layer, the type tool re-rasterizes it — selection tools,
     // eyedropper, hand/zoom and shape-LAYER creation stay available
-    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'history', 'type', 'transform'];
+    const lockGuardTools = ['brush', 'eraser', 'blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge', 'gradient', 'clone', 'heal', 'spot-heal', 'color-replace', 'background-eraser', 'history', 'type', 'transform'];
     if (e.button === 0 && lockGuardTools.includes(paint.tool) && doc.activeLayer()?.locked) {
       showToast('图层已锁定——点击图层面板的锁图标解锁');
       return;
@@ -646,7 +667,7 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
-    if (paint.tool === 'color-replace' && e.button === 0) {
+    if ((paint.tool === 'color-replace' || paint.tool === 'background-eraser') && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       replaceTool.pointerDown(p.x, p.y, doc.activeLayerId);
       renderChrome();
@@ -704,7 +725,7 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
-    if (paint.tool === 'color-replace') {
+    if (paint.tool === 'color-replace' || paint.tool === 'background-eraser') {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         replaceTool.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
@@ -747,7 +768,7 @@ function wireCanvas(): void {
       renderChrome();
       return;
     }
-    if (paint.tool === 'color-replace') {
+    if (paint.tool === 'color-replace' || paint.tool === 'background-eraser') {
       replaceTool.pointerUp();
       renderChrome();
       return;
@@ -4533,7 +4554,9 @@ function paletteCommands(): PaletteCommand[] {
     { label: '像素反相 (Ctrl+I)', run: actions.invertPixels },
     { label: '模糊画笔', run: () => actions.setPixelTool('blur') },
     { label: '颜色替换工具', run: () => actions.setPixelTool('color-replace') },
+    { label: '背景橡皮擦（边缘感知）', run: () => actions.setPixelTool('background-eraser') },
     { label: '历史记录画笔（在历史记录面板选取源）', run: () => actions.setPixelTool('history') },
+    { label: '艺术历史画笔（选项栏调容差）', run: () => actions.setPixelTool('history') },
     { label: '路径选择（A 循环 整路径/锚点）', run: () => actions.setPixelTool('path-select') },
     { label: '涂抹工具', run: () => actions.setPixelTool('smudge') },
     { label: '斑点修复画笔（内容识别，Shift+J）', run: () => actions.setPixelTool('spot-heal') },
@@ -4856,20 +4879,44 @@ async function boot(): Promise<void> {
   ($('opt-history-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     historyBrush.mode = (e.target as HTMLSelectElement).value as HistoryBrush['mode'];
   });
+  ($('opt-history-tol') as HTMLInputElement).addEventListener('input', () => {
+    // 艺术历史容差 — 0 keeps the plain history brush
+    const el = $('opt-history-tol') as HTMLInputElement;
+    historyBrush.tolerance = Number(el.value) / 100;
+    ($('opt-history-tol-v') as HTMLElement).textContent = el.value;
+  });
   ($('opt-replace-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     replaceTool.settings.mode = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['mode'];
   });
   ($('opt-replace-sampling') as HTMLSelectElement).addEventListener('change', (e) => {
-    replaceTool.settings.sampling = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['sampling'];
+    // the shared panel serves both tools — write the active one's settings
+    const v = (e.target as HTMLSelectElement).value;
+    if (replaceTool.mode === 'erase') {
+      replaceTool.eraseSettings.sampling = v as ReplaceTool['eraseSettings']['sampling'];
+    } else {
+      replaceTool.settings.sampling = v as ReplaceTool['settings']['sampling'];
+    }
   });
   ($('opt-replace-limits') as HTMLSelectElement).addEventListener('change', (e) => {
-    replaceTool.settings.limits = (e.target as HTMLSelectElement).value as ReplaceTool['settings']['limits'];
+    const v = (e.target as HTMLSelectElement).value;
+    if (replaceTool.mode === 'erase') {
+      replaceTool.eraseSettings.limits = v as ReplaceTool['eraseSettings']['limits'];
+    } else {
+      replaceTool.settings.limits = v as ReplaceTool['settings']['limits'];
+    }
   });
   const repTol = $('opt-replace-tol') as HTMLInputElement;
   const repTolV = $('opt-replace-tol-v') as HTMLElement;
   repTol.addEventListener('input', () => {
-    replaceTool.settings.tolerance = Number(repTol.value) / 100;
+    if (replaceTool.mode === 'erase') {
+      replaceTool.eraseSettings.tolerance = Number(repTol.value) / 100;
+    } else {
+      replaceTool.settings.tolerance = Number(repTol.value) / 100;
+    }
     repTolV.textContent = `${repTol.value}%`;
+  });
+  ($('opt-bg-erase-protect') as HTMLInputElement).addEventListener('change', (e) => {
+    replaceTool.eraseSettings.protectForeground = (e.target as HTMLInputElement).checked;
   });
   ($('opt-spot-mode') as HTMLSelectElement).addEventListener('change', (e) => {
     cloneTools.spotMode = Number((e.target as HTMLSelectElement).value);
@@ -5232,6 +5279,11 @@ async function boot(): Promise<void> {
         case 'toolMove': return (actionsRef!.setMoveTool(), true);
         case 'toolBrush': return (actionsRef!.setPixelTool('brush'), true);
         case 'toolEraser': return (actionsRef!.setPixelTool('eraser'), true);
+        case 'toolBackgroundEraser': {
+          // Shift+E cycles eraser ↔ background-eraser (PS's eraser family)
+          const next = paint.tool === 'eraser' ? 'background-eraser' : paint.tool === 'background-eraser' ? 'eraser' : 'background-eraser';
+          return (actionsRef!.setPixelTool(next), true);
+        }
         case 'toolMarquee': return (actionsRef!.setPixelTool('marquee'), true);
         case 'toolEllipseMarquee': {
           // PS family cycling (audit ✗70): Shift+M toggles marquee ↔ ellipse

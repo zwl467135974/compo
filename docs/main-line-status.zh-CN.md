@@ -62,9 +62,23 @@ spin+zoom）、**半调图案**、**Content-Aware Scale**（接缝雕刻，
 lens-effects 第 6 光学件——godrays 朝画面自身光源行进，自动取源或
 固定锚点）。陈旧行更正：**路径文字 / 区域文字**引擎侧早已存在
 （`TextSpec.path` 折线 + `boxW`/`boxH` 段落框，含布局测试）。
-仍开放：**智能对象**（含 Cylinder warp）、**专色通道**（PSD/TIFF
-附加采样）、**DPX / Cineon / IFF 格式**、深度保持编辑（16-bit/HDR
-穿过 8-bit 编辑）、更广的 opt-in GPU 面（CPU 硬底线不变）。
+随后 2026-11-06 的能力缺口清扫收掉清单上其余可造项：**R7 深度不
+对称**（四个浮点直取色彩内核镜像到 TS，deep parity 16/16）、
+**Content-Aware Move**（区域贴到目的地、源洞先做内容识别填充——
+ops parity 逐字节一致）、**智能对象原件**（PSD 导入不再丢弃内嵌
+原件；真 psd-tools 样本验收）、**DPX**（网上找的 OpenImageIO-images
+真 Nuke 扫描作验收仪，FFmpeg 提取真值），以及**笔刷家族**（图案
+图章——文档网格平铺带 PS 的"对齐"；艺术历史门——stamp+容差只在
+当前像素与源差异超阈处落笔；背景橡皮擦——边缘感知擦除带连通与
+保护前景色；编辑器侧橡皮擦工具与艺术历史容差已接线；双引擎逐字
+节一致，行为测试 test/brush-family.test.ts）。图案图章的编辑器工具
+暂为 agent-only（交互图案选择器归 UI 批次）；PS 艺术历史的程式化
+笔触风格属交互美学，不进无头原语。
+仍开放——**搁置待真验收仪**（.atn 的教训：自己写的字节只证明写者）：
+**专色通道**与更完整的智能对象 PSD（Cylinder warp）（PS 机器产出
+真文件）、**IFF + 旧 Cineon V2**（checker.cin 无处可解；需可解的
+真 .cin）。深度保持编辑（剩余 run8 效果族）与更广的 opt-in GPU 面
+仍是架构积压。
 
 ## 4. 主线下一步
 
