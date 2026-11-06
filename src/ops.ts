@@ -217,6 +217,7 @@ export type Op =
        *  warped shape's whole-pixel bounds. Layer rotation must be 0. */
       corners: Array<{ x: number; y: number }> }
   | { op: 'contentAwareScale'; id: string; width: number; height: number }
+  | { op: 'contentAwareMove'; id: string; region: { x: number; y: number; w: number; h: number }; to: { x: number; y: number }; seed?: number } // PS's Content-Aware Move: the region's pixels paste at `to` (clipped at the raster) and the source hole fills from the surrounding content — the fill runs before the paste, so it never samples the moved object
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec } // swap pixels in place — id, transform, mask survive
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
@@ -1404,6 +1405,73 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       writeFileSync(resolve(root, rel), cv.encodeSync('png'));
       layer.imageFile = rel;
       layer.transform = { x: t.x ?? 0, y: t.y ?? 0, width: out.width, height: out.height };
+      break;
+    }
+    case 'contentAwareMove': {
+      // PS's Content-Aware Move: the region's pixels paste at the destination
+      // and the source hole content-aware fills — the fill runs BEFORE the
+      // paste, so it never samples the moved object. Layer-pixel coordinates
+      // (the transform stays untouched). Same guards as warp.
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('contentAwareMove: needs an image layer');
+      if (layer.transform?.rotation) throw new Error('contentAwareMove: layer rotation must be 0 — bake the rotation first');
+      if (/\.(exr|hdr|dpx)$/i.test(layer.imageFile)) throw new Error('contentAwareMove: deep layers are not supported');
+      const { x: rx, y: ry, w: rw, h: rh } = op.region;
+      const { loadImage } = await import('@napi-rs/canvas');
+      const raw = readFileSync(resolve(root, layer.imageFile));
+      const img = await loadImage(raw);
+      const { pngInfo } = await import('./png16.js');
+      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
+        throw new Error('contentAwareMove: deep layers are not supported');
+      }
+      for (const [k, v] of [['region.x', rx], ['region.y', ry], ['region.w', rw], ['region.h', rh], ['to.x', op.to.x], ['to.y', op.to.y]] as const) {
+        if (!Number.isInteger(v)) throw new Error(`contentAwareMove: ${k} must be an integer (got ${v})`);
+      }
+      if (rw < 1 || rh < 1 || rx < 0 || ry < 0 || rx + rw > img.width || ry + rh > img.height) {
+        throw new Error(`contentAwareMove: region must sit fully inside the ${img.width}×${img.height} raster`);
+      }
+      const icv = createCanvas(img.width, img.height);
+      const ictx = icv.getContext('2d');
+      ictx.drawImage(img, 0, 0);
+      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
+      // 1. the source block travels
+      const block = new Uint8ClampedArray(rw * rh * 4);
+      for (let y = 0; y < rh; y++) {
+        for (let x = 0; x < rw; x++) {
+            const bi = (y * rw + x) * 4;
+          const si = ((ry + y) * img.width + rx + x) * 4;
+          block[bi] = src[si]; block[bi + 1] = src[si + 1]; block[bi + 2] = src[si + 2]; block[bi + 3] = src[si + 3];
+        }
+      }
+      // 2. the hole content-aware fills from the original surroundings
+      const hole = new Uint8Array(img.width * img.height);
+      for (let y = ry; y < ry + rh; y++) {
+        for (let x = rx; x < rx + rw; x++) hole[y * img.width + x] = 255;
+      }
+      const { patchFill } = await import('../editor/src/patchfill.js');
+      if (!patchFill(src, img.width, img.height, hole, op.seed ?? 7)) {
+        throw new Error('contentAwareMove: the fill found no sources (region covers everything?)');
+      }
+      // 3. the block pastes at the destination, clipped at the raster
+      const tx = op.to.x, ty = op.to.y;
+      for (let y = 0; y < rh; y++) {
+        const dy = ty + y;
+        if (dy < 0 || dy >= img.height) continue;
+        for (let x = 0; x < rw; x++) {
+          const dx = tx + x;
+          if (dx < 0 || dx >= img.width) continue;
+          const bi = (y * rw + x) * 4;
+          const di = (dy * img.width + dx) * 4;
+          src[di] = block[bi]; src[di + 1] = block[bi + 1]; src[di + 2] = block[bi + 2]; src[di + 3] = block[bi + 3];
+        }
+      }
+      const rel = layer.imageFile.replace(/\.png$/i, '.moved.png');
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      const { ImageData } = await import('@napi-rs/canvas');
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(src), img.width, img.height), 0, 0);
+      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      layer.imageFile = rel;
       break;
     }
     case 'setMaskSource': {

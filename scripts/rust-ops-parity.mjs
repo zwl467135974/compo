@@ -60,6 +60,7 @@ const BATCH = [
   { op: 'reorderLayer', id: 'top', above: null },
   { op: 'replaceImage', id: 'top', source: 'SRC/photo.png' },
   { op: 'contentAwareScale', id: 'bg', width: 300, height: 240 },
+  { op: 'contentAwareMove', id: 'bg', region: { x: 40, y: 40, w: 120, h: 90 }, to: { x: 220, y: 160 }, seed: 7 },
   { op: 'contentAwareScale', id: 'bg', width: 360, height: 270 },
   { op: 'setMask', id: 'top', fill: [
       { shape: 'rect', x: 60, y: 50, width: 200, height: 120, color: '#ffffff' },

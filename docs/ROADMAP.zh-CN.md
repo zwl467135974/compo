@@ -3231,3 +3231,15 @@ hue-saturation 走色度、colorize 在 saturation × (1 − |lightness|)；
 TS/Rust 必须同动），深走查按 Rust 同位次给它们让臂，并新增 deep-color
 parity 用例（HDR 内容、着色、九段选色全量）钉住对称性：解码位一致、
 probe --deep 精确——deep parity 门 16/16。
+
+
+## 2026-11-06 能力缺口 G — Content-Aware Move
+
+PS 的内容识别移动落地为 `contentAwareMove` op：区域像素粘贴到目的地
+（栅格边缘裁剪），源洞经既有多尺度 PatchMatch 引擎做内容识别填充——
+填充先于粘贴，永不采样被移动的对象；`seed` 让填充确定性。图层像素坐
+标、transform 不动；warp 的守卫照搬。跨引擎：ops-parity 门对烘焙 PNG
+逐原始字节对比——patchFill 与 patch_fill 在被移动内容上逐位一致（门内
+批次已含该移动）。行为测试：对象落到目的地、源洞取场地色、区域守卫、
+种子填充确定性（平地内容对任意 seed 合法地产出相同填充——没有可竞争
+的补丁）。format.md（+zh）记录该 op。

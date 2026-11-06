@@ -4136,3 +4136,19 @@ TS/Rust must move together), the deep walk arms them before the point
 kinds exactly as Rust does, and a deep-color parity case (HDR content, a
 tint, all nine selective ranges) pins the symmetry: decoded-bit identical,
 probe --deep exact — the deep-parity gate is 16/16.
+
+
+## 2026-11-06 capability gap G — Content-Aware Move
+
+PS's Content-Aware Move as the `contentAwareMove` op: the region's pixels
+paste at the destination (clipped at the raster) and the source hole
+content-aware fills through the existing multi-scale PatchMatch engine —
+the fill runs BEFORE the paste, so it never samples the moved object;
+`seed` makes the fill deterministic. Layer-pixel coordinates, the
+transform untouched; warp's guards (image layer, no rotation, no deep).
+Cross-engine: the ops-parity gate compares the baked PNGs raw-byte —
+patchFill and patch_fill agree bit-for-bit on the moved content (the gate
+now runs the move in the batch). Behavioral tests: the object lands at the
+destination while the hole takes the field's color, the region guard, and
+the seeded-fill determinism (flat content legitimately fills identically
+for any seed — no rival patches exist). format.md (+zh) documents the op.

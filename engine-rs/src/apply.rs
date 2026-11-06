@@ -677,6 +677,85 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 "x": gx("x"), "y": gx("y"), "width": ow, "height": oh,
             }));
         }
+        "contentAwareMove" => {
+            // PS's Content-Aware Move: the region's pixels paste at the
+            // destination and the source hole content-aware fills — the fill
+            // runs BEFORE the paste, so it never samples the moved object.
+            // Layer-pixel coordinates; the transform stays untouched. Same
+            // guards as warp.
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage, ltransform) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                let l = &layers[li];
+                (l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("transform").cloned())
+            };
+            if lkind != "image" || limage.is_empty() { fail("contentAwareMove: needs an image layer"); }
+            let rot = ltransform.as_ref().and_then(|t| t.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if rot != 0.0 { fail("contentAwareMove: layer rotation must be 0 — bake the rotation first"); }
+            if limage.to_lowercase().ends_with(".exr") || limage.to_lowercase().ends_with(".hdr") || limage.to_lowercase().ends_with(".dpx") {
+                fail("contentAwareMove: deep layers are not supported");
+            }
+            let gp = |k: &str, f: &str| op.pointer(&format!("/{k}/{f}")).and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+            let (rx, ry, rw, rh) = (gp("region", "x"), gp("region", "y"), gp("region", "w"), gp("region", "h"));
+            let (tx, ty) = (gp("to", "x"), gp("to", "y"));
+            for (k, v) in [("regionX", rx), ("regionY", ry), ("regionW", rw), ("regionH", rh), ("toX", tx), ("toY", ty)] {
+                if v.fract() != 0.0 || v < -30000.0 || v > 30000.0 {
+                    fail(&format!("contentAwareMove: {k} must be an integer (got {v})"));
+                }
+            }
+            let (rx, ry, rw, rh) = (rx as i64, ry as i64, rw as i64, rh as i64);
+            let (tx, ty) = (tx as i64, ty as i64);
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let mut img = crate::decode_png(&bytes, &limage);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
+            let iw = img.w as i64;
+            let ih = img.h as i64;
+            if rw < 1 || rh < 1 || rx < 0 || ry < 0 || rx + rw > iw || ry + rh > ih {
+                fail(&format!("contentAwareMove: region must sit fully inside the {iw}×{ih} raster"));
+            }
+            // 1. the source block travels
+            let mut block = vec![0u8; (rw * rh * 4) as usize];
+            for y in 0..rh {
+                for x in 0..rw {
+                    let bi = ((y * rw + x) * 4) as usize;
+                    let si = (((ry + y) * iw + rx + x) * 4) as usize;
+                    block[bi..bi + 4].copy_from_slice(&img.px[si..si + 4]);
+                }
+            }
+            // 2. the hole content-aware fills from the original surroundings
+            let mut hole = vec![0u8; (iw * ih) as usize];
+            for y in ry..ry + rh {
+                for x in rx..rx + rw {
+                    hole[(y * iw + x) as usize] = 255;
+                }
+            }
+            let seed = op.get("seed").and_then(|v| v.as_i64()).unwrap_or(7).clamp(-2147483648, 2147483647) as i32;
+            if !crate::patchfill::patch_fill(&mut img.px, iw as usize, ih as usize, &hole, seed as i32) {
+                fail("contentAwareMove: the fill found no sources (region covers everything?)");
+            }
+            // 3. the block pastes at the destination, clipped at the raster
+            for y in 0..rh {
+                let dy = ty + y;
+                if dy < 0 || dy >= ih { continue; }
+                for x in 0..rw {
+                    let dx = tx + x;
+                    if dx < 0 || dx >= iw { continue; }
+                    let bi = ((y * rw + x) * 4) as usize;
+                    let di = ((dy * iw + dx) * 4) as usize;
+                    img.px[di..di + 4].copy_from_slice(&block[bi..bi + 4]);
+                }
+            }
+            crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
+            let rel = limage.replace(".png", ".moved.png");
+            crate::encode_png(&root.join(&rel), img.w, img.h, &img.px);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let lobj = layers[li].as_object_mut().unwrap();
+            lobj.insert("imageFile".into(), serde_json::Value::String(rel));
+        }
         "warp" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let (lkind, limage, ltransform) = {

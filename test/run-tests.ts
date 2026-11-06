@@ -1894,6 +1894,78 @@ await test('contentAwareScale: growth reverses, flat stays flat, dims exact', as
   }
 });
 
+// ------------------------------------------------- content-aware move
+await test('contentAwareMove: the object lands, the hole fills from the surroundings', async () => {
+  const { applyOps } = await import('../src/ops.js');
+  const { loadProject } = await import('../src/loader.js');
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'compo-cam-'));
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  // a red object on a blue field
+  const cv = createCanvas(120, 90);
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#2050b0';
+  cx.fillRect(0, 0, 120, 90);
+  cx.fillStyle = '#d03030';
+  cx.fillRect(30, 20, 30, 24);
+  writeFileSync(join(dir, 'images', 'a.png'), cv.toBuffer('image/png'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 2, canvas: { width: 120, height: 90 },
+    layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png' }],
+  }) + '\n');
+  await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 30, y: 20, w: 30, h: 24 }, to: { x: 80, y: 50 }, seed: 7 }]);
+  const p = await loadProject(dir);
+  const probe = await import('../src/probe.js');
+  const r = await probe.probeProject(dir, { points: [
+    { x: 95, y: 62 },   // inside the moved object
+    { x: 45, y: 32 },   // inside the filled hole
+  ] });
+  const movedIsRed = r.points[0].r > 150 && r.points[0].g < 120;
+  const holeIsBlue = r.points[1].b > 120 && r.points[1].r < 100;
+  assert.ok(movedIsRed, `the object landed at the destination (${JSON.stringify(r.points[0])})`);
+  assert.ok(holeIsBlue, `the hole filled with the field (${JSON.stringify(r.points[1])})`);
+  void cv; void cx;
+});
+
+await test('contentAwareMove: determinism and the region guard', async () => {
+  const { applyOps } = await import('../src/ops.js');
+  const { createCanvas } = await import('@napi-rs/canvas');
+  const { mkdtempSync, writeFileSync, mkdirSync, readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const mk = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'compo-cam2-'));
+    mkdirSync(join(dir, 'images'), { recursive: true });
+    const cv = createCanvas(80, 60);
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#307030';
+    cx.fillRect(0, 0, 80, 60);
+    writeFileSync(join(dir, 'images', 'a.png'), cv.toBuffer('image/png'));
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+      format: 'compo-project', version: 2, canvas: { width: 80, height: 60 },
+      layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png' }],
+    }) + '\n');
+    return dir;
+  };
+  // the region must sit inside the raster
+  const guard = mk();
+  await assert.rejects(
+    () => applyOps(guard, [{ op: 'contentAwareMove', id: 'a', region: { x: 60, y: 40, w: 50, h: 30 }, to: { x: 0, y: 0 } }]),
+    /region must sit fully inside/,
+  );
+  // determinism: two identical projects, the same op and seed → identical
+  // bake bytes (the fill is seeded, not random)
+  const bakeOf = async (seed: number): Promise<Buffer> => {
+    const dir = mk();
+    await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 10, y: 10, w: 20, h: 16 }, to: { x: 40, y: 30 }, seed }]);
+    return readFileSync(join(dir, 'images', 'a.moved.png'));
+  };
+  assert.ok((await bakeOf(7)).equals(await bakeOf(7)), 'same seed → identical bake bytes');
+});
+
 // ------------------------------------------------- cooperative cancellation
 await test('cancel: the blur walk stops at the next scanline check', () => {
   setCancelCheck(() => true);
