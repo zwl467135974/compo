@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { applyOps, type Op } from '../src/ops.js';
 import { applyAdjustment } from '../src/adjustments.js';
 import { setCancelCheck } from '../src/cancel.js';
+import { contentAwareScaleRGBA } from '../src/cas.js';
 import { packProject, unpackProject } from '../src/pack.js';
 import { loadProject, validateProject, CompoValidationError } from '../src/loader.js';
 import { renderProjectCanvas } from '../src/render.js';
@@ -1842,6 +1843,55 @@ await test('halftone: marks carry exactly the two colors, sized by luma', () => 
   const darkCellColor = d[(3 * W + 3) * 4];
   const lightCellColor = d[(3 * W + 44) * 4];
   assert.ok(darkCellColor === 255 && lightCellColor === 0, `marks grow with luma (${darkCellColor}→${lightCellColor})`);
+});
+
+// ------------------------------------------------- content-aware scale
+await test('contentAwareScale: the busy region survives uniform-scaling losses', async () => {
+  const { contentAwareScaleRGBA } = await import('../src/cas.js');
+  const W = 120, H = 40;
+  const d = new Uint8ClampedArray(W * H * 4);
+  let seed = 9;
+  const rand = (): number => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    const busy = x < 60; // left half high-variance, right half flat
+    const v = busy ? Math.round(rand() * 255) : 90;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  const out = contentAwareScaleRGBA(d, W, H, 60, H);
+  assert.strictEqual(out.width, 60, `shrunk to 60 (got ${out.width})`);
+  // uniform scaling to 60 would halve the busy region (x<30 busy); seam
+  // carving removes the low-energy right side instead — the busy region
+  // keeps most of its width
+  let busyCols = 0;
+  for (let x = 0; x < out.width; x++) {
+    let variance = 0, prev = -1;
+    for (let y = 0; y < out.height; y++) {
+      const v = out.data[(y * out.width + x) * 4];
+      if (prev >= 0) variance += Math.abs(v - prev);
+      prev = v;
+    }
+    if (variance > 500) busyCols++;
+  }
+  assert.ok(busyCols >= 40, `the busy region survives (${busyCols}/60 columns; uniform scaling would leave ~30)`);
+});
+
+await test('contentAwareScale: growth reverses, flat stays flat, dims exact', async () => {
+  const { contentAwareScaleRGBA } = await import('../src/cas.js');
+  const W = 40, H = 20;
+  const d = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < d.length; i += 4) { d[i] = 100; d[i + 1] = 120; d[i + 2] = 140; d[i + 3] = 255; }
+  const grown = contentAwareScaleRGBA(d, W, H, 80, H);
+  assert.strictEqual(grown.width, 80);
+  for (let i = 0; i < grown.data.length; i += 4) {
+    assert.deepStrictEqual([grown.data[i], grown.data[i + 1], grown.data[i + 2]], [100, 120, 140], 'a flat image stays flat under insertion');
+  }
+  const back = contentAwareScaleRGBA(grown.data, 80, H, W, H);
+  assert.strictEqual(back.width, W);
+  for (let i = 0; i < back.data.length; i += 4) {
+    assert.deepStrictEqual([back.data[i], back.data[i + 1], back.data[i + 2]], [100, 120, 140], 'shrink-then-grow restores the flat field');
+  }
 });
 
 // ------------------------------------------------- cooperative cancellation

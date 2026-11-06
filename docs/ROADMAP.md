@@ -4061,3 +4061,18 @@ expressions, same order (the tilt-shift projection direction was fixed on
 both sides the same hour it was written: angle 0 = horizontal band). Parity
 fixtures ×10 all 0 delta; corpus 221/258 unchanged; behavioral tests cover
 the no-op/uniform/sharp-band/center-stays/marks-carry-two-colors contracts.
+
+
+## 2026-11-06 capability gap B — Content-Aware Scale (seam carving)
+
+`contentAwareScale { id, width, height }` bakes the carve into the layer
+PNG: vertical seams carry the width change, horizontal seams the height;
+energy = the dual-gradient of luma PLUS alpha (cut-out subjects protected
+like luma edges); shrink removes seams, grow duplicates them as neighbor
+averages (≤2× per axis — past that the carving quality collapses and the
+op refuses). DP ties prefer the leftmost path (strict <) — deterministic
+and mirrored in the Rust engine bit-for-bit (the ops-parity gate compares
+the baked PNGs raw-byte: 0 delta, including a shrink-then-grow pair). The
+placed scale resets (transform.width/height become the new size at the
+same x/y; flips stay in the transform). Rotation must be 0; deep layers
+refused. Agent-first — the editor's transform UI stays uniform-scale.

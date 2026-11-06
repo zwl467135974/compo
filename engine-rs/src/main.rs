@@ -299,6 +299,7 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
 
 mod aaa;
 mod adjustments;
+mod cas;
 mod blend;
 mod apply;
 mod crt;

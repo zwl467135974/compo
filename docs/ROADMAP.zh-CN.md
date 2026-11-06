@@ -3171,3 +3171,15 @@ Phase 1 任务卡，每张带材料与验收仪。
 （tilt-shift 的投影方向写完当小时就在两侧一起修正：angle 0 = 水平带）。
 parity fixture ×10 全 0 delta；语料 221/258 不变；行为测试覆盖
 no-op/均匀/清晰带/圆心不动/标记只含两色的契约。
+
+
+## 2026-11-06 能力缺口 B — Content-Aware Scale（接缝雕刻）
+
+`contentAwareScale { id, width, height }` 把雕刻烘焙进图层 PNG：竖直接缝
+承担宽度、水平接缝承担高度；能量 = 亮度 + alpha 的双梯度（抠图主体与
+亮度边缘同样受保护）；缩=删接缝、放=按邻均值复制（每轴 ≤2×——过了那
+个点雕刻质量崩塌，op 直接拒绝）。DP 平局取最左（严格 <）——确定性，
+Rust 引擎逐位镜像（ops-parity 门对烘焙 PNG 逐原始字节对比：0 delta，
+含一先缩后放的往返对）。摆放比例重置（transform.width/height 在同一
+x/y 变为新尺寸；翻转留在 transform 里）。旋转必须为 0；拒绝深图层。
+agent 优先——编辑器的变换 UI 仍是等比缩放。

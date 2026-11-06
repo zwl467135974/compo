@@ -631,6 +631,52 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
             if is_group && ver < 3 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3)); }
         }
+        "contentAwareScale" => {
+            // seam carving (Avidan-Shamir): the natural raster carves to the
+            // target size; the placed scale resets (transform.width/height
+            // become the new size, x/y kept, flips stay in the transform).
+            // Same guards as warp.
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let (lkind, limage, ltransform) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, &id);
+                let l = &layers[li];
+                (l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("transform").cloned())
+            };
+            if lkind != "image" || limage.is_empty() { fail("contentAwareScale: needs an image layer"); }
+            let rot = ltransform.as_ref().and_then(|t| t.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            if rot != 0.0 { fail("contentAwareScale: layer rotation must be 0 — bake the rotation first"); }
+            if limage.to_lowercase().ends_with(".exr") || limage.to_lowercase().ends_with(".hdr") {
+                fail("contentAwareScale: deep layers are not supported");
+            }
+            let out_w = op.get("width").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let out_h = op.get("height").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+            let mut img = crate::decode_png(&bytes, &limage);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
+            for (k, v, cur) in [("width", out_w, img.w as i64), ("height", out_h, img.h as i64)] {
+                if v < 2 || v > 30000 { fail(&format!("contentAwareScale: {k} must be an integer in [2, 30000]")); }
+                if (v - cur).abs() > cur * 2 {
+                    fail(&format!("contentAwareScale: {k} {v} is beyond 2x of the current {cur} — the carving quality collapses past that"));
+                }
+            }
+            let (out, ow, oh) = crate::cas::content_aware_scale(&img.px, img.w as usize, img.h as usize, out_w as usize, out_h as usize);
+            let rel = limage.replace(".png", ".cas.png");
+            let mut baked = out;
+            crate::canvas_boundary(&mut baked, crate::SKIA_WRITE); // TS: putImageData + encode
+            crate::encode_png(&root.join(&rel), ow as u32, oh as u32, &baked);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let lobj = layers[li].as_object_mut().unwrap();
+            lobj.insert("imageFile".into(), serde_json::Value::String(rel));
+            let t = ltransform.unwrap_or_default();
+            let gx = |k: &str| t.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+            lobj.insert("transform".into(), serde_json::json!({
+                "x": gx("x"), "y": gx("y"), "width": ow, "height": oh,
+            }));
+        }
         "warp" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let (lkind, limage, ltransform) = {

@@ -16,6 +16,7 @@ import { traceMaskToSubpaths } from './paint/trace.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects } from './asl.js';
+import { contentAwareScaleRGBA } from './cas.js';
 import { pngInfo } from './png16.js';
 import { readExr } from './exr.js';
 import { readHdr } from './hdr.js';
@@ -214,6 +215,7 @@ export type Op =
        *  resampled and baked into the layer PNG; the transform moves to the
        *  warped shape's whole-pixel bounds. Layer rotation must be 0. */
       corners: Array<{ x: number; y: number }> }
+  | { op: 'contentAwareScale'; id: string; width: number; height: number }
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec } // swap pixels in place — id, transform, mask survive
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
@@ -1362,6 +1364,44 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       layer.imageFile = rel;
       layer.transform = { x: x0 + warped.x, y: y0 + warped.y, width: warped.w, height: warped.h };
       console.log(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
+      break;
+    }
+    case 'contentAwareScale': {
+      // seam carving (Avidan-Shamir): low-energy seams removed/duplicated to
+      // reach the target size — the placed scale resets (the new pixels ARE
+      // the natural size at the same x/y; flips stay in the transform). Same
+      // guards as warp.
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('contentAwareScale: needs an image layer');
+      if (layer.transform?.rotation) throw new Error('contentAwareScale: layer rotation must be 0 — bake the rotation first');
+      if (/\.(exr|hdr)$/i.test(layer.imageFile)) throw new Error('contentAwareScale: deep layers are not supported');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const raw = readFileSync(resolve(root, layer.imageFile));
+      const img = await loadImage(raw);
+      const { pngInfo } = await import('./png16.js');
+      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
+        throw new Error('contentAwareScale: deep layers are not supported');
+      }
+      const icv = createCanvas(img.width, img.height);
+      const ictx = icv.getContext('2d');
+      ictx.drawImage(img, 0, 0);
+      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
+      for (const [k, v] of [['width', op.width], ['height', op.height]] as const) {
+        if (!Number.isInteger(v) || v < 2 || v > 30000) throw new Error(`contentAwareScale: ${k} must be an integer in [2, 30000]`);
+        const cur = k === 'width' ? img.width : img.height;
+        if (Math.abs(v - cur) > cur * 2) throw new Error(`contentAwareScale: ${k} ${v} is beyond 2x of the current ${cur} — the carving quality collapses past that`);
+      }
+      const { contentAwareScaleRGBA } = await import('./cas.js');
+      const out = contentAwareScaleRGBA(src, img.width, img.height, op.width, op.height);
+      const rel = layer.imageFile.replace(/\.png$/i, '.cas.png');
+      const cv = createCanvas(out.width, out.height);
+      const ctx = cv.getContext('2d');
+      const { ImageData } = await import('@napi-rs/canvas');
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
+      const t = layer.transform ?? {};
+      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      layer.imageFile = rel;
+      layer.transform = { x: t.x ?? 0, y: t.y ?? 0, width: out.width, height: out.height };
       break;
     }
     case 'setMaskSource': {
