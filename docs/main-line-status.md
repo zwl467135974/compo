@@ -81,8 +81,8 @@ picture's own light, auto-sourced or pinned). Also stale-row corrections:
 them.
 Still open: **smart objects** (incl. Cylinder warp), **spot channels** (PSD/TIFF extra samples),
 **DPX / Cineon / IFF** formats, **type on a path / area type**,
-depth-preserving edits (16-bit/HDR through 8-bit edits), Volumetric
-Light, and the wider opt-in GPU surface (the CPU hard floor stands).
+depth-preserving edits for the remaining run8 effect families, and the
+wider opt-in GPU surface (the CPU hard floor stands).
 
 ## 4. Next on the main line
 

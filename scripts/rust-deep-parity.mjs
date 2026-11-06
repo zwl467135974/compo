@@ -139,6 +139,17 @@ try {
   const probeD = probeDeepEqual(D, ['--at', '10,10', '--at', '40,30', '--region', '0,0,32,24', '--region', '16,12,32,24']);
   check('kitchen: probe --deep exact', probeD === 'ok', probeD);
 
+  /* F — float-points: the point kinds run float-direct on the deep walk —
+   * half-code ramp values make run8 and float-direct distinguishable, so
+   * 0-diff proves both engines took the same float path */
+  const F = join(root, 'float-points');
+  rustCli(['render', F, '-o', join(F, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', F, '-o', join(F, 'ts16.png'), '--depth', '16']);
+  const cmpF = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(F, 'ts16.png'), join(F, 'rs16.png')]);
+  check('float-points: --depth 16 decoded-bit identical (curves+b-c+posterize float-direct)', cmpF.startsWith('DIFF 0'), cmpF.trim());
+  const probeF = probeDeepEqual(F, ['--at', '4,4', '--at', '20,8', '--region', '0,0,32,16']);
+  check('float-points: probe --deep exact', probeF === 'ok', probeF);
+
   /* E — probe --deep on an 8-bit document: TS promotes, so does native */
   const E = join(root, 'png16-basic');
   const rpE = JSON.parse(rustCli(['probe', E, '--at', '5,5', '--deep']));

@@ -157,4 +157,29 @@ const WA = 48, HA = 36;
   writeFileSync(join(dir, 'images', 'mask.png'), mask);
   writeFileSync(join(dir, 'images', 'gmask.png'), gmask);
 }
+/* F — float-points: curves (composite + channel) + brightness-contrast +
+ * posterize as the float-direct deep adjustments — half-code ramp values so
+ * run8's probe (whole codes) and float-direct (fractions kept) differ, which
+ * is what makes the 0-diff comparison meaningful. */
+{
+  const W = 32, H = 16;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const t = ((x % 8) + 0.5) / 8; // half-code fractions on a repeating ramp
+      rgba16[i] = Math.round((0.05 + 0.9 * t) * 65535);
+      rgba16[i + 1] = Math.round((0.05 + 0.9 * (1 - t)) * 65535);
+      rgba16[i + 2] = Math.round(0.5 * 65535);
+      rgba16[i + 3] = 65535;
+    }
+  }
+  const dir = project('float-points', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/ramp16.png', opacity: 1 },
+    { id: 'cv', kind: 'adjustment', name: 'cv', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 128, y: 110 }, { x: 255, y: 255 }], channels: { red: [{ x: 0, y: 10 }, { x: 255, y: 245 }] } }, opacity: 1 },
+    { id: 'bc', kind: 'adjustment', name: 'bc', adjustment: { type: 'brightness-contrast', brightness: 20, contrast: 15 }, opacity: 1 },
+    { id: 'po', kind: 'adjustment', name: 'po', adjustment: { type: 'posterize', levels: 5 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'ramp16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}
 console.log('fixtures built at', root);

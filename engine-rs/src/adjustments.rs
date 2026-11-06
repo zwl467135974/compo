@@ -343,6 +343,88 @@ fn lut_for_linear_kernel(g: impl Fn(f64) -> f64) -> [u8; 256] {
 
 /// toneLut — the encoded-space tone table (buildLut's default sRGB mode),
 /// read on the stored byte by the CMYK ink-space bakes (psd-oracle.ts).
+/// Float-direct per-pixel evaluators for the point kinds the deep walk runs
+/// without the 8-bit probe round-trip (depth-preserving edits) — the mirror
+/// of src/adjustments.ts pointFloatFn.
+pub(crate) type PointEval = Box<dyn Fn(f64, f64, f64) -> [f64; 3]>;
+
+pub(crate) fn point_float_fn(adj: &serde_json::Value) -> Option<PointEval> {
+    match adj.get("type").and_then(|v| v.as_str()).unwrap_or("") {
+        "levels" => {
+            let g = |k: &str| adj.get(k).and_then(|v| v.as_f64());
+            let (ib, iw, ga, ob, ow) = (g("inBlack")?, g("inWhite")?, g("gamma")?, g("outBlack")?, g("outWhite")?);
+            let range = iw - ib;
+            let out_range = ow - ob;
+            Some(Box::new(move |r: f64, g: f64, b: f64| {
+                let one = |v: f64| -> f64 {
+                    let t = clamp((v - ib) / range, 0.0, 1.0);
+                    ob + t.powf(1.0 / ga) * out_range
+                };
+                [one(r), one(g), one(b)]
+            }))
+        }
+        "curves" => {
+            let points_at = |key: &str| -> Option<CurveAt> {
+                adj.get(key)
+                    .and_then(|v| v.as_array())
+                    .map(|pts| {
+                        CurveAt::new(
+                            pts.iter()
+                                .map(|p| (p.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0), p.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0)))
+                                .collect(),
+                        )
+                    })
+            };
+            let comp = CurveAt::new(
+                adj.get("points")
+                    .and_then(|v| v.as_array())
+                    .map(|pts| pts.iter().map(|p| (p.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0), p.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0))).collect())
+                    .unwrap_or_default(),
+            );
+            let channels = adj.get("channels").and_then(|v| v.as_object()).map(|o| {
+                (points_at("red"), points_at("green"), points_at("blue"))
+            });
+            Some(Box::new(move |r: f64, g: f64, b: f64| match &channels {
+                Some((cr, cg, cb)) => {
+                    let x = [
+                        cr.as_ref().map(|f| f.at(r)).unwrap_or(r),
+                        cg.as_ref().map(|f| f.at(g)).unwrap_or(g),
+                        cb.as_ref().map(|f| f.at(b)).unwrap_or(b),
+                    ];
+                    [comp.at(x[0]), comp.at(x[1]), comp.at(x[2])]
+                }
+                None => [comp.at(r), comp.at(g), comp.at(b)],
+            }))
+        }
+        "brightness-contrast" => {
+            let legacy = adj.get("legacy").and_then(|v| v.as_bool()).unwrap_or(false);
+            let at = bc_at(f_of(Some(adj), "brightness"), f_of(Some(adj), "contrast"), legacy);
+            Some(Box::new(move |r: f64, g: f64, b: f64| [at(r), at(g), at(b)]))
+        }
+        "threshold" => {
+            let cut = 100.0 * f_of(Some(adj), "level") - 50.0;
+            Some(Box::new(move |r: f64, g: f64, b: f64| {
+                if 30.0 * r + 59.0 * g + 11.0 * b > cut {
+                    [255.0, 255.0, 255.0]
+                } else {
+                    [0.0, 0.0, 0.0]
+                }
+            }))
+        }
+        "posterize" => {
+            let levels = f_of(Some(adj), "levels").max(2.0);
+            Some(Box::new(move |r: f64, g: f64, b: f64| {
+                let one = |v: f64| -> f64 {
+                    let v = clamp(v, 0.0, 255.0);
+                    ((v * levels / 256.0).floor() * (255.0 / (levels - 1.0))).round()
+                };
+                [one(r), one(g), one(b)]
+            }))
+        }
+        _ => None,
+    }
+}
+
 pub fn tone_lut(adj: &serde_json::Value) -> Option<[u8; 256]> {
     build_lut(adj, false, false)
 }

@@ -3183,3 +3183,19 @@ Rust 引擎逐位镜像（ops-parity 门对烘焙 PNG 逐原始字节对比：0 
 含一先缩后放的往返对）。摆放比例重置（transform.width/height 在同一
 x/y 变为新尺寸；翻转留在 transform 里）。旋转必须为 0；拒绝深图层。
 agent 优先——编辑器的变换 UI 仍是等比缩放。
+
+
+## 2026-11-06 能力缺口 D — 保精度编辑（点操作类）
+
+深走查的 run8 兜底（抖动量化 → 8-bit 内核 → 回浮点）正是保精度缺口：
+深文档的 levels / curves / brightness-contrast / threshold / posterize 在
+编辑中途被量化到 8 位。现在 `pointFloatFn`（src/adjustments.ts——与
+8-bit LUT 在整数处采样的同一批闭式，导出为浮点求值器；curves 直接用样
+条求浮点坐标，b-c 用膝点/对比多项式）在深走查上 float 直通：直带
+0..255 浮点入 → 内核 → 预乘回——HDR 按 normalize → 内核 → restore 包裹
+（同 camera-raw 臂）。Rust 镜像（复用 curveAt/bc_at，同式同序）；deep
+parity 门新增 float-points 用例：半码坡道（run8 的整码与 float 的小数在
+此可区分，让 0-diff 有意义）解码位一致、probe --deep 精确。R7 颜色类
+（hue-saturation/selective-color/black-white/photo-filter）保留各自现
+有臂——TS 的探针技巧与 Rust 的 deep_color_op 是既有配对，本片不动。
+其余仍在 run8 的效果族是未来的扩展面。

@@ -185,6 +185,34 @@ await test('deep compose: identity exact, W3C multiply+opacity matches hand math
   assert(Math.abs(plane2[0] - b) < 1e-6, `multiply r ${plane2[0]} vs ${b}`);
 });
 
+await test('deep adjustments: the point kinds evaluate at float (depth-preserving, no 8-bit roundtrip)', () => {
+  const W = 8, H = 2;
+  const vals = [0.1, 0.3, 0.5, 0.7]; // ×255 = 25.5/76.5/127.5/178.5 — half codes the 8-bit path would round
+  const src = new Float32Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    src[i * 4] = vals[i % 4];
+    src[i * 4 + 1] = vals[(i + 1) % 4];
+    src[i * 4 + 2] = vals[(i + 2) % 4];
+    src[i * 4 + 3] = 1;
+  }
+  const asset: DeepAsset = { width: W, height: H, rgba: src };
+  const adj = { type: 'levels' as const, inBlack: 0, inWhite: 255, gamma: 1.4, outBlack: 0, outWhite: 255 };
+  const m: Manifest = { format: 'compo-project', version: 5, canvas: { width: W, height: H }, layers: [
+    { id: 'a', kind: 'image', imageFile: 'images/a.png' },
+    { id: 'lv', kind: 'adjustment', adjustment: adj },
+  ] };
+  const plane = composeDeep(m, new Map(), new Map([['images/a.png', asset]]), platform);
+  // the exact closed form at float: out = (v/255)^(1/1.4) × 255, encoded back to 0..1
+  for (let i = 0; i < W * H; i++) {
+    for (let c = 0; c < 3; c++) {
+      const v = ((i + c) % 4 === 0 ? vals[0] : vals[(i + c) % 4]) * 255;
+      const want = Math.pow(v / 255, 1 / 1.4);
+      const got = plane[i * 4 + c];
+      assert(Math.abs(got - want) < 1e-5, `pixel ${i} ch ${c}: float formula ${want.toFixed(6)} vs deep ${got.toFixed(6)} — the 8-bit roundtrip would land on a whole code (${Math.round(want * 255) / 255})`);
+    }
+  }
+});
+
 // ---- end-to-end project loop ----
 const proj = join(TMP, 'deep.compo');
 {

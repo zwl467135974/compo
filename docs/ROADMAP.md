@@ -4076,3 +4076,23 @@ the baked PNGs raw-byte: 0 delta, including a shrink-then-grow pair). The
 placed scale resets (transform.width/height become the new size at the
 same x/y; flips stay in the transform). Rotation must be 0; deep layers
 refused. Agent-first — the editor's transform UI stays uniform-scale.
+
+
+## 2026-11-06 capability gap D — depth-preserving edits (the point kinds)
+
+The deep walk's run8 fallback (dither-quantize → 8-bit kernel → back) was
+the depth-preserving gap: deep documents' levels / curves /
+brightness-contrast / threshold / posterize quantized to 8 bits mid-edit.
+Now `pointFloatFn` (src/adjustments.ts — the same closed forms the 8-bit
+LUTs sample at integers, exported as float evaluators; curves reuse the
+spline at float coordinates, b-c the knee/contrast polynomials) runs
+float-direct on the deep walk: straight 0..255 floats in, kernel, back
+through premultiply — HDR wraps in normalize → kernel → restore like the
+camera-raw arm. Rust mirrors (curveAt/bc_at reused, same expressions);
+the deep-parity gate gains a float-points case on a half-code ramp (values
+where run8's whole codes and float-direct's fractions differ, making 0-diff
+meaningful): decoded-bit identical, probe --deep exact. The R7 color kinds
+(hue-saturation/selective-color/black-white/photo-filter) keep their
+existing arms — TS's probe trick vs the Rust deep_color_op is the
+pre-existing pairing, untouched here. The remaining run8 kinds (the wide
+effect families) are the future extension surface.

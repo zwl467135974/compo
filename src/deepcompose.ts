@@ -18,7 +18,7 @@
  *   - transforms resample with Catmull-Rom bicubic in straight-alpha float
  */
 import type { Layer, Manifest } from './types.js';
-import { applyAdjustment } from './adjustments.js';
+import { applyAdjustment, pointFloatFn } from './adjustments.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane } from './pblur.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
@@ -412,6 +412,23 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     if (amount !== 0) {
       crtShadowsApplyFloat(amount, adjusted, W, H);
       lutPlane(crtLutFor(adj as CrtSettings, stats, 'afterShadows'));
+    }
+    if (scales) hdrRestore(adjusted, W, H, scales);
+  } else if (pointFloatFn(adj)) {
+    // depth-preserving: the point kinds evaluate their closed forms at float
+    // straight values — no 8-bit probe round-trip (HDR wraps in normalize →
+    // kernel → restore so >1 values ride the byte-domain kernels)
+    const fn = pointFloatFn(adj)!;
+    const scales = planeIsHdr(adjusted) ? hdrNormalize(adjusted, W, H) : null;
+    const n = W * H;
+    for (let i = 0; i < n; i++) {
+      const p = i * 4;
+      const a = adjusted[p + 3];
+      if (!(a > 0)) continue;
+      const [nr, ng, nb] = fn((adjusted[p] / a) * 255, (adjusted[p + 1] / a) * 255, (adjusted[p + 2] / a) * 255);
+      adjusted[p] = (nr / 255) * a;
+      adjusted[p + 1] = (ng / 255) * a;
+      adjusted[p + 2] = (nb / 255) * a;
     }
     if (scales) hdrRestore(adjusted, W, H, scales);
   } else {

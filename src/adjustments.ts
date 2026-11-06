@@ -616,6 +616,57 @@ function identityLut(): Uint8ClampedArray {
  *  Exported for the PSD oracle's ink-space bakes: Photoshop applies those
  *  three to a CMYK document's STORED channel values (1 − ink), which is the
  *  same table read on the stored byte. */
+/** Float-direct per-pixel evaluators for the point kinds the deep walk runs
+ *  without the 8-bit probe round-trip (depth-preserving edits): the same
+ *  closed forms the 8-bit LUTs sample at integers, evaluated at float
+ *  straight 0..255 values. Returns null for kinds without one. */
+export function pointFloatFn(adj: Adjustment): ((r: number, g: number, b: number) => [number, number, number]) | null {
+  switch (adj.type) {
+    case 'levels': {
+      const { inBlack, inWhite, gamma, outBlack, outWhite } = adj;
+      const range = inWhite - inBlack;
+      const outRange = outWhite - outBlack;
+      const one = (v: number): number => {
+        const t = clamp((v - inBlack) / range, 0, 1);
+        return outBlack + Math.pow(t, 1 / gamma) * outRange;
+      };
+      return (r, g, b) => [one(r), one(g), one(b)];
+    }
+    case 'curves': {
+      const comp = curveAt(adj.points ?? []);
+      const channels = adj.channels
+        ? {
+            r: adj.channels.red ? curveAt(adj.channels.red) : null,
+            g: adj.channels.green ? curveAt(adj.channels.green) : null,
+            b: adj.channels.blue ? curveAt(adj.channels.blue) : null,
+          }
+        : null;
+      if (channels) {
+        return (r, g, b) => {
+          const x = [channels.r ? channels.r(r) : r, channels.g ? channels.g(g) : g, channels.b ? channels.b(b) : b];
+          return [comp(x[0]), comp(x[1]), comp(x[2])];
+        };
+      }
+      return (r, g, b) => [comp(r), comp(g), comp(b)];
+    }
+    case 'brightness-contrast': {
+      const at = bcAt(adj.brightness, adj.contrast, adj.legacy === true);
+      return (r, g, b) => [at(r), at(g), at(b)];
+    }
+    case 'threshold': {
+      const cut = 100 * adj.level - 50;
+      return (r, g, b) => (30 * r + 59 * g + 11 * b > cut ? [255, 255, 255] : [0, 0, 0]);
+    }
+    case 'posterize': {
+      const levels = Math.max(2, adj.levels);
+      const one = (v: number): number => Math.round(Math.floor((Math.min(255, Math.max(0, v)) * levels) / 256) * (255 / (levels - 1)));
+      return (r, g, b) => [one(r), one(g), one(b)];
+    }
+    default:
+      return null;
+  }
+}
+
 export function toneLut(adj: Adjustment): Uint8ClampedArray | null {
   return buildLut(adj);
 }

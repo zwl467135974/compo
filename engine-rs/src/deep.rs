@@ -990,6 +990,32 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // R7: true float kernels — the probe trick quantizes HDR samples at
         // 255 before these colour maths read them
         deep_color_op(&mut adjusted, w, h, adj);
+    } else if let Some(ev) = crate::adjustments::point_float_fn(adj) {
+        // depth-preserving: the point kinds evaluate their closed forms at
+        // float straight values — no 8-bit probe round-trip (HDR wraps in
+        // normalize → kernel → restore)
+        let scales = if plane_is_hdr(&adjusted) {
+            Some(hdr_normalize(&mut adjusted, w, h))
+        } else {
+            None
+        };
+        for px in adjusted.chunks_exact_mut(4) {
+            let a = px[3] as f64;
+            if !(a > 0.0) {
+                continue;
+            }
+            let [nr, ng, nb] = ev(
+                px[0] as f64 / a as f64 * 255.0,
+                px[1] as f64 / a as f64 * 255.0,
+                px[2] as f64 / a as f64 * 255.0,
+            );
+            px[0] = (nr / 255.0 * a) as f32;
+            px[1] = (ng / 255.0 * a) as f32;
+            px[2] = (nb / 255.0 * a) as f32;
+        }
+        if let Some(scales) = scales {
+            hdr_restore(&mut adjusted, w, h, &scales);
+        }
     } else {
         let hdr = plane_is_hdr(&adjusted);
         let scales = if hdr { Some(hdr_normalize(&mut adjusted, w, h)) } else { None };
