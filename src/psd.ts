@@ -280,7 +280,8 @@ export function parsePsd(buffer: ArrayBuffer | Uint8Array): Psd {
     // we compose layers ourselves — the embedded composite would be one
     // more full-size canvas in memory, which is what tips huge files over
     skipCompositeImageData: true,
-    skipLinkedFilesData: true,
+    // smart-object originals ride linkedFiles.data — the import stages them
+    skipLinkedFilesData: false,
   });
 }
 
@@ -1263,6 +1264,23 @@ export async function convertPsd(
       }
       layers.push(layer);
       layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
+      // smart-object originals: the embedded source rides the layer's
+      // placedLayer id back to psd.linkedFiles — a raster original (png/jpg/
+      // webp) stages verbatim as `images/<id>.original.<ext>` and the layer
+      // records it (additive field `smartSource`); non-raster originals
+      // (embedded PSD/AI) note and skip
+      const placed = (child as { placedLayer?: { id?: string } }).placedLayer;
+      if (placed?.id) {
+        const linked = (psd as { linkedFiles?: Array<{ id?: string; name?: string; type?: string; data?: Uint8Array }> }).linkedFiles?.find((f) => f.id === placed.id);
+        const ext = ((linked?.name?.match(/\.([a-z0-9]+)$/i)?.[1]) ?? linked?.type ?? '').toLowerCase();
+        if (linked?.data?.length && ext === 'png') {
+          layerAssets.push({ id: `${id}.original`, dataUrl: `data:image/png;base64,${Buffer.from(linked.data).toString('base64')}` });
+          layer.smartSource = `images/${id}.original.png`;
+          report.notes.push(`智能对象 "${child.name}" 的内嵌原件已保存（${linked.name ?? linked.id}）`);
+        } else if (linked) {
+          report.notes.push(`智能对象 "${child.name}" 的原件不是受支持的位图（${linked.type ?? '未知'}），未保存`);
+        }
+      }
       report.layersCreated++;
       attachVectorMask(child, id);
       noteClip(child, id, clipScope);

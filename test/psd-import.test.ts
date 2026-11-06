@@ -9,6 +9,9 @@ import { initializeCanvas, writePsd } from 'ag-psd';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { parsePsd, convertPsd } from '../src/psd.js';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { probeProject } from '../src/probe.js';
@@ -27,6 +30,33 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
   }
 }
 const approx = (a: number, b: number, tol = 3) => Math.abs(a - b) <= tol;
+
+await test('psd: smart-object import stages the embedded original + smartSource', async () => {
+  const { initializeCanvas } = await import('ag-psd');
+  initializeCanvas((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+  const raw = readFileSync(resolve('test/fixtures/smart-objects/smartobject-layer.psd'));
+  const parsed = parsePsd(new Uint8Array(raw));
+  const { manifest, layerAssets, report } = await convertPsd(parsed, 'smartobject-layer.psd', (layer) => {
+    const cv = layer.canvas as HTMLCanvasElement;
+    return {
+      dataUrl: cv.toDataURL('image/png'),
+      width: cv.width,
+      height: cv.height,
+      maskDataUrl: undefined,
+    };
+  });
+  const so = manifest.layers.find((l) => l.smartSource !== undefined);
+  assert(so, `a layer carries smartSource (notes: ${report.notes.join(' | ').slice(0, 200)})`);
+  assert(so.smartSource!.startsWith('images/'), `smartSource is project-relative (${so.smartSource})`);
+  // the staged asset IS the embedded original, byte-exact
+  const asset = layerAssets.find((a) => a.id.endsWith('.original'));
+  assert(asset?.dataUrl, 'the original staged as a dataUrl asset');
+  const embedded = (parsed.linkedFiles ?? [])[0];
+  const b64 = asset.dataUrl.split(',')[1];
+  const decoded = Buffer.from(b64, 'base64');
+  assert(decoded.equals(Buffer.from(embedded.data!)), 'the staged bytes equal the embedded original');
+  void manifest;
+});
 
 await test('psd: fixture round-trips into a valid v2 project', async () => {
   // fixture: 64×64, blue bg layer + offset red square layer with multiply

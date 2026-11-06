@@ -400,6 +400,9 @@ export interface Layer {
   isGroup?: boolean;
   /** v2: parent group id; children sit contiguously above their group. */
   parentId?: string;
+  /** smart-object import: the embedded original staged at images/<id>.original.<ext>
+   *  (PSD import — additive; the layer's own pixels stay the placed composite) */
+  smartSource?: string;
   /** v2: clipping mask — alpha of the referenced non-group layer multiplies
    *  this layer's coverage in document coordinates. */
   clipTo?: string;

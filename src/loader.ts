@@ -602,6 +602,11 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             }
           } else if (!IMAGE_EXTS.has(ext)) {
             issues.push(`${label}: imageFile must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr/.dpx (${file})`);
+          } else if (layer.smartSource !== undefined) {
+            const s2 = layer.smartSource as string;
+            if (!s2.startsWith('images/') || s2.includes('..')) {
+              issues.push(`${label}: smartSource must be a project-relative images/ path (${s2})`);
+            }
           } else if (ext === '.png' && (doc.version as number) < 5) {
             // a 16-bit PNG is a deep layer — v4 readers would silently drop to 8 bits
             const fd = openSync(resolve(root, file), 'r');
