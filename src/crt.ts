@@ -424,6 +424,33 @@ export function crtLookup(lut: Uint8Array, r: number, g: number, b: number): [nu
   return out as [number, number, number];
 }
 
+// Scalar scratch for the per-pixel trilinear lookups (the camera-raw kernel
+// evaluates one per pixel; the tuple version above stays for other callers).
+// Exported so the kernel reads the result without a second allocation —
+// single-threaded, consumed before the next lookup.
+export const CRT_OUT = new Float64Array(3);
+
+/** crtLookup into CRT_OUT — the same expressions in the same order, no
+ *  tuple allocation per pixel. Bits don't move. */
+export function crtLookupTo(lut: Uint8Array, r: number, g: number, b: number): void {
+  const x = Math.min(255, Math.max(0, r)) / 255 * (CRT_GRID - 1);
+  const y = Math.min(255, Math.max(0, g)) / 255 * (CRT_GRID - 1);
+  const z = Math.min(255, Math.max(0, b)) / 255 * (CRT_GRID - 1);
+  const i = Math.min(CRT_GRID - 2, Math.floor(x)), j = Math.min(CRT_GRID - 2, Math.floor(y)), k = Math.min(CRT_GRID - 2, Math.floor(z));
+  const dx = x - i, dy = y - j, dz = z - k;
+  const at = (rr: number, gg: number, bb: number, ch: number): number =>
+    lut[((rr * CRT_GRID + gg) * CRT_GRID + bb) * 3 + ch];
+  for (let ch = 0; ch < 3; ch++) {
+    const c00 = at(i, j, k, ch) * (1 - dz) + at(i, j, k + 1, ch) * dz;
+    const c01 = at(i, j + 1, k, ch) * (1 - dz) + at(i, j + 1, k + 1, ch) * dz;
+    const c10 = at(i + 1, j, k, ch) * (1 - dz) + at(i + 1, j, k + 1, ch) * dz;
+    const c11 = at(i + 1, j + 1, k, ch) * (1 - dz) + at(i + 1, j + 1, k + 1, ch) * dz;
+    const c0 = c00 * (1 - dy) + c01 * dy;
+    const c1 = c10 * (1 - dy) + c11 * dy;
+    CRT_OUT[ch] = c0 * (1 - dx) + c1 * dx;
+  }
+}
+
 /** The image brightness statistics the adaptive stages index by, from
  *  straight RGBA where color is sRGB-ENCODED 0..255 and alpha 0..255
  *  (alpha-weighted linear means, encoded back to 0..255 — a port of

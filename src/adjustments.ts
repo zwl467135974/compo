@@ -11,7 +11,7 @@
 import type { Adjustment } from './types.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, fieldBlurPlane, tiltShiftPlane, radialBlurPlane } from './pblur.js';
-import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
+import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats, crtLookupTo, CRT_OUT } from './crt.js';
 import { crtShadowsApply8 } from './crt-shadows.js';
 import { applyLensEffect } from './lens-effects.js';
 
@@ -854,6 +854,93 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   return [hue2(h / 360 + 1 / 3) * 255, hue2(h / 360) * 255, hue2(h / 360 - 1 / 3) * 255];
 }
 
+// Scalar scratch for the per-pixel HSL/weight round-trips below — the
+// kernels are single-threaded, and a shared slot beats the two tuple
+// allocations per pixel that made the colour kinds 300× slower than the
+// LUT kinds. Every *To function is the same expressions in the same order
+// as its tuple twin — bits don't move, allocations do.
+const HSL_OUT = new Float64Array(3);
+const RGB_OUT = new Float64Array(3);
+const SELW_OUT = new Float64Array(9);
+const VIB_OUT = new Float64Array(3);
+
+function rgbToHslTo(r: number, g: number, b: number): void {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) { HSL_OUT[0] = 0; HSL_OUT[1] = 0; HSL_OUT[2] = l; return; }
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h: number;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0));
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  HSL_OUT[0] = h * 60; HSL_OUT[1] = s; HSL_OUT[2] = l;
+}
+
+function hue2t(t: number, p: number, q: number): number {
+  t = ((t % 1) + 1) % 1;
+  if (t < 1 / 6) return p + (q - p) * 6 * t;
+  if (t < 1 / 2) return q;
+  if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+  return p;
+}
+
+function hslToRgbTo(h: number, s: number, l: number): void {
+  h = ((h % 360) + 360) % 360;
+  if (s === 0) { RGB_OUT[0] = RGB_OUT[1] = RGB_OUT[2] = l * 255; return; }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  RGB_OUT[0] = hue2t(h / 360 + 1 / 3, p, q) * 255;
+  RGB_OUT[1] = hue2t(h / 360, p, q) * 255;
+  RGB_OUT[2] = hue2t(h / 360 - 1 / 3, p, q) * 255;
+}
+
+/** selectiveWeights into SELW_OUT — same expressions, same order. */
+function selectiveWeightsTo(c0: number, c1: number, c2: number): void {
+  const max = Math.max(c0, c1, c2);
+  const min = Math.min(c0, c1, c2);
+  const mid = c0 + c1 + c2 - max - min;
+  SELW_OUT[0] = c0 >= max ? max - mid : 0;
+  SELW_OUT[1] = c2 <= min ? mid - min : 0;
+  SELW_OUT[2] = c1 >= max ? max - mid : 0;
+  SELW_OUT[3] = c0 <= min ? mid - min : 0;
+  SELW_OUT[4] = c2 >= max ? max - mid : 0;
+  SELW_OUT[5] = c1 <= min ? mid - min : 0;
+  SELW_OUT[6] = Math.max((min - 0.5) * 2, 0);
+  SELW_OUT[7] = clamp(1 - Math.abs(max - 0.5) - Math.abs(min - 0.5), 0, 1);
+  SELW_OUT[8] = Math.max((0.5 - max) * 2, 0);
+}
+
+/** vibranceLin into VIB_OUT — the same expressions in the same order. */
+function vibranceLinTo(c0: number, c1: number, c2: number, v: number): void {
+  const mx = Math.max(c0, c1, c2);
+  const mn = Math.min(c0, c1, c2);
+  if (mx <= 0 || mx - mn <= 1e-9) { VIB_OUT[0] = c0; VIB_OUT[1] = c1; VIB_OUT[2] = c2; return; }
+  const t = 1 - mn / mx;
+  const shape = t * (1 - t) * (2 - t + t * t) * mx * Math.max(1 - mx, 0);
+  let t2: number, v2: number;
+  if (v < 0) {
+    const a = -v;
+    t2 = t * (1 - a / 4) * (1 - a + (a * t * (1 + t)) / 2);
+    v2 = mx - a * shape;
+  } else {
+    const [c0b, c1b, p, q, r0, ra, rt] = VIBRANCE_BOOST;
+    const d = mx - mn;
+    const h = (mx === c0 ? ((c1 - c2) / d + 6) % 6 : mx === c1 ? (c2 - c0) / d + 2 : (c0 - c1) / d + 4) * 60;
+    const skin = h <= 30 ? 1 : h < 45 ? (45 - h) / 15 : h < 300 ? 0 : (h - 300) / 60;
+    const a = v * (1 - skin) + 0.64 * v ** 1.6 * skin;
+    const boost = (c0b * a + c1b * a * a) * t ** p * (1 - t) ** q * Math.exp((r0 + ra * a + rt * (1 - t)) * Math.max(1 - mx, 0));
+    t2 = Math.min(t * (1 + boost), 1);
+    v2 = mx + (v / 4) * shape;
+  }
+  const m2 = v2 * (1 - t2);
+  const k = (v2 - m2) / (mx - mn);
+  VIB_OUT[0] = m2 + (c0 - mn) * k;
+  VIB_OUT[1] = m2 + (c1 - mn) * k;
+  VIB_OUT[2] = m2 + (c2 - mn) * k;
+}
+
 /**
  * Applies `adj` to an RGBA8 buffer in place. Alpha is always preserved —
  * adjustments only remap color, never coverage — except the blur family,
@@ -1022,16 +1109,16 @@ function applyKernel(
     const before = crtLutFor(s, stats, amount !== 0 ? 'beforeShadows' : undefined);
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] === 0) continue;
-      const [r, g, b] = crtLookup(before, data[i], data[i + 1], data[i + 2]);
-      data[i] = r; data[i + 1] = g; data[i + 2] = b;
+      crtLookupTo(before, data[i], data[i + 1], data[i + 2]);
+      data[i] = CRT_OUT[0]; data[i + 1] = CRT_OUT[1]; data[i + 2] = CRT_OUT[2];
     }
     if (amount !== 0) {
       crtShadowsApply8(amount, data, W, H);
       const after = crtLutFor(s, stats, 'afterShadows');
       for (let i = 0; i < data.length; i += 4) {
         if (data[i + 3] === 0) continue;
-        const [r, g, b] = crtLookup(after, data[i], data[i + 1], data[i + 2]);
-        data[i] = r; data[i + 1] = g; data[i + 2] = b;
+        crtLookupTo(after, data[i], data[i + 1], data[i + 2]);
+        data[i] = CRT_OUT[0]; data[i + 1] = CRT_OUT[1]; data[i + 2] = CRT_OUT[2];
       }
     }
     if (original) {
@@ -1090,23 +1177,25 @@ function applyKernel(
     const lighten = (v: number): number => (dl > 0 ? v + (255 - v) * dl : v * (1 + dl));
     if (colorize) {
       for (let i = 0; i < data.length; i += 4) {
-        const [h, , l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+        rgbToHslTo(data[i], data[i + 1], data[i + 2]);
+        const h = HSL_OUT[0], l = HSL_OUT[2];
         const h2 = hue < 0 ? hue + 360 : hue;
         const l2 = l + (dl > 0 ? (1 - l) * dl : l * dl);
-        const [r2, g2, b2] = hslToRgb(h2, clamp(Math.abs(ds), 0, 1), clamp(l2, 0, 1));
-        data[i] += (r2 - data[i]) * strength;
-        data[i + 1] += (g2 - data[i + 1]) * strength;
-        data[i + 2] += (b2 - data[i + 2]) * strength;
+        hslToRgbTo(h2, clamp(Math.abs(ds), 0, 1), clamp(l2, 0, 1));
+        data[i] += (RGB_OUT[0] - data[i]) * strength;
+        data[i + 1] += (RGB_OUT[1] - data[i + 1]) * strength;
+        data[i + 2] += (RGB_OUT[2] - data[i + 2]) * strength;
       }
       return;
     }
     for (let i = 0; i < data.length; i += 4) {
-      const [h, s, l] = rgbToHsl(lighten(data[i]), lighten(data[i + 1]), lighten(data[i + 2]));
+      rgbToHslTo(lighten(data[i]), lighten(data[i + 1]), lighten(data[i + 2]));
+      const h = HSL_OUT[0], s = HSL_OUT[1], l = HSL_OUT[2];
       const s2 = clamp(ds > 0 ? s / Math.max(1 - ds, 1 / 512) : s * (1 + ds), 0, 1);
-      const [r2, g2, b2] = hslToRgb(h + hue, s2, l);
-      data[i] += (r2 - data[i]) * strength;
-      data[i + 1] += (g2 - data[i + 1]) * strength;
-      data[i + 2] += (b2 - data[i + 2]) * strength;
+      hslToRgbTo(h + hue, s2, l);
+      data[i] += (RGB_OUT[0] - data[i]) * strength;
+      data[i + 1] += (RGB_OUT[1] - data[i + 1]) * strength;
+      data[i + 2] += (RGB_OUT[2] - data[i + 2]) * strength;
     }
     return;
   }
@@ -1160,28 +1249,30 @@ function applyKernel(
       const gy2 = m2(touched(gy) ? gy : { red: 100, green: 0, blue: 0, const: 0 });
       for (let i = 0; i < data.length; i += 4) {
         const r = data[i], g = data[i + 1], b = data[i + 2];
-        const mix = (m: { red: number; green: number; blue: number; const: number }): number => r * m.red + g * m.green + b * m.blue + m.const;
-        const r2 = mix(adj.monochrome ? gy2 : rr2);
-        const g2 = adj.monochrome ? r2 : mix(gg2);
-        const b2 = adj.monochrome ? r2 : mix(bb2);
+        const mr = adj.monochrome ? gy2 : rr2;
+        const r2 = r * mr.red + g * mr.green + b * mr.blue + mr.const;
+        const g2 = adj.monochrome ? r2 : r * gg2.red + g * gg2.green + b * gg2.blue + gg2.const;
+        const b2 = adj.monochrome ? r2 : r * bb2.red + g * bb2.green + b * bb2.blue + bb2.const;
         data[i] += (r2 - r) * strength;
         data[i + 1] += (g2 - g) * strength;
         data[i + 2] += (b2 - b) * strength;
       }
       return;
     }
+    // rows resolve once per call — the old loop rebuilt them per pixel
+    const rrE = touched(rr) ? rr : idRow('red');
+    const ggE = touched(gg) ? gg : idRow('green');
+    const bbE = touched(bb) ? bb : idRow('blue');
+    const gyE = touched(gy) ? gy : { red: 100, green: 0, blue: 0, const: 0 };
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i], g = data[i + 1], b = data[i + 2];
-      const mix = (m: { red: number; green: number; blue: number; const: number }): number =>
-        (r * m.red + g * m.green + b * m.blue) / 100 + m.const * 255 / 100;
       let r2: number, g2: number, b2: number;
       if (adj.monochrome) {
-        const y = mix(touched(gy) ? gy : { red: 100, green: 0, blue: 0, const: 0 });
-        r2 = g2 = b2 = y;
+        r2 = g2 = b2 = (r * gyE.red + g * gyE.green + b * gyE.blue) / 100 + gyE.const * 255 / 100;
       } else {
-        r2 = mix(touched(rr) ? rr : idRow('red'));
-        g2 = mix(touched(gg) ? gg : idRow('green'));
-        b2 = mix(touched(bb) ? bb : idRow('blue'));
+        r2 = (r * rrE.red + g * rrE.green + b * rrE.blue) / 100 + rrE.const * 255 / 100;
+        g2 = (r * ggE.red + g * ggE.green + b * ggE.blue) / 100 + ggE.const * 255 / 100;
+        b2 = (r * bbE.red + g * bbE.green + b * bbE.blue) / 100 + bbE.const * 255 / 100;
       }
       data[i] += (clamp(r2, 0, 255) - r) * strength;
       data[i + 1] += (clamp(g2, 0, 255) - g) * strength;
@@ -1195,28 +1286,49 @@ function applyKernel(
     // shift by the ink already present (so pure white can't be tinted);
     // absolute scales by the room the ink has (clean-room spec, corpus-exact).
     const order = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas', 'whites', 'neutrals', 'blacks'] as const;
-    const table = order.map((k) => (adj.ranges[k] ?? [0, 0, 0, 0]).map((v) => clamp(v, -100, 100) / 100));
+    // the range table flattens once per call (36 doubles) — the old loop
+    // re-indexed nested arrays per pixel
+    const table = new Float64Array(36);
+    for (let r = 0; r < 9; r++) {
+      const row = adj.ranges[order[r]] ?? [0, 0, 0, 0];
+      for (let c = 0; c < 4; c++) table[r * 4 + c] = clamp(row[c], -100, 100) / 100;
+    }
     for (let i = 0; i < data.length; i += 4) {
-      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
-      const w = selectiveWeights(c);
-      const delta = [0, 0, 0];
+      const c0 = data[i] / 255, c1 = data[i + 1] / 255, c2 = data[i + 2] / 255;
+      selectiveWeightsTo(c0, c1, c2);
+      let d0 = 0, d1 = 0, d2 = 0;
       for (let r = 0; r < 9; r++) {
-        const wr = w[r];
+        const wr = SELW_OUT[r];
         if (wr <= 0) continue;
-        const a = table[r];
-        for (let ch = 0; ch < 3; ch++) {
-          const ink = 1 - c[ch];
-          const raw = a[ch] + a[3];
+        const a0 = table[r * 4], a1 = table[r * 4 + 1], a2 = table[r * 4 + 2], a3 = table[r * 4 + 3];
+        {
+          const ink = 1 - c0;
+          const raw = a0 + a3;
           const d = adj.relative
             ? raw * ink
             : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
-          delta[ch] += d * wr;
+          d0 += d * wr;
+        }
+        {
+          const ink = 1 - c1;
+          const raw = a1 + a3;
+          const d = adj.relative
+            ? raw * ink
+            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          d1 += d * wr;
+        }
+        {
+          const ink = 1 - c2;
+          const raw = a2 + a3;
+          const d = adj.relative
+            ? raw * ink
+            : raw > 0 ? raw * Math.min(1, 2 * (1 - ink)) : raw * Math.min(1, 2 * ink);
+          d2 += d * wr;
         }
       }
-      for (let ch = 0; ch < 3; ch++) {
-        const v = clamp(c[ch] - delta[ch], 0, 1) * 255;
-        data[i + ch] += (v - data[i + ch]) * strength;
-      }
+      data[i] += (clamp(c0 - d0, 0, 1) * 255 - data[i]) * strength;
+      data[i + 1] += (clamp(c1 - d1, 0, 1) * 255 - data[i + 1]) * strength;
+      data[i + 2] += (clamp(c2 - d2, 0, 1) * 255 - data[i + 2]) * strength;
     }
     return;
   }
@@ -1238,12 +1350,45 @@ function applyKernel(
     // restores the encoded luminosity like the Luminosity blend mode
     const m = photoFilterMatrix(adj.color.map((v) => v / 255), adj.density / 100, false);
     const pl = adj.preserveLuminosity !== false;
+    // the decode is per-channel on integer samples — a 256-entry LUT, the
+    // point kinds' pattern (the same srgbToLin at the same inputs); the
+    // matrix and SetLum/ClipColor run as scalars, the old loop's per-pixel
+    // tuple/closure allocations gone
+    const linLut = new Float64Array(256);
+    for (let v = 0; v < 256; v++) linLut[v] = srgbToLin(v / 255);
+    const m00 = m[0][0], m01 = m[0][1], m02 = m[0][2];
+    const m10 = m[1][0], m11 = m[1][1], m12 = m[1][2];
+    const m20 = m[2][0], m21 = m[2][1], m22 = m[2][2];
     for (let i = 0; i < data.length; i += 4) {
-      const c = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255];
-      const lin = c.map(srgbToLin);
-      let out = [0, 1, 2].map((r) => linToSrgb(m[r][0] * lin[0] + m[r][1] * lin[1] + m[r][2] * lin[2]));
-      if (pl) out = setLum(out, lum601(c));
-      for (let ch = 0; ch < 3; ch++) data[i + ch] += (clamp(out[ch], 0, 1) * 255 - data[i + ch]) * strength;
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const lr = linLut[r], lg = linLut[g], lb = linLut[b];
+      let o0 = linToSrgb(m00 * lr + m01 * lg + m02 * lb);
+      let o1 = linToSrgb(m10 * lr + m11 * lg + m12 * lb);
+      let o2 = linToSrgb(m20 * lr + m21 * lg + m22 * lb);
+      if (pl) {
+        // setLum(out, lum601(c)) then clipColor(·, 1) — scalar, same order
+        const tl = 0.3 * (r / 255) + 0.59 * (g / 255) + 0.11 * (b / 255);
+        const d = tl - (0.3 * o0 + 0.59 * o1 + 0.11 * o2);
+        let u0 = o0 + d, u1 = o1 + d, u2 = o2 + d;
+        const l = 0.3 * u0 + 0.59 * u1 + 0.11 * u2;
+        const n = Math.min(u0, u1, u2);
+        const x = Math.max(u0, u1, u2);
+        if (n < 0) {
+          const dd = l - n;
+          u0 = l > 0 && dd > 0 ? l + ((u0 - l) * l) / dd : l;
+          u1 = l > 0 && dd > 0 ? l + ((u1 - l) * l) / dd : l;
+          u2 = l > 0 && dd > 0 ? l + ((u2 - l) * l) / dd : l;
+        } else if (x > 1) {
+          const dx = x - l;
+          u0 = l < 1 && dx > 0 ? l + ((u0 - l) * (1 - l)) / dx : l;
+          u1 = l < 1 && dx > 0 ? l + ((u1 - l) * (1 - l)) / dx : l;
+          u2 = l < 1 && dx > 0 ? l + ((u2 - l) * (1 - l)) / dx : l;
+        }
+        o0 = u0; o1 = u1; o2 = u2;
+      }
+      data[i] += (clamp(o0, 0, 1) * 255 - data[i]) * strength;
+      data[i + 1] += (clamp(o1, 0, 1) * 255 - data[i + 1]) * strength;
+      data[i + 2] += (clamp(o2, 0, 1) * 255 - data[i + 2]) * strength;
     }
     return;
   }
@@ -1252,14 +1397,23 @@ function applyKernel(
     // (which moves away from the grey 0.288 R + 0.712 G — blue has no weight)
     const v = clamp(adj.vibrance / 100, -1, 1);
     const s = clamp((adj.saturation ?? 0) / 100, -1, 1);
+    const linLut = new Float64Array(256);
+    for (let vi = 0; vi < 256; vi++) linLut[vi] = srgbToLin(vi / 255);
     for (let i = 0; i < data.length; i += 4) {
-      let l = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255].map(srgbToLin);
-      if (v !== 0) l = vibranceLin(l, v);
-      if (s !== 0) {
-        const g = 0.288 * l[0] + 0.712 * l[1];
-        l = l.map((x) => clamp(g + (1 + s) * (x - g), 0, 1));
+      let l0 = linLut[data[i]], l1 = linLut[data[i + 1]], l2v = linLut[data[i + 2]];
+      if (v !== 0) {
+        vibranceLinTo(l0, l1, l2v, v);
+        l0 = VIB_OUT[0]; l1 = VIB_OUT[1]; l2v = VIB_OUT[2];
       }
-      for (let ch = 0; ch < 3; ch++) data[i + ch] += (linToSrgb(l[ch]) * 255 - data[i + ch]) * strength;
+      if (s !== 0) {
+        const g = 0.288 * l0 + 0.712 * l1;
+        l0 = clamp(g + (1 + s) * (l0 - g), 0, 1);
+        l1 = clamp(g + (1 + s) * (l1 - g), 0, 1);
+        l2v = clamp(g + (1 + s) * (l2v - g), 0, 1);
+      }
+      data[i] += (linToSrgb(l0) * 255 - data[i]) * strength;
+      data[i + 1] += (linToSrgb(l1) * 255 - data[i + 1]) * strength;
+      data[i + 2] += (linToSrgb(l2v) * 255 - data[i + 2]) * strength;
     }
     return;
   }
@@ -1359,9 +1513,16 @@ function applyKernel(
       const m = pl ? own(md, ch) - (maxOf(md) + minOf(md)) / 2 : own(md, ch) + (own(sh, ch) + own(hl, ch)) / 2;
       const b = black / 255, w = 1 - white / 255;
       const gamma = 2 ** (m / 100);
+      // the per-pixel map is a function of the INTEGER sample — a 256-entry
+      // LUT, the point kinds' pattern (the same balanceGamma at the same
+      // inputs; 12M pow calls become 768)
+      const lut = new Float64Array(256);
+      for (let vi = 0; vi < 256; vi++) {
+        const v = vi / 255;
+        lut[vi] = v >= w ? 1 : v <= b ? 0 : balanceGamma((v - b) / Math.max(w - b, 1e-6), gamma);
+      }
       for (let i = ch; i < data.length; i += 4) {
-        const v = data[i] / 255;
-        const out = v >= w ? 1 : v <= b ? 0 : balanceGamma((v - b) / Math.max(w - b, 1e-6), gamma);
+        const out = lut[data[i]];
         data[i] += (clamp(out * 255, 0, 255) - data[i]) * strength;
       }
     }
@@ -1427,20 +1588,21 @@ function applyKernel(
       [adj.blueHue / 100 * 15, adj.blueSaturation / 100 * 0.45],
     ];
     for (let i = 0; i < data.length; i += 4) {
-      const [h, s, l] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
-      let hue = h;
-      let sat = s;
-      if (l < 0.35 && tint !== 0 && s > 0) hue = ((hue + tint * 21.6) % 360 + 360) % 360;
+      rgbToHslTo(data[i], data[i + 1], data[i + 2]);
+      let hue = HSL_OUT[0];
+      let sat = HSL_OUT[1];
+      const l = HSL_OUT[2];
+      if (l < 0.35 && tint !== 0 && sat > 0) hue = ((hue + tint * 21.6) % 360 + 360) % 360;
       const r = data[i], g = data[i + 1], b = data[i + 2];
       if (Math.max(r, g, b) - Math.min(r, g, b) > 0.00255) {
         const p = r >= g && r >= b ? prim[0] : g >= r && g >= b ? prim[1] : prim[2];
         hue = ((hue + p[0]) % 360 + 360) % 360;
         sat = clamp(sat * (1 + p[1]), 0, 1);
       }
-      const [r2, g2, b2] = hslToRgb(hue, sat, l);
-      data[i] += (r2 - data[i]) * strength;
-      data[i + 1] += (g2 - data[i + 1]) * strength;
-      data[i + 2] += (b2 - data[i + 2]) * strength;
+      hslToRgbTo(hue, sat, l);
+      data[i] += (RGB_OUT[0] - data[i]) * strength;
+      data[i + 1] += (RGB_OUT[1] - data[i + 1]) * strength;
+      data[i + 2] += (RGB_OUT[2] - data[i + 2]) * strength;
     }
     return;
   }

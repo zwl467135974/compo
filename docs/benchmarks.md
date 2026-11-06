@@ -33,14 +33,14 @@ fix before feature work rides on it.
 | invert | 5.9 | point · LUT |
 | black-white | 16.2 | point · LUT |
 | gradient-map | 57.4 | point · ramp |
-| vibrance | 2232 | point · float-math |
-| hue-saturation | 1841 | point · float-math |
-| selective-color | 4304 | point · float-math |
-| color-balance | 2799 | point · float-math |
-| photo-filter | 2022 | point · float-math |
-| channel-mixer | 1479 | point · float-math |
-| camera-raw | 5220 | point · tables |
-| calibration | 3945 | point · float-math |
+| vibrance | 1170 | point · float-math |
+| hue-saturation | 465 | point · float-math |
+| selective-color | 285 | point · float-math |
+| color-balance | 119 | point · float-math |
+| photo-filter | 955 | point · float-math |
+| channel-mixer | 33 | point · float-math |
+| camera-raw | 4840 | point · tables |
+| calibration | 412 | point · float-math |
 | gaussian-blur | 302 | spatial |
 | motion-blur | 1162 | spatial |
 | progressive-blur | 603 | spatial |
@@ -66,19 +66,29 @@ fix before feature work rides on it.
 | contentAwareScale (−60 seams) | 85761 | op |
 | patchFill (180×120 hole) | 631 | op |
 
+## Re-baseline 2026-11-06 (2) — the colour-kernel scalarization
+
+The float-math colour kernels were allocation-free scalar rewrites with
+exact 256-entry decode LUTs where the input is an integer sample
+(color-balance's balanceGamma, photo-filter's srgbToLin decode, vibrance's
+decode) — the same expressions in the same order, tuple/closure
+allocations removed; bits don't move (the rust-parity gate re-ran 0-delta
+against the untouched Rust engine, npm test 285 ok, deep parity 16/16).
+Class total 18.6 s → 3.4 s: channel-mixer 45×, color-balance 23×,
+selective-color 15×, calibration 10×, hue-saturation 4×, photo-filter
+2.1×, vibrance 1.9×, camera-raw 1.08× (its trilinear chain was already
+the tuple-free rewrite's only win). Untouched kernels re-measured at
+baseline the same hour — the machine was noise-free for the final run.
+
 ## What the numbers say (2026-11-06)
 
-1. **The point kinds split into two classes ~300× apart.** The LUT-driven
-   kinds (exposure/levels/curves/brightness-contrast/threshold/posterize/
-   invert/black-white) run at 6–17 ms per 4 MP; the float-math colour
-   kinds (vibrance, hue-saturation, selective-color, color-balance,
-   photo-filter, channel-mixer, calibration) run 1.5–5.5 s. The gap is
-   the architecture, not accident: the LUT kinds sample closed-form
-   tables, the colour kinds evaluate per-pixel RGB↔HSL/ink maths. The
-   obvious raise — table-izing the hue-saturation family the same way the
-   point kinds are table-ized — is the top item on the perf backlog
-   (careful: corpus verdicts like the chroma-based hue rotation and the
-   32-bit colorize behaviour must survive; parity gates re-run after).
+1. **The two point classes have closed most of the gap.** The LUT-driven
+   kinds run 6–17 ms per 4 MP; the colour kinds, after the scalarization
+   re-baseline above, run 0.03–1.2 s — the residuals are vibrance's and
+   photo-filter's per-pixel linToSrgb pow chain and camera-raw's
+   trilinear evaluation (a register-level raise, diminishing returns).
+   The corpus verdicts (chroma-based hue rotation, the 32-bit colorize
+   behaviour) survived untouched — parity gates prove it.
 2. **denoise-nlm (14 s)** and **rgb-split (5.5 s)** are the spatial hot
    spots — NLM's 7×7 search window is the price of the quality; a tiling
    or integral-image pass is where any raise starts.

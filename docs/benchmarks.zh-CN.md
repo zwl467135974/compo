@@ -29,14 +29,14 @@
 | invert | 5.9 | 点 · LUT |
 | black-white | 16.2 | 点 · LUT |
 | gradient-map | 57.4 | 点 · 渐变带 |
-| vibrance | 2232 | 点 · 浮点数学 |
-| hue-saturation | 1841 | 点 · 浮点数学 |
-| selective-color | 4304 | 点 · 浮点数学 |
-| color-balance | 2799 | 点 · 浮点数学 |
-| photo-filter | 2022 | 点 · 浮点数学 |
-| channel-mixer | 1479 | 点 · 浮点数学 |
-| camera-raw | 5220 | 点 · 量测表 |
-| calibration | 3945 | 点 · 浮点数学 |
+| vibrance | 1170 | 点 · 浮点数学 |
+| hue-saturation | 465 | 点 · 浮点数学 |
+| selective-color | 285 | 点 · 浮点数学 |
+| color-balance | 119 | 点 · 浮点数学 |
+| photo-filter | 955 | 点 · 浮点数学 |
+| channel-mixer | 33 | 点 · 浮点数学 |
+| camera-raw | 4840 | 点 · 量测表 |
+| calibration | 412 | 点 · 浮点数学 |
 | gaussian-blur | 302 | 空间 |
 | motion-blur | 1162 | 空间 |
 | progressive-blur | 603 | 空间 |
@@ -62,17 +62,25 @@
 | contentAwareScale（−60 缝） | 85761 | op |
 | patchFill（180×120 洞） | 631 | op |
 
+## 再基线 2026-11-06（2）——色彩内核标量化
+
+浮点数学色彩内核改为无分配标量重写，输入为整数采样处挂精确 256 项
+解码 LUT（color-balance 的 balanceGamma、photo-filter 的 srgbToLin 解码、
+vibrance 的解码）——同一表达式同一顺序，去掉逐像素元组/闭包分配；
+位不动（rust-parity 门对未动的 Rust 引擎重跑 0-delta，npm test 285 ok，
+deep parity 16/16）。类总耗时 18.6s → 3.4s：channel-mixer 45×、
+color-balance 23×、selective-color 15×、calibration 10×、hue-saturation
+4×、photo-filter 2.1×、vibrance 1.9×、camera-raw 1.08×（其三线性链
+本就无元组，收益仅此）。未动内核同一小时复测均在基线——末跑机器
+无噪声。
+
 ## 数字说明什么（2026-11-06）
 
-1. **点类调整劈成相距约 300 倍的两档。** LUT 驱动的（exposure / levels /
-   curves / brightness-contrast / threshold / posterize / invert /
-   black-white）每 4MP 6–17ms；浮点数学的色彩类（vibrance、
-   hue-saturation、selective-color、color-balance、photo-filter、
-   channel-mixer、calibration）要 1.5–5.5s。差距是架构使然：LUT 类采样
-   闭式表，色彩类逐像素求 RGB↔HSL/油墨数学。显而易见的提升——把
-   hue-saturation 家族照点类的做法表化——是性能积压第一位（注意：
-   色度制 hue 旋转、32 位 colorize 行为这些语料裁决必须活下来；过后
-   重跑 parity 门）。
+1. **点类两档的差距已大部收拢。** LUT 类每 4MP 6–17ms；色彩类经上述
+   标量化再基线后 0.03–1.2s——残余是 vibrance 与 photo-filter 的逐像素
+   linToSrgb pow 链及 camera-raw 的三线性求值（寄存器级提升，收益递减）。
+   语料裁决（色度制 hue 旋转、32 位 colorize 行为）原样存活——parity
+   门即为证明。
 2. **denoise-nlm（14s）与 rgb-split（5.5s）是空间类热点**——NLM 的
    7×7 搜索窗是质量的代价；任何提升都从分块或积分图入手。
 3. **contentAwareScale 按设计就是超线性的**（每条缝走全图能量图）：
