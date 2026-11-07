@@ -72,8 +72,8 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 1 |
-| NEXT | card #3 (ecom-004) |
-| cards done | ecom-001 (pilot, PASS 6/6); ecom-002 (PASS 14/14); ecom-003 (PASS 12/12) |
+| NEXT | card #4 (portrait-001) |
+| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29) |
 
 ## Run log
 
@@ -90,6 +90,13 @@ call CronPauseSelf.
   subject bbox scanned badge/ribbon corners; the ribbon probe mixed the
   transparent corner's bg; the identity check crossed the cutout's
   semi-transparent edges). Engine untouched.
+- **ecom-004 SKU 色卡变体 — PASS 29/29** (6 SKUs at hue 0/60/120/180/240/300
+  via hue-saturation adjustment layers + per-SKU name strips; cap-hue
+  rotation ±35°, coverage geometry identical, strip texts + distinct number
+  blocks). 1 acceptance-instrument design defect caught and fixed IN-RUN:
+  the structural criterion used Rec601-luma stddev — hue rotation keeps
+  HSL S/L but legitimately moves luma (red→cyan raises it); replaced with
+  the saturation-stddev metric. Engine untouched.
 
 ## Day summary (filled at stop time)
 
