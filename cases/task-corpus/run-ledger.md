@@ -152,6 +152,15 @@ call CronPauseSelf.
   the median 5 + gaussian 1.5 survives the 0.6 downsample). Engine
   untouched.
 
-## Day summary (filled at stop time)
+## Day summary (2026-11-07 — the run COMPLETE)
 
-(pending)
+- **10 task cards** produced, run and scored across 3 professions
+  (e-commerce ×4, portrait ×1, archviz/print/uiicon/gameui/brand ×5).
+- **9/10 PASS**; portrait-001 FAIL attributed to the software defect S1
+  (the denoise-nlm 8-bit near-no-op — defects.md, reproduced 3×).
+- The flywheel artifacts: defects.md (S1 + the 16 production lessons),
+  skills/ (9 dual-reader notes), final-report.md (the scoreboard + the
+  findings + the continuation candidates).
+- The run-only discipline held end-to-end: the engine, the gates and the
+  docs were never touched by the production firings.
+- The machine is COMPLETE — CronPauseSelf follows this summary.
