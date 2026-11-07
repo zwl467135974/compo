@@ -353,3 +353,20 @@ instruments:
 
 PS-dependent shelf after this run: only the Cylinder-warp variant + the
 web-sourced `.cin`. Both instruments carry the private-repo policy README.
+
+## 2026-11-07 (11) — the WARP instrument landed; the PS-dependent shelf is EMPTY
+
+The user-operated warp completed the rich smart-object instrument:
+`smart-probe-cylinder.psd` carries `warpStyle = warpCustom` +
+**`customEnvelope → meshPoints` (the 4×4 warp-mesh ObAr)** + bounds +
+`lnk2/liFD` — everything the Cylinder/custom-warp mesh reader parses.
+En-route finding: the **place-embedded path lost the smart identity three
+times on this PS build** (placed → warped → saved = pixel layer each
+time), while the layer's **转换为智能对象** (convert to smart object)
+path held it — the reader work's file came through the convert route.
+
+**The PS-dependent shelf is now EMPTY**: .asl ✅, .atn ✅, the 32-bit
+trio ✅ (option B), spot channels ✅, rich smart objects (non-PNG
+originals + custom warp mesh) ✅. The only open row is the web-sourced
+`.cin` (old Cineon V2) — no PS involvement. The reader implementations
+are unblocked on either machine against the committed instruments.

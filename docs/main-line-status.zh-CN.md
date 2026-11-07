@@ -281,3 +281,17 @@ PS 机器的取证运行产出剩余两份验收仪：
 
 本轮后 PS 依赖货架：只剩 Cylinder-warp 变体 + web 来源的 .cin。
 两份仪器均带私有仓库政策 README。
+
+## 2026-11-07 (11)——WARP 仪器落地；PS 依赖货架清空
+
+老板亲手操作的变形补齐了富智能对象仪器：`smart-probe-cylinder.psd`
+携带 `warpStyle = warpCustom` + **`customEnvelope → meshPoints`（4×4
+warp 网格 ObAr）** + bounds + `lnk2/liFD`——Cylinder/自定义 warp 网格
+解析器要读的全部结构。过程中的发现：**置入嵌入对象路径在此 PS 构建
+上三次丢失智能身份**（置入 → 变形 → 保存 = 像素层），而图层的
+**转换为智能对象**路径保住了——读取器工作的文件经转换路线产生。
+
+**PS 依赖货架清空**：.asl ✅、.atn ✅、32-bit 三小件 ✅（方案 B）、
+专色通道 ✅、富智能对象（非 PNG 原图 + 自定义 warp 网格）✅。唯一
+未关的行是 web 来源的 `.cin`（老 Cineon V2）——与 PS 无关。读取器
+实现对两台机器均已解锁（对着入库的验收仪）。
