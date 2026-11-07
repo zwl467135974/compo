@@ -1,0 +1,4 @@
+[
+ { "op": "addLayer", "layer": { "id": "paper", "kind": "image", "name": "card-paper" }, "imageSource": "cases/task-corpus/brand-001/materials/card-paper.png" },
+ { "op": "addLayer", "layer": { "id": "logo", "kind": "image", "name": "logo-refined", "transform": { "x": 213, "y": 60, "width": 168, "height": 96 } }, "imageSource": "cases/task-corpus/brand-001/materials/logo-refined.png" }
+]

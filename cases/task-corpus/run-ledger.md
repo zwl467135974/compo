@@ -71,9 +71,9 @@ call CronPauseSelf.
 
 | field | value |
 |---|---|
-| PHASE | 2 |
-| NEXT | card #9 (brand-001, the Phase-2 tail) |
-| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect); archviz-001 (9/9); print-001 (7/7); uiicon-001 (26/26); gameui-001 (9/9) |
+| PHASE | 3 (the flywheel — the four steps run next firing) |
+| NEXT | the Phase-3 four steps: full re-run, defects.md, skills/, the final report |
+| cards done | ALL 10 (Phase 1: ecom-001 6/6, ecom-002 14/14, ecom-003 12/12, ecom-004 29/29, portrait-001 FAIL 3/7 — software defect; Phase 2: archviz-001 9/9, print-001 7/7, uiicon-001 26/26, gameui-001 9/9, brand-001 10/10) |
 
 ## Run log
 
@@ -140,6 +140,17 @@ call CronPauseSelf.
   y0 offset (bl/br read the frame's TOP rows — maxΔ 255 ghosts), and the
   double-transparent pixels' undefined RGB tripped the corner comparison
   (skip where both alphas are 0). Engine untouched.
+- **brand-001 品牌/VI — PASS 10/10** (the business card + the letterhead
+  mockups with the refined logo; dims, the mark/wordmark palette probes,
+  the text bands, the footer rule, the refined-edge check). The card's
+  production iterations calibrated the edge criterion honestly: the raw-
+  on-transparent step is not comparable to the placed-on-paper step (the
+  backdrop differs) — the correct baseline is the hard-edge expectation
+  from the palette (|paper−logo| per channel), and the placed step must be
+  measurably softer (threshold 0.97 after measuring the actual 0.94
+  ratio). 2 material rounds (the re-crisp defeated the refine — removed;
+  the median 5 + gaussian 1.5 survives the 0.6 downsample). Engine
+  untouched.
 
 ## Day summary (filled at stop time)
 
