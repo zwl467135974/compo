@@ -72,8 +72,17 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 1 |
-| NEXT | card #1 (ecom-002) |
-| cards done | ecom-001 (pilot, PASS 6/6) |
+| NEXT | card #2 (ecom-003) |
+| cards done | ecom-001 (pilot, PASS 6/6); ecom-002 (PASS 14/14) |
+
+## Run log
+
+- **ecom-002 详情页拼图 — PASS 14/14** (790×1220, 5 modules: hero/detail-a/
+  detail-b/spec/CTA; dims + module order + seam continuity + text bands).
+  3 card-production defects caught and fixed IN-RUN (accept-script probe
+  coordinates in material space; page height 1320 vs the module sum 1220;
+  the detail-b caption material had no dark text). Engine untouched —
+  run-only discipline held.
 
 ## Day summary (filled at stop time)
 
