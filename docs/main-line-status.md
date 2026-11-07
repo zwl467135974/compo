@@ -184,3 +184,28 @@ the 32-bit probe question:
   bottom item sits on the captured-raster edge — click by element INDEX
   from `elements()`, the tree carries exact screen bounds); a modal left
   open wedges the whole COM channel (kill Photoshop between sessions).
+
+## 2026-11-07 (3) — the 32-bit semantics fit opens with a complete dataset
+
+The parked trio's residuals are **real kernel gaps in the encoded domain**,
+not the linear-composite artifact (ag-psd's oracle canvas already converts;
+verified per-patch: PS's stored linear composite re-encoded reproduces the
+base colors bit-close). The per-region fit dataset is complete and saved at
+`scratch/fit32/rgb32-fit.json` (regenerable: compo-rs psd-import + render
+per file, then decode the stored composite's raw float32 planes and sRGB-
+encode them — 196 regions per file, each with base / PS-expected / ours):
+
+- **selective-color** (relative; reds C−30 M+10; blues C+20 M−20 K+5):
+  whole-image Δ **2.087**. The blue gradient rows isolate the pure blues-
+  band response: PS pulls B off 255 by `(255−g)·0.0246` (K+5 acting on the
+  CMYK decomposition, not a plain multiply — our kernel leaves B at 255);
+  the G channel runs 3–7 above ours across the ladder.
+- **black-white-tint**: whole-image Δ **3.463** (weights 40/60/40/60/20/80
+  + hue 35°/strength 25% tint).
+- **photo-filter** (color 246,194,0, density 40%, preserve luminosity ON):
+  whole-image Δ **1.742**.
+
+Next session: fit the band-membership/CMYK-decomposition/order model
+against these tables (bounded numerics — the pure-band responses are
+isolated by the gradient rows), port into the kernels, re-measure the
+trio (4.38/4.22/2.98).
