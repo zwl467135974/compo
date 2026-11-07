@@ -264,3 +264,20 @@ BW 8.714 → 7.823（其剩余按线性表是内核数学）。
 本轮已解决：.asl（读取器落地）、.atn（验收完成）、32-bit 三小件
 （按方案 B 记录）。艺术历史画笔的风格化笔触按设计继续封存（交互
 美学，非 headless 原语）。
+
+## 2026-11-07 (10)——PS 取证仪器落地：专色通道 + 非 PNG 智能对象
+
+PS 机器的取证运行产出剩余两份验收仪：
+
+- **`materials/spot-channels/`** — `spot-probe.psd`（5 通道 = RGB + 2 专色：
+  "SPOT GREEN" 100% 深浅度带 50% 密度块与全密度块；"SPOT AMBER" 60%
+  深浅度带全密度横带）与 `spot-probe.tiff`（**SamplesPerPixel 5、
+  ExtraSamples×2**）。字节级验证：PSD 头通道数、TIFF 的 ExtraSamples 标签。
+  专色通道读取器的真值，双格式齐备。
+- **`materials/smart-objects-rich/`** — `smart-probe-jpg.psd`：置入的智能
+  对象，**内嵌原图为 JPEG 字节**（基础 psd-tools 夹具没覆盖的非 PNG 情形）。
+  **Cylinder warp 变体留待**：AM warp 键在此构建上被拒；4 次 UI 点击
+  （编辑 → 变换 → 变形 → 圆柱 → 保存）或 ScriptingListener 录制即可补全。
+
+本轮后 PS 依赖货架：只剩 Cylinder-warp 变体 + web 来源的 .cin。
+两份仪器均带私有仓库政策 README。

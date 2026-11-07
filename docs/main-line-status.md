@@ -332,3 +332,24 @@ rows, swept):
 Resolved this round: .asl (reader landed), .atn (validated), the 32-bit
 trio (documented per option B). The art-history stylized dabs stay
 parked by design (interactive aesthetic).
+
+## 2026-11-07 (10) — the PS forensic instruments land: spot channels + the non-PNG smart object
+
+The PS machine's forensic run produced both remaining acceptance
+instruments:
+
+- **`materials/spot-channels/`** — `spot-probe.psd` (5 channels = RGB + 2
+  spot: "SPOT GREEN" 100% solidity with a 50%-density block and a
+  full-density block; "SPOT AMBER" 60% solidity with a full band) and
+  `spot-probe.tiff` (**SamplesPerPixel 5, ExtraSamples×2**). Verified at
+  the byte level: the PSD header's channel count and the TIFF's
+  ExtraSamples tag. The spot-channel reader's ground truth, both formats.
+- **`materials/smart-objects-rich/`** — `smart-probe-jpg.psd`: a placed
+  smart object whose **embedded original is JPEG bytes** (the non-PNG
+  case the basic psd-tools fixtures don't cover). The **Cylinder warp
+  variant stays open**: the AM warp keys reject on this build; the
+  instrument completes with the recorded 4-click UI recipe (编辑 → 变换 →
+  变形 → 圆柱 → 保存) or a ScriptingListener recording.
+
+PS-dependent shelf after this run: only the Cylinder-warp variant + the
+web-sourced `.cin`. Both instruments carry the private-repo policy README.
