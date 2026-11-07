@@ -282,3 +282,30 @@ What the attempt bought (all recorded in materials/fit32/README.md):
 Next session: the full three-leg flip behind ctx.linear (Rust) /
 linear:true (TS), then the kernel fits in linear space (photo-filter
 lum-form, selective band model), corpus + deep-parity as the watches.
+
+## 2026-11-07 (8) — the three-leg flip BUILT AND MEASURED; the storage is raw linear; the gate's oracle reader is the remaining mixed layer
+
+The full three-leg flip was BUILT (Rust: staging F32 branches →
+srgb_encoded; all the deep float kernels' decode/encode behind
+`d_decode/d_encode(linear)` threaded from DeepCtx.linear; the 32-bit
+exposure arm). Measured on the fit32 tables with base-color matching:
+selective **4.38-class → 0.413**, photo-filter → **0.826**, BW → **2.191**
+(its remainder = the tint floor at black, Δ65 on (0,0,0)). **The kernels'
+linear math is verified correct against Photoshop's raw composite.**
+
+The corpus gate however went 223 → 210 with the flip — and the
+investigation landed the final piece: the composite section stores **raw
+linear values, no encode** (our linear results match C_raw directly), and
+the gate's oracle reader (ag-psd's 32-bit canvas) applies its own
+display transform with a LIFTED TOE — at the darkest greys it reads 5–8
+above plain sRGB-enc, the 2.2 signature. The oracle is a piecewise-ish
+display transform, not plain sRGB — so the plain-sRGB flip cannot pass
+the gate, and much of the trio's historical "residual" is the oracle
+reader's artifact stacked on the convention differences.
+
+State: the flip is in the working tree STASHED (`three-leg flip WIP`),
+the pushed tree is green at 223/258. Next session decides with the
+owner: (a) adopt the flip + match the oracle reader's display transform
+(piecewise) in the harness — the semantically honest endgame; or (b)
+keep 2.2 and document the trio's residuals as oracle-reader artifacts.
+The fit32 tables + this map carry everything either way.
