@@ -209,3 +209,12 @@ Next session: fit the band-membership/CMYK-decomposition/order model
 against these tables (bounded numerics — the pure-band responses are
 isolated by the gradient rows), port into the kernels, re-measure the
 trio (4.38/4.22/2.98).
+
+## 2026-11-07 (4) — the fit dataset + model runner are IN THE REPO
+
+`materials/fit32/` now carries the trio's band-semantics fit as tracked
+files: `rgb32-fit.json` (the per-region tables) + `fit-model.py` (the
+model-space runner) + a README stating the hand-fit negatives and the
+missing structural piece (band membership fades blue→cyan along the
+gradient — the naive models all fail exactly there). The bounded fit can
+run on either machine; next session's first action.
