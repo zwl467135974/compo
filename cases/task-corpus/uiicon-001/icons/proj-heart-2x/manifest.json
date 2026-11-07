@@ -1,0 +1,22 @@
+{
+ "format": "compo-project",
+ "version": 3,
+ "canvas": {
+  "width": 128,
+  "height": 128
+ },
+ "layers": [
+  {
+   "id": "icon",
+   "kind": "image",
+   "name": "heart",
+   "imageFile": "images/icon.png",
+   "transform": {
+    "x": 0,
+    "y": 0,
+    "width": 128,
+    "height": 128
+   }
+  }
+ ]
+}

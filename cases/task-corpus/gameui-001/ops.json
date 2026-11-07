@@ -1,0 +1,11 @@
+[
+ { "op": "addLayer", "layer": { "id": "tl", "kind": "image", "name": "tl", "transform": { "x": 0, "y": 0 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-tl.png" },
+ { "op": "addLayer", "layer": { "id": "tm", "kind": "image", "name": "tm", "transform": { "x": 24, "y": 0, "width": 252, "height": 24 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-tm.png" },
+ { "op": "addLayer", "layer": { "id": "tr", "kind": "image", "name": "tr", "transform": { "x": 276, "y": 0 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-tr.png" },
+ { "op": "addLayer", "layer": { "id": "ml", "kind": "image", "name": "ml", "transform": { "x": 0, "y": 24, "width": 24, "height": 152 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-ml.png" },
+ { "op": "addLayer", "layer": { "id": "mm", "kind": "image", "name": "mm", "transform": { "x": 24, "y": 24, "width": 252, "height": 152 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-mm.png" },
+ { "op": "addLayer", "layer": { "id": "mr", "kind": "image", "name": "mr", "transform": { "x": 276, "y": 24, "width": 24, "height": 152 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-mr.png" },
+ { "op": "addLayer", "layer": { "id": "bl", "kind": "image", "name": "bl", "transform": { "x": 0, "y": 176 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-bl.png" },
+ { "op": "addLayer", "layer": { "id": "bm", "kind": "image", "name": "bm", "transform": { "x": 24, "y": 176, "width": 252, "height": 24 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-bm.png" },
+ { "op": "addLayer", "layer": { "id": "br", "kind": "image", "name": "br", "transform": { "x": 276, "y": 176 } }, "imageSource": "cases/task-corpus/gameui-001/materials/frame-br.png" }
+]

@@ -1,0 +1,28 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 240,
+    "height": 36
+  },
+  "layers": [
+    {
+      "id": "track",
+      "kind": "image",
+      "name": "track",
+      "imageFile": "images/track.png"
+    },
+    {
+      "id": "fill",
+      "kind": "image",
+      "name": "fill",
+      "transform": {
+        "x": 2,
+        "y": 2,
+        "width": 170,
+        "height": 32
+      },
+      "imageFile": "images/fill.png"
+    }
+  ]
+}

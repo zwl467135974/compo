@@ -1,0 +1,4 @@
+[
+ { "op": "addLayer", "layer": { "id": "track", "kind": "image", "name": "track" }, "imageSource": "cases/task-corpus/gameui-001/materials/hud-track.png" },
+ { "op": "addLayer", "layer": { "id": "fill", "kind": "image", "name": "fill", "transform": { "x": 2, "y": 2, "width": 170, "height": 32 } }, "imageSource": "cases/task-corpus/gameui-001/materials/hud-fill.png" }
+]

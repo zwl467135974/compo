@@ -1,0 +1,22 @@
+{
+ "format": "compo-project",
+ "version": 3,
+ "canvas": {
+  "width": 64,
+  "height": 64
+ },
+ "layers": [
+  {
+   "id": "icon",
+   "kind": "image",
+   "name": "chat",
+   "imageFile": "images/icon.png",
+   "transform": {
+    "x": 0,
+    "y": 0,
+    "width": 64,
+    "height": 64
+   }
+  }
+ ]
+}

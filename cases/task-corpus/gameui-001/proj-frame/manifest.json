@@ -1,0 +1,110 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 300,
+    "height": 200
+  },
+  "layers": [
+    {
+      "id": "tl",
+      "kind": "image",
+      "name": "tl",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "imageFile": "images/tl.png"
+    },
+    {
+      "id": "tm",
+      "kind": "image",
+      "name": "tm",
+      "transform": {
+        "x": 24,
+        "y": 0,
+        "width": 252,
+        "height": 24
+      },
+      "imageFile": "images/tm.png"
+    },
+    {
+      "id": "tr",
+      "kind": "image",
+      "name": "tr",
+      "transform": {
+        "x": 276,
+        "y": 0
+      },
+      "imageFile": "images/tr.png"
+    },
+    {
+      "id": "ml",
+      "kind": "image",
+      "name": "ml",
+      "transform": {
+        "x": 0,
+        "y": 24,
+        "width": 24,
+        "height": 152
+      },
+      "imageFile": "images/ml.png"
+    },
+    {
+      "id": "mm",
+      "kind": "image",
+      "name": "mm",
+      "transform": {
+        "x": 24,
+        "y": 24,
+        "width": 252,
+        "height": 152
+      },
+      "imageFile": "images/mm.png"
+    },
+    {
+      "id": "mr",
+      "kind": "image",
+      "name": "mr",
+      "transform": {
+        "x": 276,
+        "y": 24,
+        "width": 24,
+        "height": 152
+      },
+      "imageFile": "images/mr.png"
+    },
+    {
+      "id": "bl",
+      "kind": "image",
+      "name": "bl",
+      "transform": {
+        "x": 0,
+        "y": 176
+      },
+      "imageFile": "images/bl.png"
+    },
+    {
+      "id": "bm",
+      "kind": "image",
+      "name": "bm",
+      "transform": {
+        "x": 24,
+        "y": 176,
+        "width": 252,
+        "height": 24
+      },
+      "imageFile": "images/bm.png"
+    },
+    {
+      "id": "br",
+      "kind": "image",
+      "name": "br",
+      "transform": {
+        "x": 276,
+        "y": 176
+      },
+      "imageFile": "images/br.png"
+    }
+  ]
+}
