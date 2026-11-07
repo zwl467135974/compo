@@ -51,3 +51,23 @@ The linear-domain tables (same regions, both sides through srgb_lin) show:
 
 Next session's fit works IN LINEAR SPACE against these tables — no
 transfer curve in the way.
+
+## 2026-11-07 round-1 search — a form-level negative that reshapes the model space
+
+Solving the diagonal-XYZ scale (s0,s1,s2) from PS's outputs: best fit
+s = (1.025, 1.0, 0.755) — nearly identical to our kernel's (1.0193, 1.0,
+0.7549) — yet the blue-gradient R stays off (ours 0.0971 vs PS 0.1278).
+Reason, proven: in the diagonal-XYZ model ∂R_out/∂g_lin is ALWAYS
+negative (both matrix terms), while PS's R_out RISES with g
+(0.1278 → 0.1650). **PS's photo filter is not a diagonal-XYZ scaling** —
+the model space must move to forms that can raise R: the encoded-domain
+mix `out_enc = in_enc·(1−d) + f_enc·d` already lands R within Δ0.005
+(0.1230 vs 0.1278) but breaks B (0.3185 vs 0.7533) — so the truth mixes
+domain behaviours per channel, or the preserve-luminosity add-back is a
+non-textbook form. Also measured: PS's "preserve luminosity" does NOT
+preserve Y exactly (white in → Y_out 0.9512).
+
+Next session: enumerate forms that raise R (rank-1 update on the RGB
+matrix, encoded-mix + lum term, per-channel domain split), fit B's
+`k(g) = 0.0247·M_enc`-shaped falloff, and re-check against the orange
+patch before porting.
