@@ -1,0 +1,41 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/m2out-sneaker-red-bg/deliverable-transparent.png",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 33,
+    "w": 800,
+    "h": 734,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.917
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 293282,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 2591,
+    "midAlpha": 1558,
+    "fringe": 31,
+    "feather": 0.601,
+    "jag": 0.1661
+  },
+  "pass": false,
+  "failures": [
+    "edge-fringe: 31/2591 boundary px carry the old bg color (1.2% > 0.5%) — defringe missing?"
+  ]
+}

@@ -91,3 +91,20 @@ hardcoded filename was the stale-input defect; all drivers now take
 Instrument lesson filed from the gate: a color-fingerprint edge measure
 must be hue-family based (channel-tol fingerprints are defeated by the
 drift the defect itself causes — T04 pass 1's false 0.00%).
+
+## Fix pass 2026-11-08 — the owner gate: image-by-image inspection, every defect fixed
+
+The 11-07 pass re-ran the pipelines but shipped two false closures:
+(1) the T02 "re-check" recorded garbage u2net outputs (removed), and
+(2) the Doubao deliverables' own defects went unexamined. The 11-08 pass
+inspected every image: the headphones' opaque yellow wash, the
+sneaker-red midsole haze, the display warm band, and the urban TROUSER
+all found and fixed — `defringe-cutout.mjs` (snapshot-sourced,
+median/nearest modes) + `region-keep.mjs` (the F13 card-declared region
+shape, auto-traced hem). Real E1 (0.005) now gates the transparent
+accepts; three undecidable exemptions recorded with visual evidence.
+**T02 ladder: 7/7 usable — watch and urban upgrade from attributed SKIP
+to PASS** (Doubao + the region fix solved what the u2net route could
+not). T04/T05/T07 re-run on the fixed inputs, all PASS; T06's batch
+deliverables unchanged (the white route's cleanMatte already held).
+Details: T02/runs/RECORDS.md (2026-11-08).

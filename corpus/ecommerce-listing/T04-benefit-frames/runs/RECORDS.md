@@ -78,3 +78,13 @@ ours reproduces them without adding anything.
 
 **Outcome 结果: T04 re-closed 2026-11-07 — 5/5 instrument PASS on the
 Doubao route, human clauses clean except F6 (carried, attributed).**
+
+## Re-run 2026-11-08 — the defringed T02 inputs (the per-image fix pass flows downstream)
+
+T02's 11-08 pass defringed the Doubao cutouts (the headphones yellow wash
+was baked opaque and flowed into the dark frames). All five materials
+re-run (T02RUN=2026-11-08): **5/5 instrument PASS**, and the dark-frame
+visual is now genuinely clean — the headphones frame's yellow wash is
+gone (the 11-07 "faithful-to-reference light-wrap" judgment is
+superceded: the wash was removable, and removed). Deliverables +
+verdicts per `2026-11-08-<stem>/`.

@@ -12,7 +12,7 @@ REPO=${REPO:-"G:/Individual work/workHub/compo"}
 WORK=${WORK:-"$TEMP/compo-t01"}
 CLI="$REPO/src/cli.ts"
 TSX="$REPO/node_modules/tsx/dist/cli.mjs"
-DB="$REPO/corpus/ecommerce-listing/materials/reference/doubao/$STEM"
+DB="${DB:-$REPO/corpus/ecommerce-listing/materials/reference/doubao/$STEM}"
 R="$WORK/m2-$STEM"
 OUT="$WORK/m2out-$STEM"
 MULTI_FLAG=""
@@ -77,7 +77,7 @@ node "$TSX" "$CLI" apply . ops-cm.json >/dev/null
 cd "$REPO"
 if [ "$TARGET" = "transparent" ]; then
   node "$TSX" "$CLI" render "$R" -o "$OUT/deliverable-transparent.png" >/dev/null
-  node "$REPO/corpus/ecommerce-listing/accept/transparent.mjs" "$OUT/deliverable-transparent.png" --project "$R" --bg-hue 0,0,0 --fringe-max 1 $MULTI_FLAG > "$OUT/verdict.json" || true
+  node "$REPO/corpus/ecommerce-listing/accept/transparent.mjs" "$OUT/deliverable-transparent.png" --project "$R" --bg-hue "${BG_HUE:-0,0,0}" --fringe-max "${FRINGE_MAX:-1}" $MULTI_FLAG > "$OUT/verdict.json" || true
 elif [ "$TARGET" = "shadow" ]; then
   # two-render pair: the PRE-shadow transparent = the pure product silhouette
   node "$TSX" "$CLI" render "$R" -o "$OUT/deliverable-transparent.png" >/dev/null

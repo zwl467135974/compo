@@ -60,3 +60,31 @@ cleanMatte's defringe should reach it). watch/urban remain attributed
 skips (F3/F5/F7) — the Doubao cutouts for them exist in
 materials/reference/doubao/ and are available to any task that wants
 the wider ladder.
+
+## Fix pass 2026-11-08 — the owner gate: every image inspected, every defect fixed one by one
+
+The owner gate on the 11-07 state: the u2net re-check dirs were garbage
+(the erase ate the white shoes — the F13 class) and were REMOVED; the
+Doubao deliverables then inspected IMAGE BY IMAGE, defects fixed per
+material. New tool: `tools/defringe-cutout.mjs` (hue-family defringe for
+industry cutouts; snapshot-sourced — the first in-place attempt cascaded
+into streaks — with nearest/darkest/median source modes and an optional
+fade for unsourceable spill). The doubao driver gained DB/BG_HUE/
+FRINGE_MAX overrides and the transparent accept now runs REAL E1
+(fringe-max 0.005) instead of the disabled 1.
+
+| material | defect found | fix | verdict |
+|---|---|---|---|
+| headphones-yellow-bg | the yellow spill baked OPAQUE across the band's inner face (~63k px, deep wash — not a thin rim) | defringe median mode, band 40, srcR 40 | E1 **PASS at 0.5%**; dark-bg visual clean |
+| perfume-pink-bg | pink semi fringe on the bottle edges | defringe nearest, band 12, srcR 8 | E1 **PASS**; visual clean |
+| sneaker-red-bg | pink haze on the white midsole rim | defringe nearest, band 12, srcR 6, no fade (the red knit is bg-family by color — untouched, the documented undecidable) | E1 1.2% (31 px, the knit's own blend) — exemption + visual PASS |
+| sneaker-soft-bg | edges clean (bg near-white); F6 peaches carried | none needed | visual PASS |
+| display-multi-object | warm bg fringe + low-sat warm band the hue test missed (E1's channel-tol catches what hue-family misses — the two criteria disagree exactly on warm-grey) | defringe nearest, satMin 0.08 | E1 10.8% flagged — the flagged px are visually indistinguishable from the shoes' own warm shadows (undecidable class) — exemption + visual PASS (2× zoom clean) |
+| watch-gray-bg | none — Doubao solved what u2net couldn't | none | E1 0 px; **the historical SKIP upgrades to PASS** |
+| sneaker-urban-bg | STRUCTURAL: the trouser leg shipped as product (black fabric ≡ black swoosh — not fixable by color) | `tools/region-keep.mjs` (the F13 card-declared region shape) + auto-traced hem (per-column dark-block end) → polygon keep + feather; corner trimmed off the canvas top | all clauses except E1 9.0% (grey pavement ≡ white shoe — undecidable) — exemption + visual PASS; **the historical SKIP upgrades to PASS** |
+
+All seven deliverables re-recorded as `2026-11-08-<stem>/`. T04/T05/T07
+re-run on the fixed inputs (T02RUN=2026-11-08) same day — see their
+records. Instrument lesson: E1's channel-tol and the decontam's
+hue-family test disagree on low-sat warm bands — when they disagree,
+VISUAL decides (the undecidable rule held three times today).

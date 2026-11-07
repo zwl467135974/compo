@@ -26,3 +26,9 @@ pairwise-distinct, and the consistency clause — the subject bitmap
 hashes IDENTICAL across each material's 3 variants (one product, N
 looks, byte-stable through the 2026-11-07 engine). Deliverables +
 verdicts per `2026-11-07-<stem>/`.
+
+## Re-run 2026-11-08 — the defringed T02 inputs
+
+All five materials × 3 variants (T02RUN=2026-11-08): **15/15 PASS**,
+subject hashes byte-identical per material. Deliverables + verdicts per
+`2026-11-08-<stem>/`.

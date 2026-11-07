@@ -1,0 +1,41 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/m2out-display-multi-object/deliverable-transparent.png",
+  "size": "800x800",
+  "bbox": {
+    "x": 0,
+    "y": 108,
+    "w": 800,
+    "h": 585,
+    "touch": {
+      "l": true,
+      "r": true,
+      "t": false,
+      "b": false
+    }
+  },
+  "occupancy": {
+    "w": 1,
+    "h": 0.731
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 254455,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 2868,
+    "midAlpha": 619,
+    "fringe": 310,
+    "feather": 0.216,
+    "jag": 0.1518
+  },
+  "pass": false,
+  "failures": [
+    "edge-fringe: 310/2868 boundary px carry the old bg color (10.8% > 0.5%) — defringe missing?"
+  ]
+}

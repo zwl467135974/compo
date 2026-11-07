@@ -1,0 +1,39 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/m2out-headphones-yellow-bg/deliverable-transparent.png",
+  "size": "800x800",
+  "bbox": {
+    "x": 21,
+    "y": 0,
+    "w": 757,
+    "h": 800,
+    "touch": {
+      "l": false,
+      "r": false,
+      "t": true,
+      "b": true
+    }
+  },
+  "occupancy": {
+    "w": 0.946,
+    "h": 1
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 196868,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 4756,
+    "midAlpha": 4422,
+    "fringe": 0,
+    "feather": 0.93,
+    "jag": 0.1073
+  },
+  "pass": true,
+  "failures": []
+}

@@ -1,0 +1,39 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/m2out-perfume-pink-bg/deliverable-transparent.png",
+  "size": "800x800",
+  "bbox": {
+    "x": 122,
+    "y": 0,
+    "w": 557,
+    "h": 799,
+    "touch": {
+      "l": false,
+      "r": false,
+      "t": true,
+      "b": true
+    }
+  },
+  "occupancy": {
+    "w": 0.696,
+    "h": 0.999
+  },
+  "background": {
+    "badPx": 0,
+    "worstAlpha": 0,
+    "ringBadPx": 0
+  },
+  "components": {
+    "parts": 1,
+    "largest": 273388,
+    "multiOk": false
+  },
+  "edges": {
+    "boundary": 2461,
+    "midAlpha": 2443,
+    "fringe": 0,
+    "feather": 0.993,
+    "jag": 0.0216
+  },
+  "pass": true,
+  "failures": []
+}

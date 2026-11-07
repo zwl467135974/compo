@@ -1,0 +1,45 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/frame-display-multi-object/deliverable.jpg",
+  "size": "800x800",
+  "margins": {
+    "x0": 80,
+    "y0": 63,
+    "x1": 719,
+    "y1": 779
+  },
+  "product": {
+    "px": 158695,
+    "frac": 0.248
+  },
+  "text": [
+    {
+      "id": "headline",
+      "box": [
+        32,
+        36,
+        768,
+        132
+      ]
+    },
+    {
+      "id": "spec1",
+      "box": [
+        52,
+        718,
+        398,
+        785
+      ]
+    },
+    {
+      "id": "spec2",
+      "box": [
+        402,
+        718,
+        748,
+        785
+      ]
+    }
+  ],
+  "pass": true,
+  "failures": []
+}
