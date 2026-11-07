@@ -22,6 +22,8 @@ const pos = args.filter((a) => !a.startsWith("--"));
 const flags = new Set(args.filter((a) => a.startsWith("--")));
 const modeIdx = args.indexOf("--source-mode");
 const MODE = modeIdx >= 0 ? args[modeIdx + 1] : "nearest";
+const DESAT = flags.has("--desat"); // keep V (the texture), kill the bg chroma — detail-preserving decontam
+const KEEP_SAT = 0.12;
 const FADE = flags.has("--fade");
 const [inPath, outPath, hueStr] = pos;
 if (!inPath || !outPath || !hueStr) { console.error("usage: defringe-cutout.mjs <in.png> <out.png> <bgR,bgG,bgB> [band] [srcR] [hueTol] [satMin] [--source-mode darkest] [--fade]"); process.exit(2); }
@@ -69,10 +71,27 @@ const coords = [];
   }
 }
 
-let recolored = 0, faded = 0;
+let recolored = 0, faded = 0, desaturated = 0;
 for (const j of coords) {
   const i = j * 4;
   if (!familyOf(d, i)) continue;
+  if (DESAT) {
+    // detail-preserving decontam: the spill is chroma over the product's
+    // own luminance — desaturate toward neutral, keep V (grain, shading,
+    // perforations survive). Soft weight by hue distance avoids a hard
+    // seam against the non-family neighbors.
+    const [h, s2] = hsv(d[i], d[i + 1], d[i + 2]);
+    const w = 1 - Math.min(1, Math.max(0, (hueDist(h, ph) - (HUE_TOL - 12)) / 12)); // 1 at the bg hue → 0 at tol+12
+    const f = 1 - w * (1 - KEEP_SAT);
+    const mx = Math.max(d[i], d[i + 1], d[i + 2]);
+    const S = mx === 0 ? 0 : (mx - Math.min(d[i], d[i + 1], d[i + 2])) / mx;
+    const S2 = S * f; // chroma scaled toward neutral, V untouched
+    d[i] = mx;
+    d[i + 1] = Math.round(mx - (mx - d[i + 1]) * (S2 / (S || 1)));
+    d[i + 2] = Math.round(mx - (mx - d[i + 2]) * (S2 / (S || 1)));
+    desaturated++;
+    continue;
+  }
   const cy = j / W | 0, cx = j % W;
   let fi = -1;
   if (MODE === "median") {
@@ -119,4 +138,4 @@ for (const j of coords) {
 }
 x.putImageData(id, 0, 0);
 writeFileSync(outPath, cv.encodeSync("png"));
-console.log(JSON.stringify({ in: inPath, band: BAND, srcR: SRC_R, mode: MODE, fade: FADE, hue: [HR, HG, HB], recolored, faded }));
+console.log(JSON.stringify({ in: inPath, band: BAND, srcR: SRC_R, mode: MODE, fade: FADE, desat: DESAT, hue: [HR, HG, HB], recolored, faded, desaturated }));

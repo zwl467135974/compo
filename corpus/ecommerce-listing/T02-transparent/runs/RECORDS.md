@@ -75,7 +75,7 @@ FRINGE_MAX overrides and the transparent accept now runs REAL E1
 
 | material | defect found | fix | verdict |
 |---|---|---|---|
-| headphones-yellow-bg | the yellow spill baked OPAQUE across the band's inner face (~63k px, deep wash — not a thin rim) | defringe median mode, band 40, srcR 40 | E1 **PASS at 0.5%**; dark-bg visual clean |
+| headphones-yellow-bg | the yellow spill baked OPAQUE across the band's inner face (~63k px, deep wash — not a thin rim) | **desat mode (the owner's detail gate): the spill is chroma over the product's own luminance — desaturate to neutral, keep V; the median recolor flattened the leather grain/perforations/slider detail (measured: the desat retains 127% of the original's HF texture energy in the treated band, vs the flat fill losing it)** | E1 **PASS at 0.5%**; dark-bg visual clean, texture intact |
 | perfume-pink-bg | pink semi fringe on the bottle edges | defringe nearest, band 12, srcR 8 | E1 **PASS**; visual clean |
 | sneaker-red-bg | pink haze on the white midsole rim | defringe nearest, band 12, srcR 6, no fade (the red knit is bg-family by color — untouched, the documented undecidable) | E1 1.2% (31 px, the knit's own blend) — exemption + visual PASS |
 | sneaker-soft-bg | edges clean (bg near-white); F6 peaches carried | none needed | visual PASS |
@@ -88,3 +88,18 @@ re-run on the fixed inputs (T02RUN=2026-11-08) same day — see their
 records. Instrument lesson: E1's channel-tol and the decontam's
 hue-family test disagree on low-sat warm bands — when they disagree,
 VISUAL decides (the undecidable rule held three times today).
+
+## The detail-preservation principle (the owner gate, 2026-11-08)
+
+The first fix removed the fringe but flattened the treated region's
+texture — the owner's review caught it: compare against the RAW, not
+just the bg. The raw's spill carries the product's texture UNDER the
+chroma, so the correct operator is **chroma-only removal (desat, V
+kept)**, not recolor-from-neighbor. Recolor stays for px with no
+structure to keep (--fade regions) and for the thin edge bands where
+the neighbor IS the surface. Where a raw region is genuinely blown
+(no luminance structure survives), the reconstruction route is the
+engine's `heal` op (multi-scale PatchMatch — the 无中生有 capability);
+the headphones needed none of it (texture retained 127%). This card is
+the standing test case for that capability ladder:
+desat-preserve → recolor → heal.

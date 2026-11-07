@@ -88,3 +88,11 @@ visual is now genuinely clean — the headphones frame's yellow wash is
 gone (the 11-07 "faithful-to-reference light-wrap" judgment is
 superceded: the wash was removable, and removed). Deliverables +
 verdicts per `2026-11-08-<stem>/`.
+
+## Re-run 2026-11-08b — the desat-mode T02 input (the detail gate)
+
+The headphones frame re-run on the desat-defringed cutout: **PASS**, and
+the treated region now carries the full texture (the perforated cushion,
+the leather grain, the slider) — the earlier median-fill version had
+flattened it. The frame is the visual regression gate for the
+detail-preservation principle (T02/runs/RECORDS.md).

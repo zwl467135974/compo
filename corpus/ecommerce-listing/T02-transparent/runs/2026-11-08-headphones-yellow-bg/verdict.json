@@ -24,15 +24,15 @@
   },
   "components": {
     "parts": 1,
-    "largest": 196868,
+    "largest": 190675,
     "multiOk": false
   },
   "edges": {
-    "boundary": 4756,
-    "midAlpha": 4422,
+    "boundary": 5182,
+    "midAlpha": 4633,
     "fringe": 0,
-    "feather": 0.93,
-    "jag": 0.1073
+    "feather": 0.894,
+    "jag": 0.1498
   },
   "pass": true,
   "failures": []
