@@ -1,0 +1,42 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 480,
+    "height": 640
+  },
+  "layers": [
+    {
+      "id": "portrait",
+      "kind": "image",
+      "name": "portrait",
+      "transform": {
+        "x": -105,
+        "y": -80,
+        "width": 810,
+        "height": 1080
+      },
+      "imageFile": "images/portrait.png"
+    },
+    {
+      "id": "smooth",
+      "kind": "adjustment",
+      "name": "skin-smooth",
+      "adjustment": {
+        "type": "denoise-nlm",
+        "strength": 100,
+        "preserveDetails": 0,
+        "colorNoise": 50
+      }
+    },
+    {
+      "id": "lift",
+      "kind": "adjustment",
+      "name": "exposure",
+      "adjustment": {
+        "type": "exposure",
+        "exposure": 0.04
+      }
+    }
+  ]
+}

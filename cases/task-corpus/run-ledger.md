@@ -71,9 +71,9 @@ call CronPauseSelf.
 
 | field | value |
 |---|---|
-| PHASE | 1 |
-| NEXT | card #4 (portrait-001) |
-| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29) |
+| PHASE | 2 |
+| NEXT | card #6 (archviz-001, the Phase-2 queue head) |
+| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect) |
 
 ## Run log
 
@@ -97,6 +97,16 @@ call CronPauseSelf.
   the structural criterion used Rec601-luma stddev — hue rotation keeps
   HSL S/L but legitimately moves luma (red→cyan raises it); replaced with
   the saturation-stddev metric. Engine untouched.
+- **portrait-001 人像基础精修 — FAIL 3/7 (SOFTWARE DEFECT)** (480×640 ID
+  crop; dims ✓, exposure lift ✓, no-clipping 4px nick recorded, structure
+  kept eyes/lips ✓). **The two skin-smoothing criteria FAIL at any
+  setting: the denoise-nlm 8-bit application is a near-no-op** — strength
+  0 vs 100 (preserveDetails 0) moves the composite by mean 1.06 only, and
+  the cheek Laplacian drops just 7% where the TS reference semantics
+  smooth heavily. Attribution: **software defect** (evidence:
+  scratch/ps-forensics/nlm-0.png vs nlm-100-pd0.png; the run's own
+  deliverable). Per the run-only discipline: recorded, NOT fixed. The
+  card was produced and run → Phase 1 COMPLETE → PHASE 2.
 
 ## Day summary (filled at stop time)
 
