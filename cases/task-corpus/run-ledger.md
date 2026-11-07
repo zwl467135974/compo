@@ -72,8 +72,8 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 2 |
-| NEXT | card #7 (print-001) |
-| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect) |
+| NEXT | card #8 (uiicon-001) |
+| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect); archviz-001 (9/9); print-001 (7/7) |
 
 ## Run log
 
@@ -116,6 +116,15 @@ call CronPauseSelf.
   + 3 instrument defects (the probes hit windows/used strip-space coords/
   compared the tint against the intrinsically-blue sky) — all card
   production, engine untouched.
+- **print-001 印刷海报 — PASS 7/7** (794×1123 A4 full-bleed poster; the RGB
+  render + the **CMYK build via render --cmyk** (RSWOP, 3.5MB TIFF);
+  full-bleed edges, the accent bar bleeding left, the TIFF header
+  (SamplesPerPixel 4), the ink coverage via the python probe (PIL decodes
+  the CMYK TIFF: the title band + bg heavy ink, 0 px over the 400% total-
+  ink limit)). 1 instrument bug (the TIFF magic read ignored the byte
+  order) fixed in-run. The CMYK print-build path (render --cmyk + the
+  RSWOP separation) verified END-TO-END by the card — a capability the
+  corpus never exercised through the task surface.
 
 ## Day summary (filled at stop time)
 

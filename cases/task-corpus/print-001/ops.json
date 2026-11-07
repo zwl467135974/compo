@@ -1,0 +1,3 @@
+[
+ { "op": "addLayer", "layer": { "id": "poster", "kind": "image", "name": "poster" }, "imageSource": "cases/task-corpus/print-001/materials/poster.png" }
+]
