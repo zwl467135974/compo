@@ -309,3 +309,26 @@ owner: (a) adopt the flip + match the oracle reader's display transform
 (piecewise) in the harness — the semantically honest endgame; or (b)
 keep 2.2 and document the trio's residuals as oracle-reader artifacts.
 The fit32 tables + this map carry everything either way.
+
+## 2026-11-07 (9) — owner decision: option B; the PS-dependent shelf enumerated
+
+**Option B adopted**: keep the 2.2 deep convention; the 32-bit trio's
+residuals are documented as **oracle-reader artifacts** (ag-psd's 32-bit
+canvas display transform) stacked on convention differences — the
+kernels' linear math is verified correct against Photoshop's raw
+composite (the fit32 tables). The stashed flip stays in the stash for a
+future harness-transformation endgame; the pushed tree is green.
+
+**The complete PS-dependent shelf** (the capability checklist's parked
+rows, swept):
+
+| Item | What PS must produce | Machine |
+|---|---|---|
+| **Spot channels** (PSD/TIFF extra samples) | a real PS-authored file carrying a spot channel | this machine (PS + COM) |
+| **Rich smart objects** (Cylinder warp, non-PNG embedded originals) | a PS-authored smart object with the warp | this machine |
+| **IFF / old-Cineon V2** | a real decodable `.cin` (PS cannot export it; web/film-tool sourced like the DPX fixtures) | web |
+| 编辑→定义图案 snapshot | reference patterns (materials, not blocking) | this machine |
+
+Resolved this round: .asl (reader landed), .atn (validated), the 32-bit
+trio (documented per option B). The art-history stylized dabs stay
+parked by design (interactive aesthetic).
