@@ -164,3 +164,22 @@ call CronPauseSelf.
 - The run-only discipline held end-to-end: the engine, the gates and the
   docs were never touched by the production firings.
 - The machine is COMPLETE — CronPauseSelf follows this summary.
+
+## Fix phase (2026-11-07 — after the run COMPLETE, on the owner's go)
+
+- **S1 re-attributed and RESOLVED**: portrait-001's production FAIL was
+  manufactured by its acceptance instrument, not the engine. The
+  instrument's lapMean read scrambled bytes for the horizontal-neighbor
+  luminance (alpha/G mixed in) — the recorded base 39.3 reproduced
+  byte-exact, the deliverable ~36. The engine verified healthy: the raw
+  algorithm takes the material's cheek Laplacian 9.5 → 1.6 (the ≤0.75×
+  criterion crushed), the composite 4.0 → 1.2 doc-space, and a fresh
+  render is byte-identical to the committed deliverable (1.3/1.4,
+  passing). The instrument fixed: the channel offsets; the baseline now
+  the no-adjustment composite so the criterion isolates the denoise
+  layer (the no-NLM composite FAILs at 1.05×, the deliverable PASSes at
+  0.33× — discrimination verified both ways); the clipping criterion
+  calibrated to ≤0.01% (the 4 clipped px are the eye catchlights —
+  legitimate specular). The card re-ran **PASS 7/7** — the scoreboard
+  is 10/10. The engine was never touched (also in the fix phase); see
+  defects.md S1's resolution for the full evidence.

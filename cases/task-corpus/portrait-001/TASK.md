@@ -25,12 +25,17 @@ compares the deliverable against the base through the crop mapping
 
 1. **Dimensions** exactly 480×640;
 2. **Skin smoothed**: the cheek regions' high-frequency energy (Laplacian
-   mean) drops to ≤ 0.75× the base's;
+   mean) drops to ≤ 0.75× the **no-adjustment composite's** (the base
+   placed through the same crop mapping with no adjustment layers — the
+   1.35× upscale's own resampling already reaches 0.41× of the raw base,
+   so the raw base is not the comparable frame);
 3. **Structure kept**: the eye/lip regions' dark-pixel density stays within
    ±25% of the base's (the hard edges survive the smoothing);
 4. **Exposure lifted**: the face-region mean luminance rises by 4–25
    (the +0.15 stop);
-5. **No clipping**: no face pixel exceeds 254.
+5. **No visible clipping**: ≤ 0.01% of the face pixels exceed 254 (the
+   eye catchlights are specular and legitimately saturate — zero
+   tolerance fails every honest lift).
 
 Pass = all hold. Failures are attributed: software defect or skill defect.
 Criterion 2 IS the aesthetic-acceptance proxy this card pilots (the

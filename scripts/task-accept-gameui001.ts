@@ -66,7 +66,8 @@ if (!existsSync(hudPath)) {
 }
 const hud = await load(hudPath);
 check('hud dims 240×36', hud.width === 240 && hud.height === 36, `${hud.width}×${hud.height}`);
-const meanAt = (im: ImageData, x0: number, y0: number, x1: number, y1: number): [number, number, number] => {
+// structural — the napi ImageData lacks the DOM lib's colorSpace field
+const meanAt = (im: { data: Uint8ClampedArray; width: number; height: number }, x0: number, y0: number, x1: number, y1: number): [number, number, number] => {
   let r = 0, g = 0, b = 0, n = 0;
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
     const i = (y * im.width + x) * 4;
