@@ -20,3 +20,19 @@ parsing) waits for that variant.
 
 Rules: private-repo transfer only, never redistribute; the reader is
 clean-room against the public PSD spec validated BY these files.
+
+## 2026-11-07 update — the WARP variant landed
+
+`smart-probe-cylinder.psd` — the completed rich instrument: a smart
+object (via the layer's 转换为智能对象 — NOTE: the 置入嵌入对象 path lost
+the smart identity three times on this PS 23.0 build; the convert path
+held) whose placed-layer descriptor carries:
+
+- `warpStyle = warpCustom` + `warpValue/warpPerspective/warpRotate`
+- **`customEnvelope` → `meshPoints` (ObAr)** — the 4×4 warp-mesh coordinate
+  array the Cylinder-warp reader parses
+- `bounds` (classFloatRect) + `uOrder`
+- the embedded original via `lnk2/liFD`
+
+This file is the acceptance instrument for the **Cylinder/custom-warp
+mesh reader** (the shelved smart-object capability).
