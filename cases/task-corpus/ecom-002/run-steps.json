@@ -1,0 +1,16 @@
+[
+ { "new": { "width": 790, "height": 1220 } },
+ { "apply": [
+   { "op": "addLayer", "layer": { "id": "hero", "kind": "image", "name": "hero", "transform": { "x": 0, "y": 0 } },
+     "imageSource": "cases/task-corpus/ecom-002/materials/hero.png" },
+   { "op": "addLayer", "layer": { "id": "detail-a", "kind": "image", "name": "detail-a", "transform": { "x": 0, "y": 420 } },
+     "imageSource": "cases/task-corpus/ecom-002/materials/detail-a.png" },
+   { "op": "addLayer", "layer": { "id": "detail-b", "kind": "image", "name": "detail-b", "transform": { "x": 0, "y": 680 } },
+     "imageSource": "cases/task-corpus/ecom-002/materials/detail-b.png" },
+   { "op": "addLayer", "layer": { "id": "spec", "kind": "image", "name": "spec", "transform": { "x": 0, "y": 940 } },
+     "imageSource": "cases/task-corpus/ecom-002/materials/spec-strip.png" },
+   { "op": "addLayer", "layer": { "id": "cta", "kind": "image", "name": "cta", "transform": { "x": 0, "y": 1100 } },
+     "imageSource": "cases/task-corpus/ecom-002/materials/cta-band.png" }
+ ] },
+ { "render": "deliverable.png" }
+]
