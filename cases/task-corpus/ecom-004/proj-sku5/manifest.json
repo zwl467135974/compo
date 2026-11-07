@@ -1,0 +1,51 @@
+{
+ "format": "compo-project",
+ "version": 3,
+ "canvas": {
+  "width": 600,
+  "height": 700
+ },
+ "layers": [
+  {
+   "id": "bg",
+   "kind": "image",
+   "name": "bg",
+   "imageFile": "images/white.png",
+   "transform": {
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "id": "product",
+   "kind": "image",
+   "name": "product",
+   "imageFile": "images/product.png",
+   "transform": {
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "id": "hue",
+   "kind": "adjustment",
+   "name": "hue-300",
+   "adjustment": {
+    "type": "hue-saturation",
+    "hue": 300,
+    "saturation": 0,
+    "lightness": 0
+   }
+  },
+  {
+   "id": "strip",
+   "kind": "image",
+   "name": "strip",
+   "imageFile": "images/strip.png",
+   "transform": {
+    "x": 0,
+    "y": 600
+   }
+  }
+ ]
+}
