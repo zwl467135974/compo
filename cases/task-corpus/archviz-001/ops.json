@@ -1,0 +1,9 @@
+[
+ { "op": "addLayer", "layer": { "id": "render", "kind": "image", "name": "render", "transform": { "x": 0, "y": 0 } }, "imageSource": "cases/task-corpus/archviz-001/materials/arch-render.png" },
+ { "op": "addLayer", "layer": { "id": "tree1", "kind": "image", "name": "tree-l", "transform": { "x": 40, "y": 280 } }, "imageSource": "cases/task-corpus/archviz-001/materials/tree.png" },
+ { "op": "addLayer", "layer": { "id": "tree2", "kind": "image", "name": "tree-r", "transform": { "x": 700, "y": 300 } }, "imageSource": "cases/task-corpus/archviz-001/materials/tree.png" },
+ { "op": "addLayer", "layer": { "id": "person", "kind": "image", "name": "person", "transform": { "x": 430, "y": 380 } }, "imageSource": "cases/task-corpus/archviz-001/materials/person.png" },
+ { "op": "addLayer", "layer": { "id": "depth", "kind": "image", "name": "depth-tint", "transform": { "x": 0, "y": 0 } }, "imageSource": "cases/task-corpus/archviz-001/materials/depth-tint.png" },
+ { "op": "addLayer", "layer": { "id": "vig", "kind": "image", "name": "vignette", "transform": { "x": 0, "y": 0 } }, "imageSource": "cases/task-corpus/archviz-001/materials/vignette.png" },
+ { "op": "addLayer", "layer": { "id": "strip", "kind": "image", "name": "analysis-strip", "transform": { "x": 0, "y": 600 } }, "imageSource": "cases/task-corpus/archviz-001/materials/analysis-strip.png" }
+]

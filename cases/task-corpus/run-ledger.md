@@ -72,7 +72,7 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 2 |
-| NEXT | card #6 (archviz-001, the Phase-2 queue head) |
+| NEXT | card #7 (print-001) |
 | cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect) |
 
 ## Run log
@@ -107,6 +107,15 @@ call CronPauseSelf.
   scratch/ps-forensics/nlm-0.png vs nlm-100-pd0.png; the run's own
   deliverable). Per the run-only discipline: recorded, NOT fixed. The
   card was produced and run → Phase 1 COMPLETE → PHASE 2.
+- **archviz-001 效果图后期 — PASS 9/9** (900×680: the arch render + 2 tree
+  placements + a person + the vignette + the depth tint + the analysis
+  strip; entourage color probes, corner-vs-sky vignette, bottom-bluer tint
+  vs the raw ref, facade kept). 1 material defect (the vignette radial
+  direction inverted twice — the stacked-ellipse draw ORDER is
+  large-dark-first; and the ellipse must cover the rect corners, rx 700)
+  + 3 instrument defects (the probes hit windows/used strip-space coords/
+  compared the tint against the intrinsically-blue sky) — all card
+  production, engine untouched.
 
 ## Day summary (filled at stop time)
 

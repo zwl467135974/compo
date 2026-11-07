@@ -1,0 +1,80 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 900,
+    "height": 680
+  },
+  "layers": [
+    {
+      "id": "render",
+      "kind": "image",
+      "name": "render",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "imageFile": "images/render.png"
+    },
+    {
+      "id": "tree1",
+      "kind": "image",
+      "name": "tree-l",
+      "transform": {
+        "x": 40,
+        "y": 280
+      },
+      "imageFile": "images/tree1.png"
+    },
+    {
+      "id": "tree2",
+      "kind": "image",
+      "name": "tree-r",
+      "transform": {
+        "x": 700,
+        "y": 300
+      },
+      "imageFile": "images/tree2.png"
+    },
+    {
+      "id": "person",
+      "kind": "image",
+      "name": "person",
+      "transform": {
+        "x": 430,
+        "y": 380
+      },
+      "imageFile": "images/person.png"
+    },
+    {
+      "id": "depth",
+      "kind": "image",
+      "name": "depth-tint",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "imageFile": "images/depth.png"
+    },
+    {
+      "id": "vig",
+      "kind": "image",
+      "name": "vignette",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "imageFile": "images/vig.png"
+    },
+    {
+      "id": "strip",
+      "kind": "image",
+      "name": "analysis-strip",
+      "transform": {
+        "x": 0,
+        "y": 600
+      },
+      "imageFile": "images/strip.png"
+    }
+  ]
+}
