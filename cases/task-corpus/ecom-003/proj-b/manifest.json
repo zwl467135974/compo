@@ -1,0 +1,48 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 800,
+    "height": 800
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "name": "bg",
+      "imageFile": "images/bg.png"
+    },
+    {
+      "id": "product",
+      "kind": "image",
+      "name": "product",
+      "transform": {
+        "x": 200,
+        "y": 140,
+        "width": 400,
+        "height": 500
+      },
+      "imageFile": "images/product.png"
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "name": "badge",
+      "transform": {
+        "x": 560,
+        "y": 560
+      },
+      "imageFile": "images/badge.png"
+    },
+    {
+      "id": "ribbon",
+      "kind": "image",
+      "name": "ribbon",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "imageFile": "images/ribbon.png"
+    }
+  ]
+}

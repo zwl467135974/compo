@@ -1,0 +1,6 @@
+[
+ { "op": "addLayer", "layer": { "id": "bg", "kind": "image", "name": "bg" }, "imageSource": "cases/task-corpus/ecom-003/materials/bg-b.png" },
+ { "op": "addLayer", "layer": { "id": "product", "kind": "image", "name": "product", "transform": { "x": 200, "y": 140, "width": 400, "height": 500 } }, "imageSource": "cases/task-corpus/ecom-003/materials/product-cut.png" },
+ { "op": "addLayer", "layer": { "id": "badge", "kind": "image", "name": "badge", "transform": { "x": 560, "y": 560 } }, "imageSource": "cases/task-corpus/ecom-003/materials/badge-b.png" },
+ { "op": "addLayer", "layer": { "id": "ribbon", "kind": "image", "name": "ribbon", "transform": { "x": 0, "y": 0 } }, "imageSource": "cases/task-corpus/ecom-003/materials/ribbon-b.png" }
+]

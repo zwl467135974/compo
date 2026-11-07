@@ -72,8 +72,8 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 1 |
-| NEXT | card #2 (ecom-003) |
-| cards done | ecom-001 (pilot, PASS 6/6); ecom-002 (PASS 14/14) |
+| NEXT | card #3 (ecom-004) |
+| cards done | ecom-001 (pilot, PASS 6/6); ecom-002 (PASS 14/14); ecom-003 (PASS 12/12) |
 
 ## Run log
 
@@ -83,6 +83,13 @@ call CronPauseSelf.
   coordinates in material space; page height 1320 vs the module sum 1220;
   the detail-b caption material had no dark text). Engine untouched —
   run-only discipline held.
+- **ecom-003 直通车推广图 — PASS 12/12** (800×800 A/B variants: bg + product
+  cutout + price badge + corner ribbon; dims/share/centering per variant +
+  badge/ribbon color probes + bg-delta/subject-identity between variants).
+  3 acceptance-instrument design defects caught and fixed IN-RUN (the
+  subject bbox scanned badge/ribbon corners; the ribbon probe mixed the
+  transparent corner's bg; the identity check crossed the cutout's
+  semi-transparent edges). Engine untouched.
 
 ## Day summary (filled at stop time)
 
