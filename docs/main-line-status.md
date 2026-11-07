@@ -253,3 +253,32 @@ kernel decode/encode pair, render output), keep deep parity green by
 mirroring in TS, and verify the 11 passing rgb32 files plus the deep16
 gates don't regress (the deep16 2.2 convention feeds the parity fixture
 set, which is self-consistent and would move with the flip).
+
+## 2026-11-07 (7) — the convention flip attempted; the terminal-only form REVERTED; the full three-leg flip is the plan
+
+The terminal-output LUT (2.2→sRGB at the render output only) was tried and
+**REVERTED**: the corpus gate regressed 223 → 221 (the trio's oracle
+numbers worsened despite the region means improving). Root cause of the
+failure: the "terminal equivalence" argument ignored the 8-bit staging
+quantization — the staged PNG's quantization error is curve-dependent
+(sRGB carries finer shadow resolution), so the staging leg is LOAD-BEARING
+and the flip must move all three legs together (staging encode, kernel
+decode/encode pair, output), both engines, gated on ctx.linear/linear:true
+so the 8/16-bit corpus-validated 2.2 semantics stay untouched.
+
+What the attempt bought (all recorded in materials/fit32/README.md):
+- the grey sweep is fully fixed by the encode alone (0 deltas post-flip) —
+  the transfer identification is CONFIRMED;
+- the remaining chroma gap is the kernels' linear math (photo-filter's
+  lum-preservation formula: blue row R 10–12 off; selective's reds band),
+  exactly per the linear tables;
+- round-1 model search: the diagonal-XYZ form CANNOT raise R (proven) —
+  the photo-filter preserve-luminosity is a non-textbook form; PS's
+  preserve-luminosity does not preserve Y exactly (white in → Y_out 0.9512);
+- photocraft's reference test documents: the 32-bit filter color reads as
+  linear values directly, results are UNCLIPPED (>1/<0), and 32-bit keeps
+  luminance Y — the port anchors for the kernel work.
+
+Next session: the full three-leg flip behind ctx.linear (Rust) /
+linear:true (TS), then the kernel fits in linear space (photo-filter
+lum-form, selective band model), corpus + deep-parity as the watches.
