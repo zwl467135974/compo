@@ -32,3 +32,22 @@ semantics. This folder carries everything the bounded numeric fit needs:
 Regenerate the dataset: `compo-rs psd-import <corpus rgb32 file> <dir>` +
 `compo-rs render`, then decode the stored composite's raw float32 planes
 and sRGB-encode them (the recipe in main-line-status 2026-11-07 (3)).
+
+## 2026-11-07 later — the ENCODER identified; linear-domain tables are the working set
+
+The 32-bit storage encoder is **plain sRGB** (least-squares scale 1.0016 ≈
+1.0; grey-sweep mean err 0.63/selective 0.89 with our linear results).
+Consequence: linearize both sides and the residual is the pure kernel math.
+The linear-domain tables (same regions, both sides through srgb_lin) show:
+
+- **black-white-tint**: linear residuals only **0.3–1.9** — the kernel is
+  nearly correct; its 3.46 encoded residual is tonal distribution, not math.
+- **photo-filter**: structure agrees (both engines zero G on the blue
+  gradient through preserve-luminosity); the gap is the lum-preservation
+  formula on R/B (blue row: PS R_lin 32.6 vs ours 24.4, B 192.1 vs 190.7).
+- **selective-color**: our kernel CLIPS the blue-gradient B at 1.0 where PS
+  reads 0.945–0.99 (the K+5 acts on the CMYK decomposition, unclipped);
+  the orange patch's reds band differs by ΔR_lin 25 (PS 249.6, ours 224.3).
+
+Next session's fit works IN LINEAR SPACE against these tables — no
+transfer curve in the way.

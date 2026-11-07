@@ -218,3 +218,16 @@ model-space runner) + a README stating the hand-fit negatives and the
 missing structural piece (band membership fades blue→cyan along the
 gradient — the naive models all fail exactly there). The bounded fit can
 run on either machine; next session's first action.
+
+## 2026-11-07 (5) — the 32-bit storage encoder is plain sRGB; the fit moves to linear space
+
+Least squares over the 100-level grey sweep: scale **1.0016 ≈ 1.0** —
+PS's 32-bit composite is sRGB-encoded linear, the same curve our render
+pipeline uses. The residual is the kernels' linear math alone. The
+linear-domain tables (both sides through srgb_lin) now live in
+`materials/fit32/README.md`: BW is nearly correct already (0.3–1.9
+linear); photo-filter agrees structurally with the gap in the
+lum-preservation formula (blue row R: 32.6 vs 24.4); selective's blue
+gradient shows our kernel clipping B at 1.0 where PS reads 0.945–0.99
+(the K+5 rides the CMYK decomposition, unclipped) and the orange reds
+band differs by ΔR_lin 25. Next session fits IN LINEAR SPACE.
