@@ -1,51 +1,75 @@
-# Task-corpus Phase 1 — unattended production run ledger
+# Task-corpus program — unattended run ledger (the phase machine anchor)
 
-[运行台账——无人值守生产轮的状态锚点。每次定时触发的会话从这里接续。]
+[运行台账——无人值守生产轮的状态锚点。每次定时触发从这里接续。]
 
 ## The standing rules (from docs/task-corpus-2026-10-31.md)
 
 - **RUN-ONLY, NO FIXES.** A failed run is recorded and attributed:
   **software defect** (fix later) or **skill defect** (train later). Never
-  modify engine/product code during this production run.
+  modify engine/product code or docs/ during this production run.
 - A task card lands **with materials and an acceptance instrument**, or it
   does not land. Acceptance = probe-based objective criteria
   (pattern: scripts/task-pilot-accept.ts).
-- Materials are **synthetic** (self-made — PIL/engine-generated), realistic
-  per the card's brief.
-- Everything lands under `cases/task-corpus/<card-id>/` (TASK.md bilingual,
-  materials/, deliverable/ if any) + the acceptance script in `scripts/`.
-- Do NOT push, do NOT touch docs/, engine code, or the parity gates.
+- Materials are **synthetic** (PIL/engine-generated), realistic per the brief.
+- Cards land under `cases/task-corpus/<card-id>/` (TASK.md bilingual,
+  materials/); acceptance scripts in `scripts/task-accept-<card-id>.ts`.
+- Do NOT push. Do not touch docs/, engine code, or the parity gates.
 
 ## The lock protocol
 
 - Before working: if `cases/task-corpus/.lock` exists and its mtime is
-  younger than 40 minutes → EXIT immediately (the previous firing is still
-  running). Otherwise create/refresh the lock.
-- On exit (normal or stop-time): remove the lock.
+  younger than 40 minutes → EXIT immediately. Otherwise create/refresh it.
+- On exit: remove the lock.
 
 ## The stop condition
 
-- When the local time reaches **19:30 or later**: finish the current step,
-  write the final state below, **remove the lock**, call CronPauseSelf,
-  and print the day's summary. (The owner returns in the evening.)
+- Local time ≥ **19:30** → write the Day summary below, remove the lock,
+  call CronPauseSelf, print the day's summary. (Owner returns evening.)
 
-## The card queue (from the occupation map's top directions)
+## THE PHASE MACHINE (run in this order; the ledger's PHASE field is the state)
 
-| # | card-id | direction | brief |
-|---|---|---|---|
-| 1 | ecom-002 | e-commerce 详情页拼图 | detail-page assembly: a 790px-wide long page from 4-6 product modules (hero, detail crops, spec table strip, CTA band), synth product assets; acceptance: dimensions, module order (probe color bands), seams continuity, text-band presence |
-| 2 | ecom-003 | 直通车推广图 | paid-ad creative: 800×800, subject cutout + price badge + promo ribbon + 2 A/B variants (background swap); acceptance: dimensions, subject bbox share, badge present (color probe), variant delta |
-| 3 | ecom-004 | SKU 色卡变体 | batch color variants: one product render → 6 SKU colorways via hue ops, name strips; acceptance: 6 files, hue deltas per variant, base geometry identical |
-| 4 | portrait-001 | 人像基础精修 | portrait basics: synthetic portrait (engine-generated face-proxy), skin-smooth op + dodge/burn + crop to ID-photo ratio; acceptance: skin-texture metric proxy (high-freq energy in cheek regions), crop ratio, no structure loss (edge map delta) |
-| 5 | appstore-001 | App 截图套图 | app-store screenshots: 3 device frames + caption strips from synthetic UI captures; acceptance: frame dimensions, caption text bands, 3 files |
+### PHASE = 1 — pilot directions (the standing recommendation)
+Queue:
+| # | card-id | brief |
+|---|---|---|
+| 1 | ecom-002 | 详情页拼图: 790px-wide long page, 4-6 product modules (hero, detail crops, spec strip, CTA band); acceptance: dimensions, module order (color-band probes), seam continuity, text bands |
+| 2 | ecom-003 | 直通车推广图: 800×800 subject cutout + price badge + promo ribbon + 2 A/B variants; acceptance: dims, subject bbox share, badge color probe, variant delta |
+| 3 | ecom-004 | SKU 色卡变体: one product render → 6 SKU colorways (hue ops) + name strips; acceptance: 6 files, per-variant hue delta, base geometry identical |
+| 4 | portrait-001 | 人像基础精修: synthetic portrait → skin-smooth + dodge/burn + ID-photo crop; acceptance: skin-texture proxy (cheek high-freq energy), crop ratio, edge-map delta |
+| 5 | appstore-001 | App 截图套图: 3 device frames + caption strips from synthetic UI captures; acceptance: frame dims, caption bands, file count |
 
-## Progress
+When the 5 are produced AND run → set PHASE = 2.
 
-| # | card-id | status | attribution | notes |
-|---|---|---|---|---|
-| 0 | ecom-001 | DONE (pilot, PASS 6/6) | — | the reference loop, cases/task-pilot/ecom-001 |
+### PHASE = 2 — map-wide rollout (the occupation map's next directions by priority)
+Queue (docs/occupation-map.md order):
+| # | card-id | brief |
+|---|---|---|
+| 6 | archviz-001 | 效果图后期: synthetic arch render → entourage (tree/people silhouettes) + atmosphere (vignette + depth tint) + analysis diagram strip; acceptance: entourage placed (color probes), atmosphere deltas, strip dims |
+| 7 | print-001 | 印刷海报: A4 poster → CMYK build (render --cmyk) + bleed guides + proof variant; acceptance: CMYK file decodes, bleed margin, ink coverage probes |
+| 8 | uiicon-001 | 图标资产: 4 synthetic icons → polish + @1x/2x/3x export set; acceptance: 3 sizes per icon, pixel alignment, palette deltas |
+| 9 | gameui-001 | 游戏UI: icon set + 9-slice frame + HUD bar; acceptance: 9-slice corners intact (corner probes), bar segments |
+| 10 | brand-001 | 品牌/VI: raster logo refine + stationery mockup (card + letterhead); acceptance: mockup dims, logo placement probes |
 
-**NEXT: card #1 (ecom-002).**
+When those 5 are produced AND run → set PHASE = 3.
+
+### PHASE = 3 — the standing flywheel (the program's endgame)
+1. Re-run EVERY card's acceptance instrument (the full set), record deltas.
+2. Aggregate the defect ledger: every failure across the day →
+   `cases/task-corpus/defects.md` (id, card, symptom, attribution
+   software|skill, evidence file).
+3. Crystallize skill notes: per card, a dual-reader note (agent skill +
+   human lesson) in `cases/task-corpus/skills/<card-id>.skill.md`.
+4. Write the day report: capability coverage per direction, the defect
+   ranking, the Phase-2 continuation candidates.
+Then DONE (CronPauseSelf).
+
+## State
+
+| field | value |
+|---|---|
+| PHASE | 1 |
+| NEXT | card #1 (ecom-002) |
+| cards done | ecom-001 (pilot, PASS 6/6) |
 
 ## Day summary (filled at stop time)
 
