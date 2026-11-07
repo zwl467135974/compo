@@ -35,3 +35,46 @@ Point text + paragraph box + faux bold cover the 卖点图 shapes.
 The frame pipeline consumes the committed T02 cutouts directly — the
 direction's tasks compose: T01's matte feeds T02's transparency feeds
 T04's frames.
+
+## Re-run 2026-11-07 — the owner gate (two passes; the second is the record)
+
+The owner gate: T04–T07 closed without the latest engine AND the latest
+(doubao-route) inputs. Two passes, both recorded because the first one's
+lesson is the instrument class:
+
+**Pass 1 (retracted):** run-frame.sh consumed
+`T02-transparent/runs/<date>-<stem>/deliverable.png` — the file is the
+RETIRED u2net-route iteration. The frames shipped a fat opaque
+bg-colored halo (the u2net route's bake ring; my first edge measure
+(channel-tol 45 around the source bg) read 0.00% and "F10 answered" —
+WRONG twice over: wrong input, and the fingerprint misses the
+color-drifted halo (mustard 156,125,20 vs bg 224,186,46 — outside
+channel tol, same hue family). A fingerprint that a drift defeats must
+be hue-family based (the decontam tool's own test) or visual.
+
+**Pass 2 (the record):** run-frame.sh fixed to consume
+`deliverable-transparent.png` (the Doubao-route deliverable, T02RUN
+parameterized; the hardcoded deliverable.png WAS the stale-input
+defect). All five materials re-run on the 2026-11-07 engine:
+
+| material | instrument | hue-family ring measure | visual |
+|---|---|---|---|
+| headphones-yellow-bg | PASS | 12 px (0.21%) | the thin yellow rim along the band = **Doubao's own light-wrap** — verified by compositing the Doubao reference cutout on the same dark bg (identical rim); our render is faithful to the reference |
+| perfume-pink-bg | PASS | 0 px | clean |
+| sneaker-red-bg | PASS | 8 px (0.14%) | clean |
+| sneaker-soft-bg | PASS | 1 px | clean |
+| display-multi-object | PASS | 0 px | clean |
+
+**Human clauses**: edges clean (the rim is the reference's own), copy
+correct, layout as templated. **F6 carried**: sneaker-soft ships the two
+peach props — the Doubao industry cutout keeps them too (foreground
+objects, not background); product-only remains open (needs
+region-declared removal / inpainting, not a matte route change).
+
+**F10 (fringe on dark frames): CLOSED — faithful-to-reference.** The
+dark-frame fringe the round-1 gate flagged came from the u2net route's
+bake; the Doubao route's edges are the industry reference's own, and
+ours reproduces them without adding anything.
+
+**Outcome 结果: T04 re-closed 2026-11-07 — 5/5 instrument PASS on the
+Doubao route, human clauses clean except F6 (carried, attributed).**

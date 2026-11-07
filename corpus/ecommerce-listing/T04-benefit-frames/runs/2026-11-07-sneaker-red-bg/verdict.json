@@ -1,0 +1,45 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/frame-sneaker-red-bg/deliverable.jpg",
+  "size": "800x800",
+  "margins": {
+    "x0": 143,
+    "y0": 63,
+    "x1": 658,
+    "y1": 779
+  },
+  "product": {
+    "px": 109098,
+    "frac": 0.17
+  },
+  "text": [
+    {
+      "id": "headline",
+      "box": [
+        32,
+        36,
+        768,
+        132
+      ]
+    },
+    {
+      "id": "spec1",
+      "box": [
+        52,
+        718,
+        398,
+        785
+      ]
+    },
+    {
+      "id": "spec2",
+      "box": [
+        402,
+        718,
+        748,
+        785
+      ]
+    }
+  ],
+  "pass": true,
+  "failures": []
+}

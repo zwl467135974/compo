@@ -15,3 +15,14 @@
 ## Outcome 结果
 
 **T07 CLOSED — the direction's task queue T01–T07 is COMPLETE.**
+
+## Re-run 2026-11-07 — the latest engine + the Doubao inputs (the owner gate)
+
+All five materials × 3 variants re-run through `run-variants.sh`
+(T02RUN parameterized; consumes `deliverable-transparent.png` — the
+Doubao-route deliverable; the hardcoded `deliverable.png` was the stale
+u2net iteration). **15/15 PASS**: dims, margins, text ink, the bg
+pairwise-distinct, and the consistency clause — the subject bitmap
+hashes IDENTICAL across each material's 3 variants (one product, N
+looks, byte-stable through the 2026-11-07 engine). Deliverables +
+verdicts per `2026-11-07-<stem>/`.

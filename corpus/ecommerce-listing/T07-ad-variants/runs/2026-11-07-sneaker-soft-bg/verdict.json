@@ -1,0 +1,26 @@
+{
+  "variants": [
+    {
+      "v": "a",
+      "hash": "3df271df3a49aae5",
+      "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
+    },
+    {
+      "v": "b",
+      "hash": "3df271df3a49aae5",
+      "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
+    },
+    {
+      "v": "c",
+      "hash": "3df271df3a49aae5",
+      "tx": "{\"x\":100,\"y\":120,\"width\":200,\"height\":200}"
+    }
+  ],
+  "bgLums": [
+    44,
+    19,
+    41
+  ],
+  "pass": true,
+  "failures": []
+}

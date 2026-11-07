@@ -12,7 +12,7 @@ FILES=()
 for V in a b c; do
   R="$WORK/ad-$STEM-$V"
   rm -rf "$R"; mkdir -p "$R/input"
-  cp "$REPO/corpus/ecommerce-listing/T02-transparent/runs/2026-10-31-$STEM/deliverable.png" "$R/input/subject.png"
+  cp "$REPO/corpus/ecommerce-listing/T02-transparent/runs/${T02RUN:-2026-10-31}-$STEM/deliverable-transparent.png" "$R/input/subject.png"
   cd "$R"
   node "$TSX" "$CLI" new . --width 400 --height 400 >/dev/null
   node "$T/variant-ops.mjs" "$STEM" "$V"

@@ -37,3 +37,26 @@ here (all PASS rows carry no defect).
 
 **T02 CLOSED — 5 PASS / 2 attributed SKIP.** The 天猫 white+transparent
 pair rule is now satisfied for every usable material by the T01+T02 pair.
+
+## Re-check 2026-11-07 — the u2net route on the latest engine (NOT a refresh)
+
+The 2026-11-07 re-run first went out mislabeled as "the upstream refresh" —
+CORRECTED after the owner's gate: **the latest T02 deliverables are the
+Doubao-route files already on disk** (deliverable-transparent.png in the
+2026-10-31 dirs, per round 2's adoption, commit 008261f). This re-run
+exercised the RETIRED u2net route (run-material.sh) on the 2026-11-07
+engine, and the result re-confirms round 2's verdict, worse:
+
+| material | u2net re-check | note |
+|---|---|---|
+| all 5 | instrument PASS, visually INFERIOR | headphones carries an OPAQUE bg-colored bake ring (~74k px, 7.8% of the raw canvas; decontam bakes alpha=clean-mask luma, and cleanMatte by design cannot reach alpha>200 px) — worse than the 10-31 u2net deliverable.png and far worse than the Doubao reference |
+
+Verdict: the u2net route stays RETIRED for the halo-class materials
+(round-2 verdict unchanged); the Doubao route remains the accepted
+pipeline. The opaque-bake mechanism is recorded as a fix-queue
+observation (only relevant if the u2net route is ever revived:
+decontam's bake must clamp alpha to the REFINED mask's soft band, and
+cleanMatte's defringe should reach it). watch/urban remain attributed
+skips (F3/F5/F7) — the Doubao cutouts for them exist in
+materials/reference/doubao/ and are available to any task that wants
+the wider ladder.

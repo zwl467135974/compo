@@ -69,3 +69,25 @@ stay out of the code.**
 - HARD (agent flow blocked): watch-gray (low contrast), sneaker-urban
   (clutter) — carried as attributed skips until F3/F5/F7 land
 - T3 usable: display-multi-object (product set, --multi-ok)
+
+## Re-run 2026-11-07 — T04–T07 on the latest engine + the Doubao inputs (owner gate)
+
+The owner gate: T04–T07's recorded closures predate the round-2 Doubao
+adoption AND several engine generations — 不合格 until re-run. All four
+re-ran; the chain correction the gate surfaced: **the task drivers
+consumed `deliverable.png` (the retired u2net-route iteration) instead of
+`deliverable-transparent.png` (the Doubao-route deliverable)** — the
+hardcoded filename was the stale-input defect; all drivers now take
+`T02RUN` + the Doubao file.
+
+| task | result | record |
+|---|---|---|
+| T02 | u2net route re-check: instrument PASS, visually inferior (the opaque bake ring) — the Doubao files on disk stay the latest | T02/runs/RECORDS.md |
+| T04 benefit frames | **5/5 PASS**; the yellow rim = the Doubao reference's own light-wrap (verified against the reference composite) — **F10 closed faithful-to-reference**; F6 peaches carried (Doubao keeps them too) | T04/runs/RECORDS.md |
+| T05 detail long-page | **5/5 PASS** | T05/runs/RECORDS.md |
+| T06 batch normalize | **5/5 pass** on the Doubao route + the independent re-verify report | T06/TASK.md + batch-report.json |
+| T07 ad variants | **15/15 PASS**, subject hashes byte-identical per material | T07/runs/RECORDS.md |
+
+Instrument lesson filed from the gate: a color-fingerprint edge measure
+must be hue-family based (channel-tol fingerprints are defeated by the
+drift the defect itself causes — T04 pass 1's false 0.00%).

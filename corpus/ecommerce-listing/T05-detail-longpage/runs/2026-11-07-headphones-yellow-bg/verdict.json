@@ -1,0 +1,73 @@
+{
+  "file": "C:/Users/46713/AppData/Local/Temp/compo-corpus-rerun/longpage-headphones-yellow-bg/deliverable.jpg",
+  "size": "790x2000",
+  "bands": [
+    {
+      "id": "specs",
+      "got": [
+        23,
+        24,
+        28
+      ],
+      "want": [
+        22,
+        24,
+        28
+      ],
+      "off": 1
+    },
+    {
+      "id": "detail",
+      "got": [
+        245,
+        242,
+        237
+      ],
+      "want": [
+        245,
+        242,
+        238
+      ],
+      "off": 1
+    },
+    {
+      "id": "info",
+      "got": [
+        23,
+        24,
+        28
+      ],
+      "want": [
+        22,
+        24,
+        28
+      ],
+      "off": 1
+    }
+  ],
+  "margins": [
+    {
+      "id": "specs",
+      "left": 90,
+      "right": 326
+    },
+    {
+      "id": "detail",
+      "left": 60,
+      "right": 30
+    },
+    {
+      "id": "info",
+      "left": 90,
+      "right": 60
+    },
+    {
+      "id": "hero",
+      "left": 178,
+      "right": 178
+    }
+  ],
+  "textRegions": 8,
+  "pass": true,
+  "failures": []
+}

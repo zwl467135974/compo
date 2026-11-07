@@ -25,3 +25,15 @@ the intent" gap that forced human clauses in T04.
 ## Outcome 结果
 
 **T05 CLOSED — 5/5 PASS.**
+
+## Re-run 2026-11-07 — the latest engine + the Doubao inputs (the owner gate)
+
+All five materials re-run through `run-longpage.sh` (T02RUN parameterized;
+the driver now consumes `deliverable-transparent.png` — the Doubao-route
+deliverable; the hardcoded `deliverable.png` was the stale u2net
+iteration, the same defect T04's driver had). **5/5 instrument PASS** on
+the 2026-11-07 engine (module bands, margins, text ink, hero presence,
+clipping all hold). Deliverable + verdict per `2026-11-07-<stem>/`.
+The long pages inherit the Doubao edges — the same faithful-to-reference
+rim T04 verified; F6's peaches appear in sneaker-soft's detail close-up
+(carried, attributed).

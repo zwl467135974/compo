@@ -11,7 +11,7 @@ TSX="$REPO/node_modules/tsx/dist/cli.mjs"
 R="$WORK/longpage-$STEM"
 
 rm -rf "$R"; mkdir -p "$R/input"
-cp "$REPO/corpus/ecommerce-listing/T02-transparent/runs/2026-10-31-$STEM/deliverable.png" "$R/input/subject.png"
+cp "$REPO/corpus/ecommerce-listing/T02-transparent/runs/${T02RUN:-2026-10-31}-$STEM/deliverable-transparent.png" "$R/input/subject.png"
 cd "$R"
 node "$TSX" "$CLI" new . --width 790 --height 2000 >/dev/null
 node "$T/longpage-ops.mjs" "$STEM"

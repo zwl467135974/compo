@@ -25,3 +25,14 @@ report — the agent's bread-and-butter listing job.
 **batch 5/5 — every row pass, every row re-verified independently.**
 Report: [batch-report.json](batch-report.json); deliverables under
 [deliverables/](deliverables/).
+
+## Re-run 2026-11-07 — the batch on the Doubao route (the owner gate)
+
+The batch re-run with the ADOPTED route (run-material-doubao.sh white ×5 —
+the round-2 adoption the original batch predates) + the independent
+re-verification report: **batch 5/5 pass** (format/size/edge-touch/
+occupancy/background/ring/bg-clue re-checked per row). Report:
+[batch-report.json](batch-report.json); deliverables refreshed under
+[deliverables/](deliverables/). Note: sneaker-soft's route verdict lists a
+2-components warning (the peach props as a disconnected second component —
+F6's structural signature, carried; the batch report's own clauses pass).
