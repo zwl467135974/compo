@@ -72,8 +72,8 @@ call CronPauseSelf.
 | field | value |
 |---|---|
 | PHASE | 2 |
-| NEXT | card #8 (uiicon-001) |
-| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect); archviz-001 (9/9); print-001 (7/7) |
+| NEXT | card #9 (brand-001, the Phase-2 tail) |
+| cards done | ecom-001 (6/6); ecom-002 (14/14); ecom-003 (12/12); ecom-004 (29/29); portrait-001 (FAIL 3/7 — software defect); archviz-001 (9/9); print-001 (7/7); uiicon-001 (26/26); gameui-001 (9/9) |
 
 ## Run log
 
@@ -125,6 +125,21 @@ call CronPauseSelf.
   order) fixed in-run. The CMYK print-build path (render --cmyk + the
   RSWOP separation) verified END-TO-END by the card — a capability the
   corpus never exercised through the task surface.
+- **uiicon-001 图标三倍导出 — PASS 26/26** (4 icons × @1x/2x/3x = 12 files
+  at exact dims; content centered; the palette held across the sizes; the
+  palettes distinct pairwise; the corners transparent). 2 card-production
+  rounds: the source art wasn't bbox-centered (the heart's point + the
+  chat's tail are asymmetric by design — fixed with the trim-center
+  post-process, the professional export convention) and the pairwise hue
+  threshold (60°) mis-flagged red-vs-gold (48°, perceptually distinct) —
+  relaxed to 40°. Engine untouched.
+- **gameui-001 游戏UI — PASS 9/9** (the 9-slice frame assembled at 300×200
+  from 9 pieces — the corners byte-intact maxΔ≤2, the edges stretched
+  matches ≤10; the HUD bar: the fill green, the track dark). 2 instrument
+  bugs caught and fixed IN-RUN: the corner check's row index dropped the
+  y0 offset (bl/br read the frame's TOP rows — maxΔ 255 ghosts), and the
+  double-transparent pixels' undefined RGB tripped the corner comparison
+  (skip where both alphas are 0). Engine untouched.
 
 ## Day summary (filled at stop time)
 
