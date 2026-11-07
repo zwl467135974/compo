@@ -231,3 +231,25 @@ lum-preservation formula (blue row R: 32.6 vs 24.4); selective's blue
 gradient shows our kernel clipping B at 1.0 where PS reads 0.945–0.99
 (the K+5 rides the CMYK decomposition, unclipped) and the orange reds
 band differs by ΔR_lin 25. Next session fits IN LINEAR SPACE.
+
+## 2026-11-07 (6) — the trio's residual ROOT-CAUSED: the output-encode convention (2.2 vs sRGB)
+
+The kernels agree with Photoshop in linear space — the residual is the
+**output encoding convention**. Our deep/32-bit pipeline stages, decodes
+and re-encodes through the pure-2.2 pair (pixels_to_rgba8/16's
+`powf(1/2.2)`, view_to_lin/lin_to_view); Photoshop's stored composite is
+**sRGB-encoded** linear (the fit32 encoder fit). The curves differ up to
+±20/255 in the shadows and cross in the mids — which is also why 11 of
+the 14 rgb32 files pass (their content never exposes the gap).
+
+**Measured**: re-encoding our render 2.2→sRGB (no kernel change) takes
+the encoded-domain residuals selective 1.902 → **0.873**, photo-filter
+2.296 → **1.166**; BW 8.714 → 7.823 (its remainder is the kernel math
+per the linear tables).
+
+**The fix** (next session, both engines together): flip the deep/32-bit
+encode convention 2.2 → sRGB piecewise at the three legs (import staging,
+kernel decode/encode pair, render output), keep deep parity green by
+mirroring in TS, and verify the 11 passing rgb32 files plus the deep16
+gates don't regress (the deep16 2.2 convention feeds the parity fixture
+set, which is self-consistent and would move with the flip).
