@@ -23,8 +23,11 @@
 
 ## The stop condition
 
-- Local time ≥ **19:30** → write the Day summary below, remove the lock,
-  call CronPauseSelf, print the day's summary. (Owner returns evening.)
+- **Run until the phase machine COMPLETES** (PHASE = 3 and its four steps
+  are done) — there is NO wall-clock stop. Each firing does a bounded
+  amount of work (1-2 cards) then exits cleanly; the next firing continues.
+  CronPauseSelf fires only when PHASE = 3's steps are finished and the Day
+  summary is written.
 
 ## THE PHASE MACHINE (run in this order; the ledger's PHASE field is the state)
 
@@ -59,9 +62,10 @@ When those 5 are produced AND run → set PHASE = 3.
    software|skill, evidence file).
 3. Crystallize skill notes: per card, a dual-reader note (agent skill +
    human lesson) in `cases/task-corpus/skills/<card-id>.skill.md`.
-4. Write the day report: capability coverage per direction, the defect
+4. Write the final report: capability coverage per direction, the defect
    ranking, the Phase-2 continuation candidates.
-Then DONE (CronPauseSelf).
+Then the machine is COMPLETE: write the Day summary, remove the lock,
+call CronPauseSelf.
 
 ## State
 
