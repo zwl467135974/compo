@@ -157,3 +157,30 @@ Status:
   route stays unreadable, switch the truth channel to a TIFF/PSB export
   or read the probe through Photoshop's own COM pixel fetch
   (artLayer.channelRegions / histogram APIs) instead of the stored file.
+
+## 2026-11-07 (2) — the Computer Use session: the probe question ANSWERED by a negative result
+
+Driving Photoshop 2022 through ZCode's Computer Use SDK (accessibility +
+screenshots + mouse), with the owner operating the final steps, settled
+the 32-bit probe question:
+
+- **PS 2022 cannot CREATE these adjustment layers on 32-bit documents.**
+  The 图层›新建调整图层 submenu drops to fill-layers only on RGB/32; the
+  panel button's adjustment menu greys 黑白; and an 8→32-bit mode
+  conversion silently DISCARDS existing adjustment layers (observed live:
+  the layer vanished from the stack). The earlier "successful" BW layer
+  creation had actually landed while the doc was still 8-bit.
+- Therefore the corpus rgb32 files' adjustment records were authored by a
+  different Photoshop version/flow, and **new artist probe files are not
+  authorable with the installed PS**. The probe plan rests here.
+- **The corpus files themselves are the ground truth** the probes were
+  meant to add: each rgb32 file carries the content, the adjustment
+  record, AND Photoshop's own adjusted composite — everything the
+  clamp-semantics fit needs. Next: decode adjusted-vs-unadjusted
+  per-region from the corpus trio and fit the clamp/blend formulas into
+  the engine kernels (the parked 4.38/4.22/2.98 residuals).
+- Computer Use session notes for future runs: PS's custom menus ignore
+  AXPress (keyboard Alt+mnemonic works; panel-button menus open but the
+  bottom item sits on the captured-raster edge — click by element INDEX
+  from `elements()`, the tree carries exact screen bounds); a modal left
+  open wedges the whole COM channel (kill Photoshop between sessions).
