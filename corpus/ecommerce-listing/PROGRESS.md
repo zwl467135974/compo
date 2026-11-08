@@ -108,3 +108,13 @@ to PASS** (Doubao + the region fix solved what the u2net route could
 not). T04/T05/T07 re-run on the fixed inputs, all PASS; T06's batch
 deliverables unchanged (the white route's cleanMatte already held).
 Details: T02/runs/RECORDS.md (2026-11-08).
+
+## Direction status 2026-11-09 — CLOSED at the owner's standard
+
+The owner confirms the series now meets the bar: real materials with
+registered sources, industry reference anchors, calibrated instruments
+at real thresholds, per-image inspection, the detail-preservation
+ladder, honest attributions. **This direction is the template** — the
+quality bar is codified in [../README.md](../README.md) and every future
+direction trains at it. One profession, one position down; the
+occupation map holds the queue.
