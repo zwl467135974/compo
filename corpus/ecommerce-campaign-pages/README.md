@@ -41,10 +41,12 @@ available as extra product cutouts if a task needs more SKUs.
 - **Festive elements**: SELF-MADE — gradients, glow bursts, ribbons,
   ticket/badge shapes built by the engine's own ops (license `self-made`).
 - **Foil/metal textures**: self-made procedural (noise + gradient).
-- **References**: real campaign pages found on the web are `reference-only`
-  (cite the source URL in the card, never commit the image) — the spec
-  digest below carries the structural conventions; instruments calibrate
-  to OUR declared specs, and the human gate judges against the digest.
+- **References**: real campaign pages found on the web land in
+  `materials/reference/web/` as `web-reference` (owner-set 2026-11-09:
+  they commit to this private repo — both machines work from them), each
+  registered with its source URL in `materials/reference/web/MANIFEST.md`.
+  Instruments calibrate to OUR declared specs; the references anchor the
+  human gate.
 
 ## Spec digest 规范摘要 (the structural conventions)
 
