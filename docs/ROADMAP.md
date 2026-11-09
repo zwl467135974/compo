@@ -54,12 +54,16 @@ Phases (each gated; gates are exit criteria, not aspirations):
   the editor keeps its DOM UI and prefers the native engine
   (native_matte sidecar for inference, wasm only as the fallback).
   TS engine → frozen reference.
-- **R7 — last, by owner re-prioritization (same day): the PSD-oracle
-  chase (222→258) and the corpus program (Phase 1–3 pilots) resume
-  AFTER the product is complete.** Scope of R1–R6 is exactly the
-  CURRENT capability, both surfaces (gui+cli): PSD import ports at its
-  current level (no oracle chase mid-campaign); nothing new gets built
-  during the port. "按当前已有能力下，完成出一个完美的产品."
+- **R7 — CLOSED 2026-11-09 (owner decision): the PSD-oracle chase ends
+  at 223/258 — concluded, no further investment.** The 35-file residual
+  (bevel/contour family ~21, non-RGB adjustments ~11, FMsk private-block
+  masks 2, styled text 2) is recorded as the honest import level; the
+  gate stays as a REGRESSION gate (any future effects work re-runs it and
+  must not drop below 223). The corpus program is NOT part of this
+  closure: it is the separate capability line (Track A, the
+  deep-study-route method) and continues under its own schedule.
+  Original framing: scope of R1–R6 was exactly the CURRENT capability,
+  both surfaces (gui+cli); "按当前已有能力下，完成出一个完美的产品."
 
 ## 2026-11-01 R1 CLOSED + R2 the op surface — the Rust engine battle report
 

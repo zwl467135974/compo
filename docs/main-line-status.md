@@ -160,6 +160,39 @@ the rest to this one — completed its purpose: the shelf emptied
 2026-11-07 and the queue above is machine-agnostic. Track A's flywheel
 runs on the PS machine; Track B is open to either.)
 
+## 5. The standing open set (2026-11-09 owner review)
+
+The owner's full-requirements review closed the stale accounts and fixed
+the standing picture:
+
+- **R7 CLOSED**: the PSD-oracle chase ends at **223/258** — concluded, no
+  further investment. The gate demotes to a REGRESSION floor (future
+  effects work must not drop below 223). ROADMAP's R7 entry carries it.
+- **Track A continues** as the separate capability line (the deep-study
+  route, §3.5): direction #2 on the PS machine's flywheel (T01 PASS,
+  T02–T07 queued).
+- **The performance levers (demand-driven, not scheduled)**: decodePng16
+  ≈1.1 s per big 16-bit asset — the recorded deep bottleneck (every cold
+  deep probe pays it); scratch/streaming IO — the B4 tail. Both open the
+  day a workload demands them.
+- **The capability-gap list lives in ps-techniques.md** (re-verified
+  against the code today): the honest open set is — Dissolve /
+  Darker-Color / Lighter-Color (24 of 27 modes), blend-if, layer-style
+  AUTHORING (setLayerStyle already applies .asl), the color-range op (the
+  one forward invariant violation left), cleanMatte's GUI entry (the one
+  reverse violation left), frequency separation, luminosity-mask
+  ergonomics, Calculations/Apply-Image, brush dynamics, wave, puppet
+  warp.
+- **Three strategic lines await owner analysis** (delivered in this
+  round's reply, decisions land here when made): ① the creation phase —
+  the Firefly-class generation gap and its bundled-offline vs service
+  decision (the "runs for everyone" floor applies); ② the desktop
+  adoption gate — agent-driven real-task GUI pass first, then real-artist
+  pilots, "did they put PS down?" as the only acceptance; ③ skill-level
+  closing — encoding top-retoucher acceptance criteria as probe metrics +
+  vision gates (naturally folds into Track A's acceptance instruments).
+
+
 ## 2026-11-07 interim — the 32-bit probe attempt: two generators deep, the reads disagree, PAUSED
 
 The PS machine started the last PS-side item: artist probe files for the

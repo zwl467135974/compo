@@ -133,7 +133,7 @@ job re-derives them:
   ad-hoc JSON + scripts.
 - **Color-key isolation** — lifting a subject that never sits on
   transparency (weapon on a painted black backing) needs measured color
-  families + geometry envelopes, not just alpha.
+  families + geometry envelopes, not just alpha. **→ CLOSED**: `setMask { keyColor, keyTolerance }` is the F4 magic-wand op.
 - **Pixel-art finishing built into heal** — flat tone clusters
   (histogram-match → ramp-snap → majority) after any synthesis; heal output
   that doesn't finish this way reads as gray mosaic.
