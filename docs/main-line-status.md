@@ -118,17 +118,47 @@ entirely on 2026-11-06 (five rounds, deep parity 26/26 — every adjustment
 kind evaluates float-direct on the deep walk); the wider opt-in GPU
 surface stays architectural backlist.
 
+## 3.5 The corpus-method correction + the cross-machine work queue (owner, 2026-11-09)
+
+**The corpus-method correction.** The task-corpus phase-machine flywheel
+(2026-11-07's ten-card breadth run) is **retired as a method** — the
+owner's call: not rigorous enough. The artifacts stand as evidence (the
+scoreboard, the skill notes, the CMYK end-to-end), but the standing
+corpus method is the **direction deep-study route** direction #2 opened:
+per direction, a deep-study doc (task inventory → spec digest → materials
+plan) → cards with declared-spec acceptance instruments → one direction
+at a time, to completion. Corpus directions are a **separate track** from
+engine implementation — they validate it, they don't drive its queue.
+
+**Why the work queue lives here.** The session-scoped todo lists do not
+sync across machines; the repo does. Items decided on one machine must
+land in this ledger or the other machine never sees them. The queue
+below is the standing cross-machine work list — either machine picks an
+item, designs, lands it with the gates, and ticks the row.
+
 ## 4. Next on the main line
 
-This is the **PS machine** (owner, 2026-11-05): this machine takes every
-Photoshop-dependent item; the other machine takes the rest (task cards,
-engine perf, corpus research). Immediate unblocks, in order: (1) export a real .asl and
-record a real .atn here (the two validations in §2), (2) lay down the
-next batch of Phase 1 task cards (e-commerce: 详情页拼图, 直通车变体;
-portrait: batch retouch) — each with materials + a probe acceptance
-instrument — then run `scripts/agent-regression.ts` on them: every
-failure files a **software defect** (fix) or a **skill defect** (train).
-Settle the aesthetic-acceptance proxy within this phase.
+**Track A — corpus directions** (the separate track, per §3.5): direction
+#2 大促/活动页 is in progress on the PS machine's flywheel (T01 2/2 PASS;
+T02–T07 queued). New directions open by the occupation-map order, each
+with the deep-study doc first.
+
+**Track B — engine capability** (either machine; each item lands with the
+gates and a ROADMAP round):
+
+| # | Item | Instrument / spec | Open design question |
+|---|---|---|---|
+| B1 | **Spot-channel reader** | `materials/spot-channels/` — `spot-probe.psd` (5 channels = RGB + 2 spot, two solidity levels + density-painted blocks), `spot-probe.tiff` (SamplesPerPixel 5, ExtraSamples ×2) | compo's representation of spot channels — the lossless v1: manifest-level metadata + grayscale assets on import; export later |
+| B2 | **Cylinder/custom-warp mesh reader** | `materials/smart-objects-rich/smart-probe-cylinder.psd` — warpStyle=warpCustom + customEnvelope meshPoints (the 4×4 warp-mesh ObAr) + bounds + lnk2/liFD | how the mesh maps into compo's warp model (4-corner warp exists; a 4×4 mesh needs a mesh-warp representation or a bake-on-import decision). PS-build note: convert-to-smart-object holds the smart identity; place-embedded lost it 3× on that build |
+| B3 | **probe render cache + sparse evaluation** | the design note in this ledger's 2026-11-06 records: content-keyed render cache (MCP in-memory keyed by project+rev; CLI persistent sidecar keyed by content hashes) + sparse point/region evaluation with a spatial-kernel fallback | bench first (the budgets doc's rule), land the numbers into docs/benchmarks.md |
+| B4 | scratch/streaming IO, sparse raster reads | no reference exists — self-built, demand-driven | backlist, not scheduled |
+
+
+
+(The 2026-11-05 machine split — PS-dependent items to the PS machine,
+the rest to this one — completed its purpose: the shelf emptied
+2026-11-07 and the queue above is machine-agnostic. Track A's flywheel
+runs on the PS machine; Track B is open to either.)
 
 ## 2026-11-07 interim — the 32-bit probe attempt: two generators deep, the reads disagree, PAUSED
 

@@ -115,3 +115,17 @@ case crystallized.
 - Licensing labels per material source (CC0 / self-made / tutorial-derived).
 - The definition of "done" per task card — per-card thresholds, recorded on
   the card.
+
+
+## 2026-11-09 — the corpus-method correction (owner)
+
+The phase-machine flywheel is **retired as a method**: the ten-card
+breadth run (10/10 PASS after the fix phase) proved the agent surface,
+but the owner judged the shape insufficiently rigorous — breadth over
+depth. The standing corpus method is the **direction deep-study route**
+direction #2 opened: per direction, the deep-study doc first (task
+inventory → spec digest → materials plan), then cards with
+declared-spec acceptance instruments, one direction at a time, to
+completion. Corpus directions are a separate track from engine
+implementation. The run's artifacts (cards, skills/, defects.md, the
+final report) stand as the record of what that pass produced.
