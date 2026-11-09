@@ -196,7 +196,9 @@ the standing picture:
   ② The desktop adoption gate — agent-driven real-task GUI pass first,
   then real-artist pilots, "did they put PS down?" as the only
   acceptance; the friction list drives the tactile-breadth work
-  (brush dynamics et al). Ready to start on demand.
+  (brush dynamics et al). **SEQUENCED (owner, 2026-11-09): both ② and
+  ③ wait until the capability list above is done — finishing what is
+  in front first is what makes the gate meaningful.**
   ③ Skill-level closing — encoding top-retoucher acceptance criteria as
   probe metrics + vision gates; folds into Track A's acceptance
   instruments as directions run.
