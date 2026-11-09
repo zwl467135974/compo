@@ -508,3 +508,40 @@ photocraft-ref +2512 commits (now at d06ad7327). Per item:
 
 No reference for C1's PNG16 decode (photocraft uses the image crate) or
 D5 (our own op, a button away).
+
+## 6. The standing engine queue (2026-11-09 session sync — execute, don't re-plan)
+
+This session settled the full-requirements picture. The queue below is
+the standing working order for BOTH machines — pick the next pending row,
+land it with the standard round, tick it. **No re-planning**: the batches
+are the owner-reviewed default (the owner may reorder by saying so).
+
+Standard round per row: format-first (if fields change) → dual-engine
+mirror → UI affordance (or agent-only label) → behavioural tests →
+parity gates → ROADMAP + this ledger (+zh).
+
+| Batch | Row | Item | Reference (see the D-list reference map above) |
+|---|---|---|---|
+| 1 | D5 | cleanMatte GUI entry — the reverse invariant closes | none (our op, a button) |
+| 1 | D4 | color-range op — the forward invariant closes | Compositor ColorRangeSelection.swift |
+| 1 | D11 | frequency separation op | photocraft HighPass block; we compose the recipe |
+| 1 | D10 | wave filter | photocraft algo Wave/WaveType |
+| 1 | D1 | Dissolve/Darker-Color/Lighter-Color (24→27) | photocraft dissolve_noise + the darker/lighter paths |
+| 2 | D6 | luminosity mask (op + GUI) | photocraft channel_cmds ⌘⌥2 semantics |
+| 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
+| 2 | A1 | spot-channel composite painting | photocraft #10276 overprint |
+| 3 | D8 | brush dynamics | Compositor BrushStroke.swift (pressure+smoothing spec) |
+| 3 | D2 | blend-if | photocraft engine blend_if |
+| 3 | D9 | puppet warp | photocraft algo/puppet.rs full solver (MIT) |
+| 3 | D3 | layer-style authoring | Compositor LayerEffects.swift + EffectsSheet.swift |
+
+AWAITING THE OWNER — neither machine picks these up unilaterally:
+- the two edge items (gradient-tool multi-stop presets; deep-document
+  GIF export);
+- D3's scope: a full style panel, or presets-over-existing-effects-fields
+  first.
+
+Settled this session (do not revisit): R7 closed at 223/258; the
+generative line retired — creation is code-drawn; the battle-frame list
+moved to Track A; ② ③ sequenced behind this queue; A2 (the JPEG
+instrument) waits on the PS machine's convert-route click.

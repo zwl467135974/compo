@@ -400,3 +400,35 @@ png/jpg/jpeg/webp，`images/<id>.original.<ext>` 保留扩展名，mime 标错
 
 C1 的 PNG16 解码无参考（photocraft 用 image crate）；D5 是我们自己的
 op，差一个按钮。
+
+## 6. 常设引擎队列（2026-11-09 会话同步——执行，勿重规划）
+
+本次会话钉死了完整需求图景。下方队列是两台机器的常设工作序——认领
+下一个待办行、按标准轮次落地、勾行。**不重新规划**：分批是老板复核过
+的默认（老板发话即可重排）。
+
+每行标准轮次：format-first（如动字段）→ 双引擎镜像 → UI 入口（或标注
+agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
+
+| 批 | 行 | 件 | 参考（见上方 D 清单参考地图） |
+|---|---|---|---|
+| 1 | D5 | cleanMatte GUI 入口——反向不变量闭合 | 无（自家 op，差按钮） |
+| 1 | D4 | 色彩范围 op——正向不变量闭合 | Compositor ColorRangeSelection.swift |
+| 1 | D11 | 频率分离 op | photocraft HighPass 积木；配方我们组合 |
+| 1 | D10 | wave 滤镜 | photocraft algo Wave/WaveType |
+| 1 | D1 | Dissolve/深色/浅色（24→27） | photocraft dissolve_noise + 深色/浅色路径 |
+| 2 | D6 | 亮度蒙版（op + GUI） | photocraft channel_cmds ⌘⌥2 语义 |
+| 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
+| 2 | A1 | 专色合成绘制 | photocraft #10276 叠印 |
+| 3 | D8 | 笔刷动态 | Compositor BrushStroke.swift（压力+平滑规格） |
+| 3 | D2 | blend-if | photocraft engine blend_if |
+| 3 | D9 | 操控变形 | photocraft algo/puppet.rs 完整求解器（MIT） |
+| 3 | D3 | 图层样式创作 | Compositor LayerEffects.swift + EffectsSheet.swift |
+
+**待老板——两台机器不得擅自认领**：
+- 两个边缘件（渐变工具多色/透明预设；深色文档 GIF 导出）；
+- D3 的范围：完整样式面板，还是先做现有 effects 字段上的预设保存/应用。
+
+本会话已定（勿再议）：R7 止于 223/258；生成线退役——创作走代码绘制；
+战斗帧清单移入轨道 A；②③ 排在本队列之后；A2（JPEG 仪器）等 PS 机器
+的转换路线一次点击。
