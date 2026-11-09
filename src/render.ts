@@ -91,16 +91,24 @@ async function loadAssetCached<T>(
   return asset;
 }
 
-/** Loads 8-bit drawables plus any deep layer planes for a project. */
-export async function preloadAssetsDeep(project: LoadedProject): Promise<{ assets: AssetMap; deepAssets: Map<string, DeepAsset> }> {
+/** Every manifest-referenced file the composites read (image files, masks,
+ *  animation frames, pattern tiles). preloadAssetsDeep loads exactly this
+ *  set; the probe cache keys its content stamps on it. */
+export function renderInputFiles(manifest: Manifest): string[] {
   const wanted = new Set<string>();
-  for (const layer of project.manifest.layers) {
+  for (const layer of manifest.layers) {
     if (layer.kind === 'image' && layer.imageFile) wanted.add(layer.imageFile);
     // every animation frame must prewarm — playback and export pick any of them
     if (layer.kind === 'image' && layer.animation) for (const f of layer.animation.frames) wanted.add(f.file);
     if (layer.mask?.enabled && layer.mask.file) wanted.add(layer.mask.file);
     if (layer.effects?.patternOverlay?.patternFile) wanted.add(layer.effects.patternOverlay.patternFile);
   }
+  return [...wanted];
+}
+
+/** Loads 8-bit drawables plus any deep layer planes for a project. */
+export async function preloadAssetsDeep(project: LoadedProject): Promise<{ assets: AssetMap; deepAssets: Map<string, DeepAsset> }> {
+  const wanted = renderInputFiles(project.manifest);
   const assets: AssetMap = new Map();
   const deepAssets = new Map<string, DeepAsset>();
   for (const file of wanted) {

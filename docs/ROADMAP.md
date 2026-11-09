@@ -4342,3 +4342,39 @@ landed the same day (psd/warp.rs: the descriptor walk + the Coons bake
 formula-for-formula; the SoLd capture rides read_info_block) — the psd
 parity gate runs the real instrument both engines: manifests semantically
 equal, both baked PNGs pixel 0-delta.
+
+## 2026-11-09 — B3: the probe render cache + sparse evaluation
+
+The agent's verification loop got its performance shape. The composite is
+now CONTENT-KEYED (src/probe-cache.ts): sha256 over the manifest bytes plus
+the mtime:size stamps of every referenced render input — a hit is a
+revision match, never a timestamp guess. Two tiers: the in-process memo
+(the MCP server's long session pays only the readout between applies) and
+a raw RGBA disk sidecar for the CLI's one-shot processes (u32 w + u32 h +
+pixels under COMPO_PROBE_CACHE, ≥1 MP documents, 1 GB FIFO-pruned). And
+the sparse path: when the stack carries no spatial kernels (no adjustment
+layers, no effects, no masked groups — a folder mask stretches to the
+CANVAS bounds, canvas-relative and not shift-invariant) and no deep assets
+(the float walk has no region mode), a probe composites ONLY the asks'
+bounding region through a region-shifted manifest (transform and
+maskPlacement move; everything else in the 8-bit walk is per-pixel), so
+the shift is exact by construction.
+
+The bench-first rule drove two design corrections on the way: a real
+composite encodes to PNG in ~310 ms at 1.9 MP — more than the render — so
+the sidecar stores raw pixels (write ~15 ms, read ~15 ms, exactness
+constructive; the PNG write-through had made cold probes 4× WORSE before
+the swap); and the run-suite caught two refusal gaps — layers without a
+transform sit at the document origin implicitly and must still shift, and
+deep documents must refuse the sparse path outright (compose() sees no
+8-bit assets and paints nothing).
+
+Numbers (bench-probe, 1600×1200 ×60 layers, median of 5): cold full
+72 ms kernel-free / 261 ms with kernels (baseline 55/267 — the +17 ms is
+the sidecar write, the raw format's whole cost); cold sparse region 14 ms;
+warm memo hit ~5 ms regardless of kernel cost (261 → 4.7); sidecar hit
+16-19 ms. Budgets recorded in docs/benchmarks.md (+zh). Behavioural tests
+in test/probe-cache.test.ts (5/5): cross-path bit-exactness on a stack
+exercising blends/custom blends/linked+unlinked masks/clip chains, the
+revision-bump re-render, the sidecar round-trip, the refusal rules, the
+deep memo, and identical out-of-canvas errors on every tier.

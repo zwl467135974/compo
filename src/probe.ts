@@ -2,9 +2,28 @@
  * Probe: the agent's eyes. Renders in memory and returns exact pixel values
  * (points) or region statistics (mean/min/max/coverage). This is how an
  * agent verifies its work without a vision model — objective, free, exact.
+ *
+ * The render is content-keyed (probe-cache.ts): a repeated probe of an
+ * unchanged document re-reads the cached composite instead of re-rendering.
+ * On a cache miss, a kernel-free document whose asks fit a small region
+ * composites ONLY that region (the sparse path) — every canvas-space input
+ * to the 8-bit walk (transform, mask placement, blends, clip coverage) is
+ * per-pixel, so a region-shifted manifest reproduces the window's pixels
+ * exactly; any adjustment layer or effect (the spatial kernels) falls back
+ * to the full render.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createCanvas, type Canvas } from '@napi-rs/canvas';
+import { compose, type ComposePlatform } from './compose.js';
 import { loadProject } from './loader.js';
 import { renderProjectCanvas } from './render.js';
+import { memoGet, memoPut, projectKey, probeCacheCounters, sidecarGet, sidecarPut } from './probe-cache.js';
+import type { Layer, Manifest } from './types.js';
+
+const platform: ComposePlatform = { createCanvas };
+/** a region this small a fraction of the canvas isn't worth the sparse path */
+const SPARSE_MAX_FRACTION = 0.5;
 
 export interface ProbePoint { x: number; y: number; r: number; g: number; b: number; a: number }
 
@@ -180,12 +199,86 @@ function statsForRegionDeep(
   };
 }
 
+/** An ask rect (validated, integer, canvas coordinates). */
+interface Region { x: number; y: number; w: number; h: number }
+
+/** The probe's asks reduced to one bounding region, or null when the full
+ *  render is the right shape (subject statistics, no asks, asks covering
+ *  half the canvas or more, or any spatial kernel in the stack). Asks are
+ *  NOT validated here — out-of-canvas asks just fall out of the clamped
+ *  bbox and throw in the mapping step below, exactly as they always did. */
+function sparseRegion(
+  manifest: Manifest, W: number, H: number, subject: boolean,
+  points: Array<{ x: number; y: number }>, regions: Array<{ x: number; y: number; w: number; h: number }>,
+): Region | null {
+  if (subject || (!points.length && !regions.length)) return null;
+  for (const l of manifest.layers) {
+    if (l.kind === 'adjustment') return null; // adjustments read the full backdrop (blur context)
+    if (l.effects) return null;               // an effect's reach crosses the region edge
+    // a folder mask stretches to the CANVAS bounds — canvas-relative
+    // scaling, not shift-invariant, so a region render would resample it
+    // against the region size and diverge
+    if (l.isGroup === true && l.mask?.enabled) return null;
+  }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of points) {
+    const x = Math.round(p.x), y = Math.round(p.y);
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  for (const r of regions) {
+    x0 = Math.min(x0, Math.floor(r.x)); y0 = Math.min(y0, Math.floor(r.y));
+    x1 = Math.max(x1, Math.ceil(r.x + r.w) - 1); y1 = Math.max(y1, Math.ceil(r.y + r.h) - 1);
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0);
+  x1 = Math.min(W - 1, x1); y1 = Math.min(H - 1, y1);
+  if (x1 < x0 || y1 < y0) return null;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1;
+  if ((w * h) / (W * H) > SPARSE_MAX_FRACTION) return null;
+  return { x: x0, y: y0, w, h };
+}
+
+/** Region-shifted manifest: the same layer stack drawn into a region-sized
+ *  canvas. The two canvas-space placements (transform, unlinked-mask
+ *  placement) shift; blends, clip coverage, mask luma and group isolation
+ *  are per-pixel math and need no shift. A layer with no transform sits at
+ *  the document origin implicitly — the shift materializes one. */
+function shiftLayer(layer: Layer, rx: number, ry: number): Layer {
+  const out = { ...layer };
+  out.transform = { ...(out.transform ?? {}), x: (out.transform?.x ?? 0) - rx, y: (out.transform?.y ?? 0) - ry };
+  if (out.mask?.maskPlacement) {
+    out.mask = { ...out.mask, maskPlacement: { ...out.mask.maskPlacement, x: out.mask.maskPlacement.x - rx, y: out.mask.maskPlacement.y - ry } };
+  }
+  return out;
+}
+
 export async function probeProject(root: string, opts: ProbeOptions): Promise<ProbeResult> {
-  const project = loadProject(root);
+  const raw = (() => {
+    try { return readFileSync(join(root, 'manifest.json')); } catch { return null; }
+  })();
+  const key = raw ? projectKey(root, raw) : null;
+  const entry = key ? memoGet(root, key) : undefined;
+
+  // nothing asked: today's code rendered anyway; the dims are known without it
+  if (!opts.subject && !opts.points?.length && !opts.regions?.length) {
+    const w = entry?.width ?? (raw ? (JSON.parse(raw.toString('utf8')) as Manifest).canvas.width : 0);
+    const h = entry?.height ?? (raw ? (JSON.parse(raw.toString('utf8')) as Manifest).canvas.height : 0);
+    if (w > 0 && h > 0) return { canvas: { width: w, height: h }, points: [], regions: [] };
+  }
+
   if (opts.deep) {
-    const { renderProjectDeep } = await import('./render.js');
-    const plane = await renderProjectDeep(project);
-    const W = project.manifest.canvas.width, H = project.manifest.canvas.height;
+    let plane = entry?.plane;
+    let W: number, H: number;
+    if (plane && entry) {
+      probeCacheCounters.memoHits++;
+      W = entry.width; H = entry.height;
+    } else {
+      const project = loadProject(root);
+      W = project.manifest.canvas.width; H = project.manifest.canvas.height;
+      const { renderProjectDeep } = await import('./render.js');
+      plane = await renderProjectDeep(project);
+      if (key) memoPut(root, { key, width: W, height: H, bytes: plane.byteLength, plane });
+    }
     const points: ProbePoint[] = (opts.points ?? []).map((p) => {
       const x = Math.round(p.x), y = Math.round(p.y);
       if (x < 0 || y < 0 || x >= W || y >= H) {
@@ -210,24 +303,67 @@ export async function probeProject(root: string, opts: ProbeOptions): Promise<Pr
     });
     return { canvas: { width: W, height: H }, points, regions };
   }
-  const canvas = await renderProjectCanvas(project);
-  const { width: W, height: H } = canvas;
+
+  let canvas: Canvas | null = entry?.canvas ?? null;
+  let W: number, H: number;
+  let region: Region | null = null;
+  if (canvas && entry) {
+    probeCacheCounters.memoHits++;
+    W = entry.width; H = entry.height;
+  } else {
+    const fromDisk = key ? await sidecarGet(root, key) : null;
+    if (fromDisk) {
+      probeCacheCounters.sidecarHits++;
+      canvas = fromDisk;
+      W = canvas.width; H = canvas.height;
+      if (key) memoPut(root, { key, width: W, height: H, bytes: W * H * 4, canvas });
+    } else {
+      const project = loadProject(root);
+      W = project.manifest.canvas.width;
+      H = project.manifest.canvas.height;
+      const { preloadAssetsDeep } = await import('./render.js');
+      const { assets, deepAssets } = await preloadAssetsDeep(project);
+      region = deepAssets.size === 0
+        ? sparseRegion(project.manifest, W, H, opts.subject === true, opts.points ?? [], opts.regions ?? [])
+        : null; // deep documents render through the float walk, not compose()
+      if (region) {
+        const rgn = region; // narrowed once — the map callback runs later
+        const sub: Manifest = {
+          ...project.manifest,
+          canvas: { ...project.manifest.canvas, width: rgn.w, height: rgn.h },
+          layers: project.manifest.layers.map((l) => shiftLayer(l, rgn.x, rgn.y)),
+        };
+        canvas = compose(sub, assets, platform) as Canvas;
+        probeCacheCounters.sparseRenders++;
+      } else {
+        canvas = await renderProjectCanvas(project);
+        probeCacheCounters.fullRenders++;
+        if (key) {
+          memoPut(root, { key, width: W, height: H, bytes: W * H * 4, canvas });
+          sidecarPut(key, canvas);
+        }
+      }
+    }
+  }
+
+  // region-space reads: the sparse canvas holds [region.x, region.y] onward
+  const rw = region?.w ?? W;
   const ctx = canvas.getContext('2d');
-  const full = ctx.getImageData(0, 0, W, H);
+  const full = ctx.getImageData(0, 0, rw, region?.h ?? H);
   const d = full.data;
   const at = (x: number, y: number) => {
-    const i = (y * W + x) * 4;
+    const i = (y * rw + x) * 4;
     return { r: d[i], g: d[i + 1], b: d[i + 2], a: d[i + 3] };
   };
 
-  const subject = opts.subject ? subjectStats(d, W, H) : undefined;
+  const subject = opts.subject && !region ? subjectStats(d, W, H) : undefined;
 
   const points: ProbePoint[] = (opts.points ?? []).map((p) => {
     const x = Math.round(p.x), y = Math.round(p.y);
     if (x < 0 || y < 0 || x >= W || y >= H) {
       throw new Error(`probe point (${x}, ${y}) is outside the ${W}×${H} canvas`);
     }
-    return { x, y, ...at(x, y) };
+    return { x, y, ...at(x - (region?.x ?? 0), y - (region?.y ?? 0)) };
   });
 
   const regions: ProbeRegionStats[] = (opts.regions ?? []).map((r, i) => {
@@ -235,7 +371,12 @@ export async function probeProject(root: string, opts: ProbeOptions): Promise<Pr
     if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > W || y + h > H) {
       throw new Error(`probe region ${i} (${x}, ${y}, ${w}, ${h}) is outside the ${W}×${H} canvas`);
     }
-    return statsForRegion(d, W, { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+    const stats = statsForRegion(d, rw, {
+      x: Math.round(x) - (region?.x ?? 0), y: Math.round(y) - (region?.y ?? 0),
+      w: Math.round(w), h: Math.round(h),
+    });
+    // the result echoes the ASK's coordinates, not the sparse canvas's
+    return region ? { ...stats, x: Math.round(x), y: Math.round(y) } : stats;
   });
 
   return { canvas: { width: W, height: H }, points, regions, subject };

@@ -109,3 +109,49 @@ baseline the same hour — the machine was noise-free for the final run.
 - The deep walk (16-bit/EXR float compositor) is file-backed and measured
   by the deep-parity gate's runtime, not here — its kernels share the
   8-bit paths measured above.
+
+## Probe benchmarks (2026-11-09, i7-12700, median of 5, ms)
+
+The agent's verification loop (apply → render → probe) lives or dies on
+probe latency, so the probe path is budgeted like the kernels:
+`npx tsx scripts/bench-probe.ts [--runs 5]`. Fixture: a deterministic
+60-layer 1600×1200 stack twice — kernel-free (the sparse-eligible shape)
+and with adjustments + an effect (the full-render fallback) — plus the
+real corpora. The tier table is the agent-facing reality: a fresh revision
+probes with corner asks (a 4%-of-canvas bbox).
+
+| fixture | load | decode | compose | readout | probe e2e (full render) |
+|---|---:|---:|---:|---:|---:|
+| stress kernel-free (60 img) | 5.3 | 4.8 | 46.2 | 3.2 | 72.2 |
+| stress spatial (60 img + curves + blur + shadow) | 3.6 | 4.5 | 278 | 3.9 | 261 |
+| demo/sunset.compo (512×512) | — | — | — | — | 30.6 |
+| cases/parity-opaque.compo (128×128) | — | — | — | — | 2.2 |
+
+| tier (corner asks) | kernel-free | spatial | budget |
+|---|---:|---:|---:|
+| cold full render (+ sidecar write) | 72.2 | 261 | ≤ 320 (spatial) |
+| cold sparse region | 14.1 | — (refused) | ≤ 25 |
+| warm memo hit | 6.0 | 4.7 | ≤ 12 |
+| sidecar hit (fresh process) | 15.6 | 19.1 | ≤ 30 |
+
+The tiers (src/probe-cache.ts): the composite is content-keyed — sha256
+over the manifest bytes plus the mtime:size stamps of every referenced
+render input — so a hit is a revision match, never a timestamp guess. The
+in-process memo serves the MCP server's long-lived session; the CLI's
+one-shot processes share a raw RGBA sidecar (u32 w + u32 h + pixels,
+COMPO_PROBE_CACHE, default ~/.compo/probe-cache, ≥1 MP documents, 1 GB
+FIFO-pruned). The sparse path composites ONLY the asks' bounding region
+when the stack carries no spatial kernels (no adjustment layers, no
+effects, no masked groups — a folder mask stretches to the CANVAS bounds,
+which is canvas-relative, not shift-invariant) and no deep assets (the
+float walk has no region mode). The corner-ask economics: a revision bump
+between probes is the common agent shape, and sparse turns a 72 ms probe
+into 14 ms on the kernel-free stacks; memo hits answer repeated probes of
+one revision in ~5 ms regardless of kernel cost (261 → 4.7).
+
+Two recorded findings shaped the design: a real composite encodes to PNG
+in ~310 ms at 1.9 MP — MORE than the render — so the sidecar stores raw
+pixels (~15 ms written, ~15 ms read, exactness constructive); and the
+sparse path is bit-exact by construction (the region-shifted manifest
+moves only transform and maskPlacement — everything else in the 8-bit
+walk is per-pixel), proven by the cross-path equality test.

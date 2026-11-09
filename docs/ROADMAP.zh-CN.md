@@ -3387,3 +3387,31 @@ customEnvelopeWarp → meshPoints ObAr，Hrzn+Vrtc UnFl[#Pxl] 各 16——
 精确一致、偏差集中在锐利变形边缘（测试的边框排除本身就是判据）。行为
 测试 test/warp-smart.test.ts（3/3：回退重建、网格解析含圆柱弯曲、合成
 验收）；format.md（+zh）记录导入即烘焙契约。model.rs/mod.rs 注记：Rust 镜像当日落地（psd/warp.rs：描述符走查 + 逐式 Coons 烘焙；SoLd 捕获骑 read_info_block）——psd parity 门以真仪器跑双引擎：manifest 语义相等、两张烘焙 PNG 逐像素 0 delta。
+
+## 2026-11-09 — B3：probe 渲染缓存 + 稀疏求值
+
+代理验证循环拿到了它的性能形态。合成结果现在按**内容键控**
+（src/probe-cache.ts）：manifest 字节加每个被引用渲染输入的 mtime:size
+戳做 sha256——命中即修订版匹配，绝不是时间戳猜测。两层：进程内 memo
+（MCP 服务器的长会话在两次 apply 之间只付读出成本）与 CLI 一次性进程
+共享的裸 RGBA 磁盘 sidecar（u32 宽 + u32 高 + 像素，COMPO_PROBE_CACHE，
+≥1 MP 文档，1 GB FIFO 修剪）。以及稀疏路径：当图层栈不带空间核（无
+调整层、无效果、无蒙版组——文件夹蒙版拉伸到画布边界，是画布相对量、
+非平移不变）且无深色资产（浮点走查没有区域模式）时，probe 只合成
+asks 的包围区域——经区域平移的 manifest（只动 transform 与
+maskPlacement；8-bit 走查其余全部逐像素），平移按构造精确。
+
+先建基准的规矩在半路纠正了两处设计：真实合成内容编 PNG 在 1.9 MP 要
+~310 ms——比渲染本身还贵——所以 sidecar 存裸像素（写 ~15 ms、读
+~15 ms、位精确构造性；PNG 直写曾让冷 probe 恶化 4 倍，换掉后才回正）；
+测试套还抓住两个拒绝缺口——无 transform 图层隐式位于文档原点、位移时
+必须物化 transform；深色文档必须整体拒绝稀疏路径（compose() 看不到
+8-bit 资产，画出全透明）。
+
+数字（bench-probe，1600×1200 ×60 层，5 次中位数）：冷全渲染无核
+72 ms / 带核 261 ms（基线 55/267——+17 ms 是 sidecar 写入，裸格式的
+全部成本）；冷稀疏区域 14 ms；热 memo 命中 ~5 ms 与内核成本无关
+（261 → 4.7）；sidecar 命中 16-19 ms。预算落在 docs/benchmarks.md
+（+zh）。行为测试 test/probe-cache.test.ts（5/5）：跨路径位精确
+（混合/自定义混合/联动+非联动蒙版/剪贴链全走查）、修订版变化重渲染、
+sidecar 往返、拒绝规则、深色 memo、每层的越界 ask 错误一致。
