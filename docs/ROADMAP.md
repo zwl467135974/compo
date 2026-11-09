@@ -4315,3 +4315,29 @@ parity gate gains the real instrument as a case: manifests semantically
 equal (spotChannels compared), both gray PNGs 0 delta. v1 preserves the
 data; painting spot inks in the composite is the follow-up (documented in
 format.md). Ledger row B1 ticked.
+
+
+## 2026-11-09 — B2: the Cylinder/custom-warp mesh reader
+
+The rich smart-object instrument completed its reader. The placed-layer
+descriptor's warp block is decoded in full (SoLd → versioned descriptor →
+Trnf quad → warp Objc: warpStyle/warpValue/bounds/customEnvelopeWarp →
+meshPoints ObAr with Hrzn+Vrtc UnFl[#Pxl] n=16 — the 4×4 grid as two
+row-major planes in doc px), and the warp BAKES on import: the layer
+image = the warped result at its DOC-px bounds (the Coons patch over the
+four boundary cubic Beziers of the mesh, inverse-mapped per destination
+pixel through a 32×32 subdivided patch grid with per-triangle affine
+sampling). The bridge matters as much as the math: ag-psd DROPS the
+layers of warp smart objects entirely (its descriptor walker chokes on
+the envelope; the whole file falls back to the composite), so the import
+rides the raw record walk (readPsdPlanes, which parses both records
+correctly) — the raw-fallback rebuilds both layers. The bake is verified
+against Photoshop's own composite from the instrument: the flat fields
+match exactly and the deltas concentrate at the sharp warped edges (the
+test's frame exclusion IS the criterion). Behavioural tests in
+test/warp-smart.test.ts (3/3: the fallback rebuild, the mesh parse with
+the cylinder bow, the composite acceptance); format.md (+zh) documents
+the baked-on-import contract. model.rs/mod.rs note: the Rust reader needs
+the same extras capture for parity — the Rust import of this instrument
+currently yields the unwarped placed pixels, recorded as the remaining
+mirror work.

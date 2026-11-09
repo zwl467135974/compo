@@ -243,6 +243,21 @@ chars). At most 1000 entries. Paths render nothing by themselves; they are
 geometry for 载入选区 (path → selection), the pen's stroke-path and
 agent-side operations.
 
+### Smart-object warps (baked on import)
+
+A placed smart object whose placed-layer descriptor carries a custom
+warp (`warpStyle = warpCustom` + the 4×4 `meshPoints` envelope — the
+Cylinder/custom-warp family) imports with the warp **baked into the
+layer's pixels**: the layer image is the warped result at its DOC-px
+bounds and the transform is that rect. The surface is the Coons patch
+over the four boundary cubic Beziers of the mesh (inverse-mapped per
+destination pixel through a 32×32 subdivided grid). ag-psd drops the
+layers of such files entirely, so the import rides the raw record walk
+(`readPsdPlanes`) — the same records feed the `smartSource` chain. The
+bake is verified against Photoshop's own composite (the flat fields
+match exactly; the deltas concentrate at the sharp warped edges — a
+different resampler's signature).
+
 ### Spot channels (additive, any version)
 
 An optional top-level `spotChannels` array: `{ name, file }` — the ink

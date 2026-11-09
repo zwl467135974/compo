@@ -23,6 +23,9 @@ export interface Planes {
     alpha: Float32Array | null; // transparency plane (channel -1), null = opaque
     mask: Float32Array | null; // normalized user mask in the mask rect
     maskRect: { top: number; left: number; bottom: number; right: number } | null;
+    /** the layer's SoLd/SoLE tagged block bytes (smart-object placement
+     *  descriptor: transform, warp, mesh) — null unless the block exists */
+    sold: Uint8Array | null;
   }>;
 }
 
@@ -184,6 +187,7 @@ function decodeZipPlane(r: R, len: number, w: number, h: number, depth: 8 | 16 |
 /** Layer info section: count, records, then channel data in record order.
  *  Shared by the main section and nested-Lr16 content. */
 function parseLayerInfo(r: R, end: number, depth: 8 | 16 | 32, mode: number, layerRecords: Planes['layerRecords']): void {
+  const buf = r.buf;
   if (r.off >= end - 2) return;
   const layerCount = r.i16();
   const count = Math.abs(layerCount);
@@ -214,6 +218,7 @@ function parseLayerInfo(r: R, end: number, depth: 8 | 16 | 32, mode: number, lay
     r.skip((4 - ((nameLen + 1) % 4)) % 4); // pascal name pads to a multiple of 4
     let lsct = 0;
     let unicodeName: string | undefined;
+    let sold: Uint8Array | null = null;
     while (r.off < extraEnd - 8) {
       r.ascii(4); // signature
       const key = r.ascii(4);
@@ -226,13 +231,15 @@ function parseLayerInfo(r: R, end: number, depth: 8 | 16 | 32, mode: number, lay
         unicodeName = s2;
       } else if (key === 'lsct') {
         lsct = r.u32();
+      } else if (key === 'SoLd' || key === 'SoLE') {
+        sold = buf.subarray(r.off, r.off + len);
       }
       r.off = keyEnd;
       if ((len & 1) !== 0) r.off += 1; // PSD keys pad to even
     }
     r.off = extraEnd;
     if (unicodeName) name = unicodeName;
-    raws.push({ rec: { name, top, left, bottom, right, opacity, hidden: false, blend, planes: [], alpha: null, mask: null, maskRect }, chans, lsct });
+    raws.push({ rec: { name, top, left, bottom, right, opacity, hidden: false, blend, planes: [], alpha: null, mask: null, maskRect, sold }, chans, lsct });
   }
   // channel image data follows in record order
   for (const raw of raws) {

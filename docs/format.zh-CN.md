@@ -216,6 +216,17 @@ smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 任何东西；它们是 载入选区（路径→选区）、钢笔描边路径与 agent 侧操作
 的几何载体。
 
+### 智能对象变形（导入即烘焙）
+
+放置的智能对象其放置图层描述符带自定义变形（`warpStyle = warpCustom` +
+4×4 `meshPoints` 包络——圆柱/自定义变形族）时，导入**将变形烘焙进图层
+像素**：图层图像即变形结果、尺寸为其文档像素 bounds、transform 为该
+矩形。曲面为网格四条边界三次 Bezier 的 Coons patch（经 32×32 细分网格
+逐目标像素逆映射）。ag-psd 对这类文件整个丢层，导入走原始记录走查
+（`readPsdPlanes`）——同源记录也喂给 `smartSource` 链。烘焙对照
+Photoshop 自身合成验收（平场精确一致；偏差集中在锐利变形边缘——另一
+重采样器的签名）。
+
 ### 专色通道（可加，任意版本）
 
 可选顶层 `spotChannels` 数组：`{ name, file }` —— 从 PSD/TIFF 导入带出的

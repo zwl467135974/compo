@@ -3371,3 +3371,21 @@ PSD 平面与 TIFF 额外样本逐字节一致（test/spot-channels.test.ts，�
 普通 RGB PSD 不产生该字段）。psd parity 门新增真仪器用例：manifest
 语义相等（对比 spotChannels）、两张灰度 PNG 0 delta。v1 保留数据；在
 合成中绘制专色油墨是后续（已写入 format.md）。账目 B1 行已勾。
+
+
+## 2026-11-09 — B2：Cylinder/自定义变形网格读取器
+
+富智能对象仪器完成其读取器。放置图层描述符的 warp 块完整解码（SoLd →
+版本化描述符 → Trnf 四边形 → warp Objc：warpStyle/warpValue/bounds/
+customEnvelopeWarp → meshPoints ObAr，Hrzn+Vrtc UnFl[#Pxl] 各 16——
+4×4 网格按两个行主序平面、文档像素），变形在导入时**烘焙**：图层图像 =
+其文档像素 bounds 的变形结果（网格四条边界三次 Bezier 的 Coons patch，
+经 32×32 细分补丁网格逐目标像素逆映射、逐三角形仿射采样）。桥接与数学
+同样关键：ag-psd 对变形智能对象整个丢层（其描述符走查卡在包络上，整文
+件回退到合成）——导入走原始记录走查（readPsdPlanes，两条记录都解析正
+确）——原始回退重建两层。烘焙对照仪器里 Photoshop 自身合成验收：平场
+精确一致、偏差集中在锐利变形边缘（测试的边框排除本身就是判据）。行为
+测试 test/warp-smart.test.ts（3/3：回退重建、网格解析含圆柱弯曲、合成
+验收）；format.md（+zh）记录导入即烘焙契约。model.rs/mod.rs 注记：Rust
+读取器需要同样的额外块捕获才能 parity——该仪器的 Rust 导入目前产出未
+变形的放置像素，记为剩余镜像工作。

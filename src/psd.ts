@@ -14,6 +14,7 @@ import { gradientInterpolationMethodType as agGradientMethod } from 'ag-psd/dist
 import type { Adjustment, BlendMode as CompoBlend, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
 import { readFilterEffectMasks, readPsdPlanes, type FilterEffectMask } from './psd-planes.js';
+import { parseWarpMesh, bakeWarpMesh } from './psd-warp.js';
 import { parsePsb } from './psb.js';
 export { parsePsb };
 import { labD50ToSrgb } from './cmyk.js';
@@ -1324,6 +1325,58 @@ export async function convertPsd(
     }
   };
   await walk(psd.children ?? [], null);
+  // ag-psd DROPS the layers of warp smart objects (its descriptor walker
+  // chokes on the custom envelope, the whole layer set falls back to the
+  // composite) — the raw-record fallback rebuilds them from readPsdPlanes,
+  // baking warpCustom mesh layers into their bounds (bake-on-import: the
+  // composite is the truth; smartSource keeps nothing for PSB originals,
+  // noted). Records are file-ordered top-first; compo walks bottom-first.
+  if (layers.length === 0 && raw) {
+    try {
+      const rawPlanes = readPsdPlanes(raw);
+      // readPsdPlanes preserves the file's bottom-first record order
+      const records = rawPlanes.layerRecords;
+      for (const rec of records) {
+        const rw = rec.right - rec.left;
+        const rh = rec.bottom - rec.top;
+        if (rw <= 0 || rh <= 0) continue;
+        const id = `l${counter++}`;
+        let dataUrl: string | null = null;
+        let bx = rec.left, by = rec.top, bw = rw, bh = rh;
+        const rgba = new Uint8ClampedArray(rw * rh * 4);
+        const hasPlanes = rec.planes.length >= 3;
+        for (let p = 0; p < rw * rh; p++) {
+          const a = rec.alpha ? Math.min(255, Math.max(0, Math.round(rec.alpha[p] * 255))) : 255;
+          rgba[p * 4] = hasPlanes ? Math.min(255, Math.max(0, Math.round(rec.planes[0][p] * 255))) : 0;
+          rgba[p * 4 + 1] = hasPlanes ? Math.min(255, Math.max(0, Math.round(rec.planes[1][p] * 255))) : 0;
+          rgba[p * 4 + 2] = hasPlanes ? Math.min(255, Math.max(0, Math.round(rec.planes[2][p] * 255))) : 0;
+          rgba[p * 4 + 3] = a;
+        }
+        const mesh = rec.sold ? parseWarpMesh(rec.sold) : null;
+        if (mesh) {
+          const baked = bakeWarpMesh(rgba, rw, rh, mesh);
+          bx = baked.left; by = baked.top; bw = baked.width; bh = baked.height;
+          dataUrl = assetOf?.(baked.rgba, bw, bh) ?? null;
+          report.notes.push(`智能对象 "${rec.name}" 的变形网格（${mesh.style}）已烘焙（warpCustom）`);
+        } else {
+          dataUrl = assetOf?.(rgba, rw, rh) ?? null;
+        }
+        if (!dataUrl) continue;
+        layerAssets.push({ id, dataUrl });
+        layers.push({
+          id, name: rec.name || '图层', kind: 'image', visible: true, opacity: 1, blendMode: 'normal',
+          imageFile: `images/${id}.png`,
+          transform: { x: bx, y: by, width: bw, height: bh },
+        } as Layer);
+        report.layersCreated++;
+      }
+      if (layers.length > 0) {
+        report.notes.push(`ag-psd 丢弃了变形智能对象的图层，已从原始记录重建 ${layers.length} 层`);
+      }
+    } catch (e) {
+      report.notes.push(`原始图层重建失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
   if (droppedEffects.count > 0) {
     report.notes.push(`${droppedEffects.count} 处图层样式（图案叠加/渐变描边等）暂不支持，已跳过`);
   }
