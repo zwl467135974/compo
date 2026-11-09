@@ -183,6 +183,13 @@ the standing picture:
   reverse violation left), frequency separation, luminosity-mask
   ergonomics, Calculations/Apply-Image, brush dynamics, wave, puppet
   warp.
+  **The battle-frame production-gap list (z-decompose, boundary-oracle
+  heal, structure-aware refinement, part libraries, pixel-art finishing)
+  is REMOVED from the engine queue (owner, 2026-11-09): the campaign is
+  old, several of its items already landed or got superseded (color-key
+  keying closed as `setMask keyColor`), and the rest belongs to the
+  corpus training plan (Track A) — a direction that needs one pulls it
+  out as its own acceptance-driven op.**
 - **The three strategic lines — ① DECIDED, ② and ③ analyzed and
   awaiting the owner's go:**
   ① **Creation: DECIDED 2026-11-09 — the generative line is RETIRED.**
