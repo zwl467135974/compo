@@ -524,7 +524,7 @@ parity gates → ROADMAP + this ledger (+zh).
 |---|---|---|---|
 | 1 | D5 | **✅ cleanMatte GUI entry (2026-11-09)** — the reverse invariant closes: the algorithm extracted to `src/paint/clean-matte.ts` (op + the editor's 清理蒙版（修边） layer-menu action run the identical function, one history entry) | none (our op, a button) |
 | 1 | D4 | **✅ color-range op (2026-11-09)** — the forward invariant closes: `setMask { colorRange: { color?, sampleAt?, fuzziness? } }` — the editor kernel's falloff extracted to `src/paint/color-range.ts` (Selection.colorRange now delegates), soft `invert` = 255−v, exactly-one-source guard | Compositor ColorRangeSelection.swift |
-| 1 | D11 | frequency separation op | photocraft HighPass block; we compose the recipe |
+| 1 | D11 | **✅ frequency separation op (2026-11-09)** — `frequencySeparate { id, radius }`: the layer splits at its stack slot into LOW (box-blurred, keeps the id, 名字+" 低频") and HIGH (`<id>-high`, Linear Light, 名字+" 高频"), original alpha on both; `high = (orig − low)/2 + 128` reconstructs to ±1/255 by construction; plain Normal-blend layers only, deep refused; Rust arm mirrors in ops2.rs/apply.rs — the ops-parity gate runs it both engines (14 files 0-delta, render 0-delta) | photocraft HighPass block; we compose the recipe |
 | 1 | D10 | wave filter | photocraft algo Wave/WaveType |
 | 1 | D1 | Dissolve/Darker-Color/Lighter-Color (24→27) | photocraft dissolve_noise + the darker/lighter paths |
 | 2 | D6 | luminosity mask (op + GUI) | photocraft channel_cmds ⌘⌥2 semantics |
@@ -545,6 +545,16 @@ Settled this session (do not revisit): R7 closed at 223/258; the
 generative line retired — creation is code-drawn; the battle-frame list
 moved to Track A; ② ③ sequenced behind this queue; A2 (the JPEG
 instrument) waits on the PS machine's convert-route click.
+
+Batch-1 note 2 (2026-11-09, D11 round — a REAL blend bug): the
+frequency-separation reconstruction exposed that **linear-light was
+inverted in all four engines** — the formula read `s + 2·d − 1`
+(2×BACKDROP) where PS/W3C say `Cb + 2·Cs − 1` (2×SOURCE). Same-wrong on
+both sides, so every parity gate passed and no oracle pinned it (the
+corpus carries no linear-light layer). Fixed in compose.ts,
+deepcompose.ts, blend.rs, deep.rs — the parity gates re-ran clean
+(deep 26/26, kernel PASS, ops PASS with the new frequencySeparate case
+riding the BATCH).
 
 Batch-1 note (2026-11-09, D4/D5 round): extracting the shared functions
 surfaced a REAL cache bug — an op rewriting an asset twice in one tick at

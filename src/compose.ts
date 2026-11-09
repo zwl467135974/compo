@@ -89,7 +89,7 @@ function blendChannel(mode: string, d: number, s: number): number {
     case 'linear-burn': return Math.max(0, s + d - 1);
     case 'linear-dodge': return Math.min(1, s + d);
     case 'vivid-light': return s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1);
-    case 'linear-light': return Math.min(1, Math.max(0, s + 2 * d - 1));
+    case 'linear-light': return Math.min(1, Math.max(0, 2 * s + d - 1)); // PS/W3C: Cb + 2·Cs − 1
     case 'pin-light': return s <= 0.5 ? Math.min(d, 2 * s) : Math.max(d, 2 * s - 1);
     case 'hard-mix': return (s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1)) >= 0.5 ? 1 : 0;
     case 'subtract': return Math.max(0, d - s);

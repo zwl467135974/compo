@@ -1211,6 +1211,49 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('frequencySeparate: reconstructs through Linear Light, splits ids/blends, guards', async () => {
+  const W = 48, H = 32;
+  const cv = createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(W, H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const noise = ((x * 13 + y * 7) % 11) * 6;
+      id.data[i] = Math.min(255, 40 + x * 3 + noise);
+      id.data[i + 1] = Math.min(255, 60 + y * 4);
+      id.data[i + 2] = Math.min(255, 90 + noise);
+      id.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(id as never, 0, 0);
+  const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+  writeFileSync(resolve(dir, 'images', 'tex.png'), await cv.encode('png'));
+  await applyOps(dir, [{ op: 'addLayer', layer: { id: 'tex', kind: 'image', imageFile: 'images/tex.png' } } as Op]);
+  const before = await pixel(dir, 10, 10);
+  const before2 = await pixel(dir, 40, 20);
+  await applyOps(dir, [{ op: 'frequencySeparate', id: 'tex', radius: 4 } as Op]);
+  const m = JSON.parse(readFileSync(resolve(dir, 'manifest.json'), 'utf8'));
+  assert.equal(m.layers.length, 2, 'one layer became two');
+  assert.equal(m.layers[0].id, 'tex', 'the LOW layer keeps the id');
+  assert.ok(m.layers[0].name.endsWith('低频'), 'low name');
+  assert.equal(m.layers[1].id, 'tex-high', 'the HIGH id');
+  assert.equal(m.layers[1].blendMode, 'linear-light', 'the HIGH blends Linear Light');
+  assert.ok(m.layers[1].name.endsWith('高频'), 'high name');
+  assert.ok(existsSync(resolve(dir, 'images', 'tex-low.png')) && existsSync(resolve(dir, 'images', 'tex-high.png')), 'both split PNGs staged');
+  // reconstruction through the split ≈ the original composite (±2/255)
+  const after = await pixel(dir, 10, 10);
+  const after2 = await pixel(dir, 40, 20);
+  for (let ch = 0; ch < 3; ch++) {
+    assert.ok(Math.abs(after[ch] - before[ch]) <= 2, `reconstruct at (10,10) ch${ch}: ${before[ch]} vs ${after[ch]}`);
+    assert.ok(Math.abs(after2[ch] - before2[ch]) <= 2, `reconstruct at (40,20) ch${ch}: ${before2[ch]} vs ${after2[ch]}`);
+  }
+  // guards
+  await assert.rejects(applyOps(dir, [{ op: 'frequencySeparate', id: 'tex', radius: 999 } as Op]), /0\.5\.\.250/);
+  await applyOps(dir, [{ op: 'updateLayer', id: 'tex', patch: { blendMode: 'multiply' } } as Op]);
+  await assert.rejects(applyOps(dir, [{ op: 'frequencySeparate', id: 'tex', radius: 4 } as Op]), /flatten first/);
+});
+
 await test('setMask colorRange: band reveals, falloff partials, invert flips, sampleAt', async () => {
   const W = 60, H = 1;
   const cv = createCanvas(W, H);

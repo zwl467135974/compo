@@ -289,6 +289,37 @@ pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
     crate::encode_png(&root.join(image_file), w as u32, h as u32, &img.px);
 }
 
+/// frequencySeparate — PS Frequency Separation, formula-for-formula with
+/// src/ops.ts: low = boxBlur3(orig, radius); high = (orig − low)/2 + 128 per
+/// channel (ties-even, like Uint8ClampedArray) with the ORIGINAL alpha on
+/// both layers. Linear Light (d + 2s − 1) reconstructs orig to ±1/255.
+pub fn op_frequency_separate(root: &Path, layer_id: &str, image_file: &str, radius: f64) -> (String, String) {
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = crate::decode_png(&bytes, image_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: getImageData
+    let (w, h) = (img.w as usize, img.h as usize);
+    let orig = img.px.clone();
+    let mut low = orig.clone();
+    crate::adjustments::box_blur3(&mut low, w, h, radius);
+    let mut high = orig.clone();
+    for i in (0..orig.len()).step_by(4) {
+        for c in 0..3 {
+            high[i + c] = ties_even_u8_f64((orig[i + c] as f64 - low[i + c] as f64) / 2.0 + 128.0);
+        }
+        // high[i + 3] = orig alpha (already cloned)
+    }
+    let low_rel = format!("images/{layer_id}-low.png");
+    let high_rel = format!("images/{layer_id}-high.png");
+    {
+        let mut lo = low;
+        crate::canvas_boundary(&mut lo, crate::SKIA_WRITE);
+        crate::encode_png(&root.join(&low_rel), w as u32, h as u32, &lo);
+    }
+    crate::canvas_boundary(&mut high, crate::SKIA_WRITE);
+    crate::encode_png(&root.join(&high_rel), w as u32, h as u32, &high);
+    (low_rel, high_rel)
+}
+
 pub fn op_path_to_mask(m: &serde_json::Value, op: &serde_json::Value) -> (Vec<u8>, u32, u32) {
     let path_id = op.get("pathId").and_then(|v| v.as_str()).unwrap_or("");
     let path = m.get("paths").and_then(|v| v.as_array()).and_then(|arr|

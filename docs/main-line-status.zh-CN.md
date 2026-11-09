@@ -414,7 +414,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 |---|---|---|---|
 | 1 | D5 | **✅ cleanMatte GUI 入口（2026-11-09）**——反向不变量闭合：算法提取到 `src/paint/clean-matte.ts`（op 与编辑器的"清理蒙版（修边）"图层菜单动作跑同一函数，一条历史记录） | 无（自家 op，差按钮） |
 | 1 | D4 | **✅ 色彩范围 op（2026-11-09）**——正向不变量闭合：`setMask { colorRange: { color?, sampleAt?, fuzziness? } }`——编辑器内核的衰减提取到 `src/paint/color-range.ts`（Selection.colorRange 现在委托它），软 `invert` = 255−v，恰好一来源守卫 | Compositor ColorRangeSelection.swift |
-| 1 | D11 | 频率分离 op | photocraft HighPass 积木；配方我们组合 |
+| 1 | D11 | **✅ 频率分离 op（2026-11-09）**——`frequencySeparate { id, radius }`：图层在原栈位拆成低频（盒模糊，保留原 id，名字+" 低频"）与其上的高频（`<id>-high`，线性光，名字+" 高频"），原始 alpha 两层同带；`high = (orig − low)/2 + 128` 按构造重建至 ±1/255；仅普通 Normal 混合层，拒绝深色；Rust 臂镜像在 ops2.rs/apply.rs——ops-parity 门双引擎跑它（14 文件 0 差、渲染 0 差） | photocraft HighPass 积木；配方我们组合 |
 | 1 | D10 | wave 滤镜 | photocraft algo Wave/WaveType |
 | 1 | D1 | Dissolve/深色/浅色（24→27） | photocraft dissolve_noise + 深色/浅色路径 |
 | 2 | D6 | 亮度蒙版（op + GUI） | photocraft channel_cmds ⌘⌥2 语义 |
@@ -432,6 +432,13 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 本会话已定（勿再议）：R7 止于 223/258；生成线退役——创作走代码绘制；
 战斗帧清单移入轨道 A；②③ 排在本队列之后；A2（JPEG 仪器）等 PS 机器
 的转换路线一次点击。
+
+批 1 注记 2（2026-11-09，D11 轮——真混合 bug）：频率分离的重建暴露
+**线性光在四个引擎里全部写反**——公式是 `s + 2·d − 1`（2×背景），而
+PS/W3C 是 `Cb + 2·Cs − 1`（2×源）。两边同错，所以所有 parity 门全绿、
+也没有神谕钉住它（语料里没有线性光图层）。已在 compose.ts、
+deepcompose.ts、blend.rs、deep.rs 修复——parity 门重跑全清（deep
+26/26、kernel PASS、ops PASS，新 frequencySeparate 用例骑在 BATCH 里）。
 
 批 1 注记（2026-11-09，D4/D5 轮）：提取共享函数翻出一个真缓存 bug——
 op 在同一 tick 内以相同字节大小重写资产两次（setMask 替换蒙版 PNG）时，

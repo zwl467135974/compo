@@ -374,7 +374,7 @@ function chromaticShift(data: Uint8ClampedArray, W: number, H: number, amount: n
   }
 }
 
-function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): void {
+export function boxBlur3(data: Uint8ClampedArray, W: number, H: number, r: number): void {
   if (r < 1) return;
   const n = W * H;
   const tmp = new Float32Array(n * 4);

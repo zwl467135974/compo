@@ -14,6 +14,7 @@ import type { Layer, Manifest, DocPath, ShapeSubpath } from './types.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
 import { cleanMattePixels } from './paint/clean-matte.js';
+import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -108,6 +109,15 @@ export type Op =
       tolerance?: number;
       /** stored path name (default "描摹 n") */
       name?: string }
+  | { op: 'frequencySeparate'; id: string;
+      /** PS Frequency Separation (retouching): the layer splits into a LOW
+       *  copy (box-blurred at this radius) and a HIGH copy above it (the
+       *  high-pass, Linear Light) — retouch color/light on the low, the
+       *  texture on the high survives untouched. high = (orig − low)/2 + 128
+       *  and Linear Light is d + 2s − 1, so the pair reconstructs the
+       *  original to ±1/255 by construction. radius 0.5..250 px. Plain
+       *  Normal-blend pixel layers only — flatten first. */
+      radius: number }
   | { op: 'cleanMatte'; id: string;
       /** recolor semi-transparent pixels from the nearest opaque pixel
        *  within this radius (PS Layer > Matting > Defringe) */
@@ -839,6 +849,55 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       checkDocPath(entry, m.paths ?? [], 'pathFromImage');
       m.paths = [...(m.paths ?? []), entry];
       if (m.version < 10) m.version = 10;
+      break;
+    }
+    case 'frequencySeparate': {
+      // PS Frequency Separation — the split is self-consistent by
+      // construction (the same blur makes both the low PNG and the high
+      // pass), so the pair reconstructs through the Linear Light blend.
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('frequencySeparate: needs an image layer');
+      if ((layer.blendMode ?? 'normal') !== 'normal' || layer.effects || layer.clipTo || layer.maskSourceId || layer.text || layer.shape || layer.animation)
+        throw new Error('frequencySeparate: flatten first — the layer must be a plain Normal-blend pixel layer (no effects/clip/live-mask/text/timeline)');
+      const fsAbs = resolve(root, layer.imageFile);
+      const { pngInfo } = await import('./png16.js');
+      if (pngInfo(new Uint8Array(readFileSync(fsAbs)))?.bitDepth === 16)
+        throw new Error('frequencySeparate: deep layers refused — convert to 8-bit first');
+      const radius = op.radius;
+      if (typeof radius !== 'number' || !Number.isFinite(radius) || radius < 0.5 || radius > 250)
+        throw new Error('frequencySeparate: radius must be a number in 0.5..250');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(fsAbs);
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const src = ctx.getImageData(0, 0, img.width, img.height);
+      const low = new Uint8ClampedArray(src.data);
+      boxBlur3(low, img.width, img.height, radius);
+      const high = new Uint8ClampedArray(src.data.length);
+      for (let i = 0; i < low.length; i += 4) {
+        // the high pass rides Linear Light: d + 2s − 1 reconstructs orig
+        // (Uint8ClampedArray stores the half-even rounding + clamp)
+        high[i] = (src.data[i] - low[i]) / 2 + 128;
+        high[i + 1] = (src.data[i + 1] - low[i + 1]) / 2 + 128;
+        high[i + 2] = (src.data[i + 2] - low[i + 2]) / 2 + 128;
+        high[i + 3] = src.data[i + 3]; // the original alpha rides both layers
+      }
+      const writeSplit = (data: Uint8ClampedArray, rel: string): void => {
+        const out = ctx.createImageData(img.width, img.height);
+        out.data.set(data);
+        ctx.putImageData(out as never, 0, 0);
+        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      };
+      const lowRel = `images/${op.id}-low.png`;
+      const highRel = `images/${op.id}-high.png`;
+      writeSplit(low, lowRel);
+      writeSplit(high, highRel);
+      const idx = findIndex(m, op.id);
+      const baseName = layer.name ?? op.id;
+      const lowLayer: Layer = { ...layer, name: `${baseName} 低频`, imageFile: lowRel };
+      const highLayer: Layer = { ...layer, id: `${op.id}-high`, name: `${baseName} 高频`, imageFile: highRel, blendMode: 'linear-light' };
+      m.layers.splice(idx, 1, lowLayer, highLayer);
       break;
     }
     case 'cleanMatte': {

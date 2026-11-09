@@ -575,6 +575,63 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let lclone = layers_mut(m)[li].clone();
             crate::ops2::op_paint_gradient(m, root, op, &lclone, &limage);
         }
+        "frequencySeparate" => {
+            let (lkind, lname, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+                let lo = layers[li].as_object().unwrap();
+                (lo.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 lo.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 lo.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            let plain = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+                let lo = layers[li].as_object().unwrap();
+                let mode = lo.get("blendMode").and_then(|v| v.as_str()).unwrap_or("normal");
+                mode == "normal"
+                    && lo.get("effects").is_none()
+                    && lo.get("clipTo").is_none()
+                    && lo.get("maskSourceId").is_none()
+                    && lo.get("text").is_none()
+                    && lo.get("shape").is_none()
+                    && lo.get("animation").is_none()
+            };
+            if lkind != "image" || limage.is_empty() { fail("frequencySeparate: needs an image layer"); }
+            if !plain { fail("frequencySeparate: flatten first — the layer must be a plain Normal-blend pixel layer (no effects/clip/live-mask/text/timeline)"); }
+            {
+                // deep layers refused: the PNG header's bit depth is IHDR byte 24
+                let bytes = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+                if bytes.len() > 24 && bytes[24] == 16 { fail("frequencySeparate: deep layers refused — convert to 8-bit first"); }
+            }
+            let radius = op.get("radius").and_then(|v| v.as_f64()).unwrap_or(f64::NAN);
+            if !radius.is_finite() || !(0.5..=250.0).contains(&radius) {
+                fail("frequencySeparate: radius must be a number in 0.5..250");
+            }
+            let layer_id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let base_name = if lname.is_empty() { layer_id.clone() } else { lname };
+            let (low_rel, high_rel) =
+                crate::ops2::op_frequency_separate(root, &layer_id, &limage, radius);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &layer_id);
+            let base = layers[li].clone();
+            let mut low = base.clone();
+            {
+                let lo = low.as_object_mut().unwrap();
+                lo.insert("name".into(), serde_json::Value::String(format!("{base_name} 低频")));
+                lo.insert("imageFile".into(), serde_json::Value::String(low_rel));
+            }
+            let mut high = base;
+            {
+                let ho = high.as_object_mut().unwrap();
+                ho.insert("id".into(), serde_json::Value::String(format!("{layer_id}-high")));
+                ho.insert("name".into(), serde_json::Value::String(format!("{base_name} 高频")));
+                ho.insert("imageFile".into(), serde_json::Value::String(high_rel));
+                ho.insert("blendMode".into(), serde_json::Value::String("linear-light".into()));
+            }
+            layers[li] = low;
+            layers.insert(li + 1, high);
+        }
         "cleanMatte" => {
             let (lkind, limage) = {
                 let layers = layers_mut(m);

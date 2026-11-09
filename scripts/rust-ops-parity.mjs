@@ -107,6 +107,8 @@ const BATCH = [
   { op: 'pathToMask', pathId: 'p1', layerId: 'bg' },
   { op: 'updatePath', id: 'p1', name: 'renamed' },
   { op: 'cleanMatte', id: 'bg', minSaturation: 0.2, maxLuminance: 0.4, radius: 3 },
+  { op: 'addLayer', layer: { id: 'fs', kind: 'image', transform: { x: 30, y: 20 } }, imageSource: 'SRC/photo.png' },
+  { op: 'frequencySeparate', id: 'fs', radius: 6 },
   { op: 'deletePath', id: 'p1' },
   { op: 'warp', id: 'top', corners: [
       { x: 30, y: 20 }, { x: 380, y: 40 }, { x: 370, y: 280 }, { x: 50, y: 270 }] },
@@ -148,8 +150,12 @@ try {
   const kb = mb.layers.map((l) => Object.keys(l).join(',')).join('|');
   if (!same) {
     console.error('FAIL  manifests differ semantically');
-    console.error('  ts:', JSON.stringify(ma).slice(0, 400));
-    console.error('  rs:', JSON.stringify(mb).slice(0, 400));
+    // first divergence walk for a precise diagnosis
+    const sa = JSON.stringify(ma), sb = JSON.stringify(mb);
+    let k = 0; while (k < sa.length && k < sb.length && sa[k] === sb[k]) k++;
+    console.error('  first divergence at', k, ':');
+    console.error('  ts:', sa.slice(Math.max(0, k - 80), k + 160));
+    console.error('  rs:', sb.slice(Math.max(0, k - 80), k + 160));
     pass = false;
   } else {
     console.log(`  ok  manifests semantically equal${ka === kb ? ' (key order identical)' : ' (key ORDER differs — noted)'}`);

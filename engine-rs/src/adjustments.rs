@@ -927,7 +927,7 @@ fn chromatic_shift(data: &mut [u8], w: usize, h: usize, amount: f64) {
 
 /// In-place 3-pass box blur on RGBA (straight alpha). The sliding window
 /// accumulates in f32 (the TS's Float32Array tmp), stores ties-even.
-fn box_blur3(data: &mut [u8], w: usize, h: usize, r: f64) {
+pub fn box_blur3(data: &mut [u8], w: usize, h: usize, r: f64) {
     if r < 1.0 {
         return;
     }

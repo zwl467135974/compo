@@ -3477,3 +3477,19 @@ keyColor 的硬翻转）。两者均入 format.md（+zh）；run-tests 增共享
 提取追函数还抓到一个真缓存 bug：op 在同一 tick 内以相同字节大小重写
 资产两次时 `mtimeMs:size` 戳碰撞——渲染资产缓存与探针内容键双双给出
 过期平面。全部戳已改 bigint stat（纳秒精度）。
+
+## 2026-11-09——D11：频率分离 + 线性光反写修复
+
+PS 频率分离落地为 `frequencySeparate { id, radius }`：图层在原栈位拆成
+低频（盒模糊，保留原 id）与其上的高频（`<id>-high`，线性光），原始
+alpha 两层同带——低频上修色彩光影，高频纹理不动。拆分按构造自洽
+（`high = (orig − low)/2 + 128`，线性光 `d + 2s − 1` 重建至 ±1/255），
+仅普通 Normal 混合层、拒绝深色；Rust 臂镜像在 ops2.rs/apply.rs，
+ops-parity 门带着它跑（14 文件 + 渲染双引擎 0 差）。
+
+重建测试暴露真混合 bug：**线性光在四个引擎里全部写反**——`s + 2·d − 1`
+（2×背景），PS/W3C 是 `Cb + 2·Cs − 1`（2×源）。两引擎同错、所有 parity
+门全绿、语料无神谕钉住该模式——恰是 parity 纪律看不见的缺口。已在
+compose.ts、deepcompose.ts、blend.rs、deep.rs 修复；各门重跑全清
+（deep 26/26、kernel PASS、ops PASS）。format.md（+zh）记 op；
+run-tests 增重建/拆分/守卫行为行（154 ok）。

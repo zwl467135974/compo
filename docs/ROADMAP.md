@@ -4464,3 +4464,23 @@ asset twice in one tick at the same byte size collided on the
 `mtimeMs:size` stamps — the render asset cache AND the probe content key
 both served the stale plane. All stamps now use bigint stat
 (ns-resolution).
+
+## 2026-11-09 — D11: frequency separation + the linear-light inversion fix
+
+PS Frequency Separation lands as `frequencySeparate { id, radius }`: the
+layer splits at its stack slot into LOW (box-blurred, keeps the id) and
+HIGH (`<id>-high`, Linear Light), the original alpha riding both — retouch
+color/light on the low, the texture on the high survives. The split is
+self-consistent by construction (`high = (orig − low)/2 + 128`, Linear
+Light `d + 2s − 1` reconstructs to ±1/255), plain Normal-blend layers
+only, deep refused; the Rust arm mirrors in ops2.rs/apply.rs and the
+ops-parity gate carries it (14 files + render 0-delta both engines).
+
+The reconstruction test exposed a REAL blend bug: **linear-light was
+inverted in all four engines** — `s + 2·d − 1` (2×backdrop) where PS/W3C
+say `Cb + 2·Cs − 1` (2×source). Both engines wrong identically, every
+parity gate green, no oracle in the corpus pins the mode — the exact gap
+the parity discipline cannot see. Fixed in compose.ts, deepcompose.ts,
+blend.rs, deep.rs; the gates re-ran clean (deep 26/26, kernel PASS, ops
+PASS). format.md (+zh) documents the op; run-tests gained the
+reconstruction/split/guards behavioural row (154 ok).

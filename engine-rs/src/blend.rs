@@ -420,7 +420,7 @@ fn blend_channel(mode: Mode, d: f64, s: f64) -> f64 {
                 color_dodge(d, 2.0 * s - 1.0)
             }
         }
-        Mode::LinearLight => (s + 2.0 * d - 1.0).clamp(0.0, 1.0),
+        Mode::LinearLight => (2.0 * s + d - 1.0).clamp(0.0, 1.0), // PS/W3C: Cb + 2·Cs − 1
         Mode::PinLight => {
             if s <= 0.5 {
                 d.min(2.0 * s)
