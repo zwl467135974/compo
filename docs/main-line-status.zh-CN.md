@@ -378,3 +378,25 @@ png/jpg/jpeg/webp，`images/<id>.original.<ext>` 保留扩展名，mime 标错
 （仪器 + B1 读取器 + parity 用例）、圆柱 ✅（仪器 + B2 读取器 + parity
 用例）、.asl/.atn/32-bit 三小件 ✅、图案非阻塞，`.cin` 行依旧 web 来源、
 无 PS 参与。
+### D 清单的参考地图（2026-11-09，两个克隆更新后）
+
+参考项目都动了：Compositor-ref v1.6.2 → v1.6.6（+28），photocraft-ref
++2512 提交（现 d06ad7327）。逐件：
+
+| 件 | 参考 | 给什么 |
+|---|---|---|
+| A1 专色绘制 | photocraft #10276 | 专色墨以叠印预览在 RGB/CMYK 合成之上 + 平坦文件附加通道不是透明的修复 |
+| C2 流式 | photocraft `codecs/src/exr_stream.rs` | PSD/PSB/EXR 导入的有界带状流式（294 行+测试）；后台解码/适配提交 |
+| D1 三混合模式 | photocraft `compose/src/composite.rs` | `dissolve_noise(x, y)`——确定性文档坐标哈希、平铺稳定——加 深色/浅色 的路径 |
+| D2 blend-if | photocraft `engine`（doc_state/inspect/rasterize_style_cmds） | 解析+应用语义 |
+| D3 图层样式 | Compositor `Document/LayerEffects.swift` + `UI/EffectsSheet.swift` | 效果面板交互规格（主要参考）；photocraft 有样式栅格化 |
+| D4 色彩范围 | Compositor `Document/ColorRangeSelection.swift` | 对齐我们 `sel.colorRange` op 的可执行规格 |
+| D6 亮度蒙版 | photocraft `engine/cmd/channel_cmds.rs` | ⌘⌥2 明度载入选区的语义 |
+| D7 计算 | photocraft `engine/cmd/atn_cmds/steps_calculations.rs` | Calculations 命令语义 |
+| D8 笔刷动态 | Compositor `Document/BrushStroke.swift` | BrushSettings：压力→笔尖尺寸份额+强度、平滑拖线长度、逐 dab 半径/强度、PS 式笔画封顶（压力+平滑，非全动态面板） |
+| D9 操控变形 | photocraft `algo/src/puppet.rs` | 完整求解器：build_mesh(PuppetDensity)、solve/energy/draw_order（MIT 可镜像） |
+| D10 波浪 | photocraft `algo/src/lib.rs` Wave/WaveType | 滤镜公式集 |
+| D11 频率分离 | photocraft `FilterParams::HighPass` | 高频提取积木；两家都没有完整配方——我们自己组合（模糊分层 + high_pass 都已有） |
+
+C1 的 PNG16 解码无参考（photocraft 用 image crate）；D5 是我们自己的
+op，差一个按钮。

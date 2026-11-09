@@ -485,3 +485,26 @@ all stand: spot ✅ (instrument + B1 reader + parity case), cylinder ✅
 (instrument + B2 reader + parity case), .asl/.atn/32-bit trio ✅,
 patterns non-blocking, and the `.cin` row remains web-sourced with no PS
 involvement.
+
+### The D-list's reference map (2026-11-09, after updating both clones)
+
+The reference projects moved: Compositor-ref v1.6.2 → v1.6.6 (+28),
+photocraft-ref +2512 commits (now at d06ad7327). Per item:
+
+| Item | Reference | What it gives |
+|---|---|---|
+| A1 spot painting | photocraft #10276 | spot inks previewed over the RGB/CMYK composite as an overprint + the flat-file extra-channels-aren't-transparency fix |
+| C2 streaming | photocraft `codecs/src/exr_stream.rs` | bounded-band streaming for PSD/PSB/EXR imports (294 lines + tests); background decode/fit commits |
+| D1 blend trio | photocraft `compose/src/composite.rs` | `dissolve_noise(x, y)` — a deterministic document-coordinate hash, stable under tiling — plus the darker/lighter-color paths |
+| D2 blend-if | photocraft `engine` (doc_state/inspect/rasterize_style_cmds) | blend-if parse + application semantics |
+| D3 layer styles | Compositor `Document/LayerEffects.swift` + `UI/EffectsSheet.swift` | the effects-panel interaction spec (our primary); photocraft rasterizes styles |
+| D4 color range | Compositor `Document/ColorRangeSelection.swift` | the executable spec to align our `sel.colorRange` op against |
+| D6 luminosity mask | photocraft `engine/cmd/channel_cmds.rs` | the ⌘⌥2 load-luminosity-as-selection semantics |
+| D7 Calculations | photocraft `engine/cmd/atn_cmds/steps_calculations.rs` | the Calculations command semantics |
+| D8 brush dynamics | Compositor `Document/BrushStroke.swift` | BrushSettings: pressure → tip size share + strength, the smoothing string length, per-dab radius/strength, the PS-style stroke cap (pressure+smoothing, not a full dynamics panel) |
+| D9 puppet warp | photocraft `algo/src/puppet.rs` | a full solver: build_mesh(PuppetDensity), solve/energy/draw_order (MIT — mirrorable) |
+| D10 wave | photocraft `algo/src/lib.rs` Wave/WaveType | the filter's formula set |
+| D11 frequency separation | photocraft `FilterParams::HighPass` | the high-pass building block; neither project ships the full recipe — we compose it (blur split + high-pass, both already ours) |
+
+No reference for C1's PNG16 decode (photocraft uses the image crate) or
+D5 (our own op, a button away).
