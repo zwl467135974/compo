@@ -3461,3 +3461,19 @@ bench 扩展（`stress deep` 夹具：2000×1400 的三个 16-bit 图层）暴�
 留扩展名），验收改为自有合成 lnk2+SoLd JPEG 往返（test/psd-import
 .test.ts 9/9，staged 字节逐字节相等）。真仪器重开为 PS 机器一次点击
 （置入 JPEG → 转换为智能对象）——记在仪器 README，不阻塞任何事。
+
+## 2026-11-09——常设队列开工：D5 + D4（两个不变量闭合）
+
+批 1 前两行。**D5**——cleanMatte 算法提取到 `src/paint/clean-matte.ts`；
+op 与编辑器的"清理蒙版（修边）"图层菜单动作跑同一函数（反向不变量
+闭合——op 终于有了 GUI 入口）。**D4**——PS 选择 > 色彩范围落地为
+`setMask { colorRange }`：编辑器内核的衰减提取到 `src/paint/color-range.ts`
+（Selection.colorRange 委托它；op 按构造位一致），显式 `color` 或图层
+取样 `sampleAt`，fuzziness 0..100 线性 2×带衰减，软反转（255−v，区别于
+keyColor 的硬翻转）。两者均入 format.md（+zh）；run-tests 增共享函数
+等价行、cleanMatte 行为行、colorRange 端到端（带内/衰减/反转/取样/
+恰好一来源守卫）。
+
+提取追函数还抓到一个真缓存 bug：op 在同一 tick 内以相同字节大小重写
+资产两次时 `mtimeMs:size` 戳碰撞——渲染资产缓存与探针内容键双双给出
+过期平面。全部戳已改 bigint stat（纳秒精度）。

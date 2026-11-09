@@ -4443,3 +4443,24 @@ and the acceptance is an owned synthetic lnk2+SoLd JPEG round-trip
 (test/psd-import.test.ts 9/9, staged bytes byte-exact). The real
 instrument reopens as one PS-machine click (place a JPEG → 转换为智能
 对象) — recorded in the instrument's README, not blocking anything.
+
+## 2026-11-09 — the standing queue starts: D5 + D4 (both invariants close)
+
+Batch 1's first two rows. **D5** — the cleanMatte algorithm extracted to
+`src/paint/clean-matte.ts`; the op and the editor's 清理蒙版（修边）
+layer-menu action run the identical function (the reverse invariant
+closes — the op finally has its GUI entry). **D4** — PS Select > Color
+Range as `setMask { colorRange }`: the editor kernel's falloff extracted
+to `src/paint/color-range.ts` (Selection.colorRange delegates; the op is
+bit-identical by construction), explicit `color` or layer-sampled
+`sampleAt`, fuzziness 0..100 with the linear 2×-band falloff, and a soft
+invert (255−v, unlike keyColor's hard flip). Both documented in
+format.md (+zh); run-tests gained the shared-fn equivalence row, the
+cleanMatte behavioural row, and the colorRange end-to-end (band /
+falloff / invert / sampleAt / exactly-one guard).
+
+The extraction chase also caught a real cache bug: an op rewriting an
+asset twice in one tick at the same byte size collided on the
+`mtimeMs:size` stamps — the render asset cache AND the probe content key
+both served the stale plane. All stamps now use bigint stat
+(ns-resolution).

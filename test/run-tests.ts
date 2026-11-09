@@ -24,6 +24,8 @@ import type { Layer, Manifest } from '../src/types.js';
 import { patchFill } from '../editor/src/patchfill.js';
 import { guidedRefine, selectObject } from '../editor/src/smart.js';
 import { Selection as EditorSelection } from '../editor/src/selection.js';
+import { colorRangeMask } from '../src/paint/color-range.js';
+import { cleanMattePixels } from '../src/paint/clean-matte.js';
 
 const root = mkdtempSync(join(tmpdir(), 'compo-test-'));
 let passed = 0, failed = 0;
@@ -1162,6 +1164,92 @@ await test('selection: colorRange boundary and soft band', () => {
   assert.equal(sel.valueAt(25, 15), 0, 'white band excluded at tight fuzziness');
   const mid = sel.valueAt(15, 15); // distance 50 sits inside the soft band
   assert.ok(mid > 0 && mid < 255, `transition band partial (got ${mid})`);
+});
+
+await test('colorRangeMask: the shared falloff matches the editor kernel exactly', () => {
+  const W = 40, H = 4;
+  const rgba = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W;
+    const v = x < 10 ? 0 : x < 20 ? 50 : 255;
+    rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = v;
+    rgba[i * 4 + 3] = 255;
+  }
+  const viaKernel = new (Selection as any)(W, H);
+  viaKernel.colorRange(rgba, [0, 0, 0], 40, 0);
+  const direct = colorRangeMask(rgba, W, H, [0, 0, 0], 40);
+  for (let p = 0; p < W * H; p++) {
+    const kv = viaKernel.valueAt(p % W, Math.floor(p / W));
+    assert.equal(direct[p], kv, `pixel ${p}: shared fn ${direct[p]} vs kernel ${kv}`);
+  }
+});
+
+await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow, defringes', () => {
+  const W = 7, H = 1;
+  const d = new Uint8ClampedArray(W * 4);
+  const put = (i: number, r: number, g: number, b: number, a: number): void => {
+    d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b; d[i * 4 + 3] = a;
+  };
+  put(0, 200, 60, 60, 255);   // opaque base
+  put(1, 20, 20, 20, 128);    // dark desaturated semi → KILLED in pass 1
+  put(2, 255, 120, 40, 128);  // saturated glow semi, no opaque within r=1 → unchanged
+  put(3, 220, 70, 70, 180);   // colored fringe next to opaque → DEFRINGED
+  put(4, 200, 60, 60, 255);   // opaque (the recolor source)
+  put(5, 200, 60, 60, 255);   // opaque
+  put(6, 0, 0, 0, 0);         // fully transparent → untouched
+  const res = cleanMattePixels(d, W, H, { radius: 1 });
+  const px = (i: number, ch: number): number => d[i * 4 + ch];
+  assert.equal(px(1, 3), 0, 'shadow pixel alpha zeroed');
+  assert.equal(px(1, 0), 20, 'shadow pixel color untouched (alpha is the kill)');
+  assert.equal(px(2, 0), 255, 'glow pixel survives');
+  assert.equal(px(2, 3), 128, 'glow pixel keeps its alpha (no opaque in radius)');
+  assert.equal(px(3, 0), 200, 'fringe recolored from nearest opaque');
+  assert.equal(px(3, 1), 60, 'fringe recolored g');
+  assert.equal(px(3, 3), 180, 'fringe keeps its alpha');
+  assert.equal(px(6, 3), 0, 'transparent untouched');
+  assert.equal(res.killed, 1, 'one pixel killed');
+  assert.equal(res.defringed, 1, 'one pixel defringed');
+});
+
+await test('setMask colorRange: band reveals, falloff partials, invert flips, sampleAt', async () => {
+  const W = 60, H = 1;
+  const cv = createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(W, H);
+  for (let x = 0; x < W; x++) {
+    const v = x < 20 ? 0 : x < 40 ? 90 : 255; // near / falloff / far
+    id.data[x * 4] = v; id.data[x * 4 + 1] = v; id.data[x * 4 + 2] = v; id.data[x * 4 + 3] = 255;
+  }
+  ctx.putImageData(id as never, 0, 0);
+  const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+  const src = resolve(dir, 'images', 'grad.png');
+  writeFileSync(src, await cv.encode('png'));
+  await applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'l', kind: 'image', imageFile: 'images/grad.png' } } as Op,
+    { op: 'setMask', id: 'l', colorRange: { color: [0, 0, 0], fuzziness: 20 } } as Op,
+  ]);
+  // probe through the compositor: the masked layer hides the far band
+  const px = await pixel(dir, 50, 0);
+  assert.equal(px[3], 0, 'far band concealed');
+  const near = await pixel(dir, 5, 0);
+  assert.ok(near[3] === 255, 'near band fully revealed');
+  const mid = await pixel(dir, 30, 0);
+  assert.ok(mid[3] > 0 && mid[3] < 250, `falloff band partial (alpha ${mid[3]})`);
+  // invert flips: the far band reveals, the near band conceals
+  await applyOps(dir, [{ op: 'setMask', id: 'l', colorRange: { color: [0, 0, 0], fuzziness: 20 }, invert: true } as Op]);
+  const inv = await pixel(dir, 50, 0);
+  assert.ok(inv[3] === 255, 'invert: far band revealed');
+  const invNear = await pixel(dir, 5, 0);
+  assert.equal(invNear[3], 0, 'invert: near band concealed');
+  // sampleAt pulls the color from the layer itself
+  await applyOps(dir, [{ op: 'setMask', id: 'l', colorRange: { sampleAt: { x: 2, y: 0 }, fuzziness: 20 } } as Op]);
+  const sampled = await pixel(dir, 5, 0);
+  assert.equal(sampled[3], 255, 'sampleAt black px reveals the black band');
+  // validation: exactly one of color / sampleAt
+  await assert.rejects(
+    applyOps(dir, [{ op: 'setMask', id: 'l', colorRange: { color: [0, 0, 0], sampleAt: { x: 0, y: 0 } } } as Op]),
+    /exactly one/,
+  );
 });
 
 await test('selection: expand/contract are monotone; full contraction clears', () => {

@@ -74,7 +74,9 @@ export function projectKey(root: string, manifestBytes: Buffer): string | null {
     h.update('compo-probe-cache-1\0');
     h.update(manifestBytes);
     for (const file of renderInputFiles(manifest)) {
-      const st = statSync(resolve(root, file));
+      // bigint stat: ns-resolution stamps, matching render.ts's asset cache —
+      // a same-tick same-size rewrite must move the key
+      const st = statSync(resolve(root, file), { bigint: true });
       h.update(`\0${file}:${st.mtimeMs}:${st.size}`);
     }
     return h.digest('hex');

@@ -13,6 +13,8 @@ import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath } from './types.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
+import { cleanMattePixels } from './paint/clean-matte.js';
+import { colorRangeMask } from './paint/color-range.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects } from './asl.js';
@@ -66,6 +68,20 @@ export type Op =
       keyColor?: [number, number, number];
       /** with keyColor: the Chebyshev tolerance (default 40) */
       keyTolerance?: number;
+      /** color-range mask (PS Select > Color Range): the layer's pixels within
+       *  the fuzziness band of the sample color reveal, falling off linearly to
+       *  conceal at twice the band — the editor kernel's exact falloff. Give the
+       *  color explicitly OR sample it from the layer at `sampleAt` (layer-local
+       *  px); `invert: true` flips (range conceals instead). */
+      colorRange?: {
+        color?: [number, number, number];
+        sampleAt?: { x: number; y: number };
+        /** 0..100, PS's Fuzziness percent (default 40) */
+        fuzziness?: number;
+      };
+      /** with colorRange: top-level invert (shared with region) flips the soft
+       *  selection — 255 − v per pixel */
+      // (invert itself is declared above, shared with region)
       /** document-space rect the mask keeps on its own. Presence UNLINKS the
        *  mask (linked masks follow the layer transform and need no rect). */
       maskPlacement?: { x: number; y: number; width: number; height: number } }
@@ -621,8 +637,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill, op.region, op.keyColor].filter((v) => v !== undefined).length;
-      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region');
+      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange');
       let file = op.file;
       if (op.source) {
         const staged = await importExternal(root, `${op.id}.mask`, op.source);
@@ -671,6 +687,41 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         for (let p = 0; p < px.length; p += 4) {
           const onKey = Math.abs(px[p] - kr) <= tol && Math.abs(px[p + 1] - kg) <= tol && Math.abs(px[p + 2] - kb) <= tol;
           const v = (onKey !== (op.invert ?? false)) ? 0 : 255; // keyed-out conceals
+          mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
+        }
+        cx.putImageData(mid, 0, 0);
+        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        file = rel;
+      }
+      if (op.colorRange) {
+        // PS Select > Color Range: the shared falloff (the editor's dialog
+        // runs the same function), baked from the layer's own pixels
+        if (layer.kind !== 'image' || !layer.imageFile)
+          throw new Error('setMask colorRange: needs an image layer with pixels to sample');
+        const cr = op.colorRange;
+        if (!!cr.color === !!cr.sampleAt)
+          throw new Error('setMask colorRange: give exactly one of color / sampleAt');
+        const fuzz = Math.max(0, Math.min(100, cr.fuzziness ?? 40));
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(resolve(root, layer.imageFile));
+        const cv = createCanvas(img.width, img.height);
+        const cx = cv.getContext('2d');
+        cx.drawImage(img, 0, 0);
+        const px = cx.getImageData(0, 0, img.width, img.height).data;
+        let sample = cr.color;
+        if (cr.sampleAt) {
+          const sx = Math.round(cr.sampleAt.x), sy = Math.round(cr.sampleAt.y);
+          if (sx < 0 || sy < 0 || sx >= img.width || sy >= img.height)
+            throw new Error(`setMask colorRange: sampleAt (${sx}, ${sy}) is outside the ${img.width}×${img.height} layer`);
+          const si = (sy * img.width + sx) * 4;
+          sample = [px[si], px[si + 1], px[si + 2]];
+        }
+        const mask = colorRangeMask(px, img.width, img.height, sample!, fuzz);
+        const rel = `images/${op.id}.mask.png`;
+        const mid = cx.createImageData(img.width, img.height);
+        for (let p = 0, q = 0; p < px.length; p += 4, q++) {
+          // soft reveal as-is; invert flips the soft selection (255 − v)
+          const v = (op.invert ?? false) ? 255 - mask[q] : mask[q];
           mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
         }
         cx.putImageData(mid, 0, 0);
@@ -791,7 +842,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       break;
     }
     case 'cleanMatte': {
-      // pixel-level matte cleanup, baked into the layer's PNG in place
+      // pixel-level matte cleanup, baked into the layer's PNG in place —
+      // the shared cleanMattePixels (the editor's 清理蒙版 runs the same)
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('cleanMatte: needs an image layer');
       const abs = resolve(root, layer.imageFile);
@@ -801,43 +853,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const ctx = cv.getContext('2d');
       ctx.drawImage(img, 0, 0);
       const id = ctx.getImageData(0, 0, img.width, img.height);
-      const d = id.data;
-      const W = img.width, H = img.height;
-      const minSat = op.minSaturation ?? 0.25;
-      const maxLum = op.maxLuminance ?? 0.45;
-      const radius = Math.max(1, op.radius ?? 3);
-      const satAt = (i: number): number => {
-        const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]);
-        return mx > 0 ? (mx - mn) / mx : 0;
-      };
-      const lumAt = (i: number): number =>
-        (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
-      let killed = 0, defringed = 0;
-      for (let i = 0; i < d.length; i += 4) {
-        if (d[i + 3] > 8 && d[i + 3] <= 200 && satAt(i) < minSat && lumAt(i) < maxLum) {
-          d[i + 3] = 0;
-          killed++;
-        }
-      }
-      for (let y = 0; y < H; y++) {
-        for (let x = 0; x < W; x++) {
-          const i = (y * W + x) * 4;
-          if (d[i + 3] > 8 && d[i + 3] <= 200) {
-            let found = -1;
-            search: for (let r = 1; r <= radius; r++) {
-              for (let dy = -r; dy <= r; dy++) {
-                for (let dx = -r; dx <= r; dx++) {
-                  const nx = x + dx, ny = y + dy;
-                  if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-                  const j = (ny * W + nx) * 4;
-                  if (d[j + 3] > 200) { found = j; break search; }
-                }
-              }
-            }
-            if (found >= 0) { d[i] = d[found]; d[i + 1] = d[found + 1]; d[i + 2] = d[found + 2]; defringed++; }
-          }
-        }
-      }
+      const { killed, defringed } = cleanMattePixels(id.data, img.width, img.height, op);
       ctx.putImageData(id, 0, 0);
       writeFileSync(abs, cv.encodeSync('png'));
       console.log(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);

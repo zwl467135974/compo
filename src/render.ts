@@ -68,7 +68,10 @@ const ASSET_CACHE_BUDGET = 512 * 1024 * 1024;
 async function loadAssetCached<T>(
   abs: string, deep: boolean, decode: (bytes: Uint8Array) => T | Promise<T>,
 ): Promise<T> {
-  const st = statSync(abs);
+  // bigint stat: ns-resolution stamps — an op that rewrites an asset twice
+  // in one tick at the same byte size (setMask replacing a mask PNG) must
+  // not collide into a stale cached plane
+  const st = statSync(abs, { bigint: true });
   const stamp = `${st.mtimeMs}:${st.size}`;
   const hit = assetCache.get(abs);
   if (hit && hit.stamp === stamp) {
@@ -80,7 +83,7 @@ async function loadAssetCached<T>(
   // deep planes are up to ×8 the file bytes (16-bit RGBA vs compressed);
   // the budget is approximate — FIFO keeps the ceiling soft
   const asset = await decode(new Uint8Array(bytes));
-  assetCache.set(abs, { stamp, budgetBytes: st.size * (deep ? 8 : 1), deep, asset });
+  assetCache.set(abs, { stamp, budgetBytes: Number(st.size) * (deep ? 8 : 1), deep, asset });
   let total = 0;
   for (const v of assetCache.values()) total += v.budgetBytes;
   while (total > ASSET_CACHE_BUDGET && assetCache.size > 1) {
@@ -129,7 +132,7 @@ export async function preloadAssetsDeep(project: LoadedProject): Promise<{ asset
     }
     // the 16-bit sniff needs the bytes — a stamp-matching cached entry skips
     // even that read by remembering which kind it decoded into
-    const st = statSync(abs);
+    const st = statSync(abs, { bigint: true });
     const stamp = `${st.mtimeMs}:${st.size}`;
     const cached = assetCache.get(abs);
     if (cached?.stamp === stamp) {

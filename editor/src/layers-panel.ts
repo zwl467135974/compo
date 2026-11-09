@@ -451,6 +451,12 @@ export class LayersPanel {
         if (layer.shape) editors.push({ label: '编辑形状', run: () => this.actions.openShapeEditor(layer.id) });
         if (layer.adjustment) editors.push({ label: '调整面板…', run: () => this.actions.openAdjustment(layer.id) });
         if (plainImage) editors.push({ label: '图层效果…', run: () => this.actions.openEffects() });
+        if (plainImage) editors.push({
+          label: '清理蒙版（修边）',
+          run: () => {
+            void import('./clean-matte.js').then((m) => m.applyCleanMatte(this.doc, layer.id));
+          },
+        });
         showContextMenu(e.clientX, e.clientY, [
           {
             label: layer.visible === false ? '显示图层' : '隐藏图层',

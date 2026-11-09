@@ -1,3 +1,5 @@
+import { colorRangeMask } from '../../src/paint/color-range.js';
+
 /**
  * Selections — a document-size 0..255 coverage mask with PS-style boolean
  * ops (Shift add / Alt subtract), rect & ellipse marquees, freehand lasso,
@@ -164,20 +166,7 @@ export class Selection {
   /** Color Range (PS Select ▸ Color Range): coverage from RGB distance to a
    *  sampled composite color. Fuzziness 0..100 maps to a soft distance band. */
   colorRange(rgba: Uint8ClampedArray, sample: [number, number, number], fuzziness: number, mode: number): void {
-    const W = this.width;
-    const H = this.height;
-    const [sr, sg, sb] = sample;
-    const band = Math.max(1, fuzziness * 2.55 * 1.5); // inner radius, RGB units
-    const next = new Uint8Array(W * H);
-    for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
-      const dr = rgba[i] - sr;
-      const dg = rgba[i + 1] - sg;
-      const db = rgba[i + 2] - sb;
-      const d = Math.sqrt((dr * dr + dg * dg + db * db) / 3);
-      if (d <= band) next[p] = 255;
-      else if (d < band * 2) next[p] = Math.round(255 * (1 - (d - band) / band));
-    }
-    this.combine(next, mode);
+    this.combine(colorRangeMask(rgba, this.width, this.height, sample, fuzziness), mode);
   }
 
   /** Edge-aware feather (guided matte, Select-and-Mask style): blur the
