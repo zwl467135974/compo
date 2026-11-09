@@ -134,5 +134,9 @@ await test('the baked composite matches PS\'s own composite at the flat fields',
   rmSync(dir, { recursive: true, force: true });
 });
 
+// belt: sweep the repo-root project dirs this test builds (a failed run
+// mid-test used to leave one behind and ride the next commit)
+for (const d of ['tmp-warp-import', 'tmp-warp-import2']) rmSync(join(ROOT, d), { recursive: true, force: true });
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
