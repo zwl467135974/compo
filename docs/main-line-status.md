@@ -183,14 +183,23 @@ the standing picture:
   reverse violation left), frequency separation, luminosity-mask
   ergonomics, Calculations/Apply-Image, brush dynamics, wave, puppet
   warp.
-- **Three strategic lines await owner analysis** (delivered in this
-  round's reply, decisions land here when made): ① the creation phase —
-  the Firefly-class generation gap and its bundled-offline vs service
-  decision (the "runs for everyone" floor applies); ② the desktop
-  adoption gate — agent-driven real-task GUI pass first, then real-artist
-  pilots, "did they put PS down?" as the only acceptance; ③ skill-level
-  closing — encoding top-retoucher acceptance criteria as probe metrics +
-  vision gates (naturally folds into Track A's acceptance instruments).
+- **The three strategic lines — ① DECIDED, ② and ③ analyzed and
+  awaiting the owner's go:**
+  ① **Creation: DECIDED 2026-11-09 — the generative line is RETIRED.**
+  The gacha workflow is not the route and the frontier keeps improving
+  exactly that path (GPT image 2.6 already emits GIFs directly; a
+  falling cost would make an embedded generator meaningless). The final
+  route is **code-drawn images and animation** — deterministic,
+  replayable, probe-verifiable authoring through the op surface, the
+  brush family and the animation timeline; the frontier cost curve
+  stays on watch, no generation work is planned.
+  ② The desktop adoption gate — agent-driven real-task GUI pass first,
+  then real-artist pilots, "did they put PS down?" as the only
+  acceptance; the friction list drives the tactile-breadth work
+  (brush dynamics et al). Ready to start on demand.
+  ③ Skill-level closing — encoding top-retoucher acceptance criteria as
+  probe metrics + vision gates; folds into Track A's acceptance
+  instruments as directions run.
 
 
 ## 2026-11-07 interim — the 32-bit probe attempt: two generators deep, the reads disagree, PAUSED

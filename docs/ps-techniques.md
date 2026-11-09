@@ -107,7 +107,7 @@ primitives:
 | Drawing & creation | 🟡 | brush dynamics, patterns, warp text; **agent surface missing entirely (violations above)** |
 | Filters | 🟡 | field/iris/tilt-shift (progressive-blur approximates), wave/twirl |
 | Automation | ✅ **exceeds** | — (ops/batch/MCP beat actions/JSX for agents) |
-| AI / generation | ❌ | Firefly-class fill/expand — the big one, deliberately scheduled for the creation phase |
+| AI / generation | ❌ by decision | Firefly-class fill/expand — **RETIRED 2026-11-09 (owner)**: the gacha workflow is not the route and the frontier keeps eating it from the outside (GPT image 2.6 already emits GIFs directly — a falling cost would make an embedded generator meaningless); compo's creation route is **code-drawn** (Goal 2 #3) |
 
 **Gaps found in production (battle-frame campaign)** — all of these were
 hand-rolled in scratch scripts; none exist as ops, which means every future
@@ -169,9 +169,19 @@ job re-derives them:
 2. **One-click the classic disciplines** — D&B, frequency separation,
    luminosity masks, blend-if as ops (recipes already compose; ergonomics is
    what makes them PS-class). Ops and GUI buttons ship together.
-3. **Creation phase with generation** — the Firefly-class gap; decide
-   bundled-offline vs. service model per the "runs for everyone" floor.
-   Driver: the battle-frame corpus (12 schools × 270 attack frames).
+3. **The creation route is code-drawn — DECIDED 2026-11-09 (owner)**.
+   The generative line is retired as a compo capability: the gacha
+   workflow (roll until acceptable) is not the route, and the frontier
+   keeps improving exactly that path from the outside — GPT image 2.6
+   already emits GIFs directly, so a falling cost would strip an
+   embedded generator of any practical meaning. Compo's final route for
+   creation is **agents drawing pictures and animation with code**:
+   deterministic, replayable, probe-verifiable. The machinery is
+   already compo's own — the op surface, the brush family, the
+   animation timeline, the corpus directions as the proving ground.
+   The frontier-model cost curve stays on watch; no generation work is
+   planned. Driver: the battle-frame corpus (12 schools × 270 attack
+   frames) — now served by code-drawing, not generation.
 4. **Desktop adoption gate — artist validation.** The desktop side is not
    excluded and not an afterthought; it is the LAST major gate and it must be
    passed with evidence: first an agent-driven real-task pass in the GUI

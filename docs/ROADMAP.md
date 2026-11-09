@@ -1180,9 +1180,17 @@ order from here:
 5. **Artist pilot gate stays last** ("did they put PS down?" — unchanged).
 
 Explicitly not racing: menu-count breadth against an AI codegen machine,
-and Firefly-class generation (capital-intensive, model-dependent; the
-battle-frame evidence says from-scratch drawing isn't the agent's win
-condition — assist it via part libraries and structural ops instead).
+and Firefly-class generation — **decided 2026-11-09 (owner): the
+generative line is retired, not just deferred.** The gacha workflow is
+not the route, and the frontier keeps improving exactly that path from
+the outside (GPT image 2.6 already emits GIFs directly; a falling cost
+would make an embedded generator meaningless). The final creation route
+is **code-drawn images and animation** — agents authoring deterministic,
+replayable, probe-verifiable art through the op surface, the brush
+family and the animation timeline, proven on the corpus directions
+(the battle-frame evidence already said from-scratch drawing isn't the
+agent's win condition; part libraries and structural ops are how it
+draws).
 
 ## What the source project teaches
 
