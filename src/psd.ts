@@ -320,6 +320,12 @@ for (const mode of [4, 7, 9] as const) {
  * ~16-level grid and the composite applies this non-linear mapping). Without
  * the remap, every AA edge pixel lands 23-40/255 off (51 corpus files).
  */
+/** the smart-object originals worth staging verbatim (loader IMAGE_EXTS
+ *  raster formats) — the dataUrl carries the file's own mime */
+const SMART_ORIGINAL_MIME: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+};
+
 const TEXT_COVERAGE: Array<[number, number]> = [
   [0, 0], [16, 0.039], [32, 0.082], [48, 0.125], [64, 0.169], [80, 0.216],
   [96, 0.263], [112, 0.310], [128, 0.361], [144, 0.414], [160, 0.473],
@@ -1304,16 +1310,18 @@ export async function convertPsd(
       layerAssets.push({ id, dataUrl: raster.dataUrl, maskDataUrl: raster.maskDataUrl });
       // smart-object originals: the embedded source rides the layer's
       // placedLayer id back to psd.linkedFiles — a raster original (png/jpg/
-      // webp) stages verbatim as `images/<id>.original.<ext>` and the layer
-      // records it (additive field `smartSource`); non-raster originals
-      // (embedded PSD/AI) note and skip
+      // webp) stages verbatim as `images/<id>.original.<ext>` with its own
+      // mime (a mismatched dataUrl label would fail the decode downstream)
+      // and the layer records it (additive field `smartSource`); non-raster
+      // originals (embedded PSD/AI) note and skip
       const placed = (child as { placedLayer?: { id?: string } }).placedLayer;
       if (placed?.id) {
         const linked = (psd as { linkedFiles?: Array<{ id?: string; name?: string; type?: string; data?: Uint8Array }> }).linkedFiles?.find((f) => f.id === placed.id);
         const ext = ((linked?.name?.match(/\.([a-z0-9]+)$/i)?.[1]) ?? linked?.type ?? '').toLowerCase();
-        if (linked?.data?.length && ext === 'png') {
-          layerAssets.push({ id: `${id}.original`, dataUrl: `data:image/png;base64,${Buffer.from(linked.data).toString('base64')}` });
-          layer.smartSource = `images/${id}.original.png`;
+        const mime = SMART_ORIGINAL_MIME[ext];
+        if (linked?.data?.length && mime) {
+          layerAssets.push({ id: `${id}.original`, dataUrl: `data:${mime};base64,${Buffer.from(linked.data).toString('base64')}` });
+          layer.smartSource = `images/${id}.original.${ext}`;
           report.notes.push(`智能对象 "${child.name}" 的内嵌原件已保存（${linked.name ?? linked.id}）`);
         } else if (linked) {
           report.notes.push(`智能对象 "${child.name}" 的原件不是受支持的位图（${linked.type ?? '未知'}），未保存`);

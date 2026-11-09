@@ -31,6 +31,54 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
 }
 const approx = (a: number, b: number, tol = 3) => Math.abs(a - b) <= tol;
 
+await test('psd: a JPEG-embedded smart original stages byte-exact with its own mime', async () => {
+  // the real-PS instrument for this leg (materials smart-probe-jpg.psd) came
+  // back flattened — the place-route identity loss this PS build is known
+  // for — so the acceptance rides an owned lnk2+SoLd round-trip until the
+  // convert-route instrument re-lands. writePsd emits lnk2/liFD + SoLd for
+  // a layer with placedLayer + a linkedFiles entry.
+  const src = createCanvas(64, 48);
+  const sctx = src.getContext('2d');
+  const sid = sctx.createImageData(64, 48);
+  for (let i = 0; i < sid.data.length; i += 4) {
+    sid.data[i] = 200; sid.data[i + 1] = 40; sid.data[i + 2] = 30; sid.data[i + 3] = 255;
+  }
+  sctx.putImageData(sid as never, 0, 0);
+  const jpeg = await src.encode('jpeg', 90);
+  const placedBytes = writePsd({
+    width: 64, height: 48,
+    children: [
+      { name: 'placed', canvas: src, topLeft: { x: 0, y: 0 },
+        placedLayer: { id: '20953ddb-9391-11ec-b4f1-c15674f50bc4', type: 'raster',
+          transform: [16, 0, 0, 16, 0, 0, 0, 0], width: 64, height: 48,
+          boundTop: 0, boundLeft: 0, boundRight: 64, boundBottom: 48 } },
+    ],
+    linkedFiles: [{ id: '20953ddb-9391-11ec-b4f1-c15674f50bc4', name: 'original.jpg', type: 'jpeg', data: new Uint8Array(jpeg) }],
+  } as never);
+  assert(Buffer.from(placedBytes).includes('lnk2'), 'the written fixture carries lnk2');
+  const parsed = parsePsd(placedBytes);
+  const embedded = (parsed.linkedFiles ?? [])[0];
+  assert(embedded?.data?.length, `the written linked original parses back (${(parsed.linkedFiles ?? []).length})`);
+  const { manifest, layerAssets } = await convertPsd(parsed, 'jpg-linked.psd', (layer) => {
+    const cv = layer.canvas as HTMLCanvasElement;
+    return {
+      dataUrl: cv.toDataURL('image/png'),
+      width: cv.width,
+      height: cv.height,
+      maskDataUrl: undefined,
+    };
+  });
+  const so = manifest.layers.find((l) => l.smartSource !== undefined);
+  assert(so, `a layer carries smartSource`);
+  assert(so.smartSource === 'images/l1.original.jpg' || so.smartSource!.endsWith('.original.jpg'),
+    `smartSource keeps the JPEG ext (${so.smartSource})`);
+  const asset = layerAssets.find((a) => a.id.endsWith('.original'));
+  assert(asset?.dataUrl, 'the original staged as a dataUrl asset');
+  assert(asset.dataUrl.startsWith('data:image/jpeg;base64,'), 'the dataUrl labels the JPEG mime');
+  const decoded = Buffer.from(asset.dataUrl.split(',')[1], 'base64');
+  assert(decoded.equals(Buffer.from(embedded.data!)), 'the staged bytes equal the embedded original');
+});
+
 await test('psd: smart-object import stages the embedded original + smartSource', async () => {
   const { initializeCanvas } = await import('ag-psd');
   initializeCanvas((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);

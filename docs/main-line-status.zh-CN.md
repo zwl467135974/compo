@@ -317,3 +317,28 @@ warp 网格 ObAr）** + bounds + `lnk2/liFD`——Cylinder/自定义 warp 网格
 专色通道 ✅、富智能对象（非 PNG 原图 + 自定义 warp 网格）✅。唯一
 未关的行是 web 来源的 `.cin`（老 Cineon V2）——与 PS 无关。读取器
 实现对两台机器均已解锁（对着入库的验收仪）。
+
+## 2026-11-09 (2)——货架复审：一句过期判词、一个真实缺口，当小时闭合
+
+老板问 PS 依赖货架是否还有项（PS 机器汇报已做完）。对着仓库而非会话
+记忆复审：台账是对的——2026-11-07 (11) 已宣布货架全空（专色 + 圆柱
+warp 仪器落地，B1/B2 又把两个读取器压在仪器上），B4 轮收尾语"PS 依赖
+项等 PS 机器"是过期的会话记忆，正是本台账要防的失误模式。照实记录。
+
+但复审也翻出一个"货架全空"判词盖住的真线头：**`smart-probe-jpg.psd`
+根本没有智能对象**——字节扫描无 `lnk2`/`liFD`/`soLD`，ag-psd 读出两层
+普通像素层，所谓"JPEG 内嵌原件"只是元数据块里的孤儿字节。该文件走
+置入路线（早于转换路线的发现），吃到了已记录的 PS 构建身份丢失；其
+仪器描述过期。所以"非 PNG 内嵌原件"这条腿既没有有效仪器，读取器也
+真的只 stage PNG 原件（jpg/webp 分支只是注释，从未是代码）。
+
+当小时处理：staging 改按文件自身 mime 键控（SMART_ORIGINAL_MIME——
+png/jpg/jpeg/webp，`images/<id>.original.<ext>` 保留扩展名，mime 标错
+的 dataUrl 会在下游解码失败），验收改骑 test/psd-import.test.ts 里的
+合成 lnk2+SoLd JPEG 往返（writePsd 产块；staged 字节与链接原件逐字节
+相等；9/9）。真仪器重开为一个 PS 机器点击（置入 JPEG → 转换为智能
+对象，走转换路线）——materials/smart-objects-rich/README（双语合一）
+已注明，不阻塞任何已发运能力。货架其余各行全部站得住：专色 ✅
+（仪器 + B1 读取器 + parity 用例）、圆柱 ✅（仪器 + B2 读取器 + parity
+用例）、.asl/.atn/32-bit 三小件 ✅、图案非阻塞，`.cin` 行依旧 web 来源、
+无 PS 参与。

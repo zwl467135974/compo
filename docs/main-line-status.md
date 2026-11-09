@@ -400,3 +400,37 @@ trio ✅ (option B), spot channels ✅, rich smart objects (non-PNG
 originals + custom warp mesh) ✅. The only open row is the web-sourced
 `.cin` (old Cineon V2) — no PS involvement. The reader implementations
 are unblocked on either machine against the committed instruments.
+
+## 2026-11-09 (2) — the shelf re-audit: one stale verdict, one real gap, closed the same hour
+
+The owner asked whether any PS-dependent shelf items remain (the PS
+machine had reported them done). The re-audit against the repo, not
+session memory: the ledger was RIGHT — 2026-11-07 (11) already declared
+the shelf empty (spot channels + the cylinder warp instruments landed,
+and B1/B2 landed both readers on top of them), and the B4 round's closing
+line "PS-dependent items await the PS machine" was stale session chat,
+exactly the failure mode this ledger exists to prevent. Recorded as such.
+
+But the audit also surfaced a REAL loose end the "shelf empty" verdict
+papered over: **`smart-probe-jpg.psd` carries no smart object at all** —
+byte-scan finds no `lnk2`/`liFD`/`soLD`, ag-psd reads two plain pixel
+layers, and its "embedded JPEG original" is orphaned bytes in a metadata
+block. The file went through the 置入 route BEFORE the convert-route
+discovery and suffered the recorded PS-build identity loss; its
+instrument description was stale. So the "non-PNG embedded original" leg
+had no valid instrument AND the reader genuinely only staged PNG
+originals (the jpg/webp branch existed as a comment, never as code).
+
+Handled the same hour: staging now keys off the file's own mime
+(SMART_ORIGINAL_MIME — png/jpg/jpeg/webp, `images/<id>.original.<ext>`
+keeps the ext, a mismatched dataUrl label would have failed the decode
+downstream), and the acceptance rides an owned synthetic lnk2+SoLd JPEG
+round-trip in test/psd-import.test.ts (writePsd emits the blocks; the
+staged bytes equal the linked original byte-exact; 9/9). The REAL
+instrument reopens as one PS-machine click (place a JPEG → 转换为智能
+对象, the convert route) — noted in materials/smart-objects-rich/README
+(+zh-merged), not blocking any shipped capability. The shelf's other rows
+all stand: spot ✅ (instrument + B1 reader + parity case), cylinder ✅
+(instrument + B2 reader + parity case), .asl/.atn/32-bit trio ✅,
+patterns non-blocking, and the `.cin` row remains web-sourced with no PS
+involvement.

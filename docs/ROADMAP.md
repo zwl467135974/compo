@@ -4414,3 +4414,20 @@ the document to version 3 exactly while deep pixels require ≥5, so a
 masked group can only ever coexist with 8-bit layers (the 8-bit refusal
 test covers that arm). The scratch/streaming-IO tail of B4 stays backlist
 — no workload has asked for it yet.
+
+## 2026-11-09 — shelf re-audit: the JPEG-embedded original gap
+
+Answering "are the PS-dependent shelf items done?" against the repo (not
+session memory): the ledger's 2026-11-07 verdict stands — the shelf was
+empty, and B1/B2 landed both readers. But the audit caught one defect the
+verdict rested on: `smart-probe-jpg.psd` (the non-PNG embedded-original
+instrument) went through PS's place route before the convert-route
+discovery and carries NO smart object — the same PS-build identity loss
+recorded for the cylinder instrument. So that leg had no valid instrument
+and a real engine gap: the smart-original stager only accepted PNG
+(jpg/webp were a comment, not code). Fixed: staging keys off the file's
+own mime (png/jpg/jpeg/webp, ext kept in `images/<id>.original.<ext>`),
+and the acceptance is an owned synthetic lnk2+SoLd JPEG round-trip
+(test/psd-import.test.ts 9/9, staged bytes byte-exact). The real
+instrument reopens as one PS-machine click (place a JPEG → 转换为智能
+对象) — recorded in the instrument's README, not blocking anything.

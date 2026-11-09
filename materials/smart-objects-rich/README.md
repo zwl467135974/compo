@@ -36,3 +36,28 @@ held) whose placed-layer descriptor carries:
 
 This file is the acceptance instrument for the **Cylinder/custom-warp
 mesh reader** (the shelved smart-object capability).
+
+## 2026-11-09 correction — smart-probe-jpg.psd is FLATTENED
+
+A re-audit of the shelf found this file carries **no smart object at
+all**: byte-scan shows no `lnk2`/`liFD`/`soLD` anywhere, and ag-psd reads
+two plain pixel layers (背景 + warp-source, no placedLayer). The JPEG
+bytes at offset 19542 ride inside a metadata block with no linked layer —
+the same **置入嵌入对象 identity loss** this PS 23.0 build is recorded for
+in the cylinder entry above: the file was made through the place route
+(before the convert-route discovery) and flattened on save. Its 2026-11-07
+description above ("a placed smart object whose embedded original is JPEG
+bytes") is stale — it described the intended content, not what survived
+the save.
+
+Consequences handled the same day:
+- the "non-PNG embedded original" leg had **no valid instrument**, and the
+  reader only staged PNG originals (the jpg/webp branch was a comment that
+  the code never implemented) — the engine gap is closed (staging by the
+  file's own mime, test/psd-import.test.ts's synthetic lnk2+SoLd JPEG
+  round-trip: byte-exact, correct mime, ext kept);
+- **the real-instrument leg reopens**: one forensic click on the PS
+  machine — place a JPEG, then 转换为智能对象 (the convert route, NOT the
+  place route) — saves a file with a live JPEG-linked smart object. Not
+  blocking any shipped capability; the synthetic round-trip carries the
+  acceptance until that file exists.
