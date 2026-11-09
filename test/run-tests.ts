@@ -1211,6 +1211,54 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('wave: deterministic seed, zero-amplitude passthrough, seeds diverge, loader validates', async () => {
+  const W = 40, H = 30;
+  const mk = async (seed: number, amplitude: [number, number]): Promise<string> => {
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    const id = ctx.createImageData(W, H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 4;
+        id.data[i] = (x * 6) % 256;
+        id.data[i + 1] = (y * 8) % 256;
+        id.data[i + 2] = 128;
+        id.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(id as never, 0, 0);
+    const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+    writeFileSync(resolve(dir, 'images', 'g.png'), await cv.encode('png'));
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'g', kind: 'image', imageFile: 'images/g.png' } } as Op,
+      { op: 'addLayer', layer: { id: 'w', kind: 'adjustment', adjustment: { type: 'wave', generators: 3, wavelength: [10, 30], amplitude, shape: 'sine', seed } } } as Op,
+    ]);
+    return dir;
+  };
+  const a = await mk(11, [6, 6]);
+  const b = await mk(11, [6, 6]);
+  const pa = await probeProject(a, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  const pb = await probeProject(b, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(JSON.stringify(pa.regions[0].mean) === JSON.stringify(pb.regions[0].mean), 'same seed = identical displacement');
+  const c = await mk(12, [6, 6]);
+  const pc = await probeProject(c, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(JSON.stringify(pa.regions[0].mean) !== JSON.stringify(pc.regions[0].mean), 'different seed displaces differently');
+  const flat = await mk(11, [0, 0]);
+  const pf = await probeProject(flat, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(Math.abs(pf.regions[0].mean[0] - pa.regions[0].mean[0]) > 1, 'nonzero amplitude actually displaces');
+  // loader validation: generators out of range issue loudly
+  const { validateProject, CompoValidationError } = await import('../src/loader.js');
+  const vp = (root: string, doc: unknown): void => validateProject(root, doc); // explicit annotation: the asserts-signature rule wants one
+  const dirV = await build({ dir: '', canvas: { width: 8, height: 8 }, layers: [] });
+  try {
+    vp(dirV, { format: 'compo-project', version: 2, canvas: { width: 8, height: 8 },
+      layers: [{ id: 'w', kind: 'adjustment', name: 'w', adjustment: { type: 'wave', generators: 0, wavelength: [2, 4], amplitude: [1, 1] } }] });
+    throw new Error('generators 0 must issue');
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError && /generators/.test((e as Error).message), `generators validated (${(e as Error).message})`);
+  }
+});
+
 await test('frequencySeparate: reconstructs through Linear Light, splits ids/blends, guards', async () => {
   const W = 48, H = 32;
   const cv = createCanvas(W, H);

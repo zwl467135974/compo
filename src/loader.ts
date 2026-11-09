@@ -369,6 +369,36 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
       });
       break;
     }
+        case 'wave': {
+      const a = adj as { generators?: unknown; wavelength?: unknown; amplitude?: unknown; shape?: unknown; undefinedAreas?: unknown; seed?: unknown };
+      if (a.generators !== undefined && (!Number.isInteger(a.generators) || (a.generators as number) < 1 || (a.generators as number) > 64))
+        issues.push(`${label}: wave.generators must be an integer in [1, 64]`);
+      for (const [key, lo, hi] of [['wavelength', 1, 999], ['amplitude', 0, 999]] as const) {
+        const pair = a[key];
+        if (!Array.isArray(pair) || pair.length !== 2 || !pair.every((v) => isFiniteNumber(v) && (v as number) >= lo && (v as number) <= hi))
+          issues.push(`${label}: wave.${key} must be [min, max] numbers in [${lo}, ${hi}] (min <= max not required — max(min−max, 0) clamps the ramp)`);
+      }
+      if (a.shape !== undefined && a.shape !== 'sine' && a.shape !== 'triangle' && a.shape !== 'square')
+        issues.push(`${label}: wave.shape must be sine | triangle | square`);
+      if (a.undefinedAreas !== undefined && a.undefinedAreas !== 'clamp' && a.undefinedAreas !== 'wrap' && a.undefinedAreas !== 'transparent')
+        issues.push(`${label}: wave.undefinedAreas must be clamp | wrap | transparent`);
+      if (a.seed !== undefined && (!Number.isInteger(a.seed) || (a.seed as number) < 0))
+        issues.push(`${label}: wave.seed must be a non-negative integer`);
+      break;
+    }
+case 'field-blur': {
+      const pins = a.pins;
+      if (!Array.isArray(pins) || pins.length === 0 || pins.length > 32) {
+        issues.push(`${label}: field-blur.pins must hold 1..32 pins`);
+        break;
+      }
+      pins.forEach((pin: unknown, i: number) => {
+        const p = pin as Record<string, unknown>;
+        if (!isFiniteNumber(p.x) || !isFiniteNumber(p.y)) issues.push(`${label}: field-blur.pins[${i}] needs numeric x/y`);
+        if (!isFiniteNumber(p.blur) || (p.blur as number) < 0 || (p.blur as number) > 250) issues.push(`${label}: field-blur.pins[${i}].blur must be in [0, 250]`);
+      });
+      break;
+    }
     case 'tilt-shift': {
       if (!isFiniteNumber(a.blur) || (a.blur as number) < 0 || (a.blur as number) > 250) issues.push(`${label}: tilt-shift.blur must be in [0, 250]`);
       if (a.angle !== undefined && (!isFiniteNumber(a.angle) || (a.angle as number) < -180 || (a.angle as number) > 180)) issues.push(`${label}: tilt-shift.angle must be in [-180, 180]`);

@@ -121,6 +121,7 @@ luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
 | `progressive-blur` | `from`、`to`、`startX?`、`startY?`、`endX?`、`endY?`、`radial?`、`inverted?` | 渐变线起点/终点的模糊像素 0..250；线默认从画布 35% 高度到画底，编辑器里在画布上直接拖动；`radial` 从起点向外圈渐变到过终点的圆 |
 | `field-blur` | `pins: [{x, y, blur}]` | 1..32 个锚点，blur 0..250 px；半径图 = 各锚点的反距离平方加权——单锚点即整图均匀模糊，如 PS 的模糊画廊 |
+| `wave` | `generators?`, `wavelength: [min,max]`, `amplitude: [min,max]`, `shape?`, `undefinedAreas?`, `seed?` | generators 1..64（默认 4）；波长 px ≥ 1；振幅 px 0..999；shape sine\|triangle\|square（默认 sine）；undefinedAreas clamp\|wrap\|transparent（默认 clamp）；seed ≥ 0（默认 7）。PS 波浪：N 个带种子的生成器把 x 沿 y 位移、y 沿 x 位移后取平均——整数哈希跨引擎一致，同一种子处处同位移 |
 | `tilt-shift` | `blur`, `angle?`, `center?`, `band?`, `falloff?` | 跨梯度方向的一条全清晰带（angle 0 = 水平带，上下模糊；±180°）；blur 0..250 px 从带缘向外到过渡距离线性爬升；center/band/falloff 为轴向跨度的 0..1，默认 0.5/0.2/0.3 |
 | `radial-blur` | `amount`, `mode` (`spin`/`zoom`), `centerX?`, `centerY?` | 经典径向模糊——16 个最近邻采样取平均（粗采样就是它的味道）；spin = 弧度角 0..360（圆心保持不动）；zoom = 径向扩散百分比 0..200；中心默认画布中心 |
 | `halftone` | `size`, `shape` (`circle`/`dot`/`line`), `contrast?`, `color?`, `background?` | 半调图案生成器：单元网格（`size` 1..128 px），每个标记按其单元平均亮度定大小（contrast −100..100 绕中点重塑）；`color` 落在 `background` 上（默认黑/白）；alpha 不动 |

@@ -912,6 +912,9 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
         // directly — full float precision, no 8-bit probe round-trip (the
         // probe trick only reconstructs pointwise kernels)
         pblur::progressive_blur_plane(&mut adjusted, w, h, adj);
+    } else if ty == "wave" {
+        // displacement at float — a remap, naturally float
+        pblur::wave_plane(&mut adjusted, w, h, adj);
     } else if ty == "vignette" || ty == "lens-vignette" || ty == "defringe" || ty == "dither" || ty == "scanlines" || ty == "tonal-contrast" || ty == "bloom" || ty == "denoise" || ty == "halftone" || ty == "grain" || ty == "add-noise" || ty == "lens-correction" || ty == "chromatic-aberration" || ty == "rgb-split" {
         // the pointwise remainder at float (see pointwise_float's contract)
         pointwise_float(&mut adjusted, w, h, adj);

@@ -47,6 +47,7 @@ fix before feature work rides on it.
 | field-blur | 610 | spatial |
 | tilt-shift | 591 | spatial |
 | radial-blur | 1693 | spatial |
+| wave | 1684 | spatial |
 | halftone | 64 | spatial |
 | add-noise | 35 | spatial |
 | grain | 39 | spatial |
@@ -65,6 +66,13 @@ fix before feature work rides on it.
 | lens-vignette | 910 | spatial |
 | contentAwareScale (−60 seams) | 85761 | op |
 | patchFill (180×120 hole) | 631 | op |
+
+## 2026-11-09 — wave joins the table
+
+`wave` measured 1684 ms / 4 MP (median of 5, the same fixture) — that is
+its budget. The kernel rides the seeded-generator displacement (photocraft
+formula set, MIT): the cost is N shape evaluations + a nearest remap per
+pixel, so it scales linearly with generators.
 
 ## Re-baseline 2026-11-06 (2) — the colour-kernel scalarization
 

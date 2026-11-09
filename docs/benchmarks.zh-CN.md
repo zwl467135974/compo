@@ -43,6 +43,7 @@
 | field-blur | 610 | 空间 |
 | tilt-shift | 591 | 空间 |
 | radial-blur | 1693 | 空间 |
+| wave | 1684 | 空间 |
 | halftone | 64 | 空间 |
 | add-noise | 35 | 空间 |
 | grain | 39 | 空间 |

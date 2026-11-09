@@ -324,6 +324,18 @@ export type Adjustment =
       inverted?: boolean; // From and To the other way round
     }
   | { type: 'field-blur'; pins: Array<{ x: number; y: number; blur: number }> } // blur-gallery Field Blur: inverse-distance-squared weighting over the pins (one pin = uniform), 0..250 px each
+  | { type: 'wave';
+      /** PS Wave (distort): N seeded generators; each destination pixel's x
+       *  displaces by the wave driven along y, its y along x, averaged. The
+       *  integer hash is identical across engines, so a seed displaces the
+       *  same everywhere */
+      generators?: number; // 1..64 (default 4)
+      wavelength: [number, number]; // min..max px, both >= 1
+      amplitude: [number, number]; // min..max px, 0..999
+      shape?: 'sine' | 'triangle' | 'square'; // default sine
+      undefinedAreas?: 'clamp' | 'wrap' | 'transparent'; // default clamp
+      seed?: number; // default 7
+    }
   | { type: 'tilt-shift'; blur: number; angle?: number; center?: number; band?: number; falloff?: number } // a fully sharp band across the rotated axis; blur ramps linearly from the band's edges out to the falloff distance (0..250 px; angle 0 = horizontal band; center/band/falloff 0..1, defaults 0.5/0.2/0.3)
   | { type: 'radial-blur'; amount: number; mode: 'spin' | 'zoom'; centerX?: number; centerY?: number } // the classic Radial Blur — 16 samples averaged (the coarse sampling is the look); spin = arc in degrees 0..360, zoom = radial spread in percent 0..200; center defaults to the canvas's
   | { type: 'halftone'; size: number; shape: 'circle' | 'dot' | 'line'; contrast?: number; color?: [number, number, number]; background?: [number, number, number] } // the Halftone Pattern generator: cell grid, each mark sized by its cell's mean luminance (contrast reshapes around mid, -100..100); color on background, defaults black/white

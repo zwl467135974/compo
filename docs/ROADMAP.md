@@ -4484,3 +4484,20 @@ the parity discipline cannot see. Fixed in compose.ts, deepcompose.ts,
 blend.rs, deep.rs; the gates re-ran clean (deep 26/26, kernel PASS, ops
 PASS). format.md (+zh) documents the op; run-tests gained the
 reconstruction/split/guards behavioural row (154 ok).
+
+## 2026-11-09 — D10: the Wave filter
+
+The `wave` adjustment (PS Wave): N seeded generators (1..64), each with a
+wavelength/amplitude drawn from [min,max] by a deterministic integer hash
+and two random phases; every pixel's x displaces by the wave driven along
+y and its y along x, averaged; sine/triangle/square shapes; undefined
+areas clamp/wrap/transparent. The integer hash is identical in both
+engines (u32 avalanche, Math.imul ↔ wrapping_mul), so a seed displaces
+identically everywhere — the formula set mirrors photocraft's
+algo::distort (MIT, read as the spec). The displacement runs float-direct
+on the premultiplied plane in BOTH the 8-bit walk (the plane path) and the
+deep walk; the Rust mirror rides pblur.rs + the two dispatch arms. The
+deep parity gate gained a wave fixture (28/28: render 0-diff + probe --deep
+exact); run-tests gained determinism/passthrough/divergence/validation
+(155 ok); bench recorded wave at 1684 ms / 4 MP — that is its budget.
+format.md (+zh) documents the fields.

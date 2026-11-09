@@ -1214,6 +1214,7 @@ fn apply_kernel(
             | "progressive-blur"
             | "rgb-split"
             | "field-blur"
+            | "wave"
             | "tilt-shift"
             | "radial-blur"
             | "lens-effects"
@@ -1236,6 +1237,11 @@ fn apply_kernel(
             "field-blur" => {
                 let mut plane = to_premul_plane(&adjusted);
                 crate::pblur::field_blur_plane(&mut plane, w, h, adj);
+                from_premul_plane(&mut adjusted, &plane);
+            }
+            "wave" => {
+                let mut plane = to_premul_plane(&adjusted);
+                crate::pblur::wave_plane(&mut plane, w, h, adj);
                 from_premul_plane(&mut adjusted, &plane);
             }
             "tilt-shift" => {

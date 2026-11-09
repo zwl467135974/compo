@@ -11,6 +11,7 @@
 import type { Adjustment } from './types.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, fieldBlurPlane, tiltShiftPlane, radialBlurPlane } from './pblur.js';
+import { wavePlane } from './paint/wave.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats, crtLookupTo, CRT_OUT } from './crt.js';
 import { crtShadowsApply8 } from './crt-shadows.js';
 import { applyLensEffect } from './lens-effects.js';
@@ -1025,7 +1026,7 @@ function applyKernel(
   if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'lens-correction'
     || adj.type === 'chromatic-aberration' || adj.type === 'progressive-blur' || adj.type === 'rgb-split'
     || adj.type === 'field-blur' || adj.type === 'tilt-shift' || adj.type === 'radial-blur'
-    || adj.type === 'lens-effects') {
+    || adj.type === 'wave' || adj.type === 'lens-effects') {
     const n = data.length;
     const adjusted = new Uint8ClampedArray(data);
     // the radius-field blurs run on the shared premultiplied float core —
@@ -1070,6 +1071,10 @@ function applyKernel(
       if (adj.type === 'field-blur') fieldBlurPlane(plane, W, H, adj.pins);
       else if (adj.type === 'tilt-shift') tiltShiftPlane(plane, W, H, adj);
       else progressiveBlurPlane(plane, W, H, adj);
+      fromPlane(plane);
+    } else if (adj.type === 'wave') {
+      const plane = toPlane();
+      wavePlane(plane, W, H, adj);
       fromPlane(plane);
     } else if (adj.type === 'radial-blur') {
       const plane = toPlane();

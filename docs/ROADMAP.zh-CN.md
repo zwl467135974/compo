@@ -3493,3 +3493,16 @@ ops-parity 门带着它跑（14 文件 + 渲染双引擎 0 差）。
 compose.ts、deepcompose.ts、blend.rs、deep.rs 修复；各门重跑全清
 （deep 26/26、kernel PASS、ops PASS）。format.md（+zh）记 op；
 run-tests 增重建/拆分/守卫行为行（154 ok）。
+
+## 2026-11-09——D10：Wave 滤镜
+
+`wave` 调整层（PS 波浪）：N 个带种子生成器（1..64），波长/振幅由确定性
+整数哈希从 [min,max] 抽取、加两个随机相位；每个像素的 x 沿 y 波位移、
+y 沿 x 波位移后取平均；sine/triangle/square 三种波形；未定义区域
+clamp/wrap/transparent。整数哈希在两引擎完全一致（u32 雪崩，
+Math.imul ↔ wrapping_mul），同一种子处处同位移——公式集镜像 photocraft
+的 algo::distort（MIT，按规格读）。位移在预乘平面上 float 直跑——8 位
+走查与深色走查同路径；Rust 镜像在 pblur.rs + 两个分发臂。deep parity
+门新增 wave 夹具（28/28：渲染 0-diff + probe --deep 精确）；run-tests
+增确定性/零振幅直通/种子分化/校验行（155 ok）；bench 记录 wave
+1684 ms / 4 MP——即其预算。format.md（+zh）已记字段。

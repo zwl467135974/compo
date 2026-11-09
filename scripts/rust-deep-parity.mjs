@@ -150,6 +150,17 @@ try {
   const probeF = probeDeepEqual(F, ['--at', '4,4', '--at', '20,8', '--region', '0,0,32,16']);
   check('float-points: probe --deep exact', probeF === 'ok', probeF);
 
+  /* W — wave: the displacement remap runs float on the premultiplied plane
+   * in both engines; the seeded integer hash is identical, so 0-diff proves
+   * the formula mirrors exactly */
+  const WV = join(root, 'wave');
+  rustCli(['render', WV, '-o', join(WV, 'rs16.png'), '--depth', '16']);
+  tsCli(['render', WV, '-o', join(WV, 'ts16.png'), '--depth', '16']);
+  const cmpWV = tsEval([join(repo, 'scripts', 'deep-cmp.ts'), 'png16', join(WV, 'ts16.png'), join(WV, 'rs16.png')]);
+  check('wave: --depth 16 decoded-bit identical (seeded generators, triangle)', cmpWV.startsWith('DIFF 0'), cmpWV.trim());
+  const probeWV = probeDeepEqual(WV, ['--at', '8,8', '--at', '30,20', '--region', '0,0,32,16']);
+  check('wave: probe --deep exact', probeWV === 'ok', probeWV);
+
   /* G — dpx: the REAL scan as a deep asset, both engines decode */
   const G = join(root, 'dpx');
   rustCli(['render', G, '-o', join(G, 'rs16.png'), '--depth', '16']);

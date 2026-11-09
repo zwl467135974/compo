@@ -22,6 +22,7 @@ import { applyAdjustment, pointFloatFn, pixelHueDeg, hueInRange, prng, nlmPass, 
 import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
+import { wavePlane } from './paint/wave.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApplyFloat } from './crt-shadows.js';
 import { applyEffects } from './effects.js';
@@ -865,6 +866,9 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
         1 - 0.9 * (pd / 100),
       );
     }
+  } else if (adj.type === 'wave') {
+    // displacement at float — a remap, naturally float (no probe round-trip)
+    wavePlane(adjusted, W, H, adj);
   } else if (adj.type === 'gaussian-blur' || adj.type === 'motion-blur' || adj.type === 'sharpen') {
     // the runsAtSixteenBits class (the reference's own classification):
     // spatial kernels that are naturally float, run straight on the

@@ -415,7 +415,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 1 | D5 | **✅ cleanMatte GUI 入口（2026-11-09）**——反向不变量闭合：算法提取到 `src/paint/clean-matte.ts`（op 与编辑器的"清理蒙版（修边）"图层菜单动作跑同一函数，一条历史记录） | 无（自家 op，差按钮） |
 | 1 | D4 | **✅ 色彩范围 op（2026-11-09）**——正向不变量闭合：`setMask { colorRange: { color?, sampleAt?, fuzziness? } }`——编辑器内核的衰减提取到 `src/paint/color-range.ts`（Selection.colorRange 现在委托它），软 `invert` = 255−v，恰好一来源守卫 | Compositor ColorRangeSelection.swift |
 | 1 | D11 | **✅ 频率分离 op（2026-11-09）**——`frequencySeparate { id, radius }`：图层在原栈位拆成低频（盒模糊，保留原 id，名字+" 低频"）与其上的高频（`<id>-high`，线性光，名字+" 高频"），原始 alpha 两层同带；`high = (orig − low)/2 + 128` 按构造重建至 ±1/255；仅普通 Normal 混合层，拒绝深色；Rust 臂镜像在 ops2.rs/apply.rs——ops-parity 门双引擎跑它（14 文件 0 差、渲染 0 差） | photocraft HighPass 积木；配方我们组合 |
-| 1 | D10 | wave 滤镜 | photocraft algo Wave/WaveType |
+| 1 | D10 | **✅ wave 滤镜（2026-11-09）**——`wave` 调整层（generators 1..64、wavelength/amplitude [min,max]、sine/triangle/square、undefinedAreas clamp/wrap/transparent、seed）：带种子的整数哈希跨引擎一致，位移在预乘平面上 float 直跑（8 位与深色同路径）；Rust 镜像在 pblur.rs——deep parity 门新增 wave 夹具（28/28） | photocraft algo Wave/WaveType |
 | 1 | D1 | Dissolve/深色/浅色（24→27） | photocraft dissolve_noise + 深色/浅色路径 |
 | 2 | D6 | 亮度蒙版（op + GUI） | photocraft channel_cmds ⌘⌥2 语义 |
 | 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |

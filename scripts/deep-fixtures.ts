@@ -186,6 +186,26 @@ const WA = 48, HA = 36;
   ]);
   writeFileSync(join(dir, 'images', 'ramp16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
 }
+/* W — wave: the displacement remap runs float on the premultiplied plane
+ * in both engines — the seeded integer hash makes the remap bit-identical. */
+{
+  const W = 48, H = 32;
+  const rgba16 = new Uint16Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      rgba16[i] = Math.round(((x % 16) / 16) * 65535);
+      rgba16[i + 1] = Math.round((y / H) * 65535);
+      rgba16[i + 2] = Math.round(0.4 * 65535);
+      rgba16[i + 3] = 65535;
+    }
+  }
+  const dir = project('wave', { width: W, height: H }, [
+    { id: 'bg', kind: 'image', name: 'bg', imageFile: 'images/w16.png', opacity: 1 },
+    { id: 'wv', kind: 'adjustment', name: 'wv', adjustment: { type: 'wave', generators: 5, wavelength: [8, 40], amplitude: [2, 14], shape: 'triangle', undefinedAreas: 'clamp', seed: 11 }, opacity: 1 },
+  ]);
+  writeFileSync(join(dir, 'images', 'w16.png'), Buffer.from(await encodePng16(rgba16, W, H)));
+}
 /* G — dpx: the REAL Nuke scan as the layer's deep asset (the acceptance
  * instrument travels with the fixtures) + a levels adjustment — both
  * engines decode the same 10-bit codes and carve the same plane. */

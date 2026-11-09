@@ -62,6 +62,7 @@ const ADJUSTMENTS: Array<[string, Adjustment]> = [
   ['progressive-blur', { type: 'progressive-blur', from: 2, to: 16 }],
   ['field-blur', { type: 'field-blur', pins: [{ x: 0.25, y: 0.25, blur: 24 }, { x: 0.75, y: 0.75, blur: 4 }] }],
   ['tilt-shift', { type: 'tilt-shift', blur: 20, angle: 0 }],
+  ['wave', { type: 'wave', generators: 5, wavelength: [12, 48], amplitude: [4, 16], shape: 'sine', seed: 7 }],
   ['radial-blur', { type: 'radial-blur', amount: 10, mode: 'spin' }],
   ['halftone', { type: 'halftone', size: 8, shape: 'circle' }],
   ['add-noise', { type: 'add-noise', amount: 8, monochromatic: true, seed: 7 }],

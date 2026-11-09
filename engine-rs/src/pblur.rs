@@ -361,3 +361,84 @@ pub fn sharpen_plane(plane: &mut [f32], w: usize, h: usize, radius: f64, amount:
         }
     }
 }
+
+// ---- wave.ts, verbatim — PS Wave --------------------------------------
+// N seeded generators displacing x along y and y along x, averaged; the
+// same integer hash both engines run, so a seed displaces identically.
+
+fn wave_hash01(x: i32, y: i32, c: u32, seed: u32) -> f64 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ c.wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    (h >> 8) as f64 / 16777216.0
+}
+
+fn wave_shape(kind: &str, phase: f64) -> f64 {
+    if kind == "sine" { return phase.sin(); }
+    let tau = std::f64::consts::TAU;
+    let p = ((phase % tau) + tau) % tau / tau;
+    if kind == "triangle" { return 1.0 - 4.0 * (p - 0.5).abs(); }
+    if p < 0.5 { 1.0 } else { -1.0 }
+}
+
+pub fn wave_plane(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {
+    let tau = std::f64::consts::TAU;
+    let n = (adj.get("generators").and_then(|v| v.as_f64()).unwrap_or(4.0).round() as i64).clamp(1, 64) as usize;
+    let pair = |key: &str| -> (f64, f64) {
+        let a = adj.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let get = |i: usize| a.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        (get(0), get(1))
+    };
+    let wl = pair("wavelength");
+    let am = pair("amplitude");
+    let lerp = |ab: (f64, f64), t: f64| ab.0 + (ab.1 - ab.0).max(0.0) * t;
+    let seed = adj.get("seed").and_then(|v| v.as_u64()).unwrap_or(7) as u32;
+    let kind = adj.get("shape").and_then(|v| v.as_str()).unwrap_or("sine").to_string();
+    let edge = adj.get("undefinedAreas").and_then(|v| v.as_str()).unwrap_or("clamp").to_string();
+    let mut gens: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(n);
+    for i in 0..n {
+        let r = |k: u32| wave_hash01(i as i32, k as i32, 7, seed);
+        gens.push((
+            1.0f64.max(lerp(wl, r(1))),
+            lerp(am, r(2)),
+            r(3) * tau,
+            r(4) * tau,
+        ));
+    }
+    let src = plane.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let mut dx = 0.0f64;
+            let mut dy = 0.0f64;
+            for &(len, amp, p1, p2) in &gens {
+                dx += amp * wave_shape(&kind, tau * y as f64 / len + p1);
+                dy += amp * wave_shape(&kind, tau * x as f64 / len + p2);
+            }
+            let sx = (x as f64 + dx / n as f64).round();
+            let sy = (y as f64 + dy / n as f64).round();
+            let o = (y * w + x) * 4;
+            let (cx, cy) = if sx < 0.0 || sy < 0.0 || sx >= w as f64 || sy >= h as f64 {
+                if edge == "transparent" {
+                    for cc in 0..4 { plane[o + cc] = 0.0; }
+                    continue;
+                }
+                let cx = if edge == "wrap" { ((sx as i64).rem_euclid(w as i64)) as usize } else { (sx as i64).clamp(0, w as i64 - 1) as usize };
+                let cy = if edge == "wrap" { ((sy as i64).rem_euclid(h as i64)) as usize } else { (sy as i64).clamp(0, h as i64 - 1) as usize };
+                (cx, cy)
+            } else {
+                (sx as usize, sy as usize)
+            };
+            let j = (cy * w + cx) * 4;
+            plane[o] = src[j];
+            plane[o + 1] = src[j + 1];
+            plane[o + 2] = src[j + 2];
+            plane[o + 3] = src[j + 3];
+        }
+    }
+}
