@@ -79,7 +79,17 @@ const BLEND_TO_GCO: Record<string, string> = {
 
 /** Blend modes without a Canvas2D operator — exact per-pixel math (identical
  *  across targets by construction; follows the W3C compositing formula). */
-const CUSTOM_BLEND = new Set(['linear-burn', 'linear-dodge', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix', 'subtract', 'divide']);
+const CUSTOM_BLEND = new Set(['linear-burn', 'linear-dodge', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix', 'subtract', 'divide', 'dissolve', 'darker-color', 'lighter-color']);
+
+/** Dissolve's dither — a document-coordinate hash (photocraft's
+ *  dissolve_noise, MIT): stable under tiling, identical in both engines. */
+function dissolveNoise(x: number, y: number): number {
+  let h = (Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ 0x9e3779b9) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  h = Math.imul(h, 0x2c1b3c6d) >>> 0;
+  h = (h ^ (h >>> 12)) >>> 0;
+  return (h & 0xffff) / 65536;
+}
 
 const colorDodge = (d: number, s: number): number => (s >= 1 ? 1 : Math.min(1, d / (1 - s)));
 const colorBurn = (d: number, s: number): number => (s <= 0 ? 0 : 1 - Math.min(1, (1 - d) / s));
@@ -110,11 +120,34 @@ function blendCustom(
   const src = flat.surf.getContext('2d').getImageData(0, 0, flat.w, flat.h).data;
   const b = back.data;
   for (let i = 0; i < b.length; i += 4) {
-    const as = (src[i + 3] / 255) * layerAlpha;
+    let as = (src[i + 3] / 255) * layerAlpha;
     const ab = b[i + 3] / 255;
     const ao = as + ab * (1 - as);
     if (ao <= 0) {
       b[i] = b[i + 1] = b[i + 2] = b[i + 3] = 0;
+      continue;
+    }
+    if (mode === 'dissolve' || mode === 'darker-color' || mode === 'lighter-color') {
+      // whole-pixel modes: dissolve dithers the effective alpha to 0/1 at
+      // the doc-coordinate hash (PS's random dither), darker/lighter pick
+      // the whole color by the channel-sum comparison (W3C)
+      if (mode === 'dissolve') {
+        const px = i / 4;
+        const keep = dissolveNoise(flat.x + (px % flat.w), flat.y + Math.floor(px / flat.w)) < as;
+        as = keep ? 1 : 0;
+        if (keep) {
+          b[i] = src[i]; b[i + 1] = src[i + 1]; b[i + 2] = src[i + 2];
+        } else if (ab <= 0) {
+          b[i] = b[i + 1] = b[i + 2] = 0;
+        }
+        b[i + 3] = (keep ? 1 + ab * 0 : ab) * 255;
+        continue;
+      }
+      const sumS = src[i] + src[i + 1] + src[i + 2];
+      const sumB = b[i] + b[i + 1] + b[i + 2];
+      const pick = mode === 'darker-color' ? (sumS < sumB ? src : b) : (sumS > sumB ? src : b);
+      b[i] = pick[i]; b[i + 1] = pick[i + 1]; b[i + 2] = pick[i + 2];
+      b[i + 3] = ao * 255;
       continue;
     }
     for (let ch = 0; ch < 3; ch++) {

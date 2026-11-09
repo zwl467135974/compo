@@ -10,14 +10,16 @@ import type { DocumentModel } from './document.js';
 /** PS blend-mode families (audit ✗34): every engine mode gets its Chinese
  *  label, grouped exactly like Photoshop's dropdown. */
 export const BLEND_GROUPS: ReadonlyArray<{ label: string; modes: ReadonlyArray<{ id: string; label: string }> }> = [
-  { label: '基础', modes: [{ id: 'normal', label: '正常' }] },
+  { label: '基础', modes: [{ id: 'normal', label: '正常' }, { id: 'dissolve', label: '溶解' }] },
   { label: '变暗', modes: [
     { id: 'darken', label: '变暗' }, { id: 'multiply', label: '正片叠底' },
     { id: 'color-burn', label: '颜色加深' }, { id: 'linear-burn', label: '线性加深' },
+    { id: 'darker-color', label: '深色' },
   ] },
   { label: '变亮', modes: [
     { id: 'lighten', label: '变亮' }, { id: 'screen', label: '滤色' },
     { id: 'color-dodge', label: '颜色减淡' }, { id: 'linear-dodge', label: '线性减淡' },
+    { id: 'lighter-color', label: '浅色' },
   ] },
   { label: '叠加', modes: [
     { id: 'overlay', label: '叠加' }, { id: 'soft-light', label: '柔光' },

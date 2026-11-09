@@ -416,7 +416,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 1 | D4 | **✅ 色彩范围 op（2026-11-09）**——正向不变量闭合：`setMask { colorRange: { color?, sampleAt?, fuzziness? } }`——编辑器内核的衰减提取到 `src/paint/color-range.ts`（Selection.colorRange 现在委托它），软 `invert` = 255−v，恰好一来源守卫 | Compositor ColorRangeSelection.swift |
 | 1 | D11 | **✅ 频率分离 op（2026-11-09）**——`frequencySeparate { id, radius }`：图层在原栈位拆成低频（盒模糊，保留原 id，名字+" 低频"）与其上的高频（`<id>-high`，线性光，名字+" 高频"），原始 alpha 两层同带；`high = (orig − low)/2 + 128` 按构造重建至 ±1/255；仅普通 Normal 混合层，拒绝深色；Rust 臂镜像在 ops2.rs/apply.rs——ops-parity 门双引擎跑它（14 文件 0 差、渲染 0 差） | photocraft HighPass 积木；配方我们组合 |
 | 1 | D10 | **✅ wave 滤镜（2026-11-09）**——`wave` 调整层（generators 1..64、wavelength/amplitude [min,max]、sine/triangle/square、undefinedAreas clamp/wrap/transparent、seed）：带种子的整数哈希跨引擎一致，位移在预乘平面上 float 直跑（8 位与深色同路径）；Rust 镜像在 pblur.rs——deep parity 门新增 wave 夹具（28/28） | photocraft algo Wave/WaveType |
-| 1 | D1 | Dissolve/深色/浅色（24→27） | photocraft dissolve_noise + 深色/浅色路径 |
+| 1 | D1 | **✅ Dissolve/深色/浅色——已落地（2026-11-09，27 模式 = PS 全集）**——blendCustom/blend_deep 整像素模式：dissolve 在文档坐标哈希处抖动有效 alpha（镜像 photocraft 的 dissolve_noise，Math.imul ↔ wrapping_mul），darker/lighter 按通道和挑整色；psd-write 导出 dkClr/lgClr；编辑器拾取器新增 溶解/深色/浅色；ops-parity BATCH 带上全部三个（渲染 0 差） | photocraft dissolve_noise + 深色/浅色路径 |
 | 2 | D6 | 亮度蒙版（op + GUI） | photocraft channel_cmds ⌘⌥2 语义 |
 | 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
 | 2 | A1 | 专色合成绘制 | photocraft #10276 叠印 |
@@ -447,3 +447,9 @@ op 在同一 tick 内以相同字节大小重写资产两次（setMask 替换蒙
 戳改用 bigint stat（纳秒精度）——render.ts 的资产缓存与 probe-cache
 的项目键一并。run-tests 增共享函数等价 + 行为行（153 ok）；typecheck
 （src+editor）0；manual:check ok。
+
+**批 1 完成（2026-11-09）**——D5 ✅ D4 ✅ D11 ✅ D10 ✅ D1 ✅。两个不变量
+违例闭合（cleanMatte 的 GUI 入口、色彩范围 op）；27/27 PS 混合模式；
+频率分离与 wave 两个新调整内核；顺手修掉两个真 bug（纳秒戳缓存碰撞、
+线性光反写）。全门绿：typecheck 0、run-tests 156、kernel/deep(28/28)/
+ops parity PASS。下一批：批 2（D6 → D7 → A1）。

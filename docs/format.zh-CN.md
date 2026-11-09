@@ -90,13 +90,14 @@ scene.compo/
 不再跟随图层变换（即编辑器的蒙版解链；PSD 导入也用它承载位于自身矩形的
 蒙版；`compo_apply` 的 `setMask` 接受同样的 `maskPlacement`）。
 
-**混合模式（24 种，PS 顺序）。** `normal · darken · multiply · color-burn ·
-linear-burn · lighten · screen · color-dodge · linear-dodge · overlay ·
-soft-light · hard-light · vivid-light · linear-light · pin-light · hard-mix ·
-difference · exclusion · subtract · divide · hue · saturation · color ·
-luminosity` —— 有 Canvas2D 算子的走原生；无算子的八种（线性减淡/加深、
-亮光/线性光/点光、实色混合、减去、除去）为精确的 W3C 背景混合逐像素数学，
-跨目标一致。
+**混合模式（27 种，PS 全集）。** `normal · dissolve · darken · darker-color ·
+multiply · color-burn · linear-burn · lighten · lighter-color · screen ·
+color-dodge · linear-dodge · overlay · soft-light · hard-light · vivid-light ·
+linear-light · pin-light · hard-mix · difference · exclusion · subtract ·
+divide · hue · saturation · color · luminosity`——可分离项遵循 SVG/canvas
+合成规范（最后四个是非可分离的 hue/sat/color/lum 算子）。`dissolve` 在文档
+坐标哈希处把图层有效 alpha 抖动为 0/1（两引擎一致、平铺稳定）；
+`darker-color`/`lighter-color` 按通道和比较挑选整色。
 
 **调整。**
 

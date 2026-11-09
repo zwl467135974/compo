@@ -109,6 +109,9 @@ const BATCH = [
   { op: 'cleanMatte', id: 'bg', minSaturation: 0.2, maxLuminance: 0.4, radius: 3 },
   { op: 'addLayer', layer: { id: 'fs', kind: 'image', transform: { x: 30, y: 20 } }, imageSource: 'SRC/photo.png' },
   { op: 'frequencySeparate', id: 'fs', radius: 6 },
+  { op: 'addLayer', layer: { id: 'diss', kind: 'image', transform: { x: 10, y: 10 }, blendMode: 'dissolve', opacity: 0.7 }, imageSource: 'SRC/photo2.png' },
+  { op: 'addLayer', layer: { id: 'dc', kind: 'image', transform: { x: 120, y: 60 }, blendMode: 'darker-color', opacity: 0.9 }, imageSource: 'SRC/photo.png' },
+  { op: 'addLayer', layer: { id: 'lc', kind: 'image', transform: { x: 200, y: 90 }, blendMode: 'lighter-color' }, imageSource: 'SRC/photo2.png' },
   { op: 'deletePath', id: 'p1' },
   { op: 'warp', id: 'top', corners: [
       { x: 30, y: 20 }, { x: 380, y: 40 }, { x: 370, y: 280 }, { x: 50, y: 270 }] },

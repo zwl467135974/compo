@@ -508,14 +508,15 @@ fn unit_full(u: &Unit) -> Vec<u8> {
             if plane[di + 3] == 0 && !blend::is_custom(m) {
                 continue;
             }
-            sk_composite(&mut full[di..di + 4], [plane[di], plane[di + 1], plane[di + 2], plane[di + 3]], 255, 1.0, m);
+            let px = di / 4;
+            sk_composite(&mut full[di..di + 4], [plane[di], plane[di + 1], plane[di + 2], plane[di + 3]], 255, 1.0, m, (px % u.bw) as i64, (px / u.bw) as i64);
         }
     }
     for di in (0..full.len()).step_by(4) {
         if u.body[di + 3] == 0 {
             continue;
         }
-        sk_composite(&mut full[di..di + 4], [u.body[di], u.body[di + 1], u.body[di + 2], u.body[di + 3]], 255, 1.0, blend::Mode::Normal);
+        sk_composite(&mut full[di..di + 4], [u.body[di], u.body[di + 1], u.body[di + 2], u.body[di + 3]], 255, 1.0, blend::Mode::Normal, 0, 0);
     }
     full
 }
@@ -536,7 +537,7 @@ fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: 
                     continue;
                 }
                 let di = (((unit.y0 + y as i64) * ctx.w + unit.x0 + x as i64) * 4) as usize;
-                sk_composite(&mut acc[di..di + 4], [plane[si], plane[si + 1], plane[si + 2], plane[si + 3]], uk, alpha, um);
+                sk_composite(&mut acc[di..di + 4], [plane[si], plane[si + 1], plane[si + 2], plane[si + 3]], uk, alpha, um, unit.x0 + x as i64, unit.y0 + y as i64);
             }
         }
     }
@@ -553,6 +554,8 @@ fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: 
                 k,
                 alpha,
                 mode,
+                unit.x0 + x as i64,
+                unit.y0 + y as i64,
             );
         }
     }
@@ -650,7 +653,8 @@ pub fn render_subtree(
                         if scratch[di + 3] == 0 {
                             continue;
                         }
-                        sk_composite(&mut acc[di..di + 4], [scratch[di], scratch[di + 1], scratch[di + 2], scratch[di + 3]], k, group_opacity, blend::Mode::Normal);
+                        let px = di / 4;
+                        sk_composite(&mut acc[di..di + 4], [scratch[di], scratch[di + 1], scratch[di + 2], scratch[di + 3]], k, group_opacity, blend::Mode::Normal, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64);
                     }
                 }
             }
@@ -753,7 +757,8 @@ pub fn render_subtree(
                     adjust_into(&mut adjusted, layer.opacity);
                     let k = paint_byte(eff);
                     for di in (0..acc.len()).step_by(4) {
-                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, eff, adj_mode);
+                        let px = di / 4;
+                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, eff, adj_mode, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64);
                     }
                 }
             }

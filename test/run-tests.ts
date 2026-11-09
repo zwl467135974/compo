@@ -1211,6 +1211,44 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('darker-color/lighter-color/dissolve: picks, dither determinism, coverage fraction', async () => {
+  const W = 30, H = 10;
+  const mk = async (blend: string, color: [number, number, number], opacity?: number): Promise<string> => {
+    const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = 'rgb(0,0,255)'; // blue backdrop, channel sum 255
+    ctx.fillRect(0, 0, W, H);
+    writeFileSync(resolve(dir, 'images', 'bg.png'), await cv.encode('png'));
+    const cv2 = createCanvas(W, H);
+    const ctx2 = cv2.getContext('2d');
+    ctx2.fillStyle = `rgb(${color[0]},${color[1]},${color[2]})`; // red, sum 300
+    ctx2.fillRect(0, 0, W, H);
+    writeFileSync(resolve(dir, 'images', 'src.png'), await cv2.encode('png'));
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'bg', kind: 'image', imageFile: 'images/bg.png' } } as Op,
+      { op: 'addLayer', layer: { id: 'top', kind: 'image', imageFile: 'images/src.png', blendMode: blend, ...(opacity !== undefined ? { opacity } : {}) } } as Op,
+    ]);
+    return dir;
+  };
+  // red (sum 300) over blue (sum 255): darker-color picks the backdrop blue
+  const dark = await mk('darker-color', [255, 40, 20]);
+  const px = await pixel(dark, 15, 5);
+  assert.equal(px[2], 255, 'darker-color keeps the darker backdrop');
+  // lighter-color picks the lighter source red
+  const light = await mk('lighter-color', [255, 40, 20]);
+  const lp = await pixel(light, 15, 5);
+  assert.equal(lp[0], 255, 'lighter-color takes the lighter source');
+  // dissolve at 50%: about half the pixels show the source, deterministic across runs
+  const d1 = await mk('dissolve', [255, 40, 20], 0.5);
+  const d2 = await mk('dissolve', [255, 40, 20], 0.5);
+  const pa = await probeProject(d1, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  const pb = await probeProject(d2, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(JSON.stringify(pa.regions[0]) === JSON.stringify(pb.regions[0]), 'dissolve is deterministic (same geometry)');
+  const frac = pa.regions[0].mean[0] / 255; // red channel mean ≈ coverage × 1
+  assert.ok(Math.abs(frac - 0.5) < 0.15, `dissolve coverage ≈ opacity (got ${frac.toFixed(3)})`);
+});
+
 await test('wave: deterministic seed, zero-amplitude passthrough, seeds diverge, loader validates', async () => {
   const W = 40, H = 30;
   const mk = async (seed: number, amplitude: [number, number]): Promise<string> => {

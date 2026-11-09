@@ -699,14 +699,41 @@ function setSat(r: number, g: number, b: number, s: number): [number, number, nu
 const NON_SEPARABLE = new Set(['hue', 'saturation', 'color', 'luminosity']);
 
 /** Composites `src` over `dst` (premultiplied planes) with mode and opacity. */
-export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, opacity: number): void {
+export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, opacity: number, W?: number): void {
   const nonSep = NON_SEPARABLE.has(mode);
+  const whole = mode === 'dissolve' || mode === 'darker-color' || mode === 'lighter-color';
   for (let p = 0; p < dst.length; p += 4) {
-    const as = src[p + 3] * opacity;
+    let as = src[p + 3] * opacity;
     const ab = dst[p + 3];
     const ao = as + ab * (1 - as);
     if (ao <= 0) {
       dst[p] = dst[p + 1] = dst[p + 2] = dst[p + 3] = 0;
+      continue;
+    }
+    if (whole) {
+      // dissolve dithers the effective alpha to 0/1 at the doc-coordinate
+      // hash; darker/lighter pick the whole color by channel sums
+      const cs = [src[p] / src[p + 3], src[p + 1] / src[p + 3], src[p + 2] / src[p + 3]];
+      const cb = [ab > 0 ? dst[p] / ab : 0, ab > 0 ? dst[p + 1] / ab : 0, ab > 0 ? dst[p + 2] / ab : 0];
+      if (mode === 'dissolve') {
+        const px = p / 4;
+        const h = (Math.imul((px % W!) | 0, 0x8da6b343) ^ Math.imul(Math.floor(px / W!) | 0, 0xd8163841) ^ 0x9e3779b9) >>> 0;
+        let hh = (h ^ (h >>> 15)) >>> 0;
+        hh = Math.imul(hh, 0x2c1b3c6d) >>> 0;
+        hh = (hh ^ (hh >>> 12)) >>> 0;
+        const keep = (hh & 0xffff) / 65536 < as;
+        as = keep ? 1 : 0;
+        const col = keep ? cs : (ab > 0 ? cb : [0, 0, 0]);
+        const ao2 = as + ab * (1 - as);
+        for (let ch = 0; ch < 3; ch++) dst[p + ch] = col[ch] * ao2;
+        dst[p + 3] = ao2;
+        continue;
+      }
+      const sumS = cs[0] + cs[1] + cs[2];
+      const sumB = cb[0] + cb[1] + cb[2];
+      const col = mode === 'darker-color' ? (sumS < sumB ? cs : cb) : (sumS > sumB ? cs : cb);
+      for (let ch = 0; ch < 3; ch++) dst[p + ch] = col[ch] * ao;
+      dst[p + 3] = ao;
       continue;
     }
     if (nonSep) {
@@ -1041,7 +1068,7 @@ function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | n
         ctx.W, ctx.H, ctx,
       );
       multiplyAlphaPlane(scratch, coverage);
-      blendDeep(acc, scratch, 'normal', groupOpacity);
+      blendDeep(acc, scratch, 'normal', groupOpacity, ctx.W);
       continue;
     }
     if (layer.kind === 'adjustment') {
@@ -1060,13 +1087,13 @@ function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | n
       // mode — same model as the 8-bit path, opacity already baked in
       const backdrop = new Float32Array(acc);
       applyAdjustmentLayerDeep(acc, eff === (layer.opacity ?? 1) ? layer : { ...layer, opacity: eff }, ctx);
-      blendDeep(backdrop, acc, mode, 1);
+      blendDeep(backdrop, acc, mode, 1, ctx.W);
       acc.set(backdrop);
       continue;
     }
     const flat = flattenWithDepsDeep(layer, ctx, depth);
     if (!flat) continue;
-    blendDeep(acc, flat, layer.blendMode ?? 'normal', inheritedOpacity * (layer.opacity ?? 1));
+    blendDeep(acc, flat, layer.blendMode ?? 'normal', inheritedOpacity * (layer.opacity ?? 1), ctx.W);
   }
 }
 

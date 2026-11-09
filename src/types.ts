@@ -38,11 +38,14 @@ export const ANIM_DELAY_MS = { min: 20, max: 655_350 } as const;
 
 export type BlendMode =
   | 'normal'
+  | 'dissolve'
   | 'darken'
+  | 'darker-color'
   | 'multiply'
   | 'color-burn'
   | 'linear-burn'
   | 'lighten'
+  | 'lighter-color'
   | 'screen'
   | 'color-dodge'
   | 'linear-dodge'
@@ -63,7 +66,8 @@ export type BlendMode =
   | 'luminosity';
 
 export const BLEND_MODES: readonly BlendMode[] = [
-  'normal', 'darken', 'multiply', 'color-burn', 'linear-burn', 'lighten',
+  'normal', 'dissolve', 'darken', 'darker-color', 'multiply', 'color-burn', 'linear-burn', 'lighten',
+  'lighter-color',
   'screen', 'color-dodge', 'linear-dodge', 'overlay', 'soft-light',
   'hard-light', 'vivid-light', 'linear-light', 'pin-light', 'hard-mix',
   'difference', 'exclusion', 'subtract', 'divide', 'hue', 'saturation',

@@ -60,6 +60,9 @@ pub enum Mode {
     HardMix,
     Subtract,
     Divide,
+    Dissolve,
+    DarkerColor,
+    LighterColor,
 }
 
 pub fn parse(s: &str) -> Option<Mode> {
@@ -88,6 +91,9 @@ pub fn parse(s: &str) -> Option<Mode> {
         "hard-mix" => Mode::HardMix,
         "subtract" => Mode::Subtract,
         "divide" => Mode::Divide,
+        "dissolve" => Mode::Dissolve,
+        "darker-color" => Mode::DarkerColor,
+        "lighter-color" => Mode::LighterColor,
         _ => return None,
     })
 }
@@ -106,8 +112,11 @@ pub fn is_custom(m: Mode) -> bool {
             | Mode::HardMix
             | Mode::Subtract
             | Mode::Divide
+            | Mode::Dissolve
+            | Mode::DarkerColor
+            | Mode::LighterColor
     )
-}
+    }
 
 /// div255, the x64 fast form — never wrong by more than 1 (NEON computes the
 /// accurate form; the measured canvas agrees with this one).
@@ -460,7 +469,19 @@ fn blend_channel(mode: Mode, d: f64, s: f64) -> f64 {
 /// the layer's raw f64 alpha (group opacity included, never quantized).
 /// `acc` is the accumulator store; `s` the layer surface store; both cross
 /// the canvas boundary exactly as getImageData/putImageData do.
-pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode) {
+/// Dissolve's dither — a document-coordinate hash (photocraft's
+/// dissolve_noise, MIT): stable under tiling, identical in both engines.
+pub fn dissolve_noise(x: i64, y: i64) -> f64 {
+    let mut h = ((x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ 0x9e37_79b9) as u32;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    (h & 0xffff) as f64 / 65536.0
+}
+
+pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode, x: i64, y: i64) {
     let sa = s[3];
     let ss = [crate::sk_u(sa, s[0]), crate::sk_u(sa, s[1]), crate::sk_u(sa, s[2])];
     let da = acc[3];
@@ -470,6 +491,29 @@ pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode) {
     let ao = a + b * (1.0 - a);
     if ao <= 0.0 {
         acc.fill(0);
+        return;
+    }
+    if matches!(mode, Mode::Dissolve | Mode::DarkerColor | Mode::LighterColor) {
+        // whole-pixel modes (compose.ts blendCustom): dissolve dithers the
+        // effective alpha to 0/1 at the doc-coordinate hash; darker/lighter
+        // pick the whole color by the channel-sum comparison (W3C)
+        let keep = if mode == Mode::Dissolve {
+            dissolve_noise(x, y) < a
+        } else {
+            let sum_s = ss[0] as f64 + ss[1] as f64 + ss[2] as f64;
+            let sum_b = ds[0] as f64 + ds[1] as f64 + ds[2] as f64;
+            if mode == Mode::DarkerColor { sum_s < sum_b } else { sum_s > sum_b }
+        };
+        let (as2, col) = if keep {
+            (1.0, [ss[0], ss[1], ss[2]])
+        } else {
+            (0.0, [ds[0], ds[1], ds[2]])
+        };
+        let ao2 = as2 + b * (1.0 - as2);
+        acc[0] = crate::sk_p(col[0], crate::ties_even_u8_f64(ao2 * 255.0));
+        acc[1] = crate::sk_p(col[1], crate::ties_even_u8_f64(ao2 * 255.0));
+        acc[2] = crate::sk_p(col[2], crate::ties_even_u8_f64(ao2 * 255.0));
+        acc[3] = crate::ties_even_u8_f64(ao2 * 255.0);
         return;
     }
     let mut out = [0u8; 3];

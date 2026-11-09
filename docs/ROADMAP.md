@@ -4501,3 +4501,23 @@ deep parity gate gained a wave fixture (28/28: render 0-diff + probe --deep
 exact); run-tests gained determinism/passthrough/divergence/validation
 (155 ok); bench recorded wave at 1684 ms / 4 MP — that is its budget.
 format.md (+zh) documents the fields.
+
+## 2026-11-09 — D1: Dissolve / Darker Color / Lighter Color — batch 1 complete
+
+The blend set reaches 27 of 27 (the full PS list). The three new modes are
+whole-pixel: dissolve dithers the layer's effective alpha to 0/1 at the
+document-coordinate hash (photocraft's dissolve_noise mirrored exactly —
+Math.imul ↔ wrapping_mul, stable under tiling), darker-color/lighter-color
+pick the whole color by the channel-sum comparison (W3C). They ride
+blendCustom (compose.ts) and blend_deep (deepcompose.ts, W threaded for
+doc coordinates), blend.rs custom() (x/y threaded through sk_composite's
+callers) and deep.rs; psd-write exports dkClr/lgClr; the editor picker
+gains 溶解/深色/浅色; the ops-parity BATCH carries all three (render
+0-delta). format.md (+zh) documents the set; run-tests gained the
+pick/dither-coverage/determinism row (156 ok).
+
+**Batch 1 complete**: D5 ✅ D4 ✅ D11 ✅ D10 ✅ D1 ✅ — both invariant
+violations closed, the blend set full, two new kernels, two real bugs
+fixed (the ns-stamp cache collision, the linear-light inversion). Batch 2
+(D6 luminosity mask → D7 Calculations/Apply-Image → A1 spot painting)
+next per the standing queue.

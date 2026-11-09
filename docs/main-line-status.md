@@ -526,7 +526,7 @@ parity gates → ROADMAP + this ledger (+zh).
 | 1 | D4 | **✅ color-range op (2026-11-09)** — the forward invariant closes: `setMask { colorRange: { color?, sampleAt?, fuzziness? } }` — the editor kernel's falloff extracted to `src/paint/color-range.ts` (Selection.colorRange now delegates), soft `invert` = 255−v, exactly-one-source guard | Compositor ColorRangeSelection.swift |
 | 1 | D11 | **✅ frequency separation op (2026-11-09)** — `frequencySeparate { id, radius }`: the layer splits at its stack slot into LOW (box-blurred, keeps the id, 名字+" 低频") and HIGH (`<id>-high`, Linear Light, 名字+" 高频"), original alpha on both; `high = (orig − low)/2 + 128` reconstructs to ±1/255 by construction; plain Normal-blend layers only, deep refused; Rust arm mirrors in ops2.rs/apply.rs — the ops-parity gate runs it both engines (14 files 0-delta, render 0-delta) | photocraft HighPass block; we compose the recipe |
 | 1 | D10 | **✅ wave filter (2026-11-09)** — the `wave` adjustment (generators 1..64, wavelength/amplitude [min,max], sine/triangle/square, undefinedAreas clamp/wrap/transparent, seed): seeded integer hash identical across engines, displacement float-direct on the premultiplied plane 8-bit AND deep; Rust mirror in pblur.rs — the deep parity gate carries a wave fixture (28/28) | photocraft algo Wave/WaveType |
-| 1 | D1 | Dissolve/Darker-Color/Lighter-Color (24→27) | photocraft dissolve_noise + the darker/lighter paths |
+| 1 | D1 | **✅ Dissolve/Darker-Color/Lighter-Color — LANDED (2026-11-09, 27 modes = the PS set)** — blendCustom/blend_deep whole-pixel modes: dissolve dithers the effective alpha at the doc-coordinate hash (photocraft's dissolve_noise mirrored, Math.imul ↔ wrapping_mul), darker/lighter pick the whole color by channel sums; psd-write exports dkClr/lgClr; the editor picker gains 溶解/深色/浅色; the ops-parity BATCH carries all three (render 0-delta) | photocraft dissolve_noise + the darker/lighter paths |
 | 2 | D6 | luminosity mask (op + GUI) | photocraft channel_cmds ⌘⌥2 semantics |
 | 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
 | 2 | A1 | spot-channel composite painting | photocraft #10276 overprint |
@@ -565,3 +565,10 @@ answered the first mask). Fixed: all stamps now use bigint stat
 (ns-resolution) — render.ts's asset cache and probe-cache's project key
 alike. run-tests gained the shared-fn equivalence + behavioural rows
 (153 ok); typecheck (src+editor) 0; manual:check ok.
+
+**BATCH 1 COMPLETE (2026-11-09)** — D5 ✅ D4 ✅ D11 ✅ D10 ✅ D1 ✅. Both
+invariant violations closed (cleanMatte's GUI entry, the color-range op);
+27 of 27 PS blend modes; frequency separation and wave as new adjustment
+kernels; two real bugs fixed on the way (the ns-stamp cache collision, the
+linear-light inversion). All gates green: typecheck 0, run-tests 156,
+kernel/deep(28/28)/ops parity PASS. Batch 2 next (D6 → D7 → A1).

@@ -3506,3 +3506,19 @@ Math.imul ↔ wrapping_mul），同一种子处处同位移——公式集镜像
 门新增 wave 夹具（28/28：渲染 0-diff + probe --deep 精确）；run-tests
 增确定性/零振幅直通/种子分化/校验行（155 ok）；bench 记录 wave
 1684 ms / 4 MP——即其预算。format.md（+zh）已记字段。
+
+## 2026-11-09——D1：溶解 / 深色 / 浅色——批 1 完成
+
+混合模式集达到 27/27（PS 全集）。三个新模式都是整像素：dissolve 在文档
+坐标哈希处把图层有效 alpha 抖到 0/1（photocraft 的 dissolve_noise 精确
+镜像——Math.imul ↔ wrapping_mul、平铺稳定），darker-color/lighter-color
+按通道和比较挑选整色。落点：blendCustom（compose.ts）与 blend_deep
+（deepcompose.ts，W 传文档坐标）、blend.rs custom()（x/y 经 sk_composite
+的调用点穿透）、deep.rs；psd-write 导出 dkClr/lgClr；编辑器拾取器新增
+溶解/深色/浅色；ops-parity BATCH 带上全部三个（渲染 0 差）。format.md
+（+zh）记录模式集；run-tests 增挑选/抖动覆盖率/确定性行（156 ok）。
+
+**批 1 完成**：D5 ✅ D4 ✅ D11 ✅ D10 ✅ D1 ✅——两个不变量违例闭合、
+混合模式集补满、两个新内核、两个真 bug 修复（纳秒戳缓存碰撞、线性光
+反写）。下一批按常设队列：批 2（D6 亮度蒙版 → D7 计算/应用图像 →
+A1 专色绘制）。

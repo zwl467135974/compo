@@ -657,9 +657,10 @@ fn is_non_separable(mode: &str) -> bool {
 }
 
 /// Composites `src` over `dst` (premultiplied planes) with mode and opacity.
-fn blend_deep(dst: &mut [f32], src: &[f32], mode: &str, opacity: f64) {
+fn blend_deep(dst: &mut [f32], src: &[f32], mode: &str, opacity: f64, w: usize) {
     let non_sep = is_non_separable(mode);
-    for (dp, sp) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+    let whole = mode == "dissolve" || mode == "darker-color" || mode == "lighter-color";
+    for (pi, (dp, sp)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate() {
         let (ds, db) = (sp[3] as f64 * opacity, dp[3] as f64);
         let ao = ds + db * (1.0 - ds);
         if ao <= 0.0 {
@@ -667,6 +668,26 @@ fn blend_deep(dst: &mut [f32], src: &[f32], mode: &str, opacity: f64) {
             dp[1] = 0.0;
             dp[2] = 0.0;
             dp[3] = 0.0;
+            continue;
+        }
+        if whole {
+            // dissolve dithers the effective alpha at the doc-coordinate
+            // hash; darker/lighter pick the whole color by channel sums
+            let (cs0, cs1, cs2) = if sp[3] > 0.0 { (sp[0] / sp[3], sp[1] / sp[3], sp[2] / sp[3]) } else { (0.0, 0.0, 0.0) };
+            let (cb0, cb1, cb2) = if dp[3] > 0.0 { (dp[0] / dp[3], dp[1] / dp[3], dp[2] / dp[3]) } else { (0.0, 0.0, 0.0) };
+            let keep = if mode == "dissolve" {
+                crate::blend::dissolve_noise((pi % w) as i64, (pi / w) as i64) < ds
+            } else {
+                let sum_s = cs0 + cs1 + cs2;
+                let sum_b = cb0 + cb1 + cb2;
+                if mode == "darker-color" { sum_s < sum_b } else { sum_s > sum_b }
+            };
+            let (as2, col) = if keep { (1.0, [cs0, cs1, cs2]) } else { (0.0, [cb0, cb1, cb2]) };
+            let ao2 = as2 + dp[3] * (1.0 - as2);
+            dp[0] = col[0] * ao2;
+            dp[1] = col[1] * ao2;
+            dp[2] = col[2] * ao2;
+            dp[3] = ao2;
             continue;
         }
         if non_sep {
@@ -1203,7 +1224,7 @@ impl<'a> Walk<'a> {
                     plane
                 };
                 multiply_alpha_plane(&mut scratch, &stretched);
-                blend_deep(acc, &scratch, "normal", group_opacity);
+                blend_deep(acc, &scratch, "normal", group_opacity, self.ctx.w);
                 continue;
             }
             if layer.kind == "adjustment" {
@@ -1221,7 +1242,7 @@ impl<'a> Walk<'a> {
                 // already baked in
                 let mut backdrop = acc.to_vec();
                 apply_adjustment_layer_deep(acc, layer, self.ctx, eff);
-                blend_deep(&mut backdrop, acc, mode, 1.0);
+                blend_deep(&mut backdrop, acc, mode, 1.0, self.ctx.w);
                 acc.copy_from_slice(&backdrop);
                 continue;
             }
@@ -1229,7 +1250,7 @@ impl<'a> Walk<'a> {
             if flat.is_none() {
                 continue;
             }
-            blend_deep(acc, flat.as_ref().unwrap(), layer.blend_mode.as_deref().unwrap_or("normal"), inherited * layer.opacity);
+            blend_deep(acc, flat.as_ref().unwrap(), layer.blend_mode.as_deref().unwrap_or("normal"), inherited * layer.opacity, self.ctx.w);
         }
     }
 }
