@@ -402,6 +402,10 @@ pub struct PsdLayer {
     pub effects: Option<Effects>,
     pub fill_opacity: Option<f64>,
     pub placed_layer: Option<PlacedLayer>,
+
+    /// the layer's SoLd/SoLE tagged block bytes (smart-object placement
+    /// descriptor: transform, warp mesh) — None unless the block exists
+    pub sold: Option<Vec<u8>>,
 }
 
 #[derive(Default)]

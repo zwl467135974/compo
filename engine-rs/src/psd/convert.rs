@@ -588,12 +588,29 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
         };
         let styled_text = child.effects.as_ref().map(effects_enabled).unwrap_or(false);
         let deep32 = ctx.deep32;
-        let (mut rgba, w, h) = pixels_to_rgba8(canvas_px, child.text.is_some(), styled_text);
+        let (mut rgba, mut w, mut h) = pixels_to_rgba8(canvas_px, child.text.is_some(), styled_text);
         let mut mask_rgba: Option<(Vec<u8>, u32, u32)> = None;
         if let Some(m) = &child.mask {
             if !m.disabled {
                 if let Some(mc) = &m.canvas {
                     mask_rgba = Some(pixels_to_rgba8(mc, false, false));
+                }
+            }
+        }
+        // B2: a placed smart object with a custom warp — the mesh bakes on
+        // import (the layer image = the warp result at its DOC-px bounds;
+        // the transform becomes that rect), mirroring psd.ts's raw-fallback
+        // bridge. Before canvas_boundary: the TS bake reads the raw planes.
+        let mut warp_rect: Option<(i64, i64, usize, usize)> = None;
+        if let Some(sold) = &child.sold {
+            if let Some(mesh) = crate::psd::warp::parse_warp_mesh(sold) {
+                if mesh.style == "warpCustom" {
+                    let (baked, bw, bh, bl, bt) = crate::psd::warp::bake_warp_mesh(&rgba, w as usize, h as usize, &mesh);
+                    rgba = baked;
+                    w = bw as u32;
+                    h = bh as u32;
+                    warp_rect = Some((bl, bt, bw, bh));
+                    ctx.notes.push(format!("智能对象 \"{}\" 的变形网格（{}）已烘焙（warpCustom）", child.name, mesh.style));
                 }
             }
         }
@@ -625,16 +642,15 @@ fn walk_children(psd: &Psd, children: &[PsdLayer], parent: Option<&str>, out: &m
         if let Some(f) = fx {
             layer.insert("effects".into(), f);
         }
-        let left = child.left;
-        let top = child.top;
-        if left != 0 || top != 0 || w != psd.width as u32 || h != psd.height as u32 {
+        let (left, top): (i64, i64) = warp_rect.map(|(l, t, _, _)| (l, t)).unwrap_or((child.left as i64, child.top as i64));
+        if warp_rect.is_some() || left != 0 || top != 0 || w != psd.width as u32 || h != psd.height as u32 {
             layer.insert("transform".into(), json!({ "x": left, "y": top, "width": w, "height": h }));
         }
         // masks bake to the layer rect with the defaultColor surround
         if let Some((mr, mw, mh)) = mask_rgba {
             let m = child.mask.as_ref().unwrap();
             let name = format!("images/{id}.mask.png");
-            if bake_mask_from(&mr, mw, mh, m, w, h, (m.left - left, m.top - top), &name, ctx) {
+            if bake_mask_from(&mr, mw, mh, m, w, h, (m.left - left as i32, m.top - top as i32), &name, ctx) {
                 layer.insert("mask".into(), json!({ "file": name, "enabled": true, "linked": true }));
                 ctx.masks_imported += 1;
             }

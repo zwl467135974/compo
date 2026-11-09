@@ -32,6 +32,7 @@ const FIXTURES = {
   // the REAL PS-authored spot-channel instrument — not authorable by
   // ag-psd's writer (5 channels); materials-policy: private repo
   'spot-instrument': { real: join(repo, 'materials', 'spot-channels', 'spot-probe.psd') },
+  'warp-instrument': { real: join(repo, 'materials', 'smart-objects-rich', 'smart-probe-cylinder.psd') },
   basic: {
     psd: {
       width: 48, height: 40,

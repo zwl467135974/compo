@@ -4337,7 +4337,8 @@ match exactly and the deltas concentrate at the sharp warped edges (the
 test's frame exclusion IS the criterion). Behavioural tests in
 test/warp-smart.test.ts (3/3: the fallback rebuild, the mesh parse with
 the cylinder bow, the composite acceptance); format.md (+zh) documents
-the baked-on-import contract. model.rs/mod.rs note: the Rust reader needs
-the same extras capture for parity — the Rust import of this instrument
-currently yields the unwarped placed pixels, recorded as the remaining
-mirror work.
+the baked-on-import contract. model.rs/mod.rs note: the Rust mirror
+landed the same day (psd/warp.rs: the descriptor walk + the Coons bake
+formula-for-formula; the SoLd capture rides read_info_block) — the psd
+parity gate runs the real instrument both engines: manifests semantically
+equal, both baked PNGs pixel 0-delta.

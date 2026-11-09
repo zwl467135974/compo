@@ -3386,6 +3386,4 @@ customEnvelopeWarp → meshPoints ObAr，Hrzn+Vrtc UnFl[#Pxl] 各 16——
 确）——原始回退重建两层。烘焙对照仪器里 Photoshop 自身合成验收：平场
 精确一致、偏差集中在锐利变形边缘（测试的边框排除本身就是判据）。行为
 测试 test/warp-smart.test.ts（3/3：回退重建、网格解析含圆柱弯曲、合成
-验收）；format.md（+zh）记录导入即烘焙契约。model.rs/mod.rs 注记：Rust
-读取器需要同样的额外块捕获才能 parity——该仪器的 Rust 导入目前产出未
-变形的放置像素，记为剩余镜像工作。
+验收）；format.md（+zh）记录导入即烘焙契约。model.rs/mod.rs 注记：Rust 镜像当日落地（psd/warp.rs：描述符走查 + 逐式 Coons 烘焙；SoLd 捕获骑 read_info_block）——psd parity 门以真仪器跑双引擎：manifest 语义相等、两张烘焙 PNG 逐像素 0 delta。

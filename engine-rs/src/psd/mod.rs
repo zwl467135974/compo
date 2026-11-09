@@ -11,6 +11,7 @@ pub mod icc;
 pub mod info;
 pub mod model;
 pub mod reader;
+pub mod warp;
 pub mod write;
 
 use crate::fail;
@@ -471,6 +472,9 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
                     }
                 }
             }
+        }
+        "SoLd" | "SoLE" => {
+            layer.sold = Some(r.b[r.p..end].to_vec());
         }
         "iOpa" => {
             let f = r.u8() as f64 / 255.0;
