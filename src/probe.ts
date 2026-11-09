@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, type Canvas } from '@napi-rs/canvas';
 import { compose, type ComposePlatform } from './compose.js';
+import { composeDeep } from './deepcompose.js';
 import { loadProject } from './loader.js';
 import { renderProjectCanvas } from './render.js';
 import { memoGet, memoPut, projectKey, probeCacheCounters, sidecarGet, sidecarPut } from './probe-cache.js';
@@ -269,22 +270,43 @@ export async function probeProject(root: string, opts: ProbeOptions): Promise<Pr
   if (opts.deep) {
     let plane = entry?.plane;
     let W: number, H: number;
+    let region: Region | null = null;
     if (plane && entry) {
       probeCacheCounters.memoHits++;
       W = entry.width; H = entry.height;
     } else {
       const project = loadProject(root);
       W = project.manifest.canvas.width; H = project.manifest.canvas.height;
-      const { renderProjectDeep } = await import('./render.js');
-      plane = await renderProjectDeep(project);
-      if (key) memoPut(root, { key, width: W, height: H, bytes: plane.byteLength, plane });
+      const { preloadAssetsDeep } = await import('./render.js');
+      const { assets, deepAssets } = await preloadAssetsDeep(project);
+      // the float walk is document-space per-pixel everywhere except the
+      // canvas-relative geometry the refusal set already covers (adjustment
+      // masks, vignette centers, folder-mask stretch) — the same region
+      // shift as the 8-bit path is exact here too
+      region = sparseRegion(project.manifest, W, H, false, opts.points ?? [], opts.regions ?? []);
+      if (region) {
+        const rgn = region; // narrowed once — the map callback runs later
+        const sub: Manifest = {
+          ...project.manifest,
+          canvas: { ...project.manifest.canvas, width: rgn.w, height: rgn.h },
+          layers: project.manifest.layers.map((l) => shiftLayer(l, rgn.x, rgn.y)),
+        };
+        plane = composeDeep(sub, assets, deepAssets, platform);
+        probeCacheCounters.sparseRenders++;
+      } else {
+        const { renderProjectDeep } = await import('./render.js');
+        plane = await renderProjectDeep(project);
+        if (key) memoPut(root, { key, width: W, height: H, bytes: plane.byteLength, plane });
+      }
     }
+    const rw = region?.w ?? W;
+    const rx = region?.x ?? 0, ry = region?.y ?? 0;
     const points: ProbePoint[] = (opts.points ?? []).map((p) => {
       const x = Math.round(p.x), y = Math.round(p.y);
       if (x < 0 || y < 0 || x >= W || y >= H) {
         throw new Error(`probe point (${x}, ${y}) is outside the ${W}×${H} canvas`);
       }
-      const i = (y * W + x) * 4;
+      const i = ((y - ry) * rw + (x - rx)) * 4;
       const a = plane[i + 3];
       return {
         x, y,
@@ -299,7 +321,11 @@ export async function probeProject(root: string, opts: ProbeOptions): Promise<Pr
       if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > W || y + h > H) {
         throw new Error(`probe region ${i} (${x}, ${y}, ${w}, ${h}) is outside the ${W}×${H} canvas`);
       }
-      return statsForRegionDeep(plane, W, { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+      const stats = statsForRegionDeep(plane, rw, {
+        x: Math.round(x) - rx, y: Math.round(y) - ry, w: Math.round(w), h: Math.round(h),
+      });
+      // the result echoes the ASK's coordinates, not the sparse canvas's
+      return region ? { ...stats, x: Math.round(x), y: Math.round(y) } : stats;
     });
     return { canvas: { width: W, height: H }, points, regions };
   }

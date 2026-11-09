@@ -155,3 +155,34 @@ pixels (~15 ms written, ~15 ms read, exactness constructive); and the
 sparse path is bit-exact by construction (the region-shifted manifest
 moves only transform and maskPlacement — everything else in the 8-bit
 walk is per-pixel), proven by the cross-path equality test.
+
+## Deep probe tiers (2026-11-09, i7-12700, median of 5, ms)
+
+B4's sparse-raster-reads round extends the sparse path to the float walk:
+a deep probe (deep: true) now composites ONLY the asks' bounding region
+through the same region-shifted manifest as the 8-bit tier — the float
+walk is document-space per-pixel everywhere (flatten/blend/clip/live-mask),
+so the shift is exact by construction; the refusal set is identical
+(adjustments — their geometry is canvas-relative (vignette centers, mask
+stretch) —, effects, masked groups). deepcompose.ts itself is untouched:
+the shift lives entirely in the probe's manifest, so the shared full-render
+path (and its Rust mirror) sees no change.
+
+New fixture: three 16-bit layers at 2000×1400 (one full-canvas), the
+`stress deep` row. The cost structure this exposes:
+
+| stress deep | ms |
+|---|---:|
+| decode — one big 16-bit PNG through decodePng16 (cold) | 1097 |
+| composeDeep, full walk | 382 |
+| probe cold full | 1469 |
+| probe cold sparse (fresh revision — decode forced) | 1125 |
+| probe sparse, warm decode (MCP session shape) | 22.9 |
+| probe warm (memo) | 1.17 |
+
+Budgets: deep sparse-warm-decode ≤ 40 ms; deep memo hit ≤ 3 ms; the
+8-bit tier budgets from the previous section stand. **decodePng16 is now
+the recorded deep bottleneck** (≈1.1 s for one 2000×1400 16-bit asset —
+it dominates every cold deep probe and any revision-bumped re-probe); a
+faster 16-bit decoder (or a decode-once revision note in the asset cache)
+is the next deep perf lever when a workload demands it.

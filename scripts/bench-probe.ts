@@ -18,6 +18,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import { loadProject } from '../src/loader.js';
 import { preloadAssetsDeep } from '../src/render.js';
 import { compose, type ComposePlatform } from '../src/compose.js';
+import { composeDeep } from '../src/deepcompose.js';
+import { encodePng16 } from '../src/png16.js';
 import { probeProject } from '../src/probe.js';
 import { probeCacheInfo, resetProbeCache } from '../src/probe-cache.js';
 import { FORMAT_ID, FORMAT_VERSION, type BlendMode, type Manifest } from '../src/types.js';
@@ -102,6 +104,46 @@ function buildFixture(dir: string, spatial: boolean, seedBase = 7): Manifest {
   return manifest;
 }
 
+/** a 16-bit RGBA gradient+noise+disc plane, the deep fixture's texture */
+async function deep16(w: number, h: number, seed: number): Promise<Uint8Array> {
+  const r = rng(seed);
+  const plane = new Float32Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const dx = x - w * 0.6, dy = y - h * 0.35;
+      const disc = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy) / (w * 0.2));
+      plane[i] = Math.min(2, (x / w) * 0.9 + r() * 0.25 + disc * 0.6);
+      plane[i + 1] = Math.min(2, (y / h) * 0.8 + r() * 0.25 + disc * 0.4);
+      plane[i + 2] = Math.min(2, ((x + y) / (w + h)) * 0.7 + r() * 0.25);
+      plane[i + 3] = Math.min(1, 0.85 + disc * 0.15);
+    }
+  }
+  const u16 = new Uint16Array(plane.length);
+  for (let i = 0; i < plane.length; i++) u16[i] = Math.round(plane[i] * 65535);
+  return await encodePng16(u16, w, h);
+}
+
+/** the deep fixture: three 16-bit layers (one full-canvas), kernel-free */
+async function buildDeepFixture(dir: string): Promise<Manifest> {
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'dbase.png'), await deep16(W, H, 31));
+  writeFileSync(join(dir, 'images', 'd1.png'), await deep16(800, 600, 57));
+  writeFileSync(join(dir, 'images', 'd2.png'), await deep16(700, 500, 83));
+  const manifest: Manifest = {
+    format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: W, height: H },
+    layers: [
+      { id: 'dbase', kind: 'image', imageFile: 'images/dbase.png', name: 'dbase', visible: true },
+      { id: 'd1', kind: 'image', imageFile: 'images/d1.png', name: 'd1', visible: true,
+        opacity: 0.9, blendMode: 'multiply', transform: { x: 1150, y: 700 } },
+      { id: 'd2', kind: 'image', imageFile: 'images/d2.png', name: 'd2', visible: true,
+        opacity: 0.8, blendMode: 'screen', transform: { x: 300, y: 200 } },
+    ],
+  };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return manifest;
+}
+
 const PROBE_POINTS = Array.from({ length: 8 }, (_, k) => ({ x: 200 + k * 150, y: 300 + (k % 4) * 180 }));
 const PROBE_REGIONS = [
   { x: 0, y: 0, w: 10, h: 10 },
@@ -135,7 +177,7 @@ async function main(): Promise<void> {
   const tmp = mkdtempSync(join(tmpdir(), 'compo-bench-probe-'));
   process.env.COMPO_PROBE_CACHE = join(tmp, 'sidecar'); // keep the bench's writes out of the user's cache
   const rows: Array<{ name: string; load: number; decode: number; compose: number; readout: number; e2e: number }> = [];
-  const tierRows: Array<{ name: string; coldFull: number; coldSparse: number; warm: number; sidecar: number }> = [];
+  const tierRows: Array<{ name: string; coldFull: number; coldSparse: number; warm: number; sidecar: number; warmDecodeSparse: number }> = [];
   try {
     for (const spatial of [false, true]) {
       const dir = join(tmp, spatial ? 'spatial' : 'free');
@@ -178,6 +220,15 @@ async function main(): Promise<void> {
         utimesSync(join(dir, 'images/l0.png'), new Date(), new Date());
         return probeProject(dir, SPARSE_ASKS);
       });
+      // sparse with the decode cache warm (fresh revision so no sidecar
+      // entry exists either: kernel-free → true sparse; spatial → refused,
+      // pays the full render)
+      resetProbeCache();
+      const warmDecodeSparse = await timeN(() => {
+        utimesSync(join(dir, 'images/l0.png'), new Date(), new Date());
+        resetProbeCache();
+        return probeProject(dir, SPARSE_ASKS);
+      });
       // one full render primes BOTH tiers at this revision (sparse never
       // fills the memo — it holds a partial render)
       utimesSync(join(dir, 'images/l0.png'), new Date(), new Date());
@@ -193,7 +244,7 @@ async function main(): Promise<void> {
       });
       tierRows.push({
         name: spatial ? 'stress spatial' : 'stress kernel-free',
-        coldFull, coldSparse, warm, sidecar,
+        coldFull, coldSparse, warm, sidecar, warmDecodeSparse,
       });
     }
     for (const dir of ['demo/sunset.compo', 'cases/parity-opaque.compo']) {
@@ -209,6 +260,63 @@ async function main(): Promise<void> {
       });
       rows.push({ name: `${dir} (${w}×${h})`, load: 0, decode: 0, compose: 0, readout: 0, e2e });
     }
+    // ---- the deep fixture: the float walk's sparse tiers ----
+    {
+      const dir = join(tmp, 'deep');
+      await buildDeepFixture(dir);
+      const project = loadProject(dir);
+      const { assets, deepAssets } = await preloadAssetsDeep(project);
+      const load = await timeN(() => loadProject(dir));
+      // the honest decode cost: each iteration re-decodes the big 16-bit
+      // asset (a revision bump really does force this)
+      const decode = await timeN(() => {
+        utimesSync(join(dir, 'images/dbase.png'), new Date(), new Date());
+        return preloadAssetsDeep(loadProject(dir));
+      });
+      const composeMs = await timeN(() => composeDeep(project.manifest, assets, deepAssets, platform));
+      const plane = composeDeep(project.manifest, assets, deepAssets, platform);
+      const readout = await timeN(() => {
+        let acc = 0;
+        for (const rg of PROBE_REGIONS) {
+          for (let yy = rg.y; yy < Math.min(rg.y + rg.h, H); yy += 2) {
+            for (let xx = rg.x; xx < Math.min(rg.x + rg.w, W); xx += 2) {
+              const i = (yy * W + xx) * 4;
+              acc += plane[i] + plane[i + 1] + plane[i + 2] + plane[i + 3];
+            }
+          }
+        }
+        if (acc === -1) console.log(acc);
+      });
+      // wide asks force the full float walk every iteration
+      resetProbeCache();
+      const coldFull = await timeN(() => {
+        utimesSync(join(dir, 'images/dbase.png'), new Date(), new Date());
+        return probeProject(dir, { deep: true, points: PROBE_POINTS, regions: PROBE_REGIONS });
+      });
+      // corner asks on the d1 layer (6% bbox) — sparse deep
+      const DEEP_ASKS = {
+        deep: true,
+        points: [{ x: 1200, y: 800 }, { x: 1500, y: 1000 }],
+        regions: [{ x: 1150, y: 750, w: 300, h: 220 }],
+      };
+      resetProbeCache();
+      const coldSparse = await timeN(() => {
+        utimesSync(join(dir, 'images/dbase.png'), new Date(), new Date());
+        return probeProject(dir, DEEP_ASKS);
+      });
+      // sparse with the decode cache warm (memo empty, no revision bump) —
+      // the compose-only cost the MCP session pays between applies
+      resetProbeCache();
+      const warmDecodeSparse = await timeN(() => {
+        resetProbeCache();
+        return probeProject(dir, DEEP_ASKS);
+      });
+      utimesSync(join(dir, 'images/dbase.png'), new Date(), new Date());
+      await probeProject(dir, { deep: true, points: PROBE_POINTS, regions: PROBE_REGIONS });
+      const warm = await timeN(() => probeProject(dir, DEEP_ASKS));
+      rows.push({ name: 'stress deep (3×16-bit, 2000×1400)', load, decode, compose: composeMs, readout, e2e: coldFull });
+      tierRows.push({ name: 'stress deep', coldFull, coldSparse, warm, sidecar: -1, warmDecodeSparse });
+    }
     const fmt = (v: number): string => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2));
     console.log(`\nprobe bench — median of ${runs}, ${W}×${H}, ${LAYERS} layers (warm process, warm asset cache)`);
     console.log('| fixture | load | decode | compose | readout | probe e2e (full render) |');
@@ -217,11 +325,11 @@ async function main(): Promise<void> {
       console.log(`| ${r.name} | ${fmt(r.load)} | ${fmt(r.decode)} | ${fmt(r.compose)} | ${fmt(r.readout)} | ${fmt(r.e2e)} |`);
     }
     console.log('\nprobe tiers — same fixtures, corner asks (sparse-eligible shape)');
-    console.log('| fixture | cold full (+sidecar write) | cold sparse | warm (memo) | sidecar hit |');
-    console.log('|---|---:|---:|---:|---:|');
+    console.log('| fixture | cold full | cold sparse (fresh revision) | sparse, warm decode | warm (memo) | sidecar hit |');
+    console.log('|---|---:|---:|---:|---:|---:|');
     for (const r of tierRows) {
-      const sparse = r.coldSparse > 0 ? fmt(r.coldSparse) : '—';
-      console.log(`| ${r.name} | ${fmt(r.coldFull)} | ${sparse} | ${fmt(r.warm)} | ${fmt(r.sidecar)} |`);
+      const sc = r.sidecar < 0 ? '—' : fmt(r.sidecar);
+      console.log(`| ${r.name} | ${fmt(r.coldFull)} | ${fmt(r.coldSparse)} | ${fmt(r.warmDecodeSparse)} | ${fmt(r.warm)} | ${sc} |`);
     }
     console.log(`\ncounters: ${JSON.stringify(probeCacheInfo())}`);
   } finally {

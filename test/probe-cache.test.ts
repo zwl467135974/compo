@@ -217,28 +217,94 @@ await test('adjustment layers and masked groups refuse the sparse path; a bad as
 
 await test('deep probes memoize the float plane', async () => {
   const dir = join(tmp, 'deep');
-  mkdirSync(join(dir, 'images'), { recursive: true });
-  const plane = new Float32Array(400 * 300 * 4);
-  for (let p = 0; p < 400 * 300; p++) {
-    plane[p * 4] = (p % 400) / 400;
-    plane[p * 4 + 1] = Math.floor(p / 400) / 300;
-    plane[p * 4 + 2] = 0.3;
-    plane[p * 4 + 3] = 1;
-  }
-  const u16 = new Uint16Array(plane.length);
-  for (let i = 0; i < plane.length; i++) u16[i] = Math.round(plane[i] * 65535);
-  const png16 = await encodePng16(u16, 400, 300);
-  writeFileSync(join(dir, 'images', 'd.png'), png16);
+  await writeDeep16(dir, 'd.png', 400, 300, (x, y) => [x / 400, y / 300, 0.3, 1]);
   writeProject(dir, {
     format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: 400, height: 300 },
     layers: [{ id: 'd', kind: 'image', imageFile: 'images/d.png', name: 'd', visible: true }],
   });
   resetProbeCache();
-  const r1 = await probeProject(dir, { deep: true, points: [{ x: 200, y: 150 }], regions: [{ x: 0, y: 0, w: 50, h: 50 }] });
+  // the whole-canvas region refuses sparse (kernel-free 1-point asks would
+  // take the sparse path, which fills no cache)
+  const asks = { deep: true, points: [{ x: 200, y: 150 }], regions: [{ x: 0, y: 0, w: 400, h: 300 }] };
+  const r1 = await probeProject(dir, asks);
   const hits = probeCacheCounters.memoHits;
-  const r2 = await probeProject(dir, { deep: true, points: [{ x: 200, y: 150 }], regions: [{ x: 0, y: 0, w: 50, h: 50 }] });
+  const r2 = await probeProject(dir, asks);
   assert(probeCacheCounters.memoHits === hits + 1, 'second deep probe hit the memo');
   assert(JSON.stringify(r1) === JSON.stringify(r2), 'identical float readout');
+});
+
+/** writes a 16-bit PNG whose plane the callback paints (straight sRGB 0..1) */
+async function writeDeep16(
+  dir: string, name: string, w: number, h: number,
+  paint: (x: number, y: number) => [number, number, number, number],
+): Promise<void> {
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  const plane = new Float32Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const [r, g, b, a] = paint(x, y);
+      const i = (y * w + x) * 4;
+      plane[i] = r; plane[i + 1] = g; plane[i + 2] = b; plane[i + 3] = a;
+    }
+  }
+  const u16 = new Uint16Array(plane.length);
+  for (let i = 0; i < plane.length; i++) u16[i] = Math.round(plane[i] * 65535);
+  writeFileSync(join(dir, 'images', name), await encodePng16(u16, w, h));
+}
+
+await test('the deep sparse region walk is bit-exact against the full float render', async () => {
+  const dir = join(tmp, 'deep-exact');
+  await writeDeep16(dir, 'base.png', 800, 600, (x, y) => [x / 800, y / 600, 0.25, 1]);
+  await writeDeep16(dir, 'top.png', 320, 220, (x, y) => [0.8 - y / 1100, 0.4 + x / 1600, 0.5, 0.85]);
+  await writeDeep16(dir, 'um.png', 200, 160, (x) => [x < 100 ? 1 : 0.2, 0, 0, 1]);
+  // blends + clip chain + an unlinked doc-space mask: every per-pixel
+  // feature the float walk has (adjustments / effects / masked groups are
+  // the refusal set and covered by the next test)
+  writeProject(dir, {
+    format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: 800, height: 600 },
+    layers: [
+      { id: 'base', kind: 'image', imageFile: 'images/base.png', name: 'base', visible: true },
+      { id: 'top', kind: 'image', imageFile: 'images/top.png', name: 'top', visible: true,
+        opacity: 0.9, blendMode: 'multiply', transform: { x: 380, y: 180 } },
+      { id: 'unl', kind: 'image', imageFile: 'images/top.png', name: 'unl', visible: true,
+        transform: { x: 60, y: 60 },
+        mask: { file: 'images/um.png', enabled: true, linked: true, maskLinked: false,
+          maskPlacement: { x: 500, y: 280, width: 200, height: 160 } } },
+      { id: 'cb', kind: 'image', imageFile: 'images/base.png', name: 'cb', visible: true, transform: { x: 460, y: 320 } },
+      { id: 'cl', kind: 'image', imageFile: 'images/top.png', name: 'cl', visible: true,
+        clipTo: 'cb', opacity: 1, blendMode: 'linear-dodge', transform: { x: 470, y: 330 } },
+    ],
+  });
+  const asks = { deep: true, points: [{ x: 510, y: 260 }, { x: 700, y: 420 }], regions: [{ x: 480, y: 220, w: 260, h: 220 }] };
+  resetProbeCache();
+  const before = probeCacheCounters.sparseRenders;
+  const sparse = await probeProject(dir, asks);
+  assert(probeCacheCounters.sparseRenders === before + 1, 'deep corner asks took the sparse path');
+  const full = await probeProject(dir, { ...asks, regions: [...asks.regions, { x: 0, y: 0, w: 800, h: 600 }] });
+  assert(JSON.stringify(sparse.points) === JSON.stringify(full.points), 'float points identical');
+  assert(JSON.stringify(sparse.regions) === JSON.stringify(full.regions.slice(0, 1)), 'float region stats identical');
+  assert(JSON.stringify(sparse.canvas) === JSON.stringify(full.canvas), 'canvas dims report the full document');
+});
+
+await test('deep documents refuse the sparse path for adjustments', async () => {
+  const dir = join(tmp, 'deep-refuse');
+  await writeDeep16(dir, 'p.png', 800, 600, (x, y) => [x / 800, y / 600, 0.3, 1]);
+  writeProject(dir, {
+    format: FORMAT_ID, version: FORMAT_VERSION, canvas: { width: 800, height: 600 },
+    layers: [
+      { id: 'p', kind: 'image', imageFile: 'images/p.png', name: 'p', visible: true },
+      { id: 'adj', kind: 'adjustment', name: 'blur', visible: true, opacity: 1, adjustment: { type: 'gaussian-blur', radius: 4 } },
+    ],
+  });
+  resetProbeCache();
+  const before = probeCacheCounters.sparseRenders;
+  const res = await probeProject(dir, { deep: true, points: [{ x: 510, y: 260 }], regions: [{ x: 480, y: 220, w: 260, h: 220 }] });
+  assert(probeCacheCounters.sparseRenders === before, 'no sparse deep render with an adjustment in the stack');
+  const full = await probeProject(dir, { deep: true, points: [{ x: 510, y: 260 }], regions: [{ x: 480, y: 220, w: 260, h: 220 }, { x: 0, y: 0, w: 800, h: 600 }] });
+  assert(JSON.stringify(res.points) === JSON.stringify(full.points), 'fallback float results identical');
+  // masked groups share the same refusal scan — the loader pins group masks
+  // to version 3 exactly, so they can only coexist with 8-bit layers (the
+  // 8-bit refusal test covers that arm)
 });
 
 rmSync(tmp, { recursive: true, force: true });

@@ -134,3 +134,31 @@ color-balance 23×、selective-color 15×、calibration 10×、hue-saturation
 本身还贵——所以 sidecar 存裸像素（写 ~15 ms、读 ~15 ms、位精确是
 构造性的）；稀疏路径按构造位精确（区域平移的 manifest 只动 transform
 与 maskPlacement——8-bit 走查其余全部逐像素），由跨路径相等测试证明。
+
+## 深色 probe 分层（2026-11-09，i7-12700，5 次中位数，毫秒）
+
+B4 的稀疏栅格读一轮把稀疏路径延伸到浮点走查：深色 probe（deep: true）
+现在与 8-bit 层一样，经区域平移的 manifest 只合成 asks 的包围区域——
+浮点走查的 flatten/blend/clip/live-mask 全程文档空间逐像素，平移按构造
+精确；拒绝集与 8-bit 一致（调整层——其几何是画布相对量（vignette 中心、
+蒙版拉伸）——、效果、蒙版组）。deepcompose.ts 本体零改动：平移完全
+住在 probe 的 manifest 里，共享的全渲染路径（及其 Rust 镜像）看不到
+任何变化。
+
+新夹具：2000×1400 的三个 16-bit 图层（一幅全幅），即 `stress deep` 行。
+这一轮暴露的成本结构：
+
+| stress deep | 毫秒 |
+|---|---:|
+| decode——一幅大 16-bit PNG 过 decodePng16（冷） | 1097 |
+| composeDeep 全走查 | 382 |
+| probe 冷全渲染 | 1469 |
+| probe 冷稀疏（新修订版——解码被迫） | 1125 |
+| probe 稀疏、热解码（MCP 会话形态） | 22.9 |
+| probe 热（memo） | 1.17 |
+
+预算：深色稀疏-热解码 ≤ 40 ms；深色 memo 命中 ≤ 3 ms；前节的 8-bit
+分层预算照旧。**decodePng16 是记录在案的深色瓶颈**（一幅 2000×1400
+16-bit 资产 ≈1.1 s——它在每次冷深色 probe 和每次修订版变化的再 probe
+里占大头）；更快的 16-bit 解码器（或资产缓存的按修订版免解码注记）
+是下一个深色性能杠杆，等工作负载开口再说。

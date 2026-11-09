@@ -4378,3 +4378,39 @@ in test/probe-cache.test.ts (5/5): cross-path bit-exactness on a stack
 exercising blends/custom blends/linked+unlinked masks/clip chains, the
 revision-bump re-render, the sidecar round-trip, the refusal rules, the
 deep memo, and identical out-of-canvas errors on every tier.
+
+## 2026-11-09 — B4: sparse raster reads for the deep walk
+
+The backlist item's demand arrived with B3's own documented gap: deep
+probes had no sparse path (the float walk "has no region mode" — B3's
+refusal note). This round closes it, and the audit showed the region-mode
+shift needs NO change to the walk itself: flattenLayerDeep, blendDeep,
+clip chains and live masks are document-space per-pixel; the only
+canvas-relative geometry sits in the adjustment kernels (vignette centers
+at W/2, adjustment masks and folder masks stretched to the canvas) and
+the effects pass-through — all inside the SAME refusal set the 8-bit tier
+already uses. So probeProject's deep branch composites the asks' bounding
+region through the region-shifted manifest (transform + maskPlacement
+moved, exactly like the 8-bit shift), calls composeDeep unchanged, and
+reads floats with the region offset; region stats echo the ask's
+coordinates. deepcompose.ts sees zero diff — the shared full-render path
+and its Rust mirror are untouched.
+
+The bench extension (the `stress deep` fixture: three 16-bit layers at
+2000×1400) exposed the real cost structure: decodePng16 is the deep
+bottleneck (≈1.1 s for one big 16-bit asset — it dominates every cold
+deep probe), composeDeep's full walk is 382 ms, and the sparse tiers
+land at 22.9 ms (warm decode — the MCP session shape) and 1.17 ms (memo).
+A fresh revision still pays the decode (1125 ms) — recorded, not hidden.
+Budgets in docs/benchmarks.md (+zh); a faster 16-bit decoder is noted as
+the next deep lever, demand-driven.
+
+Tests in test/probe-cache.test.ts (7/7): the deep sparse walk is
+bit-exact against the full float render on a stack exercising blends,
+clip chains and an unlinked doc-space mask; adjustments refuse the deep
+sparse path with identical fallback results; the deep memo round-trips.
+One loader quirk surfaced and is documented in the test: group masks pin
+the document to version 3 exactly while deep pixels require ≥5, so a
+masked group can only ever coexist with 8-bit layers (the 8-bit refusal
+test covers that arm). The scratch/streaming-IO tail of B4 stays backlist
+— no workload has asked for it yet.

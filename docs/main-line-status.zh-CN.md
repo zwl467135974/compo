@@ -117,7 +117,7 @@ PS 机器的飞轮上进行中（T01 2/2 PASS；T02–T07 排队）。新方向�
 | B1 | **✅ 专色通道读取器**（2026-11-09） | 仪器：`materials/spot-channels/` | 已落地 —— `manifest.spotChannels: [{ name, file }]`（可加），灰度资产 `images/spot-N.png`，双引擎 parity 一致；v1 保留数据，合成绘制为后续；名字取自资源 1006（Pascal 串） |
 | B2 | **✅ Cylinder/自定义变形网格读取器——已落地（2026-11-09，导入即烘焙；TS 侧）** | 仪器：`materials/smart-objects-rich/smart-probe-cylinder.psd` | 已解码：网格骑在图层的 SoLd 描述符里（tagged 块；数据 = 'soLD' + 版本 4 + VersionedDescriptor 16）——条目 Idnt/placed TEXT、……、Trnf VlLs 8 个 double（放置四边形）、warp Objc → warpStyle=warpCustom、bounds（classFloatRect）、customEnvelopeWarp → meshPoints ObAr（前缀 16 + 描述符类 customEnvelopeWarp），含 **Hrzn + Vrtc UnFl[#Pxl] 各 16 个**（4×4 网格按两个平面、行主序、文档像素；角点 (84,92)(355,48)(383,273)(84,273)）。关键：ag-psd 对变形智能对象**整个丢层**（合成回退）——这类文件的导入走 readPsdPlanes（两条记录都解析：背景全画布 + warp-source 335×189 带 alpha）。设计：导入即烘焙（把记录的像素做网格变形烘进 bounds，transform = bounds，smartSource 取自 lnk2） |
 | B3 | **✅ probe 渲染缓存 + 稀疏求值——已落地（2026-11-09）** | 内容键控合成（manifest 字节 + 渲染输入戳 → sha256）：MCP 会话进程内 memo，CLI 一次性进程裸 RGBA sidecar（≥1 MP，1 GB FIFO）；图层栈无空间核且无深色资产时稀疏区域合成（蒙版组拒绝——蒙版拉伸是画布相对量） | 先建基准兑现：冷全渲染 72/261 ms（含 sidecar 写）、稀疏 14 ms、memo 命中 ~5 ms、sidecar 16-19 ms——预算在 docs/benchmarks.md；test/probe-cache.test.ts 5/5（跨路径位精确、修订版变化、拒绝规则） |
-| B4 | scratch/流式 IO、稀疏栅格读 | 无参考——自建、需求驱动 | 积压，不排期 |
+| B4 | **✅ 稀疏栅格读——已落地（2026-11-09）；scratch/流式 IO 留积压** | 需求来自 B3 的文档化缺口：深色 probe 没有区域模式。审计表明平移无需改走查（全部画布相对几何都在拒绝集内），深色分支经区域平移的 manifest 原样过 composeDeep | deepcompose.ts 零 diff（Rust 镜像未动）；bench `stress deep`：decodePng16 ≈1.1 s 记录在案的深色瓶颈、composeDeep 382 ms、稀疏分层 22.9 ms（热解码）/ 1.17 ms（memo）；预算在 docs/benchmarks.md；测试 7/7 |
 
 
 
