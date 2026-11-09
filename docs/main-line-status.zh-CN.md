@@ -114,7 +114,7 @@ PS 机器的飞轮上进行中（T01 2/2 PASS；T02–T07 排队）。新方向�
 
 | # | 事项 | 仪器 / 规格 | 待决设计问题 |
 |---|---|---|---|
-| B1 | **专色通道读取器** | `materials/spot-channels/` —— `spot-probe.psd`（5 通道 = RGB + 2 专色，两种 solidness + 密度块）、`spot-probe.tiff`（SamplesPerPixel 5，ExtraSamples ×2） | 专色通道在 compo 里的表示——无损 v1：导入时 manifest 级元数据 + 灰度资产；导出后置 |
+| B1 | **✅ 专色通道读取器**（2026-11-09） | 仪器：`materials/spot-channels/` | 已落地 —— `manifest.spotChannels: [{ name, file }]`（可加），灰度资产 `images/spot-N.png`，双引擎 parity 一致；v1 保留数据，合成绘制为后续；名字取自资源 1006（Pascal 串） |
 | B2 | **Cylinder/自定义变形网格读取器** | `materials/smart-objects-rich/smart-probe-cylinder.psd` —— warpStyle=warpCustom + customEnvelope meshPoints（4×4 变形网格 ObAr）+ bounds + lnk2/liFD | 网格如何映射进 compo 的变形模型（已有四角 warp；4×4 网格需要网格变形表示或导入即烘焙的决定）。PS 构建备忘：转换为智能对象保住身份；place-embedded 在那个构建上丢了 3 次 |
 | B3 | **probe 渲染缓存 + 稀疏求值** | 本账目 2026-11-06 的设计注记：内容键控渲染缓存（MCP 内存按项目+版本；CLI 持久 sidecar 按内容哈希）+ 稀疏点/区域求值带空间核回退 | 先建基准（预算文档的规矩），数字落进 docs/benchmarks.md |
 | B4 | scratch/流式 IO、稀疏栅格读 | 无参考——自建、需求驱动 | 积压，不排期 |

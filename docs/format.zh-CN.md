@@ -216,6 +216,14 @@ smooth?（圆角平滑）, points?（path）, subpaths?（path，v10）}`。
 任何东西；它们是 载入选区（路径→选区）、钢笔描边路径与 agent 侧操作
 的几何载体。
 
+### 专色通道（可加，任意版本）
+
+可选顶层 `spotChannels` 数组：`{ name, file }` —— 从 PSD/TIFF 导入带出的
+油墨通道（Photoshop 的专色）。每个 `file` 为项目相对的不透明 8-bit PNG，
+灰度存于 RGB（`images/spot-N.png`，白 = 全油墨）；`name` 为源文件中的
+通道名。v1 保留数据——合成渲染暂不绘制专色油墨。loader 对 `file` 按
+images/ 路径同样关押校验。
+
 ### 参考线（加法字段，不限版本）
 
 可选的顶层 `guides` 数组：`{ id, axis: "horizontal" | "vertical", position }`

@@ -148,7 +148,7 @@ gates and a ROADMAP round):
 
 | # | Item | Instrument / spec | Open design question |
 |---|---|---|---|
-| B1 | **Spot-channel reader** | `materials/spot-channels/` — `spot-probe.psd` (5 channels = RGB + 2 spot, two solidity levels + density-painted blocks), `spot-probe.tiff` (SamplesPerPixel 5, ExtraSamples ×2) | compo's representation of spot channels — the lossless v1: manifest-level metadata + grayscale assets on import; export later |
+| B1 | **✅ Spot-channel reader** (2026-11-09) | instrument: `materials/spot-channels/` | LANDED — `manifest.spotChannels: [{ name, file }]` (additive), gray PNG assets `images/spot-N.png`, both engines parity-identical; v1 preserves the data, composite painting is the follow-up; names from resource 1006 (Pascal strings) |
 | B2 | **Cylinder/custom-warp mesh reader** | `materials/smart-objects-rich/smart-probe-cylinder.psd` — warpStyle=warpCustom + customEnvelope meshPoints (the 4×4 warp-mesh ObAr) + bounds + lnk2/liFD | how the mesh maps into compo's warp model (4-corner warp exists; a 4×4 mesh needs a mesh-warp representation or a bake-on-import decision). PS-build note: convert-to-smart-object holds the smart identity; place-embedded lost it 3× on that build |
 | B3 | **probe render cache + sparse evaluation** | the design note in this ledger's 2026-11-06 records: content-keyed render cache (MCP in-memory keyed by project+rev; CLI persistent sidecar keyed by content hashes) + sparse point/region evaluation with a spatial-kernel fallback | bench first (the budgets doc's rule), land the numbers into docs/benchmarks.md |
 | B4 | scratch/streaming IO, sparse raster reads | no reference exists — self-built, demand-driven | backlist, not scheduled |

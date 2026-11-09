@@ -3351,3 +3351,23 @@ lens-correction 对预乘平面做双线性重采样、chromatic-aberration 红�
 的光谱行进采样平面自身的值（8-bit 内核本就按预乘风格累计——颜色乘
 alpha）。deep-parity 用例 N 把五者堆叠——门 26/26，一次通过。深度卖点
 至此完整：16-bit/EXR 胶片扫描端到端编辑，一步都不退回 8 位精度。
+
+
+## 2026-11-09 — B1：专色通道读取器（工作队列第一行）
+
+PS 机器的取证仪器解锁了它（materials/spot-channels：真 PS 版 PSD，
+5 通道 = RGB + 2 专色；同一文档的 TIFF 版带 ExtraSamples）。两台引擎的
+PSD 导入现在都带出专色：`manifest.spotChannels: [{ name, file }]`——
+可加、任意版本——每项一个不透明 8-bit 灰度 PNG（`images/spot-N.png`，
+白 = 全油墨）。TS：convertPsd 增加提取（readPsdPlanes 本就解码全部复合
+平面，额外通道即最后 N 个；名字取自 ag-psd 的 alphaChannelNames），编码
+经调用方注入的 spotGrayOf（双目标保持干净）。Rust：read_spot_planes_at
+在复合平面的平面流里 RGB(+alpha) 之后行走（raw + 共享表 RLE），
+read_resources 解析资源 1006。两条值得留档的发现：名字住在资源
+**1006**（Pascal 串）——ag-psd 的处理表暗示 1045，而这个文件并不携带；
+以及复合的额外通道是**最后**几个平面（透明平面若存在则占 3）。TIFF 侧：
+readTiffRgbaExtras（无压缩 8-bit RGB + ExtraSamples）交叉验证仪器——
+PSD 平面与 TIFF 额外样本逐字节一致（test/spot-channels.test.ts，另测
+普通 RGB PSD 不产生该字段）。psd parity 门新增真仪器用例：manifest
+语义相等（对比 spotChannels）、两张灰度 PNG 0 delta。v1 保留数据；在
+合成中绘制专色油墨是后续（已写入 format.md）。账目 B1 行已勾。

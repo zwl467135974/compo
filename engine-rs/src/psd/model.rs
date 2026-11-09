@@ -420,6 +420,10 @@ pub struct Psd {
     /// separation truth; the CMYK colorize/photo-filter bakes re-separate
     /// through it
     pub icc_profile: Option<Vec<u8>>,
+    /// spot channels (resource 1077 names in id order + the composite's
+    /// extra planes at the 255 scale); empty unless the file carries extras
+    pub spot_names: Vec<String>,
+    pub spot_planes: Vec<Vec<u8>>,
 }
 
 pub struct RawLayer {

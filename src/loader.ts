@@ -543,6 +543,22 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     issues.push(`version must be 1..11 (found ${String(doc.version)})`);
   }
 
+  // spot channels (additive): names + jailed gray-asset files
+  if (doc.spotChannels !== undefined) {
+    if (!Array.isArray(doc.spotChannels)) {
+      issues.push('spotChannels must be an array of { name, file }');
+    } else {
+      doc.spotChannels.forEach((sc: unknown, i: number) => {
+        const sl = `spotChannels[${i}]`;
+        const o = sc as Record<string, unknown> | null;
+        if (!o || typeof o.name !== 'string' || !o.name) issues.push(`${sl}: name must be a non-empty string`);
+        if (typeof o?.file !== 'string' || !o.file.startsWith('images/') || o.file.includes('..')) {
+          issues.push(`${sl}: file must be a project-relative images/ path (${o?.file})`);
+        }
+      });
+    }
+  }
+
   const canvas = doc.canvas as Record<string, unknown> | undefined;
   if (!canvas || !isFiniteNumber(canvas.width) || !isFiniteNumber(canvas.height)
     || !Number.isInteger(canvas.width) || !Number.isInteger(canvas.height)

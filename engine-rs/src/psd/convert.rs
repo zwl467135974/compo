@@ -459,15 +459,35 @@ pub fn convert(psd: &Psd) -> Converted {
     if psd.color_mode == 1 {
         canvas["gray"] = json!(true);
     }
-    let manifest = json!({
+    let mut manifest = json!({
         "format": "compo-project",
         "version": if !ctx.deep_assets.is_empty() { 5 } else if needs_v3 { 3 } else { 2 },
         "canvas": canvas,
         "layers": layers,
     });
+    // spot channels: the composite's extra planes preserved as gray assets
+    // (v1 keeps the data — the composite does not paint spot inks yet)
+    let mut assets = ctx.assets;
+    if !psd.spot_planes.is_empty() {
+        let mut sc = Vec::new();
+        for (i, plane) in psd.spot_planes.iter().enumerate() {
+            let mut rgba = vec![0u8; plane.len() * 4];
+            for (p, g) in plane.iter().enumerate() {
+                rgba[p * 4] = *g;
+                rgba[p * 4 + 1] = *g;
+                rgba[p * 4 + 2] = *g;
+                rgba[p * 4 + 3] = 255;
+            }
+            let file = format!("images/spot-{}.png", i + 1);
+            let name = psd.spot_names.get(i).cloned().unwrap_or_else(|| format!("Spot {}", i + 1));
+            assets.push((file.clone(), rgba, psd.width as u32, psd.height as u32));
+            sc.push(json!({ "name": name, "file": file }));
+        }
+        manifest["spotChannels"] = json!(sc);
+    }
     Converted {
         manifest,
-        assets: ctx.assets,
+        assets,
         deep_assets: ctx.deep_assets,
         notes: ctx.notes,
         layers_created: ctx.layers_created,

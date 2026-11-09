@@ -63,8 +63,10 @@ pub fn parse(bytes: &[u8], skip_layer_image_data: bool) -> Psd {
         }
     };
     // composite image data (ag-psd's canvas) — raw + RLE only
+    let composite_at = r.p;
     if r.p < bytes.len() {
         psd.canvas = read_composite(&mut r, &psd);
+        read_spot_planes_at(&mut r, composite_at, &mut psd);
     }
     if !had_layers && psd.children.is_empty() && psd.canvas.is_none() {
         fail("PSD: no layers and no composite");
@@ -95,6 +97,24 @@ fn read_resources(r: &mut Reader, end: usize, psd: &mut Psd) {
         // default)
         if _id == 1039 {
             psd.icc_profile = Some(r.b[r.p..data_end].to_vec());
+        } else if _id == 1006 {
+            // alpha channel names (Pascal strings: u8 char count + ASCII,
+            // back-to-back to the block end) — what PS writes for the
+            // spot/extra channels (this file carries no 1045)
+            psd.spot_names.clear();
+            while r.p < data_end {
+                let chars = r.b[r.p] as usize;
+                r.p += 1;
+                if r.p + chars > data_end {
+                    break; // garbage guard
+                }
+                let name = String::from_utf8_lossy(&r.b[r.p..r.p + chars]).to_string();
+                r.p += chars;
+                if !name.is_empty() {
+                    psd.spot_names.push(name);
+                }
+            }
+            r.p = data_end;
         }
         r.p = data_end;
     }
@@ -1514,6 +1534,104 @@ fn read_composite(r: &mut Reader, psd: &Psd) -> Option<Pixels> {
         setup_grayscale(wrapper.as_mut().unwrap());
     }
     wrapper
+}
+
+/// The composite's extra (spot) planes — after RGB + optional transparency,
+/// named by resource 1077 in id order. v1: 8-bit RGB documents; the planes
+/// stay 255-scale gray. The extras are the LAST file planes (alpha, when
+/// present, sits at 3): alpha count = channels - 3 - extras.
+fn read_spot_planes_at(r: &mut Reader, at: usize, psd: &mut Psd) {
+    if psd.spot_names.is_empty() {
+        return;
+    }
+    if psd.bits_per_channel != 8 || psd.color_mode != 3 {
+        psd.spot_names.clear();
+        return;
+    }
+    let save = r.p;
+    r.p = at;
+    let alpha = psd.channels as i64 - 3 - psd.spot_names.len() as i64;
+    if alpha < 0 {
+        psd.spot_names.clear();
+        r.p = save;
+        return;
+    }
+    let skip_planes = (3 + alpha.max(0)) as usize;
+    if psd.channels <= skip_planes {
+        psd.spot_names.clear();
+        r.p = save;
+        return;
+    }
+    let compression = r.u16();
+    if compression > 1 {
+        psd.spot_names.clear();
+        r.p = save;
+        return;
+    }
+    let (w, h) = (psd.width, psd.height);
+    let large = r.large;
+    let row_len_size = if large { 4usize } else { 2usize };
+    let mut planes: Vec<Vec<u8>> = Vec::new();
+    if compression == 1 {
+        // the count table covers ALL file channels (nChannels x h, shared)
+        let total = psd.channels * h;
+        let mut lengths = Vec::with_capacity(total);
+        for _ in 0..total {
+            lengths.push(if row_len_size == 4 { r.u32() as usize } else { r.u16() as usize });
+        }
+        for c in 0..psd.channels {
+            let mut out = Vec::with_capacity(w);
+            for y in 0..h {
+                let len = lengths[c * h + y];
+                let row_start = r.p;
+                if c >= skip_planes {
+                    let buffer = r.bytes(len).to_vec();
+                    let mut i = 0usize;
+                    let mut x = 0usize;
+                    while i < buffer.len() && x < w {
+                        let header = buffer[i] as i32;
+                        if header > 128 {
+                            i += 1;
+                            let value = buffer.get(i).copied().unwrap_or(0);
+                            let mut j = 0;
+                            while j <= (256 - header as usize) && x < w {
+                                out.push(value);
+                                j += 1;
+                                x += 1;
+                            }
+                            i += 1;
+                        } else if header < 128 {
+                            let mut j = 0;
+                            while j <= header as usize && x < w {
+                                i += 1;
+                                out.push(buffer.get(i).copied().unwrap_or(0));
+                                j += 1;
+                                x += 1;
+                            }
+                            i += 1;
+                        } else {
+                            i += 1; // 128: no-op
+                        }
+                    }
+                }
+                r.p = row_start + len;
+            }
+            if c >= skip_planes {
+                planes.push(out);
+            }
+        }
+    } else {
+        let plane_bytes = w * h;
+        for c in 0..psd.channels {
+            let start = r.p + c * plane_bytes;
+            if c >= skip_planes && start + plane_bytes <= r.b.len() {
+                planes.push(r.b[start..start + plane_bytes].to_vec());
+            }
+        }
+        r.p += plane_bytes * psd.channels;
+    }
+    psd.spot_planes = planes;
+    r.p = save;
 }
 
 pub use reader::{layer_pixels, read_channel_into, ChannelData as RawChannel, Pixels as PsdPixels};

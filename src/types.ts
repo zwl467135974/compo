@@ -523,6 +523,11 @@ export interface Manifest {
   /** v10: the document's saved paths (the 路径 panel) — geometry in DOC px,
    *  independent of any layer. Writers bump to 10 on first use. */
   paths?: DocPath[];
+  /** Spot channels carried out of a PSD/TIFF import (additive, not gated on
+   *  version): the ink channel's name and its grayscale plane as a
+   *  project-relative 8-bit PNG (opaque, gray in RGB). v1 preserves the
+   *  data — the composite render does not paint spot inks yet. */
+  spotChannels?: Array<{ name: string; file: string }>;
 }
 
 /** Photoshop's path operations — how a subpath combines with the ones

@@ -4289,3 +4289,29 @@ accumulated premultiplied-style — colour weighted by alpha). Deep-parity
 case N stacks all five — gate 26/26, first pass. The deep pitch is now
 whole: a 16-bit/EXR film scan edits end-to-end without a single precision
 step back to 8 bits.
+
+
+## 2026-11-09 — B1: the spot-channel reader (the work queue's first row)
+
+The PS machine's forensic instruments unblocked it (materials/spot-channels:
+a real PS-authored PSD, 5 channels = RGB + 2 spot, and the same document as
+a TIFF with ExtraSamples). Both engines now carry spot channels out of a
+PSD import as `manifest.spotChannels: [{ name, file }]` — additive, any
+version — each file an opaque 8-bit gray PNG (`images/spot-N.png`, white =
+full ink). TS: convertPsd gains the extraction (readPsdPlanes already
+decodes ALL composite planes, so the extras are the last N; names from
+ag-psd's alphaChannelNames) behind a caller-provided spotGrayOf encoder
+(dual-target stays clean). Rust: read_spot_planes_at walks the composite's
+plane stream after the RGB(+alpha) planes (raw + the shared-table RLE),
+and read_resources parses resource 1006. Two findings worth keeping:
+the names live in resource **1006** (Pascal strings) — ag-psd's handler
+table suggested 1045, which this file doesn't carry, and the first
+attempt's EOF chase ended there; and the composite's extras are the LAST
+planes (any transparency plane sits at 3). The TIFF side: readTiffRgbaExtras
+(uncompressed 8-bit RGB + ExtraSamples) cross-verifies the instruments —
+the PSD planes match the TIFF extra samples byte-for-byte (test/spot-
+channels.test.ts, also gates a plain-RGB PSD producing no field). The psd
+parity gate gains the real instrument as a case: manifests semantically
+equal (spotChannels compared), both gray PNGs 0 delta. v1 preserves the
+data; painting spot inks in the composite is the follow-up (documented in
+format.md). Ledger row B1 ticked.

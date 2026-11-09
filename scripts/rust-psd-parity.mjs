@@ -29,6 +29,9 @@ const maskOf = (fill, size = 24) => { const c = createCanvas(size, size); const 
 
 const gradientPhoto = (size) => { const c = createCanvas(size, size); const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, size, size); g.addColorStop(0, '#204060'); g.addColorStop(0.5, '#e0c080'); g.addColorStop(1, '#301010'); x.fillStyle = g; x.fillRect(0, 0, size, size); return c; };
 const FIXTURES = {
+  // the REAL PS-authored spot-channel instrument — not authorable by
+  // ag-psd's writer (5 channels); materials-policy: private repo
+  'spot-instrument': { real: join(repo, 'materials', 'spot-channels', 'spot-probe.psd') },
   basic: {
     psd: {
       width: 48, height: 40,
@@ -174,8 +177,24 @@ const { convertPsd } = require(process.argv[2]); // tsx compiles src/psd.ts on i
     const id = x.createImageData(w, h); id.data.set(rgba); x.putImageData(id, 0, 0);
     return toPng(cv);
   };
-  const { manifest, layerAssets } = await convertPsd(psd, 'fixture.psd', rasterOf, shapeRasterOf, maskOf, assetOf, buf);
+  const spotGrayOf = (plane, w, h) => {
+    const cv = createCanvas(w, h); const x = cv.getContext('2d');
+    const id = x.createImageData(w, h);
+    for (let p = 0; p < w * h; p++) {
+      const g = Math.max(0, Math.min(255, Math.round(plane[p] * 255)));
+      id.data[p * 4] = g; id.data[p * 4 + 1] = g; id.data[p * 4 + 2] = g; id.data[p * 4 + 3] = 255;
+    }
+    x.putImageData(id, 0, 0);
+    return toPng(cv);
+  };
+  const { manifest, layerAssets, spotAssets } = await convertPsd(psd, 'fixture.psd', rasterOf, shapeRasterOf, maskOf, assetOf, buf, spotGrayOf);
   fs.writeFileSync(outDir + '/manifest.json', JSON.stringify(manifest, null, 2) + '\\n');
+  for (let si = 0; si < spotAssets.length; si++) {
+    const img = await loadImage(spotAssets[si].dataUrl);
+    const cv = createCanvas(img.width, img.height);
+    cv.getContext('2d').drawImage(img, 0, 0);
+    fs.writeFileSync(outDir + '/images/spot-' + (si + 1) + '.png', cv.toBuffer('image/png'));
+  }
   for (const a of layerAssets) {
     for (const [k, suffix] of [['dataUrl', ''], ['maskDataUrl', '.mask']]) {
       const url = a[k];
@@ -234,9 +253,14 @@ try {
     // author the fixture with ag-psd's writer
     const { initializeCanvas, writePsd } = await import('ag-psd');
     initializeCanvas((w, h) => createCanvas(w, h));
-    const bytes = Buffer.from(writePsd(spec.psd, { generateThumbnail: false, psb: spec.psb === true }));
-    const inPath = join(T, name + '.psd');
-    writeFileSync(inPath, bytes);
+    let inPath;
+    if (spec.real) {
+      inPath = spec.real;
+    } else {
+      const bytes = Buffer.from(writePsd(spec.psd, { generateThumbnail: false, psb: spec.psb === true }));
+      inPath = join(T, name + '.psd');
+      writeFileSync(inPath, bytes);
+    }
 
     const tsDir = join(T, name + '-ts');
     const rsDir = join(T, name + '-rs');
@@ -265,6 +289,14 @@ try {
       console.error(`FAIL  ${name}: manifests differ`);
       console.error('  ts:', maC.slice(0, 500));
       console.error('  rs:', mbC.slice(0, 500));
+      pass = false;
+      continue;
+    }
+    // spot channels: semantic equality (names + files)
+    const scA = JSON.stringify(ma.spotChannels ?? null);
+    const scB = JSON.stringify(mb.spotChannels ?? null);
+    if (scA !== scB) {
+      console.error(`FAIL  ${name}: spotChannels differ: ${scA} vs ${scB}`);
       pass = false;
       continue;
     }

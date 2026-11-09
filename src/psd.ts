@@ -13,7 +13,7 @@ import { supportedColorModes as agColorModes } from 'ag-psd/dist/psdReader.js';
 import { gradientInterpolationMethodType as agGradientMethod } from 'ag-psd/dist/descriptor.js';
 import type { Adjustment, BlendMode as CompoBlend, Layer, LayerEffects, LayerShape, Manifest } from './types.js';
 import { rasterizeVectorMask, rasterizeLinearGradient, rasterizePatternTiles, type MaskPath, type GradientStopLike } from './vectormask.js';
-import { readFilterEffectMasks, type FilterEffectMask } from './psd-planes.js';
+import { readFilterEffectMasks, readPsdPlanes, type FilterEffectMask } from './psd-planes.js';
 import { parsePsb } from './psb.js';
 export { parsePsb };
 import { labD50ToSrgb } from './cmyk.js';
@@ -700,17 +700,54 @@ export async function convertPsd(
   /** the file's own bytes: needed to decode smart-filter masks ('FEid'),
    *  which live at the file level outside every layer record */
   raw?: Uint8Array,
+  /** encodes a spot channel's normalized plane as an opaque gray PNG
+   *  data URL (caller-provided so psd.ts stays dual-target: Node uses
+   *  @napi-rs/canvas, the worker uses OffscreenCanvas); absent -> spot
+   *  channels are counted in the report but not staged */
+  spotGrayOf?: (plane: Float32Array, w: number, h: number) => string | null,
 ): Promise<{
   manifest: Manifest;
   /** `dataUrl`/`maskDataUrl` carry the final PNG (Node path); the editor
    *  worker swaps them for `pngKey`/`maskKey` — ids into its streamed asset
    *  messages (PNG bytes + transferred ImageBitmap). */
   layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string; pngKey?: string; maskKey?: string }>;
+  /** the PSD/TIFF extra channels (spot inks): one gray PNG data URL per
+   *  channel, written by the caller to manifest.spotChannels[i].file */
+  spotAssets: Array<{ name: string; dataUrl: string }>;
   report: ConversionReport;
 }> {
   const report: ConversionReport = { file: fileName, layersCreated: 0, groupsCreated: 0, masksImported: 0, notes: [] };
   applySmartFilterMasks(psd, raw);
   const layerAssets: Array<{ id: string; dataUrl?: string; maskDataUrl?: string }> = [];
+  // spot channels: the composite's extra planes (after RGB + optional
+  // transparency), named by the file's alphaChannelNames in id order. v1
+  // preserves them as gray assets + manifest metadata - the composite does
+  // not paint spot inks yet.
+  const spotAssets: Array<{ name: string; dataUrl: string }> = [];
+  {
+    const extras: string[] = (psd as { imageResources?: { alphaChannelNames?: string[] } }).imageResources?.alphaChannelNames ?? [];
+    if (extras.length > 0 && raw && spotGrayOf && (psd.channels ?? 0) >= 3 + extras.length) {
+      try {
+        const planes = readPsdPlanes(raw);
+        // the extras are the LAST planes (any transparency plane sits at 3)
+        const start = planes.composite.length - extras.length;
+        if (start >= 3) {
+          for (let i = 0; i < extras.length; i++) {
+            const plane = planes.composite[start + i];
+            if (!plane) continue;
+            const dataUrl = spotGrayOf(plane, planes.width, planes.height);
+            if (!dataUrl) continue;
+            spotAssets.push({ name: extras[i], dataUrl });
+          }
+          if (spotAssets.length > 0) {
+            report.notes.push('专色通道 ' + spotAssets.length + ' 个已保留（' + spotAssets.map((x) => x.name).join('、') + '）；v1 暂不参与合成');
+          }
+        }
+      } catch (e) {
+        report.notes.push('专色通道读取失败：' + (e instanceof Error ? e.message : String(e)));
+      }
+    }
+  }
   const layers: Layer[] = [];
   let counter = 0;
   let yieldCounter = 0;
@@ -1311,5 +1348,11 @@ export async function convertPsd(
     },
     layers,
   };
-  return { manifest, layerAssets, report };
+  if (spotAssets.length > 0) {
+    manifest.spotChannels = spotAssets.map((sa, i) => ({
+      name: sa.name,
+      file: 'images/spot-' + (i + 1) + '.png',
+    }));
+  }
+  return { manifest, layerAssets, spotAssets, report };
 }

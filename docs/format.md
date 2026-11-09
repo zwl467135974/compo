@@ -243,6 +243,15 @@ chars). At most 1000 entries. Paths render nothing by themselves; they are
 geometry for 载入选区 (path → selection), the pen's stroke-path and
 agent-side operations.
 
+### Spot channels (additive, any version)
+
+An optional top-level `spotChannels` array: `{ name, file }` — the ink
+channels carried out of a PSD/TIFF import (Photoshop's spot inks). Each
+`file` is a project-relative opaque 8-bit PNG with the channel's gray in
+RGB (`images/spot-N.png`, white = full ink); `name` is the channel's name
+in the source file. v1 preserves the data — the composite render does not
+paint spot inks yet. The loader jails `file` like every images/ path.
+
 ### Guides (additive, any version)
 
 An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",
