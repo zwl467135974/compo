@@ -532,8 +532,8 @@ parity gates → ROADMAP + this ledger (+zh).
 | 2 | A1 | **✅ spot-channel composite painting — LANDED (2026-11-09)** — `spotChannels` gains `color?: [r,g,b]` (additive; PSD imports default black): the composite OVERPRINTS `color × density` (the spot PNG's gray) over the flattened result in compose() — TS straight-space and the Rust premultiplied mirror agree bit-for-bit (the psd-parity gate's spot-instrument renders 0-delta); renderInputFiles covers the spot files so the probe cache keys on them | photocraft #10276 overprint |
 | 3 | D8 | **✅ brush dynamics (2026-11-09, deterministic agent-first)** — `strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`: per-dab variation keyed on the seeded integer hash (the wave hash — identical across engines), size jitter rides a per-diameter kernel cache (0.5 px quantized), opacity jitter scales the dab density; the shared Stroke engine (editor's brush adopts it when surfaced). The ops-parity BATCH carries a dynamics stroke (0-delta after aligning the dab-counter order — the engines disagreed on whether the counter increments before or after the tip lookup; the test instrumentation caught it) | Compositor BrushStroke.swift (pressure+smoothing spec) |
 | 3 | D2 | **✅ blend-if (2026-11-09, agent-only v1)** — the Layer field `blendIf: { this?, under?, channel? }` (PS Blend If): per-pixel gray-range gates multiply into the effective alpha — this gates the layer's own luminance (or red/green/blue), under gates the backdrop's; blend-if layers composite per-pixel through the W3C formula (blendChannel extended to every separable mode), non-separable refused loudly; deep walk gates in blendDeep; Rust mirror in blend.rs (blend_if_gate + the gates in custom(), x/y already threaded) with blend_if threaded through sk_composite/composite_unit; loader validates (plain image layers, no effects); format.md (+zh) documents the field as agent-only | photocraft engine blend_if |
-| 3 | D9 | puppet warp | photocraft algo/puppet.rs full solver (MIT) |
-| 3 | D3 | layer-style authoring | Compositor LayerEffects.swift + EffectsSheet.swift |
+| 3 | D9 | **DECIDED (owner, 2026-11-10): the full ARAP port, staged** — photocraft algo/puppet.rs (MIT, 1515 lines) is the executable spec: ① the mesh (alpha → SDF → isosurface-stuffed triangle grid, outline-snapped, per-component), ② the deformation (Liu-2008 per-triangle ARAP: local rotation fit from the 2×2 covariance, global sparse-SPD CG per axis, pins as stiff soft constraints, Rigid/Normal/Distort modes), ③ the render (triangle rasterization, back-to-front by pin depth). Each stage lands with its gates + the Rust mirror. No PS oracle — parity is TS↔Rust bit-identical. Stages tracked below | photocraft algo/puppet.rs full solver (MIT) |
+| 3 | D3 | **DECIDED (owner, 2026-11-10): the FULL style panel** — complete layer-style authoring (the effects vocabulary compo already renders: stroke/shadow/glow/bevel/overlays, each with its panel surface + live preview), plus style presets save/apply on top of the existing setLayerStyle (.asl) path. Compositor LayerEffects.swift + EffectsSheet.swift are the interaction spec. Bigger than the presets-only option — staged: ① the panel surfaces per effect family, ② preset save/apply, ③ the .asl round-trip | Compositor LayerEffects.swift + EffectsSheet.swift |
 
 AWAITING THE OWNER — neither machine picks these up unilaterally:
 - the two edge items (gradient-tool multi-stop presets; deep-document
@@ -597,3 +597,15 @@ dynamics is an interactive aesthetic and stays with the friction-list
 round). The parity chase through the dab-counter order was the round's
 honest fight: one off-by-one increment order = max 214/255 divergence,
 caught by the BATCH and instrumented to the exact line.
+
+D9 staging plan (recorded before implementation, the B2 pattern): stage ①
+the mesh — port puppet.rs's coverage→SDF→isosurface-stuffing (the outline-
+snapped triangle grid, per-component separation) as src/paint/puppet-mesh.ts
++ the Rust mirror, with mesh-structure tests (outline following, component
+separation) — no rendering yet. Stage ② the deformation — the ARAP energy
+(local step: atan2 covariance rotation; global step: sparse CG, R=I first
+iteration) as src/paint/puppet-solve.ts + mirror, with deformation tests
+(pin translate moves the region rigidly, distant regions hold, determinism).
+Stage ③ the render + the `puppetWarp` op (pins/modes/density/format fields)
++ the editor tool surface + the parity BATCH case. Each stage commits
+separately; the gates run per stage.
