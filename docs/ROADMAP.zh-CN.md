@@ -3714,3 +3714,22 @@ blendOptions。`exportStyles { file, layers? }` op 从项目图层写库
 Photoshop 的 Styles 面板）是下次那台机器可用时的剩余 oracle。
 
 **D3 完成**：① 每族面板表面，② 预设保存/应用，③ .asl 往返。
+
+## 2026-11-10——D9 阶段③ parity 门：网格分歧收敛
+
+第五道常设 parity 门 `scripts/rust-puppet-parity.mjs`：4 种覆盖形状
+（实心块、圆盘、带鞍点的 L 形、双分量）× 3 组 density+mode 组合，网格
+JSON 结构比较（顶点/三角形相同）+ 变形渲染逐像素对拍，对 Rust 的
+`__puppet-mesh` / `__puppet-warp` 调试命令。**12/12 通过——网格逐位
+一致、渲染 0 delta。**
+
+首跑找到了阶段②网格分歧的真根因，并非此前记录的 f32/f64 假设（Rust
+镜像全程 f64）：Rust Field 构造器用 `min(文档宽) as usize` 钳块矩形上
+界——矩形完全越出文档时负值回绕成巨 usize、二级 `.min(w)` 又钳回整行
+扫描，把填充环标成 COVERED。SDF 于是沿填充环造出第二条轮廓（每形状
++52 顶点、面积虚胖）。TS 的 Math.min 保留负界、扫描循环保持为空——
+两侧都钳到界内后，网格坍缩为恒等。门的渲染比较还抓到采样规则分歧：
+ops.ts 拒绝越界源样本，Rust 的 cast 把它们饱和成 (0,0)——现已对齐为
+拒绝。
+
+**D9 剩余：仅编辑器图钉工具（摩擦轮）。**

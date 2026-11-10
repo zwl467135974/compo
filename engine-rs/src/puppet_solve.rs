@@ -360,9 +360,15 @@ pub fn render_deformed(
                     - (pxc - dst3[0][0]) * (dst3[1][1] - dst3[0][1])) / det;
                 let l0 = 1.0 - l1 - l2;
                 if l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6 { continue; }
-                let sx = (l0 * src3[0][0] + l1 * src3[1][0] + l2 * src3[2][0]) as usize;
-                let sy = (l0 * src3[0][1] + l1 * src3[1][1] + l2 * src3[2][1]) as usize;
-                if sx >= nw || sy >= nh { continue; }
+                // the source sample REJECTS out-of-range positions (ops.ts:
+                // `if (sx < 0 || ...) continue`) — a bare `as usize` saturates
+                // negatives to 0 and would sample the left/top edge instead of
+                // leaving the pixel transparent
+                let sxf = l0 * src3[0][0] + l1 * src3[1][0] + l2 * src3[2][0];
+                let syf = l0 * src3[0][1] + l1 * src3[1][1] + l2 * src3[2][1];
+                if sxf < 0.0 || syf < 0.0 || sxf >= nw as f64 || syf >= nh as f64 { continue; }
+                let sx = sxf as usize;
+                let sy = syf as usize;
                 let si = (sy * nw + sx) * 4;
                 let di = (y * nw + x) * 4;
                 out[di] = src[si];

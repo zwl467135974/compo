@@ -143,13 +143,19 @@ impl Field {
         for by in 0..bh {
             for bx in 0..bw {
                 let mut hit = false;
-                // block coords are AREA coords: the area starts at (-pad, -pad)
-                let px0 = (x0 + bx as i64 * g).max(0) as usize;
-                let px1 = ((x0 + (bx as i64 + 1) * g).min(w as i64)) as usize;
-                let py0 = (y0 + by as i64 * g).max(0) as usize;
-                let py1 = ((y0 + (by as i64 + 1) * g).min(h as i64)) as usize;
-                'outer: for y in py0..py1.min(h) {
-                    for x in px0..px1.min(w) {
+                // block coords are AREA coords: the area starts at (-pad, -pad).
+                // The block rect can lie entirely OUTSIDE the document — clamp
+                // both bounds to 0..w / 0..h so the range comes out EMPTY, like
+                // the TS Math.min. A bare `as usize` on the negative bound
+                // wraps around and the extra .min(w) then scans the whole row /
+                // column, marking the pad ring covered — the phantom outline +
+                // ~52 vertices the parity gate caught
+                let px0 = (x0 + bx as i64 * g).clamp(0, w as i64) as usize;
+                let px1 = (x0 + (bx as i64 + 1) * g).clamp(0, w as i64) as usize;
+                let py0 = (y0 + by as i64 * g).clamp(0, h as i64) as usize;
+                let py1 = (y0 + (by as i64 + 1) * g).clamp(0, h as i64) as usize;
+                'outer: for y in py0..py1 {
+                    for x in px0..px1 {
                         if coverage[y * w + x] as f64 > ALPHA_MIN_255 {
                             hit = true;
                             break 'outer;

@@ -705,3 +705,20 @@ full compo vocabulary field-for-field; the closed loop (apply a library
 style → export → re-apply onto a fresh layer) passes. **D3 COMPLETE** —
 the full style panel: ① per-family surfaces, ② preset save/apply, ③ the
 .asl round-trip.
+
+D9 stage ③ PARITY GATE LANDED (2026-11-10): the fifth standing gate,
+scripts/rust-puppet-parity.mjs — 4 shapes (block / disc / L-saddles /
+two components) × 3 density+mode combos, each asserting a bit-identical
+mesh JSON and a 0-delta render across the engines. **12/12 PASS.** The
+gate found the mesh divergence's REAL root cause on its first run — not
+the hypothesized f32-vs-f64 (the Rust mirror was already f64 throughout)
+but a negative-bound wrap in the Rust Field constructor: a block rect
+past the document edge made `min(negative) as usize` wrap huge and the
+extra `.min(w)` clamp scan the whole row/col, marking the pad ring
+covered — a phantom outline (+52 vertices on every shape). TS's
+Math.min leaves the loop empty. Fixed by clamping both bounds to
+0..w / 0..h. The gate also caught the render's sampling divergence:
+ops.ts REJECTS out-of-range source samples (the pixel stays transparent)
+while the Rust `as usize` saturated negatives to 0 and sampled the left
+edge — aligned to the rejection. **D9 remaining: only the editor pin
+tool (the friction round).**

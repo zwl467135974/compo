@@ -4778,3 +4778,28 @@ is the remaining oracle when that box is next available.
 
 **D3 is complete**: ① the per-family panel surfaces, ② preset
 save/apply, ③ the .asl round-trip.
+
+## 2026-11-10 — D9 stage ③ parity gate: the mesh divergence closed
+
+The fifth standing parity gate, `scripts/rust-puppet-parity.mjs`: 4
+coverage shapes (solid block, disc, L with saddle corners, two
+components) × 3 density+mode combos, each comparing the mesh JSON
+structurally (verts/tris identical) and the warped render pixel-for-pixel
+against the Rust `__puppet-mesh` / `__puppet-warp` debug commands.
+**12/12 PASS — mesh bit-identical, render 0 delta.**
+
+The first run found the real root cause of the stage ② mesh divergence,
+and it was not the f32-vs-f64 hypothesis recorded earlier (the Rust
+mirror is f64 throughout): the Rust Field constructor clamped the block
+rect's upper bound with `min(doc) as usize` — when the rect lies entirely
+past the document edge the negative value wraps into a huge usize and the
+secondary `.min(w)` re-clamps it to a full scan, marking the pad ring
+COVERED. The SDF then minted a second outline around the padding ring
+(+52 vertices on every shape, the area inflation). TS's Math.min keeps
+the negative bound and the scan loop stays empty — clamp both bounds and
+the meshes collapse into identity. The gate's render comparison also
+caught the sampling rule diverging: ops.ts rejects out-of-range source
+samples while the Rust cast saturated them to (0,0) — the rejection is
+now mirrored.
+
+**D9 remaining: the editor pin tool only (the friction round).**
