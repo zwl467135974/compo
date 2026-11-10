@@ -32,6 +32,7 @@ import { PathSelectTool } from './path-select.js';
 import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
 import * as liquifyMod from '../../src/paint/liquify.js';
+import { PuppetSession, type PuppetSessionOpts } from './puppet-session.js';
 import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
@@ -3852,6 +3853,185 @@ function openLiquifyDialog(): void {
   });
 }
 
+/** Puppet Warp (操控变形, D9) — the editor surface of the puppetWarp op:
+ *  the mesh overlays the layer, click adds a pin, drag deforms (ARAP live
+ *  preview, rAF-throttled), Enter/OK bakes the raster exactly like the op
+ *  (old pixels outside the deformed mesh vacate). */
+function openPuppetWarpDialog(): void {
+  const layer = doc.activeLayer();
+  if (!layer || layer.kind !== 'image' || layer.isGroup) return;
+  if (layer.locked) { status.tool.textContent = '操控变形：图层已锁定'; return; }
+  if ((layer.blendMode ?? 'normal') !== 'normal' || layer.effects || layer.clipTo || layer.maskSourceId || layer.animation) {
+    status.tool.textContent = '操控变形：请先栅格化/拼合（仅普通正常混合像素图层）';
+    return;
+  }
+  const store = doc.getRaster(layer.id);
+  if (!store) { status.tool.textContent = '操控变形：该图层的像素尚未就绪，稍候再试'; return; }
+  const W = store.width;
+  const H = store.height;
+  const srcFull = new Uint8ClampedArray(W * H * 4);
+  store.exportTo(srcFull, W);
+  const coverage = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) coverage[i] = srcFull[i * 4 + 3] > 12 ? 255 : 0;
+  const opts: PuppetSessionOpts = { mode: 'normal', density: 'normal', expansion: 2 };
+  const session = new PuppetSession(coverage, W, H, opts);
+  if (session.isEmpty) { status.tool.textContent = '操控变形：图层没有不透明区域'; return; }
+
+  // fit the layer into the dialog canvas (long side ≤ 70vh / 900 px)
+  const fit = Math.min(1, 900 / Math.max(W, H), (window.innerHeight * 0.7) / Math.max(W, H));
+  const pw = Math.max(1, Math.round(W * fit));
+  const ph = Math.max(1, Math.round(H * fit));
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog liquify-box';
+  box.innerHTML = `<div class="dialog-head"><span>操控变形 — ${layer.name ?? layer.id}</span><span class="dialog-actions">
+    <button data-act="ok">确定</button><button data-act="cancel">取消</button></span></div>
+  <div class="liquify-opts">
+    <label>模式 <select id="pp-mode">
+      <option value="normal" selected>正常</option><option value="rigid">刚硬</option><option value="distort">扭曲</option>
+    </select></label>
+    <label>密度 <select id="pp-density">
+      <option value="normal" selected>正常</option><option value="fewer">点较少</option><option value="more">点较多</option>
+    </select></label>
+    <label>扩展 <input id="pp-expansion" type="range" min="0" max="10" value="2"><span>2</span></label>
+    <span class="hint">点击加图钉 · 拖动变形 · Alt+点击删图钉（${session.pins.length}/64）</span>
+  </div>
+  <div class="liquify-canvas-wrap"><canvas class="liquify-canvas" width="${pw}" height="${ph}"></canvas></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const cvs = box.querySelector('.liquify-canvas') as HTMLCanvasElement;
+  const cctx = cvs.getContext('2d')!;
+  const hint = box.querySelector('.hint') as HTMLElement;
+  const statusText = (): string => `点击加图钉 · 拖动变形 · Alt+点击删图钉（${session.pins.length}/64）`;
+  hint.textContent = statusText();
+
+  // the full-scale deformed raster, drawn scaled into the dialog canvas
+  const display = document.createElement('canvas');
+  display.width = W;
+  display.height = H;
+  const dctx = display.getContext('2d')!;
+  let raf = 0;
+  const redraw = (): void => {
+    const deformed = session.pins.length ? session.render(srcFull) : srcFull;
+    const img = dctx.createImageData(W, H);
+    img.data.set(deformed);
+    dctx.putImageData(img, 0, 0);
+    cctx.clearRect(0, 0, pw, ph);
+    cctx.drawImage(display, 0, 0, pw, ph);
+    // the mesh: thin triangle edges (subsampled — every triangle is small)
+    cctx.strokeStyle = 'rgba(20,120,255,0.35)';
+    cctx.lineWidth = 0.5;
+    cctx.beginPath();
+    for (const [a, b, c] of session.mesh.tris) {
+      const va = session.mesh.verts[a], vb = session.mesh.verts[b], vc = session.mesh.verts[c];
+      cctx.moveTo(va[0] * fit, va[1] * fit);
+      cctx.lineTo(vb[0] * fit, vb[1] * fit);
+      cctx.lineTo(vc[0] * fit, vc[1] * fit);
+      cctx.closePath();
+    }
+    cctx.stroke();
+    // the pins: PS-yellow dots, the src position ghosted when dragged
+    for (const p of session.pins) {
+      cctx.fillStyle = '#ffd24d';
+      cctx.beginPath();
+      cctx.arc(p.dst[0] * fit, p.dst[1] * fit, 4, 0, Math.PI * 2);
+      cctx.fill();
+      cctx.strokeStyle = '#8a6a00';
+      cctx.stroke();
+    }
+  };
+  const schedule = (): void => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; redraw(); });
+  };
+  redraw();
+
+  const toDoc = (e: { clientX: number; clientY: number }): [number, number] => {
+    const r = cvs.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+  };
+  const HIT = 10 / Math.max(fit, 1e-6); // ~10 screen px in doc units
+  let dragging = -1;
+  cvs.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const p = toDoc(e);
+    const hit = session.hitPin(p, HIT);
+    if (e.altKey) {
+      if (hit >= 0) {
+        session.removePin(hit);
+        hint.textContent = statusText();
+        schedule();
+      }
+      return;
+    }
+    try { cvs.setPointerCapture(e.pointerId); } catch { /* synthetic events have no active pointer */ }
+    dragging = hit >= 0 ? hit : session.addPin(p);
+    if (dragging >= 0) hint.textContent = statusText();
+    schedule();
+  });
+  cvs.addEventListener('pointermove', (e) => {
+    if (dragging < 0) return;
+    session.movePin(dragging, toDoc(e));
+    schedule();
+  });
+  cvs.addEventListener('pointerup', () => (dragging = -1));
+  cvs.addEventListener('dblclick', (e) => {
+    const p = toDoc(e);
+    const hit = session.hitPin(p, HIT);
+    if (hit >= 0) {
+      session.removePin(hit);
+      hint.textContent = statusText();
+      schedule();
+    }
+  });
+  for (const [id, key] of [['pp-mode', 'mode'], ['pp-density', 'density']] as const) {
+    (box.querySelector(`#${id}`) as HTMLSelectElement).addEventListener('change', (ev) => {
+      const v = (ev.target as HTMLSelectElement).value;
+      if (key === 'mode') opts.mode = v as PuppetSessionOpts['mode'];
+      else opts.density = v as PuppetSessionOpts['density'];
+      session.rebuild(coverage, opts);
+      schedule();
+    });
+  }
+  {
+    const el = box.querySelector('#pp-expansion') as HTMLInputElement;
+    const label = el.nextElementSibling as HTMLElement;
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      label.textContent = el.value;
+      if (v !== opts.expansion) {
+        opts.expansion = v;
+        session.rebuild(coverage, opts);
+        schedule();
+      }
+    });
+  }
+  const close = (): void => { if (raf) cancelAnimationFrame(raf); wrap.remove(); };
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    if (session.pins.length) {
+      const out = session.render(srcFull);
+      store.loadFrom(out, W);
+      const before = new Map<string, Uint8ClampedArray>();
+      const after = new Map<string, Uint8ClampedArray>();
+      const keys: string[] = [];
+      for (const [k, t] of store.tiles) {
+        before.set(k, new Uint8ClampedArray(t.length));
+        after.set(k, t);
+        keys.push(k);
+      }
+      doc.pushPaintHistory(layer.id, '操控变形', before, after, keys);
+      for (const k of keys) doc.paintedLayer(layer.id)?.dirtyTiles.add(k);
+      // the metadata rides the layer exactly like the op's
+      layer.puppetWarp = { pins: session.pins.map((p) => ({ src: [Math.round(p.src[0]), Math.round(p.src[1])], dst: [Math.round(p.dst[0]), Math.round(p.dst[1])] })), mode: opts.mode, density: opts.density, expansion: opts.expansion };
+      doc.recompose();
+      renderChrome();
+    }
+    close();
+  });
+}
+
 /** Gradient stop editor — the tool's 停停靠点 (pos/colour/alpha per
  *  stop) with a live preview strip; saving writes into the preset store
  *  shared with the gradient-map dialog. */
@@ -4194,6 +4374,7 @@ function buildMenuBar(): void {
       ['选择主体', () => actions.subjectSelect(), undefined, hasDoc],
     ] },
     { title: '滤镜', items: [
+      ['操控变形…（Puppet Warp）', () => openPuppetWarpDialog(), undefined, activeImage],
       ['液化…（网格位移场）', () => openLiquifyDialog(), undefined, activeImage],
       ['镜头配置库（lensfun）…', () => openLensProfileDialog(), undefined, activeImage],
       ['直接滤镜…（烘进像素）', () => actions.openDirectFilter(), 'directFilter', activeImage],

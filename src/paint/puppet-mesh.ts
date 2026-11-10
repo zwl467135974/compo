@@ -31,6 +31,8 @@ export interface PuppetMesh {
 const DENSITY_CELLS: Record<PuppetDensity, number> = { fewer: 12, normal: 20, more: 32 };
 const ALPHA_MIN = 0.05; // alpha above this counts as part of the puppet
 const FIELD_BLOCKS = 1024; // the outline field's longest side, in blocks
+// dual-target: the editor bundles this module — no `process` in browsers
+const PUPPET_DEBUG = typeof process !== 'undefined' && !!process.env.PUPPET_DEBUG;
 const MAX_OUTLINE_POINTS = 20_000;
 const NONE = Number.MAX_SAFE_INTEGER;
 
@@ -524,7 +526,7 @@ export function buildPuppetMesh(
   if (W < 1 || H < 1) return empty;
   const field = new Field(coverage, W, H, e);
   const loops = field.outline();
-  if (process.env.PUPPET_DEBUG) {
+  if (PUPPET_DEBUG) {
     console.log('dbg: loops', loops.length, 'loop pts', loops.map((l) => l.length).join(','));
   }
   if (!loops.length) return empty;
@@ -587,7 +589,7 @@ export function buildPuppetMesh(
     segs.push(...next);
     if (!split) break;
   }
-  if (process.env.PUPPET_DEBUG) {
+  if (PUPPET_DEBUG) {
     console.log('dbg: dl pts', dl.pts.length, 'tris(alive)', dl.tris.filter((t) => t.alive).length, 'segs', segs.length);
   }
   const inside = new Inside(dl.pts, segs, spacing);

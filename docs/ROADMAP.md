@@ -4803,3 +4803,33 @@ samples while the Rust cast saturated them to (0,0) — the rejection is
 now mirrored.
 
 **D9 remaining: the editor pin tool only (the friction round).**
+
+## 2026-11-10 — D9 closed: the editor pin tool (操控变形)
+
+The Puppet Warp editor surface, following the 液化 dialog pattern: a
+滤镜-menu dialog opens on the active layer (the op's guards mirrored —
+plain Normal-blend pixel layer, unlocked, 8-bit, opaque region present),
+fits it into a canvas, and the mesh overlays it. Click adds a pin,
+drag deforms with an ARAP live preview (rAF-throttled, full-scale
+solve — no downscaled proxy), Alt+click / double-click removes a pin,
+mode/density/expansion rebuild the mesh live, Enter/OK bakes the
+render into the layer raster (液化's tile-history commit semantics)
+and rides the same `puppetWarp` metadata the op writes.
+
+The engine side lives in editor/src/puppet-session.ts — pins, hit
+testing, mesh rebuild, and the render (ops.ts puppetWarp's
+rasterization verbatim) — pure TS, tested in
+test/puppet-session.test.ts (4 cases): pin lifecycle + the 64 cap,
+the deform/vacate behaviour, pins surviving density rebuilds, and the
+strongest one: the session render is BIT-IDENTICAL to the puppetWarp
+op's output on the same raster + pins — the editor path and the agent
+path are one pipeline. The GUI smoke ran in the fixed dev browser:
+dialog opens, a pin dragged 60px deforms the composite, OK marks the
+doc dirty and lands the metadata.
+
+One dual-target fix along the way: puppet-mesh.ts read
+`process.env.PUPPET_DEBUG` directly — the editor now bundles this
+module, so the debug switch became a `typeof process` guard.
+
+**D9 is complete**: mesh ① + solver ② + op/render ③ + the Rust
+mirrors + the parity gate + the editor pin tool.
