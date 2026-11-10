@@ -3533,3 +3533,17 @@ A1 专色绘制）。
 Rust 臂（BATCH 没跑它）。两者现已镜像，且都由 ops-parity BATCH 钉住
 （门产出 diss.mask.png / lc.mask.png 双引擎字节一致）。run-tests 增行为
 行（亮度显现、区间裁切、羽化半透、反转、恰好一来源守卫）——157 ok。
+
+## 2026-11-09——D7：计算 / 应用图像（v1，agent-only）
+
+PS 应用图像与计算落地为两个蒙版目标 op（v1 范围）：`applyImage` 把一个
+源图层的通道混入本图层蒙版；`calculations` 混合两个通道。通道集：亮度
+（0.2126/0.7152/0.0722）、red/green/blue、alpha；灰度混合集：normal·
+multiply·screen·add·subtract·darker·lighter·difference·overlay·
+hard-light·soft-light；opacity 向来源混合；逐来源 invert。共享内核
+`src/paint/channels.ts`（channelPlane + grayBlend + GRAY_BLEND_MODES）；
+Rust 镜像在 ops2.rs（channel_plane、gray_blend、共享蒙版烘焙），臂从
+manifest 解析源文件——ops-parity BATCH 带上两个 op（第一个 calculations
+用例选了被 CAS 改过尺寸的源、被尺寸规则拦下；用例已改同尺寸源）。
+format.md（+zh）按常设规矩记为 agent-only。run-tests 增应用图像亮度乘
++ 计算滤色行为行（158 ok）。

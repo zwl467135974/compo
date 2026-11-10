@@ -114,6 +114,8 @@ const BATCH = [
   { op: 'addLayer', layer: { id: 'lc', kind: 'image', transform: { x: 200, y: 90 }, blendMode: 'lighter-color' }, imageSource: 'SRC/photo2.png' },
   { op: 'setMask', id: 'lc', colorRange: { sampleAt: { x: 10, y: 10 }, fuzziness: 30 } },
   { op: 'setMask', id: 'diss', luminosity: { black: 30, white: 220, feather: 25 } },
+  { op: 'applyImage', id: 'dc', source: { layerId: 'fs', channel: 'luminosity' }, blendMode: 'multiply' },
+  { op: 'calculations', id: 'lc', source1: { layerId: 'diss', channel: 'luminosity' }, source2: { layerId: 'lc', channel: 'alpha' }, blendMode: 'screen', opacity: 0.9 },
   { op: 'setMask', id: 'lc', colorRange: { sampleAt: { x: 10, y: 10 }, fuzziness: 30 } },
   { op: 'setMask', id: 'diss', luminosity: { black: 30, white: 220, feather: 25 } },
   { op: 'deletePath', id: 'p1' },

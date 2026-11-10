@@ -1211,6 +1211,60 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('applyImage + calculations: channel planes blend into masks', async () => {
+  const W = 20, H = 1;
+  const mkPng = async (name: string, fn: (x: number) => [number, number, number, number]): Promise<void> => {
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    const id = ctx.createImageData(W, H);
+    for (let x = 0; x < W; x++) {
+      const [r, g, b, a] = fn(x);
+      id.data[x * 4] = r; id.data[x * 4 + 1] = g; id.data[x * 4 + 2] = b; id.data[x * 4 + 3] = a;
+    }
+    ctx.putImageData(id as never, 0, 0);
+    writeFileSync(resolve(dir2, 'images', name), await cv.encode('png'));
+  };
+  const dir2 = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+  // bg: full-opaque mid-gray; tex: red channel ramp 0..255, luminosity = red
+  await mkPng('bg.png', (x) => [128, 128, 128, 255]);
+  await mkPng('tex.png', (x) => [Math.round(x / (W - 1) * 255), 60, 90, 255]);
+  await applyOps(dir2, [
+    { op: 'addLayer', layer: { id: 'bg', kind: 'image', imageFile: 'images/bg.png' } } as Op,
+    { op: 'addLayer', layer: { id: 'tex', kind: 'image', imageFile: 'images/tex.png' } } as Op,
+  ]);
+  // Apply Image: the target's OWN luminosity blends multiply into its (absent → new) mask
+  await applyOps(dir2, [{ op: 'applyImage', id: 'tex', source: { layerId: 'tex', channel: 'luminosity' }, blendMode: 'multiply' } as Op]);
+  // bg is an opaque bottom layer → the observable is the COLOR mix: the
+  // luminosity mask scales tex's contribution over the bg gray
+  const lo = await pixel(dir2, 2, 0);
+  const hi = await pixel(dir2, 19, 0);
+  assert.ok(Math.abs(lo[0] - 128) < 30, `applyImage: dark end mostly bg (${lo.join(',')})`);
+  assert.ok(hi[0] - lo[0] > 50, `applyImage: the luma ramp shows through (${lo[0]} → ${hi[0]})`);
+  // Calculations: two sources screen into bg's mask — the bg layer gains one
+  await applyOps(dir2, [{
+    op: 'calculations', id: 'bg',
+    source1: { layerId: 'tex', channel: 'red' },
+    source2: { layerId: 'bg', channel: 'luminosity' },
+    blendMode: 'screen', opacity: 1,
+  } as Op]);
+  // the calculations mask is verified directly: screen(redRamp, bgLuma 128)
+  // — 128 at the dark end rising to 255 at the bright end
+  const maskImg = await loadImage(resolve(dir2, 'images', 'bg.mask.png'));
+  const mcv = createCanvas(W, H);
+  const mctx = mcv.getContext('2d');
+  mctx.drawImage(maskImg, 0, 0);
+  const md = mctx.getImageData(0, 0, W, H).data;
+  const gray = (x: number): number => md[x * 4];
+  assert.equal(gray(0), 128, 'screen(ramp0, 128) = 128');
+  assert.equal(gray(W - 1), 255, 'screen(ramp255, 128) = 255');
+  assert.ok(gray(10) > gray(5) && gray(15) > gray(10), 'monotone rising through the ramp');
+  // validation: unknown blend mode rejects
+  await assert.rejects(
+    applyOps(dir2, [{ op: 'applyImage', id: 'tex', source: { layerId: 'tex' }, blendMode: 'linear-light' } as Op]),
+    /blendMode must be one of/,
+  );
+});
+
 await test('setMask luminosity: luma as reveal, range cut, feather partials, invert', async () => {
   const W = 30, H = 1;
   const cv = createCanvas(W, H);

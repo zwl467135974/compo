@@ -4536,3 +4536,21 @@ ops-parity BATCH (the gate produces diss.mask.png / lc.mask.png
 byte-identical across engines). run-tests gained the behavioural row
 (luma reveal, range cut, feather partials, invert, exactly-one guard) —
 157 ok.
+
+## 2026-11-09 — D7: Calculations / Apply Image (v1, agent-only)
+
+PS Apply Image and Calculations land as two ops targeting MASKS (v1
+scope): `applyImage` blends one source layer's channel into the layer's
+mask; `calculations` blends two channels. The channel set: luminosity
+(house 0.2126/0.7152/0.0722), red/green/blue, alpha; the grayscale blend
+set: normal·multiply·screen·add·subtract·darker·lighter·difference·
+overlay·hard-light·soft-light; opacity mixes toward the source; per-source
+invert. Shared kernel `src/paint/channels.ts` (channelPlane + grayBlend +
+GRAY_BLEND_MODES); the Rust mirror rides ops2.rs (channel_plane,
+gray_blend, the shared mask bake) with the arms resolving source files
+from the manifest — the ops-parity BATCH carries both ops (the first
+calculations case picked a CAS-resized source and threw on the size rule;
+the case now uses same-size sources). format.md (+zh) documents both as
+agent-only per the standing rule. run-tests gained the
+apply-image-luminosity-multiply + calculations-screen behavioural row
+(158 ok).

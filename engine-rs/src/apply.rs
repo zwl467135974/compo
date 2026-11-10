@@ -663,6 +663,54 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             layers[li] = low;
             layers.insert(li + 1, high);
         }
+        "applyImage" | "calculations" => {
+            let is_calc = op.get("op").and_then(|v| v.as_str()) == Some("calculations");
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("applyImage/calculations without id")).to_string();
+            // resolve the source specs first — each lookup takes its own
+            // mutable manifest borrow and drops it before the target check
+            let mut resolve_source = |key: &str, invert: bool| -> (String, String, bool) {
+                let sp = op.get(key).unwrap_or_else(|| fail(&format!("{}: missing {key}", op.get("op").and_then(|v| v.as_str()).unwrap_or(""))));
+                let lid = sp.get("layerId").and_then(|v| v.as_str()).unwrap_or_else(|| fail(&format!("{key}.layerId required"))).to_string();
+                let channel = sp.get("channel").and_then(|v| v.as_str()).unwrap_or("luminosity").to_string();
+                let layers = layers_mut(m);
+                let si = find_idx(layers, &lid);
+                let sf = layers[si].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if sf.is_empty() { fail(&format!("applyImage: source layer \"{lid}\" must be an image layer")); }
+                (channel, sf, invert)
+            };
+            let mut source_files: Vec<(String, String, bool)> = if is_calc {
+                vec![
+                    resolve_source("source1", op.get("invert1").and_then(|v| v.as_bool()).unwrap_or(false)),
+                    resolve_source("source2", op.get("invert2").and_then(|v| v.as_bool()).unwrap_or(false)),
+                ]
+            } else {
+                vec![resolve_source("source", op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false))]
+            };
+            let blend_mode = op.get("blendMode").and_then(|v| v.as_str()).unwrap_or("multiply").to_string();
+            let opacity = op.get("opacity").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.0, 1.0);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let (lkind, limage, lmask_file) = {
+                let l = &layers[li];
+                (l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("mask").and_then(|mk| mk.get("file")).and_then(|v| v.as_str()).map(|x| x.to_string()))
+            };
+            if lkind != "image" || limage.is_empty() { fail("applyImage: needs an image layer"); }
+            if layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) {
+                fail("applyImage: groups are not a channel target");
+            }
+            crate::ops2::op_apply_image_or_calculations(
+                root, &id, &limage, &source_files, &blend_mode, opacity, lmask_file.as_deref(),
+            );
+            source_files.clear();
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let lobj = layers[li].as_object_mut().unwrap();
+            lobj.insert("mask".into(), serde_json::json!({
+                "file": format!("images/{id}.mask.png"), "enabled": true, "linked": true,
+            }));
+        }
         "cleanMatte" => {
             let (lkind, limage) = {
                 let layers = layers_mut(m);

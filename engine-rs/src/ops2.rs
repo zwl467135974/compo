@@ -320,10 +320,107 @@ pub fn op_frequency_separate(root: &Path, layer_id: &str, image_file: &str, radi
     (low_rel, high_rel)
 }
 
-/// colorRangeMask — PS Select > Color Range, formula-for-formula with
-/// src/paint/color-range.ts: normalized RGB distance to the sample; full
-/// reveal within fuzziness×2.55×1.5, linear falloff to zero at twice the
-/// band. Sample color explicit or pulled from the layer at sampleAt.
+// ---- channels.ts, verbatim — the Calculations/Apply-Image machinery ----
+
+fn channel_plane(px: &[u8], w: usize, h: usize, channel: &str) -> Vec<u8> {
+    let n = w * h;
+    let mut out = vec![0u8; n];
+    for p in 0..n {
+        let i = p * 4;
+        out[p] = match channel {
+            "red" => px[i],
+            "green" => px[i + 1],
+            "blue" => px[i + 2],
+            "alpha" => px[i + 3],
+            _ => (0.2126 * px[i] as f64 + 0.7152 * px[i + 1] as f64 + 0.0722 * px[i + 2] as f64).round() as u8,
+        };
+    }
+    out
+}
+
+fn gray_blend(mode: &str, d: f64, s: f64) -> f64 {
+    let dd = d / 255.0;
+    let ss = s / 255.0;
+    let out = match mode {
+        "normal" => ss,
+        "multiply" => dd * ss,
+        "screen" => dd + ss - dd * ss,
+        "add" => dd + ss,
+        "subtract" => dd - ss,
+        "darker" => dd.min(ss),
+        "lighter" => dd.max(ss),
+        "difference" => (dd - ss).abs(),
+        "overlay" => if dd <= 0.5 { 2.0 * dd * ss } else { 1.0 - 2.0 * (1.0 - dd) * (1.0 - ss) },
+        "hard-light" => if ss <= 0.5 { 2.0 * dd * ss } else { 1.0 - 2.0 * (1.0 - dd) * (1.0 - ss) },
+        "soft-light" => if dd <= 0.5 {
+            dd - (1.0 - 2.0 * ss) * dd * (1.0 - dd)
+        } else {
+            dd + (2.0 * ss - 1.0) * ((if dd <= 0.25 { ((16.0 * dd - 12.0) * dd + 4.0) * dd } else { dd.sqrt() }) - dd)
+        },
+        _ => fail(&format!("gray blend: unknown mode {mode}")),
+    };
+    out * 255.0
+}
+
+fn decode_layer_plane(root: &Path, file: &str, w: usize, h: usize, channel: &str) -> Vec<u8> {
+    let bytes = fs::read(root.join(file)).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+    let img = crate::decode_png(&bytes, file);
+    if img.w as usize != w || img.h as usize != h {
+        fail(&format!("source size {}×{} must match the target's {}×{}", img.w, img.h, w, h));
+    }
+    channel_plane(&img.px, w, h, channel)
+}
+
+/// Apply Image / Calculations (v1) — the shared mask bake: source channel
+/// planes blend into the layer's mask through the grayscale mode
+/// (src/ops.ts verbatim). `source_files` = (channel, file, invert) per
+/// source, resolved by the apply.rs arm from the manifest.
+pub fn op_apply_image_or_calculations(
+    root: &Path, id: &str, image_file: &str,
+    source_files: &[(String, String, bool)],
+    blend_mode: &str, opacity: f64,
+    existing_mask: Option<&str>,
+) {
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let img = crate::decode_png(&bytes, image_file);
+    let (w, h) = (img.w as usize, img.h as usize);
+    let mut planes: Vec<Vec<u8>> = Vec::new();
+    for (channel, file, _inv) in source_files {
+        planes.push(decode_layer_plane(root, file, w, h, channel));
+    }
+    let mut out = vec![0u8; w * h];
+    if let Some(mf) = existing_mask {
+        let mbytes = fs::read(root.join(mf)).unwrap_or_else(|e| fail(&format!("{mf}: {e}")));
+        let mimg = crate::decode_png(&mbytes, mf);
+        if mimg.w as usize != w || mimg.h as usize != h { fail("the existing mask size must match the layer"); }
+        for q in 0..w * h { out[q] = mimg.px[q * 4]; }
+    }
+    let has_dst = existing_mask.is_some();
+    for (k, plane) in planes.iter().enumerate() {
+        let inv = source_files.get(k).map(|t| t.2).unwrap_or(false);
+        let dst_ready = has_dst || k > 0;
+        for q in 0..w * h {
+            let src_v = if inv { 255.0 - plane[q] as f64 } else { plane[q] as f64 };
+            if !dst_ready {
+                out[q] = src_v.round() as u8;
+                continue;
+            }
+            let dst_v = out[q] as f64;
+            let blended = gray_blend(blend_mode, dst_v, src_v);
+            out[q] = (dst_v + (blended - dst_v) * opacity).round() as u8;
+        }
+    }
+    let mut mid = vec![0u8; w * h * 4];
+    for (q, v) in out.iter().enumerate() {
+        mid[q * 4] = *v;
+        mid[q * 4 + 1] = *v;
+        mid[q * 4 + 2] = *v;
+        mid[q * 4 + 3] = 255;
+    }
+    let rel = format!("images/{id}.mask.png");
+    crate::encode_png(&root.join(&rel), w as u32, h as u32, &mid);
+}
+
 pub fn color_range_mask(
     abs: &Path, root: &Path, image_file: &str,
     color: Option<[f64; 3]>, sample_at: Option<(i64, i64)>,

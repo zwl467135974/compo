@@ -17,6 +17,7 @@ import { cleanMattePixels } from './paint/clean-matte.js';
 import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
+import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects } from './asl.js';
@@ -119,6 +120,29 @@ export type Op =
       tolerance?: number;
       /** stored path name (default "描摹 n") */
       name?: string }
+  | { op: 'applyImage'; id: string;
+      /** PS Apply Image (v1, agent-only): a source layer's channel blends
+       *  into this layer's MASK (creating it when absent) through the
+       *  grayscale blend mode. Channels: luminosity (house 0.2126/0.7152/
+       *  0.0722), red/green/blue, alpha. The source PNG must match the
+       *  target's pixel size. blendMode from GRAY_BLEND_MODES (default
+       *  multiply), opacity mixes toward the source (0..1), invert flips
+       *  the channel first */
+      source: { layerId: string; channel?: ChannelId };
+      blendMode?: GrayBlendMode;
+      opacity?: number;
+      invert?: boolean }
+  | { op: 'calculations'; id: string;
+      /** PS Calculations (v1, agent-only): two source channels blend
+       *  through the grayscale mode into this layer's MASK (creating it
+       *  when absent). invert1/invert2 flip each source first; both source
+       *  PNGs must match the target's pixel size */
+      source1: { layerId: string; channel?: ChannelId };
+      source2: { layerId: string; channel?: ChannelId };
+      blendMode?: GrayBlendMode;
+      opacity?: number;
+      invert1?: boolean;
+      invert2?: boolean }
   | { op: 'frequencySeparate'; id: string;
       /** PS Frequency Separation (retouching): the layer splits into a LOW
        *  copy (box-blurred at this radius) and a HIGH copy above it (the
@@ -884,6 +908,76 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       checkDocPath(entry, m.paths ?? [], 'pathFromImage');
       m.paths = [...(m.paths ?? []), entry];
       if (m.version < 10) m.version = 10;
+      break;
+    }
+    case 'applyImage':
+    case 'calculations': {
+      // PS Apply Image / Calculations (v1): channel planes blended into the
+      // layer's MASK through the grayscale mode — the shared channelPlane +
+      // grayBlend run in both engines
+      const isCalc = op.op === 'calculations';
+      const sources = isCalc ? [op.source1, op.source2] : [op.source];
+      const inverts = isCalc ? [op.invert1 ?? false, op.invert2 ?? false] : [op.invert ?? false];
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error(`${op.op}: needs an image layer`);
+      if (layer.isGroup === true) throw new Error(`${op.op}: groups are not a channel target`);
+      const blendMode = (op.blendMode ?? 'multiply') as GrayBlendMode;
+      if (!GRAY_BLEND_MODES.includes(blendMode)) throw new Error(`${op.op}: blendMode must be one of ${GRAY_BLEND_MODES.join(', ')}`);
+      const opacity = Math.min(1, Math.max(0, op.opacity ?? 1));
+      const { loadImage } = await import('@napi-rs/canvas');
+      const tImg = await loadImage(resolve(root, layer.imageFile));
+      const W = tImg.width, H = tImg.height;
+      const planes: Uint8Array[] = [];
+      for (let k = 0; k < sources.length; k++) {
+        const srcL = m.layers[findIndex(m, sources[k].layerId)];
+        if (srcL.kind !== 'image' || !srcL.imageFile) throw new Error(`${op.op}: source layer "${sources[k].layerId}" must be an image layer`);
+        const channel = (sources[k].channel ?? 'luminosity') as ChannelId;
+        const sImg = await loadImage(resolve(root, srcL.imageFile));
+        if (sImg.width !== W || sImg.height !== H)
+          throw new Error(`${op.op}: source size ${sImg.width}×${sImg.height} must match the target's ${W}×${H}`);
+        const scv = createCanvas(W, H);
+        const sctx = scv.getContext('2d');
+        sctx.drawImage(sImg, 0, 0);
+        planes.push(channelPlane(sctx.getImageData(0, 0, W, H).data, W, H, channel));
+      }
+      // the existing mask (if any) is the destination; with none, the first
+      // source lands alone and the second blends onto it
+      const rel = `images/${op.id}.mask.png`;
+      const out = new Uint8ClampedArray(W * H);
+      if (layer.mask?.file) {
+        const mImg = await loadImage(resolve(root, layer.mask.file));
+        if (mImg.width !== W || mImg.height !== H) throw new Error(`${op.op}: the existing mask size must match the layer`);
+        const mcv = createCanvas(W, H);
+        const mctx = mcv.getContext('2d');
+        mctx.drawImage(mImg, 0, 0);
+        const md = mctx.getImageData(0, 0, W, H).data;
+        for (let q = 0; q < out.length; q++) out[q] = md[q * 4];
+      }
+      const hasDst = !!layer.mask?.file;
+      for (let k = 0; k < planes.length; k++) {
+        const inv = inverts[k];
+        const plane = planes[k];
+        const dstReady = hasDst || k > 0;
+        for (let q = 0; q < out.length; q++) {
+          const srcV = inv ? 255 - plane[q] : plane[q];
+          if (!dstReady) {
+            out[q] = srcV; // no destination yet: the first source lands alone
+            continue;
+          }
+          const dstV = out[q];
+          const blended = grayBlend(blendMode, dstV, srcV);
+          out[q] = Math.round(dstV + (blended - dstV) * opacity);
+        }
+      }
+      const outCv = createCanvas(W, H);
+      const outCtx = outCv.getContext('2d');
+      const oid = outCtx.createImageData(W, H);
+      for (let q = 0; q < out.length; q++) {
+        oid.data[q * 4] = out[q]; oid.data[q * 4 + 1] = out[q]; oid.data[q * 4 + 2] = out[q]; oid.data[q * 4 + 3] = 255;
+      }
+      outCtx.putImageData(oid as never, 0, 0);
+      writeFileSync(resolve(root, rel), outCv.encodeSync('png'));
+      layer.mask = { file: rel, enabled: true, linked: true };
       break;
     }
     case 'frequencySeparate': {
