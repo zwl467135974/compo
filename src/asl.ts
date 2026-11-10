@@ -17,7 +17,10 @@
  * asset (measured against PS, same as src/psd.ts).
  */
 import { createReader, readPattern } from 'ag-psd/dist/psdReader.js';
-import { parseEffects, readVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
+import { parseEffects, readVersionAndDescriptor, writeVersionAndDescriptor, serializeEffects } from 'ag-psd/dist/descriptor.js';
+import { createWriter, writePattern, getWriterBuffer } from 'ag-psd/dist/psdWriter.js';
+import type { PsdWriter } from 'ag-psd/dist/psdWriter.js';
+import { BlnM, FStl, FrFl, BESl, BESs, bvlT, BETE, IGSr } from 'ag-psd/dist/descriptor.js';
 import { mapEffects, BLEND_MAP } from './psd.js';
 import type { LayerEffects } from './types.js';
 
@@ -198,4 +201,286 @@ export function resolveStyleEffects(
   if (!libPattern) throw new Error(`style "${style.name}" needs pattern ${id}, which the library does not carry with pixels`);
   effects.patternOverlay = { ...po, patternFile: stage(libPattern) } as never;
   return effects;
+}
+
+// ---- the writer (D3 stage ③: the .asl round-trip) -------------------------
+// The reverse of the read path: compo's effects vocabulary → Photoshop's
+// versioned descriptors (the same serializeEffects route ag-psd's PSD writer
+// uses, which Photoshop itself consumes), assembled into the 8BSL 2.3
+// container. Verified against our own reader + Adobe's shipped library.
+
+/** One style to export. `effects` is compo's vocabulary (only ENABLED
+ *  effects export — a style is what the layer shows); pattern overlays
+ *  reference project-relative PNGs, fetched through `load`. */
+export interface AslExportStyle {
+  name: string;
+  id?: string;
+  effects: LayerEffects;
+  /** the style's own blend settings (what setLayerStyle's blend:apply takes) */
+  blend?: { mode?: string; opacity?: number; fillOpacity?: number };
+}
+
+const psBlendOf = (() => {
+  const m: Record<string, string> = {};
+  for (const [ps, compo] of Object.entries(BLEND_MAP)) {
+    if (m[compo] === undefined) m[compo] = ps;
+  }
+  return m;
+})();
+
+const col = (c: [number, number, number]): Record<string, number> => ({ r: c[0], g: c[1], b: c[2] });
+const pct = (v: number): Record<string, unknown> => ({ units: 'Percent', value: Math.round(v * 100) });
+const pctF = (v: number): Record<string, unknown> => ({ units: 'Percent', value: v * 100 });
+const ang = (v: number): Record<string, unknown> => ({ units: 'Angle', value: v });
+const px = (v: number): Record<string, unknown> => ({ units: 'Pixels', value: v });
+type CurvePt = { x: number; y: number };
+const curveDesc = (pts: CurvePt[]): Record<string, unknown> => ({
+  'Nm  ': '',
+  'Crv ': pts.map((p) => ({ Hrzn: p.x, Vrtc: p.y })),
+});
+// ag-psd's contour shape (what serializeEffectObject's 'contour' case and
+// mapEffects's curveOf both read)
+const contourOf = (pts: CurvePt[]): Record<string, unknown> => ({ name: '', curve: pts });
+const gradStops = (stops: Array<{ pos: number; color: [number, number, number]; a?: number }>): Record<string, unknown> => ({
+  type: 'solid',
+  name: '',
+  smoothness: 1,
+  colorStops: stops.map((s) => ({ color: col(s.color), location: s.pos, midpoint: 0.5 })),
+  // PS keeps gradient alpha on a separate ramp — per-stop `a` lands there
+  opacityStops: stops.map((s) => ({ opacity: s.a ?? 1, location: s.pos })),
+});
+
+/** compo effects → ag-psd's effects info (the serializeEffects input). */
+function toAgEffects(
+  e: LayerEffects,
+  patternFor: (file: string) => { id: string; name: string },
+): { info: Record<string, unknown>; gloss?: CurvePt[] } {
+  const info: Record<string, unknown> = {};
+  const on = (x: unknown): boolean => !!x && (x as { enabled?: boolean }).enabled !== false;
+  const shadow = (s: NonNullable<LayerEffects['shadow']>): Record<string, unknown> => ({
+    enabled: true,
+    useGlobalLight: false,
+    color: col(s.color),
+    opacity: s.opacity,
+    angle: s.angle,
+    distance: px(s.distance),
+    size: px(s.blur),
+  });
+  if (on(e.shadow)) info.dropShadow = [shadow(e.shadow!)];
+  if (on(e.innerShadow)) info.innerShadow = [shadow(e.innerShadow!)];
+  if (on(e.stroke)) {
+    const s = e.stroke!;
+    info.stroke = [{
+      enabled: true,
+      position: s.position ?? (s.inside ? 'inside' : 'outside'),
+      fillType: 'color',
+      blendMode: 'normal',
+      color: col(s.color),
+      opacity: s.opacity,
+      size: px(s.size),
+    }];
+  }
+  if (on(e.colorOverlay)) {
+    const o = e.colorOverlay!;
+    info.solidFill = [{ enabled: true, blendMode: 'normal', color: col(o.color), opacity: o.opacity }];
+  }
+  if (on(e.gradientOverlay)) {
+    const o = e.gradientOverlay!;
+    info.gradientOverlay = [{
+      enabled: true,
+      blendMode: 'normal',
+      angle: o.angle,
+      opacity: o.opacity,
+      gradient: gradStops(o.stops), // the gradient's own `type: 'solid'`
+    }];
+  }
+  if (on(e.patternOverlay)) {
+    const o = e.patternOverlay!;
+    const pat = patternFor(o.patternFile);
+    info.patternOverlay = {
+      enabled: true,
+      blendMode: o.blend ?? 'normal',
+      opacity: o.opacity,
+      scale: o.scale / 100, // PS carries the scale as a fraction (1 = 100%)
+      pattern: { id: pat.id, name: pat.name },
+      phase: { x: 0, y: 0 },
+    };
+  }
+  const glow = (g: NonNullable<LayerEffects['outerGlow']>): Record<string, unknown> => ({
+    enabled: true,
+    blendMode: g.blend ?? 'screen',
+    color: col(g.color),
+    opacity: g.opacity,
+    size: px(g.size),
+    choke: px(Math.round((g.spread ?? 0) * 100)),
+    range: g.range ?? 0.5, // serializeEffectObject wraps percent fields itself
+    technique: g.technique ?? 'softer',
+    ...(g.contour && g.contour.length >= 2 ? { contour: contourOf(g.contour) } : {}),
+    ...(g.gradient ? { gradient: gradStops(g.gradient.stops) } : {}),
+  });
+  if (on(e.outerGlow)) info.outerGlow = glow(e.outerGlow!);
+  if (on(e.innerGlow)) {
+    const g = e.innerGlow!;
+    info.innerGlow = { ...glow(g), source: g.source ?? 'edge' };
+  }
+  if (on(e.satin)) {
+    const s = e.satin!;
+    info.satin = {
+      enabled: true,
+      blendMode: s.blend ?? 'multiply',
+      color: col(s.color),
+      opacity: s.opacity,
+      angle: s.angle,
+      distance: px(s.distance),
+      size: px(s.blur),
+      invert: !!s.invert,
+      ...(s.contour && s.contour.length >= 2 ? { contour: contourOf(s.contour) } : {}),
+    };
+  }
+  let gloss: CurvePt[] | undefined;
+  if (on(e.bevelEmboss)) {
+    const b = e.bevelEmboss!;
+    const psStyle: Record<string, string> = {
+      inner: 'inner bevel', outer: 'outer bevel', emboss: 'emboss',
+      pillow: 'pillow emboss', stroke: 'stroke emboss',
+    };
+    const psTech: Record<string, string> = { smooth: 'smooth', chiselHard: 'chisel hard', chiselSoft: 'chisel soft' };
+    // ag-psd merges the two bevel curves into one `contour` field with
+    // useShape distinguishing them (TrnS vs MpgS on the wire); when BOTH are
+    // set, `gloss` rides separately and is injected into the descriptor
+    // below — Photoshop reads both keys independently (ag-psd's own parse
+    // keeps only the last key, so our read path sees one curve; the
+    // descriptor is what PS consumes and it carries both)
+    const hasContour = b.contour && b.contour.length >= 2;
+    const hasGloss = b.glossContour && b.glossContour.length >= 2;
+    gloss = hasContour && hasGloss ? b.glossContour : undefined;
+    info.bevel = {
+      enabled: true,
+      style: psStyle[b.style] ?? 'inner bevel',
+      technique: psTech[b.technique ?? 'smooth'],
+      size: px(b.size),
+      strength: b.depth / 100, // PS Depth % as a fraction (ag-psd convention)
+      angle: b.angle,
+      altitude: b.altitude ?? 30,
+      direction: b.direction ?? 'up',
+      soften: px(b.soften ?? 0),
+      highlightColor: col(b.highlightColor),
+      shadowColor: col(b.shadowColor),
+      highlightBlendMode: b.highlightBlend ?? 'screen',
+      shadowBlendMode: b.shadowBlend ?? 'multiply',
+      highlightOpacity: b.highlightOpacity ?? b.opacity,
+      shadowOpacity: b.shadowOpacity ?? b.opacity,
+      ...(hasContour ? { contour: contourOf(b.contour!), useShape: true, range: b.contourRange ?? 0.5 }
+        : gloss ? { contour: contourOf(gloss), useShape: false } : {}),
+    };
+  }
+  return { info, gloss };
+}
+
+const flipRows = (data: Uint8Array, w: number, h: number): Uint8Array => {
+  // compo stores patterns top-down (the import flips once at the asset);
+  // the library stores them in file order — flip back on the way out
+  const out = new Uint8Array(data.length);
+  for (let y = 0; y < h; y++) {
+    out.set(data.subarray(y * w * 4, (y + 1) * w * 4), (h - 1 - y) * w * 4);
+  }
+  return out;
+};
+
+const patternRecord = (p: { id: string; name: string; data: Uint8Array; width: number; height: number }): Uint8Array => {
+  const w: PsdWriter = createWriter();
+  writePattern(w, {
+    id: p.id,
+    name: p.name,
+    x: 0,
+    y: 0,
+    bounds: { x: 0, y: 0, w: p.width, h: p.height },
+    data: flipRows(p.data, p.width, p.height),
+  });
+  return new Uint8Array(getWriterBuffer(w), 0, w.offset);
+};
+
+/** Writes a Photoshop style library (.asl 2.3, what PS's Styles panel loads
+ *  via Import Styles). Pattern overlay files are fetched through `load`
+ *  (project-relative path → RGBA pixels, top-down, 8-bit) and embedded in
+ *  the pattern section with deterministic `cpt-<hash>` ids. */
+export function writeAsl(
+  styles: AslExportStyle[],
+  load: (file: string) => { name: string; data: Uint8Array; width: number; height: number; id?: string },
+): Uint8Array {
+  const hash8 = (s: string): string => {
+    let h = 5381;
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    return h.toString(16).padStart(8, '0');
+  };
+  const patternById = new Map<string, { id: string; name: string }>();
+  const patternFor = (file: string): { id: string; name: string } => {
+    let p = patternById.get(file);
+    if (!p) {
+      const img = load(file);
+      p = { id: img.id ?? `cpt-${hash8(file)}`, name: img.name || file.split(/[\\/]/).pop() || file };
+      patternById.set(file, p);
+    }
+    return p;
+  };
+  const randId = (): string => {
+    let s = '';
+    for (let i = 0; i < 32; i++) s += Math.floor(Math.random() * 16).toString(16);
+    return s;
+  };
+
+  const records: Uint8Array[] = [];
+  for (const s of styles) {
+    const { info, gloss } = toAgEffects(s.effects, patternFor);
+    const w: PsdWriter = createWriter();
+    writeVersionAndDescriptor(w, '', 'null', { 'Nm  ': s.name, Idnt: s.id || randId() });
+    const lefx = serializeEffects({ disabled: false, scale: 1, ...info } as never, false, false) as Record<string, unknown>;
+    if (gloss) lefx.ebbl = { ...(lefx.ebbl as Record<string, unknown>), MpgS: curveDesc(gloss) };
+    writeVersionAndDescriptor(w, '', 'Styl', {
+      Lefx: lefx,
+      blendOptions: {
+        ...(s.blend?.mode && psBlendOf[s.blend.mode] ? { 'Md  ': BlnM.encode(psBlendOf[s.blend.mode] as never) } : {}),
+        Opct: pct(s.blend?.opacity ?? 1),
+        fillOpacity: Math.round((s.blend?.fillOpacity ?? 1) * 100), // ag-psd types fillOpacity 'long'
+      },
+      documentMode: 1,
+    });
+    records.push(new Uint8Array(getWriterBuffer(w), 0, w.offset));
+  }
+
+  const patRecords = Array.from(patternById.keys()).map((file) => {
+    const img = load(file);
+    const p = patternById.get(file)!;
+    return patternRecord({ id: p.id, name: p.name, data: img.data, width: img.width, height: img.height });
+  });
+  const patternSection = patRecords.reduce((acc, r) => {
+    const next = new Uint8Array(acc.length + r.length);
+    next.set(acc);
+    next.set(r, acc.length);
+    return next;
+  }, new Uint8Array(0));
+
+  const head = new Uint8Array(12 + patternSection.length + 4);
+  const dv = new DataView(head.buffer);
+  dv.setUint16(0, 2, false); // version
+  for (let i = 0; i < 4; i++) head[2 + i] = '8BSL'.charCodeAt(i);
+  dv.setUint16(6, 3, false); // sub-version
+  dv.setUint32(8, patternSection.length, false);
+  head.set(patternSection, 12);
+  dv.setUint32(12 + patternSection.length, records.length, false);
+  const tail: Uint8Array[] = records.map((r) => {
+    const pad = (4 - (r.length % 4)) % 4;
+    const rec = new Uint8Array(4 + r.length + pad);
+    new DataView(rec.buffer).setUint32(0, r.length, false);
+    rec.set(r, 4);
+    return rec;
+  });
+  const total = [head, ...tail].reduce((a, u) => a + u.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const u of [head, ...tail]) {
+    out.set(u, at);
+    at += u.length;
+  }
+  return out;
 }

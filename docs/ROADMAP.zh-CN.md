@@ -3691,3 +3691,26 @@ localStorage `compo.stylePresets`（剔除被禁用的分区——预设即图�
 渐变预设先例；保存/应用/删除已导出，供图层面板菜单日后挂载。
 test/effects-panel.test.ts 扩到 14 例（保存剔除、空名回落、空保存
 no-op、应用→重开重建、删除）。剩余：阶段③ .asl 往返。
+
+## 2026-11-10——D3 阶段③：.asl 往返
+
+src/asl.ts 新增 `writeAsl()`：从 compo 效果词汇写出 Photoshop 样式库
+（8BSL 2.3）——语料验证过的读取路径的逆向，走 ag-psd 的
+serializeEffects（ag-psd PSD 写出器同一条、Photoshop 自己消费的描述符
+路径）。逆向映射覆盖引擎渲染的每一族：阴影（角度/距离/模糊/颜色/不
+透明度）、带 PS 位置的描边、颜色/渐变/图案叠加（图案像素以确定性
+`cpt-<hash>` id 嵌入、行序翻回文件顺序）、两种发光的阻塞/范围/等高线/
+渐变/源、光泽反向、斜面全五样式 + 逐侧 Shading + 双等高线（TrnS + 注入
+MpgS——ag-psd 自己的解析只保留后一个键，我们的读取路径只见其一；描述
+符才是 Photoshop 消费的东西，两根曲线都在）；外加样式自身的
+blendOptions。`exportStyles { file, layers? }` op 从项目图层写库
+（format.md +zh；写出与 setLayerStyle 的读取对称——裸文件系统路径）。
+
+验证对 oracle 保持诚实：Adobe 原版 Abstract Styles.asl 的写→读往返
+（名字、斜面、图案引用保留）、合成全词汇在读取侧归一化（逐停不透明度
+采样、发光默认实体化、opacity = max(两侧)）与语料验证的导入路径完全
+一致的前提下逐字段对拍、图案像素经两次翻转逐字节一致、以及闭环——套
+用库样式、导出、重新套到新图层。PS 机器的检查（把导出的 .asl 载入
+Photoshop 的 Styles 面板）是下次那台机器可用时的剩余 oracle。
+
+**D3 完成**：① 每族面板表面，② 预设保存/应用，③ .asl 往返。

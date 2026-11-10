@@ -508,6 +508,7 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `clearMask { id }` | 摘掉蒙版 |
 | `clearMask { id }` | 去掉蒙版 |
 | `setLayerStyle { id, file, style, blend? }` | 把 Photoshop 样式库（`.asl`——Styles 面板 Export Styles 的格式）里的一个样式套到像素图层上：样式的效果经 PSD 导入同一条语料验证过的映射路径进入 compo 自己的效果词汇（图案叠加把库自带的图案像素落盘为 `images/<id>.style-pattern-N.png`，与 PSD 图案一样在资产处翻转行序）。`style` 可以是零基索引、库名原文、或显示名（PS `key=name` 条目里 `=` 之后的部分）。`blend: "apply"` 表示连样式的混合模式/不透明度/填充不透明度一起接管（库里有才生效；默认 `keep`）。`compo asl <file>` 列出库内容 |
+| `exportStyles { file, layers? }` | 往返的写半边：图层效果 → Photoshop 可加载的 `.asl`，写到 `file`（文件系统路径，与 setLayerStyle 的读取约定对称）。`layers` 指定哪些图层的效果成为样式（名 = 样式名，id = 样式 id）；缺省为清单顺序上所有带效果的像素图层。图案叠加把引用的项目 PNG 像素嵌入库的图案区（确定性 `cpt-<hash>` id；行序翻回文件顺序；16-bit 图案拒绝——图案按 8-bit 导出）。只有启用中的效果参与导出——样式即图层所现。以 Adobe 原版 Abstract Styles.asl 的写→读往返加上全词汇逐字段对拍验证 |
 | `contentAwareScale { id, width, height }` | 接缝雕刻（Avidan–Shamir）烘焙进图层 PNG：竖直接缝承担宽度变化、水平接缝承担高度；能量 = 亮度 + alpha 的双梯度，抠图主体与亮度边缘同样受保护。低能量接缝被删除（缩）或按邻均值复制（放，每轴至多 2×）；摆放比例重置——transform.width/height 变为新尺寸、x/y 不变。图层旋转必须为 0；拒绝深图层。agent 优先（编辑器的变换 UI 仍是等比缩放） |
 | `contentAwareMove { id, region {x,y,w,h}, to {x,y}, seed? }` | PS 的内容识别移动烘焙进图层 PNG：区域像素粘贴到 `to`（在栅格边缘裁剪），源洞经多尺度 PatchMatch 引擎从周围内容识别填充——填充先于粘贴，永不采样被移动的对象。`seed` 让填充确定性（默认 7）。图层像素坐标；transform 不动。同 warp 的守卫；agent 优先 |
 | `cleanMatte { id, radius?, minSaturation?, maxLuminance? }` | 像素级蒙版清理（烘焙进图层 PNG）：清除"亮度低于 `maxLuminance`（默认 0.45）且饱和度低于 `minSaturation`"的暗部半透明像素（地面阴影残影），淡色辉光衰减圈不受影响；其余杂边像素从 `radius` 内最近不透明像素取色（PS 去杂边）。像素画实测主体零损失（ML 抠图会切掉 2%）；亮度门来自实战教训——无此门的第一版啃掉了金色法阵的外圈光环 |

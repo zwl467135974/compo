@@ -6,7 +6,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { dirname, extname, resolve, sep } from 'node:path';
+import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
@@ -22,7 +22,7 @@ import { luminosityMask } from './paint/luminosity.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
-import { parseAsl, resolveStyleEffects } from './asl.js';
+import { parseAsl, resolveStyleEffects, writeAsl } from './asl.js';
 import { contentAwareScaleRGBA } from './cas.js';
 import { readDpx } from './dpx.js';
 import { pngInfo } from './png16.js';
@@ -104,6 +104,12 @@ export type Op =
        *  leaves the layer's opacity/fillOpacity alone, 'apply' takes the
        *  style's when the library carries them */
       blend?: 'keep' | 'apply' }
+  | { op: 'exportStyles';
+      /** the .asl to write (a filesystem path, mirroring setLayerStyle's read) */
+      file: string;
+      /** layers whose effects become styles (name = style name); default:
+       *  every pixel layer carrying effects, in manifest order */
+      layers?: string[] }
   | { op: 'clearMask'; id: string }
   | { op: 'addPath';
       /** the named document path to store (geometry in DOC px, v10) */
@@ -702,6 +708,53 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         if (style.blend.opacity !== undefined) layer.opacity = style.blend.opacity;
         if (style.blend.fillOpacity !== undefined) layer.fillOpacity = style.blend.fillOpacity;
       }
+      break;
+    }
+    case 'exportStyles': {
+      // the .asl round-trip's write half (D3 stage ③): layers' effects → a
+      // Photoshop-loadable library. Mirrors setLayerStyle's file convention
+      // (a plain filesystem path, not the project jail).
+      const ids = op.layers ?? m.layers
+        .filter((l) => l.kind === 'image' && l.effects && Object.keys(l.effects).length > 0)
+        .map((l) => l.id);
+      if (ids.length === 0) throw new Error('exportStyles: no layers carry effects (pass layers or set effects first)');
+      const styles = ids.map((id) => {
+        const layer = m.layers[findIndex(m, id)];
+        if (layer.kind !== 'image' || !layer.effects || Object.keys(layer.effects).length === 0) {
+          throw new Error(`exportStyles: layer ${id} carries no effects`);
+        }
+        return { name: layer.name ?? layer.id, id: layer.id, effects: layer.effects };
+      });
+      // patterns pre-load synchronously-ordered (writeAsl's loader is sync):
+      // compo stores top-down 8-bit RGBA PNGs (the import flipped at the asset)
+      const pixels = new Map<string, { name: string; data: Uint8Array; width: number; height: number }>();
+      for (const s of styles) {
+        const pf = (s.effects.patternOverlay as { patternFile?: string } | undefined)?.patternFile;
+        if (!pf || pixels.has(pf)) continue;
+        const abs = resolve(root, pf);
+        const png = new Uint8Array(readFileSync(abs));
+        if (pngInfo(png)?.bitDepth === 16) throw new Error(`exportStyles: pattern ${pf} is 16-bit — patterns export as 8-bit`);
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(Buffer.from(png));
+        const cv = createCanvas(img.width, img.height);
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, img.width, img.height);
+        pixels.set(pf, {
+          name: basename(pf).replace(/\.png$/i, ''),
+          data: new Uint8Array(d.data),
+          width: img.width,
+          height: img.height,
+        });
+      }
+      const bytes = writeAsl(styles, (file) => {
+        const p = pixels.get(file);
+        if (!p) throw new Error(`exportStyles: pattern ${file} failed to load`);
+        return p;
+      });
+      const out = resolve(op.file);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, bytes);
       break;
     }
     case 'setMask': {

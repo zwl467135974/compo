@@ -4747,3 +4747,34 @@ gradient-preset precedent; save/apply/delete are exported for the
 layers-panel menu when it surfaces them. test/effects-panel.test.ts
 grows to 14 cases (save pruning, name fallback, empty-save no-op, the
 apply→reopen rebuild, delete). Remaining: stage ③ the .asl round-trip.
+
+## 2026-11-10 — D3 stage ③: the .asl round-trip
+
+`writeAsl()` in src/asl.ts writes Photoshop style libraries (8BSL 2.3)
+from compo's effects vocabulary — the reverse of the corpus-verified
+read path, riding ag-psd's serializeEffects (the same descriptor route
+ag-psd's PSD writer uses, which Photoshop itself consumes). The reverse
+map covers every family the engine renders: shadows (angle/distance/
+blur/color/opacity), the stroke with its PS position, colour/gradient/
+pattern overlays (pattern pixels embedded with deterministic `cpt-<hash>`
+ids, rows flipped back to file order), both glows with choke/range/
+contour/gradient/source, satin with invert, the bevel with all five
+styles + per-side shading + BOTH contour curves (TrnS + an injected MpgS
+— ag-psd's own parse keeps only the last key, so our read path sees one;
+the descriptor is what Photoshop consumes and it carries both), and the
+style's own blendOptions. The `exportStyles { file, layers? }` op writes
+a library from the project's layers (format.md +zh; the write mirrors
+setLayerStyle's read — a plain filesystem path).
+
+Verification is honest about its oracle: write→parse round-trip on
+Adobe's shipped Abstract Styles.asl (names, bevels, pattern uses
+survive), the full synthetic vocabulary field-for-field where the read
+side's normalizations (per-stop opacity sampling, materialized glow
+defaults, opacity = max(sides)) match the corpus-verified import path
+exactly, pattern pixel identity through the two flips, and the closed
+loop — apply a library style, export, re-apply onto a fresh layer. The
+PS-machine check (loading the exported .asl in Photoshop's Styles panel)
+is the remaining oracle when that box is next available.
+
+**D3 is complete**: ① the per-family panel surfaces, ② preset
+save/apply, ③ the .asl round-trip.
