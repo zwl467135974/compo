@@ -533,13 +533,11 @@ parity gates → ROADMAP + this ledger (+zh).
 | 3 | D8 | **✅ brush dynamics (2026-11-09, deterministic agent-first)** — `strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`: per-dab variation keyed on the seeded integer hash (the wave hash — identical across engines), size jitter rides a per-diameter kernel cache (0.5 px quantized), opacity jitter scales the dab density; the shared Stroke engine (editor's brush adopts it when surfaced). The ops-parity BATCH carries a dynamics stroke (0-delta after aligning the dab-counter order — the engines disagreed on whether the counter increments before or after the tip lookup; the test instrumentation caught it) | Compositor BrushStroke.swift (pressure+smoothing spec) |
 | 3 | D2 | **✅ blend-if (2026-11-09, agent-only v1)** — the Layer field `blendIf: { this?, under?, channel? }` (PS Blend If): per-pixel gray-range gates multiply into the effective alpha — this gates the layer's own luminance (or red/green/blue), under gates the backdrop's; blend-if layers composite per-pixel through the W3C formula (blendChannel extended to every separable mode), non-separable refused loudly; deep walk gates in blendDeep; Rust mirror in blend.rs (blend_if_gate + the gates in custom(), x/y already threaded) with blend_if threaded through sk_composite/composite_unit; loader validates (plain image layers, no effects); format.md (+zh) documents the field as agent-only | photocraft engine blend_if |
 | 3 | D9 | **DECIDED (owner, 2026-11-10): the full ARAP port, staged** — photocraft algo/puppet.rs (MIT, 1515 lines) is the executable spec: ① the mesh (alpha → SDF → isosurface-stuffed triangle grid, outline-snapped, per-component), ② the deformation (Liu-2008 per-triangle ARAP: local rotation fit from the 2×2 covariance, global sparse-SPD CG per axis, pins as stiff soft constraints, Rigid/Normal/Distort modes), ③ the render (triangle rasterization, back-to-front by pin depth). Each stage lands with its gates + the Rust mirror. No PS oracle — parity is TS↔Rust bit-identical. Stages tracked below | photocraft algo/puppet.rs full solver (MIT) |
-| 3 | D3 | **DECIDED (owner, 2026-11-10): the FULL style panel** — complete layer-style authoring (the effects vocabulary compo already renders: stroke/shadow/glow/bevel/overlays, each with its panel surface + live preview), plus style presets save/apply on top of the existing setLayerStyle (.asl) path. Compositor LayerEffects.swift + EffectsSheet.swift are the interaction spec. Bigger than the presets-only option — staged: ① the panel surfaces per effect family, ② preset save/apply, ③ the .asl round-trip | Compositor LayerEffects.swift + EffectsSheet.swift |
+| 3 | D3 | **① panel surfaces per effect family — LANDED (2026-11-10)** — the effects dialog grew from a part-surface to the full engine vocabulary: stroke gains the PS position picker (内部/中心/外部, the legacy `inside` flag kept in sync), glows gain 混合/方法/阻塞/范围/等高线/渐变填充 (inner adds 源), satin gains 反向/混合/等高线, bevel gains all five styles (incl. 枕形/描边浮雕), 方法/方向/软化/高度, both contour editors + 等高线范围, and the per-side Shading section (高光/阴影 color + blend + opacity); PS-style percent sliders (阻塞/范围 store 0..1, read 0..100). A reusable contour curve editor (0..255 points, dashed identity until the first edit materializes it) and a shared gradient-stop builder serve all families. OK now prunes ONLY the sections the open materialized — pre-existing effects disabled in the dialog keep `enabled:false` + parameters (hidden effects keep their parameters). First DOM-level test suite test/effects-panel.test.ts (9 cases, jsdom — the repo's first editor-dialog test). Stages ② presets save/apply and ③ the .asl round-trip remain | Compositor LayerEffects.swift + EffectsSheet.swift |
 
 AWAITING THE OWNER — neither machine picks these up unilaterally:
 - the two edge items (gradient-tool multi-stop presets; deep-document
-  GIF export);
-- D3's scope: a full style panel, or presets-over-existing-effects-fields
-  first.
+  GIF export).
 
 Settled this session (do not revisit): R7 closed at 223/258; the
 generative line retired — creation is code-drawn; the battle-frame list
@@ -682,3 +680,20 @@ check on a solid block: **max |diff| = 1e-6 — the solver mirrors
 correctly**. The vertex count differs (TS 67 vs Rust 123) because the
 MESH build diverges (stage ②'s finding — the SDF f32-vs-f64 issue rides
 stage ③'s parity gate).
+
+D9 stage ③ Rust mirror LANDED (2026-11-10): `render_deformed()` in
+puppet_solve.rs (the triangle rasterization verbatim, output starts
+transparent) + the `__puppet-warp` debug command. Cross-engine RENDER
+parity CONFIRMED on the block instrument: both engines produce 3000
+opaque pixels with the same x-range. The D9 Rust side is COMPLETE.
+
+D3 stage ① LANDED (2026-11-10): the effects dialog grew to the full
+engine vocabulary per family (stroke position picker with the legacy
+`inside` sync, glows with 混合/方法/阻塞/范围/等高线/渐变填充 + inner 源,
+satin 反向/混合/等高线, bevel 5 styles + 方法/方向/软化/高度 + both
+contours + the per-side Shading section). Reusable contour curve editor
++ shared gradient-stop builder. OK prunes only what this open
+materialized (pre-existing disabled effects keep parameters — the
+"hidden effects keep their parameters" contract now holds). First
+DOM-level test suite test/effects-panel.test.ts (9 cases, jsdom).
+Remaining: ② preset save/apply, ③ the .asl round-trip.

@@ -4690,3 +4690,44 @@ the solver mirrors correctly. The vertex count differs (TS 67 vs Rust
 123) because the mesh build diverges (the SDF f32-vs-f64 issue, the
 stage ③ parity gate's job). The solver itself — given the same mesh —
 produces the same deformations, which is the D9 stage ② deliverable.
+
+## 2026-11-10 — D9 stage ③ Rust mirror: the render
+
+`puppet_solve.rs` gains `render_deformed()` — ops.ts puppetWarp's
+triangle rasterization verbatim (per-triangle scan-line fill, barycentric
+source sampling, transparent-start output) — and main.rs gains the
+`__puppet-warp` debug command (input PNG + pin parameters in, deformed
+PNG out). Cross-engine render parity CONFIRMED on the block instrument:
+both engines produce 3000 opaque pixels with the same x-range on the
+same pin move. **The D9 Rust side is complete** (mesh + solve + render);
+the stage ③ parity gate (comparing rendered pixels across engines on
+real layers, where the mesh-build divergence must wash out) and the
+editor pin tool remain.
+
+## 2026-11-10 — D3 stage ①: the full per-family style panel
+
+The effects dialog grew from a part-surface to the engine's complete
+effect vocabulary (Compositor EffectsSheet.swift as the interaction
+spec): stroke gains the PS position picker (内部/中心/外部 — the legacy
+`inside` flag stays in sync for the engine's split gates); the glows gain
+混合/方法/阻塞/范围/等高线/渐变填充 (inner glow adds 源); satin gains
+反向/混合/等高线; the bevel gains all five styles (incl. 枕形浮雕/描边
+浮雕), 方法/方向/软化/高度, the contour + gloss-contour editors with
+等高线范围, and the per-side Shading section (高光/阴影 each with color +
+blend + opacity). PS-style percent sliders (阻塞/范围: stored 0..1,
+edited 0..100). Two reusable widgets: a contour curve editor (0..255
+points, dashed identity until the first edit materializes the curve) and
+a shared gradient-stop builder.
+
+One behavioural contract fixed on the way: OK used to DELETE every
+disabled section — a pre-existing effect toggled off lost its parameters,
+contradicting "hidden effects keep their parameters". OK now prunes only
+the sections this open materialized with defaults; toggled-off
+pre-existing effects keep `enabled:false` + parameters.
+
+First DOM-level test suite: test/effects-panel.test.ts (9 cases under
+jsdom — sections render, glow vocabulary, five bevel styles, stroke
+position sync, contour materialization from a pointer gesture, the prune
+contract). jsdom + @types/jsdom join as devDependencies — the repo's
+first editor-dialog tests. Remaining: stage ② preset save/apply, stage ③
+the .asl round-trip.

@@ -708,6 +708,9 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   const before = doc.snapshot();
   if (!layer.effects) layer.effects = {};
   const fx = layer.effects;
+  // effects that existed at open survive disabling (hidden effects keep their
+  // parameters); only the sections this open materialized get pruned
+  const preExisting = new Set(Object.keys(fx));
   const { body, close } = openShell(`${layer.name ?? layer.id} — 图层效果`);
 
   const section = (title: string, key: keyof LayerEffects, build: (fxBody: HTMLElement, e: Record<string, unknown>) => void, defaults: () => void): void => {
@@ -744,6 +747,268 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   const colorPick = (parent: HTMLElement, e: Record<string, unknown>, key: string, label: string): void => {
     colorRow(parent, label, hex(e[key] as [number, number, number] ?? [0, 0, 0]), (v) => { e[key] = toHex(v); doc.recompose(); });
   };
+  /** PS-style percent: the format stores 0..1, the slider reads 0..100. */
+  const pctSlider = (parent: HTMLElement, e: Record<string, unknown>, key: string, label: string, minPct = 0, maxPct = 100, dflt = 0): void => {
+    slider(parent, label, minPct, maxPct, Math.round(Number(e[key] ?? dflt) * 100), 1, (v) => { e[key] = v / 100; doc.recompose(); });
+  };
+  const selectRow = (parent: HTMLElement, label: string, options: Array<[string, string]>, value: string, onChange: (v: string) => void): void => {
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = `<span>${label}</span>`;
+    const sel = document.createElement('select');
+    sel.className = 'dlg-input';
+    sel.style.width = 'auto';
+    sel.style.flex = '1';
+    for (const [v, text] of options) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = text;
+      if (v === value) o.selected = true;
+      sel.append(o);
+    }
+    sel.addEventListener('change', () => onChange(sel.value));
+    row.append(sel);
+    parent.append(row);
+  };
+  const checkRow = (parent: HTMLElement, label: string, value: boolean, onChange: (v: boolean) => void): void => {
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = `<span>${label}</span><input type="checkbox" ${value ? 'checked' : ''}>`;
+    (row.querySelector('input') as HTMLInputElement).addEventListener('change', (ev) => {
+      onChange((ev.target as HTMLInputElement).checked);
+      doc.recompose();
+    });
+    parent.append(row);
+  };
+
+  /** Contour curve editor (PS's Contour picker): points in 0..255, spline
+   *  preview. `get()` may return undefined — the engine reads that as the
+   *  identity, so the curve stays unset (dashed) until the first click
+   *  materializes it. Ends are pinned; dblclick deletes interior points. */
+  const curveRow = (parent: HTMLElement, label: string, get: () => Array<{ x: number; y: number }> | undefined, set: (p: Array<{ x: number; y: number }> | undefined) => void): void => {
+    const S = 128;
+    const wrap = document.createElement('div');
+    wrap.className = 'dlg-row';
+    wrap.innerHTML = `<span>${label}</span>`;
+    const right = document.createElement('div');
+    right.style.cssText = 'display:flex;flex-direction:column;gap:4px;flex:1';
+    const cv = document.createElement('canvas');
+    cv.width = S;
+    cv.height = S;
+    cv.className = 'curves-canvas fx-contour';
+    const clear = document.createElement('button');
+    clear.textContent = '恢复直线';
+    clear.addEventListener('click', () => { set(undefined); draw(); });
+    right.append(cv, clear);
+    wrap.append(right);
+    parent.append(wrap);
+    const ctx = cv.getContext('2d')!;
+    let dragIdx = -1;
+    const pts = (): Array<{ x: number; y: number }> => get() ?? [];
+    const ensure = (): Array<{ x: number; y: number }> => {
+      let p = get();
+      if (!p) { p = [{ x: 0, y: 0 }, { x: 255, y: 255 }]; set(p); }
+      return p;
+    };
+    const toPx = (p: { x: number; y: number }): [number, number] => [(p.x / 255) * S, S - (p.y / 255) * S];
+    const at = (e: PointerEvent | MouseEvent): { x: number; y: number } => {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: Math.round(Math.max(0, Math.min(255, ((e.clientX - r.left) / r.width) * 255))),
+        y: Math.round(Math.max(0, Math.min(255, 255 - ((e.clientY - r.top) / r.height) * 255))),
+      };
+    };
+    function draw(): void {
+      ctx.clearRect(0, 0, S, S);
+      ctx.fillStyle = '#1b1b1b';
+      ctx.fillRect(0, 0, S, S);
+      ctx.strokeStyle = '#333';
+      for (let g = 1; g < 4; g++) {
+        ctx.beginPath(); ctx.moveTo((g * S) / 4, 0); ctx.lineTo((g * S) / 4, S); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, (g * S) / 4); ctx.lineTo(S, (g * S) / 4); ctx.stroke();
+      }
+      const p = pts();
+      ctx.strokeStyle = '#1473e6';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (p.length >= 2) {
+        [...p].sort((a, b) => a.x - b.x).forEach((q, i) => {
+          const [x, y] = toPx(q);
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+      } else {
+        ctx.setLineDash([4, 3]);
+        ctx.moveTo(0, S);
+        ctx.lineTo(S, 0);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff';
+      for (const q of p) {
+        const [x, y] = toPx(q);
+        ctx.fillRect(x - 3, y - 3, 6, 6);
+      }
+    }
+    draw();
+    cv.addEventListener('pointerdown', (e) => {
+      const p = at(e);
+      const list = ensure();
+      dragIdx = list.findIndex((q) => Math.abs(q.x - p.x) < 12 && Math.abs(q.y - p.y) < 16);
+      if (dragIdx < 0 && list.length < 16) {
+        list.push(p);
+        list.sort((a, b) => a.x - b.x);
+        dragIdx = list.findIndex((q) => q === p);
+      }
+      doc.recompose();
+      draw();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (dragIdx < 0 || e.buttons !== 1) return;
+      const list = pts();
+      const p = at(e);
+      const isEnd = dragIdx === 0 || dragIdx === list.length - 1;
+      list[dragIdx] = { x: isEnd ? list[dragIdx].x : p.x, y: p.y };
+      doc.recompose();
+      draw();
+    });
+    cv.addEventListener('pointerup', () => (dragIdx = -1));
+    cv.addEventListener('dblclick', (e) => {
+      const list = pts();
+      const p = at(e);
+      const idx = list.findIndex((q) => Math.abs(q.x - p.x) < 12 && Math.abs(q.y - p.y) < 16);
+      if (idx > 0 && idx < list.length - 1) {
+        list.splice(idx, 1);
+        doc.recompose();
+        draw();
+      }
+    });
+  };
+
+  /** Gradient stop rows shared by 渐变叠加 and the glows' gradient fills
+   *  (`withAlpha` only where the format carries per-stop opacity). */
+  const buildStopsEditor = (b: HTMLElement, stops: Array<{ pos: number; color: [number, number, number]; a?: number }>, withAlpha: boolean): void => {
+    const rebuild = (): void => {
+      b.querySelectorAll('.fx-stop').forEach((el) => el.remove());
+      stops.forEach((st, i) => {
+        const row = document.createElement('label');
+        row.className = 'dlg-row fx-stop';
+        row.innerHTML = `<span>色标 ${i + 1}</span>`;
+        const pos = document.createElement('input');
+        pos.type = 'number';
+        pos.min = '0';
+        pos.max = '1';
+        pos.step = '0.01';
+        pos.value = String(st.pos);
+        pos.style.width = '64px';
+        pos.addEventListener('change', () => {
+          st.pos = Math.max(0, Math.min(1, Number(pos.value) || 0));
+          stops.sort((x, y) => x.pos - y.pos);
+          doc.recompose();
+          rebuild();
+        });
+        row.append(pos);
+        colorRow(row, '颜色', hex(st.color), (v) => { st.color = toHex(v); doc.recompose(); });
+        if (withAlpha) {
+          // v11: per-stop opacity (PS gradient opacityStops) — the field only
+          // shows once some stop carries one, keeping stock gradients clean
+          if (stops.some((x) => x.a !== undefined)) {
+            const al = document.createElement('input');
+            al.type = 'number';
+            al.min = '0';
+            al.max = '1';
+            al.step = '0.05';
+            al.title = '不透明度（v11）';
+            al.value = String(st.a ?? 1);
+            al.style.width = '56px';
+            al.addEventListener('change', () => {
+              const v = Math.max(0, Math.min(1, Number(al.value) || 1));
+              if (v >= 1) delete st.a; else st.a = v;
+              doc.recompose();
+              rebuild();
+            });
+            row.append(al);
+          }
+        }
+        if (stops.length > 2) {
+          const del = document.createElement('button');
+          del.textContent = '删';
+          del.addEventListener('click', () => { stops.splice(i, 1); doc.recompose(); rebuild(); });
+          row.append(del);
+        }
+        b.append(row);
+      });
+    };
+    rebuild();
+    const add = document.createElement('button');
+    add.textContent = '＋ 色标';
+    add.addEventListener('click', () => {
+      stops.push({ pos: 0.5, color: [128, 128, 128] });
+      stops.sort((x, y) => x.pos - y.pos);
+      doc.recompose();
+      rebuild();
+    });
+    b.append(add);
+  };
+
+  // a glow's gradient fill rides `gradient.stops` over the strength ramp —
+  // 清除 falls back to the solid color
+  const glowGradient = (b: HTMLElement, e: Record<string, unknown>): void => {
+    let g = e.gradient as { stops: Array<{ pos: number; color: [number, number, number] }> } | undefined;
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = '<span>渐变</span>';
+    const btn = document.createElement('button');
+    const sync = (): void => {
+      btn.textContent = g ? '清除渐变' : '＋ 渐变填充';
+    };
+    btn.addEventListener('click', () => {
+      if (g) {
+        e.gradient = undefined;
+        g = undefined;
+      } else {
+        const color = (e.color as [number, number, number]) ?? [255, 255, 255];
+        g = { stops: [{ pos: 0, color: [255, 255, 255] }, { pos: 1, color }] };
+        e.gradient = g;
+      }
+      doc.recompose();
+      sync();
+      rebuild();
+    });
+    row.append(btn);
+    b.append(row);
+    const zone = document.createElement('div');
+    b.append(zone);
+    const rebuild = (): void => {
+      zone.querySelectorAll('.fx-stop, button').forEach((el) => el.remove());
+      if (g) buildStopsEditor(zone, g.stops, false);
+    };
+    sync();
+    rebuild();
+  };
+
+  const glowSection = (b: HTMLElement, e: Record<string, unknown>, inner: boolean): void => {
+    numSlider(b, e, 'size', '大小', 0, 500);
+    colorPick(b, e, 'color', '颜色');
+    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    selectRow(b, '混合', [['screen', '滤色'], ['normal', '正常']], String(e.blend ?? 'screen'), (v) => {
+      e.blend = v === 'screen' ? undefined : v; // screen is the engine default
+      doc.recompose();
+    });
+    selectRow(b, '方法', [['softer', '较柔和'], ['precise', '精确']], String(e.technique ?? 'softer'), (v) => {
+      e.technique = v === 'softer' ? undefined : v;
+      doc.recompose();
+    });
+    pctSlider(b, e, 'spread', '阻塞 %', 0, 100);
+    pctSlider(b, e, 'range', '范围 %', 1, 100, 0.5);
+    if (inner) {
+      selectRow(b, '源', [['edge', '边缘'], ['center', '中心']], String(e.source ?? 'edge'), (v) => {
+        e.source = v === 'edge' ? undefined : v;
+        doc.recompose();
+      });
+    }
+    curveRow(b, '等高线', () => e.contour as Array<{ x: number; y: number }> | undefined, (p) => { e.contour = p; });
+    glowGradient(b, e);
+  };
 
   section('投影', 'shadow', (b, e) => {
     numSlider(b, e, 'angle', '角度', -360, 360);
@@ -754,23 +1019,21 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   }, () => { fx.shadow = { angle: 135, distance: 8, blur: 6, color: [0, 0, 0], opacity: 0.75 }; });
 
   section('外发光', 'outerGlow', (b, e) => {
-    numSlider(b, e, 'size', '大小', 0, 250);
-    colorPick(b, e, 'color', '颜色');
-    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    glowSection(b, e, false);
   }, () => { fx.outerGlow = { size: 12, color: [255, 220, 120], opacity: 0.8 }; });
 
   section('描边', 'stroke', (b, e) => {
-    numSlider(b, e, 'size', '大小', 0, 100);
+    numSlider(b, e, 'size', '大小', 0, 500);
     colorPick(b, e, 'color', '颜色');
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
-    const inside = document.createElement('label');
-    inside.className = 'dlg-row';
-    inside.innerHTML = `<span>内部</span><input type="checkbox" ${e.inside ? 'checked' : ''}>`;
-    (inside.querySelector('input') as HTMLInputElement).addEventListener('change', (ev) => {
-      e.inside = (ev.target as HTMLInputElement).checked;
+    // PS stroke alignment; `inside` mirrors position 'inside' (the legacy
+    // field the engine's split gates still read)
+    const pos = String(e.position ?? (e.inside ? 'inside' : 'outside'));
+    selectRow(b, '位置', [['inside', '内部'], ['center', '中心'], ['outside', '外部']], pos, (v) => {
+      e.position = v === 'outside' ? undefined : v;
+      e.inside = v === 'inside';
       doc.recompose();
     });
-    b.append(inside);
   }, () => { fx.stroke = { size: 3, color: [255, 255, 255], opacity: 1, inside: false }; });
 
   section('颜色叠加', 'colorOverlay', (b, e) => {
@@ -817,66 +1080,7 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   section('渐变叠加', 'gradientOverlay', (b, e) => {
     numSlider(b, e, 'angle', '角度', -360, 360);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
-    const stops = e.stops as Array<{ pos: number; color: [number, number, number]; a?: number }>;
-    const rebuild = (): void => {
-      b.querySelectorAll('.fx-stop').forEach((el) => el.remove());
-      stops.forEach((st, i) => {
-        const row = document.createElement('label');
-        row.className = 'dlg-row fx-stop';
-        row.innerHTML = `<span>色标 ${i + 1}</span>`;
-        const pos = document.createElement('input');
-        pos.type = 'number';
-        pos.min = '0';
-        pos.max = '1';
-        pos.step = '0.01';
-        pos.value = String(st.pos);
-        pos.style.width = '64px';
-        pos.addEventListener('change', () => {
-          st.pos = Math.max(0, Math.min(1, Number(pos.value) || 0));
-          stops.sort((x, y) => x.pos - y.pos);
-          doc.recompose();
-          rebuild();
-        });
-        row.append(pos);
-        colorRow(row, '颜色', hex(st.color), (v) => { st.color = toHex(v); doc.recompose(); });
-        // v11: per-stop opacity (PS gradient opacityStops) — the field only
-        // shows once some stop carries one, keeping stock gradients clean
-        if (stops.some((x) => x.a !== undefined)) {
-          const al = document.createElement('input');
-          al.type = 'number';
-          al.min = '0';
-          al.max = '1';
-          al.step = '0.05';
-          al.title = '不透明度（v11）';
-          al.value = String(st.a ?? 1);
-          al.style.width = '56px';
-          al.addEventListener('change', () => {
-            const v = Math.max(0, Math.min(1, Number(al.value) || 1));
-            if (v >= 1) delete st.a; else st.a = v;
-            doc.recompose();
-            rebuild();
-          });
-          row.append(al);
-        }
-        if (stops.length > 2) {
-          const del = document.createElement('button');
-          del.textContent = '删';
-          del.addEventListener('click', () => { stops.splice(i, 1); doc.recompose(); rebuild(); });
-          row.append(del);
-        }
-        b.append(row);
-      });
-    };
-    rebuild();
-    const add = document.createElement('button');
-    add.textContent = '＋ 色标';
-    add.addEventListener('click', () => {
-      stops.push({ pos: 0.5, color: [128, 128, 128] });
-      stops.sort((x, y) => x.pos - y.pos);
-      doc.recompose();
-      rebuild();
-    });
-    b.append(add);
+    buildStopsEditor(b, e.stops as Array<{ pos: number; color: [number, number, number]; a?: number }>, true);
   }, () => { fx.gradientOverlay = { angle: 90, stops: [{ pos: 0, color: [255, 0, 0] }, { pos: 1, color: [0, 0, 255] }], opacity: 1 }; });
 
   section('光泽', 'satin', (b, e) => {
@@ -885,6 +1089,12 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
     numSlider(b, e, 'distance', '距离', 0, 100);
     numSlider(b, e, 'blur', '模糊', 0, 50);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    selectRow(b, '混合', [['normal', '正常'], ['multiply', '正片叠底'], ['screen', '滤色']], String(e.blend ?? 'normal'), (v) => {
+      e.blend = v === 'normal' ? undefined : v; // normal is the engine default
+      doc.recompose();
+    });
+    checkRow(b, '反向', e.invert === true, (v) => { e.invert = v || undefined; });
+    curveRow(b, '等高线', () => e.contour as Array<{ x: number; y: number }> | undefined, (p) => { e.contour = p; });
   }, () => { fx.satin = { color: [0, 0, 0], opacity: 0.5, angle: 19, distance: 11, blur: 10 }; });
 
   section('内阴影', 'innerShadow', (b, e) => {
@@ -896,40 +1106,50 @@ export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: ()
   }, () => { fx.innerShadow = { angle: 135, distance: 4, blur: 4, color: [0, 0, 0], opacity: 0.7 }; });
 
   section('内发光', 'innerGlow', (b, e) => {
-    numSlider(b, e, 'size', '大小', 0, 100);
-    colorPick(b, e, 'color', '颜色');
-    numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
+    glowSection(b, e, true);
   }, () => { fx.innerGlow = { size: 6, color: [180, 220, 255], opacity: 0.7 }; });
 
   section('斜面和浮雕', 'bevelEmboss', (b, e) => {
-    const styleRow = document.createElement('label');
-    styleRow.className = 'dlg-row';
-    styleRow.innerHTML = '<span>样式</span>';
-    const styleSel = document.createElement('select');
-    for (const [v, label] of [['outer', '外斜面'], ['inner', '内斜面'], ['emboss', '浮雕效果']] as const) {
-      const o = document.createElement('option');
-      o.value = v;
-      o.textContent = label;
-      o.selected = e.style === v;
-      styleSel.append(o);
-    }
-    styleSel.style.flex = '1';
-    styleSel.addEventListener('change', () => { e.style = styleSel.value; doc.recompose(); });
-    styleRow.append(styleSel);
-    b.append(styleRow);
-    numSlider(b, e, 'size', '大小', 0, 100);
-    numSlider(b, e, 'depth', '深度', 0, 100);
+    selectRow(b, '样式', [['inner', '内斜面'], ['outer', '外斜面'], ['emboss', '浮雕效果'], ['pillow', '枕形浮雕'], ['stroke', '描边浮雕']], String(e.style ?? 'inner'), (v) => { e.style = v; });
+    selectRow(b, '方法', [['smooth', '平滑'], ['chiselHard', '雕刻清晰'], ['chiselSoft', '雕刻柔和']], String(e.technique ?? 'smooth'), (v) => {
+      e.technique = v === 'smooth' ? undefined : v;
+      doc.recompose();
+    });
+    numSlider(b, e, 'size', '大小', 0, 500);
+    numSlider(b, e, 'depth', '深度 %', 0, 1000);
+    selectRow(b, '方向', [['up', '上'], ['down', '下']], String(e.direction ?? 'up'), (v) => {
+      e.direction = v === 'up' ? undefined : v;
+      doc.recompose();
+    });
+    numSlider(b, e, 'soften', '软化', 0, 50);
     numSlider(b, e, 'angle', '角度', -360, 360);
-    colorPick(b, e, 'highlightColor', '高光');
-    colorPick(b, e, 'shadowColor', '阴影');
+    numSlider(b, e, 'altitude', '高度', 0, 90);
+    curveRow(b, '等高线', () => e.contour as Array<{ x: number; y: number }> | undefined, (p) => { e.contour = p; });
+    pctSlider(b, e, 'contourRange', '等高线范围 %', 1, 100, 0.5);
+    curveRow(b, '光泽等高线', () => e.glossContour as Array<{ x: number; y: number }> | undefined, (p) => { e.glossContour = p; });
+    // Shading: each side carries its own mode and opacity (neither is fixed
+    // to screen/multiply); blank per-side opacity falls back to 不透明度
+    colorPick(b, e, 'highlightColor', '高光颜色');
+    selectRow(b, '高光混合', BLEND_MODES.map((m) => [m, m === 'screen' ? '滤色 (screen)' : m] as [string, string]), String(e.highlightBlend ?? 'screen'), (v) => {
+      e.highlightBlend = v === 'screen' ? undefined : (v as BlendMode);
+      doc.recompose();
+    });
+    pctSlider(b, e, 'highlightOpacity', '高光不透明度 %', 0, 100, 1);
+    colorPick(b, e, 'shadowColor', '阴影颜色');
+    selectRow(b, '阴影混合', BLEND_MODES.map((m) => [m, m === 'multiply' ? '正片叠底 (multiply)' : m] as [string, string]), String(e.shadowBlend ?? 'multiply'), (v) => {
+      e.shadowBlend = v === 'multiply' ? undefined : (v as BlendMode);
+      doc.recompose();
+    });
+    pctSlider(b, e, 'shadowOpacity', '阴影不透明度 %', 0, 100, 1);
     numSlider(b, e, 'opacity', '不透明度', 0, 1, 0.01);
-  }, () => { fx.bevelEmboss = { style: 'inner', size: 5, depth: 100, angle: 90, highlightColor: [255, 255, 255], shadowColor: [0, 0, 0], opacity: 1 }; });
+  }, () => { fx.bevelEmboss = { style: 'inner', size: 5, depth: 100, angle: 90, altitude: 30, highlightColor: [255, 255, 255], shadowColor: [0, 0, 0], opacity: 1 }; });
 
   const actions = document.querySelector('.dialog-actions')!;
   actions.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-    // prune never-enabled sections the open materialized with defaults
+    // prune never-touched sections this open materialized with defaults;
+    // effects disabled from a pre-existing state keep enabled:false + params
     for (const key of Object.keys(fx) as Array<keyof LayerEffects>) {
-      if ((fx[key] as { enabled?: boolean }).enabled === false) delete fx[key];
+      if (!preExisting.has(key) && (fx[key] as { enabled?: boolean }).enabled === false) delete fx[key];
     }
     // effects are a v2 feature — a v1 project gaining them bumps the version
     if (Object.keys(fx).length > 0 && (doc.manifest!.version ?? 1) < 2) doc.manifest!.version = 2;
