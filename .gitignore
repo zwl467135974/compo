@@ -29,3 +29,4 @@ probe-*.bin
 
 # the staged Tauri sidecar binary (gui:build stages it from engine-rs)
 src-tauri/binaries/
+tmp-dyn-rs/

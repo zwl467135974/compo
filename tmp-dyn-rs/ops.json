@@ -1,4 +1,0 @@
-[
-  { "op": "addLayer", "layer": { "id": "c", "kind": "image", "imageFile": "images/c.png" } },
-  { "op": "strokePath", "id": "c", "tool": "brush", "points": [{ "x": 30, "y": 30 }], "size": 20, "hardness": 1, "color": [0,0,0], "opacity": 1, "dynamics": { "sizeJitter": 1, "minSize": 0, "seed": 5 } }
-]
