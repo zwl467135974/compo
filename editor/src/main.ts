@@ -4807,6 +4807,19 @@ async function boot(): Promise<void> {
   // adjustment double-click opens its editor
   void adjustmentKindMenu;
   paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
+  // the per-tool session objects MUST exist before setToolUI — the options
+  // bar reads replaceTool/patternStamp/historyBrush (the cold-boot
+  // setToolUI used to run before these constructions and killed boot with
+  // "Cannot set properties of undefined (setting 'mode')": static chrome
+  // only, no welcome screen, no document, no __compo)
+  textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
+  cloneTools = new CloneTools(doc, viewport, selection, paintState);
+  replaceTool = new ReplaceTool(doc, selection, paintState);
+  historyBrush = new HistoryBrush(doc, selection, paintState);
+  patternStamp = new PatternStamp(doc, selection, paintState);
+  pathSelectTool = new PathSelectTool(doc, paint);
+  historyBrush.onHint = (text) => { status.tool.textContent = text; };
+  cloneTools.onHint = (text) => { status.tool.textContent = text; };
   // cold boot: options bar must match the default tool, not the HTML's last state
   setToolUI(paint.tool);
   drawOverlays();
@@ -4830,14 +4843,6 @@ async function boot(): Promise<void> {
     } catch { /* camera-raw layers refuse loudly when tables are missing */ }
   })();
 
-  textTool = new TextTool(doc, viewport, () => paintState.fg, () => renderChrome());
-  cloneTools = new CloneTools(doc, viewport, selection, paintState);
-  replaceTool = new ReplaceTool(doc, selection, paintState);
-  historyBrush = new HistoryBrush(doc, selection, paintState);
-  patternStamp = new PatternStamp(doc, selection, paintState);
-  pathSelectTool = new PathSelectTool(doc, paint);
-  historyBrush.onHint = (text) => { status.tool.textContent = text; };
-  cloneTools.onHint = (text) => { status.tool.textContent = text; };
   doc.onStatusHint = (text) => { status.tool.textContent = text; };
   navigator = new Navigator(doc, viewport, $('canvas-host'), () => renderChrome());
   rulers = new Rulers(doc, viewport, $('canvas-host'), () => renderChrome());
