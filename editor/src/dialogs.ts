@@ -703,15 +703,119 @@ function buildGradientMap(parent: HTMLElement, adj: Extract<Adjustment, { type: 
   parent.append(add);
 }
 
-/** Effects dialog for an image layer. */
-export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: () => void): void {
-  const before = doc.snapshot();
+/** Custom layer-style presets (localStorage) — the style panel's save/apply
+ *  (stage ② of D3; the .asl round-trip is stage ③). */
+export interface StylePreset {
+  name: string;
+  effects: LayerEffects;
+}
+
+export function loadStylePresets(): { next: number; list: StylePreset[] } {
+  try {
+    const v = JSON.parse(localStorage.getItem('compo.stylePresets') ?? 'null');
+    if (v && Array.isArray(v.list)) return v;
+  } catch { /* corrupt store resets to empty */ }
+  return { next: 1, list: [] };
+}
+
+/** Deep-copies `effects` into a new preset (empty names get 样式 N). */
+export function saveStylePreset(name: string, effects: LayerEffects): StylePreset {
+  const store = loadStylePresets();
+  const preset: StylePreset = {
+    name: name.trim() || `样式 ${store.next}`,
+    effects: JSON.parse(JSON.stringify(effects)),
+  };
+  store.next += 1;
+  store.list.push(preset);
+  try { localStorage.setItem('compo.stylePresets', JSON.stringify(store)); } catch { /* full/blocked storage */ }
+  return preset;
+}
+
+export function deleteStylePreset(name: string): void {
+  const store = loadStylePresets();
+  store.list = store.list.filter((p) => p.name !== name);
+  try { localStorage.setItem('compo.stylePresets', JSON.stringify(store)); } catch { /* best-effort */ }
+}
+
+/** Effects dialog for an image layer. `initialSnapshot` re-enters after a
+ *  preset apply carrying the FIRST open's snapshot, so Cancel/OK still span
+ *  the whole dialog session. */
+export function openEffectsDialog(doc: DocumentModel, layer: Layer, onClosed: () => void, initialSnapshot?: string): void {
+  const before = initialSnapshot ?? doc.snapshot();
   if (!layer.effects) layer.effects = {};
   const fx = layer.effects;
   // effects that existed at open survive disabling (hidden effects keep their
   // parameters); only the sections this open materialized get pruned
   const preExisting = new Set(Object.keys(fx));
   const { body, close } = openShell(`${layer.name ?? layer.id} — 图层效果`);
+
+  // ---- the presets row (stage ②): save the rendered style, apply replaces
+  // the layer's effects wholesale, the dialog reopens so every section
+  // rebuilds from the new state
+  const presetSel = document.createElement('select');
+  presetSel.className = 'dlg-input';
+  presetSel.style.flex = '1';
+  const rebuildPresets = (): void => {
+    const s = loadStylePresets();
+    presetSel.replaceChildren();
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = s.list.length ? '选择预设…' : '（暂无预设）';
+    presetSel.append(none);
+    for (const p of s.list) {
+      const o = document.createElement('option');
+      o.value = p.name;
+      o.textContent = p.name;
+      presetSel.append(o);
+    }
+  };
+  rebuildPresets();
+  const presetRow = document.createElement('label');
+  presetRow.className = 'dlg-row';
+  presetRow.innerHTML = '<span>样式预设</span>';
+  const applyBtn = document.createElement('button');
+  applyBtn.textContent = '应用';
+  applyBtn.addEventListener('click', () => {
+    const preset = loadStylePresets().list.find((p) => p.name === presetSel.value);
+    if (!preset) return;
+    layer.effects = JSON.parse(JSON.stringify(preset.effects));
+    doc.recompose();
+    close();
+    openEffectsDialog(doc, layer, onClosed, before);
+  });
+  const delBtn = document.createElement('button');
+  delBtn.textContent = '删';
+  delBtn.title = '删除选中的预设';
+  delBtn.addEventListener('click', () => {
+    if (!presetSel.value) return;
+    deleteStylePreset(presetSel.value);
+    rebuildPresets();
+  });
+  presetRow.append(presetSel, applyBtn, delBtn);
+  body.append(presetRow);
+  const saveRow = document.createElement('label');
+  saveRow.className = 'dlg-row';
+  saveRow.innerHTML = '<span>存为预设</span>';
+  const nameIn = document.createElement('input');
+  nameIn.type = 'text';
+  nameIn.className = 'dlg-input';
+  nameIn.placeholder = '样式名…';
+  const saveBtn = document.createElement('button');
+  saveBtn.textContent = '保存';
+  saveBtn.addEventListener('click', () => {
+    // a preset is the rendered style: drop the disabled sections (this open
+    // materialized them; the enabled ones keep whatever the user set)
+    const clean = JSON.parse(JSON.stringify(fx)) as Record<string, { enabled?: boolean }>;
+    for (const k of Object.keys(clean)) {
+      if (clean[k].enabled === false) delete clean[k];
+    }
+    if (Object.keys(clean).length === 0) return;
+    saveStylePreset(nameIn.value, clean as LayerEffects);
+    nameIn.value = '';
+    rebuildPresets();
+  });
+  saveRow.append(nameIn, saveBtn);
+  body.append(saveRow);
 
   const section = (title: string, key: keyof LayerEffects, build: (fxBody: HTMLElement, e: Record<string, unknown>) => void, defaults: () => void): void => {
     const head = document.createElement('label');

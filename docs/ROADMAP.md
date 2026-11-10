@@ -4731,3 +4731,19 @@ position sync, contour materialization from a pointer gesture, the prune
 contract). jsdom + @types/jsdom join as devDependencies — the repo's
 first editor-dialog tests. Remaining: stage ② preset save/apply, stage ③
 the .asl round-trip.
+
+## 2026-11-10 — D3 stage ②: style preset save/apply
+
+The effects dialog heads with a 样式预设 row: 存为预设 deep-copies the
+RENDERED style into localStorage `compo.stylePresets` (disabled sections
+pruned — a preset is what the layer shows; empty names fall back to
+样式 N; nothing saves when no effect is enabled), 应用 replaces the
+layer's effects wholesale and REOPENS the dialog carrying the first
+open's snapshot — every section rebuilds from the applied state while
+Cancel/OK still span the whole dialog session as ONE undo entry (chained
+applies compose: apply→apply→Cancel restores the pre-first-apply
+manifest), and 删 removes the preset. The localStorage shape follows the
+gradient-preset precedent; save/apply/delete are exported for the
+layers-panel menu when it surfaces them. test/effects-panel.test.ts
+grows to 14 cases (save pruning, name fallback, empty-save no-op, the
+apply→reopen rebuild, delete). Remaining: stage ③ the .asl round-trip.

@@ -423,7 +423,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 3 | D8 | **✅ 笔刷动态（2026-11-09，确定性 agent-first）**——`strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`：逐 dab 变化键在种子整数哈希上（wave 同款哈希——跨引擎一致），尺寸抖动走按直径的内核缓存（0.5 px 量化），不透明抖动缩放 dab 密度；共享 Stroke 引擎（编辑器笔刷浮出时即得）。ops-parity BATCH 带动态笔画用例（对齐 dab 计数顺序后 0 差——两引擎在"计数器先增还是先取 tip"上不一致；测试插桩抓到精确行） | Compositor BrushStroke.swift（压力+平滑规格） |
 | 3 | D2 | **✅ blend-if（2026-11-09，agent-only v1）**——图层字段 `blendIf: { this?, under?, channel? }`（PS 混合颜色带）：逐像素灰度门乘进有效 alpha——this 门控图层自身亮度（或 red/green/blue），under 门控该像素处背景亮度；带 blend-if 图层逐像素走 W3C 公式合成（blendChannel 扩至全部可分离模式），非可分离响亮拒绝；深色走查在 blendDeep 门控；Rust 镜像 blend.rs（blend_if_gate + custom() 内双门，x/y 已穿透）且 blend_if 经 sk_composite/composite_unit 穿透；loader 校验（普通像素图层、无效果）；format.md（+zh）记为 agent-only | photocraft engine blend_if |
 | 3 | D9 | **已定（老板，2026-11-10）：ARAP 全移植，分期**——photocraft algo/puppet.rs（MIT，1515 行）为可执行规格：① 网格（alpha → SDF → 等值面嵌入三角网格，贴轮廓、按连通分量），② 变形（Liu-2008 分三角 ARAP：局部步由 2×2 协方差拟旋转、全局步每轴稀疏 SPD 共轭梯度、图钉为强软约束、Rigid/Normal/Distort 三模式），③ 渲染（三角栅格化、按最近图钉深度由后往前）。每阶段带门落地 + Rust 镜像。无 PS 神谕——parity 即 TS↔Rust 逐位一致。阶段进度记于此 | photocraft algo/puppet.rs 完整求解器（MIT） |
-| 3 | D3 | **① 各效果族面板表面——已落地（2026-11-10）**——效果对话框从部分表面补齐到引擎完整词汇：描边新增 PS 位置选择器（内部/中心/外部，旧字段 inside 保持同步）、发光新增 混合/方法/阻塞/范围/等高线/渐变填充（内发光再加 源）、光泽新增 反向/混合/等高线、斜面新增全部五种样式（含 枕形/描边浮雕）+ 方法/方向/软化/高度 + 双等高线编辑器与等高线范围 + 逐侧 Shading 区（高光/阴影各颜色+混合+不透明度）；PS 风格百分比滑杆（阻塞/范围存 0..1、编辑 0..100）。可复用等高线曲线编辑器（0..255 点，首次编辑才实体化）与共享渐变色标构建器。确定按钮现在只清理本次打开实体化的分区——既有效果被关闭后保留 enabled:false + 参数（隐藏效果保留参数的契约成立）。首个 DOM 级测试 test/effects-panel.test.ts（9 例，jsdom——仓库第一套编辑器对话框测试）。阶段② 预设保存/应用与③ .asl 往返仍在 | Compositor LayerEffects.swift + EffectsSheet.swift |
+| 3 | D3 | **① 各效果族面板表面——已落地（2026-11-10）**——效果对话框从部分表面补齐到引擎完整词汇：描边新增 PS 位置选择器（内部/中心/外部，旧字段 inside 保持同步）、发光新增 混合/方法/阻塞/范围/等高线/渐变填充（内发光再加 源）、光泽新增 反向/混合/等高线、斜面新增全部五种样式（含 枕形/描边浮雕）+ 方法/方向/软化/高度 + 双等高线编辑器与等高线范围 + 逐侧 Shading 区（高光/阴影各颜色+混合+不透明度）；PS 风格百分比滑杆（阻塞/范围存 0..1、编辑 0..100）。可复用等高线曲线编辑器（0..255 点，首次编辑才实体化）与共享渐变色标构建器。确定按钮现在只清理本次打开实体化的分区——既有效果被关闭后保留 enabled:false + 参数（隐藏效果保留参数的契约成立）。首个 DOM 级测试 test/effects-panel.test.ts（9 例，jsdom——仓库第一套编辑器对话框测试）。**② 预设保存/应用——已落地（2026-11-10）**：对话框顶部新增 样式预设 行——存为预设 深拷贝"渲染中的样式"（被禁用的分区剔除；空名回落为 样式 N；无任何效果时不保存），应用 整体替换图层 effects 并重开对话框（携带首次打开的快照——每个分区从应用后的状态重建，取消/确定仍横跨整个对话框会话、合并为一条撤销记录），删 移除预设。localStorage `compo.stylePresets`（渐变预设的先例）。③ .asl 往返仍在 | Compositor LayerEffects.swift + EffectsSheet.swift |
 
 **待老板——两台机器不得擅自认领**：
 - 两个边缘件（渐变工具多色/透明预设；深色文档 GIF 导出）。
@@ -545,4 +545,10 @@ D3 阶段① 落地（2026-11-10）：效果对话框补齐每族引擎完整词
 + 逐侧 Shading 区）。可复用等高线曲线编辑器 + 共享渐变色标构建器。确定
 按钮只清理本次打开实体化的分区（既有效果关闭后保留参数——"隐藏效果保留
 参数"契约成立）。首个 DOM 级测试 test/effects-panel.test.ts（9 例，
-jsdom）。剩余：② 预设保存/应用，③ .asl 往返。
+jsdom）。
+
+D3 阶段② 落地（2026-11-10）：样式预设 保存/应用/删除——存为预设 保存
+渲染中的样式（剔除禁用分区、空名回落 样式 N、无效果不保存）；应用 整体
+替换图层 effects 并重开对话框（携带首次快照，取消/确定横跨整个会话为
+一条撤销）；删 移除预设。localStorage `compo.stylePresets`（渐变预设
+先例）。测试扩到 14 例。剩余：③ .asl 往返。

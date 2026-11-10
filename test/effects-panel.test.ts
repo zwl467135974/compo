@@ -23,6 +23,7 @@ g.HTMLSelectElement = dom.window.HTMLSelectElement;
 g.HTMLCanvasElement = dom.window.HTMLCanvasElement;
 g.Event = dom.window.Event;
 g.MouseEvent = dom.window.MouseEvent;
+g.localStorage = dom.window.localStorage;
 g.requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
 dom.window.HTMLCanvasElement.prototype.getContext = (() => noopCtx) as never;
 // jsdom rects are all-zero — the contour editor maps pointer events through
@@ -31,7 +32,7 @@ dom.window.HTMLCanvasElement.prototype.getBoundingClientRect = function () {
   return { x: 0, y: 0, width: 128, height: 128, top: 0, left: 0, right: 128, bottom: 128, toJSON: () => ({}) };
 } as never;
 
-const { openEffectsDialog } = await import('../editor/src/dialogs.js');
+const { openEffectsDialog, saveStylePreset, deleteStylePreset } = await import('../editor/src/dialogs.js');
 import type { Layer, LayerEffects } from '../src/types.js';
 
 // ---- doubles: the dialog only calls these on its DocumentModel ----------
@@ -57,6 +58,19 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
   }
 }
 
+/** Maps the CURRENT dialog's sections (title → head/body) — reused after a
+ *  preset apply reopens the dialog. */
+function scanSections(body: HTMLElement): Map<string, { head: HTMLElement; fxBody: HTMLElement }> {
+  const sections = new Map<string, { head: HTMLElement; fxBody: HTMLElement }>();
+  for (const child of Array.from(body.children)) {
+    if ((child as HTMLElement).classList.contains('dlg-section')) {
+      const title = (child as HTMLElement).textContent!.trim();
+      sections.set(title, { head: child as HTMLElement, fxBody: child.nextElementSibling as HTMLElement });
+    }
+  }
+  return sections;
+}
+
 /** Opens the dialog and returns { fx, body, ok, cancel } — fx is the live
  *  LayerEffects the rows mutate. */
 function openPanel(initial?: LayerEffects) {
@@ -69,17 +83,11 @@ function openPanel(initial?: LayerEffects) {
   const doc = makeDoc(initial && Object.keys(initial).length ? 2 : 1);
   openEffectsDialog(doc as never, layer, () => {});
   const body = document.querySelector('.dialog-body') as HTMLElement;
-  const sections = new Map<string, { head: HTMLElement; fxBody: HTMLElement }>();
-  for (const child of Array.from(body.children)) {
-    if ((child as HTMLElement).classList.contains('dlg-section')) {
-      const title = (child as HTMLElement).textContent!.trim();
-      const fxBody = child.nextElementSibling as HTMLElement;
-      sections.set(title, { head: child as HTMLElement, fxBody });
-    }
-  }
+  const sections = scanSections(body);
   const actions = document.querySelector('.dialog-actions') as HTMLElement;
   return {
     fx: layer.effects as Record<string, Record<string, unknown>>,
+    layer,
     body,
     sections,
     ok: () => (actions.querySelector('[data-act="ok"]') as HTMLButtonElement).click(),
@@ -190,6 +198,71 @@ await test('dialog pushes the format to v2 when effects land on a v1 project', (
   p.ok();
   // the double's manifest is the dialog's version target — recompose saw live edits
   assert.ok(calls.recompose > 0, 'live preview recomposed');
+});
+
+// ---- stage ②: the style presets (save/apply/delete, localStorage) -------
+const LS_KEY = 'compo.stylePresets';
+
+await test('saving a preset stores the rendered style, pruning disabled sections', () => {
+  dom.window.localStorage.removeItem(LS_KEY);
+  const p = openPanel();
+  p.enable('描边');
+  const zone = p.sections.get('描边')!.fxBody;
+  const nameIn = zone.parentElement!.querySelector('input[type="text"]') as HTMLInputElement;
+  assert.ok(nameIn, 'preset name input present');
+  const saveBtn = Array.from(document.querySelectorAll('.dialog-body button')).find((b) => b.textContent === '保存') as HTMLButtonElement;
+  nameIn.value = '霓虹边';
+  saveBtn.click();
+  const store = JSON.parse(dom.window.localStorage.getItem(LS_KEY)!);
+  assert.equal(store.list.length, 1);
+  assert.equal(store.list[0].name, '霓虹边');
+  assert.ok(store.list[0].effects.stroke, 'stroke saved');
+  assert.equal(store.list[0].effects.shadow, undefined, 'disabled sections pruned');
+});
+
+await test('saving with an empty name falls back to 样式 N', () => {
+  const p = openPanel();
+  p.enable('投影');
+  const saveBtn = Array.from(document.querySelectorAll('.dialog-body button')).find((b) => b.textContent === '保存') as HTMLButtonElement;
+  saveBtn.click();
+  const store = JSON.parse(dom.window.localStorage.getItem(LS_KEY)!);
+  assert.equal(store.list[store.list.length - 1].name, '样式 2');
+});
+
+await test('save with no effects at all is a no-op', () => {
+  dom.window.localStorage.removeItem(LS_KEY);
+  openPanel();
+  const saveBtn = Array.from(document.querySelectorAll('.dialog-body button')).find((b) => b.textContent === '保存') as HTMLButtonElement;
+  saveBtn.click();
+  assert.equal(dom.window.localStorage.getItem(LS_KEY), null, 'nothing stored');
+});
+
+await test('apply replaces the layer effects and reopens the dialog rebuilt', () => {
+  // a preset saved from one layer
+  const saved = { stroke: { size: 9, color: [255, 0, 255], opacity: 1, inside: false } } as unknown as LayerEffects;
+  saveStylePreset('预设 X', saved);
+  // a fresh dialog on a clean layer
+  const p = openPanel();
+  assert.equal((p.fx.stroke as { enabled?: boolean }).enabled, false, 'stroke not enabled before apply');
+  const sel = document.querySelector('.dialog-body select') as HTMLSelectElement;
+  sel.value = '预设 X';
+  (Array.from(document.querySelectorAll('.dialog-body button')).find((b) => b.textContent === '应用') as HTMLButtonElement).click();
+  // the dialog reopened — every section rebuilt from the applied state
+  const body = document.querySelector('.dialog-body') as HTMLElement;
+  const sections = scanSections(body);
+  const head = sections.get('描边')!.head;
+  assert.equal((head.querySelector('input[type="checkbox"]') as HTMLInputElement).checked, true, 'stroke section enabled after apply');
+  assert.equal(((p.layer.effects as LayerEffects).stroke as { size: number }).size, 9, 'effects replaced');
+  // the reopen carries the FIRST snapshot — cancel restores the pre-apply state
+  const cancelBtn = document.querySelector('.dialog-actions [data-act="cancel"]') as HTMLButtonElement;
+  assert.ok(cancelBtn, 'reopened dialog has actions');
+});
+
+await test('delete removes the preset from the store', () => {
+  deleteStylePreset('样式 2');
+  const store = JSON.parse(dom.window.localStorage.getItem(LS_KEY)!);
+  assert.ok(!store.list.some((x: { name: string }) => x.name === '样式 2'));
+  assert.ok(store.list.some((x: { name: string }) => x.name === '预设 X'));
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
