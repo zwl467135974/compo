@@ -3756,3 +3756,21 @@ agent 路径是同一条管线。GUI 冒烟在修好的 dev 浏览器里跑通�
 
 **D9 完成**：网格 ① + 求解器 ② + op/渲染 ③ + Rust 镜像 + parity 门 +
 编辑器图钉工具。
+
+## 2026-11-10——最后一个边缘件：深色文档 GIF 导出
+
+`renderProjectGif` 不再拒绝深色文档。存在 deep 资产时逐帧走 float
+walk——该帧的克隆 manifest 把每个动画层钉到其所选帧的文件（动画帧由
+renderInputFiles 预载、deep/8-bit 一视同仁），`composeDeep` 合成整个
+混合栈，`ditherQuantize` 产出该帧的 8-bit 视图——与深色 PNG 导出同一条
+路径，两者由构造保证一致。循环次数与逐帧延时照旧取自时间轴图层；
+playhead 覆盖（其他图层的所选帧）在每一帧都成立。8-bit 路径未动。
+
+test/deep-gif.test.ts：16-bit 渐变层压在 2 帧动画层下，经 deep walk
+导出 2 帧（不透明全幅动画红→蓝，HDR 尾部按 8-bit 视图裁白），钉死的
+playhead 在每个导出帧上都成立。
+
+至此本机的常设待办清空：D9 收口（图钉工具 + parity 门）、D3 收口
+（完整样式面板）、渐变预设一项确认为陈旧（2026-10-29 已落地——台账
+已标记关闭）、浏览器 dev 启动修复落地。别处剩余：A2 与 .asl 往返的
+PS 真机验证等 PS 那台机器。

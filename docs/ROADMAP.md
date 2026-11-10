@@ -4833,3 +4833,27 @@ module, so the debug switch became a `typeof process` guard.
 
 **D9 is complete**: mesh ① + solver ② + op/render ③ + the Rust
 mirrors + the parity gate + the editor pin tool.
+
+## 2026-11-10 — the last edge item: deep-document GIF export
+
+`renderProjectGif` no longer refuses deep documents. When deep assets
+exist, each frame composites through the float walk — the frame's cloned
+manifest pins every animated layer to its picked frame's file (the
+animation frames are preloaded by renderInputFiles, deep or 8-bit
+alike), `composeDeep` composites the whole mixed stack, and
+`ditherQuantize` produces the frame's 8-bit view — the deep PNG export's
+own path, so the two agree by construction. Loop count and per-frame
+delays ride the timeline layer as before; the pick override (other
+layers' playheads) holds on every frame. The 8-bit path is untouched.
+
+test/deep-gif.test.ts: a 16-bit gradient layer under a 2-frame animated
+layer exports 2 frames through the deep walk (red → blue through an
+opaque full-frame animation, HDR tail clipping per the 8-bit view), and
+the pinned playhead holds on every exported frame.
+
+With this the standing open set is empty on this machine: D9 closed
+(pin tool + parity gate), D3 closed (the full style panel), the
+gradient-presets item turned out STALE (landed 2026-10-29 — the ledger
+now marks it closed), and the browser dev boot fix landed. Remaining
+elsewhere: A2 and the .asl round-trip's PS-machine verification wait on
+the PS box.

@@ -232,23 +232,40 @@ export async function renderProjectDpx(project: LoadedProject): Promise<Buffer> 
 
 /** Renders the document's animation to a GIF. The timeline is the topmost
  *  visible animated layer; every other animated layer holds `picks` (its
- *  playhead — 0 for the CLI). Frames are the 8-bit composite; deep documents
- *  must be converted first. */
+ *  playhead — 0 for the CLI). Frames are the 8-bit composite; deep
+ *  documents composite each frame through the float walk (the cloned
+ *  manifest pins every animated layer to its picked frame's file) and
+ *  dither to the frame's 8-bit view — the deep PNG export's own path. */
 export async function renderProjectGif(project: LoadedProject, picks?: Map<string, number>): Promise<Buffer> {
   const m = project.manifest;
   const timeline = [...m.layers].reverse().find((l) => l.animation && l.visible !== false);
   if (!timeline?.animation) throw new Error('GIF 导出需要动画图层（先导入一个 GIF）');
   await ensureCrt(m);
   const { assets, deepAssets } = await preloadAssetsDeep(project);
-  if (deepAssets.size > 0) throw new Error('GIF 导出暂不支持深色文档（请先转为 8 位）');
   const { encodeGif } = await import('./gif.js');
   const allPicks = picks ?? new Map<string, number>();
+  const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+  const W = m.canvas.width;
+  const H = m.canvas.height;
+  if (deepAssets.size > 0) {
+    for (let k = 0; k < timeline.animation.frames.length; k++) {
+      const frame = structuredClone(m);
+      for (const l of frame.layers) {
+        if (l.kind === 'image' && l.animation) {
+          const pick = Math.min(l.animation.frames.length - 1, allPicks.get(l.id) ?? (l.id === timeline.id ? k : 0));
+          l.imageFile = l.animation.frames[pick].file;
+        }
+      }
+      const plane = composeDeep(frame, assets, deepAssets, platform);
+      out.push({ rgba: new Uint8ClampedArray(ditherQuantize(plane, W, H)), delayMs: timeline.animation.frames[k].delayMs });
+    }
+    return Buffer.from(encodeGif(W, H, out, { loopCount: timeline.animation.loopCount }));
+  }
   const renderer = new TreeRenderer(m, assets, platform, {
     animationFrame: (l) => allPicks.get(l.id) ?? 0,
   });
-  const cv = createCanvas(m.canvas.width, m.canvas.height);
+  const cv = createCanvas(W, H);
   const ctx = cv.getContext('2d');
-  const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
   for (let k = 0; k < timeline.animation.frames.length; k++) {
     allPicks.set(timeline.id, k);
     for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
