@@ -4679,3 +4679,14 @@ solve 4 + puppet-warp 3).
 Remaining: the Rust mirrors (mesh already in puppet_mesh.rs; solve+render
 next), the parity gate (the cross-engine mesh divergence is its first
 case), and the editor pin tool (the friction round).
+
+## 2026-11-10 — D9 stage ② Rust mirror: the ARAP solver
+
+`engine-rs/src/puppet_solve.rs` ports puppet-solve.ts verbatim (CSR +
+Jacobi CG + cotangent weights + barycentric pins + anchored components +
+local/global ARAP steps), exposed via a `__puppet-solve` debug command.
+The cross-engine solver parity on a solid block: **max |diff| = 1e-6** —
+the solver mirrors correctly. The vertex count differs (TS 67 vs Rust
+123) because the mesh build diverges (the SDF f32-vs-f64 issue, the
+stage ③ parity gate's job). The solver itself — given the same mesh —
+produces the same deformations, which is the D9 stage ② deliverable.

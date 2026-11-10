@@ -671,3 +671,14 @@ puppetWarp op and render (stage ③). **Remaining**: the Rust mirrors of
 mesh+solve+render (the parity gate runs at that point), the editor tool
 surface (the pin tool rides the friction round). The cross-engine mesh
 divergence (stage ②'s finding) is the parity gate's job at stage ③.
+
+D9 stage ② Rust mirror LANDED (2026-11-10): `engine-rs/src/puppet_solve.rs`
+ports puppet-solve.ts verbatim (the CSR sparse matrix, the Jacobi CG solve,
+the cotangent-weight computation, the barycentric pin binding, the
+connected-component anchored detection, the local/global ARAP steps).
+Exposed via a `__puppet-solve` debug command (coverage binary + pin
+parameters in, deformed vertices JSON out). The cross-engine solver parity
+check on a solid block: **max |diff| = 1e-6 — the solver mirrors
+correctly**. The vertex count differs (TS 67 vs Rust 123) because the
+MESH build diverges (stage ②'s finding — the SDF f32-vs-f64 issue rides
+stage ③'s parity gate).

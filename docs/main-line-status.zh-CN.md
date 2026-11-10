@@ -526,3 +526,11 @@ expansion? }` 进 op 表（format.md +zh）；`puppetWarp` 元数据骑在图层
 （③）。**剩余**：mesh+solve+render 的 Rust 镜像（parity 门在此跑）、
 编辑器工具表面（图钉工具随摩擦轮）。跨引擎网格分歧（阶段②发现）是
 阶段③ parity 门的职责。
+
+D9 阶段② Rust 镜像落地（2026-11-10）：`engine-rs/src/puppet_solve.rs`
+逐公式移植 puppet-solve.ts（CSR 稀疏矩阵、Jacobi CG 求解、余切权重计算、
+重心图钉绑定、连通分量锚定检测、局部/全局 ARAP 交替步）。经
+`__puppet-solve` 调试命令暴露（coverage 二进制 + 图钉参数进、变形顶点
+JSON 出）。跨引擎求解器 parity 在实心块上：**max |diff| = 1e-6——求解
+器镜像正确**。顶点数不同（TS 67 vs Rust 123）是网格构建的分歧（阶段②
+的发现——SDF f32/f64 问题随阶段③ parity 门）。

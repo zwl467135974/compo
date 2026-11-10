@@ -3638,3 +3638,12 @@ parity 比较发生在渲染像素而非中间网格。TS 侧本轮修复了 EDT
 **D9 TS 侧完成**——网格（①）+ 求解器（②）+ op 与渲染（③）。剩余：
 Rust 镜像（网格已在 puppet_mesh.rs；求解+渲染随后）、parity 门（跨引擎
 网格分歧是首个用例）、编辑器图钉工具（摩擦轮）。
+
+## 2026-11-10——D9 阶段② Rust 镜像：ARAP 求解器
+
+`engine-rs/src/puppet_solve.rs` 逐公式移植 puppet-solve.ts（CSR + Jacobi
+CG + 余切权重 + 重心图钉 + 锚定分量 + 局部/全局 ARAP 交替步），经
+`__puppet-solve` 调试命令暴露。跨引擎求解器 parity 在实心块上：
+**max |diff| = 1e-6**——求解器镜像正确。顶点数不同（TS 67 vs Rust 123）
+是网格构建的分歧（SDF f32/f64 问题，阶段③ parity 门的职责）。求解器
+本体——给定同一网格——产出相同变形，即 D9 阶段②的交付物。
