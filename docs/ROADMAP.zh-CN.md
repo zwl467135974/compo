@@ -3591,3 +3591,16 @@ white]、羽化软边。带 blend-if 的图层逐像素走 W3C 公式合成（bl
 composite_unit 与 Layer 结构穿透。loader 校验（仅普通像素图层、无效果
 ——先合并）。按常设规矩 v1 agent-only（GUI 滑杆随摩擦轮）。format.md
 （+zh）；run-tests 增门控/羽化/逐通道/拒绝行为行（161 ok）。
+
+## 2026-11-10——D9 阶段①：操控网格（TS）
+
+`src/paint/puppet-mesh.ts` 逐公式移植 photocraft puppet.rs 的网格构建：
+coverage → SDF 场（块网格上的 Felzenszwalb–Huttenlocher EDT，折叠
+expansion）、带鞍点解析的行进方块轮廓、Douglas–Peucker 简化（保角）+
+按密度间距 densify、Bowyer–Watson Delaunay 三角化（可见性游走定位、
+中点拆边恢复侧边）、距轮廓半步的内部格点、面向求解器带宽的逆
+Cuthill–McKee 顶点排序。结构测试：实心块的贴轮廓 + 面积匹配、分量分离
+（两个分离块绝不桥接）、密度缩放、空掩码。空网格症状牵出两个移植 bug
+并插桩到行：类型数组 `.map` 陷阱（Uint8Array 的 map 返回 Uint8Array——
+小数 SDF 被砍成零）；块→文档映射丢了 `area.x0` 偏移。Rust 镜像随阶段②
+开头落地（parity 门在阶段③才跑——安全，已记录）。

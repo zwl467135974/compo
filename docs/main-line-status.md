@@ -609,3 +609,19 @@ iteration) as src/paint/puppet-solve.ts + mirror, with deformation tests
 Stage ③ the render + the `puppetWarp` op (pins/modes/density/format fields)
 + the editor tool surface + the parity BATCH case. Each stage commits
 separately; the gates run per stage.
+
+D9 stage ① LANDED (2026-11-10): the mesh, TS side —
+`src/paint/puppet-mesh.ts` ports puppet.rs's mesh build formula-for-formula
+(the Felzenszwalb–Huttenlocher EDT over the block grid, the marching-
+squares outline with saddle resolution, Douglas–Peucker simplification,
+densify, the Bowyer–Watson Delaunay with visibility-walk locate and
+side-recovery midpoint splits, the triangular inside lattice half a step
+clear of the outline, reverse Cuthill–McKee vertex ordering). Structure
+tests in test/puppet-mesh.test.ts (3/3: outline following + area match,
+component separation, density scaling + the empty mask). Two port bugs
+caught by the empty-mesh symptom and instrumented to the line: the typed-
+array `.map` trap (cov.map on a Uint8Array returns Uint8Array — the
+fractional SDF rounded to zeros) and the missing `area.x0` offset in the
+block→doc mapping (the grid scanned doc coords from 0, missing the pad).
+**The Rust mirror rides stage ②'s opening** — the parity gate only runs at
+stage ③, so the sequence is safe and recorded here.

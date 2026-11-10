@@ -4616,3 +4616,21 @@ image layers only, no effects — flatten first). Agent-only v1 per the
 standing rule (the GUI sliders ride the friction round). format.md (+zh);
 run-tests gained the gates/feather/per-channel/refusal behavioural row
 (161 ok).
+
+## 2026-11-10 — D9 stage ①: the puppet mesh (TS)
+
+`src/paint/puppet-mesh.ts` ports photocraft puppet.rs's mesh build
+formula-for-formula: the coverage → SDF field (Felzenszwalb–Huttenlocher
+EDT over a block grid, the expansion folded in), the marching-squares
+outline with saddle resolution, Douglas–Peucker simplification (corners
+kept) + densify to the density's spacing, the Bowyer–Watson Delaunay
+triangulation (visibility-walk locate, side recovery by midpoint splits),
+the inside lattice half a step clear of the outline, and reverse
+Cuthill–McKee vertex ordering for the solver's banded matrix. Structure
+tests: outline following + area match on a solid block, component
+separation (two disjoint blobs never bridge), density scaling, the empty
+mask. Two port bugs the empty-mesh symptom exposed, instrumented to the
+line: the typed-array `.map` trap (a Uint8Array's map returns Uint8Array —
+the fractional SDF rounded to zeros) and the dropped `area.x0` offset in
+the block→doc mapping. The Rust mirror rides stage ②'s opening (the
+parity gate only runs at stage ③ — safe, recorded).

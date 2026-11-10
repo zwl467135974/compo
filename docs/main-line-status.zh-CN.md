@@ -481,3 +481,14 @@ src/paint/puppet-mesh.ts + Rust 镜像，配网格结构测试（贴轮廓、分
 （图钉平移刚性带动区域、远处区域不动、确定性）。阶段③ 渲染 +
 `puppetWarp` op（图钉/模式/密度/格式字段）+ 编辑器工具表面 + parity
 BATCH 用例。每阶段独立提交；门按阶段跑。
+
+D9 阶段①落地（2026-11-10）：网格，TS 侧——`src/paint/puppet-mesh.ts`
+逐公式移植 puppet.rs 的网格构建（块网格上的 Felzenszwalb–Huttenlocher
+EDT、带鞍点解析的行进方块轮廓、Douglas–Peucker 简化、densify、可见性
+游走定位 + 中点拆边侧边恢复的 Bowyer–Watson Delaunay、距轮廓半步的内部
+三角格、逆 Cuthill–McKee 顶点排序）。结构测试 test/puppet-mesh.test.ts
+（3/3：贴轮廓 + 面积匹配、分量分离、密度缩放 + 空掩码）。空网格症状
+牵出两个移植 bug，插桩到行：类型数组 `.map` 陷阱（Uint8Array 的 map
+返回 Uint8Array——小数 SDF 被砍成零）；块→文档映射丢了 `area.x0`
+偏移（网格从 0 扫文档坐标，pad 区域全丢）。**Rust 镜像随阶段②开头
+落地**——parity 门在阶段③才跑，此顺序安全且记录在案。
