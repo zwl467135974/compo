@@ -112,6 +112,10 @@ const BATCH = [
   { op: 'addLayer', layer: { id: 'diss', kind: 'image', transform: { x: 10, y: 10 }, blendMode: 'dissolve', opacity: 0.7 }, imageSource: 'SRC/photo2.png' },
   { op: 'addLayer', layer: { id: 'dc', kind: 'image', transform: { x: 120, y: 60 }, blendMode: 'darker-color', opacity: 0.9 }, imageSource: 'SRC/photo.png' },
   { op: 'addLayer', layer: { id: 'lc', kind: 'image', transform: { x: 200, y: 90 }, blendMode: 'lighter-color' }, imageSource: 'SRC/photo2.png' },
+  { op: 'setMask', id: 'lc', colorRange: { sampleAt: { x: 10, y: 10 }, fuzziness: 30 } },
+  { op: 'setMask', id: 'diss', luminosity: { black: 30, white: 220, feather: 25 } },
+  { op: 'setMask', id: 'lc', colorRange: { sampleAt: { x: 10, y: 10 }, fuzziness: 30 } },
+  { op: 'setMask', id: 'diss', luminosity: { black: 30, white: 220, feather: 25 } },
   { op: 'deletePath', id: 'p1' },
   { op: 'warp', id: 'top', corners: [
       { x: 30, y: 20 }, { x: 380, y: 40 }, { x: 370, y: 280 }, { x: 50, y: 270 }] },

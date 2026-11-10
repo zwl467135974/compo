@@ -459,6 +459,12 @@ export class LayersPanel {
             void import('./clean-matte.js').then((m) => m.applyCleanMatte(this.doc, layer.id));
           },
         });
+        if (plainImage) editors.push({
+          label: '亮度蒙版',
+          run: () => {
+            void import('./luminosity-mask.js').then((m) => m.applyLuminosityMask(this.doc, layer.id));
+          },
+        });
         showContextMenu(e.clientX, e.clientY, [
           {
             label: layer.visible === false ? '显示图层' : '隐藏图层',

@@ -493,6 +493,7 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边） |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | 两个基于图层自身像素的色彩键控蒙版构建器。`keyColor: [r,g,b]` + `keyTolerance`（切比雪夫，默认 40）即 F4 魔棒——被键出的像素隐藏，`invert: true` 反转为抠出主体（硬边）。`colorRange: { color?, sampleAt?, fuzziness? }` 即 PS 选择 > 色彩范围——到采样色（显式 `color`，或从图层 `sampleAt {x,y}` 图层局部坐标取样）的归一化 RGB 距离，带内完全显现、线性衰减到两倍带处隐藏（编辑器内核的精确衰减，共享同一函数）；顶层 `invert` 反转软选区。每次调用恰好一种来源 |
+| `setMask { id, luminosity?, enabled? }` | 亮度蒙版（⌘⌥2 语义）：图层自身亮度即显现强度——`black`（0..250，默认 0）与 `white`（5..255，默认 255）界定显现带，`feather`（亮度单位，默认 0）软化两边；顶层 `invert` 反转软蒙版。每次调用恰好一种来源 |
 | `clearMask { id }` | 摘掉蒙版 |
 | `clearMask { id }` | 去掉蒙版 |
 | `setLayerStyle { id, file, style, blend? }` | 把 Photoshop 样式库（`.asl`——Styles 面板 Export Styles 的格式）里的一个样式套到像素图层上：样式的效果经 PSD 导入同一条语料验证过的映射路径进入 compo 自己的效果词汇（图案叠加把库自带的图案像素落盘为 `images/<id>.style-pattern-N.png`，与 PSD 图案一样在资产处翻转行序）。`style` 可以是零基索引、库名原文、或显示名（PS `key=name` 条目里 `=` 之后的部分）。`blend: "apply"` 表示连样式的混合模式/不透明度/填充不透明度一起接管（库里有才生效；默认 `keep`）。`compo asl <file>` 列出库内容 |

@@ -417,7 +417,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 1 | D11 | **✅ 频率分离 op（2026-11-09）**——`frequencySeparate { id, radius }`：图层在原栈位拆成低频（盒模糊，保留原 id，名字+" 低频"）与其上的高频（`<id>-high`，线性光，名字+" 高频"），原始 alpha 两层同带；`high = (orig − low)/2 + 128` 按构造重建至 ±1/255；仅普通 Normal 混合层，拒绝深色；Rust 臂镜像在 ops2.rs/apply.rs——ops-parity 门双引擎跑它（14 文件 0 差、渲染 0 差） | photocraft HighPass 积木；配方我们组合 |
 | 1 | D10 | **✅ wave 滤镜（2026-11-09）**——`wave` 调整层（generators 1..64、wavelength/amplitude [min,max]、sine/triangle/square、undefinedAreas clamp/wrap/transparent、seed）：带种子的整数哈希跨引擎一致，位移在预乘平面上 float 直跑（8 位与深色同路径）；Rust 镜像在 pblur.rs——deep parity 门新增 wave 夹具（28/28） | photocraft algo Wave/WaveType |
 | 1 | D1 | **✅ Dissolve/深色/浅色——已落地（2026-11-09，27 模式 = PS 全集）**——blendCustom/blend_deep 整像素模式：dissolve 在文档坐标哈希处抖动有效 alpha（镜像 photocraft 的 dissolve_noise，Math.imul ↔ wrapping_mul），darker/lighter 按通道和挑整色；psd-write 导出 dkClr/lgClr；编辑器拾取器新增 溶解/深色/浅色；ops-parity BATCH 带上全部三个（渲染 0 差） | photocraft dissolve_noise + 深色/浅色路径 |
-| 2 | D6 | 亮度蒙版（op + GUI） | photocraft channel_cmds ⌘⌥2 语义 |
+| 2 | D6 | **✅ 亮度蒙版（2026-11-09）**——`setMask { luminosity: { black?, white?, feather? } }`：图层自身亮度即显现强度（⌘⌥2），range 界定显現带，feather 软化两边，顶层 invert 软反转；共享内核 `src/paint/luminosity.ts`（op 与编辑器的"亮度蒙版"图层菜单动作） | photocraft channel_cmds ⌘⌥2 语义 |
 | 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
 | 2 | A1 | 专色合成绘制 | photocraft #10276 叠印 |
 | 3 | D8 | 笔刷动态 | Compositor BrushStroke.swift（压力+平滑规格） |
@@ -453,3 +453,11 @@ op 在同一 tick 内以相同字节大小重写资产两次（setMask 替换蒙
 频率分离与 wave 两个新调整内核；顺手修掉两个真 bug（纳秒戳缓存碰撞、
 线性光反写）。全门绿：typecheck 0、run-tests 156、kernel/deep(28/28)/
 ops parity PASS。下一批：批 2（D6 → D7 → A1）。
+
+批 2 注记（2026-11-09，D6 轮）：接亮度 Rust 臂时翻出 D4 的漏账——Rust
+setMask 分发从未接过 colorRange 分支（ops-parity BATCH 没跑它，所以门
+一直绿，而原生引擎会直接 fail 该 op）。本轮补齐：Rust setMask 分发同时
+带 colorRange（ops2 color_range_mask，共享衰减）与 luminosity（ops2
+op_luminosity_mask），且 BATCH 现在两个都跑——门产出
+diss.mask.png/lc.mask.png 双引擎字节一致。「未被跑过的臂等于没镜像」：
+parity 门只钉 BATCH 真正执行的东西。

@@ -4521,3 +4521,18 @@ violations closed, the blend set full, two new kernels, two real bugs
 fixed (the ns-stamp cache collision, the linear-light inversion). Batch 2
 (D6 luminosity mask → D7 Calculations/Apply-Image → A1 spot painting)
 next per the standing queue.
+
+## 2026-11-09 — batch 2 opens: D6 the luminosity mask
+
+`setMask { luminosity: { black?, white?, feather? } }` — the layer's own
+brightness is the reveal strength (the ⌘⌥2 semantic): luma IS the mask,
+the black/white bounds cut the band, feather softens both edges in luma
+units, top-level invert flips softly (255−v). Shared kernel
+`src/paint/luminosity.ts`: the op and the editor's 亮度蒙版 layer-menu
+action run the identical function. The Rust setMask dispatch carries it
+— and wiring it exposed the D4 gap: colorRange never got its Rust arm
+(the BATCH didn't exercise it). Both now mirrored and BOTH pinned by the
+ops-parity BATCH (the gate produces diss.mask.png / lc.mask.png
+byte-identical across engines). run-tests gained the behavioural row
+(luma reveal, range cut, feather partials, invert, exactly-one guard) —
+157 ok.

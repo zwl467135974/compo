@@ -16,6 +16,7 @@ import { traceMaskToSubpaths } from './paint/trace.js';
 import { cleanMattePixels } from './paint/clean-matte.js';
 import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
+import { luminosityMask } from './paint/luminosity.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects } from './asl.js';
@@ -69,6 +70,15 @@ export type Op =
       keyColor?: [number, number, number];
       /** with keyColor: the Chebyshev tolerance (default 40) */
       keyTolerance?: number;
+      /** luminosity mask (the ⌘⌥2 semantic): the layer's own brightness is
+       *  the reveal strength; `black`/`white` bound the revealed band and
+       *  `feather` softens both edges in luma units. Top-level `invert`
+       *  flips the soft mask (255 − v). */
+      luminosity?: {
+        black?: number;
+        white?: number;
+        feather?: number;
+      };
       /** color-range mask (PS Select > Color Range): the layer's pixels within
        *  the fuzziness band of the sample color reveal, falling off linearly to
        *  conceal at twice the band — the editor kernel's exact falloff. Give the
@@ -647,8 +657,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange].filter((v) => v !== undefined).length;
-      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange');
+      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange, op.luminosity].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity');
       let file = op.file;
       if (op.source) {
         const staged = await importExternal(root, `${op.id}.mask`, op.source);
@@ -731,6 +741,31 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         const mid = cx.createImageData(img.width, img.height);
         for (let p = 0, q = 0; p < px.length; p += 4, q++) {
           // soft reveal as-is; invert flips the soft selection (255 − v)
+          const v = (op.invert ?? false) ? 255 - mask[q] : mask[q];
+          mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
+        }
+        cx.putImageData(mid, 0, 0);
+        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        file = rel;
+      }
+      if (op.luminosity) {
+        // the ⌘⌥2 semantic: the layer's own luma is the mask (shared
+        // luminosityMask — the editor's 亮度蒙版 action runs the same)
+        if (layer.kind !== 'image' || !layer.imageFile)
+          throw new Error('setMask luminosity: needs an image layer with pixels to read');
+        const lum = op.luminosity;
+        if (lum.black !== undefined && (lum.black < 0 || lum.black > 250)) throw new Error('setMask luminosity: black must be 0..250');
+        if (lum.white !== undefined && (lum.white < 5 || lum.white > 255)) throw new Error('setMask luminosity: white must be 5..255');
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(resolve(root, layer.imageFile));
+        const cv = createCanvas(img.width, img.height);
+        const cx = cv.getContext('2d');
+        cx.drawImage(img, 0, 0);
+        const px = cx.getImageData(0, 0, img.width, img.height).data;
+        const mask = luminosityMask(px, img.width, img.height, lum);
+        const rel = `images/${op.id}.mask.png`;
+        const mid = cx.createImageData(img.width, img.height);
+        for (let p = 0, q = 0; p < px.length; p += 4, q++) {
           const v = (op.invert ?? false) ? 255 - mask[q] : mask[q];
           mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
         }

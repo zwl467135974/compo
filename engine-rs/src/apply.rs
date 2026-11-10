@@ -192,9 +192,9 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
         }
         "setMask" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("setMask without id")).to_string();
-            let given = ["file", "source", "fill", "region", "keyColor"].iter()
+            let given = ["file", "source", "fill", "region", "keyColor", "colorRange", "luminosity"].iter()
                 .filter(|k| op.get(**k).map(|v| !v.is_null()).unwrap_or(false)).count();
-            if given != 1 { fail("setMask: needs exactly one of file / source / fill / region / keyColor"); }
+            if given != 1 { fail("setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity"); }
             let layers = layers_mut(m);
             let li = find_idx(layers, &id);
             let (lkind, lfile) = {
@@ -246,6 +246,37 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 key_color_mask(&abs, root, &lfile, key,
                     op.get("keyTolerance").and_then(|v| v.as_f64()).unwrap_or(40.0),
                     op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false));
+                file = Some(rel.clone());
+            }
+            if let Some(cr) = op.get("colorRange") {
+                if lkind != "image" || lfile.is_empty() {
+                    fail("setMask colorRange: needs an image layer with pixels to sample");
+                }
+                let has_color = cr.get("color").map(|v| v.is_array()).unwrap_or(false);
+                let has_at = cr.get("sampleAt").map(|v| v.is_object()).unwrap_or(false);
+                if has_color == has_at { fail("setMask colorRange: give exactly one of color / sampleAt"); }
+                let fuzz = cr.get("fuzziness").and_then(|v| v.as_f64()).unwrap_or(40.0).clamp(0.0, 100.0);
+                let invert = op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false);
+                let color: Option<[f64; 3]> = if has_color {
+                    let c = cr.get("color").and_then(|v| v.as_array()).unwrap_or_else(|| fail("setMask colorRange.color must be [r,g,b]"));
+                    Some([c.get(0).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                          c.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0),
+                          c.get(2).and_then(|v| v.as_f64()).unwrap_or(0.0)])
+                } else {
+                    None
+                };
+                let sample_at: Option<(i64, i64)> = cr.get("sampleAt").map(|sa| {
+                    (sa.get("x").and_then(|v| v.as_i64()).unwrap_or(0),
+                     sa.get("y").and_then(|v| v.as_i64()).unwrap_or(0))
+                });
+                crate::ops2::color_range_mask(&abs, root, &lfile, color, sample_at, fuzz, invert);
+                file = Some(rel.clone());
+            }
+            if let Some(_lum) = op.get("luminosity") {
+                if lkind != "image" || lfile.is_empty() {
+                    fail("setMask luminosity: needs an image layer with pixels to read");
+                }
+                crate::ops2::op_luminosity_mask(root, &lfile, op);
                 file = Some(rel.clone());
             }
             let file = file.unwrap_or_else(|| fail("setMask: unreachable — exactly-one-of guarantees a source"));

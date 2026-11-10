@@ -1211,6 +1211,69 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('setMask luminosity: luma as reveal, range cut, feather partials, invert', async () => {
+  const W = 30, H = 1;
+  const cv = createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(W, H);
+  for (let x = 0; x < W; x++) {
+    const v = Math.round(x / (W - 1) * 255); // full luma ramp 0..255
+    id.data[x * 4] = v; id.data[x * 4 + 1] = v; id.data[x * 4 + 2] = v; id.data[x * 4 + 3] = 255;
+  }
+  ctx.putImageData(id as never, 0, 0);
+  const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+  writeFileSync(resolve(dir, 'images', 'ramp.png'), await cv.encode('png'));
+  const bgcv = createCanvas(W, H);
+  const bgctx = bgcv.getContext('2d');
+  bgctx.fillStyle = 'rgb(255,0,255)'; // magenta — unmistakable under the ramp
+  bgctx.fillRect(0, 0, W, H);
+  writeFileSync(resolve(dir, 'images', 'mag.png'), await bgcv.encode('png'));
+  await applyOps(dir, [
+    { op: 'addLayer', layer: { id: 'bg', kind: 'image', imageFile: 'images/mag.png' } } as Op,
+    { op: 'addLayer', layer: { id: 'r', kind: 'image', imageFile: 'images/ramp.png' } } as Op,
+    { op: 'setMask', id: 'r', luminosity: {} } as Op,
+  ]);
+  // tolerant classifiers: mostly-magenta / mostly-gray / a blend of both
+  const isMag = (p: number[]): boolean => p[0] > 200 && p[1] < 60 && p[2] > 200;
+  const isGray = (p: number[]): boolean => Math.abs(p[0] - p[1]) < 30 && p[1] > 150;
+  const isBlend = (p: number[]): boolean => p[1] >= 15 && p[1] <= 200; // a whisker-to-half blend of gray over magenta
+  // defaults: the mask IS the luma — the dark end reveals the magenta, the
+  // bright end reveals the gray ramp
+  const lo = await pixel(dir, 3, 0);
+  assert.ok(isMag(lo as unknown as number[]), `defaults: dark end mostly bg (${lo.join(',')})`);
+  const hi = await pixel(dir, 27, 0);
+  assert.ok(isGray(hi as unknown as number[]), `defaults: bright end mostly ramp (${hi.join(',')})`);
+  // range cut: black 100 white 160 → only the mid band reveals the ramp
+  await applyOps(dir, [{ op: 'setMask', id: 'r', luminosity: { black: 100, white: 160 } } as Op]);
+  const clo = await pixel(dir, 3, 0);
+  assert.ok(isMag(clo as unknown as number[]), `below black concealed (${clo.join(',')})`);
+  const chi = await pixel(dir, 27, 0);
+  assert.ok(isMag(chi as unknown as number[]), `above white concealed (${chi.join(',')})`);
+  const inband = await pixel(dir, 12, 0);
+  // the ⌘⌥2 semantic: reveal strength IS the luma — inside the band the
+  // ramp shows partially (more than the zero-reveal outside)
+  assert.ok(inband[1] > 40 && isBlend(inband as unknown as number[]), `in band reveals partially (${inband.join(',')})`);
+  // feather softens the edges: near-black shows a blend (neither pure)
+  await applyOps(dir, [{ op: 'setMask', id: 'r', luminosity: { black: 100, white: 160, feather: 30 } } as Op]);
+  const nearLo = await pixel(dir, 13, 0); // luma ≈114 sits inside the feather ramp
+  assert.ok(isBlend(nearLo as unknown as number[]), `feather edge partial (${nearLo.join(',')})`);
+  const deepLo = await pixel(dir, 3, 0);
+  assert.ok(isMag(deepLo as unknown as number[]), `deep below black still concealed (${deepLo.join(',')})`);
+  // invert flips: below black now reveals the ramp, in-band shows magenta
+  await applyOps(dir, [{ op: 'setMask', id: 'r', luminosity: { black: 100, white: 160 }, invert: true } as Op]);
+  const invLo = await pixel(dir, 3, 0);
+  const isDarkGray = (p: number[]): boolean => Math.abs(p[0] - p[1]) < 4 && Math.abs(p[1] - p[2]) < 4;
+  assert.ok(isDarkGray(invLo as unknown as number[]), `invert: below black reveals the ramp pixel itself (${invLo.join(',')})`);
+  const invBand = await pixel(dir, 12, 0);
+  // inverted: the mask flips (255 − luma) — at luma 105 the reveal GROWS
+  assert.ok(invBand[1] > 50, `invert: in band flips to more reveal (${invBand.join(',')})`);
+  // validation: exactly-one-of still holds
+  await assert.rejects(
+    applyOps(dir, [{ op: 'setMask', id: 'r', luminosity: {}, colorRange: { color: [0, 0, 0] } } as Op]),
+    /exactly one/,
+  );
+});
+
 await test('darker-color/lighter-color/dissolve: picks, dither determinism, coverage fraction', async () => {
   const W = 30, H = 10;
   const mk = async (blend: string, color: [number, number, number], opacity?: number): Promise<string> => {

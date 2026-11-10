@@ -527,7 +527,7 @@ parity gates → ROADMAP + this ledger (+zh).
 | 1 | D11 | **✅ frequency separation op (2026-11-09)** — `frequencySeparate { id, radius }`: the layer splits at its stack slot into LOW (box-blurred, keeps the id, 名字+" 低频") and HIGH (`<id>-high`, Linear Light, 名字+" 高频"), original alpha on both; `high = (orig − low)/2 + 128` reconstructs to ±1/255 by construction; plain Normal-blend layers only, deep refused; Rust arm mirrors in ops2.rs/apply.rs — the ops-parity gate runs it both engines (14 files 0-delta, render 0-delta) | photocraft HighPass block; we compose the recipe |
 | 1 | D10 | **✅ wave filter (2026-11-09)** — the `wave` adjustment (generators 1..64, wavelength/amplitude [min,max], sine/triangle/square, undefinedAreas clamp/wrap/transparent, seed): seeded integer hash identical across engines, displacement float-direct on the premultiplied plane 8-bit AND deep; Rust mirror in pblur.rs — the deep parity gate carries a wave fixture (28/28) | photocraft algo Wave/WaveType |
 | 1 | D1 | **✅ Dissolve/Darker-Color/Lighter-Color — LANDED (2026-11-09, 27 modes = the PS set)** — blendCustom/blend_deep whole-pixel modes: dissolve dithers the effective alpha at the doc-coordinate hash (photocraft's dissolve_noise mirrored, Math.imul ↔ wrapping_mul), darker/lighter pick the whole color by channel sums; psd-write exports dkClr/lgClr; the editor picker gains 溶解/深色/浅色; the ops-parity BATCH carries all three (render 0-delta) | photocraft dissolve_noise + the darker/lighter paths |
-| 2 | D6 | luminosity mask (op + GUI) | photocraft channel_cmds ⌘⌥2 semantics |
+| 2 | D6 | **✅ luminosity mask (2026-11-09)** — `setMask { luminosity: { black?, white?, feather? } }`: the layer's own luma is the reveal strength (⌘⌥2), the range bounds the band, feather softens both edges, top-level invert flips softly; shared kernel `src/paint/luminosity.ts` (op + the editor's 亮度蒙版 layer-menu action); Rust arm in the setMask dispatch | photocraft channel_cmds ⌘⌥2 semantics |
 | 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
 | 2 | A1 | spot-channel composite painting | photocraft #10276 overprint |
 | 3 | D8 | brush dynamics | Compositor BrushStroke.swift (pressure+smoothing spec) |
@@ -572,3 +572,13 @@ invariant violations closed (cleanMatte's GUI entry, the color-range op);
 kernels; two real bugs fixed on the way (the ns-stamp cache collision, the
 linear-light inversion). All gates green: typecheck 0, run-tests 156,
 kernel/deep(28/28)/ops parity PASS. Batch 2 next (D6 → D7 → A1).
+
+Batch-2 note (2026-11-09, D6 round): wiring the luminosity Rust arm
+surfaced a D4 GAP — the Rust setMask dispatch never got the colorRange
+branch (the ops-parity BATCH didn't exercise it, so the gate stayed green
+while the native engine would have failed the op). Fixed this round: the
+Rust setMask dispatch carries colorRange (ops2 color_range_mask, the
+shared falloff) AND luminosity (ops2 op_luminosity_mask), and the BATCH
+now exercises both — the gate produces diss.mask.png/lc.mask.png
+byte-identical across engines. The unexercised-arm lesson: a parity gate
+only pins what the BATCH actually runs.

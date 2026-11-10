@@ -3522,3 +3522,14 @@ Math.imul ↔ wrapping_mul），同一种子处处同位移——公式集镜像
 混合模式集补满、两个新内核、两个真 bug 修复（纳秒戳缓存碰撞、线性光
 反写）。下一批按常设队列：批 2（D6 亮度蒙版 → D7 计算/应用图像 →
 A1 专色绘制）。
+
+## 2026-11-09——批 2 开跑：D6 亮度蒙版
+
+`setMask { luminosity: { black?, white?, feather? } }`——图层自身亮度即
+显现强度（⌘⌥2 语义）：亮度就是蒙版，black/white 界定显現带，feather 以
+亮度单位软化两边，顶层 invert 软反转（255−v）。共享内核
+`src/paint/luminosity.ts`：op 与编辑器的"亮度蒙版"图层菜单动作跑同一
+函数。Rust setMask 分发接上——接线时翻出 D4 漏账：colorRange 从没接过
+Rust 臂（BATCH 没跑它）。两者现已镜像，且都由 ops-parity BATCH 钉住
+（门产出 diss.mask.png / lc.mask.png 双引擎字节一致）。run-tests 增行为
+行（亮度显现、区间裁切、羽化半透、反转、恰好一来源守卫）——157 ok。

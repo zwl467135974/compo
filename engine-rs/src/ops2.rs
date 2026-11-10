@@ -320,6 +320,91 @@ pub fn op_frequency_separate(root: &Path, layer_id: &str, image_file: &str, radi
     (low_rel, high_rel)
 }
 
+/// colorRangeMask — PS Select > Color Range, formula-for-formula with
+/// src/paint/color-range.ts: normalized RGB distance to the sample; full
+/// reveal within fuzziness×2.55×1.5, linear falloff to zero at twice the
+/// band. Sample color explicit or pulled from the layer at sampleAt.
+pub fn color_range_mask(
+    abs: &Path, root: &Path, image_file: &str,
+    color: Option<[f64; 3]>, sample_at: Option<(i64, i64)>,
+    fuzziness: f64, invert: bool,
+) {
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = crate::decode_png(&bytes, image_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ);
+    let (w, h) = (img.w as usize, img.h as usize);
+    let px = &img.px;
+    let sample: [f64; 3] = match (color, sample_at) {
+        (Some(c), _) => c,
+        (None, Some((sx, sy))) => {
+            if sx < 0 || sy < 0 || sx >= w as i64 || sy >= h as i64 {
+                fail(&format!("setMask colorRange: sampleAt ({sx}, {sy}) is outside the {w}×{h} layer"));
+            }
+            let si = ((sy as usize) * w + sx as usize) * 4;
+            [px[si] as f64, px[si + 1] as f64, px[si + 2] as f64]
+        }
+        _ => fail("setMask colorRange: give exactly one of color / sampleAt"),
+    };
+    let band = (fuzziness * 2.55 * 1.5).max(1.0);
+    let mut mid = vec![0u8; w * h * 4];
+    for (q, chunk) in mid.chunks_exact_mut(4).enumerate() {
+        let i = q * 4;
+        let dr = px[i] as f64 - sample[0];
+        let dg = px[i + 1] as f64 - sample[1];
+        let db = px[i + 2] as f64 - sample[2];
+        let d = ((dr * dr + dg * dg + db * db) / 3.0).sqrt();
+        let raw = if d <= band { 255.0 } else if d < band * 2.0 { 255.0 * (1.0 - (d - band) / band) } else { 0.0 };
+        let v = if invert { 255.0 - raw } else { raw };
+        chunk[0] = v.round() as u8;
+        chunk[1] = v.round() as u8;
+        chunk[2] = v.round() as u8;
+        chunk[3] = 255;
+    }
+    img.px = mid;
+    crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
+    crate::encode_png(abs, w as u32, h as u32, &img.px);
+}
+
+/// luminosityMask — the ⌘⌥2 semantic, formula-for-formula with
+/// src/paint/luminosity.ts: the layer's own luma is the reveal strength,
+/// black/white bound the band, feather softens both edges.
+pub fn op_luminosity_mask(root: &Path, image_file: &str, op: &serde_json::Value) {
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let mut img = crate::decode_png(&bytes, image_file);
+    crate::canvas_boundary(&mut img.px, crate::SKIA_READ);
+    let (w, h) = (img.w as usize, img.h as usize);
+    let lum = op.get("luminosity").cloned().unwrap_or(serde_json::Value::Null);
+    let get = |k: &str, d: f64| lum.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+    let black = get("black", 0.0).clamp(0.0, 255.0);
+    let white = get("white", 255.0).clamp(0.0, 255.0);
+    let feather = get("feather", 0.0).clamp(0.0, 100.0);
+    let invert = op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false);
+    let ramp = |v: f64, a: f64, b: f64| -> f64 {
+        if b <= a { if v >= b { 1.0 } else { 0.0 } } else { ((v - a) / (b - a)).clamp(0.0, 1.0) }
+    };
+    let mask: Vec<u8> = (0..w * h)
+        .map(|p| {
+            let i = p * 4;
+            let l = 0.2126 * img.px[i] as f64 + 0.7152 * img.px[i + 1] as f64 + 0.0722 * img.px[i + 2] as f64;
+            let win = ramp(l, black, black + feather) * (1.0 - ramp(l, white - feather, white));
+            let v = (l / 255.0) * win * 255.0;
+            let v = if invert { 255.0 - v } else { v };
+            v.round().clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    let mut mid = vec![0u8; w * h * 4];
+    for (p, v) in mask.iter().enumerate() {
+        mid[p * 4] = *v;
+        mid[p * 4 + 1] = *v;
+        mid[p * 4 + 2] = *v;
+        mid[p * 4 + 3] = 255;
+    }
+    img.px = mid;
+    crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
+    let rel = format!("images/{}.mask.png", op.get("id").and_then(|v| v.as_str()).unwrap_or("layer"));
+    crate::encode_png(&root.join(&rel), w as u32, h as u32, &img.px);
+}
+
 pub fn op_path_to_mask(m: &serde_json::Value, op: &serde_json::Value) -> (Vec<u8>, u32, u32) {
     let path_id = op.get("pathId").and_then(|v| v.as_str()).unwrap_or("");
     let path = m.get("paths").and_then(|v| v.as_array()).and_then(|arr|
