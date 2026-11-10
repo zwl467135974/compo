@@ -318,3 +318,59 @@ impl PuppetSolver {
         v
     }
 }
+
+
+// ---- the triangle rasterization (ops.ts puppetWarp, verbatim) ----------
+
+/// Renders the deformed mesh back into the layer raster: per-triangle
+/// scan-line fill with barycentric source sampling. The output buffer
+/// starts transparent — old pixels outside the deformed mesh vacate.
+pub fn render_deformed(
+    coverage: &[u8], src: &[u8], w: usize, h: usize,
+    density: &str, expansion: f64,
+    pin_src: &[Pt], pin_dst: &[Pt], mode: &str,
+) -> Vec<u8> {
+    let mesh = crate::puppet_mesh::build_puppet_mesh(coverage, w, h, density, expansion);
+    let solver = PuppetSolver::new(
+        PuppetMesh { verts: mesh.verts.clone(), tris: mesh.tris.clone(), spacing: mesh.spacing },
+        pin_src,
+    );
+    let deformed = solver.solve(pin_dst, mode, 40);
+    let nw = w;
+    let nh = h;
+    let mut out = vec![0u8; nw * nh * 4]; // transparent
+    for t in 0..mesh.tris.len() {
+        let [i0, i1, i2] = mesh.tris[t];
+        let src3 = [mesh.verts[i0], mesh.verts[i1], mesh.verts[i2]];
+        let dst3 = [deformed[i0], deformed[i1], deformed[i2]];
+        let min_x = dst3[0][0].min(dst3[1][0]).min(dst3[2][0]).floor().max(0.0) as usize;
+        let max_x = (dst3[0][0].max(dst3[1][0]).max(dst3[2][0]).ceil() as usize).min(nw.saturating_sub(1));
+        let min_y = dst3[0][1].min(dst3[1][1]).min(dst3[2][1]).floor().max(0.0) as usize;
+        let max_y = (dst3[0][1].max(dst3[1][1]).max(dst3[2][1]).ceil() as usize).min(nh.saturating_sub(1));
+        let det = (dst3[1][0] - dst3[0][0]) * (dst3[2][1] - dst3[0][1])
+            - (dst3[2][0] - dst3[0][0]) * (dst3[1][1] - dst3[0][1]);
+        if det.abs() < 1e-12 { continue; }
+        for y in min_y..=max_y {
+            for x in min_x..=max_x {
+                let pxc = x as f64 + 0.5;
+                let pyc = y as f64 + 0.5;
+                let l1 = ((pxc - dst3[0][0]) * (dst3[2][1] - dst3[0][1])
+                    - (dst3[2][0] - dst3[0][0]) * (pyc - dst3[0][1])) / det;
+                let l2 = ((dst3[1][0] - dst3[0][0]) * (pyc - dst3[0][1])
+                    - (pxc - dst3[0][0]) * (dst3[1][1] - dst3[0][1])) / det;
+                let l0 = 1.0 - l1 - l2;
+                if l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6 { continue; }
+                let sx = (l0 * src3[0][0] + l1 * src3[1][0] + l2 * src3[2][0]) as usize;
+                let sy = (l0 * src3[0][1] + l1 * src3[1][1] + l2 * src3[2][1]) as usize;
+                if sx >= nw || sy >= nh { continue; }
+                let si = (sy * nw + sx) * 4;
+                let di = (y * nw + x) * 4;
+                out[di] = src[si];
+                out[di + 1] = src[si + 1];
+                out[di + 2] = src[si + 2];
+                out[di + 3] = src[si + 3];
+            }
+        }
+    }
+    out
+}

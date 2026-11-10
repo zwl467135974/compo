@@ -388,6 +388,33 @@ fn main() {
         println!("OK {w}×{h}, {n} layers");
         return;
     }
+    if cmd == "__puppet-warp" {
+        // __puppet-warp <in.png> <density> <expansion> <sx> <sy> <dx> <dy> <mode> <out.png>
+        let in_png = args.get(2).unwrap_or_else(|| fail("__puppet-warp: missing in.png"));
+        let density = args.get(3).unwrap_or_else(|| fail("missing density")).to_string();
+        let expansion = args.get(4).and_then(|v| v.parse::<f64>().ok()).unwrap_or(2.0);
+        let sx = args.get(5).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let sy = args.get(6).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let dx = args.get(7).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let dy = args.get(8).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let mode = args.get(9).unwrap_or_else(|| fail("missing mode")).to_string();
+        let out_png = args.get(10).unwrap_or_else(|| fail("missing out.png"));
+        let bytes = fs::read(in_png).unwrap_or_else(|e| fail(&format!("{in_png}: {e}")));
+        let img = crate::decode_png(&bytes, in_png);
+        let (w, h) = (img.w as usize, img.h as usize);
+        // coverage from the alpha channel
+        let mut coverage = vec![0u8; w * h];
+        for i in 0..w * h {
+            if img.px[i * 4 + 3] > 12 { coverage[i] = 255; }
+        }
+        let mut px = crate::puppet_solve::render_deformed(
+            &coverage, &img.px, w, h, &density, expansion,
+            &[[sx, sy]], &[[dx, dy]], &mode,
+        );
+        crate::canvas_boundary(&mut px, crate::SKIA_WRITE);
+        crate::encode_png(&PathBuf::from(out_png), w as u32, h as u32, &px);
+        return;
+    }
     if cmd == "__puppet-solve" {
         // __puppet-solve <cov.bin> <w> <h> <density> <expansion> <sx> <sy> <dx> <dy> <mode> <out.json>
         let cov_bin = args.get(2).unwrap_or_else(|| fail("__puppet-solve: missing cov.bin"));
