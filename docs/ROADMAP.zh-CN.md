@@ -3614,3 +3614,13 @@ EDT、行进方块轮廓、DP 简化、densify、Bowyer–Watson Delaunay、内�
 根因（f32/f64 精度或 SDF 抗锯齿边缘处理差异）是阶段③ parity 门的职责，
 parity 比较发生在渲染像素而非中间网格。TS 侧本轮修复了 EDT 切片 bug
 （edt1d 处理了含零填充的全数组而非列切片）。
+
+## 2026-11-10——D9 阶段②：ARAP 求解器（TS）
+
+`src/paint/puppet-solve.ts` 逐公式移植 puppet.rs 的变形：CSR 稀疏矩阵由
+余切权重三元组组装，图钉为重心点上的强软约束（pin_weight = 1e4 × 平均
+对角线），无图钉的连通分量锚定在原位，局部步从加权 2×2 协方差拟逐三角
+旋转（`atan2(S10−S01, S00+S11)` + Rigid/Normal/Distort 缩放），全局步
+逐轴经 Jacobi 预条件共轭梯度求解（warm start），40 轮局部/全局交替。
+行为测试（4/4）：刚性平移、确定性、rigid-vs-distort 边长保持、双图钉
+独立拉动。

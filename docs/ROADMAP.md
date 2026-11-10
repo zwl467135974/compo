@@ -4647,3 +4647,16 @@ an antialiased-edge handling difference in the SDF) is the stage ③ parity
 gate's job, where the comparison happens on rendered pixels rather than
 intermediate meshes. The EDT slicing bug (the TS edt1d processed the full
 padded array instead of the column slice) was fixed in TS this round.
+
+## 2026-11-10 — D9 stage ②: the ARAP solver (TS)
+
+`src/paint/puppet-solve.ts` ports puppet.rs's deformation formula-for-
+formula: the CSR sparse matrix from cotangent-weight triplets, pins as
+stiff soft constraints (pin_weight = 1e4 × mean diagonal) on barycentric
+points, connected components without pins anchored at rest, the local
+step fitting per-triangle rotations from the weighted 2×2 covariance
+(`atan2(S10−S01, S00+S11)` with Rigid/Normal/Distort scale), the global
+step solving two per-axis systems through Jacobi-preconditioned
+conjugate gradients (warm-started), 40 local/global rounds. Behavioural
+tests (4/4): rigid translation, determinism, rigid-vs-distort edge-length
+preservation, two-pin independent pulls.

@@ -641,3 +641,16 @@ difference. **This is the stage ③ parity gate's job** — the mesh feeds the
 solver, the solver feeds the rendered pixels, and the parity comparison
 happens on the RENDER output, not the intermediate mesh. Stage ② (the
 ARAP solver) continues next; the mesh-parity investigation rides stage ③.
+
+D9 stage ② LANDED (2026-11-10): the ARAP solver, TS side —
+`src/paint/puppet-solve.ts` ports puppet.rs's deformation formula-for-
+formula (the cotangent-weight CSR matrix assembly, pins as stiff soft
+constraints on barycentric points, anchored components held at rest, the
+local step fitting per-triangle rotations from the weighted 2×2
+covariance with Rigid/Normal/Distort scale, the global step solving per
+axis through Jacobi-preconditioned conjugate gradients warm-started, 40
+local/global rounds). Behavioural tests in test/puppet-solve.test.ts
+(4/4): rigid translation (a single pin moves the whole mesh rigidly),
+determinism, rigid-vs-distort edge-length preservation, two-pin
+independent pulls. **The Rust solver mirror rides stage ③'s opening** —
+same sequencing as stage ① (the parity gate only runs at stage ③).
