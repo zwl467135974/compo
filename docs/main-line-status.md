@@ -529,7 +529,7 @@ parity gates → ROADMAP + this ledger (+zh).
 | 1 | D1 | **✅ Dissolve/Darker-Color/Lighter-Color — LANDED (2026-11-09, 27 modes = the PS set)** — blendCustom/blend_deep whole-pixel modes: dissolve dithers the effective alpha at the doc-coordinate hash (photocraft's dissolve_noise mirrored, Math.imul ↔ wrapping_mul), darker/lighter pick the whole color by channel sums; psd-write exports dkClr/lgClr; the editor picker gains 溶解/深色/浅色; the ops-parity BATCH carries all three (render 0-delta) | photocraft dissolve_noise + the darker/lighter paths |
 | 2 | D6 | **✅ luminosity mask (2026-11-09)** — `setMask { luminosity: { black?, white?, feather? } }`: the layer's own luma is the reveal strength (⌘⌥2), the range bounds the band, feather softens both edges, top-level invert flips softly; shared kernel `src/paint/luminosity.ts` (op + the editor's 亮度蒙版 layer-menu action); Rust arm in the setMask dispatch | photocraft channel_cmds ⌘⌥2 semantics |
 | 2 | D7 | **✅ Calculations/Apply-Image (2026-11-09, v1 agent-only)** — `applyImage { id, source: {layerId, channel?}, blendMode?, opacity?, invert? }` and `calculations { id, source1, source2, blendMode?, opacity?, invert1?, invert2? }`: channel planes (luminosity/red/green/blue/alpha) blend into the layer's MASK through the grayscale set (normal·multiply·screen·add·subtract·darker·lighter·difference·overlay·hard-light·soft-light); shared kernel `src/paint/channels.ts`, Rust mirror in ops2.rs (channel_plane + gray_blend + the shared mask bake) — the ops-parity BATCH carries both ops | photocraft steps_calculations.rs |
-| 2 | A1 | spot-channel composite painting | photocraft #10276 overprint |
+| 2 | A1 | **✅ spot-channel composite painting — LANDED (2026-11-09)** — `spotChannels` gains `color?: [r,g,b]` (additive; PSD imports default black): the composite OVERPRINTS `color × density` (the spot PNG's gray) over the flattened result in compose() — TS straight-space and the Rust premultiplied mirror agree bit-for-bit (the psd-parity gate's spot-instrument renders 0-delta); renderInputFiles covers the spot files so the probe cache keys on them | photocraft #10276 overprint |
 | 3 | D8 | brush dynamics | Compositor BrushStroke.swift (pressure+smoothing spec) |
 | 3 | D2 | blend-if | photocraft engine blend_if |
 | 3 | D9 | puppet warp | photocraft algo/puppet.rs full solver (MIT) |
@@ -582,3 +582,10 @@ shared falloff) AND luminosity (ops2 op_luminosity_mask), and the BATCH
 now exercises both — the gate produces diss.mask.png/lc.mask.png
 byte-identical across engines. The unexercised-arm lesson: a parity gate
 only pins what the BATCH actually runs.
+
+**BATCH 2 COMPLETE (2026-11-09)** — D6 ✅ D7 ✅ A1 ✅. Three mask/channel
+capabilities + the spot overprint; the D6 round also closed the D4
+mirror-gap (the Rust setMask dispatch now carries colorRange AND
+luminosity, both pinned by the ops-parity BATCH). All gates green:
+typecheck 0 (src+editor), run-tests 159, kernel/deep(28/28)/ops/psd
+parity PASS, manual:check ok. Batch 3 next (D8 → D2 → D9 → D3).

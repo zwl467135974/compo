@@ -106,6 +106,9 @@ export function renderInputFiles(manifest: Manifest): string[] {
     if (layer.mask?.enabled && layer.mask.file) wanted.add(layer.mask.file);
     if (layer.effects?.patternOverlay?.patternFile) wanted.add(layer.effects.patternOverlay.patternFile);
   }
+  // the spot channels' gray planes ride the composite as overprints — the
+  // render inputs (and the probe cache's key) cover them
+  for (const spot of manifest.spotChannels ?? []) wanted.add(spot.file);
   return [...wanted];
 }
 

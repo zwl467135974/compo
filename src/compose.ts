@@ -856,5 +856,32 @@ export function compose(manifest: Manifest, assets: AssetMap, platform: ComposeP
   const acc = platform.createCanvas(W, H);
   const actx = acc.getContext('2d');
   new TreeRenderer(manifest, assets, platform).renderTo(actx);
+  // the spot-channel overprint: each inked spot paints its display color at
+  // the ink's density over the composite (PS's spot preview; photocraft
+  // #10276). Density = the spot PNG's gray; color absence = unpainted.
+  for (const spot of manifest.spotChannels ?? []) {
+    if (!spot.color) continue; // a colorless spot is preserved data only
+    const img = assets.get(spot.file);
+    if (!img) continue;
+    const scv = platform.createCanvas(img.width, img.height);
+    const sctx = scv.getContext('2d');
+    sctx.drawImage(img as never, 0, 0);
+    const sp = sctx.getImageData(0, 0, img.width, img.height).data;
+    const d = actx.getImageData(0, 0, W, H);
+    const b = d.data;
+    for (let y = 0; y < H; y++) {
+      const sy = Math.min(img.height - 1, y);
+      for (let x = 0; x < W; x++) {
+        const sx = Math.min(img.width - 1, x);
+        const dens = sp[(sy * img.width + sx) * 4] / 255;
+        if (dens <= 0) continue;
+        const o = (y * W + x) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          b[o + ch] = b[o + ch] * (1 - dens) + spot.color[ch] * dens;
+        }
+      }
+    }
+    actx.putImageData(d as never, 0, 0);
+  }
   return acc;
 }

@@ -231,11 +231,13 @@ Photoshop 自身合成验收（平场精确一致；偏差集中在锐利变形�
 
 ### 专色通道（可加，任意版本）
 
-可选顶层 `spotChannels` 数组：`{ name, file }` —— 从 PSD/TIFF 导入带出的
-油墨通道（Photoshop 的专色）。每个 `file` 为项目相对的不透明 8-bit PNG，
-灰度存于 RGB（`images/spot-N.png`，白 = 全油墨）；`name` 为源文件中的
-通道名。v1 保留数据——合成渲染暂不绘制专色油墨。loader 对 `file` 按
-images/ 路径同样关押校验。
+可选顶层 `spotChannels` 数组：`{ name, file, color? }` —— 从 PSD/TIFF
+导入带出的油墨通道（Photoshop 的专色）。每个 `file` 为项目相对的不透明
+8-bit PNG，灰度存于 RGB（`images/spot-N.png`，白 = 全油墨；灰度即墨的
+密度）；`name` 为源文件中的通道名。`color: [r,g,b]` 为油墨显示色——合成
+渲染把 `颜色 × 密度` 叠印在扁平结果之上（PS 的专色预览；PSD 导入默认
+黑，直到设置颜色）。无色的专色只保留数据。密度 1 涂满墨色，0 不动合成。
+loader 对 `file` 按 images/ 路径同样关押校验。
 
 ### 参考线（加法字段，不限版本）
 

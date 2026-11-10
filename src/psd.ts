@@ -1413,6 +1413,7 @@ export async function convertPsd(
     manifest.spotChannels = spotAssets.map((sa, i) => ({
       name: sa.name,
       file: 'images/spot-' + (i + 1) + '.png',
+      color: [0, 0, 0] as [number, number, number], // the ink paints black until a color is set (PSD spot colors are a later read)
     }));
   }
   return { manifest, layerAssets, spotAssets, report };

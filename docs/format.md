@@ -265,12 +265,15 @@ different resampler's signature).
 
 ### Spot channels (additive, any version)
 
-An optional top-level `spotChannels` array: `{ name, file }` — the ink
-channels carried out of a PSD/TIFF import (Photoshop's spot inks). Each
+An optional top-level `spotChannels` array: `{ name, file, color? }` — the
+ink channels carried out of a PSD/TIFF import (Photoshop's spot inks). Each
 `file` is a project-relative opaque 8-bit PNG with the channel's gray in
-RGB (`images/spot-N.png`, white = full ink); `name` is the channel's name
-in the source file. v1 preserves the data — the composite render does not
-paint spot inks yet. The loader jails `file` like every images/ path.
+RGB (`images/spot-N.png`, white = full ink; the gray IS the ink density);
+`name` is the channel's name in the source file. `color: [r,g,b]` is the
+ink's display color — the composite render OVERPRINTS `color × density`
+over the flattened result (PS's spot preview; PSD imports default to black
+until a color is set). A colorless spot is preserved data only. Density 1
+paints the full ink, 0 leaves the composite untouched. The loader jails `file` like every images/ path.
 
 ### Guides (additive, any version)
 

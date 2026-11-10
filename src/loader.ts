@@ -585,6 +585,12 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (typeof o?.file !== 'string' || !o.file.startsWith('images/') || o.file.includes('..')) {
           issues.push(`${sl}: file must be a project-relative images/ path (${o?.file})`);
         }
+        if (o?.color !== undefined) {
+          const c = o.color as unknown[];
+          if (!Array.isArray(c) || c.length !== 3 || !c.every((v) => isFiniteNumber(v) && (v as number) >= 0 && (v as number) <= 255)) {
+            issues.push(`${sl}: color must be [r,g,b] in 0..255`);
+          }
+        }
       });
     }
   }

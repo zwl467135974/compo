@@ -419,7 +419,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 1 | D1 | **✅ Dissolve/深色/浅色——已落地（2026-11-09，27 模式 = PS 全集）**——blendCustom/blend_deep 整像素模式：dissolve 在文档坐标哈希处抖动有效 alpha（镜像 photocraft 的 dissolve_noise，Math.imul ↔ wrapping_mul），darker/lighter 按通道和挑整色；psd-write 导出 dkClr/lgClr；编辑器拾取器新增 溶解/深色/浅色；ops-parity BATCH 带上全部三个（渲染 0 差） | photocraft dissolve_noise + 深色/浅色路径 |
 | 2 | D6 | **✅ 亮度蒙版（2026-11-09）**——`setMask { luminosity: { black?, white?, feather? } }`：图层自身亮度即显现强度（⌘⌥2），range 界定显現带，feather 软化两边，顶层 invert 软反转；共享内核 `src/paint/luminosity.ts`（op 与编辑器的"亮度蒙版"图层菜单动作） | photocraft channel_cmds ⌘⌥2 语义 |
 | 2 | D7 | **✅ 计算/应用图像（2026-11-09，v1 agent-only）**——`applyImage { id, source: {layerId, channel?}, blendMode?, opacity?, invert? }` 与 `calculations { id, source1, source2, blendMode?, opacity?, invert1?, invert2? }`：通道平面（亮度/red/green/blue/alpha）经灰度集混入本图层蒙版（normal·multiply·screen·add·subtract·darker·lighter·difference·overlay·hard-light·soft-light）；共享内核 `src/paint/channels.ts`，Rust 镜像在 ops2.rs（channel_plane + gray_blend + 共享蒙版烘焙）——ops-parity BATCH 带上两个 op | photocraft steps_calculations.rs |
-| 2 | A1 | 专色合成绘制 | photocraft #10276 叠印 |
+| 2 | A1 | **✅ 专色合成绘制——已落地（2026-11-09）**——`spotChannels` 增 `color?: [r,g,b]`（加法；PSD 导入默认黑）：合成把 `颜色 × 密度`（专色 PNG 灰度）叠印在扁平结果上——compose() 直空间与 Rust 预乘镜像逐位一致（psd-parity 门专色仪器渲染 0 差）；renderInputFiles 覆盖专色文件，探针缓存随之键控 | photocraft #10276 叠印 |
 | 3 | D8 | 笔刷动态 | Compositor BrushStroke.swift（压力+平滑规格） |
 | 3 | D2 | blend-if | photocraft engine blend_if |
 | 3 | D9 | 操控变形 | photocraft algo/puppet.rs 完整求解器（MIT） |
@@ -461,3 +461,9 @@ setMask 分发从未接过 colorRange 分支（ops-parity BATCH 没跑它，所�
 op_luminosity_mask），且 BATCH 现在两个都跑——门产出
 diss.mask.png/lc.mask.png 双引擎字节一致。「未被跑过的臂等于没镜像」：
 parity 门只钉 BATCH 真正执行的东西。
+
+**批 2 完成（2026-11-09）**——D6 ✅ D7 ✅ A1 ✅。三件蒙版/通道能力 + 专色
+叠印；D6 轮还补掉了 D4 的镜像漏账（Rust setMask 分发现带 colorRange 与
+luminosity，均由 ops-parity BATCH 钉住）。全门绿：typecheck 0（src+
+editor）、run-tests 159、kernel/deep(28/28)/ops/psd parity PASS、
+manual:check ok。下一批：批 3（D8 → D2 → D9 → D3）。

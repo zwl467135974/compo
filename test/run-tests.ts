@@ -1211,6 +1211,41 @@ await test('cleanMattePixels: kills dark desaturated residue, keeps colored glow
   assert.equal(res.defringed, 1, 'one pixel defringed');
 });
 
+await test('spot-channel overprint: density × ink color over the composite', async () => {
+  const W = 10, H = 1;
+  const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+  // the composite: an opaque white base layer
+  const cv = createCanvas(W, H);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(W, H);
+  for (let x = 0; x < W; x++) { id.data[x * 4] = 255; id.data[x * 4 + 1] = 255; id.data[x * 4 + 2] = 255; id.data[x * 4 + 3] = 255; }
+  ctx.putImageData(id as never, 0, 0);
+  writeFileSync(resolve(dir, 'images', 'base.png'), await cv.encode('png'));
+  // the spot ink: density 255 on the left half, 0 on the right
+  const sv = createCanvas(W, H);
+  const sctx = sv.getContext('2d');
+  const sid = sctx.createImageData(W, H);
+  for (let x = 0; x < W; x++) {
+    const dens = x < 5 ? 255 : 0;
+    sid.data[x * 4] = dens; sid.data[x * 4 + 1] = dens; sid.data[x * 4 + 2] = dens; sid.data[x * 4 + 3] = 255;
+  }
+  sctx.putImageData(sid as never, 0, 0);
+  writeFileSync(resolve(dir, 'images', 'spot-1.png'), await sv.encode('png'));
+  await applyOps(dir, [{ op: 'addLayer', layer: { id: 'base', kind: 'image', imageFile: 'images/base.png' } } as Op]);
+  const manifest = JSON.parse(readFileSync(resolve(dir, 'manifest.json'), 'utf8'));
+  manifest.spotChannels = [{ name: 'RED INK', file: 'images/spot-1.png', color: [255, 0, 0] }];
+  writeFileSync(resolve(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  const left = await pixel(dir, 2, 0);
+  assert.ok(left[0] === 255 && left[1] === 0 && left[2] === 0, `density 1 paints the full ink (${left.join(',')})`);
+  const right = await pixel(dir, 7, 0);
+  assert.ok(right[0] === 255 && right[1] === 255 && right[2] === 255, `density 0 leaves the composite (${right.join(',')})`);
+  // a colorless spot is preserved data only
+  manifest.spotChannels = [{ name: 'RAW', file: 'images/spot-1.png' }];
+  writeFileSync(resolve(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  const raw = await pixel(dir, 2, 0);
+  assert.ok(raw[1] === 255, `colorless spot does not paint (${raw.join(',')})`);
+});
+
 await test('applyImage + calculations: channel planes blend into masks', async () => {
   const W = 20, H = 1;
   const mkPng = async (name: string, fn: (x: number) => [number, number, number, number]): Promise<void> => {
@@ -1260,7 +1295,7 @@ await test('applyImage + calculations: channel planes blend into masks', async (
   assert.ok(gray(10) > gray(5) && gray(15) > gray(10), 'monotone rising through the ramp');
   // validation: unknown blend mode rejects
   await assert.rejects(
-    applyOps(dir2, [{ op: 'applyImage', id: 'tex', source: { layerId: 'tex' }, blendMode: 'linear-light' } as Op]),
+    applyOps(dir2, [{ op: 'applyImage', id: 'tex', source: { layerId: 'tex' }, blendMode: 'linear-light' as never } as Op]),
     /blendMode must be one of/,
   );
 });

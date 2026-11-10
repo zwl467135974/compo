@@ -21,8 +21,15 @@ pub struct Manifest {
     version: u32,
     pub canvas: Canvas,
     pub layers: Vec<Layer>,
+    pub spot_channels: Option<Vec<SpotChannel>>,
     // unknown manifest fields are ignored on purpose: the TS engine evolves
     // additively and the loader must read every older/newer file it can
+}
+
+#[derive(Deserialize)]
+pub struct SpotChannel {
+    pub file: String,
+    pub color: Option<[u8; 3]>,
 }
 
 #[derive(Deserialize)]
@@ -1199,6 +1206,37 @@ fn render_project_manifest(m: &Manifest, dir: &Path) -> (u32, u32, Vec<u8>) {
             gray: m.canvas.gray,
         };
         tree::render_subtree(&mut acc, &ctx, None, 1.0, 0, &mut Vec::new());
+    }
+
+    // the spot-channel overprint (compose.ts, verbatim): each inked spot
+    // paints its display color at the ink's density over the composite —
+    // the acc store is PREMULTIPLIED, so the ink mixes against a
+    // premultiplied backdrop and re-multiplies by the untouched alpha
+    for spot in m.spot_channels.iter().flatten() {
+        let Some(color) = spot.color else { continue };
+        let bytes = fs::read(dir.join(&spot.file)).unwrap_or_else(|e| fail(&format!("{}: {e}", spot.file)));
+        let img = crate::decode_png(&bytes, &spot.file);
+        let (sw, sh) = (img.w as usize, img.h as usize);
+        for y in 0..h as usize {
+            let sy = sh.saturating_sub(1).min(y);
+            for x in 0..w as usize {
+                let sx = sw.saturating_sub(1).min(x);
+                let dens = img.px[(sy * sw + sx) * 4] as f64 / 255.0;
+                if dens <= 0.0 {
+                    continue;
+                }
+                let o = (y * w as usize + x) * 4;
+                for ch in 0..3 {
+                    // the acc store is PREMULTIPLIED: the ink mixes in
+                    // premultiplied space (ink × the untouched alpha) — the
+                    // un-premultiply at encode returns the same straight value
+                    // the TS straight-space mix produced
+                    let ink = color[ch] as f64 / 255.0 * acc[o + 3] as f64;
+                    let back = acc[o + ch] as f64;
+                    acc[o + ch] = crate::ties_even_u8_f64(back * (1.0 - dens) + ink * dens);
+                }
+            }
+        }
     }
 
     // the PNG encoder un-premultiplies the store: U_enc

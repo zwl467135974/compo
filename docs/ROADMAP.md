@@ -4554,3 +4554,28 @@ the case now uses same-size sources). format.md (+zh) documents both as
 agent-only per the standing rule. run-tests gained the
 apply-image-luminosity-multiply + calculations-screen behavioural row
 (158 ok).
+
+## 2026-11-09 — A1: the spot-channel overprint — batch 2 complete
+
+`spotChannels` gains `color?: [r,g,b]` (additive field; PSD imports
+default to black): the composite render OVERPRINTS `color × density` —
+the spot PNG's gray IS the ink density — over the flattened result, in
+compose() (TS, straight space) and the Rust tree compose (premultiplied
+store: the ink mixes premultiplied × the untouched alpha, and the
+un-premultiply at encode returns the same straight value — bit-identical,
+the psd-parity gate's spot-instrument renders 0-delta). renderInputFiles
+covers the spot files, so the probe cache keys on them. A colorless spot
+stays preserved-data-only.
+
+The overprint also caught a B3 interaction bug: the sparse probe path
+composed a region canvas whose overprint sampled the spot plane from the
+REGION's origin instead of the document position — a single-point probe
+of a spot document read the ink from (0,0). Sparse now refuses documents
+with a painted spot channel (they always full-render). format.md (+zh)
+documents the field; run-tests gained the overprint behavioural row
+(density 1 paints, 0 untouched, colorless preserved) — 159 ok.
+
+**Batch 2 complete**: D6 ✅ D7 ✅ A1 ✅ — luminosity masks, Calculations /
+Apply Image, the spot overprint, plus the D4 mirror-gap fix. Batch 3
+(D8 brush dynamics → D2 blend-if → D9 puppet warp → D3 layer-style
+authoring) next per the standing queue.

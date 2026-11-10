@@ -481,7 +481,8 @@ pub fn convert(psd: &Psd) -> Converted {
             let file = format!("images/spot-{}.png", i + 1);
             let name = psd.spot_names.get(i).cloned().unwrap_or_else(|| format!("Spot {}", i + 1));
             assets.push((file.clone(), rgba, psd.width as u32, psd.height as u32));
-            sc.push(json!({ "name": name, "file": file }));
+            // the ink paints black until a color is set (matches the TS import)
+            sc.push(json!({ "name": name, "file": file, "color": [0, 0, 0] }));
         }
         manifest["spotChannels"] = json!(sc);
     }

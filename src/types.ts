@@ -543,7 +543,11 @@ export interface Manifest {
    *  version): the ink channel's name and its grayscale plane as a
    *  project-relative 8-bit PNG (opaque, gray in RGB). v1 preserves the
    *  data — the composite render does not paint spot inks yet. */
-  spotChannels?: Array<{ name: string; file: string }>;
+  /** Preserved spot channels (additive, any version): each file an opaque
+   *  8-bit gray PNG (white = full ink). `color` is the ink's display color —
+   *  the composite OVERPRINTS ink×density in that color; absent = the ink is
+   *  preserved but not painted. */
+  spotChannels?: Array<{ name: string; file: string; color?: [number, number, number] }>;
 }
 
 /** Photoshop's path operations — how a subpath combines with the ones

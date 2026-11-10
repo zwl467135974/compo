@@ -221,6 +221,11 @@ function sparseRegion(
     // against the region size and diverge
     if (l.isGroup === true && l.mask?.enabled) return null;
   }
+  // a painted spot channel overprints at DOCUMENT coordinates in compose()
+  // — the region canvas has no doc origin, so the ink would sample from the
+  // region's own top-left (a single-point probe of a spot doc read the ink
+  // from (0,0) — caught by the overprint test)
+  if (manifest.spotChannels?.some((sp) => sp.color)) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of points) {
     const x = Math.round(p.x), y = Math.round(p.y);
