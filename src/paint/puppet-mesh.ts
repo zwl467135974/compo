@@ -58,7 +58,7 @@ function segDist(p: Pt, a: Pt, b: Pt): number {
 }
 
 /** 1D squared distance transform of the sampled function f (the lower envelope). */
-function edt1d(f: number[], out: number[], v: number[], z: number[]): void {
+function edt1d(f: ArrayLike<number>, out: number[], v: number[], z: number[]): void {
   const n = f.length;
   if (n === 0) return;
   let k = 0;
@@ -98,12 +98,12 @@ function edt(mask: Uint8Array | number[], site: boolean, w: number, h: number): 
   const z: number[] = new Array(Math.max(w, h) + 1).fill(0);
   for (let x = 0; x < w; x++) {
     for (let y = 0; y < h; y++) f[y] = d[y * w + x];
-    edt1d(f, out, v, z);
+    edt1d(f.slice(0, h), out, v, z);
     for (let y = 0; y < h; y++) d[y * w + x] = out[y];
   }
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) f[x] = d[y * w + x];
-    edt1d(f, out, v, z);
+    edt1d(f.slice(0, w), out, v, z);
     for (let x = 0; x < w; x++) d[y * w + x] = out[x];
   }
   return d;

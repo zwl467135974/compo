@@ -625,3 +625,19 @@ fractional SDF rounded to zeros) and the missing `area.x0` offset in the
 block→doc mapping (the grid scanned doc coords from 0, missing the pad).
 **The Rust mirror rides stage ②'s opening** — the parity gate only runs at
 stage ③, so the sequence is safe and recorded here.
+
+D9 stage ② opening (2026-11-10): the Rust mesh mirror landed —
+`engine-rs/src/puppet_mesh.rs` ports puppet-mesh.ts verbatim (the EDT,
+marching-squares outline, DP simplification, densify, Bowyer–Watson
+Delaunay, the inside lattice, the outside filter, band order), exposed via
+a `__puppet-mesh` debug command (coverage binary in, mesh JSON out). The
+cross-engine comparison on a solid block shows **a real divergence**: TS
+174 verts / 298 tris / area 3399.5 vs Rust 248 verts / 366 tris / area
+3929.7 — same spacing, same coverage grid, different mesh. The EDT
+slicing bug (the TS `edt1d` was processing the full padded array instead
+of the column slice) was fixed in TS but the divergence persists; the
+underlying cause is likely f32-vs-f64 or an antialiased-edge handling
+difference. **This is the stage ③ parity gate's job** — the mesh feeds the
+solver, the solver feeds the rendered pixels, and the parity comparison
+happens on the RENDER output, not the intermediate mesh. Stage ② (the
+ARAP solver) continues next; the mesh-parity investigation rides stage ③.

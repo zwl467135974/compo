@@ -331,6 +331,7 @@ mod psd;
 mod mcp;
 mod probe;
 mod validate;
+pub mod puppet_mesh;
 mod pdf;
 mod tiff;
 mod jpegcmk;
@@ -384,6 +385,18 @@ fn main() {
         let (w, h) = (m.pointer("/canvas/width").and_then(|v| v.as_i64()).unwrap_or(0), m.pointer("/canvas/height").and_then(|v| v.as_i64()).unwrap_or(0));
         let n = m.get("layers").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
         println!("OK {w}×{h}, {n} layers");
+        return;
+    }
+    if cmd == "__puppet-mesh" {
+        let cov_bin = args.get(2).unwrap_or_else(|| fail("__puppet-mesh <cov.bin> <w> <h> <density> <expansion> <out.json>"));
+        let w = args.get(3).unwrap_or_else(|| fail("missing w")).parse::<usize>().unwrap_or(0);
+        let h = args.get(4).unwrap_or_else(|| fail("missing h")).parse::<usize>().unwrap_or(0);
+        let density = args.get(5).unwrap_or_else(|| fail("missing density")).to_string();
+        let expansion = args.get(6).and_then(|v| v.parse::<f64>().ok()).unwrap_or(2.0);
+        let out = args.get(7).unwrap_or_else(|| fail("missing out.json"));
+        let bytes = fs::read(cov_bin).unwrap_or_else(|e| fail(&format!("{cov_bin}: {e}")));
+        let mesh = crate::puppet_mesh::build_puppet_mesh(&bytes, w, h, &density, expansion);
+        fs::write(out, serde_json::to_string(&mesh).unwrap_or_default()).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
         return;
     }
     if cmd == "probe" {

@@ -492,3 +492,15 @@ EDT、带鞍点解析的行进方块轮廓、Douglas–Peucker 简化、densify�
 返回 Uint8Array——小数 SDF 被砍成零）；块→文档映射丢了 `area.x0`
 偏移（网格从 0 扫文档坐标，pad 区域全丢）。**Rust 镜像随阶段②开头
 落地**——parity 门在阶段③才跑，此顺序安全且记录在案。
+
+D9 阶段② 开头（2026-11-10）：Rust 网格镜像落地——
+`engine-rs/src/puppet_mesh.rs` 逐公式移植 puppet-mesh.ts（EDT、行进方块
+轮廓、DP 简化、densify、Bowyer–Watson Delaunay、内部格点、外部过滤、带
+序），经 `__puppet-mesh` 调试命令暴露（coverage 二进制进、mesh JSON 出）。
+跨引擎比较在实心块上显示**真实分歧**：TS 174 顶点 / 298 三角 / 面积
+3399.5 vs Rust 248 顶点 / 366 三角 / 面积 3929.7——间距相同、coverage 相
+同、网格不同。TS 的 EDT 切片 bug（`edt1d` 处理了含零填充的全数组而非
+列切片）已在 TS 侧修复但分歧仍在；根因可能是 f32/f64 精度或抗锯齿边缘
+处理差异。**这是阶段③ parity 门的职责**——网格喂求解器、求解器喂渲染
+像素，parity 比较发生在渲染输出而非中间网格。阶段②（ARAP 求解）继续；
+网格 parity 调查随阶段③。

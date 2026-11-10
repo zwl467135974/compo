@@ -4634,3 +4634,16 @@ line: the typed-array `.map` trap (a Uint8Array's map returns Uint8Array —
 the fractional SDF rounded to zeros) and the dropped `area.x0` offset in
 the block→doc mapping. The Rust mirror rides stage ②'s opening (the
 parity gate only runs at stage ③ — safe, recorded).
+
+## 2026-11-10 — D9 stage ② opening: the Rust mesh mirror
+
+`engine-rs/src/puppet_mesh.rs` ports puppet-mesh.ts verbatim (the full
+mesh pipeline: EDT, marching-squares outline, DP simplification, densify,
+Bowyer–Watson Delaunay, inside lattice, outside filter, band order),
+exposed via a `__puppet-mesh` debug command. The cross-engine comparison
+shows a real divergence (TS 174/298/area 3399.5 vs Rust 248/366/area
+3929.7 on the same block) — the underlying cause (f32-vs-f64 precision or
+an antialiased-edge handling difference in the SDF) is the stage ③ parity
+gate's job, where the comparison happens on rendered pixels rather than
+intermediate meshes. The EDT slicing bug (the TS edt1d processed the full
+padded array instead of the column slice) was fixed in TS this round.

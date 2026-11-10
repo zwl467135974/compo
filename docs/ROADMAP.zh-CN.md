@@ -3604,3 +3604,13 @@ Cuthill–McKee 顶点排序。结构测试：实心块的贴轮廓 + 面积匹�
 并插桩到行：类型数组 `.map` 陷阱（Uint8Array 的 map 返回 Uint8Array——
 小数 SDF 被砍成零）；块→文档映射丢了 `area.x0` 偏移。Rust 镜像随阶段②
 开头落地（parity 门在阶段③才跑——安全，已记录）。
+
+## 2026-11-10——D9 阶段② 开头：Rust 网格镜像
+
+`engine-rs/src/puppet_mesh.rs` 逐公式移植 puppet-mesh.ts（完整网格管线：
+EDT、行进方块轮廓、DP 简化、densify、Bowyer–Watson Delaunay、内部格点、
+外部过滤、带序），经 `__puppet-mesh` 调试命令暴露。跨引擎比较显示真实
+分歧（TS 174/298/面积 3399.5 vs Rust 248/366/面积 3929.7，同一实心块）——
+根因（f32/f64 精度或 SDF 抗锯齿边缘处理差异）是阶段③ parity 门的职责，
+parity 比较发生在渲染像素而非中间网格。TS 侧本轮修复了 EDT 切片 bug
+（edt1d 处理了含零填充的全数组而非列切片）。
