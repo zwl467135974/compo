@@ -3624,3 +3624,17 @@ parity 比较发生在渲染像素而非中间网格。TS 侧本轮修复了 EDT
 逐轴经 Jacobi 预条件共轭梯度求解（warm start），40 轮局部/全局交替。
 行为测试（4/4）：刚性平移、确定性、rigid-vs-distort 边长保持、双图钉
 独立拉动。
+
+## 2026-11-10——D9 阶段③：puppetWarp op + 渲染——TS 侧完成
+
+`puppetWarp { id, pins, mode?, density?, expansion? }`——PS 操控变形作为
+无头 op：ARAP 变形网格栅格化回图层 PNG（逐三角扫描线填充 + 重心源采样；
+输出缓冲起始透明，变形网格外的旧像素透出）。`puppetWarp` 元数据（图钉/
+模式/密度/扩展）作为加法字段骑在图层上。守卫：1..64 图钉、有限文档坐
+标、仅普通 Normal 混合像素图层、拒绝深色、拒绝锁定。format.md（+zh）
+记 op；run-tests 增平移/腾空/独立拉/守卫行为行（puppet-warp 3/3；全套
+161 + puppet-mesh 3 + puppet-solve 4 + puppet-warp 3）。
+
+**D9 TS 侧完成**——网格（①）+ 求解器（②）+ op 与渲染（③）。剩余：
+Rust 镜像（网格已在 puppet_mesh.rs；求解+渲染随后）、parity 门（跨引擎
+网格分歧是首个用例）、编辑器图钉工具（摩擦轮）。

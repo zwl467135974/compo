@@ -513,3 +513,16 @@ D9 阶段②落地（2026-11-10）：ARAP 求解器，TS 侧——
 test/puppet-solve.test.ts（4/4）：刚性平移（单图钉带动全网格刚性平移）、
 确定性、rigid-vs-distort 边长保持、双图钉独立拉动。**Rust 求解器镜像
 随阶段③开头落地**——与阶段①同序（parity 门在阶段③才跑）。
+
+D9 阶段③落地（2026-11-10）：`puppetWarp` op + 渲染——ARAP 变形网格栅
+格化回图层 PNG（逐三角扫描线填充 + 重心源采样，输出缓冲起始透明，变形
+网格外的旧像素透出）；`puppetWarp { id, pins, mode?, density?,
+expansion? }` 进 op 表（format.md +zh）；`puppetWarp` 元数据骑在图层上
+（加法字段）；守卫（图钉 1..64、有限坐标、普通 Normal 混合像素图层、
+拒绝深色、图层锁定）。行为测试 test/puppet-warp.test.ts（3/3）：单图钉
+平移形状（旧像素透出）、双图钉独立拉动、守卫。
+
+**D9 TS 侧完成**——网格（①）+ ARAP 求解器（②）+ puppetWarp op 与渲染
+（③）。**剩余**：mesh+solve+render 的 Rust 镜像（parity 门在此跑）、
+编辑器工具表面（图钉工具随摩擦轮）。跨引擎网格分歧（阶段②发现）是
+阶段③ parity 门的职责。

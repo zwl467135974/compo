@@ -15,6 +15,8 @@ import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
 import { cleanMattePixels } from './paint/clean-matte.js';
 import { boxBlur3 } from './adjustments.js';
+import { buildPuppetMesh } from './paint/puppet-mesh.js';
+import { PuppetSolver } from './paint/puppet-solve.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
@@ -120,6 +122,17 @@ export type Op =
       tolerance?: number;
       /** stored path name (default "描摹 n") */
       name?: string }
+  | { op: 'puppetWarp'; id: string;
+      /** PS Puppet Warp (操控变形, agent-only v1): ARAP mesh deformation
+       *  baked into the layer PNG. Pins are doc-space (src = where placed,
+       *  dst = where moved to); the mesh follows the layer's opaque
+       *  silhouette; Rigid/Normal/Distort modes. The result is baked —
+       *  the transform resets to the deformed shape's whole-pixel bounds.
+       *  Layer rotation must be 0; deep layers refused. */
+      pins: Array<{ src: [number, number]; dst: [number, number] }>;
+      mode?: 'rigid' | 'normal' | 'distort';
+      density?: 'fewer' | 'normal' | 'more';
+      expansion?: number }
   | { op: 'applyImage'; id: string;
       /** PS Apply Image (v1, agent-only): a source layer's channel blends
        *  into this layer's MASK (creating it when absent) through the
@@ -990,6 +1003,88 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       outCtx.putImageData(oid as never, 0, 0);
       writeFileSync(resolve(root, rel), outCv.encodeSync('png'));
       layer.mask = { file: rel, enabled: true, linked: true };
+      break;
+    }
+    case 'puppetWarp': {
+      // PS Puppet Warp — the ARAP mesh deformation baked into the layer PNG
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('puppetWarp: needs an image layer');
+      if (layer.locked) throw new Error('puppetWarp: layer is locked');
+      if ((layer.blendMode ?? 'normal') !== 'normal' || layer.effects || layer.clipTo || layer.maskSourceId || layer.animation)
+        throw new Error('puppetWarp: flatten first — the layer must be a plain Normal-blend pixel layer');
+      if (!op.pins || op.pins.length < 1) throw new Error('puppetWarp: needs at least one pin');
+      if (op.pins.length > 64) throw new Error('puppetWarp: at most 64 pins');
+      for (let k = 0; k < op.pins.length; k++) {
+        const p = op.pins[k];
+        if (!Number.isFinite(p.src?.[0]) || !Number.isFinite(p.src?.[1]) || !Number.isFinite(p.dst?.[0]) || !Number.isFinite(p.dst?.[1]))
+          throw new Error(`puppetWarp: pins[${k}] needs finite src [x,y] and dst [x,y]`);
+      }
+      const fsAbs = resolve(root, layer.imageFile);
+      const { pngInfo } = await import('./png16.js');
+      if (pngInfo(new Uint8Array(readFileSync(fsAbs)))?.bitDepth === 16)
+        throw new Error('puppetWarp: deep layers refused — convert to 8-bit first');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(fsAbs);
+      const nw = img.width, nh = img.height;
+      const cv = createCanvas(nw, nh);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const srcId = ctx.getImageData(0, 0, nw, nh);
+      // coverage: alpha > ~5%
+      const coverage = new Uint8Array(nw * nh);
+      for (let i = 0; i < nw * nh; i++) coverage[i] = srcId.data[i * 4 + 3] > 12 ? 255 : 0;
+      const density = op.density ?? 'normal';
+      const expansion = op.expansion ?? 2;
+      const mesh = buildPuppetMesh(coverage, nw, nh, { density, expansion });
+      if (!mesh.verts.length) throw new Error('puppetWarp: no opaque region to deform');
+      const pinSrc = op.pins.map((p) => [p.src[0], p.src[1]] as [number, number]);
+      const pinDst = op.pins.map((p) => [p.dst[0], p.dst[1]] as [number, number]);
+      const mode = op.mode ?? 'normal';
+      const solver = new PuppetSolver(mesh, pinSrc);
+      const deformed = solver.solve(pinDst, mode, 40);
+      // triangle rasterization: for each deformed triangle, scan-line fill,
+      // barycentric sample the source triangle (the same vertex indices at
+      // the REST-pose positions)
+      const out = new Uint8ClampedArray(srcId.data.length); // start transparent — old pixels outside the deformed mesh vacate
+      for (let t = 0; t < mesh.tris.length; t++) {
+        const [i0, i1, i2] = mesh.tris[t];
+        const src3 = [mesh.verts[i0], mesh.verts[i1], mesh.verts[i2]];
+        const dst3 = [deformed[i0], deformed[i1], deformed[i2]];
+        // bounding box of the deformed triangle, clamped to the raster
+        const minX = Math.max(0, Math.floor(Math.min(dst3[0][0], dst3[1][0], dst3[2][0])));
+        const maxX = Math.min(nw - 1, Math.ceil(Math.max(dst3[0][0], dst3[1][0], dst3[2][0])));
+        const minY = Math.max(0, Math.floor(Math.min(dst3[0][1], dst3[1][1], dst3[2][1])));
+        const maxY = Math.min(nh - 1, Math.ceil(Math.max(dst3[0][1], dst3[1][1], dst3[2][1])));
+        const det = (dst3[1][0] - dst3[0][0]) * (dst3[2][1] - dst3[0][1]) - (dst3[2][0] - dst3[0][0]) * (dst3[1][1] - dst3[0][1]);
+        if (Math.abs(det) < 1e-12) continue;
+        for (let y = minY; y <= maxY; y++) {
+          for (let x = minX; x <= maxX; x++) {
+            const px = x + 0.5, py = y + 0.5;
+            const l1 = ((px - dst3[0][0]) * (dst3[2][1] - dst3[0][1]) - (dst3[2][0] - dst3[0][0]) * (py - dst3[0][1])) / det;
+            const l2 = ((dst3[1][0] - dst3[0][0]) * (py - dst3[0][1]) - (px - dst3[0][0]) * (dst3[1][1] - dst3[0][1])) / det;
+            const l0 = 1 - l1 - l2;
+            if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6) continue;
+            // rest-pose position (barycentric in the source triangle)
+            const sx = l0 * src3[0][0] + l1 * src3[1][0] + l2 * src3[2][0];
+            const sy = l0 * src3[0][1] + l1 * src3[1][1] + l2 * src3[2][1];
+            if (sx < 0 || sy < 0 || sx >= nw || sy >= nh) continue;
+            const si = (Math.floor(sy) * nw + Math.floor(sx)) * 4;
+            const di = (y * nw + x) * 4;
+            const a = srcId.data[si + 3];
+            out[di] = srcId.data[si];
+            out[di + 1] = srcId.data[si + 1];
+            out[di + 2] = srcId.data[si + 2];
+            out[di + 3] = a;
+          }
+        }
+      }
+      // bake the deformed pixels back
+      const outId = ctx.createImageData(nw, nh);
+      outId.data.set(out);
+      ctx.putImageData(outId as never, 0, 0);
+      writeFileSync(fsAbs, cv.encodeSync('png'));
+      // the metadata rides the layer
+      layer.puppetWarp = { pins: op.pins.map((p) => ({ src: p.src, dst: p.dst })), mode, density, expansion };
       break;
     }
     case 'frequencySeparate': {

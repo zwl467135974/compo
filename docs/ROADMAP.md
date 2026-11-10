@@ -4660,3 +4660,22 @@ step solving two per-axis systems through Jacobi-preconditioned
 conjugate gradients (warm-started), 40 local/global rounds. Behavioural
 tests (4/4): rigid translation, determinism, rigid-vs-distort edge-length
 preservation, two-pin independent pulls.
+
+## 2026-11-10 — D9 stage ③: the puppetWarp op + the render — TS side complete
+
+`puppetWarp { id, pins, mode?, density?, expansion? }` — PS Puppet Warp as
+a headless op: the ARAP deformed mesh rasterizes back into the layer PNG
+(per-triangle scan-line fill with barycentric source sampling; the output
+buffer starts transparent so old pixels outside the deformed mesh vacate).
+The `puppetWarp` metadata (pins, mode, density, expansion) rides the layer
+as an additive field. Guards: 1..64 pins with finite doc-space coordinates,
+plain Normal-blend pixel layers only, deep refused, locked refused.
+format.md (+zh) documents the op; run-tests gained the
+translate/vacate/independent-pulls/guards behavioural row (3/3 in
+puppet-warp.test.ts; the full suite is at 161 + puppet-mesh 3 + puppet-
+solve 4 + puppet-warp 3).
+
+**D9 TS side complete** — mesh (①) + solver (②) + op and render (③).
+Remaining: the Rust mirrors (mesh already in puppet_mesh.rs; solve+render
+next), the parity gate (the cross-engine mesh divergence is its first
+case), and the editor pin tool (the friction round).

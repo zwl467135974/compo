@@ -654,3 +654,20 @@ local/global rounds). Behavioural tests in test/puppet-solve.test.ts
 determinism, rigid-vs-distort edge-length preservation, two-pin
 independent pulls. **The Rust solver mirror rides stage ③'s opening** —
 same sequencing as stage ① (the parity gate only runs at stage ③).
+
+D9 stage ③ LANDED (2026-11-10): the `puppetWarp` op + the render —
+the ARAP deformed mesh rasterizes back into the layer PNG (per-triangle
+scan-line fill with barycentric source sampling, the output buffer starts
+transparent so old pixels outside the deformed mesh vacate);
+`puppetWarp { id, pins, mode?, density?, expansion? }` in the op table
+(format.md +zh); `puppetWarp` metadata rides the layer (additive field);
+guards (pins 1..64, finite coordinates, plain Normal-blend pixel layers,
+deep refused, layer locked). Behavioural tests test/puppet-warp.test.ts
+(3/3): a single pin translates the shape (old pixels vacate), two pins
+pull independently, the guards.
+
+**D9 TS side COMPLETE** — mesh (stage ①) + ARAP solver (stage ②) +
+puppetWarp op and render (stage ③). **Remaining**: the Rust mirrors of
+mesh+solve+render (the parity gate runs at that point), the editor tool
+surface (the pin tool rides the friction round). The cross-engine mesh
+divergence (stage ②'s finding) is the parity gate's job at stage ③.

@@ -421,6 +421,15 @@ export interface Layer {
     this?: { black?: number; white?: number; feather?: number };
     under?: { black?: number; white?: number; feather?: number };
     channel?: 'gray' | 'red' | 'green' | 'blue';
+  };
+  /** PS Puppet Warp (操控变形, additive, agent-only v1): baked-on-bake —
+   *  the pixels already carry the ARAP deformed result; this metadata
+   *  records what was done (the pins, mode, density). */
+  puppetWarp?: {
+    pins: Array<{ src: [number, number]; dst: [number, number] }>;
+    mode?: 'rigid' | 'normal' | 'distort';
+    density?: 'fewer' | 'normal' | 'more';
+    expansion?: number;
   }; // default 'normal'; rejected on adjustment layers
   transform?: Transform; // image layers; default = natural size at (0,0)
   mask?: LayerMask;
