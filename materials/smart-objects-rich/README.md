@@ -61,3 +61,21 @@ Consequences handled the same day:
   place route) — saves a file with a live JPEG-linked smart object. Not
   blocking any shipped capability; the synthetic round-trip carries the
   acceptance until that file exists.
+
+## 2026-11-11 — A2 CLOSED: the instrument re-lands through the convert route
+
+Rebuilt on the PS machine (COM, the owner's session): new 400×300 white doc
+→ place warp-source.jpg (the place route lost the smart identity AGAIN —
+confirmed live, ArtLayer/NORMAL after 'Plc ') → **convert via the
+newPlacedLayer event** (smart? true) → save with maximizeCompatibility.
+
+Byte verification: lnk2 1x, liFD 1x, SoLd 1x — the smart identity is real.
+**The embedded original is a PSB (8BPB, 1 MB), not JPEG**: the convert
+route renders the rasterized layer into a PSB — the original JPEG linkage
+dies at the place step, so a JPEG-embedded original is NOT producible on
+this PS 23.0 build through the UI. The JPEG case remains covered by the
+synthetic lnk2+SoLd round-trip test (byte-exact staging, mime from the
+file's own bytes); a real-PS JPEG liFD check would need a healthier PS
+build or a place route that keeps identity. Engine import behavior on this
+file: PSB original noted-and-skipped per design (smartSource takes
+png/jpg/webp only), placed layer imports with its pixels. A2 CLOSED.

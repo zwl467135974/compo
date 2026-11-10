@@ -17,7 +17,8 @@
  * asset (measured against PS, same as src/psd.ts).
  */
 import { createReader, readPattern } from 'ag-psd/dist/psdReader.js';
-import { parseEffects, readVersionAndDescriptor, writeVersionAndDescriptor, serializeEffects } from 'ag-psd/dist/descriptor.js';
+import { parseEffects, readVersionAndDescriptor, writeVersionAndDescriptor, serializeEffects, writeDescriptorStructure } from 'ag-psd/dist/descriptor.js';
+import { writeInt32, writeSignature, writeUint32, writeUint8, writeUnicodeStringWithPadding } from 'ag-psd/dist/psdWriter.js';
 import { createWriter, writePattern, getWriterBuffer } from 'ag-psd/dist/psdWriter.js';
 import type { PsdWriter } from 'ag-psd/dist/psdWriter.js';
 import { BlnM, FStl, FrFl, BESl, BESs, bvlT, BETE, IGSr } from 'ag-psd/dist/descriptor.js';
@@ -436,15 +437,61 @@ export function writeAsl(
     writeVersionAndDescriptor(w, '', 'null', { 'Nm  ': s.name, Idnt: s.id || randId() });
     const lefx = serializeEffects({ disabled: false, scale: 1, ...info } as never, false, false) as Record<string, unknown>;
     if (gloss) lefx.ebbl = { ...(lefx.ebbl as Record<string, unknown>), MpgS: curveDesc(gloss) };
-    writeVersionAndDescriptor(w, '', 'Styl', {
-      Lefx: lefx,
-      blendOptions: {
-        ...(s.blend?.mode && psBlendOf[s.blend.mode] ? { 'Md  ': BlnM.encode(psBlendOf[s.blend.mode] as never) } : {}),
-        Opct: pct(s.blend?.opacity ?? 1),
-        fillOpacity: Math.round((s.blend?.fillOpacity ?? 1) * 100), // ag-psd types fillOpacity 'long'
-      },
-      documentMode: 1,
-    });
+    // PS's style loader rejects the library when a contour curve is EMPTY —
+    // ag-psd's serializeEffectObject hard-codes `TrnS: {Crv: []}` on every
+    // dropShadow, and PS 23.0 answers "无法载入样式 因为程序错误" while
+    // Adobe's own libraries (every contour a real 2-point curve) load.
+    // Substitute PS's default linear contour; and the Lefx classID must be
+    // 'Lefx' — ag-psd leaves it null, Adobe's own libraries carry 'Lefx'.
+    lefx._classID = 'Lefx';
+    const fixContour = (obj: Record<string, unknown> | null): void => {
+      if (!obj || typeof obj !== 'object') return;
+      for (const [k, v] of Object.entries(obj)) {
+        if ((k === 'TrnS' || k === 'MpgS') && v && typeof v === 'object') {
+          const c = (v as { 'Crv '?: unknown[] })['Crv '];
+          if (Array.isArray(c) && c.length === 0) {
+            (v as { 'Crv ': unknown[] })['Crv '] = [{ Hrzn: 0, Vrtc: 0 }, { Hrzn: 255, Vrtc: 255 }];
+          }
+        } else if (v && typeof v === 'object') fixContour(v as Record<string, unknown>);
+      }
+    };
+    fixContour(lefx);
+    // Adobe's Styl descriptor: documentMode FIRST as an Objc descriptor
+    // (ours wrote a plain 'long' and PS's loader answers with the same
+    // 程序错误), then Lefx, then blendOptions carrying ONLY non-default
+    // fields (Adobe writes an empty blendOptions for default styles).
+    // Written with raw primitives: ag-psd's field map pins 'documentMode'
+    // to 'long' inside writeDescriptorStructure, so no descriptor helper
+    // can emit the Objc form.
+    const blend: Record<string, unknown> = {};
+    if (s.blend?.mode && psBlendOf[s.blend.mode] && s.blend.mode !== 'normal')
+      blend['Md  '] = BlnM.encode(psBlendOf[s.blend.mode] as never);
+    if ((s.blend?.opacity ?? 1) < 1) blend['Opct'] = pct(s.blend?.opacity ?? 1);
+    if ((s.blend?.fillOpacity ?? 1) < 1)
+      blend.fillOpacity = Math.round((s.blend?.fillOpacity ?? 1) * 100); // ag-psd types fillOpacity 'long'
+    const writeKey = (key: string): void => {
+      if (key.length === 4 && !['warp', 'time', 'hold', 'list'].includes(key)) {
+        writeInt32(w, 0);
+        writeSignature(w, key);
+      } else {
+        writeInt32(w, key.length);
+        for (let i = 0; i < key.length; i++) writeUint8(w, key.charCodeAt(i));
+      }
+    };
+    writeUint32(w, 16); // descriptor version
+    writeUnicodeStringWithPadding(w, ''); // class name ''
+    writeInt32(w, 0); writeSignature(w, 'Styl'); // class id
+    writeUint32(w, 3); // 3 items
+    writeInt32(w, 11);
+    for (let i = 0; i < 11; i++) writeUint8(w, 'documentMode'.charCodeAt(i));
+    writeSignature(w, 'Objc');
+    writeDescriptorStructure(w, '', 'documentMode', {}, '');
+    writeInt32(w, 0); writeSignature(w, 'Lefx'); writeSignature(w, 'Objc');
+    writeDescriptorStructure(w, '', 'Lefx', lefx, '');
+    writeInt32(w, 12);
+    for (let i = 0; i < 12; i++) writeUint8(w, 'blendOptions'.charCodeAt(i));
+    writeSignature(w, 'Objc');
+    writeDescriptorStructure(w, '', 'blendOptions', blend, '');
     records.push(new Uint8Array(getWriterBuffer(w), 0, w.offset));
   }
 
