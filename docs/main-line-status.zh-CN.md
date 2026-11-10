@@ -418,7 +418,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 1 | D10 | **✅ wave 滤镜（2026-11-09）**——`wave` 调整层（generators 1..64、wavelength/amplitude [min,max]、sine/triangle/square、undefinedAreas clamp/wrap/transparent、seed）：带种子的整数哈希跨引擎一致，位移在预乘平面上 float 直跑（8 位与深色同路径）；Rust 镜像在 pblur.rs——deep parity 门新增 wave 夹具（28/28） | photocraft algo Wave/WaveType |
 | 1 | D1 | **✅ Dissolve/深色/浅色——已落地（2026-11-09，27 模式 = PS 全集）**——blendCustom/blend_deep 整像素模式：dissolve 在文档坐标哈希处抖动有效 alpha（镜像 photocraft 的 dissolve_noise，Math.imul ↔ wrapping_mul），darker/lighter 按通道和挑整色；psd-write 导出 dkClr/lgClr；编辑器拾取器新增 溶解/深色/浅色；ops-parity BATCH 带上全部三个（渲染 0 差） | photocraft dissolve_noise + 深色/浅色路径 |
 | 2 | D6 | **✅ 亮度蒙版（2026-11-09）**——`setMask { luminosity: { black?, white?, feather? } }`：图层自身亮度即显现强度（⌘⌥2），range 界定显現带，feather 软化两边，顶层 invert 软反转；共享内核 `src/paint/luminosity.ts`（op 与编辑器的"亮度蒙版"图层菜单动作） | photocraft channel_cmds ⌘⌥2 语义 |
-| 2 | D7 | Calculations/Apply-Image op | photocraft steps_calculations.rs |
+| 2 | D7 | **✅ 计算/应用图像（2026-11-09，v1 agent-only）**——`applyImage { id, source: {layerId, channel?}, blendMode?, opacity?, invert? }` 与 `calculations { id, source1, source2, blendMode?, opacity?, invert1?, invert2? }`：通道平面（亮度/red/green/blue/alpha）经灰度集混入本图层蒙版（normal·multiply·screen·add·subtract·darker·lighter·difference·overlay·hard-light·soft-light）；共享内核 `src/paint/channels.ts`，Rust 镜像在 ops2.rs（channel_plane + gray_blend + 共享蒙版烘焙）——ops-parity BATCH 带上两个 op | photocraft steps_calculations.rs |
 | 2 | A1 | 专色合成绘制 | photocraft #10276 叠印 |
 | 3 | D8 | 笔刷动态 | Compositor BrushStroke.swift（压力+平滑规格） |
 | 3 | D2 | blend-if | photocraft engine blend_if |
