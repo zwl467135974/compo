@@ -409,7 +409,19 @@ export interface Layer {
    *  nothing but its effects, which is exactly how PS uses it as a shadow/
    *  glow carrier. Ignoring this field painted such layers solid. */
   fillOpacity?: number;
-  blendMode?: BlendMode; // default 'normal'; rejected on adjustment layers
+  blendMode?: BlendMode;
+  /** PS Blend If (混合颜色带, additive, agent-only v1): per-pixel gray-range
+   *  gates — `this` gates the layer's own luminance, `under` gates the
+   *  backdrop's luminance under each pixel; both multiply into the layer's
+   *  effective alpha. Each range reveals [black, white] with `feather`
+   *  softening both edges (luma units); `channel` picks the gating channel
+   *  (gray default, or red/green/blue). Blend-if layers composite per-pixel
+   *  (separable modes only — non-separable refused). */
+  blendIf?: {
+    this?: { black?: number; white?: number; feather?: number };
+    under?: { black?: number; white?: number; feather?: number };
+    channel?: 'gray' | 'red' | 'green' | 'blue';
+  }; // default 'normal'; rejected on adjustment layers
   transform?: Transform; // image layers; default = natural size at (0,0)
   mask?: LayerMask;
   /** v2: group layer (no imageFile/adjustment). */

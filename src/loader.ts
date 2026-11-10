@@ -798,6 +798,24 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${label}: maskSourceId must not reference the layer itself (${layer.id})`);
         }
       }
+      if (layer.blendIf !== undefined) {
+        if (layer.kind !== 'image' || layer.isGroup === true) issues.push(`${label}: blendIf layers must be plain image layers`);
+        if (layer.effects !== undefined) issues.push(`${label}: blendIf with effects is not supported — flatten first`);
+        const bi = layer.blendIf as { this?: unknown; under?: unknown; channel?: unknown };
+        if (bi.this === undefined && bi.under === undefined) issues.push(`${label}: blendIf needs this and/or under`);
+        for (const [key, range] of [['this', bi.this], ['under', bi.under]] as const) {
+          if (range === undefined) continue;
+          const r = range as Record<string, unknown>;
+          for (const f of ['black', 'white', 'feather']) {
+            if (r[f] !== undefined && !isFiniteNumber(r[f])) issues.push(`${label}: blendIf.${key}.${f} must be a number`);
+          }
+          if (isFiniteNumber(r.black) && ((r.black as number) < 0 || (r.black as number) > 250)) issues.push(`${label}: blendIf.${key}.black must be 0..250`);
+          if (isFiniteNumber(r.white) && ((r.white as number) < 5 || (r.white as number) > 255)) issues.push(`${label}: blendIf.${key}.white must be 5..255`);
+          if (isFiniteNumber(r.feather) && ((r.feather as number) < 0 || (r.feather as number) > 255)) issues.push(`${label}: blendIf.${key}.feather must be 0..255`);
+        }
+        if (bi.channel !== undefined && bi.channel !== 'gray' && bi.channel !== 'red' && bi.channel !== 'green' && bi.channel !== 'blue')
+          issues.push(`${label}: blendIf.channel must be gray | red | green | blue`);
+      }
       if (layer.effects !== undefined) validateEffects(layer.effects, `${label} (${layer.id})`, issues, doc.version as number);
       if (layer.text !== undefined) {
         const t = layer.text as Record<string, unknown>;

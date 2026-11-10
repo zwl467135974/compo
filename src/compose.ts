@@ -94,8 +94,30 @@ function dissolveNoise(x: number, y: number): number {
 const colorDodge = (d: number, s: number): number => (s >= 1 ? 1 : Math.min(1, d / (1 - s)));
 const colorBurn = (d: number, s: number): number => (s <= 0 ? 0 : 1 - Math.min(1, (1 - d) / s));
 
+/** PS Blend If: the per-pixel gray-range gate (the luminosityMask window
+ *  pattern) — reveals [black, white], feather softens both edges. */
+export function blendIfGate(l: number, range: NonNullable<Layer['blendIf']>['this']): number {
+  const black = range?.black ?? 0;
+  const white = range?.white ?? 255;
+  const f = Math.max(0, range?.feather ?? 0);
+  const up = (v: number, a: number, b: number): number => b <= a ? (v >= b ? 1 : 0) : Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return up(l, black, black + f) * (1 - up(l, white - f, white));
+}
+
 function blendChannel(mode: string, d: number, s: number): number {
   switch (mode) {
+    case 'multiply': return d * s;
+    case 'screen': return d + s - d * s;
+    case 'darken': return Math.min(d, s);
+    case 'lighten': return Math.max(d, s);
+    case 'color-dodge': return s >= 1 ? 1 : Math.min(1, d / (1 - s));
+    case 'color-burn': return s <= 0 ? 0 : 1 - Math.min(1, (1 - d) / s);
+    case 'overlay': return d <= 0.5 ? 2 * d * s : 1 - 2 * (1 - d) * (1 - s);
+    case 'soft-light': return d <= 0.5 ? d - (1 - 2 * s) * d * (1 - d) : d + (2 * s - 1) * ((d <= 0.25 ? ((16 * d - 12) * d + 4) * d : Math.sqrt(d)) - d);
+    case 'hard-light': return s <= 0.5 ? 2 * d * s : 1 - 2 * (1 - d) * (1 - s);
+    case 'difference': return Math.abs(d - s);
+    case 'exclusion': return d + s - 2 * d * s;
+    case 'normal': return s;
     case 'linear-burn': return Math.max(0, s + d - 1);
     case 'linear-dodge': return Math.min(1, s + d);
     case 'vivid-light': return s <= 0.5 ? colorBurn(d, 2 * s) : colorDodge(d, 2 * s - 1);
@@ -155,6 +177,49 @@ function blendCustom(
       const cb = b[i + ch] / 255;
       const mixed = ((1 - ab) * as * cs + (1 - as) * ab * cb + as * ab * blendChannel(mode, cb, cs)) / ao;
       b[i + ch] = mixed * 255;
+    }
+    b[i + 3] = ao * 255;
+  }
+  actx.putImageData(back as never, flat.x, flat.y);
+}
+
+/** PS Blend If: the whole-pixel composite with gray-range gates — the
+ *  gates multiply into the effective source alpha (this from the source's
+ *  luminance/channel, under from the backdrop's), then the W3C formula
+ *  runs with the mode's B function (blendChannel now covers every
+ *  separable mode). Non-separable modes refuse upstream. */
+function blendIfCustom(
+  actx: Ctx2D,
+  flat: Bounded,
+  mode: string,
+  layerAlpha: number,
+  blendIf: NonNullable<Layer['blendIf']>,
+): void {
+  const back = actx.getImageData(flat.x, flat.y, flat.w, flat.h);
+  const src = flat.surf.getContext('2d').getImageData(0, 0, flat.w, flat.h).data;
+  const b = back.data;
+  const ch = blendIf.channel ?? 'gray';
+  const gateAt = (which: 'this' | 'under', r: number, g: number, bl: number): number => {
+    const range = which === 'this' ? blendIf.this : blendIf.under;
+    if (!range) return 1;
+    const v = ch === 'gray' ? 0.2126 * r + 0.7152 * g + 0.0722 * bl : (ch === 'red' ? r : ch === 'green' ? g : bl);
+    return blendIfGate(v, range);
+  };
+  for (let i = 0; i < b.length; i += 4) {
+    let as = (src[i + 3] / 255) * layerAlpha;
+    const ab = b[i + 3] / 255;
+    const gate = gateAt('this', src[i], src[i + 1], src[i + 2]) * gateAt('under', b[i], b[i + 1], b[i + 2]);
+    as *= gate;
+    const ao = as + ab * (1 - as);
+    if (ao <= 0) {
+      b[i] = b[i + 1] = b[i + 2] = b[i + 3] = 0;
+      continue;
+    }
+    for (let c = 0; c < 3; c++) {
+      const cs = src[i + c] / 255;
+      const cb = b[i + c] / 255;
+      const mixed = ((1 - ab) * as * cs + (1 - as) * ab * cb + as * ab * blendChannel(mode, cb, cs)) / ao;
+      b[i + c] = mixed * 255;
     }
     b[i + 3] = ao * 255;
   }
@@ -663,6 +728,13 @@ function renderSubtree(
     }
     if (CUSTOM_BLEND.has(mode)) {
       blendCustom(actx, flat.body, mode, alpha);
+      continue;
+    }
+    if (layer.blendIf && (layer.blendIf.this || layer.blendIf.under)) {
+      if (mode === 'hue' || mode === 'saturation' || mode === 'color' || mode === 'luminosity') {
+        throw new Error(`blend-if: the ${mode} mode is non-separable — switch to a separable mode`);
+      }
+      blendIfCustom(actx, flat.body, mode, alpha, layer.blendIf);
       continue;
     }
     actx.save();

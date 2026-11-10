@@ -3578,3 +3578,16 @@ dab 内核（共享 Stroke 引擎内 0.5 px 量化的内核缓存）；不透明
 自增；Rust 先自增）。插桩探针钉到精确行；对齐后笔画渲染 0 差。
 format.md（+zh）记字段；run-tests 增尺寸毛边、种子确定性/分化、不透明
 阻尼行（160 ok）。
+
+## 2026-11-09——D2：混合颜色带（Blend If）
+
+图层字段 `blendIf: { this?, under?, channel? }`——PS 混合颜色带，逐像素
+灰度门乘进图层有效 alpha：`this` 门控图层自身亮度（或经 `channel` 取
+red/green/blue），`under` 门控每像素处背景亮度，每个区间显现 [black,
+white]、羽化软边。带 blend-if 的图层逐像素走 W3C 公式合成（blendChannel
+扩至全部可分离模式——管线通路读不到背景）；非可分离模式响亮拒绝；深色
+走查在 blendDeep 门控；Rust 镜像在 blend.rs（blend_if_gate + custom()
+内双门——D1 的 x/y 穿透在此兑现）且 blend_if 经 sk_composite/
+composite_unit 与 Layer 结构穿透。loader 校验（仅普通像素图层、无效果
+——先合并）。按常设规矩 v1 agent-only（GUI 滑杆随摩擦轮）。format.md
+（+zh）；run-tests 增门控/羽化/逐通道/拒绝行为行（161 ok）。

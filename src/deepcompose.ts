@@ -23,6 +23,7 @@ import { deepColorOp } from './deep-color.js';
 import { throwIfCancelled } from './cancel.js';
 import { progressiveBlurPlane, boxBlur3Plane, motionBlurPlane, sharpenPlane } from './pblur.js';
 import { wavePlane } from './paint/wave.js';
+import { blendIfGate } from './compose.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApplyFloat } from './crt-shadows.js';
 import { applyEffects } from './effects.js';
@@ -699,9 +700,10 @@ function setSat(r: number, g: number, b: number, s: number): [number, number, nu
 const NON_SEPARABLE = new Set(['hue', 'saturation', 'color', 'luminosity']);
 
 /** Composites `src` over `dst` (premultiplied planes) with mode and opacity. */
-export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, opacity: number, W?: number): void {
+export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, opacity: number, W?: number, blendIf?: Layer['blendIf']): void {
   const nonSep = NON_SEPARABLE.has(mode);
   const whole = mode === 'dissolve' || mode === 'darker-color' || mode === 'lighter-color';
+  const hasGates = !!(blendIf?.this || blendIf?.under);
   for (let p = 0; p < dst.length; p += 4) {
     let as = src[p + 3] * opacity;
     const ab = dst[p + 3];
@@ -709,6 +711,21 @@ export function blendDeep(dst: Float32Array, src: Float32Array, mode: string, op
     if (ao <= 0) {
       dst[p] = dst[p + 1] = dst[p + 2] = dst[p + 3] = 0;
       continue;
+    }
+    if (hasGates) {
+      // PS Blend If at float: the gates multiply into the effective alpha
+      const ch = blendIf!.channel ?? 'gray';
+      const chan = (base: number[], i: number): number =>
+        ch === 'gray' ? 0.2126 * base[i] + 0.7152 * base[i + 1] + 0.0722 * base[i + 2]
+          : ch === 'red' ? base[i] : ch === 'green' ? base[i + 1] : base[i + 2];
+      if (blendIf!.this) {
+        const sStr = [src[p] / src[p + 3], src[p + 1] / src[p + 3], src[p + 2] / src[p + 3]];
+        as *= blendIfGate(chan(sStr, 0) * 255, blendIf!.this);
+      }
+      if (blendIf!.under) {
+        const dStr = [ab > 0 ? dst[p] / ab : 0, ab > 0 ? dst[p + 1] / ab : 0, ab > 0 ? dst[p + 2] / ab : 0];
+        as *= blendIfGate(chan(dStr, 0) * 255, blendIf!.under);
+      }
     }
     if (whole) {
       // dissolve dithers the effective alpha to 0/1 at the doc-coordinate
@@ -1093,7 +1110,7 @@ function renderSubtreeDeep(acc: Float32Array, ctx: WalkCtx, parentId: string | n
     }
     const flat = flattenWithDepsDeep(layer, ctx, depth);
     if (!flat) continue;
-    blendDeep(acc, flat, layer.blendMode ?? 'normal', inheritedOpacity * (layer.opacity ?? 1), ctx.W);
+    blendDeep(acc, flat, layer.blendMode ?? 'normal', inheritedOpacity * (layer.opacity ?? 1), ctx.W, layer.blendIf);
   }
 }
 

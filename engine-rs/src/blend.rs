@@ -415,11 +415,39 @@ fn nonseparable(
 
 // ── the custom modes (compose.ts blendCustom, verbatim f64) ───────────────
 
+/// blend_if_gate — PS Blend If (compose.ts blendIfGate, verbatim): reveals
+/// [black, white], feather softens both edges (luma units).
+pub fn blend_if_gate(l: f64, spec: Option<&serde_json::Value>) -> f64 {
+    let Some(spec) = spec else { return 1.0 };
+    let get = |k: &str, d: f64| spec.get(k).and_then(|v| v.as_f64()).unwrap_or(d);
+    let black = get("black", 0.0);
+    let white = get("white", 255.0);
+    let f = get("feather", 0.0).max(0.0);
+    let up = |v: f64, a: f64, b: f64| if b <= a { if v >= b { 1.0 } else { 0.0 } } else { ((v - a) / (b - a)).clamp(0.0, 1.0) };
+    up(l, black, black + f) * (1.0 - up(l, white - f, white))
+}
+
 /// blendChannel — the per-channel math, 0..1 domain, f64.
 fn blend_channel(mode: Mode, d: f64, s: f64) -> f64 {
     let color_dodge = |d: f64, s: f64| if s >= 1.0 { 1.0 } else { (d / (1.0 - s)).min(1.0) };
     let color_burn = |d: f64, s: f64| if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - d) / s).min(1.0) };
     match mode {
+        Mode::Normal => s,
+        Mode::Multiply => d * s,
+        Mode::Screen => d + s - d * s,
+        Mode::Darken => d.min(s),
+        Mode::Lighten => d.max(s),
+        Mode::ColorDodge => if s >= 1.0 { 1.0 } else { (d / (1.0 - s)).min(1.0) },
+        Mode::ColorBurn => if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - d) / s).min(1.0) },
+        Mode::Overlay => if d <= 0.5 { 2.0 * d * s } else { 1.0 - 2.0 * (1.0 - d) * (1.0 - s) },
+        Mode::SoftLight => if d <= 0.5 {
+            d - (1.0 - 2.0 * s) * d * (1.0 - d)
+        } else {
+            d + (2.0 * s - 1.0) * ((if d <= 0.25 { ((16.0 * d - 12.0) * d + 4.0) * d } else { d.sqrt() }) - d)
+        },
+        Mode::HardLight => if s <= 0.5 { 2.0 * d * s } else { 1.0 - 2.0 * (1.0 - d) * (1.0 - s) },
+        Mode::Difference => (d - s).abs(),
+        Mode::Exclusion => d + s - 2.0 * d * s,
         Mode::LinearBurn => (s + d - 1.0).max(0.0),
         Mode::LinearDodge => (s + d).min(1.0),
         Mode::VividLight => {
@@ -481,7 +509,8 @@ pub fn dissolve_noise(x: i64, y: i64) -> f64 {
     (h & 0xffff) as f64 / 65536.0
 }
 
-pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode, x: i64, y: i64) {
+pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode, x: i64, y: i64,
+              blend_if: Option<&serde_json::Value>) {
     let sa = s[3];
     let ss = [crate::sk_u(sa, s[0]), crate::sk_u(sa, s[1]), crate::sk_u(sa, s[2])];
     let da = acc[3];
@@ -515,6 +544,22 @@ pub fn custom(acc: &mut [u8], s: [u8; 4], layer_alpha: f64, mode: Mode, x: i64, 
         acc[2] = crate::sk_p(col[2], crate::ties_even_u8_f64(ao2 * 255.0));
         acc[3] = crate::ties_even_u8_f64(ao2 * 255.0);
         return;
+    }
+    // the blend-if gates multiply into the effective source alpha
+    let mut a = a;
+    if let Some(bi) = blend_if {
+        let channel = bi.get("channel").and_then(|v| v.as_str()).unwrap_or("gray").to_string();
+        let gate_for = |which: &str, px: &[u8; 3]| -> f64 {
+            let v = match channel.as_str() {
+                "red" => px[0] as f64,
+                "green" => px[1] as f64,
+                "blue" => px[2] as f64,
+                _ => 0.2126 * px[0] as f64 + 0.7152 * px[1] as f64 + 0.0722 * px[2] as f64,
+            };
+            blend_if_gate(v, bi.get(which))
+        };
+        if bi.get("this").is_some() { a *= gate_for("this", &ss); }
+        if bi.get("under").is_some() { a *= gate_for("under", &ds); }
     }
     let mut out = [0u8; 3];
     for ch in 0..3 {

@@ -110,6 +110,17 @@ comparison. Adjustment layers take any of them:
 the adjusted backdrop is blended back through the mode, with the layer opacity
 acting as the adjustment strength.
 
+**Blend If (混合颜色带, additive, agent-only v1).** A layer field
+`blendIf: { this?: {black?, white?, feather?}, under?: {...}, channel? }` —
+PS Blend If: per-pixel gray-range gates multiplying into the layer's
+effective alpha. `this` gates the layer's own luminance (or the `channel`:
+red/green/blue), `under` gates the backdrop's luminance under each pixel;
+each range reveals [black, white] with `feather` softening both edges
+(luma units). Blend-if layers composite per-pixel (the W3C formula over
+every separable mode — the pipeline path cannot read the backdrop);
+non-separable modes refuse loudly; plain image layers only, no effects
+(flatten first). Deep documents gate the same way (blendDeep).
+
 **Adjustments.**
 
 | type | fields | ranges |

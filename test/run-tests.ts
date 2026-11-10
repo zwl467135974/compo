@@ -1246,6 +1246,86 @@ await test('spot-channel overprint: density × ink color over the composite', as
   assert.ok(raw[1] === 255, `colorless spot does not paint (${raw.join(',')})`);
 });
 
+await test('blend-if: this/under gates, feather partials, per-channel, non-separable refused', async () => {
+  const W = 30, H = 1;
+  const mkDoc = async (): Promise<string> => {
+    const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    const id = ctx.createImageData(W, H);
+    for (let x = 0; x < W; x++) {
+      const v = Math.round(x / (W - 1) * 255);
+      id.data[x * 4] = v; id.data[x * 4 + 1] = v; id.data[x * 4 + 2] = v; id.data[x * 4 + 3] = 255;
+    }
+    ctx.putImageData(id as never, 0, 0);
+    writeFileSync(resolve(dir, 'images', 'g.png'), await cv.encode('png'));
+    // the backdrop: HALF opaque dark, HALF transparent — the under gate can
+    // only act where the backdrop has luminance
+    const bv = createCanvas(W, H);
+    const bctx = bv.getContext('2d');
+    const bid = bctx.createImageData(W, H);
+    for (let x = 0; x < W; x++) {
+      const on = x < W / 2;
+      bid.data[x * 4] = on ? 20 : 0; bid.data[x * 4 + 1] = on ? 20 : 0; bid.data[x * 4 + 2] = on ? 20 : 0;
+      bid.data[x * 4 + 3] = on ? 255 : 0;
+    }
+    bctx.putImageData(bid as never, 0, 0);
+    writeFileSync(resolve(dir, 'images', 'b.png'), await bv.encode('png'));
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'b', kind: 'image', imageFile: 'images/b.png' } } as Op,
+      { op: 'addLayer', layer: { id: 'g', kind: 'image', imageFile: 'images/g.png', blendMode: 'normal', blendIf: { under: { black: 100, white: 140 } } } } as Op,
+    ]);
+    return dir;
+  };
+  // the under gate: the dark opaque backdrop (luma 20 < 100) conceals the
+  // layer — the dark backdrop itself shows through (alpha 255, rgb 20)
+  const dir1 = await mkDoc();
+  const px0 = await pixel(dir1, 5, 0);
+  assert.ok(px0[3] === 255 && px0[0] === 20, `under gate conceals; the dark backdrop shows (${px0.join(',')})`);
+  const pxT = await pixel(dir1, 25, 0);
+  assert.equal(pxT[3], 0, 'transparent backdrop region: nothing to blend (alpha 0)');
+  // this gate: the layer's own luma within [100, 140] reveals
+  const dir2 = await mkDoc();
+  await applyOps(dir2, [{ op: 'updateLayer', id: 'g', patch: { blendIf: { this: { black: 100, white: 140 } } } } as Op]);
+  const lo = await pixel(dir2, 5, 0);
+  assert.ok(lo[3] === 255 && lo[0] === 20, 'this gate: below black concealed (the dark backdrop shows)');
+  const mid = await pixel(dir2, 13, 0);
+  assert.ok(mid[3] > 0, 'this gate: in band revealed');
+  const hi = await pixel(dir2, 25, 0);
+  assert.equal(hi[3], 0, 'this gate: above white concealed (transparent backdrop region)');
+  // feather partials
+  await applyOps(dir2, [{ op: 'updateLayer', id: 'g', patch: { blendIf: { this: { black: 100, white: 140, feather: 30 } } } } as Op]);
+  const lof = await pixel(dir2, 13, 0); // luma ≈114 sits inside the feather ramp
+  // the dark opaque backdrop keeps alpha at 255 — the partial-ness is the
+  // COLOR: gray 114 blended ~40% over dark 20 lands mid-way
+  assert.ok(lof[0] > 30 && lof[0] < 90, `feather edge partial color (${lof.join(',')})`);
+  // per-channel: the green channel of the ramp is flat 128 (my texture) —
+  // inside [100, 255] it reveals; switch the gate to blue (ramp 0..255 via
+  // the blue channel? the texture's blue is flat too) — use RED (ramp 0..255)
+  await applyOps(dir2, [{ op: 'updateLayer', id: 'g', patch: { blendIf: { this: { black: 100, white: 255 }, channel: 'red' } } } as Op]);
+  const rGate = await pixel(dir2, 20, 0);
+  assert.ok(rGate[3] === 255, `channel red: the high red end reveals (${rGate.join(',')})`);
+  // the GREEN channel is flat 60 < black 100 → everything conceals
+  await applyOps(dir2, [{ op: 'updateLayer', id: 'g', patch: { blendIf: { this: { black: 100, white: 255 }, channel: 'green' } } } as Op]);
+  const gGate = await pixel(dir2, 10, 0); // the dark-opaque backdrop half
+  assert.ok(gGate[3] === 255 && gGate[0] === 20, 'channel green: the flat 60 conceals (dark backdrop shows)');
+  // non-separable modes refused at render
+  const { probeProject: pp } = await import('../src/probe.js');
+  await applyOps(dir2, [{ op: 'updateLayer', id: 'g', patch: { blendMode: 'hue', blendIf: { this: { black: 10 } } } } as Op]);
+  await assert.rejects(pp(dir2, { points: [{ x: 0, y: 0 }] }), /non-separable/, 'non-separable blend-if refused at render');
+  // loader validation
+  const { validateProject, CompoValidationError } = await import('../src/loader.js');
+  const vp = (root: string, doc: unknown): void => validateProject(root, doc);
+  const dirV = await build({ dir: '', canvas: { width: 8, height: 8 }, layers: [] });
+  try {
+    vp(dirV, { format: 'compo-project', version: 2, canvas: { width: 8, height: 8 },
+      layers: [{ id: 'g', kind: 'group', name: 'g', isGroup: true, blendIf: { this: { black: 10 } } }] });
+    throw new Error('group blend-if must issue');
+  } catch (e) {
+    assert.ok(e instanceof CompoValidationError && /plain image layers/.test((e as Error).message), `validated (${(e as Error).message})`);
+  }
+});
+
 await test('strokePath dynamics: sizeJitter varies, seed replays, opacityJitter damps', async () => {
   const W = 200, H = 40;
   const mk = async (dynamics?: { sizeJitter?: number; minSize?: number; opacityJitter?: number; seed?: number }): Promise<string> => {

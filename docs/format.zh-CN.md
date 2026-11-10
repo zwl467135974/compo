@@ -99,6 +99,15 @@ divide · hue · saturation · color · luminosity`——可分离项遵循 SVG/
 坐标哈希处把图层有效 alpha 抖动为 0/1（两引擎一致、平铺稳定）；
 `darker-color`/`lighter-color` 按通道和比较挑选整色。
 
+**混合颜色带（Blend If，加法字段，v1 agent-only）。** 图层字段
+`blendIf: { this?: {black?, white?, feather?}, under?: {...}, channel? }`——
+PS 混合颜色带：逐像素灰度门，乘进图层有效 alpha。`this` 门控图层自身
+亮度（或 `channel`：red/green/blue），`under` 门控每像素处背景的亮度；
+每个区间显现 [black, white]，`feather` 以亮度单位软化两边。带 blend-if
+的图层逐像素合成（W3C 公式覆盖全部可分离模式——管线通路读不到背景）；
+非可分离模式响亮拒绝；仅普通像素图层、无效果（先合并）。深色文档同样
+门控（blendDeep）。
+
 **调整。**
 
 | 类型 | 字段 | 范围 |

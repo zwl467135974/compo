@@ -421,7 +421,7 @@ agent-only）→ 行为测试 → parity 门 → ROADMAP + 本台账（+zh）。
 | 2 | D7 | **✅ 计算/应用图像（2026-11-09，v1 agent-only）**——`applyImage { id, source: {layerId, channel?}, blendMode?, opacity?, invert? }` 与 `calculations { id, source1, source2, blendMode?, opacity?, invert1?, invert2? }`：通道平面（亮度/red/green/blue/alpha）经灰度集混入本图层蒙版（normal·multiply·screen·add·subtract·darker·lighter·difference·overlay·hard-light·soft-light）；共享内核 `src/paint/channels.ts`，Rust 镜像在 ops2.rs（channel_plane + gray_blend + 共享蒙版烘焙）——ops-parity BATCH 带上两个 op | photocraft steps_calculations.rs |
 | 2 | A1 | **✅ 专色合成绘制——已落地（2026-11-09）**——`spotChannels` 增 `color?: [r,g,b]`（加法；PSD 导入默认黑）：合成把 `颜色 × 密度`（专色 PNG 灰度）叠印在扁平结果上——compose() 直空间与 Rust 预乘镜像逐位一致（psd-parity 门专色仪器渲染 0 差）；renderInputFiles 覆盖专色文件，探针缓存随之键控 | photocraft #10276 叠印 |
 | 3 | D8 | **✅ 笔刷动态（2026-11-09，确定性 agent-first）**——`strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`：逐 dab 变化键在种子整数哈希上（wave 同款哈希——跨引擎一致），尺寸抖动走按直径的内核缓存（0.5 px 量化），不透明抖动缩放 dab 密度；共享 Stroke 引擎（编辑器笔刷浮出时即得）。ops-parity BATCH 带动态笔画用例（对齐 dab 计数顺序后 0 差——两引擎在"计数器先增还是先取 tip"上不一致；测试插桩抓到精确行） | Compositor BrushStroke.swift（压力+平滑规格） |
-| 3 | D2 | blend-if | photocraft engine blend_if |
+| 3 | D2 | **✅ blend-if（2026-11-09，agent-only v1）**——图层字段 `blendIf: { this?, under?, channel? }`（PS 混合颜色带）：逐像素灰度门乘进有效 alpha——this 门控图层自身亮度（或 red/green/blue），under 门控该像素处背景亮度；带 blend-if 图层逐像素走 W3C 公式合成（blendChannel 扩至全部可分离模式），非可分离响亮拒绝；深色走查在 blendDeep 门控；Rust 镜像 blend.rs（blend_if_gate + custom() 内双门，x/y 已穿透）且 blend_if 经 sk_composite/composite_unit 穿透；loader 校验（普通像素图层、无效果）；format.md（+zh）记为 agent-only | photocraft engine blend_if |
 | 3 | D9 | 操控变形 | photocraft algo/puppet.rs 完整求解器（MIT） |
 | 3 | D3 | 图层样式创作 | Compositor LayerEffects.swift + EffectsSheet.swift |
 

@@ -509,14 +509,14 @@ fn unit_full(u: &Unit) -> Vec<u8> {
                 continue;
             }
             let px = di / 4;
-            sk_composite(&mut full[di..di + 4], [plane[di], plane[di + 1], plane[di + 2], plane[di + 3]], 255, 1.0, m, (px % u.bw) as i64, (px / u.bw) as i64);
+            sk_composite(&mut full[di..di + 4], [plane[di], plane[di + 1], plane[di + 2], plane[di + 3]], 255, 1.0, m, (px % u.bw) as i64, (px / u.bw) as i64, None);
         }
     }
     for di in (0..full.len()).step_by(4) {
         if u.body[di + 3] == 0 {
             continue;
         }
-        sk_composite(&mut full[di..di + 4], [u.body[di], u.body[di + 1], u.body[di + 2], u.body[di + 3]], 255, 1.0, blend::Mode::Normal, 0, 0);
+        sk_composite(&mut full[di..di + 4], [u.body[di], u.body[di + 1], u.body[di + 2], u.body[di + 3]], 255, 1.0, blend::Mode::Normal, 0, 0, None);
     }
     full
 }
@@ -524,7 +524,8 @@ fn unit_full(u: &Unit) -> Vec<u8> {
 /// One unit composited into the accumulator (under-planes first, each with
 /// their own mode, then the body — paint byte + raw f64 alpha for the
 /// custom modes).
-fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: blend::Mode) {
+fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: blend::Mode,
+                  blend_if: Option<&serde_json::Value>) {
     let k = paint_byte(alpha);
     let _ = ctx;
     for (plane, umode) in &unit.under {
@@ -537,7 +538,7 @@ fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: 
                     continue;
                 }
                 let di = (((unit.y0 + y as i64) * ctx.w + unit.x0 + x as i64) * 4) as usize;
-                sk_composite(&mut acc[di..di + 4], [plane[si], plane[si + 1], plane[si + 2], plane[si + 3]], uk, alpha, um, unit.x0 + x as i64, unit.y0 + y as i64);
+                sk_composite(&mut acc[di..di + 4], [plane[si], plane[si + 1], plane[si + 2], plane[si + 3]], uk, alpha, um, unit.x0 + x as i64, unit.y0 + y as i64, None);
             }
         }
     }
@@ -556,6 +557,7 @@ fn composite_unit(acc: &mut [u8], ctx: &TreeCtx, unit: &Unit, alpha: f64, mode: 
                 mode,
                 unit.x0 + x as i64,
                 unit.y0 + y as i64,
+                blend_if,
             );
         }
     }
@@ -654,7 +656,7 @@ pub fn render_subtree(
                             continue;
                         }
                         let px = di / 4;
-                        sk_composite(&mut acc[di..di + 4], [scratch[di], scratch[di + 1], scratch[di + 2], scratch[di + 3]], k, group_opacity, blend::Mode::Normal, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64);
+                        sk_composite(&mut acc[di..di + 4], [scratch[di], scratch[di + 1], scratch[di + 2], scratch[di + 3]], k, group_opacity, blend::Mode::Normal, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64, None);
                     }
                 }
             }
@@ -673,7 +675,7 @@ pub fn render_subtree(
                     fail(&format!("layer {}: opacity {alpha} out of range", layer.id));
                 }
                 let mode = crate::blend_mode_of(layer);
-                composite_unit(acc, ctx, &unit, alpha, mode);
+                composite_unit(acc, ctx, &unit, alpha, mode, layer.blend_if.as_ref());
             }
             "adjustment" => {
                 let adj = layer.adjustment.as_ref().unwrap_or_else(|| fail(&format!("layer {}: adjustment layer without adjustment", layer.id)));
@@ -758,7 +760,7 @@ pub fn render_subtree(
                     let k = paint_byte(eff);
                     for di in (0..acc.len()).step_by(4) {
                         let px = di / 4;
-                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, eff, adj_mode, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64);
+                        sk_composite(&mut acc[di..di + 4], [adjusted[di], adjusted[di + 1], adjusted[di + 2], adjusted[di + 3]], k, eff, adj_mode, (px % ctx.w as usize) as i64, (px / ctx.w as usize) as i64, None);
                     }
                 }
             }

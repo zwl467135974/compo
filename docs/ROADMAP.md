@@ -4598,3 +4598,21 @@ The instrumented probe pinned the exact line; aligned, the strokes render
 0-delta. format.md (+zh) documents the fields; run-tests gained
 size-jitter raggedness, seed determinism/divergence, and opacity-damping
 rows (160 ok).
+
+## 2026-11-09 — D2: Blend If (混合颜色带)
+
+The Layer field `blendIf: { this?, under?, channel? }` — PS Blend If as
+per-pixel gray-range gates multiplying into the layer's effective alpha:
+`this` gates the layer's own luminance (or red/green/blue via `channel`),
+`under` gates the backdrop's luminance under each pixel, each range
+revealing [black, white] with feathered edges. Blend-if layers composite
+per-pixel through the W3C formula (blendChannel extended to every
+separable mode — the pipeline path cannot read the backdrop);
+non-separable modes refuse loudly; the deep walk gates in blendDeep; the
+Rust mirror rides blend.rs (blend_if_gate + the gates inside custom(),
+whose x/y threading from D1 paid off) with blend_if threaded through
+sk_composite/composite_unit and the Layer struct. Loader validates (plain
+image layers only, no effects — flatten first). Agent-only v1 per the
+standing rule (the GUI sliders ride the friction round). format.md (+zh);
+run-tests gained the gates/feather/per-channel/refusal behavioural row
+(161 ok).

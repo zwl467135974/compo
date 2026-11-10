@@ -74,6 +74,9 @@ struct Layer {
     /// luma gates this layer's alpha
     #[serde(rename = "maskSourceId", default)]
     mask_source_id: Option<String>,
+    /// PS Blend If (混合颜色带, additive): the per-pixel gray-range gates
+    #[serde(rename = "blendIf", default)]
+    blend_if: Option<serde_json::Value>,
     #[serde(default)]
     text: Option<serde_json::Value>,
     #[serde(default)]
@@ -709,7 +712,7 @@ fn main() {
                 let s = [sk_p(src[0], src[3]), sk_p(src[1], src[3]), sk_p(src[2], src[3]), src[3]];
                 let px_i = out.len() / 4;
                 let (cx, cy) = ((px_i % 4096) as i64, (px_i / 4096) as i64); // __blend records carry no position — a stable deterministic stand-in
-                sk_composite(&mut px, s, k, alpha, mode, cx, cy);
+                sk_composite(&mut px, s, k, alpha, mode, cx, cy, None);
             }
             out.extend_from_slice(&[sk_u(px[3], px[0]), sk_u(px[3], px[1]), sk_u(px[3], px[2]), px[3]]);
         }
@@ -1866,15 +1869,18 @@ pub fn sk_p_pub(c: u8, a: u8) -> u8 { sk_p(c, a) }
 pub fn sk_d_pub(x: u8, y: u8) -> u8 { sk_d(x, y) }
 pub fn sk_uenc_pub(a: u8, pm: u8) -> u8 { sk_uenc(a, pm) }
 /// source-over of a premul src at paint alpha 1 (normal blend)
-pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, 1.0, blend::Mode::Normal, 0, 0) }
+pub fn sk_composite_pub(acc: &mut [u8], s: [u8; 4]) { sk_composite(acc, s, 255, 1.0, blend::Mode::Normal, 0, 0, None) }
 
 /// One layer surface pixel (premul store) composited into the accumulator.
 /// `op` is the raw f64 alpha (group × layer opacity) — the custom modes take
 /// it un-quantized, the pipeline modes take its paint byte.
 #[inline]
-pub(crate) fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, op: f64, mode: blend::Mode, x: i64, y: i64) {
-    if blend::is_custom(mode) {
-        blend::custom(acc, s, op, mode, x, y);
+pub(crate) fn sk_composite(acc: &mut [u8], s: [u8; 4], k: u8, op: f64, mode: blend::Mode, x: i64, y: i64,
+                           blend_if: Option<&serde_json::Value>) {
+    // blend-if layers composite per-pixel regardless of mode (the gates read
+    // the backdrop; the pipeline path cannot)
+    if blend::is_custom(mode) || blend_if.is_some() {
+        blend::custom(acc, s, op, mode, x, y, blend_if);
     } else {
         blend::composite(acc, s, k, op, mode);
     }
