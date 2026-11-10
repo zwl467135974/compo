@@ -4579,3 +4579,22 @@ documents the field; run-tests gained the overprint behavioural row
 Apply Image, the spot overprint, plus the D4 mirror-gap fix. Batch 3
 (D8 brush dynamics → D2 blend-if → D9 puppet warp → D3 layer-style
 authoring) next per the standing queue.
+
+## 2026-11-09 — D8: deterministic brush dynamics
+
+`strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`
+— brush dynamics in the compo-native replay sense: the per-dab variation
+keys on the seeded integer hash (the wave hash — identical across
+engines), so a jittered stroke replays bit-identically everywhere. Size
+jitter swaps the dab kernel per diameter (a 0.5 px-quantized kernel cache
+in the shared Stroke engine); opacity jitter scales each dab's density
+contribution. PS's tablet-pressure dynamics stays an interactive aesthetic
+(the friction-list round); this is the agent/code-drawing hand.
+
+The parity chase was the round's fight: the ops-parity BATCH's dynamics
+stroke diverged max 214/255 — the dab-counter increment order differed
+(TS: tipFor reads the counter, then increments; Rust: incremented first).
+The instrumented probe pinned the exact line; aligned, the strokes render
+0-delta. format.md (+zh) documents the fields; run-tests gained
+size-jitter raggedness, seed determinism/divergence, and opacity-damping
+rows (160 ok).

@@ -227,6 +227,18 @@ export type Op =
        *  (PS's Protect Foreground Color — a shielded pixel also breaks the
        *  contiguity flood; default false) */
       protectForeground?: boolean;
+      /** brush/eraser only: deterministic per-dab dynamics (PS's Size/
+       *  Opacity Jitter + Minimum Diameter, compo-native in the replay
+       *  sense — the "pressure" is the seed, identical on both engines and
+       *  in the editor). sizeJitter 0..1 of the base size; minSize 0..1 the
+       *  smallest dab's share; opacityJitter 0..1 dabs the density
+       *  multiplier 1−jitter×rand; seed (default 0) keys the hash */
+      dynamics?: {
+        sizeJitter?: number;
+        minSize?: number;
+        opacityJitter?: number;
+        seed?: number;
+      };
       /** stamp only: project-relative source image (e.g. "images/x.png") —
        *  its pixels are brushed onto the layer 1:1 aligned (the headless
        *  history brush: stage the state you want with importImage, then
@@ -1258,6 +1270,14 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             color: color as [number, number, number],
             selection: selLocal,
             ...(selLocal ? { selectionWidth: nw } : {}),
+            ...(op.dynamics ? {
+              dynamics: {
+                sizeJitter: Math.min(1, Math.max(0, op.dynamics.sizeJitter ?? 0)),
+                minSize: Math.min(1, Math.max(0, op.dynamics.minSize ?? 0)),
+                opacityJitter: Math.min(1, Math.max(0, op.dynamics.opacityJitter ?? 0)),
+                seed: op.dynamics.seed ?? 0,
+              },
+            } : {}),
           }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
           for (const p of local) stroke.lineTo(p.x, p.y);
           stroke.commit();

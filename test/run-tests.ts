@@ -1246,6 +1246,58 @@ await test('spot-channel overprint: density × ink color over the composite', as
   assert.ok(raw[1] === 255, `colorless spot does not paint (${raw.join(',')})`);
 });
 
+await test('strokePath dynamics: sizeJitter varies, seed replays, opacityJitter damps', async () => {
+  const W = 200, H = 40;
+  const mk = async (dynamics?: { sizeJitter?: number; minSize?: number; opacityJitter?: number; seed?: number }): Promise<string> => {
+    const dir = await build({ dir: '', canvas: { width: W, height: H }, layers: [] });
+    const cv = createCanvas(W, H);
+    const ctx = cv.getContext('2d');
+    const id = ctx.createImageData(W, H);
+    for (let i = 0; i < W * H; i++) { id.data[i * 4 + 3] = 0; }
+    ctx.putImageData(id as never, 0, 0);
+    writeFileSync(resolve(dir, 'images', 'c.png'), await cv.encode('png'));
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'c', kind: 'image', imageFile: 'images/c.png' } } as Op,
+      { op: 'strokePath', id: 'c', tool: 'brush', points: [{ x: 10, y: 20 }, { x: 190, y: 20 }],
+        size: 20, hardness: 1, color: [0, 0, 0], opacity: 1, ...(dynamics ? { dynamics } : {}) } as Op,
+    ]);
+    return dir;
+  };
+  // baseline: no dynamics — a solid 20px band (hardness 1)
+  const base = await mk(undefined);
+  const baseRow = await pixel(base, 100, 20);
+  assert.equal(baseRow[3], 255, 'baseline stroke is fully opaque on the path');
+  // sizeJitter with minSize 0: near-full dabs still cover the path, but the
+  // EDGE band (y 28..32, past the shrunk dabs' reach) thins and raggeds
+  const jit = await mk({ sizeJitter: 1, minSize: 0, seed: 5 });
+  const edgeBase = await probeProject(base, { regions: [{ x: 20, y: 28, w: 160, h: 5 }] });
+  const edgeJit = await probeProject(jit, { regions: [{ x: 20, y: 28, w: 160, h: 5 }] });
+  assert.ok(edgeJit.regions[0].coverage < edgeBase.regions[0].coverage - 0.05,
+    `sizeJitter raggeds the edge band (coverage ${edgeJit.regions[0].coverage.toFixed(3)} vs ${edgeBase.regions[0].coverage.toFixed(3)})`);
+  // determinism: the same seed replays identically
+  const jit2 = await mk({ sizeJitter: 1, minSize: 0, seed: 5 });
+  const rowA = await probeProject(jit, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  const rowB = await probeProject(jit2, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(JSON.stringify(rowA.regions[0]) === JSON.stringify(rowB.regions[0]), 'same seed replays identically');
+  // a different seed diverges
+  const jit3 = await mk({ sizeJitter: 1, minSize: 0, seed: 6 });
+  const rowC = await probeProject(jit3, { regions: [{ x: 0, y: 0, w: W, h: H }] });
+  assert.ok(JSON.stringify(rowA.regions[0]) !== JSON.stringify(rowC.regions[0]), 'different seed diverges');
+  // opacityJitter damps coverage along the stroke
+  const opj = await mk({ opacityJitter: 1, seed: 3 });
+  // the damping thins the accumulated density — the coverage threshold is
+  // too blunt (the core saturates), so read the deep float plane's weighted
+  // mean alpha, which the halved tail density moves directly
+  // the falloff band's float alphas: probe points along y=28 (the soft
+  // tail — the saturated core doesn't move)
+  const pts = [40, 70, 100, 130, 160].map((x) => ({ x, y: 28 }));
+  const opjDeep = await probeProject(opj, { deep: true, points: pts });
+  const baseDeep = await probeProject(base, { deep: true, points: pts });
+  const meanA = (r: typeof opjDeep): number => r.points.reduce((acc, p) => acc + p.a, 0) / r.points.length;
+  assert.ok(meanA(opjDeep) < meanA(baseDeep) - 0.02,
+    `opacityJitter damps the falloff band (${meanA(opjDeep).toFixed(3)} vs ${meanA(baseDeep).toFixed(3)})`);
+});
+
 await test('applyImage + calculations: channel planes blend into masks', async () => {
   const W = 20, H = 1;
   const mkPng = async (name: string, fn: (x: number) => [number, number, number, number]): Promise<void> => {

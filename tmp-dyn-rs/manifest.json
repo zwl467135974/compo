@@ -1,0 +1,15 @@
+{
+  "format": "compo-project",
+  "version": 2,
+  "canvas": {
+    "width": 60,
+    "height": 60
+  },
+  "layers": [
+    {
+      "id": "c",
+      "kind": "image",
+      "imageFile": "images/c.png"
+    }
+  ]
+}

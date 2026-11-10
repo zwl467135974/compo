@@ -20,10 +20,28 @@ export interface TipParams {
   hardness: number;
 }
 
+/** Deterministic brush dynamics — per-dab variation driven by a seeded
+ *  integer hash (the wave hash), so a stroke replays identically on both
+ *  engines and in the editor. PS's Size/Opacity Jitter + Minimum Diameter,
+ *  compo-native in the replay sense: the "pressure" is the seed, not a pen. */
+export interface StrokeDynamics {
+  /** per-dab diameter variation, 0..1 of the base size (default 0) */
+  sizeJitter?: number;
+  /** the smallest dab as a share of the base size, 0..1 (default 0) */
+  minSize?: number;
+  /** per-dab density multiplier floor as a share, 0..1 (default 0):
+   *  dab pressure × (1 − jitter × rand) */
+  opacityJitter?: number;
+  /** the jitter seed (default 0) */
+  seed?: number;
+}
+
 export interface StrokeParams {
   opacity: number; // 0..1 cap for the whole stroke
   eraser: boolean;
   color: [number, number, number];
+  /** deterministic per-dab dynamics (absent = the legacy fixed-tip stroke) */
+  dynamics?: StrokeDynamics;
   /** 0..255 selection mask in the SAME frame as the stroke coordinates, or
    *  null. selectionWidth is the mask's row width — required for non-square
    *  masks (sqrt(length) guesses wrong the moment width ≠ height). */
@@ -88,6 +106,14 @@ export function buildTipKernel(tip: TipParams): { kernel: Float32Array; size: nu
   return { kernel, size, spacing };
 }
 
+function dynHash(dab: number, seed: number, k: number): number {
+  let h = (Math.imul(dab + 1, 0x8da6b343) ^ Math.imul(k, 0xd8163841) ^ Math.imul(seed, 0x9e3779b9)) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  h = Math.imul(h, 0x2c1b3c6d) >>> 0;
+  h = (h ^ (h >>> 12)) >>> 0;
+  return (h & 0xffff) / 65536;
+}
+
 export class Stroke {
   /** optical density per tile (Float32, tile-local) */
   private readonly density = new Map<string, Float32Array>();
@@ -102,6 +128,13 @@ export class Stroke {
   private readonly kernel: Float32Array;
   private readonly kernelSize: number;
   private readonly spacing: number;
+  /** the dynamics (absent = the legacy fixed-tip stroke) */
+  private readonly dyn: StrokeDynamics | null;
+  private readonly hard: number;
+  /** per-dab counter (determinism: the hash keys on it) */
+  private dab = 0;
+  /** per-diameter tip kernel cache (size jitter quantizes to 0.5 px) */
+  private readonly kernelCache = new Map<number, { kernel: Float32Array; size: number }>();
   private readonly maxTx: number;
   private readonly maxTy: number;
   private lastX: number | null = null;
@@ -121,6 +154,32 @@ export class Stroke {
     this.kernel = tipKernel.kernel;
     this.kernelSize = tipKernel.size;
     this.spacing = tipKernel.spacing;
+    this.hard = Math.min(1, Math.max(0, tip.hardness));
+    const d0 = params.dynamics;
+    this.dyn = d0 && ((d0.sizeJitter ?? 0) > 0 || (d0.opacityJitter ?? 0) > 0) ? d0 : null;
+  }
+
+  /** The tip for one dab: the base kernel, or the jittered diameter's
+   *  cached kernel (quantized to 0.5 px so the cache stays small). */
+  private tipFor(): { kernel: Float32Array; size: number } {
+    const j = this.dyn?.sizeJitter ?? 0;
+    if (!this.dyn || j <= 0) return { kernel: this.kernel, size: this.kernelSize };
+    const min = Math.min(1, Math.max(0, this.dyn.minSize ?? 0));
+    const diam = Math.max(1, this.kernelSize * (min + (1 - min) * dynHash(this.dab, this.dyn.seed ?? 0, 1)));
+    const q = Math.round(diam * 2) / 2;
+    let k = this.kernelCache.get(q);
+    if (!k) {
+      const built = buildTipKernel({ diameter: q, hardness: this.hard });
+      k = { kernel: built.kernel, size: built.size };
+      this.kernelCache.set(q, k);
+    }
+    return k;
+  }
+
+  /** the per-dab pressure multiplier from the opacity jitter */
+  private pressureFor(): number {
+    const j = this.dyn?.opacityJitter ?? 0;
+    return 1 - j * dynHash(this.dab, this.dyn?.seed ?? 0, 2);
   }
 
   private densityTile(tx: number, ty: number): Float32Array {
@@ -134,7 +193,11 @@ export class Stroke {
   }
 
   private addStamp(cx: number, cy: number, pressure = 1): void {
-    const k = this.kernelSize;
+    const tip = this.tipFor();
+    const kernel = tip.kernel;
+    const k = tip.size;
+    const eff = pressure * this.pressureFor();
+    this.dab++;
     const x0 = Math.floor(cx - k / 2);
     const y0 = Math.floor(cy - k / 2);
     for (const [tx, ty] of tileCoordsFor(x0, y0, x0 + k, y0 + k)) {
@@ -152,7 +215,7 @@ export class Stroke {
         const kRow = (y - oy) * k;
         const tRow = y * TILE;
         for (let x = startX; x < endX; x++) {
-          arr[tRow + x] += this.kernel[kRow + (x - ox)] * pressure;
+          arr[tRow + x] += kernel[kRow + (x - ox)] * eff;
         }
       }
       const b = this.bounds.get(key);

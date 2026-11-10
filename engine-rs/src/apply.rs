@@ -436,6 +436,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let hardness = op.get("hardness").and_then(|v| v.as_f64()).unwrap_or(0.65).clamp(0.0, 1.0);
             let opacity = op.get("opacity").and_then(|v| v.as_f64()).unwrap_or(1.0);
             let tip = crate::stroke::Tip { diameter: local_size, hardness };
+            let dynamics = op.get("dynamics").and_then(|v| v.as_object()).map(|dv| crate::stroke::Dyn {
+                size_jitter: dv.get("sizeJitter").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 1.0),
+                min_size: dv.get("minSize").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 1.0),
+                opacity_jitter: dv.get("opacityJitter").and_then(|v| v.as_f64()).unwrap_or(0.0).clamp(0.0, 1.0),
+                seed: dv.get("seed").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+            });
             let sel_ref = sel_local.as_deref();
             match tool.as_str() {
                 "brush" | "eraser" => {
@@ -447,8 +453,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                         let luma = (0.2126 * color[0] as f64 + 0.7152 * color[1] as f64 + 0.0722 * color[2] as f64).round() as u8;
                         color = [luma, luma, luma];
                     }
-                    let mut st = crate::stroke::Stroke::new(&mut img.px, nw, nh, tip, opacity,
-                        tool == "eraser", color, sel_ref);
+                    let mut st = crate::stroke::Stroke::with_dynamics(&mut img.px, nw, nh, tip, opacity,
+                        tool == "eraser", color, sel_ref, dynamics);
                     for p in &local { st.line_to(p.0, p.1); }
                     st.render();
                 }

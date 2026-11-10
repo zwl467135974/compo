@@ -530,7 +530,7 @@ parity gates → ROADMAP + this ledger (+zh).
 | 2 | D6 | **✅ luminosity mask (2026-11-09)** — `setMask { luminosity: { black?, white?, feather? } }`: the layer's own luma is the reveal strength (⌘⌥2), the range bounds the band, feather softens both edges, top-level invert flips softly; shared kernel `src/paint/luminosity.ts` (op + the editor's 亮度蒙版 layer-menu action); Rust arm in the setMask dispatch | photocraft channel_cmds ⌘⌥2 semantics |
 | 2 | D7 | **✅ Calculations/Apply-Image (2026-11-09, v1 agent-only)** — `applyImage { id, source: {layerId, channel?}, blendMode?, opacity?, invert? }` and `calculations { id, source1, source2, blendMode?, opacity?, invert1?, invert2? }`: channel planes (luminosity/red/green/blue/alpha) blend into the layer's MASK through the grayscale set (normal·multiply·screen·add·subtract·darker·lighter·difference·overlay·hard-light·soft-light); shared kernel `src/paint/channels.ts`, Rust mirror in ops2.rs (channel_plane + gray_blend + the shared mask bake) — the ops-parity BATCH carries both ops | photocraft steps_calculations.rs |
 | 2 | A1 | **✅ spot-channel composite painting — LANDED (2026-11-09)** — `spotChannels` gains `color?: [r,g,b]` (additive; PSD imports default black): the composite OVERPRINTS `color × density` (the spot PNG's gray) over the flattened result in compose() — TS straight-space and the Rust premultiplied mirror agree bit-for-bit (the psd-parity gate's spot-instrument renders 0-delta); renderInputFiles covers the spot files so the probe cache keys on them | photocraft #10276 overprint |
-| 3 | D8 | brush dynamics | Compositor BrushStroke.swift (pressure+smoothing spec) |
+| 3 | D8 | **✅ brush dynamics (2026-11-09, deterministic agent-first)** — `strokePath { dynamics: { sizeJitter?, minSize?, opacityJitter?, seed? } }`: per-dab variation keyed on the seeded integer hash (the wave hash — identical across engines), size jitter rides a per-diameter kernel cache (0.5 px quantized), opacity jitter scales the dab density; the shared Stroke engine (editor's brush adopts it when surfaced). The ops-parity BATCH carries a dynamics stroke (0-delta after aligning the dab-counter order — the engines disagreed on whether the counter increments before or after the tip lookup; the test instrumentation caught it) | Compositor BrushStroke.swift (pressure+smoothing spec) |
 | 3 | D2 | blend-if | photocraft engine blend_if |
 | 3 | D9 | puppet warp | photocraft algo/puppet.rs full solver (MIT) |
 | 3 | D3 | layer-style authoring | Compositor LayerEffects.swift + EffectsSheet.swift |
@@ -589,3 +589,11 @@ mirror-gap (the Rust setMask dispatch now carries colorRange AND
 luminosity, both pinned by the ops-parity BATCH). All gates green:
 typecheck 0 (src+editor), run-tests 159, kernel/deep(28/28)/ops/psd
 parity PASS, manual:check ok. Batch 3 next (D8 → D2 → D9 → D3).
+
+D8 note (2026-11-09): the dynamics are deliberately the compo-native
+replay sense of PS's brush dynamics — the "pressure" is the seed, so a
+jittered stroke replays bit-identically (agent-first; PS's tablet-pressure
+dynamics is an interactive aesthetic and stays with the friction-list
+round). The parity chase through the dab-counter order was the round's
+honest fight: one off-by-one increment order = max 214/255 divergence,
+caught by the BATCH and instrumented to the exact line.

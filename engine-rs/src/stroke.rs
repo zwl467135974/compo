@@ -49,6 +49,27 @@ pub fn build_kernel(tip: &Tip) -> Kernel {
     Kernel { size, k, spacing }
 }
 
+/// Deterministic brush dynamics (stroke.ts StrokeDynamics, verbatim): the
+/// per-dab variation keys on a seeded integer hash — a stroke replays
+/// identically on both engines.
+#[derive(Clone, Copy)]
+pub struct Dyn {
+    pub size_jitter: f64,
+    pub min_size: f64,
+    pub opacity_jitter: f64,
+    pub seed: u32,
+}
+
+fn dyn_hash(dab: usize, seed: u32, k: u32) -> f64 {
+    let mut h = (dab as u32).wrapping_add(1).wrapping_mul(0x8da6_b343)
+        ^ k.wrapping_mul(0xd816_3841)
+        ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    (h & 0xffff) as f64 / 65536.0
+}
+
 /// The density-integration brush: stamps accumulate optical density, the
 /// render turns density into coverage once, against the PRE-stroke pixels.
 pub struct Stroke<'a> {
@@ -62,37 +83,79 @@ pub struct Stroke<'a> {
     pub color: [u8; 3],
     pub sel: Option<&'a [u8]>,
     last: Option<(f64, f64)>,
+    dynamics: Option<Dyn>,
+    dab: usize,
+    kernel_cache: std::collections::HashMap<i64, Kernel>,
+    hard: f64,
 }
 
 impl<'a> Stroke<'a> {
     pub fn new(base: &'a mut Buf, w: usize, h: usize, params: Tip, opacity: f64, eraser: bool,
                color: [u8; 3], sel: Option<&'a [u8]>) -> Self {
-        Self { base, w, h, density: vec![0.0; w * h], kern: build_kernel(&params),
-               opacity: opacity.clamp(0.0, 1.0), eraser, color, sel, last: None }
+        Self::with_dynamics(base, w, h, params, opacity, eraser, color, sel, None)
     }
 
-    fn add_stamp(&mut self, cx: f64, cy: f64) {
-        let k = self.kern.size as i64;
+    pub fn with_dynamics(base: &'a mut Buf, w: usize, h: usize, params: Tip, opacity: f64, eraser: bool,
+                         color: [u8; 3], sel: Option<&'a [u8]>, dynamics: Option<Dyn>) -> Self {
+        Self { base, w, h, density: vec![0.0; w * h], kern: build_kernel(&params),
+               opacity: opacity.clamp(0.0, 1.0), eraser, color, sel, last: None,
+               dynamics, dab: 0, kernel_cache: std::collections::HashMap::new(),
+               hard: params.hardness.clamp(0.0, 1.0) }
+    }
+
+    /// the tip for one dab: the base kernel, or the jittered diameter's
+    /// cached kernel (quantized to 0.5 px, matching stroke.ts tipFor)
+    fn tip_for(&mut self) -> (Kernel, f64) {
+        let j = self.dynamics.as_ref().map(|d| d.size_jitter).unwrap_or(0.0);
+        if j <= 0.0 {
+            let kern = Kernel { size: self.kern.size, k: self.kern.k.clone(), spacing: self.kern.spacing };
+            return (kern, 1.0);
+        }
+        let d = self.dynamics.as_ref().unwrap();
+        let min = d.min_size.clamp(0.0, 1.0);
+        let diam = ((self.kern.size as f64) * (min + (1.0 - min) * dyn_hash(self.dab, d.seed, 1))).max(1.0);
+        let q = (diam * 2.0).round() / 2.0;
+        let key = (q * 2.0) as i64;
+        let kern = if let Some(k) = self.kernel_cache.get(&key) {
+            Kernel { size: k.size, k: k.k.clone(), spacing: k.spacing }
+        } else {
+            let hard = self.hard;
+            let built = build_kernel(&Tip { diameter: q, hardness: hard });
+            self.kernel_cache.insert(key, Kernel { size: built.size, k: built.k.clone(), spacing: built.spacing });
+            built
+        };
+        let eff = 1.0 - d.opacity_jitter * dyn_hash(self.dab, d.seed, 2);
+        (kern, eff)
+    }
+
+    fn add_stamp(&mut self, cx: f64, cy: f64, kern: &Kernel, eff: f64) {
+        self.dab += 1; // the NEXT tip_for reads the incremented dab (stroke.ts: tipFor(dab) → dab++)
+        let k = kern.size as i64;
         let x0 = (cx - k as f64 / 2.0).floor() as i64;
         let y0 = (cy - k as f64 / 2.0).floor() as i64;
         for yy in y0..y0 + k {
             for xx in x0..x0 + k {
                 if xx < 0 || yy < 0 || xx >= self.w as i64 || yy >= self.h as i64 { continue; }
-                let ki = ((yy - y0) as usize) * self.kern.size + (xx - x0) as usize;
-                self.density[(yy as usize) * self.w + xx as usize] += self.kern.k[ki];
+                let ki = ((yy - y0) as usize) * kern.size + (xx - x0) as usize;
+                self.density[(yy as usize) * self.w + xx as usize] += kern.k[ki] * eff as f32;
             }
         }
     }
 
     pub fn line_to(&mut self, x: f64, y: f64) {
         match self.last {
-            None => self.add_stamp(x, y),
+            None => {
+                let (kern, eff) = self.tip_for();
+                self.add_stamp(x, y, &kern, eff);
+            }
             Some((lx, ly)) => {
+                let spacing = self.kern.spacing;
                 let dist = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
-                let steps = (dist / self.kern.spacing).ceil().max(1.0) as i64;
+                let steps = (dist / spacing).ceil().max(1.0) as i64;
                 for i in 1..=steps {
                     let t = i as f64 / steps as f64;
-                    self.add_stamp(lx + (x - lx) * t, ly + (y - ly) * t);
+                    let (kern, eff) = self.tip_for();
+                    self.add_stamp(lx + (x - lx) * t, ly + (y - ly) * t, &kern, eff);
                 }
             }
         }
