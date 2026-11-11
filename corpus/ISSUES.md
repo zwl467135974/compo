@@ -29,4 +29,14 @@ closes it → `wontfix <reason>` by owner decision only.
 
 ## Entries 条目
 
-(none yet — seeded 2026-11-11 with the protocol)
+- #1 [material] 2026-11-11 · campaign-pages/T02 · chinaz coupon template
+  PSD is fake-layered — 393 real-named layer records all carry 0-area
+  rects, pixels only in the flattened composite (element extraction must
+  segment geometrically; the layer tree is still the honest vocabulary
+  source) · evidence: materials/tutorial/web/zpsd1179.psd,
+  T02-couponstrip/tools/segment-elements.mjs (the workaround) · open
+- #2 [material] 2026-11-11 · campaign-pages/T02 · the segmented element
+  set carries one decorative chain-blob (balloon/curtain/gift columns
+  join via crossing strings at gap≤3) — kept whole as elements/coupon-02.png,
+  the 6 ticket/marquee styles + gold-pouch column extract clean ·
+  evidence: materials/tutorial/web/elements/MANIFEST.json · open

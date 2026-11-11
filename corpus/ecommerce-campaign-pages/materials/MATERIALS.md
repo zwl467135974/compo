@@ -25,3 +25,29 @@ they are references, never deliverable assets):
 - tmall-store-floors.png: https://image-search-mcp-cn-beijing.oss-cn-beijing.aliyuncs.com/image-search-mcp/images-ppt/5179945e0644.png
 
 sha256: see `SHA256SUMS` (regenerated on every materials change).
+
+## tutorial/web/ — `tutorial-derived` (真实教程源，owner-set 2026-11-11：训练素材必须真实，不得自造)
+
+The T02 element source: a REAL chinaz e-commerce coupon template
+(电商优惠券模板PSD), downloaded without login, kept AS-IS for this private
+repo's cross-machine work (never redistribute externally).
+
+| file | shows | anchors | dims | source | fetched |
+|---|---|---|---|---|---|
+| coupon-psd-src.rar | the template's shipped archive (PSD + preview + site readme) | provenance kept verbatim | 1.9 MB | 站长素材 sc.chinaz.com #191025345362 | 2026-11-11 |
+| zpsd1179.psd | the template source: 393 real-named layers, 18 coupon elements (6 styles × 3 values) — FAKE-LAYERED (all layer rects 0-area; pixels only in the composite; filed to ISSUES as material) | the element vocabulary (dashed borders, 抢 badges, threshold copy) | 1035×1551 | same | 2026-11-11 |
+| coupon-composite.png | the PSD's flattened composite (the template's final result, full res) | T02's acceptance reference | 1035×1551 | derived from the PSD | 2026-11-11 |
+| coupon-result-preview.jpg | the site's preview jpg (the same result, 600×899) | secondary reference | 600×899 | same | 2026-11-11 |
+| elements/ (11 PNG + MANIFEST.json) | the segmented alpha elements: 6 ticket/marquee styles + the gold-pouch column + one decorative chain-blob (balloon/curtain/gift columns join via crossing strings — kept whole, recorded in the manifest) | T02 R1 compose rung | 150–260 px each | segmented from the composite (`T02-couponstrip/tools/segment-elements.mjs`) | 2026-11-11 |
+
+Source URLs:
+- detail page: https://m.sc.chinaz.com/psd/191025345362.html
+- archive: https://downsc.chinaz.net/Files/DownLoad/psd1/201910/zpsd1179.rar
+- preview: https://scpic.chinaz.net/Files/pic/psd1/201910/zpsd1179.jpg
+
+License note: chinaz ships it as a free-download template with no
+explicit license terms (the archive's 说明.htm is the site's redirect
+boilerplate only). Held under the same discipline as `web-reference`:
+private-repo use for corpus training, never redistributed.
+
+sha256: see `SHA256SUMS` (regenerated on every materials change).
