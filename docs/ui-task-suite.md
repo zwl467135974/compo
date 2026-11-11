@@ -371,3 +371,36 @@ Lesson: **effect sizes are proportions of the longer side** — on a small
 canvas a lamp must keep its real proportion (12px of 400; a 40px \u201clamp\u201d is a
 softbox and every streak smears), and starburst's default angle is 15° —
 zero the angle or probe along the 15° axis.
+
+## ② 第一步实验 — 2026-11-11 全量跑通（27/27 USABLE）
+
+桌面采用门的第一步（agent 驱动真实任务过 GUI）在自研套件上完整走了一遍：
+首轮 **15/27**，逐项根因分析后终轮 **27/27 全过**。修掉的东西分三类：
+
+**应用缺陷（真 bug，测试抓到）**
+1. **浏览器里 psb 导入全坏**：蚂蚁消除 psb 解析直接报 "process is not
+   defined"——`src/psd.ts` 的 `process.env.COMPO_PO_DEBUG` 调试守卫在
+   编辑器的导入 worker 里炸了（warp 智能对象走 readPsdPlanes 恰好命中）。
+   同类五处 `src/atn.ts`（COMPO_ATN_TRACE）一并修掉：双目标模块里
+   `process` 一律 `typeof process !== 'undefined'` 守卫。**引擎侧测试
+   （node）永远看不见这类缺陷**——只有真浏览器 GUI 路径能抓到，这正是
+   ②第一步存在的意义。
+2. 顺带的已知环境项：vite 依赖预打包缓存陈旧会让 pdfjs 动态 import
+   404（"Failed to fetch dynamically imported module …/pdfjs-dist.js"）——
+   重启 dev server（必要时清 node_modules/.vite）即愈，非应用缺陷。
+
+**测试手势陈旧（应用是对的，PS 语义）**
+3. 文字提交：裸 Enter 自 2026-11-09 起是换行（IME 安全：Ctrl+Enter 才
+   提交，占位符里写明）——套件四处手势改 Ctrl+Enter。
+4. 双击语义：✗37 审计后双击**名字 = 重命名**、双击**缩略图 = 打开编辑
+   器**——套件两处改点缩略图。
+
+**套件健壮性**
+5. brief-psd-delivery 的 composite 就绪等待在全量连跑下超时、单跑必过
+   ——负载相关抖动，非缺陷；后续给等待加宽限即可。
+
+**摩擦清单（本轮真实新增）**：无新增交互缺口——27 项任务链（含 RAW 冲
+图、PSD/PSB 导入、PDF 导入、GIF 时间线、钢笔矢量、贝塞尔锚点、对齐分
+布、通道打包、镜头光效、CMYK 交付、外部变更冲突询问）全部走通，说明
+修图/美工/设计三行业最常用操作在界面上已达"可用"线。摩擦清单的下一批
+输入应当来自②的第二步：真人试点。

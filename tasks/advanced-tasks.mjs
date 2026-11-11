@@ -314,7 +314,7 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
           if (!ta) throw new Error('文字编辑器没有打开');
           ta.focus(); ta.value = '无中生有';
           ta.dispatchEvent(new Event('input', { bubbles: true }));
-          ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+          ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
         })()`);
         await sleep(900);
         const st1 = await ui.state();
@@ -435,7 +435,7 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         await ev(`(() => {
           const row = [...document.querySelectorAll('#layer-list .layer-row')].find(r => r.textContent.includes('钢笔形状'));
           if (!row) throw new Error('找不到钢笔形状层行');
-          row.querySelector('.layer-name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+          row.querySelector('.layer-thumb').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
         })()`);
         await sleep(300);
         await ev(`(() => {
@@ -522,7 +522,7 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         await sleep(300);
         await ev(`(() => {
           const t = document.querySelector('.text-editor .text-input');
-          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
         })()`);
         let spec = null;
         for (let i = 0; i < 14 && !spec; i++) {
@@ -593,7 +593,7 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         await ev(`(() => {
           const row = [...document.querySelectorAll('#layer-list .layer-row')].find(r => r.textContent.includes('文字 —'));
           if (!row) throw new Error('找不到文字层行');
-          row.querySelector('.layer-name').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+          row.querySelector('.layer-thumb').dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
         })()`);
         let reopened = false;
         for (let i = 0; i < 10 && !reopened; i++) {
@@ -702,7 +702,7 @@ export function makeAdvancedTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         };
         const commit = () => ev(`(() => {
           const t = document.querySelector('.text-editor .text-input');
-          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+          t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
         })()`);
         // —— 直排：20 字 → 520px 高内 13 字/列 → 2 列，列右→左 ——
         await ui.tool('type');

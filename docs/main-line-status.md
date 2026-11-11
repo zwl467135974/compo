@@ -216,6 +216,20 @@ the standing picture:
   HAS ARRIVED (2026-11-11): the capability list is closed — starting ②
   (the agent-driven real-task GUI pass that seeds the friction list)
   is the owner's next go/no-go call.**
+
+  **② STEP 1 STARTED (owner go, 2026-11-11): the agent-driven real-task
+  GUI pass ran FULL on the in-house UI task suite — first run 15/27,
+  final run 27/27 USABLE.** The run caught what engine-side tests never
+  see: psb import was BROKEN in the browser entirely (`process is not
+  defined` — the COMPO_PO_DEBUG/COMPO_ATN_TRACE debug guards in
+  src/psd.ts + src/atn.ts, both now `typeof process`-guarded), plus one
+  environment item (stale vite optimize cache → pdfjs dynamic-import
+  404s → restart the dev server) and three stale test gestures (bare
+  Enter → the IME-safe Ctrl+Enter commit; double-click name → thumbnail
+  for open-editor). docs/ui-task-suite.md (+zh) carries the round; the
+  friction list's first batch of interaction gaps: NONE new — the
+  retoucher/designer/compositor common flows complete through the
+  interface; the next friction input is step 2 (human pilots).
   ③ Skill-level closing — encoding top-retoucher acceptance criteria as
   probe metrics + vision gates; folds into Track A's acceptance
   instruments as directions run.

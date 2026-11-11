@@ -529,7 +529,7 @@ const tasks = [
         if (!ta) throw new Error('文字编辑器没有打开');
         ta.focus(); ta.value = 'COMPO 活动标题';
         ta.dispatchEvent(new Event('input', { bubbles: true }));
-        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+        ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
       })()`);
       await sleep(1000);
       const st1 = await ui.state();

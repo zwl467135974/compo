@@ -18,6 +18,9 @@
  * legacy names is future work (the Actions-panel display only).
  */
 
+// dual-target: this module is bundled into the browser too — no `process`
+const ATN_TRACE = typeof process !== 'undefined' && !!process.env.COMPO_ATN_TRACE;
+
 export interface AtnFile {
   name: string;
   expanded: boolean;
@@ -109,7 +112,7 @@ class Reader {
   four(): string {
     const at = this.p;
     const v = String.fromCharCode(...this.bytes(4));
-    if (process.env.COMPO_ATN_TRACE) console.log(`trace: four ${JSON.stringify(v)} at ${at}`);
+    if (ATN_TRACE) console.log(`trace: four ${JSON.stringify(v)} at ${at}`);
     return v;
   }
   get remaining(): number {
@@ -129,7 +132,7 @@ function unicode(r: Reader): string {
 function id(r: Reader): string {
   const at = r.p;
   const n = r.u32();
-  if (process.env.COMPO_ATN_TRACE) console.log(`trace: id ${JSON.stringify(String.fromCharCode(...r.b.slice(r.p - n === r.p - 0 ? r.p - 4 : r.p - n, r.p)))} at ${at}`);
+  if (ATN_TRACE) console.log(`trace: id ${JSON.stringify(String.fromCharCode(...r.b.slice(r.p - n === r.p - 0 ? r.p - 4 : r.p - n, r.p)))} at ${at}`);
   if (n === 0) return r.four();
   return String.fromCharCode(...r.bytes(n)).replace(/\x00+$/, '');
 }
@@ -194,7 +197,7 @@ function readReferenceModern(r: Reader): Record<string, unknown> {
 
 function readValueModern(r: Reader, depth: number, ty: string): DescriptorValue {
   if (depth > 32) throw new Error('atn: value nesting too deep');
-  if (process.env.COMPO_ATN_TRACE) console.log(`trace: OSType ${JSON.stringify(ty)} at ${r.p}`);
+  if (ATN_TRACE) console.log(`trace: OSType ${JSON.stringify(ty)} at ${r.p}`);
   switch (ty) {
     case 'obj ': {
       const n = r.u32();
@@ -364,11 +367,11 @@ function readItem(r: Reader, legacy: boolean): AtnItem {
   const enabled = r.u8() !== 0;
   const withDialog = r.u8() !== 0;
   r.u8(); // dialog options
-  if (process.env.COMPO_ATN_TRACE) console.log(`trace: item flags at ${r.p}`);
+  if (ATN_TRACE) console.log(`trace: item flags at ${r.p}`);
   let event: string;
   const kindAt = r.p;
   const kind = r.four();
-  if (process.env.COMPO_ATN_TRACE) console.log(`trace: item event kind ${JSON.stringify(kind)} at ${kindAt}`);
+  if (ATN_TRACE) console.log(`trace: item event kind ${JSON.stringify(kind)} at ${kindAt}`);
   if (kind === 'TEXT') {
     const n = r.u32();
     event = String.fromCharCode(...r.bytes(n));

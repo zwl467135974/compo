@@ -322,6 +322,8 @@ for (const mode of [4, 7, 9] as const) {
  */
 /** the smart-object originals worth staging verbatim (loader IMAGE_EXTS
  *  raster formats) — the dataUrl carries the file's own mime */
+// dual-target: the editor's import worker bundles this module — no `process` in browsers
+const PO_DEBUG = typeof process !== 'undefined' && !!process.env.COMPO_PO_DEBUG;
 const SMART_ORIGINAL_MIME: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
 };
@@ -905,7 +907,7 @@ export async function convertPsd(
   // saved as one small asset per using layer
   const attachPatternOverlay = (child: PsdLayer, layer: Layer, id: string): void => {
     const dbgArr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
-    if (process.env.COMPO_PO_DEBUG && child.name && String(child.name).includes('矩形')) {
+    if (PO_DEBUG && child.name && String(child.name).includes('矩形')) {
       console.log('PO-DBG', child.name, '| arr?', Array.isArray(dbgArr), '| present', JSON.stringify(dbgArr).slice(0, 120));
     }
     const arr = (child as { effects?: { patternOverlay?: unknown } }).effects?.patternOverlay;
@@ -1109,7 +1111,7 @@ export async function convertPsd(
       // project asset, flipped like the effect import — PS stores patterns
       // bottom-up). Falls back to rasterized pixels when the mapping can't
       // build (no stops / pattern missing from the file).
-      if (process.env.COMPO_PO_DEBUG && child.name && String(child.name).includes('矩形')) {
+      if (PO_DEBUG && child.name && String(child.name).includes('矩形')) {
         console.log('VF-DBG', child.name, '| vf', JSON.stringify(vf).slice(0, 160), '| canvas?', !!child.canvas, '| vecMask?', !!(child as { vectorMask?: unknown }).vectorMask);
       }
       if (vf && vf.type !== 'color' && assetOf && shapeRasterOf) {
