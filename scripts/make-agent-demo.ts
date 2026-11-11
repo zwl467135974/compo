@@ -188,10 +188,10 @@ writeFileSync(titlePng, titleCv.toBuffer('image/png'));
 type Batch = Parameters<typeof applyOps>[1];
 interface Stage { cmd: string; note: string; ops?: Batch; probe?: boolean; delayMs: number }
 const stages: Stage[] = [
-  { cmd: 'compo new shot.compo --width 640 --height 360', note: 'scaffold', delayMs: 800 },
+  { cmd: 'compo new shot.compo --width 640 --height 360', note: '新建工程——文档就是一个文件夹', delayMs: 800 },
   {
     cmd: 'compo apply shot.compo 01-import.json',
-    note: 'agent stages the RAW photo (desaturated, veiled, vignetted)',
+    note: '导入 RAW 原片（低饱和 + 灰雾 + 镜头暗角）',
     ops: [{
       op: 'addLayer',
       layer: { id: 'photo', name: 'raw', kind: 'image', transform: { x: 0, y: 0, width: W, height: H } },
@@ -201,7 +201,7 @@ const stages: Stage[] = [
   },
   {
     cmd: 'compo apply shot.compo 02-lens.json',
-    note: `applyLensProfile — ${LENS} @ 18mm (vignette)`,
+    note: `镜头配置库校正——${LENS} @18mm（去暗角）`,
     ops: [{
       op: 'applyLensProfile', id: 'photo', model: LENS, focal: 18,
       parts: { distortion: false, tca: false, vignette: true },
@@ -213,7 +213,7 @@ const stages: Stage[] = [
   // never bleeds onto the peaks)
   ...[30, 68, 104, 138].map((y, i): Stage => ({
     cmd: 'compo apply shot.compo 03-color.json',
-    note: 'strokePath color-replace — the dull sky, brushed blue',
+    note: '颜色替换画笔——灰蒙蒙的天空刷成蓝色',
     ops: [{
       op: 'strokePath', id: 'photo', tool: 'color-replace', mode: 'color',
       size: 84, tolerance: 0.16, sampling: 'continuous',
@@ -225,7 +225,7 @@ const stages: Stage[] = [
   // the curves adjustment ramps in — opacity = strength, live
   ...[[0.15, 240], [0.3, 240], [0.45, 520]] .map(([opacity, delayMs]): Stage => ({
     cmd: 'compo apply shot.compo 03-warm.json',
-    note: 'curves adjustment layer — warm it up (opacity = strength)',
+    note: '曲线调整层——整体暖化（图层不透明度 = 强度）',
     ops: (Number(opacity) === 0.15
       ? [{
           op: 'addLayer',
@@ -247,7 +247,7 @@ const stages: Stage[] = [
   // the warped title fades up
   ...[[0.3, 230], [0.65, 230], [1, 560]].map(([opacity, delayMs]): Stage => ({
     cmd: 'compo apply shot.compo 04-title.json',
-    note: 'warped title (the v9 envelope math) rides on top',
+    note: '变形标题（v9 包络数学）叠加成图',
     ops: (Number(opacity) === 0.3
       ? [{
           op: 'addLayer',
@@ -261,7 +261,7 @@ const stages: Stage[] = [
       : [{ op: 'updateLayer', id: 'title', patch: { opacity } }]) as Batch,
     delayMs: Number(delayMs),
   })),
-  { cmd: 'compo probe shot.compo --at 320,70', note: 'verify — exact pixels, no vision model', probe: true, delayMs: 2300 },
+  { cmd: 'compo probe shot.compo --at 320,70', note: '验证——精确像素，无需视觉模型', probe: true, delayMs: 2300 },
 ];
 
 // ---- 4. render each stage + composite the terminal strip at SS× then
@@ -298,11 +298,12 @@ const composeFrame = (idx: number, img: NapiImage, cmd: string, note: string, ty
     c.fillRect(42 + wShown + 2, 22, 8, 15);
   }
   if (typing === 0) {
-    c.fillStyle = '#8b949e';
-    c.font = termFont(14);
+    c.fillStyle = '#9db89d';
+    c.font = '14px "Microsoft YaHei", system-ui, sans-serif';
     c.fillText(note, 22, 66);
     if (probeOut) {
       c.fillStyle = '#d2a8ff';
+      c.font = termFont(14);
       c.fillText(`→ ${probeOut}`, 22, 88);
     }
   }
@@ -321,6 +322,30 @@ const composeFrame = (idx: number, img: NapiImage, cmd: string, note: string, ty
   if (process.env.DEMO_FRAMES) writeFileSync(join(process.env.DEMO_FRAMES, `f${String(idx).padStart(2, '0')}.png`), frame.toBuffer('image/png'));
   return frame;
 };
+
+// 开场标题卡：先讲清楚这段 GIF 是什么（中文）
+{
+  const big = createCanvas(FRAME_W * SS, FRAME_H * SS);
+  const c = big.getContext('2d');
+  c.scale(SS, SS);
+  c.fillStyle = '#101216';
+  c.fillRect(0, 0, FRAME_W, FRAME_H);
+  c.fillStyle = '#f0f0f0';
+  c.font = '700 34px "Microsoft YaHei", system-ui, sans-serif';
+  c.fillText('compo · 修图代理实战', 42, 70);
+  c.fillStyle = '#9db89d';
+  c.font = '17px "Microsoft YaHei", system-ui, sans-serif';
+  c.fillText('RAW 原片 → 成品：每一步都是真实的 ops 命令与渲染', 42, 112);
+  c.fillStyle = '#6a737d';
+  c.font = '15px "Microsoft YaHei", system-ui, sans-serif';
+  c.fillText('镜头校正 · 颜色替换 · 曲线 · 变形标题 · 像素验证', 42, 146);
+  c.fillStyle = '#3fb950';
+  c.font = '15px Consolas, monospace';
+  c.fillText('npx tsx src/cli.ts apply shot.compo 0N-xxx.json', 42, 196);
+  const frame = createCanvas(FRAME_W, FRAME_H);
+  frame.getContext('2d').drawImage(big, 0, 0, FRAME_W, FRAME_H);
+  frames.push({ rgba: new Uint8ClampedArray(frame.getContext('2d')!.getImageData(0, 0, FRAME_W, FRAME_H).data), delayMs: 2000 });
+}
 
 let lastCmd = '';
 let frameIdx = 0;
