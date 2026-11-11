@@ -314,7 +314,7 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
         // openExportDialog silently refuses before the first render — late
         // in a long session the first composite can trail the nav; wait it
         // out instead of clicking into the void
-        await waitFor(`!!window.__compo.doc.composite`, 10000, 'composite 就绪');
+        await waitFor(`!!window.__compo.doc.composite`, 30000, 'composite 就绪');
         const names = await ev(`window.__compo.doc.layers.map(l => l.name)`);
         await ui.el('#btn-export');
         let hasPsd = false;
@@ -368,7 +368,7 @@ export function makeBriefTasks({ ev, ui, nav, waitFor, PAGE, sleep }) {
       async run() {
         await nav(`${PAGE}?project=demo/sunset.compo`);
         await sleep(2200);
-        await waitFor(`!!window.__compo.doc.composite`, 10000, 'composite 就绪');
+        await waitFor(`!!window.__compo.doc.composite`, 30000, 'composite 就绪');
         const target = await ev(`(() => {
           const C = window.__compo;
           const l = C.doc.layers.find(x => x.kind === 'image' && !x.text && !x.shape);

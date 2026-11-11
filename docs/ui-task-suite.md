@@ -1,406 +1,507 @@
-# UI 任务套件 — 行业工作场景验收（2026-10-26，第 43 轮）
+# UI Task Suite — Industry work-scenario acceptance (2026-10-26, round 43)
 
-`npm run tasks:ui`（即 `node scripts/ui-tasks.mjs`）。需要 `npm run
-editor:dev`（:1421）在跑。素材默认取自本地测试目录（可用
-`MATERIALS_DIR` 覆盖），按需暂存进 `tmp/ui-materials/`（dev 服务器
-jailed 在仓库根，`?devfile=` 只能吃仓库内文件）。截图与台账落在
-`scratch/ui-tasks/`。
+`npm run tasks:ui` (i.e. `node scripts/ui-tasks.mjs`). Requires `npm run
+editor:dev` on :1421. Materials default to a local test directory
+(override with `MATERIALS_DIR`) and stage into `tmp/ui-materials/` as
+needed (the dev server is jailed to the repo root; `?devfile=` can only
+reach files inside it). Screenshots and the ledger land in
+`scratch/ui-tasks/`.
 
-## 设计原则（为什么这样出题）
+## Design principles (why the tasks are shaped this way)
 
-1. **真界面，真手势**：每个动作都走真实 UI 通道——合成 PointerEvent/
-   KeyboardEvent 打到与鼠标同一套处理器，菜单/对话框/滑杆全部真实点击。
-   不从旁门调内部函数完成"任务步骤"（`__compo` dev 钩子只用于断言与
-   等待，不用于代替操作）。
-2. **真实素材，含瑕疵**：用摄影师/设计师真实交付物——相机 RAW（NEF）、
-   多层 PSD、PSB（含锚点组结构），不是玩具图。
-3. **客观判据**：每步的通过条件是可测的——画布像素差分、区域红色度
-   （注入瑕疵→修复→量化的消除曲线）、manifest 结构断言、保存→重开
-   逐位一致。不靠"看起来对"。
-4. **行业任务链**，不是功能清单：每个任务是一个交付故事，串起 5-8 个
-   功能点，任何一环断都过不了。
+1. **Real interface, real gestures**: every action goes through the real
+   UI channels — synthetic PointerEvent/KeyboardEvents hit the same
+   handlers a mouse does; menus/dialogs/sliders are really clicked. No
+   side-door internal calls to complete "task steps" (the `__compo` dev
+   hook is used for assertions and waiting only, never to perform steps).
+2. **Real materials, with flaws**: photographers'/designers' real
+   deliverables — camera RAW (NEF), layered PSDs, PSBs (with anchored
+   group structure), not toy images.
+3. **Objective criteria**: every step's pass condition is measurable —
+   canvas pixel deltas, regional redness (inject flaw → heal → quantified
+   removal curve), manifest structure asserts, save → reopen bit-equality.
+   Nothing rests on "looks right".
+4. **Industry task chains**, not feature lists: each task is a delivery
+   story chaining 5–8 feature points; any broken link fails it.
 
-## 任务清单（7 项，3 行业）
+## Task list (7 tasks, 3 industries)
 
-| 任务 | 行业 | 素材 | 任务链 |
+| Task | Industry | Material | Chain |
 |---|---|---|---|
-| retouch-raw-grade | 修图 | RAW_NIKON_D90.NEF | RAW 冲图 → 曝光调整层 → 保存 → 裁剪构图 → 保存 |
-| retouch-icon-heal | 修图 | 游戏内-卡牌数字.psb | 注入瑕疵 → 斑点修复消除 → 撤销还原 |
-| retouch-mask-paint | 修图 | 游戏内-弹窗.psd | 蒙版模式绘画隐藏局部 → 蒙版反相翻转 |
-| art-poster-text | 美工 | 我超勇猛-物料五图横版.psb | 1920×1080 物料加标题字 → 自由变换排版 |
-| art-recolor | 美工 | 极乐楼.psd | 全局色相 +140° 换色调 |
-| design-psd-continue | 设计 | 游戏内-弹窗.psd | 接手他人工程：眼睛/翻转/移动 → 保存 → 重开逐位一致 |
-| design-layer-ops | 设计 | 游戏内-卡牌数字.psb | 38 层工程：拖拽重排/成组解组/删除 |
+| retouch-raw-grade | retouch | RAW_NIKON_D90.NEF | RAW develop → exposure adjustment layer → save → crop composition → save |
+| retouch-icon-heal | retouch | 游戏内-卡牌数字.psb | inject flaw → spot-heal it away → undo restores |
+| retouch-mask-paint | retouch | 游戏内-弹窗.psd | mask-mode painting hides regions → invert the mask |
+| art-poster-text | art | 我超勇猛-物料五图横版.psb | title text on a 1920×1080 deliverable → free-transform layout |
+| art-recolor | art | 极乐楼.psd | global hue +140° recolor |
+| design-psd-continue | design | 游戏内-弹窗.psd | take over someone's project: eyes/flip/move → save → reopen bit-equal |
+| design-layer-ops | design | 游戏内-卡牌数字.psb | 38-layer project: drag-reorder / group-ungroup / delete |
 
-## 台账语义
+## Ledger semantics
 
-全部 PASS = "可用的成就"达成：修图师、美工、设计师最常用的那套操作
-能在界面上真实走完。任何 FAIL = 还不可用。台账（含每项耗时与失败原因）
-写入 `scratch/ui-tasks/ledger.json`。
+ALL PASS = the "usable" achievement: the operations retouch artists,
+graphic designers and compositors reach for most actually complete
+through the interface. Any FAIL = not usable yet. The ledger (per-task
+timing and failure reasons) writes to `scratch/ui-tasks/ledger.json`.
 
-## 套件首发即抓到的应用缺陷（当轮已修）
+## App defects the suite caught on its first run (fixed same round)
 
-1. **斑点修复不刷新**：`finishSpotHeal` 直接写栅格瓦片，从不进
-   dirtyTiles/失效合成 — 修完的像素要等下一次无关重绘才现身（预览圈
-   同时消失，看起来"修了个寂寞"）。已修：预置 dirtyTiles +
-   endStrokeVisual（不能走 strokeTilesUpdated——它会把 display 钉死成
-   strokeDisplay，遮住后续 undo 恢复）。
-2. **撤销/重做不重绘**：undo()/redo() 只更状态不 renderChrome — 用户按
-   Ctrl+Z 画面不动，直到碰一下鼠标。已修。
-3. **解组后 activeId 悬空**：解组删掉组 id 却不挪 active — 下一次删除/
-   合并静默无效。已修：解组时把 active 移交第一个幸存子层。
-4. **资产解码 ENOENT 永久拉黑**：导入 flush 期间读图层 PNG 会撞
-   ENOENT，旧逻辑一次失败即永久拉黑该层（锚点合成图中招 → 整个画布
-   空白）。已修：ENOENT 不计次（文件会落地），真解码失败 3 次封顶。
+1. **Spot heal didn't refresh**: `finishSpotHeal` wrote raster tiles
+   directly without ever entering dirtyTiles / invalidating the composite
+   — healed pixels only appeared after the next unrelated redraw (the
+   preview circle vanished at the same time; the heal looked like it did
+   nothing). Fixed: preset dirtyTiles + endStrokeVisual (not
+   strokeTilesUpdated — it pins display to strokeDisplay and hides later
+   undo restores).
+2. **Undo/redo didn't repaint**: undo()/redo() updated state without
+   renderChrome — Ctrl+Z moved nothing on screen until the next mouse
+   move. Fixed.
+3. **activeId dangled after ungroup**: ungrouping removed the group id
+   without moving active — the next delete/merge silently no-oped. Fixed:
+   ungroup hands active to the first surviving child.
+4. **Asset-decode ENOENT blacklisted forever**: reading a layer PNG during
+   the import flush hit ENOENT and the old logic blacklisted the layer on
+   the first failure (the anchored composite caught it → the whole canvas
+   went blank). Fixed: ENOENT doesn't count (the file will land); real
+   decode failures cap at 3.
 
-## 方法学备忘
+## Methodology notes
 
-- CDP 直连（spawn 本机 playwright chromium + WebSocket，零新依赖），
-  模式抄自 browser-probe.mjs；`?devfile=` 要靠真实点击 `#wc-import`
-  触发（boot 只认 `?project=`）。
-- 每次 Page.navigate 都会清掉注入的页面态 — helpers 必须在 nav() 里
-  重新注入。
-- 锚点导入（PSD/PSB）默认只见"PS 合成图"，真实分层在隐藏组里 — 任务
-  要么点亮组眼睛（锚点自动退场），要么直接在合成图上动手。
-- 懒资产缓存只解码渲染闭包：选中的层若在隐藏组里永远不会解码，绘制
-  类任务必须选"链上全可见"的层，或先 warmAssets + 等待该层解码。
-- spot-heal 是异步观感（release 后填充），断言前 sleep ≥1.5s。
+- CDP direct connection (spawn local playwright chromium + WebSocket, zero
+  new deps), pattern lifted from browser-probe.mjs; `?devfile=` needs a
+  real click on `#wc-import` (boot only honors `?project=`).
+- Every Page.navigate wipes injected page state — helpers must be
+  re-injected inside nav().
+- Anchored PSD/PSB imports show only the flattened composite by default;
+  the real layers live in a hidden group — tasks either light the group's
+  eye (the anchor auto-vacates) or work on the composite directly.
+- The lazy asset cache only decodes the render closure: a selected layer
+  inside a hidden group never decodes; painting tasks must pick a layer
+  whose chain is fully visible, or warmAssets + wait for the decode.
+- Spot-heal is async-feeling (fill happens after release); sleep ≥1.5s
+  before asserting.
 
-## 第 44 轮 — 高难场景三连（10 项全绿）
+## Round 44 — three hard scenarios (10 tasks all green)
 
-| 任务 | 行业 | 场景 |
+| Task | Industry | Scenario |
 |---|---|---|
-| design-precise-cutout | 设计 | 精准抠图：卡牌 PSB 上 ML 主体选择（覆盖 64%）→ 选区转图层蒙版 → 主体核心像素保住、主体外全透明 |
-| design-object-transplant | 设计 | 张冠李戴：把不相干的游戏图标导入不相干的日落照片工程（5→28 层）→ ML 抠图蒙版 → 自由变换移动+缩放移植（512→444px）|
-| art-from-nothing | 美工 | 无中生有：白纸起步 → 渐变天空 → 大笔刷低硬度画云 → 椭圆太阳（像素精确命中前景色）→ 标题字 → 保存 |
+| design-precise-cutout | design | precise cutout: ML subject select on the card PSB (64% coverage) → selection to layer mask → the subject's core pixels kept, everything outside transparent |
+| design-object-transplant | design | transplant: import an unrelated game icon into an unrelated sunset-photo project (5→28 layers) → ML matte mask → free-transform move+scale (512→444px) |
+| art-from-nothing | art | from nothing: blank page → gradient sky → big soft brush cloud → ellipse sun (pixel-exact foreground hit) → title text → save |
 
-套件硬化的同时抓到并修复的缺陷：
+Defects caught and fixed while hardening the suite:
 
-- **"选区 → 图层蒙版"只存在于命令面板**（Ctrl+P 才够得着）— 右键菜单和
-  图层菜单都没有，美工从任何常规入口都找不到。已补进图层菜单 + 右键
-  菜单（有选区 + 普通图像层时出现）。
-- 套件工程性：`?devfile=` 与 `?project=` 组合导航、fit 视图黑边导致的
-  "屏比≠文档比"采样陷阱（拖拽/采样一律走 toScreen/toDoc 锚定）、CDP
-  evaluate/send 30s 看门狗（渲染进程挂死不再拖死整套）、每任务后自动
-  git 还原 demo（失败任务的导入不再层层堆积）。
+- **"Selection → layer mask" existed only in the command palette**
+  (reachable only via Ctrl+P) — neither the context menu nor the layer
+  menu had it; an artist could not find it from any regular entry. Added
+  to the layer menu + the context menu (appears with a selection + a
+  plain image layer).
+- Suite engineering: `?devfile=` + `?project=` combined navigation, the
+  fit-view letterbox trap ("screen ratio ≠ document ratio" sampling —
+  drags/samples always anchor through toScreen/toDoc), a 30s watchdog on
+  CDP evaluate/send (a hung renderer no longer drags the whole suite
+  down), auto git-restore of the demo after each task (failed tasks'
+  imports no longer stack up).
 
+## Round 45 — full reachability sweep + real commission cards
 
-## 第 45 轮 — 全量可达性清查 + 真实委托任务卡
+### Reachability sweep (scripts/ui-coverage.mjs)
 
-### 可达性清扫（scripts/ui-coverage.mjs）
+Click all 43 menu items across the 7 menus on the real UI; criterion:
+dialog opens / composite changes / history advances / state changes —
+NONE of those marks the item suspicious. Result: **43 items, 0 NOTHING,
+0 errors**. The sweep caught and fixed: **alert() blocked the render
+main thread** (showError became a queued in-app error dialog — one error
+popup used to freeze the entire interface and all automation).
 
-把 7 个菜单的全部 43 个菜单项在真实 UI 上逐一点击，判据：对话框打开 /
-合成变化 / 历史推进 / 状态变化，四者皆无记 NOTHING（可疑）。结果：
-**43 项 0 NOTHING、0 错误**。清扫过程中抓到并修复：**alert() 阻塞渲染
-主线程**（showError 换成队列式应用内错误对话框——此前一个错误弹窗能冻
-结整个界面与全部自动化）。
+### Commission cards (the brief's authority moves to the industry, not the implementer)
 
-### 委托任务卡（出题权交给行业，不给实现者）
+Brief sources: sky replacement (Skyylum's full flow: mask, edge blend,
+light match), tourist removal (content-aware, texture continuation),
+transplant (PS tutorial sites: alignment, light matching), layered
+delivery spec (before/after + layered PSD + JPG). The bar = the client's
+/tutorial's acceptance language, all quantified:
 
-出题依据：换天（Skyylum 换天全流程：蒙版、边缘融合、光线匹配）、
-去路人（内容识别、纹理延续）、移花接木（PS教程网：对位、光照匹配）、
-分层交付规范（前后对比 + PSD 分层 + JPG）。成品标准 = 客户/教程验收
-口径，全部量化：
-
-| 任务 | 委托 | 验收判据 |
+| Task | Commission | Acceptance criteria |
 |---|---|---|
-| brief-sky-replace | 黄昏换夜空 | 天色变（采样 vs 夜空色）· 山体锚点不动 · 山脊无白边（最亮通道 ≤200）· 分层数增加 |
-| brief-print-delivery | 印刷交付 | 导出对话框含 CMYK · CMYK 软打样入口可用 |
+| brief-sky-replace | dusk → night sky | sky color changes (sampled vs night blue) · mountain anchors unmoved · no white fringe on the ridge (brightest channel ≤200) · layer count grows |
+| brief-print-delivery | print delivery | the export dialog carries CMYK · the CMYK soft-proof entry works |
 
-12/12 全绿。
+12/12 all green.
 
+## Round 46 — commissions grow to 5 (15/15) + clip-guard fix + PSD export
 
-## 第 46 轮 — 委托卡扩到 5 张（15/15）+ 剪贴守卫修复 + PSD 出口
+New commission cards:
 
-新委托卡：
-
-| 任务 | 委托 | 验收判据 |
+| Task | Commission | Acceptance criteria |
 |---|---|---|
-| brief-tourist-removal | 移除闯入画面的路人 | 注入红色路人（红色度 170）→ 内容识别移除（→-8，无残迹）→ 改稿撤销还原（→170）|
-| brief-light-match | 移植元素光照融入场景 | 剪贴式曝光调整后，移植元素与场景亮度比 1.03（标准 ±25%）|
-| brief-psd-delivery | 分层 PSD 交付 | 导出对话框有 PSD 出口 → 引擎回读像素层全对上 |
+| brief-tourist-removal | remove a passer-by | inject a red passer-by (redness 170) → content-aware removal (→ -8, no residue) → revision undo restores (→ 170) |
+| brief-light-match | transplant lighting match | clip-style exposure adjustment leaves the transplant vs scene luminance ratio at 1.03 (spec ±25%) |
+| brief-psd-delivery | layered PSD delivery | the export dialog has a PSD exit → the engine reads every pixel layer back |
 
-本轮抓到并修复：**剪贴蒙版按钮拒绝调整层**（引擎的 clip 覆盖路径早就
-支持，纯 UI 守卫 `kind !== 'image'` 误杀）— PS 的"调整层剪贴到下层"
-是标准局部调色工作流，现已放开（仅组排除）。
+Caught and fixed this round: **the clip-mask button refused adjustment
+layers** (the engine's clip override path supported it long ago — a pure
+UI guard `kind !== 'image'` mis-killed it) — PS's "adjustment clipped to
+the layer below" is the standard local-grading workflow; now allowed
+(groups still excluded).
 
-记录在案的能力缺口（对照 PS 的真实差距，未修）：**PSD 导出把调整层烘
-焙进合成图**，不写调整层记录 — 分层交付时客户在 PS 里看不到可编辑的
-曲线/色相层。
+Capability gap recorded (real gap vs PS, unfixed): **PSD export baked
+adjustment layers into the composite** and wrote no adjustment records —
+on layered delivery the client saw no editable curves/hue layers in PS.
 
-工具栏 26 工具 + 面板 19 种调整的逐点清扫并入 ui-coverage.mjs：待办。
+## Round 47 — gap #46 fixed: PSD export writes LIVE adjustment layers + the sweep gate grows to 82
 
+- **#46 fixed**: PSD export now writes **live adjustment-layer records**
+  for the types PSD itself supports (exposure/levels/curves/hue-sat/
+  vibrance/brightness-contrast/invert/threshold/posterize/channel-mixer/
+  photo-filter/selective-color), including clipping (clipTo → clipped
+  flag); engine-specific effects (blur/grain/bloom…) still bake and are
+  reported as baked. The written records read back through ag-psd with
+  parameter-exact values (gamma via ×100 fixed point, two-decimal
+  precision). Unit tests 102 (the adjustment-export round trip added).
+- **The sweep gate grows to 82**: 43 menus + 21 tools + 19 adjustments
+  all clicked point-by-point (tool = state-switch assert, adjustment =
+  dialog-open + history-advance asserts), 0 NOTHING.
+- brief-psd-delivery's asserts tightened: every layer (adjustments
+  included) must read back.
 
-## 第 47 轮 — 缺口 #46 修复：PSD 导出写活调整层 + 清扫门扩到 82 项
+## Round 47 addendum — the history panel + text scale-faithful reflow
 
-- **#46 已修**：PSD 导出现在为 PSD 本身支持的类型写**活的调整层记录**
-  （exposure/levels/curves/hue-sat/vibrance/brightness-contrast/invert/
-  threshold/posterize/channel-mixer/photo-filter/selective-color），
-  含剪贴（clipTo → clipped 标志）；引擎专属效果（模糊/颗粒/辉光…）
-  仍烘焙并上报。写出的记录经 ag-psd 回读验证参数逐位正确（gamma 走
-  ×100 定点，两位小数精度）。单测 102（新增调整层导出回读）。
-- **清扫门扩到 82 项**：43 菜单 + 21 工具 + 19 种调整全部逐点过
-  （工具=状态切换断言，调整=对话框打开+历史推进断言），0 NOTHING。
-- 委托卡 brief-psd-delivery 断言收紧：全部层（含调整层）必须回读对上。
+- **History panel**: the status bar's "undo N · redo M" is now clickable
+  — the panel lists the whole history (current state highlighted, redo
+  entries with ↷); clicking any step jumps there (the stack walks both
+  ways, landing exact). Gap-list item 4 closed.
+- **Text scale-faithful reflow**: after a text layer's free-transform
+  commits, the glyphs REFLOW at the new box size (font size scaled,
+  per-run styles kept, PNG re-rastered) — no more blurry upscaled old
+  bitmaps; this is the key capability of "an editable text layer" (gap
+  item 1, step one). The art-poster-text task asserts it forever: the
+  font size grows after scaling (48→105) and the PNG changed.
+- Sweep coverage final: **82 items** (43 menus + 21 tools + 19
+  adjustments), 0 NOTHING.
 
+## Round 48 addendum — 15/15 re-verified (with the text-reflow asserts) + installer forensics
 
-## 第 47 轮补 — 历史记录面板 + 文字缩放保真重排
+The full 15 re-ran green after the history panel / text reflow landed.
+D5 forensics landed: `npx tauri build` exit=0 producing a self-contained
+**MSI 12.59 MiB + NSIS setup.exe 11.68 MiB** (u2netp and the camera
+proofing tables ship inside). Unverified: install-and-run on a clean
+machine/VM.
 
-- **历史记录面板**：状态栏"撤销 N · 重做 M"现在可点击 — 面板列出全部
-  历史（当前态高亮、重做项带 ↷），点任意一步跳转到那一步（栈双向行走，
-  落点精确）。差距清单第 4 项关闭。
-- **文字缩放保真重排**：文字层自由变换提交后，字形按新盒尺寸**重排**
-  （字号按比例、per-run 样式保留、PNG 重排），不再放大模糊的旧位图 —
-  这是"可编辑文字层"的关键能力（差距清单第 1 项的第一步）。art-poster-
-  text 任务永久断言：缩放后字号增长（48→105）且 PNG 更换。
-- 清扫门最终覆盖：**82 项**（43 菜单 + 21 工具 + 19 调整... 实测 82 含
-  工具栏 21 项与调整 19 项），0 NOTHING。
+## Round 50 — vector/pen foundation: path shape layers + reflow (16/16)
 
+- **Pen tool (P)**: click drops anchors, rubber-band preview (the first
+  anchor shows a square hint to close), three closing gestures (back to
+  the first anchor / Enter / double-click), Esc cancels. Closing commits
+  a **vector shape layer** (`shape.kind: "path"`, ≥3 anchors, layer-local
+  coordinates, even–odd fill — concave polygons correct). The format
+  gained it additively (docs/format.md synced).
+- **Shape-layer transform-faithful reflow**: free-transform re-rasters
+  shape layers at the new box (vertices scaled, new PNG, its own undo
+  step) — scaling is vector-sharp, not a soft resample; the same
+  contract as text layers (immutable raster: every reflow writes a new
+  imageFile, undo walks back cleanly step by step).
+- **The shape dialog reworked**: zero list mutation before OK (cancel
+  needs no rollback); recolor/width/corner-radius all go through the same
+  immutable reflow path — fixing the old cover-write where "recolor then
+  undo left the pixels recolored"; path shows its anchor count.
+- **Drive-by fix**: the line tool couldn't draw horizontal/vertical lines
+  (zero-height/width boxes were rejected) — line boxes pad to 1px.
+- The rasterizer split into `editor/src/shape.ts` (pure module: the shape
+  tool, the edit dialog, transform reflow, the PSD import worker, and the
+  Node unit tests share one geometry source; the worker no longer drags
+  in all of tools2d).
+- **New card design-pen-vector** (16th): 4-anchor rhombus on a blank page
+  → close asserts (path layer, 4 anchors, center = foreground) → Ctrl+T
+  scale asserts (imageFile changed = reflow proof; scanline transition
+  ≤4px = visually sharp) → double-click recolor + Ctrl+Z back. **16/16**.
 
-## Round 48 补 — 15/15 复验（含文字缩放重排断言）+ 安装包取证
+## Round 51 — text deep water: paragraph layout (17/17)
 
-全套 15 项在历史面板/文字重排合入后复跑 **15/15 全绿**。D5 取证落地：
-`npx tauri build` exit=0，产出 **MSI 12.59 MiB + NSIS setup.exe 11.68
-MiB** 自包含安装包（u2netp、相机打样表打进包内）。剩余未验：真机安装
-运行（需要干净机器/VM）。
+- **Paragraph box (point vs paragraph text)**: dragging the text tool on
+  blank space first draws a dashed paragraph box (PS semantics); the text
+  wraps greedily at the box width; a plain click stays point text
+  (wrapping at the canvas edge).
+- **Align/leading/tracking all real**: TextSpec's align (left/center/
+  right) and the new lineHeight (multiplier, default 1.25) and
+  letterSpacing (px, may be negative) reach the options bar (three align
+  keys + leading + tracking); the open session reflows live and re-edit
+  echoes them. The layout math split into the pure module
+  `editor/src/text-layout.ts` (wrap/align/leading/per-line styles, Node-
+  testable); rasterization goes through ctx.letterSpacing (Chromium 99+;
+  engines without it degrade gracefully to 0).
+- **Transform reflow scales the layout parameters too**: after Ctrl+T the
+  reflow scales the paragraph box width and tracking proportionally,
+  otherwise the new raster still wraps at the old box width.
+- **Text re-edit went immutable-raster**: writes a new imageFile (the same
+  contract as shape/text reflow), fixing the in-place cover-write where
+  "edit text then undo left the pixels as the new content".
+- **A UX defect only real machines expose**: clicking the options bar
+  (align/leading…) while the text editor was open got mis-committed by
+  the mousedown-outside guard — the chrome regions (options bar/toolbar/
+  menus/panels) are now exempt (PS semantics: restyling doesn't break
+  typing).
+- **PSD export writes live text records**: content (\r line breaks), the
+  PS full font name (CSS family→PostScript mapping), size, fill color,
+  alignment (justification), leading = size × multiplier, tracking =
+  px/size × 1000‰, per-run styles, paragraph-box bounds — in Photoshop
+  the text stays an editable object (it may prompt a re-render). Unit
+  tests read every field back.
+- **New card art-text-layout** (17th): drag a 400px box → a 22-char
+  sentence auto-wraps (4 ink bands in the line profile) → leading 1.8
+  (band gap 71 ≈ 72px) → center (ink center = box center) → double-click
+  re-edit, change to right-align (right edge 492 ≈ 500, imageFile
+  changed) → Ctrl+Z back to center. **17/17**.
 
-## 第 50 轮 — 矢量/钢笔基座：path 形状层 + 重排（16/16）
+## Rounds 52–54 — debt + layout deep water + anchor-level editing (20/20)
 
-- **钢笔工具（P）**：点击落锚、橡皮筋预览（首锚方点提示可闭合）、回到
-  首锚 / Enter / 双击三种闭合方式、Esc 取消。闭合即落**矢量形状层**
-  （`shape.kind: "path"`，≥3 锚点、图层本地坐标、even–odd 填充 —
-  凹多边形正确）。格式为加法扩展（docs/format.md 同步）。
-- **形状层变换保真重排**：自由变换提交后形状层按新盒**重排几何**
-  （顶点缩放、新 PNG、独立撤销步）——缩放是矢量级清晰而非重采样发
-  虚；文字层同款契约（不可变光栅：每次重排写新 imageFile，撤销逐步
-  干净回走）。
-- **形状编辑对话框改造**：确定前零清单突变（取消无需回滚）；改色/宽高/
-  圆角走同一条不可变重排路径 —— 修复了旧实现"改色后撤销像素仍是被改
-  色"的覆盖写问题；path 显示锚点数。
-- **顺手修复**：直线工具画不出水平/垂直线（零高/宽盒被拒）——线盒补
-  到 1px。
-- 光栅化器拆到 `editor/src/shape.ts`（纯模块：形状工具、编辑对话框、
-  变换重排、PSD 导入 worker、Node 单测同一几何源；worker 不再拖入整
-  个 tools2d）。
-- **新任务卡 design-pen-vector**（第 16 张）：白纸勾 4 锚点菱形 → 闭
-  合断言（path 层、4 锚点、中心=前景色）→ Ctrl+T 放大断言（imageFile
-  更换 = 重排铁证；扫描线过渡 ≤4px = 视觉锐利）→ 双击改色 + Ctrl+Z
-  回色。**16/16 全绿**。
+- **Round 52 (code debt)**: the external-change watch's native confirm()
+  became the in-app dialog (the promptText family, Enter/Esc answerable,
+  re-entry guarded). Two **real human-machine cooperation defects** dug
+  out and fixed: ① the guard path advanced the baseline before comparing —
+  an agent's external write landing inside autosave's 4s quiet window was
+  **swallowed forever** (the baseline had updated, never re-checked);
+  ② autosave didn't validate the disk baseline before writing — it would
+  **silently overwrite** an agent's freshly written manifest. Now
+  saveAndSync compares mtime before writing, refuses on drift (memory
+  keeps the human's edits) and yields to the ask. The new card
+  agent-conflict-guard (18th) verifies both directions ("keep mine" /
+  "take the disk version") — a path automation could not reach in the
+  native-confirm era.
+- **Round 53 (layout headroom)**: **vertical text** (columns run
+  right→left, leading acts as column gap; PSD export orientation=
+  vertical); **path text** (with a pen path layer active, clicking the
+  path with the text tool lays glyphs along it, rotated by the tangent,
+  walking the arc length, overflow hidden — the pure layoutOnPath
+  function is unit-testable); **bold/italic faux styles** (B/I buttons,
+  canvas shorthand + PSD fauxBold/fauxItalic). Transform reflow scales
+  path points too. Canvas2D cannot toggle OpenType features (ligatures
+  follow the font's default shaping) — honestly recorded as an engine
+  boundary. The new card art-text-deep (19th): 2 vertical columns
+  right-deep-left-shallow (13/7 chars) ✓ bold ink 724→1062 ✓ path text
+  5788 ink dots along the segment ✓.
+- **Round 54 (anchor-level editing + bézier)**: the pen **drags symmetric
+  handles** for bézier curves (de Casteljau adaptive flattening feeds the
+  even–odd fill, ≤0.25px flatness); an active path layer shows anchors/
+  handles, **drag an anchor** (handles travel, re-based to a new ink box,
+  immutable reflow), **Alt+click deletes an anchor**, **click a segment
+  inserts one** (curves split via de Casteljau, each half keeping its
+  handles — insertion never flattens the curve). Dug out and fixed an
+  **undo snapshot ordering defect**: anchor editing mutated the shape
+  members before the reflow (the internal snapshot taken after the
+  mutation) → undo restored the mutated state; now the snapshot is taken
+  at pointerdown and carried through pushManifestHistory. The new card
+  design-anchor-edit (20th): 4 anchors all with handles ✓ drag-reflow
+  (doc y 150→80, new raster) ✓ Alt-delete 4→3 ✓ undo →4 ✓ curve insert
+  →5 keeping handles ✓.
+- Unit tests 175 (vertical column order / arc-length tangents / bézier
+  flatten-fill / split-keeps-shape / handle loader validation / PSD
+  orientation+faux read-back), 20/20 tasks, the sweep at 83 items with
+  0 NOTHING.
 
-## 第 51 轮 — 文字加强：段落排版深水区（17/17）
+## Round 55 — borrowing Compositor 1.5.10/1.5.4: align+distribute, line styles, crop ratios (22/22)
 
-- **段落框（段落文字）**：文字工具在空白处**拖拽**先画出虚线段落框
-  （PS 语义），文本在框宽处贪心换行；单击仍是点文本（按画布边缘换行）。
-- **对齐/行距/字距全部真实现**：TextSpec 的 align（左/中/右）与新增
-  lineHeight（行距倍率，缺省 1.25）、letterSpacing（px，可为负）落到
-  选项栏（对齐三键 + 行距 + 字距），打开中的会话实时重排，重编辑回显。
-  排版数学拆成纯模块 `editor/src/text-layout.ts`（换行/对齐/行距/逐行
-  样式，Node 可测）；光栅化经 ctx.letterSpacing（Chromium 99+，无此属
-  性的引擎优雅降级为 0）。
-- **变换重排同步缩放排版参数**：Ctrl+T 后的重排把段落框宽/字距一起按
-  比例缩放，否则新光栅仍按旧框宽换行。
-- **文字重编辑改为不可变光栅**：写新 imageFile（与形状/文字重排同契
-  约），修复"编辑文字后撤销、像素仍是新内容"的原地覆盖缺陷。
-- **修一个真机才暴露的 UX 缺陷**：文字编辑器打开时点选项栏（对齐/行距
-  等）会被 mousedown-outside 误提交——铬区（选项栏/工具栏/菜单/面板）
-  现在豁免，PS 语义（改样式不打断输入）。
-- **PSD 导出文字层写活文本记录**：内容（\r 行界）、PS 字体全名（CSS
-  family→PostScript 映射）、字号、填充色、对齐（justification）、行距
-  （leading=字号×倍率）、字距（tracking=px/字号×1000‰）、逐 run 样式、
-  段落框 bounds——Photoshop 里文字仍是可编辑对象（可能提示重绘）。
-  单测回读逐项对上。
-- **新任务卡 art-text-layout**（第 17 张）：拖框 400px → 22 字长句自动
-  换行（行剖面 4 墨水带）→ 行距 1.8（带间距 71≈72px）→ 居中（墨水中
-  心=框中心）→ 双击重编辑改右对齐（右缘 492≈500，imageFile 更换）→
-  Ctrl+Z 回居中。**17/17 全绿**。
+The reference repo updated to v1.5.11 (local +113 commits analyzed; see
+ROADMAP's R55 section).
 
-## 第 52–54 轮 — 债清 + 排版深水区收尾 + 锚点级编辑（20/20）
+- **Align & distribute** (porting LayerAlign, MIT): the pure-geometry
+  module `editor/src/align.ts` (6 alignments + 4 distributions, Node
+  tested). DocumentModel computes the move units by **ink box** (through
+  TreeRenderer's doc-space raster — the same machine as PSD export; text
+  layers by glyphs, not the canvas box): each selected layer auto, a
+  selected group as a whole (its layers move with it); the align target =
+  the active selection → a single item against the canvas → otherwise
+  the union box; offsets rounded, one undo step. Entries: the move
+  toolbar's "align/distribute" panel (10 icon cells, the unavailable ones
+  disabled) + 10 layer-menu items.
+- **Line tool styles** (aligned to Compositor 1.5.4's line-style): width
+  (1..5000) / solid·dashed·dotted / butt·round·square caps (dotted forces
+  round), rasterized as arc-length predicates (on 3w off 2w; dotted's
+  short window + round cap closes into dots). Options bar + shape dialog
+  + transform reflow all scale the width.
+- **Crop ratios**: free/canvas/1:1/4:3/3:4/16:9/9:16/2.39:1/custom(w:h),
+  constrained inside the drag fitting the larger axis and staying
+  centered; **live preview shipped for the first time** (crop drags used
+  to show nothing; the preview mirrors the ratio constraint).
+- Two new cards: design-align-distribute (3 rectangles multi-select →
+  equal gaps 149/148 → left-align x all equal → undo restores),
+  art-line-crop (8px round-cap dashed ink 360/620 with the cap past the
+  start → 1:1 crop 420×420 → undo restores). 22/22.
+- Unit tests +4: align offsets / distribute centers / equal gaps /
+  fewer-than-three no-op; line width-row coverage / dash gaps / round cap
+  past the end / dotted forces round; loader lineWidth/Style/Cap checks.
 
-- **第 52 轮（代码债）**：外部修改监视的原生 `confirm()` 换成应用内对话
-  框（promptText 家族，Enter/Esc 可答，防重入）。挖出并修掉两个**人机协
-  作真缺陷**：① 守卫路径在比较前推进基线——自动保存 4s 静默窗内落到的
-  agent 外写被**永久吞掉**（基线已更新不再重检）；② 自动保存落盘前不校
-  验磁盘基线——会**静默覆盖** agent 刚写的清单。现在 saveAndSync 落盘前
-  比对 mtime，漂移则拒存（内存保住人的修改）并让路给询问。新任务卡
-  agent-conflict-guard（第 18 张）双向验证「保留我的/采用磁盘版」——
-  原生 confirm 时代自动化完全测不到这条路径。
-- **第 53 轮（排版余量）**：**直排**（竖排列右→左，行距作列距，PSD 导出
-  orientation=vertical）；**路径文字**（钢笔路径层激活时文字工具点路径即
-  沿线排字，字形按切线旋转，弧长行走，溢出隐藏——纯函数 layoutOnPath
-  可单测）；**粗/斜体伪样式**（B/I 按钮，canvas 速记 + PSD
-  fauxBold/fauxItalic）。变换重排同步缩放路径点。Canvas2D 无法控制
-  OpenType 特性开关（连字随字体默认 shaping 生效）——如实记录为引擎
-  边界。新任务卡 art-text-deep（第 19 张）：直排 2 列右深左浅（13/7 字）
-  ✓ 粗体墨量 724→1062 ✓ 路径文字沿段 5788 墨点 ✓。
-- **第 54 轮（锚点级编辑 + 贝塞尔）**：钢笔**按住拖拽拉对称手柄**画贝塞
-  尔曲线（de Casteljau 自适应拍平后走 even–odd 填充，≤0.25px 平度）；
-  激活路径层可见锚点/手柄，**拖锚点**（手柄随迁，重定基新墨水盒，不可
-  变重排）、**Alt+点删锚点**、**点线段插锚点**（曲线上用 de Casteljau 劈
-  段，两半各自带手柄——插点不拍平曲线）。挖出并修掉**撤销快照顺序缺
-  陷**：锚点编辑先变形成员再进重排（内部快照取在变形后）→ 撤销恢复的
-  是已变形状态；现在快照在 pointerdown 取、贯穿到 pushManifestHistory。
-  新任务卡 design-anchor-edit（第 20 张）：4 锚点全带手柄 ✓ 拖锚重排
-  （doc y 150→80，新光栅）✓ Alt 删 4→3 ✓ 撤销 →4 ✓ 曲线插点 →5 保
-  手柄 ✓。
-- 单测 175（直排列序/弧长切线/贝塞尔拍平填充/劈段保形/手柄加载器校验/
-  PSD orientation+faux 回读），20/20 任务，清扫 83 项 0 NOTHING。
+## Round 56 — borrowing Compositor 1.5.5: RGB split + channel pack (24/24)
 
-## 第 55 轮 — 借鉴 Compositor 1.5.10/1.5.4：对齐分布 + 线型 + 裁剪比例（22/22）
+- **RGB split** (porting their spectral-dispersion kernel to CPU): the
+  adjustment layer `rgb-split` {amount 0..200, radial, blur 0..100}.
+  Per pixel a 14-tap spectral sample along the split axis (blue→green→
+  red ends, smoothstep weights + per-pixel jitter against banding), with
+  a two-way 9-tap ghost; linear = horizontal split, radial = fan from the
+  center by distance (the center sharp); edges sample outward,
+  premultiplied throughout. A hard edge fans into a continuous spectrum
+  rather than three copies. Panel entry (options + dialog sliders + the
+  radial toggle).
+- **Channel-pack export** (game texture maps): the export dialog gains
+  `Channel Pack (RGBA pack)` — R/G/B/A each take a layer's luminance
+  (Rec.709) or black/white, layer names r/red/metallic etc. auto-preset
+  (Compositor's heuristic; alpha defaults white = opaque). **Handwritten
+  PNG encoding** (src/channel-pack.ts, dual-target): the canvas store is
+  premultiplied and alpha=0 loses color — packed maps need it kept;
+  hand-rolled IHDR/IDAT (zwrap zlib) bypasses the canvas. The card
+  decodes the PNG end-to-end and asserts all four channels value-equal.
+- **Two real gaps fixed in passing**: ① the adjustment panel's dropdown
+  was static HTML — sharpen/denoise/lens-correction/CA/defringe/vignette-
+  correction/calibration were 7 adjustments the ENGINE had and the PANEL
+  lacked (a reachability defect), all added (the sweep's adjustments
+  19→27); ② **the context-menu "rename" had always been broken** — the
+  notify rebuild while the menu was open detached the captured row, the
+  input landed in a detached node invisible; it re-queries on click now.
+- Two new cards: retouch-rgb-split (a black/white hard edge → dark-side
+  blue fringe [0,39,193] / bright-side [70,224,255], far side intact,
+  radial center sharp [255,255,255]), game-channel-pack (r/g/b/a four
+  layers auto-preset → the packed PNG decodes RGBA=[200,150,100,220]).
+  24/24.
+- Unit tests +3: spectral fan (dark-side blue tilt / bright-side red loss
+  / radial center sharp), loader validation, the handwritten PNG
+  (alpha=0 keeps color + the luminance plane).
 
-参考库已更新至 v1.5.11（本地 +113 提交分析，见 ROADMAP R55 段）。
+## Round 57 — borrowing Compositor 1.5.4: PDF import (25/25)
 
-- **对齐与分布**（移植 LayerAlign，MIT）：纯几何模块 `editor/src/align.ts`
-  （6 种对齐 + 4 种分布，Node 单测）。DocumentModel 侧按 **墨水盒**（经
-  TreeRenderer 的文档空间光栅——与 PSD 导出同机；文字层按字形而非画布盒）
-  计算移动单元：所选层各自动、所选组整体（组内层随组）；对齐目标 =
-  活动选区 → 单项时画布 → 否则全体包围盒；偏移取整、单步撤销。入口：
-  移动工具栏「对齐/分布」面板（10 格图标，不足项禁用）+ 图层菜单 10 项。
-- **直线工具线型**（对齐 Compositor 1.5.4 的 line-style）：宽度
-  （1..5000）/ 实线·虚线·点线 / 齐平·圆头·方头（点线强制圆头），光栅
-  化为弧长判式（on 3w off 2w；点线短窗 + 圆头闭合为圆点）。选项栏 +
-  形状对话框 + 变换重排同步缩放线宽。
-- **裁剪比例**：自由/画布/1:1/4:3/3:4/16:9/9:16/2.39:1/自定义(w:h)，
-  约束在拖拽内取较大轴适配、居中保持；**实时预览首次上线**（此前裁剪
-  拖拽看不到框，预览按比例镜像约束）。
-- 新任务卡 2 张：design-align-distribute（3 矩形多选 → 等间距间隙
-  149/148 → 左对齐 x 全等 → 撤销还原）、art-line-crop（8px 圆头虚线
-  墨量 360/620 与圆头越起点 → 1:1 裁剪 420×420 → 撤销还原）。22/22。
-- 单测 +4：对齐偏移/分布中心/等间距/少于三项不动；线宽行覆盖/虚线
-  断续/圆头越端/点线强制圆头；加载器 lineWidth/Style/Cap 校验。
+- **PDF import (one layer per page)**: pdfjs-dist (pure JS, no native
+  deps — the "runs for everyone" floor; the worker rides Vite's asset
+  pipeline into the bundle, no runtime downloads). Pages raster at
+  **300 DPI** (pt × 300/72), a single page capped at 12MP (A4 ≈ 8.7MP;
+  poster-size pages scale down by the cap, accepting under 72dpi — the
+  memory budget wins). Into an existing canvas each page fits the canvas
+  (the image-import semantic); with no project open the document is
+  created at page one's 300dpi size. The render core `editor/src/
+  pdf-import.ts` is factory-injected (browser DOM canvas / Node napi
+  share it), the browser loader `pdf-import-ui.ts` (modern build + worker
+  URL, falling back to main-thread rendering).
+- **Engine upgrade in passing**: src/pdf.ts's writer generalized to
+  `encodePdfPages` (an N-page Kids tree; single-page encodePdf delegates)
+  — fixing a Kids-reference missing-space concat bug and paving multi-
+  page export.
+- **Dependency**: pdfjs-dist 6.4 (+~1MB-class installer size,
+  self-contained unchanged).
+- The new card design-pdf-import (25th): a fixture script generates a
+  two-page red/blue PDF → through the real import button → one layer per
+  page (5→7) → fit the 512 canvas width + the 1.5 aspect → the top blue
+  page's ink matches per channel. 25/25.
+- Unit tests +1: multi-page write → pdfjs read-back (page count/MediaBox)
+  + the 300dpi scale clamp (a poster page under 72dpi but inside 12MP).
+  Pixel-level render asserts live in the browser-side card (napi canvas
+  native-crashes inside pdfjs render — a pure test-environment issue,
+  recorded).
 
-## 第 56 轮 — 借鉴 Compositor 1.5.5：RGB 色散 + Channel Pack（24/24）
+## Round 58 — borrowing Compositor 1.5.6: GIF layers (26/26)
 
-- **RGB 色散**（移植其光谱色散内核到 CPU）：调整层 `rgb-split`
-  {amount 0..200, radial, blur 0..100}。每像素沿分裂轴做 14 点光谱采
-  样（蓝端→绿→红端，smoothstep 权重 + 逐像素抖动防条带），拖影双向
-  9 点；线性=横向分裂，径向=从中心按距离扇出（中心锐利）；边缘延伸
-  采样、预乘全程。硬边扇出成连续光谱而非三份拷贝。面板入口（选项+
-  对话框滑杆+径向开关）。
-- **Channel Pack 导出**（游戏材质贴图）：导出对话框新增
-  `Channel Pack（RGBA 打包）`——R/G/B/A 各取一层亮度（Rec.709）或黑
-  /白，层名 r/red/metallic 等自动预选（Compositor 启发式，alpha 缺省
-  白=不透明）。**PNG 手写编码**（src/channel-pack.ts，双目标）：画布
-  存储是预乘的，alpha=0 处颜色会丢——打包贴图恰恰需要保住；手写
-  IHDR/IDAT（zwrap zlib）绕开画布。任务卡端到端解 PNG 断言四通道逐
-  值相等。
-- **顺手修两个真缺口**：① 调整面板下拉是静态 HTML——sharpen/降噪/
-  镜头校正/去色差/去紫边/暗角校正/校准 7 种调整**引擎有、面板无入口**
-  （可达性缺陷），全部补上（清扫 19→27 项调整）；② **右键「重命名」
-  一直是坏的**——菜单打开时的 notify 重建面板行，捕获的行元素已脱
-  挂，输入框插进游离节点不可见；改为点击时重查。
-- 新任务卡 2 张：retouch-rgb-split（黑白硬边 → 暗侧蓝 fringe
-  [0,39,193]/亮侧 [70,224,255]、远端无损、径向中心锐利
-  [255,255,255]）、game-channel-pack（r/g/b/a 四层按名预选 → 打包
-  PNG 解出 RGBA=[200,150,100,220]）。24/24。
-- 单测 +3：光谱扇出（暗侧蓝倾/亮侧丢红/径向中心锐）、加载器校验、
-  手写 PNG（alpha=0 处颜色保住 + 亮度平面）。
+- **GIF layers (v7 frame animation, the lean version)**: a hand-written
+  dual-target codec src/gif.ts — decode (variable-width LZW, interlaced
+  four-pass, local color tables, transparent-index handling, disposal
+  0–3 composition, NETSCAPE loop) and encode (median-cut quantization:
+  exact palette at ≤255 colors, a 5-bit nearest-color cache, full-frame
+  descriptors + disposal 2, per-frame delays, the loop extension) —
+  zero deps, pure TS. Compositor leans on ImageIO/CoreGraphics; our
+  runs-for-everyone floor wants a CPU-pure implementation — this file is
+  the spec. **Interop verification caught a real bug**: the NETSCAPE
+  application block lacked its 11-byte length prefix (our own decoder
+  was symmetrically wrong so it self-round-tripped; Chromium rejected
+  it); after the fix browser createImageBitmap/ImageDecoder both decode,
+  and Windows' own 200-frame animation decodes too.
+- **manifest v7**: layers carry animation{frames[], loopCount}, frames
+  fully materialized as full-canvas PNGs (deltas composited at import);
+  imageFile mirrors frames[0].file — old readers render frame 0 still,
+  CLI/probe/MCP deterministic frame 0. The compositor gained an
+  animationFrame hook (live playback and export go through it; plain
+  rendering doesn't).
+- **The editor's timeline bar**: play/pause (one clock drives every
+  animated layer on its own schedule), thumbnail frame-walking on the
+  canvas, per-frame retiming (seconds), duplicate/delete frames — all
+  withUndo reversible. The export dialog gained GIF: the topmost visible
+  animated layer is the timeline; the editor and `compo render -o
+  out.gif` share the encoder.
+- **The op surface**: addLayer.imageSource=.gif imports in one call;
+  setLayerAnimation replaces the block (retime/delete/duplicate are
+  array edits), updateLayer refuses animation to keep the mirror
+  invariant.
+- The new card design-gif-timeline (26th): cold-start devfile imports a
+  4-frame bouncing ball → the canvas sizes to the GIF + v7 +
+  delay/loop asserts → frame-walking moves the ball → retime 500ms →
+  duplicate/delete → playback advances → export read back through the
+  browser's native ImageDecoder (frame count/delays/ball position match
+  per frame — Chromium and our encoder proven consistent).
+- Unit tests +6: codec round-trip (odd sizes/interlace/delays/loop),
+  median-cut tolerance, fixture decode (ball position/interlace/uneven
+  delays), loader v7 validation, ops import+edit+strip, renderProjectGif
+  frame walkthrough. The fixture demo/bounce.gif entered the repo (824B).
 
-## 第 57 轮 — 借鉴 Compositor 1.5.4：PDF 导入（25/25）
+## Round 59 — borrowing Compositor 1.5.7: lens effects, CPU cut (27/27)
 
-- **PDF 导入（每页一层）**：pdfjs-dist（纯 JS、无原生依赖，符合"人人
-  可跑"底线；worker 经 Vite 资产打进包内，无运行时下载）。页面按
-  **300 DPI**（pt×300/72）光栅，单页像素上限 12MP（A4≈8.7MP；海报级
-  大页按上限反推缩放，允许低于 72dpi——内存预算优先）。进已有画布时
-  每页适配画布（与图片导入同语义）；无工程打开时按第一页 300dpi 尺寸
-  建文档。渲染核心 `editor/src/pdf-import.ts` 工厂注入（浏览器 DOM
-  canvas / Node napi 共用），浏览器装载器 `pdf-import-ui.ts`（现代
-  构建 + worker URL，失败回落主线程渲染）。
-- **引擎顺手升级**：src/pdf.ts 写码器泛化为 `encodePdfPages`（N 页
-  Kids 树；单页 encodePdf 委托之）——修掉了 Kids 引用缺空格的拼接
-  bug，也为未来多页导出铺路。
-- **依赖**：pdfjs-dist 6.4（+安装包体积约 1MB 级，自包含不变）。
-- 新任务卡 design-pdf-import（第 25 张）：夹具脚本生成两页红/蓝 PDF →
-  经真实导入按钮 → 每页一层（5→7）→ 适配画布宽 512 + 纵横比 1.5 →
-  顶层蓝页墨水逐通道对上。25/25。
-- 单测 +1：多页写→pdfjs 读回（页数/MediaBox）+ 300dpi 缩放钳制（海
-  报页低于 72dpi 但守住 12MP）。像素级渲染断言在浏览器端任务卡（napi
-  canvas 在 pdfjs render 内会原生段错误——纯测试环境问题，已记录）。
-
-## 第 58 轮 — 借鉴 Compositor 1.5.6：GIF 图层（26/26）
-
-- **GIF 图层（v7 帧动画，lean 版）**：手写双目标编解码器 src/gif.ts —
-- 解码（LZW 变宽码、隔行四趟、局部色表、透排、处置 0-3 合成、NETSCAPE
-- 循环）与编码（median-cut 量化：颜色数 ≤255 时精确调色板、5-bit 最近
-- 色缓存、全帧描述符+处置 2、逐帧延时、循环扩展）零依赖纯 TS。Compositor
-- 靠 ImageIO/CoreGraphics，我们的人人可跑底线要求 CPU 纯实现——该文件
-- 即规范。**互操作验证抓到真 bug**：NETSCAPE 应用块缺 11 字节长度前缀
-- （自己写的解码器同构地错所以能自 round-trip，Chromium 拒收）；修复后
-- 浏览器 createImageBitmap/ImageDecoder 均解，Windows 系统自带 200 帧
-- 动画亦能解。
-- **manifest v7**：层上 animation{frames[], loopCount}，帧全物化为全画布
-- PNG（导入时把增量合成好）；imageFile 镜像 frames[0].file——旧读取器静
-- 止渲染首帧、CLI/probe/MCP 确定性帧 0。合成器加 animationFrame 帧选择
-- 钩子（live 播放与导出走钩子，普通渲染不走）。
-- **编辑器时间轴条**：播放/暂停（一个时钟按各自时刻表驱动全部动画图
-- 层）、缩略图点帧走画布、逐帧重定时（秒）、复制帧/删帧——全部 withUndo
-- 可撤销。导出对话框新增 GIF：顶层可见动画层为时间轴，编辑器与
-- compo render -o out.gif 共用编码器。
-- **op 面**：addLayer.imageSource=.gif 一发导入；setLayerAnimation 整块
-- 替换（重定时/删帧/复制=数组编辑），updateLayer 拒改 animation 保镜像
-- 不变量。
-- 新任务卡 design-gif-timeline（第 26 张）：冷启动 devfile 导入 4 帧弹跳
-- 球 → 画布按 GIF 建尺寸 + v7 + 延时/循环断言 → 点帧球移动 → 重定时
-- 500ms → 复制/删帧 → 播放推进 → 导出后用浏览器原生 ImageDecoder 回读
-- （帧数/延时/球位置逐帧对上——Chromium 与我们编码器一致性双重证明）。
-- 单测 +6：编解码 round-trip（奇尺寸/透排/延时/循环）、median-cut 容差、
-- 夹具解码（球位置/透排/不均延时）、loader v7 校验、ops 导入+编辑+剥离、
-- renderProjectGif 逐帧走查。夹具 demo/bounce.gif 入库（824B）。
-
-## Round 59 — borrowing from Compositor 1.5.7: Lens Effects CPU cut (27/27)
-
-- **lens-effects adjustment layer**: five optics in one type — anamorphic
-  flare / starburst / mist / prism / bokeh — each made from the picture's
-  own light in linear light. src/lens-effects.ts is a pure-CPU float-plane
-  port of the LensEffects.swift optics (the runs-for-everyone floor rules
-  out CoreImage/Metal): squeeze streak → anisotropic separable gaussian,
-  big σ via downsampled proxies, O(n) monotonic-deque morphology, the
-  >0.95 threshold path measuring a light's size and solidity against the
-  picture's own peak, aperture discs (round/hexagon/oval/cat's eye +
-  rim) convolved on a radius-scaled proxy.
+- **The lens-effects adjustment layer**: five optics in one type —
+  anamorphic flare / starburst / mist / prism / bokeh — each made from
+  the picture's own light in linear light. src/lens-effects.ts is a
+  pure-CPU float-plane port of the LensEffects.swift optics (the
+  runs-for-everyone floor rules out CoreImage/Metal): squeeze streak →
+  anisotropic separable gaussian, big σ via downsampled proxies, O(n)
+  monotonic-deque morphology, the >0.95 threshold path measuring a
+  light's size and solidity against the picture's own peak, aperture
+  discs (round/hexagon/oval/cat's eye + rim) convolved on a
+  radius-scaled proxy.
 - **The dialog is Compositor's one-dialog model**: an effect dropdown,
   each optic's own sliders (threshold always); bokeh gains a shape
   select, prism a both-ways toggle.
 - Card retouch-lens-effects (27th): dark scene + a 12px lamp → anamorphic
-  blue-coated streak (B 29>R 22, off-row clean) → starburst discriminates
-  (167 vs 75) → bokeh disc holds (320 vs 72) → effect selection survives
-  the dialog close. 27/27.
+  blue-coated streak (B 29 > R 22, off-row clean) → starburst
+  discriminates (167 vs 75) → bokeh disc holds (320 vs 72) → effect
+  selection survives the dialog close. 27/27.
 - Unit +7: each effect's optics asserted numerically + loader gates +
   applyAdjustment dispatch (131 tests).
 
 Lesson: **effect sizes are proportions of the longer side** — on a small
-canvas a lamp must keep its real proportion (12px of 400; a 40px \u201clamp\u201d is a
-softbox and every streak smears), and starburst's default angle is 15° —
-zero the angle or probe along the 15° axis.
+canvas a lamp must keep its real proportion (12px of 400; a 40px "lamp"
+is a softbox and every streak smears), and starburst's default angle is
+15° — zero the angle or probe along the 15° axis.
 
-## ② 第一步实验 — 2026-11-11 全量跑通（27/27 USABLE）
+## ② Step 1 experiment — 2026-11-11, full run (27/27 USABLE)
 
-桌面采用门的第一步（agent 驱动真实任务过 GUI）在自研套件上完整走了一遍：
-首轮 **15/27**，逐项根因分析后终轮 **27/27 全过**。修掉的东西分三类：
+The adoption gate's step 1 (agent-driven real-task GUI pass) ran fully on
+the in-house suite: first run **15/27**, final run **27/27 all pass**
+after per-item root-cause analysis. What was fixed, in three classes:
 
-**应用缺陷（真 bug，测试抓到）**
-1. **浏览器里 psb 导入全坏**：蚂蚁消除 psb 解析直接报 "process is not
-   defined"——`src/psd.ts` 的 `process.env.COMPO_PO_DEBUG` 调试守卫在
-   编辑器的导入 worker 里炸了（warp 智能对象走 readPsdPlanes 恰好命中）。
-   同类五处 `src/atn.ts`（COMPO_ATN_TRACE）一并修掉：双目标模块里
-   `process` 一律 `typeof process !== 'undefined'` 守卫。**引擎侧测试
-   （node）永远看不见这类缺陷**——只有真浏览器 GUI 路径能抓到，这正是
-   ②第一步存在的意义。
-2. 顺带的已知环境项：vite 依赖预打包缓存陈旧会让 pdfjs 动态 import
-   404（"Failed to fetch dynamically imported module …/pdfjs-dist.js"）——
-   重启 dev server（必要时清 node_modules/.vite）即愈，非应用缺陷。
+**App defects (real bugs, caught by the tests)**
+1. **PSB import was broken in the browser entirely**: the 蚂蚁消除 psb
+   failed to parse with "process is not defined" — `src/psd.ts`'s
+   `process.env.COMPO_PO_DEBUG` debug guard exploded inside the editor's
+   import worker (warp smart objects ride readPsdPlanes and hit it
+   exactly). The five same-class guards in `src/atn.ts`
+   (COMPO_ATN_TRACE) were fixed in the same pass: dual-target modules
+   guard every `process` touch with `typeof process !== 'undefined'`.
+   **Engine-side (node) tests can never see this class of defect** — only
+   the real browser GUI path catches it, which is exactly why ② step 1
+   exists.
+2. A known environment item alongside: a stale vite optimize cache makes
+   pdfjs dynamic imports 404 ("Failed to fetch dynamically imported
+   module …/pdfjs-dist.js") — restarting the dev server (clearing
+   node_modules/.vite if needed) heals it; not an app defect.
 
-**测试手势陈旧（应用是对的，PS 语义）**
-3. 文字提交：裸 Enter 自 2026-11-09 起是换行（IME 安全：Ctrl+Enter 才
-   提交，占位符里写明）——套件四处手势改 Ctrl+Enter。
-4. 双击语义：✗37 审计后双击**名字 = 重命名**、双击**缩略图 = 打开编辑
-   器**——套件两处改点缩略图。
+**Stale test gestures (the app is right — PS semantics)**
+3. Text commit: bare Enter has been a NEWLINE since 2026-11-09 (IME-safe:
+   only Ctrl+Enter commits — the placeholder says so) — the suite's four
+   gestures now send Ctrl+Enter.
+4. Double-click semantics: since the ✗37 audit, double-clicking the NAME
+   = rename and the THUMBNAIL = open that layer's editor — two suite
+   gestures now click the thumbnail.
 
-**套件健壮性**
-5. brief-psd-delivery 的 composite 就绪等待在全量连跑下超时、单跑必过
-   ——负载相关抖动，非缺陷；后续给等待加宽限即可。
+**Suite robustness**
+5. brief-psd-delivery's composite-ready wait times out in back-to-back
+   full runs and passes solo — load-related flakiness; the waits were
+   widened to 30s.
 
-**摩擦清单（本轮真实新增）**：无新增交互缺口——27 项任务链（含 RAW 冲
-图、PSD/PSB 导入、PDF 导入、GIF 时间线、钢笔矢量、贝塞尔锚点、对齐分
-布、通道打包、镜头光效、CMYK 交付、外部变更冲突询问）全部走通，说明
-修图/美工/设计三行业最常用操作在界面上已达"可用"线。摩擦清单的下一批
-输入应当来自②的第二步：真人试点。
+**The friction list (real additions this round)**: NO new interaction
+gaps — all 27 task chains complete (RAW develop, PSD/PSB import, PDF
+import, the GIF timeline, pen vectors, bézier anchors, align/distribute,
+channel packing, lens effects, CMYK delivery, the external-change
+conflict ask), i.e. the three industries' most-reached operations have
+reached the "usable" bar in the interface. The friction list's next
+input comes from ② step 2: human pilots.
