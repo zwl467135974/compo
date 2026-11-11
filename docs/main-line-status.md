@@ -183,13 +183,14 @@ the standing picture:
   frequency separation, luminosity-mask ergonomics, Calculations/
   Apply-Image, brush dynamics, wave, puppet warp (op + the editor pin
   tool). ps-techniques.md's tables carry the refreshed state; the one
-  honest remainder is now only the friction-list territory: the
-  Select-and-Mask REFINE workspace's interactivity, the ML select's
-  editor-side session beyond one-shot matting, and blur kernels beyond
-  the variable-radius sampler's class (the three small remainder items —
-  `definePattern`, `setMask { subject }`, `iris-blur` — landed
-  2026-11-11; pen/vector was never open — the path op family closed
-  it). ②'s driver, not a queue.
+  honest remainder just shrank to zero: the FIVE demand-driven items
+  (owner go, 2026-11-11) landed the same day — the decodePng16 rebuild +
+  the row-ranged deep decode with the sparse probe wiring (b699fba), the
+  Select-and-Mask REFINE WORKSPACE as a dialog over the pure refine-mask
+  chain (a32b1d8), the subject SESSION (threshold/feather/add/subtract,
+  25bdb9b), and the Blur-gallery bokeh kernel (4fb0b37) — the refine
+  workspace was the last item this list carried. ②'s driver, not a
+  queue: the friction list's future input is ② step 2 (human pilots).
   **The battle-frame production-gap list (z-decompose, boundary-oracle
   heal, structure-aware refinement, part libraries, pixel-art finishing)
   is REMOVED from the engine queue (owner, 2026-11-09): the campaign is
