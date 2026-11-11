@@ -253,6 +253,26 @@ fn run8(plane: &mut [f32], width: usize, height: usize, adj: &serde_json::Value,
 
 /* ---- extended sRGB (sign-mirrored, unclamped past white) ---- */
 
+/// The deep float kernels' transfer pair, per document depth: the 32-bit
+/// convention is the sRGB piecewise (the corpus rgb32 fit — PS's stored
+/// composite is sRGB-encoded linear), 8/16-bit keep the corpus-validated
+/// 2.2 power.
+fn d_decode(v: f64, linear: bool) -> f64 {
+    if linear {
+        srgb_linear(v)
+    } else {
+        crate::adjustments::view_to_lin(v)
+    }
+}
+
+fn d_encode(c: f64, linear: bool) -> f64 {
+    if linear {
+        srgb_encoded(c)
+    } else {
+        crate::adjustments::lin_to_view(c)
+    }
+}
+
 pub fn srgb_linear(encoded: f64) -> f64 {
     let magnitude = encoded.abs();
     let linear = if magnitude <= 0.04045 {
@@ -981,8 +1001,8 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
                     continue;
                 }
                 for c in 0..3 {
-                    let lin = crate::adjustments::view_to_lin(f64::from(px[c]) / f64::from(a)) * k;
-                    px[c] = (crate::adjustments::lin_to_view(lin) * f64::from(a)) as f32;
+                    let lin = srgb_linear(f64::from(px[c]) / f64::from(a)) * k;
+                    px[c] = (srgb_encoded(lin) * f64::from(a)) as f32;
                 }
             }
         } else {
@@ -1045,7 +1065,7 @@ fn apply_adjustment_layer_deep(acc: &mut [f32], layer: &Layer, ctx: &DeepCtx, op
     } else if matches!(ty, "hue-saturation" | "selective-color" | "black-white" | "photo-filter") {
         // R7: true float kernels — the probe trick quantizes HDR samples at
         // 255 before these colour maths read them
-        deep_color_op(&mut adjusted, w, h, adj);
+        deep_color_op(&mut adjusted, w, h, adj, ctx.linear);
     } else if let Some(ev) = crate::adjustments::point_float_fn(adj) {
         // depth-preserving: the point kinds evaluate their closed forms at
         // float straight values — no 8-bit probe round-trip (HDR wraps in
@@ -1378,11 +1398,11 @@ fn hsl_to_rgb_f(h: f64, s: f64, l: f64) -> [f64; 3] {
     hue_rgb_f(h, 2.0 * l - q, q)
 }
 
-fn hs_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn hs_float(c_enc: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     // the kernels evaluate on the document's LINEAR samples (Photoshop's
     // 32-bit domain; photocraft's buffers are linear there too) — the planes
     // are sRGB-encoded → decode, math, encode
-    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+    let c = [d_decode(c_enc[0], linear), d_decode(c_enc[1], linear), d_decode(c_enc[2], linear)];
     let hue = adj.get("hue").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let ds = adj.get("saturation").and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0;
     let dl = adj.get("lightness").and_then(|v| v.as_f64()).unwrap_or(0.0) / 100.0;
@@ -1396,7 +1416,7 @@ fn hs_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
         let (_, _, ll) = rgb_to_hsl_f(c);
         let h2 = (((hue % 360.0) + 360.0) % 360.0) / 360.0;
         let o = hsl_to_rgb_f(h2, s.abs().min(1.0), lighten(ll));
-        return [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])];
+        return [d_encode(o[0], linear), d_encode(o[1], linear), d_encode(o[2], linear)];
     }
     // Lightness first, then the hue rotates and the CHROMA (not the HSL s,
     // whose divisor breaks at lightness ≥ 1) scales around the lightness —
@@ -1406,10 +1426,10 @@ fn hs_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
     let hh = ((hh + hue / 360.0) % 1.0 + 1.0) % 1.0;
     let d = (lc[0].max(lc[1]).max(lc[2]) - lc[0].min(lc[1]).min(lc[2])) * hdr_saturation_factor(ds);
     let o = hue_rgb_f(hh, ll - d / 2.0, ll + d / 2.0);
-    [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+    [d_encode(o[0], linear), d_encode(o[1], linear), d_encode(o[2], linear)]
 }
 
-fn selective_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn selective_float(c_enc: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     let c = c_enc;
     let relative = adj.get("relative").and_then(|v| v.as_bool()).unwrap_or(true);
     let ranges = adj.get("ranges").cloned().unwrap_or_default();
@@ -1453,8 +1473,8 @@ fn selective_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
     [(c[0] - delta[0]).clamp(0.0, 1.0), (c[1] - delta[1]).clamp(0.0, 1.0), (c[2] - delta[2]).clamp(0.0, 1.0)]
 }
 
-fn bw_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
-    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+fn bw_float(c_enc: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
+    let c = [d_decode(c_enc[0], linear), d_decode(c_enc[1], linear), d_decode(c_enc[2], linear)];
     let w = |name: &str, dflt: f64| adj.get(name).and_then(|v| v.as_f64()).unwrap_or(dflt);
     let weights = [
         w("reds", 40.0), w("yellows", 60.0), w("greens", 40.0), w("cyans", 60.0), w("blues", 20.0), w("magentas", 80.0),
@@ -1484,17 +1504,17 @@ fn bw_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
                     out[k] = if lum > 0.0 && dd > 0.0 { lum + ((out[k] - lum) * lum) / dd } else { lum };
                 }
             }
-            [crate::adjustments::lin_to_view(out[0]), crate::adjustments::lin_to_view(out[1]), crate::adjustments::lin_to_view(out[2])]
+            [d_encode(out[0], linear), d_encode(out[1], linear), d_encode(out[2], linear)]
         }
         None => {
             let o = [grey, grey, grey];
-            [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+            [d_encode(o[0], linear), d_encode(o[1], linear), d_encode(o[2], linear)]
         }
     }
 }
 
-fn pf_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
-    let c = [crate::adjustments::view_to_lin(c_enc[0]), crate::adjustments::view_to_lin(c_enc[1]), crate::adjustments::view_to_lin(c_enc[2])];
+fn pf_float(c_enc: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
+    let c = [d_decode(c_enc[0], linear), d_decode(c_enc[1], linear), d_decode(c_enc[2], linear)];
     // the RGB filter colour's linear-light matrix (32-bit Preserve
     // Luminosity normalizes Y); the result is unclipped — white filters to
     // 1.19 red in Photoshop's own composite. The Lab-direct XYZ variant
@@ -1505,13 +1525,13 @@ fn pf_float(c_enc: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
     let preserve = adj.get("preserveLuminosity").and_then(|v| v.as_bool()).unwrap_or(true);
     let m = crate::adjustments::photo_filter_matrix([color[0] / 255.0, color[1] / 255.0, color[2] / 255.0], density, preserve);
     let o = [0, 1, 2].map(|r| m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2]);
-    [crate::adjustments::lin_to_view(o[0]), crate::adjustments::lin_to_view(o[1]), crate::adjustments::lin_to_view(o[2])]
+    [d_encode(o[0], linear), d_encode(o[1], linear), d_encode(o[2], linear)]
 }
 
 /// The float-kernel dispatcher (run8 bypass for the five colour ops).
 /// The folded per-channel Levels (black/white/gamma) at float — the 8-bit
 /// kernel's closed form, float coordinates.
-fn cb_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn cb_float(c: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     let tones = [
         {
             let t = crate::adjustments::json_triple(adj.get("shadow"));
@@ -1559,7 +1579,7 @@ fn cb_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
 /// The ramp sampled at the FLOAT luma — the 8-bit kernel rounds to the
 /// 256-level index; the deep walk keeps the fraction (the reference's
 /// sixteenBitLookup smooth-cube behaviour for exactly this kind).
-fn gm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn gm_float(c: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     let mut stops: Vec<crate::adjustments::Stop> = adj
         .get("stops")
         .and_then(|v| v.as_array())
@@ -1588,14 +1608,14 @@ fn gm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
 
 /// Both sliders work in linear light (the 8-bit kernel decodes first) — the
 /// same shape at float, encoded back through the mirrored curve.
-fn vib_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn vib_float(c: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     let f = |k: &str| adj.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
     let v = (f("vibrance") / 100.0).clamp(-1.0, 1.0);
     let sat = (f("saturation") / 100.0).clamp(-1.0, 1.0);
     let mut l = [
-        crate::adjustments::view_to_lin(c[0]),
-        crate::adjustments::view_to_lin(c[1]),
-        crate::adjustments::view_to_lin(c[2]),
+        d_decode(c[0], linear),
+        d_decode(c[1], linear),
+        d_decode(c[2], linear),
     ];
     if v != 0.0 {
         l = crate::adjustments::vibrance_lin(&l, v);
@@ -1607,9 +1627,9 @@ fn vib_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
         }
     }
     [
-        crate::adjustments::lin_to_view(l[0]),
-        crate::adjustments::lin_to_view(l[1]),
-        crate::adjustments::lin_to_view(l[2]),
+        d_encode(l[0], linear),
+        d_encode(l[1], linear),
+        d_encode(l[2], linear),
     ]
 }
 
@@ -2110,7 +2130,7 @@ fn pointwise_float(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Valu
 /// sample (a 100 row is identity), the constant is percent of half the
 /// linear range (const/200 at 0..1 — corpus-fitted on channel-mixer.psd),
 /// unclipped; absent rows are identity.
-fn cm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
+fn cm_float(c: [f64; 3], adj: &serde_json::Value, linear: bool) -> [f64; 3] {
     let row = |k: &str, ident: [f64; 4]| -> [f64; 4] {
         match adj.get(k).and_then(|v| v.as_object()) {
             Some(o) => {
@@ -2126,20 +2146,20 @@ fn cm_float(c: [f64; 3], adj: &serde_json::Value) -> [f64; 3] {
     let bb = row("blue", [0.0, 0.0, 100.0, 0.0]);
     let gy = row("gray", [100.0, 0.0, 0.0, 0.0]);
     let mix = |m: [f64; 4]| -> f64 {
-        crate::adjustments::view_to_lin(c[0]) * (m[0] / 100.0)
-            + crate::adjustments::view_to_lin(c[1]) * (m[1] / 100.0)
-            + crate::adjustments::view_to_lin(c[2]) * (m[2] / 100.0)
+        d_decode(c[0], linear) * (m[0] / 100.0)
+            + d_decode(c[1], linear) * (m[1] / 100.0)
+            + d_decode(c[2], linear) * (m[2] / 100.0)
             + m[3] / 200.0
     };
     let mono = adj.get("monochrome").and_then(|v| v.as_bool()).unwrap_or(false);
     if mono {
-        let y = crate::adjustments::lin_to_view(mix(gy));
+        let y = d_encode(mix(gy), linear);
         return [y, y, y];
     }
     [
-        crate::adjustments::lin_to_view(mix(rr)),
-        crate::adjustments::lin_to_view(mix(gg)),
-        crate::adjustments::lin_to_view(mix(bb)),
+        d_encode(mix(rr), linear),
+        d_encode(mix(gg), linear),
+        d_encode(mix(bb), linear),
     ]
 }
 
@@ -2192,7 +2212,7 @@ fn nlm_denoise_f(plane: &mut [f32], w: usize, h: usize, h_y: f64, h_c: f64, deta
     }
 }
 
-fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value) {
+fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value, linear: bool) {
     let ty = adj.get("type").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let n = w * h;
     for i in 0..n {
@@ -2203,14 +2223,14 @@ fn deep_color_op(plane: &mut [f32], w: usize, h: usize, adj: &serde_json::Value)
         }
         let c = [(plane[p] / a) as f64, (plane[p + 1] / a) as f64, (plane[p + 2] / a) as f64];
         let out = match ty.as_str() {
-            "hue-saturation" => hs_float(c, adj),
-            "selective-color" => selective_float(c, adj),
-            "black-white" => bw_float(c, adj),
-            "photo-filter" => pf_float(c, adj),
-            "color-balance" => cb_float(c, adj),
-            "gradient-map" => gm_float(c, adj),
-            "vibrance" => vib_float(c, adj),
-            "channel-mixer" => cm_float(c, adj),
+            "hue-saturation" => hs_float(c, adj, linear),
+            "selective-color" => selective_float(c, adj, linear),
+            "black-white" => bw_float(c, adj, linear),
+            "photo-filter" => pf_float(c, adj, linear),
+            "color-balance" => cb_float(c, adj, linear),
+            "gradient-map" => gm_float(c, adj, linear),
+            "vibrance" => vib_float(c, adj, linear),
+            "channel-mixer" => cm_float(c, adj, linear),
             _ => c,
         };
         for k in 0..3 {

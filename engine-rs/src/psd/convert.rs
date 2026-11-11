@@ -102,7 +102,9 @@ fn pixels_to_rgba8(px: &Pixels, is_text: bool, styled_text: bool) -> (Vec<u8>, u
                 o.push(if i % 4 == 3 {
                     (v * 255.0).round().clamp(0.0, 255.0) as u8
                 } else {
-                    (v.powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8
+                    // the 32-bit convention: sRGB-encoded linear (the corpus
+                    // rgb32 fit — PS's stored composite is sRGB-encoded)
+                    (crate::deep::srgb_encoded((*v).clamp(0.0, 1.0) as f64) * 255.0).round().clamp(0.0, 255.0) as u8
                 });
             }
             o
@@ -131,7 +133,9 @@ fn pixels_to_rgba16(px: &Pixels) -> (Vec<u16>, u32, u32) {
                 if i % 4 == 3 {
                     (*v * 65535.0).round().clamp(0.0, 65535.0) as u16
                 } else {
-                    (f64::from(*v).powf(1.0 / 2.2) * 65535.0).round().clamp(0.0, 65535.0) as u16
+                    (crate::deep::srgb_encoded(f64::from(*v).clamp(0.0, 1.0)) * 65535.0)
+                        .round()
+                        .clamp(0.0, 65535.0) as u16
                 }
             })
             .collect(),
