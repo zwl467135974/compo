@@ -27,7 +27,7 @@ async function test(name: string, fn: () => Promise<void> | void): Promise<void>
 
 const W = 100, H = 80;
 /** a 100×80 canvas: a 40×30 red block at (20,15), the rest transparent */
-function subjectCanvas(): HTMLCanvasElement {
+function subjectCanvas() {
   const cv = createCanvas(W, H);
   const x = cv.getContext('2d');
   x.fillStyle = '#ff2020';
