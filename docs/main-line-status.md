@@ -600,6 +600,15 @@ decision is queued for the Track B queue: interpolate polylines like a
 dragged brush (with discrete kept as an explicit option) or document the
 discrete semantics in format.md.
 
+The three-leg 32-bit flip WIP (deep.rs + psd/convert.rs, uncommitted
+since 2026-11-10): owner-assigned to the SECOND machine (2026-11-11) —
+this checkout keeps the WIP uncommitted for its gates-state record:
+compiles clean, deep parity 28/28 PASS, cmyk 4/4 PASS, export round-trip
+5/6 (clip-effects 68 vs budget 64). The remaining leg is the TS mirror:
+deepcompose's deepColorOp/run8 hard-code the 2.2 power while the flipped
+Rust selects the sRGB piecewise via canvas.linear — mirror the flag
+through deep-color.ts + DeepComposeCtx and the export gate closes.
+
 Batch-1 note 2 (2026-11-09, D11 round — a REAL blend bug): the
 frequency-separation reconstruction exposed that **linear-light was
 inverted in all four engines** — the formula read `s + 2·d − 1`
