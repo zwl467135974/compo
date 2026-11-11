@@ -26,6 +26,26 @@ it (iris-blur + the bokeh highlight pass), scatter birds with a seeded
 jittered brush, cut the kite out with the ML subject matte — every frame
 a real `render`. (Generated: `npx tsx scripts/make-capability-demo.ts`.)*
 
+## Artwork rendered by the CLI
+
+Every image below was painted and finished entirely through compo —
+procedural layers, adjustment stacks, and the finishing pass, no external
+editor touched them. The scripts are in the repo
+(`npx tsx scripts/make-heroes.ts all`).
+
+| 山间暮色 (dusk) | 星夜极光 (aurora) | 流光 (deep 16-bit) |
+|---|---|---|
+| ![山间暮色 — layered dusk mountains, lens flare, warped title, wave-distorted lake](docs/assets/hero-dusk.png) | ![星夜极光 — aurora curtains, star field, moon halo, mirror lake](docs/assets/hero-aurora.png) | ![流光 — a deep 16-bit float composite: soft color wells flowed and bloomed](docs/assets/hero-flow.png) |
+
+Dusk: 4 ridge layers with atmospheric perspective, lens-profile vignette,
+anamorphic flare off the sun, wave-distorted lake reflection, a warped
+CJK title with a grain+vignette finish. Aurora: three aurora curtains
+melted by field blur over a star field, moon halo, mirror-lake smears,
+night-tuned finishing. Flow: a **deep 16-bit float** composite — five HDR
+color wells flowed by the wave filter, melted by gaussian blur, bloomed
+from the HDR highlights — the whole pipeline ran float-direct with no 8-bit
+step.
+
 ```
 engine (pure TS) ──┬── desktop app   Photoshop-habit editor in a native window
                    ├── CLI           compo render / probe / apply / export-psd
