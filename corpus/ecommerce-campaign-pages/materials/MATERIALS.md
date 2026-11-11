@@ -71,3 +71,25 @@ met: elements + final result are real (one designer family + one
 production page), not from a single tutorial package.
 
 sha256: see `SHA256SUMS` (regenerated on every materials change).
+
+### tutorial/web-t05/ — T05 倒计时 (2026-11-11)
+
+The countdown element source — a REAL 618 mid-year countdown poster
+source file (chinaz free download, no login): the 最好-clause met in
+full this round (elements + final result from one real source).
+
+| file | shows | anchors | dims | source | fetched |
+|---|---|---|---|---|---|
+| t5-countdown.rar | the shipped archive (PSD + preview + site readme) | provenance verbatim | 12.9 MB | 站长素材 sc.chinaz.com #240418066360 | 2026-11-11 |
+| zpsd3685.psd | the poster source: REAL layer tree (倒/计/时 text layers, "3" + "3 拷贝 2" digit layers, 通用肌理背景, 色相/饱和度 adjustment) — big-digit styling, white extrusion layers, green gradient + grid field | T05's digit vocabulary (giant digit + extrusion, vertical CJK lockup, sparkles, orbit, DAY) | 1242×2208 | same | 2026-11-11 |
+| countdown-composite.png | the flattened composite (full res) | T05's acceptance reference | 1242×2208 | derived from the PSD | 2026-11-11 |
+| countdown-result-preview.jpg | the site preview jpg | secondary reference | 600×1064 | same | 2026-11-11 |
+
+Source URLs:
+- detail page: https://m.sc.chinaz.com/psd/240418066360.html
+- archive: https://downsc.chinaz.net/Files/DownLoad/psd1/202404/zpsd3685.rar
+
+License note: same discipline as `web-reference` — private-repo use for
+corpus training, never redistributed.
+
+sha256: see `SHA256SUMS` (regenerated on every materials change).
