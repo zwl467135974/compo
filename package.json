@@ -1,6 +1,6 @@
 {
   "name": "compo",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "Compo — agent-native image editor. Headless compositing engine; the project file is the API.",
   "type": "module",
   "license": "MIT",

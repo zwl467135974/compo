@@ -1,5 +1,64 @@
 # Release notes
 
+## v0.5.0 (2026-11-11) — the capability sweep: puppet warp, the style panel, the gallery bokeh, the refine workspace
+
+151 commits since v0.4.3 across the engine, the desktop editor, the agent
+surface and the task-corpus flywheel. Highlights:
+
+**Engine — Photoshop-parity depth**
+- **Puppet Warp** (ARAP mesh deformation): op + editor pin tool + a
+  TS↔Rust parity gate — meshes, solves and renders bit-identical across
+  engines; the mesh divergence's real root cause (a negative-bound wrap
+  marking the pad ring covered) found and fixed by the gate itself.
+- **Layer styles complete**: the full style panel (per-family surfaces,
+  preset save/apply), the .asl round-trip (`exportStyles` — the export
+  loads in Photoshop 23's Styles panel; three serialization defects fixed
+  against that oracle), and 9 of PS's 10 layer effects render.
+- **The Blur gallery**: field / iris / tilt-shift on one variable-radius
+  sampler, plus the **bokeh highlight pass** (peak-channel selection,
+  full-blur spread, local-fraction landing).
+- **The blend-mode set complete**: 27 of 27, plus **blend-if**
+  (this-layer/under-channel gates) and the **wave** filter (seeded,
+  dual-engine identical).
+- **Retouch**: brush dynamics (seeded size/opacity jitter), luminosity
+  masks, Calculations / Apply-Image, spot channels with composite
+  overprint, the ML **subject matte as a session** (threshold / feather /
+  add / subtract), **definePattern**, content-aware fill/scale/move.
+- **Deep color**: 16-bit decode rebuilt (bulk assembly) with **row-ranged
+  region decoding** — a sparse deep probe decodes only the region's rows,
+  verified bit-equal to the full decode; deep GIF export.
+
+**Desktop editor**
+- **选择并遮住 (refine workspace)**: smooth / shift-edge / contrast /
+  feather over any selection with a live red-overlay preview, applied
+  back or baked as a layer mask.
+- Text deep water (paragraph boxes, vertical, path text, faux styles,
+  PSD live text records), align/distribute, line styles, crop ratios,
+  RGB split, channel-pack export, PDF import (a layer per page), GIF
+  layers with a timeline, five lens-effects optics, the history panel.
+- Fixed: the browser dev boot (a cold-boot ordering crash), **psb import
+  broken in the browser** (a `process` reference in bundled code), the
+  psd/spa import defects the UI suite caught.
+
+**Agent surface**
+- New ops: `puppetWarp`, `wave`, `setMask { subject/session }`,
+  `setMask { colorRange }`, `definePattern`, `exportStyles`,
+  `calculations` / `applyImage`, blend-if fields, `strokePath` dynamics,
+  `setLayerAnimation` (GIF timelines) — all dual-target and
+  parity-pinned.
+- The **UI task suite grew to 27 industry task chains** (retouch / art /
+  design) driven through the real interface — **27/27 USABLE**.
+
+**Task corpus (the flywheel)**: 10 task cards produced and run across 5
+professions (ecom, portrait, archviz, print, game UI, brand) — 9/10 +
+10/10 verdicts, 16 production lessons clustered into 3 skill
+disciplines, defects.md carrying the honest S1 defect (denoise-nlm 8-bit
+near-no-op).
+
+Packaging unchanged (the gitee-friendly split): the installer carries
+u2netp + onnxruntime; u2net / birefnet_lite download separately into
+models/ from the release assets.
+
 ## v0.4.3 (2026-11-04) — the stroke-emboss shading fix
 
 Two real PSD-import fixes plus the oracle bookkeeping set straight:

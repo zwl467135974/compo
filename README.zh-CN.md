@@ -16,6 +16,13 @@ compo 是一个功能完整、轻量、快速的图像编辑器，操作习惯�
 镜头校正去暗角、颜色替换画笔、弧形标题字，最后用像素 probe 验证。
 （这个 GIF 本身也是由本仓库生成的：`npx tsx scripts/make-agent-demo.ts`。）*
 
+![同一套流水线驱动的新引擎能力](docs/assets/capability-showcase.gif)
+
+*更新的引擎能力，同一条流水线：波浪变形湖面、puppet warp 弯风筝尾巴、
+光圈模糊 + 散景让太阳出焦而不发灰、种子抖动笔刷点鸟、ML 主体蒙版抠出
+风筝——每一帧都是真实的 `render` 结果。（生成：
+`npx tsx scripts/make-capability-demo.ts`。）*
+
 ```
 引擎（纯 TS）──┬── 桌面应用   原生窗口里的 PS 习惯编辑器
               ├── CLI        compo render / probe / apply / validate
@@ -27,10 +34,10 @@ compo 是一个功能完整、轻量、快速的图像编辑器，操作习惯�
 **Windows 10+ x64，无任何前置依赖**（无需 GPU、无运行时下载，ML 模型
 内置在安装包里）：
 
-- `compo_0.2.0_x64-setup.exe` —— NSIS 安装器，推荐
-- `compo_0.2.0_x64_en-US.msi` —— MSI 格式，适合统一部署
+- `compo_0.5.0_x64-setup.exe` —— NSIS 安装器，推荐
+- `compo_0.5.0_x64_en-US.msi` —— MSI 格式，适合统一部署
 
-从仓库的 **Releases** 页面获取（`v0.1.0`、`v0.2.0`）。当前版本说明：
+从仓库的 **Releases** 页面获取（`v0.1.0` → `v0.5.0`）。当前版本说明：
 [docs/release-notes.zh-CN.md](docs/release-notes.zh-CN.md)。
 
 ## 快速上手（给美术同学）
@@ -89,6 +96,14 @@ compo 是一个功能完整、轻量、快速的图像编辑器，操作习惯�
 - **自动化** —— 每个文档都能端到端脚本化（见下）：MCP 服务带协作式
   取消（被取消的 24MP 任务 ≤44ms 内停下）与 zstd 打包传输；打开的
   编辑器还会实时采纳外部写入、绝不覆盖未保存的人工修改。
+- **PS 结构化的扩展能力** —— Puppet Warp（ARAP 网格变形，op + 编辑器
+  图钉工具，TS↔Rust 逐位一致）、波浪滤镜、27 种混合模式全量、混合颜色
+  带、模糊画廊（场景 / 光圈带散景高光 / 移轴）、笔刷动态（种子抖动）、
+  亮度蒙版、计算/应用图像、专色通道、主体蒙版会话（阈值 / 羽化 /
+  加减）、图案定义、Photoshop 样式库往返（.asl 导出经 PS 自己的样式
+  面板验证）、深色（16 位）文档行区间区域解码。
+- **桌面精修工作区** —— 任意选区上的 选择并遮住：平滑 / 移动边缘 /
+  对比 / 羽化，红罩实时预览，可应用回选区或烘焙成图层蒙版。
 
 ## Agent 循环
 
@@ -122,7 +137,7 @@ npx tsx src/cli.ts watch demo/sunset.compo  # 实时视图；另一个终端 app
 ```bash
 npm install
 npm run typecheck   # 双目标：node (src/) 与浏览器 (editor/)
-npm test            # 285 个测试
+npm test            # 358 个测试
 npm run editor:dev  # 浏览器里跑编辑器（?project=demo/sunset.compo）
 npm run gui         # 原生窗口（tauri dev）
 npm run gui:build   # 发布安装包（NSIS + MSI）
