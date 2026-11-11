@@ -33,6 +33,76 @@ function modelsRoot(): string {
   return process.env.COMPO_MODELS ?? resolve('models');
 }
 
+// ── cut-subject matte post-processing (F13/F15 fix round, 2026-11-11) ──
+// rect args are "x0,y0,x1,y1;..." in LAYER pixel space (the matte's own
+// coordinate frame — the same space --protect used in the corpus tools).
+const parseRects = (v: string | undefined): Array<[number, number, number, number]> =>
+  v ? v.split(';').map((r) => r.split(',').map(Number) as [number, number, number, number]) : [];
+
+// F13: semantic protection without a model — the task card declares the
+// product region(s); the matte inside a keep rect is forced back to FULL
+// reveal, so same-family-color erase misfires can never eat the product
+// (the corpus tools' --protect, promoted into the engine CLI)
+async function postProcessMatte(dir: string, layer: { imageFile?: string }, matte: Uint8Array, rest: string[]): Promise<Uint8Array> {
+  const keepIdx = rest.indexOf('--keep');
+  const keepRects = parseRects(keepIdx >= 0 ? rest[keepIdx + 1] : undefined);
+  if (!keepRects.length || !layer.imageFile) return matte;
+  const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(matte);
+  const cv = createCanvas(img.width, img.height);
+  const x = cv.getContext('2d');
+  x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, img.width, img.height);
+  for (const [x0, y0, x1, y1] of keepRects) {
+    for (let yy = Math.max(0, y0); yy < Math.min(img.height, y1); yy++) {
+      for (let xx = Math.max(0, x0); xx < Math.min(img.width, x1); xx++) {
+        d.data[(yy * img.width + xx) * 4] = 255; // R = luma reveal, full
+      }
+    }
+  }
+  x.putImageData(d, 0, 0);
+  const buf = cv.toBuffer('image/png');
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+// F3: region-of-interest hint, NO new model — crop the layer raster to the
+// declared rect before inference, run the matte on the isolated subject,
+// then paste the matte back at the crop offset (the model sees a clean
+// window instead of a cluttered scene; u2net picked pavement over the shoe
+// precisely because the scene was cluttered). Zero model downloads.
+async function maybeCrop(dir: string, layer: { imageFile?: string }, rest: string[]): Promise<Uint8Array> {
+  const cropIdx = rest.indexOf('--crop');
+  const cropRects = parseRects(cropIdx >= 0 ? rest[cropIdx + 1] : undefined);
+  if (!cropRects.length || !layer.imageFile) return layerPngBytes(dir, layer.imageFile!);
+  const [x0, y0, x1, y1] = cropRects[0]; // one rect: the subject's bounding box
+  const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(layerPngBytes(dir, layer.imageFile));
+  const w = Math.min(x1, img.width) - x0, h = Math.min(y1, img.height) - y0;
+  if (w <= 0 || h <= 0) throw new Error(`--crop rect [${x0},${y0},${x1},${y1}] is empty for ${img.width}x${img.height} layer raster`);
+  const cv = createCanvas(w, h);
+  cv.getContext('2d').drawImage(img, x0, y0, w, h, 0, 0, w, h);
+  const buf = cv.toBuffer('image/png');
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+// paste a cropped matte back into the full layer frame at the crop offset
+async function pasteMatteBack(dir: string, layer: { imageFile?: string }, matte: Uint8Array, rest: string[]): Promise<Uint8Array> {
+  const cropIdx = rest.indexOf('--crop');
+  const cropRects = parseRects(cropIdx >= 0 ? rest[cropIdx + 1] : undefined);
+  if (!cropRects.length || !layer.imageFile) return matte;
+  const [x0, y0] = cropRects[0];
+  const { createCanvas, loadImage } = await import('@napi-rs/canvas');
+  const full = await loadImage(layerPngBytes(dir, layer.imageFile));
+  const m = await loadImage(matte);
+  const cv = createCanvas(full.width, full.height);
+  const x = cv.getContext('2d');
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, full.width, full.height); // outside the crop: fully concealed
+  x.drawImage(m, x0, y0);
+  const buf = cv.toBuffer('image/png');
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
 function usage(): never {
   console.log(`compo — agent-native image editor (engine v${FORMAT_VERSION})
 
@@ -63,6 +133,8 @@ function usage(): never {
   compo batch <script.json>                  in-process pipeline: JSON array of
                                              {new:{width,height}} | {apply:[ops]} | {render:"out.png"}
   compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
+                    [--crop x0,y0,x1,y1]  ROI hint: matte the isolated region (F3, no new model)
+                    [--keep x0,y0,x1,y1;...]  rects the mask must reveal fully (F13 semantic protect)
   compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)
   compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,
                                              steps, and what compo can play (agent-only)
@@ -325,7 +397,7 @@ try {
         // unique per run — leftover temp from a killed run must not collide
         const tag = `${Date.now()}-${process.pid}`;
         const tmpIn = join(tmpdir(), `compo-rembg-in-${tag}.png`);
-        writeFileSync(tmpIn, layerPngBytes(dir, layer.imageFile));
+        writeFileSync(tmpIn, await maybeCrop(dir, layer, rest));
         const tmpOut = join(tmpdir(), `compo-rembg-out-${tag}.png`);
         const py = 'import sys, io\n' +
           'from rembg import new_session, remove\n' +
@@ -337,7 +409,9 @@ try {
         const pyFile = join(tmpdir(), 'compo-rembg-run.py');
         writeFileSync(pyFile, py);
         execFileSync('python', [pyFile, tmpIn, tmpOut], { stdio: 'inherit' });
-        const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmpOut }];
+        const tmpPost = join(tmpdir(), `compo-rembg-post-${tag}.png`);
+        writeFileSync(tmpPost, await postProcessMatte(dir, layer, await pasteMatteBack(dir, layer, readFileSync(tmpOut), rest), rest));
+        const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmpPost }];
         await applyOps(dir, ops);
         // fresh temp files can still be held by the AV scanner on Windows —
         // a plain rmSync EPERMs even though the work already landed
@@ -345,6 +419,7 @@ try {
         rmSync(pyFile, { force: true });
         rmSync(tmpIn, { force: true, maxRetries: 10, retryDelay: 100 });
         rmSync(tmpOut, { force: true, maxRetries: 10, retryDelay: 100 });
+        rmSync(tmpPost, { force: true, maxRetries: 10, retryDelay: 100 });
         console.log(JSON.stringify({ layer: layer.id, engine: 'rembg', model: rembgModel }));
         break;
       }
@@ -364,10 +439,10 @@ try {
       if (!layer || layer.kind !== 'image' || !layer.imageFile) {
         throw new Error(wanted ? `layer "${wanted}" is not a pixel layer` : 'no pixel layer to matte');
       }
-      const res = await mlSubjectMatte(layerPngBytes(dir, layer.imageFile), modelsRoot(), modelId);
+      const res = await mlSubjectMatte(await maybeCrop(dir, layer, rest), modelsRoot(), modelId);
       if (!res) throw new Error('matte inference failed');
       const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
-      writeFileSync(tmp, res.matte);
+      writeFileSync(tmp, await postProcessMatte(dir, layer, await pasteMatteBack(dir, layer, res.matte, rest), rest));
       const ops: Op[] = [{ op: 'setMask', id: layer.id, source: tmp }];
       await applyOps(dir, ops); // copies into images/<id>.mask.png, validates, saves
       const { rmSync } = await import('node:fs');

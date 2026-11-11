@@ -16,7 +16,7 @@ product "standing" on the surface.
 - **Method 方法:** compo's PS drop-shadow layer effect (format v2
   `effects.shadow` — angle/distance/blur/color/opacity) via
   `updateLayer`, under-effect (never darkens the product). Spec params:
-  angle −90 (straight down in compo's geometry), distance 14, blur 24,
+  angle 90 (straight DOWN — the verified convention, F15: compo matches PS, angle 90 drops the shadow below the subject; the earlier −90 here and in the generators rendered the shadow ABOVE, an erratum caught by campaign T01's A/B and re-verified in the F15 fix round), distance 14, blur 24,
   black @ 0.45.
 
 ## Acceptance 验收 — `../accept/shadow.mjs`

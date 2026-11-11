@@ -92,7 +92,7 @@ EOF
   node "$TSX" "$CLI" apply "$R" "$R/ops-wb.json" >/dev/null
   cat > "$R/ops-sh.json" <<'EOF'
 [
-  { "op": "updateLayer", "id": "subject", "patch": { "effects": { "shadow": { "angle": -90, "distance": 20, "blur": 26, "color": [0, 0, 0], "opacity": 0.51 } } } }
+  { "op": "updateLayer", "id": "subject", "patch": { "effects": { "shadow": { "angle": 90, "distance": 20, "blur": 26, "color": [0, 0, 0], "opacity": 0.51 } } } }
 ]
 EOF
   node "$TSX" "$CLI" apply "$R" "$R/ops-sh.json" >/dev/null

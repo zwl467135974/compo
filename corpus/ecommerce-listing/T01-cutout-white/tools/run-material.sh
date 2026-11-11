@@ -139,7 +139,7 @@ if [ "${TARGET:-white}" = "shadow" ]; then
   # darkens the product); straight down = angle −90 in compo's geometry
   cat > "$R/ops-shadow.json" <<'EOF'
 [
-  { "op": "updateLayer", "id": "subject", "patch": { "effects": { "shadow": { "angle": -90, "distance": 14, "blur": 24, "color": [0, 0, 0], "opacity": 0.45 } } } }
+  { "op": "updateLayer", "id": "subject", "patch": { "effects": { "shadow": { "angle": 90, "distance": 14, "blur": 24, "color": [0, 0, 0], "opacity": 0.45 } } } }
 ]
 EOF
   node "$TSX" "$CLI" apply "$R" "$R/ops-shadow.json" >/dev/null
