@@ -61,6 +61,12 @@ export class Selection {
     this.combine(next, mode);
   }
 
+  /** public mask readout (定义图案's bbox scan; smart modules combine via
+   *  combinePublic) */
+  getMask(): Uint8Array | null {
+    return this.mask;
+  }
+
   /** mode: 0 replace, 1 add (shift), 2 subtract (alt), 3 intersect (alt+shift) */
   private combine(next: Uint8Array, mode: number): void {
     if ((mode === 2 || mode === 3) && !this.mask) return; // subtract/intersect nothing: no-op

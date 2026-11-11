@@ -27,6 +27,7 @@ export interface ShortcutActions {
   defaultColors(): void;
   fillFg(): void;
   fillBg(): void;
+  definePattern(): void;
   selectAll(): void;
   deselect(): void;
   invertSelection(): void;

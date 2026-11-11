@@ -1360,6 +1360,80 @@ function wireActions(): ShortcutActions {
     },
     fillFg: () => paint.fillFg(),
     fillBg: () => paint.fillBg(),
+    definePattern: () => void (async () => {
+      // PS Edit › Define Pattern: the active layer's pixels (the selection's
+      // bbox when a selection exists) bake to a project PNG the pattern
+      // stamp / pattern overlay reference by path
+      const layer = doc.activeLayer();
+      const store = layer && layer.kind === 'image' && !layer.isGroup ? doc.getRaster(layer.id) : null;
+      if (!layer || !store) { status.tool.textContent = '定义图案：需要一个像素图层'; return; }
+      const W = store.width, H = store.height;
+      const buf = new Uint8ClampedArray(W * H * 4);
+      store.exportTo(buf, W);
+      let rx = 0, ry = 0, rw = W, rh = H;
+      if (selection?.active) {
+        // the selection's bbox in DOC px, mapped into layer px through the
+        // transform (axis-aligned only — rotated/flipped layers fall back
+        // to the opaque bbox)
+        const t = layer.transform;
+        if (t && !(t.rotation ?? 0)) { // axis-aligned only — rotated layers fall back to the opaque bbox
+          const tx0 = t.x ?? 0, ty0 = t.y ?? 0;
+          const mask = selection.getMask();
+          let minX = selection.width, minY = selection.height, maxX = -1, maxY = -1;
+          for (let y = 0; y < selection.height; y++) {
+            for (let x = 0; x < selection.width; x++) {
+              if (mask && mask[y * selection.width + x] > 0) {
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+              }
+            }
+          }
+          if (maxX >= 0) {
+            const sx = W / (t.width || W), sy = H / (t.height || H);
+            rx = Math.max(0, Math.floor((minX - tx0) * sx));
+            ry = Math.max(0, Math.floor((minY - ty0) * sy));
+            rw = Math.max(1, Math.min(W - rx, Math.ceil((maxX - minX + 1) * sx)));
+            rh = Math.max(1, Math.min(H - ry, Math.ceil((maxY - minY + 1) * sy)));
+          }
+        }
+      } else {
+        // the opaque bounding box (alpha > 12)
+        let minX = W, minY = H, maxX = -1, maxY = -1;
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            if (buf[(y * W + x) * 4 + 3] > 12) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX < 0) { status.tool.textContent = '定义图案：图层没有不透明像素'; return; }
+        rx = minX; ry = minY; rw = maxX - minX + 1; rh = maxY - minY + 1;
+      }
+      if (rx >= W || ry >= H || rw < 1 || rh < 1) { status.tool.textContent = '定义图案：选区与图层不相交'; return; }
+      const tile = document.createElement('canvas');
+      tile.width = rw;
+      tile.height = rh;
+      const tctx = tile.getContext('2d')!;
+      const id = tctx.createImageData(rw, rh);
+      for (let y = 0; y < rh; y++) {
+        for (let x = 0; x < rw; x++) {
+          const si = ((ry + y) * W + (rx + x)) * 4;
+          const di = (y * rw + x) * 4;
+          id.data[di] = buf[si]; id.data[di + 1] = buf[si + 1];
+          id.data[di + 2] = buf[si + 2]; id.data[di + 3] = buf[si + 3];
+        }
+      }
+      tctx.putImageData(id, 0, 0);
+      const rel = `images/${layer.id}.pattern.png`;
+      await backend.writeImage(doc.dir!, rel, tile.toDataURL('image/png'));
+      status.tool.textContent = `图案已定义：${rel}（${rw}×${rh}）`;
+      renderChrome();
+    })(),
     selectAll: () => { selection?.all(); renderChrome(); },
     deselect: () => { selection?.none(); renderChrome(); },
     invertSelection: () => { selection?.invert(); renderChrome(); },
@@ -4244,6 +4318,8 @@ function buildMenuBar(): void {
       ...recentItems,
     ] },
     { title: '编辑', items: [
+      ['定义图案', () => actions.definePattern(), undefined, activeImage],
+      ['sep', undefined],
       ['撤销', () => actions.undo(), 'undo', () => doc.canUndo],
       ['重做', () => actions.redo(), 'redo', () => doc.canRedo],
       ['sep', undefined],

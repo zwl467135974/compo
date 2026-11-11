@@ -4,7 +4,7 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -333,6 +333,18 @@ export type Op =
   | { op: 'contentAwareScale'; id: string; width: number; height: number }
   | { op: 'contentAwareMove'; id: string; region: { x: number; y: number; w: number; h: number }; to: { x: number; y: number }; seed?: number } // PS's Content-Aware Move: the region's pixels paste at `to` (clipped at the raster) and the source hole fills from the surrounding content — the fill runs before the paste, so it never samples the moved object
   | { op: 'importImage'; as: string; source?: string; fill?: FillSpec } // stage pixels once, reference from many layers; re-import overwrites
+  | { op: 'definePattern';
+      /** PS Edit › Define Pattern (定义图案): the layer's pixels within
+       *  `rect` (LAYER pixel coords — a pattern tile is the layer's own
+       *  content; doc placement is irrelevant) bake to a project PNG the
+       *  pattern stamp / pattern overlay / fill reference by path.
+       *  Transparent px are preserved (RGBA). Default rect: the layer's
+       *  opaque bounding box. */
+      id: string;
+      /** project-relative PNG path; defaults to images/<id>.pattern-N.png
+       *  (N = the next unused index for this layer) */
+      file?: string;
+      rect?: { x: number; y: number; w: number; h: number } }
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec } // swap pixels in place — id, transform, mask survive
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
 
@@ -755,6 +767,62 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const out = resolve(op.file);
       mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, bytes);
+      break;
+    }
+    case 'definePattern': {
+      // PS Edit › Define Pattern: the layer's pixels within the rect (layer
+      // px; default = the opaque bounding box) bake to a project PNG the
+      // pattern stamp / pattern overlay reference by path
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile)
+        throw new Error('definePattern: needs an image layer with pixels');
+      if (pngInfo(new Uint8Array(readFileSync(resolve(root, layer.imageFile))))?.bitDepth === 16)
+        throw new Error('definePattern: deep layers refused — patterns are 8-bit');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const W = img.width, H = img.height;
+      const cv = createCanvas(W, H);
+      const cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0);
+      const px = cx.getImageData(0, 0, W, H).data;
+      let r = op.rect;
+      if (!r) {
+        let minX = W, minY = H, maxX = -1, maxY = -1;
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            if (px[(y * W + x) * 4 + 3] > 12) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX < 0) throw new Error('definePattern: the layer has no opaque pixels');
+        r = { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+      }
+      if (r.w < 1 || r.h < 1 || r.x < 0 || r.y < 0 || r.x + r.w > W || r.y + r.h > H)
+        throw new Error(`definePattern: rect ${r.x},${r.y} ${r.w}×${r.h} is outside the ${W}×${H} layer`);
+      const tile = createCanvas(r.w, r.h);
+      tile.getContext('2d').drawImage(cv, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      let file = op.file;
+      if (!file) {
+        // images/<id>.pattern-N.png — N counts the layer's existing patterns
+        let n = 0;
+        try {
+          for (const f of readdirSync(resolve(root, 'images'))) {
+            const mt = f.match(new RegExp(`^${op.id}\\.pattern-(\\d+)\\.png$`));
+            if (mt) n = Math.max(n, Number(mt[1]));
+          }
+        } catch { /* no images dir yet */ }
+        n += 1;
+        file = `images/${op.id}.pattern-${n}.png`;
+      } else if (!file.startsWith('images/') || file.includes('..')) {
+        throw new Error('definePattern: file must be a project-relative images/ path');
+      }
+      const abs = resolve(root, file);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, tile.toBuffer('image/png'));
       break;
     }
     case 'setMask': {
