@@ -55,3 +55,11 @@ closes it → `wontfix <reason>` by owner decision only.
   field rendered BLACK because no layer referenced the staged PNG; fixed
   by adding the bg layer · evidence: T02-couponstrip/runs/RECORDS.md
   run 1 · fixed 2026-11-11 (same-session task iteration)
+- #5 [engine-finding] 2026-11-11 · campaign-pages/T07 · strokePath treats
+  points as DISCRETE dab centers — no interpolation along segments
+  (a two-point zigzag row landed only its two end dabs, ~20% coverage;
+  dense point lists every ≤15px are required for full coverage). PS's
+  brush interpolates along a dragged path; an ops polyline arguably
+  should too — worth a Track B decision (interpolate + keep discrete as
+  an option, or document as-is) · evidence:
+  T07-themes/runs/RECORDS.md runs 1-3 · open

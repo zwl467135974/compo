@@ -592,6 +592,14 @@ field; physically consistent PS occlusion, probed at (62,0,0)). Flat
 notched modules must stay unshadowed or split the notch onto its own
 layer. Filed as corpus/ISSUES.md #3; the strip ships flat.
 
+Track-A corpus finding (2026-11-11, campaign-pages T07, ISSUES #5):
+strokePath treats its points as discrete dab centers — no interpolation
+along segments (a two-point-per-row zigzag landed only the end dabs,
+~20% coverage; dense points every ≤15px restore full coverage). A
+decision is queued for the Track B queue: interpolate polylines like a
+dragged brush (with discrete kept as an explicit option) or document the
+discrete semantics in format.md.
+
 Batch-1 note 2 (2026-11-09, D11 round — a REAL blend bug): the
 frequency-separation reconstruction exposed that **linear-light was
 inverted in all four engines** — the formula read `s + 2·d − 1`
