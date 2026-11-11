@@ -186,8 +186,9 @@ the standing picture:
   honest remainder is small: a define-selection-as-pattern op (PS
   Edit › Define Pattern) has no op/GUI, true field/iris/tilt-shift
   blur (progressive-blur approximates), pen/vector select-and-mask
-  authoring, and the ML select staying editor-side. These ride the
-  friction list (②'s driver), not a queue.
+  authoring, and the ML select staying editor-side (pen/vector authoring
+  is NOT in this remainder — the path op family closed it). These ride
+  the friction list (②'s driver), not a queue.
   **The battle-frame production-gap list (z-decompose, boundary-oracle
   heal, structure-aware refinement, part libraries, pixel-art finishing)
   is REMOVED from the engine queue (owner, 2026-11-09): the campaign is

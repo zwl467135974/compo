@@ -99,7 +99,7 @@ primitives:
 
 | Domain | Status | What's missing |
 |---|---|---|
-| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; pen/vector authoring. (color-range: ✅ `setMask { colorRange }` + the GUI 色彩范围 dialog) |
+| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; the ML select itself stays editor-side. (✅ color-range: `setMask { colorRange }` + the GUI 色彩范围 dialog; ✅ pen/vector authoring: the path op family — `addPath`/`updatePath`/`pathToMask`/描边 — plus vmsk import) |
 | Layers & blending | ✅ core parity | — Dissolve/Darker-Color/Lighter-Color (27 of 27 modes), blend-if (`blendIf`), layer-style AUTHORING (`writeAsl` + `exportStyles`, **PS-23.0 panel verified**) all landed 2026-11-09/10 |
 | Masks & channels | ✅ core parity | luminosity-mask ergonomics (⌘⌥2 + the dialog), Calculations/Apply-Image ops; vector masks stay import-only |
 | Tone & color | ✅ core parity | vibrance, LUT, LAB; print-managed CMYK depth |
