@@ -29,6 +29,11 @@ const TERM_H = 104; // terminal strip height
 const FRAME_W = W + 40;
 const FRAME_H = TERM_H + H + 36;
 const SS = 2; // supersampling factor — text and gradients stay crisp
+// encode dimensions: frames are pushed at SS× (the big canvas IS the frame;
+// downsampling to 1× first then letting the browser upscale was the old
+// pixel-mush path) — encodeGif must be told the SS size or it misreads
+const EW = FRAME_W * SS;
+const EH = FRAME_H * SS;
 
 const outDir = 'docs/assets';
 mkdirSync(outDir, { recursive: true });
@@ -271,7 +276,7 @@ const frames: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
 let probeOut = '';
 const termFont = (size: number): string => `${size}px Consolas, "Courier New", monospace`;
 
-/** one composed frame around the current composite (returned at 1×) */
+/** one composed frame around the current composite (returned at SS×) */
 const composeFrame = (idx: number, img: NapiImage, cmd: string, note: string, typing = 0): NapiCanvas => {
   const big = createCanvas(FRAME_W * SS, FRAME_H * SS);
   const c = big.getContext('2d');
@@ -312,15 +317,9 @@ const composeFrame = (idx: number, img: NapiImage, cmd: string, note: string, ty
   c.fillStyle = '#2d333b';
   c.fillRect(18, TERM_H + 16, W + 4, H + 4);
   c.drawImage(img, 20, TERM_H + 18);
-  // downsample
-  const frame = createCanvas(FRAME_W, FRAME_H);
-  const fc = frame.getContext('2d');
-  fc.imageSmoothingEnabled = true;
-  fc.imageSmoothingQuality = 'high';
-  fc.drawImage(big, 0, 0, FRAME_W, FRAME_H);
   // DEMO_FRAMES=<dir> dumps each frame as a PNG (GIFs are hard to eyeball)
-  if (process.env.DEMO_FRAMES) writeFileSync(join(process.env.DEMO_FRAMES, `f${String(idx).padStart(2, '0')}.png`), frame.toBuffer('image/png'));
-  return frame;
+  if (process.env.DEMO_FRAMES) writeFileSync(join(process.env.DEMO_FRAMES, `f${String(idx).padStart(2, '0')}.png`), big.toBuffer('image/png'));
+  return big;
 };
 
 // 开场标题卡：先讲清楚这段 GIF 是什么（中文）
@@ -342,9 +341,7 @@ const composeFrame = (idx: number, img: NapiImage, cmd: string, note: string, ty
   c.fillStyle = '#3fb950';
   c.font = '15px Consolas, monospace';
   c.fillText('npx tsx src/cli.ts apply shot.compo 0N-xxx.json', 42, 196);
-  const frame = createCanvas(FRAME_W, FRAME_H);
-  frame.getContext('2d').drawImage(big, 0, 0, FRAME_W, FRAME_H);
-  frames.push({ rgba: new Uint8ClampedArray(frame.getContext('2d')!.getImageData(0, 0, FRAME_W, FRAME_H).data), delayMs: 2000 });
+  frames.push({ rgba: new Uint8ClampedArray(c.getImageData(0, 0, EW, EH).data), delayMs: 2000 });
 }
 
 let lastCmd = '';
@@ -356,7 +353,7 @@ for (const [sIdx, stage] of stages.entries()) {
     // type-on: the prompt with a growing command, over the PREVIOUS canvas
     for (const frac of [0.4, 0.72, 1]) {
       const f = composeFrame(frameIdx++, img, stage.cmd, stage.note, frac);
-      frames.push({ rgba: new Uint8ClampedArray(f.getContext('2d')!.getImageData(0, 0, FRAME_W, FRAME_H).data), delayMs: 110 });
+      frames.push({ rgba: new Uint8ClampedArray(f.getContext('2d')!.getImageData(0, 0, EW, EH).data), delayMs: 110 });
     }
     lastCmd = stage.cmd;
   }
@@ -367,7 +364,7 @@ for (const [sIdx, stage] of stages.entries()) {
   }
   const png2 = await renderProjectPng(loadProject(proj));
   const f = composeFrame(frameIdx++, await loadImage(png2), stage.cmd, stage.note);
-  const data = f.getContext('2d')!.getImageData(0, 0, FRAME_W, FRAME_H).data;
+  const data = f.getContext('2d')!.getImageData(0, 0, EW, EH).data;
   frames.push({ rgba: new Uint8ClampedArray(data), delayMs: stage.delayMs });
   if (sIdx === stages.length - 1) {
     // one closing hold on the finished frame
@@ -378,7 +375,7 @@ for (const [sIdx, stage] of stages.entries()) {
 // per-frame palettes + dithering + k-means refinement: the raw warm frame
 // and the graded blue frame never share a palette, photographic gradients
 // dither instead of banding, and palette boxes average where pixels live
-const gif = encodeGif(FRAME_W, FRAME_H, frames, { maxColors: 256, perFramePalette: true, dither: true, refine: 3 });
+const gif = encodeGif(EW, EH, frames, { maxColors: 256, perFramePalette: true, dither: true, refine: 3 });
 writeFileSync(join(outDir, 'agent-loop.gif'), gif);
 console.log(`docs/assets/agent-loop.gif — ${frames.length} frames, ${(gif.length / 1e6).toFixed(2)} MB`);
 rmSync(work, { recursive: true, force: true });

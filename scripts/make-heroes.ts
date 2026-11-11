@@ -91,7 +91,9 @@ async function finish(dir: string, out: string): Promise<void> {
   await applyOps(dir, [
     // the finishing pass: an S-curve, tonal separation, then grain+vignette
     { op: 'addLayer', layer: { id: 'grade', name: '调色', kind: 'adjustment', adjustment: { type: 'curves', points: [{ x: 0, y: 0 }, { x: 64, y: 56 }, { x: 128, y: 132 }, { x: 196, y: 208 }, { x: 255, y: 255 }] } } },
-    { op: 'addLayer', layer: { id: 'grain', name: '颗粒', kind: 'adjustment', adjustment: { type: 'grain', amount: 9, size: 2, seed: 42 } } },
+    // fine 1px grain at low amount — chunky 2px grain read as TV static
+    // once zoomed and lifted the shadows gray
+    { op: 'addLayer', layer: { id: 'grain', name: '颗粒', kind: 'adjustment', adjustment: { type: 'grain', amount: 4, size: 1, seed: 42 } } },
     { op: 'addLayer', layer: { id: 'vig', name: '暗角', kind: 'adjustment', adjustment: { type: 'vignette', amount: 0.42, feather: 0.62 } } },
   ] as unknown as Op[]);
   const p = await loadProject(dir);
@@ -367,7 +369,7 @@ async function aurora(): Promise<void> {
   // grain, softer vignette, bloom tuned to the aurora's level
   await applyOps(r0, [
     { op: 'addLayer', layer: { id: 'bloom', name: '辉光', kind: 'adjustment', adjustment: { type: 'bloom', size: 70, threshold: 60, intensity: 0.5 } } },
-    { op: 'addLayer', layer: { id: 'grain', name: '颗粒', kind: 'adjustment', adjustment: { type: 'grain', amount: 8, size: 2, seed: 42 } } },
+    { op: 'addLayer', layer: { id: 'grain', name: '颗粒', kind: 'adjustment', adjustment: { type: 'grain', amount: 4, size: 1, seed: 42 } } },
     { op: 'addLayer', layer: { id: 'vig', name: '暗角', kind: 'adjustment', adjustment: { type: 'vignette', amount: 0.3, feather: 0.75 } } },
   ] as unknown as Op[]);
   const p = await loadProject(r0);

@@ -328,7 +328,10 @@ async function main(): Promise<void> {
   await composeFrame(png, `步骤 12/${TOTAL} · 成品`, 'compo export lake.compo --format psd', '分层交付：PSD 回读、GIF 时间线、CMYK 印刷同一条流水线');
   frames.push({ rgba: new Uint8ClampedArray(frames[frames.length - 1].rgba), delayMs: 2400 });
 
-  const gif = encodeGif(FRAME_W, FRAME_H, frames, { maxColors: 256, perFramePalette: true, dither: true, refine: 3 });
+  // encode at the SS resolution — the frames ARE SS-sized RGBA (text was
+  // drawn at SS px), encoding at FRAME_W×FRAME_H would misread them as 1x
+  // and crop every frame to its top-left corner
+  const gif = encodeGif(FRAME_W * SS, FRAME_H * SS, frames, { maxColors: 256, perFramePalette: true, dither: true, refine: 3 });
   writeFileSync(join(outDir, 'capability-showcase.gif'), gif);
   console.log(`docs/assets/capability-showcase.gif — ${frames.length} frames, ${(gif.length / 1e6).toFixed(2)} MB`);
 }
