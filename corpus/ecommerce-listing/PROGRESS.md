@@ -61,6 +61,7 @@ stay out of the code.**
 | F13 | 语义级洞/阴影判别缺失——擦除的逐像素颜色测试在同族色材料上误删产品(软鞋鞋底、display 白鞋被打碎) | T04 gate2 软鞋/display | capability+flow — **DEFERRED (recorded)**: craft mitigation is standing practice (task card declares product region + `--protect` rects in mask-clean-render.mjs); semantic discrimination needs the promptable/model era (F3), not a heuristic patch |
 | F14 | ~~shadow.mjs 的豆包路线校准~~ | T03 doubao-route | **FIXED** ✅ shadow-ref v4: wrap-around gray-band measurement against the Doubao reference, texture-agnostic, reference-calibrated floor |
 | F12 | 方向人工确认门 — **三轮 PASSED(2026-11-01):7 素材全梯通过,业主评价"比豆包版本还好一点,但不多"——达到行业参照水准并略有超出。方向收口。** 一轮(盲审,边角毛躁不通过)→ 归因(修边工序缺失+标准未定义)→ 参照驱动方法确立(豆包锚点+rembg 交叉)→ 修边管线四工序(erode/feather/去污/cleanMatte)→ 二轮(2 过 3 不过,根因=u2net 白上白蒙版限制)→ 豆包蒙版路线 → 三轮全过 | direction closure | human gate |
+| F15 | 阴影角度约定勘误——引擎 angle 90 = 投影在下方（PS 一致，A/B diff 验证），listing T03 仪器注释写反（−90 误标为下方）——改注释非改引擎 | campaign T01 RECORDS | docs — **OPEN (补录 2026-11-11：campaign T01 说已入本队列但表中漏行，审计补上)** |
 
 ## Material tier notes (stable, from T01) 素材档位结论
 
