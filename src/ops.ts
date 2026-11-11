@@ -82,6 +82,11 @@ export type Op =
         white?: number;
         feather?: number;
       };
+      /** PS 选择主体 (the ML matte): the u2net-family subject matte becomes
+       *  the layer's reveal mask. `model` picks the model id (u2net default,
+       *  u2netp the small fallback); the engine notes-and-skips PSB-class
+       *  originals per design. */
+      subject?: { model?: string };
       /** color-range mask (PS Select > Color Range): the layer's pixels within
        *  the fuzziness band of the sample color reveal, falling off linearly to
        *  conceal at twice the band — the editor kernel's exact falloff. Give the
@@ -827,8 +832,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange, op.luminosity].filter((v) => v !== undefined).length;
-      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity');
+      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange, op.luminosity, op.subject].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity / subject');
       let file = op.file;
       if (op.source) {
         const staged = await importExternal(root, `${op.id}.mask`, op.source);
@@ -941,6 +946,36 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         }
         cx.putImageData(mid, 0, 0);
         writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        file = rel;
+      }
+      if (op.subject) {
+        // PS 选择主体, the agent surface: the ML matte (u2net family via
+        // onnxruntime-node — the same engine the editor's 选择主体 and
+        // probe --subject ride) becomes the layer's reveal mask
+        if (layer.kind !== 'image' || !layer.imageFile)
+          throw new Error('setMask subject: needs an image layer with pixels to matte');
+        if (pngInfo(new Uint8Array(readFileSync(resolve(root, layer.imageFile))))?.bitDepth === 16)
+          throw new Error('setMask subject: deep layers refused — convert to 8-bit first');
+        const { mlSubjectMatte } = await import('./ml-matte.js');
+        const modelRoot = process.env.COMPO_MODELS ?? resolve('models');
+        const res = await mlSubjectMatte(new Uint8Array(readFileSync(resolve(root, layer.imageFile))), modelRoot, op.subject.model);
+        if (!res) throw new Error('setMask subject: no usable model (models/ missing, or the image too small)');
+        const rel = `images/${op.id}.mask.png`;
+        if (op.invert) {
+          // res.matte is the white-reveal matte PNG at the layer's dims —
+          // decode, flip the luma, re-encode
+          const { loadImage } = await import('@napi-rs/canvas');
+          const img = await loadImage(Buffer.from(res.matte));
+          const cv = createCanvas(img.width, img.height);
+          const cx = cv.getContext('2d');
+          cx.drawImage(img, 0, 0);
+          const mid = cx.getImageData(0, 0, img.width, img.height);
+          for (let i = 0; i < mid.data.length; i += 4) mid.data[i] = 255 - mid.data[i];
+          cx.putImageData(mid, 0, 0);
+          writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        } else {
+          writeFileSync(resolve(root, rel), res.matte);
+        }
         file = rel;
       }
       if (op.maskPlacement) {
