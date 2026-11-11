@@ -500,11 +500,18 @@ function pointwiseFloat(plane: Float32Array, W: number, H: number, adj: Adjustme
 }
 
 
-/** A layer's source pixels: straight alpha, sRGB-encoded float (HDR >1). */
+/** A layer's source pixels: straight alpha, sRGB-encoded float (HDR >1).
+ *  A row-range decode fills only rows [rowStart, rowEnd) of the original
+ *  image — `height` is the STORED row count and the layer mapping reads the
+ *  VIRTUAL height (rowEnd ?? height), sampling shifted by rowStart. */
 export interface DeepAsset {
   width: number;
   height: number;
   rgba: Float32Array;
+  /** a row-range decode: the stored rows start at this row of the ORIGINAL
+   *  image, and the layer mapping reads the ORIGINAL full height */
+  rowStart?: number;
+  virtualHeight?: number;
 }
 
 export interface DeepComposeCtx {
@@ -581,7 +588,9 @@ export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Arra
   const { W, H } = ctx;
   const t = layer.transform;
   const lw = t?.width ?? asset.width;
-  const lh = t?.height ?? asset.height;
+  const rowStart = asset.rowStart ?? 0;
+  const vh = asset.virtualHeight ?? asset.height; // the virtual (full-image) height
+  const lh = t?.height ?? vh;
   const plane = new Float32Array(W * H * 4);
   const rot = ((t?.rotation ?? 0) * Math.PI) / 180;
   const cos = Math.cos(-rot), sin = Math.sin(-rot); // inverse rotation
@@ -602,8 +611,8 @@ export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Arra
   const yStart = Math.max(0, Math.floor(minY)), yEnd = Math.min(H - 1, Math.ceil(maxY));
   if (xEnd < xStart || yEnd < yStart) return plane;
 
-  const identity = lw === asset.width && lh === asset.height && rot === 0 && !t?.flipX && !t?.flipY
-    && Number.isInteger(t?.x ?? 0) && Number.isInteger(t?.y ?? 0);
+  const identity = lw === asset.width && lh === vh && rot === 0 && !t?.flipX && !t?.flipY
+    && Number.isInteger(t?.x ?? 0) && Number.isInteger(t?.y ?? 0) && rowStart === 0;
   for (let y = yStart; y <= yEnd; y++) {
     for (let x = xStart; x <= xEnd; x++) {
       // dest → layer-local unit square → source pixels (inverse transform)
@@ -614,7 +623,7 @@ export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Arra
       const p = (y * W + x) * 4;
       if (identity) {
         const sx = Math.min(asset.width - 1, Math.floor(lx * asset.width));
-        const sy = Math.min(asset.height - 1, Math.floor(ly * asset.height));
+        const sy = Math.min(asset.height - 1, Math.max(0, Math.floor(ly * vh) - rowStart));
         const s = (sy * asset.width + sx) * 4;
         const a = asset.rgba[s + 3];
         plane[p] = asset.rgba[s] * a;
@@ -622,7 +631,7 @@ export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Arra
         plane[p + 2] = asset.rgba[s + 2] * a;
         plane[p + 3] = a;
       } else {
-        const sx = lx * asset.width - 0.5, sy = ly * asset.height - 0.5;
+        const sx = lx * asset.width - 0.5, sy = ly * vh - rowStart - 0.5;
         const a = crSample(asset.rgba, asset.width, asset.height, sx, sy, 3);
         if (a <= 0) continue;
         plane[p] = Math.max(0, crSample(asset.rgba, asset.width, asset.height, sx, sy, 0)) * a;

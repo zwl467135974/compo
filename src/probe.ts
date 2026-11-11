@@ -282,13 +282,42 @@ export async function probeProject(root: string, opts: ProbeOptions): Promise<Pr
     } else {
       const project = loadProject(root);
       W = project.manifest.canvas.width; H = project.manifest.canvas.height;
-      const { preloadAssetsDeep } = await import('./render.js');
-      const { assets, deepAssets } = await preloadAssetsDeep(project);
-      // the float walk is document-space per-pixel everywhere except the
+      // the region FIRST (it drives the row-ranged asset decodes): the float
+      // walk is document-space per-pixel everywhere except the
       // canvas-relative geometry the refusal set already covers (adjustment
       // masks, vignette centers, folder-mask stretch) — the same region
       // shift as the 8-bit path is exact here too
       region = sparseRegion(project.manifest, W, H, false, opts.points ?? [], opts.regions ?? []);
+      const { preloadAssetsDeep } = await import('./render.js');
+      let rowRanges: Map<string, { rowStart: number; rowEnd: number }> | undefined;
+      if (region) {
+        // map the region's doc rows into each 16-bit PNG's asset rows
+        // (through the layer transform; the union over layers using the file)
+        rowRanges = new Map();
+        const { pngInfo } = await import('./png16.js');
+        for (const l of project.manifest.layers) {
+          if (l.kind !== 'image' || !l.imageFile || !l.imageFile.toLowerCase().endsWith('.png')) continue;
+          const abs = join(root, l.imageFile);
+          const info = pngInfo(new Uint8Array(readFileSync(abs)));
+          if (!info || info.bitDepth !== 16) continue;
+          const vh = info.height;
+          const t = l.transform;
+          const ty = t?.y ?? 0;
+          const th = t?.height ?? vh;
+          const sy = th / vh;
+          const a0 = Math.max(0, Math.floor((region.y - ty) / sy));
+          const a1 = Math.min(vh, Math.ceil((region.y + region.h - ty) / sy));
+          if (a1 <= a0) continue;
+          const prev = rowRanges.get(l.imageFile);
+          if (prev) {
+            prev.rowStart = Math.min(prev.rowStart, a0);
+            prev.rowEnd = Math.max(prev.rowEnd, a1);
+          } else {
+            rowRanges.set(l.imageFile, { rowStart: a0, rowEnd: Math.max(a1, a0 + 1) });
+          }
+        }
+      }
+      const { assets, deepAssets } = await preloadAssetsDeep(project, rowRanges);
       if (region) {
         const rgn = region; // narrowed once — the map callback runs later
         const sub: Manifest = {

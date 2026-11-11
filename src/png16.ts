@@ -5,7 +5,7 @@
  * interlace (Adam7 16-bit is vanishingly rare — rejected loudly, not
  * mis-decoded). Straight (non-premultiplied) big-endian samples, sRGB.
  */
-import { zlibDeflate, zlibInflate } from './zwrap.js';
+import { zlibDeflate, zlibInflate, zlibInflateHead } from './zwrap.js';
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -116,7 +116,34 @@ export interface DeepRaster16 {
 }
 
 /** Decodes a 16-bit PNG (color types 0/2/4/6) to straight RGBA uint16. */
-export async function decodePng16(png: Uint8Array): Promise<DeepRaster16> {
+/** A row range [rowStart, rowEnd) of rows to decode — everything outside
+ *  it is skipped: the inflate aborts once the range's bytes are out (deflate
+ *  is sequential, so rows above rowStart still stream through, but rows
+ *  past rowEnd cost nothing), and unfilter only runs up to rowEnd (its
+ *  predictors need every prior row). */
+export interface Png16Rows {
+  rowStart?: number;
+  rowEnd?: number;
+  /** force the streaming inflate even for a full decode — the caller is
+   *  decoding several assets at once and wants them parallel on the
+   *  threadpool */
+  streaming?: boolean;
+}
+
+export interface DeepRaster16Rows extends DeepRaster16 {
+  /** the decoded range's first row (0 for a full decode) */
+  rowStart: number;
+  /** the ORIGINAL image's full height — the layer mapping's virtual height */
+  virtualHeight: number;
+}
+
+/** Streaming inflate once the compressed payload is big enough to matter:
+ *  the streaming form runs inflate on the libuv threadpool (concurrent
+ *  asset decodes parallelize, and a row range can abort early), while
+ *  inflateSync stays cheaper for small payloads. */
+const STREAM_THRESHOLD = 3_000_000;
+
+export async function decodePng16(png: Uint8Array, rows?: Png16Rows): Promise<DeepRaster16Rows> {
   const info = pngInfo(png);
   if (!info) throw new Error('not a PNG');
   if (info.bitDepth !== 16) throw new Error(`PNG: expected 16-bit depth (found ${info.bitDepth})`);
@@ -126,6 +153,9 @@ export async function decodePng16(png: Uint8Array): Promise<DeepRaster16> {
   const { width: W, height: H } = info;
   if (W <= 0 || H <= 0) throw new Error('PNG: empty image');
   const bpp = channels * 2;
+  const stride = W * bpp;
+  const rowStart = Math.max(0, Math.min(H - 1, Math.floor(rows?.rowStart ?? 0)));
+  const rowEnd = Math.max(rowStart + 1, Math.min(H, rows?.rowEnd ?? H));
   const parts: Uint8Array[] = [];
   let total = 0;
   for (const ch of readChunks(png)) {
@@ -142,58 +172,72 @@ export async function decodePng16(png: Uint8Array): Promise<DeepRaster16> {
     zipped.set(p, at);
     at += p.length;
   }
-  const inflated = await zlibInflate(zipped);
-  const stride = W * bpp;
-  const rawSize = H * (1 + stride);
-  if (inflated.length < rawSize) throw new Error('PNG: IDAT too short');
+  // the unfilter chain runs from row 0 (each row is its next row's
+  // predictor), so the inflate budget ends at rowEnd's last byte
+  const needBytes = rowEnd * (1 + stride);
+  const partial = needBytes < H * (1 + stride);
+  // streaming when it buys something: a row range (early abort) or an
+  // explicit opt-in (concurrent decodes parallelize on the libuv
+  // threadpool); a lone full decode stays on inflateSync, which is ~1.4x
+  // faster than the stream for one buffer
+  const streamed = partial || !!rows?.streaming || total >= STREAM_THRESHOLD;
+  const inflated = streamed
+    ? await zlibInflateHead(zipped, needBytes)
+    : await zlibInflate(zipped);
+  const have = Math.min(inflated.length, H * (1 + stride));
+  if (have < needBytes) {
+    throw new Error(partial
+      ? `PNG: IDAT too short for rows ${rowStart}..${rowEnd} (stream ended at row ${Math.floor(have / (1 + stride))})`
+      : 'PNG: IDAT too short');
+  }
   let prev: Uint8Array | null = null;
-  for (let y = 0; y < H; y++) {
-    const rowStart = y * (1 + stride);
-    const filter = inflated[rowStart];
-    const row = inflated.subarray(rowStart + 1, rowStart + 1 + stride);
+  for (let y = 0; y < rowEnd; y++) {
+    const rowStartByte = y * (1 + stride);
+    const filter = inflated[rowStartByte];
+    const row = inflated.subarray(rowStartByte + 1, rowStartByte + 1 + stride);
     unfilter(row, prev, filter, bpp);
     prev = row;
   }
-  // assemble straight RGBA
-  const rgba16 = new Uint16Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    const row = inflated.subarray(y * (1 + stride) + 1);
-    for (let x = 0; x < W; x++) {
-      const s = x * bpp;
-      const d = (y * W + x) * 4;
-      const be16 = (o: number): number => (row[o] << 8) | row[o + 1];
-      switch (channels) {
-        case 4:
-          rgba16[d] = be16(s);
-          rgba16[d + 1] = be16(s + 2);
-          rgba16[d + 2] = be16(s + 4);
-          rgba16[d + 3] = be16(s + 6);
-          break;
-        case 3:
-          rgba16[d] = be16(s);
-          rgba16[d + 1] = be16(s + 2);
-          rgba16[d + 2] = be16(s + 4);
-          rgba16[d + 3] = 65535;
-          break;
-        case 2: {
-          const g = be16(s);
-          rgba16[d] = g;
-          rgba16[d + 1] = g;
-          rgba16[d + 2] = g;
-          rgba16[d + 3] = be16(s + 2);
-          break;
-        }
-        default: {
-          const g = be16(s);
-          rgba16[d] = g;
-          rgba16[d + 1] = g;
-          rgba16[d + 2] = g;
-          rgba16[d + 3] = 65535;
-        }
+  // assemble the requested rows into straight RGBA. Bulk byteswap: copy the
+  // row's big-endian sample bytes into a Uint16Array's storage, then swap
+  // pairs in one typed pass — no per-sample function calls.
+  const rowsOut = rowEnd - rowStart;
+  const rgba16 = new Uint16Array(W * rowsOut * 4);
+  const rgba8 = new Uint8Array(rgba16.buffer);
+  const row16 = new Uint16Array(W * channels);
+  const row8 = new Uint8Array(row16.buffer);
+  for (let y = 0; y < rowsOut; y++) {
+    const sy = rowStart + y;
+    const src = inflated.subarray(sy * (1 + stride) + 1, sy * (1 + stride) + 1 + stride);
+    if (channels === 4) {
+      rgba8.set(src, y * W * bpp);
+    } else {
+      row8.set(src.subarray(0, W * bpp));
+      const n = W * channels;
+      for (let i = 0; i < n; i++) {
+        const v = row16[i];
+        row16[i] = ((v & 0xff) << 8) | (v >>> 8);
       }
+      for (let x = 0; x < W; x++) {
+        const s = x * channels;
+        const d = (y * W + x) * 4;
+        rgba16[d] = row16[s];
+        rgba16[d + 1] = row16[s + 1];
+        rgba16[d + 2] = row16[s + 2];
+        rgba16[d + 3] = channels === 2 ? row16[s + 1] : 65535; // grey+alpha: the second sample
+      }
+      continue;
     }
   }
-  return { rgba16, width: W, height: H };
+  // color types 3/0/2 handled above; the 4-channel bulk path needs its own
+  // byteswap pass
+  if (channels === 4) {
+    for (let i = 0; i < rgba16.length; i++) {
+      const v = rgba16[i];
+      rgba16[i] = ((v & 0xff) << 8) | (v >>> 8);
+    }
+  }
+  return { rgba16, width: W, height: rowsOut, rowStart, virtualHeight: H };
 }
 
 /** Filter cost in the libpng signed-sum heuristic. */

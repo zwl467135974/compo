@@ -26,11 +26,11 @@ import type { LoadedProject } from './loader.js';
 const platform = { createCanvas };
 
 /** PNG bytes → deep asset (straight sRGB float). */
-async function png16ToAsset(png: Uint8Array): Promise<DeepAsset> {
-  const { rgba16, width, height } = await decodePng16(png);
+async function png16ToAsset(png: Uint8Array, rows?: { rowStart: number; rowEnd: number }): Promise<DeepAsset> {
+  const { rgba16, width, height, rowStart, virtualHeight } = await decodePng16(png, rows);
   const rgba = new Float32Array(rgba16.length);
   for (let i = 0; i < rgba16.length; i++) rgba[i] = rgba16[i] / 65535;
-  return { width, height, rgba };
+  return { width, height, rgba, rowStart, virtualHeight };
 }
 
 /** EXR bytes → deep asset: linear-light half floats → extended sRGB. */
@@ -112,45 +112,55 @@ export function renderInputFiles(manifest: Manifest): string[] {
   return [...wanted];
 }
 
-/** Loads 8-bit drawables plus any deep layer planes for a project. */
-export async function preloadAssetsDeep(project: LoadedProject): Promise<{ assets: AssetMap; deepAssets: Map<string, DeepAsset> }> {
+/** Loads 8-bit drawables plus any deep layer planes for a project. Decodes
+ *  run sequentially: concurrent streaming inflates measured no wall-clock
+ *  win on this stack (bench4 — the main-thread chunk dispatch serializes
+ *  what the threadpool parallelizes), so the simplicity stays.
+ *  `rowRanges` (file → [rowStart, rowEnd)) crops 16-bit PNG decodes to the
+ *  rows a region probe actually samples — the streaming inflate aborts
+ *  once the range is out and the rest of the image costs nothing. */
+export async function preloadAssetsDeep(project: LoadedProject, rowRanges?: Map<string, { rowStart: number; rowEnd: number }>): Promise<{ assets: AssetMap; deepAssets: Map<string, DeepAsset> }> {
   const wanted = renderInputFiles(project.manifest);
   const assets: AssetMap = new Map();
   const deepAssets = new Map<string, DeepAsset>();
   for (const file of wanted) {
-    throwIfCancelled();
-    const abs = resolve(project.root, file);
-    const lower = file.toLowerCase();
-    if (lower.endsWith('.exr')) {
-      deepAssets.set(file, await loadAssetCached(abs, true, (b) => exrToAsset(b)));
-      continue;
-    }
-    if (lower.endsWith('.hdr')) {
-      deepAssets.set(file, await loadAssetCached(abs, true, (b) => hdrToAsset(b)));
-      continue;
-    }
-    if (lower.endsWith('.dpx')) {
-      deepAssets.set(file, await loadAssetCached(abs, true, (b) => dpxToAsset(b)));
-      continue;
-    }
-    // the 16-bit sniff needs the bytes — a stamp-matching cached entry skips
-    // even that read by remembering which kind it decoded into
-    const st = statSync(abs, { bigint: true });
-    const stamp = `${st.mtimeMs}:${st.size}`;
-    const cached = assetCache.get(abs);
-    if (cached?.stamp === stamp) {
-      if (cached.deep) deepAssets.set(file, cached.asset as DeepAsset);
-      else assets.set(file, cached.asset as DrawableImage);
-      continue;
-    }
-    const info = pngInfo(new Uint8Array(readFileSync(abs)));
-    if (info && info.bitDepth === 16) {
-      deepAssets.set(file, await loadAssetCached(abs, true, (b) => png16ToAsset(b)));
-      continue;
-    }
-    assets.set(file, await loadAssetCached(abs, false, (b) => loadImage(b)));
+    await loadOneAsset(file, project.root, assets, deepAssets, rowRanges);
   }
   return { assets, deepAssets };
+}
+
+async function loadOneAsset(file: string, root: string, assets: AssetMap, deepAssets: Map<string, DeepAsset>, rowRanges?: Map<string, { rowStart: number; rowEnd: number }>): Promise<void> {
+  throwIfCancelled();
+  const abs = resolve(root, file);
+  const lower = file.toLowerCase();
+  if (lower.endsWith('.exr')) {
+    deepAssets.set(file, await loadAssetCached(abs, true, (b) => exrToAsset(b)));
+    return;
+  }
+  if (lower.endsWith('.hdr')) {
+    deepAssets.set(file, await loadAssetCached(abs, true, (b) => hdrToAsset(b)));
+    return;
+  }
+  if (lower.endsWith('.dpx')) {
+    deepAssets.set(file, await loadAssetCached(abs, true, (b) => dpxToAsset(b)));
+    return;
+  }
+  // the 16-bit sniff needs the bytes — a stamp-matching cached entry skips
+  // even that read by remembering which kind it decoded into
+  const st = statSync(abs, { bigint: true });
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const cached = assetCache.get(abs);
+  if (cached?.stamp === stamp) {
+    if (cached.deep) deepAssets.set(file, cached.asset as DeepAsset);
+    else assets.set(file, cached.asset as DrawableImage);
+    return;
+  }
+  const info = pngInfo(new Uint8Array(readFileSync(abs)));
+  if (info && info.bitDepth === 16) {
+    deepAssets.set(file, await loadAssetCached(abs, true, (b) => png16ToAsset(b, rowRanges?.get(file))));
+    return;
+  }
+  assets.set(file, await loadAssetCached(abs, false, (b) => loadImage(b)));
 }
 
 /** Loads the Camera Raw measured tables when the document uses them (the

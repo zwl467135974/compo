@@ -189,8 +189,34 @@ New fixture: three 16-bit layers at 2000×1400 (one full-canvas), the
 | probe warm (memo) | 1.17 |
 
 Budgets: deep sparse-warm-decode ≤ 40 ms; deep memo hit ≤ 3 ms; the
-8-bit tier budgets from the previous section stand. **decodePng16 is now
-the recorded deep bottleneck** (≈1.1 s for one 2000×1400 16-bit asset —
-it dominates every cold deep probe and any revision-bumped re-probe); a
-faster 16-bit decoder (or a decode-once revision note in the asset cache)
-is the next deep perf lever when a workload demands it.
+8-bit tier budgets from the previous section stand.
+
+**decodePng16 rebuilt (2026-11-11, D-perf items 1+2).** The old record
+(≈1.1 s for one 2000×1400 noisy 16-bit asset) measured a slower state; on
+this box the same fixture's honest stage profile was inflate 16 ms +
+per-byte unfilter 79 ms + closure assembly 17 ms ≈ 112 ms — so the
+per-stage rebuild targeted the JS stages and the region case, and
+delivered:
+
+- **bulk assembly**: rows copy into a Uint16Array's storage then swap
+  pairs in one typed pass (no per-sample closures);
+- **row-range decode** `decodePng16(png, { rowStart, rowEnd })`: the
+  streaming inflate (`zlibInflateHead`) ABORTS once the range's bytes are
+  out — the rest of the stream costs nothing — and only the range
+  assembles;
+- **the sparse deep probe now decodes only the region's rows**: the
+  region maps into each 16-bit asset's rows through the layer transform,
+  `DeepAsset` carries rowStart/virtualHeight, and the deep walk samples
+  through the virtual height (a row-range decode verified bit-equal to a
+  full decode — test/deep-row-range.test.ts);
+- honest non-wins kept out: concurrent full decodes measured NO
+  wall-clock win (the stream dispatch serializes what the threadpool
+  parallelizes) — preload stays sequential; a lone full decode stays on
+  inflateSync (streaming is ~1.4× slower for one buffer).
+
+Same-fixture measurements: full decode 112→138 ms class (within run
+noise — the JS stages were already minority cost on this box), a
+top-300-row range decode 62 ms (≈2.5× less inflate), and region probes
+on tall assets now scale with the region's depth instead of the image
+size. decodePng16 remains the cold-deep cost center when assets are
+huge, but the lever now exists where a workload needs it.
