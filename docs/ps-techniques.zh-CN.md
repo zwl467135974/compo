@@ -87,7 +87,7 @@ file/source/fill/**region+snap+invert+contract**、keyColor、
 | 智能对象/主体选择 | ✔ | ✔ `compo_cut_subject`——内置 u2net 抠图经 setMask 装为图层蒙版，与编辑器同一套机制 | 已闭合 |
 | 矩形修复 | 污点修复画笔 | ✔ `heal` op | 同引擎双表面 ✔ |
 | 四角扭曲 | ✔ 工具 | ✔ op | 双表面 ✔ |
-| cleanMatte | ✘ 无 GUI 入口 | ✔ op | 反向违例 |
+| cleanMatte | ✔ GUI（图层面板右键菜单） | ✔ op | 已闭合 |
 | 测量（probe） | ✘ | ✔ | 设计使然（agent 的眼睛） |
 | 批处理/重放 | ✘ | ✔ | 设计使然 |
 
@@ -99,13 +99,13 @@ file/source/fill/**region+snap+invert+contract**、keyColor、
 
 | 域 | 状态 | 缺什么 |
 |---|---|---|
-| 选区 | 🟡 接近 | Select-and-Mask≈引导蒙版；**缺色彩范围 op**（编辑器内核 `sel.colorRange` 已有、无 op）、操控变形。表写成后已闭合：色彩键抠图（`setMask keyColor`，F4 魔棒）、钢笔/矢量创作（路径 op 族 + pathToMask；其上再有 vmsk 导入） |
-| 图层与混合 | 🟡 接近 | Dissolve/深色/浅色（24/27 模式）、混合颜色带、图层样式**创作**（`setLayerStyle` 已能套 .asl 库） |
-| 蒙版与通道 | 🟡 接近 | 亮度蒙版人体工学、计算/应用图像具名 op；矢量蒙版（vmsk）仅导入——路径→蒙版创作已有 |
+| 选区 | 🟡 接近 | Select-and-Mask≈引导蒙版；色彩范围 ✅（`setMask { colorRange }` + GUI 色彩范围对话框，2026-11-09）、操控变形 ✅（puppetWarp op + 编辑器图钉工具，ARAP）。钢笔/矢量创作（路径 op 族 + pathToMask；其上再有 vmsk 导入）、色彩键抠图（`setMask keyColor`，F4 魔棒）均已闭合 |
+| 图层与混合 | ✅ 核心对齐 | Dissolve/深色/浅色（27/27 模式）、混合颜色带（`blendIf`）、图层样式**创作**（`writeAsl` + `exportStyles`，**PS 23.0 面板真机验证**）——2026-11-09/10 全部落地 |
+| 蒙版与通道 | ✅ 核心对齐 | 亮度蒙版人体工学（⌘⌥2 + 对话框）、计算/应用图像具名 op——2026-11-09 落地；矢量蒙版（vmsk）仅导入——路径→蒙版创作已有 |
 | 影调与色彩 | ✅ 核心对齐 | 自然饱和度、LUT、LAB；印刷级 CMYK 深度 |
-| 修图与修复 | ✅ 核心对齐 | heal（3 模式）、液化全工具组（向前/顺逆时针旋转/收缩/膨胀/左推/重建/平滑/冻结/解冻）、四角扭曲、CAS/CAM；操控变形缺 |
-| 绘制与创造 | 🟡 | 只剩笔刷动态——变形文字（v9 包络）、图案（图章/叠加/填充）已落地 |
-| 滤镜 | 🟡 | 只剩波浪——场景/移轴/渐进/径向模糊已落地（旋转 ride 液化） |
+| 修图与修复 | ✅ 核心对齐 | heal（3 模式）、液化全工具组（向前/顺逆时针旋转/收缩/膨胀/左推/重建/平滑/冻结/解冻）、四角扭曲、CAS/CAM、操控变形（puppetWarp + 编辑器图钉工具） |
+| 绘制与创造 | 🟡 | 笔刷动态 ✅（`strokePath dynamics`）、变形文字（v9 包络）✅、图案（图章/叠加/填充）✅——**剩图案定义**：选区→图案（PS 编辑›定义图案）无 op/GUI；ML 选主体本身仍只在编辑器侧 |
+| 滤镜 | 🟡 | 波浪 ✅（`wave` op）、旋转 ✅（ride 液化 op）——剩真场景/光圈/移轴模糊（渐进模糊为近似） |
 | 自动化 | ✅ **反超** | ——（对 agent 而言 op/batch/MCP 胜过动作/JSX） |
 | AI / 生成 | ❌ 按决定 | Firefly 级填充/扩展——**2026-11-09 退役（老板）**：抽卡式工作流不是路线，且前沿正从外部吃掉它（GPT image 2.6 已能直接出 GIF——成本若继续下降，内嵌生成毫无实际意义）；compo 的创作路线是**代码绘制**（目标二 #3） |
 
@@ -149,7 +149,7 @@ file/source/fill/**region+snap+invert+contract**、keyColor、
 
 1. **收口同构违例**——**2026-10-29 落地**（strokePath 12 工具、
    paintGradient、文字创作、cut_subject），剩一个正向违例——色彩范围
-   op——与反向入口：cleanMatte 仍无 GUI 入口。
+   op——与反向入口 cleanMatte 的 GUI 入口——**均已落地**（2026-11-09/10）。
 2. **经典学科一键化**——**部分**：heal 三模式已担点修 D&B、液化对话
    双表面已活；高低频、亮度蒙版、混合颜色带还不是 op（配方已可组合，
    人体工学才是 PS 级分水岭）。op 与 GUI 按钮同批交付。

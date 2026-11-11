@@ -89,7 +89,7 @@ primitives:
 | smart object/subject select | ✔ | partial — `setMaskSource` + probe **subject**; the ML select itself is editor-side | partial |
 | heal rect | spot-heal brush | ✔ `heal` op | same engine, both surfaces ✔ |
 | four-corner warp | ✔ tool | ✔ op | both ✔ |
-| cleanMatte | ✘ no GUI entry | ✔ op | reverse violation |
+| cleanMatte | ✔ GUI (the layers-panel context menu) | ✔ op | closed |
 | measurement (probe) | ✘ | ✔ | by design (agent's eyes) |
 | batch/replay | ✘ | ✔ | by design |
 
@@ -99,19 +99,23 @@ primitives:
 
 | Domain | Status | What's missing |
 |---|---|---|
-| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; missing: color-range op, pen/vector authoring |
-| Layers & blending | 🟡 near | Dissolve/Darker-Color/Lighter-Color modes, blend-if, layer styles |
-| Masks & channels | 🟡 near | luminosity-mask ergonomics, Calculations/Apply-Image named ops; vector masks are import-only |
+| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; pen/vector authoring. (color-range: ✅ `setMask { colorRange }` + the GUI 色彩范围 dialog) |
+| Layers & blending | ✅ core parity | — Dissolve/Darker-Color/Lighter-Color (27 of 27 modes), blend-if (`blendIf`), layer-style AUTHORING (`writeAsl` + `exportStyles`, **PS-23.0 panel verified**) all landed 2026-11-09/10 |
+| Masks & channels | ✅ core parity | luminosity-mask ergonomics (⌘⌥2 + the dialog), Calculations/Apply-Image ops; vector masks stay import-only |
 | Tone & color | ✅ core parity | vibrance, LUT, LAB; print-managed CMYK depth |
-| Retouch & repair | ✅ core parity | one-click D&B / frequency-separation ops; liquify, puppet warp |
-| Drawing & creation | 🟡 | brush dynamics, patterns, warp text; **agent surface missing entirely (violations above)** |
-| Filters | 🟡 | field/iris/tilt-shift (progressive-blur approximates), wave/twirl |
+| Retouch & repair | ✅ core parity | one-click D&B / frequency-separation ops; liquify, puppet warp (op + the editor pin tool, ARAP) |
+| Drawing & creation | 🟡 | brush dynamics ✅ (`strokePath dynamics`); warp text ✅ (text.warp both surfaces); **patterns authoring remains** — a define-selection-as-pattern op (PS Edit › Define Pattern) has no op/GUI; the ML select itself stays editor-side |
+| Filters | 🟡 | true field/iris/tilt-shift (progressive-blur approximates); wave ✅ (`wave` op), twirl ✅ (the liquify op's twirl strokes) |
 | Automation | ✅ **exceeds** | — (ops/batch/MCP beat actions/JSX for agents) |
 | AI / generation | ❌ by decision | Firefly-class fill/expand — **RETIRED 2026-11-09 (owner)**: the gacha workflow is not the route and the frontier keeps eating it from the outside (GPT image 2.6 already emits GIFs directly — a falling cost would make an embedded generator meaningless); compo's creation route is **code-drawn** (Goal 2 #3) |
 
-**Gaps found in production (battle-frame campaign)** — all of these were
-hand-rolled in scratch scripts; none exist as ops, which means every future
-job re-derives them:
+**Gaps found in production (battle-frame campaign)** — **REMOVED from the
+engine queue (owner, 2026-11-09; see ledger §5)**: the campaign is old,
+several items landed or got superseded (color-key → `setMask keyColor`),
+and the rest belongs to the corpus training plan (Track A) — a direction
+that needs one pulls it out as its own acceptance-driven op. Kept for
+the record — all of these were hand-rolled in scratch scripts; none
+exist as ops, which means every future job re-derives them:
 
 - **Occlusion-aware part extraction (z-decompose)** — cutting a part that
   floats over/behind others (the ring weapon behind the sleeve, over the

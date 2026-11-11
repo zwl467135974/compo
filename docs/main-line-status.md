@@ -175,14 +175,19 @@ the standing picture:
   ≈1.1 s per big 16-bit asset — the recorded deep bottleneck (every cold
   deep probe pays it); scratch/streaming IO — the B4 tail. Both open the
   day a workload demands them.
-- **The capability-gap list lives in ps-techniques.md** (re-verified
-  against the code today): the honest open set is — Dissolve /
-  Darker-Color / Lighter-Color (24 of 27 modes), blend-if, layer-style
-  AUTHORING (setLayerStyle already applies .asl), the color-range op (the
-  one forward invariant violation left), cleanMatte's GUI entry (the one
-  reverse violation left), frequency separation, luminosity-mask
-  ergonomics, Calculations/Apply-Image, brush dynamics, wave, puppet
-  warp.
+- **The capability-gap list CLOSED (2026-11-11 re-verification)** —
+  every item the 2026-11-09 review enumerated landed in engine-queue
+  batches 1–3 + this cycle: Dissolve/Darker-Color/Lighter-Color (27 of
+  27 modes), blend-if, layer-style AUTHORING (writeAsl + exportStyles,
+  PS-23.0 panel verified), the color-range op, cleanMatte's GUI entry,
+  frequency separation, luminosity-mask ergonomics, Calculations/
+  Apply-Image, brush dynamics, wave, puppet warp (op + the editor pin
+  tool). ps-techniques.md's tables carry the refreshed state; the one
+  honest remainder is small: a define-selection-as-pattern op (PS
+  Edit › Define Pattern) has no op/GUI, true field/iris/tilt-shift
+  blur (progressive-blur approximates), pen/vector select-and-mask
+  authoring, and the ML select staying editor-side. These ride the
+  friction list (②'s driver), not a queue.
   **The battle-frame production-gap list (z-decompose, boundary-oracle
   heal, structure-aware refinement, part libraries, pixel-art finishing)
   is REMOVED from the engine queue (owner, 2026-11-09): the campaign is
@@ -205,7 +210,10 @@ the standing picture:
   acceptance; the friction list drives the tactile-breadth work
   (brush dynamics et al). **SEQUENCED (owner, 2026-11-09): both ② and
   ③ wait until the capability list above is done — finishing what is
-  in front first is what makes the gate meaningful.**
+  in front first is what makes the gate meaningful. THE GATE CONDITION
+  HAS ARRIVED (2026-11-11): the capability list is closed — starting ②
+  (the agent-driven real-task GUI pass that seeds the friction list)
+  is the owner's next go/no-go call.**
   ③ Skill-level closing — encoding top-retoucher acceptance criteria as
   probe metrics + vision gates; folds into Track A's acceptance
   instruments as directions run.
