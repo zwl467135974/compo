@@ -1069,14 +1069,14 @@ function applyKernel(
       boxBlur3(adjusted, W, H, adj.radius);
     } else if (adj.type === 'field-blur' || adj.type === 'tilt-shift' || adj.type === 'progressive-blur') {
       const plane = toPlane();
-      if (adj.type === 'field-blur') fieldBlurPlane(plane, W, H, adj.pins);
-      else if (adj.type === 'tilt-shift') tiltShiftPlane(plane, W, H, adj);
+      if (adj.type === 'field-blur') fieldBlurPlane(plane, W, H, adj.pins, adj.bokeh);
+      else if (adj.type === 'tilt-shift') tiltShiftPlane(plane, W, H, adj, adj.bokeh);
       else progressiveBlurPlane(plane, W, H, adj);
       fromPlane(plane);
     } else if (adj.type === 'iris-blur') {
       // the third gallery shape: an elliptical sharp core + feather ring
       const plane = toPlane();
-      irisBlurPlane(plane, W, H, adj);
+      irisBlurPlane(plane, W, H, adj, adj.bokeh);
       fromPlane(plane);
     } else if (adj.type === 'wave') {
       const plane = toPlane();

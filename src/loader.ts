@@ -367,6 +367,7 @@ export function validateAdjustment(adj: unknown, label: string, issues: string[]
         if (!isFiniteNumber(p.x) || !isFiniteNumber(p.y)) issues.push(`${label}: field-blur.pins[${i}] needs numeric x/y`);
         if (!isFiniteNumber(p.blur) || (p.blur as number) < 0 || (p.blur as number) > 250) issues.push(`${label}: field-blur.pins[${i}].blur must be in [0, 250]`);
       });
+      checkBokeh(a.bokeh, label, issues);
       break;
     }
         case 'wave': {
@@ -397,6 +398,7 @@ case 'field-blur': {
         if (!isFiniteNumber(p.x) || !isFiniteNumber(p.y)) issues.push(`${label}: field-blur.pins[${i}] needs numeric x/y`);
         if (!isFiniteNumber(p.blur) || (p.blur as number) < 0 || (p.blur as number) > 250) issues.push(`${label}: field-blur.pins[${i}].blur must be in [0, 250]`);
       });
+      checkBokeh(a.bokeh, label, issues);
       break;
     }
     case 'tilt-shift': {
@@ -405,6 +407,7 @@ case 'field-blur': {
       for (const k of ['center', 'band', 'falloff'] as const) {
         if (a[k] !== undefined && (!isFiniteNumber(a[k]) || (a[k] as number) < 0 || (a[k] as number) > 1)) issues.push(`${label}: tilt-shift.${k} must be in [0, 1]`);
       }
+      checkBokeh(a.bokeh, label, issues);
       break;
     }
     case 'iris-blur': {
@@ -413,6 +416,7 @@ case 'field-blur': {
       }
       if (a.angle !== undefined && (!isFiniteNumber(a.angle) || (a.angle as number) < -180 || (a.angle as number) > 180)) issues.push(`${label}: iris-blur.angle must be in [-180, 180]`);
       if (a.feather !== undefined && (!isFiniteNumber(a.feather) || (a.feather as number) < 0 || (a.feather as number) > 1)) issues.push(`${label}: iris-blur.feather must be in [0, 1]`);
+      checkBokeh(a.bokeh, label, issues);
       break;
     }
     case 'radial-blur': {
@@ -569,6 +573,21 @@ case 'field-blur': {
     }
     default:
       issues.push(`${label}: adjustment.type must be a known adjustment kind (see format.md)`);
+  }
+}
+
+/** Blur-gallery bokeh: every present field must be 0..1. */
+function checkBokeh(bokeh: unknown, label: string, issues: string[]): void {
+  if (bokeh === undefined || bokeh === null) return;
+  const b = bokeh as Record<string, unknown>;
+  if (typeof b !== 'object') {
+    issues.push(`${label}: bokeh must be an object`);
+    return;
+  }
+  for (const k of ['brightness', 'saturation', 'threshold'] as const) {
+    if (b[k] !== undefined && (!isFiniteNumber(b[k]) || (b[k] as number) < 0 || (b[k] as number) > 1)) {
+      issues.push(`${label}: bokeh.${k} must be in [0, 1]`);
+    }
   }
 }
 

@@ -130,10 +130,11 @@ PS 混合颜色带：逐像素灰度门，乘进图层有效 alpha。`this` 门�
 | `gaussian-blur` | `radius` | 0.1..250 文档像素 |
 | `motion-blur` | `angle`, `distance` | −90..90° / 1..2000 像素 |
 | `progressive-blur` | `from`、`to`、`startX?`、`startY?`、`endX?`、`endY?`、`radial?`、`inverted?` | 渐变线起点/终点的模糊像素 0..250；线默认从画布 35% 高度到画底，编辑器里在画布上直接拖动；`radial` 从起点向外圈渐变到过终点的圆 |
-| `field-blur` | `pins: [{x, y, blur}]` | 1..32 个锚点，blur 0..250 px；半径图 = 各锚点的反距离平方加权——单锚点即整图均匀模糊，如 PS 的模糊画廊 |
+| `field-blur` | `pins: [{x, y, blur}]`, `bokeh?` | 1..32 个锚点，blur 0..250 px；半径图 = 各锚点的反距离平方加权——单锚点即整图均匀模糊，如 PS 的模糊画廊 |
 | `wave` | `generators?`, `wavelength: [min,max]`, `amplitude: [min,max]`, `shape?`, `undefinedAreas?`, `seed?` | generators 1..64（默认 4）；波长 px ≥ 1；振幅 px 0..999；shape sine\|triangle\|square（默认 sine）；undefinedAreas clamp\|wrap\|transparent（默认 clamp）；seed ≥ 0（默认 7）。PS 波浪：N 个带种子的生成器把 x 沿 y 位移、y 沿 x 位移后取平均——整数哈希跨引擎一致，同一种子处处同位移 |
-| `tilt-shift` | `blur`, `angle?`, `center?`, `band?`, `falloff?` | 跨梯度方向的一条全清晰带（angle 0 = 水平带，上下模糊；±180°）；blur 0..250 px 从带缘向外到过渡距离线性爬升；center/band/falloff 为轴向跨度的 0..1，默认 0.5/0.2/0.3 |
-| `iris-blur` | `cx`, `cy`, `rx`, `ry`, `blur`, `angle?`, `feather?` | PS 模糊画廊光圈模糊：椭圆清晰核（cx/cy 为心、rx/ry 半轴、±180° 旋转）——椭圆内半径为 0，经羽化环（短半轴的 0..1，默认 0.5）爬升到 blur（0..250 px）后保持；半径图与场景/移轴走同一变半径采样器 |
+| `tilt-shift` | `blur`, `angle?`, `center?`, `band?`, `falloff?`, `bokeh?` | 跨梯度方向的一条全清晰带（angle 0 = 水平带，上下模糊；±180°）；blur 0..250 px 从带缘向外到过渡距离线性爬升；center/band/falloff 为轴向跨度的 0..1，默认 0.5/0.2/0.3 |
+| `iris-blur` | `cx`, `cy`, `rx`, `ry`, `blur`, `angle?`, `feather?`, `bokeh?` | PS 模糊画廊光圈模糊：椭圆清晰核（cx/cy 为心、rx/ry 半轴、±180° 旋转）——椭圆内半径为 0，经羽化环（短半轴的 0..1，默认 0.5）爬升到 blur（0..250 px）后保持；半径图与场景/移轴走同一变半径采样器 |
+  `bokeh`（PS 模糊画廊散景效果，三种画廊通用）：`{ brightness?, saturation?, threshold? }` 各 0..1——阈值以上的高光经模糊保持亮度与色度（按峰值通道选择，饱和灯也入选），光以效果的完整模糊扩散、按局部模糊占比落点（清晰核内不出现）
 | `radial-blur` | `amount`, `mode` (`spin`/`zoom`), `centerX?`, `centerY?` | 经典径向模糊——16 个最近邻采样取平均（粗采样就是它的味道）；spin = 弧度角 0..360（圆心保持不动）；zoom = 径向扩散百分比 0..200；中心默认画布中心 |
 | `halftone` | `size`, `shape` (`circle`/`dot`/`line`), `contrast?`, `color?`, `background?` | 半调图案生成器：单元网格（`size` 1..128 px），每个标记按其单元平均亮度定大小（contrast −100..100 绕中点重塑）；`color` 落在 `background` 上（默认黑/白）；alpha 不动 |
 | `camera-raw` | `exposure?`（±5 档）、`contrast?`/`highlights?`/`shadows?`/`whites?`/`blacks?`/`temperature?`/`tint?`/`saturation?`/`vibrance?`（±100）、`calibration?`（6 原色）、`mixer?`（8 色带 hue/saturation/luminance 数组）、`parametric?`（阴影/暗调/亮调/高光）、`grading?`（4 轮 + 混合 0..100 + 平衡 ±100） | Photoshop 自家 Camera Raw 的实测滑杆颜色（见下方实测表说明）；对比度/高光/阴影按图像自身亮度选表 |

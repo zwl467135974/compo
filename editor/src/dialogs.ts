@@ -174,12 +174,26 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       slider(body, '纵半轴', 1, 2000, adj.ry, 1, (v) => { adj.ry = v; doc.recompose(); });
       slider(body, '角度', -180, 180, adj.angle ?? 0, 1, (v) => { adj.angle = v; doc.recompose(); });
       slider(body, '羽化', 0, 1, adj.feather ?? 0.5, 0.01, (v) => { adj.feather = v; doc.recompose(); });
+      const bk = adj.bokeh ?? {};
+      const bkSlider = (label2: string, key: 'brightness' | 'saturation' | 'threshold', dflt: number): void => {
+        slider(body, label2, 0, 1, bk[key] ?? dflt, 0.01, (v) => {
+          adj.bokeh = { brightness: bk.brightness ?? 0, saturation: bk.saturation ?? 0, threshold: bk.threshold ?? 0.5, [key]: v };
+          doc.recompose();
+        });
+      };
+      bkSlider('散景亮度', 'brightness', 0.6);
+      bkSlider('散景饱和', 'saturation', 0.3);
+      bkSlider('散景阈值', 'threshold', 0.5);
     } else if (adj.type === 'tilt-shift') {
       slider(body, '模糊 (px)', 0, 250, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
       slider(body, '角度', -180, 180, adj.angle ?? 0, 1, (v) => { adj.angle = v; doc.recompose(); });
       slider(body, '清晰带中心', 0, 1, adj.center ?? 0.5, 0.01, (v) => { adj.center = v; doc.recompose(); });
       slider(body, '清晰带宽', 0, 1, adj.band ?? 0.2, 0.01, (v) => { adj.band = v; doc.recompose(); });
       slider(body, '过渡距离', 0, 1, adj.falloff ?? 0.3, 0.01, (v) => { adj.falloff = v; doc.recompose(); });
+      const hintTs = document.createElement('p');
+      hintTs.className = 'hint';
+      hintTs.textContent = '散景（高光保持）走 agent/JSON：bokeh { brightness, saturation, threshold } 各 0..1。';
+      body.append(hintTs);
     } else if (adj.type === 'radial-blur') {
       slider(body, '数量', 0, adj.mode === 'zoom' ? 200 : 360, adj.amount, 1, (v) => { adj.amount = v; doc.recompose(); });
       const mode = document.createElement('label');

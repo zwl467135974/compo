@@ -154,7 +154,7 @@ export function progressiveBlurPlane(plane: Float32Array, W: number, H: number, 
 
 /** Field Blur: the radius map is the inverse-distance-squared weighting over
  *  the pins' amounts — one pin blurs uniformly, as in the gallery. */
-export function fieldBlurPlane(plane: Float32Array, W: number, H: number, pins: FieldBlurPin[]): void {
+export function fieldBlurPlane(plane: Float32Array, W: number, H: number, pins: FieldBlurPin[], bokeh?: BokehSpec): void {
   if (!pins.length) return;
   const strongest = Math.max(...pins.map((p) => p.blur));
   if (strongest <= 0) return;
@@ -177,7 +177,7 @@ export function fieldBlurPlane(plane: Float32Array, W: number, H: number, pins: 
       rad[y * W + x] = vsum / wsum;
     }
   }
-  variableBlurPlane(plane, W, H, rad);
+  finishGalleryBlur(plane, W, H, rad, bokeh);
 }
 
 /** Iris Blur (PS 光圈模糊): an elliptical sharp core (semi-axes rx/ry
@@ -186,7 +186,7 @@ export function fieldBlurPlane(plane: Float32Array, W: number, H: number, pins: 
  *  (feather × the smaller semi-axis, in px) outside it, and holds the full
  *  blur beyond. The whole-canvas radius map rides the shared
  *  variable-radius sampler. */
-export function irisBlurPlane(plane: Float32Array, W: number, H: number, spec: IrisBlurSpec): void {
+export function irisBlurPlane(plane: Float32Array, W: number, H: number, spec: IrisBlurSpec, bokeh?: BokehSpec): void {
   const blur = Math.max(0, spec.blur);
   if (blur <= 0) return;
   const rx = Math.max(1, spec.rx);
@@ -205,13 +205,13 @@ export function irisBlurPlane(plane: Float32Array, W: number, H: number, spec: I
       rad[y * W + x] = d <= 1 ? 0 : blur * Math.min(1, ((d - 1) * small) / ring);
     }
   }
-  variableBlurPlane(plane, W, H, rad);
+  finishGalleryBlur(plane, W, H, rad, bokeh);
 }
 
 /** Tilt-Shift: a fully sharp band across the rotated axis; the radius ramps
  *  linearly from the band's edges out to the falloff distance, where it
  *  reaches `blur`. */
-export function tiltShiftPlane(plane: Float32Array, W: number, H: number, spec: TiltShiftSpec): void {
+export function tiltShiftPlane(plane: Float32Array, W: number, H: number, spec: TiltShiftSpec, bokeh?: BokehSpec): void {
   const blur = Math.max(0, spec.blur);
   if (blur <= 0) return;
   const angle = ((spec.angle ?? 0) * Math.PI) / 180;
@@ -242,7 +242,78 @@ export function tiltShiftPlane(plane: Float32Array, W: number, H: number, spec: 
       rad[y * W + x] = blur * clamp01(d / fall);
     }
   }
+  finishGalleryBlur(plane, W, H, rad, bokeh);
+}
+
+/** PS Blur-gallery Bokeh (散景): highlights above the threshold keep their
+ *  light and chroma through the blur. The residual = the ORIGINAL plane's
+ *  per-channel overflow over the threshold floor (a red lamp keeps red —
+ *  it never had green to lose), chroma boosted away from the residual's
+ *  own luma by `saturation`, weighted by the pixel's highlight share, then
+ *  blurred through the SAME radius map as the base plane and screened back
+ *  over the dulled plane scaled by `brightness`. `orig` is the pre-blur
+ *  plane (the sampler mutates in place). */
+export interface BokehSpec { brightness?: number; saturation?: number; threshold?: number }
+
+export function applyBokehPlane(
+  orig: Float32Array,
+  blurred: Float32Array,
+  W: number,
+  H: number,
+  rad: Float32Array,
+  spec: BokehSpec,
+): void {
+  const brightness = Math.max(0, Math.min(1, spec.brightness ?? 0));
+  if (brightness <= 0) return;
+  const chroma = 1 + Math.max(0, Math.min(1, spec.saturation ?? 0));
+  const floor = Math.max(0, Math.min(1, spec.threshold ?? 0.5)) * 255;
+  let radMax = 0;
+  for (let i = 0; i < rad.length; i++) if (rad[i] > radMax) radMax = rad[i];
+  if (radMax <= 0) return;
+  // the highlight residual
+  const residual = new Float32Array(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const p = i * 4;
+    const r = orig[p], g = orig[p + 1], b = orig[p + 2];
+    // a light is bright in SOME channel — saturated lamps (a red stop light's
+    // luma is only ~90) select on the peak channel, not REC709 luma
+    const peak = Math.max(r, g, b);
+    if (peak <= floor) continue;
+    const share = (peak - floor) / Math.max(1, 255 - floor);
+    const rc = Math.max(0, r - floor), gc = Math.max(0, g - floor), bc = Math.max(0, b - floor);
+    const rl = 0.2126 * rc + 0.7152 * gc + 0.0722 * bc;
+    residual[p] = (rl + (rc - rl) * chroma) * share;
+    residual[p + 1] = (rl + (gc - rl) * chroma) * share;
+    residual[p + 2] = (rl + (bc - rl) * chroma) * share;
+    residual[p + 3] = 255;
+  }
+  // the light spreads by the effect's FULL blur (a variable-radius map has
+  // radius 0 where the residual lives — sampling locally would never move
+  // the light out of the sharp core), then lands weighted by the local blur
+  // fraction: 0 in the sharp core, full deep in the blur
+  const constMap = new Float32Array(W * H).fill(radMax);
+  variableBlurPlane(residual, W, H, constMap);
+  for (let i = 0; i < W * H; i++) {
+    const p = i * 4;
+    const w = (rad[i] / radMax) * brightness;
+    blurred[p] += residual[p] * w;
+    blurred[p + 1] += residual[p + 1] * w;
+    blurred[p + 2] += residual[p + 2] * w;
+  }
+}
+
+/** The gallery's shared tail: bokeh needs the ORIGINAL pixels (the sampler
+ *  mutates), so with a bokeh spec the original is kept, the base plane
+ *  blurs, and the highlight pass screens back over it. Without one this
+ *  is just the sampler. */
+function finishGalleryBlur(plane: Float32Array, W: number, H: number, rad: Float32Array, bokeh?: BokehSpec): void {
+  if (!bokeh || !(bokeh.brightness ?? 0)) {
+    variableBlurPlane(plane, W, H, rad);
+    return;
+  }
+  const orig = plane.slice();
   variableBlurPlane(plane, W, H, rad);
+  applyBokehPlane(orig, plane, W, H, rad, bokeh);
 }
 
 /** Tilt-Shift/Radial shared: nothing — Radial is its own sampler. */
