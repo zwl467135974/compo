@@ -102,5 +102,64 @@ await test('setMask subject: exactly-one-of still guards', async () => {
   );
 });
 
+await test('setMask subject session: add/subtract fold into the existing mask', async () => {
+  const dir = await project();
+  await applyOps(dir, [
+    { op: 'setMask', id: 'a', subject: {} } as unknown as Op,
+    { op: 'setMask', id: 'a', subject: { mode: 'subtract' } } as unknown as Op,
+  ]);
+  const report = await probeProject(dir, { points: [{ x: W / 2, y: H / 2 }] });
+  const centre = report.points[0];
+  assert.ok(centre.a < 20, `the subtracted subject conceals (centre alpha ${centre.a})`);
+});
+
+await test('setMask subject session: feather softens the matte edge', async () => {
+  const dir = await project();
+  await applyOps(dir, [
+    { op: 'setMask', id: 'a', subject: {} } as unknown as Op,
+    { op: 'setMask', id: 'a', subject: { feather: 30 } } as unknown as Op,
+  ]);
+  const img = await loadImage(join(dir, 'images', 'a.mask.png'));
+  const cv = createCanvas(img.width, img.height);
+  const x = cv.getContext('2d');
+  x.drawImage(img, 0, 0);
+  const px = x.getImageData(0, 0, img.width, img.height).data;
+  // softening a bumpy matte grows the mid-tone population (the edge ramp widens)
+  let mid = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const v = px[i];
+    if (v > 40 && v < 215) mid++;
+  }
+  assert.ok(mid > 20, `the feathered edge carries mid-tones (${mid})`);
+});
+
+await test('setMask subject session: threshold binarizes the edge', async () => {
+  const dir = await project();
+  await applyOps(dir, [{ op: 'setMask', id: 'a', subject: { threshold: 0.6 } } as unknown as Op]);
+  const img = await loadImage(join(dir, 'images', 'a.mask.png'));
+  const cv = createCanvas(img.width, img.height);
+  const x = cv.getContext('2d');
+  x.drawImage(img, 0, 0);
+  const px = x.getImageData(0, 0, img.width, img.height).data;
+  for (let i = 0; i < px.length; i += 4) {
+    assert.ok(px[i] === 0 || px[i] === 255, `binarized (found ${px[i]})`);
+  }
+});
+
+await test('setMask subject session: add without a mask refuses', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'compo-subject-x-'));
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'a.png'), canvas().toBuffer('image/png'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 2,
+    canvas: { width: W, height: H },
+    layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png', transform: { x: 0, y: 0, width: W, height: H } }],
+  }) + '\n');
+  await assert.rejects(
+    applyOps(dir, [{ op: 'setMask', id: 'a', subject: { mode: 'add' } } as unknown as Op]),
+    /no mask to combine with/,
+  );
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

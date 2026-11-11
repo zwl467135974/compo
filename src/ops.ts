@@ -82,11 +82,13 @@ export type Op =
         white?: number;
         feather?: number;
       };
-      /** PS 选择主体 (the ML matte): the u2net-family subject matte becomes
-       *  the layer's reveal mask. `model` picks the model id (u2net default,
-       *  u2netp the small fallback); the engine notes-and-skips PSB-class
-       *  originals per design. */
-      subject?: { model?: string };
+      /** PS 选择主体 as a session: the u2net-family subject matte becomes
+       *  the layer's reveal mask, then `threshold` (0..1, binarize the
+       *  edge), `feather` (0..60 px, soften it), and `mode` fold it into
+       *  the layer's EXISTING mask (add = union, subtract = carve the
+       *  subject out). `model` picks the model id (u2net default, u2netp
+       *  the small fallback). */
+      subject?: { model?: string; threshold?: number; feather?: number; mode?: 'replace' | 'add' | 'subtract' };
       /** color-range mask (PS Select > Color Range): the layer's pixels within
        *  the fuzziness band of the sample color reveal, falling off linearly to
        *  conceal at twice the band — the editor kernel's exact falloff. Give the
@@ -949,33 +951,91 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         file = rel;
       }
       if (op.subject) {
-        // PS 选择主体, the agent surface: the ML matte (u2net family via
+        // PS 选择主体 as a SESSION: the ML matte (u2net family via
         // onnxruntime-node — the same engine the editor's 选择主体 and
-        // probe --subject ride) becomes the layer's reveal mask
+        // probe --subject ride) becomes the layer's reveal mask, then the
+        // matte sharpens (threshold), softens (feather), and COMBINES with
+        // the layer's existing mask (add = union, subtract = carve the
+        // subject out of it) — a selection session, not just a one-shot
         if (layer.kind !== 'image' || !layer.imageFile)
           throw new Error('setMask subject: needs an image layer with pixels to matte');
         if (pngInfo(new Uint8Array(readFileSync(resolve(root, layer.imageFile))))?.bitDepth === 16)
           throw new Error('setMask subject: deep layers refused — convert to 8-bit first');
+        const subj = op.subject;
+        if (subj.feather !== undefined && (subj.feather < 0 || subj.feather > 60))
+          throw new Error('setMask subject: feather must be in [0, 60] px');
+        if (subj.threshold !== undefined && (subj.threshold < 0 || subj.threshold > 1))
+          throw new Error('setMask subject: threshold must be in [0, 1]');
+        if (subj.mode && subj.mode !== 'replace' && subj.mode !== 'add' && subj.mode !== 'subtract')
+          throw new Error('setMask subject: mode must be replace / add / subtract');
+        if ((subj.mode === 'add' || subj.mode === 'subtract') && !layer.mask?.file)
+          throw new Error(`setMask subject ${subj.mode}: the layer has no mask to combine with (add/subtract fold into the existing mask)`);
         const { mlSubjectMatte } = await import('./ml-matte.js');
         const modelRoot = process.env.COMPO_MODELS ?? resolve('models');
-        const res = await mlSubjectMatte(new Uint8Array(readFileSync(resolve(root, layer.imageFile))), modelRoot, op.subject.model);
+        const res = await mlSubjectMatte(new Uint8Array(readFileSync(resolve(root, layer.imageFile))), modelRoot, subj.model);
         if (!res) throw new Error('setMask subject: no usable model (models/ missing, or the image too small)');
-        const rel = `images/${op.id}.mask.png`;
-        if (op.invert) {
-          // res.matte is the white-reveal matte PNG at the layer's dims —
-          // decode, flip the luma, re-encode
-          const { loadImage } = await import('@napi-rs/canvas');
-          const img = await loadImage(Buffer.from(res.matte));
-          const cv = createCanvas(img.width, img.height);
-          const cx = cv.getContext('2d');
-          cx.drawImage(img, 0, 0);
-          const mid = cx.getImageData(0, 0, img.width, img.height);
-          for (let i = 0; i < mid.data.length; i += 4) mid.data[i] = 255 - mid.data[i];
-          cx.putImageData(mid, 0, 0);
-          writeFileSync(resolve(root, rel), cv.encodeSync('png'));
-        } else {
-          writeFileSync(resolve(root, rel), res.matte);
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(Buffer.from(res.matte));
+        const cv = createCanvas(img.width, img.height);
+        const cx = cv.getContext('2d');
+        cx.drawImage(img, 0, 0);
+        const mid = cx.getImageData(0, 0, img.width, img.height);
+        // ALL mutations run on `mid` in memory — the canvas only receives the
+        // final state (an intermediate putImageData here silently dropped the
+        // invert flip once: the encode read the stale canvas)
+        // sharpen: binarize at the threshold fraction of white
+        const thr = Math.round((Math.max(0, Math.min(1, subj.threshold ?? 0)) * 255));
+        if (thr > 0) {
+          for (let i = 0; i < mid.data.length; i += 4) mid.data[i] = mid.data[i] >= thr ? 255 : 0;
         }
+        // soften: a box blur of `feather` px, 3 passes ≈ one gaussian —
+        // reading the in-memory state so it composes with the threshold
+        const feather = Math.max(0, Math.min(60, subj.feather ?? 0));
+        if (feather >= 1) {
+          const W = img.width, Hh = img.height;
+          for (let pass = 0; pass < 3; pass++) {
+            const src = new Uint8ClampedArray(mid.data);
+            const r = Math.max(1, Math.round(feather / 3));
+            for (let y = 0; y < Hh; y++) {
+              const a = Math.max(0, y - r), b = Math.min(Hh - 1, y + r);
+              for (let x = 0; x < W; x++) {
+                const l = Math.max(0, x - r), rr = Math.min(W - 1, x + r);
+                let sum = 0, n = 0;
+                for (let yy = a; yy <= b; yy++) for (let xx = l; xx <= rr; xx++) { sum += src[(yy * W + xx) * 4]; n++; }
+                const di = (y * W + x) * 4;
+                mid.data[di] = mid.data[di + 1] = mid.data[di + 2] = sum / n;
+                mid.data[di + 3] = 255;
+              }
+            }
+            src.set(mid.data);
+          }
+        }
+        if (op.invert) {
+          for (let i = 0; i < mid.data.length; i += 4) mid.data[i] = 255 - mid.data[i];
+        }
+        cx.putImageData(mid, 0, 0); // the single hand-off: memory → canvas → encode
+        // the combine: add/subtract fold the matte into the layer's EXISTING
+        // mask (union / carve); replace just writes it
+        const rel = `images/${op.id}.mask.png`;
+        const mode = subj.mode ?? 'replace';
+        if (mode !== 'replace' && layer.mask?.file) {
+          const existing = await loadImage(resolve(root, layer.mask.file));
+          if (existing.width !== img.width || existing.height !== img.height)
+            throw new Error(`setMask subject ${mode}: the existing mask is ${existing.width}×${existing.height}, the matte is ${img.width}×${img.height} — sizes must match`);
+          const ex = cx.getImageData(0, 0, img.width, img.height);
+          const old = await (async () => {
+            const ocv = createCanvas(existing.width, existing.height);
+            const ocx = ocv.getContext('2d');
+            ocx.drawImage(existing, 0, 0);
+            return ocx.getImageData(0, 0, existing.width, existing.height);
+          })();
+          for (let i = 0; i < ex.data.length; i += 4) {
+            const v = mode === 'add' ? Math.max(ex.data[i], mid.data[i]) : Math.max(0, ex.data[i] - mid.data[i]);
+            ex.data[i] = v; ex.data[i + 1] = v; ex.data[i + 2] = v;
+          }
+          cx.putImageData(ex, 0, 0);
+        }
+        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
         file = rel;
       }
       if (op.maskPlacement) {
