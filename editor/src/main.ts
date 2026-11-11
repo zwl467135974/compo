@@ -33,6 +33,7 @@ import { WARP_PRESETS, WARP_LABELS } from './text-warp.js';
 import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from './dialogs.js';
 import * as liquifyMod from '../../src/paint/liquify.js';
 import { PuppetSession, type PuppetSessionOpts } from './puppet-session.js';
+import { refineSelectionMask, type RefineParams } from '../../src/paint/refine-mask.js';
 import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
@@ -4106,6 +4107,130 @@ function openPuppetWarpDialog(): void {
   });
 }
 
+/** 选择并遮住 (PS Select-and-Mask) — the refine workspace over the active
+ *  selection: smooth/shift-edge/contrast/feather transform the selection
+ *  mask live (red overlay previews the deselected region), and OK replaces
+ *  the selection or bakes it as the layer's mask. The transforms are the
+ *  pure src/paint/refine-mask.ts chain. */
+function openRefineMaskDialog(): void {
+  if (!selection?.active) { status.tool.textContent = '选择并遮住：先建立一个选区'; return; }
+  const layer = doc.activeLayer();
+  const W = selection.width;
+  const H = selection.height;
+  const src = selection.getMask()!;
+  const params: RefineParams = { smooth: 0, contrast: 1, shiftEdge: 0, feather: 0 };
+  const fit = Math.min(1, 760 / Math.max(W, H), (window.innerHeight * 0.62) / Math.max(W, H));
+  const pw = Math.max(1, Math.round(W * fit));
+  const ph = Math.max(1, Math.round(H * fit));
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog liquify-box';
+  box.innerHTML = `<div class="dialog-head"><span>选择并遮住</span><span class="dialog-actions">
+    <button data-act="apply-mask">输出为图层蒙版</button>
+    <button data-act="ok">应用到选区</button><button data-act="cancel">取消</button></span></div>
+  <div class="liquify-opts">
+    <label>平滑 <input id="rf-smooth" type="range" min="0" max="10" value="0"><span>0</span></label>
+    <label>移动边缘 <input id="rf-shift" type="range" min="-20" max="20" value="0"><span>0</span></label>
+    <label>对比 <input id="rf-contrast" type="range" min="1" max="5" step="0.1" value="1"><span>1</span></label>
+    <label>羽化 <input id="rf-feather" type="range" min="0" max="20" value="0"><span>0</span></label>
+    <span class="hint">红色 = 排除区域；确定替换当前选区</span>
+  </div>
+  <div class="liquify-canvas-wrap"><canvas class="liquify-canvas" width="${pw}" height="${ph}"></canvas></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const cvs = box.querySelector('.liquify-canvas') as HTMLCanvasElement;
+  const cctx = cvs.getContext('2d')!;
+  // the base view: the composite under the region (fit — the dialog shows
+  // the whole canvas for orientation)
+  const view = document.createElement('canvas');
+  view.width = W;
+  view.height = H;
+  const vctx = view.getContext('2d')!;
+  const comp = doc.composite;
+  if (comp) vctx.drawImage(comp, 0, 0);
+  let raf = 0;
+  const refinedNow = (): Uint8Array => refineSelectionMask(src, W, H, params);
+  const redraw = (): void => {
+    const mask = refinedNow();
+    cctx.clearRect(0, 0, pw, ph);
+    cctx.drawImage(view, 0, 0, pw, ph);
+    // red overlay over the DESELECTED part (255 - mask), so the kept region
+    // reads as the picture and the cut region glows
+    const ov = cctx.createImageData(pw, ph);
+    const sx = W / pw, sy = H / ph;
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const m = mask[Math.min(H - 1, Math.floor((y + 0.5) * sy)) * W + Math.min(W - 1, Math.floor((x + 0.5) * sx))];
+        const di = (y * pw + x) * 4;
+        if (m < 255) {
+          const a = (255 - m) * 0.45;
+          ov.data[di] = 220; ov.data[di + 1] = 30; ov.data[di + 2] = 30;
+          ov.data[di + 3] = a;
+        }
+      }
+    }
+    const tmp = document.createElement('canvas');
+    tmp.width = pw; tmp.height = ph;
+    tmp.getContext('2d')!.putImageData(ov, 0, 0);
+    cctx.drawImage(tmp, 0, 0);
+    // the edge line: the mask's 128 contour approximated by sampling
+    cctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    cctx.lineWidth = 1;
+    cctx.beginPath();
+    const step = Math.max(1, Math.round(2 / fit));
+    for (let y = 0; y < H - step; y += step) {
+      for (let x = 0; x < W - step; x += step) {
+        const a = mask[y * W + x], b = mask[(y + step) * W + x];
+        if ((a > 128) !== (b > 128)) {
+          cctx.moveTo((x / W) * pw, (y / H) * ph);
+          cctx.lineTo((x / W) * pw, ((y + step) / H) * ph);
+        }
+        const c2 = mask[y * W + x], d2 = mask[y * W + x + step];
+        if ((c2 > 128) !== (d2 > 128)) {
+          cctx.moveTo((x / W) * pw, (y / H) * ph);
+          cctx.lineTo(((x + step) / W) * pw, (y / H) * ph);
+        }
+      }
+    }
+    cctx.stroke();
+  };
+  const schedule = (): void => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; redraw(); });
+  };
+  redraw();
+  for (const [id, key, scale] of [
+    ['rf-smooth', 'smooth', 1], ['rf-shift', 'shiftEdge', 1],
+    ['rf-contrast', 'contrast', 1], ['rf-feather', 'feather', 1],
+  ] as Array<[string, keyof RefineParams, number]>) {
+    const el = box.querySelector(`#${id}`) as HTMLInputElement;
+    const label = el.nextElementSibling as HTMLElement;
+    el.addEventListener('input', () => {
+      const v = Number(el.value);
+      label.textContent = el.value;
+      (params[key] as number) = v * scale;
+      schedule();
+    });
+  }
+  const close = (): void => { if (raf) cancelAnimationFrame(raf); wrap.remove(); };
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    selection.combinePublic(refinedNow(), 0);
+    close();
+    renderChrome();
+  });
+  box.querySelector('[data-act="apply-mask"]')!.addEventListener('click', () => {
+    const id = doc.activeLayerId;
+    if (!id || !layer) { status.tool.textContent = '选择并遮住：没有活动图层可挂蒙版'; return; }
+    if (layer.kind !== 'image' || layer.isGroup) { status.tool.textContent = '选择并遮住：当前图层不是普通图像层'; return; }
+    doc.applySelectionAsMask(id, refinedNow());
+    close();
+    selection.none();
+    renderChrome();
+  });
+}
+
 /** Gradient stop editor — the tool's 停停靠点 (pos/colour/alpha per
  *  stop) with a live preview strip; saving writes into the preset store
  *  shared with the gradient-map dialog. */
@@ -4412,6 +4537,7 @@ function buildMenuBar(): void {
       ['全选', () => actions.selectAll(), 'selectAll', hasDoc],
       ['取消选择', () => actions.deselect(), 'deselect', hasSel],
       ['反选', () => actions.invertSelection(), 'invertSelection', hasSel],
+      ['选择并遮住…', () => openRefineMaskDialog(), undefined, () => activeImage() && hasSel()],
       ['sep', undefined],
       ['羽化…', () => {
         void promptText('羽化半径（像素）', String(paintState.featherRadius)).then((v) => {

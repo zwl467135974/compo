@@ -4857,3 +4857,53 @@ gradient-presets item turned out STALE (landed 2026-10-29 — the ledger
 now marks it closed), and the browser dev boot fix landed. Remaining
 elsewhere: A2 and the .asl round-trip's PS-machine verification wait on
 the PS box.
+
+## 2026-11-11 — the five demand-driven items, BROKEN THROUGH and landed
+
+The five items the review had parked as "demand-driven" (engine depth
+waiting for a workload) were pulled and landed in one session, each with
+its own gates:
+
+1+2. **decodePng16 rebuilt + row-ranged deep decode** (b699fba). The JS
+stages rebuilt (bulk byteswap assembly; the unfilter stays per-byte
+per-filter) and `decodePng16` gained a row range whose streaming inflate
+(`zlibInflateHead` in zwrap) ABORTS past the caller's last row.
+`DeepAsset` carries rowStart/virtualHeight, the deep walk samples through
+the virtual height, and the sparse deep probe now decodes only the
+region's rows (the region maps into each asset through the layer
+transform, unioned over layers sharing a file). Verified bit-equal: the
+row-ranged decode against a full decode, and the row-ranged sparse probe
+against the full probe (the honest comparison needed two identical
+projects — the probe memo is manifest-keyed). Honest non-wins recorded:
+concurrent full decodes (the stream dispatch serializes the threadpool
+work) and streaming-for-single-buffer — both measured, neither shipped.
+
+3. **the subject session** (25bdb9b): `setMask { subject }` grew
+threshold (binarize), feather (soften), and mode add/subtract (fold into
+the layer's existing mask) — two putImageData-shaped defects caught by
+the tests on the way (the invert flip and the feather/threshold chain
+both mutated memory the canvas never received).
+
+4. **the Blur-gallery bokeh kernel** (4fb0b37): the gallery trio carries
+`bokeh { brightness, saturation, threshold }` — highlights above the
+threshold floor keep their light and chroma through the blur, selected
+by PEAK channel (a saturated red lamp's REC709 luma is only ~90 and
+never qualifies on luma), spread by the effect's FULL blur and landing
+weighted by the local blur fraction (the first version's local-radius
+spread moved nothing — the residual lives where the radius is zero).
+
+5. **the refine workspace** (this commit): 选择并遮住… in the 选择 menu
+(+ an active selection) opens PS Select-and-Mask's core over the
+selection — smooth (morphological open+close), shift-edge (±px),
+contrast (the ramp's S-curve), feather — live red-overlay preview with
+the edge contour, OK replaces the selection, 输出为图层蒙版 bakes it as
+the layer's mask. The engine side is the pure
+src/paint/refine-mask.ts chain (PS's own order: smooth → shift-edge →
+contrast → feather), test/refine-mask.test.ts 5/5 (speckles die, the
+pinhole closes, grow/shrink, the ramp sharpens, the feather widens, the
+input untouched, the chain composes).
+
+The demand-driven backlog is now EMPTY: everything the engine renders,
+the editor surfaces, and the agent drives has its depth raised — the
+remaining unstarted work is ② step 2 (human pilots) and Track A's
+flywheel on the PS machine.
