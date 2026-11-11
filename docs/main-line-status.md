@@ -183,12 +183,13 @@ the standing picture:
   frequency separation, luminosity-mask ergonomics, Calculations/
   Apply-Image, brush dynamics, wave, puppet warp (op + the editor pin
   tool). ps-techniques.md's tables carry the refreshed state; the one
-  honest remainder is small: a define-selection-as-pattern op (PS
-  Edit › Define Pattern) has no op/GUI, true field/iris/tilt-shift
-  blur (progressive-blur approximates), pen/vector select-and-mask
-  authoring, and the ML select staying editor-side (pen/vector authoring
-  is NOT in this remainder — the path op family closed it). These ride
-  the friction list (②'s driver), not a queue.
+  honest remainder is now only the friction-list territory: the
+  Select-and-Mask REFINE workspace's interactivity, the ML select's
+  editor-side session beyond one-shot matting, and blur kernels beyond
+  the variable-radius sampler's class (the three small remainder items —
+  `definePattern`, `setMask { subject }`, `iris-blur` — landed
+  2026-11-11; pen/vector was never open — the path op family closed
+  it). ②'s driver, not a queue.
   **The battle-frame production-gap list (z-decompose, boundary-oracle
   heal, structure-aware refinement, part libraries, pixel-art finishing)
   is REMOVED from the engine queue (owner, 2026-11-09): the campaign is

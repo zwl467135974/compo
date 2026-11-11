@@ -99,13 +99,13 @@ primitives:
 
 | Domain | Status | What's missing |
 |---|---|---|
-| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte; the ML select itself stays editor-side. (✅ color-range: `setMask { colorRange }` + the GUI 色彩范围 dialog; ✅ pen/vector authoring: the path op family — `addPath`/`updatePath`/`pathToMask`/描边 — plus vmsk import) |
+| Selection | 🟡 near | Select-and-Mask interactivity ≈ covered by guided matte. (✅ color-range: `setMask { colorRange }` + the GUI dialog; ✅ pen/vector authoring: the path op family; ✅ subject select as an op: `setMask { subject }`, 2026-11-11 — the interactive Select-and-Mask REFINE workspace and the ML select's editor session remain desktop-only) |
 | Layers & blending | ✅ core parity | — Dissolve/Darker-Color/Lighter-Color (27 of 27 modes), blend-if (`blendIf`), layer-style AUTHORING (`writeAsl` + `exportStyles`, **PS-23.0 panel verified**) all landed 2026-11-09/10 |
 | Masks & channels | ✅ core parity | luminosity-mask ergonomics (⌘⌥2 + the dialog), Calculations/Apply-Image ops; vector masks stay import-only |
 | Tone & color | ✅ core parity | vibrance, LUT, LAB; print-managed CMYK depth |
 | Retouch & repair | ✅ core parity | one-click D&B / frequency-separation ops; liquify, puppet warp (op + the editor pin tool, ARAP) |
-| Drawing & creation | 🟡 | brush dynamics ✅ (`strokePath dynamics`); warp text ✅ (text.warp both surfaces); **patterns authoring remains** — a define-selection-as-pattern op (PS Edit › Define Pattern) has no op/GUI; the ML select itself stays editor-side |
-| Filters | 🟡 | true field/iris/tilt-shift (progressive-blur approximates); wave ✅ (`wave` op), twirl ✅ (the liquify op's twirl strokes) |
+| Drawing & creation | ✅ core parity | brush dynamics ✅ (`strokePath dynamics`); warp text ✅ (text.warp both surfaces); patterns ✅ — define (`definePattern` op + the 编辑 menu entry), stamp, overlay, fill (2026-11-11); the ML select itself stays editor-side |
+| Filters | ✅ core parity | the Blur gallery trio landed — field (pins), iris (`iris-blur`: elliptical core + feather ring, 2026-11-11), tilt-shift (band + falloff) — one variable-radius sampler; wave ✅ (`wave` op), twirl ✅ (the liquify op's twirl strokes) |
 | Automation | ✅ **exceeds** | — (ops/batch/MCP beat actions/JSX for agents) |
 | AI / generation | ❌ by decision | Firefly-class fill/expand — **RETIRED 2026-11-09 (owner)**: the gacha workflow is not the route and the frontier keeps eating it from the outside (GPT image 2.6 already emits GIFs directly — a falling cost would make an embedded generator meaningless); compo's creation route is **code-drawn** (Goal 2 #3) |
 

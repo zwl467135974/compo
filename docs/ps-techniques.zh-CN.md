@@ -99,13 +99,13 @@ file/source/fill/**region+snap+invert+contract**、keyColor、
 
 | 域 | 状态 | 缺什么 |
 |---|---|---|
-| 选区 | 🟡 接近 | Select-and-Mask≈引导蒙版；色彩范围 ✅（`setMask { colorRange }` + GUI 色彩范围对话框，2026-11-09）、操控变形 ✅（puppetWarp op + 编辑器图钉工具，ARAP）。钢笔/矢量创作（路径 op 族 + pathToMask；其上再有 vmsk 导入）、色彩键抠图（`setMask keyColor`，F4 魔棒）均已闭合 |
+| 选区 | 🟡 接近 | Select-and-Mask≈引导蒙版（交互精修工作区与 ML 选择的编辑器会话仍为桌面侧）。✅ 色彩范围（`setMask { colorRange }` + GUI 对话框）、✅ 操控变形（puppetWarp + 编辑器图钉工具）、✅ 主体选择 op 化（`setMask { subject }`，2026-11-11）、✅ 钢笔/矢量创作（路径 op 族 + pathToMask；其上再有 vmsk 导入）、✅ 色彩键抠图（`setMask keyColor`） |
 | 图层与混合 | ✅ 核心对齐 | Dissolve/深色/浅色（27/27 模式）、混合颜色带（`blendIf`）、图层样式**创作**（`writeAsl` + `exportStyles`，**PS 23.0 面板真机验证**）——2026-11-09/10 全部落地 |
 | 蒙版与通道 | ✅ 核心对齐 | 亮度蒙版人体工学（⌘⌥2 + 对话框）、计算/应用图像具名 op——2026-11-09 落地；矢量蒙版（vmsk）仅导入——路径→蒙版创作已有 |
 | 影调与色彩 | ✅ 核心对齐 | 自然饱和度、LUT、LAB；印刷级 CMYK 深度 |
 | 修图与修复 | ✅ 核心对齐 | heal（3 模式）、液化全工具组（向前/顺逆时针旋转/收缩/膨胀/左推/重建/平滑/冻结/解冻）、四角扭曲、CAS/CAM、操控变形（puppetWarp + 编辑器图钉工具） |
-| 绘制与创造 | 🟡 | 笔刷动态 ✅（`strokePath dynamics`）、变形文字（v9 包络）✅、图案（图章/叠加/填充）✅——**剩图案定义**：选区→图案（PS 编辑›定义图案）无 op/GUI；ML 选主体本身仍只在编辑器侧 |
-| 滤镜 | 🟡 | 波浪 ✅（`wave` op）、旋转 ✅（ride 液化 op）——剩真场景/光圈/移轴模糊（渐进模糊为近似） |
+| 绘制与创造 | ✅ 核心对齐 | 笔刷动态 ✅（`strokePath dynamics`）、变形文字（v9 包络）✅、图案 ✅——定义（`definePattern` op + 编辑菜单入口，2026-11-11）、图章、叠加、填充；ML 选主体 ✅（`setMask { subject }`，2026-11-11） |
+| 滤镜 | ✅ 核心对齐 | 模糊画廊三件套落地——场景（锚点）、光圈（`iris-blur`：椭圆核 + 羽化环，2026-11-11）、移轴（带 + 过渡）——同一变半径采样器；波浪 ✅（`wave` op）、旋转 ✅（ride 液化 op） |
 | 自动化 | ✅ **反超** | ——（对 agent 而言 op/batch/MCP 胜过动作/JSX） |
 | AI / 生成 | ❌ 按决定 | Firefly 级填充/扩展——**2026-11-09 退役（老板）**：抽卡式工作流不是路线，且前沿正从外部吃掉它（GPT image 2.6 已能直接出 GIF——成本若继续下降，内嵌生成毫无实际意义）；compo 的创作路线是**代码绘制**（目标二 #3） |
 
