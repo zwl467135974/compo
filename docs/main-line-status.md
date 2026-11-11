@@ -584,6 +584,14 @@ route renders the raster), so the JPEG-original case stays on the
 synthetic round-trip test — a JPEG liFD cannot be produced on this build
 through the UI.
 
+Track-A corpus finding (2026-11-11, campaign-pages T02, no action
+planned): compo's layer drop-shadow paints the alpha complement within
+the layer's padded raster — a notched silhouette's holes FILL with
+shadow (the coupon-strip notches read the shadow color, not the page
+field; physically consistent PS occlusion, probed at (62,0,0)). Flat
+notched modules must stay unshadowed or split the notch onto its own
+layer. Filed as corpus/ISSUES.md #3; the strip ships flat.
+
 Batch-1 note 2 (2026-11-09, D11 round — a REAL blend bug): the
 frequency-separation reconstruction exposed that **linear-light was
 inverted in all four engines** — the formula read `s + 2·d − 1`

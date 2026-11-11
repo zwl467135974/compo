@@ -46,7 +46,7 @@ instrument verifies render == declaration at real thresholds:
 | 5 | amount ink | each amount slot's luminance spread ≥ 50; ≥ 60% of ink px in the declared gold hue band |
 | 6 | threshold line ink | each 满-slot spread ≥ 40 |
 | 7 | button block | each declared button box's mean == declared gold (≤ 8/channel) |
-| 8 | badge | the declared badge box: ink presence ≥ 12% and its mean red == declared (≤ 10/channel) |
+| 8 | badge | the badge box: chromatic red share ≥ 30%; the inner disc (r−4) mean == declared badge red (≤ 8/channel) |
 | 9 | row alignment | the three ticket tops (and bottoms) pairwise equal within 2px |
 | 10 | margins | visible content ≥ 8px inside every edge |
 

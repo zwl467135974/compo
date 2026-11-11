@@ -40,3 +40,18 @@ closes it → `wontfix <reason>` by owner decision only.
   join via crossing strings at gap≤3) — kept whole as elements/coupon-02.png,
   the 6 ticket/marquee styles + gold-pouch column extract clean ·
   evidence: materials/tutorial/web/elements/MANIFEST.json · open
+- #3 [engine-finding] 2026-11-11 · campaign-pages/T02 · compo's layer
+  drop-shadow paints the alpha complement within the layer's padded
+  raster: a notched silhouette's holes FILL with shadow (the notch reads
+  shadow, not the page field — physically consistent PS occlusion: through
+  the hole you see what's behind the layer). Not a defect — but flat
+  notched modules (the coupon-strip convention) must stay unshadowed or
+  split the notch onto a separate layer; the run-1 probes nailed it
+  (notch (62,0,0) = the shadow color) · evidence:
+  T02-couponstrip/runs/RECORDS.md run 1 · open (convention note for the
+  Track B effects docs)
+- #4 [skill] 2026-11-11 · campaign-pages/T02 · my importImage misread:
+  `importImage { fill }` only STAGES pixels (format.md 611) — the run-1
+  field rendered BLACK because no layer referenced the staged PNG; fixed
+  by adding the bg layer · evidence: T02-couponstrip/runs/RECORDS.md
+  run 1 · fixed 2026-11-11 (same-session task iteration)
