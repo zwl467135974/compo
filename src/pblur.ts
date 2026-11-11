@@ -48,6 +48,8 @@ export interface TiltShiftSpec {
   falloff?: number;
 }
 
+export interface IrisBlurSpec { cx: number; cy: number; rx: number; ry: number; blur: number; angle?: number; feather?: number }
+
 function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
@@ -173,6 +175,34 @@ export function fieldBlurPlane(plane: Float32Array, W: number, H: number, pins: 
         vsum += w * p.blur;
       }
       rad[y * W + x] = vsum / wsum;
+    }
+  }
+  variableBlurPlane(plane, W, H, rad);
+}
+
+/** Iris Blur (PS 光圈模糊): an elliptical sharp core (semi-axes rx/ry
+ *  around cx/cy, rotated by angle) ringed by a feather ramp — the radius
+ *  stays 0 inside the ellipse, ramps to `blur` across a feather ring
+ *  (feather × the smaller semi-axis, in px) outside it, and holds the full
+ *  blur beyond. The whole-canvas radius map rides the shared
+ *  variable-radius sampler. */
+export function irisBlurPlane(plane: Float32Array, W: number, H: number, spec: IrisBlurSpec): void {
+  const blur = Math.max(0, spec.blur);
+  if (blur <= 0) return;
+  const rx = Math.max(1, spec.rx);
+  const ry = Math.max(1, spec.ry);
+  const ang = ((spec.angle ?? 0) * Math.PI) / 180;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const small = Math.min(rx, ry);
+  const ring = Math.max(1e-6, Math.max(0, Math.min(1, spec.feather ?? 0.5)) * small);
+  const rad = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const dx = x - spec.cx, dy = y - spec.cy;
+      const ux = (dx * ca + dy * sa) / rx;
+      const uy = (-dx * sa + dy * ca) / ry;
+      const d = Math.sqrt(ux * ux + uy * uy);
+      rad[y * W + x] = d <= 1 ? 0 : blur * Math.min(1, ((d - 1) * small) / ring);
     }
   }
   variableBlurPlane(plane, W, H, rad);

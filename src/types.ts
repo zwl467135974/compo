@@ -340,6 +340,8 @@ export type Adjustment =
       undefinedAreas?: 'clamp' | 'wrap' | 'transparent'; // default clamp
       seed?: number; // default 7
     }
+  
+  | { type: 'iris-blur'; cx: number; cy: number; rx: number; ry: number; blur: number; angle?: number; feather?: number } // PS 光圈模糊 (Blur gallery Iris): an elliptical sharp core (semi-axes rx/ry around cx/cy, rotated by angle) ringed by a feather ramp (0..1 of the smaller semi-axis) out to the full blur (0..250 px) — the whole-canvas radius map rides the same variable-radius sampler as the other gallery blurs
   | { type: 'tilt-shift'; blur: number; angle?: number; center?: number; band?: number; falloff?: number } // a fully sharp band across the rotated axis; blur ramps linearly from the band's edges out to the falloff distance (0..250 px; angle 0 = horizontal band; center/band/falloff 0..1, defaults 0.5/0.2/0.3)
   | { type: 'radial-blur'; amount: number; mode: 'spin' | 'zoom'; centerX?: number; centerY?: number } // the classic Radial Blur — 16 samples averaged (the coarse sampling is the look); spin = arc in degrees 0..360, zoom = radial spread in percent 0..200; center defaults to the canvas's
   | { type: 'halftone'; size: number; shape: 'circle' | 'dot' | 'line'; contrast?: number; color?: [number, number, number]; background?: [number, number, number] } // the Halftone Pattern generator: cell grid, each mark sized by its cell's mean luminance (contrast reshapes around mid, -100..100); color on background, defaults black/white

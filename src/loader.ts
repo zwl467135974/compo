@@ -407,6 +407,14 @@ case 'field-blur': {
       }
       break;
     }
+    case 'iris-blur': {
+      for (const k of ['cx', 'cy', 'rx', 'ry', 'blur'] as const) {
+        if (!isFiniteNumber(a[k]) || (a[k] as number) < 0) issues.push(`${label}: iris-blur.${k} must be a number ≥ 0`);
+      }
+      if (a.angle !== undefined && (!isFiniteNumber(a.angle) || (a.angle as number) < -180 || (a.angle as number) > 180)) issues.push(`${label}: iris-blur.angle must be in [-180, 180]`);
+      if (a.feather !== undefined && (!isFiniteNumber(a.feather) || (a.feather as number) < 0 || (a.feather as number) > 1)) issues.push(`${label}: iris-blur.feather must be in [0, 1]`);
+      break;
+    }
     case 'radial-blur': {
       if (a.mode !== 'spin' && a.mode !== 'zoom') issues.push(`${label}: radial-blur.mode must be "spin" or "zoom"`);
       const max = a.mode === 'zoom' ? 200 : 360;

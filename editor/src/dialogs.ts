@@ -82,6 +82,7 @@ const ADJ_LABELS: Array<{ kind: Adjustment['type']; label: string; defaults: () 
   { kind: 'progressive-blur', label: '渐进模糊', defaults: () => ({ type: 'progressive-blur', from: 0, to: 20 }) },
   { kind: 'field-blur', label: '场景模糊（锚点）', defaults: () => ({ type: 'field-blur', pins: [{ x: 100, y: 80, blur: 12 }] }) },
   { kind: 'tilt-shift', label: '倾斜位移模糊', defaults: () => ({ type: 'tilt-shift', blur: 14, band: 0.25, falloff: 0.35 }) },
+  { kind: 'iris-blur', label: '光圈模糊', defaults: () => ({ type: 'iris-blur', cx: 200, cy: 150, rx: 120, ry: 90, blur: 16, angle: 0, feather: 0.5 }) },
   { kind: 'radial-blur', label: '径向模糊', defaults: () => ({ type: 'radial-blur', amount: 30, mode: 'spin' }) },
   { kind: 'halftone', label: '半调图案', defaults: () => ({ type: 'halftone', size: 6, shape: 'circle', contrast: 0 }) },
   { kind: 'camera-raw', label: 'Camera Raw', defaults: () => ({ type: 'camera-raw' }) },
@@ -165,6 +166,14 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
       body.append(pl);
     } else if (adj.type === 'gaussian-blur') {
       slider(body, '半径', 0.1, 250, adj.radius, 0.1, (v) => { adj.radius = v; doc.recompose(); });
+    } else if (adj.type === 'iris-blur') {
+      slider(body, '模糊 (px)', 0, 250, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
+      slider(body, '中心 X', 0, 4000, adj.cx, 1, (v) => { adj.cx = v; doc.recompose(); });
+      slider(body, '中心 Y', 0, 4000, adj.cy, 1, (v) => { adj.cy = v; doc.recompose(); });
+      slider(body, '横半轴', 1, 2000, adj.rx, 1, (v) => { adj.rx = v; doc.recompose(); });
+      slider(body, '纵半轴', 1, 2000, adj.ry, 1, (v) => { adj.ry = v; doc.recompose(); });
+      slider(body, '角度', -180, 180, adj.angle ?? 0, 1, (v) => { adj.angle = v; doc.recompose(); });
+      slider(body, '羽化', 0, 1, adj.feather ?? 0.5, 0.01, (v) => { adj.feather = v; doc.recompose(); });
     } else if (adj.type === 'tilt-shift') {
       slider(body, '模糊 (px)', 0, 250, adj.blur, 1, (v) => { adj.blur = v; doc.recompose(); });
       slider(body, '角度', -180, 180, adj.angle ?? 0, 1, (v) => { adj.angle = v; doc.recompose(); });
