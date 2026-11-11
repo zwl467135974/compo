@@ -1,0 +1,116 @@
+{
+  "source": "jingang-iconset-showcase.jpg mid-right card",
+  "count": 10,
+  "items": [
+    {
+      "file": "tile-meishi.png",
+      "label": "meishi",
+      "box": [
+        655,
+        584,
+        764,
+        718
+      ],
+      "px": "109x134"
+    },
+    {
+      "file": "tile-shaokao.png",
+      "label": "shaokao",
+      "box": [
+        764,
+        584,
+        873,
+        718
+      ],
+      "px": "109x134"
+    },
+    {
+      "file": "tile-yinpin.png",
+      "label": "yinpin",
+      "box": [
+        872,
+        584,
+        979,
+        718
+      ],
+      "px": "107x134"
+    },
+    {
+      "file": "tile-wucan.png",
+      "label": "wucan",
+      "box": [
+        979,
+        584,
+        1088,
+        718
+      ],
+      "px": "109x134"
+    },
+    {
+      "file": "tile-yaodian.png",
+      "label": "yaodian",
+      "box": [
+        1087,
+        584,
+        1195,
+        718
+      ],
+      "px": "108x134"
+    },
+    {
+      "file": "tile-gouwu.png",
+      "label": "gouwu",
+      "box": [
+        656,
+        732,
+        765,
+        866
+      ],
+      "px": "109x134"
+    },
+    {
+      "file": "tile-shuiguo.png",
+      "label": "shuiguo",
+      "box": [
+        764,
+        732,
+        872,
+        866
+      ],
+      "px": "108x134"
+    },
+    {
+      "file": "tile-jiancan.png",
+      "label": "jiancan",
+      "box": [
+        872,
+        732,
+        980,
+        866
+      ],
+      "px": "108x134"
+    },
+    {
+      "file": "tile-qiandao.png",
+      "label": "qiandao",
+      "box": [
+        979,
+        732,
+        1088,
+        866
+      ],
+      "px": "109x134"
+    },
+    {
+      "file": "tile-waimai.png",
+      "label": "waimai",
+      "box": [
+        1100,
+        732,
+        1185,
+        866
+      ],
+      "px": "85x134"
+    }
+  ]
+}

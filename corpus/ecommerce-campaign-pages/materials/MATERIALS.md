@@ -51,3 +51,23 @@ boilerplate only). Held under the same discipline as `web-reference`:
 private-repo use for corpus training, never redistributed.
 
 sha256: see `SHA256SUMS` (regenerated on every materials change).
+
+### tutorial/web-t03/ — T03 分类入口 (2026-11-11)
+
+The entrance-tile (金刚区) element source + the structural reference:
+
+| file | shows | anchors | dims | source | fetched |
+|---|---|---|---|---|---|
+| tiles/ (10 PNG + MANIFEST.json) | ONE consistent designer letter-badge circle family (美食/烧烤/饮品/午餐/药店/购物/水果/简餐/签到/外卖 — icon + baked CJK label), extracted with white-field flood keying from the showcase's mid-right card (probed layout: rows y596/744, pitch 109px) | T03 R1 compose | ~109×134 each | segmented from jingang-iconset-showcase.jpg (`T03-categorygrid/tools/extract-tiles.mjs`) | 2026-11-11 |
+| ../reference/web/jingang-iconset-showcase.jpg | the designer showcase sheet: multiple real 金刚区 icon families (Ps/Ai/Png badges) — the tutorial-result-style reference | T03's element source + acceptance reference | 1242×1242 | 素材UI梦 (via image-search index) | 2026-11-11 |
+| ../reference/web/jd-app-home-jingang.png | a REAL JD app home screenshot with the production 金刚区 row (免费水果/京东到家/领券/PLUS会员/京东秒杀…) | T03's structural reference (the real-thing layout) | 898×1624 | CSDN博客 (via image-search index) | 2026-11-11 |
+
+Notes: dedicated 金刚区 PSD downloads are login/payment-gated everywhere
+tried this round (17sucai, 包图网, 千图网, 我图网, 启学员) — the showcase
+sheet + production screenshot route is the honest free substitute; a
+chinaz 双十一 landing-page PSD candidate was downloaded and DISCARDED
+(no entrance grid, wrong module). Records the 最好-clause as partially
+met: elements + final result are real (one designer family + one
+production page), not from a single tutorial package.
+
+sha256: see `SHA256SUMS` (regenerated on every materials change).
