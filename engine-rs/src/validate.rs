@@ -66,10 +66,10 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         issues.push("format must be \"compo-project\"".into());
     }
     match m.get("version").and_then(|v| v.as_u64()) {
-        Some(v @ 1..=11) => {
+        Some(v @ 1..=12) => {
             let _ = v;
         }
-        other => issues.push(format!("version must be 1..11 (found {other:?})")),
+        other => issues.push(format!("version must be 1..12 (found {other:?})")),
     }
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
@@ -110,6 +110,30 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         .filter_map(|l| l.get("id").and_then(|v| v.as_str()))
         .collect();
     let version = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+    // v12: the document timeline (Genesis 时间维)
+    if let Some(tl) = m.get("timeline") {
+        if version < 12 {
+            issues.push("doc.timeline requires version 12".into());
+        }
+        match tl.get("fps").and_then(|v| v.as_i64()) {
+            Some(n @ 1..=120) => {
+                let _ = n;
+            }
+            _ => issues.push("timeline.fps must be an integer in [1, 120]".into()),
+        }
+        match tl.get("frameCount").and_then(|v| v.as_i64()) {
+            Some(n @ 1..=1024) => {
+                let _ = n;
+            }
+            _ => issues.push(format!("timeline.frameCount must be an integer in [1, {ANIM_MAX_FRAMES}]")),
+        }
+        match tl.get("loopCount").and_then(|v| v.as_i64()) {
+            Some(n @ 0..=65535) => {
+                let _ = n;
+            }
+            _ => issues.push("timeline.loopCount must be an integer in [0, 65535]".into()),
+        }
+    }
     for (i, layer) in layers.iter().enumerate() {
         let label = format!("layers[{i}]");
         let Some(id) = layer.get("id").and_then(|v| v.as_str()) else {
@@ -193,6 +217,74 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                             let _ = n;
                         }
                         _ => issues.push(format!("{label} ({id}): animation.loopCount must be an integer in [0, 65535]")),
+                    }
+                }
+
+                // v12 keyframe poses (Genesis 时间维) — doc.timeline required
+                if let Some(kfs) = layer.get("keyframes") {
+                    if version < 12 {
+                        issues.push(format!("{label} ({id}): layer.keyframes require version 12"));
+                    }
+                    if layer.get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        issues.push(format!("{label} ({id}): keyframes belong on plain image layers"));
+                    }
+                    if m.get("timeline").is_none() {
+                        issues.push(format!("{label} ({id}): layer.keyframes require doc.timeline"));
+                    }
+                    match kfs.as_array() {
+                        Some(arr) if !arr.is_empty() && arr.len() <= ANIM_MAX_FRAMES => {
+                            let mut prev_t = -1.0f64;
+                            for (ki, k) in arr.iter().enumerate() {
+                                match k.get("t").and_then(|v| v.as_f64()) {
+                                    Some(t) if (0.0..=1.0).contains(&t) => {
+                                        if ki > 0 && t <= prev_t {
+                                            issues.push(format!("{label} ({id}): keyframes[{ki}].t must be strictly ascending"));
+                                        }
+                                        prev_t = t;
+                                    }
+                                    _ => issues.push(format!("{label} ({id}): keyframes[{ki}].t must be 0..1")),
+                                }
+                                for key in ["x", "y", "width", "height", "rotation"] {
+                                    if let Some(v) = k.get(key) {
+                                        if !finite(v) {
+                                            issues.push(format!("{label} ({id}): keyframes[{ki}].{key} must be a finite number"));
+                                        }
+                                    }
+                                }
+                                if let (Some(w), true) = (k.get("width").and_then(|v| v.as_f64()), k.get("width").is_some()) {
+                                    if w < 1.0 {
+                                        issues.push(format!("{label} ({id}): keyframes[{ki}].width must be ≥ 1"));
+                                    }
+                                }
+                                if let (Some(h), true) = (k.get("height").and_then(|v| v.as_f64()), k.get("height").is_some()) {
+                                    if h < 1.0 {
+                                        issues.push(format!("{label} ({id}): keyframes[{ki}].height must be ≥ 1"));
+                                    }
+                                }
+                                if let Some(o) = k.get("opacity").and_then(|v| v.as_f64()) {
+                                    if !(0.0..=1.0).contains(&o) {
+                                        issues.push(format!("{label} ({id}): keyframes[{ki}].opacity must be 0..1"));
+                                    }
+                                }
+                                if let Some(e) = k.get("easing").and_then(|v| v.as_str()) {
+                                    if !crate::timeline::EASING_NAMES.contains(&e) {
+                                        issues.push(format!("{label} ({id}): keyframes[{ki}].easing must be linear|hold|easeIn|easeOut|easeInOut"));
+                                    }
+                                }
+                                if let Some(along) = k.get("along").and_then(|v| v.as_str()) {
+                                    let exists = m.get("paths").and_then(|v| v.as_array()).map(|ps| ps.iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(along))).unwrap_or(false);
+                                    if !exists {
+                                        issues.push(format!("{label} ({id}): keyframes[{ki}].along must reference a saved doc path"));
+                                    }
+                                }
+                            }
+                            let alongs: std::collections::HashSet<&str> = arr.iter()
+                                .filter_map(|k| k.get("along").and_then(|v| v.as_str())).collect();
+                            if alongs.len() > 1 {
+                                issues.push(format!("{label} ({id}): every along must name the same doc path"));
+                            }
+                        }
+                        _ => issues.push(format!("{label} ({id}): keyframes must hold 1..{ANIM_MAX_FRAMES} entries")),
                     }
                 }
             }

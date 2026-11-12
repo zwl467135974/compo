@@ -13,6 +13,7 @@ import { createCanvas, loadImage, type Canvas } from '@napi-rs/canvas';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { compose, TreeRenderer, type AssetMap, type DrawableImage } from './compose.js';
+import { assertNoTimelineDeep } from './timeline.js';
 import { throwIfCancelled } from './cancel.js';
 import { composeDeep, planeToLinearFloat, planeToUint16, type DeepAsset } from './deepcompose.js';
 import { decodePng16, encodePng16, pngInfo } from './png16.js';
@@ -174,8 +175,14 @@ async function ensureCrt(manifest: Manifest): Promise<void> {
 /** Renders to a live canvas (probe/stats callers want pixels, not PNG).
  *  Deep documents land on the canvas through the dithered quantizer — the
  *  8-bit view of the float composite. */
-export async function renderProjectCanvas(project: LoadedProject): Promise<Canvas> {
+export async function renderProjectCanvas(project: LoadedProject, frame?: number): Promise<Canvas> {
   await ensureCrt(project.manifest);
+  if (project.manifest.timeline) {
+    const { assertNoTimelineDeep, applyTimelineFrame, pathSamplerOf } = await import('./timeline.js');
+    assertNoTimelineDeep(project.manifest, 'still render');
+    // the v7 determinism convention: stills pose frame 0 unless asked
+    applyTimelineFrame(project.manifest, frame ?? 0, pathSamplerOf(project.manifest.paths));
+  }
   const { assets, deepAssets } = await preloadAssetsDeep(project);
   if (deepAssets.size > 0) {
     const plane = composeDeep(project.manifest, assets, deepAssets, platform);
@@ -199,20 +206,20 @@ export async function renderProjectDeep(project: LoadedProject): Promise<Float32
 
 /** Renders and encodes to PNG bytes. depth 8 (default) dithers; depth 16
  *  writes a 16-bit PNG (HDR clips to white). */
-export async function renderProjectPng(project: LoadedProject, depth: 8 | 16 = 8): Promise<Buffer> {
+export async function renderProjectPng(project: LoadedProject, depth: 8 | 16 = 8, frame?: number): Promise<Buffer> {
   if (depth === 16) {
     const plane = await renderProjectDeep(project);
     return Buffer.from(await encodePng16(planeToUint16(plane), project.manifest.canvas.width, project.manifest.canvas.height));
   }
-  const canvas = await renderProjectCanvas(project);
+  const canvas = await renderProjectCanvas(project, frame);
   return await canvas.encode('png');
 }
 
 /** Renders and encodes as an RGB JPEG (the 白底图 listing-deliverable
  *  format). JPEG has no alpha, so the composite flattens over white — the
  *  Photoshop save-a-JPG habit — with --quality 1-100. */
-export async function renderProjectJpg(project: LoadedProject, quality = 90): Promise<Buffer> {
-  const src = await renderProjectCanvas(project);
+export async function renderProjectJpg(project: LoadedProject, quality = 90, frame?: number): Promise<Buffer> {
+  const src = await renderProjectCanvas(project, frame);
   const flat = createCanvas(src.width, src.height);
   const fx = flat.getContext('2d');
   fx.fillStyle = '#ffffff';
@@ -248,6 +255,38 @@ export async function renderProjectDpx(project: LoadedProject): Promise<Buffer> 
  *  dither to the frame's 8-bit view — the deep PNG export's own path. */
 export async function renderProjectGif(project: LoadedProject, picks?: Map<string, number>): Promise<Buffer> {
   const m = project.manifest;
+  // v12 document timeline first: keyframe layers pose per frame, v7
+  // frame-swap layers ride along at t
+  if (m.timeline) {
+    assertNoTimelineDeep(m, 'GIF export');
+    await ensureCrt(m);
+    const { assets, deepAssets } = await preloadAssetsDeep(project);
+    if (deepAssets.size > 0) throw new Error('GIF export: the v12 timeline is not supported on deep documents yet');
+    const { encodeGif } = await import('./gif.js');
+    const { applyTimelineFrame, pathSamplerOf, frameT, timelineFramePick } = await import('./timeline.js');
+    const samplePath = pathSamplerOf(m.paths);
+    const n = m.timeline.frameCount;
+    const delayMs = Math.min(655350, Math.max(20, Math.round(1000 / m.timeline.fps)));
+    const allPicks = new Map<string, number>();
+    let curFrame = 0;
+    const renderer = new TreeRenderer(m, assets, platform, {
+      animationFrame: (l) => (l.animation && m.timeline ? timelineFramePick(l, frameT(m, curFrame)) : allPicks.get(l.id) ?? 0),
+    });
+    const cv = createCanvas(m.canvas.width, m.canvas.height);
+    const ctx = cv.getContext('2d');
+    const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+    for (let k = 0; k < n; k++) {
+      curFrame = k;
+      const t = frameT(m, k);
+      const touched = applyTimelineFrame(m, k, samplePath);
+      for (const id of touched) renderer.invalidate(id);
+      for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      renderer.renderTo(ctx as never);
+      out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs });
+    }
+    return Buffer.from(encodeGif(cv.width, cv.height, out, { loopCount: m.timeline.loopCount }));
+  }
   const timeline = [...m.layers].reverse().find((l) => l.animation && l.visible !== false);
   if (!timeline?.animation) throw new Error('GIF 导出需要动画图层（先导入一个 GIF）');
   await ensureCrt(m);
@@ -284,6 +323,63 @@ export async function renderProjectGif(project: LoadedProject, picks?: Map<strin
     out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs: timeline.animation.frames[k].delayMs });
   }
   return Buffer.from(encodeGif(cv.width, cv.height, out, { loopCount: timeline.animation.loopCount }));
+}
+
+/** Renders the document's animation to APNG — the same frames the GIF path
+ *  assembles (v12 timeline first, else the topmost v7 frame-swap layer), in
+ *  full-color RGBA instead of the GIF's 256-color palette. */
+export async function renderProjectApng(project: LoadedProject): Promise<Buffer> {
+  const m = project.manifest;
+  const { encodeApng } = await import('./apng.js');
+  if (m.timeline) {
+    assertNoTimelineDeep(m, 'APNG export');
+    await ensureCrt(m);
+    const { assets, deepAssets } = await preloadAssetsDeep(project);
+    if (deepAssets.size > 0) throw new Error('APNG export: the v12 timeline is not supported on deep documents yet');
+    const { applyTimelineFrame, pathSamplerOf, frameT, timelineFramePick } = await import('./timeline.js');
+    const samplePath = pathSamplerOf(m.paths);
+    const n = m.timeline.frameCount;
+    const delayMs = Math.min(65535, Math.max(20, Math.round(1000 / m.timeline.fps)));
+    const allPicks = new Map<string, number>();
+    let curFrame = 0;
+    const renderer = new TreeRenderer(m, assets, platform, {
+      animationFrame: (l) => (l.animation && m.timeline ? timelineFramePick(l, frameT(m, curFrame)) : allPicks.get(l.id) ?? 0),
+    });
+    const cv = createCanvas(m.canvas.width, m.canvas.height);
+    const ctx = cv.getContext('2d');
+    const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+    for (let k = 0; k < n; k++) {
+      curFrame = k;
+      const touched = applyTimelineFrame(m, k, samplePath);
+      for (const id of touched) renderer.invalidate(id);
+      for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      renderer.renderTo(ctx as never);
+      out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs });
+    }
+    return Buffer.from(encodeApng(cv.width, cv.height, out, { loopCount: m.timeline.loopCount }));
+  }
+  // the v7 frame-swap path
+  const timeline = [...m.layers].reverse().find((l) => l.animation && l.visible !== false);
+  if (!timeline?.animation) throw new Error('APNG 导出需要动画（v12 timeline 或 v7 帧动画图层）');
+  await ensureCrt(m);
+  const { assets, deepAssets } = await preloadAssetsDeep(project);
+  if (deepAssets.size > 0) throw new Error('APNG export: deep documents ride the GIF path (dithered) for now');
+  const allPicks = new Map<string, number>();
+  const renderer = new TreeRenderer(m, assets, platform, {
+    animationFrame: (l) => allPicks.get(l.id) ?? 0,
+  });
+  const cv = createCanvas(m.canvas.width, m.canvas.height);
+  const ctx = cv.getContext('2d');
+  const out: Array<{ rgba: Uint8ClampedArray; delayMs: number }> = [];
+  for (let k = 0; k < timeline.animation.frames.length; k++) {
+    allPicks.set(timeline.id, k);
+    for (const l of m.layers) if (l.animation) renderer.invalidate(l.id);
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    renderer.renderTo(ctx as never);
+    out.push({ rgba: new Uint8ClampedArray(ctx.getImageData(0, 0, cv.width, cv.height).data), delayMs: timeline.animation.frames[k].delayMs });
+  }
+  return Buffer.from(encodeApng(cv.width, cv.height, out, { loopCount: timeline.animation.loopCount }));
 }
 
 /** Renders flattened (over white) and separates to ink bytes (4 per pixel,

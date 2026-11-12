@@ -10,7 +10,8 @@ import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
-import type { Layer, Manifest, DocPath, ShapeSubpath } from './types.js';
+import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe } from './types.js';
+import { EASINGS } from './timeline.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
 import { cleanMattePixels } from './paint/clean-matte.js';
@@ -374,7 +375,9 @@ export type Op =
       cy?: number;
       /** layer-local sub-rect to fill (default the whole layer) */
       rect?: { x: number; y: number; w: number; h: number } }
-  | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
+  | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
+  | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
+  | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null }; // v12 keyframe poses on an image layer — requires doc.timeline; null strips
 
 export interface ApplyReport {
   root: string;
@@ -701,6 +704,78 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       layer.animation = structuredClone(anim);
       layer.imageFile = anim.frames[0].file; // the still-frame mirror every plain render shows
       bumpAnim(m);
+      break;
+    }
+    case 'setTimeline': {
+      // v12 (Genesis 时间维): the document timeline — keyframe layers pose
+      // per frame, v7 frame-swap layers ride along, GIF/APNG export renders
+      // frameCount frames at t = k/(frameCount−1)
+      if (op.timeline === null) {
+        delete m.timeline;
+        break;
+      }
+      const tl = op.timeline;
+      if (!Number.isInteger(tl.fps) || tl.fps < 1 || tl.fps > 120) {
+        throw new Error('setTimeline: fps must be an integer in [1, 120]');
+      }
+      if (!Number.isInteger(tl.frameCount) || tl.frameCount < 1 || tl.frameCount > LIMITS.animMaxFrames) {
+        throw new Error(`setTimeline: frameCount must be an integer in [1, ${LIMITS.animMaxFrames}]`);
+      }
+      if (!Number.isInteger(tl.loopCount) || tl.loopCount < 0 || tl.loopCount > 65535) {
+        throw new Error('setTimeline: loopCount must be an integer in [0, 65535]');
+      }
+      m.timeline = structuredClone(tl);
+      if (m.version < 12) m.version = 12;
+      break;
+    }
+    case 'setKeyframes': {
+      const i = findIndex(m, op.id);
+      const layer = m.layers[i];
+      if (layer.kind !== 'image' || layer.isGroup) {
+        throw new Error(`setKeyframes: "${op.id}" must be a plain image layer`);
+      }
+      if (op.keyframes === null) {
+        delete layer.keyframes;
+        break;
+      }
+      if (!m.timeline) {
+        throw new Error('setKeyframes: the document has no timeline — setTimeline first');
+      }
+      const kfs = op.keyframes;
+      if (!Array.isArray(kfs) || kfs.length < 1 || kfs.length > LIMITS.animMaxFrames) {
+        throw new Error(`setKeyframes: keyframes must hold 1..${LIMITS.animMaxFrames} entries`);
+      }
+      kfs.forEach((k, ki) => {
+        if (typeof k.t !== 'number' || !Number.isFinite(k.t) || k.t < 0 || k.t > 1) {
+          throw new Error(`setKeyframes: keyframes[${ki}].t must be a number in 0..1`);
+        }
+        if (ki > 0 && k.t <= kfs[ki - 1].t) {
+          throw new Error(`setKeyframes: keyframes[${ki}].t must be strictly ascending`);
+        }
+        for (const p of ['x', 'y', 'width', 'height', 'rotation'] as const) {
+          if (k[p] !== undefined && (typeof k[p] !== 'number' || !Number.isFinite(k[p]))) {
+            throw new Error(`setKeyframes: keyframes[${ki}].${p} must be a finite number`);
+          }
+        }
+        if ((k.width !== undefined && k.width < 1) || (k.height !== undefined && k.height < 1)) {
+          throw new Error(`setKeyframes: keyframes[${ki}].width/height must be ≥ 1`);
+        }
+        if (k.opacity !== undefined && (typeof k.opacity !== 'number' || k.opacity < 0 || k.opacity > 1)) {
+          throw new Error(`setKeyframes: keyframes[${ki}].opacity must be 0..1`);
+        }
+        if (k.easing !== undefined && !(k.easing in EASINGS)) {
+          throw new Error(`setKeyframes: keyframes[${ki}].easing must be one of ${Object.keys(EASINGS).join('/')}`);
+        }
+        if (k.along !== undefined && (typeof k.along !== 'string' || !m.paths?.some((p) => p.id === k.along))) {
+          throw new Error(`setKeyframes: keyframes[${ki}].along must reference a saved doc path (addPath first)`);
+        }
+      });
+      const alongs = new Set(kfs.map((k) => k.along).filter((a) => a !== undefined));
+      if (alongs.size > 1) {
+        throw new Error('setKeyframes: every along on a layer must name the same doc path');
+      }
+      layer.keyframes = structuredClone(kfs);
+      if (m.version < 12) m.version = 12;
       break;
     }
     case 'removeLayer': {
@@ -1104,6 +1179,10 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     case 'deletePath': {
       if (!(m.paths ?? []).some((p) => p.id === op.id)) {
         throw new Error(`deletePath: no path "${op.id}"`);
+      }
+      const rider = m.layers.find((l) => l.keyframes?.some((k) => k.along === op.id));
+      if (rider) {
+        throw new Error(`deletePath: "${op.id}" is a motion path for layer "${rider.id}" — setKeyframes null first`);
       }
       m.paths = m.paths!.filter((p) => p.id !== op.id);
       if (m.paths.length === 0) delete m.paths;

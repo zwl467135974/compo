@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CancelledError, setCancelCheck } from './cancel.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
-import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg } from './render.js';
+import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg, renderProjectApng } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
 import { packProject, unpackProject } from './pack.js';
@@ -270,13 +270,27 @@ try {
         console.log(`${out} (${bytes.byteLength} bytes, profile: ${profile}${asCmyk ? '' : `, quality ${quality}`})`);
         break;
       }
+      // v12: --frame <k> poses the document timeline at frame k for still
+      // exports (GIF/APNG ignore it — they render all frames)
+      const frameIdx = rest.indexOf('--frame');
+      const frameAt = frameIdx >= 0 ? Number(rest[frameIdx + 1]) : undefined;
+      if (frameAt !== undefined && !p.manifest.timeline) {
+        throw new Error('render --frame: the document has no timeline (setTimeline first)');
+      }
+      if (frameAt !== undefined && !Number.isInteger(frameAt)) {
+        throw new Error('render --frame: frame index must be an integer');
+      }
+      if (frameAt !== undefined && p.manifest.timeline && (frameAt < 0 || frameAt >= p.manifest.timeline.frameCount)) {
+        throw new Error(`render --frame: frame must be in [0, ${p.manifest.timeline.frameCount - 1}]`);
+      }
       const bytes = out.toLowerCase().endsWith('.pdf') ? await renderProjectPdf(p)
         : out.toLowerCase().endsWith('.gif') ? await renderProjectGif(p)
-        : out.toLowerCase().match(/\.jpe?g$/) ? await renderProjectJpg(p, quality)
+        : out.toLowerCase().endsWith('.apng') || out.toLowerCase().endsWith('.png.anim') ? await renderProjectApng(p)
+        : out.toLowerCase().match(/\.jpe?g$/) ? await renderProjectJpg(p, quality, frameAt)
         : asDpx ? await renderProjectDpx(p)
         : asExr ? await renderProjectExr(p)
         : asHdr ? await renderProjectHdr(p)
-        : await renderProjectPng(p, deep16 ? 16 : 8);
+        : await renderProjectPng(p, deep16 ? 16 : 8, frameAt);
       writeFileSync(out, bytes);
       console.log(`${out} (${bytes.byteLength} bytes${out.toLowerCase().match(/\.jpe?g$/) ? `, quality ${quality}` : ''})`);
       break;

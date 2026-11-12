@@ -10,7 +10,7 @@ use std::path::Path;
 
 // ---- the pen-path fill kernel (pathfill.ts, verbatim) ----------------------
 
-type Pt = (f64, f64);
+pub(crate) type Pt = (f64, f64);
 
 fn flatten_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, out: &mut Vec<Pt>, depth: u32) {
     // pathfill.ts: `Math.hypot(...) || 1` — only a ZERO chord becomes 1
@@ -33,7 +33,7 @@ fn flatten_cubic(p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, out: &mut Vec<Pt>, de
 }
 
 /// anchors: [{x, y, h1?: {x,y}, h2?: {x,y}}] — handles make cubics
-fn flatten_path_anchors(anchors: &[serde_json::Value]) -> Vec<Pt> {
+pub(crate) fn flatten_path_anchors(anchors: &[serde_json::Value]) -> Vec<Pt> {
     let get = |a: &serde_json::Value, k: &str| -> Option<Pt> {
         a.get(k).and_then(|h| Some((h.get("x")?.as_f64()?, h.get("y")?.as_f64()?)))
     };

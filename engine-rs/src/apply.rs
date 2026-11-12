@@ -787,6 +787,85 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if ver < 7 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(7)); }
             }
         }
+        "setTimeline" => {
+            // v12 (Genesis 时间维) — full-block replace; null strips
+            if op.get("timeline").map(|v| v.is_null()).unwrap_or(false) {
+                m.as_object_mut().unwrap().remove("timeline");
+            } else {
+                let tl = op.get("timeline").cloned().unwrap_or_else(|| fail("setTimeline without timeline"));
+                let fps = tl.get("fps").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if !(1..=120).contains(&fps) { fail("setTimeline: fps must be an integer in [1, 120]"); }
+                let fc = tl.get("frameCount").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if !(1..=1024).contains(&fc) { fail("setTimeline: frameCount must be an integer in [1, 1024]"); }
+                let lc = tl.get("loopCount").and_then(|v| v.as_i64()).unwrap_or(-1);
+                if !(0..=65535).contains(&lc) { fail("setTimeline: loopCount must be in [0, 65535]"); }
+                m.as_object_mut().unwrap().insert("timeline".into(), tl);
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
+            }
+        }
+        "setKeyframes" => {
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            // doc state reads first — layers_mut holds the only mutable borrow
+            let has_timeline = m.get("timeline").is_some();
+            let paths = m.get("paths").cloned().unwrap_or(serde_json::Value::Null);
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            if layers[li].get("kind").and_then(|v| v.as_str()) != Some("image")
+                || layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false) {
+                fail("setKeyframes: the layer must be a plain image layer");
+            }
+            if op.get("keyframes").map(|v| v.is_null()).unwrap_or(false) {
+                layers[li].as_object_mut().unwrap().remove("keyframes");
+            } else {
+                if !has_timeline {
+                    fail("setKeyframes: the document has no timeline — setTimeline first");
+                }
+                let kfs = op.get("keyframes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setKeyframes: keyframes must be an array"));
+                if kfs.is_empty() || kfs.len() > 1024 { fail("setKeyframes: keyframes must hold 1..1024 entries"); }
+                let mut prev_t = -1.0f64;
+                for (ki, k) in kfs.iter().enumerate() {
+                    let t = k.get("t").and_then(|v| v.as_f64()).unwrap_or_else(|| fail(&format!("setKeyframes: keyframes[{ki}].t must be a number in 0..1")));
+                    if !(0.0..=1.0).contains(&t) { fail(&format!("setKeyframes: keyframes[{ki}].t must be a number in 0..1")); }
+                    if ki > 0 && t <= prev_t { fail(&format!("setKeyframes: keyframes[{ki}].t must be strictly ascending")); }
+                    prev_t = t;
+                    for key in ["x", "y", "width", "height", "rotation"] {
+                        if let Some(v) = k.get(key) {
+                            let f = v.as_f64().unwrap_or_else(|| fail(&format!("setKeyframes: keyframes[{ki}].{key} must be a finite number")));
+                            if !f.is_finite() { fail(&format!("setKeyframes: keyframes[{ki}].{key} must be a finite number")); }
+                        }
+                    }
+                    if let Some(w) = k.get("width").and_then(|v| v.as_f64()) {
+                        if w < 1.0 { fail(&format!("setKeyframes: keyframes[{ki}].width must be ≥ 1")); }
+                    }
+                    if let Some(h) = k.get("height").and_then(|v| v.as_f64()) {
+                        if h < 1.0 { fail(&format!("setKeyframes: keyframes[{ki}].height must be ≥ 1")); }
+                    }
+                    if let Some(o) = k.get("opacity").and_then(|v| v.as_f64()) {
+                        if !(0.0..=1.0).contains(&o) { fail(&format!("setKeyframes: keyframes[{ki}].opacity must be 0..1")); }
+                    }
+                    if let Some(e) = k.get("easing").and_then(|v| v.as_str()) {
+                        if !crate::timeline::EASING_NAMES.contains(&e) {
+                            fail("setKeyframes: easing must be linear|hold|easeIn|easeOut|easeInOut");
+                        }
+                    }
+                    if let Some(along) = k.get("along").and_then(|v| v.as_str()) {
+                        let exists = paths.as_array().map(|ps| ps.iter().any(|p| p.get("id").and_then(|v| v.as_str()) == Some(along))).unwrap_or(false);
+                        if !exists {
+                            fail(&format!("setKeyframes: keyframes[{ki}].along must reference a saved doc path"));
+                        }
+                    }
+                }
+                let alongs: std::collections::HashSet<&str> = kfs.iter()
+                    .filter_map(|k| k.get("along").and_then(|v| v.as_str())).collect();
+                if alongs.len() > 1 {
+                    fail("setKeyframes: every along on a layer must name the same doc path");
+                }
+                layers[li].as_object_mut().unwrap().insert("keyframes".into(), serde_json::Value::Array(kfs));
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
+            }
+        }
         "setMaskSource" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let layers = layers_mut(m);

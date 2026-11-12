@@ -5,7 +5,8 @@
 Versions 1–7. v2 adds groups, clipping masks and layer effects; v3 adds folder
 masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
-timelines) — all optional
+timelines); v12 adds the document timeline (keyframe animation — the
+Genesis track's 时间维, docs/genesis.md) — all optional
 fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
@@ -521,6 +522,58 @@ frame, and plain renders (CLI, probe, MCP) stay deterministic at frame 0.
   per layer; renders pick frames through a compositor hook. Deep documents
   (v5 pixels) refuse GIF export until converted to 8 bits.
 
+### The document timeline (v12) — animation as a function of t
+
+The Genesis track's 时间维 (docs/genesis.md, gap 2): instead of frame-as-asset
+(v7's per-frame PNGs), the document carries `timeline` and its image layers
+carry `keyframes` — the animation is EVALUATED per frame from structure, so
+frames are deterministic, edit-one-parameter re-renders with zero drift.
+
+```json
+"timeline": { "fps": 12, "frameCount": 48, "loopCount": 0 }
+```
+
+- **Frames.** frame k of `frameCount` is `t = k/(frameCount−1)` (a
+  single-frame timeline sits at t=0). Frame delay is `round(1000/fps)` ms
+  (GIF bounds 20..655350 clamped); `loopCount` follows the NETSCAPE
+  semantics (0 = forever). Writers bump the manifest to v12 on first use.
+- **Keyframes.** Per image layer, `keyframes` is a strictly-ascending list
+  of `{ t: 0..1, x?, y?, width?, height?, rotation?, opacity?, easing?,
+  along? }`. A property animates between the keyframes that DEFINE it
+  (carry-forward inside the list; properties no keyframe defines keep the
+  layer's manifest values). Before the first / after the last keyframe the
+  pose clamps to that endpoint's defined values.
+- **Easing** shapes the segment ARRIVING at a keyframe (default linear):
+  `linear` u; `hold` 0 (jump at arrival); `easeIn` u³; `easeOut` 1−(1−u)³;
+  `easeInOut` `u<0.5 ? 4u³ : 1−(−2u+2)³/2` — IEEE f64 arithmetic only, so
+  both engines evaluate bit-identically (the parity gate is
+  `scripts/timeline-parity.mjs`: 5 frames, 0 delta, TS vs Rust).
+- **`along`** travels a saved doc path (v10 `paths`): the layer's (x,y) is
+  sampled along the path at the eased segment position (path-u = the
+  keyframe's own t), overriding x/y keyframe props. Every `along` on a
+  layer must name the same path; `deletePath` refuses while a keyframe
+  list rides it. Sampling is the shared flatten (tol 0.25, closed loops)
+  + cumulative f64 length + linear scan — identical both engines.
+- **Integer landing.** Posed x/y/width/height land on integer pixels
+  (`Math.round`; rotation/opacity stay float) — the native render's
+  integer-offset contract (subpixel placement is the recorded resampling
+  frontier).
+- **v7 interop.** Layers with frame-swap `animation` ride the timeline
+  linearly: pick = `min(len−1, round(t·(len−1)))`. A timeline needs no v7
+  layers; v7 GIF export still works without a timeline (topmost animated
+  layer drives).
+- **Exports.** `compo render -o out.gif` renders the timeline to GIF;
+  `compo render -o out.apng` renders full-color RGBA APNG (hand-rolled
+  container: acTL + fcTL/fdAT, source blend, ms delays — the TS encoder is
+  authoritative; the native APNG encoder rides a later increment).
+  `compo render -o out.png --frame k` poses frame k for stills (stills
+  without the flag pose frame 0 — the v7 determinism convention). Deep
+  documents refuse the timeline at render time.
+- **Op surface.** `{ op: "setTimeline", timeline | null }` (doc-level,
+  full-block replace) and `{ op: "setKeyframes", id, keyframes | null }`
+  (per layer, full-block replace; requires `doc.timeline`); both bump to
+  v12 on first use.
+
 ### CMYK (print)
 
 Documents stay RGB; printing happens through an ICC output profile at export
@@ -618,6 +671,8 @@ project-relative, forward-slashed. Unpack enforces the loader's path jail
 | `definePattern { id, file?, rect? }` | PS Edit › Define Pattern: the layer's pixels within `rect` (LAYER pixel coords — a tile is the layer's own content; doc placement is irrelevant) bake to a project PNG the pattern stamp / pattern overlay / fill reference by path. Transparent px are preserved (RGBA). Default rect: the layer's opaque bounding box (alpha > 12); default file: `images/<id>.pattern-N.png` (N counts the layer's existing patterns). Deep layers refused — patterns are 8-bit |
 | `replaceImage { id, source? | fill? }` | swap a layer's pixels in place — id, transform, mask and blend survive; the file is overwritten, so every layer sharing it updates |
 | `setLayerAnimation { id, animation | null }` | v7 GIF timeline as a full-block replace (retime / delete / duplicate are array edits); re-syncs `imageFile` to the new first frame, `null` strips the timeline |
+| `setTimeline { timeline \| null }` | v12 document timeline (Genesis 时间维): `{ fps 1..120, frameCount 1..1024, loopCount 0..65535 }` full-block replace; `null` strips. GIF/APNG render `frameCount` frames of the keyframed tree; stills pose frame 0 |
+| `setKeyframes { id, keyframes \| null }` | v12 keyframe poses on an image layer (requires `doc.timeline`): strictly-ascending `t` 0..1, per-property carry-forward, `easing` into the arriving keyframe, `along` rides a saved doc path; `null` strips |
 | `strokePath { id, tool, points?, pathId?, discrete?, source?, target?, selection?, mode?, tolerance?, sampling?, limits?, background?, protectForeground?, image?, pattern?, aligned?, stampMode?, size?, hardness?, opacity?, strength?, color? }` | the editor's brush family, headless: brush/eraser run the shared density `Stroke` engine, the convolution tools (blur/smudge/warp/dodge/burn/sponge) run the editor's own kernels (`src/paint/conv.ts`), and `color-replace` recolours matching pixels through the shared kernel (`src/paint/replace.ts` — Chebyshev RGB match with a soft tolerance tail, `mode` hue/saturation/color/luminosity via the W3C non-separable blends, `sampling` continuous/once/background, `limits` contiguous/discontiguous/find-edges; the editor's Shift+B tool stamps the same math), and `stamp` brushes a source raster back onto the layer: `image` = a project-relative source painted 1:1 aligned (the headless history brush: stage the state you want with importImage, then stamp it back), or `pattern` = a project-relative tile that repeats across the layer in doc space (PS's pattern stamp; `aligned` true — the default — anchors the tile grid at the document origin, false re-anchors it at each stroke's first point; exactly one of `image`/`pattern`); `tolerance` 0..1 arms the art-history gate — paint only where the CURRENT pixel differs from the source by more than that Chebyshev distance, full above it, none below ¾ of it (PS's art history brush Tolerance; absent/0 paints everywhere — the plain history brush); `stampMode` normal or a non-separable blend taking hue/saturation/luminosity from the source; the editor's Y tool paints from any history state through the same kernel (its options bar carries the art-history tolerance), and `background-eraser` is PS's edge-aware eraser: each dab samples the colour under its centre (`sampling` continuous/once/background) and erases matches within `tolerance` (default 0.5) through the brush coverage — the soft tolerance falloff IS the edge preservation, anti-aliased boundaries erase partially; `limits` contiguous/discontiguous (find-edges is colour-replace-only and refused), `protectForeground` shields pixels within tolerance of `color` (a shielded pixel also breaks contiguity); the write is the eraser's — alpha and RGB scale together `points` is a doc-space polyline — the stroke INTERPOLATES along segments at the tool's spacing (brush/eraser 2.5% of size, clone/color-replace 15%), drag-brush semantics; `discrete: true` opts out and stamps only at the given points; `pathId` strokes a STORED document path instead (描边路径 — every subpath strokes separately through the same engines, holes never connect; the editor's 描边… dialog is the same walk over the live layer). Locked layers and anisotropic/rotated transforms are refused with the editor's paint-target rules. `clone` stamps source pixels along the path — `source {x, y}` is the sampling anchor in doc px (PS's Alt+click); the offset (source − points[0]) stays aligned along the path and every stamp samples the pre-stroke pixels. `target: "mask"` routes the stroke to the layer's mask raster instead of its pixels: doc-space (no transform mapping), brush/eraser only, the colour's luma is the reveal strength (white reveals, black conceals), and a layer without a mask gets one created full-white on first stroke. `selection {x, y, w, h}` is a doc-space clip rect — the stroke only lands inside it (the interactive brush's selection rule, remapped through the same doc→local mapping) `dynamics` (brush/eraser only, deterministic): `sizeJitter` (0..1 of the base size), `minSize` (0..1 the smallest dab's share), `opacityJitter` (dabs the density multiplier 1−jitter×rand), `seed` — the per-dab variation keys on a seeded integer hash identical across engines, so a jittered stroke replays bit-identically (agent-first; the editor's brush runs the same engine) |
 | `applyLensProfile { id, model, maker?, focal?, parts? }` | apply a per-lens calibration from the bundled lensfun database (1250+ lenses, CC-BY-SA — see NOTICE.md): fuzzy-matched model interpolated at the shot's focal length; `parts` gates distortion (ptlens/poly3/poly5), TCA (per-channel poly3) and vignetting (pa) — all by default. The editor's 滤镜 › 镜头配置库 dialog drives the same math |
 | `liquify { id, strokes, cell? }` | Photoshop's Liquify as replayable brush strokes over a dense displacement field (`src/paint/liquify.ts` — the editor's 液化… dialog runs the identical walk, so the same strokes give a bit-identical result). Tools: forward/twirl-cw/twirl-ccw/pucker/bloat/push-left/reconstruct/smooth/freeze/thaw brushes plus the global reconstruct-all/freeze-all/thaw-all/invert-freeze; each stroke is `{tool, size, pressure, rate?, density?, points, amount?}` in doc px |

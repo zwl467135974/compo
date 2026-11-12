@@ -3,7 +3,9 @@
 [English](format.md) | 中文
 
 版本 1–7。v7 新增帧动画（GIF 时间轴）；v6 新增图案叠加的 `blend`；v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
-v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）——全部为
+v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）；v12 新增
+文档时间线（关键帧动画——无中生有线的时间维，见 docs/genesis.zh-CN.md）
+——全部为
 可选字段。v1 文档仍然
 可读，旧读取器对新版本大声拒绝。
 
@@ -437,6 +439,51 @@ Node 与编辑器逐字节一致）：与 8-bit 文档相同的树遍历（组�
 - **播放不进 manifest。** 编辑器为每层维护瞬态播放头；渲染经合成器
   钩子选帧。深色文档（v5 像素）转 8 位前拒绝 GIF 导出。
 
+### 文档时间线（v12）——动画是关于 t 的函数
+
+无中生有线的时间维（docs/genesis.zh-CN.md 缺口 2）：不再用"帧=素材"
+（v7 的逐帧 PNG），文档携带 `timeline`、图像图层携带 `keyframes`——
+动画由结构**逐帧求值**，帧是确定的、改一个参数重渲染零漂移。
+
+```json
+"timeline": { "fps": 12, "frameCount": 48, "loopCount": 0 }
+```
+
+- **帧。** `frameCount` 帧中第 k 帧为 `t = k/(frameCount−1)`（单帧时间线
+  停在 t=0）。帧延时为 `round(1000/fps)` ms（GIF 边界 20..655350 截断）；
+  `loopCount` 沿用 NETSCAPE 语义（0 = 永久循环）。首次使用时 manifest
+  升到 v12。
+- **关键帧。** 每个图像图层可携带严格升序的 `keyframes`：
+  `{ t: 0..1, x?, y?, width?, height?, rotation?, opacity?, easing?,
+  along? }`。属性在**定义了它的**关键帧之间补间（列表内向前继承；
+  无关键帧定义的属性保持图层的 manifest 值）。首关键帧之前/末关键帧
+  之后，姿态钳制到端点已定义的值。
+- **缓动** 作用在到达某关键帧的段上（默认 linear）：`linear` u；`hold`
+  0（到达瞬间跳变）；`easeIn` u³；`easeOut` 1−(1−u)³；`easeInOut`
+  `u<0.5 ? 4u³ : 1−(−2u+2)³/2`——只用 IEEE f64 运算，两引擎位级一致
+  （parity 门是 `scripts/timeline-parity.mjs`：5 帧、0 delta、TS 对
+  Rust）。
+- **`along`** 沿已保存的文档路径（v10 `paths`）行进：图层 (x,y) 在路径
+  上按缓动后的段位置采样（路径 u = 关键帧自身的 t），覆盖 x/y 关键帧
+  属性。一层的所有 `along` 必须指向同一条路径；有关键帧骑行时
+  `deletePath` 拒绝删除。采样即共享展平（tol 0.25、闭合环）+ f64 累计
+  长度 + 线性扫描——两侧一致。
+- **整数落点。** 姿态的 x/y/width/height 落在整数像素（`Math.round`；
+  rotation/opacity 保持浮点）——原生渲染的整数偏移契约（亚像素摆放
+  属于已记录的重采样边界）。
+- **与 v7 互操作。** 携带帧交换 `animation` 的图层沿时间线线性推进：
+  pick = `min(len−1, round(t·(len−1)))`。时间线不需要 v7 图层；没有
+  时间线时 v7 GIF 导出照常（最上层动画图层驱动）。
+- **导出。** `compo render -o out.gif` 把时间线渲染成 GIF；
+  `compo render -o out.apng` 渲染全彩 RGBA APNG（手写容器：acTL +
+  fcTL/fdAT、source 混合、ms 延时——TS 编码器为准；原生 APNG 编码器
+  属后续增量）。`compo render -o out.png --frame k` 把第 k 帧摆成静帧
+  （不带旗标的静帧摆帧 0——沿用 v7 确定性约定）。深色文档在渲染期
+  拒绝时间线。
+- **Op 面。** `{ op: "setTimeline", timeline | null }`（doc 级整块替换）
+  与 `{ op: "setKeyframes", id, keyframes | null }`（逐图层整块替换；
+  要求 `doc.timeline`）；首次使用时都升到 v12。
+
 ### CMYK（印刷）
 
 文档保持 RGB；印刷在导出或探针时经 ICC 输出 profile 发生——profile
@@ -527,6 +574,8 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 | `definePattern { id, file?, rect? }` | PS 编辑›定义图案：`rect`（图层像素坐标——图案瓦片取图层自身内容，与文档摆放无关）内的像素烘成项目 PNG，图案图章/图案叠加/填充按路径引用。透明像素保留（RGBA）。rect 缺省为图层不透明包围盒（alpha > 12）；file 缺省 `images/<id>.pattern-N.png`（N 按该图层已有图案计数）。深色图层拒绝——图案为 8-bit |
 | `replaceImage { id, source? | fill? }` | 原位换某图层的像素——id、变换、蒙版、混合设置全保留；文件被覆盖，所有共享它的图层一并更新 |
 | `setLayerAnimation { id, animation | null }` | v7 GIF 时间轴整块替换（重定时/删帧/复制都是数组编辑）；重新同步 `imageFile` 到新首帧，`null` 剥离时间轴 |
+| `setTimeline { timeline \| null }` | v12 文档时间线（无中生有时间维）：`{ fps 1..120, frameCount 1..1024, loopCount 0..65535 }` 整块替换；`null` 剥离。GIF/APNG 渲染关键帧树的 `frameCount` 帧；静帧摆帧 0 |
+| `setKeyframes { id, keyframes \| null }` | v12 图像图层的关键帧姿态（要求 `doc.timeline`）：严格升序 `t` 0..1、逐属性向前继承、缓动作用于到达段、`along` 骑行已保存的文档路径；`null` 剥离 |
 | `strokePath { id, tool, points?, pathId?, discrete?, source?, target?, selection?, mode?, tolerance?, sampling?, limits?, background?, protectForeground?, image?, pattern?, aligned?, stampMode?, size?, hardness?, opacity?, strength?, color? }` | 编辑器画笔家族的无头驱动：brush/eraser 跑共享密度 `Stroke` 引擎，卷积族（blur/smudge/warp/dodge/burn/sponge）跑编辑器同款内核（`src/paint/conv.ts`），`color-replace` 经共享内核（`src/paint/replace.ts`）重着色匹配像素——切比雪夫 RGB 匹配带容差末端软衰减，`mode` 色相/饱和度/颜色/明度走 W3C 不可分混合，`sampling` 连续/一次/背景色板，`limits` 邻近/不连续/查找边缘（编辑器 Shift+B 工具图章同一套数学），`stamp` 把源栅格刷回图层：`image` 为项目相对路径的源、1:1 对齐刷回（无头版历史记录画笔：先用 importImage 备好目标状态再刷回）；或 `pattern` 为项目相对路径的图案瓦片，在图层上按文档空间平铺重复（PS 的图案图章；`aligned` 缺省 true 时瓦片网格锚定文档原点，false 时每次笔画以其首点重新锚定；`image`/`pattern` 二选一）；`tolerance` 0..1 挂上艺术历史门——只在当前像素与源差超过该切比雪夫距离处落笔，超过即全笔、低于其 ¾ 不落笔（PS 艺术历史画笔的容差；缺省/0 处处落笔，即普通历史画笔）；`stampMode` 正常或不可分混合（从源取色相/饱和度/明度）；编辑器的 Y 工具经同一内核从任意历史状态取源，其选项栏带艺术历史容差；`background-eraser` 为 PS 的边缘感知橡皮擦：每一蘸在笔心取色（`sampling` 连续/一次/背景色板）并擦除容差（缺省 0.5）内的匹配像素——容差末端软衰减即边缘保持，反锯齿边界按比例部分擦除；`limits` 邻近/不连续（查找边缘为颜色替换专属，拒绝），`protectForeground` 屏蔽 `color` 容差内的像素（被屏蔽像素同样打断连通泛洪）；写入即橡皮擦语义——alpha 与 RGB 同缩。`points` 为文档空间折线——笔画沿段按工具间距插值（brush/eraser 为 size 的 2.5%，clone/color-replace 为 15%），即拖拽笔刷语义；`discrete: true` 退出插值、只在给定点落章；`pathId` 改为沿存储文档路径描边（描边路径——每条子路径经同一引擎独立描画，洞绝不连线；编辑器的 描边… 对话框即同一走法）。锁定图层与非均匀/带旋转变换按编辑器绘制目标规则拒绝。`clone` 沿路径图章采样源像素——`source {x, y}` 为文档空间采样锚点（PS 的 Alt+点击）；偏移（source − points[0]）全程对齐，每次图章都采样笔画前的像素。`target: "mask"` 把笔画路由到图层蒙版栅格而非像素：文档空间直写（不过图层变换）、仅接受 brush/eraser、颜色 luma 即显现强度（白显黑藏）；图层还没有蒙版时先自动建全白蒙版。`selection {x, y, w, h}` 为文档空间裁剪矩形——笔画只落在其内（交互画笔的选区规则，经同一 doc→局部映射重采样） `dynamics`（仅 brush/eraser，确定性）：`sizeJitter`（基准尺寸的 0..1）、`minSize`（最小 dab 份额 0..1）、`opacityJitter`（密度乘数 1−jitter×rand）、`seed`——逐 dab 变化键在跨引擎一致的整数哈希上，抖动笔画逐位可重放（agent-first；编辑器笔刷共用同一引擎） |
 | `applyLensProfile { id, model, maker?, focal?, parts? }` | 按内置 lensfun 数据库（1250+ 支镜头，CC-BY-SA——见 NOTICE.md）应用逐镜头标定：型号模糊匹配、按拍摄焦距插值；`parts` 分开控制 畸变（ptlens/poly3/poly5）、色散（逐通道 poly3）与暗角（pa）——默认全开。编辑器 滤镜 › 镜头配置库 对话框驱动同一套数学 |
 | `liquify { id, strokes, cell? }` | PS 液化的可重放笔画序列，作用于稠密位移场（`src/paint/liquify.ts`——编辑器的 液化… 对话框跑同一套走笔，同笔画逐位一致）。工具：向前变形/顺旋/逆旋/收缩/膨胀/左推/重建/平滑/冻结/解冻 画笔加全局 重建全部/冻结全部/解冻全部/反选冻结；每笔画 `{tool, size, pressure, rate?, density?, points, amount?}`，文档像素 |

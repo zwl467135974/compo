@@ -478,6 +478,9 @@ export interface Layer {
   /** v7: frame animation (GIF timeline); requires version 7, image layers
    *  only, imageFile === frames[0].file */
   animation?: LayerAnimation;
+  /** v12: keyframe poses (Genesis 时间维); requires doc.timeline, image
+   *  layers only, not on groups */
+  keyframes?: Keyframe[];
 }
 
 /** Editable shape metadata (additive, any version — text-spec precedent). */
@@ -552,6 +555,46 @@ export interface LayerAnimation {
   loopCount: number;
 }
 
+/** v12: the document timeline (Genesis track — docs/genesis.zh-CN.md, gap 2:
+ *  animation as a function of t instead of frame-as-asset). When present,
+ *  GIF/APNG export renders `frameCount` frames at t = k/(frameCount−1);
+ *  still renders pose frame 0 (the v7 determinism convention). Layers with
+ *  keyframes evaluate poses per frame; layers with v7 frame-swap animation
+ *  advance linearly along the same timeline. Deep documents refuse it at
+ *  render time. */
+export interface DocTimeline {
+  /** export fps, integer 1..120 — frame delayMs = round(1000/fps) */
+  fps: number;
+  /** frames to render, integer 1..LIMITS.animMaxFrames */
+  frameCount: number;
+  /** GIF/APNG loop count, ≥0 (0 = loop forever) */
+  loopCount: number;
+}
+
+export type EasingName = 'linear' | 'hold' | 'easeIn' | 'easeOut' | 'easeInOut';
+
+/** v12: keyframe poses on an image layer (requires doc.timeline). A property
+ *  animates between the keyframes that define it (carry-forward within the
+ *  keyframe list); properties no keyframe defines keep the layer's manifest
+ *  values. t is the normalized timeline position 0..1, strictly ascending. */
+export interface Keyframe {
+  t: number;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  /** clockwise degrees — the transform's rotation semantics */
+  rotation?: number;
+  /** layer opacity 0..1 */
+  opacity?: number;
+  /** easing INTO this keyframe (the segment arriving here); default linear */
+  easing?: EasingName;
+  /** DocPath id: (x,y) sampled along the path at the eased segment position
+   *  (path-u = the keyframe's own t) — overrides x/y keyframe props; every
+   *  along on the layer must name the same path */
+  along?: string;
+}
+
 /** Alignment guide — optional additive field, session-editable. */
 export interface Guide {
   id: string;
@@ -565,7 +608,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */
@@ -580,6 +623,10 @@ export interface Manifest {
   /** v10: the document's saved paths (the 路径 panel) — geometry in DOC px,
    *  independent of any layer. Writers bump to 10 on first use. */
   paths?: DocPath[];
+  /** v12: the document timeline (Genesis 时间维) — GIF/APNG export renders
+   *  frameCount frames of the keyframed layer tree; writers bump to 12 on
+   *  first use. */
+  timeline?: DocTimeline;
   /** Spot channels carried out of a PSD/TIFF import (additive, not gated on
    *  version): the ink channel's name and its grayscale plane as a
    *  project-relative 8-bit PNG (opaque, gray in RGB). v1 preserves the

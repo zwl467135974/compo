@@ -324,6 +324,7 @@ mod jpeg;
 mod stroke;
 mod ops2;
 mod procedural;
+mod timeline;
 mod patchfill;
 mod heal;
 mod liquify;
@@ -794,6 +795,20 @@ fn main() {
     let (as_exr, as_hdr, as_dpx, as_cmyk, as_cmyk_jpeg, as_pdf_cmyk) =
         (has("--exr"), has("--hdr"), has("--dpx"), has("--cmyk"), has("--cmyk-jpeg"), has("--pdf-cmyk"));
     let quality = flag_of("--quality").and_then(|s| s.parse::<u32>().ok()).filter(|q| *q > 0).unwrap_or(90);
+    // v12: --frame <k> poses the document timeline at frame k for stills
+    let frame_flag = flag_of("--frame").and_then(|s| s.parse::<i64>().ok());
+    if let Some(k) = frame_flag {
+        let mpath = dir.join("manifest.json");
+        let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
+        let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        if v.get("timeline").is_none() {
+            fail("render --frame: the document has no timeline (setTimeline first)");
+        }
+        let n = v.pointer("/timeline/frameCount").and_then(|x| x.as_u64()).unwrap_or(1) as i64;
+        if !(0..n).contains(&k) {
+            fail(&format!("render --frame: frame must be in [0, {}]", n - 1));
+        }
+    }
     let default_name = if as_exr { "out.exr" } else if as_hdr { "out.hdr" } else if as_dpx { "out.dpx" }
         else if as_pdf_cmyk { "out-cmyk.pdf" } else if as_cmyk_jpeg { "out-cmyk.jpg" }
         else if as_cmyk { "out-cmyk.tif" } else if deep16 { "out-16.png" } else { "out.png" };
@@ -822,7 +837,7 @@ fn main() {
     }
     match ext.as_str() {
         "jpg" | "jpeg" => {
-            let (w, h, px) = render_project(&dir);
+            let (w, h, px) = render_project_frame(&dir, frame_flag.map(|k| k as usize));
             encode_jpg(&out, w, h, &px, quality.clamp(1, 100) as u8);
             println!("{} ({}, quality {quality})", out.display(), std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0));
         }
@@ -865,8 +880,13 @@ fn main() {
             fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
             println!("{} ({} bytes)", out.display(), bytes.len());
         }
+        "apng" => {
+            // the animation encoder is TS-side for now (render.ts renderProjectApng)
+            fail("apng export rides the TS engine for now (tsx src/cli.ts render <dir> -o out.apng)");
+        }
         _ => {
-            let (w, h, px) = render_project(&dir);
+            let frame = frame_flag.map(|k| k as usize);
+            let (w, h, px) = render_project_frame(&dir, frame);
             encode_png(&out, w, h, &px);
             println!("{{\"rendered\":\"{}\",\"width\":{w},\"height\":{h}}}", out.display());
         }
@@ -1046,6 +1066,42 @@ fn render_project_gif(dir: &Path) -> Vec<u8> {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
     let v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    // v12 document timeline first: keyframe layers pose per frame, v7
+    // frame-swap layers ride along at t (render.ts renderProjectGif branch 1)
+    if v.get("timeline").is_some() {
+        let n = v.pointer("/timeline/frameCount").and_then(|x| x.as_u64()).unwrap_or(1) as usize;
+        let fps = v.pointer("/timeline/fps").and_then(|x| x.as_u64()).unwrap_or(10) as u32;
+        let loop_count = v.pointer("/timeline/loopCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+        let w = v.pointer("/canvas/width").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let h = v.pointer("/canvas/height").and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+        let delay = ((1000.0 / fps as f64).round() as i64).clamp(20, 655350) as u32;
+        let mut frames: Vec<(Vec<u8>, u32)> = Vec::with_capacity(n);
+        for k in 0..n {
+            let mut v2 = v.clone();
+            crate::timeline::apply_timeline_frame(&mut v2, k);
+            // v7 frame-swap layers ride the timeline linearly (the TS
+            // animationFrame callback's timelineFramePick)
+            let t = crate::timeline::frame_t(&v2, k);
+            if let Some(arr) = v2.get_mut("layers").and_then(|x| x.as_array_mut()) {
+                for l in arr.iter_mut() {
+                    let nf = l.pointer("/animation/frames").and_then(|f| f.as_array()).map(|a| a.len()).unwrap_or(0);
+                    if nf > 0 {
+                        let pick = crate::timeline::timeline_frame_pick(l, t);
+                        let file = l.pointer(&format!("/animation/frames/{pick}/file")).and_then(|x| x.as_str()).map(|s| s.to_string());
+                        if let Some(file) = file {
+                            l.as_object_mut().unwrap().insert("imageFile".into(), serde_json::Value::String(file));
+                        }
+                    }
+                }
+            }
+            let m2: Manifest = serde_json::from_value(v2).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+            let (_, _, px) = render_project_manifest(&m2, dir);
+            frames.push((px, delay));
+        }
+        let opts = gif::GifEncodeOpts { loop_count, ..Default::default() };
+        let refs: Vec<(&[u8], u32)> = frames.iter().map(|(px, d)| (px.as_slice(), *d)).collect();
+        return gif::encode_gif(w, h, &refs, &opts);
+    }
     {
         let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
         if project_is_deep(&m, dir) {
@@ -1236,9 +1292,19 @@ pub(crate) fn compose_deep_project(m: &Manifest, dir: &Path) -> (usize, usize, V
 }
 
 fn render_project(dir: &Path) -> (u32, u32, Vec<u8>) {
+    render_project_frame(dir, None)
+}
+
+/// The still render with the v12 timeline posed at frame k (None = frame 0,
+/// the v7 determinism convention).
+fn render_project_frame(dir: &Path, frame: Option<usize>) -> (u32, u32, Vec<u8>) {
     let mpath = dir.join("manifest.json");
     let raw = fs::read(&mpath).unwrap_or_else(|e| fail(&format!("{}: {e}", mpath.display())));
-    let m: Manifest = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    let mut v: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+    if v.get("timeline").is_some() {
+        crate::timeline::apply_timeline_frame(&mut v, frame.unwrap_or(0));
+    }
+    let m: Manifest = serde_json::from_value(v).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
     render_project_manifest(&m, dir)
 }
 

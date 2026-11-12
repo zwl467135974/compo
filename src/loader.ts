@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10 && doc.version !== 11) {
-    issues.push(`version must be 1..11 (found ${String(doc.version)})`);
+  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10 && doc.version !== 11 && doc.version !== 12) {
+    issues.push(`version must be 1..12 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -729,6 +729,52 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           }
           if (!Number.isInteger(anim.loopCount) || (anim.loopCount as number) < 0 || (anim.loopCount as number) > 65535) {
             issues.push(`${label} (${layer.id}): animation.loopCount must be an integer in [0, 65535]`);
+          }
+        }
+
+        // v12 keyframe poses (Genesis 时间维) — doc.timeline required, image
+        // layers only, along must ride a saved doc path
+        if (layer.keyframes !== undefined) {
+          const kfs = layer.keyframes as unknown[];
+          if ((doc.version as number) < 12) {
+            issues.push(`${label} (${layer.id}): layer.keyframes require version 12`);
+          }
+          if (layer.kind !== 'image' || layer.isGroup) {
+            issues.push(`${label} (${layer.id}): keyframes belong on plain image layers`);
+          }
+          if (doc.timeline === undefined) {
+            issues.push(`${label} (${layer.id}): layer.keyframes require doc.timeline`);
+          }
+          if (!Array.isArray(kfs) || kfs.length < 1 || kfs.length > LIMITS.animMaxFrames) {
+            issues.push(`${label} (${layer.id}): keyframes must hold 1..${LIMITS.animMaxFrames} entries`);
+          } else {
+            const pathIds = new Set(((doc.paths ?? []) as Array<{ id?: unknown }>).map((p) => p.id));
+            let prevT = -1;
+            kfs.forEach((kf, ki) => {
+              const k = kf as Record<string, unknown>;
+              if (typeof k.t !== 'number' || !Number.isFinite(k.t) || k.t < 0 || k.t > 1) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].t must be 0..1`);
+              } else if (k.t <= prevT) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].t must be strictly ascending`);
+              } else prevT = k.t as number;
+              for (const p of ['x', 'y', 'width', 'height', 'rotation'] as const) {
+                if (k[p] !== undefined && !isFiniteNumber(k[p])) issues.push(`${label} (${layer.id}): keyframes[${ki}].${p} must be a finite number`);
+              }
+              if ((k.width !== undefined && (k.width as number) < 1) || (k.height !== undefined && (k.height as number) < 1)) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].width/height must be ≥ 1`);
+              }
+              if (k.opacity !== undefined && (!isFiniteNumber(k.opacity) || (k.opacity as number) < 0 || (k.opacity as number) > 1)) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].opacity must be 0..1`);
+              }
+              if (k.easing !== undefined && !['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut'].includes(k.easing as string)) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].easing must be linear|hold|easeIn|easeOut|easeInOut`);
+              }
+              if (k.along !== undefined && (typeof k.along !== 'string' || !pathIds.has(k.along))) {
+                issues.push(`${label} (${layer.id}): keyframes[${ki}].along must reference a saved doc path`);
+              }
+            });
+            const alongs = new Set(kfs.map((kf) => (kf as Record<string, unknown>).along).filter((a) => a !== undefined));
+            if (alongs.size > 1) issues.push(`${label} (${layer.id}): every along must name the same doc path`);
           }
         }
       } else {
@@ -1074,6 +1120,22 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (guide.axis !== 'horizontal' && guide.axis !== 'vertical') issues.push(`guides[${i}].axis must be "horizontal" or "vertical"`);
         if (!isFiniteNumber(guide.position) || Math.abs(guide.position as number) > 1_000_000) issues.push(`guides[${i}].position must be within ±1,000,000`);
       });
+    }
+  }
+
+  // v12: the document timeline (Genesis 时间维)
+  const tl = doc.timeline;
+  if (tl !== undefined) {
+    if ((doc.version as number) < 12) {
+      issues.push('doc.timeline requires version 12');
+    }
+    const t12 = tl as Record<string, unknown>;
+    if (typeof t12 !== 'object' || t12 === null) {
+      issues.push('timeline must be an object');
+    } else {
+      if (!Number.isInteger(t12.fps) || (t12.fps as number) < 1 || (t12.fps as number) > 120) issues.push('timeline.fps must be an integer in [1, 120]');
+      if (!Number.isInteger(t12.frameCount) || (t12.frameCount as number) < 1 || (t12.frameCount as number) > LIMITS.animMaxFrames) issues.push(`timeline.frameCount must be an integer in [1, ${LIMITS.animMaxFrames}]`);
+      if (!Number.isInteger(t12.loopCount) || (t12.loopCount as number) < 0 || (t12.loopCount as number) > 65535) issues.push('timeline.loopCount must be an integer in [0, 65535]');
     }
   }
 
