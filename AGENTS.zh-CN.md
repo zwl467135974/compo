@@ -74,8 +74,9 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 - 渲染一致性闸门：浏览器编辑器与 CLI 渲染必须在语料
   （`cases/parity-opaque.compo`、`demo/sunset.compo`）上逐位一致——用
   `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs` 比对。已知有界例外：
-  图像层蒙版软边在 GPU/CPU 光栅器间可能差 ≤2/255（预乘舍入）；以 CLI 渲染
-  为权威。深色深（16-bit/EXR）文档不经 canvas 合成——走共享纯 TS float
+  图像层蒙版软边在 GPU/CPU 光栅器间可能差 ≤2/255（预乘舍入），文字字形的
+  抗锯齿边缘在 canvas 与 Skia 文本光栅器间可能差 ≤32/255（仅边缘像素——
+  字形内部逐位一致）；以 CLI 渲染为权威。深色深（16-bit/EXR）文档不经 canvas 合成——走共享纯 TS float
   遍历（`src/deepcompose.ts`），一致性按构造成立（抖动输出实测 0-diff）。
 - **优先级（2026-10-13 拍板）：性能与功能优先，轻量其次，"人人装了就能用"
   是硬底线。** 能力追平是使命——能力不追平，轻量没有意义。硬底线：普通电脑

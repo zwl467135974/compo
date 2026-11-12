@@ -281,7 +281,9 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   可选 `gradient: { angle, stops: [{pos, color}] }`，由 PSD 导入对渐变填充
   描边写入——环带沿图层边界（gradientOverlay 的轴）绘制渐变而非纯色；
   `reverse` 已烘焙进停靠点顺序）、`shadow` / `innerShadow`（angle、distance、blur、
-  color、opacity）、`colorOverlay`（color、opacity）、`gradientOverlay`
+  color、opacity——PS 遮挡约定：阴影画在图层自身带边距栅格的 alpha 补集内，
+  因此带凹口的剪影其凹口读到的会是阴影色而非页面底色；平坦的带凹口模块
+  （票券）要么不加阴影，要么把凹口拆到独立图层）、`colorOverlay`（color、opacity）、`gradientOverlay`
   （angle、`stops: [{pos 0..1, color, a?}]` 升序、≥2 个——沿用渐变映射的约定；`a`（v11）为
   每停靠点不透明度 0..1，即 PS 渐变的不透明度停靠点，默认 1——沿渐变轴线性插值并缩放
   渐变的 alpha）、

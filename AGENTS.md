@@ -88,7 +88,10 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   on the corpora (`cases/parity-opaque.compo`, `demo/sunset.compo`) — compare
   with `scripts/pixel-hash.cjs` / `scripts/pixel-diff.cjs`. Known bounded
   exception: image-layer-mask soft edges can differ ≤2/255 across GPU/CPU
-  rasterizers (premultiplied rounding); the CLI render is authoritative.
+  rasterizers (premultiplied rounding), and TEXT glyph anti-aliased edges
+  can differ ≤32/255 between the canvas and Skia text rasterizers (edge
+  pixels only — glyph interiors are bit-identical); the CLI render is
+  authoritative.
   Deep (16-bit/EXR) documents never touch canvas compositing — they run the
   shared pure-TS float walk (`src/deepcompose.ts`), so their parity holds by
   construction (verified 0-diff on the dithered output).

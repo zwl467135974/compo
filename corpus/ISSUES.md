@@ -115,8 +115,8 @@ closes it → `wontfix <reason>` by owner decision only.
   and the other does not) and the text glyph AA edges (interiors
   bit-identical; edge pixels only, max 32/255, avg ~20 across the title
   and 06.18 bands — a canvas-vs-Skia text rasterization difference, the
-  same class as the recorded image-mask soft-edge bound). Suggested
-  disposition: the shape ring rides #9's fix; the text AA bound gets
-  recorded as a parity exception (edge pixels ≤32/255) unless a
-  rasterizer-flag experiment narrows it · evidence:
+  same class as the recorded image-mask soft-edge bound). Disposition
+  (owner call 2026-11-12, adopt-as-advised): the shape ring rides #9's
+  fix; the text AA bound is RECORDED as a parity exception in AGENTS.md's
+  parity paragraph (+zh) — the narrowing experiment sits on the backlist · evidence:
   scratch/v3685/{residual-map,ablate}.png · open (rides #9 + a bound)

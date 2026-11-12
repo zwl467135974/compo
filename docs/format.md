@@ -328,7 +328,10 @@ carrying v2 fields are rejected).
   gradient-fill strokes — the ring paints the layer-bounds gradient
   (gradientOverlay's axis) instead of the solid color; `reverse` bakes into
   the stop order), `shadow` / `innerShadow` (angle, distance, blur, color,
-  opacity), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
+  opacity — PS occlusion convention: the shadow paints the alpha complement
+  within the layer's own padded raster, so a NOTCHED silhouette's holes
+  read shadow rather than the page field; flat notched modules (coupon
+  tickets) ship unshadowed or split the notch onto a separate layer), `colorOverlay` (color, opacity), `gradientOverlay` (angle,
   `stops: [{pos 0..1, color, a?}]` ascending, ≥2 stops — gradient-map's
   convention; `a` (v11) is the per-stop opacity 0..1, PS's gradient
   opacityStops, default 1 — the ramp interpolates linearly and scales the
