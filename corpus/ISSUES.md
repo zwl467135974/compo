@@ -110,8 +110,23 @@ closes it → `wontfix <reason>` by owner decision only.
   rect/path kinds — the importers need geometry-aware shape import (the
   outline lives in the vector path data), then oracle arbitration for the
   exact appearance · evidence: scratch/v3685 ablation (psd006 椭圆 1:
-  hidden → ts panel disappears; rs never paints it) · open
-  (Track B candidate: geometry-aware shape import)
+  hidden → ts panel disappears; rs never paints it) · FIXED 2026-11-12
+  (Track B, owner adopt-as-advised, ellipse/roundrect scope): BOTH
+  importers now classify the path geometry — 4 curved anchors = ellipse,
+  8 mixed = roundrect, boolean combos/freeform keep the pixel fallback
+  (the 消除星星 lesson stands: the promotion is GATED on the simple
+  classification so the naive fill-layer regression cannot recur;
+  re-imported + rendered clean). TS: the shape map emits the classified
+  kind (the shared rasterizeShapePixels draws all kinds); Rust: the vscg
+  content fill promotes through a staged resolution (the fill parses
+  before the vmsk block — staged on pending_shape_fill, resolved after
+  the walk when the classification agrees) and the Color arm BAKES the
+  path silhouette (rasterize_vector_mask shifted into the layer rect) ×
+  the solid. Verified: zpsd3685's panel renders the olive ellipse on
+  both engines (99,107,84 = 99,107,84) and the cross-engine divergence
+  fell 6.155 → 0.096; zpsd1179's residual fell 9.4 → 1.354; the
+  boolean-shape PSB (蚂蚁消除) imports + renders clean. Remaining: the
+  rasterizer-level AA edges (the text/ellipse bound class, recorded)
 - #9 续 (decomposition) 2026-11-12 · zpsd3685 residual decomposed: with
   psd006 ablated on BOTH sides (equalized no-panel state), the ts-vs-rs
   divergence collapses 7.525 → 0.251 mean (px>8 1.05M → 54k) — ~95% of

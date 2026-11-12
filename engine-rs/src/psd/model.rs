@@ -394,6 +394,10 @@ pub struct PsdLayer {
     pub adjustment: Option<Adjustment>,
     pub text: Option<TextLayer>,
     pub vector_fill: Option<VectorFill>,
+    /// the vscg-carried shape fill, staged until the vector mask has been
+    /// read (the block order varies) — resolved by classify_shape_geometry
+    /// at the end of the info walk (ISSUES #9)
+    pub pending_shape_fill: Option<VectorFill>,
     pub vector_mask: Option<VectorMask>,
     /// PS vector stroke ('vstk'/'vscg'): the live ring a shape layer renders
     /// around its path — the layer's cached raster predates the last vector

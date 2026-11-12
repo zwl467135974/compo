@@ -628,3 +628,17 @@ PSD 矢量形状层（椭圆 1，实心橄榄填充 + 蒙版）双引擎都导�
 无 shape）——引擎本身支持 ellipse/roundrect/path 形状，缺口在导入器
 的几何感知（ISSUES #9，Track B 候选）。zpsd1179 修复后 TS 可导入渲染，
 跨引擎残余 mean 9.4 待同法定位。
+
+Track B 第 4 项落地（2026-11-12 续）：几何感知形状导入（ISSUES #9，
+owner 采纳建议，先 ellipse/roundrect）。双导入器按矢量锚点分类几何——
+4 曲锚 = ellipse、8 混合 = roundrect、布尔组合/自由钢笔保持像素回退
+（消除星星的门依然有效：提升按分类放行，朴素填充层回归无法复发）。
+TS：shape 映射发射分类后的 kind（共享 rasterizeShapePixels 支持全部
+种类）。Rust：vscg 内容填充经暂存解析（填充描述符先于 vmsk 块——暂存
+在 pending_shape_fill，遍历结束后按分类解析）+ Color 臂把路径剪影
+（rasterize_vector_mask 平移进图层矩形）× 实色烘焙进栅格。实测：
+zpsd3685 面板两引擎都画出橄榄椭圆（99,107,84 两侧一致），跨引擎分歧
+6.155 → 0.096；zpsd1179 残余 9.4 → 1.354；布尔形状 PSB（蚂蚁消除）
+导入渲染无恙。剩余：栅格器级 AA 边（文字/椭圆边界类，已记录的有界
+例外）。同批：strokePath 决策落地（插值验证 + discrete 显式选项 +
+format.md 语义），阴影约定与文字 AA 边界入册（ISSUES #3/#5 关账）。

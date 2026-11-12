@@ -35,7 +35,14 @@ const { manifest, layerAssets } = await convertPsd(psd as never, inPsd, (layer: 
 }, (layer: { mask?: { canvas?: unknown } }) => {
   const maskCanvas = layer.mask?.canvas as { toDataURL: (t: string) => string } | undefined;
   return maskCanvas ? toPng(maskCanvas) : null;
-}, () => null, buf);
+}, (rgba: Uint8ClampedArray, w: number, h: number) => {
+  const cv = createCanvas(w, h);
+  const ctx = cv.getContext('2d');
+  const id = ctx.createImageData(w, h);
+  id.data.set(rgba);
+  ctx.putImageData(id, 0, 0);
+  return cv.toDataURL('image/png');
+}, buf);
 mkdirSync(`${outDir}/images`, { recursive: true });
 for (const a of layerAssets) {
   if (a.dataUrl) writeFileSync(`${outDir}/images/${a.id}.png`, Buffer.from(a.dataUrl.split(',')[1], 'base64'));

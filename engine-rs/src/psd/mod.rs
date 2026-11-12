@@ -449,6 +449,14 @@ fn read_layer_record(r: &mut Reader, psd: &Psd) -> RawLayer {
         r.p = data_end;
     }
     r.p = extra_end;
+    // ISSUES #9: resolve the vscg-carried shape fill now that the whole
+    // block walk has run (the vector mask may parse AFTER the vscg block)
+    // — only simple classified shapes; boolean combos keep the fallback
+    if layer.vector_fill.is_none()
+        && layer.vector_mask.as_ref().and_then(|vm| classify_shape_geometry(&vm.paths)).is_some()
+    {
+        layer.vector_fill = layer.pending_shape_fill.take();
+    }
     RawLayer { record: layer, channels }
 }
 
@@ -568,6 +576,8 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
                     }
                 );
             }
+            // vstk carries only the stroke paint — the shape's FILL rides
+            // the vscg arm's geometry-aware promotion below
             layer.vector_stroke = Some(st);
         }
         "vscg" => {
@@ -577,17 +587,11 @@ fn read_info_block(key: &str, r: &mut Reader, end: usize, layer: &mut PsdLayer, 
             // replaces the stale cached raster (消除星星's bright bands).
             let ckey = r.sig();
             let desc = info::read_version_and_descriptor(r);
-            if std::env::var("COMPO_PSD_DBG").is_ok() {
-                let ctype = desc.text("Type").unwrap_or("");
-                let nstops = desc.obj("Grad").and_then(|g| g.list("Clrs")).map(|l| l.len()).unwrap_or(0);
-                eprintln!("vscg '{}': sig {} type {} stops {}", layer.name, ckey, ctype, nstops);
-            }
-            // the paint is captured for the shape re-render work item; the
-            // wholesale fill-layer re-render (rect + gradientOverlay + path
-            // mask) regressed the real file 21.50 → 65/71/150 across three
-            // refinements — the shape semantics need the precise pass first
-            // (boolean path ops, layer-bounds gradient, fill opacity)
-            let _ = parse_vector_content(&desc);
+            // geometry-aware promotion (ISSUES #9): the vscg content fill
+            // joins the fill-layer path ONLY for the simple classified
+            // shapes — boolean path combos keep the pixel fallback (the
+            // 消除星星 lesson above)
+            layer.pending_shape_fill = parse_vector_content(&desc);
         }
         "vmsk" | "vsms" => {
             if r.u32() != 3 {
@@ -1228,6 +1232,27 @@ fn parse_vector_stroke(desc: &DescObj) -> VectorStroke {
 
 /// parseVectorContent: a paint descriptor ('SClr' solid / 'GdFl' gradient /
 /// 'PtFl' pattern) as carried by SoCo/GdFl/PtFl and vscg.
+/// ISSUES #9's geometry classification: 4 curved anchors = ellipse, 8
+/// mixed = roundrect; anything else (boolean path combos, freeform pens)
+/// has NO simple shape — the pixel fallback stands (the 消除星星 lesson:
+/// the naive fill-layer re-render regressed the real file 21.50 →
+/// 65/71/150; the boolean fill needs the orientation-aware pass first).
+pub fn classify_shape_geometry(paths: &[BezierPath]) -> Option<&'static str> {
+    let p = paths.first()?;
+    if p.open {
+        return None;
+    }
+    let n = p.knots.len();
+    let curved = p.knots.iter().filter(|k| k.points[0] != k.points[2] || k.points[1] != k.points[2]).count();
+    if n == 4 && curved == 4 {
+        Some("ellipse")
+    } else if n == 8 && curved >= 2 {
+        Some("roundrect")
+    } else {
+        None
+    }
+}
+
 fn parse_vector_content(desc: &DescObj) -> Option<VectorFill> {
     if desc.get("Clr ").is_some() {
         return Some(VectorFill::Color { color: desc.get("Clr ").and_then(info::parse_color) });

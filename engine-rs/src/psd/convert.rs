@@ -745,8 +745,38 @@ fn handle_fill_layer(psd: &Psd, child: &PsdLayer, vf: &VectorFill, id: &str, par
         VectorFill::Color { color } => {
             let (r, g, b) = color_and_rgb(color);
             let mut layer = base_fill_layer(child, id, parent, w, h, parent_hidden);
-            layer.insert("shape".into(), json!({ "kind": "rect", "x0": 0, "y0": 0, "x1": w, "y1": h, "color": [r, g, b] }));
-            let mut rgba = solid_rgba(r, g, b, w, h);
+            // geometry-aware (ISSUES #9): classify the path-backed outline —
+            // 4 curved anchors = ellipse, 8 mixed = roundrect, else rect —
+            // and BAKE the path silhouette into the raster (solid rect
+            // assets painted ellipses as rectangles)
+            let kind = if path_backed {
+                child.vector_mask.as_ref().and_then(|m| crate::psd::classify_shape_geometry(&m.paths)).unwrap_or("rect")
+            } else {
+                "rect"
+            };
+            layer.insert("shape".into(), json!({ "kind": kind, "x0": 0, "y0": 0, "x1": w, "y1": h, "color": [r, g, b] }));
+            let mut rgba = if path_backed && kind != "rect" {
+                let mut shifted = child.vector_mask.as_ref().unwrap().paths.clone();
+                for p in shifted.iter_mut() {
+                    for k in p.knots.iter_mut() {
+                        for pt in k.points.iter_mut() {
+                            pt.0 -= f64::from(left);
+                            pt.1 -= f64::from(top);
+                        }
+                    }
+                }
+                let mut px = solid_rgba(r, g, b, w, h);
+                if let Some(sil) = crate::psd::rasterize_vector_mask(&shifted, w as usize, h as usize) {
+                    for (i, b) in px.iter_mut().enumerate() {
+                        if i % 4 == 3 {
+                            *b = (*b as u32 * sil[(i / 4) * 4 + 3] as u32 / 255).min(255) as u8;
+                        }
+                    }
+                }
+                px
+            } else {
+                solid_rgba(r, g, b, w, h)
+            };
             crate::canvas_boundary(&mut rgba, crate::SKIA_WRITE);
             ctx.push_asset(format!("images/{id}.png"), rgba, w, h);
             ctx.notes.push(format!("填充层 \"{}\" → 可编辑形状图层", child.name));

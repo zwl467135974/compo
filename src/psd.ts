@@ -1091,7 +1091,18 @@ export async function convertPsd(
         const w = Math.max(1, (child.right ?? psd.width) - left) || psd.width;
         const h = Math.max(1, (child.bottom ?? psd.height) - top) || psd.height;
         const color: [number, number, number] = [Math.round(vf.color?.r ?? 0), Math.round(vf.color?.g ?? 0), Math.round(vf.color?.b ?? 0)];
-        const shape: LayerShape = { kind: 'rect', x0: 0, y0: 0, x1: w, y1: h, color };
+        // geometry-aware (ISSUES #9): classify the path-backed outline —
+        // 4 curved anchors = ellipse, 8 mixed = roundrect, else rect — so
+        // the shape rasterizer draws the shape PS drew, not its bbox
+        const vm = (child as { vectorMask?: { paths?: { knots?: { points?: number[] }[] }[] } }).vectorMask;
+        const knots = vm?.paths?.[0]?.knots ?? [];
+        const curved = knots.filter((k) => {
+          const p = k.points ?? [];
+          return p.length >= 6 && (p[0] !== p[2] || p[1] !== p[3] || p[4] !== p[2] || p[5] !== p[3]);
+        }).length;
+        const kind: LayerShape['kind'] = knots.length === 4 && curved === 4 ? 'ellipse'
+          : knots.length === 8 && curved >= 2 ? 'roundrect' : 'rect';
+        const shape: LayerShape = { kind, x0: 0, y0: 0, x1: w, y1: h, color };
         layers.push({
           id,
           name: child.name || `填充 ${id}`,
