@@ -172,6 +172,8 @@ pub fn op_paint_procedural(
     let cb = parse_color(op.get("colorB"), "B");
     let cx = op.get("cx").and_then(|v| v.as_f64()).unwrap_or(nw as f64 / 2.0);
     let cy = op.get("cy").and_then(|v| v.as_f64()).unwrap_or(nh as f64 / 2.0);
+    let blend = op.get("blend").and_then(|v| v.as_str()).unwrap_or("paint").to_string();
+    if blend != "paint" && blend != "replace" { fail("paintProcedural: blend must be \"paint\" or \"replace\""); }
 
     let (rx, ry, rw, rh) = match op.get("rect") {
         Some(r) => {
@@ -187,19 +189,41 @@ pub fn op_paint_procedural(
     if rw == 0 || rh == 0 { fail("paintProcedural: rect is empty after mapping into the layer"); }
 
     let d = &mut img.px;
+    let paint = |d: &mut [u8], di: usize, v: f64| {
+        // ramp channels (the gradient-tool rounding, values ≥ 0)
+        let ch = |a: f64, b: f64| -> u8 { (a + (b - a) * v + 0.5).floor().clamp(0.0, 255.0) as u8 };
+        // TS rampAlpha: round((a + (b-a)·v) · 255) — lerp first, THEN ×255
+        let pa = ca.a + (cb.a - ca.a) * v;
+        if blend == "paint" {
+            // straight-space source-over (procedural.ts compositeInto)
+            let da = d[di + 3] as f64 / 255.0;
+            let oa = pa + (1.0 - pa) * da;
+            if oa <= 0.0 {
+                d[di] = 0; d[di + 1] = 0; d[di + 2] = 0; d[di + 3] = 0;
+                return;
+            }
+            for (k, (ac, bc)) in [(0usize, (ca.r, cb.r)), (1, (ca.g, cb.g)), (2, (ca.b, cb.b))] {
+                let pc = (ac + (bc - ac) * v) / 255.0;
+                let dc = d[di + k] as f64 / 255.0;
+                let oc = (pc * pa + dc * da * (1.0 - pa)) / oa;
+                d[di + k] = (oc * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+            }
+            d[di + 3] = (oa * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+        } else {
+            d[di] = ch(ca.r, cb.r);
+            d[di + 1] = ch(ca.g, cb.g);
+            d[di + 2] = ch(ca.b, cb.b);
+            d[di + 3] = (pa * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+        }
+    };
     for y in 0..rh {
         for x in 0..rw {
             let v = field_value(
                 &kind, seed as i32, scale, octaves as i32, &direction, cx, cy,
                 nw as f64, nh as f64, x as f64, y as f64,
             );
-            let si = (y * rw + x) * 4;
             let di = ((y + ry) * nw + (x + rx)) * 4;
-            ramp_channel(d, di, ca.r, cb.r, v);
-            ramp_channel(d, di + 1, ca.g, cb.g, v);
-            ramp_channel(d, di + 2, ca.b, cb.b, v);
-            // TS rampAlpha: round((a + (b-a)·v) · 255) — lerp first, THEN ×255
-            d[di + 3] = ((ca.a + (cb.a - ca.a) * v) * 255.0 + 0.5).floor().clamp(0.0, 255.0) as u8;
+            paint(d, di, v);
         }
     }
     crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode

@@ -1,0 +1,170 @@
+{
+  "format": "compo-project",
+  "version": 12,
+  "canvas": {
+    "width": 900,
+    "height": 1273
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "kind": "image",
+      "name": "底·纸",
+      "imageFile": "images/paper.png"
+    },
+    {
+      "id": "band",
+      "kind": "image",
+      "name": "饰·顶带",
+      "transform": {
+        "x": 0,
+        "y": 1080
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 900,
+        "y1": 96,
+        "color": [
+          200,
+          69,
+          31
+        ]
+      },
+      "imageFile": "images/band.png"
+    },
+    {
+      "id": "dot",
+      "kind": "image",
+      "name": "饰·圆点",
+      "transform": {
+        "x": 64,
+        "y": 1180
+      },
+      "shape": {
+        "kind": "ellipse",
+        "x0": 0,
+        "y0": 0,
+        "x1": 64,
+        "y1": 64,
+        "color": [
+          62,
+          124,
+          79
+        ]
+      },
+      "imageFile": "images/dot.png"
+    },
+    {
+      "id": "asset-166baf41bc",
+      "kind": "image",
+      "name": "素材·胡萝卜",
+      "imageFile": "images/asset-166baf41bc.png",
+      "transform": {
+        "x": 500,
+        "y": 950,
+        "width": 320,
+        "height": 213
+      },
+      "mask": {
+        "file": "images/asset-166baf41bc.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "headline",
+      "kind": "image",
+      "name": "题·无中生有",
+      "text": {
+        "content": "无中生有",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 116,
+        "color": [
+          30,
+          42,
+          56
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/headline.png",
+      "transform": {
+        "y": 190
+      }
+    },
+    {
+      "id": "sub",
+      "kind": "image",
+      "name": "副题",
+      "text": {
+        "content": "零生成模型 · 网络素材 · 确定性合成",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 34,
+        "color": [
+          200,
+          69,
+          31
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/sub.png",
+      "transform": {
+        "y": 340
+      }
+    },
+    {
+      "id": "body",
+      "kind": "image",
+      "name": "正文",
+      "text": {
+        "content": "agent 出结构与检索，网络出素材，compo 出像素。每一次改动都是参数编辑，而不是重新采样：分层可编辑，逐字节可复现，probe 可自证，边际成本为零。素材来自开放许可的公共网络，许可证随素材记录在 credits.json；背景与质感由引擎的程序化 op 现场生成。",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 27,
+        "color": [
+          58,
+          70,
+          84
+        ],
+        "align": "left",
+        "boxW": 640
+      },
+      "imageFile": "images/body.png",
+      "transform": {
+        "x": 130,
+        "y": 560
+      }
+    },
+    {
+      "id": "footer",
+      "kind": "image",
+      "name": "脚注",
+      "text": {
+        "content": "PILOT 01 · GENESIS · compo docs/genesis · 2026-11",
+        "font": "sans-serif",
+        "size": 20,
+        "color": [
+          120,
+          110,
+          90
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/footer.png",
+      "transform": {
+        "y": 1238
+      }
+    }
+  ],
+  "swatches": [
+    {
+      "name": "brand",
+      "colors": [
+        "#c8451f",
+        "#1e2a38",
+        "#3e7c4f",
+        "#f7f1e6"
+      ]
+    }
+  ]
+}

@@ -33,6 +33,10 @@ export interface ProceduralSpec {
   /** glow only: center in layer-local px; defaults to the layer center */
   cx?: number;
   cy?: number;
+  /** 'paint' (default) composites the ramp OVER the existing pixels
+   *  (straight-space source-over — a subtle grain keeps the paper opaque);
+   *  'replace' overwrites, the gradient-tool's semantics. */
+  blend?: 'paint' | 'replace';
 }
 
 /** u32 xorshift-ish mix — Math.imul keeps every multiply inside 32 bits so
@@ -147,9 +151,8 @@ function field(kind: ProceduralSpec['kind'], spec: ProceduralSpec, w: number, h:
   }
 }
 
-/** The straight-RGBA buffer for a full layer-local frame. Region fills reuse
- *  this per row band via fillRectRegion (the op applies into the original
- *  pixels). */
+/** The straight-RGBA ramp buffer for a full layer-local frame (the
+ *  'replace' semantics; paint-mode compositing happens in compositeInto). */
 export function proceduralRgba(w: number, h: number, spec: ProceduralSpec): { rgba: Uint8ClampedArray; } {
   const a = parseColor(spec.colorA, [0, 0, 0]);
   const b = parseColor(spec.colorB, [255, 255, 255]);
@@ -168,10 +171,48 @@ export function proceduralRgba(w: number, h: number, spec: ProceduralSpec): { rg
   return { rgba };
 }
 
+/** Paint-mode source-over of the procedural ramp INTO the layer's existing
+ *  straight pixels, over the given layer-local rect (default whole frame).
+ *  Field defaults (glow center) resolve against the FULL layer dims.
+ *  f64 exact — the Rust mirror (engine-rs procedural.rs) lands bit-identical. */
+export function compositeInto(d: Uint8ClampedArray, dstW: number, dstH: number, spec: ProceduralSpec, rect?: { x: number; y: number; w: number; h: number }): void {
+  const rx = rect ? Math.max(0, rect.x) : 0;
+  const ry = rect ? Math.max(0, rect.y) : 0;
+  const rw = rect ? rect.w : dstW;
+  const rh = rect ? rect.h : dstH;
+  const a = parseColor(spec.colorA, [0, 0, 0]);
+  const b = parseColor(spec.colorB, [255, 255, 255]);
+  const f = field(spec.kind, spec, dstW, dstH);
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const di = ((y + ry) * dstW + (x + rx)) * 4;
+      const v = f(x, y);
+      const pa = (a[3] + (b[3] - a[3]) * v);
+      const da = d[di + 3] / 255;
+      const oa = pa + (1 - pa) * da;
+      if (oa <= 0) {
+        d[di] = 0;
+        d[di + 1] = 0;
+        d[di + 2] = 0;
+        d[di + 3] = 0;
+        continue;
+      }
+      for (let c = 0; c < 3; c++) {
+        const pc = (a[c] + (b[c] - a[c]) * v) / 255;
+        const dc = d[di + c] / 255;
+        const oc = (pc * pa + dc * da * (1 - pa)) / oa;
+        d[di + c] = Math.min(255, Math.max(0, Math.round(oc * 255)));
+      }
+      d[di + 3] = Math.min(255, Math.max(0, Math.round(oa * 255)));
+    }
+  }
+}
+
 /** Validated spec from the op's raw JSON — throws with the op's voice. */
 export function validateSpec(raw: {
   kind?: unknown; seed?: unknown; scale?: unknown; octaves?: unknown;
   colorA?: unknown; colorB?: unknown; direction?: unknown; cx?: unknown; cy?: unknown;
+  blend?: unknown;
 }): ProceduralSpec {
   const kinds: ProceduralKind[] = ['grain', 'clouds', 'checker', 'stripes', 'dots', 'glow'];
   if (!kinds.includes(raw.kind as ProceduralKind)) {
@@ -191,6 +232,8 @@ export function validateSpec(raw: {
   }
   const dir = raw.direction ?? 'x';
   if (dir !== 'x' && dir !== 'y') throw new Error('paintProcedural: direction must be "x" or "y"');
+  const blend = raw.blend ?? 'paint';
+  if (blend !== 'paint' && blend !== 'replace') throw new Error('paintProcedural: blend must be "paint" or "replace"');
   const color = (v: unknown, name: string): ProceduralColor | undefined => {
     if (v === undefined) return undefined;
     if (!Array.isArray(v) || (v.length !== 3 && v.length !== 4)) {
@@ -213,6 +256,7 @@ export function validateSpec(raw: {
     colorA: color(raw.colorA, 'colorA'),
     colorB: color(raw.colorB, 'colorB'),
     direction: dir,
+    blend: blend as 'paint' | 'replace',
   };
   if (spec.kind === 'clouds') spec.octaves = octaves;
   if (raw.cx !== undefined) {

@@ -2177,22 +2177,28 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const sx = (t?.width ?? nw) / nw;
       const sy = (t?.height ?? nh) / nh;
       if (Math.abs(sx - sy) > 1e-6) throw new Error('paintProcedural: anisotropic transform — not paint-targetable');
-      const { proceduralRgba, validateSpec } = await import('./procedural.js');
+      const { proceduralRgba, compositeInto, validateSpec } = await import('./procedural.js');
       const spec = validateSpec(op);
       const rx = op.rect ? Math.max(0, Math.floor(op.rect.x / sx)) : 0;
       const ry = op.rect ? Math.max(0, Math.floor(op.rect.y / sy)) : 0;
       const rw = op.rect ? Math.min(nw - rx, Math.ceil(op.rect.w / sx)) : nw;
       const rh = op.rect ? Math.min(nh - ry, Math.ceil(op.rect.h / sy)) : nh;
       if (rw <= 0 || rh <= 0) throw new Error('paintProcedural: rect is empty after mapping into the layer');
-      const { rgba } = proceduralRgba(rw, rh, spec);
-      for (let y = 0; y < rh; y++) {
-        for (let x = 0; x < rw; x++) {
-          const si = (y * rw + x) * 4;
-          const di = ((y + ry) * nw + (x + rx)) * 4;
-          d[di] = rgba[si];
-          d[di + 1] = rgba[si + 1];
-          d[di + 2] = rgba[si + 2];
-          d[di + 3] = rgba[si + 3];
+      if ((spec.blend ?? 'paint') === 'paint') {
+        // source-over the ramp into the existing pixels (subtle overlays keep
+        // the underlying alpha — see compositeInto)
+        compositeInto(d, nw, nh, spec, { x: rx, y: ry, w: rw, h: rh });
+      } else {
+        const { rgba } = proceduralRgba(rw, rh, spec);
+        for (let y = 0; y < rh; y++) {
+          for (let x = 0; x < rw; x++) {
+            const si = (y * rw + x) * 4;
+            const di = ((y + ry) * nw + (x + rx)) * 4;
+            d[di] = rgba[si];
+            d[di + 1] = rgba[si + 1];
+            d[di + 2] = rgba[si + 2];
+            d[di + 3] = rgba[si + 3];
+          }
         }
       }
       ctx.putImageData(id, 0, 0);

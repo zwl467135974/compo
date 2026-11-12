@@ -14,11 +14,49 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
+import https from 'node:https';
 
 const UA = 'compo-assets/1.0 (deterministic compositor; asset retrieval per docs/genesis)';
 const DOWNLOAD_CAP = 80 * 1024 * 1024;
 /** ND excluded everywhere: compositing is a derivative work. */
 const OPENVERSE_ANY = 'cc0,pdm,by,by-sa';
+
+/** Native-stack HTTP GET — undici's fetch is 401-blocked by some CDNs'
+ *  bot scoring while the same request passes from the node TLS stack
+ *  (observed live against api.openverse.org 2026-11-12). Buffers the body
+ *  under the cap; follows one redirect. */
+function httpGet(url: string, cap: number): Promise<{ status: number; body: Buffer; contentType: string }> {
+  return new Promise((res, rej) => {
+    const once = (target: string, viaRedirect: boolean): void => {
+      const req = https.get(target, { headers: { 'user-agent': UA, accept: '*/*' } }, (r) => {
+        const loc = r.headers.location;
+        if (r.statusCode && r.statusCode >= 300 && r.statusCode < 400 && loc && !viaRedirect) {
+          r.resume();
+          once(new URL(loc, target).toString(), true);
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        r.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > cap) {
+            req.destroy();
+            rej(new Error(`httpGet: ${target} exceeded the ${cap}-byte cap`));
+            return;
+          }
+          chunks.push(c);
+        });
+        r.on('end', () => res({
+          status: r.statusCode ?? 0,
+          body: Buffer.concat(chunks),
+          contentType: String(r.headers['content-type'] ?? ''),
+        }));
+      });
+      req.on('error', rej);
+    };
+    once(url, false);
+  });
+}
 
 export type AssetSource = 'openverse' | 'wikimedia';
 
@@ -158,7 +196,8 @@ export async function searchAssets(opts: SearchOpts): Promise<AssetHit[]> {
   const tasks: Promise<AssetHit[]>[] = [];
   if (want === 'all' || want === 'openverse') {
     const lic = license === 'any' ? OPENVERSE_ANY : license;
-    tasks.push(fetchJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=${lic}&page_size=${Math.min(50, count * 3)}`)
+    // anonymous API caps page_size at 20 — over means a 400
+    tasks.push(fetchJson(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&license=${lic}&page_size=${Math.min(20, count * 3)}`)
       .then((b) => parseOpenverse(b, { minW, minH })));
   }
   if (want === 'all' || want === 'wikimedia') {
@@ -173,9 +212,9 @@ export async function searchAssets(opts: SearchOpts): Promise<AssetHit[]> {
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { headers: { 'user-agent': UA } });
-  if (!res.ok) throw new Error(`asset search: ${res.status} from ${new URL(url).host}`);
-  return await res.json();
+  const r = await httpGet(url, 8 * 1024 * 1024);
+  if (r.status !== 200) throw new Error(`asset search: ${r.status} from ${new URL(url).host}`);
+  return JSON.parse(r.body.toString('utf8')) as unknown;
 }
 
 /** The local asset cache library — download once, reuse offline for free. */
@@ -236,6 +275,9 @@ export interface ImportOpts {
   license?: string;
   sourcePage?: string;
   layerName?: string;
+  /** cap the longest side at import (poster-scale assets without 24MP
+   *  PNGs in images/) — canvas-quality downsampling at normalize time */
+  maxSide?: number;
 }
 
 export interface ImportResult {
@@ -260,11 +302,9 @@ export async function importAsset(opts: ImportOpts): Promise<ImportResult> {
     bytes = readFileSync(cachePath);
     fromCache = true;
   } else {
-    const res = await fetch(url, { headers: { 'user-agent': UA } });
-    if (!res.ok) throw new Error(`asset import: ${res.status} from ${new URL(url).host}`);
-    const len = Number(res.headers.get('content-length') ?? 0);
-    if (len > DOWNLOAD_CAP) throw new Error(`asset import: ${url} is ${len} bytes — cap is ${DOWNLOAD_CAP}`);
-    bytes = Buffer.from(await res.arrayBuffer());
+    const r = await httpGet(url, DOWNLOAD_CAP);
+    if (r.status !== 200) throw new Error(`asset import: ${r.status} from ${new URL(url).host}`);
+    bytes = r.body;
     if (bytes.length > DOWNLOAD_CAP) throw new Error(`asset import: ${url} exceeded the ${DOWNLOAD_CAP}-byte cap`);
     if (bytes.length < 64) throw new Error(`asset import: ${url} returned ${bytes.length} bytes — not a raster`);
     writeFileSync(cachePath, bytes);
@@ -275,8 +315,16 @@ export async function importAsset(opts: ImportOpts): Promise<ImportResult> {
   // stages from a file path (images/<id>.png in the project)
   const { loadImage, createCanvas } = await import('@napi-rs/canvas');
   const img = await loadImage(bytes);
-  const cv = createCanvas(img.width, img.height);
-  cv.getContext('2d').drawImage(img, 0, 0);
+  let w = img.width as number;
+  let h = img.height as number;
+  const cap = opts.maxSide;
+  if (cap !== undefined && cap >= 64 && Math.max(w, h) > cap) {
+    const k = cap / Math.max(w, h);
+    w = Math.max(1, Math.round(w * k));
+    h = Math.max(1, Math.round(h * k));
+  }
+  const cv = createCanvas(w, h);
+  cv.getContext('2d').drawImage(img, 0, 0, w, h);
   const normPath = `${cachePath}.png`;
   writeFileSync(normPath, cv.toBuffer('image/png'));
   const base = `asset-${createHash('sha256').update(url).digest('hex').slice(0, 10)}`;
@@ -309,5 +357,5 @@ export async function importAsset(opts: ImportOpts): Promise<ImportResult> {
     retrievedAt: new Date().toISOString(),
   });
   writeCredits(root, credits);
-  return { layerId: id, file, width: img.width, height: img.height, cachePath, fromCache };
+  return { layerId: id, file, width: w, height: h, cachePath, fromCache };
 }

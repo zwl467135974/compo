@@ -130,11 +130,12 @@ server.tool(
     license: z.string().optional(),
     sourcePage: z.string().optional(),
     layerName: z.string().optional(),
+    maxSide: z.number().int().min(64).max(20000).optional(),
     opId: OP_ID,
   },
-  async ({ projectDir, url, title, creator, license, sourcePage, layerName, opId }, extra) =>
+  async ({ projectDir, url, title, creator, license, sourcePage, layerName, maxSide, opId }, extra) =>
     withLedger('compo_asset_import', opId, extra?.signal, async () => {
-      const r = await importAsset({ projectDir, url, title, creator, license, sourcePage, layerName });
+      const r = await importAsset({ projectDir, url, title, creator, license, sourcePage, layerName, maxSide });
       return JSON.stringify(r, null, 1);
     }),
 );
