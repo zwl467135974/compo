@@ -1,0 +1,226 @@
+# The Genesis track (无中生有) — agent-driven creation from nothing, zero generative models
+
+[English](genesis.md) | [中文](genesis.zh-CN.md)
+
+**Status: research landed (2026-11-12); the track is defined, launch
+pending.** This document is the track charter + research base: the
+thesis, the evidence, the settled decisions, the gap list, the pilots.
+
+## The thesis
+
+Text→image / image→image / code-drawn imagery / animation with **ZERO
+generative-model calls** (no APIs, no local models): the LLM agent
+supplies **structure and retrieval**, the web supplies **raw assets**
+(free), compo supplies **pixels** (deterministic layered compositing).
+Outputs are layered and editable, byte-reproducible, probe-verifiable,
+zero marginal cost.
+
+## Research findings (three 2026-11 surveys)
+
+### The essence: distribution sampling vs program synthesis
+
+| Dimension | Model generation (sampling) | Code drawing (program synthesis) |
+|---|---|---|
+| Representation | pixels; semantics implicit in weights | structure (scene graph / layer tree); semantics explicit |
+| Who decides pixels | the model samples; unexplainable | the engine computes deterministically; byte-reproducible |
+| Iteration | re-sample / global re-edit; everything moves | change one parameter, re-render locally, zero disturbance |
+| Text | Latin solved; CJK long-form 75–90% | perfect (real fonts, per-character editable) |
+| Count / position | hard failure (measured: 4 objects reported as 6) | guaranteed by coordinates and engine layout |
+| UI / charts | garbled labels + fake data; concept art only | home turf (declarative syntax + deterministic layout) |
+| Brand assets | cannot reuse vector logos exactly | reused as-is |
+| Photorealism | solved (their moat) | impossible in principle |
+| Determinism | same seed + same prompt ≠ same image | bit-level diffable, regression-testable |
+| Output | flat bitmap | layered by construction |
+| Cost | $0.02–0.21/image, 6–16 s, linear pricing | render marginal ≈ 0; edits free |
+
+A generative model answers "**what does this look like**"; code drawing
+answers "**what is this**". Human creation in Photoshop was always the
+third road: **structure (the layer tree) + provenanced assets**.
+
+### Where generative models structurally fail (= this track's opportunity surface)
+
+Engineering problems that keep improving: short CJK text (GPT-Image-2
+claims ~90%), multi-turn consistency (GPT Image 2.6's headline), discrete
+resolution tiers. The structural ones:
+
+1. per-pixel editability — change one element ≈ re-sample;
+2. determinism — same seed + prompt does not guarantee the same image,
+   silent model upgrades change outputs (multiple official-forum/GitHub
+   reports); production pipelines cannot depend on it;
+3. exact geometry / counts / coordinates (GenSpace / MMSI / SenseNova
+   measurements);
+4. UI / charts / data graphics — industry consensus: concept mockups only;
+5. exact reuse of vector brand assets;
+6. true semantic layers — Seedream 5.0 Pro's "layered export" is post-hoc
+   decomposition (2–20 transparent PNGs), not semantic layers;
+7. linear marginal cost + unresolved copyright of pure AI output.
+
+Capability snapshot (2026-11, Artificial Analysis): closed-source leader
+GPT Image 2.6 (Elo 1262, autoregressive); Nano Banana 2.1 $0.034/image;
+Seedream 5.5 (DiT) $0.02/image best value; open-source leader FLUX line
+Elo 1067 — a ~200 gap. **Photorealism is solved — that is their moat,
+not our battlefield.**
+
+### How humans created before models (the PS playbook = this track's spec)
+
+The truth of photobashing is "two carrots as legs": the creativity lives
+in the **search query** and the **retouch chain**, not in pixel sampling.
+Every pixel a human used was provenanced: photographed, stock, hand-painted,
+3D render passes, procedural (noise / node graphs) — none of it sampled.
+
+| Retouch step | compo today |
+|---|---|
+| cut the subject out | setMask family + u2net matting (native CPU inference, bit-identical) ✓ |
+| build the background | paintGradient (linear/radial multi-stop) ✓ |
+| composite | blend modes + masks + clip/clipFold ✓ |
+| unify (grade / light) | adjustment layers + lens-effects/icc ✓ |
+| typography | text layers (canvas+Skia dual raster) ✓ |
+| retouch | ten brush tools + liquify (14 tools) + heal (PatchMatch) ✓ |
+| **retrieve assets** | **missing — the first thing this track adds** |
+
+PS's proto-programming (actions = macros, smart objects = function calls,
+adjustment layers = non-destructive parameters) is the ancestor of
+manifest+ops; compo already reads atn/asl/PSD — three decades of human
+programmatic-craft heritage, directly absorbable.
+
+### Single image: the three current routes
+
+- **(a) End-to-end models**: GPT Image 2.6, Nano Banana, Grok Imagine,
+  Seedream, Midjourney (no API); open FLUX.2 / FLUX 3 Klein,
+  Qwen-Image (best open CJK), Z-Image Turbo (8-step distillation).
+- **(b) Design products wrapping models**: Canva (Magic Layers splits
+  generated art into editable layers), Gamma (100M users / $100M ARR),
+  Microsoft Designer, Adobe Firefly.
+- **(c) Code drawing**: v0/Lovable/bolt (HTML→screenshot; Lovable 8M
+  users / $200M ARR), Recraft (native SVG), Mermaid/ECharts,
+  Paper2Poster (NeurIPS 2025: parser→planner→renderer→editable pptx),
+  Claude artifacts / GPT Canvas.
+
+Applicability matrix: text-heavy posters / UI / charts / brand → (c);
+photoreal / painterly → (a); mass templates → (b). Academically mapped
+failure modes: **layout must go to the engine** (LLM-hardcoded coordinates
+overflow and overlap); pure LLM SVG lacks artistry (Chat2SVG needs
+diffusion refinement); understanding > generation > editing in difficulty
+(SVGenius).
+
+compo's position = a strengthened (c): the rendering vocabulary is
+**PS-grade pixel compositing**, not HTML/SVG grade — closing half of the
+code route's biggest gap (materials and light).
+
+### Animation: the essence is "structure as a function of t"
+
+Generative video (Veo 3.1 / Kling 4.0 / Runway Aleph; Sora shut down
+2026-03 — $1M/day unsustainable) hard limits: temporal drift/flicker
+unsolved, exact trajectories and easing unspecifiable, editing one element
+≈ regeneration, non-deterministic, text/UI animation a disaster zone,
+8–30 s ceilings, linear cost.
+
+The structure-first stack is going all-in on agents (industry validation
+of this thesis): AE Creative Agent (MAX 2026, writes expressions), Remotion
+official Agent Skills, LottieFiles Motion Copilot + Creator MCP, Rive,
+Spine/Live2D. Structure-first treats animation as a **parameter sweep**:
+deterministic, editable, re-render free.
+
+compo today: `setLayerAnimation` (format v7) is a **frame-as-asset** GIF
+timeline (each frame a separate file + delayMs); encodeGif + the SS
+supersampling pipeline are verified; **the keyframe/tween/easing/path
+model is missing** — the time dimension is this track's core core-raise.
+
+### Industry convergence validates the thesis
+
+Seedream 5.0 Pro layered export (post-hoc decomposition, not semantic
+layers), GPT Image 2.6 SVG/markup editing layers, Canva Magic Layers
+splitting art into layers, gpt-image absorbed by Adobe/Figma/Canva as an
+editor asset source — generation and structure are converging from both
+sides; "**structure is the agent-native representation**" is confirmed by
+industry behavior. This track has the wind at its back.
+
+## Settled decisions (owner, 2026-11-12)
+
+1. **Track name: the Genesis track (无中生有线).**
+2. **Zero generative models anywhere** — no APIs, no local models.
+   Free is the top requirement.
+3. **The web is the asset library**, in three tiers —
+
+   | Tier | Sources | Cost | Status |
+   |---|---|---|---|
+   | ① keyless CC0/public-domain | Openverse (700M+ CC works aggregated), Wikimedia Commons, Met/Smithsonian (public-domain art = a texture/pattern goldmine) | 0, no account | **verified on this machine** (Openverse works as-is; Wikimedia reachable, queries need gsrnamespace=6) |
+   | ② free-key APIs | Unsplash / Pexels / Pixabay free tiers | 0 (free key registration) | addable |
+   | ③ login delegation | sites without APIs (Qiantu/Zcool/Pinterest etc.), browser automation + the user's own account | the user's own membership | workflow form |
+
+4. **Legal red lines**: login delegation stands clean (the user handing
+   over the account = user authorization; the agent is an errand runner
+   with the same legal standing as a human assistant); no watermark
+   bypass, no paywall circumvention, no redistribution of raw assets,
+   license metadata travels with the asset (CREDITS sidecar). No plain
+   scraping (Google Images et al.) — legally dirty, and unnecessary once
+   tiers ① ② exist.
+5. **Local asset cache**: download once, reuse offline for free. Compatible
+   with the "no runtime downloads" hard floor: install-and-run stays fully
+   offline; the asset line is an optional capability layer (same standing
+   as the ML models), degrading to the cache when offline.
+6. **Transparent-PNG first**: cut-out assets are semi-finished products
+   (Qiantu's whole category exists because of this need); search-query
+   craft is the agent's job
+   ("carrot isolated white background side view").
+
+## The gap list (launch checklist)
+
+1. **asset MCP tools**: `asset_search` (keyword + size/orientation/license
+   filters) / `asset_import` (download → optional matting →
+   `addLayer.imageSource` → provenance into CREDITS) + the cache library.
+   The biggest current gap.
+2. **The time-dimension core-raise**: keyframes/tween/easing/path
+   animation, upgrading setLayerAnimation from "frame = asset" to
+   "frame = a function of t", rendered into the existing encodeGif;
+   APNG/WebM export. Prerequisite for the animation pilot.
+3. **Procedural asset op family**: noise/texture/pattern/light-leak —
+   zero-dependency in-engine backgrounds, complementing web assets
+   (the offline fallback).
+4. **Layout assets** (fonts/palettes/templates as data) — deferred.
+5. **Layout affordances** — probe is enough to start; deferred.
+
+## Pilot cases (launch validation)
+
+| Pilot | Baseline | Acceptance |
+|---|---|---|
+| Chinese text-heavy poster | same-brief gen API image | zero typos, probe-verified, one-layer edit re-renders with zero disturbance, byte-reproducible, ¥0 cost |
+| N-frame animated sticker GIF | same-brief i2v | no drift, edit one element without regenerating the rest, zero marginal cost (needs gap 2 first) |
+
+Pilot ① is hittable with today's capability (assets via gap 1's
+pipeline); pilot ② depends on gap 2.
+
+## Positioning and honest boundaries
+
+$0.02–0.21/image, 6–16 s, non-deterministic, every edit re-paid vs the
+asset line at ¥0, deterministic, editable, probe-verifiable, zero
+marginal after the cache.
+
+**Photoreal "from nothing" is out of range** (unless a generative model
+is someday demoted to one asset op — generative fill's position in
+Photoshop). This track's battlefield = the design-image segment: text,
+geometry, layout, brand, charts, UI, infographics, motion stickers —
+the generative models' systematic failure zone, and their principled
+dead end.
+
+## Sources (2026-11 surveys)
+
+- [Artificial Analysis image leaderboard](https://artificialanalysis.ai/image/leaderboard/text-to-image)
+- [Seedream 5.0 Pro layered export](https://seed.bytedance.com/en/blog/beyond-generation-it-understands-design-introducing-seedream-5-0-pro)
+- [GPT Image 2.6](https://openai.com/index/introducing-images-2-6) /
+  [Nano Banana Pro](https://blog.google/innovation-and-ai/products/nano-banana-pro)
+- [StarVector (SVG generation)](https://starvector.github.io) /
+  [the pelican SVG spatial benchmark](https://simonwillison.net/2025/Nov/25/llm-svg-generation-benchmark)
+- [Design Arena (code-drawn UI leaderboard)](https://designarena.ai) /
+  [Paper2Poster](https://github.com/paper2poster/paper2poster)
+- [Canva Visual Suite 2.0 (Magic Layers)](https://www.businessworld.in/article/canva-unveils-visual-suite-20-doubles-down-on-ai-powered-tools-for-individuals-teams-and-enterprises-553563)
+- [Sora (shut down 2026-03)](https://en.wikipedia.org/wiki/Sora_(text-to-video_model)) /
+  [Runway Aleph](https://runway.com/research/introducing-runway-aleph)
+- [Remotion Agent Skills](https://www.remotion.dev/docs/ai/skills) /
+  [LottieFiles AI](https://lottiefiles.com/ai) /
+  [AE Creative Agent](https://www.awn.com/news/adobe-brings-ai-agents-after-effects-premiere-adobe-max-2026)
+- Spatial/counting benchmarks: [GenSpace](https://arxiv.org/html/2505.24870v2) /
+  [ImagenWorld](https://tiger-ai-lab.github.io/ImagenWorld) /
+  [SVGenius](https://github.com/ZJU-REAL/SVGenius)
+- Asset sources: [Openverse API](https://api.openverse.org/v1/images/?q=carrot&license=cc0) /
+  [Wikimedia Commons API](https://commons.wikimedia.org/w/api.php)

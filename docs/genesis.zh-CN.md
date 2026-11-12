@@ -1,0 +1,195 @@
+# 无中生有线（Genesis）— 零生成模型的 agent 创作
+
+[English](genesis.md) | [中文](genesis.zh-CN.md)
+
+**状态：研究沉淀（2026-11-12），线已定义、尚未启动。** 本文档是这条线的
+charter + 研究底稿：主张、依据、已定决策、缺口清单、试点方案。
+
+## 主张
+
+文生图 / 图生图 / 代码画图 / 动画，全程**零生成模型调用**（不调 API，
+不跑本地模型）：LLM agent 出**结构与检索**，网络出**素材**（免费），
+compo 出**像素**（确定性分层合成）。产物分层可编辑、逐字节可复现、
+probe 可自证、边际成本为零。
+
+## 研究结论（2026-11 三路调研）
+
+### 本质：分布采样 vs 程序合成
+
+| 维度 | 模型生图（分布采样） | 代码画图（程序合成） |
+|---|---|---|
+| 表示 | 像素，语义隐式在权重里 | 结构（场景图/图层树），语义显式 |
+| 像素由谁决定 | 模型采样，不可解释 | 引擎确定性计算，逐字节可复现 |
+| 迭代 | 重采样/全局重编辑，牵一发动全身 | 改一个参数，局部重渲染，零扰动 |
+| 文字 | 拉丁文基本解决；中文长正文 75–90% | 完美（真字体、逐字可改） |
+| 计数/坐标 | 硬伤（实测 4 个物体报 6 个） | 由坐标与引擎布局保证 |
+| UI/图表 | 乱码标签+假数据，只能出概念图 | 领地（声明式语法+确定性布局） |
+| 品牌资产 | 无法精确复用矢量 logo | 原样复用 |
+| 照片级真实感 | 已解决（护城河） | 原理性做不到 |
+| 确定性 | 同 seed 同提示不保证同图 | 位级可 diff、可回归 |
+| 输出 | 扁平位图 | 天然分层 |
+| 成本 | $0.02–0.21/张、6–16s、线性计价 | 渲染边际≈0，改动免费 |
+
+生成模型回答"这东西**长什么样**"，代码画图回答"这东西**是什么**"。
+人类在 PS 里的创作从来都是第三条路：**结构（图层树）+ 有出处的素材**。
+
+### 生成模型的结构性失败面（= 本线的机会面）
+
+工程性会持续改善：CJK 短文本（GPT-Image-2 声称 ~90%）、多轮一致性
+（GPT Image 2.6 主打 5 轮编辑不漂移）、分辨率档位。结构性难解：
+
+1. 逐像素可编辑——改一个元素≈重采样；
+2. 确定性——同 seed 同提示不保证同图，模型静默升级改输出（官方论坛
+   /GitHub 多起投诉），生产管线不可依赖；
+3. 精确几何/计数/坐标（GenSpace/MMSI/SenseNova 实测）；
+4. UI/图表/数据图——业界共识只能出概念图；
+5. 品牌矢量资产精确复用；
+6. 真语义分层——Seedream 5.0 Pro 的"分层导出"是事后拆解（2–20 层
+   透明 PNG），不是真语义图层；
+7. 边际成本线性 + 生成图可版权性未决。
+
+能力现状（2026-11，Artificial Analysis）：闭源榜首 GPT Image 2.6
+（Elo 1262，自回归）；Nano Banana 2.1 $0.034/张；Seedream 5.5（DiT）
+$0.02/张性价比王；开源第一 FLUX 系 Elo 1067，差距约 200。**照片级
+真实感已解决——那是对方的护城河，不是我们的战场。**
+
+### 人类在没有模型时怎么创作（PS 的玩法 = 本线的 spec）
+
+photobashing 的本相就是"两个萝卜当腿"：创造力在**检索词**与**改造链**，
+不在像素采样。人类像素来源全是有出处的：实拍、素材库、手绘、3D 渲染
+pass、程序化（噪声/节点图）——没有一个是采样出来的。
+
+| 改造步骤 | compo 现状 |
+|---|---|
+| 抠出来 | setMask 全家 + u2net 抠图（CPU 原生推理 bit-identical）✓ |
+| 造背景 | paintGradient（linear/radial 多 stop）✓ |
+| 合成 | 混合模式 + 蒙版 + clip/clipFold ✓ |
+| 统一（调色/光效） | 调整层全家 + lens-effects/icc ✓ |
+| 排版 | text 层（canvas+Skia 双栅格）✓ |
+| 修饰 | 十种笔刷 + liquify 14 工具 + heal(PatchMatch) ✓ |
+| **检索素材** | **缺——本线要补的第一块** |
+
+PS 的程序性雏形（actions=宏、智能对象=函数调用、调整层=非破坏参数）
+正是 manifest+ops 的前身；compo 已能读 atn/asl/PSD——人类 30 年
+程序性创作遗产可直接吸收。
+
+### 单图：当前三条主流路线
+
+- **(a) 端到端模型**：GPT Image 2.6、Nano Banana、Grok Imagine、
+  Seedream、MJ（无 API）；开源 FLUX.2/FLUX 3 Klein、Qwen-Image
+  （CJK 最强开源）、Z-Image Turbo（8 步蒸馏）。
+- **(b) 设计产品包模型**：Canva（Magic Layers 把生成图拆成可编辑图层）、
+  Gamma（100M 用户/$100M ARR）、Microsoft Designer、Adobe Firefly。
+- **(c) 代码绘图**：v0/Lovable/bolt（HTML→截图，Lovable 8M 用户
+  $200M ARR）、Recraft（原生 SVG）、Mermaid/ECharts、Paper2Poster
+  （NeurIPS 2025：parser→planner→renderer→可编辑 pptx）、Claude
+  artifacts/GPT Canvas。
+
+适用矩阵：文字密集海报/UI/图表/品牌物料 → (c)；照片级/艺术 → (a)；
+大众模板 → (b)。学术已测绘的失败模式：**布局必须交给引擎**（LLM
+硬编码坐标必然重叠溢出）；纯 LLM 写 SVG 艺术性不足（Chat2SVG 要靠
+扩散精修）；理解 > 生成 > 编辑难度递增（SVGenius）。
+
+compo 的位置 = (c) 的强化版：渲染词汇是 **PS 级像素合成**而非
+HTML/SVG 级，恰好补纯代码路线"输在材质光影"的最大短板的一半。
+
+### 动画：本质是"结构关于 t 的函数"
+
+生成式视频（Veo 3.1 / Kling 4.0 / Runway Aleph；Sora 已于 2026-03
+关停，$1M/天烧不起）硬限制：时间漂移/闪烁未根治、精确轨迹与缓动
+不可指定、改一个元素≈重生成、非确定、文字/UI 动画重灾区、8–30s
+上限、成本线性。
+
+结构优先栈全面 agent 化（本命题的产业验证）：AE Creative Agent
+（MAX 2026，写表达式）、Remotion 官方 Agent Skills、LottieFiles
+Motion Copilot + Creator MCP、Rive、Spine/Live2D。结构式把动画当
+**参数扫描**：确定、可改、重渲免费。
+
+compo 现状：`setLayerAnimation`（format v7）是**帧=素材**的 GIF
+timeline（每帧一个文件 + delayMs）；encodeGif + SS 超采样管线已
+验证；**关键帧/tween/缓动/路径动画模型缺失**——时间维是本线的
+核心 core-raise。
+
+### 产业动向验证命题
+
+Seedream 5.0 Pro 分层导出（事后拆解非真语义层）、GPT Image 2.6
+SVG/markup 编辑层、Canva Magic Layers 拆图、gpt-image 被
+Adobe/Figma/Canva 吸收为编辑器素材源——生成与结构双向收敛，
+"**结构是 agent 原生表示**"被产业行为反向确认。本线是顺风。
+
+## 已定决策（owner，2026-11-12）
+
+1. **线名：无中生有线。**
+2. **全程零生成模型**——API 与本地模型都不要。免费是第一需求。
+3. **网络即素材库**：三层来源——
+
+   | 层 | 来源 | 成本 | 状态 |
+   |---|---|---|---|
+   | ① 无 key CC0/公有领域 | Openverse（7 亿+ CC 作品聚合）、Wikimedia Commons、Met/Smithsonian（公有领域艺术=纹理花纹金矿） | 0，无账号 | **本机已验证**（Openverse 直接可用；Wikimedia 可达，查询需 gsrnamespace=6） |
+   | ② 免费 key API | Unsplash / Pexels / Pixabay 免费额度 | 0（免费注册 key） | 可加 |
+   | ③ 登录委托 | 无 API 的站（千图/站酷/Pinterest 等），浏览器自动化 + 用户自己的账号 | 用户自己的会员 | 工作流形式 |
+
+4. **法律红线**：登录委托地位干净（用户给账号=用户授权，agent=代办，
+   与人类助理同一法律地位）；不绕水印、不绕付费墙、原始素材不二次
+   分发、许可证元数据随素材走（CREDITS sidecar）。纯爬虫（Google
+   图片抓取）不做——法律脏，且有了①②不需要。
+5. **本地素材库**：下载一次缓存，之后离线免费复用。与"无运行时下载"
+   硬底线相容：安装即用仍全离线，素材线是可选能力层（与 ML 模型同
+   地位），断网降级走缓存。
+6. **免抠优先**：透明 PNG 素材是半成品（千图网该品类的存在即需求
+   证明）；检索词工程是 agent 的活
+   （"carrot isolated white background side view"）。
+
+## 缺口清单（启动 checklist）
+
+1. **asset MCP 工具**：`asset_search`（关键词+尺寸/方向/许可证过滤）
+   / `asset_import`（下载→可选抠图→`addLayer.imageSource`→出处记
+   CREDITS）+ 缓存库。当前最大的空缺。
+2. **时间维 core-raise**：关键帧/tween/缓动/路径动画，把
+   setLayerAnimation 从"帧=素材"升级为"帧=t 的函数"，渲染进现有
+   encodeGif；导出补 APNG/WebM。动画试点的先行条件。
+3. **程序化素材 op 家族**：噪声/纹理/图案/光斑——零依赖的引擎内
+   背景，与网络素材互补（离线兜底）。
+4. **版式资产**（字体/色板/模板 data）——后置。
+5. **布局抓手**——probe 起步够用，后置。
+
+## 试点（启动验证）
+
+| 试点 | 对照组 | 验收 |
+|---|---|---|
+| 中文文字密集海报 | 同题 gen API 出图 | 零错字、probe 通过、单层改动零扰动、逐字节复现、¥0 成本 |
+| N 帧动效贴纸 GIF | 同题 i2v | 无漂移、单元素编辑不重生成其余、边际成本 0（需缺口 2 先行） |
+
+试点①现有能力即可打（素材走缺口 1 的管线）；试点②依赖缺口 2。
+
+## 定位与诚实边界
+
+$0.02–0.21/张、6–16s、非确定、每次改动重付费 vs 素材线 ¥0、确定、
+可编辑、probe 自证、下载缓存后零边际。
+
+**照片级"无中生有"不在射程**（除非将来把生成模型降级为一个素材 op
+——即 generative fill 在 PS 里的位置）。本线战场 = 设计图段：文字、
+几何、版式、品牌、图表、UI、信息图、动效贴纸——生成模型的系统性
+失败段，也是其原理性死穴段。
+
+## Sources（2026-11 调研）
+
+- [Artificial Analysis 图像榜](https://artificialanalysis.ai/image/leaderboard/text-to-image)
+- [Seedream 5.0 Pro 分层导出](https://seed.bytedance.com/en/blog/beyond-generation-it-understands-design-introducing-seedream-5-0-pro)
+- [GPT Image 2.6](https://openai.com/index/introducing-images-2-6) /
+  [Nano Banana Pro](https://blog.google/innovation-and-ai/products/nano-banana-pro)
+- [StarVector（SVG 生成）](https://starvector.github.io) /
+  [SVG 空间推理公开基准](https://simonwillison.net/2025/Nov/25/llm-svg-generation-benchmark)
+- [Design Arena（代码画 UI 公开榜）](https://designarena.ai) /
+  [Paper2Poster](https://github.com/paper2poster/paper2poster)
+- [Canva Visual Suite 2.0（Magic Layers）](https://www.businessworld.in/article/canva-unveils-visual-suite-20-doubles-down-on-ai-powered-tools-for-individuals-teams-and-enterprises-553563)
+- [Sora（2026-03 关停）](https://en.wikipedia.org/wiki/Sora_(text-to-video_model)) /
+  [Runway Aleph](https://runway.com/research/introducing-runway-aleph)
+- [Remotion Agent Skills](https://www.remotion.dev/docs/ai/skills) /
+  [LottieFiles AI](https://lottiefiles.com/ai) /
+  [AE Creative Agent](https://www.awn.com/news/adobe-brings-ai-agents-after-effects-premiere-adobe-max-2026)
+- 空间/计数基准：[GenSpace](https://arxiv.org/html/2505.24870v2) /
+  [ImagenWorld](https://tiger-ai-lab.github.io/ImagenWorld) /
+  [SVGenius](https://github.com/ZJU-REAL/SVGenius)
+- 素材源：[Openverse API](https://api.openverse.org/v1/images/?q=carrot&license=cc0) /
+  [Wikimedia Commons API](https://commons.wikimedia.org/w/api.php)
