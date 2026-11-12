@@ -30,7 +30,7 @@ import { applyEffects } from './effects.js';
 import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
 import {
 
-  applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear,
+  applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear, srgbEncoded,
 } from './deepcore.js';
 
 
@@ -895,6 +895,7 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
   }
 
   const adj = layer.adjustment;
+  const docLinear = ctx.manifest.canvas.linear === true;
   const adjusted = new Float32Array(acc); // snapshot
   if (adj.type === 'progressive-blur') {
     // spatial: the masked variable blur runs on the premultiplied plane
@@ -932,7 +933,23 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
     else if (adj.type === 'motion-blur') motionBlurPlane(adjusted, W, H, adj.angle, adj.distance);
     else sharpenPlane(adjusted, W, H, adj.radius, adj.amount);
   } else if (adj.type === 'exposure') {
-    applyExposureDeep(adjusted, adj.exposure);
+    if (docLinear) {
+      // the document declares its samples linear (32-bit import): the
+      // exposure multiplies the sRGB-decoded value (the corpus rgb32
+      // exposure pins the pair; matches the tree path's linear LUTs)
+      const k = Math.pow(2, adj.exposure);
+      const n = W * H;
+      for (let i = 0; i < n; i++) {
+        const p = i * 4;
+        const a = adjusted[p + 3];
+        if (!(a > 0)) continue;
+        for (let c = 0; c < 3; c++) {
+          adjusted[p + c] = srgbEncoded(srgbLinear(adjusted[p + c] / a) * k) * a;
+        }
+      }
+    } else {
+      applyExposureDeep(adjusted, adj.exposure);
+    }
   } else if (adj.type === 'camera-raw') {
     // the composed measured-table LUT evaluated at float coordinates — the
     // same 33³ bytes the 8-bit path reads, at full precision; HDR wraps in
@@ -970,7 +987,7 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
   } else if (adj.type === 'hue-saturation' || adj.type === 'selective-color' || adj.type === 'black-white' || adj.type === 'photo-filter') {
     // R7's 32-bit float kernels — the same float-direct pass the Rust deep
     // walk has run since R7 (the probe trick quantizes these colour maths)
-    deepColorOp(adjusted, adj);
+    deepColorOp(adjusted, adj, docLinear);
   } else if (pointFloatFn(adj)) {
     // depth-preserving: the point kinds evaluate their closed forms at float
     // straight values — no 8-bit probe round-trip (HDR wraps in normalize →
@@ -991,7 +1008,7 @@ export function applyAdjustmentLayerDeep(acc: Float32Array, layer: Layer, ctx: D
   } else {
     const hdr = planeIsHdr(adjusted);
     const scales = hdr ? hdrNormalize(adjusted, W, H) : null;
-    run8(adjusted, W, H, adj);
+    run8(adjusted, W, H, adj, docLinear);
     if (scales) hdrRestore(adjusted, W, H, scales);
   }
 

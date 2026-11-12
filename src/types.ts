@@ -458,6 +458,11 @@ export interface Layer {
   /** v2: clipping mask — alpha of the referenced non-group layer multiplies
    *  this layer's coverage in document coordinates. */
   clipTo?: string;
+  /** PSD import: the clip child renders folded into its base's source (the
+   *  child's ink replaces the base color inside the base's own alpha) — the
+   *  engine mirrors of engine-rs tree.rs's fold. Plain image children only:
+   *  effects, masks or a non-normal blend keep the alpha-multiply path. */
+  clipFold?: boolean;
   /** v4: live mask — the referenced image layer's document-space pixels
    *  (premultiplied luma, white = reveal) gate this layer's alpha. The gate
    *  re-evaluates whenever the source layer changes. Not on group layers;

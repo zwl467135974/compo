@@ -772,8 +772,16 @@ export async function convertPsd(
     const layer = layers[layers.length - 1];
     if (!layer || layer.id !== id) return;
     if (child.clipping) {
-      if (scope.base) layer.clipTo = scope.base;
-      else report.notes.push(`图层 "${child.name}" 的剪贴蒙版基底不支持，已忽略`);
+      if (scope.base) {
+        layer.clipTo = scope.base;
+        // PSD clips fold the child into the base's source (the child's ink
+        // replaces the base color inside the base's own alpha) — the plain
+        // alpha multiply dilutes the ink where the base carries
+        // under-effects; the render folds only the plain-image shape
+        layer.clipFold = true;
+      } else {
+        report.notes.push(`图层 "${child.name}" 的剪贴蒙版基底不支持，已忽略`);
+      }
     } else {
       scope.base = canBeBase ? id : null;
     }

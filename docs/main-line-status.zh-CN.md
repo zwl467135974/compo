@@ -597,3 +597,21 @@ f32/f64（Rust 镜像全程 f64），而是 Rust Field 构造器的负界回绕�
 对越界源样本是拒绝（像素保持透明），Rust 的 `as usize` 把负数饱和成
 (0,0) 去采样左边缘——已对齐为拒绝。**D9 剩余：仅编辑器图钉工具
 （摩擦轮）。**
+
+## 2026-11-12——三腿翻转收口 + export 门真因（第二台机器）
+
+交接的 export round-trip 5/6（clip-effects 68 vs 预算 64）**从来不是
+三腿翻转的锅**——二分锁定 7a74950（clipFold）：它只落在 Rust，留下两
+个隐性破口——①TS 没有 clipFold 渲染（PSD 导入文档两引擎分歧 33）；②
+Rust 导出器对可折叠剪贴子层仍导「coverage 烘焙」像素，重导入再折叠
+一次，底边 alpha 双计（68）。收口三件：TS clipFold 镜像（compose.ts
+折叠 + psd.ts 写标志 + loader 校验，按 tree.rs 折叠数学逐字节镜像含
+ties-even 舍入）；Rust 导出器对折叠形状子层导 RAW 像素（重导入折叠即
+复现源渲染）；途中抓到 @napi-rs/canvas 的**延迟栅格化陷阱**（池化
+scratch 画布 draw 后 release、被后续折叠复用改写，排队中的 drawImage
+读到别人的墨——语料 ISSUES #6；折叠副本改用私有画布）。顺路落了
+canvas.linear 的 TS 镜像腿（deep-color.ts dDecode/dEncode 选择 +
+deepcore run8 + deepcompose exposure 分支）。收口态的门：export
+round-trip **6/6**（clip-effects engines 0、roundtrip 58 ≤ 64）、
+7 形状折叠 parity 夹具 0 delta（scratch/fold-parity.mjs）、npm test
+358 绿、editor build ok、cargo check 清。

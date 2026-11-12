@@ -604,6 +604,82 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
   return out;
 }
 
+/** tree.rs's clips_fold_shape: a plain image clip child over a plain
+ *  visible image base (no effects, masks or blend) — the shape psd-import
+ *  flags clipFold and the render folds. */
+function foldsIntoBase(layer: Layer, fx: FlattenCtx): boolean {
+  return layer.clipFold === true && clipsFoldShape(layer, fx);
+}
+
+/** tree.rs's clips_fold_shape: a plain image clip child over a plain
+ *  visible image base (no effects, masks or blend) — the shape psd-import
+ *  flags clipFold and the render folds. */
+function clipsFoldShape(layer: Layer, fx: FlattenCtx): boolean {
+  if (layer.kind !== 'image' || layer.visible === false) return false;
+  if (layer.effects !== undefined || layer.mask !== undefined || layer.maskSourceId !== undefined) return false;
+  if ((layer.blendMode ?? 'normal') !== 'normal') return false;
+  const base = fx.byId.get(layer.clipTo ?? '');
+  if (!base || base.kind !== 'image' || base.visible === false || base.clipTo !== undefined) return false;
+  return true;
+}
+
+/** V8's round-ties-even clamped to a byte — the mirror of main.rs's
+ *  ties_even_u8_f64 (Math.round is half-up; the fold's mid-values differ). */
+function tiesEvenU8(v: number): number {
+  if (v <= 0) return 0;
+  if (v >= 255) return 255;
+  const f = Math.floor(v);
+  const diff = v - f;
+  return diff > 0.5 ? f + 1 : diff < 0.5 ? f : f % 2 === 0 ? f : f + 1;
+}
+
+/** tree.rs's fold_clip_children: each folded clip child composites over the
+ *  base in premultiplied space and only the fold's straight color is
+ *  adopted at the base's own alpha — the child's ink replaces the base
+ *  color inside it, its own alpha and opacity consumed by the fold. The
+ *  child's unit is the plain flatten (its clip multiply included — the
+ *  corpus-verified shape; the same bytes tree.rs's fold reads). */
+function foldClipChildren(bctx: Ctx2D, body: Bounded, base: Layer, fx: FlattenCtx): void {
+  for (const layer of fx.manifest.layers) {
+    if (layer.clipTo !== base.id || !foldsIntoBase(layer, fx)) continue;
+    const cu = flattenWithDeps(layer, fx, 1);
+    if (!cu) continue;
+    const cop = (layer.opacity ?? 1) * (layer.fillOpacity ?? 1);
+    const ix0 = Math.max(body.x, cu.body.x);
+    const iy0 = Math.max(body.y, cu.body.y);
+    const ix1 = Math.min(body.x + body.w, cu.body.x + cu.body.w);
+    const iy1 = Math.min(body.y + body.h, cu.body.y + cu.body.h);
+    const cw = ix1 - ix0;
+    const ch = iy1 - iy0;
+    if (cw <= 0 || ch <= 0) continue;
+    const bid = bctx.getImageData(ix0 - body.x, iy0 - body.y, cw, ch);
+    const cid = cu.body.surf.getContext('2d').getImageData(ix0 - cu.body.x, iy0 - cu.body.y, cw, ch);
+    const bd = bid.data;
+    const cd = cid.data;
+    for (let yy = 0; yy < ch; yy++) {
+      for (let xx = 0; xx < cw; xx++) {
+        const i = (yy * cw + xx) * 4;
+        const baRaw = bd[i + 3] / 255;
+        const ca = (cd[i + 3] / 255) * cop;
+        const fa = ca + (1 - ca) * baRaw;
+        for (let c = 0; c < 3; c++) {
+          // emit the straight byte whose canvas premultiplied form IS the
+          // fold's PM byte (ties_even(fold · baRaw/fa) — tree.rs writes PM
+          // directly): the composite then reads the same bytes both engines.
+          // fa=0 or alpha=0 carry no ink.
+          if (fa <= 0 || bd[i + 3] === 0) {
+            bd[i + c] = 0;
+            continue;
+          }
+          const pm = tiesEvenU8((ca * cd[i + c] + (1 - ca) * baRaw * bd[i + c]) * (baRaw / fa));
+          bd[i + c] = Math.round((pm * 255) / bd[i + 3]);
+        }
+      }
+    }
+    bctx.putImageData(bid, ix0 - body.x, iy0 - body.y);
+  }
+}
+
 /** Renders the subtree of `parentId` (null = root) onto ctx, in array order.
  *  Groups are pass-through (like the source project's folders): their opacity
  *  multiplies into every descendant's own opacity, and children blend against
@@ -713,8 +789,28 @@ function renderSubtree(
       }
       continue;
     }
+    // a folded clip child rides in its base's source (clipFold) — it never
+    // paints as a layer of its own (tree.rs render_subtree's skip)
+    if (foldsIntoBase(layer, fx)) continue;
     const flat = flattenWithDeps(layer, fx, depth);
     if (!flat) continue;
+    // fold its children onto a COPY: the memoized body is also read un-folded
+    // for clip coverage (alpha-only) and live-mask luma (folded colors would
+    // leak in — tree.rs folds a fresh unit per render too). The copy is a
+    // PRIVATE canvas, never the pooled scratch: a released scratch is reused
+    // (and re-folded) by later layers while this drawImage is still pending
+    // on it — the deferred raster would read THEIR ink (@napi-rs/canvas
+    // reads the surface's bytes at rasterization, not at draw call time).
+    let bodyDraw = flat.body;
+    let foldedSurf: Surface | null = null;
+    if (fx.manifest.layers.some((l) => l.clipTo === layer.id && foldsIntoBase(l, fx))) {
+      const surf = fx.platform.createCanvas(flat.body.w, flat.body.h);
+      const sctx = surf.getContext('2d');
+      sctx.drawImage(flat.body.surf, 0, 0);
+      foldClipChildren(sctx, flat.body, layer, fx);
+      bodyDraw = { surf, x: flat.body.x, y: flat.body.y, w: flat.body.w, h: flat.body.h };
+      foldedSurf = surf;
+    }
     const alpha = inheritedOpacity * (layer.opacity ?? 1);
     const mode = layer.blendMode ?? 'normal';
     // under-effects blend against the document backdrop with their own modes
@@ -727,20 +823,20 @@ function renderSubtree(
       actx.restore();
     }
     if (CUSTOM_BLEND.has(mode)) {
-      blendCustom(actx, flat.body, mode, alpha);
+      blendCustom(actx, bodyDraw, mode, alpha);
       continue;
     }
     if (layer.blendIf && (layer.blendIf.this || layer.blendIf.under)) {
       if (mode === 'hue' || mode === 'saturation' || mode === 'color' || mode === 'luminosity') {
         throw new Error(`blend-if: the ${mode} mode is non-separable — switch to a separable mode`);
       }
-      blendIfCustom(actx, flat.body, mode, alpha, layer.blendIf);
+      blendIfCustom(actx, bodyDraw, mode, alpha, layer.blendIf);
       continue;
     }
     actx.save();
     actx.globalAlpha = alpha;
     actx.globalCompositeOperation = BLEND_TO_GCO[mode];
-    actx.drawImage(flat.body.surf, flat.body.x, flat.body.y);
+    actx.drawImage(bodyDraw.surf, bodyDraw.x, bodyDraw.y);
     actx.restore();
   }
 }

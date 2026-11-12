@@ -811,6 +811,9 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${label}: clipTo must not reference the layer itself (${layer.id})`);
         }
       }
+      if (layer.clipFold !== undefined && typeof layer.clipFold !== 'boolean') {
+        issues.push(`${label}: clipFold must be boolean (${layer.id})`);
+      }
       // live masks are the v4 addition — a v3 reader must reject loudly
       if (layer.maskSourceId !== undefined) {
         if (doc.version !== 4) {

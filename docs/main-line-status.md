@@ -600,14 +600,26 @@ decision is queued for the Track B queue: interpolate polylines like a
 dragged brush (with discrete kept as an explicit option) or document the
 discrete semantics in format.md.
 
-The three-leg 32-bit flip: owner-assigned to the SECOND machine
-(2026-11-11). The Rust legs are ON MAIN as the handoff (25ffc99 — the
-owner's call: 该提交就提交): deep parity 28/28 + cmyk 4/4 green on this
-build, export round-trip 5/6 (clip-effects 68 vs budget 64). The
-remaining leg is the TS mirror: deepcompose's deepColorOp/run8 hard-code
-the 2.2 power while the landed Rust selects the sRGB piecewise via
-canvas.linear — mirror the flag through deep-color.ts + DeepComposeCtx
-and the export gate closes.
+The three-leg 32-bit flip: CLOSED 2026-11-12 on the second machine —
+all three legs landed. The Rust legs were already on main (25ffc99: the
+deep kernels' d_decode/d_encode + the writer's srgb_encoded for the
+32-bit convention); the TS mirror landed alongside the gate's real fix:
+the export round-trip's 5/6 was NEVER the 32-bit flip — bisection
+attributed it to clipFold (7a74950), which had landed Rust-side only
+(TS had no clipFold render and the Rust exporter still exported
+coverage-baked clip children that a re-import then folds — the base's
+edge alpha counted twice, 68 vs budget 64). Closed with: the TS clipFold
+mirror (compose.ts fold + psd.ts flag + loader validation, byte-mirroring
+tree.rs's fold with ties-even rounding), the Rust exporter exporting
+fold-shape clip children RAW (the re-import's fold then reproduces the
+source render), and a deferred-raster hazard found en route (a pooled
+scratch drawn then mutated by later folds paints their ink — corpus
+ISSUES #6; the fold now uses a private canvas). Gates on the closed
+state: export round-trip 6/6 (clip-effects engines 0, roundtrip 58 ≤
+64), the 7-shape fold parity fixture 0-delta (scratch/fold-parity.mjs),
+npm test 358 green, editor build ok. The canvas.linear TS mirror
+(deep-color.ts dDecode/dEncode selection + deepcore run8 + deepcompose
+exposure) rides the same commit.
 
 Batch-1 note 2 (2026-11-09, D11 round — a REAL blend bug): the
 frequency-separation reconstruction exposed that **linear-light was

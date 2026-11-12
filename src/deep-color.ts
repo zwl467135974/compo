@@ -17,9 +17,17 @@
  *     is unclipped (a white filter carries red past 1).
  */
 import { viewToLin, linToView, photoFilterMatrix, sampleGradient, balanceGammaAt, vibranceLinTo, VIB_OUT } from './adjustments.js';
+import { srgbLinear, srgbEncoded } from './deepcore.js';
 import type { Adjustment } from './types.js';
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/** The deep float kernels' transfer pair, per document depth — the mirror
+ *  of engine-rs deep.rs d_decode/d_encode: canvas.linear=true → the sRGB
+ *  piecewise (the corpus rgb32 fit — PS's stored composite is sRGB-encoded
+ *  linear), 8/16-bit keep the corpus-validated 2.2 power. */
+const dDecode = (v: number, linear: boolean): number => (linear ? srgbLinear(v) : viewToLin(v));
+const dEncode = (c: number, linear: boolean): number => (linear ? srgbEncoded(c) : linToView(c));
 
 function hdrSaturationFactor(s: number): number {
   const sc = clamp(s, -1, 1);
@@ -67,10 +75,10 @@ function hslToRgbF(h: number, s: number, l: number): [number, number, number] {
   return hueRgbF(h, 2 * l - q, q);
 }
 
-function hsFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'hue-saturation' }>): number[] {
+function hsFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'hue-saturation' }>, linear: boolean): number[] {
   // the kernels evaluate on the document's LINEAR samples (Photoshop's
-  // 32-bit domain) — the planes are sRGB-encoded → decode, math, encode
-  const c = [viewToLin(cEnc[0]), viewToLin(cEnc[1]), viewToLin(cEnc[2])];
+  // 32-bit domain) — the planes are encoded → decode, math, encode
+  const c = [dDecode(cEnc[0], linear), dDecode(cEnc[1], linear), dDecode(cEnc[2], linear)];
   const hue = adj.hue ?? 0;
   const ds = (adj.saturation ?? 0) / 100;
   const dl = (adj.lightness ?? 0) / 100;
@@ -84,7 +92,7 @@ function hsFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'hue-saturatio
     const [, , ll] = rgbToHslF(c);
     const h2 = ((((hue % 360) + 360) % 360) / 360);
     const o = hslToRgbF(h2, Math.min(1, Math.abs(s)), lighten(ll));
-    return [linToView(o[0]), linToView(o[1]), linToView(o[2])];
+    return [dEncode(o[0], linear), dEncode(o[1], linear), dEncode(o[2], linear)];
   }
   // Lightness first, then the hue rotates and the CHROMA scales around the
   // lightness — saturated colours leave 0..1 and hues at lightness ≥ 1 survive
@@ -93,7 +101,7 @@ function hsFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'hue-saturatio
   const hh2 = (((hh + hue / 360) % 1) + 1) % 1;
   const d = (Math.max(lc[0], lc[1], lc[2]) - Math.min(lc[0], lc[1], lc[2])) * hdrSaturationFactor(ds);
   const o = hueRgbF(hh2, ll - d / 2, ll + d / 2);
-  return [linToView(o[0]), linToView(o[1]), linToView(o[2])];
+  return [dEncode(o[0], linear), dEncode(o[1], linear), dEncode(o[2], linear)];
 }
 
 function selectiveFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'selective-color' }>): number[] {
@@ -133,8 +141,8 @@ function selectiveFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'select
   return [clamp(c[0] - delta[0], 0, 1), clamp(c[1] - delta[1], 0, 1), clamp(c[2] - delta[2], 0, 1)];
 }
 
-function bwFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'black-white' }>): number[] {
-  const c = [viewToLin(cEnc[0]), viewToLin(cEnc[1]), viewToLin(cEnc[2])];
+function bwFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'black-white' }>, linear: boolean): number[] {
+  const c = [dDecode(cEnc[0], linear), dDecode(cEnc[1], linear), dDecode(cEnc[2], linear)];
   const w = (name: 'reds' | 'yellows' | 'greens' | 'cyans' | 'blues' | 'magentas', dflt: number): number => {
     const v = adj[name];
     return typeof v === 'number' && Number.isFinite(v) ? v : dflt;
@@ -163,13 +171,13 @@ function bwFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'black-white' 
         out[k] = lum > 0 && dd > 0 ? lum + ((out[k] - lum) * lum) / dd : lum;
       }
     }
-    return [linToView(out[0]), linToView(out[1]), linToView(out[2])];
+    return [dEncode(out[0], linear), dEncode(out[1], linear), dEncode(out[2], linear)];
   }
-  return [linToView(grey), linToView(grey), linToView(grey)];
+  return [dEncode(grey, linear), dEncode(grey, linear), dEncode(grey, linear)];
 }
 
-function pfFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'photo-filter' }>): number[] {
-  const c = [viewToLin(cEnc[0]), viewToLin(cEnc[1]), viewToLin(cEnc[2])];
+function pfFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'photo-filter' }>, linear: boolean): number[] {
+  const c = [dDecode(cEnc[0], linear), dDecode(cEnc[1], linear), dDecode(cEnc[2], linear)];
   // the RGB filter colour's linear-light matrix (32-bit Preserve
   // Luminosity normalizes Y); the result is unclipped — white filters to
   // 1.19 red in Photoshop's own composite
@@ -178,7 +186,7 @@ function pfFloat(cEnc: number[], adj: Extract<Adjustment, { type: 'photo-filter'
   const preserve = adj.preserveLuminosity !== false;
   const m = photoFilterMatrix([color[0] / 255, color[1] / 255, color[2] / 255], density, preserve);
   const o = [0, 1, 2].map((row) => m[row][0] * c[0] + m[row][1] * c[1] + m[row][2] * c[2]);
-  return [linToView(o[0]), linToView(o[1]), linToView(o[2])];
+  return [dEncode(o[0], linear), dEncode(o[1], linear), dEncode(o[2], linear)];
 }
 
 
@@ -217,10 +225,10 @@ function gmFloat(c: number[], adj: Extract<Adjustment, { type: 'gradient-map' }>
 
 /** Both sliders work in linear light (the 8-bit kernel decodes first) —
  *  the same shape at float, encoded back through the mirrored curve. */
-function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>): number[] {
+function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>, linear: boolean): number[] {
   const v = clamp(adj.vibrance / 100, -1, 1);
   const s = clamp((adj.saturation ?? 0) / 100, -1, 1);
-  let l0 = viewToLin(c[0]), l1 = viewToLin(c[1]), l2 = viewToLin(c[2]);
+  let l0 = dDecode(c[0], linear), l1 = dDecode(c[1], linear), l2 = dDecode(c[2], linear);
   if (v !== 0) {
     vibranceLinTo(l0, l1, l2, v);
     l0 = VIB_OUT[0]; l1 = VIB_OUT[1]; l2 = VIB_OUT[2];
@@ -231,7 +239,7 @@ function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>): 
     l1 = clamp(g + (1 + s) * (l1 - g), 0, 1);
     l2 = clamp(g + (1 + s) * (l2 - g), 0, 1);
   }
-  return [linToView(l0), linToView(l1), linToView(l2)];
+  return [dEncode(l0, linear), dEncode(l1, linear), dEncode(l2, linear)];
 }
 
 
@@ -240,12 +248,12 @@ function vibFloat(c: number[], adj: Extract<Adjustment, { type: 'vibrance' }>): 
  *  linear range (const/200 at 0..1 — corpus-fitted on channel-mixer.psd),
  *  unclipped; absent rows are identity, monochrome mixes through the gray
  *  row (red-identity by default). */
-function cmFloat(c: number[], adj: Extract<Adjustment, { type: 'channel-mixer' }>): number[] {
+function cmFloat(c: number[], adj: Extract<Adjustment, { type: 'channel-mixer' }>, linear: boolean): number[] {
   const touched = (m: { red: number; green: number; blue: number; const: number }): boolean =>
     m.red !== 0 || m.green !== 0 || m.blue !== 0 || m.const !== 0;
   const idRow = (n: 'red' | 'green' | 'blue'): { red: number; green: number; blue: number; const: number } =>
     ({ red: n === 'red' ? 100 : 0, green: n === 'green' ? 100 : 0, blue: n === 'blue' ? 100 : 0, const: 0 });
-  const dec = [viewToLin(c[0]), viewToLin(c[1]), viewToLin(c[2])];
+  const dec = [dDecode(c[0], linear), dDecode(c[1], linear), dDecode(c[2], linear)];
   const rr = touched(adj.red ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.red as { red: number; green: number; blue: number; const: number }) : idRow('red');
   const gg = touched(adj.green ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.green as { red: number; green: number; blue: number; const: number }) : idRow('green');
   const bb = touched(adj.blue ?? { red: 0, green: 0, blue: 0, const: 0 }) ? (adj.blue as { red: number; green: number; blue: number; const: number }) : idRow('blue');
@@ -254,14 +262,15 @@ function cmFloat(c: number[], adj: Extract<Adjustment, { type: 'channel-mixer' }
     dec[0] * (m.red / 100) + dec[1] * (m.green / 100) + dec[2] * (m.blue / 100) + m.const / 200;
   if (adj.monochrome) {
     const y = mix(gy);
-    return [linToView(y), linToView(y), linToView(y)];
+    return [dEncode(y, linear), dEncode(y, linear), dEncode(y, linear)];
   }
-  return [linToView(mix(rr)), linToView(mix(gg)), linToView(mix(bb))];
+  return [dEncode(mix(rr), linear), dEncode(mix(gg), linear), dEncode(mix(bb), linear)];
 }
 
 /** The float-kernel dispatcher (the run8 bypass for the colour ops) —
- *  in-place on the premultiplied deep plane (alpha untouched). */
-export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
+ *  in-place on the premultiplied deep plane (alpha untouched). `linear`
+ *  selects the transfer pair per the document's canvas.linear. */
+export function deepColorOp(plane: Float32Array, adj: Adjustment, linear = false): void {
   const n = plane.length / 4;
   for (let i = 0; i < n; i++) {
     const p = i * 4;
@@ -270,14 +279,14 @@ export function deepColorOp(plane: Float32Array, adj: Adjustment): void {
     const c = [plane[p] / a, plane[p + 1] / a, plane[p + 2] / a];
     let out: number[];
     switch (adj.type) {
-      case 'hue-saturation': out = hsFloat(c, adj); break;
+      case 'hue-saturation': out = hsFloat(c, adj, linear); break;
       case 'selective-color': out = selectiveFloat(c, adj); break;
-      case 'black-white': out = bwFloat(c, adj); break;
-      case 'photo-filter': out = pfFloat(c, adj); break;
+      case 'black-white': out = bwFloat(c, adj, linear); break;
+      case 'photo-filter': out = pfFloat(c, adj, linear); break;
       case 'color-balance': out = cbFloat(c, adj); break;
       case 'gradient-map': out = gmFloat(c, adj); break;
-      case 'vibrance': out = vibFloat(c, adj); break;
-      case 'channel-mixer': out = cmFloat(c, adj); break;
+      case 'vibrance': out = vibFloat(c, adj, linear); break;
+      case 'channel-mixer': out = cmFloat(c, adj, linear); break;
       default: out = c;
     }
     for (let k = 0; k < 3; k++) {

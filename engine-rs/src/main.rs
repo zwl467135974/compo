@@ -45,7 +45,7 @@ struct Canvas {
     gray: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Layer {
     id: String,
     kind: String,
@@ -94,7 +94,7 @@ struct Layer {
     visible: Option<bool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Transform {
     #[serde(default)]
     x: f64,
@@ -962,7 +962,19 @@ fn export_psd_bytes(m: &Manifest, dir: &Path) -> Vec<u8> {
             if layer.kind != "image" {
                 continue;
             }
-            let Some(unit) = tree::flatten_layer_full(layer, ctx, &mut Vec::new()) else {
+            let flattened = if layer.clip_to.is_some() && tree::clips_fold_shape(layer, ctx) {
+                // a clip child of the fold shape exports its OWN pixels: the
+                // re-import flags every PSD clip child clipFold and folds it
+                // into the base, which then reproduces the source render — a
+                // coverage-baked export would count the base's edge alpha
+                // twice (the round-trip gate's clip-effects fixture)
+                let mut bare = layer.clone();
+                bare.clip_to = None;
+                tree::flatten_layer_full(&bare, ctx, &mut Vec::new())
+            } else {
+                tree::flatten_layer_full(layer, ctx, &mut Vec::new())
+            };
+            let Some(unit) = flattened else {
                 report.skipped.push(name);
                 continue;
             };

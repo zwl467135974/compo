@@ -271,7 +271,8 @@ v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必
   无蒙版、无混合模式）上写入 `clipFold: true`：该子层不再作为独立图层绘制，
   而是折叠进基底的源——在预乘空间中合成到基底之上、只采纳折叠后的直色并
   保持基底自身的 alpha（子层墨迹替换基底颜色，其 opacity 由折叠吸收）——
-  从而不再盖在基底的 under 效果之上。
+  从而不再盖在基底的 under 效果之上。手写 manifest 也可同样设置该标志
+  （两引擎折叠一致；不满足纯图像形状的仍走 alpha 乘法路径）。
 - **图层效果。** `effects` 持有相互独立的 `stroke`（size 0..500、color、
   opacity、`inside`，可选 `position: "inside" | "center" | "outside"`——
   PS 描边对齐方式；可选 `union`，由 PSD 导入写入：描边的外侧条带与图层的

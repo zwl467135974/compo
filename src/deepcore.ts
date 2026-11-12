@@ -155,8 +155,10 @@ function buildProbe(plane: Float32Array, width: number, height: number, straight
 
 /** Runs an 8-bit adjustment over a deep plane in place. Non-mixing ops: four
  *  probes (all channels stepped together); mixing ops: a base probe plus
- *  three stepped runs per input channel, contributions summed. */
-export function run8(plane: Float32Array, width: number, height: number, adj: Adjustment): void {
+ *  three stepped runs per input channel, contributions summed. `linear`
+ *  mirrors the document's canvas.linear (the mirror of engine-rs run8):
+ *  the kernels evaluate in their linear-samples mode. */
+export function run8(plane: Float32Array, width: number, height: number, adj: Adjustment, linear = false): void {
   const n = width * height;
   // probe domain is STRAIGHT color (how adjustments.ts treats ImageData) —
   // unpremultiply first, re-premultiply when writing back
@@ -174,7 +176,7 @@ export function run8(plane: Float32Array, width: number, height: number, adj: Ad
   }
   const runOp = (probe: Uint8ClampedArray): Uint8ClampedArray => {
     const copy = new Uint8ClampedArray(probe);
-    applyAdjustment(copy, adj, 1, width, height);
+    applyAdjustment(copy, adj, 1, width, height, linear);
     return copy;
   };
   const mixing = MIXING.has(adj.type);

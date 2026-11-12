@@ -63,3 +63,15 @@ closes it → `wontfix <reason>` by owner decision only.
   should too — worth a Track B decision (interpolate + keep discrete as
   an option, or document as-is) · evidence:
   T07-themes/runs/RECORDS.md runs 1-3 · open
+- #6 [engine-finding] 2026-11-12 · export-roundtrip gate (@second machine)
+  · @napi-rs/canvas's drawImage of a Surface reads the surface's bytes at
+  rasterization, NOT at draw-call time: a pooled scratch canvas drawn to
+  the accumulator, released, then re-acquired and re-folded by a later
+  layer makes the PENDING draw paint the LATER content (the clipFold
+  parity fixture's pair2 rendered pair6's ink — probing it required a
+  PowerShell-grade bisect because debug getImageData calls force the
+  latch and hide the bug). Rule for scratch users: never draw a pooled
+  canvas whose backing can be re-acquired and mutated while the draw is
+  pending — use a private canvas (compose.ts's fold copy does) or force
+  the latch before releasing · evidence: scripts/fold-parity.mjs
+  (7-shape clip matrix, 0-delta after the fix) · fixed 2026-11-12

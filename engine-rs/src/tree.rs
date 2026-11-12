@@ -19,12 +19,13 @@ pub struct TreeCtx<'a> {
     pub gray: bool,
 }
 
-/// Whether this PSD clip child renders folded into its base instead of as a
-/// layer of its own: a plain visible image child (no effects, no masks, no
-/// blend) whose base is a plain visible image — anything else keeps the
-/// alpha-multiply path (compose.ts's clip semantics).
-fn folds_into_base(layer: &Layer, ctx: &TreeCtx) -> bool {
-    if !layer.clip_fold || layer.kind != "image" || layer.visible == Some(false) {
+/// Whether this clip child's SHAPE folds into its base at render: a plain
+/// visible image child (no effects, no masks, no blend) whose base is a
+/// plain visible image — anything else keeps the alpha-multiply path
+/// (compose.ts's clip semantics). psd-import flags every PSD clip child
+/// `clipFold`, so the shape is also what a re-imported PSD folds.
+pub fn clips_fold_shape(layer: &Layer, ctx: &TreeCtx) -> bool {
+    if layer.kind != "image" || layer.visible == Some(false) {
         return false;
     }
     if layer.effects.is_some() || layer.mask.is_some() || layer.mask_source_id.is_some() {
@@ -35,6 +36,12 @@ fn folds_into_base(layer: &Layer, ctx: &TreeCtx) -> bool {
     }
     let Some(base) = layer.clip_to.as_deref().and_then(|id| ctx.by_id(id)) else { return false };
     base.kind == "image" && base.visible != Some(false) && base.clip_to.is_none()
+}
+
+/// Whether this PSD clip child renders folded into its base instead of as a
+/// layer of its own: the fold shape with the import flag set.
+fn folds_into_base(layer: &Layer, ctx: &TreeCtx) -> bool {
+    layer.clip_fold && clips_fold_shape(layer, ctx)
 }
 
 /// Folds every PSD clip child of `base` into its unit body, bottom-up —

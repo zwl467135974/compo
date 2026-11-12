@@ -314,7 +314,10 @@ carrying v2 fields are rejected).
   the base in premultiplied space with only the fold's straight color
   adopted at the base's own alpha, the child's ink replacing the base color
   inside it and the child's opacity consumed by the fold — instead of
-  painting as a layer of its own over the base's under-effects.
+  painting as a layer of its own over the base's under-effects. A
+  hand-written manifest may set the flag the same way (both engines fold
+  it identically; anything failing the plain-image shape keeps the
+  alpha-multiply path).
 - **Layer effects.** `effects` holds independent `stroke` (size 0..500, color,
   opacity, `inside`, optional `position: "inside" | "center" | "outside"` —
   PS stroke alignment; optional `union`, written by PSD import: the stroke's
