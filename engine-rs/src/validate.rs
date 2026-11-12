@@ -66,10 +66,10 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         issues.push("format must be \"compo-project\"".into());
     }
     match m.get("version").and_then(|v| v.as_u64()) {
-        Some(v @ 1..=10) => {
+        Some(v @ 1..=11) => {
             let _ = v;
         }
-        other => issues.push(format!("version must be 1..10 (found {other:?})")),
+        other => issues.push(format!("version must be 1..11 (found {other:?})")),
     }
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
@@ -143,7 +143,7 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     let file = f.as_str().unwrap().to_lowercase();
                     let ext = file.rsplit('.').next().map(|e| format!(".{e}")).unwrap_or_default();
                     if ext == ".exr" || ext == ".hdr" {
-                        if version != 5 {
+                        if version < 5 {
                             issues.push(format!("{label}: EXR/HDR layer images require version 5 ({file})"));
                         }
                     } else if !IMAGE_EXTS.contains(&ext.as_str()) {
@@ -163,7 +163,7 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     check_safe_file(root, pf, &format!("{label} ({id}) effects.patternOverlay.patternFile"), issues);
                 }
                 if let Some(anim) = layer.get("animation") {
-                    if version != 7 {
+                    if version < 7 {
                         issues.push(format!("{label} ({id}): layer.animation requires version 7"));
                     }
                     match anim.get("frames").and_then(|v| v.as_array()) {
@@ -285,7 +285,7 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
             if layer.get("adjustment").is_some() {
                 issues.push(format!("{label}: group layers must not carry adjustment ({id})"));
             }
-            if layer.get("mask").is_some() && version != 3 {
+            if layer.get("mask").is_some() && version < 3 {
                 issues.push(format!("{label}: group masks require version 3 ({id})"));
             }
         }

@@ -434,10 +434,17 @@ pub fn parse_effects(info: &DescObj) -> Effects {
         });
     }
     let grad = |d: &DescObj| {
+        // stop locations sit on the INTR scale (0..4096, ag-psd's
+        // parseGradient) — parse_percent's /100 landed at 40.96 for the
+        // 100% stop and tripped the pos 0..1 schema rule
+        let intr = d.obj("Grad")
+            .and_then(|g| g.get("Intr").map(|v| units_value(Some(v)))
+                .filter(|v| *v > 0.0))
+            .unwrap_or(4096.0);
         let mut stops: Vec<(f64, Option<PsColor>, f64)> = d.obj("Grad")
             .and_then(|g| g.list("Clrs")).map(|l| l.iter().filter_map(|s| match s {
                 Desc::Desc(s) => Some((
-                    s.get("Lctn").map(parse_percent).unwrap_or(0.0),
+                    units_value(s.get("Lctn")) / intr,
                     s.get("Clr ").and_then(parse_color),
                     s.get("Mdt ").map(parse_percent).unwrap_or(50.0),
                 )),

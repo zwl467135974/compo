@@ -615,3 +615,16 @@ deepcore run8 + deepcompose exposure 分支）。收口态的门：export
 round-trip **6/6**（clip-effects engines 0、roundtrip 58 ≤ 64）、
 7 形状折叠 parity 夹具 0 delta（scratch/fold-parity.mjs）、npm test
 358 绿、editor build ok、cargo check 清。
+
+语料抽检三连（2026-11-12 续）：①双引擎 loader 的旧特性版本检查全是
+等号（组蒙版 !==3、活动蒙版 !==4、EXR <5 误写 !==5、动画 !==7、Rust
+白名单 1..=10）——v9/10/11 文档带旧特性被整文档拒绝（zpsd1179 就死在
+这）；全改不等号 + 白名单 1..=11。②Rust 效果渐变把 GrFl 的 Lctn 用
+parse_percent（/100）读而刻度是 Intr（0..4096）——100% stop 导入成
+pos 40.96；grad 闭包改为按描述符 Intr 缩放（同 gradient_of），102 个
+stop 全部入界。③zpsd3685 差 18.13 → 渐变修复后降到 6.155，消融定位：
+PSD 矢量形状层（椭圆 1，实心橄榄填充 + 蒙版）双引擎都导错——TS 一律
+写 rect 填充（椭圆画成矩形）且蒙版资产未落盘，Rust 整层丢弃（空栅格
+无 shape）——引擎本身支持 ellipse/roundrect/path 形状，缺口在导入器
+的几何感知（ISSUES #9，Track B 候选）。zpsd1179 修复后 TS 可导入渲染，
+跨引擎残余 mean 9.4 待同法定位。

@@ -75,3 +75,33 @@ closes it → `wontfix <reason>` by owner decision only.
   pending — use a private canvas (compose.ts's fold copy does) or force
   the latch before releasing · evidence: scripts/fold-parity.mjs
   (7-shape clip matrix, 0-delta after the fix) · fixed 2026-11-12
+- #7 [engine-finding] 2026-11-12 · zpsd1179 spot check · the loaders' OLD
+  FEATURE checks were VERSION EQUALITIES: "group masks require version 3"
+  rejected every document claiming 9/10/11 (a v11 doc with group masks —
+  exactly what zpsd1179's import produces — failed loadProject outright;
+  the Rust whitelist capped at 1..=10 and shared the != 3/5/7 equalities).
+  Fixed to the `<` form on both engines (group masks <3, live masks <4,
+  EXR/HDR <5, animation <7, whitelist 1..=11); the old-semantics
+  rejections (v1/v2 docs) still reject · evidence:
+  scratch/v3685 + the zpsd1179 cross-engine run · fixed 2026-11-12
+- #8 [engine-finding] 2026-11-12 · zpsd1179 spot check · the Rust
+  effect-gradient parser read the GrFl descriptor's stop Lctn through
+  parse_percent (/100) while the scale is INTR (0..4096, ag-psd's
+  parseGradient) — every 100% stop imported as pos 40.96 and tripped the
+  TS loader's pos 0..1 rule (the zpsd1179 render failed on the Rust
+  import). Fixed: the grad closure scales by the descriptor's Intr
+  (default 4096), mirroring gradient_of; 102 stops import in range ·
+  evidence: the zpsd1179 re-import · fixed 2026-11-12
+- #9 [engine-finding] 2026-11-12 · zpsd3685 spot check · PSD vector shape
+  layers with non-rect geometry import WRONG on both engines: the TS
+  importer writes every SoCo shape as a RECT fill of the layer bounds
+  (psd.ts's shape map never reads the path geometry — an olive ellipse
+  painted as an olive rectangle) and drops the mask asset, the Rust
+  importer drops the fill entirely (empty raster, no shape — vscg content
+  fill not applied); the layer renders on neither engine as PS does (an
+  olive ellipse under the layer mask). The engine SUPPORTS ellipse/round
+  rect/path kinds — the importers need geometry-aware shape import (the
+  outline lives in the vector path data), then oracle arbitration for the
+  exact appearance · evidence: scratch/v3685 ablation (psd006 椭圆 1:
+  hidden → ts panel disappears; rs never paints it) · open
+  (Track B candidate: geometry-aware shape import)

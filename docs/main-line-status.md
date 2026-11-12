@@ -616,7 +616,7 @@ source render), and a deferred-raster hazard found en route (a pooled
 scratch drawn then mutated by later folds paints their ink — corpus
 ISSUES #6; the fold now uses a private canvas). Gates on the closed
 state: export round-trip 6/6 (clip-effects engines 0, roundtrip 58 ≤
-64), the 7-shape fold parity fixture 0-delta (scratch/fold-parity.mjs),
+64), the 7-shape fold parity fixture 0-delta (scripts/fold-parity.mjs),
 npm test 358 green, editor build ok. The canvas.linear TS mirror
 (deep-color.ts dDecode/dEncode selection + deepcore run8 + deepcompose
 exposure) rides the same commit.
@@ -799,3 +799,25 @@ ops.ts REJECTS out-of-range source samples (the pixel stays transparent)
 while the Rust `as usize` saturated negatives to 0 and sampled the left
 edge — aligned to the rejection. **D9 remaining: only the editor pin
 tool (the friction round).**
+
+Corpus spot-check trio (2026-11-12, continued): 1. both loaders' OLD
+FEATURE checks were version EQUALITIES — "group masks require version 3"
+rejected every document claiming 9/10/11 (zpsd1179's import produces
+exactly that and failed loadProject outright); the Rust whitelist capped
+at 1..=10 and shared the != 3/5/7 equalities. Fixed to the `<` form on
+both engines (group masks <3, live masks <4, EXR/HDR <5, animation <7,
+whitelist 1..=11); old-semantics rejections (v1/v2 docs) still reject.
+2. the Rust effect-gradient parser read the GrFl descriptor's stop Lctn
+through parse_percent (/100) while the scale is INTR (0..4096) — every
+100% stop imported as pos 40.96 and tripped the pos 0..1 schema rule on
+the TS side; the grad closure now scales by the descriptor's Intr
+(default 4096, mirroring gradient_of) — 102 stops import in range.
+3. the zpsd3685 divergence dropped 18.13 → 6.155 with the gradient fix;
+ablation located the rest: PSD vector shape layers import WRONG on both
+engines (the TS importer writes every SoCo shape as a RECT fill of the
+layer bounds — an olive ellipse painted as an olive rectangle — and
+drops the mask asset; the Rust importer drops the fill entirely — empty
+raster, no shape; the engine supports ellipse/roundrect/path kinds, the
+gap is geometry-aware import — corpus ISSUES #9, Track B candidate).
+zpsd1179 now imports and renders through TS; the cross-engine residual
+(mean 9.4) awaits the same localization pass.

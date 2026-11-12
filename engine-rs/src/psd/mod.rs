@@ -1261,7 +1261,12 @@ fn vector_fill_from_gradient(desc: &DescObj) -> VectorFill {
         .map(|l| l.iter().filter_map(|s| match s {
             Desc::Desc(s) => Some(GradientStop {
                 location: s.get("Lctn").map(|v| match v {
-                    Desc::UnitFloat(_, val) => *val,
+                    // percent-encoded locations (#Prc on 0..100) scale to
+                    // 0..1 — the raw value leaked as pos 40.96 and tripped
+                    // the schema's pos 0..1 rule
+                    Desc::UnitFloat(unit, val) => {
+                        if *unit == "percent" { *val / 100.0 } else { *val }
+                    }
                     Desc::Float(f) => *f,
                     // vscg carries integer locations on the Intr scale (0..4096)
                     Desc::Int(i) => f64::from(*i) / 4096.0,
