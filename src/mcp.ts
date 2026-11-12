@@ -15,6 +15,7 @@ import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, type Op } from './ops.js';
+import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
@@ -99,6 +100,43 @@ server.tool(
     const report = await applyOps(projectDir, ops as Op[]);
     return JSON.stringify(report, null, 2);
   }),
+);
+
+server.tool(
+  'compo_asset_search',
+  'Search the free web asset library (Genesis track, docs/genesis): Openverse + Wikimedia Commons, CC0/public-domain by default (ND/NC never — compositing is a derivative work). Returns direct file URLs with normalized license tags for compo_asset_import. Query craft matters: prefer "isolated white background" / "transparent png" phrasing for compositing-ready assets.',
+  {
+    query: z.string().min(1),
+    license: z.enum(['cc0', 'pdm', 'by', 'any']).default('cc0'),
+    source: z.enum(['openverse', 'wikimedia', 'all']).default('all'),
+    minW: z.number().int().min(1).optional(),
+    minH: z.number().int().min(1).optional(),
+    count: z.number().int().min(1).max(24).default(8),
+  },
+  async ({ query, license, source, minW, minH, count }) => {
+    const hits = await searchAssets({ query, license, source, minW, minH, count } as SearchOpts);
+    return text(JSON.stringify(hits, null, 1));
+  },
+);
+
+server.tool(
+  'compo_asset_import',
+  'Import a web asset (the direct file URL compo_asset_search returned) into a project as an image layer: downloads into the local cache library (~/.compo/assets, reuse is offline+free), normalizes to images/<id>.png, applies the atomic addLayer op, and records title/creator/license/source page in the project credits.json. Red lines: no watermark/paywall bypass, no redistribution of raw assets — the license travels with the asset. Follow with compo_cut_subject to matte the subject out.',
+  {
+    projectDir: z.string(),
+    url: z.string().url(),
+    title: z.string().optional(),
+    creator: z.string().optional(),
+    license: z.string().optional(),
+    sourcePage: z.string().optional(),
+    layerName: z.string().optional(),
+    opId: OP_ID,
+  },
+  async ({ projectDir, url, title, creator, license, sourcePage, layerName, opId }, extra) =>
+    withLedger('compo_asset_import', opId, extra?.signal, async () => {
+      const r = await importAsset({ projectDir, url, title, creator, license, sourcePage, layerName });
+      return JSON.stringify(r, null, 1);
+    }),
 );
 
 server.tool(
