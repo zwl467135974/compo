@@ -1,0 +1,68 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1600,
+    "height": 1067
+  },
+  "layers": [
+    {
+      "id": "asset-73357d1cda",
+      "kind": "image",
+      "name": "景·街道与出轨对",
+      "imageFile": "images/asset-73357d1cda.png",
+      "transform": {
+        "x": 0,
+        "y": -826,
+        "width": 1600,
+        "height": 2399
+      }
+    },
+    {
+      "id": "shadows",
+      "kind": "image",
+      "name": "接地阴影",
+      "imageFile": "images/shadows.png"
+    },
+    {
+      "id": "asset-a5a97ad332",
+      "kind": "image",
+      "name": "人·小美",
+      "imageFile": "images/asset-a5a97ad332.png",
+      "mask": {
+        "file": "images/asset-a5a97ad332.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "transform": {
+        "x": 170,
+        "y": 511,
+        "width": 360,
+        "height": 620
+      }
+    },
+    {
+      "id": "asset-40bee6b4ab",
+      "kind": "image",
+      "name": "人·闺蜜",
+      "imageFile": "images/asset-40bee6b4ab.png",
+      "mask": {
+        "file": "images/asset-40bee6b4ab.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "transform": {
+        "x": 500,
+        "y": 413,
+        "width": 399,
+        "height": 700
+      }
+    },
+    {
+      "id": "grain",
+      "kind": "image",
+      "name": "统一·颗粒",
+      "imageFile": "images/grain.png"
+    }
+  ]
+}
