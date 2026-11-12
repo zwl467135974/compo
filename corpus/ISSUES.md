@@ -105,3 +105,18 @@ closes it → `wontfix <reason>` by owner decision only.
   exact appearance · evidence: scratch/v3685 ablation (psd006 椭圆 1:
   hidden → ts panel disappears; rs never paints it) · open
   (Track B candidate: geometry-aware shape import)
+- #9 续 (decomposition) 2026-11-12 · zpsd3685 residual decomposed: with
+  psd006 ablated on BOTH sides (equalized no-panel state), the ts-vs-rs
+  divergence collapses 7.525 → 0.251 mean (px>8 1.05M → 54k) — ~95% of
+  the residual was DOWNSTREAM of the missing panel (text AA edges
+  blending against the wrong backdrop). The independent remainder
+  attributes to: the orbit-ellipse stroke shape (decorative ring — same
+  geometry-aware-import family as #9, max 255 where one engine draws it
+  and the other does not) and the text glyph AA edges (interiors
+  bit-identical; edge pixels only, max 32/255, avg ~20 across the title
+  and 06.18 bands — a canvas-vs-Skia text rasterization difference, the
+  same class as the recorded image-mask soft-edge bound). Suggested
+  disposition: the shape ring rides #9's fix; the text AA bound gets
+  recorded as a parity exception (edge pixels ≤32/255) unless a
+  rasterizer-flag experiment narrows it · evidence:
+  scratch/v3685/{residual-map,ablate}.png · open (rides #9 + a bound)
