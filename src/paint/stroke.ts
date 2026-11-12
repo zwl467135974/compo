@@ -231,6 +231,19 @@ export class Stroke {
     }
   }
 
+  /** One dab exactly at (x, y) — strokePath's `discrete` option (no
+   *  segment walk). Returns the deduplicated tile keys whose display
+   *  rendering is now stale. */
+  stampAt(x: number, y: number, pressure = 1): string[] {
+    const stale = new Set<string>();
+    const r = this.kernelSize / 2;
+    for (const [tx, ty] of tileCoordsFor(x - r, y - r, x + r, y + r)) {
+      if (tx >= 0 && ty >= 0 && tx <= this.maxTx && ty <= this.maxTy) stale.add(tileKey(tx, ty));
+    }
+    this.addStamp(x, y, pressure);
+    return [...stale];
+  }
+
   /** Extends the stroke to (x, y), stamping along the segment. Returns the
    *  deduplicated tile keys whose display rendering is now stale. */
   lineTo(x: number, y: number, pressure = 1): string[] {

@@ -676,7 +676,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           const file = String(layer.imageFile);
           const ext = file.toLowerCase().match(/\.[a-z]+$/)?.[0] ?? '';
           if (ext === '.exr' || ext === '.hdr' || ext === '.dpx') {
-            if (doc.version < 5) {
+            if ((doc.version as number) < 5) {
               issues.push(`${label}: EXR/HDR layer images require version 5 (${file})`);
             }
           } else if (!IMAGE_EXTS.has(ext)) {
@@ -707,7 +707,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         // mirror frames[0] (still-frame fallback for readers without support)
         if (layer.animation !== undefined) {
           const anim = layer.animation as { frames?: unknown; loopCount?: unknown };
-          if (doc.version < 7) {
+          if ((doc.version as number) < 7) {
             issues.push(`${label} (${layer.id}): layer.animation requires version 7`);
           }
           if (!Array.isArray(anim.frames) || anim.frames.length < 1 || anim.frames.length > LIMITS.animMaxFrames) {
@@ -793,7 +793,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         if (layer.imageFile !== undefined) issues.push(`${label}: group layers must not carry imageFile (${layer.id})`);
         if (layer.adjustment !== undefined) issues.push(`${label}: group layers must not carry adjustment (${layer.id})`);
         // folder masks are the v3 addition — a v2 reader must reject loudly
-        if (layer.mask !== undefined && doc.version < 3) {
+        if (layer.mask !== undefined && (doc.version as number) < 3) {
           issues.push(`${label}: group masks require version 3 (${layer.id})`);
         }
       }
@@ -816,7 +816,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       }
       // live masks are the v4 addition — a v3 reader must reject loudly
       if (layer.maskSourceId !== undefined) {
-        if (doc.version < 4) {
+        if ((doc.version as number) < 4) {
           issues.push(`${label}: live masks (maskSourceId) require version 4 (${layer.id})`);
         }
         if (layer.isGroup === true) {

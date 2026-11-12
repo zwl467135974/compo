@@ -213,6 +213,10 @@ export type Op =
       /** stroke a STORED document path instead of `points` (flattened per
        *  subpath, boolean ops' geometry as drawn) */
       pathId?: string;
+      /** stamp ONLY at the given points — the drag-brush semantics
+       *  (interpolated at the tool's spacing: brush/eraser 2.5% of size,
+       *  clone/color-replace 15%) stay the default */
+      discrete?: boolean;
       /** clone only: the sampling anchor in doc px (PS Alt+click) — the
        *  offset is source − points[0] and stays aligned along the path */
       source?: { x: number; y: number };
@@ -1590,7 +1594,11 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
               },
             } : {}),
           }, { diameter: localSize, hardness: Math.min(1, Math.max(0, op.hardness ?? 0.65)) });
-          for (const p of local) stroke.lineTo(p.x, p.y);
+          if (op.discrete === true) {
+            for (const p of local) stroke.stampAt(p.x, p.y);
+          } else {
+            for (const p of local) stroke.lineTo(p.x, p.y);
+          }
           stroke.commit();
           store.exportTo(id.data, nw);
         } else if (op.tool === 'clone') {
@@ -1639,12 +1647,16 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           };
           const spacing = Math.max(1, localSize * 0.15);
           stamp(local[0].x, local[0].y);
-          for (let i = 1; i < local.length; i++) {
-            const a = local[i - 1];
-            const b = local[i];
-            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / spacing));
-            for (let k = 1; k <= steps; k++) {
-              stamp(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          if (op.discrete === true) {
+            for (let i = 1; i < local.length; i++) stamp(local[i].x, local[i].y);
+          } else {
+            for (let i = 1; i < local.length; i++) {
+              const a = local[i - 1];
+              const b = local[i];
+              const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / spacing));
+              for (let k = 1; k <= steps; k++) {
+                stamp(a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+              }
             }
           }
         } else if (op.tool === 'color-replace') {
@@ -1674,12 +1686,16 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           };
           const crSpacing = Math.max(1, localSize * 0.15);
           replaceStamp(store, st, local[0].x, local[0].y);
-          for (let i = 1; i < local.length; i++) {
-            const a = local[i - 1];
-            const b = local[i];
-            const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
-            for (let k = 1; k <= steps; k++) {
-              replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          if (op.discrete === true) {
+            for (let i = 1; i < local.length; i++) replaceStamp(store, st, local[i].x, local[i].y);
+          } else {
+            for (let i = 1; i < local.length; i++) {
+              const a = local[i - 1];
+              const b = local[i];
+              const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / crSpacing));
+              for (let k = 1; k <= steps; k++) {
+                replaceStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+              }
             }
           }
           store.exportTo(id.data, nw);

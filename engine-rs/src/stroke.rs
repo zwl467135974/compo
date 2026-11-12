@@ -142,6 +142,13 @@ impl<'a> Stroke<'a> {
         }
     }
 
+    /// One dab exactly at (x, y) — strokePath's `discrete` option (no
+    /// segment walk; the mirror of stroke.ts's stampAt).
+    pub fn stamp_at(&mut self, x: f64, y: f64) {
+        let (kern, eff) = self.tip_for();
+        self.add_stamp(x, y, &kern, eff);
+    }
+
     pub fn line_to(&mut self, x: f64, y: f64) {
         match self.last {
             None => {
@@ -220,7 +227,7 @@ impl<'a> Stroke<'a> {
 /// Aligned clone stamp — samples the PRE-stroke copy at the anchored offset.
 pub fn clone_stroke(buf: &mut Buf, orig: &Buf, w: usize, h: usize, poly: &[(f64, f64)],
                     src_anchor: (f64, f64), tip: &Tip, opacity: f64, hardness: f64,
-                    sel: Option<&[u8]>) {
+                    sel: Option<&[u8]>, discrete: bool) {
     let r = tip.diameter / 2.0;
     let core = hardness.clamp(0.0, 1.0) * r;
     let opacity = opacity.clamp(0.0, 1.0);
@@ -255,7 +262,13 @@ pub fn clone_stroke(buf: &mut Buf, orig: &Buf, w: usize, h: usize, poly: &[(f64,
             }
         }
     };
-    walk_poly(poly, tip.diameter * 0.15, |x, y| stamp(buf, x, y));
+    if discrete {
+        for p in poly {
+            stamp(buf, p.0, p.1);
+        }
+    } else {
+        walk_poly(poly, tip.diameter * 0.15, |x, y| stamp(buf, x, y));
+    }
 }
 
 /// stamp-walk helper: first point, then evenly spaced steps per segment

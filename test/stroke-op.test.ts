@@ -406,6 +406,31 @@ await test('malformed points (array pairs, not {x,y}) are refused loudly, not Na
   assert(p.points[0].r === 255, 'refusal changed nothing');
 });
 
+// the drag-brush semantics (Track B decision 2026-11-12): segments
+// interpolate at the tool's spacing, `discrete` opts out
+await test('strokePath interpolates along segments (drag-brush semantics)', async () => {
+  const proj = makeProject('interp', 'white');
+  await addLayer(proj, 'interp');
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', tool: 'brush', size: 10, color: [0, 0, 0],
+    points: [{ x: 8, y: 32 }, { x: 56, y: 32 }],
+  }]);
+  const mid = await probeProject(proj, { points: [{ x: 32, y: 32 }] });
+  assert(mid.points[0].r < 128, `the mid-segment pixel is stamped (${mid.points[0].r})`);
+});
+
+await test('strokePath discrete stamps only at the points', async () => {
+  const proj = makeProject('discrete', 'white');
+  await addLayer(proj, 'discrete');
+  await applyOps(proj, [{
+    op: 'strokePath', id: 'l', tool: 'brush', size: 10, color: [0, 0, 0], discrete: true,
+    points: [{ x: 8, y: 32 }, { x: 56, y: 32 }],
+  }]);
+  const rep = await probeProject(proj, { points: [{ x: 32, y: 32 }, { x: 8, y: 32 }] });
+  assert(rep.points[0].r > 200, `the mid-segment stays untouched (${rep.points[0].r})`);
+  assert(rep.points[1].r < 128, `the point itself is stamped (${rep.points[1].r})`);
+});
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

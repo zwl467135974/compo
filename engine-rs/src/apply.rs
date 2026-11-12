@@ -432,6 +432,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 })
             };
             let local: Vec<(f64, f64)> = if mask_doc_space { points.clone() } else { points.iter().map(|p| to_local(*p)).collect() };
+            let discrete = op.get("discrete").and_then(|v| v.as_bool()).unwrap_or(false);
             let local_size = size / sx;
             let hardness = op.get("hardness").and_then(|v| v.as_f64()).unwrap_or(0.65).clamp(0.0, 1.0);
             let opacity = op.get("opacity").and_then(|v| v.as_f64()).unwrap_or(1.0);
@@ -455,7 +456,11 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     }
                     let mut st = crate::stroke::Stroke::with_dynamics(&mut img.px, nw, nh, tip, opacity,
                         tool == "eraser", color, sel_ref, dynamics);
-                    for p in &local { st.line_to(p.0, p.1); }
+                    if discrete {
+                        for p in &local { st.stamp_at(p.0, p.1); }
+                    } else {
+                        for p in &local { st.line_to(p.0, p.1); }
+                    }
                     st.render();
                 }
                 "clone" => {
@@ -466,7 +471,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     let orig = img.px.clone();
                     let ls = to_local(src_anchor);
                     crate::stroke::clone_stroke(&mut img.px, &orig, nw, nh, &local, (ls.0, ls.1),
-                        &tip, opacity, hardness, sel_ref);
+                        &tip, opacity, hardness, sel_ref, discrete);
                 }
                 "color-replace" => {
                     let pre = img.px.clone();
@@ -484,11 +489,19 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                          a.get(2).and_then(|v| v.as_u64()).unwrap_or(255) as u8]).unwrap_or([255, 255, 255]);
                     let mut once: Option<[f64; 3]> = None;
                     let spacing = (local_size * 0.15).max(1.0);
-                    crate::stroke::walk_poly(&local, spacing, |x, y| {
-                        crate::stroke::replace_stamp(&mut img.px, &pre, nw, nh, x, y, &tip,
-                            opacity, hardness, &mode, &sampling, &limits, tolerance, col, bgs,
-                            &mut once, sel_ref);
-                    });
+                    if discrete {
+                        for p in &local {
+                            crate::stroke::replace_stamp(&mut img.px, &pre, nw, nh, p.0, p.1, &tip,
+                                opacity, hardness, &mode, &sampling, &limits, tolerance, col, bgs,
+                                &mut once, sel_ref);
+                        }
+                    } else {
+                        crate::stroke::walk_poly(&local, spacing, |x, y| {
+                            crate::stroke::replace_stamp(&mut img.px, &pre, nw, nh, x, y, &tip,
+                                opacity, hardness, &mode, &sampling, &limits, tolerance, col, bgs,
+                                &mut once, sel_ref);
+                        });
+                    }
                 }
                 "stamp" => {
                     let has_image = op.get("image").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
