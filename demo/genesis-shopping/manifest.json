@@ -1,0 +1,516 @@
+{
+  "format": "compo-project",
+  "version": 12,
+  "canvas": {
+    "width": 1200,
+    "height": 1360
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "kind": "image",
+      "name": "底·纸",
+      "imageFile": "images/paper.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "name": "题·逛街奇遇",
+      "text": {
+        "content": "《逛街奇遇》",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 46,
+        "color": [
+          29,
+          40,
+          51
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/title.png",
+      "transform": {
+        "y": 34
+      }
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "name": "副题",
+      "text": {
+        "content": "无中生有 · 真网 CC0 素材 · 零生成模型 · 四格",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 19,
+        "color": [
+          110,
+          100,
+          84
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/subtitle.png",
+      "transform": {
+        "y": 96
+      }
+    },
+    {
+      "id": "border0",
+      "kind": "image",
+      "name": "边框·第1格",
+      "transform": {
+        "x": 52,
+        "y": 142
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 536,
+        "y1": 476,
+        "color": [
+          232,
+          99,
+          60
+        ]
+      },
+      "imageFile": "images/border0.png"
+    },
+    {
+      "id": "asset-cbe9d17478",
+      "kind": "image",
+      "name": "素材·第1格",
+      "imageFile": "images/asset-cbe9d17478.png",
+      "transform": {
+        "x": 60,
+        "y": 150
+      }
+    },
+    {
+      "id": "cap0",
+      "kind": "image",
+      "name": "旁白·第1格",
+      "text": {
+        "content": "① 周六午后，小美挎着购物袋，心情好到发光。",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 25,
+        "color": [
+          40,
+          52,
+          64
+        ],
+        "align": "left",
+        "boxW": 524
+      },
+      "imageFile": "images/cap0.png",
+      "transform": {
+        "x": 58,
+        "y": 624
+      }
+    },
+    {
+      "id": "border1",
+      "kind": "image",
+      "name": "边框·第2格",
+      "transform": {
+        "x": 612,
+        "y": 142
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 536,
+        "y1": 476,
+        "color": [
+          232,
+          99,
+          60
+        ]
+      },
+      "imageFile": "images/border1.png",
+      "keyframes": [
+        {
+          "t": 0.3323333333333333,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.3333333333333333,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "asset-afd0ed4d8f",
+      "kind": "image",
+      "name": "素材·第2格",
+      "imageFile": "images/asset-afd0ed4d8f.png",
+      "transform": {
+        "x": 620,
+        "y": 150
+      },
+      "keyframes": [
+        {
+          "t": 0.3323333333333333,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.3333333333333333,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "cap1",
+      "kind": "image",
+      "name": "旁白·第2格",
+      "text": {
+        "content": "② 转角处，一个熟悉的背影挽着别人。",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 25,
+        "color": [
+          40,
+          52,
+          64
+        ],
+        "align": "left",
+        "boxW": 524
+      },
+      "imageFile": "images/cap1.png",
+      "transform": {
+        "x": 618,
+        "y": 624
+      },
+      "keyframes": [
+        {
+          "t": 0.3323333333333333,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.3333333333333333,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "border2",
+      "kind": "image",
+      "name": "边框·第3格",
+      "transform": {
+        "x": 52,
+        "y": 692
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 536,
+        "y1": 476,
+        "color": [
+          49,
+          70,
+          92
+        ]
+      },
+      "imageFile": "images/border2.png",
+      "keyframes": [
+        {
+          "t": 0.6656666666666666,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.6666666666666666,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "asset-09b7708578",
+      "kind": "image",
+      "name": "素材·第3格",
+      "imageFile": "images/asset-09b7708578.png",
+      "transform": {
+        "x": 60,
+        "y": 700
+      },
+      "keyframes": [
+        {
+          "t": 0.6656666666666666,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.6666666666666666,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "cap2",
+      "kind": "image",
+      "name": "旁白·第3格",
+      "text": {
+        "content": "③ 放眼看去——十指相扣。",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 25,
+        "color": [
+          40,
+          52,
+          64
+        ],
+        "align": "left",
+        "boxW": 524
+      },
+      "imageFile": "images/cap2.png",
+      "transform": {
+        "x": 58,
+        "y": 1174
+      },
+      "keyframes": [
+        {
+          "t": 0.6656666666666666,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 0.6666666666666666,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "border3",
+      "kind": "image",
+      "name": "边框·第4格",
+      "transform": {
+        "x": 612,
+        "y": 692
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 536,
+        "y1": 476,
+        "color": [
+          49,
+          70,
+          92
+        ]
+      },
+      "imageFile": "images/border3.png",
+      "keyframes": [
+        {
+          "t": 0.999,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 1,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "asset-cbe9d17478-2",
+      "kind": "image",
+      "name": "素材·第4格",
+      "imageFile": "images/asset-cbe9d17478-2.png",
+      "transform": {
+        "x": 620,
+        "y": 700
+      },
+      "keyframes": [
+        {
+          "t": 0.999,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 1,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "cap3",
+      "kind": "image",
+      "name": "旁白·第4格",
+      "text": {
+        "content": "④ 购物袋掉了一地，小美愣在原地。",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 25,
+        "color": [
+          40,
+          52,
+          64
+        ],
+        "align": "left",
+        "boxW": 524
+      },
+      "imageFile": "images/cap3.png",
+      "transform": {
+        "x": 618,
+        "y": 1174
+      },
+      "keyframes": [
+        {
+          "t": 0.999,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 1,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "impact",
+      "kind": "image",
+      "name": "冲击·!!",
+      "text": {
+        "content": "!!",
+        "font": "sans-serif",
+        "size": 150,
+        "color": [
+          244,
+          237,
+          225
+        ],
+        "align": "center"
+      },
+      "transform": {
+        "x": 830,
+        "y": 760
+      },
+      "imageFile": "images/impact.png"
+    },
+    {
+      "id": "footer",
+      "kind": "image",
+      "name": "脚注",
+      "text": {
+        "content": "素材许可证见 credits.json · compo genesis TASK 01 · 2026-11",
+        "font": "sans-serif",
+        "size": 18,
+        "color": [
+          120,
+          110,
+          90
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/footer.png",
+      "transform": {
+        "y": 1318
+      }
+    },
+    {
+      "id": "bub0",
+      "kind": "image",
+      "name": "气泡·第1格",
+      "transform": {
+        "x": 90,
+        "y": 175,
+        "width": 240,
+        "height": 66
+      },
+      "imageFile": "images/bub0.png"
+    },
+    {
+      "id": "bubtxt0",
+      "kind": "image",
+      "name": "气泡字·第1格",
+      "text": {
+        "content": "今天心情超好～",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 24,
+        "color": [
+          29,
+          40,
+          51
+        ],
+        "align": "center",
+        "boxW": 240
+      },
+      "imageFile": "images/bubtxt0.png",
+      "transform": {
+        "x": 90,
+        "y": 192
+      }
+    },
+    {
+      "id": "bub3",
+      "kind": "image",
+      "name": "气泡·第4格",
+      "transform": {
+        "x": 700,
+        "y": 730,
+        "width": 130,
+        "height": 84
+      },
+      "imageFile": "images/bub3.png",
+      "keyframes": [
+        {
+          "t": 0.999,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 1,
+          "opacity": 1
+        }
+      ]
+    },
+    {
+      "id": "bubtxt3",
+      "kind": "image",
+      "name": "气泡字·第4格",
+      "text": {
+        "content": "？！",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 56,
+        "color": [
+          29,
+          40,
+          51
+        ],
+        "align": "center",
+        "boxW": 130
+      },
+      "imageFile": "images/bubtxt3.png",
+      "transform": {
+        "x": 700,
+        "y": 740
+      },
+      "keyframes": [
+        {
+          "t": 0.999,
+          "opacity": 0,
+          "easing": "hold"
+        },
+        {
+          "t": 1,
+          "opacity": 1
+        }
+      ]
+    }
+  ],
+  "swatches": [
+    {
+      "name": "mood",
+      "colors": [
+        "#e8633c",
+        "#31465c"
+      ]
+    }
+  ],
+  "timeline": {
+    "fps": 1,
+    "frameCount": 4,
+    "loopCount": 0
+  }
+}
