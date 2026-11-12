@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 10 as const; // v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels)
+export const FORMAT_VERSION = 10 as const; // v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */

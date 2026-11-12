@@ -323,6 +323,7 @@ mod gif;
 mod jpeg;
 mod stroke;
 mod ops2;
+mod procedural;
 mod patchfill;
 mod heal;
 mod liquify;

@@ -101,6 +101,16 @@ const BATCH = [
   { op: 'strokePath', id: 'top', tool: 'warp', points: [{ x: 180, y: 100 }, { x: 240, y: 140 }], size: 55, strength: 0.75 },
   { op: 'paintGradient', id: 'top', type: 'linear', from: { x: 0, y: 0 }, to: { x: 400, y: 300 }, colors: [[20, 30, 40], [200, 210, 220]] },
   { op: 'paintGradient', id: 'top', type: 'radial', from: { x: 200, y: 150 }, to: { x: 320, y: 150 }, colors: [[255, 0, 0], [0, 0, 255]] },
+  // the procedural asset family (Genesis gap 3) — every kind, a region fill,
+  // alpha ramps and a non-zero seed: the transcendental-free buffer math must
+  // land bit-identical on both engines
+  { op: 'paintProcedural', id: 'bg', kind: 'grain', seed: 7 },
+  { op: 'paintProcedural', id: 'bg', kind: 'clouds', seed: -3, scale: 48, octaves: 5, colorA: [12, 24, 48], colorB: [240, 220, 180] },
+  { op: 'paintProcedural', id: 'top', kind: 'checker', scale: 16, colorA: [200, 40, 40, 0.8], colorB: [30, 30, 200, 0.4] },
+  { op: 'paintProcedural', id: 'top', kind: 'stripes', direction: 'y', scale: 9, colorA: [255, 255, 0], colorB: [0, 0, 0, 0] },
+  { op: 'paintProcedural', id: 'top', kind: 'dots', scale: 24, colorA: [250, 120, 20], colorB: [255, 255, 255, 0] },
+  { op: 'paintProcedural', id: 'bg', kind: 'glow', cx: 90, cy: 70, scale: 120, colorA: [255, 240, 200, 1], colorB: [40, 10, 10, 0] },
+  { op: 'paintProcedural', id: 'bg', kind: 'clouds', seed: 11, scale: 64, rect: { x: 40, y: 30, w: 180, h: 120 }, colorA: [0, 0, 0, 0], colorB: [255, 255, 255, 0.9] },
   { op: 'setMaskSource', id: 'bg', sourceLayerId: null },
   { op: 'addPath', path: { id: 'p1', name: 'shape', subpaths: [{ op: 'combine', points: [
       { x: 100, y: 60 }, { x: 300, y: 60, h2: { x: 240, y: 20 } }, { x: 300, y: 200 }, { x: 100, y: 200, h2: { x: 60, y: 220 } }] }] } },

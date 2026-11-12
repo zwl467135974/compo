@@ -625,6 +625,18 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let lclone = layers_mut(m)[li].clone();
             crate::ops2::op_paint_gradient(m, root, op, &lclone, &limage);
         }
+        "paintProcedural" => {
+            let (lkind, limage) = {
+                let layers = layers_mut(m);
+                let li = find_idx(layers, op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string())
+            };
+            if lkind != "image" || limage.is_empty() { fail("paintProcedural: needs an image layer"); }
+            let li = find_idx(layers_mut(m), op.get("id").and_then(|v| v.as_str()).unwrap_or(""));
+            let lclone = layers_mut(m)[li].clone();
+            crate::procedural::op_paint_procedural(m, root, op, &lclone, &limage);
+        }
         "frequencySeparate" => {
             let (lkind, lname, limage) = {
                 let layers = layers_mut(m);

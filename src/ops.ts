@@ -357,6 +357,23 @@ export type Op =
       file?: string;
       rect?: { x: number; y: number; w: number; h: number } }
   | { op: 'replaceImage'; id: string; source?: string; fill?: FillSpec } // swap pixels in place — id, transform, mask survive
+  | { op: 'paintProcedural'; id: string;
+      /** procedural asset paint headless (Genesis track, docs/genesis):
+       *  grain / clouds / checker / stripes / dots / glow over the layer
+       *  (or rect), transcendental-free math mirrored bit-exact in Rust */
+      kind: 'grain' | 'clouds' | 'checker' | 'stripes' | 'dots' | 'glow';
+      seed?: number;
+      /** cell size px 2..4096 (clouds/patterns); glow: falloff radius */
+      scale?: number;
+      /** clouds octaves 1..8 */
+      octaves?: number;
+      colorA?: [number, number, number, number?];
+      colorB?: [number, number, number, number?];
+      direction?: 'x' | 'y';
+      cx?: number;
+      cy?: number;
+      /** layer-local sub-rect to fill (default the whole layer) */
+      rect?: { x: number; y: number; w: number; h: number } }
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null }; // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
 
 export interface ApplyReport {
@@ -1919,6 +1936,46 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
+      break;
+    }
+    case 'paintProcedural': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintProcedural: needs an image layer');
+      if (layer.locked) throw new Error('paintProcedural: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('paintProcedural: rotated layers are not paint-targetable');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('paintProcedural: anisotropic transform — not paint-targetable');
+      const { proceduralRgba, validateSpec } = await import('./procedural.js');
+      const spec = validateSpec(op);
+      const rx = op.rect ? Math.max(0, Math.floor(op.rect.x / sx)) : 0;
+      const ry = op.rect ? Math.max(0, Math.floor(op.rect.y / sy)) : 0;
+      const rw = op.rect ? Math.min(nw - rx, Math.ceil(op.rect.w / sx)) : nw;
+      const rh = op.rect ? Math.min(nh - ry, Math.ceil(op.rect.h / sy)) : nh;
+      if (rw <= 0 || rh <= 0) throw new Error('paintProcedural: rect is empty after mapping into the layer');
+      const { rgba } = proceduralRgba(rw, rh, spec);
+      for (let y = 0; y < rh; y++) {
+        for (let x = 0; x < rw; x++) {
+          const si = (y * rw + x) * 4;
+          const di = ((y + ry) * nw + (x + rx)) * 4;
+          d[di] = rgba[si];
+          d[di + 1] = rgba[si + 1];
+          d[di + 2] = rgba[si + 2];
+          d[di + 3] = rgba[si + 3];
+        }
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`paintProcedural ${op.id}: ${op.kind} applied`);
       break;
     }
     case 'applyLensProfile': {
