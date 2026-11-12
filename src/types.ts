@@ -483,6 +483,15 @@ export interface Layer {
   keyframes?: Keyframe[];
 }
 
+/** v12 (Genesis): a named palette entry — the project's color system as
+ *  data. `paletteApply` stamps colors onto shape fills / strokes / text. */
+export interface Swatch {
+  /** 1..80 chars, unique within the doc */
+  name: string;
+  /** hex colors: #rgb or #rrggbb */
+  colors: string[];
+}
+
 /** Editable shape metadata (additive, any version — text-spec precedent). */
 export interface LayerShape {
   kind: 'rect' | 'roundrect' | 'ellipse' | 'line' | 'path';
@@ -627,6 +636,9 @@ export interface Manifest {
    *  frameCount frames of the keyframed layer tree; writers bump to 12 on
    *  first use. */
   timeline?: DocTimeline;
+  /** v12 (Genesis): named palettes — the color system as data; writers
+   *  bump to 12 on first use. */
+  swatches?: Swatch[];
   /** Spot channels carried out of a PSD/TIFF import (additive, not gated on
    *  version): the ink channel's name and its grayscale plane as a
    *  project-relative 8-bit PNG (opaque, gray in RGB). v1 preserves the

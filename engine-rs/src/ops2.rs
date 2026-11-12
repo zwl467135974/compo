@@ -974,3 +974,61 @@ pub fn apply_lens_profile_rgba(data: &mut [u8], w: usize, h: usize, profile: &se
         }
     }
 }
+
+// ---- Genesis gap 4: layout + swatches helpers ----------------------------
+
+/// PNG IHDR natural size — the TS side reads the same header (png16.ts
+/// pngInfo), so align/distribute bounds agree exactly.
+pub(crate) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 33 || bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4e || bytes[3] != 0x47 {
+        return None;
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let be32 = |o: usize| -> u32 {
+        ((bytes[o] as u32) << 24) | ((bytes[o + 1] as u32) << 16) | ((bytes[o + 2] as u32) << 8) | (bytes[o + 3] as u32)
+    };
+    Some((be32(16), be32(20)))
+}
+
+pub(crate) struct FrameBounds {
+    pub x0: f64,
+    pub y0: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+/// The transform-frame bounds of an image layer (natural size from the PNG
+/// header when the transform doesn't override) — the TS align/distribute
+/// boundsOf, verbatim.
+pub(crate) fn layer_bounds(root: &Path, layer: &serde_json::Value) -> FrameBounds {
+    if layer.get("kind").and_then(|v| v.as_str()) != Some("image") {
+        fail("align/distribute: the layer must be an image layer with pixels");
+    }
+    let image_file = layer.get("imageFile").and_then(|v| v.as_str()).unwrap_or("");
+    if image_file.is_empty() {
+        fail("align/distribute: the layer must be an image layer with pixels");
+    }
+    let bytes = fs::read(root.join(image_file)).unwrap_or_else(|e| fail(&format!("{image_file}: {e}")));
+    let (nw, nh) = png_size(&bytes).unwrap_or_else(|| fail(&format!("{image_file}: unreadable PNG")));
+    let t = layer.get("transform");
+    let gt = |k: &str| t.and_then(|tt| tt.get(k)).and_then(|v| v.as_f64());
+    FrameBounds {
+        x0: gt("x").unwrap_or(0.0),
+        y0: gt("y").unwrap_or(0.0),
+        w: gt("width").unwrap_or(nw as f64),
+        h: gt("height").unwrap_or(nh as f64),
+    }
+}
+
+pub(crate) fn hex_to_rgb(hex: &str) -> [u8; 3] {
+    let h = hex.trim_start_matches('#');
+    let full: String = if h.len() == 3 {
+        h.chars().flat_map(|c| [c, c]).collect()
+    } else {
+        h.to_string()
+    };
+    let byte = |s: &str| u8::from_str_radix(s, 16).unwrap_or(0);
+    [byte(&full[0..2]), byte(&full[2..4]), byte(&full[4..6])]
+}

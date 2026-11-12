@@ -2,8 +2,19 @@
 
 [English](genesis.md) | [中文](genesis.zh-CN.md)
 
-**状态：研究沉淀（2026-11-12），线已定义、尚未启动。** 本文档是这条线的
-charter + 研究底稿：主张、依据、已定决策、缺口清单、试点方案。
+**状态：研究沉淀（2026-11-12）；四缺口已全部落地（2026-11-12，见下），
+待启动两个试点验证。** 本文档是这条线的 charter + 研究底稿：主张、依据、
+已定决策、缺口清单、试点方案。
+
+> **落地快照（2026-11-12）**：缺口 1 → `compo_asset_search` /
+> `compo_asset_import` MCP 工具（Openverse 真网验证）+ 本地缓存库 +
+> credits.json；缺口 3 → `paintProcedural`（六种程序化背景，双引擎字节
+> 一致）；缺口 2 → format v12 文档时间线（`setTimeline`/`setKeyframes`/
+> `along` 路径骑行/缓动/GIF+APNG 导出/`render --frame`，双引擎 5 帧
+> 0 delta，见 scripts/timeline-parity.mjs）；缺口 4 → `alignLayers`/
+> `distributeLayers`/`setSwatches`/`paletteApply`（双引擎 parity PASS）。
+> 记录在案的后续增量：原生 APNG 编码器（TS 为准）、Rust MCP 面镜像
+> asset 工具、时间线的手册页、字体/模板资产（授权=打包决策）。
 
 ## 主张
 

@@ -866,6 +866,176 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
             }
         }
+        "setSwatches" => {
+            // v12 (Genesis): the color system as data — full-block replace
+            if op.get("swatches").map(|v| v.is_null()).unwrap_or(false) {
+                m.as_object_mut().unwrap().remove("swatches");
+            } else {
+                let sw = op.get("swatches").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setSwatches: swatches must be an array"));
+                if sw.len() > 256 { fail("setSwatches: swatches must be an array of at most 256 entries"); }
+                let mut names = std::collections::HashSet::new();
+                for (si, s) in sw.iter().enumerate() {
+                    let name = s.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if name.is_empty() || name.chars().count() > 80 {
+                        fail(&format!("setSwatches: swatches[{si}].name must be 1..80 chars"));
+                    }
+                    if !names.insert(name.to_string()) {
+                        fail(&format!("setSwatches: duplicate swatch name \"{name}\""));
+                    }
+                    let colors = s.get("colors").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail(&format!("setSwatches: swatches[{si}].colors must hold 1..64 entries")));
+                    if colors.is_empty() || colors.len() > 64 {
+                        fail(&format!("setSwatches: swatches[{si}].colors must hold 1..64 entries"));
+                    }
+                    for (ci, c) in colors.iter().enumerate() {
+                        let hex = c.as_str().unwrap_or("");
+                        let h = hex.trim_start_matches('#');
+                        if !hex.starts_with('#') || !(h.len() == 3 || h.len() == 6) || !h.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                            fail(&format!("setSwatches: swatches[{si}].colors[{ci}] must be #rgb or #rrggbb"));
+                        }
+                    }
+                }
+                m.as_object_mut().unwrap().insert("swatches".into(), serde_json::Value::Array(sw));
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
+            }
+        }
+        "paletteApply" => {
+            let swatch_name = op.get("swatch").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let index = op.get("index").and_then(|v| v.as_i64()).unwrap_or(-1);
+            let target = op.get("target").and_then(|v| v.as_str()).unwrap_or("fill").to_string();
+            let swatches = m.get("swatches").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let swatch = swatches.iter().find(|s| s.get("name").and_then(|v| v.as_str()) == Some(swatch_name.as_str()))
+                .cloned().unwrap_or_else(|| fail(&format!("paletteApply: no swatch named \"{swatch_name}\" (setSwatches first)")));
+            let colors = swatch.get("colors").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            if index < 0 || index as usize >= colors.len() {
+                fail(&format!("paletteApply: index must be an integer in [0, {}]", colors.len().saturating_sub(1)));
+            }
+            let hex = colors[index as usize].as_str().unwrap_or("").to_string();
+            let rgb = crate::ops2::hex_to_rgb(&hex);
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let lobj = layers[li].as_object_mut().unwrap();
+            let color_val = serde_json::Value::Array(rgb.iter().map(|c| serde_json::Value::from(*c as i64)).collect());
+            match target.as_str() {
+                "text" => {
+                    let has = lobj.get("text").map(|t| !t.is_null()).unwrap_or(false);
+                    if !has { fail(&format!("paletteApply: \"{id}\" has no text spec")); }
+                    lobj.get_mut("text").unwrap().as_object_mut().unwrap().insert("color".into(), color_val);
+                }
+                "stroke" => {
+                    let has = lobj.get("shape").and_then(|s| s.get("stroke")).map(|s| !s.is_null()).unwrap_or(false);
+                    if !has { fail(&format!("paletteApply: \"{id}\" has no shape stroke")); }
+                    lobj.get_mut("shape").unwrap().get_mut("stroke").unwrap().as_object_mut().unwrap().insert("color".into(), color_val);
+                }
+                _ => {
+                    let has = lobj.get("shape").map(|s| !s.is_null()).unwrap_or(false);
+                    if !has { fail(&format!("paletteApply: \"{id}\" has no shape spec")); }
+                    lobj.get_mut("shape").unwrap().as_object_mut().unwrap().insert("color".into(), color_val);
+                }
+            }
+            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
+        }
+        "alignLayers" | "distributeLayers" => {
+            let is_align = op.get("op").and_then(|v| v.as_str()) == Some("alignLayers");
+            let ids: Vec<String> = op.get("ids").and_then(|v| v.as_array()).cloned().unwrap_or_default()
+                .iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
+            if is_align {
+                if ids.is_empty() { fail("alignLayers: ids must be a non-empty array"); }
+                let edge = op.get("edge").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if !["left", "hcenter", "right", "top", "vcenter", "bottom"].contains(&edge.as_str()) {
+                    fail("alignLayers: edge must be left|hcenter|right|top|vcenter|bottom");
+                }
+                let to_canvas = op.get("to").and_then(|v| v.as_str()) == Some("canvas");
+                let horizontal = matches!(edge.as_str(), "left" | "hcenter" | "right");
+                // bounds reads first (immutable), then the mutation pass
+                let layers_snapshot = layers_mut(m).clone();
+                let mut targets: Vec<(usize, crate::ops2::FrameBounds)> = Vec::new();
+                for id in &ids {
+                    let li = find_idx(&layers_snapshot, id);
+                    targets.push((li, crate::ops2::layer_bounds(root, &layers_snapshot[li])));
+                }
+                let (cw, chh) = (m.pointer("/canvas/width").and_then(|v| v.as_u64()).unwrap_or(0) as f64,
+                    m.pointer("/canvas/height").and_then(|v| v.as_u64()).unwrap_or(0) as f64);
+                if !to_canvas && op.get("to").and_then(|v| v.as_str()) != Some("group") {
+                    fail("alignLayers: to must be \"canvas\" or \"group\"");
+                }
+                let rnd = |v: f64| -> f64 { (v + 0.5).floor() }; // JS Math.round — bounds are ≥ 0 in this domain
+                let layers = layers_mut(m);
+                for (li, b) in &targets {
+                    let lobj = layers[*li].as_object_mut().unwrap();
+                    let tr = lobj.entry("transform").or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+                    let tobj = tr.as_object_mut().unwrap();
+                    if horizontal {
+                        let nx = if to_canvas {
+                            match edge.as_str() {
+                                "left" => 0.0,
+                                "right" => cw - b.w,
+                                _ => rnd((cw - b.w) / 2.0),
+                            }
+                        } else {
+                            let min_x = targets.iter().map(|(_, t)| t.x0).fold(f64::INFINITY, f64::min);
+                            let max_x = targets.iter().map(|(_, t)| t.x0 + t.w).fold(f64::NEG_INFINITY, f64::max);
+                            match edge.as_str() {
+                                "left" => min_x,
+                                "right" => max_x - b.w,
+                                _ => rnd(min_x + (max_x - min_x - b.w) / 2.0),
+                            }
+                        };
+                        tobj.insert("x".into(), serde_json::Value::Number(serde_json::Number::from_f64(rnd(nx)).unwrap_or_else(|| fail("x"))));
+                    } else {
+                        let ny = if to_canvas {
+                            match edge.as_str() {
+                                "top" => 0.0,
+                                "bottom" => chh - b.h,
+                                _ => rnd((chh - b.h) / 2.0),
+                            }
+                        } else {
+                            let min_y = targets.iter().map(|(_, t)| t.y0).fold(f64::INFINITY, f64::min);
+                            let max_y = targets.iter().map(|(_, t)| t.y0 + t.h).fold(f64::NEG_INFINITY, f64::max);
+                            match edge.as_str() {
+                                "top" => min_y,
+                                "bottom" => max_y - b.h,
+                                _ => rnd(min_y + (max_y - min_y - b.h) / 2.0),
+                            }
+                        };
+                        tobj.insert("y".into(), serde_json::Value::Number(serde_json::Number::from_f64(rnd(ny)).unwrap_or_else(|| fail("y"))));
+                    }
+                }
+            } else {
+                if ids.len() < 3 { fail("distributeLayers: needs at least 3 ids (first/last hold still)"); }
+                let axis = op.get("axis").and_then(|v| v.as_str()).unwrap_or("x").to_string();
+                if axis != "x" && axis != "y" { fail("distributeLayers: axis must be \"x\" or \"y\""); }
+                let layers_snapshot = layers_mut(m).clone();
+                struct Entry { li: usize, id: String, x0: f64, y0: f64, w: f64, h: f64, c: f64 }
+                let mut entries: Vec<Entry> = Vec::new();
+                for id in &ids {
+                    let li = find_idx(&layers_snapshot, id);
+                    let b = crate::ops2::layer_bounds(root, &layers_snapshot[li]);
+                    let c = if axis == "x" { b.x0 + b.w / 2.0 } else { b.y0 + b.h / 2.0 };
+                    entries.push(Entry { li, id: id.clone(), x0: b.x0, y0: b.y0, w: b.w, h: b.h, c });
+                }
+                entries.sort_by(|a, b| a.c.partial_cmp(&b.c).unwrap_or(std::cmp::Ordering::Equal).then(a.id.cmp(&b.id)));
+                let c0 = entries[0].c;
+                let cn = entries[entries.len() - 1].c;
+                let n = entries.len();
+                let layers = layers_mut(m);
+                for (r, e) in entries.iter().enumerate().skip(1).take(n.saturating_sub(2)) {
+                    let center = c0 + (cn - c0) * (r as f64 / (n - 1) as f64);
+                    let lobj = layers[e.li].as_object_mut().unwrap();
+                    let tr = lobj.entry("transform").or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+                    let tobj = tr.as_object_mut().unwrap();
+                    // JS Math.round(center − w/2)
+                    let rounded = (center - if axis == "x" { e.w } else { e.h } / 2.0 + 0.5).floor();
+                    if axis == "x" {
+                        tobj.insert("x".into(), serde_json::Value::Number(serde_json::Number::from_f64(rounded).unwrap_or_else(|| fail("x"))));
+                    } else {
+                        tobj.insert("y".into(), serde_json::Value::Number(serde_json::Number::from_f64(rounded).unwrap_or_else(|| fail("y"))));
+                    }
+                }
+            }
+        }
         "setMaskSource" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let layers = layers_mut(m);

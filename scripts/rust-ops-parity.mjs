@@ -111,6 +111,22 @@ const BATCH = [
   { op: 'paintProcedural', id: 'top', kind: 'dots', scale: 24, colorA: [250, 120, 20], colorB: [255, 255, 255, 0] },
   { op: 'paintProcedural', id: 'bg', kind: 'glow', cx: 90, cy: 70, scale: 120, colorA: [255, 240, 200, 1], colorB: [40, 10, 10, 0] },
   { op: 'paintProcedural', id: 'bg', kind: 'clouds', seed: 11, scale: 64, rect: { x: 40, y: 30, w: 180, h: 120 }, colorA: [0, 0, 0, 0], colorB: [255, 255, 255, 0.9] },
+  // the Genesis gap-4 family — layout affordances + the color system as
+  // data: align/distribute mutate transform frames (bounds from the PNG
+  // header both sides), setSwatches/paletteApply are manifest-state parity
+  { op: 'addLayer', layer: { id: 'shp', kind: 'image', shape: { kind: 'rect', x0: 0, y0: 0, x1: 50, y1: 40, color: [10, 20, 30], stroke: { width: 4, color: [200, 10, 10] } }, transform: { x: 20, y: 10 } }, imageSource: 'SRC/photo2.png' },
+  { op: 'addLayer', layer: { id: 'txt', kind: 'image', text: { content: 'A', font: 'sans-serif', size: 20, color: [0, 0, 0], align: 'left' }, transform: { x: 90, y: 10 } }, imageSource: 'SRC/photo2.png' },
+  { op: 'setSwatches', swatches: [
+    { name: 'brand', colors: ['#ff4400', '#102030', '#0f8'] },
+    { name: 'muted', colors: ['#777', '#eee'] },
+  ] },
+  { op: 'paletteApply', id: 'shp', swatch: 'brand', index: 0, target: 'fill' },
+  { op: 'paletteApply', id: 'shp', swatch: 'muted', index: 1, target: 'stroke' },
+  { op: 'paletteApply', id: 'txt', swatch: 'brand', index: 1, target: 'text' },
+  { op: 'alignLayers', ids: ['shp', 'txt', 'top'], to: 'canvas', edge: 'hcenter' },
+  { op: 'alignLayers', ids: ['shp', 'txt'], to: 'group', edge: 'top' },
+  { op: 'distributeLayers', ids: ['shp', 'txt', 'top'], axis: 'x' },
+  { op: 'alignLayers', ids: ['shp'], to: 'canvas', edge: 'vcenter' },
   { op: 'setMaskSource', id: 'bg', sourceLayerId: null },
   { op: 'addPath', path: { id: 'p1', name: 'shape', subpaths: [{ op: 'combine', points: [
       { x: 100, y: 60 }, { x: 300, y: 60, h2: { x: 240, y: 20 } }, { x: 300, y: 200 }, { x: 100, y: 200, h2: { x: 60, y: 220 } }] }] } },

@@ -10,7 +10,7 @@ import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
-import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe } from './types.js';
+import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
@@ -377,7 +377,11 @@ export type Op =
       rect?: { x: number; y: number; w: number; h: number } }
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
-  | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null }; // v12 keyframe poses on an image layer — requires doc.timeline; null strips
+  | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
+  | { op: 'setSwatches'; swatches: Swatch[] | null } // v12 named palettes (Genesis) — full-block replace; null strips
+  | { op: 'paletteApply'; id: string; swatch: string; index: number; target: 'fill' | 'stroke' | 'text' } // v12 stamp a swatch color onto a shape fill / shape stroke / text color
+  | { op: 'alignLayers'; ids: string[]; to: 'canvas' | 'group'; edge: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' } // the layout affordance: move layer frames to canvas or group-union edges/centers (transform-frame bounds)
+  | { op: 'distributeLayers'; ids: string[]; axis: 'x' | 'y' }; // even center spacing between the extremes (≥3 layers)
 
 export interface ApplyReport {
   root: string;
@@ -776,6 +780,145 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       }
       layer.keyframes = structuredClone(kfs);
       if (m.version < 12) m.version = 12;
+      break;
+    }
+    case 'setSwatches': {
+      // v12 (Genesis): the color system as data — paletteApply stamps these
+      // onto shape fills / strokes / text colors
+      if (op.swatches === null) {
+        delete m.swatches;
+        break;
+      }
+      const sw = op.swatches;
+      if (!Array.isArray(sw) || sw.length > 256) {
+        throw new Error('setSwatches: swatches must be an array of at most 256 entries');
+      }
+      const names = new Set<string>();
+      sw.forEach((s, si) => {
+        if (typeof s.name !== 'string' || s.name.length < 1 || s.name.length > 80) {
+          throw new Error(`setSwatches: swatches[${si}].name must be 1..80 chars`);
+        }
+        if (names.has(s.name)) throw new Error(`setSwatches: duplicate swatch name "${s.name}"`);
+        names.add(s.name);
+        if (!Array.isArray(s.colors) || s.colors.length < 1 || s.colors.length > 64) {
+          throw new Error(`setSwatches: swatches[${si}].colors must hold 1..64 entries`);
+        }
+        s.colors.forEach((c: unknown, ci: number) => {
+          if (typeof c !== 'string' || !/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(c)) {
+            throw new Error(`setSwatches: swatches[${si}].colors[${ci}] must be #rgb or #rrggbb (got ${String(c)})`);
+          }
+        });
+      });
+      m.swatches = structuredClone(sw);
+      if (m.version < 12) m.version = 12;
+      break;
+    }
+    case 'paletteApply': {
+      const hexToRgb = (hex: string): [number, number, number] => {
+        const h = hex.replace('#', '');
+        const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+        return [parseInt(full.slice(0, 2), 16), parseInt(full.slice(2, 4), 16), parseInt(full.slice(4, 6), 16)];
+      };
+      const swatch = (m.swatches ?? []).find((s) => s.name === op.swatch);
+      if (!swatch) throw new Error(`paletteApply: no swatch named "${op.swatch}" (setSwatches first)`);
+      if (!Number.isInteger(op.index) || op.index < 0 || op.index >= swatch.colors.length) {
+        throw new Error(`paletteApply: index must be an integer in [0, ${swatch.colors.length - 1}]`);
+      }
+      const layer = m.layers[findIndex(m, op.id)];
+      const rgb = hexToRgb(swatch.colors[op.index]);
+      if (op.target === 'text') {
+        if (!layer.text) throw new Error(`paletteApply: "${op.id}" has no text spec`);
+        layer.text = { ...layer.text, color: rgb };
+      } else if (op.target === 'stroke') {
+        if (!layer.shape?.stroke) throw new Error(`paletteApply: "${op.id}" has no shape stroke`);
+        layer.shape.stroke = { ...layer.shape.stroke, color: rgb };
+      } else {
+        if (!layer.shape) throw new Error(`paletteApply: "${op.id}" has no shape spec`);
+        layer.shape = { ...layer.shape, color: rgb };
+      }
+      if (m.version < 12) m.version = 12;
+      break;
+    }
+    case 'alignLayers': {
+      // the layout affordance (Genesis gap 4): move transform frames to
+      // canvas or group-union edges/centers — pure geometry, mirrored
+      // exactly in Rust (integer landing on x/y)
+      if (!Array.isArray(op.ids) || op.ids.length < 1) throw new Error('alignLayers: ids must be a non-empty array');
+      const edge = op.edge;
+      const horizontal = edge === 'left' || edge === 'hcenter' || edge === 'right';
+      const boundsOf = (layer: Layer): { x0: number; y0: number; w: number; h: number } => {
+        if (layer.kind !== 'image' || !layer.imageFile) {
+          throw new Error(`alignLayers: "${layer.id}" must be an image layer with pixels`);
+        }
+        const nat = pngInfo(new Uint8Array(readFileSync(resolve(root, layer.imageFile))));
+        if (!nat) throw new Error(`alignLayers: "${layer.id}" has an unreadable PNG`);
+        const t = layer.transform;
+        return {
+          x0: t?.x ?? 0,
+          y0: t?.y ?? 0,
+          w: t?.width ?? nat.width,
+          h: t?.height ?? nat.height,
+        };
+      };
+      const targets = op.ids.map((id) => {
+        const layer = m.layers[findIndex(m, id)];
+        return { layer, ...boundsOf(layer) };
+      });
+      const rnd = (v: number): number => Math.round(v);
+      for (const { layer, w, h } of targets) {
+        layer.transform = { ...(layer.transform ?? {}) };
+        if (horizontal) {
+          const cw = m.canvas.width;
+          const nx = op.to === 'canvas'
+            ? (edge === 'left' ? 0 : edge === 'right' ? cw - w : (cw - w) / 2)
+            : (() => {
+              const minX = Math.min(...targets.map((t) => t.x0));
+              const maxX = Math.max(...targets.map((t) => t.x0 + t.w));
+              return edge === 'left' ? minX : edge === 'right' ? maxX - w : minX + (maxX - minX - w) / 2;
+            })();
+          layer.transform.x = rnd(nx);
+        } else {
+          const chh = m.canvas.height;
+          const ny = op.to === 'canvas'
+            ? (edge === 'top' ? 0 : edge === 'bottom' ? chh - h : (chh - h) / 2)
+            : (() => {
+              const minY = Math.min(...targets.map((t) => t.y0));
+              const maxY = Math.max(...targets.map((t) => t.y0 + t.h));
+              return edge === 'top' ? minY : edge === 'bottom' ? maxY - h : minY + (maxY - minY - h) / 2;
+            })();
+          layer.transform.y = rnd(ny);
+        }
+      }
+      break;
+    }
+    case 'distributeLayers': {
+      if (!Array.isArray(op.ids) || op.ids.length < 3) throw new Error('distributeLayers: needs at least 3 ids (first/last hold still)');
+      const axis = op.axis;
+      const entries = op.ids.map((id) => {
+        const layer = m.layers[findIndex(m, id)];
+        if (layer.kind !== 'image' || !layer.imageFile) {
+          throw new Error(`distributeLayers: "${id}" must be an image layer with pixels`);
+        }
+        const nat = pngInfo(new Uint8Array(readFileSync(resolve(root, layer.imageFile))));
+        if (!nat) throw new Error(`distributeLayers: "${id}" has an unreadable PNG`);
+        const t = layer.transform;
+        const x0 = t?.x ?? 0;
+        const y0 = t?.y ?? 0;
+        const w = t?.width ?? nat.width;
+        const h = t?.height ?? nat.height;
+        return { layer, id, x0, y0, w, h, c: axis === 'x' ? x0 + w / 2 : y0 + h / 2 };
+      });
+      entries.sort((a, b) => a.c - b.c || (a.id < b.id ? -1 : 1));
+      const c0 = entries[0].c;
+      const cn = entries[entries.length - 1].c;
+      const n = entries.length;
+      for (let r = 1; r < n - 1; r++) {
+        const e = entries[r];
+        const center = c0 + (cn - c0) * (r / (n - 1));
+        e.layer.transform = { ...(e.layer.transform ?? {}) };
+        if (axis === 'x') e.layer.transform.x = Math.round(center - e.w / 2);
+        else e.layer.transform.y = Math.round(center - e.h / 2);
+      }
       break;
     }
     case 'removeLayer': {

@@ -134,6 +134,40 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
             _ => issues.push("timeline.loopCount must be an integer in [0, 65535]".into()),
         }
     }
+    // v12: named palettes (Genesis 色板)
+    if let Some(sw) = m.get("swatches") {
+        if version < 12 {
+            issues.push("doc.swatches require version 12".into());
+        }
+        match sw.as_array() {
+            Some(arr) if !arr.is_empty() && arr.len() <= 256 => {
+                let mut seen = std::collections::HashSet::new();
+                for (i, s) in arr.iter().enumerate() {
+                    match s.get("name").and_then(|v| v.as_str()) {
+                        Some(name) if !name.is_empty() && name.chars().count() <= 80 => {
+                            if !seen.insert(name.to_string()) {
+                                issues.push(format!("swatches[{i}].name \"{name}\" is duplicated"));
+                            }
+                        }
+                        _ => issues.push(format!("swatches[{i}].name must be 1..80 chars")),
+                    }
+                    match s.get("colors").and_then(|v| v.as_array()) {
+                        Some(colors) if !colors.is_empty() && colors.len() <= 64 => {
+                            for (ci, c) in colors.iter().enumerate() {
+                                let hex = c.as_str().unwrap_or("");
+                                let h = hex.trim_start_matches('#');
+                                if !hex.starts_with('#') || !(h.len() == 3 || h.len() == 6) || !h.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                                    issues.push(format!("swatches[{i}].colors[{ci}] must be #rgb or #rrggbb"));
+                                }
+                            }
+                        }
+                        _ => issues.push(format!("swatches[{i}].colors must hold 1..64 entries")),
+                    }
+                }
+            }
+            _ => issues.push("swatches must be an array of 1..256 entries".into()),
+        }
+    }
     for (i, layer) in layers.iter().enumerate() {
         let label = format!("layers[{i}]");
         let Some(id) = layer.get("id").and_then(|v| v.as_str()) else {

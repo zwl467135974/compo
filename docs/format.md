@@ -574,6 +574,30 @@ frames are deterministic, edit-one-parameter re-renders with zero drift.
   (per layer, full-block replace; requires `doc.timeline`); both bump to
   v12 on first use.
 
+### Swatches (v12) — the color system as data
+
+`doc.swatches` is a list of named palettes: `{ name: 1..80 chars, colors:
+["#rgb" | "#rrggbb", ...] }` (unique names, ≤256 swatches, ≤64 colors
+each). It carries the project's color system inside the manifest so a
+batch of layers can be (re)stamped consistently:
+
+- **Op surface.** `{ op: "setSwatches", swatches | null }` (full-block
+  replace) and `{ op: "paletteApply", id, swatch, index,
+  target: "fill" | "stroke" | "text" }` — the target stamps the color onto
+  the layer's `shape.color` / `shape.stroke.color` / `text.color`
+  (`#rgb` expands; a copy, not a live reference — re-stamp after palette
+  edits). Both ops bump to v12 on first use; the loader validates the
+  shape of `doc.swatches` the same way.
+- **Layout affordances** (same Genesis increment): `{ op: "alignLayers",
+  ids, to: "canvas" | "group", edge: "left" | "hcenter" | "right" | "top" |
+  "vcenter" | "bottom" }` moves transform frames to canvas or group-union
+  edges/centers, and `{ op: "distributeLayers", ids, axis: "x" | "y" }`
+  spaces ≥3 layers' centers evenly between the extremes (extremes hold
+  still). Bounds come from the transform frame (PNG-header natural sizes
+  when the transform doesn't override — the header is read identically
+  both engines); x/y land on integers. Geometry only — rotation/blend
+  untouched.
+
 ### CMYK (print)
 
 Documents stay RGB; printing happens through an ICC output profile at export
@@ -673,6 +697,10 @@ project-relative, forward-slashed. Unpack enforces the loader's path jail
 | `setLayerAnimation { id, animation | null }` | v7 GIF timeline as a full-block replace (retime / delete / duplicate are array edits); re-syncs `imageFile` to the new first frame, `null` strips the timeline |
 | `setTimeline { timeline \| null }` | v12 document timeline (Genesis 时间维): `{ fps 1..120, frameCount 1..1024, loopCount 0..65535 }` full-block replace; `null` strips. GIF/APNG render `frameCount` frames of the keyframed tree; stills pose frame 0 |
 | `setKeyframes { id, keyframes \| null }` | v12 keyframe poses on an image layer (requires `doc.timeline`): strictly-ascending `t` 0..1, per-property carry-forward, `easing` into the arriving keyframe, `along` rides a saved doc path; `null` strips |
+| `setSwatches { swatches \| null }` | v12 named palettes (Genesis 色板): `{ name, colors: ["#rgb"\|"#rrggbb"] }` full-block replace; `null` strips |
+| `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
+| `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
+| `distributeLayers { ids, axis }` | even center spacing between the extremes (≥3 layers; extremes hold still) |
 | `strokePath { id, tool, points?, pathId?, discrete?, source?, target?, selection?, mode?, tolerance?, sampling?, limits?, background?, protectForeground?, image?, pattern?, aligned?, stampMode?, size?, hardness?, opacity?, strength?, color? }` | the editor's brush family, headless: brush/eraser run the shared density `Stroke` engine, the convolution tools (blur/smudge/warp/dodge/burn/sponge) run the editor's own kernels (`src/paint/conv.ts`), and `color-replace` recolours matching pixels through the shared kernel (`src/paint/replace.ts` — Chebyshev RGB match with a soft tolerance tail, `mode` hue/saturation/color/luminosity via the W3C non-separable blends, `sampling` continuous/once/background, `limits` contiguous/discontiguous/find-edges; the editor's Shift+B tool stamps the same math), and `stamp` brushes a source raster back onto the layer: `image` = a project-relative source painted 1:1 aligned (the headless history brush: stage the state you want with importImage, then stamp it back), or `pattern` = a project-relative tile that repeats across the layer in doc space (PS's pattern stamp; `aligned` true — the default — anchors the tile grid at the document origin, false re-anchors it at each stroke's first point; exactly one of `image`/`pattern`); `tolerance` 0..1 arms the art-history gate — paint only where the CURRENT pixel differs from the source by more than that Chebyshev distance, full above it, none below ¾ of it (PS's art history brush Tolerance; absent/0 paints everywhere — the plain history brush); `stampMode` normal or a non-separable blend taking hue/saturation/luminosity from the source; the editor's Y tool paints from any history state through the same kernel (its options bar carries the art-history tolerance), and `background-eraser` is PS's edge-aware eraser: each dab samples the colour under its centre (`sampling` continuous/once/background) and erases matches within `tolerance` (default 0.5) through the brush coverage — the soft tolerance falloff IS the edge preservation, anti-aliased boundaries erase partially; `limits` contiguous/discontiguous (find-edges is colour-replace-only and refused), `protectForeground` shields pixels within tolerance of `color` (a shielded pixel also breaks contiguity); the write is the eraser's — alpha and RGB scale together `points` is a doc-space polyline — the stroke INTERPOLATES along segments at the tool's spacing (brush/eraser 2.5% of size, clone/color-replace 15%), drag-brush semantics; `discrete: true` opts out and stamps only at the given points; `pathId` strokes a STORED document path instead (描边路径 — every subpath strokes separately through the same engines, holes never connect; the editor's 描边… dialog is the same walk over the live layer). Locked layers and anisotropic/rotated transforms are refused with the editor's paint-target rules. `clone` stamps source pixels along the path — `source {x, y}` is the sampling anchor in doc px (PS's Alt+click); the offset (source − points[0]) stays aligned along the path and every stamp samples the pre-stroke pixels. `target: "mask"` routes the stroke to the layer's mask raster instead of its pixels: doc-space (no transform mapping), brush/eraser only, the colour's luma is the reveal strength (white reveals, black conceals), and a layer without a mask gets one created full-white on first stroke. `selection {x, y, w, h}` is a doc-space clip rect — the stroke only lands inside it (the interactive brush's selection rule, remapped through the same doc→local mapping) `dynamics` (brush/eraser only, deterministic): `sizeJitter` (0..1 of the base size), `minSize` (0..1 the smallest dab's share), `opacityJitter` (dabs the density multiplier 1−jitter×rand), `seed` — the per-dab variation keys on a seeded integer hash identical across engines, so a jittered stroke replays bit-identically (agent-first; the editor's brush runs the same engine) |
 | `applyLensProfile { id, model, maker?, focal?, parts? }` | apply a per-lens calibration from the bundled lensfun database (1250+ lenses, CC-BY-SA — see NOTICE.md): fuzzy-matched model interpolated at the shot's focal length; `parts` gates distortion (ptlens/poly3/poly5), TCA (per-channel poly3) and vignetting (pa) — all by default. The editor's 滤镜 › 镜头配置库 dialog drives the same math |
 | `liquify { id, strokes, cell? }` | Photoshop's Liquify as replayable brush strokes over a dense displacement field (`src/paint/liquify.ts` — the editor's 液化… dialog runs the identical walk, so the same strokes give a bit-identical result). Tools: forward/twirl-cw/twirl-ccw/pucker/bloat/push-left/reconstruct/smooth/freeze/thaw brushes plus the global reconstruct-all/freeze-all/thaw-all/invert-freeze; each stroke is `{tool, size, pressure, rate?, density?, points, amount?}` in doc px |

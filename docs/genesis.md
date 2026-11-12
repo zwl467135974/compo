@@ -2,9 +2,23 @@
 
 [English](genesis.md) | [中文](genesis.zh-CN.md)
 
-**Status: research landed (2026-11-12); the track is defined, launch
-pending.** This document is the track charter + research base: the
-thesis, the evidence, the settled decisions, the gap list, the pilots.
+**Status: research landed (2026-11-12); all four gaps have since landed
+(same day, see below) — the two pilots are the next step.** This document
+is the track charter + research base: the thesis, the evidence, the
+settled decisions, the gap list, the pilots.
+
+> **Landing snapshot (2026-11-12)**: gap 1 → the `compo_asset_search` /
+> `compo_asset_import` MCP tools (Openverse verified live) + the local
+> cache library + credits.json; gap 3 → `paintProcedural` (six procedural
+> backgrounds, byte-identical across engines); gap 2 → format v12 the
+> document timeline (`setTimeline`/`setKeyframes`/`along` path riding/
+> easings/GIF+APNG export/`render --frame`, 5 frames 0 delta across both
+> engines, scripts/timeline-parity.mjs); gap 4 → `alignLayers`/
+> `distributeLayers`/`setSwatches`/`paletteApply` (cross-engine parity
+> PASS). Recorded follow-ups: the native APNG encoder (TS authoritative
+> for now), the Rust MCP surface mirroring the asset tools, manual pages
+> for the timeline, font/template assets (licensing = a packaging
+> decision).
 
 ## The thesis
 

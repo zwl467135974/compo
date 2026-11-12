@@ -1139,6 +1139,36 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     }
   }
 
+  // v12: named palettes (Genesis 色板) — hex colors as data
+  const swatches = doc.swatches;
+  if (swatches !== undefined) {
+    if ((doc.version as number) < 12) {
+      issues.push('doc.swatches require version 12');
+    }
+    if (!Array.isArray(swatches) || swatches.length > 256) {
+      issues.push('swatches must be an array of at most 256 entries');
+    } else {
+      const seen = new Set<string>();
+      swatches.forEach((s, i) => {
+        const sw = s as Record<string, unknown>;
+        if (typeof sw.name !== 'string' || sw.name.length < 1 || sw.name.length > 80) {
+          issues.push(`swatches[${i}].name must be 1..80 chars`);
+        } else if (seen.has(sw.name)) {
+          issues.push(`swatches[${i}].name "${sw.name}" is duplicated`);
+        } else seen.add(sw.name);
+        if (!Array.isArray(sw.colors) || (sw.colors as unknown[]).length < 1 || (sw.colors as unknown[]).length > 64) {
+          issues.push(`swatches[${i}].colors must hold 1..64 entries`);
+        } else {
+          (sw.colors as unknown[]).forEach((c, ci) => {
+            if (typeof c !== 'string' || !/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(c)) {
+              issues.push(`swatches[${i}].colors[${ci}] must be #rgb or #rrggbb`);
+            }
+          });
+        }
+      });
+    }
+  }
+
   // v10: document-level saved paths (路径 panel) — geometry in doc px
   const paths = doc.paths;
   if (paths !== undefined) {
