@@ -62,7 +62,14 @@ closes it → `wontfix <reason>` by owner decision only.
   brush interpolates along a dragged path; an ops polyline arguably
   should too — worth a Track B decision (interpolate + keep discrete as
   an option, or document as-is) · evidence:
-  T07-themes/runs/RECORDS.md runs 1-3 · open
+  T07-themes/runs/RECORDS.md runs 1-3 · RESOLVED 2026-11-12 (owner:
+  adopt-as-advised): the interpolation was verified LIVE on current main
+  for every tool (a T07-shaped two-point color-replace covers 67/67
+  mid-row samples on both engines — the run-1 observation predates or
+  misread that build), the semantics are now format.md-documented, and
+  `discrete: true` (stamps only at the given points, both engines,
+  2/67 on the same probe) landed as the explicit opt-out with
+  test/stroke-op.test.ts pinning both
 - #6 [engine-finding] 2026-11-12 · export-roundtrip gate (@second machine)
   · @napi-rs/canvas's drawImage of a Surface reads the surface's bytes at
   rasterization, NOT at draw-call time: a pooled scratch canvas drawn to
