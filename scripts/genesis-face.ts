@@ -14,7 +14,9 @@ import { renderProjectPng } from '../src/render.js';
 import type { Op } from '../src/ops.js';
 
 const DIR = resolve('demo', 'genesis-face');
-rmSync(DIR, { recursive: true, force: true });
+// reset the project but KEEP the sibling artifacts (compare.png / overlay)
+rmSync(join(DIR, 'images'), { recursive: true, force: true });
+rmSync(join(DIR, 'manifest.json'), { force: true });
 mkdirSync(join(DIR, 'images'), { recursive: true });
 writeFileSync(join(DIR, 'manifest.json'), JSON.stringify({
   format: 'compo-project', version: 10, canvas: { width: 1800, height: 1560 }, layers: [],
