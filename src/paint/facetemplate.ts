@@ -62,9 +62,9 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // curve exactly: the outline doubles as the hairline arch (hairlineYAt
 // inverts it).
 const OUTLINE: [number, number][] = [
-  [0.00, 0.46], [0.07, 0.53], [0.13, 0.65], [0.17, 0.74], [0.27, 0.91],
-  [0.36, 1.00], [0.44, 0.97], [0.60, 0.99], [0.78, 0.92], [0.88, 0.48],
-  [0.95, 0.31], [1.00, 0.08],
+  [0.00, 0.42], [0.07, 0.50], [0.13, 0.63], [0.18, 0.71], [0.24, 0.79],
+  [0.30, 0.88], [0.36, 0.95], [0.42, 1.00], [0.52, 0.97], [0.65, 0.94],
+  [0.78, 0.87], [0.89, 0.50], [0.95, 0.31], [1.00, 0.10],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -136,19 +136,20 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   const fcx = cx + t * w * 0.05;
   // all constants measured on the model photo with the calibrated
   // classifier + u2net matte (see OUTLINE): faceH = 118px of the 153px
-  // head (crown 0.23h); maxW = 0.77·faceH at the eye row
+  // head (crown 0.23h); maxW = 0.82·faceH at the eye row (the soft-shadow
+  // cheek edges belong to the face — the strict classifier cut them off)
   const faceH = 0.77 * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.3855 * faceH;
+  const maxHalf = 0.41 * faceH;
   const yBrow = yHairline + 0.305 * faceH; // brow strokes y≈91
   const yEyes = yHairline + 0.436 * faceH; // eye centers y≈106.5
   const yNose = yHairline + 0.754 * faceH; // nose base y≈144
   const yMouth = yHairline + 0.822 * faceH; // lip parting y≈152
   const yChin = h;
-  const eyeDX = 0.26 * 2 * maxHalf; // pupils ±23.75px of maxW 91
-  const eyeHW = 0.11 * 2 * maxHalf; // eye opening 20px (large, low-set)
-  const noseHW = 0.179 * 2 * maxHalf; // alar span 32.5px
-  const mouthHW = 0.233 * 2 * maxHalf; // lip corners 42.5px (soft smile)
+  const eyeDX = 0.247 * 2 * maxHalf; // pupils ±23.75px of maxW 96
+  const eyeHW = 0.104 * 2 * maxHalf; // eye opening 20px (large, low-set)
+  const noseHW = 0.169 * 2 * maxHalf; // alar span 32.5px
+  const mouthHW = 0.221 * 2 * maxHalf; // lip corners 42.5px (soft smile)
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
     fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
