@@ -61,10 +61,13 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // the cheeks then tapering into a rounded chin). The hair sweep hugs this
 // curve exactly: the outline doubles as the hairline arch (hairlineYAt
 // inverts it).
+// the jaw/chin lower anchors are digitized from the OWNER's red-line
+// annotation on the overlay (jaw corner (77,137), smooth C-curve to the
+// chin (115,174)) — the drawn line is the anatomical spec
 const OUTLINE: [number, number][] = [
   [0.00, 0.42], [0.07, 0.50], [0.13, 0.63], [0.18, 0.71], [0.24, 0.79],
   [0.30, 0.88], [0.36, 0.95], [0.42, 1.00], [0.52, 0.97], [0.65, 0.94],
-  [0.78, 0.87], [0.89, 0.50], [0.95, 0.31], [1.00, 0.10],
+  [0.69, 0.855], [0.78, 0.74], [0.885, 0.583], [0.958, 0.333], [1.00, 0.03],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
