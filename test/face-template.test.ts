@@ -127,7 +127,7 @@ test('value render — light side brighter, nose ridge lit, socket occluded', as
   const rc = lum(295, 315);
   assert.ok(lc > rc + 6, `left cheek ${lc.toFixed(0)} vs right ${rc.toFixed(0)}`);
   // the nose ridge catches light; the sockets are occluded dips
-  assert.ok(lum(210, 330) > lum(250, 330) + 10, 'side light: the lit side of the nose brighter than the shadow side');
+  assert.ok(lum(210, 360) > lum(250, 360) + 10, 'side light: the lit side of the nose brighter than the shadow side');
   assert.ok(lum(138, 240) < lum(170, 280), 'socket occluded vs cheek beside it');
   // the crown band (facing up toward the light) is brighter than the jaw underside
   assert.ok(lum(230, 160) > lum(230, 590), 'crown brighter than the under-chin');

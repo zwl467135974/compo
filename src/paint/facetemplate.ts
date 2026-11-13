@@ -260,6 +260,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Lx = -Math.cos(az) * Math.cos(elev);
   const Ly = -Math.sin(elev);
   const Lz = Math.sin(az) * Math.cos(elev);
+  // a weak fill from the opposite side keeps the shadow side alive
+  const azF = az + Math.PI;
+  const Fx = -Math.cos(azF) * Math.cos(elev * 0.7);
+  const Fy = -Math.sin(elev * 0.7);
+  const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
 
   const cx = w / 2;
   const ccx = cx + t * w * 0.05;
@@ -275,7 +280,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const e = w / 5;
   // the face-mass dome spans brow..chin exactly (center yNose, ry h/3)
   const fcy = yNose;
-  const frx = 0.42 * w;
+  const frx = 0.37 * w;
   const fry = h / 3;
 
   // SOFT-RIM domes: height = A * (1 - d²)² — zero height AND zero slope at
@@ -302,9 +307,19 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     const d = Math.abs((y - yBrow) / ry);
     return d >= 1 ? 0 : rx * Math.sqrt(1 - d * d);
   };
+  // 瓜子脸: the upper face follows the dome ellipse; below the nose the
+  // width tapers with accelerating pull toward a narrow rounded chin
   const faceHalf = (y: number): number => {
-    const d = Math.abs((y - fcy) / fry);
-    return d >= 1 ? 0 : frx * Math.sqrt(1 - d * d);
+    const uT = (y - yNose) / (yChin - yNose);
+    if (uT > 0) {
+      if (uT >= 1) return 0.105 * w;
+      // taper starts gently right below the cheekbones and accelerates
+      // toward the chin (瓜子脸's concave jaw line)
+      const u2 = Math.max(0, (uT - 0.18) / 0.82);
+      const k = Math.pow(u2, 1.35);
+      return (0.315 - 0.20 * k) * w;
+    }
+    return frx * Math.sqrt(Math.max(0, 1 - ((y - fcy) / fry) * ((y - fcy) / fry)));
   };
   const halfW = (y: number): number => Math.sqrt(cranHalf(y) * cranHalf(y) + faceHalf(y) * faceHalf(y));
   const inside = (x: number, y: number): boolean => Math.abs(x - cx) <= halfW(y);
@@ -319,7 +334,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     // nose wedge: ridge from the eye band down past the base, sharp sides
     if (y > yEyes && y < yNose + 0.045 * h) {
       const k = y <= yNose ? (y - yEyes) / (yNose - yEyes) : 1 - (y - yNose) / (0.045 * h);
-      const halfN = (0.030 + 0.028 * k) * w;
+      const halfN = (0.026 + 0.024 * k) * w;
       const u = Math.abs(x - fcx) / halfN;
       const v = y < yNose ? 0 : (y - yNose) / (0.045 * h);
       z += 0.11 * w * bump(Math.max(u, v));
@@ -343,9 +358,9 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       z += 0.045 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // chin mound
-    const cu = (x - fcx) / (0.12 * w);
-    const cvv = (y - (yChin - 0.05 * h)) / (0.08 * h);
-    z += 0.05 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
+    const cu = (x - fcx) / (0.085 * w);
+    const cvv = (y - (yChin - 0.045 * h)) / (0.07 * h);
+    z += 0.055 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
     return z;
   };
 
@@ -366,7 +381,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const Ny = -zy * inv;
       const Nz = inv;
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
-      let I = ambient + (1 - ambient) * diff;
+      const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
+      let I = ambient + (1 - ambient) * diff + 0.16 * fill;
       // downward-facing surfaces pick up occlusion (under-brow/nose/chin)
       I *= 1 - 0.32 * Math.max(0, Ny);
       let g = Math.round(Math.min(1, Math.max(0, I)) * 255);
