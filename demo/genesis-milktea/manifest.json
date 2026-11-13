@@ -1,0 +1,345 @@
+{
+  "format": "compo-project",
+  "version": 12,
+  "canvas": {
+    "width": 900,
+    "height": 1273
+  },
+  "layers": [
+    {
+      "id": "paper",
+      "kind": "image",
+      "name": "底",
+      "imageFile": "images/paper.png"
+    },
+    {
+      "id": "peach",
+      "kind": "image",
+      "name": "饰·大圆",
+      "transform": {
+        "x": 430,
+        "y": 60
+      },
+      "shape": {
+        "kind": "ellipse",
+        "x0": 0,
+        "y0": 0,
+        "x1": 560,
+        "y1": 560,
+        "color": [
+          255,
+          217,
+          196
+        ]
+      },
+      "imageFile": "images/peach.png"
+    },
+    {
+      "id": "ring",
+      "kind": "image",
+      "name": "饰·圆环",
+      "transform": {
+        "x": -60,
+        "y": 880
+      },
+      "imageFile": "images/ring.png"
+    },
+    {
+      "id": "cup",
+      "kind": "image",
+      "name": "饰·奶茶杯",
+      "transform": {
+        "x": 660,
+        "y": 700,
+        "width": 200,
+        "height": 316
+      },
+      "imageFile": "images/cup.png"
+    },
+    {
+      "id": "brand",
+      "kind": "image",
+      "name": "题·半糖时刻",
+      "text": {
+        "content": "半糖时刻",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 108,
+        "color": [
+          58,
+          43,
+          32
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/brand.png",
+      "transform": {
+        "y": 210
+      }
+    },
+    {
+      "id": "latin",
+      "kind": "image",
+      "name": "副题·latin",
+      "text": {
+        "content": "BUBBLE TEA · GRAND OPENING",
+        "font": "sans-serif",
+        "size": 21,
+        "color": [
+          200,
+          99,
+          60
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/latin.png",
+      "transform": {
+        "y": 356
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "name": "牌·开业日",
+      "transform": {
+        "x": 270,
+        "y": 430
+      },
+      "shape": {
+        "kind": "rect",
+        "x0": 0,
+        "y0": 0,
+        "x1": 360,
+        "y1": 92,
+        "color": [
+          58,
+          43,
+          32
+        ]
+      },
+      "imageFile": "images/badge.png"
+    },
+    {
+      "id": "badgeTxt",
+      "kind": "image",
+      "name": "牌字·开业日",
+      "text": {
+        "content": "11.20 正式开业",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 34,
+        "color": [
+          255,
+          246,
+          236
+        ],
+        "align": "center",
+        "boxW": 360
+      },
+      "imageFile": "images/badgeTxt.png",
+      "transform": {
+        "x": 270,
+        "y": 442
+      }
+    },
+    {
+      "id": "menuHead",
+      "kind": "image",
+      "name": "单头",
+      "text": {
+        "content": "开业招牌",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 34,
+        "color": [
+          58,
+          43,
+          32
+        ],
+        "align": "left"
+      },
+      "imageFile": "images/menuHead.png",
+      "transform": {
+        "x": 150,
+        "y": 620
+      }
+    },
+    {
+      "id": "m1",
+      "kind": "image",
+      "name": "单行1",
+      "text": {
+        "content": "招牌珍珠奶茶",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 29,
+        "color": [
+          74,
+          58,
+          42
+        ],
+        "align": "left"
+      },
+      "imageFile": "images/m1.png",
+      "transform": {
+        "x": 150,
+        "y": 700
+      }
+    },
+    {
+      "id": "p1",
+      "kind": "image",
+      "name": "价1",
+      "text": {
+        "content": "¥12",
+        "font": "sans-serif",
+        "size": 32,
+        "color": [
+          200,
+          99,
+          60
+        ],
+        "align": "right",
+        "boxW": 200
+      },
+      "imageFile": "images/p1.png",
+      "transform": {
+        "x": 180,
+        "y": 698
+      }
+    },
+    {
+      "id": "m2",
+      "kind": "image",
+      "name": "单行2",
+      "text": {
+        "content": "芋泥波波鲜奶",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 29,
+        "color": [
+          74,
+          58,
+          42
+        ],
+        "align": "left"
+      },
+      "imageFile": "images/m2.png",
+      "transform": {
+        "x": 150,
+        "y": 780
+      }
+    },
+    {
+      "id": "p2",
+      "kind": "image",
+      "name": "价2",
+      "text": {
+        "content": "¥15",
+        "font": "sans-serif",
+        "size": 32,
+        "color": [
+          200,
+          99,
+          60
+        ],
+        "align": "right",
+        "boxW": 200
+      },
+      "imageFile": "images/p2.png",
+      "transform": {
+        "x": 180,
+        "y": 778
+      }
+    },
+    {
+      "id": "m3",
+      "kind": "image",
+      "name": "单行3",
+      "text": {
+        "content": "四季春茶",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 29,
+        "color": [
+          74,
+          58,
+          42
+        ],
+        "align": "left"
+      },
+      "imageFile": "images/m3.png",
+      "transform": {
+        "x": 150,
+        "y": 860
+      }
+    },
+    {
+      "id": "p3",
+      "kind": "image",
+      "name": "价3",
+      "text": {
+        "content": "¥9",
+        "font": "sans-serif",
+        "size": 32,
+        "color": [
+          200,
+          99,
+          60
+        ],
+        "align": "right",
+        "boxW": 200
+      },
+      "imageFile": "images/p3.png",
+      "transform": {
+        "x": 180,
+        "y": 858
+      }
+    },
+    {
+      "id": "promo",
+      "kind": "image",
+      "name": "活动",
+      "text": {
+        "content": "开业三天 · 第二杯半价",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 30,
+        "color": [
+          232,
+          99,
+          60
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/promo.png",
+      "transform": {
+        "y": 990
+      }
+    },
+    {
+      "id": "footer",
+      "kind": "image",
+      "name": "脚注",
+      "text": {
+        "content": "解放南路 128 号 · 10:00-22:00 · 138-0000-0000",
+        "font": "\"Microsoft YaHei\", sans-serif",
+        "size": 20,
+        "color": [
+          130,
+          116,
+          96
+        ],
+        "align": "center"
+      },
+      "imageFile": "images/footer.png",
+      "transform": {
+        "y": 1218
+      }
+    }
+  ],
+  "swatches": [
+    {
+      "name": "brand",
+      "colors": [
+        "#3a2b20",
+        "#e8633c",
+        "#d99a4e",
+        "#ffd9c4"
+      ]
+    }
+  ]
+}
