@@ -29,8 +29,8 @@ const yBrow = Math.round(yHairline + 0.287 * faceH); // 273
 const yEyes = Math.round(yHairline + 0.409 * faceH); // 332
 const yNose = Math.round(yHairline + 0.688 * faceH); // 468
 const yMouth = Math.round(yHairline + 0.763 * faceH); // 505
-const maxHalf = 0.3855 * faceH; // 184
-const eyeDX = Math.round(0.26 * 2 * maxHalf); // 96 — eye centers at 184/376
+const maxHalf = 0.43 * faceH; // 191
+const eyeDX = Math.round(0.193 * faceH); // 95 — eye centers at 185/375
 
 async function renderFrame(mode: 'lines' | 'planes' | 'both' | 'render', turn = 0, lightDeg = 0): Promise<Uint8ClampedArray> {
   const cv = createCanvas(W, H);

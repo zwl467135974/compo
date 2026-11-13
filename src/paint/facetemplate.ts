@@ -148,16 +148,18 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   // taller overlay); maxW = 0.774·faceH at the eye row
   const faceH = 0.785 * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.39 * faceH;
+  const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
   const yBrow = yHairline + 0.287 * faceH; // brow strokes y≈91.5
   const yEyes = yHairline + 0.409 * faceH; // eye centers y≈107
   const yNose = yHairline + 0.688 * faceH; // nose base y≈144
   const yMouth = yHairline + 0.763 * faceH; // lip parting y≈152 — chin 0.237·faceH below
   const yChin = h;
-  const eyeDX = 0.247 * 2 * maxHalf; // pupils ±23.75px of maxW 96
-  const eyeHW = 0.104 * 2 * maxHalf; // eye opening 20px (large, low-set)
-  const noseHW = 0.155 * 2 * maxHalf; // alar span — trimmed per owner
-  const mouthHW = 0.221 * 2 * maxHalf; // lip corners 42.5px (soft smile)
+  // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
+  // with the cheek expansion (widening the cheeks must not grow the eyes)
+  const eyeDX = 0.193 * faceH; // pupils ±23.75px
+  const eyeHW = 0.083 * faceH; // eye opening 20px
+  const noseHW = 0.132 * faceH; // alar span 32.5px — trimmed per owner
+  const mouthHW = 0.173 * faceH; // lip corners 42.5px (soft smile)
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
     fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
