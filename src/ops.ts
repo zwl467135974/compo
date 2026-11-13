@@ -375,6 +375,11 @@ export type Op =
       cy?: number;
       /** layer-local sub-rect to fill (default the whole layer) */
       rect?: { x: number; y: number; w: number; h: number } }
+  | { op: 'faceTemplate'; x: number; y: number; w: number; h: number;
+      /** Loomis head construction (Genesis north-star stage ①): ball+plane
+       *  skeleton, facial thirds, five-eye placement, Asaro plane blocks —
+       *  deterministic paint into a new images/face-N.png layer */
+      turn?: number; lightDeg?: number; mode?: 'lines' | 'planes' | 'both'; name?: string }
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
   | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
@@ -2204,6 +2209,23 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintProcedural ${op.id}: ${op.kind} applied`);
+      break;
+    }
+    case 'faceTemplate': {
+      const { drawFaceTemplate, validateFaceSpec } = await import('./paint/facetemplate.js');
+      const spec = validateFaceSpec({ w: op.w, h: op.h, turn: op.turn, lightDeg: op.lightDeg, mode: op.mode });
+      const fcv = createCanvas(spec.w, spec.h);
+      const fctx = fcv.getContext('2d');
+      const idata = fctx.getImageData(0, 0, spec.w, spec.h);
+      drawFaceTemplate(idata.data, spec.w, spec.h, spec);
+      fctx.putImageData(idata, 0, 0);
+      const n = m.layers.filter((l) => l.id.startsWith('face-')).length;
+      const fid = `face-${n + 1}`;
+      const rel = `images/${fid}.png`;
+      mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+      writeFileSync(resolve(root, rel), fcv.encodeSync('png'));
+      m.layers.push({ id: fid, kind: 'image', name: op.name ?? fid, imageFile: rel, transform: { x: op.x, y: op.y } });
+      console.log(`faceTemplate ${fid}: ${spec.w}x${spec.h} turn=${spec.turn ?? 0} light=${spec.lightDeg ?? 0}`);
       break;
     }
     case 'applyLensProfile': {

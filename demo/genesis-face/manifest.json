@@ -1,0 +1,40 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1740,
+    "height": 780
+  },
+  "layers": [
+    {
+      "id": "face-1",
+      "kind": "image",
+      "name": "正面·左光",
+      "imageFile": "images/face-1.png",
+      "transform": {
+        "x": 60,
+        "y": 80
+      }
+    },
+    {
+      "id": "face-2",
+      "kind": "image",
+      "name": "右转·左光",
+      "imageFile": "images/face-2.png",
+      "transform": {
+        "x": 640,
+        "y": 80
+      }
+    },
+    {
+      "id": "face-3",
+      "kind": "image",
+      "name": "左转·右光",
+      "imageFile": "images/face-3.png",
+      "transform": {
+        "x": 1220,
+        "y": 80
+      }
+    }
+  ]
+}
