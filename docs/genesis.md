@@ -7,6 +7,8 @@
 is the track charter + research base: the thesis, the evidence, the
 settled decisions, the gap list, the pilots.
 
+> **A/B measurement (2026-11-13, run by the owner)**: the same brief (shopping-betrayal shock) through both routes — the compositing route failed (free CC archives carry no emotion-photo category; a collage cannot synthesize the specific frozen moment), while the owner's single free-GPT generation landed it (expression, gaze line, the hand actually held, real street — only fuzzy fingers and a real brand mark as nitpicks). The measurement confirms: photoreal narrative belongs to generation, precise design to composition (same-day TASK 03 milk-tea poster as the zero-typo exact-price counterpoint). The hybrid — a generated photo as one asset op under the deterministic engine's text/brand layers — is the product direction.
+>
 > **Landing snapshot (2026-11-12)**: gap 1 → the `compo_asset_search` /
 > `compo_asset_import` MCP tools (Openverse verified live) + the local
 > cache library + credits.json; gap 3 → `paintProcedural` (six procedural
