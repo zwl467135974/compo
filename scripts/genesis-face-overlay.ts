@@ -6,15 +6,23 @@ const W = img.width, H = img.height;
 const photo = createCanvas(W, H);
 photo.getContext('2d').drawImage(img, 0, 0);
 // the model's h spans HAIR TOP → chin (the u2net matte: hair top y=20,
-// chin y=173 → h=153); placing it at the skull-crown y=28 compressed
+// true chin y≈178 → h=158); placing it at the skull-crown y=28 compressed
 // everything ~5% and shifted it 8px down — the face read as 'carved too
 // small' and the jaw shape distorted
-const BH = 153;
-const ctor = createCanvas(W, BH);
-const cctx = ctor.getContext('2d');
+const BH = 158;
+const faceCv = createCanvas(W, BH);
+const cctx = faceCv.getContext('2d');
 const id = cctx.getImageData(0, 0, W, BH);
 drawFaceTemplate(id.data, W, BH, { w: W, h: BH, mode: 'both', turn: 0, lightDeg: 90 });
 cctx.putImageData(id, 0, 0);
+// taller overlay canvas: the face (153) + margin below the chin, so the
+// chin rounding is never cut by the canvas edge
+const BH2 = BH + 25;
+const ctor = createCanvas(W, BH2);
+const pctx = ctor.getContext('2d');
+pctx.fillStyle = 'rgb(246, 243, 238)'; // PAPER
+pctx.fillRect(0, 0, W, BH2);
+pctx.drawImage(faceCv, 0, 0);
 const out = createCanvas(W, H);
 const ctx = out.getContext('2d');
 ctx.drawImage(photo, 0, 0);
