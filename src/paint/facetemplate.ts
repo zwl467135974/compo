@@ -437,11 +437,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     return Math.sqrt(dnx * dnx + dny * dny);
   };
   const faceD = (x: number, y: number): number => {
-    // wide enough to carry the temples: between the two domes lies a valley
-    // where the cranium dome's downward flank (Ny occlusion) swallows the
-    // key light and the side-light direction inverts
-    const fdx = (x - fcx) / (0.95 * mh);
-    const fdy = (y - (yHairline + 0.35 * faceH)) / (0.62 * faceH);
+    // WIDE and FLAT: the lower face must stay near-vertical (a rounder
+    // dome tilts it down, Ny occlusion swallows the key light and the
+    // side-light contrast between the nose flanks dies)
+    const fdx = (x - fcx) / (1.0 * mh);
+    const fdy = (y - (yHairline + 0.35 * faceH)) / (0.85 * faceH);
     return Math.sqrt(fdx * fdx + fdy * fdy);
   };
 
@@ -456,7 +456,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const halfN = noseHW * (0.45 + 0.5 * k);
       const u = Math.abs(x - fcx) / halfN;
       const v = y < yNose ? 0 : (y - yNose) / (0.05 * faceH);
-      z += 0.05 * w * bump(Math.max(u, v));
+      z += 0.065 * w * bump(Math.max(u, v));
     }
     // eye socket dips — wide and shallow, centered between brow and eye
     // (deeper versions read as closed eyes — the dip swallowed the eyeball)
@@ -603,15 +603,23 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
       const isMouthLine = lipU < 0.95 && Math.abs(y - yMouth) < 0.003 * faceH;
 
-      // skin tone: PORCELAIN — the model's skin is high-value, low-
-      // saturation warm; the old ramp (g·0.88+12) read orange-tan. The
-      // shadow cool-shift stays gentle (a strong one reads mauve)
+      // skin tone: PROBED from the model photo (pixel patches) — porcelain
+      // with near-CONSTANT chroma gaps: highlight (242,204,187), mid
+      // (233,205,190), jaw shadow (222,187,171), neck (190,162,139).
+      // r−g shrinks 36→28 but g−b GROWS 17→23 as the value drops (probed:
+      // highlight (242,204,187) vs neck (190,162,139) — the shadow keeps
+      // its blue; a cool-shifted shadow reads mauve instead)
       const wS = Math.min(1, Math.max(0, (150 - g2) / 50));
-      let r = Math.min(255, g2 * 0.78 + 62);
-      let gg = Math.min(245, (g2 * 0.74 + 46) * (1 - wS) + (g2 * 0.70 + 30) * wS);
-      let b = Math.min(240, (g2 * 0.72 + 34) * (1 - wS) + (g2 * 0.68 + 34) * wS);
-      // blush: soft pink on the cheek mounds + around the mouth (red lives
-      // in the wet zones — stage-③ ramp's first layer)
+      const gap1 = 36 - 8 * wS;
+      const gap2 = 17 + 6 * wS;
+      // value stays ~1:1 with the Lambert field (a compressed slope kills
+      // the light response); the chroma comes from the measured gaps
+      let r = Math.min(255, g2 * 0.92 + 40);
+      let gg = Math.max(120, r - gap1);
+      let b = Math.max(110, gg - gap2);
+      // blush: soft pink on the cheek mounds + around the mouth — the
+      // photo's cheeks run (242,204,187) vs forehead (233,205,190): the
+      // blush widens the r−g gap and leaves g,b alone
       let warm = 0;
       const wu = (x - fcx) / (mouthHW * 1.6);
       const wv = (y - (yMouth - 0.02 * faceH)) / (0.14 * faceH);
@@ -624,20 +632,35 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         if (sd < 1) warm += (1 - sd) * 0.35;
       }
       r = Math.min(255, r + 14 * warm);
-      b = Math.min(255, b + 7 * warm);
-      gg = Math.max(0, gg - 4 * warm);
-      // nasolabial creases shade before the lips (they pass beside them)
+      // the tear-trough: the photo's under-eye zone (202,165,150) sits
+      // clearly below the cheek tone — a soft dark band reads as structure
+      const underEye = 0.14 * Math.max(0, 1 - Math.abs(y - (yEyes + 0.055 * faceH)) / (0.03 * faceH));
+      if (underEye > 0) {
+        for (const s of [-1, 1] as const) {
+          const du = Math.abs(x - g.sideX(s, eyeDX)) / (0.06 * h);
+          if (du < 1) {
+            const k = underEye * (1 - du);
+            r -= 22 * k;
+            gg -= 20 * k;
+            b -= 16 * k;
+          }
+        }
+      }
+      // nasolabial creases: the real alar shadow runs (165,128,110) —
+      // much deeper than the surrounding skin
       if (nasoA > 0) {
-        r -= 18 * nasoA;
-        gg -= 14 * nasoA;
-        b -= 10 * nasoA;
+        r -= 42 * nasoA;
+        gg -= 36 * nasoA;
+        b -= 30 * nasoA;
       }
       if (lipA > 0) {
         // bright coral — the lips read lighter and more saturated than the
         // skin value suggests (they catch the light)
-        const lr = Math.min(255, g2 * 0.55 + 118);
-        const lg = Math.min(185, g2 * 0.36 + 52);
-        const lb = Math.min(175, g2 * 0.32 + 52);
+        // probed: the lower lip center runs (187, 82, 81) — high-saturation
+        // coral, r−g ≈ 105
+        const lr = Math.min(230, g2 * 0.45 + 115);
+        const lg = Math.min(120, g2 * 0.20 + 35);
+        const lb = Math.min(120, g2 * 0.18 + 38);
         r += (lr - r) * lipA;
         gg += (lg - gg) * lipA;
         b += (lb - b) * lipA;
@@ -685,13 +708,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         b = b * (1 - nostrilA) + g2 * 0.10 * nostrilA;
       }
       if (browA > 0) {
-        r = r * (1 - browA) + g2 * 0.30 * browA;
-        gg = gg * (1 - browA) + g2 * 0.26 * browA;
-        b = b * (1 - browA) + g2 * 0.21 * browA;
+        // probed brow-mid (179,153,138) — a soft warm gray over skin
+        const br = g2 * 0.62 + 30, bg = g2 * 0.55 + 22, bb = g2 * 0.50 + 16;
+        r = r * (1 - browA) + br * browA;
+        gg = gg * (1 - browA) + bg * browA;
+        b = b * (1 - browA) + bb * browA;
       }
-      // hair alpha-composites over the skin — chestnut brown, not black
+      // hair alpha-composites over the skin — probed chestnut: lit crown
+      // (85,62,51), mid (49,36,31), dark (40,27,27)
       if (hairA > 0) {
-        const hr = Math.min(150, g2 * 0.42 + 8), hgn = Math.min(105, g2 * 0.30 + 4), hb = Math.min(80, g2 * 0.22 + 2);
+        const hr = Math.min(95, g2 * 0.32 + 6), hgn = Math.min(70, g2 * 0.24 + 3), hb = Math.min(58, g2 * 0.19 + 2);
         r = r * (1 - hairA) + hr * hairA;
         gg = gg * (1 - hairA) + hgn * hairA;
         b = b * (1 - hairA) + hb * hairA;
