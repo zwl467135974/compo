@@ -53,15 +53,18 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 
 // ---- the measured face outline (the model) --------------------------------
 
-// (t, half-width / maxHalf) anchors read off 6x crops of the model photo
-// (the hair is TUCKED BEHIND THE EARS — the full face outline temple→jaw is
-// visible; earlier reads that truncated it to 0.685·faceH were losing the
-// shadowed cheek edges). t = fraction of faceH (hairline→chin = 110px),
-// width / maxW (100px at the cheekbone, t≈0.55 — the face is nearly as wide
-// as tall). The chin rounds off only in the last 8%.
+// (t, half-width / maxHalf) anchors from the CALIBRATED skin classifier
+// (thresholds calibrated on the probed swatches — earlier reads were
+// corrupted by lit hair strands and shadowed cheek edges). t = fraction of
+// faceH (hairline y=55 → chin y=173, faceH = 118px); width / maxW (91px at
+// the EYE row t≈0.36 — the widest zone; a broad oval staying wide through
+// the cheeks then tapering into a rounded chin). The hair sweep hugs this
+// curve exactly: the outline doubles as the hairline arch (hairlineYAt
+// inverts it).
 const OUTLINE: [number, number][] = [
-  [0.00, 0.86], [0.14, 0.90], [0.27, 0.92], [0.41, 0.96], [0.55, 1.00],
-  [0.68, 0.99], [0.82, 0.93], [0.91, 0.84], [0.96, 0.60], [1.00, 0.10],
+  [0.00, 0.46], [0.07, 0.53], [0.13, 0.65], [0.17, 0.74], [0.27, 0.91],
+  [0.36, 1.00], [0.44, 0.97], [0.60, 0.99], [0.78, 0.92], [0.88, 0.48],
+  [0.95, 0.31], [1.00, 0.08],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -131,21 +134,21 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   const at = Math.abs(t);
   const cx = w / 2;
   const fcx = cx + t * w * 0.05;
-  // all constants measured on 6x crops of the model photo (see OUTLINE):
-  // faceH = 113px of the 141px head (crown 0.20h), face nearly as wide as
-  // tall (maxW = 0.885·faceH — the hair is tucked behind the ears)
-  const faceH = 0.80 * h;
+  // all constants measured on the model photo with the calibrated
+  // classifier + u2net matte (see OUTLINE): faceH = 118px of the 153px
+  // head (crown 0.23h); maxW = 0.77·faceH at the eye row
+  const faceH = 0.77 * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.4425 * faceH;
-  const yBrow = yHairline + 0.296 * faceH; // brow strokes y≈93
-  const yEyes = yHairline + 0.425 * faceH; // eye centers y≈108
-  const yNose = yHairline + 0.743 * faceH; // nose base y≈144
-  const yMouth = yHairline + 0.823 * faceH; // lip parting y≈153
+  const maxHalf = 0.3855 * faceH;
+  const yBrow = yHairline + 0.305 * faceH; // brow strokes y≈91
+  const yEyes = yHairline + 0.436 * faceH; // eye centers y≈106.5
+  const yNose = yHairline + 0.754 * faceH; // nose base y≈144
+  const yMouth = yHairline + 0.822 * faceH; // lip parting y≈152
   const yChin = h;
-  const eyeDX = 0.24 * 2 * maxHalf; // pupils ±23.75px of maxW 100
-  const eyeHW = 0.10 * 2 * maxHalf; // eye opening 20px wide (large, low-set)
-  const noseHW = 0.165 * 2 * maxHalf; // alar span 32.5px
-  const mouthHW = 0.185 * 2 * maxHalf; // lip corners 42.5px (soft smile)
+  const eyeDX = 0.26 * 2 * maxHalf; // pupils ±23.75px of maxW 91
+  const eyeHW = 0.11 * 2 * maxHalf; // eye opening 20px (large, low-set)
+  const noseHW = 0.179 * 2 * maxHalf; // alar span 32.5px
+  const mouthHW = 0.233 * 2 * maxHalf; // lip corners 42.5px (soft smile)
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
     fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
@@ -153,34 +156,42 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   // the hair: TUCKED BEHIND THE EARS — it shows as the crown dome above
   // the hairline arch, a thin rim beyond the face edge, and waves widening
   // beside the jaw below the ears; the ears themselves poke out (skin)
-  const hairHalfMax = Math.min(0.55 * faceH, 0.46 * w);
+  const hairHalfMax = Math.min(0.63 * faceH, 0.47 * w); // matte: crest half ≈ 0.63·faceH
   const halfAt = (y: number, s: 1 | -1): number => {
     const scale = scaleFor(s);
     if (y >= yChin) return 0;
     if (y < yHairline) {
-      // crown dome: ellipse cap, crest at 51% up the crown (the grid read)
+      // crown dome: SLIM — the matte shows the crown at only ~60% of the
+      // crest half-width mid-crown (0.785/0.70/0.60/0.45/0 at
+      // u = 0/.25/.5/.75/1); the hair keeps widening below the hairline
       const u = (yHairline - y) / yHairline;
-      const v = u <= 0.5
-        ? 0.95 * Math.sqrt(Math.max(0, 1 - ((0.5 - u) / 1.3) * ((0.5 - u) / 1.3)))
-        : 0.95 * Math.sqrt(Math.max(0, 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5)));
+      const v = 0.785 * Math.sqrt(Math.max(0, 1 - (u / 1.02) * (u / 1.02)));
       return hairHalfMax * v * scale;
     }
+    // below the hairline the hair mass IS the silhouette — the matte fits
+    // 0.80 of the crest at the hairline rising to 1.0 by the cheek rows
     const tt = (y - yHairline) / faceH;
-    const face = maxHalf * outlineHalf(tt);
-    const rim = 0.05 * faceH * (0.4 + 0.6 * smoothstep(0.1, 0.5, tt)); // hair behind the face edge
-    const ear = 0.075 * faceH * bump((tt - 0.63) / 0.16); // the ear pokes out
-    const wave = 0.15 * faceH * smoothstep(0.74, 1, tt); // waves widen past the jaw
-    return (face + rim + ear + wave) * scale;
+    return hairHalfMax * (0.80 + 0.20 * smoothstep(0, 0.55, tt) - 0.01 * smoothstep(0.8, 1, tt)) * scale;
   };
   const faceHalfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin) return 0;
     if (y < yHairline) return 0;
     return maxHalf * outlineHalf((y - yHairline) / faceH) * scaleFor(s);
   };
-  // the hairline ARCH: the exposed forehead is a wide dome — the sweep
-  // drops ~0.30·faceH toward the temple corners (grid read: y60→y95)
-  const hairlineYAt = (x: number): number =>
-    yHairline + 0.30 * faceH * smoothstep(0.3, 1.0, Math.abs(x - fcx) / maxHalf);
+  // the hairline ARCH = the OUTLINE curve itself, inverted: the hair sweep
+  // hugs the face edge, so the skin starts (per column x) at the y where
+  // the outline reaches |x−fcx| — one curve, two roles
+  const hairlineYAt = (x: number): number => {
+    const dx = Math.abs(x - fcx) / maxHalf;
+    if (dx <= OUTLINE[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
+    if (dx >= 1) return yChin; // beyond the face's widest zone: all hair
+    let i = 0;
+    while (i < OUTLINE.length - 1 && OUTLINE[i + 1][1] < dx) i++;
+    const p1 = OUTLINE[i];
+    const p2 = OUTLINE[i + 1];
+    const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
+    return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
+  };
   return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
@@ -431,7 +442,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     return c * c;
   };
   const cranD = (x: number, y: number): number => {
-    const hairMax = Math.min(0.55 * faceH, 0.46 * w);
+    const hairMax = Math.min(0.63 * faceH, 0.47 * w);
     const dnx = (x - fcx) / (hairMax * (x >= fcx ? 0.88 : 1.0));
     const dny = (y - yHairline) / yHairline;
     return Math.sqrt(dnx * dnx + dny * dny);

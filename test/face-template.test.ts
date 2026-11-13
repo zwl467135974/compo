@@ -23,14 +23,14 @@ const H = 620;
 const CX = W / 2;
 // measured canon (buildGeom): faceH = 0.78h, crown 0.22h, face nearly as
 // wide as tall (maxHalf = 0.45·faceH)
-const faceH = 0.80 * H;
-const yHairline = Math.round(0.20 * H); // 124
-const yBrow = Math.round(yHairline + 0.296 * faceH); // 267
-const yEyes = Math.round(yHairline + 0.425 * faceH); // 330
-const yNose = Math.round(yHairline + 0.743 * faceH); // 483
-const yMouth = Math.round(yHairline + 0.823 * faceH); // 534
-const maxHalf = 0.4425 * faceH; // 217
-const eyeDX = Math.round(0.24 * 2 * maxHalf); // 104 — eye centers at 176/384
+const faceH = 0.77 * H;
+const yHairline = Math.round(0.23 * H); // 143
+const yBrow = Math.round(yHairline + 0.305 * faceH); // 288
+const yEyes = Math.round(yHairline + 0.436 * faceH); // 350
+const yNose = Math.round(yHairline + 0.754 * faceH); // 503
+const yMouth = Math.round(yHairline + 0.822 * faceH); // 552
+const maxHalf = 0.3855 * faceH; // 184
+const eyeDX = Math.round(0.26 * 2 * maxHalf); // 96 — eye centers at 184/376
 
 async function renderFrame(mode: 'lines' | 'planes' | 'both' | 'render', turn = 0, lightDeg = 0): Promise<Uint8ClampedArray> {
   const cv = createCanvas(W, H);
@@ -54,7 +54,7 @@ test('construction lines — measured lines inked at their canon rows', async ()
   const d = await renderFrame('lines');
   const inkAt = (x: number, y: number): boolean => d[(y * W + x) * 4] < 200;
   // brow line at the measured 30% of faceH, spanning the face front
-  assert.ok(inkAt(CX - 80, yBrow) && inkAt(CX + 80, yBrow), 'brow line spans the face');
+  assert.ok(inkAt(CX - 80, yBrow - 1) && inkAt(CX + 80, yBrow - 1), 'brow line spans the face');
   // center line from hairline down
   assert.ok(inkAt(CX, yHairline + 20) && inkAt(CX, 500), 'center line vertical');
   // nose base and mouth lines
@@ -67,7 +67,8 @@ test('construction lines — measured lines inked at their canon rows', async ()
   // just beyond it (the hair is tucked BEHIND — no curtain snap-in)
   const rowY = yHairline + 2;
   const runs: number[] = [];
-  for (let x = CX + Math.round(0.50 * maxHalf); x < W - 1; x++) {
+  // the calibrated forehead arch is a WIDE dome (~0.46·maxHalf at the top)
+  for (let x = CX + Math.round(0.30 * maxHalf); x < W - 1; x++) {
     if (inkAt(x, rowY)) {
       let end = x;
       while (end < W - 1 && inkAt(end + 1, rowY)) end++;
@@ -76,9 +77,10 @@ test('construction lines — measured lines inked at their canon rows', async ()
     }
   }
   assert.ok(runs.length >= 1, `face+hair boundary at the hairline row (got ${runs.length})`);
-  assert.ok(runs[0] > 0.78 * maxHalf && runs[0] < 1.02 * maxHalf, `hairline-row boundary at ${runs[0].toFixed(0)}px (maxHalf ${maxHalf.toFixed(0)})`);
+  assert.ok(runs[0] > 0.35 * maxHalf && runs[0] < 0.60 * maxHalf, `wide arch top at ${runs[0].toFixed(0)}px (maxHalf ${maxHalf.toFixed(0)})`);
   // the hairline ARCH: the exposed forehead is a wide dome — the arch guide
   // hugs the hairline row near the center (archY(290) ≈ yHairline)
+  // the wide arch hugs the hairline row across the forehead opening
   assert.ok(inkAt(CX + 60, yHairline - 1) || inkAt(CX + 60, yHairline) || inkAt(CX + 60, yHairline + 1) || inkAt(CX + 60, yHairline + 2), 'hairline arch curve');
   // cheekbone peak (0.55 of faceH — the measured max row) is wide
   const peakY = Math.round(yHairline + 0.55 * faceH);
@@ -111,12 +113,12 @@ test('plane shading — sockets darker than the forehead, light flips the asymme
   // sockets sit under the brow line, forehead above it
   assert.ok(lum(leftLit, CX - 111, 320) < lum(leftLit, CX - 111, 240) - 8, 'socket darker than forehead');
   // temple: with light from the left, the left temple is lighter than the right
-  const ltL = lum(leftLit, CX - 180, 240);
-  const ltR = lum(leftLit, CX + 180, 240);
+  const ltL = lum(leftLit, CX - 160, 240);
+  const ltR = lum(leftLit, CX + 160, 240);
   assert.ok(ltL > ltR, `left-lit: left temple ${ltL} should be lighter than right ${ltR}`);
   // flipping the light flips the temples
-  const rtL = lum(rightLit, CX - 180, 240);
-  const rtR = lum(rightLit, CX + 180, 240);
+  const rtL = lum(rightLit, CX - 160, 240);
+  const rtR = lum(rightLit, CX + 160, 240);
   assert.ok(rtR > rtL, `right-lit: right temple ${rtR} should be lighter than left ${rtL}`);
 });
 
@@ -191,7 +193,7 @@ test('value render — light side brighter, nose flank lit, socket occluded', as
     }
     return s / (16 * 28);
   };
-  assert.ok(patchLum(CX - 134, 268) < patchLum(CX - 134, 225) - 3, 'socket upper wall occluded vs forehead zone');
+  assert.ok(patchLum(CX - 134, 292) < patchLum(CX - 134, 245) - 3, 'socket upper wall occluded vs forehead zone');
   // the forehead's lit side brighter than its shadow side
   assert.ok(lum(CX - 100, 240) > lum(CX, 240), 'forehead lit side brighter than shadow side');
 });
@@ -207,8 +209,8 @@ test('value render — determinism and light flip', async () => {
   const leftLit = await renderFrame('render', 0, 0);
   const rightLit = await renderFrame('render', 0, 200);
   // the shadow side swaps when the light flips (±115 stays inside the skin)
-  assert.ok(lum(leftLit, CX - 115, 250) > lum(rightLit, CX - 115, 250), 'left-lit: left temple lighter');
-  assert.ok(lum(rightLit, CX + 65, 250) > lum(leftLit, CX + 65, 250), 'right-lit: right temple lighter');
+  assert.ok(lum(leftLit, CX - 140, 250) > lum(rightLit, CX - 140, 250), 'left-lit: left temple lighter');
+  assert.ok(lum(rightLit, CX + 140, 250) > lum(leftLit, CX + 140, 250), 'right-lit: right temple lighter');
 });
 
 test('op surface — render mode params validate and apply', async () => {
