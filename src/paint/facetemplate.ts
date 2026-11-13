@@ -277,6 +277,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const yNose = 2 * ry;
   const yChin = h;
   const yEyes = yBrow + 0.055 * h;
+  const yMouth = yNose + (yChin - yNose) * 0.42;
+  const yHair = 0.10 * h;
   const e = w / 5;
   // the face-mass dome spans brow..chin exactly (center yNose, ry h/3)
   const fcy = yNose;
@@ -361,6 +363,22 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     const cu = (x - fcx) / (0.085 * w);
     const cvv = (y - (yChin - 0.045 * h)) / (0.07 * h);
     z += 0.055 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
+    // eyeball spheres — subtle protrusion from the sockets (catches light)
+    for (const s of [-1, 1]) {
+      const su = (x - (fcx + s * e)) / (0.045 * w);
+      const sv = (y - (yEyes + 0.005 * h)) / (0.045 * h);
+      z += 0.02 * w * bump(Math.sqrt(su * su + sv * sv));
+    }
+    // upper + lower lip mounds (between nose base and chin)
+    const lu = (x - fcx) / (e * 1.05);
+    if (lu < 1) {
+      const lipY1 = yMouth - 0.018 * h;
+      const lipY2 = yMouth + 0.02 * h;
+      const u1 = (y - lipY1) / (0.02 * h);
+      const u2 = (y - lipY2) / (0.025 * h);
+      if (u1 > -1 && u1 < 1) z += 0.025 * w * bump(Math.abs(u1));
+      if (u2 > -1 && u2 < 1) z += 0.035 * w * bump(Math.abs(u2));
+    }
     return z;
   };
 
@@ -388,9 +406,56 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       let g = Math.round(Math.min(1, Math.max(0, I)) * 255);
       g = Math.round((g - 128) * contrast + 128);
       g = Math.min(255, Math.max(0, g));
-      data[p] = g;
-      data[p + 1] = g;
-      data[p + 2] = g;
+
+      // ---- region classification + skin/hair/eye/lip coloring ----
+      const cd = cranD(x, y);
+      const fd = faceD(x, y);
+      // hair: a soft mask that follows the face dome contour — full above
+      // the hairline, fading where the face dome takes over (no rectangles)
+      let hairA = 0;
+      if (fd > 0.72 && cd < 0.92) hairA = Math.min(1, (fd - 0.72) / 0.20);
+      else if (y < yHair) hairA = 1;
+      else if (y < yHair + 0.03 * h) hairA = Math.max(0, 1 - (y - yHair) / (0.03 * h));
+      // iris/pupil: dark disc at each eye center
+      let isIris = false;
+      let isEyeWhite = false;
+      for (const s of [-1, 1]) {
+        const edx = x - (fcx + s * e);
+        const edy = y - yEyes;
+        const ed = Math.sqrt(edx * edx + edy * edy);
+        if (ed < 0.024 * w) isIris = true;
+        else if (ed < 0.042 * w && Math.abs(edy) < 0.026 * h) isEyeWhite = true;
+      }
+      // lips: between the nose base and the chin mound
+      const lipTop = yMouth - 0.022 * h;
+      const lipBot = yMouth + 0.032 * h;
+      const isLip = y > lipTop && y < lipBot && Math.abs(x - fcx) < e * 0.90;
+
+      // skin tone: warm base from the grayscale value
+      let r: number, gg: number, b: number;
+      if (isIris) {
+        r = g * 0.18; gg = g * 0.14; b = g * 0.10;
+      } else if (isEyeWhite) {
+        r = Math.max(180, g * 0.92); gg = Math.max(176, g * 0.88); b = Math.max(164, g * 0.80);
+      } else if (isLip) {
+        r = Math.min(255, g * 0.82 + 28); gg = g * 0.48 + 8; b = g * 0.42 + 4;
+      } else {
+        // skin — warm base + cooler shadows (the subsurface intuition)
+        r = Math.min(255, g * 0.88 + 12);
+        gg = Math.min(240, g * 0.76 + 6);
+        b = Math.min(230, g * 0.62 + 4);
+        if (g < 150) { b = g * 0.66; gg = g * 0.68; }
+      }
+      // hair alpha-composites over the skin
+      if (hairA > 0) {
+        const hr = g * 0.28, hgn = g * 0.22, hb = g * 0.17;
+        r = r * (1 - hairA) + hr * hairA;
+        gg = gg * (1 - hairA) + hgn * hairA;
+        b = b * (1 - hairA) + hb * hairA;
+      }
+      data[p] = Math.round(Math.min(255, Math.max(0, r)));
+      data[p + 1] = Math.round(Math.min(255, Math.max(0, gg)));
+      data[p + 2] = Math.round(Math.min(255, Math.max(0, b)));
       data[p + 3] = 255;
     }
   }
