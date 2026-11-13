@@ -3,7 +3,7 @@
   "version": 10,
   "canvas": {
     "width": 1740,
-    "height": 780
+    "height": 1560
   },
   "layers": [
     {
@@ -34,6 +34,36 @@
       "transform": {
         "x": 1220,
         "y": 80
+      }
+    },
+    {
+      "id": "face-4",
+      "kind": "image",
+      "name": "渲染·左光",
+      "imageFile": "images/face-4.png",
+      "transform": {
+        "x": 60,
+        "y": 860
+      }
+    },
+    {
+      "id": "face-5",
+      "kind": "image",
+      "name": "渲染·右转",
+      "imageFile": "images/face-5.png",
+      "transform": {
+        "x": 640,
+        "y": 860
+      }
+    },
+    {
+      "id": "face-6",
+      "kind": "image",
+      "name": "渲染·右高光",
+      "imageFile": "images/face-6.png",
+      "transform": {
+        "x": 1220,
+        "y": 860
       }
     }
   ]

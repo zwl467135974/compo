@@ -14,7 +14,7 @@
  */
 import { rasterizeSubpathsCoverage, type FillSubpath } from './pathfill.js';
 
-export type FaceMode = 'lines' | 'planes' | 'both';
+export type FaceMode = 'lines' | 'planes' | 'both' | 'render';
 
 export interface FaceTemplateSpec {
   /** layer-local head box (0..w, 0..h) */
@@ -25,6 +25,12 @@ export interface FaceTemplateSpec {
   /** light direction, degrees: 0..179 = from the viewer's LEFT, 180..359 = right; default 0 */
   lightDeg?: number;
   mode?: FaceMode;
+  /** render mode only: ambient floor 0..1 (default 0.34) */
+  ambient?: number;
+  /** render mode only: value contrast multiplier (default 1) */
+  contrast?: number;
+  /** render mode only: light elevation degrees (default 38) */
+  elev?: number;
 }
 
 const PAPER: [number, number, number] = [246, 243, 238];
@@ -197,6 +203,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
 /** Validated spec from the op's raw JSON. */
 export function validateFaceSpec(raw: {
   w?: unknown; h?: unknown; turn?: unknown; lightDeg?: unknown; mode?: unknown;
+  ambient?: unknown; contrast?: unknown; elev?: unknown;
 }): FaceTemplateSpec {
   const w = raw.w;
   const h = raw.h;
@@ -207,6 +214,168 @@ export function validateFaceSpec(raw: {
   const lightDeg = raw.lightDeg ?? 0;
   if (typeof lightDeg !== 'number' || !Number.isFinite(lightDeg) || lightDeg < 0 || lightDeg >= 360) throw new Error('faceTemplate: lightDeg must be 0..359');
   const mode = raw.mode ?? 'both';
-  if (mode !== 'lines' && mode !== 'planes' && mode !== 'both') throw new Error('faceTemplate: mode must be lines|planes|both');
-  return { w, h: h as number, turn, lightDeg, mode };
+  if (mode !== 'lines' && mode !== 'planes' && mode !== 'both' && mode !== 'render') throw new Error('faceTemplate: mode must be lines|planes|both|render');
+  const ambient = raw.ambient ?? 0.34;
+  if (typeof ambient !== 'number' || !Number.isFinite(ambient) || ambient < 0 || ambient > 1) throw new Error('faceTemplate: ambient must be 0..1');
+  const contrast = raw.contrast ?? 1;
+  if (typeof contrast !== 'number' || !Number.isFinite(contrast) || contrast <= 0) throw new Error('faceTemplate: contrast must be > 0');
+  const elev = raw.elev ?? 38;
+  if (typeof elev !== 'number' || !Number.isFinite(elev) || elev < 5 || elev > 85) throw new Error('faceTemplate: elev must be 5..85 degrees');
+  return { w, h: h as number, turn, lightDeg, mode, ambient, contrast, elev };
+}
+
+// ---- stage ②: the value render (单光源明暗) -------------------------------
+// The masters' step-2 logic, codified: the head is an analytic HEIGHT FIELD —
+// ellipsoid cranium + face-mass ellipsoid, with the nose as a sharp wedge
+// bump, eye sockets as dips, cheek/chin as gentle mounds. Normals come from
+// central differences of that field; shading is Lambert + ambient + feature
+// occlusion. No transcendentals beyond IEEE sqrt — the Rust mirror reuses
+// the same formulas. (Classic atelier order: values BEFORE color.)
+
+export interface HeadRenderSpec extends FaceTemplateSpec {
+  /** ambient floor 0..1 (default 0.34) */
+  ambient?: number;
+  /** value contrast multiplier (default 1) */
+  contrast?: number;
+  /** light elevation, degrees above the image plane (default 38) */
+  elev?: number;
+}
+
+/** smooth polynomial bump: 1 at u=0, 0 at u=1, C1 — portable (no exp) */
+function bump(u: number): number {
+  const c = u >= 1 ? 0 : 1 - u * u;
+  return c * c;
+}
+
+/** Renders the shaded value head. Grayscale — color is stage ③. */
+export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: HeadRenderSpec): void {
+  const t = spec.turn ?? 0;
+  const lightDeg = spec.lightDeg ?? 0;
+  const ambient = spec.ambient ?? 0.34;
+  const contrast = spec.contrast ?? 1;
+  const elev = ((spec.elev ?? 38) * Math.PI) / 180;
+  // lightDeg is the compass direction the light comes FROM: 0 = viewer's
+  // left, 90 = front, 180 = right, 270 = behind (mostly ambient then)
+  const az = (lightDeg * Math.PI) / 180;
+  const Lx = -Math.cos(az) * Math.cos(elev);
+  const Ly = -Math.sin(elev);
+  const Lz = Math.sin(az) * Math.cos(elev);
+
+  const cx = w / 2;
+  const ccx = cx + t * w * 0.05;
+  const fcx = cx + t * w * 0.09;
+  const rx = w / 2;
+  const ry = h / 3;
+  const rxFar = rx * (1 + 0.14 * Math.abs(t));
+  const rxNear = rx * (1 - 0.12 * Math.abs(t));
+  const yBrow = ry;
+  const yNose = 2 * ry;
+  const yChin = h;
+  const yEyes = yBrow + 0.055 * h;
+  const e = w / 5;
+  // the face-mass dome spans brow..chin exactly (center yNose, ry h/3)
+  const fcy = yNose;
+  const frx = 0.42 * w;
+  const fry = h / 3;
+
+  // SOFT-RIM domes: height = A * (1 - d²)² — zero height AND zero slope at
+  // the rim, so overlapping domes blend without crease lines (the hard-rim
+  // version showed every ellipsoid edge as a visible crease — learned live).
+  // The per-row silhouette width is the RSS of the two dome profiles.
+  const dome = (d: number): number => {
+    const c = d >= 1 ? 0 : 1 - d * d;
+    return c * c;
+  };
+  const cranD = (x: number, y: number): number => {
+    const dnx = (x - ccx) / (x >= ccx ? rxNear : rxFar);
+    const dny = (y - yBrow) / ry;
+    return Math.sqrt(dnx * dnx + dny * dny);
+  };
+  const faceD = (x: number, y: number): number => {
+    const fdx = (x - fcx) / frx;
+    const fdy = (y - fcy) / fry;
+    return Math.sqrt(fdx * fdx + fdy * fdy);
+  };
+  // silhouette half-width = the ELLIPSE profiles (a round crown), while the
+  // height falloff stays soft-rim — the two are different concerns
+  const cranHalf = (y: number): number => {
+    const d = Math.abs((y - yBrow) / ry);
+    return d >= 1 ? 0 : rx * Math.sqrt(1 - d * d);
+  };
+  const faceHalf = (y: number): number => {
+    const d = Math.abs((y - fcy) / fry);
+    return d >= 1 ? 0 : frx * Math.sqrt(1 - d * d);
+  };
+  const halfW = (y: number): number => Math.sqrt(cranHalf(y) * cranHalf(y) + faceHalf(y) * faceHalf(y));
+  const inside = (x: number, y: number): boolean => Math.abs(x - cx) <= halfW(y);
+
+  // feature relief (heights in px) — polynomial bumps on the blended base
+  const bump = (u: number): number => {
+    const c = u >= 1 ? 0 : 1 - u * u;
+    return c * c;
+  };
+  const relief = (x: number, y: number): number => {
+    let z = 0.34 * w * dome(cranD(x, y)) + 0.30 * w * dome(faceD(x, y));
+    // nose wedge: ridge from the eye band down past the base, sharp sides
+    if (y > yEyes && y < yNose + 0.045 * h) {
+      const k = y <= yNose ? (y - yEyes) / (yNose - yEyes) : 1 - (y - yNose) / (0.045 * h);
+      const halfN = (0.030 + 0.028 * k) * w;
+      const u = Math.abs(x - fcx) / halfN;
+      const v = y < yNose ? 0 : (y - yNose) / (0.045 * h);
+      z += 0.11 * w * bump(Math.max(u, v));
+    }
+    // eye socket dips — wide and shallow (they sit between brow ridge and eye)
+    for (const s of [-1, 1]) {
+      const su = (x - (fcx + s * e)) / (0.13 * w);
+      const sv = (y - (yBrow + 0.05 * h)) / (0.055 * h);
+      z -= 0.045 * w * bump(Math.sqrt(su * su + sv * sv));
+    }
+    // brow ridges — a soft shelf above each socket
+    for (const s of [-1, 1]) {
+      const su = (x - (fcx + s * e)) / (0.12 * w);
+      const sv = (y - (yBrow - 0.008 * h)) / (0.035 * h);
+      z += 0.02 * w * bump(Math.sqrt(su * su + sv * sv));
+    }
+    // cheek mounds
+    for (const s of [-1, 1]) {
+      const su = (x - (fcx + s * 0.19 * w)) / (0.17 * w);
+      const sv = (y - (yEyes + 0.12 * h)) / (0.12 * h);
+      z += 0.045 * w * bump(Math.sqrt(su * su + sv * sv));
+    }
+    // chin mound
+    const cu = (x - fcx) / (0.12 * w);
+    const cvv = (y - (yChin - 0.05 * h)) / (0.08 * h);
+    z += 0.05 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
+    return z;
+  };
+
+  for (let y = 0; y < h; y++) {
+    const hw = halfW(y);
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      data[p] = PAPER[0];
+      data[p + 1] = PAPER[1];
+      data[p + 2] = PAPER[2];
+      data[p + 3] = 255;
+      if (Math.abs(x - cx) > hw || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
+      const z = relief(x, y);
+      const zx = relief(x + 1, y) - z;
+      const zy = relief(x, y + 1) - z;
+      const inv = 1 / Math.sqrt(zx * zx + zy * zy + 1);
+      const Nx = -zx * inv;
+      const Ny = -zy * inv;
+      const Nz = inv;
+      const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
+      let I = ambient + (1 - ambient) * diff;
+      // downward-facing surfaces pick up occlusion (under-brow/nose/chin)
+      I *= 1 - 0.32 * Math.max(0, Ny);
+      let g = Math.round(Math.min(1, Math.max(0, I)) * 255);
+      g = Math.round((g - 128) * contrast + 128);
+      g = Math.min(255, Math.max(0, g));
+      data[p] = g;
+      data[p + 1] = g;
+      data[p + 2] = g;
+      data[p + 3] = 255;
+    }
+  }
 }

@@ -13,22 +13,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
-import { drawFaceTemplate, validateFaceSpec } from '../src/paint/facetemplate.js';
+import { drawFaceTemplate, renderHead, validateFaceSpec } from '../src/paint/facetemplate.js';
 
 const W = 460;
 const H = 620;
 
-async function renderFrame(mode: 'lines' | 'planes' | 'both', turn = 0, lightDeg = 0): Promise<Uint8ClampedArray> {
+async function renderFrame(mode: 'lines' | 'planes' | 'both' | 'render', turn = 0, lightDeg = 0): Promise<Uint8ClampedArray> {
   const cv = createCanvas(W, H);
   const ctx = cv.getContext('2d');
   const id = ctx.getImageData(0, 0, W, H);
-  drawFaceTemplate(id.data, W, H, { w: W, h: H, mode, turn, lightDeg });
+  if (mode === 'render') renderHead(id.data, W, H, { w: W, h: H, mode, turn, lightDeg });
+  else drawFaceTemplate(id.data, W, H, { w: W, h: H, mode, turn, lightDeg });
   ctx.putImageData(id, 0, 0);
   return ctx.getImageData(0, 0, W, H).data;
 }
 
 test('validateSpec — box bounds and enums', () => {
-  assert.deepEqual(validateFaceSpec({ w: 460, h: 620 }), { w: 460, h: 620, turn: 0, lightDeg: 0, mode: 'both' });
+  assert.deepEqual(validateFaceSpec({ w: 460, h: 620 }), { w: 460, h: 620, turn: 0, lightDeg: 0, mode: 'both', ambient: 0.34, contrast: 1, elev: 38 });
   assert.throws(() => validateFaceSpec({ w: 10, h: 620 }), /w must be/);
   assert.throws(() => validateFaceSpec({ w: 460, h: 620, turn: 2 }), /turn/);
   assert.throws(() => validateFaceSpec({ w: 460, h: 620, lightDeg: 360 }), /lightDeg/);
@@ -108,6 +109,57 @@ test('op surface — faceTemplate adds a deterministic layer into a project', as
     assert.ok(readFileSync(join(dir, 'images', 'face-1.png')));
     assert.ok(readFileSync(join(dir, 'images', 'face-2.png')));
     await assert.rejects(() => applyOps(dir, [{ op: 'faceTemplate', x: 0, y: 0, w: 30, h: 620 }]), /w must be/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- stage ②: the value render (单光源明暗) -------------------------------
+
+test('value render — light side brighter, nose ridge lit, socket occluded', async () => {
+  const d = await renderFrame('render', 0, 0);
+  const lum = (x: number, y: number): number => {
+    const i = (y * W + x) * 4;
+    return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  };
+  // light from the viewer's left (lightDeg 0): left cheek lighter than right
+  const lc = lum(165, 315);
+  const rc = lum(295, 315);
+  assert.ok(lc > rc + 6, `left cheek ${lc.toFixed(0)} vs right ${rc.toFixed(0)}`);
+  // the nose ridge catches light; the sockets are occluded dips
+  assert.ok(lum(210, 330) > lum(250, 330) + 10, 'side light: the lit side of the nose brighter than the shadow side');
+  assert.ok(lum(138, 240) < lum(170, 280), 'socket occluded vs cheek beside it');
+  // the crown band (facing up toward the light) is brighter than the jaw underside
+  assert.ok(lum(230, 160) > lum(230, 590), 'crown brighter than the under-chin');
+});
+
+test('value render — determinism and light flip', async () => {
+  const a = await renderFrame('render', 0.4, 0);
+  const b = await renderFrame('render', 0.4, 0);
+  assert.deepEqual(a, b);
+  const lum = (d: Uint8ClampedArray, x: number, y: number): number => {
+    const i = (y * W + x) * 4;
+    return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+  };
+  const leftLit = await renderFrame('render', 0, 0);
+  const rightLit = await renderFrame('render', 0, 200);
+  // the shadow side of the cranium swaps when the light flips
+  assert.ok(lum(leftLit, 90, 190) > lum(rightLit, 90, 190), 'left-lit: left cranium lighter');
+  assert.ok(lum(rightLit, 370, 190) > lum(leftLit, 370, 190), 'right-lit: right cranium lighter');
+});
+
+test('op surface — render mode params validate and apply', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'compo-face-r-'));
+  try {
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 10, canvas: { width: 700, height: 700 }, layers: [] }));
+    await applyOps(dir, [
+      { op: 'faceTemplate', x: 40, y: 40, w: 460, h: 620, mode: 'render', lightDeg: 30, ambient: 0.4, contrast: 1.1, elev: 45, name: '明暗头' },
+    ]);
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(m.layers[0].name, '明暗头');
+    assert.ok(readFileSync(join(dir, 'images', 'face-1.png')));
+    await assert.rejects(() => applyOps(dir, [{ op: 'faceTemplate', x: 0, y: 0, w: 460, h: 620, mode: 'render', ambient: 2 }]), /ambient/);
+    await assert.rejects(() => applyOps(dir, [{ op: 'faceTemplate', x: 0, y: 0, w: 460, h: 620, mode: 'render', elev: 3 }]), /elev/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

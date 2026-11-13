@@ -379,7 +379,7 @@ export type Op =
       /** Loomis head construction (Genesis north-star stage ①): ball+plane
        *  skeleton, facial thirds, five-eye placement, Asaro plane blocks —
        *  deterministic paint into a new images/face-N.png layer */
-      turn?: number; lightDeg?: number; mode?: 'lines' | 'planes' | 'both'; name?: string }
+      turn?: number; lightDeg?: number; mode?: 'lines' | 'planes' | 'both' | 'render'; ambient?: number; contrast?: number; elev?: number; name?: string }
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
   | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
@@ -2213,11 +2213,16 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'faceTemplate': {
       const { drawFaceTemplate, validateFaceSpec } = await import('./paint/facetemplate.js');
-      const spec = validateFaceSpec({ w: op.w, h: op.h, turn: op.turn, lightDeg: op.lightDeg, mode: op.mode });
+      const spec = validateFaceSpec({ w: op.w, h: op.h, turn: op.turn, lightDeg: op.lightDeg, mode: op.mode, ambient: op.ambient, contrast: op.contrast, elev: op.elev });
       const fcv = createCanvas(spec.w, spec.h);
       const fctx = fcv.getContext('2d');
       const idata = fctx.getImageData(0, 0, spec.w, spec.h);
-      drawFaceTemplate(idata.data, spec.w, spec.h, spec);
+      if (spec.mode === 'render') {
+        const { renderHead } = await import('./paint/facetemplate.js');
+        renderHead(idata.data, spec.w, spec.h, spec);
+      } else {
+        drawFaceTemplate(idata.data, spec.w, spec.h, spec);
+      }
       fctx.putImageData(idata, 0, 0);
       const n = m.layers.filter((l) => l.id.startsWith('face-')).length;
       const fid = `face-${n + 1}`;
