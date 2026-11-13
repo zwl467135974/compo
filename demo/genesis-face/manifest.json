@@ -2,7 +2,7 @@
   "format": "compo-project",
   "version": 10,
   "canvas": {
-    "width": 1740,
+    "width": 1800,
     "height": 1560
   },
   "layers": [
@@ -12,7 +12,7 @@
       "name": "正面·左光",
       "imageFile": "images/face-1.png",
       "transform": {
-        "x": 60,
+        "x": 40,
         "y": 80
       }
     },
@@ -32,7 +32,7 @@
       "name": "左转·右光",
       "imageFile": "images/face-3.png",
       "transform": {
-        "x": 1220,
+        "x": 1240,
         "y": 80
       }
     },
@@ -42,7 +42,7 @@
       "name": "渲染·左光",
       "imageFile": "images/face-4.png",
       "transform": {
-        "x": 60,
+        "x": 40,
         "y": 860
       }
     },
@@ -62,7 +62,7 @@
       "name": "渲染·右高光",
       "imageFile": "images/face-6.png",
       "transform": {
-        "x": 1220,
+        "x": 1240,
         "y": 860
       }
     }

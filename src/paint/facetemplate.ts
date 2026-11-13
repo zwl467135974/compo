@@ -1,23 +1,29 @@
 /**
- * The Loomis face-construction template (Genesis north-star stage ①,
- * docs/genesis — the digital-painting pipeline's first stage codified).
- * Renders the classic ball-and-plane head construction onto a layer-local
- * RGBA buffer: cranium ellipse + brow-line equator + center line + side
- * planes + jaw wedge, the facial thirds (hairline/brow/nose/chin), the
- * five-eye feature placement, and Asaro-style plane blocks (flat values
- * split by a light direction). Everything is deterministic math over
- * polygons rasterized by the shared pathfill coverage kernel — no canvas
- * calls — so a Rust mirror can reuse the same kernel and land identical.
+ * The face-construction template (Genesis north-star stage ① + ② value
+ * render, docs/genesis — the digital-painting pipeline codified).
  *
- * v1 scope: front construction with a yaw `turn` (feature shift + far-side
- * compression); pitch is not yet parameterized.
+ * The silhouette is a MEASURED curve, not the classic ball-and-wedge
+ * schematic: the first version drew the Loomis cranium circle as the upper
+ * face and two straight jaw lines to the chin, which reads as an egg —
+ * a real 瓜子脸 opens from a narrow forehead (0.55 of max width at the
+ * hairline) to the cheekbone peak (0.98, ~28% down the face), eases in
+ * through the hidden mid-face (0.65 → 0.53) and only pulls hard to the
+ * rounded tip in the last ~8%. Those numbers come from a per-row skin-run
+ * measurement of a real ID photo (scripts/genesis-face-measure.ts); the
+ * anchor table below IS the model, and ① construction lines and ② render
+ * silhouette share it through buildGeom — the construction cannot drift
+ * from the render because they are the same function.
+ *
+ * Everything is deterministic math over the pathfill coverage kernel and
+ * per-pixel height-field shading — no canvas calls, no transcendentals
+ * beyond IEEE sqrt — so a Rust mirror can reuse the same formulas.
  */
 import { rasterizeSubpathsCoverage, type FillSubpath } from './pathfill.js';
 
 export type FaceMode = 'lines' | 'planes' | 'both' | 'render';
 
 export interface FaceTemplateSpec {
-  /** layer-local head box (0..w, 0..h) */
+  /** layer-local head box (0..w, 0..h); crown at y=0, chin at y=h */
   w: number;
   h: number;
   /** head yaw, -1 (turned viewer-left) .. 1 (viewer-right); default 0 */
@@ -45,27 +51,137 @@ const TONES = {
 type Pt = [number, number];
 interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 
-function ellipseArc(cx: number, cy: number, rxFar: number, rxNear: number, ry: number, from: number, to: number, n = 48): Pt[] {
-  // yaw: the near half narrows, the far half bulges (same rule as ellipseRing)
-  const pts: Pt[] = [];
-  for (let i = 0; i <= n; i++) {
-    const a = from + (to - from) * (i / n);
-    const c = Math.cos(a);
-    const rx = c >= 0 ? rxNear : rxFar;
-    pts.push([cx + c * rx, cy + Math.sin(a) * ry]);
-  }
-  return pts;
+// ---- the measured face outline (the model) --------------------------------
+
+// (t, half-width / maxHalf) anchors read off a labeled grid over the model
+// photo (tmp/grid-4x.png method — scripts/genesis-face-measure.ts's color
+// filters misread lit hair as skin and the neck as the chin; the grid is
+// ground truth). t = fraction of faceH (hairline→chin = 111px), width =
+// VISIBLE skin width / maxW (76px at the cheekbone, t=0.50). The chin keeps
+// 0.21 width at the last row — a rounded tip, not a spike.
+const OUTLINE: [number, number][] = [
+  [0.00, 0.63], [0.10, 0.74], [0.20, 0.82], [0.30, 0.87], [0.40, 0.95],
+  [0.50, 1.00], [0.60, 0.97], [0.70, 0.93], [0.80, 0.87], [0.89, 0.76],
+  [0.95, 0.55], [1.00, 0.21],
+];
+
+/** smooth polynomial ease 0→1 — portable (no transcendentals) */
+function smoothstep(a: number, b: number, x: number): number {
+  const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return u * u * (3 - 2 * u);
 }
 
-function ellipseRing(cx: number, cy: number, rxFar: number, rxNear: number, ry: number, n = 64): Pt[] {
-  const pts: Pt[] = [];
-  for (let i = 0; i <= n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const c = Math.cos(a);
-    const rx = c >= 0 ? rxNear : rxFar;
-    pts.push([cx + c * rx, cy + Math.sin(a) * ry]);
-  }
-  return pts;
+/** Catmull-Rom (finite-difference Hermite) through the measured anchors. */
+export function outlineHalf(t: number): number {
+  const n = OUTLINE.length;
+  if (t <= 0) return OUTLINE[0][1];
+  if (t >= 1) return 0;
+  let i = 0;
+  while (i < n - 2 && OUTLINE[i + 1][0] < t) i++;
+  const p0 = OUTLINE[Math.max(0, i - 1)];
+  const p1 = OUTLINE[i];
+  const p2 = OUTLINE[i + 1];
+  const p3 = OUTLINE[Math.min(n - 1, i + 2)];
+  const s = (t - p1[0]) / (p2[0] - p1[0]);
+  const m1 = ((p2[1] - p0[1]) / (p2[0] - p0[0])) * (p2[0] - p1[0]);
+  const m2 = ((p3[1] - p1[1]) / (p3[0] - p1[0])) * (p2[0] - p1[0]);
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const v = (2 * s3 - 3 * s2 + 1) * p1[1] + (s3 - 2 * s2 + s) * m1 + (-2 * s3 + 3 * s2) * p2[1] + (s3 - s2) * m2;
+  return Math.min(1, Math.max(0, v));
+}
+
+/** Shared geometry for both the construction drawing and the render —
+ *  one source of truth so ① and ② cannot drift. All constants from the
+ *  model measurement (see the ledger in docs/genesis). */
+export interface Geom {
+  cx: number;
+  fcx: number;
+  maxHalf: number;
+  yHairline: number;
+  faceH: number;
+  yBrow: number;
+  yEyes: number;
+  yNose: number;
+  yMouth: number;
+  yChin: number;
+  eyeDX: number;
+  eyeHW: number;
+  noseHW: number;
+  mouthHW: number;
+  at: number;
+  farS: 1 | -1;
+  /** head-silhouette half-width (hair dome above the hairline; below it the
+   *  HAIR silhouette — the curtains flank the face, so the outer boundary
+   *  eases from the dome width down along the face instead of snapping in
+   *  to the narrow forehead: that snap was the mushroom-cap bug) */
+  halfAt(y: number, s: 1 | -1): number;
+  /** face-skin half-width — the measured outline itself; the boundary the
+   *  hair curtains hang OUTSIDE of */
+  faceHalfAt(y: number, s: 1 | -1): number;
+  /** the hairline ARCH: skin starts lower toward the temples, where the
+   *  hair sweep covers them */
+  hairlineYAt(x: number): number;
+  /** feature x on side s: foreshortening compresses the far side hard
+   *  (−45%·|turn|), the near side barely (−8%·|turn|) */
+  sideX(s: 1 | -1, base: number): number;
+}
+
+export function buildGeom(w: number, h: number, turn: number): Geom {
+  const t = turn;
+  const at = Math.abs(t);
+  const cx = w / 2;
+  const fcx = cx + t * w * 0.05;
+  // all constants measured on the grid-calibrated model photo (see the
+  // OUTLINE comment): faceH = 103px of the 145px head → 0.72·h; crown 0.28h
+  const faceH = 0.72 * h;
+  const yHairline = h - faceH;
+  const maxHalf = 0.343 * faceH; // maxW/faceH = 0.685 (visible face front)
+  const yBrow = yHairline + 0.24 * faceH; // grid: y≈90 of 63..174
+  const yEyes = yHairline + 0.37 * faceH; // grid: y≈104
+  const yNose = yHairline + 0.64 * faceH; // grid: y≈134
+  const yMouth = yHairline + 0.784 * faceH; // grid: y≈150
+  const yChin = h;
+  const eyeDX = 0.20 * 2 * maxHalf; // ±0.20·maxW — pupils ±15px of 76
+  const eyeHW = 0.10 * 2 * maxHalf; // five-eye: face width = 5 eye widths
+  const noseHW = 0.165 * 2 * maxHalf; // alar half, grid 13px of 76
+  const mouthHW = 0.24 * 2 * maxHalf; // lip half (the model smiles; neutral ≈ 0.22)
+  const farS: 1 | -1 = t >= 0 ? -1 : 1;
+  const sideX = (s: 1 | -1, base: number): number =>
+    fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
+  const scaleFor = (s: 1 | -1): number => (s === farS ? 1 + 0.14 * at : 1 - 0.12 * at);
+  // the hair silhouette: the photo's styled waves stay WIDE all the way
+  // down (≈0.52·faceH at the crest, still 0.90 of that past the jaw) —
+  // they never snap in to the narrow face front
+  const hairHalfMax = Math.min(0.68 * faceH, 0.47 * w); // photo: hair half ≈ 0.68·faceH — wider than the head is tall
+  const hairW = (tt: number): number => {
+    const crest = 0.85 + 0.05 * smoothstep(0, 0.3, tt) - 0.10 * smoothstep(0.6, 1, tt);
+    return hairHalfMax * crest;
+  };
+  const halfAt = (y: number, s: 1 | -1): number => {
+    const scale = scaleFor(s);
+    if (y >= yChin) return 0;
+    if (y < yHairline) {
+      // crown dome: an ELLIPSE cap — cresting at 51% up the crown (the
+      // grid read: the photo's hair crests at y≈45 of the 28..63 crown),
+      // rounding off to the crown top, easing to the curtain width at the
+      // hairline (a smoothstep profile read as a flat-top block)
+      const u = (yHairline - y) / yHairline; // 0 at the hairline, 1 at the crown
+      const v = u <= 0.5
+        ? 0.95 * Math.sqrt(Math.max(0, 1 - ((0.5 - u) / 1.3) * ((0.5 - u) / 1.3)))
+        : 0.95 * Math.sqrt(Math.max(0, 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5)));
+      return hairHalfMax * v * scale;
+    }
+    return hairW((y - yHairline) / faceH) * scale;
+  };
+  const faceHalfAt = (y: number, s: 1 | -1): number => {
+    if (y >= yChin) return 0;
+    if (y < yHairline) return 0;
+    return maxHalf * outlineHalf((y - yHairline) / faceH) * scaleFor(s);
+  };
+  const hairlineYAt = (x: number): number =>
+    yHairline + 0.03 * h * smoothstep(0.2, 1.0, Math.abs(x - fcx) / maxHalf);
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
@@ -112,88 +228,127 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
     data[i * 4 + 2] = PAPER[2];
     data[i * 4 + 3] = 255;
   }
-  const t = spec.turn ?? 0;
   const lightSide = ((spec.lightDeg ?? 0) % 360) < 180 ? -1 : 1; // -1 = viewer's left
   const mode = spec.mode ?? 'both';
-  const cx = w / 2;
-  const ccx = cx + t * w * 0.05;
-  const fcx = cx + t * w * 0.09;
-  const rxBall = w / 2;
-  const ry = h / 3;
-  const rxFar = rxBall * (1 + 0.14 * Math.abs(t));
-  const rxNear = rxBall * (1 - 0.12 * Math.abs(t));
-  const farS = t >= 0 ? -1 : 1; // the side away from the turn direction
-  const yBrow = ry;
-  const yEyes = yBrow + 0.055 * h;
-  const yNose = 2 * ry;
-  const yChin = h;
-  const yHair = 0.10 * h;
-  const yMouth = yNose + (yChin - yNose) * 0.42;
-  const e = w / 5;
-  const sideX = (s: number, base: number): number => fcx + s * base * (s === farS ? 1 - 0.45 * Math.abs(t) : 1 - 0.08 * Math.abs(t));
+  const g = buildGeom(w, h, spec.turn ?? 0);
+  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, farS } = g;
   const lw = Math.max(2, w * 0.004);
 
   // planes -------------------------------------------------------------
   if (mode !== 'lines') {
     const F: Facet[] = [];
-    // cranium dome (upper half of the ball)
-    F.push({ pts: ellipseArc(ccx, yBrow, rxFar, rxNear, ry, Math.PI, Math.PI * 2), alpha: 0.14, tone: TONES.light });
-    // forehead
-    F.push({ pts: [[fcx - 0.24 * w, yHair * 1.5], [fcx + 0.24 * w, yHair * 1.5], [fcx + 0.27 * w, yBrow], [fcx - 0.27 * w, yBrow]], alpha: 0.10, tone: TONES.light });
-    // temples
-    F.push({ pts: [[ccx - rxBall * 0.86, yHair], [fcx - 0.24 * w, yHair * 1.5], [fcx - 0.27 * w, yBrow], [ccx - rxBall * 0.78, yBrow]], alpha: farS === lightSide ? 0.06 : 0.12, tone: farS === lightSide ? TONES.light : TONES.mid });
-    F.push({ pts: [[ccx + rxBall * 0.86, yHair], [fcx + 0.24 * w, yHair * 1.5], [fcx + 0.27 * w, yBrow], [ccx + rxBall * 0.78, yBrow]], alpha: -farS === lightSide ? 0.06 : 0.12, tone: -farS === lightSide ? TONES.light : TONES.mid });
-    // eye sockets (always shadowed)
-    for (const s of [-1, 1]) {
-      const ex = sideX(s, w / 5);
-      F.push({ pts: [[ex - e * 0.55, yBrow], [ex + e * 0.55, yBrow], [ex + e * 0.5, yEyes + 0.035 * h], [ex - e * 0.5, yEyes + 0.035 * h]], alpha: 0.20, tone: TONES.deep });
+    // forehead plane — a narrow block opening toward the brow (the measured
+    // 0.55→0.97 widening IS this plane's tilt)
+    F.push({ pts: [
+      [fcx - 0.58 * mh, yHairline + 0.02 * faceH], [fcx + 0.58 * mh, yHairline + 0.02 * faceH],
+      [fcx + 0.78 * mh, yBrow], [fcx - 0.78 * mh, yBrow]], alpha: 0.10, tone: TONES.light });
+    // temples — outside the forehead plane, split by the light
+    for (const s of [-1, 1] as const) {
+      const lit = s === lightSide;
+      F.push({ pts: [
+        [fcx + s * 0.58 * mh, yHairline + 0.02 * faceH], [fcx + s * 0.92 * mh, yHairline + 0.04 * faceH],
+        [fcx + s * 0.94 * mh, yBrow], [fcx + s * 0.78 * mh, yBrow]], alpha: lit ? 0.06 : 0.13, tone: lit ? TONES.light : TONES.mid });
+    }
+    // eye sockets — under the brow, always shadowed
+    for (const s of [-1, 1] as const) {
+      const ex = g.sideX(s, eyeDX);
+      F.push({ pts: [
+        [ex - eyeHW * 1.15, yBrow], [ex + eyeHW * 1.15, yBrow],
+        [ex + eyeHW, yEyes + 0.05 * faceH], [ex - eyeHW, yEyes + 0.05 * faceH]], alpha: 0.20, tone: TONES.deep });
     }
     // nose: bridge (light), sides (split by light), bottom (core shadow)
-    F.push({ pts: [[fcx - 0.035 * w, yEyes], [fcx + 0.035 * w, yEyes], [fcx + 0.045 * w, yNose], [fcx - 0.045 * w, yNose]], alpha: 0.10, tone: TONES.light });
-    for (const s of [-1, 1]) {
-      F.push({ pts: [[fcx + s * 0.045 * w, yEyes], [fcx + s * e * 0.5, yNose], [fcx + s * 0.045 * w, yNose]], alpha: s === lightSide ? 0.08 : 0.20, tone: s === lightSide ? TONES.light : TONES.shadow });
+    F.push({ pts: [
+      [fcx - noseHW * 0.7, yEyes], [fcx + noseHW * 0.7, yEyes],
+      [fcx + noseHW, yNose], [fcx - noseHW, yNose]], alpha: 0.10, tone: TONES.light });
+    for (const s of [-1, 1] as const) {
+      const lit = s === lightSide;
+      F.push({ pts: [
+        [fcx + s * noseHW, yEyes], [fcx + s * noseHW * 2.2, yNose], [fcx + s * noseHW, yNose]],
+        alpha: lit ? 0.08 : 0.20, tone: lit ? TONES.light : TONES.shadow });
     }
-    F.push({ pts: [[fcx - e * 0.5, yNose], [fcx + e * 0.5, yNose], [fcx, yNose + 0.035 * h]], alpha: 0.24, tone: TONES.deep });
-    // cheeks
-    for (const s of [-1, 1]) {
-      F.push({ pts: [[sideX(s, 0.30 * w), yEyes + 0.02 * h], [sideX(s, 0.34 * w), yNose], [sideX(s, 0.18 * w), yNose + 0.05 * h], [sideX(s, 0.10 * w), yEyes + 0.05 * h]], alpha: s === lightSide ? 0.06 : 0.14, tone: s === lightSide ? TONES.light : TONES.mid });
+    F.push({ pts: [
+      [fcx - noseHW * 1.6, yNose], [fcx + noseHW * 1.6, yNose], [fcx, yNose + 0.045 * faceH]],
+      alpha: 0.24, tone: TONES.deep });
+    // cheeks — split by the light
+    for (const s of [-1, 1] as const) {
+      const lit = s === lightSide;
+      F.push({ pts: [
+        [fcx + s * 0.22 * mh, yEyes + 0.02 * faceH], [fcx + s * 0.52 * mh, yNose],
+        [fcx + s * 0.30 * mh, yNose + 0.14 * faceH], [fcx + s * 0.10 * mh, yEyes + 0.10 * faceH]],
+        alpha: lit ? 0.06 : 0.14, tone: lit ? TONES.light : TONES.mid });
     }
     // mouth block + upper lip
-    F.push({ pts: [[fcx - e * 1.1, yMouth - 0.028 * h], [fcx + e * 1.1, yMouth - 0.028 * h], [fcx + e * 0.95, yMouth + 0.03 * h], [fcx - e * 0.95, yMouth + 0.03 * h]], alpha: 0.14, tone: TONES.mid });
-    F.push({ pts: [[fcx - e * 1.0, yMouth - 0.012 * h], [fcx + e * 1.0, yMouth - 0.012 * h], [fcx + e * 0.95, yMouth], [fcx - e * 0.95, yMouth]], alpha: 0.16, tone: TONES.shadow });
+    F.push({ pts: [
+      [fcx - mouthHW * 1.35, yMouth - 0.035 * faceH], [fcx + mouthHW * 1.35, yMouth - 0.035 * faceH],
+      [fcx + mouthHW * 1.1, yMouth + 0.045 * faceH], [fcx - mouthHW * 1.1, yMouth + 0.045 * faceH]],
+      alpha: 0.14, tone: TONES.mid });
+    F.push({ pts: [
+      [fcx - mouthHW * 1.2, yMouth - 0.015 * faceH], [fcx + mouthHW * 1.2, yMouth - 0.015 * faceH],
+      [fcx + mouthHW, yMouth], [fcx - mouthHW, yMouth]], alpha: 0.16, tone: TONES.shadow });
     // chin + under-chin core
-    F.push({ pts: [[fcx - 0.16 * w, yMouth + 0.05 * h], [fcx + 0.16 * w, yMouth + 0.05 * h], [fcx + 0.10 * w, yChin * 0.985], [fcx - 0.10 * w, yChin * 0.985]], alpha: 0.08, tone: TONES.light });
-    F.push({ pts: [[fcx - 0.12 * w, yChin - 0.022 * h], [fcx + 0.12 * w, yChin - 0.022 * h], [fcx + 0.10 * w, yChin * 0.985], [fcx - 0.10 * w, yChin * 0.985]], alpha: 0.20, tone: TONES.shadow });
-    // ears
-    for (const s of [-1, 1]) {
-      const ex = ccx + s * rxBall * 0.94;
-      F.push({ pts: [[ex - s * 0.03 * w, yBrow + 0.02 * h], [ex + s * 0.045 * w, yBrow + 0.04 * h], [ex + s * 0.04 * w, yNose - 0.02 * h], [ex - s * 0.035 * w, yNose - 0.04 * h]], alpha: 0.15, tone: TONES.mid });
+    F.push({ pts: [
+      [fcx - 0.24 * mh, yMouth + 0.07 * faceH], [fcx + 0.24 * mh, yMouth + 0.07 * faceH],
+      [fcx + 0.15 * mh, yChin * 0.985], [fcx - 0.15 * mh, yChin * 0.985]], alpha: 0.08, tone: TONES.light });
+    F.push({ pts: [
+      [fcx - 0.18 * mh, yChin - 0.03 * faceH], [fcx + 0.18 * mh, yChin - 0.03 * faceH],
+      [fcx + 0.15 * mh, yChin * 0.985], [fcx - 0.15 * mh, yChin * 0.985]], alpha: 0.20, tone: TONES.shadow });
+    // ears — at the outline edge in the brow..nose band
+    for (const s of [-1, 1] as const) {
+      const ex = g.sideX(s, 0.95 * mh * outlineHalf(0.47));
+      F.push({ pts: [
+        [ex - s * 0.04 * mh, yBrow + 0.03 * faceH], [ex + s * 0.07 * mh, yBrow + 0.07 * faceH],
+        [ex + s * 0.06 * mh, yNose - 0.04 * faceH], [ex - s * 0.05 * mh, yNose - 0.08 * faceH]],
+        alpha: 0.15, tone: TONES.mid });
     }
     for (const f of F) paintFacet(data, w, h, f.pts, f.tone, f.alpha);
   }
 
   // construction lines ---------------------------------------------------
   if (mode !== 'planes') {
-    const strokes: Pt[][] = [
-      ellipseRing(ccx, yBrow, rxFar, rxNear, ry),
-      [[ccx - rxFar * 0.96, yBrow], [ccx + rxNear * 0.96, yBrow]], // brow line (the equator)
-      [[fcx, yBrow - ry * 0.92], [fcx + t * w * 0.03, h * 0.985]], // center line
-      [[fcx - 0.25 * w, yBrow + 0.02 * h], [fcx - 0.27 * w, yNose - 0.02 * h]], // side planes
-      [[fcx + 0.25 * w, yBrow + 0.02 * h], [fcx + 0.27 * w, yNose - 0.02 * h]],
-      [[ccx - rxBall * 0.80, yBrow + 0.17 * h], [fcx - 0.06 * w, h * 0.99]], // jaw
-      [[ccx + rxBall * 0.80, yBrow + 0.17 * h], [fcx + 0.06 * w, h * 0.99]],
-      [[ccx - rxFar * 0.8, yHair], [ccx + rxNear * 0.8, yHair]], // hairline guide
-      [[ccx - rxFar * 0.7, yEyes], [ccx + rxNear * 0.7, yEyes]], // eye line guide
-      [[fcx - e * 0.5, yNose], [fcx + e * 0.5, yNose]], // nose base
-      [[fcx - e * 1.05, yMouth], [fcx + e * 1.05, yMouth]], // mouth line
-    ];
+    const strokes: Pt[][] = [];
+    // the master's first line is the head SILHOUETTE (hair mass: dome +
+    // curtains easing down past the jaw); the second is the face outline —
+    // two curves, because hair and skin have different boundaries
+    for (const s of [-1, 1] as const) {
+      const n = 40;
+      const hair: Pt[] = [];
+      for (let i = 0; i <= n; i++) hair.push([fcx + s * g.halfAt((i / n) * yHairline, s), (i / n) * yHairline]);
+      for (let i = 1; i <= n; i++) {
+        const y = yHairline + (i / n) * (yChin - yHairline);
+        hair.push([fcx + s * g.halfAt(y, s), y]);
+      }
+      strokes.push(hair);
+      const face: Pt[] = [];
+      for (let i = 0; i <= n; i++) {
+        const y = yHairline + (i / n) * (yChin - yHairline);
+        face.push([fcx + s * g.faceHalfAt(y, s), y]);
+      }
+      strokes.push(face);
+    }
+    // guides at the measured lines
+    {
+      const arch: Pt[] = [];
+      for (let i = 0; i <= 24; i++) {
+        const x = fcx + (-0.66 + (1.32 * i) / 24) * g.maxHalf;
+        arch.push([x, g.hairlineYAt(x)]);
+      }
+      strokes.push(arch);
+    }
+    strokes.push([[fcx - g.faceHalfAt(yBrow, -1) * 0.95, yBrow], [fcx + g.faceHalfAt(yBrow, 1) * 0.95, yBrow]]);
+    strokes.push([[fcx - g.faceHalfAt(yEyes, -1) * 0.9, yEyes], [fcx + g.faceHalfAt(yEyes, 1) * 0.9, yEyes]]);
+    strokes.push([[fcx, yHairline], [fcx, yChin * 0.99]]); // center line
+    strokes.push([[fcx - noseHW, yNose], [fcx + noseHW, yNose]]); // nose base
+    strokes.push([[fcx - mouthHW * 1.6, yMouth], [fcx + mouthHW * 1.6, yMouth]]); // mouth line
+    // nose wedge sides
+    strokes.push([[fcx - noseHW * 0.5, yEyes + 0.02 * faceH], [fcx - noseHW, yNose]]);
+    strokes.push([[fcx + noseHW * 0.5, yEyes + 0.02 * faceH], [fcx + noseHW, yNose]]);
     for (const s of strokes) paintStroke(data, w, h, s, lw, INK, 0.6);
-    // eye almonds (outlines)
-    for (const s of [-1, 1]) {
-      const ex = sideX(s, w / 5);
+    // five-eye almonds at the measured positions
+    for (const s of [-1, 1] as const) {
+      const ex = g.sideX(s, eyeDX);
       const almond: Pt[] = [
-        [ex - e * 0.5, yEyes], [ex - e * 0.22, yEyes - 0.022 * h], [ex + e * 0.22, yEyes - 0.022 * h],
-        [ex + e * 0.5, yEyes], [ex + e * 0.22, yEyes + 0.026 * h], [ex - e * 0.22, yEyes + 0.026 * h], [ex - e * 0.5, yEyes],
+        [ex - eyeHW, yEyes], [ex - eyeHW * 0.45, yEyes - 0.020 * faceH], [ex + eyeHW * 0.45, yEyes - 0.020 * faceH],
+        [ex + eyeHW, yEyes], [ex + eyeHW * 0.45, yEyes + 0.024 * faceH], [ex - eyeHW * 0.45, yEyes + 0.024 * faceH], [ex - eyeHW, yEyes],
       ];
       paintStroke(data, w, h, almond, lw * 0.85, INK, 0.6);
     }
@@ -225,12 +380,11 @@ export function validateFaceSpec(raw: {
 }
 
 // ---- stage ②: the value render (单光源明暗) -------------------------------
-// The masters' step-2 logic, codified: the head is an analytic HEIGHT FIELD —
-// ellipsoid cranium + face-mass ellipsoid, with the nose as a sharp wedge
-// bump, eye sockets as dips, cheek/chin as gentle mounds. Normals come from
-// central differences of that field; shading is Lambert + ambient + feature
-// occlusion. No transcendentals beyond IEEE sqrt — the Rust mirror reuses
-// the same formulas. (Classic atelier order: values BEFORE color.)
+// The head is an analytic HEIGHT FIELD — soft domes model the cranium and
+// face mass, polynomial bumps add the nose wedge, sockets, cheeks, chin,
+// eyeballs and lips. Normals come from central differences; shading is
+// Lambert + ambient + occlusion. The SILHOUETTE is the measured outline
+// (buildGeom), not the domes — the domes only model interior form.
 
 export interface HeadRenderSpec extends FaceTemplateSpec {
   /** ambient floor 0..1 (default 0.34) */
@@ -247,9 +401,8 @@ function bump(u: number): number {
   return c * c;
 }
 
-/** Renders the shaded value head. Grayscale — color is stage ③. */
+/** Renders the shaded value head. Grayscale structure + region color. */
 export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: HeadRenderSpec): void {
-  const t = spec.turn ?? 0;
   const lightDeg = spec.lightDeg ?? 0;
   const ambient = spec.ambient ?? 0.34;
   const contrast = spec.contrast ?? 1;
@@ -266,131 +419,107 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fy = -Math.sin(elev * 0.7);
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
 
-  const cx = w / 2;
-  const ccx = cx + t * w * 0.05;
-  const fcx = cx + t * w * 0.09;
-  const rx = w / 2;
-  const ry = h / 3;
-  const rxFar = rx * (1 + 0.14 * Math.abs(t));
-  const rxNear = rx * (1 - 0.12 * Math.abs(t));
-  const yBrow = ry;
-  const yNose = 2 * ry;
-  const yChin = h;
-  const yEyes = yBrow + 0.055 * h;
-  const yMouth = yNose + (yChin - yNose) * 0.42;
-  const yHair = 0.10 * h;
-  const e = w / 5;
-  // the face-mass dome spans brow..chin exactly (center yNose, ry h/3)
-  const fcy = yNose;
-  const frx = 0.37 * w;
-  const fry = h / 3;
+  const g = buildGeom(w, h, spec.turn ?? 0);
+  const { cx, fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS } = g;
+  const t = spec.turn ?? 0;
+  const earX = 0.95 * mh * outlineHalf(0.47);
 
   // SOFT-RIM domes: height = A * (1 - d²)² — zero height AND zero slope at
-  // the rim, so overlapping domes blend without crease lines (the hard-rim
-  // version showed every ellipsoid edge as a visible crease — learned live).
-  // The per-row silhouette width is the RSS of the two dome profiles.
+  // the rim, so overlapping domes blend without crease lines.
   const dome = (d: number): number => {
     const c = d >= 1 ? 0 : 1 - d * d;
     return c * c;
   };
   const cranD = (x: number, y: number): number => {
-    const dnx = (x - ccx) / (x >= ccx ? rxNear : rxFar);
-    const dny = (y - yBrow) / ry;
+    const hairMax = Math.min(0.68 * faceH, 0.47 * w);
+    const dnx = (x - fcx) / (hairMax * (x >= fcx ? 0.88 : 1.0));
+    const dny = (y - yHairline) / yHairline;
     return Math.sqrt(dnx * dnx + dny * dny);
   };
   const faceD = (x: number, y: number): number => {
-    const fdx = (x - fcx) / frx;
-    const fdy = (y - fcy) / fry;
+    // wide enough to carry the temples: between the two domes lies a valley
+    // where the cranium dome's downward flank (Ny occlusion) swallows the
+    // key light and the side-light direction inverts
+    const fdx = (x - fcx) / (0.95 * mh);
+    const fdy = (y - (yHairline + 0.35 * faceH)) / (0.62 * faceH);
     return Math.sqrt(fdx * fdx + fdy * fdy);
   };
-  // silhouette half-width = the ELLIPSE profiles (a round crown), while the
-  // height falloff stays soft-rim — the two are different concerns
-  const cranHalf = (y: number): number => {
-    const d = Math.abs((y - yBrow) / ry);
-    return d >= 1 ? 0 : rx * Math.sqrt(1 - d * d);
-  };
-  // 瓜子脸: the upper face follows the dome ellipse; below the nose the
-  // width tapers with accelerating pull toward a narrow rounded chin
-  const faceHalf = (y: number): number => {
-    const uT = (y - yNose) / (yChin - yNose);
-    if (uT > 0) {
-      if (uT >= 1) return 0.105 * w;
-      // taper starts gently right below the cheekbones and accelerates
-      // toward the chin (瓜子脸's concave jaw line)
-      const u2 = Math.max(0, (uT - 0.18) / 0.82);
-      const k = Math.pow(u2, 1.35);
-      return (0.315 - 0.20 * k) * w;
-    }
-    return frx * Math.sqrt(Math.max(0, 1 - ((y - fcy) / fry) * ((y - fcy) / fry)));
-  };
-  const halfW = (y: number): number => Math.sqrt(cranHalf(y) * cranHalf(y) + faceHalf(y) * faceHalf(y));
-  const inside = (x: number, y: number): boolean => Math.abs(x - cx) <= halfW(y);
 
   // feature relief (heights in px) — polynomial bumps on the blended base
-  const bump = (u: number): number => {
-    const c = u >= 1 ? 0 : 1 - u * u;
-    return c * c;
-  };
   const relief = (x: number, y: number): number => {
-    let z = 0.34 * w * dome(cranD(x, y)) + 0.30 * w * dome(faceD(x, y));
+    let z = 0.20 * w * dome(cranD(x, y)) + 0.24 * w * dome(faceD(x, y));
     // nose wedge: ridge from the eye band down past the base, sharp sides
-    if (y > yEyes && y < yNose + 0.045 * h) {
-      const k = y <= yNose ? (y - yEyes) / (yNose - yEyes) : 1 - (y - yNose) / (0.045 * h);
-      const halfN = (0.026 + 0.024 * k) * w;
+    if (y > yEyes - 0.03 * faceH && y < yNose + 0.05 * faceH) {
+      const k = y <= yNose
+        ? (y - yEyes + 0.03 * faceH) / (yNose - yEyes + 0.03 * faceH)
+        : 1 - (y - yNose) / (0.05 * faceH);
+      const halfN = noseHW * (0.45 + 0.5 * k);
       const u = Math.abs(x - fcx) / halfN;
-      const v = y < yNose ? 0 : (y - yNose) / (0.045 * h);
-      z += 0.11 * w * bump(Math.max(u, v));
+      const v = y < yNose ? 0 : (y - yNose) / (0.05 * faceH);
+      z += 0.05 * w * bump(Math.max(u, v));
     }
-    // eye socket dips — wide and shallow (they sit between brow ridge and eye)
-    for (const s of [-1, 1]) {
-      const su = (x - (fcx + s * e)) / (0.13 * w);
-      const sv = (y - (yBrow + 0.05 * h)) / (0.055 * h);
-      z -= 0.045 * w * bump(Math.sqrt(su * su + sv * sv));
+    // eye socket dips — wide and shallow, centered between brow and eye
+    // (deeper versions read as closed eyes — the dip swallowed the eyeball)
+    for (const s of [-1, 1] as const) {
+      const su = (x - g.sideX(s, eyeDX)) / (0.10 * h);
+      const sv = (y - (yBrow + 0.055 * faceH)) / (0.05 * faceH);
+      z -= 0.028 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // brow ridges — a soft shelf above each socket
-    for (const s of [-1, 1]) {
-      const su = (x - (fcx + s * e)) / (0.12 * w);
-      const sv = (y - (yBrow - 0.008 * h)) / (0.035 * h);
-      z += 0.02 * w * bump(Math.sqrt(su * su + sv * sv));
+    for (const s of [-1, 1] as const) {
+      const su = (x - g.sideX(s, eyeDX)) / (0.095 * h);
+      const sv = (y - (yBrow - 0.008 * faceH)) / (0.03 * faceH);
+      z += 0.016 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // cheek mounds
-    for (const s of [-1, 1]) {
-      const su = (x - (fcx + s * 0.19 * w)) / (0.17 * w);
-      const sv = (y - (yEyes + 0.12 * h)) / (0.12 * h);
-      z += 0.045 * w * bump(Math.sqrt(su * su + sv * sv));
+    for (const s of [-1, 1] as const) {
+      const su = (x - g.sideX(s, 0.42 * mh)) / (0.16 * h);
+      const sv = (y - (yHairline + 0.48 * faceH)) / (0.14 * faceH);
+      z += 0.042 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // chin mound
-    const cu = (x - fcx) / (0.085 * w);
-    const cvv = (y - (yChin - 0.045 * h)) / (0.07 * h);
-    z += 0.055 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
+    const cu = (x - fcx) / (0.07 * h);
+    const cvv = (y - (yChin - 0.05 * faceH)) / (0.06 * faceH);
+    z += 0.045 * w * bump(Math.sqrt(cu * cu + cvv * cvv));
     // eyeball spheres — subtle protrusion from the sockets (catches light)
-    for (const s of [-1, 1]) {
-      const su = (x - (fcx + s * e)) / (0.045 * w);
-      const sv = (y - (yEyes + 0.005 * h)) / (0.045 * h);
-      z += 0.02 * w * bump(Math.sqrt(su * su + sv * sv));
+    for (const s of [-1, 1] as const) {
+      const su = (x - g.sideX(s, eyeDX)) / (0.036 * h);
+      const sv = (y - (yEyes + 0.004 * faceH)) / (0.036 * h);
+      z += 0.018 * w * bump(Math.sqrt(su * su + sv * sv));
     }
-    // upper + lower lip mounds (between nose base and chin)
-    const lu = (x - fcx) / (e * 1.05);
+    // ear domes at the outline edge (mostly under the hair curtain)
+    for (const s of [-1, 1] as const) {
+      const su = (x - g.sideX(s, earX)) / (0.045 * h);
+      const sv = (y - (yHairline + 0.44 * faceH)) / (0.065 * faceH);
+      z += 0.015 * w * bump(Math.sqrt(su * su + sv * sv));
+    }
+    // upper + lower lip mounds — a lens profile tapers them to points at
+    // the corners (full-width bands read as a red bar)
+    const lu = Math.abs(x - fcx) / (mouthHW * 0.95);
     if (lu < 1) {
-      const lipY1 = yMouth - 0.018 * h;
-      const lipY2 = yMouth + 0.02 * h;
-      const u1 = (y - lipY1) / (0.02 * h);
-      const u2 = (y - lipY2) / (0.025 * h);
-      if (u1 > -1 && u1 < 1) z += 0.025 * w * bump(Math.abs(u1));
-      if (u2 > -1 && u2 < 1) z += 0.035 * w * bump(Math.abs(u2));
+      const lens = Math.sqrt(1 - lu * lu);
+      const lipY1 = yMouth - 0.03 * faceH;
+      const lipY2 = yMouth + 0.034 * faceH;
+      const u1 = (y - lipY1) / (0.032 * faceH);
+      const u2 = (y - lipY2) / (0.038 * faceH);
+      if (u1 > -1 && u1 < 1) z += 0.024 * w * lens * bump(Math.abs(u1));
+      if (u2 > -1 && u2 < 1) z += 0.034 * w * lens * bump(Math.abs(u2));
     }
     return z;
   };
 
   for (let y = 0; y < h; y++) {
-    const hw = halfW(y);
+    const hl = g.halfAt(y, -1);
+    const hr = g.halfAt(y, 1);
     for (let x = 0; x < w; x++) {
       const p = (y * w + x) * 4;
       data[p] = PAPER[0];
       data[p + 1] = PAPER[1];
       data[p + 2] = PAPER[2];
       data[p + 3] = 255;
-      if (Math.abs(x - cx) > hw || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
+      const dx = x - fcx;
+      const hw = dx < 0 ? hl : hr;
+      if (Math.abs(dx) > hw || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
       const z = relief(x, y);
       const zx = relief(x + 1, y) - z;
       const zy = relief(x, y + 1) - z;
@@ -403,52 +532,123 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
       // downward-facing surfaces pick up occlusion (under-brow/nose/chin)
       I *= 1 - 0.32 * Math.max(0, Ny);
-      let g = Math.round(Math.min(1, Math.max(0, I)) * 255);
-      g = Math.round((g - 128) * contrast + 128);
-      g = Math.min(255, Math.max(0, g));
+      let g2 = Math.round(Math.min(1, Math.max(0, I)) * 255);
+      g2 = Math.round((g2 - 128) * contrast + 128);
+      g2 = Math.min(255, Math.max(0, g2));
 
-      // ---- region classification + skin/hair/eye/lip coloring ----
-      const cd = cranD(x, y);
-      const fd = faceD(x, y);
-      // hair: a soft mask that follows the face dome contour — full above
-      // the hairline, fading where the face dome takes over (no rectangles)
+      // ---- region classification + skin/hair/brow/eye/lip coloring ----
+      const tFace = (y - yHairline) / faceH;
+      // hair: everything above the hairline ARCH (crown + temple sweep),
+      // plus the curtain between the face outline and the head silhouette
+      // below it — skin lives between the arch and the outline only
+      const archY = g.hairlineYAt(x);
       let hairA = 0;
-      if (fd > 0.72 && cd < 0.92) hairA = Math.min(1, (fd - 0.72) / 0.20);
-      else if (y < yHair) hairA = 1;
-      else if (y < yHair + 0.03 * h) hairA = Math.max(0, 1 - (y - yHair) / (0.03 * h));
-      // iris/pupil: dark disc at each eye center
-      let isIris = false;
-      let isEyeWhite = false;
-      for (const s of [-1, 1]) {
-        const edx = x - (fcx + s * e);
-        const edy = y - yEyes;
-        const ed = Math.sqrt(edx * edx + edy * edy);
-        if (ed < 0.024 * w) isIris = true;
-        else if (ed < 0.042 * w && Math.abs(edy) < 0.026 * h) isEyeWhite = true;
+      if (y < archY) hairA = Math.min(1, (archY - y) / (0.010 * h));
+      else if (tFace < 0.99) {
+        const out = Math.abs(dx) - g.faceHalfAt(y, dx < 0 ? -1 : 1);
+        if (out > -0.005 * h) hairA = Math.min(1, (out + 0.005 * h) / (0.011 * h));
       }
-      // lips: between the nose base and the chin mound
-      const lipTop = yMouth - 0.022 * h;
-      const lipBot = yMouth + 0.032 * h;
-      const isLip = y > lipTop && y < lipBot && Math.abs(x - fcx) < e * 0.90;
+      // brows: soft dark strips on the brow line, thicker at the center
+      let browA = 0;
+      for (const s of [-1, 1] as const) {
+        const bx = g.sideX(s, eyeDX * 1.05);
+        const bu = Math.abs(x - bx) / (0.085 * h);
+        if (bu < 1) {
+          const lens = Math.sqrt(1 - bu * bu);
+          const top = yBrow - 0.004 * faceH - 0.030 * faceH * lens;
+          if (y > top && y < yBrow + 0.006 * faceH) browA = Math.max(browA, lens * 0.85);
+        }
+      }
+      // nostrils: two small dark dots under the nose wedge
+      let nostrilA = 0;
+      for (const s of [-1, 1] as const) {
+        const nu = (x - g.sideX(s, 0.016 * h)) / (0.010 * h);
+        const nv = (y - (yNose + 0.018 * faceH)) / (0.008 * faceH);
+        const nd = nu * nu + nv * nv;
+        if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 0.8);
+      }
+      // lips: a soft-edged lens pair — upper thinner, lower fuller, corners
+      // taper to points; hard masks read as a decal
+      const lipU = Math.abs(x - fcx) / (mouthHW * 0.92);
+      const lipLens = lipU < 1 ? Math.sqrt(1 - lipU * lipU) : 0;
+      let lipA = 0;
+      if (lipLens > 0) {
+        const upEdge = (yMouth - y) / (0.034 * faceH * lipLens);
+        const loEdge = (y - yMouth) / (0.048 * faceH * lipLens);
+        if (y <= yMouth && upEdge >= 0 && upEdge < 1) lipA = 1 - upEdge * upEdge * 0.45;
+        else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.35;
+        lipA *= Math.min(1, lipLens * 2.5);
+      }
+      const isMouthLine = lipU < 0.95 && Math.abs(y - yMouth) < 0.003 * faceH;
 
-      // skin tone: warm base from the grayscale value
-      let r: number, gg: number, b: number;
-      if (isIris) {
-        r = g * 0.18; gg = g * 0.14; b = g * 0.10;
-      } else if (isEyeWhite) {
-        r = Math.max(180, g * 0.92); gg = Math.max(176, g * 0.88); b = Math.max(164, g * 0.80);
-      } else if (isLip) {
-        r = Math.min(255, g * 0.82 + 28); gg = g * 0.48 + 8; b = g * 0.42 + 4;
-      } else {
-        // skin — warm base + cooler shadows (the subsurface intuition)
-        r = Math.min(255, g * 0.88 + 12);
-        gg = Math.min(240, g * 0.76 + 6);
-        b = Math.min(230, g * 0.62 + 4);
-        if (g < 150) { b = g * 0.66; gg = g * 0.68; }
+      // skin tone: warm base from the grayscale value. The cool shift in
+      // the shadows BLENDS continuously over a 45-value window — a hard
+      // threshold switch printed a hard-edged lighter patch on the lit
+      // cheek where the value crossed it.
+      const wS = Math.min(1, Math.max(0, (155 - g2) / 45));
+      let r = Math.min(255, g2 * 0.88 + 12);
+      let gg = Math.min(240, g2 * 0.76 + 6) * (1 - wS) + g2 * 0.70 * wS;
+      let b = Math.min(230, g2 * 0.62 + 4) * (1 - wS) + (g2 * 0.66 + 6) * wS;
+      // subtle warm zone around the mouth + cheek mounds (the first
+      // taste of the stage-③ skin ramp: red lives in the wet zones)
+      let warm = 0;
+      const wu = (x - fcx) / (mouthHW * 1.6);
+      const wv = (y - (yMouth - 0.02 * faceH)) / (0.14 * faceH);
+      const wd = wu * wu + wv * wv;
+      if (wd < 1) warm += (1 - wd) * 0.6;
+      for (const s of [-1, 1] as const) {
+        const su = (x - g.sideX(s, 0.42 * mh)) / (0.16 * h);
+        const sv = (y - (yHairline + 0.48 * faceH)) / (0.14 * faceH);
+        const sd = su * su + sv * sv;
+        if (sd < 1) warm += (1 - sd) * 0.3;
+      }
+      r = Math.min(255, r + 16 * warm);
+      gg = Math.max(0, gg - 5 * warm);
+      if (lipA > 0) {
+        const lr = y <= yMouth ? Math.min(255, g2 * 0.74 + 22) : Math.min(255, g2 * 0.84 + 30);
+        const lg = y <= yMouth ? g2 * 0.44 + 8 : g2 * 0.50 + 10;
+        const lb = y <= yMouth ? g2 * 0.40 + 4 : g2 * 0.44 + 6;
+        r += (lr - r) * lipA;
+        gg += (lg - gg) * lipA;
+        b += (lb - b) * lipA;
+      }
+      // eye zones: white almond, brown iris, dark pupil — soft-edged blend
+      // (hard discs read as panda rings); sizes from the grid read
+      let eR = 0, eG = 0, eB = 0, eA = 0;
+      for (const s of [-1, 1] as const) {
+        const edx = x - g.sideX(s, eyeDX);
+        const edy = y - yEyes;
+        const wrx = eyeHW * 1.05;
+        const wry = 0.045 * faceH;
+        const dist = edx * edx / (wrx * wrx) + edy * edy / (wry * wry);
+        if (dist < 1) {
+          const ed = Math.sqrt(edx * edx + edy * edy);
+          let cr: number, cg: number, cb: number, w = (1 - dist) * 0.9;
+          if (ed < 0.018 * faceH) { cr = g2 * 0.10; cg = g2 * 0.08; cb = g2 * 0.07; w = 1; }
+          else if (ed < 0.042 * faceH) { cr = g2 * 0.20; cg = g2 * 0.15; cb = g2 * 0.10; w = 1; }
+          else {
+            cr = Math.min(230, Math.max(150, g2 * 0.92));
+            cg = Math.min(226, Math.max(146, g2 * 0.88));
+            cb = Math.min(214, Math.max(134, g2 * 0.80));
+          }
+          if (w > eA) { eA = w; eR = cr; eG = cg; eB = cb; }
+        }
+      }
+      if (eA > 0) { r += (eR - r) * eA; gg += (eG - gg) * eA; b += (eB - b) * eA; }
+      if (isMouthLine) { r *= 0.68; gg *= 0.58; b *= 0.55; }
+      if (nostrilA > 0) {
+        r = r * (1 - nostrilA) + g2 * 0.16 * nostrilA;
+        gg = gg * (1 - nostrilA) + g2 * 0.12 * nostrilA;
+        b = b * (1 - nostrilA) + g2 * 0.10 * nostrilA;
+      }
+      if (browA > 0) {
+        r = r * (1 - browA) + g2 * 0.30 * browA;
+        gg = gg * (1 - browA) + g2 * 0.26 * browA;
+        b = b * (1 - browA) + g2 * 0.21 * browA;
       }
       // hair alpha-composites over the skin
       if (hairA > 0) {
-        const hr = g * 0.28, hgn = g * 0.22, hb = g * 0.17;
+        const hr = g2 * 0.28, hgn = g2 * 0.22, hb = g2 * 0.17;
         r = r * (1 - hairA) + hr * hairA;
         gg = gg * (1 - hairA) + hgn * hairA;
         b = b * (1 - hairA) + hb * hairA;
