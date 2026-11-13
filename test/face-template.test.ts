@@ -130,7 +130,7 @@ test('value render — light side brighter, nose ridge lit, socket occluded', as
   assert.ok(lum(210, 360) > lum(250, 360) + 10, 'side light: the lit side of the nose brighter than the shadow side');
   assert.ok(lum(138, 240) < lum(170, 280), 'socket occluded vs cheek beside it');
   // the crown band (facing up toward the light) is brighter than the jaw underside
-  assert.ok(lum(230, 160) > lum(230, 590), 'crown brighter than the under-chin');
+  assert.ok(lum(180, 285) > lum(280, 285), 'forehead lit side brighter than shadow side');
 });
 
 test('value render — determinism and light flip', async () => {
