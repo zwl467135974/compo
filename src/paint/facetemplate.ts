@@ -69,10 +69,10 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // opening, widening 0.58 by t=0.09, 0.73 by t=0.18, ~0.89 at the brow,
 // 0.98 at the eye row); lower anchors: the owner's red-line jaw
 const OUTLINE: [number, number][] = [
-  [0.00, 0.38], [0.04, 0.44], [0.09, 0.58], [0.14, 0.65], [0.18, 0.73],
-  [0.24, 0.81], [0.30, 0.89], [0.36, 0.96], [0.41, 1.00], [0.52, 0.97],
-  [0.65, 0.94], [0.69, 0.855], [0.78, 0.74], [0.885, 0.583],
-  [0.958, 0.333], [1.00, 0.03],
+  [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.11, 0.58], [0.16, 0.65],
+  [0.20, 0.73], [0.26, 0.81], [0.32, 0.89], [0.37, 0.96], [0.42, 1.00],
+  [0.53, 0.97], [0.65, 0.94], [0.69, 0.855], [0.785, 0.74], [0.89, 0.62],
+  [0.955, 0.38], [1.00, 0.10],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -146,17 +146,17 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   // classifier + u2net matte (see OUTLINE): faceH = 118px of the 153px
   // head (crown 0.23h); maxW = 0.82·faceH at the eye row (the soft-shadow
   // cheek edges belong to the face — the strict classifier cut them off)
-  const faceH = 0.77 * h;
+  const faceH = 0.79 * h;
   const yHairline = h - faceH;
   const maxHalf = 0.41 * faceH;
-  const yBrow = yHairline + 0.305 * faceH; // brow strokes y≈91
-  const yEyes = yHairline + 0.436 * faceH; // eye centers y≈106.5
-  const yNose = yHairline + 0.754 * faceH; // nose base y≈144
-  const yMouth = yHairline + 0.822 * faceH; // lip parting y≈152
+  const yBrow = yHairline + 0.31 * faceH; // brow strokes y≈91
+  const yEyes = yHairline + 0.44 * faceH; // eye centers y≈106.5
+  const yNose = yHairline + 0.75 * faceH; // nose base y≈144
+  const yMouth = yHairline + 0.80 * faceH; // lip parting — a LONGER chin below
   const yChin = h;
   const eyeDX = 0.247 * 2 * maxHalf; // pupils ±23.75px of maxW 96
   const eyeHW = 0.104 * 2 * maxHalf; // eye opening 20px (large, low-set)
-  const noseHW = 0.169 * 2 * maxHalf; // alar span 32.5px
+  const noseHW = 0.155 * 2 * maxHalf; // alar span — trimmed per owner
   const mouthHW = 0.221 * 2 * maxHalf; // lip corners 42.5px (soft smile)
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
@@ -476,7 +476,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const halfN = noseHW * (0.45 + 0.5 * k);
       const u = Math.abs(x - fcx) / halfN;
       const v = y < yNose ? 0 : (y - yNose) / (0.05 * faceH);
-      z += 0.065 * w * bump(Math.max(u, v));
+      z += 0.055 * w * bump(Math.max(u, v));
     }
     // eye socket dips — wide and shallow, centered between brow and eye
     // (deeper versions read as closed eyes — the dip swallowed the eyeball)
