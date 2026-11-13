@@ -21,5 +21,5 @@ const big = createCanvas(W * 3, H * 3);
 const bctx = big.getContext('2d');
 bctx.imageSmoothingEnabled = true;
 bctx.drawImage(out, 0, 0, W * 3, H * 3);
-writeFileSync('tmp/overlay-3x.png', big.toBuffer('image/png'));
+writeFileSync('demo/genesis-face/overlay-3x.png', big.toBuffer('image/png'));
 console.log('overlay shipped');
