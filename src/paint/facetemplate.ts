@@ -53,16 +53,15 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 
 // ---- the measured face outline (the model) --------------------------------
 
-// (t, half-width / maxHalf) anchors read off a labeled grid over the model
-// photo (tmp/grid-4x.png method — scripts/genesis-face-measure.ts's color
-// filters misread lit hair as skin and the neck as the chin; the grid is
-// ground truth). t = fraction of faceH (hairline→chin = 111px), width =
-// VISIBLE skin width / maxW (76px at the cheekbone, t=0.50). The chin keeps
-// 0.21 width at the last row — a rounded tip, not a spike.
+// (t, half-width / maxHalf) anchors read off 6x crops of the model photo
+// (the hair is TUCKED BEHIND THE EARS — the full face outline temple→jaw is
+// visible; earlier reads that truncated it to 0.685·faceH were losing the
+// shadowed cheek edges). t = fraction of faceH (hairline→chin = 110px),
+// width / maxW (100px at the cheekbone, t≈0.55 — the face is nearly as wide
+// as tall). The chin rounds off only in the last 8%.
 const OUTLINE: [number, number][] = [
-  [0.00, 0.63], [0.10, 0.74], [0.20, 0.82], [0.30, 0.87], [0.40, 0.95],
-  [0.50, 1.00], [0.60, 0.97], [0.70, 0.93], [0.80, 0.87], [0.89, 0.76],
-  [0.95, 0.55], [1.00, 0.21],
+  [0.00, 0.86], [0.14, 0.90], [0.27, 0.92], [0.41, 0.96], [0.55, 1.00],
+  [0.68, 0.99], [0.82, 0.93], [0.91, 0.84], [0.96, 0.60], [1.00, 0.10],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -132,55 +131,56 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   const at = Math.abs(t);
   const cx = w / 2;
   const fcx = cx + t * w * 0.05;
-  // all constants measured on the grid-calibrated model photo (see the
-  // OUTLINE comment): faceH = 103px of the 145px head → 0.72·h; crown 0.28h
-  const faceH = 0.72 * h;
+  // all constants measured on 6x crops of the model photo (see OUTLINE):
+  // faceH = 113px of the 141px head (crown 0.20h), face nearly as wide as
+  // tall (maxW = 0.885·faceH — the hair is tucked behind the ears)
+  const faceH = 0.80 * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.343 * faceH; // maxW/faceH = 0.685 (visible face front)
-  const yBrow = yHairline + 0.24 * faceH; // grid: y≈90 of 63..174
-  const yEyes = yHairline + 0.37 * faceH; // grid: y≈104
-  const yNose = yHairline + 0.64 * faceH; // grid: y≈134
-  const yMouth = yHairline + 0.784 * faceH; // grid: y≈150
+  const maxHalf = 0.4425 * faceH;
+  const yBrow = yHairline + 0.296 * faceH; // brow strokes y≈93
+  const yEyes = yHairline + 0.425 * faceH; // eye centers y≈108
+  const yNose = yHairline + 0.743 * faceH; // nose base y≈144
+  const yMouth = yHairline + 0.823 * faceH; // lip parting y≈153
   const yChin = h;
-  const eyeDX = 0.20 * 2 * maxHalf; // ±0.20·maxW — pupils ±15px of 76
-  const eyeHW = 0.10 * 2 * maxHalf; // five-eye: face width = 5 eye widths
-  const noseHW = 0.165 * 2 * maxHalf; // alar half, grid 13px of 76
-  const mouthHW = 0.24 * 2 * maxHalf; // lip half (the model smiles; neutral ≈ 0.22)
+  const eyeDX = 0.24 * 2 * maxHalf; // pupils ±23.75px of maxW 100
+  const eyeHW = 0.10 * 2 * maxHalf; // eye opening 20px wide (large, low-set)
+  const noseHW = 0.165 * 2 * maxHalf; // alar span 32.5px
+  const mouthHW = 0.185 * 2 * maxHalf; // lip corners 42.5px (soft smile)
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
     fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
   const scaleFor = (s: 1 | -1): number => (s === farS ? 1 + 0.14 * at : 1 - 0.12 * at);
-  // the hair silhouette: the photo's styled waves stay WIDE all the way
-  // down (≈0.52·faceH at the crest, still 0.90 of that past the jaw) —
-  // they never snap in to the narrow face front
-  const hairHalfMax = Math.min(0.68 * faceH, 0.47 * w); // photo: hair half ≈ 0.68·faceH — wider than the head is tall
-  const hairW = (tt: number): number => {
-    const crest = 0.85 + 0.05 * smoothstep(0, 0.3, tt) - 0.10 * smoothstep(0.6, 1, tt);
-    return hairHalfMax * crest;
-  };
+  // the hair: TUCKED BEHIND THE EARS — it shows as the crown dome above
+  // the hairline arch, a thin rim beyond the face edge, and waves widening
+  // beside the jaw below the ears; the ears themselves poke out (skin)
+  const hairHalfMax = Math.min(0.55 * faceH, 0.46 * w);
   const halfAt = (y: number, s: 1 | -1): number => {
     const scale = scaleFor(s);
     if (y >= yChin) return 0;
     if (y < yHairline) {
-      // crown dome: an ELLIPSE cap — cresting at 51% up the crown (the
-      // grid read: the photo's hair crests at y≈45 of the 28..63 crown),
-      // rounding off to the crown top, easing to the curtain width at the
-      // hairline (a smoothstep profile read as a flat-top block)
-      const u = (yHairline - y) / yHairline; // 0 at the hairline, 1 at the crown
+      // crown dome: ellipse cap, crest at 51% up the crown (the grid read)
+      const u = (yHairline - y) / yHairline;
       const v = u <= 0.5
         ? 0.95 * Math.sqrt(Math.max(0, 1 - ((0.5 - u) / 1.3) * ((0.5 - u) / 1.3)))
         : 0.95 * Math.sqrt(Math.max(0, 1 - ((u - 0.5) / 0.5) * ((u - 0.5) / 0.5)));
       return hairHalfMax * v * scale;
     }
-    return hairW((y - yHairline) / faceH) * scale;
+    const tt = (y - yHairline) / faceH;
+    const face = maxHalf * outlineHalf(tt);
+    const rim = 0.05 * faceH * (0.4 + 0.6 * smoothstep(0.1, 0.5, tt)); // hair behind the face edge
+    const ear = 0.075 * faceH * bump((tt - 0.63) / 0.16); // the ear pokes out
+    const wave = 0.15 * faceH * smoothstep(0.74, 1, tt); // waves widen past the jaw
+    return (face + rim + ear + wave) * scale;
   };
   const faceHalfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin) return 0;
     if (y < yHairline) return 0;
     return maxHalf * outlineHalf((y - yHairline) / faceH) * scaleFor(s);
   };
+  // the hairline ARCH: the exposed forehead is a wide dome — the sweep
+  // drops ~0.30·faceH toward the temple corners (grid read: y60→y95)
   const hairlineYAt = (x: number): number =>
-    yHairline + 0.03 * h * smoothstep(0.2, 1.0, Math.abs(x - fcx) / maxHalf);
+    yHairline + 0.30 * faceH * smoothstep(0.3, 1.0, Math.abs(x - fcx) / maxHalf);
   return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
@@ -422,7 +422,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const g = buildGeom(w, h, spec.turn ?? 0);
   const { cx, fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS } = g;
   const t = spec.turn ?? 0;
-  const earX = 0.95 * mh * outlineHalf(0.47);
+  const earX = mh * outlineHalf(0.63) + 0.02 * faceH; // ear center just outside the face edge
 
   // SOFT-RIM domes: height = A * (1 - d²)² — zero height AND zero slope at
   // the rim, so overlapping domes blend without crease lines.
@@ -431,7 +431,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     return c * c;
   };
   const cranD = (x: number, y: number): number => {
-    const hairMax = Math.min(0.68 * faceH, 0.47 * w);
+    const hairMax = Math.min(0.55 * faceH, 0.46 * w);
     const dnx = (x - fcx) / (hairMax * (x >= fcx ? 0.88 : 1.0));
     const dny = (y - yHairline) / yHairline;
     return Math.sqrt(dnx * dnx + dny * dny);
@@ -474,7 +474,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     // cheek mounds
     for (const s of [-1, 1] as const) {
       const su = (x - g.sideX(s, 0.42 * mh)) / (0.16 * h);
-      const sv = (y - (yHairline + 0.48 * faceH)) / (0.14 * faceH);
+      const sv = (y - (yHairline + 0.52 * faceH)) / (0.14 * faceH);
       z += 0.042 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // chin mound
@@ -487,11 +487,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const sv = (y - (yEyes + 0.004 * faceH)) / (0.036 * h);
       z += 0.018 * w * bump(Math.sqrt(su * su + sv * sv));
     }
-    // ear domes at the outline edge (mostly under the hair curtain)
+    // ear domes — visible (the hair is tucked behind them)
     for (const s of [-1, 1] as const) {
-      const su = (x - g.sideX(s, earX)) / (0.045 * h);
-      const sv = (y - (yHairline + 0.44 * faceH)) / (0.065 * faceH);
-      z += 0.015 * w * bump(Math.sqrt(su * su + sv * sv));
+      const su = (x - g.sideX(s, earX)) / (0.10 * faceH);
+      const sv = (y - (yHairline + 0.63 * faceH)) / (0.095 * faceH);
+      z += 0.014 * w * bump(Math.sqrt(su * su + sv * sv));
     }
     // upper + lower lip mounds — a lens profile tapers them to points at
     // the corners (full-width bands read as a red bar)
@@ -539,24 +539,34 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // ---- region classification + skin/hair/brow/eye/lip coloring ----
       const tFace = (y - yHairline) / faceH;
       // hair: everything above the hairline ARCH (crown + temple sweep),
-      // plus the curtain between the face outline and the head silhouette
-      // below it — skin lives between the arch and the outline only
+      // plus the sliver between the face outline and the head silhouette
+      // below it (hair tucked BEHIND the ears) — EXCEPT the ear patch
       const archY = g.hairlineYAt(x);
       let hairA = 0;
       if (y < archY) hairA = Math.min(1, (archY - y) / (0.010 * h));
       else if (tFace < 0.99) {
         const out = Math.abs(dx) - g.faceHalfAt(y, dx < 0 ? -1 : 1);
-        if (out > -0.005 * h) hairA = Math.min(1, (out + 0.005 * h) / (0.011 * h));
+        if (out > -0.004 * h) hairA = Math.min(1, (out + 0.004 * h) / (0.008 * h));
       }
-      // brows: soft dark strips on the brow line, thicker at the center
+      // the ears: skin ellipses poking out at t≈0.63 — carve them back out
+      // of the hair mask (they carry their own shadow)
+      let earA = 0;
+      for (const s of [-1, 1] as const) {
+        const eu = (x - g.sideX(s, earX)) / (0.115 * faceH);
+        const ev = (y - (yHairline + 0.63 * faceH)) / (0.105 * faceH);
+        const ed2 = eu * eu + ev * ev;
+        if (ed2 < 1) earA = Math.max(earA, (1 - ed2) * 1.1);
+      }
+      hairA *= 1 - Math.min(1, earA);
+      // brows: long, gently arched, thicker in the inner half
       let browA = 0;
       for (const s of [-1, 1] as const) {
-        const bx = g.sideX(s, eyeDX * 1.05);
-        const bu = Math.abs(x - bx) / (0.085 * h);
-        if (bu < 1) {
-          const lens = Math.sqrt(1 - bu * bu);
-          const top = yBrow - 0.004 * faceH - 0.030 * faceH * lens;
-          if (y > top && y < yBrow + 0.006 * faceH) browA = Math.max(browA, lens * 0.85);
+        const bx = g.sideX(s, eyeDX);
+        const bu = (x - bx) / (0.32 * mh); // -1 inner … +1 outer on side s
+        if (Math.abs(bu) < 1) {
+          const lens = 1 - bu * bu * 0.7;
+          const top = yBrow - 0.010 * faceH - 0.026 * faceH * lens + (s * bu < 0 ? 0.008 * faceH : 0);
+          if (y > top && y < yBrow + 0.008 * faceH) browA = Math.max(browA, lens * 0.9);
         }
       }
       // nostrils: two small dark dots under the nose wedge
@@ -567,75 +577,108 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const nd = nu * nu + nv * nv;
         if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 0.8);
       }
+      // nasolabial hints: soft creases from the ala toward the mouth corners
+      let nasoA = 0;
+      for (const s of [-1, 1] as const) {
+        const ax = g.sideX(s, noseHW * 1.1);
+        const mx = g.sideX(s, mouthHW * 0.95);
+        const u = (x - ax) / (mx - ax); // 0 at the ala, 1 at the corner
+        if (u > 0.15 && u < 1) {
+          const cy = yNose + 0.045 * faceH + u * (yMouth - yNose - 0.03 * faceH);
+          const du = Math.abs(y - cy) / (0.014 * faceH);
+          if (du < 1) nasoA = Math.max(nasoA, (1 - du) * 0.35 * Math.min(1, (u - 0.15) * 3));
+        }
+      }
       // lips: a soft-edged lens pair — upper thinner, lower fuller, corners
       // taper to points; hard masks read as a decal
       const lipU = Math.abs(x - fcx) / (mouthHW * 0.92);
       const lipLens = lipU < 1 ? Math.sqrt(1 - lipU * lipU) : 0;
       let lipA = 0;
       if (lipLens > 0) {
-        const upEdge = (yMouth - y) / (0.034 * faceH * lipLens);
-        const loEdge = (y - yMouth) / (0.048 * faceH * lipLens);
-        if (y <= yMouth && upEdge >= 0 && upEdge < 1) lipA = 1 - upEdge * upEdge * 0.45;
-        else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.35;
-        lipA *= Math.min(1, lipLens * 2.5);
+        const upEdge = (yMouth - y) / (0.030 * faceH * lipLens);
+        const loEdge = (y - yMouth) / (0.044 * faceH * lipLens);
+        if (y <= yMouth && upEdge >= 0 && upEdge < 1) lipA = 1 - upEdge * upEdge * 0.35;
+        else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.25;
+        lipA *= Math.min(1, lipLens * 2.2);
       }
       const isMouthLine = lipU < 0.95 && Math.abs(y - yMouth) < 0.003 * faceH;
 
-      // skin tone: warm base from the grayscale value. The cool shift in
-      // the shadows BLENDS continuously over a 45-value window — a hard
-      // threshold switch printed a hard-edged lighter patch on the lit
-      // cheek where the value crossed it.
-      const wS = Math.min(1, Math.max(0, (155 - g2) / 45));
-      let r = Math.min(255, g2 * 0.88 + 12);
-      let gg = Math.min(240, g2 * 0.76 + 6) * (1 - wS) + g2 * 0.70 * wS;
-      let b = Math.min(230, g2 * 0.62 + 4) * (1 - wS) + (g2 * 0.66 + 6) * wS;
-      // subtle warm zone around the mouth + cheek mounds (the first
-      // taste of the stage-③ skin ramp: red lives in the wet zones)
+      // skin tone: PORCELAIN — the model's skin is high-value, low-
+      // saturation warm; the old ramp (g·0.88+12) read orange-tan. The
+      // shadow cool-shift stays gentle (a strong one reads mauve)
+      const wS = Math.min(1, Math.max(0, (150 - g2) / 50));
+      let r = Math.min(255, g2 * 0.78 + 62);
+      let gg = Math.min(245, (g2 * 0.74 + 46) * (1 - wS) + (g2 * 0.70 + 30) * wS);
+      let b = Math.min(240, (g2 * 0.72 + 34) * (1 - wS) + (g2 * 0.68 + 34) * wS);
+      // blush: soft pink on the cheek mounds + around the mouth (red lives
+      // in the wet zones — stage-③ ramp's first layer)
       let warm = 0;
       const wu = (x - fcx) / (mouthHW * 1.6);
       const wv = (y - (yMouth - 0.02 * faceH)) / (0.14 * faceH);
       const wd = wu * wu + wv * wv;
       if (wd < 1) warm += (1 - wd) * 0.6;
       for (const s of [-1, 1] as const) {
-        const su = (x - g.sideX(s, 0.42 * mh)) / (0.16 * h);
-        const sv = (y - (yHairline + 0.48 * faceH)) / (0.14 * faceH);
+        const su = (x - g.sideX(s, 0.42 * mh)) / (0.17 * h);
+        const sv = (y - (yHairline + 0.52 * faceH)) / (0.14 * faceH);
         const sd = su * su + sv * sv;
-        if (sd < 1) warm += (1 - sd) * 0.3;
+        if (sd < 1) warm += (1 - sd) * 0.35;
       }
-      r = Math.min(255, r + 16 * warm);
-      gg = Math.max(0, gg - 5 * warm);
+      r = Math.min(255, r + 14 * warm);
+      b = Math.min(255, b + 7 * warm);
+      gg = Math.max(0, gg - 4 * warm);
+      // nasolabial creases shade before the lips (they pass beside them)
+      if (nasoA > 0) {
+        r -= 18 * nasoA;
+        gg -= 14 * nasoA;
+        b -= 10 * nasoA;
+      }
       if (lipA > 0) {
-        const lr = y <= yMouth ? Math.min(255, g2 * 0.74 + 22) : Math.min(255, g2 * 0.84 + 30);
-        const lg = y <= yMouth ? g2 * 0.44 + 8 : g2 * 0.50 + 10;
-        const lb = y <= yMouth ? g2 * 0.40 + 4 : g2 * 0.44 + 6;
+        // bright coral — the lips read lighter and more saturated than the
+        // skin value suggests (they catch the light)
+        const lr = Math.min(255, g2 * 0.55 + 118);
+        const lg = Math.min(185, g2 * 0.36 + 52);
+        const lb = Math.min(175, g2 * 0.32 + 52);
         r += (lr - r) * lipA;
         gg += (lg - gg) * lipA;
         b += (lb - b) * lipA;
       }
-      // eye zones: white almond, brown iris, dark pupil — soft-edged blend
-      // (hard discs read as panda rings); sizes from the grid read
+      // eyes: almond with an UPPLIED outer corner, the upper lid covering
+      // the iris top, a dark lash line on the lid edge, a double-lid crease
       let eR = 0, eG = 0, eB = 0, eA = 0;
+      let lashA = 0, creaseA = 0;
       for (const s of [-1, 1] as const) {
-        const edx = x - g.sideX(s, eyeDX);
-        const edy = y - yEyes;
-        const wrx = eyeHW * 1.05;
-        const wry = 0.045 * faceH;
-        const dist = edx * edx / (wrx * wrx) + edy * edy / (wry * wry);
+        const ecx = g.sideX(s, eyeDX);
+        const edx = x - ecx;
+        const edy0 = y - yEyes;
+        const edy = edy0 - s * 0.20 * edx; // outer corner rides up
+        const wrx = eyeHW * 0.98;
+        const wryTop = 0.034 * faceH; // the lid sits lower over the iris
+        const wryBot = 0.048 * faceH;
+        const inTop = edy < 0 ? edy / wryTop : edy / wryBot;
+        const dist = edx * edx / (wrx * wrx) + inTop * inTop;
         if (dist < 1) {
           const ed = Math.sqrt(edx * edx + edy * edy);
-          let cr: number, cg: number, cb: number, w = (1 - dist) * 0.9;
-          if (ed < 0.018 * faceH) { cr = g2 * 0.10; cg = g2 * 0.08; cb = g2 * 0.07; w = 1; }
-          else if (ed < 0.042 * faceH) { cr = g2 * 0.20; cg = g2 * 0.15; cb = g2 * 0.10; w = 1; }
+          let cr: number, cg: number, cb: number, w = Math.min(1, (1 - dist) * 2.2);
+          if (ed < 0.013 * faceH) { cr = g2 * 0.12 + 4; cg = g2 * 0.09 + 3; cb = g2 * 0.08 + 3; w = 1; } // pupil
+          else if (ed < 0.046 * faceH) { cr = g2 * 0.42 + 14; cg = g2 * 0.30 + 9; cb = g2 * 0.19 + 5; w = 1; } // warm brown iris
           else {
-            cr = Math.min(230, Math.max(150, g2 * 0.92));
-            cg = Math.min(226, Math.max(146, g2 * 0.88));
-            cb = Math.min(214, Math.max(134, g2 * 0.80));
+            // sclera: real eye whites ARE bright
+            cr = Math.min(240, Math.max(205, g2 * 0.5 + 128));
+            cg = Math.min(236, Math.max(200, g2 * 0.48 + 124));
+            cb = Math.min(230, Math.max(192, g2 * 0.44 + 118));
           }
           if (w > eA) { eA = w; eR = cr; eG = cg; eB = cb; }
+          // lash line: a thin dark stroke on the very top edge
+          if (edy < 0 && dist > 0.78) lashA = Math.max(lashA, (dist - 0.78) / 0.22 * 0.5);
         }
+        // double-lid crease: a soft arc just above the lid
+        const cdist = edx * edx / (wrx * wrx) + ((edy0 + 0.016 * faceH) / (0.05 * faceH)) ** 2;
+        if (cdist > 0.8 && cdist < 1.3 && edy0 < 0) creaseA = Math.max(creaseA, (1 - Math.abs(cdist - 1.05) / 0.25) * 0.4);
       }
       if (eA > 0) { r += (eR - r) * eA; gg += (eG - gg) * eA; b += (eB - b) * eA; }
-      if (isMouthLine) { r *= 0.68; gg *= 0.58; b *= 0.55; }
+      if (lashA > 0) { r -= 26 * lashA; gg -= 22 * lashA; b -= 18 * lashA; }
+      if (creaseA > 0) { r -= 14 * creaseA; gg -= 12 * creaseA; b -= 8 * creaseA; }
+      if (isMouthLine) { r *= 0.78; gg *= 0.68; b *= 0.65; }
       if (nostrilA > 0) {
         r = r * (1 - nostrilA) + g2 * 0.16 * nostrilA;
         gg = gg * (1 - nostrilA) + g2 * 0.12 * nostrilA;
@@ -646,9 +689,9 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         gg = gg * (1 - browA) + g2 * 0.26 * browA;
         b = b * (1 - browA) + g2 * 0.21 * browA;
       }
-      // hair alpha-composites over the skin
+      // hair alpha-composites over the skin — chestnut brown, not black
       if (hairA > 0) {
-        const hr = g2 * 0.28, hgn = g2 * 0.22, hb = g2 * 0.17;
+        const hr = Math.min(150, g2 * 0.42 + 8), hgn = Math.min(105, g2 * 0.30 + 4), hb = Math.min(80, g2 * 0.22 + 2);
         r = r * (1 - hairA) + hr * hairA;
         gg = gg * (1 - hairA) + hgn * hairA;
         b = b * (1 - hairA) + hb * hairA;
