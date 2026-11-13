@@ -27,18 +27,6 @@ ctx.drawImage(photo, 0, 0);
 ctx.globalAlpha = 0.55;
 ctx.drawImage(ctor, 0, 20);
 ctx.globalAlpha = 1;
-// the owner's red-line jaw annotation, digitized (jaw corners at the full
-// face width, smooth C-curve to the chin) — drawn back so drawn-vs-spec
-// is directly comparable
-ctx.strokeStyle = 'rgba(255,0,0,0.85)';
-ctx.lineWidth = 1.6;
-ctx.beginPath();
-ctx.moveTo(76.7, 136.7);
-ctx.quadraticCurveTo(86, 155, 97, 165);
-ctx.quadraticCurveTo(106, 172.5, 115, 174);
-ctx.quadraticCurveTo(124, 172.5, 133, 165);
-ctx.quadraticCurveTo(144, 155, 163.3, 135);
-ctx.stroke();
 const big = createCanvas(W * 3, H * 3);
 const bctx = big.getContext('2d');
 bctx.imageSmoothingEnabled = true;
