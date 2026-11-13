@@ -5,7 +5,11 @@ const img = await loadImage('demo/genesis-face/compare/images/real-id.png');
 const W = img.width, H = img.height;
 const photo = createCanvas(W, H);
 photo.getContext('2d').drawImage(img, 0, 0);
-const BH = 145;
+// the model's h spans HAIR TOP → chin (the u2net matte: hair top y=20,
+// chin y=173 → h=153); placing it at the skull-crown y=28 compressed
+// everything ~5% and shifted it 8px down — the face read as 'carved too
+// small' and the jaw shape distorted
+const BH = 153;
 const ctor = createCanvas(W, BH);
 const cctx = ctor.getContext('2d');
 const id = cctx.getImageData(0, 0, W, BH);
@@ -15,8 +19,20 @@ const out = createCanvas(W, H);
 const ctx = out.getContext('2d');
 ctx.drawImage(photo, 0, 0);
 ctx.globalAlpha = 0.55;
-ctx.drawImage(ctor, 0, 28);
+ctx.drawImage(ctor, 0, 20);
 ctx.globalAlpha = 1;
+// the owner's red-line jaw annotation, digitized (jaw corners at the full
+// face width, smooth C-curve to the chin) — drawn back so drawn-vs-spec
+// is directly comparable
+ctx.strokeStyle = 'rgba(255,0,0,0.85)';
+ctx.lineWidth = 1.6;
+ctx.beginPath();
+ctx.moveTo(76.7, 136.7);
+ctx.quadraticCurveTo(86, 155, 97, 165);
+ctx.quadraticCurveTo(106, 172.5, 115, 174);
+ctx.quadraticCurveTo(124, 172.5, 133, 165);
+ctx.quadraticCurveTo(144, 155, 163.3, 135);
+ctx.stroke();
 const big = createCanvas(W * 3, H * 3);
 const bctx = big.getContext('2d');
 bctx.imageSmoothingEnabled = true;
