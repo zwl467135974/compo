@@ -69,10 +69,10 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // opening, widening 0.58 by t=0.09, 0.73 by t=0.18, ~0.89 at the brow,
 // 0.98 at the eye row); lower anchors: the owner's red-line jaw
 const OUTLINE: [number, number][] = [
-  [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.11, 0.58], [0.15, 0.65],
-  [0.19, 0.73], [0.25, 0.81], [0.30, 0.89], [0.35, 0.96], [0.40, 1.00],
-  [0.50, 0.97], [0.62, 0.94], [0.66, 0.855], [0.75, 0.74], [0.85, 0.583],
-  [0.91, 0.333], [0.95, 0.30], [1.00, 0.04],
+  [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.10, 0.58], [0.14, 0.65],
+  [0.18, 0.73], [0.23, 0.81], [0.28, 0.89], [0.33, 0.96], [0.37, 1.00],
+  [0.46, 0.97], [0.57, 0.94], [0.61, 0.855], [0.69, 0.74], [0.79, 0.583],
+  [0.845, 0.333], [0.88, 0.30], [0.93, 0.20], [1.00, 0.05],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -146,13 +146,13 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   // classifier + u2net matte (see OUTLINE): faceH = 123px of the 158px
   // head (crown 0.22h — the chin bottom reaches y≈178, verified on the
   // taller overlay); maxW = 0.774·faceH at the eye row
-  const faceH = 0.78 * h;
+  const faceH = 0.785 * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.387 * faceH;
-  const yBrow = yHairline + 0.294 * faceH; // brow strokes y≈91.5
-  const yEyes = yHairline + 0.42 * faceH; // eye centers y≈107
-  const yNose = yHairline + 0.718 * faceH; // nose base y≈144
-  const yMouth = yHairline + 0.782 * faceH; // lip parting y≈152 — chin 0.218·faceH below
+  const maxHalf = 0.39 * faceH;
+  const yBrow = yHairline + 0.287 * faceH; // brow strokes y≈91.5
+  const yEyes = yHairline + 0.409 * faceH; // eye centers y≈107
+  const yNose = yHairline + 0.688 * faceH; // nose base y≈144
+  const yMouth = yHairline + 0.763 * faceH; // lip parting y≈152 — chin 0.237·faceH below
   const yChin = h;
   const eyeDX = 0.247 * 2 * maxHalf; // pupils ±23.75px of maxW 96
   const eyeHW = 0.104 * 2 * maxHalf; // eye opening 20px (large, low-set)
