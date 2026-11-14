@@ -37,6 +37,55 @@ pub use tile::{GrayTile, StoredTile};
 
 use serde::{Deserialize, Serialize};
 
+/// A pixel rectangle `[x0, y0) × [x1, y1)` (photocraft-geom's Rect, the
+/// subset the paint engine uses). `EMPTY` is the default; `width`/`height`
+/// saturate at 0; `union` treats either empty side as the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+}
+
+impl Rect {
+    pub const EMPTY: Rect = Rect { x0: 0, y0: 0, x1: 0, y1: 0 };
+
+    pub fn new(x0: i32, y0: i32, x1: i32, y1: i32) -> Self {
+        Self { x0, y0, x1, y1 }
+    }
+
+    pub fn width(&self) -> u32 {
+        (self.x1 - self.x0).max(0) as u32
+    }
+
+    pub fn height(&self) -> u32 {
+        (self.y1 - self.y0).max(0) as u32
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.x0 >= self.x1 || self.y0 >= self.y1
+    }
+
+    pub fn intersect(&self, o: &Rect) -> Rect {
+        Rect::new(self.x0.max(o.x0), self.y0.max(o.y0), self.x1.min(o.x1), self.y1.min(o.y1))
+    }
+
+    pub fn union(&self, o: &Rect) -> Rect {
+        if self.is_empty() {
+            *o
+        } else if o.is_empty() {
+            *self
+        } else {
+            Rect::new(self.x0.min(o.x0), self.y0.min(o.y0), self.x1.max(o.x1), self.y1.max(o.y1))
+        }
+    }
+
+    pub fn contains_rect(&self, o: &Rect) -> bool {
+        o.is_empty() || (o.x0 >= self.x0 && o.y0 >= self.y0 && o.x1 <= self.x1 && o.y1 <= self.y1)
+    }
+}
+
 /// A document coordinate (photocraft-geom's Point; f64 doc pixels).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
