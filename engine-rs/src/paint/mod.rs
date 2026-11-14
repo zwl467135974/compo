@@ -16,6 +16,8 @@
 //! symmetry/outline → caches → retouch+mixer → .abr. Progress is tracked
 //! in docs/paint-port-checklist.md.
 
+pub mod brush;
 pub mod curve;
-pub mod tile;
+pub mod mixer;
 pub mod rng;
+pub mod tile;
