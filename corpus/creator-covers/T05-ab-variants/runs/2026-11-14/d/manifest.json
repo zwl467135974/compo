@@ -1,0 +1,136 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/field.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "device",
+      "kind": "image",
+      "imageFile": "images/device.png",
+      "transform": {
+        "x": 110,
+        "y": 470
+      }
+    },
+    {
+      "id": "devicelabel",
+      "kind": "image",
+      "text": {
+        "content": "深度",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 36,
+        "color": [
+          20,
+          20,
+          24
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 130
+      },
+      "transform": {
+        "x": 128,
+        "y": 481
+      },
+      "imageFile": "images/devicelabel.png"
+    },
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-portrait-woman.jpg",
+      "transform": {
+        "x": 1050,
+        "y": 90,
+        "width": 678,
+        "height": 1017
+      },
+      "mask": {
+        "file": "images/photo.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "s0",
+      "kind": "image",
+      "text": {
+        "content": "裸辞之后我后悔了吗",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1200
+      },
+      "transform": {
+        "x": 110,
+        "y": 570
+      },
+      "effects": {
+        "stroke": {
+          "size": 10,
+          "color": [
+            25,
+            25,
+            35
+          ],
+          "opacity": 1,
+          "inside": false,
+          "position": "outside"
+        }
+      },
+      "imageFile": "images/s0.png"
+    },
+    {
+      "id": "l1",
+      "kind": "image",
+      "text": {
+        "content": "你小时候的梦想",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 64,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 700
+      },
+      "transform": {
+        "x": 130,
+        "y": 320
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 8,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/l1.png"
+    }
+  ]
+}
