@@ -431,6 +431,47 @@ await test('strokePath discrete stamps only at the points', async () => {
   assert(rep.points[1].r < 128, `the point itself is stamped (${rep.points[1].r})`);
 });
 
+await test('strokePath v2 (brush spec) is refused loudly by the frozen TS engine', async () => {
+  const dir = join(TMP, 'v2-refusal');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png' }] }) + '\n');
+  // a white 100×100 layer PNG
+  const cv = createCanvas(100, 100);
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#fff';
+  cx.fillRect(0, 0, 100, 100);
+  writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
+  const op = { op: 'strokePath', id: 'l', tool: 'brush',
+    brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }] } as unknown as never;
+  let message = '';
+  try {
+    await applyOps(dir, [op]);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(message.includes('native engine'), `the refusal names the native engine: ${message}`);
+  assert(message.includes('v2'), `the refusal names the v2 spec: ${message}`);
+  // loadProject accepts the v13 manifest with strokes (reader-side validation)
+  const withStrokes = { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+    layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png',
+      strokes: [{ brush: { size: 20 }, points: [{ x: 1, y: 2, pressure: 0.5 }], seed: 7 }] }] };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(withStrokes) + '\n');
+  const m = await loadProject(dir);
+  assert(m.manifest.version === 13, 'v13 manifests load');
+  // a bad strokes record reports
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { ...withStrokes, layers: [{ ...withStrokes.layers[0], strokes: [{ brush: {}, points: [] }] }] }) + '\n');
+  let badMessage = '';
+  try {
+    await loadProject(dir);
+  } catch (e) {
+    badMessage = e instanceof Error ? e.message : String(e);
+  }
+  assert(badMessage.includes('strokes'), `a bad strokes record reports: ${badMessage}`);
+});
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

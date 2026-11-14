@@ -667,7 +667,33 @@ project-relative, forward-slashed. Unpack enforces the loader's path jail
 - **Path jail.** All file references are project-relative and resolved against
   the project root; nothing escapes it.
 
-## The op surface
+### Version 13 — layer strokes (paint engine v2, strokes as data)
+
+An image layer may carry `strokes`: the list of brush strokes the layer's
+pixels are the rasterization of. Each record is
+`{ brush: { ...paint-engine brush spec... }, points: [{ x, y, pressure?,
+tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` — the same shapes the
+native engine's `strokePath` v2 op takes (`brush` object = the full paint
+spec: size/hardness/spacing/flow/opacity/shape dynamics/scattering/texture/
+dual brush/color dynamics/transfer/pose/smoothing/wet edges/airbrush, partial
+objects fill from defaults; bare points default to the mouse: pressure 1, no
+tilt). The jitter is a pure hash of `(seed, dab index, stream)`, so a record
+re-paints bit-identically in any point chunking — items 36–38 (the agent
+paints with a human's channels; human strokes replay exactly). Files using
+the field claim `version: 13`.
+
+- **Engine split (D1/D2)**: the brush spec renders ONLY through the native
+  engine (`engine-rs/src/paint/` — the coverage-with-cap ink model, the
+  measured-Photoshop tip profile). The frozen TS engine reads, validates and
+  stores `strokes` but refuses to render them (`strokePath` with a `brush`
+  object throws loudly); the legacy `tool:` family keeps its density
+  semantics untouched.
+- **Op surface**: `strokePath { id, brush, points, seed?, record? }` paints
+  through the engine and, with `record: true`, appends the executed stroke
+  (brush + points + resolved seed) to the layer's `strokes`. `setStrokes
+  { id, strokes | null }` (slice 2) full-block replaces the list.
+
+### The op surface
 
 `compo apply` / MCP `compo_apply` take an ordered JSON array of ops:
 

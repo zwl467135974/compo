@@ -432,6 +432,55 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 })
             };
             let local: Vec<(f64, f64)> = if mask_doc_space { points.clone() } else { points.iter().map(|p| to_local(*p)).collect() };
+            // ---- strokePath v2 (`brush` spec): the paint/ engine (coverage-with-cap,
+            // stylus channels, seed protocol). D1/D2: the legacy tools below keep their
+            // density-integration semantics untouched. Pixels only; the recording
+            // (`record: true`) appends the stroke to the layer's `strokes` (format v13).
+            if op.get("brush").is_some() {
+                if target != "pixels" { fail("strokePath v2: target pixels only (mask lands with the mask-v2 increment)"); }
+                if op.get("discrete").is_some() { fail("strokePath v2: discrete is legacy-tool semantics"); }
+                let brush: crate::paint::BrushSettings = match op.get("brush").cloned() {
+                    Some(v) => serde_json::from_value(v).unwrap_or_else(|e| fail(&format!("strokePath brush: {e}"))),
+                    None => unreachable!(),
+                };
+                let pts = crate::paint_v2::parse_points(op.get("points").unwrap_or(&serde_json::Value::Null))
+                    .unwrap_or_else(|e| fail(&e));
+                // doc → layer-local (same mapping rules as the legacy tools).
+                let local_pts: Vec<crate::paint::StrokePoint> = if mask_doc_space { pts.clone() } else {
+                    pts.iter().map(|p| {
+                        let (lx, ly) = to_local((p.x, p.y));
+                        crate::paint::StrokePoint { x: lx, y: ly, ..*p }
+                    }).collect()
+                };
+                let mut brush = brush;
+                brush.size = ((brush.size as f64 / sx) as f32).clamp(0.5, crate::paint::MAX_BRUSH_SIZE);
+                brush.seed = crate::paint_v2::resolve_seed(op, &local_pts);
+                let sel: Option<crate::paint::surface::GraySelection> = sel_local.map(|sl| crate::paint::surface::GraySelection {
+                    w: nw as i32,
+                    h: nh as i32,
+                    buf: sl.iter().map(|&v| v as f32 / 255.0).collect(),
+                });
+                let mut px = img.px.clone();
+                let dmg = crate::paint_v2::stroke_v2_core(&mut px, nw as i32, nh as i32, &brush, &local_pts, sel.as_ref());
+                let _ = dmg;
+                img.px = px;
+                // Recording: append the executed stroke to the layer's `strokes`
+                // (format v13 — the layer PNG is the rasterization of its strokes).
+                if op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    let li2 = find_idx(layers_mut(m), &id);
+                    let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
+                    let strokes = lobj.entry("strokes".to_string()).or_insert_with(|| serde_json::Value::Array(vec![]));
+                    if let Some(arr) = strokes.as_array_mut() {
+                        arr.push(crate::paint_v2::stroke_record(&brush, &local_pts, brush.seed));
+                    }
+                    let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                    if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+                }
+                // The paint engine quantises through its own ties_even_u8; the legacy
+                // SKIA premultiply-round boundary tables are a TS-canvas emulation the
+                // native paint engine does not pass through (D1).
+                crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
+            } else {
             let discrete = op.get("discrete").and_then(|v| v.as_bool()).unwrap_or(false);
             let local_size = size / sx;
             let hardness = op.get("hardness").and_then(|v| v.as_f64()).unwrap_or(0.65).clamp(0.0, 1.0);
@@ -612,6 +661,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             }
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
             crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
+            } // end legacy strokePath (else of v2)
         }
         "paintGradient" => {
             let (lkind, limage) = {

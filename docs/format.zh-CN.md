@@ -565,6 +565,26 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 - **路径监狱。** 所有文件引用都是项目相对路径、相对项目根解析；任何东西都
   逃不出去。
 
+### 版本 13 —— 图层笔画（绘画引擎 v2，笔画即数据）
+
+图像图层可携带 `strokes`：图层像素所光栅化的笔刷笔画列表。每条记录是
+`{ brush: { ...绘画引擎笔刷规格... }, points: [{ x, y, pressure?,
+tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
+`strokePath` v2 op 的入参同形（`brush` 对象 = 完整绘画规格：size/硬度/
+间距/流量/不透明度/形状动态/散布/纹理/双重笔刷/颜色动态/传递/笔姿势/
+平滑/湿边/喷枪，部分对象按默认补全；裸点默认为鼠标：pressure 1、无倾斜）。
+抖动是 `(seed, dab 序号, stream)` 的纯哈希，因此一条记录在任何分块下都逐位
+重放——即需求第 36–38 条（agent 用人手的通道作画；人手笔画逐位重放）。
+使用该字段的文件声明 `version: 13`。
+
+- **引擎分家（D1/D2）**：笔刷规格只经原生引擎渲染（`engine-rs/src/paint/`
+  ——coverage-with-cap 墨水模型、实测 PS 笔尖轮廓）。冻结的 TS 引擎读取、
+  校验并存储 `strokes`，但拒绝渲染（`strokePath` 带 `brush` 对象即响亮抛错）；
+  legacy `tool:` 家族的密度语义原样不动。
+- **Op 面**：`strokePath { id, brush, points, seed?, record? }` 经引擎作画，
+  `record: true` 时把执行的笔画（brush + points + 解析出的 seed）追加到图层
+  的 `strokes`。`setStrokes { id, strokes | null }`（第 2 切片）整块替换列表。
+
 ## Op 一览
 
 `compo apply` / MCP `compo_apply` 接受一个有序的 ops JSON 数组：

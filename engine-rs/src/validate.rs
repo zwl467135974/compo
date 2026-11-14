@@ -66,10 +66,10 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         issues.push("format must be \"compo-project\"".into());
     }
     match m.get("version").and_then(|v| v.as_u64()) {
-        Some(v @ 1..=12) => {
+        Some(v @ 1..=13) => {
             let _ = v;
         }
-        other => issues.push(format!("version must be 1..12 (found {other:?})")),
+        other => issues.push(format!("version must be 1..13 (found {other:?})")),
     }
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
@@ -329,6 +329,68 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         }
         if layer.get("locked").map(|v| !v.is_boolean()).unwrap_or(false) {
             issues.push(format!("{label}: locked must be boolean"));
+        }
+        if let Some(strokes) = layer.get("strokes") {
+            if version < 13 {
+                issues.push(format!("{label}: strokes require version 13"));
+            }
+            let Some(arr) = strokes.as_array() else {
+                issues.push(format!("{label}: strokes must be an array of {{ brush, points, seed }}"));
+                continue;
+            };
+            for (si, st) in arr.iter().enumerate() {
+                let sl = format!("{label}.strokes[{si}]");
+                let Some(so) = st.as_object() else {
+                    issues.push(format!("{sl}: must be an object"));
+                    continue;
+                };
+                match so.get("brush") {
+                    Some(b) => {
+                        if let Err(e) = serde_json::from_value::<crate::paint::BrushSettings>(b.clone()) {
+                            issues.push(format!("{sl}.brush: {e}"));
+                        }
+                    }
+                    None => issues.push(format!("{sl}: brush required")),
+                }
+                match so.get("points").and_then(|v| v.as_array()) {
+                    Some(pts) => {
+                        if pts.is_empty() {
+                            issues.push(format!("{sl}.points must not be empty"));
+                        }
+                        for (pi, pt) in pts.iter().enumerate() {
+                            let pl = format!("{sl}.points[{pi}]");
+                            let num = |k: &str| pt.get(k).and_then(|v| v.as_f64());
+                            if num("x").is_none() || num("y").is_none() {
+                                issues.push(format!("{pl}: x and y are numbers"));
+                                continue;
+                            }
+                            let check = |k: &str, lo: f64, hi: f64| {
+                                num(k).map(|v| (lo..=hi).contains(&v)).unwrap_or(true)
+                            };
+                            if !check("pressure", 0.0, 1.0) {
+                                issues.push(format!("{pl}.pressure must be 0..1"));
+                            }
+                            if !check("tiltX", -90.0, 90.0) || !check("tiltY", -90.0, 90.0) {
+                                issues.push(format!("{pl}.tiltX/tiltY must be -90..90"));
+                            }
+                            if !check("wheel", 0.0, 1.0) {
+                                issues.push(format!("{pl}.wheel must be 0..1"));
+                            }
+                            if let Some(rot) = num("rotation") {
+                                if !(0.0..360.0).contains(&rot) {
+                                    issues.push(format!("{pl}.rotation must be 0..360"));
+                                }
+                            }
+                        }
+                    }
+                    None => issues.push(format!("{sl}: points required")),
+                }
+                if let Some(seed) = so.get("seed") {
+                    if seed.as_u64().is_none() {
+                        issues.push(format!("{sl}.seed must be u64"));
+                    }
+                }
+            }
         }
         if let Some(op) = layer.get("opacity") {
             if !finite(op) || op.as_f64().unwrap() < 0.0 || op.as_f64().unwrap() > 1.0 {

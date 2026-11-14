@@ -1678,6 +1678,12 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       break;
     }
     case 'strokePath': {
+      // v2 (`brush` spec — the paint/ engine, stylus channels, strokes-as-data):
+      // native-engine only. The frozen TS engine keeps the legacy tools (D2) and
+      // refuses the new spec loudly rather than mis-rendering it.
+      if ((op as Record<string, unknown>).brush !== undefined) {
+        throw new Error('strokePath: the "brush" spec (paint engine v2, stylus channels, strokes-as-data) renders only through the native engine — run it via the native CLI/MCP; the frozen TS engine does not implement it');
+      }
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image') throw new Error('strokePath: needs an image layer');
       const target = op.target ?? 'pixels';

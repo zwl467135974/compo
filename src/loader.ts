@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (doc.version !== 1 && doc.version !== 2 && doc.version !== 3 && doc.version !== 4 && doc.version !== 5 && doc.version !== 6 && doc.version !== 7 && doc.version !== 8 && doc.version !== 9 && doc.version !== 10 && doc.version !== 11 && doc.version !== 12) {
-    issues.push(`version must be 1..12 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(doc.version as number)) {
+    issues.push(`version must be 1..13 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -785,6 +785,49 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         issues.push(`${label}: visible must be boolean`);
       if (layer.locked !== undefined && typeof layer.locked !== 'boolean')
         issues.push(`${label}: locked must be boolean`);
+      // v13 strokes-as-data (paint engine v2): reader-side shape validation —
+      // the pixels are the rasterization of the records, so the shape must be
+      // exact even though the frozen TS engine does not render them.
+      if (layer.strokes !== undefined) {
+        if ((doc.version as number) < 13) {
+          issues.push(`${label}: strokes require version 13`);
+        } else if (!Array.isArray(layer.strokes)) {
+          issues.push(`${label}: strokes must be an array of { brush, points, seed }`);
+        } else {
+          (layer.strokes as Record<string, unknown>[]).forEach((st: Record<string, unknown> | null, si: number) => {
+            const sl = `${label}.strokes[${si}]`;
+            if (!st || typeof st !== 'object') {
+              issues.push(`${sl}: must be an object`);
+              return;
+            }
+            if (!st.brush || typeof st.brush !== 'object') {
+              issues.push(`${sl}: brush required`);
+            }
+            if (!Array.isArray(st.points) || st.points.length === 0) {
+              issues.push(`${sl}: points must be a non-empty array`);
+            } else {
+              (st.points as Record<string, unknown>[]).forEach((pt: Record<string, unknown> | null, pi: number) => {
+                const pl = `${sl}.points[${pi}]`;
+                if (!pt || typeof pt.x !== 'number' || typeof pt.y !== 'number') {
+                  issues.push(`${pl}: x and y are numbers`);
+                  return;
+                }
+                const inRange = (k: string, lo: number, hi: number): boolean =>
+                  pt[k] === undefined || (typeof pt[k] === 'number' && (pt[k] as number) >= lo && (pt[k] as number) <= hi);
+                if (!inRange('pressure', 0, 1)) issues.push(`${pl}.pressure must be 0..1`);
+                if (!inRange('tiltX', -90, 90) || !inRange('tiltY', -90, 90)) issues.push(`${pl}.tiltX/tiltY must be -90..90`);
+                if (!inRange('wheel', 0, 1)) issues.push(`${pl}.wheel must be 0..1`);
+                if (pt.rotation !== undefined && (typeof pt.rotation !== 'number' || (pt.rotation as number) < 0 || (pt.rotation as number) >= 360)) {
+                  issues.push(`${pl}.rotation must be 0..360`);
+                }
+              });
+            }
+            if (st.seed !== undefined && typeof st.seed !== 'number') {
+              issues.push(`${sl}.seed must be a number`);
+            }
+          });
+        }
+      }
       if (layer.opacity !== undefined && (!isFiniteNumber(layer.opacity) || layer.opacity < 0 || layer.opacity > 1))
         issues.push(`${label}: opacity must be in [0, 1]`);
       if (layer.fillOpacity !== undefined && (!isFiniteNumber(layer.fillOpacity) || layer.fillOpacity < 0 || layer.fillOpacity > 1))
