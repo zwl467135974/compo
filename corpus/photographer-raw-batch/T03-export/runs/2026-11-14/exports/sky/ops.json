@@ -1,0 +1,33 @@
+[
+  {
+    "op": "importImage",
+    "as": "developed",
+    "source": "images/developed.jpg"
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/developed.jpg",
+      "transform": {
+        "x": 0,
+        "y": -200
+      }
+    }
+  },
+  {
+    "op": "addLayer",
+    "layer": {
+      "id": "wm",
+      "kind": "image",
+      "imageFile": "images/wm.png",
+      "transform": {
+        "x": 478,
+        "y": 862,
+        "width": 230,
+        "height": 26
+      }
+    }
+  }
+]
