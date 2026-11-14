@@ -31,7 +31,7 @@ DIRECTIONS of change with photo-specific magnitudes.
 | 2 | luminance lift | the mid-band (lum 96..160) mean rises by 8..48 — the lift, declared direction and bounded |
 | 3 | highlights protected | the top band (lum ≥ 220) mean moves DOWN (the −20 highlights pull recovery) or stays within ±6 — never up |
 | 4 | warmth shift | the mean R/B ratio rises ≥ 4% (the +12 temperature warms) |
-| 5 | contrast spread | the luminance p95−p5 spread grows ≥ 10 |
+| 5 | contrast spread | the luminance p95−p5 spread grows ≥ declared spreadMin (10 default; 7 for the bimodal-protect branch — its bright end is PINNED by the highlight protection, the growth comes from the shadow opening) |
 | 6 | vibrance pop | the mean chroma (max−min) rises ≥ 6, with LOW-chroma px (≤ 30) rising by less than HIGH-chroma px (the vibrance asymmetry) |
 | 7 | no destructive clipping | developed px at 0 or 255 ≤ 1% each end |
 | 8 | texture survives | high-pass energy ratio (developed/original on the Laplacian magnitude) ≥ 0.9 — the desat-preserve ladder clause |

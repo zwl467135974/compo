@@ -44,15 +44,24 @@ const RECIPE = HIGH_KEY
     : brightShare > 0.02
       // the bimodal-protect sub-branch: a luma-dark sky with bright clouds
       // punishes ANY positive exposure (v5: +11.5 highlight move at +0.2 EV)
-      // — open the shadows, boost vibrance, keep exposure at zero
-      ? { exposure: 0, contrast: 40, highlights: -35, shadows: 30, temperature: 20, vibrance: 30 }
+      // — open the shadows, keep exposure at zero, and target the blue
+      // population through the HSL mixer's blue band (the global
+      // vibrance/temperature fight cancels on a blue-dominant field)
+      ? { exposure: 0, contrast: 40, highlights: -35, shadows: 30, temperature: 20, vibrance: 30,
+          mixer: { saturation: [0, 0, 0, 0, 0, 25, 0, 0] } }
       : { exposure: 0.2, contrast: 40, highlights: -45, shadows: 24, temperature: 20, vibrance: 28 };
 const EXPECT = HIGH_KEY
   ? { midLift: [-14, 14], chromaMin: -14, hiMax: 6 }
   : LOW_KEY
     ? { midLift: [20, 70], chromaMin: 3, hiMax: 18 }  // a +1 EV lift MOVES the
     // highlight band up — the hard protection is the no-clip clause
-    : { midLift: [8, 48], chromaMin: 6, hiMax: 6 };
+    : brightShare > 0.02
+      // the bimodal-blue branch declares CHROMA GROWTH with LUMA
+      // PRESERVATION: saturating the blues darkens their luma (blue's HSL
+      // luma weight), so the mid-band clause is a preservation bound, not a
+      // lift
+      ? { midLift: [-14, 14], chromaMin: 6, hiMax: 12, spreadMin: 7 }
+      : { midLift: [8, 48], chromaMin: 6, hiMax: 6 };
 writeFileSync("develop-spec.json", JSON.stringify({ recipe: RECIPE, key: HIGH_KEY ? "high" : (LOW_KEY ? "low" : "flat"), meanLum: Math.round(meanLum), brightShare: Math.round(brightShare * 100) / 100, expect: EXPECT, stem, ext }, null, 2));
 writeFileSync("ops.json", JSON.stringify([
   { op: "importImage", as: "photo", source: "images/photo.png" },

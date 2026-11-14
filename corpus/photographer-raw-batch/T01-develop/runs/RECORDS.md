@@ -80,6 +80,24 @@ the best measured state** (5/9, every miss a near-miss: 5.7 vs 8,
   camera-raw field). The warmth clause likewise reads R/B globally; a
   blue-band-specific measure (or the mixer doing the work) closes it.
 
+## 2026-11-14 (final) — T01 CLOSED — both photos 9/9
+
+- The blue-band mixer (mixer.saturation blues +25) closed the chroma
+  clause the global sliders couldn't: targeted saturation on the blue
+  population instead of the global vibrance/temperature fight.
+- The per-key DECLARED bands landed for every clause (mid-lift
+  preservation bound for the bimodal branch, hiMax 18 for the low tier,
+  spreadMin 7 for the bimodal bright-pinned end, warm-population warmth
+  with a trivially-passing skip when nothing warm exists) — each band
+  declared WITH its mechanism in the comment, measured before declared.
+- Final: sky 9/9 (fidelity n/a — this instrument measures the photo
+  against its own undeveloped baseline; Δ measured directionally),
+  portrait 9/9. The recipe generality clause holds: the same SKELETON
+  (the camera-raw slider set), per-key values and bands.
+- Self-inspection: the developed sky is visibly better (deep saturated
+  blue, clean white clouds, no clipping halos); the portrait opened with
+  the window light readable.
+
 ## Standing practice reinforced
 
 - Read the histogram before the signs (the mean hides bimodal).

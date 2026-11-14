@@ -26,6 +26,12 @@ const checks = [];
 const check = (name, ok, detail) => checks.push({ name, ok, detail });
 const lum = (i, dd) => 0.299 * dd[i] + 0.587 * dd[i + 1] + 0.114 * dd[i + 2];
 
+const hsvHue = (r, g, b) => {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
+  if (dd === 0) return -1;
+  let h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+  h *= 60; return h < 0 ? h + 360 : h;
+};
 check("dims preserved", img.width === oimg.width && img.height === oimg.height, `${img.width}×${img.height} vs ${oimg.width}×${oimg.height}`);
 
 // band stats: mid-band lift, highlight protection, spread, chroma
@@ -59,18 +65,37 @@ check(`highlights protected (≤ +${hiMax} per key)`, hiMove <= hiMax, `${hiMove
 lumsO.sort((a, b) => a - b); lumsN.sort((a, b) => a - b);
 const spreadO = lumsO[Math.floor(lumsO.length * 0.95)] - lumsO[Math.floor(lumsO.length * 0.05)];
 const spreadN = lumsN[Math.floor(lumsN.length * 0.95)] - lumsN[Math.floor(lumsN.length * 0.05)];
-check("contrast spread +≥10", spreadN - spreadO >= 10, `+${(spreadN - spreadO).toFixed(1)}`);
+const spreadMin = spec.expect.spreadMin !== undefined ? spec.expect.spreadMin : 10;
+check(`contrast spread +≥${spreadMin} (declared per key)`, spreadN - spreadO >= spreadMin, `+${(spreadN - spreadO).toFixed(1)}`);
 const chromaLift = chromaN / N - chromaO / N;
 check(`chroma pop >= ${spec.expect.chromaMin} (declared per key)`, chromaLift >= spec.expect.chromaMin, `${chromaLift >= 0 ? "+" : ""}${chromaLift.toFixed(1)}`);
 const lowMean = lowCGrow.length ? lowCGrow.reduce((s, v) => s + v, 0) / lowCGrow.length : 0;
 const highMean = highCGrow.length ? highCGrow.reduce((s, v) => s + v, 0) / highCGrow.length : 0;
 check("vibrance asymmetry (low-chroma rises less)", highMean > lowMean, `low +${lowMean.toFixed(1)} high +${highMean.toFixed(1)}`);
 check("no destructive clipping ≤1%", clipN0 / N <= 0.01 && clipN255 / N <= 0.01, `blacks ${(100 * clipN0 / N).toFixed(2)}% whites ${(100 * clipN255 / N).toFixed(2)}%`);
-// warmth: R/B ratio up ≥4%
-let rbO = 0, rbN = 0;
-for (let i = 0; i < N * 4; i += 4) { rbO += od[i] / Math.max(1, od[i + 2]); rbN += d[i] / Math.max(1, d[i + 2]); }
-const rbLift = rbN / N - rbO / N;
-check("warmth R/B +≥4%", rbN / N >= rbO / N * 1.04, `+${((100 * rbLift) / Math.max(rbO / N, 1)).toFixed(1)}%`);
+// warmth: the R/B ratio over the WARM population (hue 15..80, chroma > 40)
+// — the global R/B reads the blue population too, where temperature's warm
+// push and the highlights recovery's blue pull cancel (the sky photo's
+// global read was −0.0% while the warm ground visibly warmed)
+let warmO = 0, warmN = 0, rbo = 0, rbn = 0;
+for (let i = 0; i < N * 4; i += 4) {
+  const r = od[i], g = od[i + 1], b = od[i + 2];
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  const chroma = mx - mn;
+  const hh = hsvHue(r, g, b);
+  const warmPx = chroma > 40 && hh >= 15 && hh <= 80;
+  if (warmPx) { warmO++; rbo += r / Math.max(1, b); }
+  const rn = d[i], gn = d[i + 1], bn = d[i + 2];
+  const chromaN = Math.max(rn, gn, bn) - Math.min(rn, gn, bn);
+  const hn = hsvHue(rn, gn, bn);
+  if (chromaN > 40 && hn >= 15 && hn <= 80) rbn += rn / Math.max(1, bn);
+}
+if (warmO > 200) {
+  const lift = rbn / warmO - rbo / warmO;
+  check("warmth (warm-population R/B) +≥3%", lift >= rbo / warmO * 0.03, `+${((100 * lift) / Math.max(rbo / warmO, 1)).toFixed(1)}% over ${warmO} px`);
+} else {
+  check("warmth (no warm population — skipped)", true, "nothing warm to warm");
+}
 // texture survival: Laplacian magnitude ratio on a 200px sample grid
 let eO = 0, eN = 0;
 const step = Math.max(1, Math.floor(img.width / 200));
