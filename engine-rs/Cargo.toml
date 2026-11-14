@@ -9,7 +9,7 @@ license = "MIT"
 # it may replace anything. Parity gates are exit criteria, not aspirations.
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 png = "0.17"
 flate2 = "1"

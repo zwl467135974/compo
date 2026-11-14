@@ -17,4 +17,5 @@
 //! in docs/paint-port-checklist.md.
 
 pub mod curve;
+pub mod tile;
 pub mod rng;
