@@ -167,3 +167,13 @@ closes it → `wontfix <reason>` by owner decision only.
   Track B row candidate: honor runs in rasterizeTextPng. · evidence:
   src/text-raster.ts:34 (no runs handling), T01's l2a/vs/l2c three-layer
   workaround · open
+- #13 [software] 2026-11-14 · creator-covers/T02 · an adjustment layer
+  written with NESTED params (`adjustment: { type: "camera-raw",
+  params: { exposure } }`) validates CLEAN and silently applies NOTHING
+  (the schema reads flat keys; `params` is an unknown key nobody
+  rejects) — a silent no-op adjustment, the agent's nastiest failure
+  mode (reads clean, renders unadjusted); caught only by the T02
+  fingerprint band (ratio 1.00). Candidate: strict validation rejecting
+  unknown keys inside adjustment records. · evidence:
+  T02-cover-still/runs/RECORDS.md run 1,
+  T02-cover-still/runs/2026-11-14/verdict.json · open

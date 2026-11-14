@@ -1,0 +1,103 @@
+{
+  "canvas": {
+    "W": 1920,
+    "H": 1080
+  },
+  "raw": {
+    "file": "raw-still-hikers.jpg",
+    "w": 1920,
+    "h": 1280,
+    "cropY0": 100
+  },
+  "exposure": -0.7,
+  "numeral": {
+    "text": "3",
+    "size": 620,
+    "opacity": 0.32,
+    "pos": [
+      1000,
+      120
+    ],
+    "window": [
+      1000,
+      120,
+      460,
+      700
+    ],
+    "liftMin": 30,
+    "inkMin": 0.08,
+    "hotMax": 0.4
+  },
+  "title": {
+    "text": "绝壁登顶",
+    "size": 170,
+    "pos": [
+      1050,
+      470
+    ],
+    "boxW": 760,
+    "window": [
+      1040,
+      455,
+      780,
+      250
+    ],
+    "inkMin": 0.15,
+    "shadow": {
+      "angle": 90,
+      "distance": 8,
+      "blur": 16,
+      "color": [
+        0,
+        0,
+        0
+      ],
+      "opacity": 0.7
+    }
+  },
+  "subtitle": {
+    "text": "全程实录 · 第三期",
+    "size": 52,
+    "color": [
+      235,
+      235,
+      240
+    ],
+    "pos": [
+      1060,
+      730
+    ],
+    "window": [
+      1050,
+      715,
+      640,
+      110
+    ],
+    "inkMin": 0.05
+  },
+  "fingerprints": [
+    {
+      "name": "ridge",
+      "fin": [
+        700,
+        250,
+        220,
+        140
+      ]
+    },
+    {
+      "name": "slope",
+      "fin": [
+        1500,
+        820,
+        220,
+        140
+      ]
+    }
+  ],
+  "exposureBand": [
+    0.4,
+    0.85
+  ],
+  "safeZone": 80
+}

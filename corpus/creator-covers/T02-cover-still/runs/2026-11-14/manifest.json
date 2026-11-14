@@ -1,0 +1,105 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-still-hikers.jpg",
+      "transform": {
+        "x": 0,
+        "y": -100
+      }
+    },
+    {
+      "id": "tone",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "camera-raw",
+        "exposure": -0.7
+      }
+    },
+    {
+      "id": "numeral",
+      "kind": "image",
+      "text": {
+        "content": "3",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 620,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 1488,
+        "bold": true
+      },
+      "transform": {
+        "x": 1000,
+        "y": 120
+      },
+      "opacity": 0.32,
+      "imageFile": "images/numeral.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "绝壁登顶",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 170,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 760,
+        "bold": true
+      },
+      "transform": {
+        "x": 1050,
+        "y": 470
+      },
+      "effects": {
+        "angle": 90,
+        "distance": 8,
+        "blur": 16,
+        "color": [
+          0,
+          0,
+          0
+        ],
+        "opacity": 0.7
+      },
+      "imageFile": "images/title.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "全程实录 · 第三期",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 52,
+        "color": [
+          235,
+          235,
+          240
+        ],
+        "align": "left",
+        "boxW": 686,
+        "bold": true
+      },
+      "transform": {
+        "x": 1060,
+        "y": 730
+      },
+      "imageFile": "images/subtitle.png"
+    }
+  ]
+}

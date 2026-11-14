@@ -11,6 +11,7 @@ covers (Bilibili popular feed via the official API, 2026-11-14) —
 |---|---|---|---|
 | raw-portrait-woman.jpg | https://www.pexels.com/photo/774909/ (downloaded via images.pexels.com, w=1920) | pexels | smiling woman, clean white wall — subject-cutout input (1920×2880) |
 | raw-mountain-lake.jpg | https://www.pexels.com/photo/417074/ (downloaded via images.pexels.com, w=1920) | pexels | Moraine Lake sunrise — full-bleed knowledge-cover input (1920×1293) |
+| raw-still-hikers.jpg | https://www.pexels.com/photo/1365425/ (downloaded via images.pexels.com, w=1920) | pexels | hikers on a volcanic ridge — documentary "episode still" input for the 全幅剧照型 (1920×1280) |
 
 ## reference/ — real published covers (acceptance references)
 
