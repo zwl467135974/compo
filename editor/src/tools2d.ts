@@ -38,6 +38,10 @@ export interface PaintState {
   flow: number;
   /** v2 brush: pressure drives the tip size (the item-1 shortcut) */
   pressureSize: boolean;
+  /** v2 brush extra spec fields the 设置 dialog edits (spacing, scatter,
+   *  shape dynamics jitter, color dynamics, wet edges, noise) — spread into
+   *  the brush spec at stroke time; absent fields ride the engine defaults */
+  v2Extras: Record<string, unknown>;
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
@@ -237,6 +241,9 @@ export class PaintTools {
           color,
           erase: false,
           pressureSize: this.state.pressureSize,
+          // the 设置 dialog's extras spread over the spec (spacing, scatter,
+          // dynamics jitters, wet edges, noise); absent fields ride defaults
+          ...(this.state.v2Extras as Record<string, unknown>),
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);

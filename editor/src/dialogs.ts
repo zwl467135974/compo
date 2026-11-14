@@ -24,7 +24,7 @@ function toHex(v: string): [number, number, number] {
   return [parseInt(v.slice(1, 3), 16), parseInt(v.slice(3, 5), 16), parseInt(v.slice(5, 7), 16)];
 }
 
-function openShell(title: string): { body: HTMLDivElement; close: () => void } {
+export function openShell(title: string): { body: HTMLDivElement; close: () => void } {
   const wrap = document.createElement('div');
   wrap.className = 'dialog-wrap';
   const box = document.createElement('div');

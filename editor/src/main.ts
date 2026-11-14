@@ -97,6 +97,7 @@ const paintState: PaintState = {
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
+  v2Extras: {},
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -476,7 +477,7 @@ function setToolUI(tool: string): void {
   ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
   // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
   const v2Show = tool === 'brush';
-  for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush'] as const) {
+  for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush', 'opt-v2-settings'] as const) {
     ($(id) as HTMLElement).hidden = !v2Show;
   }
   $('lbl-opacity-name').textContent = STRENGTH_TOOLS.has(tool) ? '强度' : '不透明度';
@@ -4824,6 +4825,10 @@ function wireScrubbableOptions(): void {
 
 /** v2 笔刷选项（T11 切片 3）：流量/压感尺寸/v2 开关 → paintState（开关持久
  *  化到 localStorage；默认关——设备矩阵过了才转正）。 */
+function currentV2Extras(): Record<string, unknown> {
+  return (paintState.v2Extras ?? {}) as Record<string, unknown>;
+}
+
 function wireV2BrushOptions(): void {
   const flow = document.getElementById('opt-flow') as HTMLInputElement | null;
   const flowV = document.getElementById('opt-flow-v');
@@ -4845,6 +4850,12 @@ function wireV2BrushOptions(): void {
       try { localStorage.setItem('compo-v2-brush', v2.checked ? '1' : '0'); } catch { /* settings won't persist */ }
     });
   }
+  const settingsBtn = document.getElementById('opt-v2-settings');
+  settingsBtn?.addEventListener('click', () => {
+    void import('./v2-brush-dialog.js').then(({ openV2BrushDialog }) => {
+      openV2BrushDialog(currentV2Extras(), (ex) => { paintState.v2Extras = ex as Record<string, unknown>; });
+    });
+  });
 }
 
 
