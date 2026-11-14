@@ -1,0 +1,57 @@
+{
+  "canvas": {
+    "W": 3000,
+    "H": 1500
+  },
+  "left": {
+    "file": "groom-toned.jpg",
+    "w": 1600,
+    "h": 2275,
+    "fit": {
+      "scale": 0.9375,
+      "x0": 0,
+      "y0": 200
+    }
+  },
+  "right": {
+    "file": "beach-toned.jpg",
+    "w": 1600,
+    "h": 1068,
+    "fit": {
+      "scale": 1.4045,
+      "x0": 373,
+      "y0": 0
+    }
+  },
+  "gutter": {
+    "box": [
+      1495,
+      0,
+      10,
+      1500
+    ]
+  },
+  "caption": {
+    "text": "我们的婚礼 · 2026",
+    "size": 44,
+    "color": [
+      70,
+      70,
+      75
+    ],
+    "pos": [
+      2200,
+      1370
+    ],
+    "boxW": 620,
+    "window": [
+      2190,
+      1390,
+      570,
+      90
+    ],
+    "darkMin": 0.05
+  },
+  "warmthDeltaMax": 0.1,
+  "safeZone": 60
+}

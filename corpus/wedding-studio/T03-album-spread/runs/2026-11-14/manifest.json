@@ -1,0 +1,63 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 3000,
+    "height": 1500
+  },
+  "layers": [
+    {
+      "id": "groom",
+      "kind": "image",
+      "imageFile": "images/groom-toned.jpg",
+      "transform": {
+        "x": 0,
+        "y": -200,
+        "width": 1500,
+        "height": 2133
+      }
+    },
+    {
+      "id": "beach",
+      "kind": "image",
+      "imageFile": "images/beach-toned.jpg",
+      "transform": {
+        "x": 1127,
+        "y": 0,
+        "width": 2247,
+        "height": 1500
+      }
+    },
+    {
+      "id": "gutter",
+      "kind": "image",
+      "imageFile": "images/gutter.png",
+      "transform": {
+        "x": 1495,
+        "y": 0
+      }
+    },
+    {
+      "id": "caption",
+      "kind": "image",
+      "text": {
+        "content": "我们的婚礼 · 2026",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 44,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 620
+      },
+      "transform": {
+        "x": 2200,
+        "y": 1370
+      },
+      "imageFile": "images/caption.png"
+    }
+  ]
+}
