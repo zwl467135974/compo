@@ -318,24 +318,13 @@ pub fn texture_combine(mode: MaskMode, v: f32, t: f32, d: f32) -> f32 {
     if r.is_finite() { r.clamp(0.0, 1.0) } else { 0.0 }
 }
 
-/// The procedural pattern `(style, size, seed)` with the texture's levels
-/// baked in (the T8 pattern cache wraps exactly this computation; bit output
-/// identical, only reuse differs).
-fn procedural_pattern_baked(style: super::brush::PatternStyle, size: u32, seed: u32, t: &super::brush::Texture) -> Arc<PatternImage> {
-    let mut img = super::procedural::pattern(style, size, seed);
-    for v in &mut img.data {
-        *v = t.level(*v);
-    }
-    Arc::new(img)
-}
-
 fn prepare_pattern(b: &BrushSettings) -> Option<Arc<PatternImage>> {
     let t = &b.texture;
     if !t.enabled {
         return None;
     }
     if let Pattern::Procedural { style, size, seed } = &t.pattern {
-        return Some(procedural_pattern_baked(*style, *size, *seed, t));
+        return Some(super::pattern_cache::procedural_pattern(*style, *size, *seed, t));
     }
     let mut img = match t.pattern.bitmap() {
         Some(g) if g.is_valid() => PatternImage { width: g.width as usize, height: g.height as usize, data: g.to_f32() },
@@ -370,7 +359,7 @@ impl BrushContext {
     pub fn new(brush: &BrushSettings) -> Self {
         let brush = brush.bounded_for_render();
         let mips = |t: &TipShape| match t.bitmap() {
-            Some(g) if g.is_valid() => Some(Arc::new(Mips::new(g))),
+            Some(g) if g.is_valid() => Some(super::mip_cache::tip_mips(g)),
             _ => None,
         };
         Self {
