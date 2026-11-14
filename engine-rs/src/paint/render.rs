@@ -844,6 +844,9 @@ pub struct StrokeRenderer {
     dual_area_left: u64,
     /// A dab was left out for want of budget.
     refused: bool,
+    /// The session's pre-stroke snapshot (the wasm live path adopts it once;
+    /// see `adopt_pre`).
+    pre: Option<Surface>,
     /// The tile buffers [`StrokeRenderer::composite`] works in, kept from one
     /// composite to the next: a small stroke's few tiles reuse theirs instead
     /// of growing and trimming the heap every frame. A clone starts with
@@ -913,6 +916,7 @@ impl StrokeRenderer {
             dual_area_left: MAX_STROKE_DAB_AREA,
             refused: false,
             regions: RegionPool::default(),
+            pre: None,
         }
     }
 
@@ -1078,6 +1082,7 @@ impl StrokeRenderer {
             dual_buf: duals,
             all_dabs: None,
             clip: self.clip,
+            pre: self.pre.clone(),
             area_left: self.area_left,
             dual_area_left: self.dual_area_left,
             refused: self.refused,
@@ -1551,6 +1556,7 @@ impl StrokeRenderer {
                         dual_buf: Vec::new(),
                         all_dabs: None,
                         clip: p.clip,
+                        pre: p.pre.clone(),
                         area_left: p.area_left,
                         dual_area_left: p.dual_area_left,
                         refused: p.refused,
@@ -1776,6 +1782,23 @@ impl StrokeRenderer {
         }
         self.regions.0 = pool;
         if all { bounds } else { dmg }
+    }
+
+    /// Adopt the session buffer as this stroke's pre-stroke snapshot (the
+    /// wasm live path: the host seeds the buffer with the layer's raster
+    /// after creating the renderer; the first incremental composite uses it
+    /// as `pre` and every later composite writes over the accumulating
+    /// target).
+    pub fn adopt_pre(&mut self, pre: &Surface) {
+        self.pre = Some(pre.clone());
+    }
+
+    /// Incremental composite over the adopted `pre`: only the changed tiles
+    /// land; the pre-stroke snapshot stays fixed. Returns the damaged
+    /// rectangle (empty when `adopt_pre` hasn't run yet).
+    pub fn composite_incremental(&mut self, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool) -> Rect {
+        let Some(pre) = self.pre.clone() else { return Rect::EMPTY };
+        self.composite(&pre, target, selection, lock_transparency, false)
     }
 }
 

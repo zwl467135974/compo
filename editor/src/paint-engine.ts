@@ -44,6 +44,22 @@ export interface PaintEngine {
   readonly abiVersion: number;
   /** Begin a session over a fresh buffer initialized from `pixels`. */
   session(pixels: Uint8Array, width: number, height: number): PaintSession;
+  /** Begin an incremental live stroke: create the persistent renderer, adopt
+   *  the buffer (seeded by the caller with the layer's raster), push points
+   *  as they come, composite the changed tiles into the buffer. */
+  liveStroke(pixels: Uint8Array, width: number, height: number, brush: unknown, colorChannels?: number): Promise<LiveStroke>;
+}
+
+export interface LiveStroke {
+  /** Push new points (any chunking gives the same dabs). */
+  push(points: unknown[]): void;
+  /** Composite the changed tiles into the buffer; returns the damage rect. */
+  composite(): PaintDamage;
+  /** End the stroke (smoothing tail) and composite the tail. */
+  finish(): PaintDamage;
+  /** Drop the engine-side renderer. */
+  free(): void;
+  readonly bytes: Uint8Array;
 }
 
 interface WasmExports {
@@ -52,6 +68,14 @@ interface WasmExports {
   wasm_alloc(len: number): number;
   wasm_free(ptr: number, len: number): void;
   wasm_stroke_safe(buf: number, w: number, h: number, op: number, opLen: number): bigint;
+  wasm_renderer_new(brush: number, brushLen: number, w: number, h: number, colorChannels: number): bigint;
+  wasm_renderer_push(handle: bigint, points: number, pointsLen: number): number;
+  wasm_renderer_finish(handle: bigint): number;
+  wasm_renderer_adopt(handle: bigint, buf: number): number;
+  wasm_renderer_composite(handle: bigint, buf: number): bigint;
+  wasm_renderer_free(handle: bigint): void;
+  wasm_debug_parse(op: number, opLen: number): bigint;
+  wasm_debug_echo(op: number, opLen: number): number;
 }
 
 export const PAINT_WASM_DEV_URL = '/assets/compo-paint.wasm';
@@ -84,6 +108,16 @@ async function modInstantiate(bytes: ArrayBuffer): Promise<WasmExports> {
   return e;
 }
 
+function unpackDamage(packed: number): PaintDamage {
+  const big = BigInt(packed);
+  return {
+    x0: Number((big >> 48n) & 0xffffn),
+    y0: Number((big >> 32n) & 0xffffn),
+    x1: Number((big >> 16n) & 0xffffn),
+    y1: Number(big & 0xffffn),
+  };
+}
+
 function wrap(e: WasmExports): PaintEngine {
 
   const alloc = (len: number): { ptr: number; view: Uint8Array } => {
@@ -93,6 +127,54 @@ function wrap(e: WasmExports): PaintEngine {
   };
   return {
     abiVersion: e.wasm_abi_version(),
+    async liveStroke(pixels, width, height, brush, colorChannels = 3) {
+      const brushBytes = new TextEncoder().encode(JSON.stringify(brush));
+      const { ptr: brushPtr, view: brushView } = alloc(brushBytes.length);
+      brushView.set(brushBytes);
+      const handle = e.wasm_renderer_new(brushPtr, brushBytes.length, width, height, colorChannels);
+      e.wasm_free(brushPtr, brushBytes.length);
+      if (handle === 0n) throw new Error('paint wasm: renderer creation failed');
+      const len = width * height * 4;
+      const { ptr } = alloc(len);
+      new Uint8Array(e.memory.buffer, ptr, len).set(pixels.subarray(0, Math.min(pixels.length, len)));
+      e.wasm_renderer_adopt(handle, ptr);
+      let dead = false;
+      const writeJson = (value: unknown): { ptr: number; len: number } => {
+        const b = new TextEncoder().encode(JSON.stringify(value));
+        const { ptr: p2, view: v2 } = alloc(b.length);
+        v2.set(b);
+        return { ptr: p2, len: b.length };
+      };
+      const stroke: LiveStroke = {
+        push(points: unknown[]) {
+          if (dead) throw new Error('live stroke: freed');
+          const { ptr: pp, len: pl } = writeJson(points);
+          e.wasm_renderer_push(handle, pp, pl);
+          e.wasm_free(pp, pl);
+        },
+        composite() {
+          if (dead) throw new Error('live stroke: freed');
+          const packed = Number(e.wasm_renderer_composite(handle, ptr));
+          if (packed < 0) throw new Error('paint wasm: composite failed');
+          return unpackDamage(packed);
+        },
+        finish() {
+          if (dead) throw new Error('live stroke: freed');
+          e.wasm_renderer_finish(handle);
+          return stroke.composite();
+        },
+        free() {
+          if (dead) return;
+          dead = true;
+          e.wasm_renderer_free(handle);
+        },
+        get bytes(): Uint8Array {
+          if (dead) throw new Error('live stroke: freed');
+          return new Uint8Array(e.memory.buffer, ptr, len);
+        },
+      };
+      return stroke;
+    },
     session(pixels, width, height) {
       const len = width * height * 4;
       const { ptr } = alloc(len);

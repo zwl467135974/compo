@@ -16,6 +16,7 @@ pub mod blend;
 pub mod paint;
 pub mod paint_shared;
 
+use paint::surface::Surface;
 use paint::BrushSettings;
 use std::alloc::{alloc, dealloc, Layout};
 
@@ -112,4 +113,98 @@ pub extern "C" fn wasm_debug_echo(op: i32, op_len: i32) -> i32 {
         (ptr as *mut u8).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
         ptr as i32
     }
+}
+
+// ---------------------------------------------------------------------------
+// Persistent-renderer ABI (T11 slice 3): incremental live strokes — the
+// editor creates a renderer at pointer-down, seeds the session buffer with
+// the layer's raster (adopt), pushes points as they come, composites the
+// changed tiles into the buffer, and finishes on pointer-up.
+// ---------------------------------------------------------------------------
+
+use std::sync::{Arc as StdArc, Mutex as StdMutex, OnceLock as StdOnceLock};
+
+struct RendererSlot {
+    renderer: paint::StrokeRenderer,
+    w: i32,
+    h: i32,
+}
+
+static RENDERERS: StdOnceLock<StdMutex<std::collections::HashMap<i64, RendererSlot>>> = StdOnceLock::new();
+
+fn renderers() -> std::sync::MutexGuard<'static, std::collections::HashMap<i64, RendererSlot>> {
+    let mutex = RENDERERS.get_or_init(|| StdMutex::new(std::collections::HashMap::new()));
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Create a persistent renderer: `brush_json` (the brush spec), `w`, `h`
+/// (session buffer size), `color_channels` (3 = per-dab colour). Returns the
+/// handle, or 0 on failure.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_new(brush_json: i32, brush_len: i32, w: i32, h: i32, color_channels: i32) -> i64 {
+    let Ok(brush_str) = std::panic::catch_unwind(|| unsafe { read_json(brush_json, brush_len) }) else { return 0 };
+    let brush: BrushSettings = match serde_json::from_str(&brush_str) {
+        Ok(b) => b,
+        Err(_) => return 0,
+    };
+    let renderer = paint::StrokeRenderer::new(&brush, if color_channels > 0 { Some(color_channels as usize) } else { None }, 1.0);
+    let id = RENDERER_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    renderers().insert(id, RendererSlot { renderer, w, h });
+    id
+}
+
+static RENDERER_NEXT_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+
+/// Feed points (JSON array of {x, y, pressure?, ...}); the new dabs
+/// rasterize into the renderer's coverage tiles. Returns 1 (ok) or 0.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_push(handle: i64, points_json: i32, points_len: i32) -> i32 {
+    let mut slots = renderers();
+    let Some(slot) = slots.get_mut(&handle) else { return 0 };
+    let Ok(points_str) = std::panic::catch_unwind(|| unsafe { read_json(points_json, points_len) }) else { return 0 };
+    let Ok(points) = serde_json::from_str::<Vec<crate::paint::StrokePoint>>(&points_str) else { return 0 };
+    slot.renderer.push(&points);
+    1
+}
+
+/// Finish the stroke (smoothing catch-up tail, lone first dab). Returns 1.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_finish(handle: i64) -> i32 {
+    let mut slots = renderers();
+    let Some(slot) = slots.get_mut(&handle) else { return 0 };
+    slot.renderer.finish();
+    1
+}
+
+/// Adopt the session buffer (call once after seeding it with the layer's
+/// raster). Returns 1.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_adopt(handle: i64, buf: i32) -> i32 {
+    let mut slots = renderers();
+    let Some(slot) = slots.get_mut(&handle) else { return 0 };
+    let px = unsafe { std::slice::from_raw_parts(buf as *const u8, (slot_w(&slot) as usize) * (slot_h(&slot) as usize) * 4) };
+    slot.renderer.adopt_pre(&Surface { w: slot_w(&slot), h: slot_h(&slot), buf: px.to_vec() });
+    1
+}
+
+fn slot_w(slot: &RendererSlot) -> i32 { slot.w }
+fn slot_h(slot: &RendererSlot) -> i32 { slot.h }
+
+/// Composite the changed tiles of the stroke into `buf` (straight RGBA8
+/// w·h·4). Returns the damaged rect packed like wasm_stroke_safe's, or -1.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_composite(handle: i64, buf: i32) -> i64 {
+    let mut slots = renderers();
+    let Some(slot) = slots.get_mut(&handle) else { return -1 };
+    let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, (slot.w as usize) * (slot.h as usize) * 4) };
+    let mut surf = Surface { w: slot.w, h: slot.h, buf: px.to_vec() };
+    let dmg = slot.renderer.composite_incremental(&mut surf, None, false);
+    px.copy_from_slice(&surf.buf);
+    ((dmg.x0.max(0) as i64) << 48) | ((dmg.y0.max(0) as i64) << 32) | ((dmg.x1.max(0) as i64) << 16) | (dmg.y1.max(0) as i64)
+}
+
+/// Drop a renderer handle.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_free(handle: i64) {
+    renderers().remove(&handle);
 }

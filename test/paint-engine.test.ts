@@ -91,6 +91,33 @@ await test('a panic op returns cleanly (bad brush shape)', async () => {
   assert(threw, 'a bad brush spec surfaces as an error');
 });
 
+await test('live stroke: push/composite/finish incrementally through the persistent renderer', async () => {
+  const session = engine!.session(new Uint8Array(W * H * 4), W, H);
+  const ls = await engine!.liveStroke(session.bytes, W, H, { size: 30, hardness: 1, spacing: 0.02, pressureSize: true }, 3);
+  // first point: the walker emits lazily (needs a direction), so the first
+  // composite may be empty — the dab lands on the next segment
+  ls.push([{ x: 20, y: 50, pressure: 0.15 }]);
+  const d1 = ls.composite();
+  ls.push([{ x: 180, y: 50, pressure: 1.0 }]);
+  const d2 = ls.finish();
+  const widthAt = (x: number): number => {
+    let top = -1, bottom = -1;
+    for (let y = 0; y < H; y++) {
+      if (ls.bytes[(y * W + x) * 4 + 3] > 40) {
+        if (top < 0) top = y;
+        bottom = y;
+      }
+    }
+    return top < 0 ? 0 : bottom - top + 1;
+  };
+  const start = widthAt(30), end = widthAt(170);
+  assert(end > start + 4, `pressure widens the ink through the live path: start ${start} end ${end}`);
+  assert(d2.x1 > d2.x0, `finish damage sane: ${JSON.stringify(d2)}`);
+  ls.free();
+  session.free();
+  void d1;
+});
+
 rmSilent();
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
