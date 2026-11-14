@@ -12,22 +12,36 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const variant = process.argv[2] === "variant";
+// T02's batch grammar: --config <json> overrides the slot/color theme —
+// the SAME layout, distinct conversion messages (the direction's speed claim)
+const cfgIdx = process.argv.indexOf("--config");
+const CFG = cfgIdx >= 0 ? JSON.parse(readFileSync(process.argv[cfgIdx + 1], "utf8")) : {};
 const W = 800, H = 800;
 mkdirSync("images", { recursive: true });
 const FONT = '"Microsoft YaHei", system-ui, sans-serif';
 const hex = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
 const rgb = (c) => `rgb(${c[0]},${c[1]},${c[2]})`;
 
-const FRAME = [232, 112, 32];          // festive orange frame
-const BG_TOP = [252, 214, 150], BG_BOT = [250, 190, 110]; // warm field inside the frame
+let FRAME = [232, 112, 32];          // festive orange frame
+let BG_TOP = [252, 214, 150], BG_BOT = [250, 190, 110]; // warm field inside the frame
 const STAGE = [255, 255, 255];
 const RED = [206, 26, 26];
+let BADGE_FILL = RED;
 const CREAM = [250, 232, 200];
 const INK = [255, 255, 255];
 
-const SLOTS = variant
-  ? { product: "sneaker-red-bg", price: "¥199", sub: "券后¥179", ribbon: "限时秒杀", gift: "运动袜×3双" }
-  : { product: "headphones-yellow-bg", price: "¥369.9", sub: "券后¥339", ribbon: "现货速发", gift: "素材本/错题本" };
+const SLOTS = Object.assign(
+  variant
+    ? { product: "sneaker-red-bg", price: "¥199", sub: "券后¥179", ribbon: "限时秒杀", gift: "运动袜×3双" }
+    : { product: "headphones-yellow-bg", price: "¥369.9", sub: "券后¥339", ribbon: "现货速发", gift: "素材本/错题本" },
+  CFG.slots || {},
+);
+if (CFG.colors) {
+  if (CFG.colors.frame) FRAME = CFG.colors.frame;
+  if (CFG.colors.bgTop) BG_TOP = CFG.colors.bgTop;
+  if (CFG.colors.bgBot) BG_BOT = CFG.colors.bgBot;
+  if (CFG.colors.badge) BADGE_FILL = CFG.colors.badge;
+}
 
 const spec = {
   rung: variant ? "variant" : "standard",
@@ -38,11 +52,11 @@ const spec = {
   rail: {
     header: { box: [586, 46, 190, 44], fill: RED },
     cards: [
-      { box: [586, 100, 190, 190], fill: CREAM, label: variant ? SLOTS.gift : "素材本/错题本" },
-      { box: [586, 306, 190, 190], fill: CREAM, label: variant ? SLOTS.gift : "素材本/错题本" },
+      { box: [586, 100, 190, 190], fill: CREAM, label: (CFG.slots && CFG.slots.gift) || (variant ? SLOTS.gift : "素材本/错题本") },
+      { box: [586, 306, 190, 190], fill: CREAM, label: (CFG.slots && CFG.slots.gift) || (variant ? SLOTS.gift : "素材本/错题本") },
     ],
   },
-  badge: { box: [26, 628, 230, 66], fill: RED, text: "官方正版" },
+  badge: { box: [26, 628, 230, 66], fill: BADGE_FILL, text: (CFG.slots && CFG.slots.badge) || "官方正版" },
   ribbon: { box: [26, 700, 190, 34], fill: [250, 210, 90], text: SLOTS.ribbon },
   banner: { box: [0, 740, 800, 60], fill: RED, text: "官方直营 正品保证" },
   wedge: { box: [600, 700, 200, 100], fill: RED, tag: "优惠到手价", price: SLOTS.price },
@@ -100,7 +114,7 @@ for (const [i, c] of spec.rail.cards.entries()) {
 writeFileSync("images/badge.png", textOn(230, 66, (x) => {
   x.beginPath();
   x.moveTo(8, 8); x.lineTo(222, 8); x.lineTo(214, 58); x.lineTo(16, 58); x.closePath();
-  x.fillStyle = rgb(RED); x.fill();
+  x.fillStyle = rgb(BADGE_FILL); x.fill();
   x.font = `900 44px ${FONT}`; x.textAlign = "center"; x.textBaseline = "middle";
   x.fillStyle = "#ffe9a8"; x.fillText(spec.badge.text, 115, 34);
 }));

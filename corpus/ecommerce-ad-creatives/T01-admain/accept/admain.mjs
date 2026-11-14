@@ -118,7 +118,12 @@ check("dims 800×800", img.width === W && img.height === H, `${img.width}×${img
     tot++;
     const h = hsvHue(p[0], p[1], p[2]);
     const chroma = Math.max(p[0], p[1], p[2]) - Math.min(p[0], p[1], p[2]);
-    if (chroma > 60 && p[0] > 120 && inHue(h, 345, 15)) red++;
+    // the band derives from the DECLARED badge fill (themed variants swap
+    // the badge to violet/blue/gold — a hard-coded red family would read
+    // them all as failures, the T04 lesson)
+    const bHue = hsvHue(b.fill[0], b.fill[1], b.fill[2]);
+    const blo = (bHue - 30 + 360) % 360, bhi = (bHue + 30) % 360;
+    if (chroma > 60 && Math.max(p[0], p[1], p[2]) > 100 && inHue(h, blo, bhi)) red++;
     if (p[0] > 220 && p[1] > 180 && p[2] < 200 && lum(p) > 190) white++;
   }
   check("badge red ≥25% + glyph ink ≥6%", red / tot >= 0.25 && white / tot >= 0.06, `red ${((100 * red) / tot).toFixed(0)}% white ${((100 * white) / tot).toFixed(0)}%`);
