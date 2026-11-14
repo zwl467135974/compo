@@ -46,8 +46,9 @@ export interface PaintEngine {
   session(pixels: Uint8Array, width: number, height: number): PaintSession;
   /** Begin an incremental live stroke: create the persistent renderer, adopt
    *  the buffer (seeded by the caller with the layer's raster), push points
-   *  as they come, composite the changed tiles into the buffer. */
-  liveStroke(pixels: Uint8Array, width: number, height: number, brush: unknown, colorChannels?: number): Promise<LiveStroke>;
+   *  as they come, composite the changed tiles into the buffer. Synchronous —
+   *  the instance is already loaded. */
+  liveStroke(pixels: Uint8Array, width: number, height: number, brush: unknown, colorChannels?: number): LiveStroke;
 }
 
 export interface LiveStroke {
@@ -127,7 +128,7 @@ function wrap(e: WasmExports): PaintEngine {
   };
   return {
     abiVersion: e.wasm_abi_version(),
-    async liveStroke(pixels, width, height, brush, colorChannels = 3) {
+    liveStroke(pixels, width, height, brush, colorChannels = 3) {
       const brushBytes = new TextEncoder().encode(JSON.stringify(brush));
       const { ptr: brushPtr, view: brushView } = alloc(brushBytes.length);
       brushView.set(brushBytes);

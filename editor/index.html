@@ -27,6 +27,9 @@
         <label id="lbl-hardness">硬度 <input id="opt-hardness" type="range" min="0" max="100" value="80"><span id="opt-hardness-v">80%</span></label>
         <label id="lbl-opacity"><span id="lbl-opacity-name">不透明度</span> <input id="opt-opacity" type="range" min="1" max="100" value="100"><span id="opt-opacity-v">100%</span></label>
         <label id="lbl-smoothing">平滑 <input id="opt-smoothing" type="range" min="0" max="100" value="50"><span id="opt-smoothing-v">50%</span></label>
+        <label id="lbl-flow" title="v2 笔刷：每 dab 的着墨量（≠ 不透明度，重叠可积累到不透明度上限）">流量 <input id="opt-flow" type="range" min="1" max="100" value="50"><span id="opt-flow-v">50%</span></label>
+        <label id="lbl-pressure-size" title="v2 笔刷：压力驱动笔尖粗细"><input id="opt-pressure-size" type="checkbox"> 压感尺寸</label>
+        <label id="lbl-v2-brush" title="实验性：笔画走 wasm 绘画引擎（压感粗细/流量/散布）"><input id="opt-v2-brush" type="checkbox"> v2 笔刷</label>
       </span>
       <span id="opt-grad" class="opt-group" hidden>
         <label>类型 <select id="opt-grad-type" title="渐变类型">

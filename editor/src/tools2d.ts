@@ -6,6 +6,7 @@
  * through a one-shot stroke. Everything clips to the selection.
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
+import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
@@ -29,6 +30,14 @@ export interface PaintState {
   shapeFill: boolean;
   /** 0 = raw pointer, 0.9 = heavy smoothing */
   smoothing: number;
+  /** v2 brush (paint engine v2): route brush strokes through the wasm
+   *  engine — pressure→size, flow, scatter (experimental; the legacy TS
+   *  brush stays the default until the device matrix passes) */
+  v2Brush: boolean;
+  /** v2 brush flow (0..1): per-dab build-up — flow ≠ opacity */
+  flow: number;
+  /** v2 brush: pressure drives the tip size (the item-1 shortcut) */
+  pressureSize: boolean;
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
@@ -55,6 +64,9 @@ interface ActiveStroke {
   stroke: Stroke;
   /** the opt-in WebGPU engine running this stroke instead (设置 › 性能) */
   gpu: GpuStrokeEngine | null;
+  /** the v2 wasm paint engine (paint-engine.ts) when the stroke routed
+   *  there (设置 › 实验性 v2 笔刷) */
+  v2?: V2StrokeEngine;
   layerId: string;
   store: RasterStore;
   display: Map<string, Uint8ClampedArray>;
@@ -216,6 +228,29 @@ export class PaintTools {
         gpu.lineTo(local.x, local.y, pressure);
         return true;
       }
+      if (this.state.v2Brush && t === 'brush' && !isMask && !selMask) {
+        const v2 = V2StrokeEngine.tryCreate(store, {
+          size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
+          hardness: this.state.hardness,
+          opacity: this.state.opacity,
+          flow: this.state.flow,
+          color,
+          erase: false,
+          pressureSize: this.state.pressureSize,
+        });
+        if (v2) {
+          v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
+          this.stroke = { stroke: null as unknown as Stroke, gpu: null, v2, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
+          this.strokeIsMask = isMask;
+          this.smoothX = null;
+          this.smoothY = null;
+          this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
+          v2.lineTo(local.x, local.y, pressure);
+          return true;
+        }
+        // engine not loaded yet (or failed) — the legacy TS brush paints
+        // this stroke; the next one goes v2 once the boot load resolves
+      }
       const stroke = new Stroke(store, params, tip);
       this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
       this.strokeIsMask = isMask;
@@ -355,7 +390,12 @@ export class PaintTools {
           if (this.stroke.gpu.broken) this.cpuReplay(this.stroke);
           return;
         }
-        this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));
+        if (this.stroke.v2) {
+        this.stroke.points.push({ x: lx, y: ly, p: pressure });
+        this.stroke.v2.lineTo(lx, ly, pressure);
+        return;
+      }
+      this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));
       }
       return;
     }
@@ -536,6 +576,13 @@ export class PaintTools {
     this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
   }
 
+  /** v2 wasm strokes land through the same strokeTilesUpdated path. */
+  private v2TilesLanded(tiles: Array<{ key: string; tile: Uint8ClampedArray }>): void {
+    if (!this.stroke?.v2) return;
+    for (const { key, tile } of tiles) this.stroke.display.set(key, tile);
+    this.doc.strokeTilesUpdated(this.stroke.layerId, tiles.map((t2) => t2.key), this.stroke.display, 'pixels');
+  }
+
   /** Rebuilds a live stroke record on the CPU engine, replaying every recorded
    *  point — the recovery path when the GPU engine breaks mid-stroke: the
    *  artist's stroke must land, not vanish. */
@@ -557,6 +604,21 @@ export class PaintTools {
     const active = this.stroke;
     const wasMask = this.strokeIsMask;
     this.stroke = null;
+    if (active.v2) {
+      const v2 = active.v2;
+      v2.onTiles = null;
+      const keys = v2.finish();
+      this.doc.endStrokeVisual(active.layerId, 'pixels');
+      if (keys.length === 0) return;
+      const before = new Map<string, Uint8ClampedArray>();
+      const after = new Map<string, Uint8ClampedArray>();
+      for (const key of keys) {
+        before.set(key, v2.baselinePixels(key));
+        after.set(key, v2.tilePixels(key));
+      }
+      this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
+      return;
+    }
     if (active.gpu) {
       const gpu = active.gpu;
       gpu.onTiles = null;

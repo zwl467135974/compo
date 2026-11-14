@@ -94,6 +94,9 @@ const paintState: PaintState = {
   featherRadius: 4,
   shapeFill: true,
   smoothing: 0.5,
+  v2Brush: false,
+  flow: 0.5,
+  pressureSize: false,
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -471,6 +474,11 @@ function setToolUI(tool: string): void {
   // have no tip hardness and no stroke smoothing — hide what they ignore
   ($('lbl-hardness') as HTMLElement).hidden = STRENGTH_TOOLS.has(tool);
   ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
+  // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
+  const v2Show = tool === 'brush';
+  for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush'] as const) {
+    ($(id) as HTMLElement).hidden = !v2Show;
+  }
   $('lbl-opacity-name').textContent = STRENGTH_TOOLS.has(tool) ? '强度' : '不透明度';
   ($('opt-grad') as HTMLElement).hidden = tool !== 'gradient';
   ($('opt-view') as HTMLElement).hidden = !(tool === 'zoom' || tool === 'hand');
@@ -4778,6 +4786,7 @@ function wireScrubbableOptions(): void {
     ['opt-hardness', 'opt-hardness-v', 1, 0, 100, (v) => { paintState.hardness = v / 100; }],
     ['opt-opacity', 'opt-opacity-v', 1, 1, 100, (v) => { paintState.opacity = v / 100; }],
     ['opt-smoothing', 'opt-smoothing-v', 1, 0, 100, (v) => { paintState.smoothing = v / 100; }],
+    ['opt-flow', 'opt-flow-v', 1, 1, 100, (v) => { paintState.flow = v / 100; }],
   ];
   for (const [inputId, valueId, step, min, max, apply] of specs) {
     const input = document.getElementById(inputId) as HTMLInputElement | null;
@@ -4812,6 +4821,32 @@ function wireScrubbableOptions(): void {
     });
   }
 }
+
+/** v2 笔刷选项（T11 切片 3）：流量/压感尺寸/v2 开关 → paintState（开关持久
+ *  化到 localStorage；默认关——设备矩阵过了才转正）。 */
+function wireV2BrushOptions(): void {
+  const flow = document.getElementById('opt-flow') as HTMLInputElement | null;
+  const flowV = document.getElementById('opt-flow-v');
+  if (flow && flowV) {
+    flow.addEventListener('input', () => {
+      paintState.flow = Number(flow.value) / 100;
+      flowV.textContent = `${flow.value}%`;
+    });
+  }
+  const ps = document.getElementById('opt-pressure-size') as HTMLInputElement | null;
+  if (ps) {
+    ps.addEventListener('change', () => { paintState.pressureSize = ps.checked; });
+  }
+  const v2 = document.getElementById('opt-v2-brush') as HTMLInputElement | null;
+  if (v2) {
+    try { v2.checked = localStorage.getItem('compo-v2-brush') === '1'; } catch { /* settings won't persist */ }
+    v2.addEventListener('change', () => {
+      paintState.v2Brush = v2.checked;
+      try { localStorage.setItem('compo-v2-brush', v2.checked ? '1' : '0'); } catch { /* settings won't persist */ }
+    });
+  }
+}
+
 
 /** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the
  *  CPU engine is the baseline everywhere; this only speeds live strokes on
@@ -5917,6 +5952,7 @@ async function boot(): Promise<void> {
   buildMenuBar();
   wireCanvasContextMenu();
   wireScrubbableOptions();
+  wireV2BrushOptions();
   for (const [id, mode] of [['sel-new', 0], ['sel-add', 1], ['sel-sub', 2], ['sel-xor', 3]] as const) {
     document.getElementById(id)?.addEventListener('click', () => {
       paintState.selectionMode = mode;
