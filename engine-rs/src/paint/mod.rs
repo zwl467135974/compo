@@ -19,5 +19,7 @@
 pub mod brush;
 pub mod curve;
 pub mod mixer;
+pub mod presets;
+pub mod procedural;
 pub mod rng;
 pub mod tile;
