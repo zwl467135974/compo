@@ -24,7 +24,9 @@ pub mod mixer;
 pub mod presets;
 pub mod procedural;
 pub mod render;
+pub mod outline;
 pub mod rng;
+pub mod symmetry;
 pub mod surface;
 pub mod tile;
 
