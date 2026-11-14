@@ -98,6 +98,7 @@ const paintState: PaintState = {
   flow: 0.5,
   pressureSize: false,
   v2Extras: {},
+  strokeRecords: [],
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -4449,6 +4450,7 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['导入图像…', () => void importFiles(), undefined, hasDoc],
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
+      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.length > 0],
       ...recentItems,
     ] },
     { title: '编辑', items: [
@@ -4856,8 +4858,8 @@ function wireV2BrushOptions(): void {
       openV2BrushDialog(currentV2Extras(), {
         onClosed: (ex) => { paintState.v2Extras = ex as Record<string, unknown>; },
         onPreset: (brush) => {
-          // 预设即规格基础：整体替换 extras，并把尺寸同步进选项栏（PS 换笔刷即换尺寸）
-          paintState.v2Extras = brush;
+          // 预设即规格基础：对话框把笔刷字段镜像进 extras 并刷新控件；这里
+          // 只把尺寸同步进选项栏（PS 换笔刷即换尺寸）
           const size = (brush as { size?: number }).size;
           if (typeof size === 'number' && size > 0) {
             paintState.size = Math.round(size);
@@ -4872,6 +4874,31 @@ function wireV2BrushOptions(): void {
   });
 }
 
+
+/** 文件 › 导出笔画记录（v2, item 37 human→data): write this session's v2
+ *  strokes as v13 replay records ({brush, points, seed} per layer) — the
+ *  agent side can re-render them bit-identically through the strokePath op
+ *  (the seed is pinned at stroke start). Caveat stated in the file: a
+ *  replay assumes the layer's strokes re-apply over the same base raster
+ *  (strokes-as-data), not over an arbitrary mid-history state. */
+function exportStrokeRecords(): void {
+  const records = paintState.strokeRecords;
+  if (records.length === 0) {
+    showToast('本会话还没有 v2 笔画记录（开启 v2 笔刷并画几笔）');
+    return;
+  }
+  const json = JSON.stringify({
+    format: 'compo-strokes',
+    version: 13,
+    caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
+    strokes: records.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed })),
+  }, null, 2);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  void backend.exportFile('compo-strokes.json', `data:application/json;base64,${btoa(bin)}`);
+  showToast(`已导出 ${records.length} 条笔画记录`);
+}
 
 /** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the
  *  CPU engine is the baseline everywhere; this only speeds live strokes on

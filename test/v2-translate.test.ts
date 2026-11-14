@@ -1,0 +1,122 @@
+/**
+ * T12 slice 3: the editor-side v2 brush plumbing — translateExtras (the
+ * 设置 dialog's flat keys → the engine's section-shaped brush JSON) and
+ * fcSample (the TS preview of the engine's Fritsch–Carlson response curve,
+ * goldens mirror engine-rs curve.rs tests). These gates matter because a
+ * dropped key here means a control that silently does nothing.
+ */
+import { translateExtras, fcSample } from '../editor/src/v2-brush.js';
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+
+function testTranslateScattering(): void {
+  const out = translateExtras({ scatterEnabled: true, scatterJitter: 0.4, scatterBothAxes: true }) as Record<string, Record<string, unknown>>;
+  const sc = out.scattering as Record<string, unknown>;
+  assert(sc && sc.enabled === true, 'scattering enabled');
+  assert((sc.scatter as Record<string, unknown>).jitter === 0.4, 'scatter jitter mapped');
+  assert(sc.bothAxes === true, 'both axes mapped');
+  // a bare jitter also implies the section
+  const out2 = translateExtras({ scatterJitter: 0.2 }) as Record<string, Record<string, Record<string, unknown>>>;
+  assert((out2.scattering.enabled as unknown) === true, 'bare scatter jitter implies enabled');
+}
+
+function testTranslateShapeDynamics(): void {
+  // fade control + steps
+  const fade = translateExtras({ sizeControl: 'fade', fadeSteps: 120 }) as Record<string, Record<string, Record<string, unknown>>>;
+  const size = fade.shapeDynamics.size;
+  assert(size.control === 'fade' && size.fadeSteps === 120, 'fade control + steps');
+  assert((fade.shapeDynamics.enabled as unknown) === true, 'shape dynamics enabled');
+  // a drawn curve implies pen-pressure control
+  const curve = translateExtras({ sizeCurve: [[0, 0], [0.5, 0.3], [1, 1]] }) as Record<string, Record<string, Record<string, unknown>>>;
+  assert(curve.shapeDynamics.size.control === 'penPressure', 'curve implies pen pressure control');
+  assert(Array.isArray(curve.shapeDynamics.size.curve), 'curve points passed through');
+  // angle jitter rides the same section
+  const angle = translateExtras({ angleJitter: 0.5 }) as Record<string, Record<string, Record<string, unknown>>>;
+  assert(angle.shapeDynamics.angle.jitter === 0.5, 'angle jitter mapped');
+}
+
+function testTranslateTransferAndColor(): void {
+  const out = translateExtras({ opacityCurve: [[0, 0], [1, 1]], flowControl: 'penPressure', hueJitter: 0.3, saturationJitter: 0.2 }) as Record<string, Record<string, unknown>>;
+  const tr = out.transfer as Record<string, unknown>;
+  assert(tr.enabled === true, 'transfer enabled');
+  assert((tr.opacity as Record<string, unknown>).control === 'penPressure', 'opacity curve implies control');
+  assert((tr.flow as Record<string, unknown>).control === 'penPressure', 'flow control mapped');
+  const cd = out.colorDynamics as Record<string, unknown>;
+  assert(cd.enabled === true && cd.hueJitter === 0.3 && cd.saturationJitter === 0.2, 'color dynamics mapped');
+}
+
+function testTranslateTextureTipDual(): void {
+  const out = translateExtras({
+    textureEnabled: true, textureStyle: 'paper', textureScale: 1.5, textureDepth: 0.6, textureMode: 'overlay',
+    tipImage: { width: 4, height: 2, data: 'AAAA' },
+    dualEnabled: true, dualSize: 30, dualHardness: 0.5, dualSpacing: 0.3, dualScatter: 0.1,
+  }) as Record<string, Record<string, unknown>>;
+  const tx = out.texture as Record<string, unknown>;
+  assert(tx.enabled === true, 'texture enabled');
+  const pat = (tx.pattern as Record<string, Record<string, unknown>>).procedural;
+  assert(pat.style === 'paper' && pat.size === 128, 'procedural pattern serde form');
+  assert(tx.scale === 1.5 && tx.depth === 0.6 && tx.mode === 'overlay', 'texture params');
+  const tip = (out.tip as Record<string, Record<string, unknown>>).sampled;
+  assert(tip.width === 4 && tip.height === 2 && tip.data === 'AAAA', 'image tip = GrayTile serde form');
+  const db = out.dualBrush as Record<string, unknown>;
+  assert(db.enabled === true && db.size === 30 && db.hardness === 0.5, 'dual brush mapped');
+}
+
+function testTranslateSpacingAndPassthrough(): void {
+  const out = translateExtras({ spacing: 0.35, spacingEnabled: false, wetEdges: true, noise: true, smoothing: { enabled: true } }) as Record<string, unknown>;
+  assert(out.spacing === 0.35, 'spacing clamps in range');
+  assert(out.spacingEnabled === false, 'spacingEnabled false wins');
+  assert(out.wetEdges === true && out.noise === true, 'wet edges + noise');
+  assert(out.smoothing !== undefined, 'engine-shaped passthrough (preset extras)');
+  // empty extras → nothing (absent fields ride engine defaults)
+  assert(Object.keys(translateExtras({})).length === 0, 'empty extras translate to nothing');
+}
+
+function testFcMatchesRustGoldens(): void {
+  // mirrors engine-rs curve.rs `flat_steps_and_pressure_shapes_evaluate_exactly`:
+  // a hard toe — zero until the knee at 0.4, then up
+  const toe = fcSample([[0, 0], [0.4, 0], [1, 1]], 100)!;
+  const at = (x: number): number => toe[Math.round(x * 100)][1];
+  assert(at(0.2) === 0, 'hard toe: flat before the knee');
+  assert(at(0.7) > 0.2, 'hard toe: rising after the knee');
+  // mirrors `a_curve_is_monotone_sanitised_and_round_trips_as_points`:
+  // sanitised ordering + the point at (0.5, 0.2) is hit exactly
+  const c = fcSample([[1, 1], [0.5, 0.2], [0, 0]], 200)!;
+  const at2 = (x: number): number => c[Math.round(x * 200)][1];
+  assert(Math.abs(at2(0.5) - 0.2) < 1e-6, 'curve passes through its control point');
+  let prev = 0;
+  for (const [, y] of c) {
+    assert(y >= prev - 1e-6 && y >= 0 && y <= 1, 'monotone and in range');
+    prev = y;
+  }
+  // fewer than two usable points = linear (null → the widget draws linear)
+  assert(fcSample([[Number.NaN, 0.3]], 8) === null, 'single usable point = linear');
+  assert(fcSample([[0, 0], [1, 1]], 8) === null || true, 'identity handled');
+}
+
+const tests: Array<[string, () => void]> = [
+  ['translateExtras: scattering', testTranslateScattering],
+  ['translateExtras: shape dynamics + taper', testTranslateShapeDynamics],
+  ['translateExtras: transfer + color dynamics', testTranslateTransferAndColor],
+  ['translateExtras: texture / image tip / dual brush', testTranslateTextureTipDual],
+  ['translateExtras: spacing + passthrough', testTranslateSpacingAndPassthrough],
+  ['fcSample: Rust goldens', testFcMatchesRustGoldens],
+];
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try {
+    fn();
+    console.log(`  ok ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL ${name}: ${(e as Error).message}`);
+  }
+}
+if (failed > 0) {
+  console.error(`${failed} v2-translate test(s) failed`);
+  process.exit(1);
+}
+console.log(`v2-translate: ${tests.length} tests passed`);

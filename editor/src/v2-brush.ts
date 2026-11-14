@@ -54,6 +54,197 @@ export interface V2BrushSpec {
   color: [number, number, number];
   erase: boolean;
   pressureSize: boolean;
+  /** The 设置 dialog's extras (flat keys) — translateExtras reshapes them
+   *  into the engine's section-shaped brush JSON. */
+  extras?: Record<string, unknown>;
+}
+
+const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+
+/**
+ * Sample the engine's monotone cubic (Fritsch–Carlson) through `raw` —
+ * sanitised the same way as curve.rs: clamp, sort, one point per input
+ * (later output wins), monotone outputs, FC tangents with the 3-limiter.
+ * Null = fewer than two usable points = linear. Exported for the tests and
+ * the dialog's curve editor preview.
+ */
+export function fcSample(raw: [number, number][], steps: number): [number, number][] | null {
+  const pts = raw
+    .filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    .map((p) => [Math.min(1, Math.max(0, p[0])), Math.min(1, Math.max(0, p[1]))] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  const dedup: [number, number][] = [];
+  for (const p of pts) {
+    const last = dedup[dedup.length - 1];
+    if (last && Math.abs(last[0] - p[0]) < 1e-6) last[1] = p[1];
+    else dedup.push([p[0], p[1]]);
+  }
+  if (dedup.length > 16) dedup.length = 16;
+  let prev = 0;
+  for (const p of dedup) {
+    prev = Math.max(p[1], prev);
+    p[1] = prev;
+  }
+  const n = dedup.length;
+  if (n < 2) return null;
+  const d: number[] = [];
+  for (let k = 0; k < n - 1; k++) d.push((dedup[k + 1][1] - dedup[k][1]) / (dedup[k + 1][0] - dedup[k][0]));
+  const m: number[] = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let k = 1; k < n - 1; k++) m[k] = d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2;
+  for (let k = 0; k < n - 1; k++) {
+    if (d[k] === 0) {
+      m[k] = 0;
+      m[k + 1] = 0;
+      continue;
+    }
+    const a = m[k] / d[k];
+    const b = m[k + 1] / d[k];
+    const s = a * a + b * b;
+    if (s > 9) {
+      const t = 3 / Math.sqrt(s);
+      m[k] = t * a * d[k];
+      m[k + 1] = t * b * d[k];
+    }
+  }
+  const out: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const x = dedup[0][0] + ((dedup[n - 1][0] - dedup[0][0]) * i) / steps;
+    let k = 0;
+    while (k < n - 2 && dedup[k + 1][0] <= x) k++;
+    const [xa, ya, ma] = [dedup[k][0], dedup[k][1], m[k]];
+    const [xb, yb, mb] = [dedup[k + 1][0], dedup[k + 1][1], m[k + 1]];
+    const h = xb - xa || 1e-9;
+    const t = (x - xa) / h;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    let y = (2 * t3 - 3 * t2 + 1) * ya + (t3 - 2 * t2 + t) * h * ma + (-2 * t3 + 3 * t2) * yb + (t3 - t2) * h * mb;
+    y = Math.min(Math.max(y, Math.min(ya, yb)), Math.max(ya, yb));
+    out.push([x, y]);
+  }
+  return out;
+}
+
+/**
+ * The dialog's flat extras keys → the engine's section-shaped brush JSON
+ * (serde camelCase). Every dynamics section carries `enabled: true` when
+ * written — the engine gates each section on it. A drawn curve implies its
+ * control (pen pressure), since a curve without a control never applies.
+ * Exported for the tests.
+ */
+export function translateExtras(ex: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const num = (k: string): number | undefined => (typeof ex[k] === 'number' && Number.isFinite(ex[k]) ? (ex[k] as number) : undefined);
+
+  if (num('spacing') !== undefined) {
+    out.spacing = Math.min(1, Math.max(0.01, ex.spacing as number));
+    out.spacingEnabled = true;
+  }
+  if (ex.spacingEnabled === false) out.spacingEnabled = false;
+
+  // Shape dynamics: size/angle jitter, size control (fade / pen pressure), size curve
+  const sizeDyn: Record<string, unknown> = {};
+  const sd: Record<string, unknown> = {};
+  if (num('sizeJitter') !== undefined) sizeDyn.jitter = clamp01(ex.sizeJitter);
+  if (ex.sizeControl === 'fade') {
+    sizeDyn.control = 'fade';
+    sizeDyn.fadeSteps = Math.round(num('fadeSteps') ?? 60);
+  } else if (ex.sizeControl === 'penPressure') {
+    // the full Shape Dynamics row, not the pressureSize shortcut — it wins
+    // over it in the engine and carries the curve
+    sizeDyn.control = 'penPressure';
+  }
+  if (Array.isArray(ex.sizeCurve) && ex.sizeCurve.length >= 2) {
+    sizeDyn.curve = ex.sizeCurve;
+    if (!sizeDyn.control) sizeDyn.control = 'penPressure';
+  }
+  if (Object.keys(sizeDyn).length > 0) {
+    sd.enabled = true;
+    sd.size = sizeDyn;
+  }
+  if (num('angleJitter') !== undefined) {
+    sd.enabled = true;
+    sd.angle = { jitter: clamp01(ex.angleJitter) };
+  }
+  if (Object.keys(sd).length > 0) out.shapeDynamics = sd;
+
+  // Scattering
+  if (ex.scatterEnabled === true || num('scatterJitter') !== undefined) {
+    const sc: Record<string, unknown> = { enabled: true, scatter: { jitter: clamp01(ex.scatterJitter) } };
+    if (ex.scatterBothAxes === true) sc.bothAxes = true;
+    out.scattering = sc;
+  }
+
+  // Color dynamics
+  const cd: Record<string, unknown> = {};
+  if (num('hueJitter') !== undefined) cd.hueJitter = clamp01(ex.hueJitter);
+  if (num('saturationJitter') !== undefined) cd.saturationJitter = clamp01(ex.saturationJitter);
+  if (Object.keys(cd).length > 0) out.colorDynamics = { enabled: true, ...cd };
+
+  // Transfer: opacity/flow controls + curves
+  const dyn = (ctrlKey: string, curveKey: string): Record<string, unknown> | null => {
+    const d: Record<string, unknown> = {};
+    if (ex[ctrlKey] === 'penPressure') d.control = 'penPressure';
+    if (Array.isArray(ex[curveKey]) && (ex[curveKey] as unknown[]).length >= 2) {
+      d.curve = ex[curveKey];
+      if (!d.control) d.control = 'penPressure';
+    }
+    return Object.keys(d).length > 0 ? d : null;
+  };
+  const tr: Record<string, unknown> = {};
+  const opDyn = dyn('opacityControl', 'opacityCurve');
+  const flowDyn = dyn('flowControl', 'flowCurve');
+  if (opDyn) tr.opacity = opDyn;
+  if (flowDyn) tr.flow = flowDyn;
+  if (Object.keys(tr).length > 0) out.transfer = { enabled: true, ...tr };
+
+  if (ex.wetEdges === true) out.wetEdges = true;
+  if (ex.noise === true) out.noise = true;
+
+  // Texture (procedural patterns; an explicit tile rides the same shape)
+  if (ex.textureEnabled === true) {
+    out.texture = {
+      enabled: true,
+      pattern: { procedural: { style: typeof ex.textureStyle === 'string' ? ex.textureStyle : 'noise', size: 128, seed: 1 } },
+      scale: typeof ex.textureScale === 'number' && ex.textureScale > 0 ? ex.textureScale : 1,
+      depth: typeof ex.textureDepth === 'number' ? clamp01(ex.textureDepth) || 0.01 : 1,
+      ...(typeof ex.textureMode === 'string' ? { mode: ex.textureMode } : {}),
+    };
+  }
+
+  // Image tip (the engine's GrayTile serde form: base64 of little-endian u16)
+  const tip = ex.tipImage as { width: number; height: number; data: string } | undefined;
+  if (tip && typeof tip.width === 'number' && typeof tip.height === 'number' && typeof tip.data === 'string') {
+    out.tip = { sampled: { width: tip.width, height: tip.height, data: tip.data } };
+  }
+
+  // Dual brush
+  if (ex.dualEnabled === true) {
+    out.dualBrush = {
+      enabled: true,
+      size: Math.max(1, num('dualSize') ?? 20),
+      hardness: typeof ex.dualHardness === 'number' ? clamp01(ex.dualHardness) : 1,
+      spacing: Math.min(1, Math.max(0.01, num('dualSpacing') ?? 0.25)),
+      scatter: clamp01(ex.dualScatter),
+    };
+  }
+
+  // Pass through engine-shaped fields the dialog doesn't manage (a picked
+  // preset carries them). The options-bar-owned core (size/hardness/opacity/
+  // flow/color) deliberately does NOT pass through — those come from the spec.
+  for (const k of ['mode', 'aliased', 'angle', 'roundness', 'flipX', 'flipY', 'smoothing', 'pose', 'mixer', 'protectTexture', 'locks', 'background']) {
+    if (ex[k] !== undefined) out[k] = ex[k];
+  }
+  return out;
+}
+
+/** One stroke's replay record (v13 strokes-as-data): the exact brush JSON
+ *  the engine ran (seed pinned) + the points fed. */
+export interface V2StrokeRecord {
+  brush: Record<string, unknown>;
+  points: Array<{ x: number; y: number; pressure: number }>;
+  seed: number;
 }
 
 export class V2StrokeEngine {
@@ -62,14 +253,17 @@ export class V2StrokeEngine {
   broken = false;
   private readonly ls: LiveStroke;
   private readonly store: RasterStore;
+  private readonly brush: Record<string, unknown>;
+  private readonly pts: Array<{ x: number; y: number; pressure: number }> = [];
   private readonly baselines = new Map<string, Uint8ClampedArray>();
   private readonly touched = new Set<string>();
   private lastX: number | null = null;
   private lastY: number | null = null;
 
-  private constructor(ls: LiveStroke, store: RasterStore) {
+  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>) {
     this.ls = ls;
     this.store = store;
+    this.brush = brush;
   }
 
   static tryCreate(store: RasterStore, spec: V2BrushSpec): V2StrokeEngine | null {
@@ -97,7 +291,7 @@ export class V2StrokeEngine {
           }
         }
       }
-      const brush = {
+      const brush: Record<string, unknown> = {
         size: spec.size,
         hardness: spec.hardness,
         opacity: spec.opacity,
@@ -106,9 +300,16 @@ export class V2StrokeEngine {
         erase: spec.erase,
         pressureSize: spec.pressureSize,
         spacing: 0.02,
+        // the dialog's extras over the defaults (a preset carries its own
+        // size/spacing — the preset IS the spec basis)
+        ...translateExtras(spec.extras ?? {}),
+        // pin the jitter seed so the stroke replays bit-identically from its
+        // record (the engine otherwise derives it from Rust Debug formatting,
+        // which TS cannot reproduce)
+        seed: (Math.random() * 0xffffffff) >>> 0,
       };
       const ls = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
-      return new V2StrokeEngine(ls, store);
+      return new V2StrokeEngine(ls, store, brush);
     } catch {
       return null;
     }
@@ -120,6 +321,7 @@ export class V2StrokeEngine {
     if (this.broken) return;
     try {
       const pts = [{ x, y, pressure }];
+      this.pts.push({ x, y, pressure });
       this.ls.push(pts);
       const dmg = this.ls.composite();
       if (dmg.x1 <= dmg.x0 && dmg.y1 <= dmg.y0) {
@@ -149,6 +351,17 @@ export class V2StrokeEngine {
   }
 
   /** The touched tiles' pixels (straight RGBA8) for the undo commit. */
+  /** The stroke's replay record (v13 strokes-as-data): the exact brush JSON
+   *  the engine ran + the points fed. Null before any point. */
+  exportRecord(): V2StrokeRecord | null {
+    if (this.pts.length === 0) return null;
+    return {
+      brush: { ...this.brush },
+      points: this.pts.map((p) => ({ ...p })),
+      seed: this.brush.seed as number,
+    };
+  }
+
   tilePixels(key: string): Uint8ClampedArray {
     const [tx, ty] = key.split(',').map(Number);
     const tile = new Uint8ClampedArray(TILE * TILE * 4);

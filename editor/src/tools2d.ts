@@ -39,9 +39,14 @@ export interface PaintState {
   /** v2 brush: pressure drives the tip size (the item-1 shortcut) */
   pressureSize: boolean;
   /** v2 brush extra spec fields the 设置 dialog edits (spacing, scatter,
-   *  shape dynamics jitter, color dynamics, wet edges, noise) — spread into
-   *  the brush spec at stroke time; absent fields ride the engine defaults */
+   *  dynamics jitters + curves, texture, tips) — translateExtras reshapes
+   *  them into the engine's brush JSON at stroke time; absent fields ride
+   *  the engine defaults */
   v2Extras: Record<string, unknown>;
+  /** v2 strokes made this session, as v13 replay records (item 37
+   *  human→data): the brush JSON the engine ran + the points + the pinned
+   *  seed. Capped — the export UI writes them out. */
+  strokeRecords: Array<{ layerId: string } & import('./v2-brush.js').V2StrokeRecord>;
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
@@ -241,9 +246,10 @@ export class PaintTools {
           color,
           erase: false,
           pressureSize: this.state.pressureSize,
-          // the 设置 dialog's extras spread over the spec (spacing, scatter,
-          // dynamics jitters, wet edges, noise); absent fields ride defaults
-          ...(this.state.v2Extras as Record<string, unknown>),
+          // the 设置 dialog's extras (spacing, scatter, dynamics jitters and
+          // curves, texture, tips) — translateExtras reshapes them into the
+          // engine's section-shaped brush JSON
+          extras: this.state.v2Extras,
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
@@ -617,6 +623,13 @@ export class PaintTools {
       const keys = v2.finish();
       this.doc.endStrokeVisual(active.layerId, 'pixels');
       if (keys.length === 0) return;
+      // keep the replay record (item 37 human→data) even before the export
+      // UI reads it — the record IS the stroke's data form
+      const rec = v2.exportRecord();
+      if (rec) {
+        this.state.strokeRecords.push({ layerId: active.layerId, ...rec });
+        if (this.state.strokeRecords.length > 5000) this.state.strokeRecords.splice(0, this.state.strokeRecords.length - 5000);
+      }
       const before = new Map<string, Uint8ClampedArray>();
       const after = new Map<string, Uint8ClampedArray>();
       for (const key of keys) {

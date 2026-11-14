@@ -1,14 +1,16 @@
 /**
- * v2 笔刷设置 dialog (T12 slice 1): the paint-engine brush spec's dynamics
- * sections as editor controls — spacing, scattering (jitter/axes), shape
- * dynamics (size/angle jitter), color dynamics, wet edges, noise. Controls
- * edit the caller-owned extras object (paintState.v2Extras), which tools2d
- * spreads into the brush spec at stroke time; absent fields ride the engine
- * defaults. The dynamics UI (curves/scatter/texture pickers) deepens here in
- * later slices — the engine already runs every field.
+ * v2 笔刷设置 dialog (T12): the paint-engine brush spec's dynamics sections
+ * as editor controls — spacing, scattering (jitter/axes), shape dynamics
+ * (size/angle jitter), per-channel response curves (size/opacity/flow, the
+ * owner's item 1), taper, texture + image tips, dual brush, color dynamics,
+ * wet edges, noise, and the built-in preset picker. Controls edit the
+ * caller-owned extras object (paintState.v2Extras) in flat keys; tools2d
+ * hands them to V2StrokeEngine, whose translateExtras reshapes them into the
+ * engine's section-shaped brush JSON at stroke time.
  */
 
 import { openShell } from './dialogs.js';
+import { fcSample } from './v2-brush.js';
 
 export interface V2Extras {
   spacing?: number;
@@ -18,36 +20,213 @@ export interface V2Extras {
   scatterBothAxes?: boolean;
   sizeJitter?: number;
   angleJitter?: number;
+  /** 逐通道曲线（第 1 条）：点列表 [[x,y],…]，引擎端是单调三次样条 */
+  sizeCurve?: [number, number][];
+  opacityCurve?: [number, number][];
+  flowCurve?: [number, number][];
+  /** 'off' | 'penPressure' | 'fade'（Fade = 渐隐出锋） */
+  sizeControl?: string;
+  opacityControl?: string;
+  flowControl?: string;
+  fadeSteps?: number;
   hueJitter?: number;
   saturationJitter?: number;
   wetEdges?: boolean;
   noise?: boolean;
+  textureEnabled?: boolean;
+  textureStyle?: string;
+  textureScale?: number;
+  textureDepth?: number;
+  textureMode?: string;
+  /** 图片笔尖：引擎 GrayTile serde 形（u16 小端 base64） */
+  tipImage?: { width: number; height: number; data: string };
+  dualEnabled?: boolean;
+  /** 第二笔刷尺寸（px，引擎 dualBrush.size） */
+  dualSize?: number;
+  dualHardness?: number;
+  dualSpacing?: number;
+  dualScatter?: number;
+}
+
+/** Krita-style mini curve editor: drag points, click empty space to add
+ *  (≤16), double-click an interior point to remove. Endpoint x stay pinned
+ *  at 0 / 1. */
+class CurveEditor {
+  private readonly cvs: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private pts: [number, number][];
+  private drag = -1;
+  private redraw: () => void = () => {};
+  private readonly W = 224;
+  private readonly H = 132;
+  private readonly pad = 8;
+
+  constructor(pts: [number, number][] | undefined, onChange: (pts: [number, number][]) => void) {
+    this.pts = CurveEditor.normalize(pts);
+    const cvs = document.createElement('canvas');
+    cvs.width = this.W;
+    cvs.height = this.H;
+    cvs.style.cssText = 'border:1px solid var(--line); border-radius:3px; background:#262626; cursor:crosshair; touch-action:none;';
+    this.cvs = cvs;
+    this.ctx = cvs.getContext('2d')!;
+    const toPx = (p: [number, number]): [number, number] =>
+      [this.pad + p[0] * (this.W - 2 * this.pad), this.H - this.pad - p[1] * (this.H - 2 * this.pad)];
+    const toVal = (px: number, py: number): [number, number] =>
+      [(px - this.pad) / (this.W - 2 * this.pad), (this.H - this.pad - py) / (this.H - 2 * this.pad)];
+    const draw = (): void => {
+      const c = this.ctx;
+      const { W, H, pad } = this;
+      c.clearRect(0, 0, W, H);
+      c.strokeStyle = '#3a3a3a';
+      c.lineWidth = 1;
+      for (let g = 1; g < 4; g++) {
+        const gx = pad + ((W - 2 * pad) * g) / 4;
+        const gy = pad + ((H - 2 * pad) * g) / 4;
+        c.beginPath();
+        c.moveTo(gx, pad);
+        c.lineTo(gx, H - pad);
+        c.moveTo(pad, gy);
+        c.lineTo(W - pad, gy);
+        c.stroke();
+      }
+      const line = fcSample(this.pts, 64);
+      c.strokeStyle = '#e8e8e8';
+      c.lineWidth = 1.5;
+      c.beginPath();
+      if (line) {
+        line.forEach((p, i) => {
+          const [x, y] = toPx(p);
+          if (i === 0) c.moveTo(x, y);
+          else c.lineTo(x, y);
+        });
+      } else {
+        const [x0, y0] = toPx([0, 0]);
+        const [x1, y1] = toPx([1, 1]);
+        c.moveTo(x0, y0);
+        c.lineTo(x1, y1);
+      }
+      c.stroke();
+      c.fillStyle = '#f0f0f0';
+      for (const p of this.pts) {
+        const [x, y] = toPx(p);
+        c.fillRect(x - 3, y - 3, 6, 6);
+      }
+    };
+    const hit = (ev: PointerEvent): number => {
+      const r = cvs.getBoundingClientRect();
+      const [vx, vy] = toVal(ev.clientX - r.left, ev.clientY - r.top);
+      let best = -1;
+      let bestD = 0.05;
+      this.pts.forEach((p, i) => {
+        const d = Math.hypot(p[0] - vx, (p[1] - vy) * (this.H / this.W));
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      return best;
+    };
+    const clampMove = (): void => {
+      const n = this.pts.length;
+      this.pts.forEach((p, i) => {
+        p[0] = Math.min(1, Math.max(0, p[0]));
+        p[1] = Math.min(1, Math.max(0, p[1]));
+        if (i > 0) p[0] = Math.max(this.pts[i - 1][0] + 1e-3, p[0]);
+        if (i < n - 1) p[0] = Math.min(this.pts[i + 1][0] - 1e-3, p[0]);
+      });
+      this.pts[0][0] = 0;
+      this.pts[n - 1][0] = 1;
+    };
+    const emit = (): void => {
+      draw();
+      onChange(this.pts.map((p) => [p[0], p[1]] as [number, number]));
+    };
+    cvs.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      cvs.setPointerCapture(ev.pointerId);
+      let i = hit(ev);
+      if (i < 0 && this.pts.length < 16) {
+        const r = cvs.getBoundingClientRect();
+        const [vx] = toVal(ev.clientX - r.left, ev.clientY - r.top);
+        const x = Math.min(1, Math.max(0, vx));
+        let at = 0;
+        while (at < this.pts.length && this.pts[at][0] < x) at++;
+        const yBefore = at > 0 ? this.pts[at - 1][1] : 0;
+        const yAfter = at < this.pts.length ? this.pts[at][1] : 1;
+        this.pts.splice(at, 0, [x, (yBefore + yAfter) / 2]);
+        i = at;
+        clampMove();
+        emit();
+      }
+      this.drag = i;
+    });
+    cvs.addEventListener('pointermove', (ev) => {
+      if (this.drag < 0) return;
+      const r = cvs.getBoundingClientRect();
+      const [vx, vy] = toVal(ev.clientX - r.left, ev.clientY - r.top);
+      this.pts[this.drag] = [Math.min(1, Math.max(0, vx)), Math.min(1, Math.max(0, vy))];
+      clampMove();
+      emit();
+    });
+    const endDrag = (): void => {
+      this.drag = -1;
+    };
+    cvs.addEventListener('pointerup', endDrag);
+    cvs.addEventListener('pointercancel', endDrag);
+    cvs.addEventListener('dblclick', (ev) => {
+      const i = hit(ev as unknown as PointerEvent);
+      if (i > 0 && i < this.pts.length - 1) {
+        this.pts.splice(i, 1);
+        emit();
+      }
+    });
+    this.redraw = draw;
+    draw();
+  }
+
+  private static normalize(pts: [number, number][] | undefined): [number, number][] {
+    return pts && pts.length >= 2 ? pts.map((p) => [p[0], p[1]] as [number, number]) : [[0, 0], [1, 1]];
+  }
+
+  element(): HTMLCanvasElement {
+    return this.cvs;
+  }
+
+  setPoints(pts: [number, number][] | undefined): void {
+    this.pts = CurveEditor.normalize(pts);
+    this.redraw();
+  }
 }
 
 /** Build the dialog controls over `extras`; `onClosed` fires with the edited
  *  extras, `onPreset` fires when the painter picks a built-in preset (the
- *  caller applies its brush JSON — the preset IS the spec basis, its size
- *  drives paintState.size). */
+ *  caller applies its size to the options bar — the preset IS the spec
+ *  basis; this dialog mirrors its fields into the controls). */
 export function openV2BrushDialog(
   extras: V2Extras,
   hooks: { onClosed: (extras: V2Extras) => void; onPreset?: (brushJson: Record<string, unknown>) => void },
 ): void {
   const { body, close } = openShell('v2 笔刷设置');
   const ex: V2Extras = { ...extras };
+  const syncs: Array<() => void> = []; // control refresh after a preset pick
   const pct = (v: number): string => `${Math.round(v * 100)}%`;
 
-  const checkbox = (label: string, value: boolean, apply: (v: boolean) => void): void => {
+  const checkbox = (label: string, get: () => boolean, set: (v: boolean) => void, parent: HTMLElement = body): HTMLInputElement => {
     const row = document.createElement('label');
     row.className = 'dlg-row';
     row.innerHTML = `<span>${label}</span>`;
     const input = document.createElement('input');
     input.type = 'checkbox';
-    input.checked = value;
-    input.addEventListener('change', () => apply(input.checked));
+    input.checked = get();
+    input.addEventListener('change', () => set(input.checked));
     row.append(input);
-    body.append(row);
+    parent.append(row);
+    syncs.push(() => {
+      input.checked = get();
+    });
+    return input;
   };
-  const slider = (label: string, min: number, max: number, value: number, apply: (v: number) => void): void => {
+  const slider = (label: string, min: number, max: number, get: () => number, set: (v: number) => void, fmt: (v: number) => string = pct, parent: HTMLElement = body): HTMLInputElement => {
     const row = document.createElement('label');
     row.className = 'dlg-row';
     row.innerHTML = `<span>${label}</span>`;
@@ -55,23 +234,120 @@ export function openV2BrushDialog(
     input.type = 'range';
     input.min = String(min);
     input.max = String(max);
-    input.value = String(value);
+    input.value = String(get());
     const out = document.createElement('span');
-    out.textContent = pct(value);
+    out.textContent = fmt(get());
     input.addEventListener('input', () => {
-      out.textContent = pct(Number(input.value));
-      apply(Number(input.value));
+      out.textContent = fmt(Number(input.value));
+      set(Number(input.value));
     });
     row.append(input, out);
-    body.append(row);
+    parent.append(row);
+    syncs.push(() => {
+      input.value = String(get());
+      out.textContent = fmt(get());
+    });
+    return input;
+  };
+  const select = (label: string, options: ReadonlyArray<readonly [string, string]>, get: () => string, set: (v: string) => void, parent: HTMLElement = body): HTMLSelectElement => {
+    const row = document.createElement('label');
+    row.className = 'dlg-row';
+    row.innerHTML = `<span>${label}</span>`;
+    const sel = document.createElement('select');
+    for (const [v, l] of options) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = l;
+      sel.append(o);
+    }
+    sel.value = get();
+    sel.addEventListener('change', () => set(sel.value));
+    row.append(sel);
+    parent.append(row);
+    syncs.push(() => {
+      sel.value = get();
+    });
+    return sel;
+  };
+  const details = (title: string): HTMLElement => {
+    const d = document.createElement('details');
+    const sum = document.createElement('summary');
+    sum.textContent = title;
+    d.append(sum);
+    body.append(d);
+    return d;
+  };
+  const hint = (text: string, parent: HTMLElement = body): void => {
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = text;
+    parent.append(p);
   };
 
-  const hint = document.createElement('p');
-  hint.className = 'hint';
-  hint.textContent = '控件写入当前会话的 v2 笔刷规格；下一笔即按此规格作画（wasm 引擎）。';
-  body.append(hint);
+  // Curve editors get assigned as the 曲线 section builds; applyPreset (only
+  // ever invoked from a user click, after setup) refreshes them if present.
+  let sizeCurveEd: CurveEditor | null = null;
+  let opacityCurveEd: CurveEditor | null = null;
+  let flowCurveEd: CurveEditor | null = null;
 
-  // ---- 预设（38 内置，来自 wasm 引擎的 presets.builtin）----
+  /** Mirror a preset's section-shaped brush JSON into the flat extras and
+   *  refresh every control — 预设即规格基础. */
+  const applyPreset = (b: Record<string, unknown>): void => {
+    const sec = (k: string): Record<string, unknown> => ((b[k] ?? {}) as Record<string, unknown>);
+    ex.spacing = typeof b.spacing === 'number' ? b.spacing : 0.1;
+    ex.spacingEnabled = b.spacingEnabled !== false;
+    const sc = sec('scattering');
+    ex.scatterEnabled = sc.enabled === true;
+    const scat = (sc.scatter ?? {}) as Record<string, unknown>;
+    ex.scatterJitter = typeof scat.jitter === 'number' ? scat.jitter : 0;
+    ex.scatterBothAxes = scat.bothAxes === true;
+    const sd = sec('shapeDynamics');
+    const sdSize = (sd.size ?? {}) as Record<string, unknown>;
+    const sdAngle = (sd.angle ?? {}) as Record<string, unknown>;
+    ex.sizeJitter = typeof sdSize.jitter === 'number' ? sdSize.jitter : 0;
+    ex.angleJitter = typeof sdAngle.jitter === 'number' ? sdAngle.jitter : 0;
+    ex.sizeControl = sdSize.control === 'fade' ? 'fade' : sdSize.control === 'penPressure' || b.pressureSize === true ? 'penPressure' : 'off';
+    ex.fadeSteps = typeof sdSize.fadeSteps === 'number' ? sdSize.fadeSteps : 60;
+    ex.sizeCurve = Array.isArray(sdSize.curve) ? (sdSize.curve as [number, number][]) : undefined;
+    const tr = sec('transfer');
+    const trOp = (tr.opacity ?? {}) as Record<string, unknown>;
+    const trFlow = (tr.flow ?? {}) as Record<string, unknown>;
+    ex.opacityControl = trOp.control === 'penPressure' ? 'penPressure' : 'off';
+    ex.opacityCurve = Array.isArray(trOp.curve) ? (trOp.curve as [number, number][]) : undefined;
+    ex.flowControl = trFlow.control === 'penPressure' ? 'penPressure' : 'off';
+    ex.flowCurve = Array.isArray(trFlow.curve) ? (trFlow.curve as [number, number][]) : undefined;
+    const cdy = sec('colorDynamics');
+    ex.hueJitter = typeof cdy.hueJitter === 'number' ? cdy.hueJitter : 0;
+    ex.saturationJitter = typeof cdy.saturationJitter === 'number' ? cdy.saturationJitter : 0;
+    ex.wetEdges = b.wetEdges === true;
+    ex.noise = b.noise === true;
+    const tx = sec('texture');
+    ex.textureEnabled = tx.enabled === true;
+    const pat = (tx.pattern ?? {}) as Record<string, unknown>;
+    const proc = (pat.procedural ?? {}) as Record<string, unknown>;
+    ex.textureStyle = typeof proc.style === 'string' ? proc.style : 'noise';
+    ex.textureScale = typeof tx.scale === 'number' ? tx.scale : 1;
+    ex.textureDepth = typeof tx.depth === 'number' ? tx.depth : 1;
+    ex.textureMode = typeof tx.mode === 'string' ? tx.mode : 'multiply';
+    const tip = (b.tip ?? {}) as Record<string, unknown>;
+    const sampled = (tip.sampled ?? null) as { width: number; height: number; data: string } | null;
+    ex.tipImage = sampled && typeof sampled.width === 'number' ? sampled : undefined;
+    const db = sec('dualBrush');
+    ex.dualEnabled = db.enabled === true;
+    ex.dualSize = typeof db.size === 'number' ? db.size : 20;
+    ex.dualHardness = typeof db.hardness === 'number' ? db.hardness : 1;
+    ex.dualSpacing = typeof db.spacing === 'number' ? db.spacing : 0.25;
+    ex.dualScatter = typeof db.scatter === 'number' ? db.scatter : 0;
+    sizeCurveEd?.setPoints(ex.sizeCurve);
+    opacityCurveEd?.setPoints(ex.opacityCurve);
+    flowCurveEd?.setPoints(ex.flowCurve);
+    tipThumbRefresh();
+    syncs.forEach((f) => f());
+  };
+
+  hint('控件写入当前会话的 v2 笔刷规格；下一笔即按此规格作画（wasm 引擎）。');
+
+  // ---- 预设（38 内置，来自 wasm 引擎的 presets.builtin；按组 optgroup）----
   const presetSelect = document.createElement('select');
   presetSelect.style.flex = '1';
   const presetRow = document.createElement('label');
@@ -85,70 +361,198 @@ export function openV2BrushDialog(
   if (presetsFn && pickFn) {
     try {
       const list = presetsFn();
+      const groups = new Map<string, Array<{ name: string }>>();
       for (const p of list) {
-        const o = document.createElement('option');
-        o.value = p.name;
-        o.textContent = `${p.group} › ${p.name}`;
-        presetSelect.append(o);
+        if (!groups.has(p.group)) groups.set(p.group, []);
+        groups.get(p.group)!.push(p);
+      }
+      for (const [group, items] of groups) {
+        const og = document.createElement('optgroup');
+        og.label = group;
+        for (const p of items) {
+          const o = document.createElement('option');
+          o.value = p.name;
+          o.textContent = p.name;
+          og.append(o);
+        }
+        presetSelect.append(og);
       }
       presetSelect.addEventListener('change', () => {
         const brush = pickFn(presetSelect.value);
-        if (brush && hooks.onPreset) hooks.onPreset(brush);
-        // 预设即规格基础：把它的关键字段反映进控件
-        const b = brush as { spacing?: number; spacingEnabled?: boolean; wetEdges?: boolean; noise?: boolean };
-        if (b.spacing !== undefined) ex.spacing = b.spacing;
-        ex.spacingEnabled = b.spacingEnabled ?? true;
-        ex.wetEdges = b.wetEdges ?? false;
-        ex.noise = b.noise ?? false;
+        if (!brush) return;
+        hooks.onPreset?.(brush);
+        applyPreset(brush);
       });
     } catch { /* presets unavailable */ }
   }
 
+  // ---- 笔尖（计算圆头 / 图片笔尖）----
+  const tipThumb = document.createElement('canvas');
+  tipThumb.width = 48;
+  tipThumb.height = 48;
+  tipThumb.style.cssText = 'border:1px solid var(--line); border-radius:3px; background:#1c1c1c;';
+  const tipThumbRefresh = (): void => {
+    const c = tipThumb.getContext('2d')!;
+    c.clearRect(0, 0, 48, 48);
+    if (!ex.tipImage) return;
+    const bin = atob(ex.tipImage.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const u16 = new Uint16Array(bytes.buffer);
+    const off = document.createElement('canvas');
+    off.width = ex.tipImage.width;
+    off.height = ex.tipImage.height;
+    const oc = off.getContext('2d')!;
+    const img = oc.createImageData(ex.tipImage.width, ex.tipImage.height);
+    for (let i = 0; i < u16.length; i++) {
+      const v = u16[i] >> 8;
+      img.data[i * 4] = v;
+      img.data[i * 4 + 1] = v;
+      img.data[i * 4 + 2] = v;
+      img.data[i * 4 + 3] = 255;
+    }
+    oc.putImageData(img, 0, 0);
+    c.drawImage(off, 0, 0, 48, 48);
+  };
+  const tipSection = details('笔尖');
+  const tipFile = document.createElement('input');
+  tipFile.type = 'file';
+  tipFile.accept = 'image/png,image/jpeg,image/webp';
+  tipFile.style.display = 'none';
+  const tipBtn = document.createElement('button');
+  tipBtn.textContent = '导入图片笔尖…';
+  tipBtn.addEventListener('click', () => tipFile.click());
+  const tipClear = document.createElement('button');
+  tipClear.textContent = '恢复圆头';
+  tipClear.addEventListener('click', () => {
+    delete ex.tipImage;
+    tipThumbRefresh();
+  });
+  const tipRow = document.createElement('div');
+  tipRow.className = 'dlg-row';
+  tipRow.append(tipBtn, tipClear, tipThumb);
+  tipSection.append(tipRow, tipFile);
+  hint('图片笔尖：亮度×不透明度 = 着墨强度（u16 灰度，长边限 256）。', tipSection);
+  /** Decode the picked image into the engine's GrayTile form. */
+  tipFile.addEventListener('change', () => {
+    const file = tipFile.files?.[0];
+    if (!file) return;
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(img.src);
+      const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const c = off.getContext('2d')!;
+      c.drawImage(img, 0, 0, w, h);
+      const px = c.getImageData(0, 0, w, h).data;
+      const u16 = new Uint16Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        const a = px[i * 4 + 3] / 255;
+        const l = (0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]) / 255;
+        u16[i] = Math.round(Math.min(1, l * a) * 65535);
+      }
+      const bytes = new Uint8Array(u16.buffer);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      ex.tipImage = { width: w, height: h, data: btoa(bin) };
+      tipThumbRefresh();
+    };
+    img.src = URL.createObjectURL(file);
+  });
+
   // ---- 出锋（渐隐）：尺寸控制 Fade + 步数 ----
-  const sizeControlSel = document.createElement('select');
-  for (const [v, label] of [['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐（出锋）']] as const) {
-    const o = document.createElement('option');
-    o.value = v;
-    o.textContent = label;
-    sizeControlSel.append(o);
-  }
-  const curControl = (ex as { sizeControl?: string }).sizeControl ?? 'off';
-  sizeControlSel.value = curControl;
-  const controlRow = document.createElement('label');
-  controlRow.className = 'dlg-row';
-  controlRow.innerHTML = '<span>尺寸控制</span>';
-  controlRow.append(sizeControlSel);
-  body.append(controlRow);
+  select('尺寸控制', [['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐（出锋）']], () => ex.sizeControl ?? 'off', (v) => { ex.sizeControl = v; });
+  const fadeRow = document.createElement('label');
+  fadeRow.className = 'dlg-row';
+  fadeRow.innerHTML = '<span>出锋长度（步）</span>';
   const fadeSteps = document.createElement('input');
   fadeSteps.type = 'number';
   fadeSteps.min = '1';
   fadeSteps.max = '10000';
-  fadeSteps.value = String((ex as { fadeSteps?: number }).fadeSteps ?? 60);
-  const fadeRow = document.createElement('label');
-  fadeRow.className = 'dlg-row';
-  fadeRow.innerHTML = '<span>出锋长度（步）</span>';
-  fadeRow.append(fadeSteps);
-  fadeRow.hidden = sizeControlSel.value !== 'fade';
-  body.append(fadeRow);
-  sizeControlSel.addEventListener('change', () => {
-    (ex as { sizeControl?: string }).sizeControl = sizeControlSel.value;
-    fadeRow.hidden = sizeControlSel.value !== 'fade';
-  });
+  fadeSteps.value = String(ex.fadeSteps ?? 60);
   fadeSteps.addEventListener('change', () => {
-    (ex as { fadeSteps?: number }).fadeSteps = Math.min(10000, Math.max(1, Number(fadeSteps.value)));
+    ex.fadeSteps = Math.min(10000, Math.max(1, Number(fadeSteps.value)));
+  });
+  fadeRow.append(fadeSteps);
+  body.append(fadeRow);
+  syncs.push(() => {
+    fadeSteps.value = String(ex.fadeSteps ?? 60);
   });
 
-  checkbox('间距（关 = 速度间距）', ex.spacingEnabled !== false, (v) => { ex.spacingEnabled = v; });
-  slider('间距 %', 1, 100, Math.round((ex.spacing ?? 0.1) * 100), (v) => { ex.spacing = v / 100; });
-  checkbox('散布', ex.scatterEnabled === true, (v) => { ex.scatterEnabled = v; });
-  slider('散布量 %', 0, 100, Math.round((ex.scatterJitter ?? 0) * 100), (v) => { ex.scatterJitter = v / 100; ex.scatterEnabled = true; });
-  checkbox('双轴散布', ex.scatterBothAxes === true, (v) => { ex.scatterBothAxes = v; ex.scatterEnabled = true; });
-  slider('尺寸抖动 %', 0, 100, Math.round((ex.sizeJitter ?? 0) * 100), (v) => { ex.sizeJitter = v / 100; });
-  slider('角度抖动 %', 0, 100, Math.round((ex.angleJitter ?? 0) * 100), (v) => { ex.angleJitter = v / 100; });
-  slider('色相抖动 %', 0, 100, Math.round((ex.hueJitter ?? 0) * 100), (v) => { ex.hueJitter = v / 100; });
-  slider('饱和抖动 %', 0, 100, Math.round((ex.saturationJitter ?? 0) * 100), (v) => { ex.saturationJitter = v / 100; });
-  checkbox('湿边', ex.wetEdges === true, (v) => { ex.wetEdges = v; });
-  checkbox('噪点', ex.noise === true, (v) => { ex.noise = v; });
+  // ---- 逐通道响应曲线（第 1 条：每通道一条可编辑映射曲线）----
+  const curveSection = details('逐通道曲线');
+  hint('曲线把控制输入（笔压力 / 渐隐）映射到该通道的输出；控制为关时曲线不生效。拖点编辑，空白处点击加点，双击去点。', curveSection);
+  const curveRow = (label: string, keyCurve: 'sizeCurve' | 'opacityCurve' | 'flowCurve', ctrlOpts: ReadonlyArray<readonly [string, string]>, keyCtrl: 'sizeControl' | 'opacityControl' | 'flowControl'): void => {
+    const head = document.createElement('div');
+    head.className = 'dlg-row';
+    head.innerHTML = `<span>${label}</span>`;
+    const sel = document.createElement('select');
+    for (const [v, l] of ctrlOpts) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = l;
+      sel.append(o);
+    }
+    sel.value = (ex[keyCtrl] as string | undefined) ?? 'off';
+    sel.addEventListener('change', () => {
+      (ex[keyCtrl] as string | undefined) = sel.value;
+    });
+    const reset = document.createElement('button');
+    reset.textContent = '线性';
+    reset.title = '恢复线性（[[0,0],[1,1]]）';
+    reset.addEventListener('click', () => {
+      (ex[keyCurve] as [number, number][] | undefined) = [[0, 0], [1, 1]];
+      ed.setPoints(ex[keyCurve]);
+    });
+    head.append(sel, reset);
+    curveSection.append(head);
+    const ed = new CurveEditor(ex[keyCurve], (pts) => {
+      (ex[keyCurve] as [number, number][] | undefined) = pts;
+    });
+    curveSection.append(ed.element());
+    if (keyCurve === 'sizeCurve') sizeCurveEd = ed;
+    else if (keyCurve === 'opacityCurve') opacityCurveEd = ed;
+    else flowCurveEd = ed;
+    syncs.push(() => {
+      sel.value = (ex[keyCtrl] as string | undefined) ?? 'off';
+    });
+  };
+  curveRow('尺寸曲线', 'sizeCurve', [['off', '关'], ['penPressure', '笔压力'], ['fade', '渐隐']], 'sizeControl');
+  curveRow('不透明度曲线', 'opacityCurve', [['off', '关'], ['penPressure', '笔压力']], 'opacityControl');
+  curveRow('流量曲线', 'flowCurve', [['off', '关'], ['penPressure', '笔压力']], 'flowControl');
+
+  // ---- 间距 / 散布 / 抖动 / 湿边 / 噪点 ----
+  checkbox('间距（关 = 速度间距）', () => ex.spacingEnabled !== false, (v) => { ex.spacingEnabled = v; });
+  slider('间距 %', 1, 100, () => Math.round((ex.spacing ?? 0.1) * 100), (v) => { ex.spacing = v / 100; });
+  checkbox('散布', () => ex.scatterEnabled === true, (v) => { ex.scatterEnabled = v; });
+  slider('散布量 %', 0, 100, () => Math.round((ex.scatterJitter ?? 0) * 100), (v) => { ex.scatterJitter = v / 100; ex.scatterEnabled = true; });
+  checkbox('双轴散布', () => ex.scatterBothAxes === true, (v) => { ex.scatterBothAxes = v; ex.scatterEnabled = true; });
+  slider('尺寸抖动 %', 0, 100, () => Math.round((ex.sizeJitter ?? 0) * 100), (v) => { ex.sizeJitter = v / 100; });
+  slider('角度抖动 %', 0, 100, () => Math.round((ex.angleJitter ?? 0) * 100), (v) => { ex.angleJitter = v / 100; });
+  slider('色相抖动 %', 0, 100, () => Math.round((ex.hueJitter ?? 0) * 100), (v) => { ex.hueJitter = v / 100; });
+  slider('饱和抖动 %', 0, 100, () => Math.round((ex.saturationJitter ?? 0) * 100), (v) => { ex.saturationJitter = v / 100; });
+  checkbox('湿边', () => ex.wetEdges === true, (v) => { ex.wetEdges = v; });
+  checkbox('噪点', () => ex.noise === true, (v) => { ex.noise = v; });
+
+  // ---- 纹理 ----
+  const txSection = details('纹理');
+  checkbox('启用纹理', () => ex.textureEnabled === true, (v) => { ex.textureEnabled = v; }, txSection);
+  select('图案', [['noise', '噪点'], ['canvas', '画布'], ['paper', '纸纹'], ['dots', '圆点']], () => ex.textureStyle ?? 'noise', (v) => { ex.textureStyle = v; ex.textureEnabled = true; }, txSection);
+  slider('纹理缩放 %', 10, 500, () => Math.round((ex.textureScale ?? 1) * 100), (v) => { ex.textureScale = v / 100; ex.textureEnabled = true; }, pct, txSection);
+  slider('深度 %', 1, 100, () => Math.round((ex.textureDepth ?? 1) * 100), (v) => { ex.textureDepth = v / 100; ex.textureEnabled = true; }, pct, txSection);
+  select('纹理模式', [['multiply', '正片叠底'], ['subtract', '减去'], ['darken', '变暗'], ['overlay', '叠加']], () => ex.textureMode ?? 'multiply', (v) => { ex.textureMode = v; ex.textureEnabled = true; }, txSection);
+
+  // ---- 双重笔刷 ----
+  const dbSection = details('双重笔刷');
+  checkbox('启用双重笔刷', () => ex.dualEnabled === true, (v) => { ex.dualEnabled = v; }, dbSection);
+  slider('第二笔刷尺寸 px', 1, 200, () => Math.round(ex.dualSize ?? 20), (v) => { ex.dualSize = v; ex.dualEnabled = true; }, (v) => `${v}px`, dbSection);
+  slider('第二笔刷硬度 %', 0, 100, () => Math.round((ex.dualHardness ?? 1) * 100), (v) => { ex.dualHardness = v / 100; ex.dualEnabled = true; }, pct, dbSection);
+  slider('第二笔刷间距 %', 1, 100, () => Math.round((ex.dualSpacing ?? 0.25) * 100), (v) => { ex.dualSpacing = v / 100; ex.dualEnabled = true; }, pct, dbSection);
+  slider('第二笔刷散布 %', 0, 100, () => Math.round((ex.dualScatter ?? 0) * 100), (v) => { ex.dualScatter = v / 100; ex.dualEnabled = true; }, pct, dbSection);
 
   body.closest('.dialog')!.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
     hooks.onClosed(ex);
@@ -156,5 +560,3 @@ export function openV2BrushDialog(
   });
   body.closest('.dialog')!.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
 }
-
-
