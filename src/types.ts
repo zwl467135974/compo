@@ -619,6 +619,18 @@ export interface Guide {
   position: number;
 }
 
+/** 透视助手 (T13, painting aid — additive like guides, never rendered):
+ *  one/two/three-point perspective. The editor's stroke snap and the canvas
+ *  overlay read this; agents set it through `setPerspective`. */
+export interface PerspectiveAssist {
+  /** 一点/两点/三点透视 */
+  mode: 'one' | 'two' | 'three';
+  /** 视平线 y（文档 px） */
+  horizon: number;
+  /** 消失点（mode 决定 1/2/3 个；三点透视的第三个可离地平线，天点/地点） */
+  vanishingPoints: Array<{ x: number; y: number }>;
+}
+
 export interface Manifest {
   format: typeof FORMAT_ID;
   /** 1 = legacy (no groups/clipping/effects), 2 = groups/effects,
@@ -637,6 +649,9 @@ export interface Manifest {
   layers: Layer[];
   /** Optional alignment guides (additive, not gated on version). */
   guides?: Guide[];
+  /** 透视助手 (T13): the perspective painting assistant (additive, not
+   *  gated on version — aids never affect rendering). */
+  perspective?: PerspectiveAssist;
   /** v10: the document's saved paths (the 路径 panel) — geometry in DOC px,
    *  independent of any layer. Writers bump to 10 on first use. */
   paths?: DocPath[];

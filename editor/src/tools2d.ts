@@ -7,6 +7,7 @@
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
+import { snapToAssistant } from './perspective.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
@@ -38,6 +39,9 @@ export interface PaintState {
   /** 绘画对称 (T13)：关 / 垂直 / 水平 / 双轴 / 对角——轴心取画布中心映射到
    *  图层局部；v2 笔刷生效（引擎按 pass 反射+联合合成） */
   symmetryMode: 'off' | 'vertical' | 'horizontal' | 'dual' | 'diagonal';
+  /** 透视吸附 (T13)：开启后笔迹方向投影到最近消失点的辅助线（采集时吸附，
+   *  记录的点即吸附后的点——重放仍逐位一致） */
+  perspectiveSnap: boolean;
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
@@ -148,6 +152,8 @@ export class PaintTools {
   private cursorPos: { x: number; y: number } | null = null;
   private smoothX: number | null = null;
   private smoothY: number | null = null;
+  /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
+  private snapPrev: { x: number; y: number } | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -241,6 +247,7 @@ export class PaintTools {
         this.strokeIsMask = isMask;
         this.smoothX = null;
         this.smoothY = null;
+        this.snapPrev = null;
         this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
         gpu.lineTo(local.x, local.y, pressure);
         return true;
@@ -281,6 +288,7 @@ export class PaintTools {
           this.strokeIsMask = isMask;
           this.smoothX = null;
           this.smoothY = null;
+          this.snapPrev = null;
           this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
           v2.lineTo(local.x, local.y, pressure);
           return true;
@@ -293,6 +301,7 @@ export class PaintTools {
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
+      this.snapPrev = null;
       this.stroke.points.push({ x: local.x, y: local.y, p: pressure });
       this.applyStale(stroke.lineTo(local.x, local.y, pressure));
       return true;
@@ -406,12 +415,23 @@ export class PaintTools {
     const t = this.tool;
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
+        // 透视吸附 (T13): project the pointer onto the nearest vanishing-
+        // point ray through the previous point — CAPTURE-side, so the
+        // recorded points are the snapped ones and replays stay exact
+        let sx = p.x;
+        let sy = p.y;
+        if (this.state.perspectiveSnap) {
+          const snapped = snapToAssistant(p, this.snapPrev ?? p, this.doc.manifest?.perspective);
+          sx = snapped.x;
+          sy = snapped.y;
+        }
+        this.snapPrev = { x: sx, y: sy };
         // path smoothing: low-pass the pointer position (PS "smoothing").
         // The v2 engine smooths inside its own walk from brush.smoothing —
         // it gets the RAW pointer feed so the recorded points replay exactly.
         const k = this.stroke.v2 ? 0 : this.state.smoothing;
-        let lx = this.smoothX === null ? p.x : this.smoothX + (p.x - this.smoothX) * (1 - k);
-        let ly = this.smoothY === null ? p.y : this.smoothY + (p.y - this.smoothY) * (1 - k);
+        let lx = this.smoothX === null ? sx : this.smoothX + (sx - this.smoothX) * (1 - k);
+        let ly = this.smoothY === null ? sy : this.smoothY + (sy - this.smoothY) * (1 - k);
         this.smoothX = lx;
         this.smoothY = ly;
         if (this.stroke.local) {

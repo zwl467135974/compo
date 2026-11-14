@@ -258,6 +258,16 @@ loader 对 `file` 按 images/ 路径同样关押校验。
 ——至多 1000 条，位置在 ±1,000,000 文档像素内。参考线只是对齐辅助，绝不
 影响渲染。
 
+### 透视助手（加法字段，不限版本）
+
+可选的顶层 `perspective`：`{ mode: "one" | "two" | "three", horizon,
+vanishingPoints }` —— 透视助手绘画辅助（T13）。`horizon` 是文档像素里的
+视平线 y；`vanishingPoints` 按 mode 恰好 1/2/3 个点（±1e6 内），三点透视的
+第三个可离地平线（天点/地点）。与参考线一样绝不影响渲染：编辑器叠加层画
+辅助射线，开启 透视吸附 后笔迹在采集时投影到最近消失点射线——记录的笔画
+重放仍逐位一致。经 `setPerspective { perspective | null }` 设置（整块替换，
+null 剥除）。
+
 ### 版本 2 —— 组、剪贴蒙版、图层效果
 
 v2 字段全部可选；但只要出现任何一个，manifest 的 `version` 必须为 `2`

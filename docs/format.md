@@ -295,6 +295,18 @@ An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",
 position }` — at most 1000, positions within ±1,000,000 document pixels.
 Guides are alignment aids only; they never affect rendering.
 
+### Perspective assistant (additive, any version)
+
+An optional top-level `perspective`: `{ mode: "one" | "two" | "three",
+horizon, vanishingPoints }` — the 透视助手 painting aid (T13). `horizon` is
+the eye level y in document pixels; `vanishingPoints` holds exactly 1, 2 or
+3 points (mode-dependent) within ±1e6, the third allowed off the horizon
+(zenith/nadir). Like guides it never affects rendering: the editor draws
+rays as an overlay and — with 透视吸附 on — projects brush strokes onto the
+nearest vanishing-point ray at CAPTURE time, so recorded strokes replay
+exactly. Set through `setPerspective { perspective | null }` (full-block
+replace, null strips).
+
 ### Version 2 — groups, clipping, effects
 
 All v2 fields are optional; omitting them keeps a document v1-compatible in
@@ -733,6 +745,7 @@ the field claim `version: 13`.
 | `setTimeline { timeline \| null }` | v12 document timeline (Genesis 时间维): `{ fps 1..120, frameCount 1..1024, loopCount 0..65535 }` full-block replace; `null` strips. GIF/APNG render `frameCount` frames of the keyframed tree; stills pose frame 0 |
 | `setKeyframes { id, keyframes \| null }` | v12 keyframe poses on an image layer (requires `doc.timeline`): strictly-ascending `t` 0..1, per-property carry-forward, `easing` into the arriving keyframe, `along` rides a saved doc path; `null` strips |
 | `setSwatches { swatches \| null }` | v12 named palettes (Genesis 色板): `{ name, colors: ["#rgb"\|"#rrggbb"] }` full-block replace; `null` strips |
+| `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
 | `distributeLayers { ids, axis }` | even center spacing between the extremes (≥3 layers; extremes hold still) |

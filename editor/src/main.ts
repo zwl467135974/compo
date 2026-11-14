@@ -11,6 +11,7 @@ import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
 import { symmetryAxes } from './v2-brush.js';
+import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
@@ -19,7 +20,7 @@ import { openHelp } from './help.js';
 import { parsePsdFlattened, type ConversionReport } from '../../src/psd.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
-import type { Layer } from '../../src/types.js';
+import type { Layer, PerspectiveAssist } from '../../src/types.js';
 import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
@@ -97,6 +98,7 @@ const paintState: PaintState = {
   smoothing: 0.5,
   smoothingMode: 'ease',
   symmetryMode: 'off',
+  perspectiveSnap: false,
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -481,6 +483,7 @@ function setToolUI(tool: string): void {
   ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
   ($('lbl-smoothing-mode') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
   ($('lbl-symmetry') as HTMLElement).hidden = tool !== 'brush';
+  ($('lbl-persp-snap') as HTMLElement).hidden = tool !== 'brush';
   // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
   const v2Show = tool === 'brush';
   for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush', 'opt-v2-settings'] as const) {
@@ -1279,6 +1282,19 @@ function drawOverlays(): void {
         ctx.stroke();
         ctx.setLineDash([]);
       }
+    }
+
+    // 透视助手射线（T13）：每个消失点过画布四角的射线 + 视平线
+    if (doc.manifest?.perspective && W && H) {
+      ctx.strokeStyle = 'rgba(255,190,90,0.4)';
+      ctx.beginPath();
+      for (const seg of assistantRays(doc.manifest.perspective, W, H)) {
+        const a = viewport.toScreen(seg[0][0], seg[0][1]);
+        const b = viewport.toScreen(seg[1][0], seg[1][1]);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
     }
 
     // soft proof badge (the reference's ProofBadge): what the view proofs
@@ -4679,6 +4695,8 @@ function buildMenuBar(): void {
         });
       }, undefined, hasDoc],
       ['sep', undefined],
+      ['透视助手…', () => openPerspectiveDialog(), undefined, hasDoc],
+      ['sep', undefined],
       ['视图翻转 水平（画布不变）', () => { viewport.setFlip(!viewport.flipH, viewport.flipV); }, undefined, hasDoc],
       ['视图翻转 垂直（画布不变）', () => { viewport.setFlip(viewport.flipH, !viewport.flipV); }, undefined, hasDoc],
       ['视图复位（旋转+翻转）', () => viewport.resetView(), undefined, hasDoc],
@@ -4903,6 +4921,88 @@ function wireV2BrushOptions(): void {
   });
 }
 
+
+/** 视图 › 透视助手… (T13): one/two/three-point perspective — mode, horizon
+ *  and the vanishing points as numbers; saved additive onto the manifest
+ *  (a painting aid like guides, never rendered) and drawn as rays. The
+ *  stroke snap reads it when 透视吸附 is on. */
+function openPerspectiveDialog(): void {
+  if (!doc.manifest) return;
+  const cur = doc.manifest.perspective ?? { mode: 'two' as const, horizon: doc.manifest.canvas.height / 2, vanishingPoints: [{ x: doc.manifest.canvas.width * 0.25, y: doc.manifest.canvas.height / 2 }, { x: doc.manifest.canvas.width * 0.75, y: doc.manifest.canvas.height / 2 }] };
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>透视助手</span><span class="dialog-actions"><button data-act="ok">确定</button><button data-act="clear">清除</button><button data-act="cancel">取消</button></span></div>
+    <div class="dialog-body">
+      <label class="dlg-row"><span>模式</span><select id="pa-mode"><option value="one">一点透视</option><option value="two">两点透视</option><option value="three">三点透视</option></select></label>
+      <label class="dlg-row"><span>视平线 y</span><input id="pa-horizon" type="number" step="1"></label>
+      <div id="pa-vps"></div>
+      <p class="hint">消失点在文档像素坐标；三点透视的第三个点可离地平线（天点/地点）。保存后叠加层画辅助射线，画笔可开 透视吸附。</p>
+    </div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const modeSel = box.querySelector('#pa-mode') as HTMLSelectElement;
+  const horizon = box.querySelector('#pa-horizon') as HTMLInputElement;
+  const vpsBox = box.querySelector('#pa-vps') as HTMLElement;
+  const value = (): PerspectiveAssist => ({
+    mode: modeSel.value as PerspectiveAssist['mode'],
+    horizon: Number(horizon.value) || 0,
+    vanishingPoints: [...vpsBox.querySelectorAll('input[data-vp]')].map((el) => {
+      const inp = el as HTMLInputElement;
+      return { x: Number(inp.dataset.vx) || 0, y: Number(inp.dataset.vy) || 0 };
+    }),
+  });
+  const renderVps = (): void => {
+    const v = value();
+    const need = v.mode === 'one' ? 1 : v.mode === 'two' ? 2 : 3;
+    vpsBox.innerHTML = '';
+    for (let i = 0; i < need; i++) {
+      const vp = cur.vanishingPoints[i] ?? { x: doc.manifest!.canvas.width / 2, y: cur.horizon };
+      const row = document.createElement('label');
+      row.className = 'dlg-row';
+      row.innerHTML = `<span>消失点 ${i + 1}</span><input data-vp data-vx="${vp.x}" data-vy="${vp.y}" value="x ${vp.x} · y ${vp.y}" style="flex:1">`;
+      const inp = row.querySelector('input') as HTMLInputElement;
+      const sync = (): void => {
+        const m = inp.value.match(/x\s*(-?[\d.]+).*y\s*(-?[\d.]+)/i);
+        if (m) {
+          inp.dataset.vx = m[1];
+          inp.dataset.vy = m[2];
+        }
+      };
+      inp.addEventListener('input', sync);
+      sync();
+      vpsBox.append(row);
+    }
+  };
+  modeSel.value = cur.mode;
+  horizon.value = String(Math.round(cur.horizon));
+  modeSel.addEventListener('change', renderVps);
+  horizon.addEventListener('change', renderVps);
+  renderVps();
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    const v = value();
+    try {
+      validatePerspective(v);
+    } catch (e) {
+      showError(e as Error);
+      return;
+    }
+    doc.manifest!.perspective = v;
+    doc.dirty = true;
+    wrap.remove();
+    renderChrome();
+    viewport.draw();
+  });
+  box.querySelector('[data-act="clear"]')!.addEventListener('click', () => {
+    delete doc.manifest!.perspective;
+    doc.dirty = true;
+    wrap.remove();
+    renderChrome();
+    viewport.draw();
+  });
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => wrap.remove());
+}
 
 /** 文件 › 导出笔画记录（v2, item 37 human→data): write this session's v2
  *  strokes as v13 replay records ({brush, points, seed} per layer) — the
@@ -5426,6 +5526,12 @@ async function boot(): Promise<void> {
   symSel?.addEventListener('change', () => {
     paintState.symmetryMode = symSel.value as typeof paintState.symmetryMode;
     viewport.draw();
+  });
+
+  // 透视吸附（采集时投影到最近消失点辅助线）
+  const psnap = document.getElementById('opt-persp-snap') as HTMLInputElement | null;
+  psnap?.addEventListener('change', () => {
+    paintState.perspectiveSnap = psnap.checked;
   });
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;

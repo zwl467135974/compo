@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS } from './types.js';
+import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
@@ -394,6 +394,7 @@ export type Op =
        *  only). */
       out: string; }
   | { op: 'setSwatches'; swatches: Swatch[] | null } // v12 named palettes (Genesis) — full-block replace; null strips
+  | { op: 'setPerspective'; perspective: PerspectiveAssist | null } // 透视助手 (T13) — full-block replace; null strips (a painting aid: additive, never rendered)
   | { op: 'paletteApply'; id: string; swatch: string; index: number; target: 'fill' | 'stroke' | 'text' } // v12 stamp a swatch color onto a shape fill / shape stroke / text color
   | { op: 'alignLayers'; ids: string[]; to: 'canvas' | 'group'; edge: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' } // the layout affordance: move layer frames to canvas or group-union edges/centers (transform-frame bounds)
   | { op: 'distributeLayers'; ids: string[]; axis: 'x' | 'y' }; // even center spacing between the extremes (≥3 layers)
@@ -859,6 +860,27 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       });
       m.swatches = structuredClone(sw);
       if (m.version < 12) m.version = 12;
+      break;
+    }
+    case 'setPerspective': {
+      // 透视助手 (T13): full-block replace, like the guides — an aid that
+      // never affects rendering, so additive on any version
+      if (op.perspective === null) {
+        delete m.perspective;
+        break;
+      }
+      const p = op.perspective as PerspectiveAssist;
+      const need = p.mode === 'one' ? 1 : p.mode === 'two' ? 2 : 3;
+      if (!Number.isFinite(p.horizon)) throw new Error('setPerspective: horizon must be a finite number');
+      if (!Array.isArray(p.vanishingPoints) || p.vanishingPoints.length !== need) {
+        throw new Error(`setPerspective: mode "${p.mode}" needs exactly ${need} vanishing point(s)`);
+      }
+      p.vanishingPoints.forEach((vp, vi) => {
+        if (!Number.isFinite(vp.x) || !Number.isFinite(vp.y) || Math.abs(vp.x) > 1e6 || Math.abs(vp.y) > 1e6) {
+          throw new Error(`setPerspective: vanishingPoints[${vi}] must be finite within ±1e6`);
+        }
+      });
+      m.perspective = { mode: p.mode, horizon: p.horizon, vanishingPoints: p.vanishingPoints.map((vp) => ({ x: vp.x, y: vp.y })) };
       break;
     }
     case 'paletteApply': {
