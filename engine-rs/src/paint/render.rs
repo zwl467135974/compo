@@ -212,10 +212,14 @@ mod tests {
         // NaN hardness reads as 0; NaN radius collapses safely.
         assert_eq!(tip_shape(40.0, f32::NAN), tip_shape(40.0, 0.0));
         assert_eq!(tip_shape(f32::NAN, 0.5), (0.0, 0.25));
-        // Small tips keep a quarter-pixel minimum edge (the subpixel step).
+        // Small tips: the edge narrows to 0.3R (radius 3 → 0.9), floored at
+        // a quarter pixel for the truly tiny (0.5R → the 0.25 floor), the
+        // small-tip supersampling step.
         let (r3, s3) = tip_shape(3.0, 1.0);
-        assert_eq!(r3, 3.0 - 0.25);
-        assert_eq!(s3, 0.25);
+        assert_eq!(r3, 2.1);
+        assert!((s3 - 0.9).abs() < 1e-6, "0.3R in f32 is 0.90000004");
+        let (rh, sh) = tip_shape(0.5, 1.0);
+        assert_eq!((rh, sh), (0.25, 0.25));
         // Reach and the 50 % contour are consistent with the profile.
         let reach = tip_reach(40.0, 0.5);
         assert!(dab_coverage(reach + 0.6, 40.0, 0.5) == 0.0, "coverage cuts at reach + 0.5");
