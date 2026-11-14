@@ -30,6 +30,14 @@ export interface PaintState {
   shapeFill: boolean;
   /** 0 = raw pointer, 0.9 = heavy smoothing */
   smoothing: number;
+  /** 防抖模式 (PS Smoothing Mode): raw pointer / exponential low-pass /
+   *  pulled string. The v2 engine smooths INSIDE its walk from these fields
+   *  (deterministic, replay-exact); the legacy TS brush keeps the capture-
+   *  time low-pass. */
+  smoothingMode: 'off' | 'ease' | 'pulled';
+  /** 绘画对称 (T13)：关 / 垂直 / 水平 / 双轴 / 对角——轴心取画布中心映射到
+   *  图层局部；v2 笔刷生效（引擎按 pass 反射+联合合成） */
+  symmetryMode: 'off' | 'vertical' | 'horizontal' | 'dual' | 'diagonal';
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
@@ -250,6 +258,22 @@ export class PaintTools {
           // curves, texture, tips) — translateExtras reshapes them into the
           // engine's section-shaped brush JSON
           extras: this.state.v2Extras,
+          // smoothing runs INSIDE the engine walk (deterministic, replay-
+          // exact) — this.stroke's points stay the raw pointer feed
+          smoothing: {
+            enabled: this.state.smoothingMode !== 'off' && this.state.smoothing > 0,
+            amount: this.state.smoothing,
+            pulledString: this.state.smoothingMode === 'pulled',
+          },
+          // paint symmetry: the axis center mapped into the layer-local frame
+          // the points live in (canvas center in doc space)
+          ...(this.state.symmetryMode !== 'off'
+            ? (() => {
+                const m = this.doc.manifest;
+                const c = m ? this.doc.docToLocal(layerId, m.canvas.width / 2, m.canvas.height / 2) : null;
+                return c ? { symmetry: { mode: this.state.symmetryMode, center: [c.x, c.y] as [number, number] } } : {};
+              })()
+            : {}),
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
@@ -382,8 +406,10 @@ export class PaintTools {
     const t = this.tool;
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
-        // path smoothing: low-pass the pointer position (PS "smoothing")
-        const k = this.state.smoothing;
+        // path smoothing: low-pass the pointer position (PS "smoothing").
+        // The v2 engine smooths inside its own walk from brush.smoothing —
+        // it gets the RAW pointer feed so the recorded points replay exactly.
+        const k = this.stroke.v2 ? 0 : this.state.smoothing;
         let lx = this.smoothX === null ? p.x : this.smoothX + (p.x - this.smoothX) * (1 - k);
         let ly = this.smoothY === null ? p.y : this.smoothY + (p.y - this.smoothY) * (1 - k);
         this.smoothX = lx;

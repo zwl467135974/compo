@@ -34,7 +34,21 @@ pub fn stroke_v2_core(
 }
 
 pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -> serde_json::Value {
-    crate::paint::op_core::stroke_record(brush, points, seed)
+    crate::paint::op_core::stroke_record(brush, points, seed, None)
+}
+
+/// [`stroke_v2_core`] with paint symmetry (T13): `symmetry` is the parsed op
+/// field, in the SAME layer-local frame as `points`.
+pub fn stroke_v2_core_sym(
+    px: &mut [u8],
+    w: i32,
+    h: i32,
+    brush: &BrushSettings,
+    points: &[StrokePoint],
+    selection: Option<&GraySelection>,
+    symmetry: Option<&crate::paint::symmetry::PresetSymmetry>,
+) -> (i32, i32, i32, i32) {
+    crate::paint::op_core::stroke_core_sym(px, w, h, brush, points, selection, symmetry)
 }
 
 #[cfg(test)]
@@ -201,6 +215,69 @@ mod tests {
         assert!(parse_points(&serde_json::json!([{ "x": 1.0, "y": 2.0, "pressure": 1.5 }])).is_err());
     }
 
+    #[test]
+    fn vertical_symmetry_mirrors_the_ink_about_the_axis() {
+        // a stroke on the LEFT half; the vertical axis through x=100 must
+        // put matching ink on the RIGHT half (and vice versa)
+        let mut px = vec![0u8; 200 * 100 * 4];
+        let brush = BrushSettings { size: 20.0, hardness: 1.0, spacing: 0.02, ..Default::default() };
+        let points = vec![StrokePoint::new(30.0, 50.0, 1.0), StrokePoint::new(80.0, 50.0, 1.0)];
+        let sym = crate::paint::symmetry::PresetSymmetry::new(
+            crate::paint::symmetry::SymmetryMode::Vertical, [100.0, 50.0], 0.0).unwrap();
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, Some(&sym));
+        let ink_at = |px: &[u8], x: usize| -> bool {
+            (0..100).any(|y| px[(y * 200 + x) * 4 + 3] > 40)
+        };
+        assert!(ink_at(&px, 45), "left-side ink missing");
+        assert!(ink_at(&px, 155), "mirrored right-side ink missing");
+        assert!(!ink_at(&px, 4), "ink must stay near the stroke band");
+        assert!(!ink_at(&px, 196), "ink must stay near the mirrored band");
+        // the SAME stroke without symmetry paints only one side
+        let mut px1 = vec![0u8; 200 * 100 * 4];
+        stroke_v2_core(&mut px1, 200, 100, &brush, &points, None);
+        assert!(ink_at(&px1, 45));
+        assert!(!ink_at(&px1, 155), "no symmetry, no mirror ink");
+    }
+
+    #[test]
+    fn dual_axis_overlaps_never_double_darken() {
+        // dual-axis: 3 passes; a dab ON the center lands in every pass —
+        // the union keeps one opacity ceiling (paint a single point ON the
+        // center and compare alpha against a plain stroke of the same point)
+        let brush = BrushSettings { size: 40.0, hardness: 1.0, spacing: 5.0, flow: 0.3, ..Default::default() };
+        let points = vec![StrokePoint::new(100.0, 50.0, 1.0)];
+        let sym = crate::paint::symmetry::PresetSymmetry::new(
+            crate::paint::symmetry::SymmetryMode::Dual, [100.0, 50.0], 0.0).unwrap();
+        let mut pxs = vec![0u8; 200 * 100 * 4];
+        stroke_v2_core_sym(&mut pxs, 200, 100, &brush, &points, None, Some(&sym));
+        let mut px1 = vec![0u8; 200 * 100 * 4];
+        stroke_v2_core(&mut px1, 200, 100, &brush, &points, None);
+        let alpha = |px: &[u8]| px[(50 * 200 + 100) * 4 + 3];
+        assert_eq!(alpha(&pxs), alpha(&px1), "overlapping axis dabs double-darkened");
+    }
+
+    #[test]
+    fn symmetry_parses_from_the_op_and_lands_in_the_record() {
+        let sym = crate::paint::op_core::parse_symmetry(Some(&serde_json::json!({
+            "mode": "diagonal", "center": [64.0, 64.0], "rotation": 15.0
+        }))).unwrap().unwrap();
+        assert_eq!(sym.mode, crate::paint::symmetry::SymmetryMode::Diagonal);
+        assert!((sym.rotation - 15.0).abs() < 1e-9);
+        assert!(crate::paint::op_core::parse_symmetry(None).unwrap().is_none());
+        assert!(crate::paint::op_core::parse_symmetry(Some(&serde_json::Value::Null)).unwrap().is_none());
+        assert!(crate::paint::op_core::parse_symmetry(Some(&serde_json::json!({ "mode": "radial", "center": [0.0, 0.0] }))).is_err(),
+            "radial/mandala is a DEFERRED self-built item — refuse loudly");
+        // the record carries the config (a replay without it renders one side)
+        let brush = BrushSettings::default();
+        let pts = vec![StrokePoint::new(1.0, 2.0, 1.0)];
+        let rec = crate::paint::op_core::stroke_record(&brush, &pts, 7, Some(&sym));
+        assert_eq!(rec["symmetry"]["mode"], "diagonal");
+        assert_eq!(rec["symmetry"]["center"][0], 64.0);
+        let plain = crate::paint::op_core::stroke_record(&brush, &pts, 7, None);
+        assert!(plain.get("symmetry").is_none());
+    }
+
+    #[test]
     #[test]
     fn stroke_record_round_trips_the_brush_and_points() {
         let brush = BrushSettings { size: 44.0, ..Default::default() };

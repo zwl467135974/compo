@@ -64,10 +64,13 @@ pub extern "C" fn wasm_stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i3
             Err(_) => return -1,
         };
         let Ok(points) = paint::op_core::parse_points(&op_json.get("points").cloned().unwrap_or(serde_json::Value::Null)) else { return -1i64 };
+        // paint symmetry (T13): the editor's commit path runs the SAME op
+        // shape the native CLI does — a bad symmetry config fails the stroke
+        let Ok(symmetry) = paint::op_core::parse_symmetry(op_json.get("symmetry")) else { return -1i64 };
         let uw = w as u32 as usize;
         let uh = h as u32 as usize;
         let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, uw * uh * 4) };
-        let dmg = paint::op_core::stroke_core(px, w, h, &brush, &points, None);
+        let dmg = paint::op_core::stroke_core_sym(px, w, h, &brush, &points, None, symmetry.as_ref());
         ((dmg.0.max(0) as i64) << 48) | ((dmg.1.max(0) as i64) << 32) | ((dmg.2.max(0) as i64) << 16) | (dmg.3.max(0) as i64)
     }))
     .unwrap_or(-1)

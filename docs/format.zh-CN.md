@@ -581,9 +581,16 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
   ——coverage-with-cap 墨水模型、实测 PS 笔尖轮廓）。冻结的 TS 引擎读取、
   校验并存储 `strokes`，但拒绝渲染（`strokePath` 带 `brush` 对象即响亮抛错）；
   legacy `tool:` 家族的密度语义原样不动。
-- **Op 面**：`strokePath { id, brush, points, seed?, record? }` 经引擎作画，
-  `record: true` 时把执行的笔画（brush + points + 解析出的 seed）追加到图层
-  的 `strokes`。`setStrokes { id, strokes | null }`（第 2 切片）整块替换列表。
+- **Op 面**：`strokePath { id, brush, points, seed?, record?,
+  symmetry? }` 经引擎作画，`record: true` 时把执行过的笔画（brush + points +
+  解析出的 seed）追加进图层的 `strokes`。`setStrokes { id, strokes | null }`
+  （切片 2）整块替换列表。
+- **绘画对称（T13）**：op（以及笔画记录）可携带
+  `symmetry: { mode: "vertical" | "horizontal" | "dual" | "diagonal",
+  center: [x, y]（与 points 同帧）, rotation?: 度数 }` —— 引擎把笔画与其
+  反射 pass 在同一个不透明度上限下联合合成（`composite_union_many`），轴上
+  重叠的 dab 不加深。带对称作画的记录会携带该字段（缺了它重放只画一侧）。
+  径向/曼陀罗模式为 DEFERRED 自建项，按名拒绝。
 
 ## Op 一览
 

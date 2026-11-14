@@ -688,10 +688,19 @@ the field claim `version: 13`.
   stores `strokes` but refuses to render them (`strokePath` with a `brush`
   object throws loudly); the legacy `tool:` family keeps its density
   semantics untouched.
-- **Op surface**: `strokePath { id, brush, points, seed?, record? }` paints
-  through the engine and, with `record: true`, appends the executed stroke
-  (brush + points + resolved seed) to the layer's `strokes`. `setStrokes
-  { id, strokes | null }` (slice 2) full-block replaces the list.
+- **Op surface**: `strokePath { id, brush, points, seed?, record?,
+  symmetry? }` paints through the engine and, with `record: true`, appends
+  the executed stroke (brush + points + resolved seed) to the layer's
+  `strokes`. `setStrokes { id, strokes | null }` (slice 2) full-block
+  replaces the list.
+- **Paint symmetry (T13)**: the op (and a stroke record) may carry
+  `symmetry: { mode: "vertical" | "horizontal" | "dual" | "diagonal",
+  center: [x, y] (the points' frame), rotation?: degrees }` — the engine
+  renders the stroke plus its reflected passes under ONE opacity ceiling
+  (`composite_union_many`), so overlapping dabs on the axis never
+  double-darken. A record carries the field when the stroke painted with it
+  (a replay without it renders one side only). Radial/mandala modes are a
+  DEFERRED self-built item and refused by name.
 
 ### The op surface
 

@@ -18,7 +18,7 @@
  * later); the buffer seeds from store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
-import { loadPaintEngine, type PaintEngine, type LiveStroke } from './paint-engine.js';
+import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
 
 const STORAGE_KEY = 'compo-v2-brush';
 
@@ -57,6 +57,11 @@ export interface V2BrushSpec {
   /** The 设置 dialog's extras (flat keys) — translateExtras reshapes them
    *  into the engine's section-shaped brush JSON. */
   extras?: Record<string, unknown>;
+  /** Stroke smoothing (PS Smoothing): applied INSIDE the engine walk, so
+   *  the stroke record's raw points replay exactly. */
+  smoothing?: { enabled: boolean; amount: number; pulledString: boolean };
+  /** Paint symmetry (T13): the stroke's mirror passes. */
+  symmetry?: V2Symmetry;
 }
 
 const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -245,6 +250,95 @@ export interface V2StrokeRecord {
   brush: Record<string, unknown>;
   points: Array<{ x: number; y: number; pressure: number }>;
   seed: number;
+  /** Present when the stroke painted with symmetry — a replay without it
+   *  would render only one side. */
+  symmetry?: V2Symmetry;
+}
+
+// ---------- 绘画对称（T13；引擎 symmetry.rs 的 TS 同式移植） ----------
+
+export interface V2Symmetry {
+  mode: 'vertical' | 'horizontal' | 'dual' | 'diagonal';
+  /** 轴心（文档/图层局部坐标——与 points 同帧） */
+  center: [number, number];
+  /** 顺时针度数，相对模式初始方向 */
+  rotation?: number;
+}
+
+const initialDir = (mode: V2Symmetry['mode']): number => (mode === 'horizontal' ? 0 : mode === 'diagonal' ? 45 : 90);
+
+/** The axis directions (ports of PresetSymmetry::directions). */
+export function symmetryDirections(mode: V2Symmetry['mode'], rotation = 0): Array<[number, number]> {
+  const a = ((initialDir(mode) + rotation) * Math.PI) / 180;
+  const first: [number, number] = [Math.cos(a), Math.sin(a)];
+  return mode === 'dual' ? [first, [-first[1], first[0]]] : [first];
+}
+
+export function symmetryMirrorCount(mode: V2Symmetry['mode']): number {
+  return mode === 'dual' ? 3 : 1;
+}
+
+/** Union of two damage rects (the pass damages merge for one landing). */
+function unionDmg(a: PaintDamage, b: PaintDamage): PaintDamage {
+  if (b.x1 <= b.x0 && b.y1 <= b.y0) return a;
+  if (a.x1 <= a.x0 && a.y1 <= a.y0) return b;
+  return {
+    x0: Math.min(a.x0, b.x0),
+    y0: Math.min(a.y0, b.y0),
+    x1: Math.max(a.x1, b.x1),
+    y1: Math.max(a.y1, b.y1),
+  };
+}
+
+/** All reflected point sets — port of PresetSymmetry::reflected_passes:
+ *  one per axis direction, plus the central inversion for dual. Pass i of
+ *  the live mirrors corresponds to entry i. */
+export function mirrorPasses(
+  points: Array<{ x: number; y: number; pressure: number }>,
+  sym: V2Symmetry,
+): Array<Array<{ x: number; y: number; pressure: number }>> {
+  const reflect = (p: { x: number; y: number; pressure: number }, d: [number, number]) => {
+    const dx = p.x - sym.center[0];
+    const dy = p.y - sym.center[1];
+    const along = dx * d[0] + dy * d[1];
+    return { x: sym.center[0] + 2 * along * d[0] - dx, y: sym.center[1] + 2 * along * d[1] - dy, pressure: p.pressure };
+  };
+  const copies = symmetryDirections(sym.mode, sym.rotation).map((d) => points.map((p) => reflect(p, d)));
+  if (sym.mode === 'dual') {
+    copies.push(points.map((p) => ({ x: 2 * sym.center[0] - p.x, y: 2 * sym.center[1] - p.y, pressure: p.pressure })));
+  }
+  return copies;
+}
+
+/** Clip the infinite axes to document bounds (port of PresetSymmetry::segments)
+ *  — the overlay draws these. */
+export function symmetryAxes(sym: V2Symmetry, w: number, h: number): Array<[[number, number], [number, number]]> {
+  return symmetryDirections(sym.mode, sym.rotation)
+    .map((d) => {
+      let lo = -Infinity;
+      let hi = Infinity;
+      const origins: [number, number] = sym.center;
+      const extents: [number, number] = [w, h];
+      for (let k = 0; k < 2; k++) {
+        const o = origins[k];
+        const dir = d[k];
+        const extent = extents[k];
+        if (Math.abs(dir) < 1e-12) {
+          if (o < 0 || o > extent) return null;
+        } else {
+          const a = -o / dir;
+          const b = (extent - o) / dir;
+          lo = Math.max(lo, Math.min(a, b));
+          hi = Math.min(hi, Math.max(a, b));
+        }
+      }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi < lo) return null;
+      return [
+        [sym.center[0] + lo * d[0], sym.center[1] + lo * d[1]],
+        [sym.center[0] + hi * d[0], sym.center[1] + hi * d[1]],
+      ] as [[number, number], [number, number]];
+    })
+    .filter((s): s is [[number, number], [number, number]] => s !== null);
 }
 
 export class V2StrokeEngine {
@@ -254,16 +348,24 @@ export class V2StrokeEngine {
   private readonly ls: LiveStroke;
   private readonly store: RasterStore;
   private readonly brush: Record<string, unknown>;
+  private readonly sym: V2Symmetry | null;
+  /** One live renderer per reflected pass (symmetry); pass i mirrors onto
+   *  mirrorPasses(pts, sym)[i]. */
+  private readonly mirrors: LiveStroke[];
+  /** The exact union re-render's tiles (filled at finish by commitExact). */
+  private exactTiles: Map<string, Uint8ClampedArray> | null = null;
   private readonly pts: Array<{ x: number; y: number; pressure: number }> = [];
   private readonly baselines = new Map<string, Uint8ClampedArray>();
   private readonly touched = new Set<string>();
   private lastX: number | null = null;
   private lastY: number | null = null;
 
-  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>) {
+  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>, sym: V2Symmetry | null, mirrors: LiveStroke[]) {
     this.ls = ls;
     this.store = store;
     this.brush = brush;
+    this.sym = sym;
+    this.mirrors = mirrors;
   }
 
   static tryCreate(store: RasterStore, spec: V2BrushSpec): V2StrokeEngine | null {
@@ -303,13 +405,29 @@ export class V2StrokeEngine {
         // the dialog's extras over the defaults (a preset carries its own
         // size/spacing — the preset IS the spec basis)
         ...translateExtras(spec.extras ?? {}),
+        // smoothing rides the engine's Smoother (exponential catch-up or
+        // pulled string) — raw points in, deterministic path out
+        ...(spec.smoothing ? { smoothing: spec.smoothing } : {}),
         // pin the jitter seed so the stroke replays bit-identically from its
         // record (the engine otherwise derives it from Rust Debug formatting,
         // which TS cannot reproduce)
         seed: (Math.random() * 0xffffffff) >>> 0,
       };
       const ls = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
-      return new V2StrokeEngine(ls, store, brush);
+      // symmetry mirrors (T13): one live renderer per reflected pass, each
+      // seeded with the same pre-stroke raster. The LIVE preview composites
+      // the passes independently (max-alpha merge in tilePixels — axis
+      // overlaps read slightly darker than final); the COMMIT re-renders the
+      // exact union through the op path (commitExact), so what lands on the
+      // layer — and what the record replays — is always exact.
+      const sym = spec.symmetry;
+      const mirrors: LiveStroke[] = [];
+      if (sym) {
+        for (let i = 0; i < symmetryMirrorCount(sym.mode); i++) {
+          mirrors.push(v2Engine.liveStroke(seed, store.width, store.height, brush, 3));
+        }
+      }
+      return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors);
     } catch {
       return null;
     }
@@ -323,7 +441,17 @@ export class V2StrokeEngine {
       const pts = [{ x, y, pressure }];
       this.pts.push({ x, y, pressure });
       this.ls.push(pts);
-      const dmg = this.ls.composite();
+      // the mirror passes get their reflected feed (each pass's own Smoother
+      // smooths it — replay-exact again)
+      if (this.sym && this.mirrors.length) {
+        const refl = mirrorPasses(pts, this.sym);
+        refl.forEach((rp, i) => this.mirrors[i]?.push(rp));
+      }
+      let dmg = this.ls.composite();
+      for (const m of this.mirrors) {
+        const d = m.composite();
+        dmg = unionDmg(dmg, d);
+      }
       if (dmg.x1 <= dmg.x0 && dmg.y1 <= dmg.y0) {
         this.lastX = x;
         this.lastY = y;
@@ -337,17 +465,78 @@ export class V2StrokeEngine {
     }
   }
 
-  /** End of stroke: the smoothing tail lands. Returns touched tile keys. */
+  /** End of stroke: the smoothing tail lands; with symmetry the EXACT union
+   *  re-render replaces the approximate live merge. Returns touched keys. */
   finish(): string[] {
     if (this.broken) return [...this.touched];
     try {
       this.ls.finish();
-      const dmg = this.ls.composite();
+      for (const m of this.mirrors) m.finish();
+      let dmg = this.ls.composite();
+      for (const m of this.mirrors) {
+        dmg = unionDmg(dmg, m.composite());
+      }
       if (dmg.x1 > dmg.x0 || dmg.y1 > dmg.y0) this.landDamage(dmg.x0, dmg.y0, dmg.x1, dmg.y1);
+      if (this.sym) this.commitExact();
     } catch {
       this.broken = true;
     }
     return [...this.touched];
+  }
+
+  /** Re-render the whole stroke through the op path WITH the symmetry field
+   *  — composite_union_many engine-side, one opacity ceiling on the axis.
+   *  Runs on the PRE-stroke raster (the store is untouched until
+   *  pushPaintHistory), so the committed tiles are exactly what an agent
+   *  replay of the record produces. */
+  private commitExact(): void {
+    if (!v2Engine || this.pts.length === 0) return;
+    try {
+      const len = this.store.width * this.store.height * 4;
+      const pre = new Uint8Array(len);
+      for (let ty = 0; ty * TILE < this.store.height; ty++) {
+        for (let tx = 0; tx * TILE < this.store.width; tx++) {
+          const base = this.store.peek(tx, ty);
+          if (!base) continue;
+          const cols = Math.min(TILE, this.store.width - tx * TILE);
+          const rows = Math.min(TILE, this.store.height - ty * TILE);
+          for (let y = 0; y < rows; y++) {
+            const src = y * TILE * 4;
+            const dst = ((ty * TILE + y) * this.store.width + tx * TILE) * 4;
+            for (let x = 0; x < cols; x++) {
+              pre[dst + x * 4] = base[src + x * 4];
+              pre[dst + x * 4 + 1] = base[src + x * 4 + 1];
+              pre[dst + x * 4 + 2] = base[src + x * 4 + 2];
+              pre[dst + x * 4 + 3] = base[src + x * 4 + 3];
+            }
+          }
+        }
+      }
+      const session = v2Engine.session(pre, this.store.width, this.store.height);
+      const op: { brush: unknown; points: unknown[]; seed?: number; symmetry?: V2Symmetry } = {
+        brush: this.brush,
+        points: this.pts,
+        seed: this.brush.seed as number,
+        ...(this.sym ? { symmetry: this.sym } : {}),
+      };
+      const dmg = session.stroke(op);
+      this.exactTiles = new Map();
+      const x0i = Math.max(0, Math.floor(dmg.x0 / TILE));
+      const y0i = Math.max(0, Math.floor(dmg.y0 / TILE));
+      const x1i = Math.floor(Math.min(this.store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / TILE);
+      const y1i = Math.floor(Math.min(this.store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / TILE);
+      for (let ty = y0i; ty <= y1i; ty++) {
+        for (let tx = x0i; tx <= x1i; tx++) {
+          const key = tileKey(tx, ty);
+          this.touched.add(key);
+          this.exactTiles.set(key, this.readTileFrom(session.bytes, tx, ty));
+        }
+      }
+      session.free();
+    } catch {
+      // the exact re-render failed — the live merge stands (documented
+      // approximation), the commit stays conservative
+    }
   }
 
   /** The touched tiles' pixels (straight RGBA8) for the undo commit. */
@@ -359,24 +548,60 @@ export class V2StrokeEngine {
       brush: { ...this.brush },
       points: this.pts.map((p) => ({ ...p })),
       seed: this.brush.seed as number,
+      ...(this.sym ? { symmetry: { ...this.sym } } : {}),
     };
   }
 
+  /** The touched tiles' pixels (straight RGBA8) for the undo commit — the
+   *  exact union re-render when symmetry ran, else pass 0's buffer. */
   tilePixels(key: string): Uint8ClampedArray {
+    const exact = this.exactTiles?.get(key);
+    if (exact) return exact;
     const [tx, ty] = key.split(',').map(Number);
-    const tile = new Uint8ClampedArray(TILE * TILE * 4);
     const x0 = tx * TILE, y0 = ty * TILE;
     const cols = Math.min(TILE, this.store.width - x0);
     const rows = Math.min(TILE, this.store.height - y0);
-    const b = this.ls.bytes;
+    // merge the passes' buffers per pixel: max alpha wins (with its color) —
+    // a display-time approximation of the engine's coverage union that never
+    // reads darker than any single pass
+    const bufs = [this.ls.bytes, ...this.mirrors.map((m) => m.bytes)];
+    const tile = new Uint8ClampedArray(TILE * TILE * 4);
     for (let y = 0; y < rows; y++) {
       const src = ((y0 + y) * this.store.width + x0) * 4;
       const dst = y * TILE * 4;
       for (let x = 0; x < cols; x++) {
-        tile[dst + x * 4] = b[src + x * 4];
-        tile[dst + x * 4 + 1] = b[src + x * 4 + 1];
-        tile[dst + x * 4 + 2] = b[src + x * 4 + 2];
-        tile[dst + x * 4 + 3] = b[src + x * 4 + 3];
+        let best = 0;
+        let bi = 0;
+        for (let i = 0; i < bufs.length; i++) {
+          const a = bufs[i][src + x * 4 + 3];
+          if (a > best) {
+            best = a;
+            bi = i;
+          }
+        }
+        tile[dst + x * 4] = bufs[bi][src + x * 4];
+        tile[dst + x * 4 + 1] = bufs[bi][src + x * 4 + 1];
+        tile[dst + x * 4 + 2] = bufs[bi][src + x * 4 + 2];
+        tile[dst + x * 4 + 3] = best;
+      }
+    }
+    return tile;
+  }
+
+  /** Copy one tile out of a full-canvas RGBA8 buffer. */
+  private readTileFrom(buf: Uint8Array, tx: number, ty: number): Uint8ClampedArray {
+    const x0 = tx * TILE, y0 = ty * TILE;
+    const cols = Math.min(TILE, this.store.width - x0);
+    const rows = Math.min(TILE, this.store.height - y0);
+    const tile = new Uint8ClampedArray(TILE * TILE * 4);
+    for (let y = 0; y < rows; y++) {
+      const src = ((y0 + y) * this.store.width + x0) * 4;
+      const dst = y * TILE * 4;
+      for (let x = 0; x < cols; x++) {
+        tile[dst + x * 4] = buf[src + x * 4];
+        tile[dst + x * 4 + 1] = buf[src + x * 4 + 1];
+        tile[dst + x * 4 + 2] = buf[src + x * 4 + 2];
+        tile[dst + x * 4 + 3] = buf[src + x * 4 + 3];
       }
     }
     return tile;

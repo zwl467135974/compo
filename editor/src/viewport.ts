@@ -25,6 +25,11 @@ export class Viewport {
   /** view rotation in degrees — PS Rotate View rotates around the viewport
    *  center; pan/zoom stay defined in the rotated frame. */
   rotation = 0;
+  /** View mirror (PS Flip View Across/Vertically — Track D pull-forward,
+   *  T13): flips the VIEW only, the document bytes stay untouched (the
+   *  flip-a-canvas ops are separate). true = mirrored. */
+  flipH = false;
+  flipV = false;
   /** editor grid at a fixed doc-px spacing, visible at any zoom (settings
    *  persist in localStorage; PS View ▸ Show ▸ Grid). */
   gridEnabled = false;
@@ -89,37 +94,41 @@ export class Viewport {
     );
   }
 
-  /** screen = C + R(a)·(doc·zoom + pan − C), C = viewport center. */
-  private rot(): { c: number; s: number; cx: number; cy: number } {
+  /** screen = C + R(a)·F·(doc·zoom + pan − C), C = viewport center; F = the
+   *  view mirror (diag of ±1). */
+  private rot(): { c: number; s: number; cx: number; cy: number; fh: number; fv: number } {
     const a = (this.rotation * Math.PI) / 180;
-    return { c: Math.cos(a), s: Math.sin(a), cx: this.width / 2, cy: this.height / 2 };
+    return {
+      c: Math.cos(a), s: Math.sin(a), cx: this.width / 2, cy: this.height / 2,
+      fh: this.flipH ? -1 : 1, fv: this.flipV ? -1 : 1,
+    };
   }
 
   toScreen(docX: number, docY: number): { x: number; y: number } {
-    const { c, s, cx, cy } = this.rot();
-    const u = docX * this.zoom + this.panX - cx;
-    const v = docY * this.zoom + this.panY - cy;
+    const { c, s, cx, cy, fh, fv } = this.rot();
+    const u = (docX * this.zoom + this.panX - cx) * fh;
+    const v = (docY * this.zoom + this.panY - cy) * fv;
     return { x: cx + u * c - v * s, y: cy + u * s + v * c };
   }
 
   toDoc(screenX: number, screenY: number): { x: number; y: number } {
-    const { c, s, cx, cy } = this.rot();
+    const { c, s, cx, cy, fh, fv } = this.rot();
     const dx = screenX - cx;
     const dy = screenY - cy;
-    const u = dx * c + dy * s;
-    const v = -dx * s + dy * c;
+    const u = (dx * c + dy * s) / fh;
+    const v = (-dx * s + dy * c) / fv;
     return { x: (u + cx - this.panX) / this.zoom, y: (v + cy - this.panY) / this.zoom };
   }
 
   zoomAt(factor: number, screenX: number, screenY: number): void {
     const before = this.toDoc(screenX, screenY);
     this.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, this.zoom * factor));
-    // keep the doc point under the cursor fixed (in the rotated frame)
-    const { c, s, cx, cy } = this.rot();
+    // keep the doc point under the cursor fixed (in the rotated+mirrored frame)
+    const { c, s, cx, cy, fh, fv } = this.rot();
     const dx = screenX - cx;
     const dy = screenY - cy;
-    this.panX = cx + dx * c + dy * s - before.x * this.zoom;
-    this.panY = cy - dx * s + dy * c - before.y * this.zoom;
+    this.panX = cx + fh * (dx * c + dy * s) - before.x * this.zoom;
+    this.panY = cy + fv * (-dx * s + dy * c) - before.y * this.zoom;
     this.events.onZoomChange();
     this.draw();
   }
@@ -144,10 +153,10 @@ export class Viewport {
   }
 
   panBy(dx: number, dy: number): void {
-    // the drag delta lives in screen space; pan lives in the rotated frame
-    const { c, s } = this.rot();
-    this.panX += dx * c + dy * s;
-    this.panY += -dx * s + dy * c;
+    // the drag delta lives in screen space; pan lives in the rotated+mirrored frame
+    const { c, s, fh, fv } = this.rot();
+    this.panX += fh * (dx * c + dy * s);
+    this.panY += fv * (-dx * s + dy * c);
     this.draw();
   }
 
@@ -163,6 +172,21 @@ export class Viewport {
 
   resetRotation(): void {
     this.rotation = 0;
+    this.draw();
+  }
+
+  /** PS Flip View: mirror the VIEW across (horizontally) or vertically —
+   *  document bytes untouched. */
+  setFlip(h: boolean, v: boolean): void {
+    this.flipH = h;
+    this.flipV = v;
+    this.draw();
+  }
+
+  resetView(): void {
+    this.rotation = 0;
+    this.flipH = false;
+    this.flipV = false;
     this.draw();
   }
 
@@ -203,15 +227,18 @@ export class Viewport {
     return this.mips[level] ?? null;
   }
 
-  /** Full doc→screen transform for overlay drawing (caller restores). */
+  /** Full doc→screen transform for overlay drawing (caller restores): the
+   *  C + R·F·(p·zoom + pan − C) mapping in canvas call order — F (the view
+   *  mirror) sits between the rotation and T(−C), where coordinates are
+   *  already viewport-center-relative, so a plain scale is the mirror. */
   applyDocTransform(ctx: CanvasRenderingContext2D): void {
-    const { c, s, cx, cy } = this.rot();
-    ctx.translate(cx, cy);
+    const { fh, fv } = this.rot();
+    ctx.translate(this.widthHalf, this.heightHalf);
     ctx.rotate((this.rotation * Math.PI) / 180);
-    ctx.translate(-cx, -cy);
+    ctx.scale(fh, fv);
+    ctx.translate(-this.widthHalf, -this.heightHalf);
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
-    void c; void s;
   }
 
   get widthHalf(): number {
@@ -283,13 +310,16 @@ export class Viewport {
     const W = m.canvas.width * this.zoom;
     const H = m.canvas.height * this.zoom;
 
-    // everything doc-space rotates with the view; overlays draw in screen
-    // space through toScreen() and stay outside this wrapper
+    // everything doc-space rotates AND mirrors with the view; overlays draw
+    // in screen space through toScreen() and stay outside this wrapper
     ctx.save();
-    if (this.rotation) {
-      const { cx, cy } = this.rot();
+    if (this.rotation || this.flipH || this.flipV) {
+      const { fh, fv } = this.rot();
+      const cx = this.widthHalf;
+      const cy = this.heightHalf;
       ctx.translate(cx, cy);
       ctx.rotate((this.rotation * Math.PI) / 180);
+      ctx.scale(fh, fv);
       ctx.translate(-cx, -cy);
     }
 

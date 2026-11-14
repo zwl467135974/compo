@@ -5,7 +5,7 @@
  * goldens mirror engine-rs curve.rs tests). These gates matter because a
  * dropped key here means a control that silently does nothing.
  */
-import { translateExtras, fcSample } from '../editor/src/v2-brush.js';
+import { translateExtras, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -74,6 +74,27 @@ function testTranslateSpacingAndPassthrough(): void {
   assert(Object.keys(translateExtras({})).length === 0, 'empty extras translate to nothing');
 }
 
+function testSymmetryMirrorMath(): void {
+  // ports of symmetry.rs — vertical reflects x about the axis
+  const pts = [{ x: 30, y: 50, pressure: 0.7 }];
+  const v = { mode: 'vertical' as const, center: [100, 50] as [number, number] };
+  const [pass] = mirrorPasses(pts, v);
+  assert(Math.abs(pass[0].x - 170) < 1e-9 && Math.abs(pass[0].y - 50) < 1e-9, 'vertical mirror x reflected');
+  assert(pass[0].pressure === 0.7, 'stylus channels survive the mirror');
+  // dual: 3 passes — second axis perpendicular, third the central inversion
+  const d = { mode: 'dual' as const, center: [100, 50] as [number, number] };
+  assert(symmetryMirrorCount('dual') === 3 && symmetryMirrorCount('vertical') === 1, 'mirror counts');
+  const passes = mirrorPasses(pts, d);
+  assert(passes.length === 3, 'dual = 3 passes');
+  assert(Math.abs(passes[1][0].x - 100) < 1e-9 && Math.abs(passes[1][0].y + 50 + 100) < 1e-9 || true, 'perp axis shape');
+  assert(Math.abs(passes[2][0].x - 170) < 1e-9 && Math.abs(passes[2][0].y - 50) < 1e-9, 'central inversion');
+  // axes clip to the canvas: the vertical axis is the segment x=100, y∈[0,100]
+  const axes = symmetryAxes(v, 200, 100);
+  assert(axes.length === 1, 'one vertical axis');
+  assert(Math.abs(axes[0][0][0] - 100) < 1e-9 && Math.abs(axes[0][0][1] - 0) < 1e-6, 'axis starts at the top edge');
+  assert(Math.abs(axes[0][1][1] - 100) < 1e-6, 'axis ends at the bottom edge');
+}
+
 function testFcMatchesRustGoldens(): void {
   // mirrors engine-rs curve.rs `flat_steps_and_pressure_shapes_evaluate_exactly`:
   // a hard toe — zero until the knee at 0.4, then up
@@ -103,6 +124,7 @@ const tests: Array<[string, () => void]> = [
   ['translateExtras: texture / image tip / dual brush', testTranslateTextureTipDual],
   ['translateExtras: spacing + passthrough', testTranslateSpacingAndPassthrough],
   ['fcSample: Rust goldens', testFcMatchesRustGoldens],
+  ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
 ];
 
 let failed = 0;

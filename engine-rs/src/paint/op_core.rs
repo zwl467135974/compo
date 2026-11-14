@@ -6,6 +6,7 @@
 use serde_json::json;
 
 use super::surface::{GraySelection, Surface};
+use super::symmetry::{PresetSymmetry, SymmetryMode};
 use super::{BrushSettings, StrokePoint, StrokeRenderer};
 
 /// Parse the op's `points` into StrokePoint (stylus channels optional; bare
@@ -67,18 +68,89 @@ pub fn stroke_core(
     points: &[StrokePoint],
     selection: Option<&GraySelection>,
 ) -> (i32, i32, i32, i32) {
+    stroke_core_sym(px, w, h, brush, points, selection, None)
+}
+
+/// Parse the op's optional `symmetry` (paint symmetry — T13): absent/null →
+/// None; `{ mode: "vertical"|"horizontal"|"dual"|"diagonal", center: [x, y],
+/// rotation?: degrees }` → the geometry. `center` lives in the same frame as
+/// `points` (layer-local; the caller maps it like the points).
+pub fn parse_symmetry(v: Option<&serde_json::Value>) -> Result<Option<PresetSymmetry>, String> {
+    let Some(v) = v else { return Ok(None) };
+    if v.is_null() {
+        return Ok(None);
+    }
+    let obj = v.as_object().ok_or_else(|| "strokePath v2: symmetry must be an object".to_string())?;
+    let mode = obj
+        .get("mode")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| "strokePath v2: symmetry.mode must be a string".to_string())?;
+    let mode = SymmetryMode::from_id(mode).ok_or_else(|| {
+        format!("strokePath v2: symmetry.mode must be one of vertical/horizontal/dual/diagonal, got {mode:?}")
+    })?;
+    let c = obj
+        .get("center")
+        .and_then(|c| c.as_array())
+        .ok_or_else(|| "strokePath v2: symmetry.center must be [x, y]".to_string())?;
+    let cx = c.get(0).and_then(|v| v.as_f64()).ok_or_else(|| "strokePath v2: symmetry.center[0] required".to_string())?;
+    let cy = c.get(1).and_then(|v| v.as_f64()).ok_or_else(|| "strokePath v2: symmetry.center[1] required".to_string())?;
+    let rotation = obj.get("rotation").and_then(|r| r.as_f64()).unwrap_or(0.0);
+    PresetSymmetry::new(mode, [cx, cy], rotation)
+        .ok_or_else(|| "strokePath v2: symmetry center/rotation must be finite (|center| ≤ 1e6)".to_string())
+        .map(Some)
+}
+
+/// [`stroke_core`] with paint symmetry (T13): the stroke plus its mirror
+/// passes composite as ONE opacity ceiling (`composite_union_many`), so
+/// overlapping dabs on the axis never double-darken — the spec's symmetry
+/// rule. All passes share the brush (and its seed), each pass renders the
+/// same deterministic walk over its reflected points.
+pub fn stroke_core_sym(
+    px: &mut [u8],
+    w: i32,
+    h: i32,
+    brush: &BrushSettings,
+    points: &[StrokePoint],
+    selection: Option<&GraySelection>,
+    symmetry: Option<&PresetSymmetry>,
+) -> (i32, i32, i32, i32) {
+    let Some(sym) = symmetry else {
+        let mut surf = Surface { w, h, buf: px.to_vec() };
+        let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
+        r.push(points);
+        r.finish();
+        let pre = surf.clone();
+        let dmg = r.composite(&pre, &mut surf, selection, false, true);
+        px.copy_from_slice(&surf.buf);
+        return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
+    };
     let mut surf = Surface { w, h, buf: px.to_vec() };
-    let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
-    r.push(points);
-    r.finish();
     let pre = surf.clone();
-    let dmg = r.composite(&pre, &mut surf, selection, false, true);
+    let mut passes: Vec<StrokeRenderer> = Vec::with_capacity(sym.mirror_count() + 1);
+    let mut make_pass = |pts: Vec<StrokePoint>| {
+        let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
+        r.push(&pts);
+        r.finish();
+        passes.push(r);
+    };
+    make_pass(points.to_vec());
+    for mirror in sym.reflected_passes(points) {
+        make_pass(mirror);
+    }
+    let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, false);
     px.copy_from_slice(&surf.buf);
     (dmg.x0, dmg.y0, dmg.x1, dmg.y1)
 }
 
-/// The stroke record appended under `record: true` (format v13).
-pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -> serde_json::Value {
+/// The stroke record appended under `record: true` (format v13). The
+/// symmetry config rides along when the stroke was painted with it — a
+/// replay without it would render only one side.
+pub fn stroke_record(
+    brush: &BrushSettings,
+    points: &[StrokePoint],
+    seed: u64,
+    symmetry: Option<&PresetSymmetry>,
+) -> serde_json::Value {
     let points: Vec<serde_json::Value> = points
         .iter()
         .map(|p| {
@@ -90,5 +162,13 @@ pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -
         })
         .collect();
     let brush = serde_json::to_value(brush).unwrap_or_else(|_| json!({}));
-    json!({ "brush": brush, "points": points, "seed": seed })
+    let mut rec = json!({ "brush": brush, "points": points, "seed": seed });
+    if let Some(sym) = symmetry {
+        rec["symmetry"] = json!({
+            "mode": sym.mode.id(),
+            "center": [sym.center[0], sym.center[1]],
+            "rotation": sym.rotation,
+        });
+    }
+    rec
 }

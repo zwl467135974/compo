@@ -16,11 +16,15 @@ const blank = (() => {
 })();
 writeFileSync(join(TMP, 'images', 'a.png'), blank);
 writeFileSync(join(TMP, 'images', 'b.png'), blank);
+writeFileSync(join(TMP, 'images', 'c.png'), blank);
+writeFileSync(join(TMP, 'images', 'd.png'), blank);
 writeFileSync(join(TMP, 'manifest.json'), JSON.stringify({
   format: 'compo-project', version: 13, canvas: { width: 400, height: 300 },
   layers: [
     { id: 'a', kind: 'image', imageFile: 'images/a.png' },
     { id: 'b', kind: 'image', imageFile: 'images/b.png' },
+    { id: 'c', kind: 'image', imageFile: 'images/c.png' },
+    { id: 'd', kind: 'image', imageFile: 'images/d.png' },
   ],
 }) + '\n');
 
@@ -61,4 +65,19 @@ writeFileSync(join(TMP, 'images', 'b.png'), blank);
 // B2: replay from the RECORD (brush JSON round-tripped)
 run([{ op: 'strokePath', id: 'b', brush: rec.brush, points: rec.points, seed: rec.seed }]);
 const hb2 = hash(read('b.png'));
-console.log(`B2 (record replay vs A): ${hb2 === ha ? 'SAME' : 'DIFF'}`);
+console.log(`A vs B2 (replay from the record): ${ha === hb2 ? 'SAME' : 'DIFF'}`);
+
+// C (T13): symmetry — replay from a record that carries the symmetry field;
+// the mirror passes must render identically to the original symmetric op
+const brushSym = { size: 26, hardness: 0.4, spacing: 0.08 };
+const ptsSym = points.map((p) => ({ ...p, x: Math.min(p.x, 60) }));
+const symmetry = { mode: 'vertical', center: [128, 150] };
+run([{ op: 'strokePath', id: 'c', brush: brushSym, points: ptsSym, seed: 123, symmetry, record: true }]);
+const manifest2 = JSON.parse(readFileSync(join(TMP, 'manifest.json'), 'utf8'));
+const recSym = manifest2.layers[2].strokes[0];
+writeFileSync(join(TMP, 'images', 'd.png'), blank);
+run([{ op: 'strokePath', id: 'd', brush: recSym.brush, points: recSym.points, seed: recSym.seed, symmetry: recSym.symmetry }]);
+const hc = hash(read('c.png'));
+const hd = hash(read('d.png'));
+console.log('symmetry in record:', recSym.symmetry?.mode ?? 'MISSING');
+console.log(`C vs D (symmetric record replay): ${hc === hd ? 'SAME' : 'DIFF'}`);

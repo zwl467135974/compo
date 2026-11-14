@@ -10,6 +10,7 @@ import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
+import { symmetryAxes } from './v2-brush.js';
 import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
 import { adjustmentKindMenu, defaultAdjustment, openAdjustmentDialog, openEffectsDialog, openDirectFilterDialog, openColorRangeDialog, openShapeDialog, openTextRunsDialog } from './dialogs.js';
@@ -94,6 +95,8 @@ const paintState: PaintState = {
   featherRadius: 4,
   shapeFill: true,
   smoothing: 0.5,
+  smoothingMode: 'ease',
+  symmetryMode: 'off',
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -476,6 +479,8 @@ function setToolUI(tool: string): void {
   // have no tip hardness and no stroke smoothing — hide what they ignore
   ($('lbl-hardness') as HTMLElement).hidden = STRENGTH_TOOLS.has(tool);
   ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
+  ($('lbl-smoothing-mode') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
+  ($('lbl-symmetry') as HTMLElement).hidden = tool !== 'brush';
   // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
   const v2Show = tool === 'brush';
   for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush', 'opt-v2-settings'] as const) {
@@ -1255,6 +1260,26 @@ function drawOverlays(): void {
     // transform-mode box + handles (float preview / multi union / distort
     // corners / single-layer boundary all draw from Tools.drawOverlay)
     tools?.drawOverlay(ctx);
+
+    // 绘画对称轴线（T13）：v2 笔刷开启对称时画轴（延伸到画布边界）
+    if (paintState.symmetryMode !== 'off' && W && H && doc.manifest) {
+      const m = doc.manifest;
+      const target = doc.ensurePaintTarget();
+      const c = target ? doc.docToLocal(target, m.canvas.width / 2, m.canvas.height / 2) : null;
+      if (c) {
+        ctx.strokeStyle = 'rgba(140,190,255,0.55)';
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        for (const seg of symmetryAxes({ mode: paintState.symmetryMode, center: [c.x, c.y] }, m.canvas.width, m.canvas.height)) {
+          const a = viewport.toScreen(seg[0][0], seg[0][1]);
+          const b = viewport.toScreen(seg[1][0], seg[1][1]);
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
 
     // soft proof badge (the reference's ProofBadge): what the view proofs
     if (doc.proof && W && H) {
@@ -4654,6 +4679,10 @@ function buildMenuBar(): void {
         });
       }, undefined, hasDoc],
       ['sep', undefined],
+      ['视图翻转 水平（画布不变）', () => { viewport.setFlip(!viewport.flipH, viewport.flipV); }, undefined, hasDoc],
+      ['视图翻转 垂直（画布不变）', () => { viewport.setFlip(viewport.flipH, !viewport.flipV); }, undefined, hasDoc],
+      ['视图复位（旋转+翻转）', () => viewport.resetView(), undefined, hasDoc],
+      ['sep', undefined],
       ['CMYK 软打样…', () => openCmykProofDialog(doc, backend, () => renderChrome()), undefined, hasDoc],
     ] },
     { title: '设置', items: [
@@ -5385,6 +5414,19 @@ async function boot(): Promise<void> {
     paintState.wandSampleAll = (e.target as HTMLSelectElement).value === 'all';
   });
   bindSlider('opt-smoothing', 'opt-smoothing-v', (v) => (paintState.smoothing = v / 100), (v) => `${v}%`);
+  // 平滑模式（防抖三档）：无/缓动/拉线——v2 笔刷在引擎游走内部做平滑（确定性、
+  // 可回放）；legacy TS 笔刷沿用采集时低通
+  const smMode = document.getElementById('opt-smoothing-mode') as HTMLSelectElement | null;
+  smMode?.addEventListener('change', () => {
+    paintState.smoothingMode = smMode.value as 'off' | 'ease' | 'pulled';
+  });
+
+  // 绘画对称（v2 笔刷：引擎按 pass 反射 + 联合合成；叠加层画轴线）
+  const symSel = document.getElementById('opt-symmetry') as HTMLSelectElement | null;
+  symSel?.addEventListener('change', () => {
+    paintState.symmetryMode = symSel.value as typeof paintState.symmetryMode;
+    viewport.draw();
+  });
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
   });
