@@ -1,0 +1,85 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1242,
+    "height": 2208
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "card",
+      "kind": "image",
+      "imageFile": "images/card.png",
+      "transform": {
+        "x": 166,
+        "y": 520
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 20,
+          "blur": 60,
+          "color": [
+            0,
+            0,
+            20
+          ],
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "id": "caption",
+      "kind": "image",
+      "text": {
+        "content": "记录每一段山路",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 118,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1242
+      },
+      "transform": {
+        "x": 0,
+        "y": 180
+      },
+      "imageFile": "images/caption.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "离线地图 · 轨迹记录 · 一键分享",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 53,
+        "color": [
+          220,
+          232,
+          240
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1242
+      },
+      "transform": {
+        "x": 0,
+        "y": 425
+      },
+      "imageFile": "images/subtitle.png"
+    }
+  ]
+}
