@@ -62,7 +62,7 @@
 | T19 | 性能程序 | mip 缓存笔尖、对数空间间距选项、scalloping 修正、8K+300px 预算（T11 落地后实测设标） | dev 机预算达标；GPU 保持 opt-in；parity 语料 0 delta | OPEN | — |
 | T20 | PSD 写回二轮 | 真 mask 通道 + 剪贴链写回（ag-psd writer） | 语料 re-save verdict ≥223 + 新 mask/clip 行绿 | OPEN | — |
 | T21 | P3 会话 | 延时摄影（v12 时间线走笔画记录 → GIF/APNG）、崩溃 journal（手势中途恢复） | 延时摄影确定；journal 恢复手势 | OPEN | — |
-| T22 | P4 agent | MCP 握笔驱动（ui.pointer 语义搬到 opId 模型）、笔画库 op（addStrokes/exportStrokes）、骑变换的部件局部坐标 | agent 重放笔画集逐位一致；部件局部重放精确骑变换 | OPEN | — |
+| T22 | P4 agent | MCP 握笔驱动（ui.pointer 语义搬到 opId 模型）、笔画库 op（addStrokes/exportStrokes）、骑变换的部件局部坐标 | | agent 重放笔画集逐位一致；部件局部重放精确骑变换 | **进行中 —— 旗舰重放半边已演示（2026-11-14，经 T10）**：`scripts/paint-replay-probe.ts (native CLI required; npx tsx scripts/paint-replay-probe.ts)` 经原生 CLI 端到端——strokePath v2 在图层 A 作画（record: true、seed 123、散布、压力/倾斜/旋转通道），记录的笔画从 manifest JSON 回放到图层 B，pixel-hash A == B（SAME）；同 op 确定性行（一个 ops 文件画 A/B）也 SAME。余：MCP 握笔驱动面、笔画库 op、部件局部坐标 | OPEN | — |
 | T23 | Genesis ③④ | 皮肤 ramp + 质感笔刷预设（阶段③）、参数化人像（阶段④）——共用笔刷面 | Genesis 头像渲染上的厚涂过关（与开发计划 C5 共闸） | OPEN | — |
 | — | DEFERRED（owner 可见） | 应用内 3D 底稿、径向/曼陀罗对称（开工时从 PS/Krita 立规范）、径向菜单、第二视图、CMYK/Lab 原生通道绘画、WASM 滤镜插件 | — | DEFERRED | 开发计划 §5 |
 

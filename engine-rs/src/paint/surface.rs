@@ -132,8 +132,10 @@ impl GraySelection {
     /// Read `rect` as rows (one value per pixel).
     pub fn read_region(&self, rect: crate::paint::Rect) -> Vec<f32> {
         let mut out = vec![0.0f32; rect.width() as usize * rect.height() as usize];
-        for y in rect.y0..rect.y1 {
-            for x in rect.x0..rect.x1 {
+        let (x0, y0) = (rect.x0.max(0), rect.y0.max(0));
+        let (x1, y1) = (rect.x1.min(self.w), rect.y1.min(self.h));
+        for y in y0..y1 {
+            for x in x0..x1 {
                 out[((y - rect.y0) as usize * rect.width() as usize + (x - rect.x0) as usize)] =
                     self.buf[(y as usize) * self.w as usize + x as usize];
             }
