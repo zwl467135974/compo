@@ -1,0 +1,103 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-mountain-lake.jpg",
+      "transform": {
+        "x": 0,
+        "y": -150
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "imageFile": "images/badge.png",
+      "transform": {
+        "x": 130,
+        "y": 590
+      }
+    },
+    {
+      "id": "badgelabel",
+      "kind": "image",
+      "text": {
+        "content": "地理志 · VOL.3",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 44,
+        "color": [
+          30,
+          30,
+          34
+        ],
+        "align": "left",
+        "boxW": 634,
+        "bold": true
+      },
+      "transform": {
+        "x": 130,
+        "y": 610
+      },
+      "imageFile": "images/badgelabel.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "当湖水遇上火山",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 96,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 900,
+        "bold": true
+      },
+      "transform": {
+        "x": 130,
+        "y": 700
+      },
+      "imageFile": "images/title.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "带你看懂地球的脾气",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 48,
+        "color": [
+          225,
+          228,
+          235
+        ],
+        "align": "left",
+        "boxW": 576,
+        "bold": true
+      },
+      "transform": {
+        "x": 135,
+        "y": 845
+      },
+      "imageFile": "images/subtitle.png"
+    }
+  ]
+}
