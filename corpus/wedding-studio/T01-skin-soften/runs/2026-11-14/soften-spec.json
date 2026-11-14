@@ -1,0 +1,78 @@
+{
+  "canvas": {
+    "W": 1600,
+    "H": 2275
+  },
+  "raw": {
+    "file": "raw-groom.jpg"
+  },
+  "freqRadius": 10,
+  "blurRadius": 12,
+  "highSoftOpacity": 0.5,
+  "skinWindows": [
+    [
+      545,
+      280,
+      140,
+      50
+    ],
+    [
+      525,
+      415,
+      80,
+      55
+    ],
+    [
+      660,
+      415,
+      80,
+      55
+    ],
+    [
+      585,
+      355,
+      80,
+      55
+    ]
+  ],
+  "textureWindows": [
+    {
+      "name": "beard",
+      "box": [
+        560,
+        480,
+        190,
+        110
+      ]
+    },
+    {
+      "name": "hair",
+      "box": [
+        500,
+        200,
+        250,
+        100
+      ]
+    }
+  ],
+  "bgWindow": [
+    80,
+    1900,
+    300,
+    160
+  ],
+  "reconstructWindow": [
+    560,
+    480,
+    190,
+    110
+  ],
+  "bands": {
+    "skinLow": 0.3,
+    "skinHigh": 0.75,
+    "textureMin": 0.85,
+    "toneMax": 4,
+    "bgMax": 7,
+    "reconMax": 9
+  }
+}

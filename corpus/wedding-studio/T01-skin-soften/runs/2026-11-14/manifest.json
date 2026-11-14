@@ -1,0 +1,63 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1600,
+    "height": 2275
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/photo-low.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "name": "photo 低频"
+    },
+    {
+      "id": "photo-high",
+      "kind": "image",
+      "imageFile": "images/photo-high.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "name": "photo 高频",
+      "blendMode": "linear-light",
+      "mask": {
+        "file": "images/photo-high.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "soften",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "gaussian-blur",
+        "radius": 12
+      },
+      "above": "photo",
+      "mask": {
+        "file": "images/soften.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "highsoft",
+      "kind": "image",
+      "imageFile": "images/photo-high.png",
+      "blendMode": "linear-light",
+      "opacity": 0.5,
+      "above": "photo-high",
+      "mask": {
+        "file": "images/highsoft.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}
