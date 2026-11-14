@@ -1,0 +1,85 @@
+{
+  "canvas": {
+    "W": 1290,
+    "H": 1290
+  },
+  "raw": {
+    "file": "raw-watch-dark.jpg",
+    "w": 1600,
+    "h": 1064
+  },
+  "matte": {
+    "threshold": 0.22,
+    "feather": 2
+  },
+  "field": {
+    "top": [
+      26,
+      30,
+      38
+    ],
+    "bottom": [
+      52,
+      44,
+      52
+    ],
+    "probes": [
+      [
+        40,
+        40
+      ],
+      [
+        1250,
+        40
+      ],
+      [
+        40,
+        1250
+      ]
+    ],
+    "tol": 12
+  },
+  "watchExtent": [
+    200,
+    100,
+    1050,
+    850
+  ],
+  "scale": 0.806,
+  "offY": 216,
+  "fpWindows": {
+    "dial": [
+      620,
+      560,
+      180,
+      160
+    ],
+    "bracelet": [
+      330,
+      430,
+      160,
+      120
+    ]
+  },
+  "extentProbes": [
+    [
+      740,
+      265,
+      "crown"
+    ],
+    [
+      430,
+      500,
+      "strap-body"
+    ],
+    [
+      955,
+      735,
+      "bracelet-side"
+    ]
+  ],
+  "woodFringe": {
+    "rbMin": 40,
+    "rMin": 70
+  }
+}
