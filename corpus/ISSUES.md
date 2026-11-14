@@ -142,3 +142,11 @@ closes it → `wontfix <reason>` by owner decision only.
   fix; the text AA bound is RECORDED as a parity exception in AGENTS.md's
   parity paragraph (+zh) — the narrowing experiment sits on the backlist · evidence:
   scratch/v3685/{residual-map,ablate}.png · open (rides #9 + a bound)
+- #10 [material] 2026-11-14 · photographer-raw-batch/T02+T03 ·
+  raw-lake-mountains.jpg 源图自带红动中国平铺水印（图库预览 + No:13722071
+  编号），显影/导出交付物忠实携带——owner 人审发现；注意区分：导出图右下
+  角的 © compo 水印是 T03 的任务产出（设计内），图库平铺水印才是源缺陷 ·
+  evidence: materials/raw/raw-lake-mountains.jpg,
+  T03-export/runs/2026-11-14/exports/lake/deliverable.jpg · wontfix
+  2026-11-14（owner 决定"不是必要的"，存量不换图；选材纪律已收紧：
+  新增素材一律跳过图库水印预览图与 AI 渲染图）
