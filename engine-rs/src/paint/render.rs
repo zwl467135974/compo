@@ -30,11 +30,15 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::blend32;
 use super::brush::{BrushSettings, MaskMode, Pattern, TipShape};
 use super::dynamics::{DabGenerator, grid_center};
 use super::rng::hash2;
+use super::surface::{GraySelection, Surface};
 use super::tile::{Mips, PatternImage};
 use super::{Dab, Point, Rect, StrokePoint};
+use crate::blend::Mode;
+use std::collections::HashSet as StdHashSet;
 
 // ---------------------------------------------------------------------------
 // The measured round-tip profile (slice 1 — kept from the first T5 commit)
@@ -843,6 +847,22 @@ pub struct StrokeRenderer {
     dual_area_left: u64,
     /// A dab was left out for want of budget.
     refused: bool,
+    /// The tile buffers [`StrokeRenderer::composite`] works in, kept from one
+    /// composite to the next: a small stroke's few tiles reuse theirs instead
+    /// of growing and trimming the heap every frame. A clone starts with
+    /// none.
+    regions: RegionPool,
+}
+
+/// The tile buffers of [`StrokeRenderer::composite`], pooled across calls
+/// (see the `regions` field).
+#[derive(Debug, Default)]
+struct RegionPool(Vec<Vec<f32>>);
+
+impl Clone for RegionPool {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// Most dab-rectangle pixels one stroke rasterizes: past it the stroke stops
@@ -895,6 +915,7 @@ impl StrokeRenderer {
             area_left: MAX_STROKE_DAB_AREA,
             dual_area_left: MAX_STROKE_DAB_AREA,
             refused: false,
+            regions: RegionPool::default(),
         }
     }
 
@@ -1063,6 +1084,7 @@ impl StrokeRenderer {
             area_left: self.area_left,
             dual_area_left: self.dual_area_left,
             refused: self.refused,
+            regions: RegionPool::default(),
         };
         t.raster_pending();
         // Tiles whose coverage the tail doesn't change still composite the
@@ -1388,6 +1410,428 @@ impl GeneralTip<'_> {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Compositing onto pixels (T6): the stroke buffer over straight RGBA8
+// ---------------------------------------------------------------------------
+
+/// Normal-mode "source over destination" at coverage `k`, straight RGBA f32
+/// (the spec's `over_native` at `a_idx = 3`; the formula works in
+/// premultiplied terms, the stored pixels are straight).
+#[inline]
+pub(crate) fn over_rgba(dst: &mut [f32], src: &[f32; 4], k: f32, lock_transparency: bool) {
+    let (da, sa) = (dst[3], src[3] * k);
+    // Zero-weight source-over must preserve even the native float channel
+    // bits.
+    if sa <= 0.0 {
+        return;
+    }
+    if lock_transparency {
+        // Alpha kept: source atop, the colour moves by the source alpha alone
+        // (#5783).
+        for c in 0..3 {
+            dst[c] += (src[c] - dst[c]) * sa;
+        }
+        return;
+    }
+    let oa = sa + da * (1.0 - sa);
+    if oa > 0.0 {
+        for c in 0..3 {
+            dst[c] = (src[c] * sa + dst[c] * da * (1.0 - sa)) / oa;
+        }
+    }
+    dst[3] = oa;
+}
+
+/// What [`StrokeRenderer::composite_union_live`] drew last: the coverage
+/// tiles of the passes' smoothing tails (redrawn without them next time) and
+/// the merged bounds.
+#[derive(Clone, Debug, Default)]
+pub struct UnionLive {
+    tail_keys: StdHashSet<(i32, i32)>,
+    bounds: Rect,
+}
+
+impl UnionLive {
+    /// The merged bounds of the finished passes, as last drawn.
+    pub fn bounds(&self) -> Rect {
+        self.bounds
+    }
+}
+
+impl StrokeRenderer {
+    /// Coverage tiles (stroke and Dual Brush) changed since the last call or
+    /// composite, into `keys`; forgets them.
+    fn drain_dirty_into(&mut self, keys: &mut HashSet<(i32, i32)>) {
+        keys.extend(self.cov.dirty.drain());
+        if let Some(d) = self.dual.as_mut() {
+            keys.extend(d.dirty.drain());
+        }
+    }
+
+    /// Every coverage tile (stroke and Dual Brush), into `keys`.
+    fn keys_into(&self, keys: &mut HashSet<(i32, i32)>) {
+        keys.extend(self.cov.tiles.keys().copied().map(tile_coords));
+        if let Some(d) = &self.dual {
+            keys.extend(d.tiles.keys().copied().map(tile_coords));
+        }
+    }
+
+    /// Composite the union of this stroke and a mirrored pass as one stroke.
+    /// This keeps overlapping dabs on a symmetry axis under one opacity
+    /// ceiling at every bit depth.
+    pub fn composite_union(&self, other: &Self, pre: &Surface, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool) -> Rect {
+        self.composite_union_many(std::iter::once(other), pre, target, selection, lock_transparency)
+    }
+
+    /// Combine all symmetry passes before applying brush opacity and
+    /// selection once.
+    pub fn composite_union_many<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a Self>,
+        pre: &Surface,
+        target: &mut Surface,
+        selection: Option<&GraySelection>,
+        lock_transparency: bool,
+    ) -> Rect {
+        let mut merged = self.clone();
+        for other in others {
+            merged.cov.union_max(&other.cov);
+            if let (Some(to), Some(from)) = (&mut merged.dual, &other.dual) {
+                to.union_max(from);
+            }
+        }
+        merged.composite(pre, target, selection, lock_transparency, true)
+    }
+
+    /// Live preview of a stroke painted as several passes (the stroke, then
+    /// its symmetry mirrors): leaves `target` as finishing every pass now and
+    /// compositing them with
+    /// [`composite_union_many`](Self::composite_union_many) over `pre` would,
+    /// but redraws only the coverage tiles that changed since the previous
+    /// call (new dabs, and the smoothing tail now and before). `full` redraws
+    /// every tile: on the first call, or when a pass joins. Returns the
+    /// damaged rectangle.
+    pub fn composite_union_live(
+        passes: &mut [&mut Self],
+        live: &mut UnionLive,
+        full: bool,
+        pre: &Surface,
+        target: &mut Surface,
+        selection: Option<&GraySelection>,
+        lock_transparency: bool,
+    ) -> Rect {
+        let mut keys = std::mem::take(&mut live.tail_keys);
+        for p in passes.iter_mut() {
+            p.drain_dirty_into(&mut keys);
+            if full {
+                p.keys_into(&mut keys);
+            }
+        }
+        let tails: Vec<_> = passes.iter().map(|p| p.tail_preview()).collect();
+        let mut tail_keys = HashSet::new();
+        for t in tails.iter().flatten() {
+            t.keys_into(&mut tail_keys);
+        }
+        keys.extend(&tail_keys);
+        let mut merged: Option<Self> = None;
+        for (p, t) in passes.iter().zip(&tails) {
+            let cov = p.cov.finished_subset(t.as_ref().map(|t| &t.cov), &keys);
+            let dual = p.dual.as_ref().map(|d| d.finished_subset(t.as_ref().and_then(|t| t.dual.as_ref()), &keys));
+            match merged.as_mut() {
+                None => {
+                    merged = Some(Self {
+                        ctx: p.ctx.clone(),
+                        generator: p.generator.clone(),
+                        cov,
+                        dual,
+                        nc: p.nc,
+                        per_dab_color: p.per_dab_color,
+                        dabs_done: p.dabs_done,
+                        scratch: Vec::new(),
+                        depth_scratch: Vec::new(),
+                        dab_buf: Vec::new(),
+                        dual_buf: Vec::new(),
+                        all_dabs: None,
+                        clip: p.clip,
+                        area_left: p.area_left,
+                        dual_area_left: p.dual_area_left,
+                        refused: p.refused,
+                        regions: RegionPool::default(),
+                    })
+                }
+                Some(m) => {
+                    m.cov.union_max(&cov);
+                    if let (Some(to), Some(from)) = (&mut m.dual, &dual) {
+                        to.union_max(from);
+                    }
+                }
+            }
+        }
+        let Some(mut merged) = merged else { return Rect::EMPTY };
+        let (before, after) = (live.bounds, merged.bounds());
+        // Back to the pre-stroke pixels where the previous call drew and
+        // nothing covers now.
+        let mut keys: Vec<_> = keys.into_iter().collect();
+        keys.sort_unstable();
+        let mut dmg = Rect::EMPTY;
+        let mut region = Vec::new();
+        for &(tx, ty) in &keys {
+            let tile = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE);
+            let old = tile.intersect(&before);
+            if !old.is_empty() {
+                pre.read_region_into(old, &mut region);
+                target.write_region(old, &region);
+                dmg = dmg.union(&old);
+            }
+            if merged.cov.tiles.contains_key(&tile_key((tx, ty))) {
+                dmg = dmg.union(&tile.intersect(&after));
+            }
+        }
+        merged.composite(pre, target, selection, lock_transparency, true);
+        live.tail_keys = tail_keys;
+        live.bounds = after;
+        dmg
+    }
+
+    /// One step of a live preview that shows the stroke as finishing it now
+    /// would (see [`tail_preview`](Self::tail_preview)): takes back the
+    /// previous step's tail `old`, composites the tiles that changed, then
+    /// the new tail. Returns the damage and the new tail's rectangle (the
+    /// next step's `old`).
+    ///
+    /// A tile the tail redraws is composited once, by the tail: it starts
+    /// from `pre` and covers at least what the stroke's own composite would
+    /// write there. And `old` is copied back from `pre` only where no tile
+    /// composite rewrites it anyway. Big brushes' tails span hundreds of
+    /// tiles, so doing both twice cost as much as the rest of the frame.
+    pub fn composite_live(&mut self, old: Rect, pre: &Surface, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool) -> (Rect, Rect) {
+        let mut tail = self.tail_preview();
+        let redrawn_by_tail: HashSet<u64> = tail.as_ref().map(|t| t.cov.tiles.keys().copied().collect()).unwrap_or_default();
+        if !old.is_empty() {
+            self.mark_dirty(old);
+            let bounds = self.bounds();
+            let tail_bounds = tail.as_ref().map_or(Rect::EMPTY, |t| t.bounds());
+            let mut region = Vec::new();
+            for ty in old.y0.div_euclid(COV_TILE)..=(old.y1 - 1).div_euclid(COV_TILE) {
+                for tx in old.x0.div_euclid(COV_TILE)..=(old.x1 - 1).div_euclid(COV_TILE) {
+                    let tile = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE);
+                    let part = tile.intersect(&old);
+                    let written = if redrawn_by_tail.contains(&tile_key((tx, ty))) {
+                        tile.intersect(&tail_bounds)
+                    } else if self.cov.tiles.contains_key(&tile_key((tx, ty))) {
+                        tile.intersect(&bounds)
+                    } else {
+                        Rect::EMPTY
+                    };
+                    if part.is_empty() || written.contains_rect(&part) {
+                        continue;
+                    }
+                    pre.read_region_into(part, &mut region);
+                    target.write_region(part, &region);
+                }
+            }
+        }
+        self.cov.dirty.retain(|k| !redrawn_by_tail.contains(&tile_key(*k)));
+        let mut dmg = old.union(&self.composite(pre, target, selection, lock_transparency, false));
+        let tail_rect = tail.as_mut().map_or(Rect::EMPTY, |t| t.composite(pre, target, selection, lock_transparency, false));
+        dmg = dmg.union(&tail_rect);
+        (dmg, tail_rect)
+    }
+
+    /// Composite the stroke buffer onto `target`, reading original pixels
+    /// from `pre` (the pre-stroke surface; pass a clone of the target taken
+    /// before the first `push`). With `all = false` only tiles touched since
+    /// the last composite are processed (interactive use). Returns the
+    /// damaged rectangle.
+    ///
+    /// RGBA8 port of the spec's composite: the target's channels are 4 with
+    /// alpha at 3, per-dab colour is RGB, the target is 8-bit so changed
+    /// pixels dither (unless the stroke is aliased), and the quantisation is
+    /// the house `ties_even_u8`.
+    pub fn composite(&mut self, pre: &Surface, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool, all: bool) -> Rect {
+        let keys: Vec<(i32, i32)> = if all {
+            self.cov.dirty.clear();
+            let mut k: Vec<_> = self.cov.tiles.keys().copied().map(tile_coords).collect();
+            k.sort_unstable();
+            k
+        } else {
+            self.cov.take_dirty()
+        };
+        if let Some(d) = self.dual.as_mut() {
+            d.dirty.clear();
+        }
+        let bounds = self.bounds();
+        let b = &self.ctx.brush;
+        let opacity = b.opacity.clamp(0.0, 1.0);
+        let src: [f32; 4] = b.color;
+        // 8-bit targets: the pixels the stroke changes are dithered as they
+        // are quantised, so soft, low-flow strokes don't band (see
+        // `dither8`). Aliased strokes (the Pencil, the Eraser's Pencil and
+        // Block modes) paint every pixel by the same amount, so they have no
+        // gradient to band and are not dithered: a Pencil line at partial
+        // opacity is one flat colour, as in Photoshop, not grain that a
+        // tolerance-0 Magic Wand or Paint Bucket trips on.
+        let dither = !b.aliased;
+        let mut dmg = Rect::EMPTY;
+        // Each tile composites into a buffer of its own; the writes to the
+        // target go one by one, in order. Batches keep the pending buffers
+        // few, and the pool keeps them from one composite to the next.
+        const BATCH: usize = 256;
+        let mut pool = std::mem::take(&mut self.regions.0);
+        for batch in keys.chunks(BATCH) {
+            let mut items: Vec<((i32, i32), Rect, Vec<f32>)> =
+                batch.iter().map(|&key| (key, Rect::EMPTY, pool.pop().unwrap_or_default())).collect();
+            for (key, done, region) in items.iter_mut() {
+                let (tx, ty) = *key;
+                let Some(tile) = self.cov.tiles.get(&tile_key((tx, ty))) else { continue };
+                let tr = Rect::new(tx * COV_TILE, ty * COV_TILE, (tx + 1) * COV_TILE, (ty + 1) * COV_TILE).intersect(&bounds);
+                if tr.is_empty() {
+                    continue;
+                }
+                pre.read_region_into(tr, region);
+                let sel = selection.map(|s| s.read_region(tr));
+                // The Dual Brush's coverage lies on the same tile grid: one
+                // lookup per tile, not one per pixel (`CoverageMap::get`
+                // reads 0 where it has no tile).
+                let dual = self.dual.as_ref().map(|d| d.tiles.get(&tile_key((tx, ty))));
+                // Per-dab colour rewrites the source per pixel, so each tile
+                // works on its own copy that starts from the brush colour.
+                let mut src = src;
+                let w = tr.width() as usize;
+                for y in tr.y0..tr.y1 {
+                    for x in tr.x0..tr.x1 {
+                        let ti = ((y - ty * COV_TILE) * COV_TILE + (x - tx * COV_TILE)) as usize;
+                        let c = tile.cov[ti];
+                        if c <= 0.0 {
+                            continue;
+                        }
+                        let i = (y - tr.y0) as usize * w + (x - tr.x0) as usize;
+                        let m = self.ctx.stroke_mask_wet(c, tile.depth.get(ti).copied(), dual.map(|t| t.map_or(0.0, |t| t.cov[ti])), x, y);
+                        let s = sel.as_ref().map_or(1.0, |v| v[i]);
+                        let mut k = (m * opacity * s).min(1.0);
+                        if k <= 0.0 {
+                            continue;
+                        }
+                        if b.mode.0 == Mode::Dissolve {
+                            k = if hash2(x, y, b.seed) < k { 1.0 } else { 0.0 };
+                            if k == 0.0 {
+                                continue;
+                            }
+                        }
+                        let px = &mut region[i * 4..(i + 1) * 4];
+                        if b.erase {
+                            if !lock_transparency {
+                                px[3] *= 1.0 - k;
+                            }
+                            if dither {
+                                dither8(px, x, y);
+                            }
+                            continue;
+                        }
+                        if lock_transparency && px[3] <= 0.0 {
+                            continue;
+                        }
+                        if self.per_dab_color && !tile.col.is_empty() {
+                            let p = &tile.col[ti * 3..(ti + 1) * 3];
+                            for ch in 0..3 {
+                                src[ch] = p[ch] / c;
+                            }
+                        }
+                        if b.behind {
+                            let da = px[3];
+                            if lock_transparency || da >= 1.0 {
+                                continue;
+                            }
+                            let underneath = src[3] * k * (1.0 - da);
+                            let alpha = da + underneath;
+                            if alpha > 0.0 {
+                                for channel in 0..3 {
+                                    px[channel] = (px[channel] * da + src[channel] * underneath) / alpha;
+                                }
+                                px[3] = alpha;
+                            }
+                        } else if matches!(b.mode.0, Mode::Normal | Mode::Dissolve) {
+                            over_rgba(px, &src, k, lock_transparency);
+                        } else {
+                            let d = [px[0], px[1], px[2], px[3]];
+                            let o = if lock_transparency {
+                                blend32::composite_atop(b.mode.0, d, src, k)
+                            } else {
+                                blend32::composite(b.mode.0, d, src, k)
+                            };
+                            px.copy_from_slice(&o);
+                        }
+                        if dither {
+                            dither8(px, x, y);
+                        }
+                    }
+                }
+                *done = tr;
+            }
+            for (_, tr, region) in items {
+                if !tr.is_empty() {
+                    target.write_region(tr, &region);
+                    dmg = dmg.union(&tr);
+                }
+                pool.push(region);
+            }
+        }
+        self.regions.0 = pool;
+        if all { bounds } else { dmg }
+    }
+}
+
+/// Render a whole stroke onto `target` (one-shot). Returns the damaged
+/// rectangle.
+pub fn render_stroke(
+    target: &mut Surface,
+    brush: &BrushSettings,
+    points: &[StrokePoint],
+    selection: Option<&GraySelection>,
+    lock_transparency: bool,
+    zoom: f32,
+) -> Rect {
+    render_stroke_clipped(target, brush, points, selection, lock_transparency, zoom, None)
+}
+
+/// Apply a whole stroke onto `target` (one-shot; the spec's lib-level
+/// entry). Returns the damaged rectangle.
+pub fn apply_stroke(
+    target: &mut Surface,
+    stroke: &super::Stroke,
+    selection: Option<&GraySelection>,
+    lock_transparency: bool,
+) -> Rect {
+    render_stroke(target, &stroke.brush, &stroke.points, selection, lock_transparency, 1.0)
+}
+
+/// [`render_stroke`] that only rasterizes dabs reaching `clip` (see
+/// [`StrokeRenderer::with_clip`]).
+pub fn render_stroke_clipped(
+    target: &mut Surface,
+    brush: &BrushSettings,
+    points: &[StrokePoint],
+    selection: Option<&GraySelection>,
+    lock_transparency: bool,
+    zoom: f32,
+    clip: Option<Rect>,
+) -> Rect {
+    if points.is_empty() {
+        return Rect::EMPTY;
+    }
+    let pre = target.clone();
+    let mut r = StrokeRenderer::new(brush, Some(3), zoom);
+    if let Some(c) = clip {
+        r = r.with_clip(c);
+    }
+    r.push(points);
+    r.finish();
+    r.composite(&pre, target, selection, lock_transparency, true)
+}
+
+#[cfg(test)]
+mod composite_tests;
 
 #[cfg(test)]
 mod coverage_tests;

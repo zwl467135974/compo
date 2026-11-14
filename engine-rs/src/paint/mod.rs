@@ -16,6 +16,7 @@
 //! symmetry/outline → caches → retouch+mixer → .abr. Progress is tracked
 //! in docs/paint-port-checklist.md.
 
+pub mod blend32;
 pub mod brush;
 pub mod curve;
 pub mod dynamics;
@@ -24,6 +25,7 @@ pub mod presets;
 pub mod procedural;
 pub mod render;
 pub mod rng;
+pub mod surface;
 pub mod tile;
 
 pub use brush::{
@@ -33,6 +35,8 @@ pub use brush::{
 pub use curve::ResponseCurve;
 pub use mixer::MixerSettings;
 pub use presets::{builtin as builtin_presets, find as find_preset, GROUPS as PRESET_GROUPS};
+pub use render::{apply_stroke, dabs, smooth, render_stroke, render_stroke_clipped, BrushContext, CoverageMap, StrokeRenderer, MAX_STROKE_DAB_AREA};
+pub use surface::{GraySelection, Surface};
 pub use tile::{GrayTile, StoredTile};
 
 use serde::{Deserialize, Serialize};
@@ -83,6 +87,10 @@ impl Rect {
 
     pub fn contains_rect(&self, o: &Rect) -> bool {
         o.is_empty() || (o.x0 >= self.x0 && o.y0 >= self.y0 && o.x1 <= self.x1 && o.y1 <= self.y1)
+    }
+
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
     }
 }
 
