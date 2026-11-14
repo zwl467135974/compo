@@ -561,6 +561,14 @@ impl BrushContext {
         }
     }
 
+    /// One dab's dense footprint (for the sequential retouch tools).
+    pub fn footprint(&self, d: &Dab, index: usize) -> super::retouch::Footprint {
+        let rect = self.dab_rect(d, false);
+        let mut cov = Vec::new();
+        self.rasterize(d, false, rect, &mut cov);
+        super::retouch::Footprint { dab: *d, index, rect, cov }
+    }
+
     /// Stroke-level masks applied to accumulated coverage `c` at a pixel.
     #[inline]
     pub fn stroke_mask(&self, c: f32, dual: Option<f32>, x: i32, y: i32) -> f32 {
@@ -1408,7 +1416,7 @@ impl GeneralTip<'_> {
 /// (the spec's `over_native` at `a_idx = 3`; the formula works in
 /// premultiplied terms, the stored pixels are straight).
 #[inline]
-pub(crate) fn over_rgba(dst: &mut [f32], src: &[f32; 4], k: f32, lock_transparency: bool) {
+pub(crate) fn over_rgba(dst: &mut [f32], src: &[f32], k: f32, lock_transparency: bool) {
     let (da, sa) = (dst[3], src[3] * k);
     // Zero-weight source-over must preserve even the native float channel
     // bits.

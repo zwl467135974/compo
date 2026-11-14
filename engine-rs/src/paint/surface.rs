@@ -115,6 +115,20 @@ impl GraySelection {
         }
     }
 
+    /// Read one row segment `[x0, x1)` at `y` into `out` (bounds-clamped,
+    /// out-of-range = 1.0 — paint everywhere a selection says nothing about).
+    pub fn read_row(&self, y: i32, x0: i32, x1: i32, out: &mut [f32]) {
+        for (i, x) in (x0..x1).enumerate() {
+            let inside = y >= 0 && y < self.h && x >= 0 && x < self.w;
+            out[i] = if inside { self.buf[(y as usize) * self.w as usize + x as usize] } else { 1.0 };
+        }
+    }
+
+    /// The selection value at a pixel (outside = 1.0).
+    pub fn sample(&self, x: i32, y: i32) -> f32 {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h { 1.0 } else { self.buf[(y as usize) * self.w as usize + x as usize] }
+    }
+
     /// Read `rect` as rows (one value per pixel).
     pub fn read_region(&self, rect: crate::paint::Rect) -> Vec<f32> {
         let mut out = vec![0.0f32; rect.width() as usize * rect.height() as usize];

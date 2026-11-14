@@ -27,6 +27,7 @@ pub mod presets;
 pub mod procedural;
 pub mod render;
 pub mod outline;
+pub mod retouch;
 pub mod rng;
 pub mod symmetry;
 pub mod surface;
@@ -64,11 +65,11 @@ impl Rect {
     }
 
     pub fn width(&self) -> u32 {
-        (self.x1 - self.x0).max(0) as u32
+        self.x1.saturating_sub(self.x0).max(0) as u32
     }
 
     pub fn height(&self) -> u32 {
-        (self.y1 - self.y0).max(0) as u32
+        self.y1.saturating_sub(self.y0).max(0) as u32
     }
 
     pub fn is_empty(&self) -> bool {
