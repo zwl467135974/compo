@@ -1,0 +1,116 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1290,
+    "height": 2796
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "card",
+      "kind": "image",
+      "imageFile": "images/card.png",
+      "transform": {
+        "x": 145,
+        "y": 620
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 20,
+          "blur": 60,
+          "color": [
+            0,
+            0,
+            20
+          ],
+          "opacity": 0.5
+        }
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "imageFile": "images/badge.png",
+      "transform": {
+        "x": 545,
+        "y": 100
+      }
+    },
+    {
+      "id": "badgelabel",
+      "kind": "image",
+      "text": {
+        "content": "NEW·V3",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 40,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 220
+      },
+      "transform": {
+        "x": 535,
+        "y": 116
+      },
+      "imageFile": "images/badgelabel.png"
+    },
+    {
+      "id": "caption",
+      "kind": "image",
+      "text": {
+        "content": "山径 v3.0 全新上线",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1290
+      },
+      "transform": {
+        "x": 0,
+        "y": 200
+      },
+      "imageFile": "images/caption.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "新增等高线与夜间模式",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 58,
+        "color": [
+          220,
+          232,
+          240
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1290
+      },
+      "transform": {
+        "x": 0,
+        "y": 470
+      },
+      "imageFile": "images/subtitle.png"
+    }
+  ]
+}
