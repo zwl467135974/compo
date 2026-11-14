@@ -28,6 +28,7 @@ pub mod procedural;
 pub mod render;
 pub mod outline;
 pub mod retouch;
+pub mod op_core;
 pub mod rng;
 pub mod symmetry;
 pub mod surface;
@@ -39,6 +40,7 @@ pub use brush::{
 };
 pub use curve::ResponseCurve;
 pub use mixer::MixerSettings;
+pub use op_core::{parse_points, resolve_seed, stroke_core as stroke_core_v2, stroke_record};
 pub use presets::{builtin as builtin_presets, find as find_preset, GROUPS as PRESET_GROUPS};
 pub use render::{apply_stroke, dabs, smooth, render_stroke, render_stroke_clipped, BrushContext, CoverageMap, StrokeRenderer, MAX_STROKE_DAB_AREA};
 pub use surface::{GraySelection, Surface};

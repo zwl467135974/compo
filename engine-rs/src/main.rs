@@ -308,6 +308,7 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
 }
 
 mod paint;
+pub mod paint_shared;
 pub mod paint_v2;
 mod aaa;
 mod adjustments;
@@ -1745,15 +1746,7 @@ pub(crate) fn affine_surface(src: &Rgba, t: &Transform, cw: u32, ch: u32) -> Opt
 }
 
 /// The raster pipeline's u8 store: v·255 in f32, then cvtps2dq —
-/// nearest integer, ties to even.
-#[inline]
-pub(crate) fn store255_rne(v: f32) -> u8 {
-    let x = v * 255.0;
-    let fl = x.floor();
-    let d = x - fl;
-    let r = if d > 0.5 { fl + 1.0 } else if d < 0.5 { fl } else if fl % 2.0 == 0.0 { fl } else { fl + 1.0 };
-    r.clamp(0.0, 255.0) as u8
-}
+pub use paint_shared::store255_rne;
 
 #[allow(dead_code)]
 fn resample_high_legacy(img: &Rgba, dw: u32, dh: u32) -> Rgba {
@@ -1815,19 +1808,11 @@ fn round255(v: f32) -> u8 {
 }
 
 /// JS Uint8ClampedArray assignment: clamp 0..255, round ties to EVEN.
-pub fn ties_even_u8(v: f32) -> u8 {
-    if v <= 0.0 { return 0; }
-    if v >= 255.0 { return 255; }
-    v.round_ties_even() as u8
-}
+pub use paint_shared::ties_even_u8;
 
 /// JS arithmetic is f64; the strength mix must be too — f32 perturbs exact
 /// .5 ties (44-channel class of drift on the vignette).
-pub fn ties_even_u8_f64(v: f64) -> u8 {
-    if v <= 0.0 { return 0; }
-    if v >= 255.0 { return 255; }
-    v.round_ties_even() as u8
-}
+pub use paint_shared::ties_even_u8_f64;
 
 /// V8's Math.hypot (builtins/math.tq MathHypot), two-argument form:
 /// normalize by the larger magnitude, Kahan-sum the squares, scale back.

@@ -11,6 +11,12 @@ license = "MIT"
 [dependencies]
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+
+# T11 (docs/paint-port-checklist.md): the wasm shell (paint cdylib) builds
+# WITHOUT the native stack — every non-paint dep is host-gated, so
+#  compiles the paint
+# engine alone (CPU-complete floor; wasm is an accelerator tier, per policy).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 png = "0.17"
 flate2 = "1"
 # Ctrl+C → the kernels' cancel_checkpoint (exit 130, never mid-write)
@@ -26,6 +32,11 @@ windows-core = "0.61"
 # (onnxruntime-node 1.30) via load-dynamic — bit-identical kernels, no
 # second runtime shipped.
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
+
+[lib]
+name = "compo_paint_wasm"
+crate-type = ["cdylib", "rlib"]
+path = "src/wasm_lib.rs"
 
 [[bin]]
 name = "compo-rs"
