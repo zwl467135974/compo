@@ -4853,7 +4853,21 @@ function wireV2BrushOptions(): void {
   const settingsBtn = document.getElementById('opt-v2-settings');
   settingsBtn?.addEventListener('click', () => {
     void import('./v2-brush-dialog.js').then(({ openV2BrushDialog }) => {
-      openV2BrushDialog(currentV2Extras(), (ex) => { paintState.v2Extras = ex as Record<string, unknown>; });
+      openV2BrushDialog(currentV2Extras(), {
+        onClosed: (ex) => { paintState.v2Extras = ex as Record<string, unknown>; },
+        onPreset: (brush) => {
+          // 预设即规格基础：整体替换 extras，并把尺寸同步进选项栏（PS 换笔刷即换尺寸）
+          paintState.v2Extras = brush;
+          const size = (brush as { size?: number }).size;
+          if (typeof size === 'number' && size > 0) {
+            paintState.size = Math.round(size);
+            const slider = document.getElementById('opt-size') as HTMLInputElement | null;
+            const out = document.getElementById('opt-size-v');
+            if (slider) slider.value = String(paintState.size);
+            if (out) out.textContent = String(paintState.size);
+          }
+        },
+      });
     });
   });
 }

@@ -208,3 +208,49 @@ pub extern "C" fn wasm_renderer_composite(handle: i64, buf: i32) -> i64 {
 pub extern "C" fn wasm_renderer_free(handle: i64) {
     renderers().remove(&handle);
 }
+
+// ---------------------------------------------------------------------------
+// Preset surface (T12 slice 2): the 38 built-in brushes, listable by
+// name/group and fetchable as full brush JSON (sampled tips ride the tile
+// base64) for the editor's preset picker.
+// ---------------------------------------------------------------------------
+
+/// One-shot JSON string handed to the host: the pointer is packed
+/// `(ptr << 32) | len` and the storage is intentionally leaked (small,
+/// one-shot reads - the host cannot free through this ABI).
+fn leak_json(v: &serde_json::Value) -> i64 {
+    let s = serde_json::to_string(v).unwrap_or_else(|_| String::from("[]"));
+    let mut bytes = s.into_bytes();
+    bytes.push(0);
+    let len = bytes.len();
+    let layout = Layout::from_size_align(len, 1).unwrap_or_else(|_| Layout::from_size_align(1, 1).unwrap());
+    let ptr = unsafe { alloc(layout) };
+    unsafe {
+        (ptr as *mut u8).copy_from_nonoverlapping(bytes.as_ptr(), len);
+    }
+    // the packed length excludes the trailing NUL byte
+    ((ptr as i64) << 32) | ((len - 1) as i64)
+}
+
+/// Preset names + groups: `[ {name, group}, ... ]` packed (ptr << 32 | len).
+#[no_mangle]
+pub extern "C" fn wasm_presets() -> i64 {
+    let list: Vec<serde_json::Value> = paint::presets::builtin()
+        .iter()
+        .map(|p| serde_json::json!({ "name": p.name, "group": p.group }))
+        .collect();
+    leak_json(&serde_json::Value::Array(list))
+}
+
+/// One preset's full brush JSON (sampled tips base64'd) by name
+/// (case-insensitive), packed (ptr << 32 | len); 0 when not found.
+#[no_mangle]
+pub extern "C" fn wasm_preset_brush(name_ptr: i32, name_len: i32) -> i64 {
+    let Ok(name) = std::panic::catch_unwind(|| unsafe { read_json(name_ptr, name_len) }) else { return 0 };
+    let builtins = paint::presets::builtin();
+    let found = builtins.iter().find(|p| p.name.eq_ignore_ascii_case(&name));
+    match found {
+        Some(p) => leak_json(&serde_json::to_value(p).unwrap_or(serde_json::Value::Null)),
+        None => 0,
+    }
+}

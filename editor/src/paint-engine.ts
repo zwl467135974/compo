@@ -49,6 +49,10 @@ export interface PaintEngine {
    *  as they come, composite the changed tiles into the buffer. Synchronous —
    *  the instance is already loaded. */
   liveStroke(pixels: Uint8Array, width: number, height: number, brush: unknown, colorChannels?: number): LiveStroke;
+  /** The built-in preset list (names + groups). */
+  presets(): Array<{ name: string; group: string }>;
+  /** One preset's full brush JSON by name (case-insensitive); null when not found. */
+  presetBrush(name: string): Record<string, unknown> | null;
 }
 
 export interface LiveStroke {
@@ -77,6 +81,8 @@ interface WasmExports {
   wasm_renderer_free(handle: bigint): void;
   wasm_debug_parse(op: number, opLen: number): bigint;
   wasm_debug_echo(op: number, opLen: number): number;
+  wasm_presets(): bigint;
+  wasm_preset_brush(name: number, nameLen: number): bigint;
 }
 
 export const PAINT_WASM_DEV_URL = '/assets/compo-paint.wasm';
@@ -175,6 +181,23 @@ function wrap(e: WasmExports): PaintEngine {
         },
       };
       return stroke;
+    },
+    presets(): Array<{ name: string; group: string }> {
+      const packed = e.wasm_presets();
+      const ptr = Number(packed >> 32n);
+      const len = Number(packed & 0xffffffffn);
+      return JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, len)));
+    },
+    presetBrush(name: string): Record<string, unknown> | null {
+      const nb = new TextEncoder().encode(name);
+      const np = e.wasm_alloc(nb.length);
+      new Uint8Array(e.memory.buffer, np, nb.length).set(nb);
+      const packed = e.wasm_preset_brush(np, nb.length);
+      e.wasm_free(np, nb.length);
+      if (packed === 0n) return null;
+      const p2 = Number(packed >> 32n);
+      const l2 = Number(packed & 0xffffffffn);
+      return JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, p2, l2)));
     },
     session(pixels, width, height) {
       const len = width * height * 4;
