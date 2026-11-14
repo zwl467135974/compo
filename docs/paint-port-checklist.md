@@ -25,6 +25,10 @@ decisions).
    probes the study names. `cargo test` green (new + old) is the per-
    ticket gate. TypeScript must stay green too when the ticket touches
    shared surfaces (`npm run typecheck`, `npm test`).
+   **Run the tests as their own step and confirm 0 failed BEFORE
+   staging the commit** — never chain tests and commit in one shell
+   pipeline (the pipe swallows the exit code; T5's first commit landed
+   with a red probe that needed a fixup, 2026-11-14).
 4. **Commit per ticket** with the repo's detailed-message style:
    ticket id, what landed, test counts, and any spec deviation WITH its
    reason. No push — local commits only.
