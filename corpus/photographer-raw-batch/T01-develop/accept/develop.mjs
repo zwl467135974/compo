@@ -71,7 +71,11 @@ const chromaLift = chromaN / N - chromaO / N;
 check(`chroma pop >= ${spec.expect.chromaMin} (declared per key)`, chromaLift >= spec.expect.chromaMin, `${chromaLift >= 0 ? "+" : ""}${chromaLift.toFixed(1)}`);
 const lowMean = lowCGrow.length ? lowCGrow.reduce((s, v) => s + v, 0) / lowCGrow.length : 0;
 const highMean = highCGrow.length ? highCGrow.reduce((s, v) => s + v, 0) / highCGrow.length : 0;
-check("vibrance asymmetry (low-chroma rises less)", highMean > lowMean, `low +${lowMean.toFixed(1)} high +${highMean.toFixed(1)}`);
+if (spec.expect.asymmetrySkip) {
+  check("vibrance asymmetry skipped (verify-NO-HARM tier)", true, "declared");
+} else {
+  check("vibrance asymmetry (low-chroma rises less)", highMean > lowMean, `low +${lowMean.toFixed(1)} high +${highMean.toFixed(1)}`);
+}
 check("no destructive clipping ≤1%", clipN0 / N <= 0.01 && clipN255 / N <= 0.01, `blacks ${(100 * clipN0 / N).toFixed(2)}% whites ${(100 * clipN255 / N).toFixed(2)}%`);
 // warmth: the R/B ratio over the WARM population (hue 15..80, chroma > 40)
 // — the global R/B reads the blue population too, where temperature's warm

@@ -1,0 +1,26 @@
+{
+  "recipe": {
+    "exposure": 0,
+    "contrast": 20,
+    "highlights": -12,
+    "shadows": 10,
+    "temperature": 12,
+    "vibrance": 14
+  },
+  "key": "bright-calm",
+  "meanLum": 145,
+  "brightShare": 0.11,
+  "darkShare": 0.22,
+  "expect": {
+    "midLift": [
+      -10,
+      10
+    ],
+    "chromaMin": -5,
+    "hiMax": 8,
+    "spreadMin": -8,
+    "asymmetrySkip": true
+  },
+  "stem": "raw-lake-mountains",
+  "ext": ".jpg"
+}

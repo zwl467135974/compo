@@ -1,0 +1,25 @@
+{
+  "recipe": {
+    "exposure": 1.05,
+    "contrast": 30,
+    "highlights": -30,
+    "shadows": 40,
+    "temperature": 12,
+    "vibrance": 22
+  },
+  "key": "low",
+  "meanLum": 66,
+  "brightShare": 0.1,
+  "darkShare": 0.7,
+  "expect": {
+    "midLift": [
+      20,
+      70
+    ],
+    "chromaMin": 3,
+    "hiMax": 18,
+    "spreadMin": -6
+  },
+  "stem": "raw-portrait-window",
+  "ext": ".jpg"
+}
