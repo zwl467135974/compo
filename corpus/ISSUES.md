@@ -150,3 +150,20 @@ closes it → `wontfix <reason>` by owner decision only.
   T03-export/runs/2026-11-14/exports/lake/deliverable.jpg · wontfix
   2026-11-14（owner 决定"不是必要的"，存量不换图；选材纪律已收紧：
   新增素材一律跳过图库水印预览图与 AI 渲染图）
+- #11 [engine-finding] 2026-11-14 · creator-covers/T01 · addLayer cannot
+  synthesize a shape/procedural layer: `fill` (the procedural pixel
+  source) is a setMask-only source, addLayer demands imageFile —
+  format.md documents layer-carried `shape` specs as editor-written
+  rasters, so the AGENT surface has no op path to create a shape layer
+  (workaround: generator-drawn PNG asset for the banner). Track B row
+  candidate: an addLayer fill/shape raster source. · evidence:
+  creator-covers/T01-cover-personal/tools/gen-cover.mjs (the banner
+  workaround), src/ops.ts:667 · open
+- #12 [engine-finding] 2026-11-14 · creator-covers/T01 · the CLI text
+  rasterizer ignores `runs` (styled segments) — the whole block renders
+  in the spec-level color (format.md's documented "readers without run
+  support degrade"); mixed-style title lines are the cover craft's core
+  device, so they compose as SEPARATE per-segment text layers here.
+  Track B row candidate: honor runs in rasterizeTextPng. · evidence:
+  src/text-raster.ts:34 (no runs handling), T01's l2a/vs/l2c three-layer
+  workaround · open

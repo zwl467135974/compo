@@ -1,0 +1,182 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/field.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-portrait-woman.jpg",
+      "transform": {
+        "x": 1050,
+        "y": 90,
+        "width": 678,
+        "height": 1017
+      },
+      "mask": {
+        "file": "images/photo.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "banner",
+      "kind": "image",
+      "imageFile": "images/banner.png",
+      "transform": {
+        "x": 78,
+        "y": 524
+      }
+    },
+    {
+      "id": "l2a",
+      "kind": "image",
+      "text": {
+        "content": "理想职业",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 780,
+        "bold": true
+      },
+      "transform": {
+        "x": 120,
+        "y": 560
+      },
+      "effects": {
+        "stroke": {
+          "size": 10,
+          "color": [
+            25,
+            25,
+            35
+          ],
+          "opacity": 1,
+          "inside": false,
+          "position": "outside"
+        }
+      },
+      "imageFile": "images/l2a.png"
+    },
+    {
+      "id": "vs",
+      "kind": "image",
+      "text": {
+        "content": "vs",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 72,
+        "color": [
+          255,
+          200,
+          80
+        ],
+        "align": "left",
+        "boxW": 259,
+        "bold": true
+      },
+      "transform": {
+        "x": 660,
+        "y": 612
+      },
+      "imageFile": "images/vs.png"
+    },
+    {
+      "id": "l2c",
+      "kind": "image",
+      "text": {
+        "content": "现实",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 468,
+        "bold": true
+      },
+      "transform": {
+        "x": 760,
+        "y": 560
+      },
+      "effects": {
+        "stroke": {
+          "size": 10,
+          "color": [
+            25,
+            25,
+            35
+          ],
+          "opacity": 1,
+          "inside": false,
+          "position": "outside"
+        },
+        "shadow": {
+          "angle": 90,
+          "distance": 6,
+          "blur": 12,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/l2c.png"
+    },
+    {
+      "id": "l1",
+      "kind": "image",
+      "text": {
+        "content": "你小时候的梦想",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 64,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "boxW": 614,
+        "bold": true
+      },
+      "transform": {
+        "x": 130,
+        "y": 320
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 8,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/l1.png"
+    }
+  ]
+}

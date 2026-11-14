@@ -1,0 +1,20 @@
+# PROGRESS — creator-covers direction 进度与队列
+
+Working rules: the [quality bar](../README.md) + one task at a time, to
+completion. Direction doc: [README.md](README.md). Direction opened
+2026-11-14 (owner-set queue position ①, priority 100).
+
+## Task queue 任务队列 (serial 串行)
+
+| # | task 任务 | status 状态 | runs 执行 |
+|---|---|---|---|
+| T01 | 人像大字封面 | **CLOSED 2026-11-14 — 15/15 PASS + human gate PASS** (engine text layers with effects stroke/shadow, `setMask subject` u2net matte, banner ladder 37%→50.0%→PASS with margin; ISSUES #11/#12 engine findings recorded) | T01-cover-personal/runs/RECORDS.md |
+| T02 | 全幅剧照封面 | queued | — |
+| T03 | 知识区封面 | queued | — |
+| T04 | 多比例变体 | queued | — |
+| T05 | A/B 标题变体批 | queued | — |
+| T06 | 小红书竖版 | queued | — |
+
+## Fix queue 待修队列
+
+(none yet)
