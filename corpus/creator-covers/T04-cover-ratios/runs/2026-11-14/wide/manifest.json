@@ -1,0 +1,95 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 900,
+    "height": 383
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-mountain-lake.jpg",
+      "transform": {
+        "x": 0,
+        "y": -62,
+        "width": 900,
+        "height": 606
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "imageFile": "images/badge.png",
+      "transform": {
+        "x": 60,
+        "y": 96
+      }
+    },
+    {
+      "id": "badgelabel",
+      "kind": "image",
+      "text": {
+        "content": "地理志 · VOL.3",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 26,
+        "color": [
+          30,
+          30,
+          34
+        ],
+        "align": "left",
+        "bold": true
+      },
+      "transform": {
+        "x": 72,
+        "y": 105
+      },
+      "imageFile": "images/badgelabel.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "当湖水遇上火山",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 54,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 480
+      },
+      "transform": {
+        "x": 60,
+        "y": 230
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/title.png"
+    }
+  ]
+}

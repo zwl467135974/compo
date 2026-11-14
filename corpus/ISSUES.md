@@ -177,3 +177,12 @@ closes it → `wontfix <reason>` by owner decision only.
   unknown keys inside adjustment records. · evidence:
   T02-cover-still/runs/RECORDS.md run 1,
   T02-cover-still/runs/2026-11-14/verdict.json · open
+- #14 [engine-finding] 2026-11-14 · creator-covers/T04 · the CLI text
+  rasterizer ignores `direction: "vertical"` (直排, documented in
+  format.md) — the block renders HORIZONTAL and clips at the canvas
+  (title ink 3.4% in the column window + safe-zone overflow exposed it).
+  Same class as #12 (`runs`). Workaround: a per-glyph layer stack (which
+  IS the 直排 look). Track B row B7. · evidence:
+  T04-cover-ratios/runs/RECORDS.md run 1,
+  T04-cover-ratios/tools/gen-ratios.mjs (the glyph-stack workaround),
+  src/text-raster.ts (no direction handling) · open

@@ -1,0 +1,78 @@
+{
+  "stem": "vertical",
+  "W": 1080,
+  "H": 1440,
+  "raw": {
+    "file": "raw-mountain-lake.jpg",
+    "w": 1920,
+    "h": 1293
+  },
+  "fit": {
+    "s": 1.1136890951276102,
+    "x0": 685,
+    "y0": 0
+  },
+  "scrim": {
+    "kind": "bottom",
+    "extent": 740,
+    "alphaMax": 0.75,
+    "checkWindow": [
+      200,
+      980,
+      300,
+      120
+    ],
+    "minDelta": 12
+  },
+  "badge": {
+    "box": [
+      80,
+      180,
+      300,
+      78
+    ],
+    "color": [
+      240,
+      180,
+      60
+    ],
+    "label": {
+      "text": "地理志 · VOL.3",
+      "size": 40,
+      "color": [
+        30,
+        30,
+        34
+      ]
+    },
+    "window": [
+      75,
+      175,
+      310,
+      88
+    ],
+    "shareMin": 0.45,
+    "inkMin": 0.06
+  },
+  "title": {
+    "text": "当湖水遇上火山",
+    "size": 100,
+    "glyphs": {
+      "x": 850,
+      "y0": 300,
+      "pitch": 108
+    },
+    "window": [
+      840,
+      280,
+      140,
+      900
+    ],
+    "inkMin": 0.12
+  },
+  "safeZone": 80,
+  "ratioBand": [
+    0.9,
+    1.1
+  ]
+}

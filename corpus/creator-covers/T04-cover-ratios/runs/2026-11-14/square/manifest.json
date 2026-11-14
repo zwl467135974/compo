@@ -1,0 +1,65 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 200,
+    "height": 200
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-mountain-lake.jpg",
+      "transform": {
+        "x": -62,
+        "y": 0,
+        "width": 297,
+        "height": 200
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "地理志",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 52,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 164
+      },
+      "transform": {
+        "x": 18,
+        "y": 112
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/title.png"
+    }
+  ]
+}

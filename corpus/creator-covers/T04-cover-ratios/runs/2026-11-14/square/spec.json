@@ -1,0 +1,49 @@
+{
+  "stem": "square",
+  "W": 200,
+  "H": 200,
+  "raw": {
+    "file": "raw-mountain-lake.jpg",
+    "w": 1920,
+    "h": 1293
+  },
+  "fit": {
+    "s": 0.15467904098994587,
+    "x0": 62,
+    "y0": 0
+  },
+  "scrim": {
+    "kind": "bottom",
+    "extent": 90,
+    "alphaMax": 0.7,
+    "checkWindow": [
+      183,
+      145,
+      15,
+      45
+    ],
+    "minDelta": 8
+  },
+  "badge": null,
+  "title": {
+    "text": "地理志",
+    "size": 52,
+    "boxW": 164,
+    "pos": [
+      18,
+      112
+    ],
+    "window": [
+      10,
+      105,
+      180,
+      84
+    ],
+    "inkMin": 0.12
+  },
+  "safeZone": 16,
+  "ratioBand": [
+    0.9,
+    1.1
+  ]
+}

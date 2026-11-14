@@ -1,0 +1,305 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-mountain-lake.jpg",
+      "transform": {
+        "x": -685,
+        "y": 0,
+        "width": 2138,
+        "height": 1440
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "imageFile": "images/badge.png",
+      "transform": {
+        "x": 80,
+        "y": 180
+      }
+    },
+    {
+      "id": "badgelabel",
+      "kind": "image",
+      "text": {
+        "content": "地理志 · VOL.3",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 40,
+        "color": [
+          30,
+          30,
+          34
+        ],
+        "align": "left",
+        "bold": true
+      },
+      "transform": {
+        "x": 92,
+        "y": 194
+      },
+      "imageFile": "images/badgelabel.png"
+    },
+    {
+      "id": "t0",
+      "kind": "image",
+      "text": {
+        "content": "当",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 300
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t0.png"
+    },
+    {
+      "id": "t1",
+      "kind": "image",
+      "text": {
+        "content": "湖",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 408
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t1.png"
+    },
+    {
+      "id": "t2",
+      "kind": "image",
+      "text": {
+        "content": "水",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 516
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t2.png"
+    },
+    {
+      "id": "t3",
+      "kind": "image",
+      "text": {
+        "content": "遇",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 624
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t3.png"
+    },
+    {
+      "id": "t4",
+      "kind": "image",
+      "text": {
+        "content": "上",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 732
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t4.png"
+    },
+    {
+      "id": "t5",
+      "kind": "image",
+      "text": {
+        "content": "火",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 840
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t5.png"
+    },
+    {
+      "id": "t6",
+      "kind": "image",
+      "text": {
+        "content": "山",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 100,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 120
+      },
+      "transform": {
+        "x": 850,
+        "y": 948
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.6
+        }
+      },
+      "imageFile": "images/t6.png"
+    }
+  ]
+}
