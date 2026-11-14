@@ -179,6 +179,9 @@ function mlAssets(): Plugin {
   const bundled: Array<[string, string]> = [
     ['/models/u2netp.onnx', 'models/u2netp.onnx'],
     ['/assets/camera-raw-tables.gz', 'assets/camera-raw-tables.gz'],
+    // T11: the paint engine's wasm shell (built by cargo into the target
+    // dir; the npm script paint:wasm re-runs the cargo build that makes it)
+    ['/assets/compo-paint.wasm', 'engine-rs/target/wasm32-unknown-unknown/release/compo_paint_wasm.wasm'],
   ];
   const devOnly: Array<[string, string]> = [
     ['/models/u2net.onnx', 'models/u2net.onnx'],

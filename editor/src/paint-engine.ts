@@ -1,0 +1,137 @@
+/**
+ * The paint engine's wasm shell loader (T11 slice 2): instantiates
+ * `compo_paint_wasm.wasm` and exposes the strokePath v2 core to the editor —
+ * the same deterministic engine the native CLI runs, so editor strokes and
+ * agent replays agree bit-for-bit (paint-direction items 36–38).
+ *
+ * The ABI is the no-bindgen surface wasm_lib.rs exports: wasm_alloc /
+ * wasm_free / wasm_stroke_safe (panic → -1; damage packed into an i64) /
+ * wasm_abi_version. Memory views MUST be re-created after every call — the
+ * Rust allocator may grow the wasm memory mid-stroke (detach invalidates old
+ * TypedArrays).
+ *
+ * The engine runs on the main thread for now (the composite is tile-local,
+ * the same way the legacy TS brush paints); worker offload lands with the
+ * perf ticket (T19) if the latency budget demands it.
+ */
+
+export interface PaintDamage {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** One paint session over a fixed RGBA8 buffer (the layer's raster). */
+export interface PaintSession {
+  /** The buffer's document-pixel size. */
+  readonly width: number;
+  readonly height: number;
+  /** The RGBA8 bytes (straight, not premultiplied) — a FRESH view over the
+   *  wasm memory on every access (the Rust allocator may grow the memory
+   *  mid-stroke, detaching older views). Read after painting; commit back to
+   *  the layer on stroke end. */
+  readonly bytes: Uint8Array;
+  /** Paint one stroke (the strokePath v2 op shape: { brush, points, seed? }).
+   *  Returns the damaged rect. Re-creates the memory view internally, so the
+   *  `bytes` reference stays valid. */
+  stroke(op: { brush: unknown; points: unknown[]; seed?: number }): PaintDamage;
+  /** Release the engine-side buffer. The session is dead after this. */
+  free(): void;
+}
+
+export interface PaintEngine {
+  readonly abiVersion: number;
+  /** Begin a session over a fresh buffer initialized from `pixels`. */
+  session(pixels: Uint8Array, width: number, height: number): PaintSession;
+}
+
+interface WasmExports {
+  memory: { buffer: ArrayBuffer | SharedArrayBuffer };
+  wasm_abi_version(): number;
+  wasm_alloc(len: number): number;
+  wasm_free(ptr: number, len: number): void;
+  wasm_stroke_safe(buf: number, w: number, h: number, op: number, opLen: number): bigint;
+}
+
+export const PAINT_WASM_DEV_URL = '/assets/compo-paint.wasm';
+
+/** Instantiate from wasm bytes. */
+export async function loadPaintEngineFromBytes(bytes: ArrayBuffer | Uint8Array): Promise<PaintEngine> {
+  // Node Buffers are pooled views over a larger ArrayBuffer — slice to the
+  // exact wasm bytes before instantiation.
+  const exact = bytes instanceof Uint8Array
+    ? (bytes.buffer as ArrayBuffer).slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    : bytes;
+  return wrap(await modInstantiate(exact));
+}
+
+/** Instantiate from a URL (the dev server route or the Tauri asset). */
+export async function loadPaintEngine(url = PAINT_WASM_DEV_URL): Promise<PaintEngine> {
+  const bytes = await fetch(url).then((r) => {
+    if (!r.ok) throw new Error(`paint wasm: ${url} → ${r.status}`);
+    return r.arrayBuffer();
+  });
+  return loadPaintEngineFromBytes(bytes);
+}
+
+async function modInstantiate(bytes: ArrayBuffer): Promise<WasmExports> {
+  const mod = await WebAssembly.instantiate(bytes, {});
+  const e = mod.instance.exports as unknown as WasmExports;
+  if (typeof e.wasm_abi_version !== 'function' || typeof e.wasm_stroke_safe !== 'function') {
+    throw new Error('paint wasm: missing ABI exports');
+  }
+  return e;
+}
+
+function wrap(e: WasmExports): PaintEngine {
+
+  const alloc = (len: number): { ptr: number; view: Uint8Array } => {
+    const ptr = e.wasm_alloc(len);
+    if (!ptr) throw new Error('paint wasm: alloc failed');
+    return { ptr, view: new Uint8Array(e.memory.buffer, ptr, len) };
+  };
+  return {
+    abiVersion: e.wasm_abi_version(),
+    session(pixels, width, height) {
+      const len = width * height * 4;
+      const { ptr } = alloc(len);
+      {
+        // seed the buffer with the layer's pre-stroke pixels (a fresh view:
+        // the alloc itself may have grown the memory)
+        new Uint8Array(e.memory.buffer, ptr, len).set(
+          pixels.subarray(0, Math.min(pixels.length, len)));
+      }
+      let dead = false;
+      const session: PaintSession = {
+        width,
+        height,
+        get bytes(): Uint8Array {
+          if (dead) throw new Error('paint session: freed');
+          return new Uint8Array(e.memory.buffer, ptr, len);
+        },
+        stroke(op) {
+          if (dead) throw new Error('paint session: freed');
+          const opBytes = new TextEncoder().encode(JSON.stringify(op));
+          const { ptr: opPtr, view: opView } = alloc(opBytes.length);
+          opView.set(opBytes);
+          // i64 ABI: read as BigInt, convert once
+          const packed = Number(e.wasm_stroke_safe(ptr, width, height, opPtr, opBytes.length));
+          e.wasm_free(opPtr, opBytes.length);
+          if (packed < 0) throw new Error('paint wasm: the stroke failed (bad op or a panic)');
+          const x0 = Number((BigInt(packed) >> 48n) & 0xffffn);
+          const y0 = Number((BigInt(packed) >> 32n) & 0xffffn);
+          const x1 = Number((BigInt(packed) >> 16n) & 0xffffn);
+          const y1 = Number(BigInt(packed) & 0xffffn);
+          return { x0, y0, x1, y1 };
+        },
+        free() {
+          if (dead) return;
+          dead = true;
+          e.wasm_free(ptr, len);
+        },
+      };
+      return session;
+    },
+  };
+}
