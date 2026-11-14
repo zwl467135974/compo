@@ -1,0 +1,35 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1600,
+    "height": 2275
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-groom.jpg",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "grade",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "camera-raw",
+        "exposure": 1.7,
+        "contrast": -25,
+        "highlights": -20,
+        "shadows": 20,
+        "whites": -5,
+        "blacks": 30,
+        "temperature": 10,
+        "vibrance": 5,
+        "saturation": -10
+      }
+    }
+  ]
+}

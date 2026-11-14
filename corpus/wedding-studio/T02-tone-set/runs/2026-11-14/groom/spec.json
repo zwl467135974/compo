@@ -1,0 +1,50 @@
+{
+  "stem": "groom",
+  "W": 1600,
+  "H": 2275,
+  "raw": {
+    "file": "raw-groom.jpg"
+  },
+  "recipe": {
+    "exposure": 1.7,
+    "contrast": -25,
+    "highlights": -20,
+    "shadows": 20,
+    "whites": -5,
+    "blacks": 30,
+    "temperature": 10,
+    "vibrance": 5,
+    "saturation": -10
+  },
+  "register": {
+    "luma": [
+      135,
+      165
+    ],
+    "warmth": [
+      1.1,
+      1.22
+    ],
+    "sat": [
+      0.18,
+      0.3
+    ]
+  },
+  "spreadBand": [
+    0,
+    190
+  ],
+  "unify": {
+    "luma": 15,
+    "warmth": 0.06,
+    "sat": 0.05
+  },
+  "clipMax": 0.01,
+  "textureMin": 0.85,
+  "textureWindow": [
+    500,
+    200,
+    250,
+    100
+  ]
+}

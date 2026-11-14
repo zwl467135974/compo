@@ -1,0 +1,50 @@
+{
+  "stem": "beach",
+  "W": 1600,
+  "H": 1068,
+  "raw": {
+    "file": "raw-beach-couple.jpg"
+  },
+  "recipe": {
+    "exposure": 0.3,
+    "contrast": -18,
+    "highlights": -14,
+    "shadows": 24,
+    "whites": -10,
+    "blacks": 12,
+    "temperature": 6,
+    "vibrance": 8,
+    "saturation": -4
+  },
+  "register": {
+    "luma": [
+      135,
+      165
+    ],
+    "warmth": [
+      1.1,
+      1.22
+    ],
+    "sat": [
+      0.18,
+      0.3
+    ]
+  },
+  "spreadBand": [
+    0,
+    130
+  ],
+  "unify": {
+    "luma": 15,
+    "warmth": 0.06,
+    "sat": 0.05
+  },
+  "clipMax": 0.01,
+  "textureMin": 0.85,
+  "textureWindow": [
+    700,
+    100,
+    400,
+    200
+  ]
+}
