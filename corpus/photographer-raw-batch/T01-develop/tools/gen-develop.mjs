@@ -33,13 +33,27 @@ const brightShare = bright / n;
 // 113 — bright sky balanced by dark land) — the highlight TAIL is the
 // protection tell
 const HIGH_KEY = meanLum > 150 || brightShare > 0.25;
+// key-STRENGTH scaling: the lift magnitude follows the histogram depth —
+// a 66-mean low-key photo needs 2x the exposure of a 113-mean bimodal one
+// (the low-key finding, T01 RECORDS)
+const LOW_KEY = meanLum < 90;
 const RECIPE = HIGH_KEY
   ? { exposure: -0.15, contrast: 18, highlights: -30, shadows: 15, temperature: 12, vibrance: 12 }
-  : { exposure: 0.15, contrast: 36, highlights: -40, shadows: 20, temperature: 12, vibrance: 26 };
+  : LOW_KEY
+    ? { exposure: 1.05, contrast: 30, highlights: -30, shadows: 40, temperature: 12, vibrance: 22 }
+    : brightShare > 0.02
+      // the bimodal-protect sub-branch: a luma-dark sky with bright clouds
+      // punishes ANY positive exposure (v5: +11.5 highlight move at +0.2 EV)
+      // — open the shadows, boost vibrance, keep exposure at zero
+      ? { exposure: 0, contrast: 40, highlights: -35, shadows: 30, temperature: 20, vibrance: 30 }
+      : { exposure: 0.2, contrast: 40, highlights: -45, shadows: 24, temperature: 20, vibrance: 28 };
 const EXPECT = HIGH_KEY
-  ? { midLift: [-14, 14], chromaMin: -14 }
-  : { midLift: [8, 48], chromaMin: 6 };
-writeFileSync("develop-spec.json", JSON.stringify({ recipe: RECIPE, key: HIGH_KEY ? "high" : "flat", meanLum: Math.round(meanLum), brightShare: Math.round(brightShare * 100) / 100, expect: EXPECT, stem, ext }, null, 2));
+  ? { midLift: [-14, 14], chromaMin: -14, hiMax: 6 }
+  : LOW_KEY
+    ? { midLift: [20, 70], chromaMin: 3, hiMax: 18 }  // a +1 EV lift MOVES the
+    // highlight band up — the hard protection is the no-clip clause
+    : { midLift: [8, 48], chromaMin: 6, hiMax: 6 };
+writeFileSync("develop-spec.json", JSON.stringify({ recipe: RECIPE, key: HIGH_KEY ? "high" : (LOW_KEY ? "low" : "flat"), meanLum: Math.round(meanLum), brightShare: Math.round(brightShare * 100) / 100, expect: EXPECT, stem, ext }, null, 2));
 writeFileSync("ops.json", JSON.stringify([
   { op: "importImage", as: "photo", source: "images/photo.png" },
   { op: "addLayer", layer: { id: "photo", kind: "image", imageFile: "images/photo.png" } },

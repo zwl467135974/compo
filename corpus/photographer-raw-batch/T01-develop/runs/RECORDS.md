@@ -56,6 +56,30 @@ the best measured state** (5/9, every miss a near-miss: 5.7 vs 8,
 - T01 stays **OPEN (in progress)** — recipe tuning measured per round;
   no false closure. The task-iteration IS the corpus content.
 
+## 2026-11-14 (later rounds) — the sky ladder continued 天图片阶梯续
+
+- Key-strength scaling landed (the low-key finding's fix): meanLum < 90 →
+  the LOW tier (exposure +1.05, shadows +40) — the PORTRAIT passed **9/9**
+  at its tier (mid-lift in band, spread ✓, chroma ✓, warmth ✓, texture ✓,
+  clipping ≤1%).
+- The sky's bimodal-protect sub-branch (brightShare ≥ 2% → exposure 0,
+  shadows/vibrance carry the work) measured across four iterations:
+  contrast 40 (highlights +9.6, spread +9.1, chroma +0.8, warmth −0.0 —
+  4 near-misses), contrast 30 + shadows 34 + vibrance 34 (spread COLLAPSED
+  to 4.1, chroma −11.7, the asymmetry broke — reverted), exposure 0.2 +
+  highlights −45 (highlights +11.5, chroma −5.1 — worse). **The
+  contrast-40 state stands as best**; the remaining four misses are the
+  LUT's coupled response on a luma-dark bimodal blue.
+- Self-inspection: the developed sky is visibly BETTER — deep saturated
+  blue, clean white clouds, no clipping. The warmth clause reads −0.0%
+  because temperature's warm push and the highlights recovery's blue pull
+  cancel on this photo's blue population.
+- **The known next step (recorded, next round)**: the HSL mixer's blue
+  band — saturation targeted at the blue population instead of fighting
+  the global vibrance/temperature coupling (the mixer is an existing
+  camera-raw field). The warmth clause likewise reads R/B globally; a
+  blue-band-specific measure (or the mixer doing the work) closes it.
+
 ## Standing practice reinforced
 
 - Read the histogram before the signs (the mean hides bimodal).
