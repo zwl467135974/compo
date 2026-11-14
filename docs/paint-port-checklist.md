@@ -1,0 +1,85 @@
+# The paint-port checklist — the cross-session ticket ledger
+
+[English](paint-port-checklist.md) | [中文](paint-port-checklist.zh-CN.md)
+
+The working ledger for executing the paint program (dev-plan Track B).
+Every session — human or agent — reads this file plus the latest `git
+log`, picks the first OPEN ticket, executes it under the contract below,
+and updates this table in the same commit. Sources of truth: the
+[porting study](photocraft-paint-study.md) (what to port, from where,
+file:line), the [paint direction](paint-direction.md) (the 38-item
+requirements), the [dev plan](dev-plan-2026-11-14.md) (phases, gates,
+decisions).
+
+## Execution contract (every ticket, no exceptions)
+
+1. **State discovery first**: `git log --oneline -8` + this table. Never
+   assume another ticket's state.
+2. **Read the spec file** in `../photocraft-ref/crates/paint/src/` (or
+   `crates/psd/src/abr.rs` for .abr) before writing a line. Port
+   faithfully — formulas, constants, defaults, measured tables (keep
+   their provenance comments). No Cargo dependency on photocraft; no
+   blind paraphrase.
+3. **Port the mapped test rows** from the spec's test files as Rust
+   `#[cfg(test)]` tests re-expressed on compo types, plus the extra
+   probes the study names. `cargo test` green (new + old) is the per-
+   ticket gate. TypeScript must stay green too when the ticket touches
+   shared surfaces (`npm run typecheck`, `npm test`).
+4. **Commit per ticket** with the repo's detailed-message style:
+   ticket id, what landed, test counts, and any spec deviation WITH its
+   reason. No push — local commits only.
+5. **Update this table** (status + evidence) in the same commit, both
+   language versions.
+6. **Never**: change legacy `src/paint/stroke.ts` / `engine-rs/src/stroke.rs`
+   semantics (D2); hand-edit `manifest.json` (ops only, AGENTS.md);
+   introduce GPU prerequisites (CPU-complete always); ship an engine
+   raise without its UI affordance or an agent-only label; leave tests
+   red; touch `materials/` or the corpus pin.
+7. **Done condition** (the automation's stop): T22 + T23 CLOSED, every
+   row accounted for (CLOSED or DEFERRED with owner visibility), the
+   dev plan's headline gate passed (a real 原画 card painted by hand is
+   impossible unattended — instead: the agent-replay half must be
+   demonstrable and the human-gate items listed as `owner gate pending`),
+   ledgers updated (ROADMAP entry + main-line-status). Then stop and
+   report.
+
+## Tickets
+
+| # | Ticket | Contents | Gate (instruments) | Status | Evidence |
+|---|---|---|---|---|---|
+| T0 | D1 re-confirm against the engine-rs shape | single crate, flat modules, serde/serde_json present; the `paint/` module dir is the home (psd/ precedent) | decision note in mod.rs | **CLOSED 2026-11-14** | paint/mod.rs header |
+| T1 | `rng` + `curve` | SplitMix64 rand01/rand_signed/hash2/streams/seed_from_bytes/DUAL_SEED_XOR; Fritsch–Carlson ResponseCurve (sanitize, monotone, eval, serde) | 6 tests: determinism/uniformity, stream independence, hash2 stability, seed spread, curve monotone+roundtrip, flat-step shapes | **CLOSED 2026-11-14** | engine-rs/src/paint/{rng,curve}.rs |
+| T2 | `tile` | GrayTile (u16, base64 serde), StoredTile (key/preview/full, degraded read), Mips pyramid + level_for + sample_clamped, PatternImage + bilinear wrap (bit-stable slow paths), fast_floor | spec tile.rs inline rows: floor equivalence, wrap bit-identity, clone-share, preview determinism, serde round-trips | OPEN | — |
+| T3 | `brush` model + `presets` + `procedural` tips | BrushSettings full tree (Tip, ShapeDynamics, Scattering, Texture/MaskMode/Pattern, DualBrush, ColorDynamics, Transfer, Pose+PoseWire, Smoothing, locks, MixerSettings; serde camelCase defaults; bounded_for_render; picked_over; resize_with_dual_brush); 4-group presets; procedural tip/pattern generators + guards | bounded/NaN rows, preset round-trip + picked_over locks, procedural determinism/seamlessness/tip-ink rows | OPEN | — |
+| T4 | `dynamics` | Smoother (pulled string ≤100px, exponential 16ms sub-step catch-up, catch-up-on-end, adjust-for-zoom, pose-travels-with-position), Pose overrides, PathWalker (distance/speed/airbrush/pixel-grid+bridge), DabBuilder (full sensor→parameter map incl. Tilt Scale/Brush Projection/dynamic_color HSV), DualBuilder, step budgets | streaming chunking-invariance; fade ramps; tilt/rotation drive; seed determinism; budget caps; airbrush rate rows (2-dab click, 10/s default) | OPEN | — |
+| T5 | `render` coverage | CoverageMap 64×64 f32 tiles + dirty set; accumulate `nv = c + v·(ceil−c)` + premultiplied local-channel color; TipProfile soft_exp + measured TIP_SHAPE table; GeneralTip (round fast path, rotated ellipse, sampled mip + per-row spans, subpixel 4×4, noise, aliased grid, wet depth out-param); area budget 2³¹ + clip + skip-not-abort | frozen scalar reference-oracle rows; coverage-vs-dense oracle; budget rows (clip bit-identity, dual independent debit); TIP_SHAPE measured-dab row | OPEN | — |
+| T6 | `StrokeRenderer` composite + live | per-dirty-tile composite (stroke masks: dual mask_combine, texture_combine PS-measured modes, wet_factor; selection ×, dissolve hash, erase/behind/lock-transparency, per-dab color ÷coverage, dither8, blend via engine-rs blend.rs 27-mode table); live API (push/finish, composite_live damage+tail, tail_preview, union_max passes) | composite rows across depths/modes; live==finish bit-identity; union overlap single-opacity row; parallel==serial | OPEN | — |
+| T7 | `symmetry` + `outline` | 4 mirror modes (pose-preserving passes, Dual=3, axis clip); cursor tip outlines (50% contour, marching squares over sampled tips) | symmetry rows; outline rows | OPEN | — |
+| T8 | `mip_cache` + `pattern_cache` | process-level LRUs (byte+entry caps, identity keying, poisoned-lock recovery); pattern key covers levels | cache rows (reuse/invalidation/LRU/bit-identical cached-vs-not) | OPEN | — |
+| T9 | `retouch` + `mixer` (RGB-first) | two stroke forms (accumulate-then-composite / sequential-dab + mix_back premultiplied); smudge carry buffer + finger paint + blend-mode smudge; mixer reservoir/pickup/wet/mix/load + spatial load + depletion | smudge rows (no-black-edge #207, carry, mode); mixer rows (dry brush, pickup drag, empty-layer click, Flow 50=half); budget refusals | OPEN | — |
+| T10 | op surface + **format v13 (strokes-as-data)** | strokePath v2 native (points carry pressure/tiltX/tiltY/rotation/wheel/timeMs; brush-spec deep-merge; seed protocol; LiveCommit semantics headless), legacy-engine loud refusal in TS ops.ts for dynamics specs; paint layers carry `strokes` records (format version bump + docs/format.md both languages + loader validation + human strokes exportable) | op probes (fixed synthetic strokes → probe width/flow); replay bit-identity across chunkings; TS refusal message test; format docs review | OPEN | — |
+| T11 | editor wasm shell | build `paint/` to wasm (serial path), worker integration, live stroke: feed points → dirty tiles → putImageData; kill the per-move full-stack recompose | wasm/native bit-identity 0-delta harness; first-stamp latency ≤ budget (measure first, then gate); parity corpora bit-stable | OPEN | — |
+| T12 | editor dynamics UI + stroke export | options bar per-channel toggles + curve editors (pressure/velocity/tilt → size/flow/opacity), taper, tip picker (image/texture/dual), spacing/scatter/roundness/direction, flow field (GUI copy fix rides here), presets starter panel; stroke export (item 37 human→data) | every engine field reachable by hand (affordance rule); device matrix: Wacom/Huion/XP-Pen × Windows Ink, scripted fast strokes = 0 dropped points | OPEN | — |
+| T13 | P2 batch A | stabilizer UI modes (raw/exponential/pulled-string + One-Euro option), symmetry UI overlay + op, **view flip** (viewport mirror, doc untouched — Track D pull-forward), perspective assistants 1/2/3-point + snap + op | stabilizer residual probe (synthetic tremor); symmetry probe radial N when radial lands; flip = doc-bytes-unchanged probe; grid snap probe | OPEN | — |
+| T14 | P2 batch B | bucket tool (tolerance, gap closing, sampling layer/composite, expand px), lasso one-gesture fill, lock-alpha, quick mask | gap fixture probe; fill-vs-selection probe; lock-alpha probe; quick-mask painting probe | OPEN | — |
+| T15 | P2 batch C | HSV wheel/triangle picker, recent colors, palette pad over v12 swatches, floating reference window (always-on-top, eyedropper) | picker round-trip probes; reference pick probe | OPEN | — |
+| T16 | vector width | PowerStroke per-node width on shape layers (Inkscape LPE as UX spec; splat through the pathfill coverage kernel), erase-at-intersection, line-tool angle snap | width-handle probe; intersection-erase probe; snap probe | OPEN | — |
+| T17 | P3 batch A | mixer brush UI (load/clean/wet/mix/flow), wet-edges control, canvas-grain texture channel per stroke | mixer state round-trip; texture-modulation probe | OPEN | — |
+| T18 | P3 batch B | preset library UI (groups/search/favorites) + `.abr` import (sampled tips → computed → texture/dual descriptors) | this machine's real PS brush sets parse; CC0 sets; tip renders; round-trip where the writer lands | OPEN | — |
+| T19 | perf program | mip-cached tips, log-space spacing option, scalloping correction, 8K+300px budget (measured target set when T11 lands) | budget met on the dev machine; GPU path stays opt-in; parity corpora 0-delta | OPEN | — |
+| T20 | PSD write round 2 | real mask channels + clipping chains written back (ag-psd writer) | corpus re-save verdict ≥223 + new mask/clip rows green | OPEN | — |
+| T21 | P3 session | timelapse (v12-timeline walk over stroke records → GIF/APNG), crash journal (mid-gesture recovery) | timelapse deterministic; journal restores gesture | OPEN | — |
+| T22 | P4 agent | MCP pen-driving (ui.pointer semantics on compo's opId model), stroke-library ops (addStrokes/exportStrokes), part-local coordinates riding transforms | agent replays a stroke set bit-identically; part-local replay rides transforms exactly | OPEN | — |
+| T23 | Genesis ③④ | skin ramps + texture-brush presets (stage ③), parametric people (stage ④) — shares the brush surface | the 厚涂 pass on the Genesis head render (shared gate with dev-plan C5) | OPEN | — |
+| — | DEFERRED (owner-visible) | in-app 3D underlay, radial/mandala symmetry (spec from PS/Krita when opened), radial menu, second view, CMYK/Lab native-channel painting, WASM filter plugins | — | DEFERRED | dev-plan §5 |
+
+## Verification conventions
+
+- Probe points stable across iterations; synthetic ground-truth inputs
+  (linear pressure ramps, sinusoidal tremor, gapped outlines) so every
+  instrument has an exact expected value.
+- The 38-item scorecard in paint-direction §audit is re-scored at the
+  end of each dev-plan phase boundary (after T12 → C3 items; after
+  T16/T15 → C4 items; after T18–T21 → C5 items; after T22/T23 → C6).
+- Their open feel issues (study §4) are the quality bar, not the
+  ceiling: ported tickets pass their tests AND our instruments.

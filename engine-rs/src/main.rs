@@ -307,6 +307,7 @@ fn over_pm(dst: &mut [f32], c255: [u32; 3], a_masked: u32, paint_alpha: f32) {
     dst[3] = opa as f32 / 255.0;
 }
 
+mod paint;
 mod aaa;
 mod adjustments;
 mod cas;

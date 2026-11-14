@@ -1,5 +1,16 @@
 # Third-party data notices
 
+## Brush-engine math (`engine-rs/src/paint/`)
+
+The PS-semantics brush engine (rng/curve/dynamics/render families) is a
+feature-for-feature port of [photocraft](https://github.com/storytold/photocraft)'s
+`crates/paint` crate, used as the executable spec per
+docs/photocraft-paint-study.md. photocraft is licensed **MIT / Apache-2.0**;
+attribution: the photocraft contributors. The port follows the project's
+spec-reading discipline (AGENTS.md) — no dependency; each behavior is gated
+by re-expressed tests and, where photocraft pins them, Photoshop-measured
+tables carried as data with their provenance.
+
 ## Lens profile database (`data/lensfun.json`, `src/lens-data.ts`)
 
 Converted from the [lensfun](https://lensfun.github.io) project's XML

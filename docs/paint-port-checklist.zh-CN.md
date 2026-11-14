@@ -1,0 +1,74 @@
+# 绘画移植票据台账 —— 跨会话执行清单
+
+[English](paint-port-checklist.md) | [中文](paint-port-checklist.zh-CN.md)
+
+执行绘画程序（开发计划 Track B）的工作台账。每个会话——人或 agent——
+先读本文件和最新 `git log`，取第一张 OPEN 票，按下方约定执行，并在同
+一提交里更新本表。事实来源：[移植深研](photocraft-paint-study.zh-CN.md)
+（移植什么、从哪移植、file:line）、[绘画方向](paint-direction.zh-CN.md)
+（38 条需求）、[开发计划](dev-plan-2026-11-14.zh-CN.md)（阶段、闸门、决策）。
+
+## 执行约定（每张票，无例外）
+
+1. **先做状态发现**：`git log --oneline -8` + 本表。绝不臆测其他票的
+   状态。
+2. **先读规范文件**（`../photocraft-ref/crates/paint/src/`；.abr 用
+   `crates/psd/src/abr.rs`）再动笔。忠实移植——公式、常量、默认值、
+   实测表（保留其出处注释）。不加对 photocraft 的 Cargo 依赖；不凭
+   印象改写。
+3. **移植对应测试行**：把规范测试文件里映射的行重述为 compo 类型的
+   Rust `#[cfg(test)]` 测试，加上深研点名的额外探针。`cargo test`
+   全绿（新 + 旧）是每张票的闸门；触及共享面时 TypeScript 也必须绿
+   （`npm run typecheck`、`npm test`）。
+4. **每票一提交**，用仓库的详报式提交信息：票号、落了什么、测试数、
+   任何对规范的偏离及其理由。只本地提交，**不 push**。
+5. **同一提交里更新本表**（状态 + 证据），双语文档同改。
+6. **绝不**：改变 legacy `src/paint/stroke.ts` / `engine-rs/src/stroke.rs`
+   语义（D2）；手改 `manifest.json`（只走 ops，AGENTS.md）；引入 GPU
+   前置（永远 CPU 完备）；让引擎升级不带 UI affordance 也不标
+   agent-only；留着红测试；碰 `materials/` 或语料钉。
+7. **完成条件**（自动化的停止条件）：T22 + T23 CLOSED，每行都有着落
+   （CLOSED 或 owner 可见的 DEFERRED），开发计划的旗舰闸门中无人值守
+   可达的一半已演示（agent 重放逐位一致；人手卡标注 `owner gate
+   pending`），台账已更新（ROADMAP 条目 + main-line-status）。然后
+   停止并报告。
+
+## 票据
+
+| # | 票 | 内容 | 闸门（仪器） | 状态 | 证据 |
+|---|---|---|---|---|---|
+| T0 | D1 对照 engine-rs 形状复确认 | 单 crate、扁平模块、serde/serde_json 在；`paint/` 模块目录为家（psd/ 先例） | mod.rs 里的决定注记 | **CLOSED 2026-11-14** | paint/mod.rs 头注 |
+| T1 | `rng` + `curve` | SplitMix64 rand01/rand_signed/hash2/streams/seed_from_bytes/DUAL_SEED_XOR；Fritsch–Carlson ResponseCurve（清洗、单调、求值、serde） | 6 测：确定性/均匀性、流独立、hash2 稳定、种子扩散、曲线单调+roundtrip、平台步形状 | **CLOSED 2026-11-14** | engine-rs/src/paint/{rng,curve}.rs |
+| T2 | `tile` | GrayTile（u16、base64 serde）、StoredTile（key/preview/full、缺文件降级）、Mips 金字塔 + level_for + sample_clamped、PatternImage + 双线性 wrap（位稳定慢路径）、fast_floor | 规范 tile.rs 内联行：floor 等价、wrap 位一致、克隆共享、preview 确定、serde round-trip | OPEN | — |
+| T3 | `brush` 模型 + `presets` + `procedural` 笔尖 | BrushSettings 全树（Tip、ShapeDynamics、Scattering、Texture/MaskMode/Pattern、DualBrush、ColorDynamics、Transfer、Pose+PoseWire、Smoothing、分区锁、MixerSettings；serde camelCase 默认；bounded_for_render；picked_over；resize_with_dual_brush）；4 组预设；程序化笔尖/图案生成器 + 护栏 | bounded/NaN 行、预设 round-trip + picked_over 锁、程序化确定性/无缝/笔尖有墨行 | OPEN | — |
+| T4 | `dynamics` | Smoother（拉线 ≤100px、指数 16ms 子步追赶、catch-up-on-end、随缩放、姿势随位置走）、Pose 覆盖、PathWalker（距离/速度/喷枪/像素网格+补桥）、DabBuilder（完整传感器→参数映射含 Tilt Scale/Brush Projection/dynamic_color HSV）、DualBuilder、步数预算 | 流式分块不变性；衰减坡；倾斜/旋转驱动；种子确定性；预算封顶；喷枪速率行（点击 2 dab、默认 10/s） | OPEN | — |
+| T5 | `render` coverage | CoverageMap 64×64 f32 tile + 脏集；积累 `nv = c + v·(ceil−c)` + 预乘本地通道色；TipProfile soft_exp + 实测 TIP_SHAPE 表；GeneralTip（圆快路径、旋转椭圆、采样 mip + 逐行区间、亚像素 4×4、noise、aliased 网格、湿边 depth 出参）；面积预算 2³¹ + clip + 跳过不中止 | 冻结标量 reference-oracle 行；coverage 对稠密 oracle；预算行（clip 位一致、dual 独立扣费）；TIP_SHAPE 实测 dab 行 | OPEN | — |
+| T6 | `StrokeRenderer` 合成 + live | 每脏 tile 合成（笔画级遮罩：dual mask_combine、texture_combine PS 实测模式、wet_factor；选区 ×、dissolve 哈希、erase/behind/锁定透明、逐 dab 颜色 ÷coverage、dither8、混合经 engine-rs blend.rs 27 模式表）；live API（push/finish、composite_live damage+尾巴、tail_preview、union_max pass） | 跨深度/模式合成行；live==finish 位一致；union 重叠单不透明度行；并行==串行 | OPEN | — |
+| T7 | `symmetry` + `outline` | 4 种镜像模式（保姿势 pass、Dual=3、轴裁剪）；光标笔尖轮廓（50% 轮廓、采样笔尖 marching squares） | symmetry 行；outline 行 | OPEN | — |
+| T8 | `mip_cache` + `pattern_cache` | 进程级 LRU（字节 + 条目双上限、身份键、毒锁恢复）；pattern key 覆盖 levels | 缓存行（复用/失效/LRU/缓存与否位一致） | OPEN | — |
+| T9 | `retouch` + `mixer`（先 RGB） | 两种笔画形态（积累再合成 / 顺序 dab + mix_back 预乘）；涂抹携带缓冲 + 指纹涂色 + 混合模式涂抹；混色笔 reservoir/pickup/wet/mix/load + 空间载荷 + 耗尽 | 涂抹行（透明无黑边 #207、携带、模式）；混色行（干笔、拾取拖色、空层点击、Flow 50=一半）；预算拒绝 | OPEN | — |
+| T10 | op 面 + **格式 v13（笔画即数据）** | strokePath v2 原生（点带 pressure/tiltX/tiltY/rotation/wheel/timeMs；笔刷规格深合并；seed 协议；LiveCommit 语义 headless），TS ops.ts 对 dynamics 规格响亮拒绝；绘画层携带 `strokes` 记录（格式版本 bump + docs/format.md 双语 + loader 校验 + 人手笔画可导出） | op 探针（固定合成笔画 → 探针宽/流量曲线）；跨分块重放位一致；TS 拒绝信息测试；格式文档评审 | OPEN | — |
+| T11 | 编辑器 wasm 壳 | `paint/` 编到 wasm（串行路径），worker 集成，live 笔画：喂点 → 脏 tile → putImageData；消灭每 move 全栈 recompose | wasm/native 位一致 0-delta harness；首 stamp 延迟 ≤ 预算（先测后设）；parity 语料位稳定 | OPEN | — |
+| T12 | 编辑器动力学 UI + 笔画导出 | 选项栏逐通道开关 + 曲线编辑器（压力/速度/倾斜 → 粗细/流量/浓度）、出锋、笔尖选择（图片/纹理/双重）、间距/散布/圆度/方向、流量字段（GUI 文案修复搭这班车）、预设入门面板；笔画导出（第 37 条人手→数据） | 每个引擎字段手工可达（affordance 规则）；设备矩阵：Wacom/绘王/XP-Pen × Windows Ink，脚本化快笔丢点 = 0 | OPEN | — |
+| T13 | P2 批 A | 防抖 UI 三档（原始/指数/拉线 + One-Euro 选项）、对称 UI 叠加 + op、**视图翻转**（视口镜像、文档不动——Track D 提前）、透视助手一/二/三点 + 吸附 + op | 合成抖动的防抖残幅探针；径向落地时的对称探针；翻转=文档字节不变探针；网格吸附探针 | OPEN | — |
+| T14 | P2 批 B | 油漆桶（容差、间隙闭合、取样图层/拼合、扩展像素）、套索一手势填充、锁定透明像素、快速蒙版 | 缺口夹具探针；填充对选区探针；锁透明探针；快速蒙版绘画探针 | OPEN | — |
+| T15 | P2 批 C | HSV 轮/三角拾色器、最近用色、v12 色板之上的调色盘区、悬浮参考窗（置顶、吸色） | 拾色器 round-trip 探针；参考窗吸色探针 | OPEN | — |
+| T16 | 矢量宽度 | 形状图层 PowerStroke 逐节点宽度（Inkscape LPE 作 UX 规范；经 pathfill 覆盖核 splat）、按交点擦除、直线工具角度吸附 | 宽度手柄探针；交点擦除探针；吸附探针 | OPEN | — |
+| T17 | P3 批 A | 混色笔 UI（load/clean/wet/mix/flow）、湿边控制、逐笔画画布纹理通道 | 混色状态 round-trip；纹理调制探针 | OPEN | — |
+| T18 | P3 批 B | 预设库 UI（分组/搜索/收藏）+ `.abr` 导入（采样笔尖 → 计算 → 纹理/双重 descriptor） | 本机真实 PS 笔刷集解析；CC0 集；笔尖渲染；writer 落地后的 round-trip | OPEN | — |
+| T19 | 性能程序 | mip 缓存笔尖、对数空间间距选项、scalloping 修正、8K+300px 预算（T11 落地后实测设标） | dev 机预算达标；GPU 保持 opt-in；parity 语料 0 delta | OPEN | — |
+| T20 | PSD 写回二轮 | 真 mask 通道 + 剪贴链写回（ag-psd writer） | 语料 re-save verdict ≥223 + 新 mask/clip 行绿 | OPEN | — |
+| T21 | P3 会话 | 延时摄影（v12 时间线走笔画记录 → GIF/APNG）、崩溃 journal（手势中途恢复） | 延时摄影确定；journal 恢复手势 | OPEN | — |
+| T22 | P4 agent | MCP 握笔驱动（ui.pointer 语义搬到 opId 模型）、笔画库 op（addStrokes/exportStrokes）、骑变换的部件局部坐标 | agent 重放笔画集逐位一致；部件局部重放精确骑变换 | OPEN | — |
+| T23 | Genesis ③④ | 皮肤 ramp + 质感笔刷预设（阶段③）、参数化人像（阶段④）——共用笔刷面 | Genesis 头像渲染上的厚涂过关（与开发计划 C5 共闸） | OPEN | — |
+| — | DEFERRED（owner 可见） | 应用内 3D 底稿、径向/曼陀罗对称（开工时从 PS/Krita 立规范）、径向菜单、第二视图、CMYK/Lab 原生通道绘画、WASM 滤镜插件 | — | DEFERRED | 开发计划 §5 |
+
+## 验证约定
+
+- 探针点跨迭代稳定；合成真值输入（线性压力坡、正弦抖动、缺口轮廓）
+  让每台仪器有精确期望值。
+- paint-direction §盘点的 38 条记分卡在每个开发计划阶段边界重打分
+  （T12 后 → C3 条目；T16/T15 后 → C4；T18–T21 后 → C5；T22/T23 后
+  → C6）。
+- 他们 open 的手感 issue（深研 §4）是质量线不是天花板：移植票过他们
+  的测试**且**过我们的仪器。
