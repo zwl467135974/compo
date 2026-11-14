@@ -167,6 +167,14 @@ closes it → `wontfix <reason>` by owner decision only.
   Track B row candidate: honor runs in rasterizeTextPng. · evidence:
   src/text-raster.ts:34 (no runs handling), T01's l2a/vs/l2c three-layer
   workaround · open
+- #15 [engine-finding] 2026-11-14 · product-retouch/T01 · the u2net
+  subject matte FAILS near-white-on-white — at threshold 0.5 it ate the
+  white sole (Δ58) and the thin white extremities (extent probes read
+  pure white); threshold 0.25 recovered the sole partially (Δ24) but
+  the thin parts stayed eaten at any threshold. This is the most common
+  e-commerce 精修 case (white product on a light studio bg). Track B row
+  B8. · evidence: product-retouch/T01-white-bg/runs/RECORDS.md,
+  T01-white-bg/runs/2026-11-14/verdict.json (run 1's extent FAILs) · open
 - #13 [software] 2026-11-14 · creator-covers/T02 · an adjustment layer
   written with NESTED params (`adjustment: { type: "camera-raw",
   params: { exposure } }`) validates CLEAN and silently applies NOTHING

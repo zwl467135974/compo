@@ -1,0 +1,33 @@
+{
+  "format": "compo-project",
+  "version": 10,
+  "canvas": {
+    "width": 1600,
+    "height": 2000
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg-white.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-sneaker-studio.jpg",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "mask": {
+        "file": "images/photo.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}
