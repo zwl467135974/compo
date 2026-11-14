@@ -56,8 +56,12 @@ pub extern "C" fn wasm_stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i3
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let op_str = unsafe { read_json(op, op_len) };
         let op_json: serde_json::Value = serde_json::from_str(&op_str).unwrap_or(serde_json::Value::Null);
-        let brush: BrushSettings = serde_json::from_value(op_json.get("brush").cloned().unwrap_or(serde_json::Value::Null))
-            .unwrap_or_else(|_| BrushSettings::default());
+        // A bad brush spec must FAIL loudly — silently painting a default
+        // brush would put unintended ink on the layer.
+        let brush: BrushSettings = match serde_json::from_value(op_json.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
+            Ok(b) => b,
+            Err(_) => return -1,
+        };
         let Ok(points) = paint::op_core::parse_points(&op_json.get("points").cloned().unwrap_or(serde_json::Value::Null)) else { return -1i64 };
         let uw = w as u32 as usize;
         let uh = h as u32 as usize;
