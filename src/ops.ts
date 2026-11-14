@@ -383,6 +383,16 @@ export type Op =
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
   | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
+  | { op: 'setStrokes'; id: string;
+      /** v13 strokes-as-data: full-block replace of a paint layer's stroke
+       *  list ({ brush, points, seed } records — the pixels are the
+       *  rasterization of the list; rendering is native-engine only, the
+       *  frozen TS engine stores + validates). */
+      strokes: Array<Record<string, unknown>> | null; }
+  | { op: 'exportStrokes'; id: string;
+      /** v13: write the layer's stroke list to a JSON file (native CLI/MCP
+       *  only). */
+      out: string; }
   | { op: 'setSwatches'; swatches: Swatch[] | null } // v12 named palettes (Genesis) — full-block replace; null strips
   | { op: 'paletteApply'; id: string; swatch: string; index: number; target: 'fill' | 'stroke' | 'text' } // v12 stamp a swatch color onto a shape fill / shape stroke / text color
   | { op: 'alignLayers'; ids: string[]; to: 'canvas' | 'group'; edge: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' } // the layout affordance: move layer frames to canvas or group-union edges/centers (transform-frame bounds)
@@ -786,6 +796,39 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       layer.keyframes = structuredClone(kfs);
       if (m.version < 12) m.version = 12;
       break;
+    }
+    case 'setStrokes': {
+      // v13 strokes-as-data: full-block replace of a paint layer's stroke
+      // list (the TS engine stores and validates; rendering is native-only).
+      const id = op.id;
+      const li = findIndex(m, id);
+      const layer = m.layers[li];
+      if (layer.kind !== 'image') throw new Error('setStrokes: needs an image layer');
+      if (layer.locked) throw new Error('setStrokes: layer is locked');
+      if (!op.strokes || op.strokes === null) {
+        delete layer.strokes;
+        break;
+      }
+      if (!Array.isArray(op.strokes)) throw new Error('setStrokes: strokes must be an array or null');
+      if (op.strokes.length > 10_000) throw new Error('setStrokes: at most 10_000 strokes per layer');
+      op.strokes.forEach((st: { brush?: unknown; points?: unknown; seed?: unknown }, si: number) => {
+        if (!st || typeof st.brush !== 'object' || st.brush === null) throw new Error(`setStrokes: strokes[${si}].brush required`);
+        if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`setStrokes: strokes[${si}].points must be a non-empty array`);
+        if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
+      });
+      layer.strokes = op.strokes as Array<Record<string, unknown>>;
+      if (m.version < 13) m.version = 13;
+      break;
+    }
+    case 'exportStrokes': {
+      // v13: write a paint layer's stroke list to a JSON file (replay /
+      // archive / the agent's stroke library half). Node-only by nature.
+      const id = op.id;
+      const li = findIndex(m, id);
+      const layer = m.layers[li];
+      if (!layer.strokes || !Array.isArray(layer.strokes)) throw new Error('exportStrokes: the layer carries no strokes');
+      if (typeof op.out !== 'string' || !op.out.endsWith('.json')) throw new Error('exportStrokes: out must be a .json path');
+      throw new Error('exportStrokes: the frozen TS engine does not write files — run it via the native CLI/MCP');
     }
     case 'setSwatches': {
       // v12 (Genesis): the color system as data — paletteApply stamps these

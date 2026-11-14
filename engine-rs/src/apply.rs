@@ -916,6 +916,69 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if ver < 12 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(12)); }
             }
         }
+        "setStrokes" => {
+            // v13 strokes-as-data: full-block replace of a paint layer's
+            // stroke list (the pixels are the rasterization of the records).
+            // Validation rides the same shape the loader checks: brush
+            // deserialises onto BrushSettings, points carry the channels.
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("setStrokes without id")).to_string();
+            let li = find_idx(layers_mut(m), &id);
+            let (lkind, llocked) = {
+                let layers = layers_mut(m);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false))
+            };
+            if lkind != "image" { fail("setStrokes: needs an image layer"); }
+            if llocked { fail("setStrokes: layer is locked"); }
+            if op.get("strokes").map(|v| v.is_null()).unwrap_or(false) {
+                let li2 = find_idx(layers_mut(m), &id);
+                layers_mut(m)[li2].as_object_mut().unwrap().remove("strokes");
+            } else {
+                let arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setStrokes: strokes must be an array or null"));
+                if arr.len() > 10_000 { fail("setStrokes: at most 10_000 strokes per layer"); }
+                for (si, st) in arr.iter().enumerate() {
+                    let so = match st.as_object() {
+                        Some(o) => o,
+                        None => fail(&format!("setStrokes: strokes[{si}] must be an object")),
+                    };
+                    let brush: crate::paint::BrushSettings = match serde_json::from_value(so.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
+                        Ok(b) => b,
+                        Err(e) => fail(&format!("setStrokes: strokes[{si}].brush: {e}")),
+                    };
+                    if !(0.5..=5000.0).contains(&brush.size) { fail(&format!("setStrokes: strokes[{si}].brush.size must be in [0.5, 5000]")); }
+                    let pts = match so.get("points").and_then(|v| v.as_array()) {
+                        Some(a) => a,
+                        None => fail(&format!("setStrokes: strokes[{si}].points required")),
+                    };
+                    if pts.is_empty() { fail(&format!("setStrokes: strokes[{si}].points must not be empty")); }
+                    for (pi, pt) in pts.iter().enumerate() {
+                        let num = |k: &str| pt.get(k).and_then(|v| v.as_f64());
+                        if num("x").is_none() || num("y").is_none() { fail(&format!("setStrokes: strokes[{si}].points[{pi}] needs x and y")); }
+                    }
+                    if let Some(seed) = so.get("seed") {
+                        if seed.as_u64().is_none() { fail(&format!("setStrokes: strokes[{si}].seed must be u64")); }
+                    }
+                }
+                let li2 = find_idx(layers_mut(m), &id);
+                layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr));
+                let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+                if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+            }
+        }
+        "exportStrokes" => {
+            // v13: write a paint layer's stroke list to a JSON file (replay /
+            // archive / the agent's stroke library half).
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("exportStrokes without id")).to_string();
+            let out = op.get("out").and_then(|v| v.as_str()).unwrap_or_else(|| fail("exportStrokes: out required")).to_string();
+            if !out.ends_with(".json") { fail("exportStrokes: out must be a .json path"); }
+            let li = find_idx(layers_mut(m), &id);
+            let strokes = layers_mut(m)[li].get("strokes").cloned();
+            let Some(strokes) = strokes else { fail("exportStrokes: the layer carries no strokes") };
+            let abs = if std::path::Path::new(&out).is_absolute() { out.clone() } else { root.join(&out).to_string_lossy().to_string() };
+            let payload = serde_json::json!({ "format": "compo-strokes", "version": 1, "layerId": id, "strokes": strokes });
+            fs::write(&abs, serde_json::to_vec_pretty(&payload).unwrap_or_else(|e| fail(&format!("exportStrokes: {e}"))))
+                .unwrap_or_else(|e| fail(&format!("exportStrokes write: {e}")));
+        }
         "setSwatches" => {
             // v12 (Genesis): the color system as data — full-block replace
             if op.get("swatches").map(|v| v.is_null()).unwrap_or(false) {

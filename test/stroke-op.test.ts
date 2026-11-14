@@ -472,6 +472,34 @@ await test('strokePath v2 (brush spec) is refused loudly by the frozen TS engine
   assert(badMessage.includes('strokes'), `a bad strokes record reports: ${badMessage}`);
 });
 
+await test('setStrokes stores + bumps v13; null strips; exportStrokes refuses in TS', async () => {
+  const dir = join(TMP, 'set-strokes');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png' }] }) + String.fromCharCode(10));
+  const cv = createCanvas(100, 100);
+  cv.getContext('2d').fillStyle = '#fff';
+  cv.getContext('2d').fillRect(0, 0, 100, 100);
+  writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
+  const strokes = [{ brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50, pressure: 0.4 }, { x: 90, y: 50 }], seed: 42 }];
+  await applyOps(dir, [{ op: 'setStrokes', id: 'l', strokes } as unknown as never]);
+  const raw = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  assert(raw.version === 13, 'the write bumps/keeps v13');
+  assert(Array.isArray(raw.layers[0].strokes) && raw.layers[0].strokes[0].seed === 42, 'the records store');
+  await applyOps(dir, [{ op: 'setStrokes', id: 'l', strokes: null } as unknown as never]);
+  const raw2 = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  assert(raw2.layers[0].strokes === undefined, 'null strips the list');
+  await applyOps(dir, [{ op: 'setStrokes', id: 'l', strokes } as unknown as never]);
+  let message = '';
+  try {
+    await applyOps(dir, [{ op: 'exportStrokes', id: 'l', out: 'strokes.json' } as unknown as never]);
+  } catch (e) {
+    message = e instanceof Error ? e.message : String(e);
+  }
+  assert(message.includes('native CLI/MCP'), 'exportStrokes names the native surface: ' + message);
+});
+
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
