@@ -1,0 +1,62 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1290,
+    "height": 1290
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/field.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "cshadow",
+      "kind": "image",
+      "imageFile": "images/contact-shadow.png",
+      "transform": {
+        "x": 0,
+        "y": 775
+      }
+    },
+    {
+      "id": "watch",
+      "kind": "image",
+      "imageFile": "images/raw-watch-dark.jpg",
+      "transform": {
+        "x": 69,
+        "y": 170,
+        "width": 1152,
+        "height": 766
+      },
+      "mask": {
+        "file": "images/watch.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "reflection",
+      "kind": "image",
+      "imageFile": "images/raw-watch-dark.jpg",
+      "transform": {
+        "x": 69,
+        "y": 940,
+        "width": 1152,
+        "height": 766,
+        "flipY": true
+      },
+      "opacity": 0.08,
+      "mask": {
+        "file": "images/fade-mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}

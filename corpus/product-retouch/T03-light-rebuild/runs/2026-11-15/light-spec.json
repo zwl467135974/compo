@@ -1,0 +1,68 @@
+{
+  "canvas": {
+    "W": 1290,
+    "H": 1290
+  },
+  "raw": {
+    "file": "raw-watch-dark.jpg",
+    "w": 1600,
+    "h": 1064
+  },
+  "field": [
+    237,
+    235,
+    232
+  ],
+  "matte": {
+    "threshold": 0.35,
+    "feather": 1
+  },
+  "watch": {
+    "scale": 0.72,
+    "pos": [
+      69,
+      170
+    ],
+    "w": 1152,
+    "h": 766
+  },
+  "shadow": {
+    "cx": 645,
+    "cy": 905,
+    "rx": 430,
+    "ry": 65,
+    "color": [
+      50,
+      48,
+      52
+    ],
+    "alpha": 0.42,
+    "window": [
+      360,
+      860,
+      570,
+      90
+    ],
+    "maxStep": 18,
+    "dipMin": 18
+  },
+  "reflection": {
+    "opacity": 0.08,
+    "flipY": true,
+    "pos": [
+      69,
+      940
+    ],
+    "fadeWindow": [
+      500,
+      990,
+      260,
+      120
+    ],
+    "fadeMin": 3
+  },
+  "crownProbe": [
+    835,
+    292
+  ]
+}
