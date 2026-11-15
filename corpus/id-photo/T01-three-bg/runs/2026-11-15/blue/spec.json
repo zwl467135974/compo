@@ -1,0 +1,41 @@
+{
+  "stem": "blue",
+  "W": 885,
+  "H": 1239,
+  "color": [
+    67,
+    142,
+    219
+  ],
+  "raw": {
+    "file": "raw-man-gray.jpg",
+    "w": 1600,
+    "h": 2400
+  },
+  "fit": {
+    "scale": 0.8,
+    "x0": 247,
+    "y0": 84
+  },
+  "bgTol": 12,
+  "whiteBg": false,
+  "fpWindows": {
+    "forehead": [
+      330,
+      420,
+      200,
+      80
+    ],
+    "chin": [
+      360,
+      680,
+      180,
+      70
+    ]
+  },
+  "crownBand": [
+    0.08,
+    0.2
+  ],
+  "crownProbeX": 483
+}

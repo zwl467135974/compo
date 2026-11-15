@@ -1,0 +1,35 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 885,
+    "height": 1239
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-man-gray.jpg",
+      "transform": {
+        "x": -247,
+        "y": -84,
+        "width": 1280,
+        "height": 1920
+      },
+      "mask": {
+        "file": "images/photo.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    }
+  ]
+}
