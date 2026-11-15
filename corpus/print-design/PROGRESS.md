@@ -1,0 +1,18 @@
+# PROGRESS — print-design direction 进度与队列
+
+Working rules: the [quality bar](../README.md) + one task at a time, to
+completion. Direction doc: [README.md](README.md). Direction opened
+2026-11-15 (direction #14; the map's print-production shape — the
+first print-geometry direction after 13 screen-RGB directions).
+
+## Task queue 任务队列 (serial 串行)
+
+| # | task 任务 | status 状态 | runs 执行 |
+|---|---|---|---|
+| T01 | 全出血活动海报 | **instrument CLOSED 2026-11-15 — PASS 15/15 + self-inspection PASS** (the Summer Sounds grammar at print discipline: bleed/trim/safe geometry + the inverted-teal painted bg + the orange sweep + the weaving white frame + three-tier engine-text type; the fingerprint clause composes the DECLARED recipe — invert → paper multiply; ISSUE #17/B9 recorded: shape-only layers rejected in ops) — owner review welcome, the gate judgment is the run's own | T01-poster/runs/RECORDS.md |
+| T02 | 包装刀线版 | queued | — |
+| T03 | 画册跨页 | queued | — |
+
+## Fix queue 待修队列
+
+(none yet)

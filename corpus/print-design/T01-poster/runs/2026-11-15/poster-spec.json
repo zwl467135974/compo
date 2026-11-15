@@ -1,0 +1,251 @@
+{
+  "canvas": {
+    "W": 1276,
+    "H": 1790
+  },
+  "TRIM": {
+    "x": 18,
+    "y": 18,
+    "w": 1240,
+    "h": 1754
+  },
+  "BLEED": 18,
+  "SAFE": {
+    "x": 77,
+    "y": 77,
+    "w": 1122,
+    "h": 1636
+  },
+  "bg": {
+    "file": "mercury-rising.jpg",
+    "scale": 0.5648517042939354,
+    "xoff": 0,
+    "yoff": 19,
+    "invert": true,
+    "window": [
+      900,
+      120,
+      300,
+      200
+    ],
+    "tealCheck": {
+      "window": [
+        900,
+        120,
+        300,
+        200
+      ],
+      "rGap": 30
+    }
+  },
+  "paper": {
+    "file": "paper-texture.jpg",
+    "opacity": 0.6,
+    "scale": 0.8026905829596412,
+    "xoff": 4,
+    "yoff": 0
+  },
+  "paint": {
+    "windows": [
+      [
+        80,
+        1000,
+        480,
+        560
+      ],
+      [
+        520,
+        620,
+        420,
+        420
+      ]
+    ],
+    "rbMin": 60,
+    "shareMin": 0.08
+  },
+  "frame": {
+    "x": 140,
+    "y": 403,
+    "w": 1005,
+    "h": 1015,
+    "stroke": 24,
+    "weave": {
+      "x": 100,
+      "y": 940,
+      "w": 90,
+      "h": 320
+    },
+    "edgeWindows": [
+      [
+        128,
+        480,
+        24,
+        400
+      ],
+      [
+        400,
+        391,
+        400,
+        24
+      ],
+      [
+        1133,
+        500,
+        24,
+        400
+      ],
+      [
+        400,
+        1406,
+        400,
+        24
+      ]
+    ],
+    "whiteMin": 0.4
+  },
+  "type": {
+    "headline": {
+      "lines": [
+        "SUMMER",
+        "SOUNDS",
+        "FESTIVAL"
+      ],
+      "size": 130,
+      "color": [
+        255,
+        255,
+        255
+      ],
+      "x": 290,
+      "y": 560,
+      "lineH": 150,
+      "window": [
+        280,
+        540,
+        720,
+        520
+      ],
+      "inkMin": 0.08
+    },
+    "year": {
+      "text": "2016",
+      "font": "\"Mistral\", \"Brush Script MT\", cursive",
+      "size": 260,
+      "color": [
+        255,
+        255,
+        255
+      ],
+      "x": 420,
+      "y": 950,
+      "window": [
+        300,
+        920,
+        680,
+        340
+      ],
+      "inkMin": 0.06
+    },
+    "small": [
+      {
+        "name": "presents",
+        "text": "P R E S E N T S",
+        "size": 36,
+        "x": 157,
+        "boxW": 960,
+        "y": 300,
+        "window": [
+          500,
+          285,
+          280,
+          60
+        ],
+        "inkMin": 0.02
+      },
+      {
+        "name": "artists-a",
+        "text": "ELIZA REYNOLDS",
+        "size": 30,
+        "x": 224,
+        "y": 1490,
+        "window": [
+          224,
+          1485,
+          330,
+          180
+        ],
+        "inkMin": 0.02
+      },
+      {
+        "name": "artists-b",
+        "text": "MERCURY RISING",
+        "size": 30,
+        "x": 750,
+        "y": 1490,
+        "window": [
+          750,
+          1485,
+          330,
+          180
+        ],
+        "inkMin": 0.02
+      }
+    ],
+    "badge": {
+      "text": "SS · 16",
+      "size": 34,
+      "color": [
+        25,
+        45,
+        60
+      ],
+      "cx": 638,
+      "cy": 178,
+      "r": 71
+    },
+    "blocks": [
+      {
+        "name": "badge-text",
+        "x": 588,
+        "y": 155,
+        "w": 100,
+        "h": 46
+      },
+      {
+        "name": "presents",
+        "x": 500,
+        "y": 290,
+        "w": 280,
+        "h": 55
+      },
+      {
+        "name": "headline",
+        "x": 285,
+        "y": 545,
+        "w": 730,
+        "h": 520
+      },
+      {
+        "name": "year",
+        "x": 350,
+        "y": 930,
+        "w": 640,
+        "h": 330
+      },
+      {
+        "name": "artists-a",
+        "x": 224,
+        "y": 1485,
+        "w": 330,
+        "h": 180
+      },
+      {
+        "name": "artists-b",
+        "x": 750,
+        "y": 1485,
+        "w": 330,
+        "h": 180
+      }
+    ]
+  }
+}

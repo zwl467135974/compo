@@ -1,0 +1,399 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1276,
+    "height": 1790
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/mercury-rising.jpg",
+      "transform": {
+        "x": 0,
+        "y": -19,
+        "width": 1276,
+        "height": 1828
+      }
+    },
+    {
+      "id": "invert",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "invert"
+      }
+    },
+    {
+      "id": "paper",
+      "kind": "image",
+      "imageFile": "images/paper-texture.jpg",
+      "transform": {
+        "x": -4,
+        "y": 0,
+        "width": 1284,
+        "height": 1790
+      },
+      "blendMode": "multiply",
+      "opacity": 0.6
+    },
+    {
+      "id": "sweep",
+      "kind": "image",
+      "imageFile": "images/summer-harvest.png",
+      "transform": {
+        "x": -450,
+        "y": 620,
+        "width": 1680,
+        "height": 2430,
+        "rotation": 22
+      }
+    },
+    {
+      "id": "frame",
+      "kind": "image",
+      "imageFile": "images/frame.png",
+      "transform": {
+        "x": 140,
+        "y": 403,
+        "width": 1005,
+        "height": 1015
+      },
+      "mask": {
+        "file": "images/frame.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "badge",
+      "kind": "image",
+      "imageFile": "images/badge.png",
+      "transform": {
+        "x": 567,
+        "y": 107,
+        "width": 142,
+        "height": 142
+      }
+    },
+    {
+      "id": "badge-text",
+      "kind": "image",
+      "text": {
+        "content": "SS · 16",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 34,
+        "color": [
+          25,
+          45,
+          60
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 160
+      },
+      "transform": {
+        "x": 558,
+        "y": 154
+      },
+      "imageFile": "images/badge-text.png"
+    },
+    {
+      "id": "presents",
+      "kind": "image",
+      "text": {
+        "content": "P R E S E N T S",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 36,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 960,
+        "letterSpacing": 8
+      },
+      "transform": {
+        "x": 157,
+        "y": 300
+      },
+      "imageFile": "images/presents.png"
+    },
+    {
+      "id": "headline0",
+      "kind": "image",
+      "text": {
+        "content": "SUMMER",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 290,
+        "y": 560
+      },
+      "imageFile": "images/headline0.png"
+    },
+    {
+      "id": "headline1",
+      "kind": "image",
+      "text": {
+        "content": "SOUNDS",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 290,
+        "y": 710
+      },
+      "imageFile": "images/headline1.png"
+    },
+    {
+      "id": "headline2",
+      "kind": "image",
+      "text": {
+        "content": "FESTIVAL",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 290,
+        "y": 860
+      },
+      "imageFile": "images/headline2.png"
+    },
+    {
+      "id": "year",
+      "kind": "image",
+      "text": {
+        "content": "2016",
+        "font": "\"Mistral\", \"Brush Script MT\", cursive",
+        "size": 260,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 420,
+        "y": 950
+      },
+      "imageFile": "images/year.png"
+    },
+    {
+      "id": "artist-a0",
+      "kind": "image",
+      "text": {
+        "content": "ELIZA REYNOLDS",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 224,
+        "y": 1490
+      },
+      "imageFile": "images/artist-a0.png"
+    },
+    {
+      "id": "artist-a1",
+      "kind": "image",
+      "text": {
+        "content": "SEAGRASS",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 224,
+        "y": 1555
+      },
+      "imageFile": "images/artist-a1.png"
+    },
+    {
+      "id": "artist-a2",
+      "kind": "image",
+      "text": {
+        "content": "THE AMBUSH SQUAD",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 224,
+        "y": 1620
+      },
+      "imageFile": "images/artist-a2.png"
+    },
+    {
+      "id": "artist-b0",
+      "kind": "image",
+      "text": {
+        "content": "MERCURY RISING",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 750,
+        "y": 1490
+      },
+      "imageFile": "images/artist-b0.png"
+    },
+    {
+      "id": "artist-b1",
+      "kind": "image",
+      "text": {
+        "content": "DJ FIZZ",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 750,
+        "y": 1555
+      },
+      "imageFile": "images/artist-b1.png"
+    },
+    {
+      "id": "artist-b2",
+      "kind": "image",
+      "text": {
+        "content": "JAMES CARTER",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 400
+      },
+      "transform": {
+        "x": 750,
+        "y": 1620
+      },
+      "imageFile": "images/artist-b2.png"
+    },
+    {
+      "id": "div-a0",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 224,
+        "y": 1538
+      }
+    },
+    {
+      "id": "div-a1",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 224,
+        "y": 1603
+      }
+    },
+    {
+      "id": "div-a2",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 224,
+        "y": 1668
+      }
+    },
+    {
+      "id": "div-b0",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 750,
+        "y": 1538
+      }
+    },
+    {
+      "id": "div-b1",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 750,
+        "y": 1603
+      }
+    },
+    {
+      "id": "div-b2",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 750,
+        "y": 1668
+      }
+    }
+  ]
+}

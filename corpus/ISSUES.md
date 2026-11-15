@@ -206,3 +206,16 @@ closes it → `wontfix <reason>` by owner decision only.
   T04-cover-ratios/runs/RECORDS.md run 1,
   T04-cover-ratios/tools/gen-ratios.mjs (the glyph-stack workaround),
   src/text-raster.ts (no direction handling) · open
+- #17 [engine-finding] 2026-11-15 · print-design/T01 · addLayer rejects a
+  shape-only layer (kind "image" + `shape` spec, no imageFile) with
+  "image layers need imageFile or imageSource" — the editable-shape
+  rasterization rides the EDITOR's shape tool only ("the shape tool
+  writes both"); the ops path requires pre-rasterized pixels. The
+  corpus workaround: the generator draws the graphics (stroked square,
+  disc, divider bars) into PNG assets with @napi-rs/canvas and imports
+  them — the declared geometry survives (the mask weave stays a
+  setMask op), but a declarative shape layer (one op, re-editable
+  color/size per format.md's shape contract) is impossible from the
+  agent surface. Track B row B9. · evidence:
+  print-design/T01-poster/tools/gen-poster.mjs (the asset workaround),
+  the apply error in runs/2026-11-15 · open
