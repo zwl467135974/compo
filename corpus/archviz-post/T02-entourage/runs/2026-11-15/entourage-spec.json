@@ -1,0 +1,65 @@
+{
+  "canvas": {
+    "W": 1600,
+    "H": 1064
+  },
+  "scene": {
+    "file": "deliverable.jpg"
+  },
+  "foliage": {
+    "file": "raw-foliage-leaves.jpg",
+    "srcRegion": [
+      0,
+      0,
+      900,
+      700
+    ]
+  },
+  "overlay": {
+    "at": [
+      0,
+      0
+    ],
+    "fadeCenter": [
+      0,
+      0
+    ],
+    "fadeR": 520,
+    "alpha": 0.92
+  },
+  "cornerWindow": [
+    40,
+    40,
+    500,
+    380
+  ],
+  "darkFoliageMin": 0.3,
+  "fadeBands": [
+    [
+      40,
+      40,
+      400,
+      300
+    ],
+    [
+      300,
+      200,
+      300,
+      250
+    ],
+    [
+      560,
+      120,
+      260,
+      200
+    ]
+  ],
+  "fadeDeclineMin": 8,
+  "centerWindow": [
+    560,
+    430,
+    420,
+    280
+  ],
+  "centerMaxDelta": 6
+}
