@@ -53,6 +53,8 @@ export interface PaintState {
   /** 快速蒙版 (T14)：开=笔画画进蒙版仓（红色叠加显示），关=蒙版变选区
    *  （≥50% 阈值）。蒙版内编辑走独立的会话撤销栈。 */
   quickMask: boolean;
+  /** 最近用色 (T15)：会话内按使用顺序，前=最新，hex 去重，≤16 */
+  recentColors: string[];
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
@@ -164,6 +166,22 @@ export class PaintTools {
   /** 锁定透明像素 (T14)：该图层把着墨限制在已不透明像素（alpha > 0）上 */
   private lockAlphaOn(layerId: string): boolean {
     return this.doc.layers.find((l) => l.id === layerId)?.lockAlpha === true;
+  }
+
+  /** 最近用色：外部（参考窗吸管）改前景色时也记一次 */
+  pushRecentPublic(): void {
+    this.pushRecent();
+  }
+
+  /** 最近用色 (T15)：着墨真的落在图层上时记一次前景色 */
+  private pushRecent(): void {
+    const hex = `#${this.state.fg.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+    const list = this.state.recentColors;
+    const at = list.indexOf(hex);
+    if (at === 0) return;
+    if (at > 0) list.splice(at, 1);
+    list.unshift(hex);
+    if (list.length > 16) list.length = 16;
   }
 
   // ---- 快速蒙版 (T14) ----
@@ -920,6 +938,7 @@ export class PaintTools {
     this.doc.endStrokeVisual(active.layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
     this.gateStrokeTiles(active.layerId, before, after);
+    if (!wasMask) this.pushRecent();
     this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask);
   }
 
@@ -1174,7 +1193,10 @@ export class PaintTools {
       out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
       return true;
     });
-    if (res) this.commitRasterOp(layerId, res, label);
+    if (res) {
+      this.commitRasterOp(layerId, res, label);
+      this.pushRecent();
+    }
   }
 
   private paintGradient(start: { x: number; y: number }, end: { x: number; y: number }): void {
@@ -1773,7 +1795,10 @@ export class PaintTools {
       if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
       return true;
     });
-    if (res) this.commitRasterOp(layerId, res, '油漆桶');
+    if (res) {
+      this.commitRasterOp(layerId, res, '油漆桶');
+      this.pushRecent();
+    }
   }
 
   /** 套索一手势填充 (T14): rasterize the lasso polygon (doc space) and fill
@@ -1794,7 +1819,10 @@ export class PaintTools {
       if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
       return true;
     });
-    if (res) this.commitRasterOp(layerId, res, '套索填充');
+    if (res) {
+      this.commitRasterOp(layerId, res, '套索填充');
+      this.pushRecent();
+    }
   }
 
   /** Write a color through a hit-test into the layer's tiles (the shared

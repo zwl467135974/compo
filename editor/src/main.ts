@@ -104,6 +104,7 @@ const paintState: PaintState = {
   bucketExpand: 0,
   bucketSampleAll: false,
   quickMask: false,
+  recentColors: [],
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -4718,6 +4719,7 @@ function buildMenuBar(): void {
       }, undefined, hasDoc],
       ['sep', undefined],
       ['快速蒙版 开/关 (Q)', () => paint.toggleQuickMask(), undefined, hasDoc],
+      ['悬浮参考窗…', () => openReferenceWindow(), undefined, hasDoc],
       ['退出快速蒙版并放弃', () => paint.exitQuickMask(false), undefined, () => hasDoc() && paint.quickMaskActive()],
       ['透视助手…', () => openPerspectiveDialog(), undefined, hasDoc],
       ['sep', undefined],
@@ -4945,6 +4947,29 @@ function wireV2BrushOptions(): void {
   });
 }
 
+
+/** 视图 › 悬浮参考窗… (T15): the floating reference image with eyedropper.
+ *  Workspace paths read through the dev fs jail when present. */
+function openReferenceWindow(): void {
+  void import('./reference-window.js').then(({ openReferenceWindow: open }) => {
+    open({
+      getFg: () => paintState.fg,
+      setFg: (c) => {
+        paintState.fg = c;
+        const input = $('fg-color') as HTMLInputElement;
+        input.value = `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+        paint.pushRecentPublic();
+      },
+      readWorkspaceFile: (rel) => {
+        const dir = doc.dir;
+        if (!dir) return Promise.resolve(null);
+        return fetch(`/dev-api/read-file?path=${encodeURIComponent(`${dir}/${rel}`)}`)
+          .then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : null))
+          .catch(() => null);
+      },
+    });
+  });
+}
 
 /** 视图 › 透视助手… (T13): one/two/three-point perspective — mode, horizon
  *  and the vanishing points as numbers; saved additive onto the manifest
@@ -5518,9 +5543,58 @@ async function boot(): Promise<void> {
   });
   document.querySelector('[data-tool="move"]')!.addEventListener('click', () => actions.setMoveTool());
 
+  // 拾色器 (T15): the toolbar swatches open the HSV wheel picker — the
+  // native color input stays as the value carrier
+  const colorHooks = {
+    recent: {
+      get list(): string[] { return paintState.recentColors; },
+      set list(v: string[]) { paintState.recentColors = v; },
+      push(hex: string): void {
+        const list = paintState.recentColors;
+        const at = list.indexOf(hex);
+        if (at === 0) return;
+        if (at > 0) list.splice(at, 1);
+        list.unshift(hex);
+        if (list.length > 16) list.length = 16;
+      },
+    },
+    swatches: {
+      palettes(): Array<{ name: string; colors: string[] }> {
+        return doc.manifest?.swatches ?? [];
+      },
+      addTo(name: string, hex: string): void {
+        doc.withUndo('色板加色', (m) => {
+          const pal = (m.swatches ??= []).find((p) => p.name === name);
+          if (pal && !pal.colors.includes(hex)) pal.colors.push(hex);
+        });
+        renderChrome();
+      },
+      create(name: string, hex: string): void {
+        doc.withUndo('新建调色盘', (m) => {
+          (m.swatches ??= []).push({ name, colors: [hex] });
+        });
+        renderChrome();
+      },
+    },
+  };
+  const openPicker = (which: 'fg' | 'bg'): void => {
+    void import('./color-panel.js').then(({ openColorPicker, rgbToHex, hexToRgb }) => {
+      const cur = which === 'fg' ? paintState.fg : paintState.bg;
+      openColorPicker(cur, colorHooks, (c) => {
+        if (which === 'fg') paintState.fg = c;
+        else paintState.bg = c;
+        const input = $(which === 'fg' ? 'fg-color' : 'bg-color') as HTMLInputElement;
+        input.value = rgbToHex(c);
+        void rgbToHex;
+        void hexToRgb;
+      });
+    });
+  };
   const fg = $('fg-color') as HTMLInputElement;
   const bg = $('bg-color') as HTMLInputElement;
+  bg.addEventListener('click', (e) => { e.preventDefault(); openPicker('bg'); });
   fg.addEventListener('input', () => (paintState.fg = hexToRgb(fg.value)));
+  fg.addEventListener('click', (e) => { e.preventDefault(); openPicker('fg'); });
   bg.addEventListener('input', () => (paintState.bg = hexToRgb(bg.value)));
 
   const bindSlider = (id: string, out: string, apply: (v: number) => void, fmt: (v: number) => string = String): void => {
