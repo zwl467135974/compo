@@ -1,0 +1,244 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1784,
+    "height": 1276
+  },
+  "layers": [
+    {
+      "id": "page",
+      "kind": "image",
+      "imageFile": "images/stock.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "band",
+      "kind": "image",
+      "imageFile": "images/band-teal.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "heading",
+      "kind": "image",
+      "text": {
+        "content": "夏日声响",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 60,
+        "color": [
+          40,
+          40,
+          44
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 700
+      },
+      "transform": {
+        "x": 107,
+        "y": 700
+      },
+      "imageFile": "images/heading.png"
+    },
+    {
+      "id": "sub",
+      "kind": "image",
+      "text": {
+        "content": "2016 户外音乐节 · 展览画册",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 24,
+        "color": [
+          95,
+          95,
+          100
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 700
+      },
+      "transform": {
+        "x": 107,
+        "y": 775
+      },
+      "imageFile": "images/sub.png"
+    },
+    {
+      "id": "lp0",
+      "kind": "image",
+      "text": {
+        "content": "暮色降临，天际线的轮廓在余晖中逐渐清晰。城市的灯火与晚霞交织，勾勒出一整天的句点。",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 20,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 690
+      },
+      "transform": {
+        "x": 107,
+        "y": 850
+      },
+      "imageFile": "images/lp0.png"
+    },
+    {
+      "id": "lp1",
+      "kind": "image",
+      "text": {
+        "content": "展览以「声响」为线索，把黄昏时分的十二张城市切片并置成一条走廊。",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 20,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 690
+      },
+      "transform": {
+        "x": 107,
+        "y": 925
+      },
+      "imageFile": "images/lp1.png"
+    },
+    {
+      "id": "rc0",
+      "kind": "image",
+      "text": {
+        "content": "画册的第 12–13 跨页，是整本册子的转折：照片越过装订线，把两页缝进同一片暮色。",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 18,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 330
+      },
+      "transform": {
+        "x": 963,
+        "y": 700
+      },
+      "imageFile": "images/rc0.png"
+    },
+    {
+      "id": "rc1",
+      "kind": "image",
+      "text": {
+        "content": "右栏的文字沿外缘收拢，留出指腹翻页的余地；页脚的页码安在各自的外角。",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 18,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 330
+      },
+      "transform": {
+        "x": 1303,
+        "y": 700
+      },
+      "imageFile": "images/rc1.png"
+    },
+    {
+      "id": "rc2",
+      "kind": "image",
+      "text": {
+        "content": "全部字行落在 25 像素的基准网格上——网格不可见，但行距诚实。",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 18,
+        "color": [
+          70,
+          70,
+          75
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 330
+      },
+      "transform": {
+        "x": 963,
+        "y": 850
+      },
+      "imageFile": "images/rc2.png"
+    },
+    {
+      "id": "folio0",
+      "kind": "image",
+      "text": {
+        "content": "12",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 24,
+        "color": [
+          60,
+          60,
+          65
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 700
+      },
+      "transform": {
+        "x": 107,
+        "y": 1150
+      },
+      "imageFile": "images/folio0.png"
+    },
+    {
+      "id": "folio1",
+      "kind": "image",
+      "text": {
+        "content": "13",
+        "font": "\"Microsoft YaHei\", \"Segoe UI\", sans-serif",
+        "size": 24,
+        "color": [
+          60,
+          60,
+          65
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 700
+      },
+      "transform": {
+        "x": 1657,
+        "y": 1150
+      },
+      "imageFile": "images/folio1.png"
+    },
+    {
+      "id": "ruleL",
+      "kind": "image",
+      "imageFile": "images/rule.png",
+      "transform": {
+        "x": 107,
+        "y": 1200
+      }
+    },
+    {
+      "id": "ruleR",
+      "kind": "image",
+      "imageFile": "images/rule.png",
+      "transform": {
+        "x": 963,
+        "y": 1200
+      }
+    }
+  ]
+}

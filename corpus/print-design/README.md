@@ -32,11 +32,20 @@ deliverables.
 
 ## Task inventory 任务清单 (serial)
 
-| # | task 任务 | craft 工艺 | engine surface |
-|---|---|---|---|
-| T01 | 全出血活动海报 | full-bleed poster: textured bg + subject texture + 3-tier type + safe/bleed discipline | textures, blend, text layers, guides-geometry |
-| T02 | 包装刀线版 | a box packaging flat: panels by coordinates, cut/crease vocabulary, bleed on every edge | geometry, strokes, panels |
-| T03 | 画册跨页 | brochure spread: cross-gutter photo, folios, grid | layout geometry, text |
+| # | task 任务 | craft 工艺 | engine surface | state |
+|---|---|---|---|---|
+| T01 | 全出血活动海报 | full-bleed poster: textured bg + subject texture + 3-tier type + safe/bleed discipline | textures, blend, text layers, guides-geometry | **CLOSED 15/15** |
+| T02 | 包装刀线版 | a box packaging flat: panels by coordinates, cut/crease vocabulary, bleed on every edge | geometry, strokes, panels | **CLOSED 53/53** |
+| T03 | 画册跨页 | brochure spread: cross-gutter photo, folios, grid | layout geometry, text | **CLOSED 16/16** |
+
+**DIRECTION COMPLETE 3/3** (2026-11-15) — the print-production shape
+landed: bleed/trim/safe geometry, the cut/crease/slit vocabulary, the
+gutter/folio/grid grammar — all declared in px at 150dpi and
+instrumented at real thresholds. Standing lessons: the fingerprint
+clause composes the DECLARED recipe (invert → blends) into the
+expected value; line clauses measure PRESENCE per step (not areal
+share); spot-color declarations are picked against the artwork's own
+palette; shape graphics go in as assets until B9 lands.
 
 ## Materials plan 素材计划
 

@@ -37,3 +37,11 @@ dimensions) follow the Catalpha step-by-step dieline tutorial
 cited as the convention source; their sample template download was
 NOT taken: license unstated on the page). The panel artwork reuses
 the direction's registered acrylic pack (raw/ above).
+
+## T03 additions (2026-11-15) — the brochure spread's reference
+
+| file | source | license | note |
+|---|---|---|---|
+| reference/booklet-spread-ref.jpg | https://blog.spoongraphics.co.uk/wp-content/uploads/2013/mockup/20.jpg (600×451, from the "25 Free PSD Templates to Mockup Your Print Designs" roundup) | reference-only | an open booklet spread photographed on a table — the gutter, the two-page field and the folio placement visible; the craft target the spread matches (not redistributed as raw material) |
+
+The panel artwork reuses the direction's registered acrylic pack (raw/).
