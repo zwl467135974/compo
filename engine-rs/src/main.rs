@@ -788,6 +788,27 @@ fn main() {
         println!("{} records", rec.len() / 8);
         return;
     }
+    if cmd == "timelapse" {
+        // 延时摄影 (T21): replay a paint layer's stroke records progressively
+        // into a GIF — frame k carries the first ceil(total*(k+1)/frames) points.
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let flag_of = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+        let layer_id = flag_of("--layer").unwrap_or_else(|| fail("missing --layer <id>"));
+        let frames = flag_of("--frames").and_then(|s| s.parse::<usize>().ok()).unwrap_or(12).clamp(2, 600);
+        let delay = flag_of("--delay").and_then(|s| s.parse::<u32>().ok()).unwrap_or(80);
+        let out: PathBuf = match args.iter().position(|a| a == "-o") {
+            Some(i) => PathBuf::from(args.get(i + 1).unwrap_or_else(|| fail("missing output path"))),
+            None => dir.join("out-timelapse.gif"),
+        };
+        let mraw = fs::read(dir.join("manifest.json")).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        let m: serde_json::Value = serde_json::from_slice(&mraw).unwrap_or_else(|e| fail(&format!("manifest: {e}")));
+        let (w, h, frames_px) = ops2::timelapse_frames(&m, &dir, &layer_id, frames).unwrap_or_else(|e| fail(&e));
+        let refs: Vec<(&[u8], u32)> = frames_px.iter().map(|f| (f.as_slice(), delay)).collect();
+        let bytes = gif::encode_gif(w, h, &refs, &gif::GifEncodeOpts::default());
+        fs::write(&out, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", out.display())));
+        println!("timelapse: {} frames ({}x{}, delay {}ms) - {}", frames_px.len(), w, h, delay, out.display());
+        return;
+    }
     if cmd != "render" {
         fail(&format!("unknown command {cmd:?}"));
     }
@@ -2027,3 +2048,82 @@ pub fn canvas_boundary(px: &mut [u8], table: &[u8]) {
 
 
 
+
+#[cfg(test)]
+mod timelapse_tests {
+    use super::*;
+    use std::fs;
+
+    fn write_project(dir: &Path) -> PathBuf {
+        fs::create_dir_all(dir.join("images")).unwrap();
+        // the layer raster: 64×64 transparent
+        crate::encode_png(&dir.join("images/l.png"), 64, 64, &vec![0u8; 64 * 64 * 4]);
+        let strokes = serde_json::json!([
+            { "brush": { "size": 20.0, "hardness": 1.0, "spacing": 0.05, "color": [0.0, 0.0, 0.0, 1.0] },
+              "points": [
+                { "x": 10.0, "y": 32.0 }, { "x": 22.0, "y": 32.0 }, { "x": 34.0, "y": 32.0 }
+              ], "seed": 7 },
+            { "brush": { "size": 12.0, "hardness": 1.0, "spacing": 0.05, "color": [1.0, 0.0, 0.0, 1.0] },
+              "points": [
+                { "x": 40.0, "y": 32.0 }, { "x": 52.0, "y": 32.0 }
+              ], "seed": 9 }
+        ]);
+        let m = serde_json::json!({
+            "format": "compo-project", "version": 13,
+            "canvas": { "width": 64, "height": 64 },
+            "layers": [
+                { "id": "l", "kind": "image", "name": "paint", "imageFile": "images/l.png",
+                  "strokes": strokes }
+            ]
+        });
+        fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+        dir.to_path_buf()
+    }
+
+    fn ink_count(px: &[u8]) -> usize {
+        px.chunks(4).filter(|c| c[3] > 0).count()
+    }
+
+    #[test]
+    fn timelapse_frames_grow_monotonically_and_end_full() {
+        let dir = write_project(&std::env::temp_dir().join("compo-tl-test"));
+        let mraw = fs::read(dir.join("manifest.json")).unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&mraw).unwrap();
+        let (w, h, frames) = crate::ops2::timelapse_frames(&m, &dir, "l", 4).unwrap();
+        assert_eq!((w, h), (64, 64));
+        assert_eq!(frames.len(), 4);
+        let counts: Vec<usize> = frames.iter().map(|f| ink_count(f)).collect();
+        assert!(counts[0] > 0, "frame 0 has started painting");
+        for i in 1..counts.len() {
+            assert!(counts[i] >= counts[i - 1], "ink grows monotonically: {:?}", counts);
+        }
+        // the last frame equals a FULL replay (strokes-as-data: frame N is the
+        // layer raster)
+        let mut full = vec![0u8; 64 * 64 * 4];
+        let brush0: crate::paint::BrushSettings = serde_json::from_value(m["layers"][0]["strokes"][0]["brush"].clone()).unwrap();
+        let pts0 = crate::paint_v2::parse_points(&m["layers"][0]["strokes"][0]["points"]).unwrap();
+        crate::paint_v2::stroke_v2_core(&mut full, 64, 64, &brush0, &pts0, None);
+        let brush1: crate::paint::BrushSettings = serde_json::from_value(m["layers"][0]["strokes"][1]["brush"].clone()).unwrap();
+        let pts1 = crate::paint_v2::parse_points(&m["layers"][0]["strokes"][1]["points"]).unwrap();
+        crate::paint_v2::stroke_v2_core(&mut full, 64, 64, &brush1, &pts1, None);
+        assert_eq!(ink_count(&frames[3]), ink_count(&full), "the last frame is the full replay");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn timelapse_refuses_missing_layer_and_strokeless_layers() {
+        let dir = write_project(&std::env::temp_dir().join("compo-tl-test2"));
+        let mraw = fs::read(dir.join("manifest.json")).unwrap();
+        let m: serde_json::Value = serde_json::from_slice(&mraw).unwrap();
+        let e = crate::ops2::timelapse_frames(&m, &dir, "ghost", 4).unwrap_err();
+        assert!(e.contains("no layer"), "unknown layer refused: {e}");
+        // a strokeless layer
+        let m2 = serde_json::json!({
+            "format": "compo-project", "version": 13, "canvas": { "width": 8, "height": 8 },
+            "layers": [{ "id": "x", "kind": "image", "imageFile": "images/l.png" }]
+        });
+        let e2 = crate::ops2::timelapse_frames(&m2, &dir, "x", 4).unwrap_err();
+        assert!(e2.contains("no strokes"), "strokeless refused: {e2}");
+        fs::remove_dir_all(&dir).ok();
+    }
+}

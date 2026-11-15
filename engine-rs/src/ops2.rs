@@ -1032,3 +1032,103 @@ pub(crate) fn hex_to_rgb(hex: &str) -> [u8; 3] {
     let byte = |s: &str| u8::from_str_radix(s, 16).unwrap_or(0);
     [byte(&full[0..2]), byte(&full[2..4]), byte(&full[4..6])]
 }
+
+// ---------------------------------------------------------------------------
+// 延时摄影 (T21 slice 1, self-built): replay a paint layer's stroke records
+// progressively — frame k renders the first ⌈total·(k+1)/frames⌉ points of
+// the global point sequence (strokes-as-data replayed incrementally), GIF
+// encoded through the same encoder the timeline export uses.
+
+/// The strokes of one layer, parsed and seed-pinned, in painting order.
+struct TimelapseStroke {
+    brush: crate::paint::BrushSettings,
+    pts: Vec<crate::paint::StrokePoint>,
+}
+
+fn timelapse_strokes(m: &serde_json::Value, layer_id: &str) -> Result<(Vec<TimelapseStroke>, usize, usize, String), String> {
+    let layer = m
+        .get("layers")
+        .and_then(|l| l.as_array())
+        .and_then(|ls| ls.iter().find(|l| l.get("id").and_then(|v| v.as_str()) == Some(layer_id)))
+        .ok_or_else(|| format!("timelapse: no layer {layer_id:?}"))?;
+    if layer.get("kind").and_then(|v| v.as_str()) != Some("image") {
+        return Err("timelapse: needs an image layer".into());
+    }
+    let file = layer
+        .get("imageFile")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "timelapse: layer has no imageFile".to_string())?;
+    let strokes = layer
+        .get("strokes")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "timelapse: the layer carries no strokes (strokePath with record:true first)".to_string())?;
+    if strokes.is_empty() {
+        return Err("timelapse: no recorded strokes".into());
+    }
+    let mut recs: Vec<TimelapseStroke> = Vec::with_capacity(strokes.len());
+    let mut total = 0usize;
+    for (i, rec) in strokes.iter().enumerate() {
+        let mut brush: crate::paint::BrushSettings = serde_json::from_value(rec.get("brush").cloned().unwrap_or(serde_json::Value::Null))
+            .map_err(|e| format!("timelapse: strokes[{i}].brush: {e}"))?;
+        let pts = crate::paint_v2::parse_points(rec.get("points").unwrap_or(&serde_json::Value::Null))
+            .map_err(|e| format!("timelapse: strokes[{i}].points: {e}"))?;
+        if pts.is_empty() {
+            return Err(format!("timelapse: strokes[{i}] carries no points"));
+        }
+        brush.seed = rec.get("seed").and_then(|v| v.as_u64()).unwrap_or(0);
+        total += pts.len();
+        recs.push(TimelapseStroke { brush, pts });
+    }
+    if total == 0 {
+        return Err("timelapse: strokes carry no points".into());
+    }
+    Ok((recs, total, 0, file.to_string()))
+}
+
+/// Render the time-lapse frames: `(width, height, straight-RGBA frames)`.
+/// Frame 0 carries the first fraction of the painting; the last frame equals
+/// a full replay of every stroke (the layer raster by strokes-as-data).
+pub fn timelapse_frames(
+    m: &serde_json::Value,
+    root: &Path,
+    layer_id: &str,
+    frames: usize,
+) -> Result<(usize, usize, Vec<Vec<u8>>), String> {
+    let frames = frames.clamp(2, 600);
+    let (recs, total, _unused, file) = timelapse_strokes(m, layer_id)?;
+    let img = crate::decode_png_cached(&root.join(file), "timelapse layer");
+    let (nw, nh) = (img.w as usize, img.h as usize);
+    let mut out: Vec<Vec<u8>> = Vec::with_capacity(frames);
+    let mut done = 0usize;
+    let mut rec_i = 0usize;
+    let mut cut = 0usize;
+    for k in 0..frames {
+        let target = (((total as u64) * (k as u64 + 1)) / frames as u64) as usize;
+        while done < target && rec_i < recs.len() {
+            let remain = recs[rec_i].pts.len() - cut;
+            let take = remain.min(target - done);
+            cut += take;
+            done += take;
+            if cut >= recs[rec_i].pts.len() {
+                rec_i += 1;
+                cut = 0;
+                if rec_i >= recs.len() {
+                    break;
+                }
+            }
+            if done >= target {
+                break;
+            }
+        }
+        // render the prefix: strokes [0, rec_i) whole + rec_i's first `cut`
+        let mut px = vec![0u8; nw * nh * 4];
+        for r in recs.iter().take(rec_i) {
+            crate::paint_v2::stroke_v2_core(&mut px, nw as i32, nh as i32, &r.brush, &r.pts, None);
+        }
+        if rec_i < recs.len() && cut > 0 {
+            crate::paint_v2::stroke_v2_core(&mut px, nw as i32, nh as i32, &recs[rec_i].brush, &recs[rec_i].pts[..cut], None);
+        }
+        out.push(px);
+    }
+    Ok((nw, nh, out))
+}
