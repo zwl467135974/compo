@@ -122,7 +122,7 @@ fn grain_modulate(px: &mut [u8], w: i32, h: i32, rect: Rect, grain: &GrainSpec) 
 /// coordinates. `selection` is the grayscale gate per pixel. Returns the
 /// damaged rect (x0, y0, x1, y1). Deterministic.
 pub fn stroke_core(
-    px: &mut [u8],
+    px: &mut Vec<u8>,
     w: i32,
     h: i32,
     brush: &BrushSettings,
@@ -167,7 +167,7 @@ pub fn parse_symmetry(v: Option<&serde_json::Value>) -> Result<Option<PresetSymm
 /// rule. All passes share the brush (and its seed), each pass renders the
 /// same deterministic walk over its reflected points.
 pub fn stroke_core_sym(
-    px: &mut [u8],
+    px: &mut Vec<u8>,
     w: i32,
     h: i32,
     brush: &BrushSettings,
@@ -178,7 +178,10 @@ pub fn stroke_core_sym(
     grain: Option<&GrainSpec>,
 ) -> (i32, i32, i32, i32) {
     let Some(sym) = symmetry else {
-        let mut surf = Surface { w, h, buf: px.to_vec() };
+        // ONE buffer copy for the whole stroke (T19 perf): px's heap moves
+        // into `surf` (mem::take), `pre` is the single clone, and the result
+        // moves back into px at the end — the caller's Vec identity returns.
+        let mut surf = Surface { w, h, buf: std::mem::take(px) };
         // 混色笔 (T17): the mixer brush takes the reservoir path instead of
         // the coverage composite. Per-stroke determinism: the reservoir
         // STARTS loaded with the stroke colour (自动载入 semantics) — the
@@ -198,10 +201,10 @@ pub fn stroke_core_sym(
                 // conservative damage (the mixer's own budget guard fired)
                 Err(_) => Rect { x0: 0, y0: 0, x1: w, y1: h },
             };
-            px.copy_from_slice(&surf.buf);
             if let Some(g) = grain {
-                grain_modulate(px, w, h, dmg, g);
+                grain_modulate(&mut surf.buf, w, h, dmg, g);
             }
+            *px = std::mem::take(&mut surf.buf);
             return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
         }
         let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
@@ -209,13 +212,13 @@ pub fn stroke_core_sym(
         r.finish();
         let pre = surf.clone();
         let dmg = r.composite(&pre, &mut surf, selection, lock_transparency, true);
-        px.copy_from_slice(&surf.buf);
         if let Some(g) = grain {
-            grain_modulate(px, w, h, dmg, g);
+            grain_modulate(&mut surf.buf, w, h, dmg, g);
         }
+        *px = std::mem::take(&mut surf.buf);
         return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
     };
-    let mut surf = Surface { w, h, buf: px.to_vec() };
+    let mut surf = Surface { w, h, buf: std::mem::take(px) };
     let pre = surf.clone();
     let mut passes: Vec<StrokeRenderer> = Vec::with_capacity(sym.mirror_count() + 1);
     let mut make_pass = |pts: Vec<StrokePoint>| {
@@ -229,10 +232,10 @@ pub fn stroke_core_sym(
         make_pass(mirror);
     }
     let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, lock_transparency);
-    px.copy_from_slice(&surf.buf);
     if let Some(g) = grain {
-        grain_modulate(px, w, h, dmg, g);
+        grain_modulate(&mut surf.buf, w, h, dmg, g);
     }
+    *px = std::mem::take(&mut surf.buf);
     (dmg.x0, dmg.y0, dmg.x1, dmg.y1)
 }
 

@@ -31,6 +31,8 @@ export interface V2Extras {
   fadeSteps?: number;
   hueJitter?: number;
   saturationJitter?: number;
+  /** 对数空间间距 (T19)：按半径计步（大笔尖步数减半） */
+  spacingInRadii?: boolean;
   /** 混色笔湿度抖动 (T17)：走 Transfer.wetness（引擎仅在 transfer 启用时读取） */
   wetnessJitter?: number;
   /** 混色笔 (T17)：透传引擎 MixerSettings（enabled 开关 + Wet/Load/Mix/Flow） */
@@ -623,6 +625,7 @@ export function openV2BrushDialog(
   // ---- 间距 / 散布 / 抖动 / 湿边 / 噪点 ----
   checkbox('间距（关 = 速度间距）', () => ex.spacingEnabled !== false, (v) => { ex.spacingEnabled = v; });
   slider('间距 %', 1, 100, () => Math.round((ex.spacing ?? 0.1) * 100), (v) => { ex.spacing = v / 100; });
+  checkbox('对数空间间距（按半径计步，大笔尖步数减半）', () => ex.spacingInRadii === true, (v) => { ex.spacingInRadii = v; });
   checkbox('散布', () => ex.scatterEnabled === true, (v) => { ex.scatterEnabled = v; });
   slider('散布量 %', 0, 100, () => Math.round((ex.scatterJitter ?? 0) * 100), (v) => { ex.scatterJitter = v / 100; ex.scatterEnabled = true; });
   checkbox('双轴散布', () => ex.scatterBothAxes === true, (v) => { ex.scatterBothAxes = v; ex.scatterEnabled = true; });

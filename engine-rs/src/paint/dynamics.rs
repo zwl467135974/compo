@@ -653,10 +653,12 @@ pub fn base_diameter(b: &BrushSettings, s: &StepInput) -> f32 {
 }
 
 /// Distance to the next step at `p`: the diameter there times the spacing.
-fn step_len_for(brush: &BrushSettings, p: &StrokePoint) -> f64 {
+pub fn step_len_for(brush: &BrushSettings, p: &StrokePoint) -> f64 {
     let s = StepInput { point: *p, direction: 0.0, initial_direction: 0.0, step: 0 };
     let d = base_diameter(brush, &s).max(1.0);
-    f64::from(d * brush.spacing.max(0.01)).max(0.5)
+    // 对数空间间距 (T19): spacing in RADII halves the step on large tips
+    let k = if brush.spacing_in_radii { 0.5 } else { 1.0 };
+    f64::from(d * brush.spacing.max(0.01) * k).max(0.5)
 }
 
 /// Builds the primary dabs of a step (Shape Dynamics, Scattering, Transfer,

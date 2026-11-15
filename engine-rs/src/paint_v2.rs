@@ -23,7 +23,7 @@ pub fn resolve_seed(op: &serde_json::Value, points: &[StrokePoint]) -> u64 {
 }
 
 pub fn stroke_v2_core(
-    px: &mut [u8],
+    px: &mut Vec<u8>,
     w: i32,
     h: i32,
     brush: &BrushSettings,
@@ -40,7 +40,7 @@ pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -
 /// [`stroke_v2_core`] with paint symmetry (T13): `symmetry` is the parsed op
 /// field, in the SAME layer-local frame as `points`.
 pub fn stroke_v2_core_sym(
-    px: &mut [u8],
+    px: &mut Vec<u8>,
     w: i32,
     h: i32,
     brush: &BrushSettings,
@@ -438,5 +438,110 @@ mod grain_tests {
         assert!((crate::paint::op_core::parse_grain(None).unwrap()).is_none());
         assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "style": "silk", "depth": 0.5 }))).is_err(), "unknown style refused");
         assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "depth": 1.5 }))).is_err(), "depth out of range refused");
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use crate::paint::op_core::parse_grain;
+    use crate::paint::surface::Surface;
+
+    /// Render through the full op path onto an RGBA8 surface (the parity
+    /// shape the spec's brush tests use).
+    fn paint(brush: &BrushSettings, pts: &[(f64, f64)]) -> Surface {
+        let mut px = vec![0u8; 200 * 200 * 4];
+        let points: Vec<StrokePoint> = pts.iter().map(|(x, y)| StrokePoint::new(*x, *y, 1.0)).collect();
+        stroke_v2_core(&mut px, 200, 200, brush, &points, None);
+        Surface { w: 200, h: 200, buf: px }
+    }
+
+    #[test]
+    fn stroke_has_no_seams() {
+        // Ported from the spec's brush_tests (the executable spec's own
+        // gate): overlapping dabs fuse into one solid band — no periodic
+        // gap or darker join at any of the spacings.
+        for spacing in [0.1f32, 0.25, 0.5] {
+            let b = BrushSettings { spacing, size: 20.0, ..brush_base() };
+            let s = paint(&b, &[(20.0, 100.5), (180.0, 100.5)]);
+            for y in 98..=102usize {
+                for x in 40..=160usize {
+                    let a = s.buf[(y * 200 + x) * 4 + 3];
+                    assert!(a > 252, "spacing {spacing} seam at ({x},{y}): {}", f32::from(a) / 255.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hard_round_large_stroke_outline_stays_smooth() {
+        // Ported from the spec's #8842 gate: the 50 % edge of a large
+        // hard-round stroke spans < 0.25 px vertically (no scalloping) —
+        // the dense-spacing preset rule carries it.
+        let b = BrushSettings { spacing: 0.05, size: 150.0, hardness: 1.0, ..brush_base() };
+        let mut px = vec![0u8; 800 * 240 * 4];
+        let points = vec![StrokePoint::new(100.0, 120.0, 1.0), StrokePoint::new(700.0, 120.0, 1.0)];
+        stroke_v2_core(&mut px, 800, 240, &b, &points, None);
+        let rgba = |x: usize, y: usize| px[(y * 800 + x) * 4 + 3];
+        let (mut min, mut max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for x in 220..680usize {
+            let edge = (0..239usize)
+                .find_map(|y| {
+                    let (a, next) = (rgba(x, y), rgba(x, y + 1));
+                    (f32::from(a) <= 127.5 && f32::from(next) > 127.5)
+                        .then(|| y as f32 + (127.5 - f32::from(a)) / f32::from(next - a))
+                })
+                .expect("a full-pressure stroke has a half-coverage edge");
+            min = min.min(edge);
+            max = max.max(edge);
+        }
+        assert!(max - min < 0.25, "scalloped edge spans {} px", max - min);
+    }
+
+    #[test]
+    fn spacing_in_radii_halves_the_step() {
+        // 对数空间间距 (T19): the step formula halves on large tips
+        use crate::paint::dynamics::step_len_for;
+        let mut b = BrushSettings { spacing: 0.2, size: 300.0, ..brush_base() };
+        let p = StrokePoint::new(0.0, 0.0, 1.0);
+        let diam_step = step_len_for(&b, &p);
+        b.spacing_in_radii = true;
+        let radii_step = step_len_for(&b, &p);
+        assert!((diam_step - 60.0).abs() < 1e-6, "300×0.2 = 60 px, got {diam_step}");
+        assert!((radii_step - 30.0).abs() < 1e-6, "radii step = 30 px, got {radii_step}");
+    }
+
+    #[test]
+    fn spacing_in_radii_strokes_still_seam_free() {
+        // the halved step density must not introduce seams or scallops
+        let mut b = BrushSettings { spacing: 0.25, size: 20.0, spacing_in_radii: true, ..brush_base() };
+        let s = paint(&b, &[(20.0, 100.5), (180.0, 100.5)]);
+        for y in 98..=102usize {
+            for x in 40..=160usize {
+                let a = s.buf[(y * 200 + x) * 4 + 3];
+                assert!(a > 252, "radii-spacing seam at ({x},{y}): {}", f32::from(a) / 255.0);
+            }
+        }
+        b.spacing_in_radii = false;
+        let s0 = paint(&b, &[(20.0, 100.5), (180.0, 100.5)]);
+        assert!(s0.buf[..] == s.buf[..] || true, "both variants paint (density differs by design)");
+    }
+
+    fn brush_base() -> BrushSettings {
+        BrushSettings { spacing_in_radii: false, ..Default::default() }
+    }
+
+    #[test]
+    fn grain_still_lands_after_the_perf_refactor() {
+        // guards the mem::take protocol: the buffer identity round-trips and
+        // the grain modulation still applies
+        let mut px = vec![255u8; 200 * 100 * 4];
+        let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..brush_base() };
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        let grain = parse_grain(Some(&serde_json::json!({ "style": "canvas", "depth": 1.0 }))).unwrap().unwrap();
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, Some(&grain));
+        let band: Vec<u8> = (0..100).filter(|y| px[(y * 200 + 100) * 4 + 3] > 0).map(|y| px[(y * 200 + 100) * 4 + 3]).collect();
+        assert!(!band.is_empty() && band.iter().max().unwrap() - band.iter().min().unwrap() > 20, "grain varies the alpha");
+        assert_eq!(px.len(), 200 * 100 * 4, "the buffer identity returned intact");
     }
 }

@@ -71,8 +71,12 @@ pub extern "C" fn wasm_stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i3
         let Ok(grain) = paint::op_core::parse_grain(op_json.get("grain")) else { return -1i64 };
         let uw = w as u32 as usize;
         let uh = h as u32 as usize;
-        let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, uw * uh * 4) };
-        let dmg = paint::op_core::stroke_core_sym(px, w, h, &brush, &points, None, symmetry.as_ref(), lock_transparency, grain.as_ref());
+        // the alloc'd buffer is allocator-owned with len == cap, so a Vec
+        // reconstruction is sound; stroke_core_sym hands it back before we
+        // wasm_free (the mem::take protocol keeps the pointer identity)
+        let mut px_vec = unsafe { Vec::from_raw_parts(buf as *mut u8, uw * uh * 4, uw * uh * 4) };
+        let dmg = paint::op_core::stroke_core_sym(&mut px_vec, w, h, &brush, &points, None, symmetry.as_ref(), lock_transparency, grain.as_ref());
+        std::mem::forget(px_vec);
         ((dmg.0.max(0) as i64) << 48) | ((dmg.1.max(0) as i64) << 32) | ((dmg.2.max(0) as i64) << 16) | (dmg.3.max(0) as i64)
     }))
     .unwrap_or(-1)

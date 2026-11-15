@@ -18,7 +18,8 @@
 //!   of a stroke) are replaced by their serial loops; the spec's own tests
 //!   pin serial == parallel bit-identity, so this changes scheduling only.
 //!   Rayon lands with the perf ticket (T19) if profiling asks for it.
-//! - **no caches yet**: tip mips build directly (`Mips::new`) and the
+//! - tip mips come from `mip_cache::tip_mips` (the bounded LRU, T19: the
+//!   stale "no caches yet" note was wrong — the wiring landed with the caches).
 //!   procedural pattern bakes per call — the T8 LRUs are pure reuse, their
 //!   spec test pins cached == uncached bit-identity.
 //! - **std HashMap** instead of FxHashMap: every consumer of the tile map

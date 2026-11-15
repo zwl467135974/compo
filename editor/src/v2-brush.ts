@@ -208,6 +208,8 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
 
   if (ex.wetEdges === true) out.wetEdges = true;
   if (ex.noise === true) out.noise = true;
+  // 对数空间间距 (T19)：按半径计步——大笔尖步数减半
+  if (ex.spacingInRadii === true) out.spacingInRadii = true;
 
   // Texture (procedural patterns; an explicit tile rides the same shape)
   if (ex.textureEnabled === true) {

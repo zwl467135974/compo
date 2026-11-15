@@ -85,6 +85,10 @@ function testMixerWetness(): void {
   const mixer = { enabled: true, wet: 0.8, load: 1, mix: 0.6, flow: 1, sampleAllLayers: false, cleanAfterStroke: true, loadAfterStroke: true };
   const out2 = translateExtras({ mixer }) as Record<string, unknown>;
   assert(JSON.stringify(out2.mixer) === JSON.stringify(mixer), 'mixer passes through untouched');
+  // 对数空间间距 (T19): the radii-spacing flag maps directly
+  const out3 = translateExtras({ spacingInRadii: true }) as Record<string, unknown>;
+  assert(out3.spacingInRadii === true, 'spacingInRadii mapped');
+  assert(!('spacingInRadii' in translateExtras({})), 'absent by default');
 }
 
 function testGrainChannel(): void {

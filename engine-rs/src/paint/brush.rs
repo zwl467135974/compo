@@ -671,6 +671,11 @@ pub struct BrushSettings {
     /// Shortcut for Transfer › Opacity › Pen Pressure.
     #[serde(alias = "pressure_opacity")]
     pub pressure_opacity: bool,
+    /// 对数空间间距 (T19, self-built — paint-direction's libmypaint reading):
+    /// spacing counts RADII instead of diameters, halving the stamp count on
+    /// large tips (dabs-per-radius). Off = the legacy diameter semantics.
+    #[serde(default)]
+    pub spacing_in_radii: bool,
     /// Straight RGBA colour (display RGB). Commands fill it from the
     /// foreground colour.
     pub color: [f32; 4],
@@ -748,6 +753,7 @@ impl Default for BrushSettings {
             // Off, as the reference application leaves it after Reset Tool (#11809).
             pressure_size: false,
             pressure_opacity: false,
+            spacing_in_radii: false,
             color: [0.0, 0.0, 0.0, 1.0],
             color_cmyk: None,
             background: [1.0, 1.0, 1.0, 1.0],
