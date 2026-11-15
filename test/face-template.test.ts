@@ -229,3 +229,34 @@ test('op surface — render mode params validate and apply', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('T23 stage ④: the light dials each move the render deterministically', () => {
+  const W = 160, H = 200; // 64..4000 the op window; renderHead itself takes ints
+  void W;
+  const spec = validateFaceSpec({ faceH: 0.8, turn: 0, lightDeg: 0, w: W, h: H });
+  const render = (over: Record<string, number>): Uint8ClampedArray => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    renderHead(px, W, H, { ...spec, ...over });
+    return px;
+  };
+  const base = render({});
+  // determinism: the same spec renders byte-identically
+  const again = render({});
+  let same = 0;
+  for (let i = 0; i < base.length; i++) if (base[i] === again[i]) same++;
+  assert.equal(same, base.length, 'the render is byte-reproducible');
+  // each dial changes the bytes
+  for (const [name, over] of [
+    ['lightDeg', { lightDeg: 45 }],
+    ['ambient', { ambient: 0.5 }],
+    ['contrast', { contrast: 1.4 }],
+    ['elev', { elev: 65 }],
+  ] as Array<[string, Record<string, number>]>) {
+    const d = render(over);
+    let diff = 0;
+    for (let i = 0; i < base.length; i += 4) {
+      if (Math.abs(base[i] - d[i]) > 2) diff++;
+    }
+    assert.ok(diff > 20, `${name} moves the render (${diff} px changed)`);
+  }
+});

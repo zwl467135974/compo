@@ -16,7 +16,7 @@ use super::brush::{
 use super::procedural::{bristle_tip, chalk_tip, charcoal_tip, grass_tip, leaf_tip, rake_tip, spatter_tip, sponge_tip, star_tip};
 
 /// Preset groups, in panel order.
-pub const GROUPS: [&str; 4] = ["General", "Dry Media", "Wet Media", "Special Effects"];
+pub const GROUPS: [&str; 5] = ["General", "Dry Media", "Wet Media", "Special Effects", "Genesis"];
 
 fn preset(group: &str, name: &str, brush: BrushSettings) -> BrushPreset {
     BrushPreset { name: name.to_string(), brush, builtin: true, group: group.to_string(), folder: Vec::new(), captures: Default::default() }
@@ -446,12 +446,41 @@ impl Texture {
 }
 
 /// The built-in preset set, in display order (grouped by [`GROUPS`]).
+/// Genesis 质感笔刷 (T23, stage ③'s texture-brush semantics): the digital-
+/// painting craft brushes the owner's north-star line calls for — pore
+/// texture, skin softening, and the impasto workhorse. Each pairs a soft
+/// round with the paper/noise texture at low depth (the pore grain), so the
+/// texture semantics ride the SAME Texture channel the Texture dialog edits.
+fn genesis(base: &BrushSettings) -> Vec<BrushPreset> {
+    let g = |n: &str, b: BrushSettings| preset("Genesis", n, b);
+    let pore = Texture {
+        enabled: true,
+        pattern: Pattern::Procedural { style: PatternStyle::Paper, size: 128, seed: 11 },
+        depth: 0.25,
+        each_tip: true,
+        ..Default::default()
+    };
+    let grain = Texture {
+        enabled: true,
+        pattern: Pattern::Procedural { style: PatternStyle::Noise, size: 96, seed: 7 },
+        depth: 0.18,
+        each_tip: true,
+        ..Default::default()
+    };
+    vec![
+        g("Pore Texture", BrushSettings { size: 24.0, hardness: 0.0, spacing: 0.1, flow: 0.6, texture: pore.clone(), ..base.clone() }),
+        g("Skin Soften", BrushSettings { size: 60.0, hardness: 0.0, spacing: 0.12, flow: 0.35, texture: grain.clone(), ..base.clone() }),
+        g("Impasto Hard", BrushSettings { size: 36.0, hardness: 0.9, spacing: 0.05, flow: 0.85, texture: pore, ..base.clone() }),
+    ]
+}
+
 pub fn builtin() -> Vec<BrushPreset> {
     let base = BrushSettings { pressure_size: false, spacing: 0.25, ..Default::default() };
     let mut v = general(&base);
     v.extend(dry_media(&base));
     v.extend(wet_media(&base));
     v.extend(special_effects(&base));
+    v.extend(genesis(&base));
     v
 }
 
@@ -488,5 +517,27 @@ mod tests {
             let back: BrushPreset = serde_json::from_str(&j).unwrap();
             assert_eq!(back, *p, "{}", p.name);
         }
+    }
+}
+
+#[cfg(test)]
+mod genesis_tests {
+    use super::*;
+
+    #[test]
+    fn the_genesis_group_ships_texture_semantics() {
+        let v = builtin();
+        let gen: Vec<&BrushPreset> = v.iter().filter(|p| p.group == "Genesis").collect();
+        assert_eq!(gen.len(), 3, "three Genesis presets");
+        for p in &gen {
+            assert!(p.brush.texture.enabled, "{} carries an enabled texture", p.name);
+            assert!(p.brush.texture.each_tip, "{} textures per tip (the pore grain rides every dab)", p.name);
+            assert!(p.brush.texture.depth > 0.0 && p.brush.texture.depth <= 0.3, "{} keeps the grain subtle", p.name);
+        }
+        // the pore brush: the paper pattern at low flow (the pore-grain pass)
+        let pore = gen.iter().find(|p| p.name == "Pore Texture").expect("Pore Texture preset");
+        assert!(pore.brush.flow < 0.7, "pore build-up stays gentle");
+        // the wasm presets surface carries the group (agents see it)
+        assert!(GROUPS.contains(&"Genesis"), "the panel order names the group");
     }
 }
