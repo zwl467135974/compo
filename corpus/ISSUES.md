@@ -175,6 +175,18 @@ closes it → `wontfix <reason>` by owner decision only.
   e-commerce 精修 case (white product on a light studio bg). Track B row
   B8. · evidence: product-retouch/T01-white-bg/runs/RECORDS.md,
   T01-white-bg/runs/2026-11-14/verdict.json (run 1's extent FAILs) · open
+- #16 [software] 2026-11-15 · archviz-post/T01 · the lens-effects
+  one-settings validation REQUIRES all ~25 fields (flare*/star*/mist*/
+  prism*/bokeh*/volumetric*) even though format.md says "All fields
+  additive-optional; absent rides the kernel defaults" — the kernel
+  semantics are additive-optional but the loader's validation is
+  all-required (a partial struct lists every unset field as an error).
+  The agent ergonomics gap: a minimal declarative pass-through
+  ({ effect: 'volumetric', volumetricDecay: 93 }) is impossible; the
+  corpus passes the full struct with documented defaults. · evidence:
+  archviz-post/T01-atmosphere/tools/gen-atmo.mjs (the full-struct
+  workaround), archviz-post/T01-atmosphere/runs/2026-11-15/verdict.log
+  · open
 - #13 [software] 2026-11-14 · creator-covers/T02 · an adjustment layer
   written with NESTED params (`adjustment: { type: "camera-raw",
   params: { exposure } }`) validates CLEAN and silently applies NOTHING

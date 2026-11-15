@@ -1,0 +1,78 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1600,
+    "height": 1064
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-villa-day.jpg",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "grade",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "camera-raw",
+        "temperature": 12,
+        "exposure": -0.15,
+        "contrast": 6,
+        "highlights": -8,
+        "shadows": 10
+      }
+    },
+    {
+      "id": "warm",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "photo-filter",
+        "color": [
+          236,
+          138,
+          60
+        ],
+        "density": 25,
+        "preserveLuminosity": true
+      }
+    },
+    {
+      "id": "lens",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "lens-effects",
+        "effect": "volumetric",
+        "threshold": 62,
+        "flareAmount": 30,
+        "flareLength": 40,
+        "flareBlue": 40,
+        "starAmount": 30,
+        "starLength": 12,
+        "starPoints": 6,
+        "starAngle": 0,
+        "mistStrength": 22,
+        "mistSize": 60,
+        "prismAmount": 20,
+        "prismCopies": 3,
+        "prismOffset": 15,
+        "prismAngle": 0,
+        "prismBlur": 20,
+        "prismFringe": 30,
+        "bokehRadius": 2,
+        "bokehBrightness": 50,
+        "bokehRing": 100,
+        "bokehShape": "round",
+        "volumetricAmount": 60,
+        "volumetricDecay": 93,
+        "volumetricLength": 45,
+        "volumetricX": -1,
+        "volumetricY": -1
+      }
+    }
+  ]
+}

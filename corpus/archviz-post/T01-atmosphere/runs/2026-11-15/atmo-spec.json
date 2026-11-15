@@ -1,0 +1,99 @@
+{
+  "canvas": {
+    "W": 1600,
+    "H": 1064
+  },
+  "raw": {
+    "file": "raw-villa-day.jpg",
+    "w": 1600,
+    "h": 1064
+  },
+  "recipe": {
+    "cameraRaw": {
+      "temperature": 12,
+      "exposure": -0.15,
+      "contrast": 6,
+      "highlights": -8,
+      "shadows": 10
+    },
+    "photoFilter": {
+      "color": [
+        236,
+        138,
+        60
+      ],
+      "density": 25,
+      "preserveLuminosity": true
+    },
+    "lensEffects": {
+      "effect": "volumetric",
+      "threshold": 62,
+      "flareAmount": 30,
+      "flareLength": 40,
+      "flareBlue": 40,
+      "starAmount": 30,
+      "starLength": 12,
+      "starPoints": 6,
+      "starAngle": 0,
+      "mistStrength": 22,
+      "mistSize": 60,
+      "prismAmount": 20,
+      "prismCopies": 3,
+      "prismOffset": 15,
+      "prismAngle": 0,
+      "prismBlur": 20,
+      "prismFringe": 30,
+      "bokehRadius": 2,
+      "bokehBrightness": 50,
+      "bokehRing": 100,
+      "bokehShape": "round",
+      "volumetricAmount": 60,
+      "volumetricDecay": 93,
+      "volumetricLength": 45,
+      "volumetricX": -1,
+      "volumetricY": -1
+    }
+  },
+  "skyWindow": [
+    1100,
+    60,
+    420,
+    260
+  ],
+  "shaftWindow": [
+    520,
+    240,
+    380,
+    240
+  ],
+  "facadeWindows": [
+    [
+      420,
+      560,
+      260,
+      180
+    ],
+    [
+      980,
+      620,
+      240,
+      160
+    ]
+  ],
+  "mistWindow": [
+    640,
+    300,
+    300,
+    180
+  ],
+  "bands": {
+    "warmthMin": 15,
+    "shaftMin": 10,
+    "textureMin": 0.85,
+    "mistMax": 0.92,
+    "lumaBand": [
+      -25,
+      15
+    ]
+  }
+}
