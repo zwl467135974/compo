@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::surface::{GraySelection, Surface};
 use super::mixer::{MixerState, MixerSettings};
+use super::brush::PatternStyle;
 use super::symmetry::{PresetSymmetry, SymmetryMode};
 use super::{BrushSettings, Rect, Stroke, StrokePoint, StrokeRenderer};
 
@@ -58,6 +59,65 @@ pub fn resolve_seed(op: &serde_json::Value, points: &[StrokePoint]) -> u64 {
         .unwrap_or_else(|| super::rng::seed_from_bytes(format!("{points:?}").as_bytes()))
 }
 
+/// 画布纹理通道 (T17 slice 2, self-built): per-stroke grain — the deposited
+/// ink's alpha modulates by a seamless procedural pattern, so the stroke
+/// picks up canvas tooth (PS's canvas-texture painting, as a stroke channel
+/// rather than a brush-tip setting).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GrainSpec {
+    pub style: PatternStyle,
+    pub size: u32,
+    pub seed: u32,
+    /// 0..1 — how strongly the grain modulates the deposited alpha.
+    pub depth: f32,
+}
+
+/// Parse the op's optional `grain`: absent/null → None; else
+/// `{ style?, size?, seed?, depth }` with depth required in 0..1.
+pub fn parse_grain(v: Option<&serde_json::Value>) -> Result<Option<GrainSpec>, String> {
+    let Some(v) = v else { return Ok(None) };
+    if v.is_null() {
+        return Ok(None);
+    }
+    let obj = v.as_object().ok_or_else(|| "strokePath v2: grain must be an object".to_string())?;
+    let style = match obj.get("style").and_then(|q| q.as_str()) {
+        None | Some("noise") => PatternStyle::Noise,
+        Some("canvas") => PatternStyle::Canvas,
+        Some("paper") => PatternStyle::Paper,
+        Some("dots") => PatternStyle::Dots,
+        Some(other) => return Err(format!("strokePath v2: grain.style must be noise/canvas/paper/dots, got {other:?}")),
+    };
+    let size = obj.get("size").and_then(|q| q.as_u64()).unwrap_or(128).clamp(8, 1024) as u32;
+    let seed = obj.get("seed").and_then(|q| q.as_u64()).unwrap_or(1) as u32;
+    let depth = obj
+        .get("depth")
+        .and_then(|q| q.as_f64())
+        .ok_or_else(|| "strokePath v2: grain.depth (0..1) required when grain is set".to_string())?;
+    if !(0.0..=1.0).contains(&depth) || !depth.is_finite() {
+        return Err("strokePath v2: grain.depth must be 0..1".to_string());
+    }
+    Ok(Some(GrainSpec { style, size, seed, depth: depth as f32 }))
+}
+
+/// Modulate the deposited ink's alpha by the grain over `rect` (straight
+/// RGBA: the colour stays, less ink landed).
+fn grain_modulate(px: &mut [u8], w: i32, h: i32, rect: Rect, grain: &GrainSpec) {
+    let img = super::procedural::pattern(grain.style, grain.size, grain.seed);
+    let depth = grain.depth.clamp(0.0, 1.0) as f32;
+    for y in rect.y0.max(0)..rect.y1.min(h) {
+        for x in rect.x0.max(0)..rect.x1.min(w) {
+            let i = (y * w + x) as usize * 4;
+            let a = px[i + 3];
+            if a == 0 {
+                continue;
+            }
+            let v = img.sample_wrap(x as f32, y as f32);
+            let m = (1.0 - depth + depth * v).clamp(0.0, 1.0);
+            px[i + 3] = ((f32::from(a) * m).round() as i32).clamp(0, 255) as u8;
+        }
+    }
+}
+
 /// Paint one v2 stroke over `px` (straight RGBA8, w·h·4) in layer-local
 /// coordinates. `selection` is the grayscale gate per pixel. Returns the
 /// damaged rect (x0, y0, x1, y1). Deterministic.
@@ -69,7 +129,7 @@ pub fn stroke_core(
     points: &[StrokePoint],
     selection: Option<&GraySelection>,
 ) -> (i32, i32, i32, i32) {
-    stroke_core_sym(px, w, h, brush, points, selection, None, false)
+    stroke_core_sym(px, w, h, brush, points, selection, None, false, None)
 }
 
 /// Parse the op's optional `symmetry` (paint symmetry — T13): absent/null →
@@ -115,6 +175,7 @@ pub fn stroke_core_sym(
     selection: Option<&GraySelection>,
     symmetry: Option<&PresetSymmetry>,
     lock_transparency: bool,
+    grain: Option<&GrainSpec>,
 ) -> (i32, i32, i32, i32) {
     let Some(sym) = symmetry else {
         let mut surf = Surface { w, h, buf: px.to_vec() };
@@ -138,6 +199,9 @@ pub fn stroke_core_sym(
                 Err(_) => Rect { x0: 0, y0: 0, x1: w, y1: h },
             };
             px.copy_from_slice(&surf.buf);
+            if let Some(g) = grain {
+                grain_modulate(px, w, h, dmg, g);
+            }
             return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
         }
         let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
@@ -146,6 +210,9 @@ pub fn stroke_core_sym(
         let pre = surf.clone();
         let dmg = r.composite(&pre, &mut surf, selection, lock_transparency, true);
         px.copy_from_slice(&surf.buf);
+        if let Some(g) = grain {
+            grain_modulate(px, w, h, dmg, g);
+        }
         return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
     };
     let mut surf = Surface { w, h, buf: px.to_vec() };
@@ -163,6 +230,9 @@ pub fn stroke_core_sym(
     }
     let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, lock_transparency);
     px.copy_from_slice(&surf.buf);
+    if let Some(g) = grain {
+        grain_modulate(px, w, h, dmg, g);
+    }
     (dmg.x0, dmg.y0, dmg.x1, dmg.y1)
 }
 

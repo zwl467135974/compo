@@ -48,8 +48,9 @@ pub fn stroke_v2_core_sym(
     selection: Option<&GraySelection>,
     symmetry: Option<&crate::paint::symmetry::PresetSymmetry>,
     lock_transparency: bool,
+    grain: Option<&crate::paint::op_core::GrainSpec>,
 ) -> (i32, i32, i32, i32) {
-    crate::paint::op_core::stroke_core_sym(px, w, h, brush, points, selection, symmetry, lock_transparency)
+    crate::paint::op_core::stroke_core_sym(px, w, h, brush, points, selection, symmetry, lock_transparency, grain)
 }
 
 #[cfg(test)]
@@ -225,7 +226,7 @@ mod tests {
         let points = vec![StrokePoint::new(30.0, 50.0, 1.0), StrokePoint::new(80.0, 50.0, 1.0)];
         let sym = crate::paint::symmetry::PresetSymmetry::new(
             crate::paint::symmetry::SymmetryMode::Vertical, [100.0, 50.0], 0.0).unwrap();
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, Some(&sym), false);
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, Some(&sym), false, None);
         let ink_at = |px: &[u8], x: usize| -> bool {
             (0..100).any(|y| px[(y * 200 + x) * 4 + 3] > 40)
         };
@@ -250,7 +251,7 @@ mod tests {
         let sym = crate::paint::symmetry::PresetSymmetry::new(
             crate::paint::symmetry::SymmetryMode::Dual, [100.0, 50.0], 0.0).unwrap();
         let mut pxs = vec![0u8; 200 * 100 * 4];
-        stroke_v2_core_sym(&mut pxs, 200, 100, &brush, &points, None, Some(&sym), false);
+        stroke_v2_core_sym(&mut pxs, 200, 100, &brush, &points, None, Some(&sym), false, None);
         let mut px1 = vec![0u8; 200 * 100 * 4];
         stroke_v2_core(&mut px1, 200, 100, &brush, &points, None);
         let alpha = |px: &[u8]| px[(50 * 200 + 100) * 4 + 3];
@@ -328,7 +329,7 @@ mod mixer_tests {
         let before = px[(50 * 200 + 60) * 4];
         let brush = mixer_brush(1.0, 0.8);
         let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, None);
         let after = px[(50 * 200 + 60) * 4];
         assert!(after < before, "wet mixer moved the canvas colour towards the reservoir: {before} → {after}");
     }
@@ -339,8 +340,8 @@ mod mixer_tests {
         let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
         let mut a = colored_canvas(200, 120, 40);
         let mut b = colored_canvas(200, 120, 40);
-        stroke_v2_core_sym(&mut a, 200, 100, &brush, &points, None, None, false);
-        stroke_v2_core_sym(&mut b, 200, 100, &brush, &points, None, None, false);
+        stroke_v2_core_sym(&mut a, 200, 100, &brush, &points, None, None, false, None);
+        stroke_v2_core_sym(&mut b, 200, 100, &brush, &points, None, None, false, None);
         assert_eq!(a, b, "the mixer is deterministic per stroke (per-stroke reservoir)");
     }
 
@@ -350,7 +351,7 @@ mod mixer_tests {
         let mut px = colored_canvas(220, 30, 30);
         let brush = mixer_brush(0.0, 0.0);
         let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, None);
         // brush.color default is black: the stroke band is near-black
         assert!(px[(50 * 200 + 60) * 4] < 40, "dry brush deposits reservoir colour, got {}", px[(50 * 200 + 60) * 4]);
         // far from the band the canvas is untouched
@@ -365,11 +366,11 @@ mod mixer_tests {
         let mut brush = mixer_brush(1.0, 0.8);
         brush.mixer.enabled = false;
         let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, None);
         assert!(px[(50 * 200 + 60) * 4 + 3] > 0, "normal stroke painted");
         let mut clean = vec![0u8; 200 * 100 * 4];
         let normal = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
-        stroke_v2_core_sym(&mut clean, 200, 100, &normal, &points, None, None, false);
+        stroke_v2_core_sym(&mut clean, 200, 100, &normal, &points, None, None, false, None);
         assert_eq!(px, clean, "disabled mixer = identical to the normal stroke");
     }
 
@@ -380,5 +381,62 @@ mod mixer_tests {
         assert!((m.wet - 0.5).abs() < 1e-6 && (m.load - 0.5).abs() < 1e-6, "PS defaults wet/load 50%");
         let back: MixerSettings = serde_json::from_str(r#"{"enabled": true, "wet": 0.8, "mix": 0.3}"#).unwrap();
         assert!(back.enabled && (back.wet - 0.8).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod grain_tests {
+    use super::*;
+
+    #[test]
+    fn grain_modulates_the_deposited_alpha() {
+        // an opaque white canvas, a black stroke: with deep grain the in-band
+        // alphas VARY; without grain they are uniform
+        let mut px = vec![255u8; 200 * 100 * 4];
+        let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false, None);
+        let mut pxg = vec![255u8; 200 * 100 * 4];
+        let grain = crate::paint::op_core::parse_grain(Some(&serde_json::json!({
+            "style": "canvas", "size": 64, "seed": 3, "depth": 1.0
+        }))).unwrap().unwrap();
+        stroke_v2_core_sym(&mut pxg, 200, 100, &brush, &points, None, None, false, Some(&grain));
+        // collect in-band alphas at one x
+        let band = |px: &[u8], x: usize| -> Vec<u8> {
+            (0..100).filter(|y| px[(y * 200 + x) * 4 + 3] > 0).map(|y| px[(y * 200 + x) * 4 + 3]).collect()
+        };
+        let plain = band(&px, 100);
+        let grained = band(&pxg, 100);
+        assert!(!plain.is_empty(), "the stroke band exists");
+        let spread = grained.iter().max().unwrap() - grained.iter().min().unwrap();
+        assert!(spread > 20, "grained alphas vary, spread = {spread}");
+        // the grain never ADDS ink: every grained alpha ≤ its plain counterpart
+        for (g, p) in grained.iter().zip(plain.iter()) {
+            assert!(g <= p, "grain added ink: {g} > {p}");
+        }
+    }
+
+    #[test]
+    fn grain_depth_zero_is_a_no_op() {
+        let mut a = vec![255u8; 200 * 100 * 4];
+        let mut b = vec![255u8; 200 * 100 * 4];
+        let brush = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        stroke_v2_core_sym(&mut a, 200, 100, &brush, &points, None, None, false, None);
+        let grain = crate::paint::op_core::parse_grain(Some(&serde_json::json!({
+            "style": "paper", "depth": 0.0
+        }))).unwrap().unwrap();
+        stroke_v2_core_sym(&mut b, 200, 100, &brush, &points, None, None, false, Some(&grain));
+        assert_eq!(a, b, "depth 0 modulates nothing");
+    }
+
+    #[test]
+    fn grain_parses_and_refuses_bad_configs() {
+        let g = crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "style": "dots", "depth": 0.5, "size": 96, "seed": 7 }))).unwrap().unwrap();
+        assert_eq!(g.style, crate::paint::brush::PatternStyle::Dots);
+        assert_eq!(g.size, 96);
+        assert!((crate::paint::op_core::parse_grain(None).unwrap()).is_none());
+        assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "style": "silk", "depth": 0.5 }))).is_err(), "unknown style refused");
+        assert!(crate::paint::op_core::parse_grain(Some(&serde_json::json!({ "depth": 1.5 }))).is_err(), "depth out of range refused");
     }
 }

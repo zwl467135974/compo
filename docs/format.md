@@ -715,6 +715,12 @@ the field claim `version: 13`.
   double-darken. A record carries the field when the stroke painted with it
   (a replay without it renders one side only). Radial/mandala modes are a
   DEFERRED self-built item and refused by name.
+- **画布纹理通道 (T17 slice 2, self-built)**: the op may carry `grain:
+  { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` — after the
+  stroke composite the deposited ink's alpha modulates by the seamless
+  procedural pattern (`grain_modulate`; depth 0..1, colour untouched — less
+  ink landed, not lighter ink). Per STROKE, deterministic, replayable. The
+  wasm session painter accepts the same field.
 
 ### The op surface
 

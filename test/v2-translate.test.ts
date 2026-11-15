@@ -87,6 +87,17 @@ function testMixerWetness(): void {
   assert(JSON.stringify(out2.mixer) === JSON.stringify(mixer), 'mixer passes through untouched');
 }
 
+function testGrainChannel(): void {
+  // 画布纹理通道 (T17 slice 2): the flat keys reshape into the op's grain
+  const out = translateExtras({ grainEnabled: true, grainStyle: 'paper', grainSize: 96, grainDepth: 0.7 }) as Record<string, Record<string, unknown>>;
+  const g = out.grain as Record<string, unknown>;
+  assert(g.style === 'paper' && g.size === 96 && g.depth === 0.7, 'grain mapped');
+  assert(g.seed === 1, 'seed pinned');
+  // off = nothing
+  assert(!('grain' in translateExtras({})), 'no grain key by default');
+  assert(!('grain' in translateExtras({ grainEnabled: false, grainDepth: 0.5 })), 'disabled grain emits nothing');
+}
+
 function testSymmetryMirrorMath(): void {
   // ports of symmetry.rs — vertical reflects x about the axis
   const pts = [{ x: 30, y: 50, pressure: 0.7 }];
@@ -139,6 +150,7 @@ const tests: Array<[string, () => void]> = [
   ['fcSample: Rust goldens', testFcMatchesRustGoldens],
   ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
   ['translateExtras: mixer wetness + mixer passthrough', testMixerWetness],
+  ['translateExtras: canvas grain channel', testGrainChannel],
 ];
 
 let failed = 0;

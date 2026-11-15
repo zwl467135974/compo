@@ -53,6 +53,11 @@ export interface V2Extras {
   textureMode?: string;
   /** 图片笔尖：引擎 GrayTile serde 形（u16 小端 base64） */
   tipImage?: { width: number; height: number; data: string };
+  /** 画布纹理通道 (T17 切片 2)：笔画沉积 alpha 按程序图案调制 */
+  grainEnabled?: boolean;
+  grainStyle?: string;
+  grainSize?: number;
+  grainDepth?: number;
   dualEnabled?: boolean;
   /** 第二笔刷尺寸（px，引擎 dualBrush.size） */
   dualSize?: number;
@@ -567,6 +572,14 @@ export function openV2BrushDialog(
   checkbox('描边后清洁', () => mx().cleanAfterStroke, (v) => { setMx({ cleanAfterStroke: v }); }, mxSection);
   checkbox('描边后载入', () => mx().loadAfterStroke, (v) => { setMx({ loadAfterStroke: v }); }, mxSection);
   hint('混色笔经蓄水池路径作画：湿=拾取画布色的速度，混合=画布色进入落笔色的比例，载入=蓄水池补充速度。v1 每笔起笔即载入前景色（跨笔蓄水为会话态，不参与回放——文档化偏离）；无实时预览，抬笔落定。', mxSection);
+
+  // ---- 画布纹理通道 (T17 切片 2)：笔画沉积按程序图案调制（拾取画布纹理） ----
+  const grSection = details('画布纹理');
+  checkbox('启用画布纹理', () => ex.grainEnabled === true, (v) => { ex.grainEnabled = v; }, grSection);
+  select('图案', [['canvas', '画布'], ['noise', '噪点'], ['paper', '纸纹'], ['dots', '圆点']], () => ex.grainStyle ?? 'canvas', (v) => { ex.grainStyle = v; ex.grainEnabled = true; }, grSection);
+  slider('纹理大小 px', 8, 512, () => Math.round(ex.grainSize ?? 128), (v) => { ex.grainSize = v; ex.grainEnabled = true; }, (v) => `${v}px`, grSection);
+  slider('深度 %', 1, 100, () => Math.round((ex.grainDepth ?? 0.5) * 100), (v) => { ex.grainDepth = v / 100; ex.grainEnabled = true; }, pct, grSection);
+  hint('逐笔画画布纹理：落笔 alpha 按无缝程序图案调制（深度=调制强度）。与笔刷纹理（按 dab）不同，这是整笔通道。无实时预览，抬笔落定。', grSection);
   checkbox('噪点', () => ex.noise === true, (v) => { ex.noise = v; });
 
   // ---- 纹理 ----

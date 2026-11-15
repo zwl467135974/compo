@@ -237,6 +237,17 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
     };
   }
 
+  // 画布纹理通道 (T17 slice 2): per-stroke grain — the deposited ink's
+  // alpha modulates by the procedural pattern
+  if (ex.grainEnabled === true) {
+    out.grain = {
+      style: typeof ex.grainStyle === 'string' ? ex.grainStyle : 'canvas',
+      size: typeof ex.grainSize === 'number' && ex.grainSize >= 8 ? Math.round(ex.grainSize) : 128,
+      seed: 1,
+      depth: typeof ex.grainDepth === 'number' ? clamp01(ex.grainDepth) || 0.01 : 0.5,
+    };
+  }
+
   // Pass through engine-shaped fields the dialog doesn't manage (a picked
   // preset carries them). The options-bar-owned core (size/hardness/opacity/
   // flow/color) deliberately does NOT pass through — those come from the spec.

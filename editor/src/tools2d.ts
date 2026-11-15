@@ -469,9 +469,12 @@ export class PaintTools {
     }
     // 混色笔 (T17)：brush.mixer.enabled 时走蓄水池路径——实时渲染器没有
     // 混色语义，抬笔经会话一次落定（v1 无实时预览，文档化）
+    const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
     const mixerOn = this.state.v2Brush && t === 'brush' && !isMask && !selMask
-      && (this.state.v2Extras as { mixer?: { enabled?: boolean } } | undefined)?.mixer?.enabled === true;
-    if (mixerOn) {
+      && ex2?.mixer?.enabled === true;
+    const grainOn = this.state.v2Brush && t === 'brush' && !isMask && !selMask
+      && ex2?.grainEnabled === true;
+    if (mixerOn || grainOn) {
       const store2 = this.doc.getRaster(layerId);
       if (store2) {
         this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }] };

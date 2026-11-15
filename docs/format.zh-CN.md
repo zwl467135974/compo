@@ -602,6 +602,11 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
   反射 pass 在同一个不透明度上限下联合合成（`composite_union_many`），轴上
   重叠的 dab 不加深。带对称作画的记录会携带该字段（缺了它重放只画一侧）。
   径向/曼陀罗模式为 DEFERRED 自建项，按名拒绝。
+- **画布纹理通道（T17 切片 2，自建）**：op 可携带 `grain:
+  { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` —— 笔画
+  合成后，沉积墨的 alpha 按无缝程序图案调制（`grain_modulate`；depth 0..1，
+  颜色不动——是落墨更少而非墨色更浅）。逐笔画、确定性、可回放。wasm 会话
+  直绘接受同一字段。
 
 ## Op 一览
 
