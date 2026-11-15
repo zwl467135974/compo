@@ -265,6 +265,39 @@ server.tool(
 );
 
 server.tool(
+  'compo_stroke',
+  '握笔驱动 (T22): paint ONE stylus stroke through the paint engine v2 — points carry the stylus channels (pressure/tiltX/tiltY/rotation/wheel/timeMs), so an agent draws with pressure just like a human. Runs atomically through compo_apply’s op pipeline (opId replay semantics). record: true appends the stroke to the layer’s strokes (strokes-as-data — replayable bit-identically). Same deterministic engine the human brush runs.',
+  {
+    projectDir: z.string(),
+    layer: z.string(),
+    points: z.array(z.object({
+      x: z.number(),
+      y: z.number(),
+      pressure: z.number().min(0).max(1).default(1),
+      tiltX: z.number().min(-90).max(90).optional(),
+      tiltY: z.number().min(-90).max(90).optional(),
+      rotation: z.number().min(0).max(360).optional(),
+      wheel: z.number().min(0).max(1).optional(),
+      timeMs: z.number().optional(),
+    })).min(1),
+    brush: z.record(z.any()).default({ size: 30, hardness: 0.65, spacing: 0.05 }),
+    color: z.array(z.number()).length(3).default([0, 0, 0]),
+    seed: z.number().optional(),
+    record: z.boolean().default(true),
+    opId: OP_ID,
+  },
+  async ({ projectDir, layer, points, brush, color, seed, record, opId }, extra) =>
+    withLedger('compo_stroke', opId, extra?.signal, async () => {
+      const op: Record<string, unknown> = {
+        op: 'strokePath', id: layer, brush: { ...brush, color: [color[0] / 255, color[1] / 255, color[2] / 255, 1] },
+        points, ...(seed !== undefined ? { seed } : {}), record,
+      };
+      const report = await applyOps(projectDir, [op as never]);
+      return JSON.stringify(report, null, 2);
+    }),
+);
+
+server.tool(
   'compo_probe',
   'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render. deep: true reads the float composite instead of the dithered 8-bit view — 0..1 floats, HDR above 1.',
   {

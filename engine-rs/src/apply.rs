@@ -994,6 +994,55 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             fs::write(&abs, serde_json::to_vec_pretty(&payload).unwrap_or_else(|e| fail(&format!("exportStrokes: {e}"))))
                 .unwrap_or_else(|e| fail(&format!("exportStrokes write: {e}")));
         }
+        "addStrokes" => {
+            // 笔画库追加 (T22): the append-only half of the stroke library —
+            // same record validation as setStrokes, combined cap 10 000. Like
+            // setStrokes this stores DATA; the raster is the replay's product
+            // (strokePath ops re-render the layer).
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("addStrokes without id")).to_string();
+            let li = find_idx(layers_mut(m), &id);
+            let (lkind, llocked) = {
+                let layers = layers_mut(m);
+                (layers[li].get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 layers[li].get("locked").and_then(|v| v.as_bool()).unwrap_or(false))
+            };
+            if lkind != "image" { fail("addStrokes: needs an image layer"); }
+            if llocked { fail("addStrokes: layer is locked"); }
+            let arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("addStrokes: strokes must be a non-empty array"));
+            if arr.is_empty() { fail("addStrokes: strokes must be a non-empty array"); }
+            let existing = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            if existing.len() + arr.len() > 10_000 { fail("addStrokes: at most 10_000 strokes per layer"); }
+            for (si, st) in arr.iter().enumerate() {
+                let so = match st.as_object() {
+                    Some(o) => o,
+                    None => fail(&format!("addStrokes: strokes[{si}] must be an object")),
+                };
+                let brush: crate::paint::BrushSettings = match serde_json::from_value(so.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
+                    Ok(b) => b,
+                    Err(e) => fail(&format!("addStrokes: strokes[{si}].brush: {e}")),
+                };
+                if !(0.5..=5000.0).contains(&brush.size) { fail(&format!("addStrokes: strokes[{si}].brush.size must be in [0.5, 5000]")); }
+                let pts = match so.get("points").and_then(|v| v.as_array()) {
+                    Some(a) => a,
+                    None => fail(&format!("addStrokes: strokes[{si}].points required")),
+                };
+                if pts.is_empty() { fail(&format!("addStrokes: strokes[{si}].points must not be empty")); }
+                for (pi, pt) in pts.iter().enumerate() {
+                    let num = |k: &str| pt.get(k).and_then(|v| v.as_f64());
+                    if num("x").is_none() || num("y").is_none() { fail(&format!("addStrokes: strokes[{si}].points[{pi}] needs x and y")); }
+                }
+                if let Some(seed) = so.get("seed") {
+                    if seed.as_u64().is_none() { fail(&format!("addStrokes: strokes[{si}].seed must be u64")); }
+                }
+            }
+            let li2 = find_idx(layers_mut(m), &id);
+            let mut combined = layers_mut(m)[li2].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            combined.extend(arr);
+            layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(combined));
+            let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+            if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+        }
+
         "setSwatches" => {
             // v12 (Genesis): the color system as data — full-block replace
             if op.get("swatches").map(|v| v.is_null()).unwrap_or(false) {

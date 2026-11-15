@@ -426,6 +426,13 @@ export type Op =
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
   | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
+  | { op: 'addStrokes'; id: string;
+      /** 笔画库追加 (T22): APPEND stroke records to a paint layer's list
+       *  (setStrokes is the full-block form). Same record shape and store-
+       *  only semantics as setStrokes — the pixels are the replay's product
+       *  (strokePath ops re-render the layer). Combined cap 10 000 per
+       *  layer. */
+      strokes: Array<Record<string, unknown>> }
   | { op: 'setStrokes'; id: string;
       /** v13 strokes-as-data: full-block replace of a paint layer's stroke
        *  list ({ brush, points, seed } records — the pixels are the
@@ -861,6 +868,26 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
       });
       layer.strokes = op.strokes as Array<Record<string, unknown>>;
+      if (m.version < 13) m.version = 13;
+      break;
+    }
+    case 'addStrokes': {
+      // 笔画库追加 (T22): the append-only half of the stroke library. Same
+      // record validation as setStrokes; the combined list caps at 10 000.
+      const id = op.id;
+      const li = findIndex(m, id);
+      const layer = m.layers[li];
+      if (layer.kind !== 'image') throw new Error('addStrokes: needs an image layer');
+      if (layer.locked) throw new Error('addStrokes: layer is locked');
+      if (!Array.isArray(op.strokes) || op.strokes.length === 0) throw new Error('addStrokes: strokes must be a non-empty array');
+      const existing = (layer.strokes ?? []) as Array<Record<string, unknown>>;
+      if (existing.length + op.strokes.length > 10_000) throw new Error('addStrokes: at most 10_000 strokes per layer');
+      op.strokes.forEach((st: { brush?: unknown; points?: unknown; seed?: unknown }, si: number) => {
+        if (!st || typeof st.brush !== 'object' || st.brush === null) throw new Error(`addStrokes: strokes[${si}].brush required`);
+        if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`addStrokes: strokes[${si}].points must be a non-empty array`);
+        if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`addStrokes: strokes[${si}].seed must be a number`);
+      });
+      layer.strokes = [...existing, ...(op.strokes as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;
       break;
     }
