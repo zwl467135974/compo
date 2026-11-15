@@ -303,6 +303,29 @@ export type Op =
       /** brush colour (default black); brush only — on masks the luma is
        *  the reveal strength (white reveals, black conceals) */
       color?: [number, number, number] }
+  | { op: 'paintBucket'; id: string;
+      /** 油漆桶 (T14): flood fill at `at` (doc px) — the SAME bucket math
+       *  as the editor's tool (src/paint/bucket.ts), bit-identical fills.
+       *  Samples the layer's own pixels; a selection clips the write. */
+      at: { x: number; y: number };
+      /** fill colour (default = the layer's pixel AT `at` — a no-op fill
+       *  that still expands/gap-closes; give a colour to actually paint) */
+      color?: [number, number, number];
+      /** 0..1 Chebyshev tolerance (default 0.13 = 32/255, the wand's) */
+      tolerance?: number;
+      /** flood only the contiguous region (default true) */
+      contiguous?: boolean;
+      /** 间隙闭合半径 px (default 0): the flood bridges gaps ≤ 2× this */
+      gapClose?: number;
+      /** 扩展 px — dilate the fill outward past the matched edge */
+      expand?: number }
+  | { op: 'lassoFill'; id: string;
+      /** 套索一手势填充 (T14): rasterize the doc-space polygon (the lasso
+       *  gesture's points) and fill it — the editor's lasso-fill tool runs
+       *  the same rasterizer+fill */
+      points: Array<{ x: number; y: number }>;
+      /** fill colour (default black) */
+      color?: [number, number, number] }
   | { op: 'paintGradient'; id: string;
       /** the gradient tool's math headless: fg→bg linear or radial sweep over
        *  the layer, start/end in doc space */
@@ -2234,6 +2257,86 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
+      break;
+    }
+    case 'paintBucket': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintBucket: needs an image layer');
+      if (layer.locked) throw new Error('paintBucket: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('paintBucket: rotated layers are not paint-targetable');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('paintBucket: anisotropic transform — not paint-targetable');
+      // doc px → layer-local (the same mapping rules as paintGradient)
+      let lx = (op.at.x - (t?.x ?? 0)) / sx;
+      let ly = (op.at.y - (t?.y ?? 0)) / sy;
+      if (t?.flipX) lx = nw - lx;
+      if (t?.flipY) ly = nh - ly;
+      const seedX = Math.floor(lx);
+      const seedY = Math.floor(ly);
+      if (seedX < 0 || seedY < 0 || seedX >= nw || seedY >= nh) throw new Error('paintBucket: at is outside the layer');
+      const { bucketRegion, applyBucket } = await import('./paint/bucket.js');
+      const region = bucketRegion(d, nw, nh, seedY * nw + seedX, {
+        tolerance: op.tolerance ?? 32 / 255,
+        contiguous: op.contiguous ?? true,
+        gapClose: op.gapClose ?? 0,
+        expand: op.expand ?? 0,
+      });
+      const color = op.color ?? [d[(seedY * nw + seedX) * 4], d[(seedY * nw + seedX) * 4 + 1], d[(seedY * nw + seedX) * 4 + 2]];
+      applyBucket(d, nw, nh, region, color);
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`paintBucket ${op.id}: filled at ${op.at.x},${op.at.y}`);
+      break;
+    }
+    case 'lassoFill': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('lassoFill: needs an image layer');
+      if (layer.locked) throw new Error('lassoFill: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('lassoFill: rotated layers are not paint-targetable');
+      if (!op.points?.length || op.points.length < 3) throw new Error('lassoFill: needs a polygon (≥3 points)');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('lassoFill: anisotropic transform — not paint-targetable');
+      const { rasterizeSubpathsCoverage } = await import('./paint/pathfill.js');
+      const localPts = op.points.map((q) => {
+        let lx = (q.x - (t?.x ?? 0)) / sx;
+        let ly = (q.y - (t?.y ?? 0)) / sy;
+        if (t?.flipX) lx = nw - lx;
+        if (t?.flipY) ly = nh - ly;
+        return { x: lx, y: ly };
+      });
+      const cov = rasterizeSubpathsCoverage([{ op: 'combine', points: localPts }], nw, nh);
+      if (!cov) throw new Error('lassoFill: the polygon rasterizes to nothing');
+      const [r, g, b] = op.color ?? [0, 0, 0];
+      for (let i = 0, q = 0; i < cov.length; i++, q += 4) {
+        if (cov[i] <= 0) continue;
+        d[q] = r;
+        d[q + 1] = g;
+        d[q + 2] = b;
+        d[q + 3] = 255;
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
       break;
     }
     case 'paintProcedural': {

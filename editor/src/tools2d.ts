@@ -8,6 +8,8 @@
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
 import { snapToAssistant } from './perspective.js';
+import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
+import { rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
@@ -18,7 +20,7 @@ import type { DocumentModel } from './document.js';
 import type { Selection } from './selection.js';
 import type { Viewport } from './viewport.js';
 
-export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'background-eraser' | 'pattern-stamp' | 'history' | 'path-select' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
+export type PixelTool = 'move' | 'transform' | 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'marquee' | 'ellipse-marquee' | 'lasso' | 'poly-lasso' | 'lasso-fill' | 'bucket' | 'wand' | 'gradient' | 'shape-rect' | 'shape-roundrect' | 'shape-ellipse' | 'shape-line' | 'pen' | 'type' | 'clone' | 'heal' | 'spot-heal' | 'color-replace' | 'background-eraser' | 'pattern-stamp' | 'history' | 'path-select' | 'rotate-view' | 'eyedropper' | 'hand' | 'zoom' | 'crop';
 
 export interface PaintState {
   fg: [number, number, number];
@@ -42,6 +44,12 @@ export interface PaintState {
   /** 透视吸附 (T13)：开启后笔迹方向投影到最近消失点的辅助线（采集时吸附，
    *  记录的点即吸附后的点——重放仍逐位一致） */
   perspectiveSnap: boolean;
+  /** 油漆桶 (T14)：连续 / 间隙闭合半径 / 扩展 / 取样所有图层（容差共用
+   *  wand 的 tolerance 滑杆） */
+  bucketContiguous: boolean;
+  bucketGapClose: number;
+  bucketExpand: number;
+  bucketSampleAll: boolean;
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
@@ -343,6 +351,16 @@ export class PaintTools {
       return true;
     }
 
+    if (t === 'bucket') {
+      this.bucketFill(p, e.altKey);
+      return true;
+    }
+
+    if (t === 'lasso-fill') {
+      this.lassoPoints = [p];
+      return true;
+    }
+
     if (t === 'lasso') {
       this.lassoPoints = [p];
       return true;
@@ -460,7 +478,7 @@ export class PaintTools {
       }
       return;
     }
-    if (t === 'lasso' && e.buttons === 1 && this.lassoPoints.length) {
+    if ((t === 'lasso' || t === 'lasso-fill') && e.buttons === 1 && this.lassoPoints.length) {
       this.lassoPoints.push(p);
       return;
     }
@@ -564,6 +582,11 @@ export class PaintTools {
       if (t === 'marquee') this.selection.selectRect(ax, ay, bx, by, this.marqueeMode);
       else this.selection.selectEllipse(ax, ay, bx, by, this.marqueeMode);
       this.selectionChanged();
+      return;
+    }
+    if (t === 'lasso-fill' && this.lassoPoints.length >= 3) {
+      this.lassoFillFill(this.lassoPoints, e.altKey);
+      this.lassoPoints = [];
       return;
     }
     if ((t === 'lasso' || t === 'poly-lasso') && this.lassoPoints.length >= 3) {
@@ -1507,6 +1530,140 @@ export class PaintTools {
 
   fillBg(): void {
     this.fill(this.state.bg, '填充背景色');
+  }
+
+  /** 油漆桶 (T14): flood at the click, layer or composite sampling. The
+   *  region math is src/paint/bucket.ts — the SAME code the paintBucket op
+   *  runs, so agent and human fills agree bit-for-bit. */
+  bucketFill(docPt: { x: number; y: number }, useBg: boolean): void {
+    const layerId = this.doc.ensurePaintTarget();
+    if (!layerId || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const local = this.doc.docToLocal(layerId, docPt.x, docPt.y);
+    if (!local) return;
+    const opts = {
+      tolerance: this.state.tolerance / 255,
+      contiguous: this.state.bucketContiguous,
+      gapClose: this.state.bucketGapClose,
+      expand: this.state.bucketExpand,
+    };
+    const color = useBg ? this.state.bg : this.state.fg;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const selW = this.selection.width;
+    let region: Uint8Array;
+    let rw: number;
+    let rh: number;
+    let localFrame: boolean;
+    if (this.state.bucketSampleAll) {
+      // sample the composite (the wand's source), flood in doc space
+      const comp = this.doc.displayComposite;
+      if (!comp) return;
+      const cctx = comp.getContext('2d')!;
+      const img = cctx.getImageData(0, 0, comp.width, comp.height);
+      const sx = Math.floor(docPt.x);
+      const sy = Math.floor(docPt.y);
+      if (sx < 0 || sy < 0 || sx >= comp.width || sy >= comp.height) return;
+      region = bucketRegion(img.data, comp.width, comp.height, sy * comp.width + sx, opts);
+      rw = comp.width;
+      rh = comp.height;
+      localFrame = false;
+    } else {
+      const store = this.doc.getRaster(layerId);
+      if (!store) return;
+      const lx = Math.floor(local.x);
+      const ly = Math.floor(local.y);
+      if (lx < 0 || ly < 0 || lx >= store.width || ly >= store.height) return;
+      const buf = new Uint8ClampedArray(store.width * store.height * 4);
+      store.exportTo(buf, store.width);
+      region = bucketRegion(buf, store.width, store.height, ly * store.width + lx, opts);
+      rw = store.width;
+      rh = store.height;
+      localFrame = true;
+    }
+    // paint through the region (doc-space gate for selection + composite mode)
+    const res = this.writeMaskOnLayer(layerId, color, (lx, ly, dx, dy) => {
+      const rx = localFrame ? lx : dx;
+      const ry = localFrame ? ly : dy;
+      if (rx < 0 || ry < 0 || rx >= rw || ry >= rh) return false;
+      if (region[(ry | 0) * rw + (rx | 0)] === 0) return false;
+      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, '油漆桶');
+  }
+
+  /** 套索一手势填充 (T14): rasterize the lasso polygon (doc space) and fill
+   *  it — the paintLassoFill op runs the same rasterizer+fill. */
+  lassoFillFill(points: Array<{ x: number; y: number }>, useBg: boolean): void {
+    const layerId = this.doc.ensurePaintTarget();
+    if (!layerId || !this.doc.manifest) return;
+    const W = this.doc.manifest.canvas.width;
+    const H = this.doc.manifest.canvas.height;
+    const cov = rasterizeSubpathsCoverage([{ op: 'combine', points }], W, H);
+    if (!cov) return;
+    const sel = this.selection.active ? this.selection.mask : null;
+    const selW = this.selection.width;
+    const color = useBg ? this.state.bg : this.state.fg;
+    const res = this.writeMaskOnLayer(layerId, color, (_lx, _ly, dx, dy) => {
+      if (dx < 0 || dy < 0 || dx >= W || dy >= H) return false;
+      if (cov[(dy | 0) * W + (dx | 0)] <= 0) return false;
+      if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      return true;
+    });
+    if (res) this.commitRasterOp(layerId, res, '套索填充');
+  }
+
+  /** Write a color through a hit-test into the layer's tiles (the shared
+   *  tail of bucket / lasso-fill): tiles touched inside the local bbox,
+   *  before/after captured for one paint-history entry. The bbox is the
+   *  region's frame mapped roughly to local — iterated tiles are clipped
+   *  per-pixel by `hits`, so an over-wide bbox only costs scanning. */
+  private writeMaskOnLayer(
+    layerId: string,
+    color: [number, number, number],
+    hits: (lx: number, ly: number, dx: number, dy: number) => boolean,
+  ): { keys: string[]; before: Map<string, Uint8ClampedArray> } | null {
+    const store = this.doc.getRaster(layerId);
+    const p = this.doc.paintedLayer(layerId);
+    if (!store || !p) return null;
+    const [r, g, b] = color;
+    const blank = new Uint8ClampedArray(TILE * TILE * 4);
+    const touched = new Set<string>();
+    const before = new Map<string, Uint8ClampedArray>();
+    for (let ty = 0; ty * TILE < store.height; ty++) {
+      for (let tx = 0; tx * TILE < store.width; tx++) {
+        const key = tileKey(tx, ty);
+        const base = store.tiles.get(key);
+        const out = new Uint8ClampedArray(TILE * TILE * 4);
+        if (base) out.set(base);
+        const cols = Math.min(TILE, store.width - tx * TILE);
+        const rows = Math.min(TILE, store.height - ty * TILE);
+        let changed = false;
+        for (let y = 0; y < rows; y++) {
+          const ly = ty * TILE + y;
+          for (let x = 0; x < cols; x++) {
+            const lx = tx * TILE + x;
+            const d = this.doc.localToDoc(layerId, lx + 0.5, ly + 0.5);
+            if (!d || !hits(lx, ly, d.x, d.y)) continue;
+            const i = (y * TILE + x) * 4;
+            if (out[i] === r && out[i + 1] === g && out[i + 2] === b && out[i + 3] === 255) continue;
+            out[i] = r;
+            out[i + 1] = g;
+            out[i + 2] = b;
+            out[i + 3] = 255;
+            changed = true;
+          }
+        }
+        if (changed) {
+          before.set(key, base?.slice() ?? blank.slice());
+          store.tiles.set(key, out);
+          p.dirtyTiles.add(key);
+          touched.add(key);
+        }
+      }
+    }
+    return { keys: [...touched], before };
   }
 
   /** PS booleans for selection tools: the options-bar mode, overridden by

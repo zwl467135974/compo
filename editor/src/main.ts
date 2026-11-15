@@ -99,6 +99,10 @@ const paintState: PaintState = {
   smoothingMode: 'ease',
   symmetryMode: 'off',
   perspectiveSnap: false,
+  bucketContiguous: true,
+  bucketGapClose: 0,
+  bucketExpand: 0,
+  bucketSampleAll: false,
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -461,7 +465,7 @@ const TOOL_CURSORS: Record<string, string> = {
   brush: 'crosshair', eraser: 'crosshair', blur: 'crosshair', smudge: 'crosshair', warp: 'crosshair',
   dodge: 'crosshair', burn: 'crosshair', sponge: 'crosshair',
   clone: 'crosshair', heal: 'crosshair', 'spot-heal': 'crosshair', 'color-replace': 'crosshair', 'background-eraser': 'crosshair', 'pattern-stamp': 'crosshair', history: 'crosshair',
-  marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair',
+  marquee: 'crosshair', 'ellipse-marquee': 'crosshair', lasso: 'crosshair', 'poly-lasso': 'crosshair', bucket: 'crosshair', 'lasso-fill': 'crosshair',
   wand: 'crosshair', gradient: 'crosshair', pen: 'crosshair',
   'shape-rect': 'crosshair', 'shape-roundrect': 'crosshair', 'shape-ellipse': 'crosshair', 'shape-line': 'crosshair',
   type: 'text',
@@ -483,6 +487,10 @@ function setToolUI(tool: string): void {
   ($('lbl-smoothing') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
   ($('lbl-smoothing-mode') as HTMLElement).hidden = tool !== 'brush' && tool !== 'eraser';
   ($('lbl-symmetry') as HTMLElement).hidden = tool !== 'brush';
+  const bucketShow = tool === 'bucket';
+  for (const id of ['lbl-bucket-contiguous', 'lbl-bucket-gap', 'lbl-bucket-expand', 'lbl-bucket-sampleall'] as const) {
+    ($(id) as HTMLElement).hidden = !bucketShow;
+  }
   ($('lbl-persp-snap') as HTMLElement).hidden = tool !== 'brush';
   // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
   const v2Show = tool === 'brush';
@@ -502,7 +510,8 @@ function setToolUI(tool: string): void {
   const hint = $('opt-hint') as HTMLElement;
   hint.hidden = !(tool in HINTS) || tool === 'hand' || tool === 'zoom';
   if (!hint.hidden) hint.textContent = HINTS[tool];
-  ($('opt-wand') as HTMLElement).hidden = tool !== 'wand';
+  // 油漆桶共用魔棒组（容差+采样——PS 油漆桶同样有这两项）
+  ($('opt-wand') as HTMLElement).hidden = tool !== 'wand' && tool !== 'bucket';
   ($('opt-spot') as HTMLElement).hidden = tool !== 'spot-heal';
   const isReplace = tool === 'color-replace' || tool === 'background-eraser';
   replaceTool.mode = tool === 'background-eraser' ? 'erase' : 'replace';
@@ -5533,6 +5542,16 @@ async function boot(): Promise<void> {
   psnap?.addEventListener('change', () => {
     paintState.perspectiveSnap = psnap.checked;
   });
+
+  // 油漆桶选项（T14）：连续/间隙闭合/扩展/所有图层取样（容差共用 wand 滑杆）
+  const bc = document.getElementById('opt-bucket-contiguous') as HTMLInputElement | null;
+  bc?.addEventListener('change', () => { paintState.bucketContiguous = bc.checked; });
+  const bgap = document.getElementById('opt-bucket-gap') as HTMLInputElement | null;
+  bgap?.addEventListener('change', () => { paintState.bucketGapClose = Math.min(16, Math.max(0, Number(bgap.value) || 0)); });
+  const bexp = document.getElementById('opt-bucket-expand') as HTMLInputElement | null;
+  bexp?.addEventListener('change', () => { paintState.bucketExpand = Math.min(16, Math.max(0, Number(bexp.value) || 0)); });
+  const bsa = document.getElementById('opt-bucket-sampleall') as HTMLInputElement | null;
+  bsa?.addEventListener('change', () => { paintState.bucketSampleAll = bsa.checked; });
   ($('opt-shape-fill') as HTMLInputElement).addEventListener('change', (e) => {
     paintState.shapeFill = (e.target as HTMLInputElement).checked;
   });

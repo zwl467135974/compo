@@ -29,7 +29,7 @@
         <label id="lbl-smoothing-mode" title="防抖模式：无=原始指针；缓动=指针低通（重量感）；拉线=画布拉出一段绳子才落笔（PS Pulled String）">平滑模式 <select id="opt-smoothing-mode"><option value="ease">缓动</option><option value="off">无</option><option value="pulled">拉线</option><option value="oneEuro">One-Euro</option></select></label><label id="lbl-smoothing">平滑量 <input id="opt-smoothing" type="range" min="0" max="100" value="50"><span id="opt-smoothing-v">50%</span></label>
         <label id="lbl-symmetry" title="绘画对称：v2 笔刷按轴反射作画（引擎联合合成，轴上重叠不加深）。轴心 = 画布中心"><select id="opt-symmetry"><option value="off">对称关</option><option value="vertical">垂直对称</option><option value="horizontal">水平对称</option><option value="dual">双轴对称</option><option value="diagonal">对角对称</option></select></label>
         <label id="lbl-persp-snap" title="透视吸附：笔迹方向投影到最近消失点的辅助线（采集时吸附，记录点=吸附点，重放一致）。需先在 视图›透视助手… 设置"><input id="opt-persp-snap" type="checkbox"> 透视吸附</label>
-        <label id="lbl-flow" title="v2 笔刷：每 dab 的着墨量（≠ 不透明度，重叠可积累到不透明度上限）">流量 <input id="opt-flow" type="range" min="1" max="100" value="50"><span id="opt-flow-v">50%</span></label>
+        <label id="lbl-bucket-contiguous" title="连续：只填与起点连成一片的匹配区（关=全图所有匹配）"><input id="opt-bucket-contiguous" type="checkbox" checked> 连续</label><label id="lbl-bucket-gap" title="间隙闭合：洪水可跨越 ≤ 2×半径 的缺口（对匹配图做形态学闭运算）">间隙闭合 <input id="opt-bucket-gap" type="number" min="0" max="16" value="0" class="num">px</label><label id="lbl-bucket-expand" title="扩展：填充区向外扩张 N px（PS 扩展）">扩展 <input id="opt-bucket-expand" type="number" min="0" max="16" value="0" class="num">px</label><label id="lbl-bucket-sampleall" title="取样所有图层：按合成图取色匹配（写回仍是当前图层）"><input id="opt-bucket-sampleall" type="checkbox"> 所有图层</label><label id="lbl-flow" title="v2 笔刷：每 dab 的着墨量（≠ 不透明度，重叠可积累到不透明度上限）">流量 <input id="opt-flow" type="range" min="1" max="100" value="50"><span id="opt-flow-v">50%</span></label>
         <label id="lbl-pressure-size" title="v2 笔刷：压力驱动笔尖粗细"><input id="opt-pressure-size" type="checkbox"> 压感尺寸</label>
         <label id="lbl-v2-brush" title="实验性：笔画走 wasm 绘画引擎（压感粗细/流量/散布）"><input id="opt-v2-brush" type="checkbox"> v2 笔刷</label>
         <button id="opt-v2-settings" title="v2 笔刷设置：间距/散布/抖动/湿边/噪点">v2 设置…</button>
@@ -229,6 +229,8 @@
         <button data-tool="lasso" class="tool" title="套索 (L · Shift+L 换多边形)">〰</button>
         <button data-tool="poly-lasso" class="tool" title="多边形套索 (Shift+L)">∠</button>
         <button data-tool="wand" class="tool" title="魔棒 (W)">✦</button>
+        <button data-tool="bucket" class="tool" title="油漆桶 (K · Alt=背景色)">🪣</button>
+        <button data-tool="lasso-fill" class="tool" title="套索填充（一手势：圈起即填前景色 · Alt=背景色）">◍</button>
         <button data-tool="gradient" class="tool" title="渐变 (G)">▩</button>
         <button data-tool="shape-rect" class="tool" title="矩形 (U)">▢</button>
         <button data-tool="shape-roundrect" class="tool" title="圆角矩形 (Shift+U)">▢̃</button>

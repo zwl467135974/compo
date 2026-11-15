@@ -634,6 +634,9 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `setTimeline { timeline \| null }` | v12 文档时间线（无中生有时间维）：`{ fps 1..120, frameCount 1..1024, loopCount 0..65535 }` 整块替换；`null` 剥离。GIF/APNG 渲染关键帧树的 `frameCount` 帧；静帧摆帧 0 |
 | `setKeyframes { id, keyframes \| null }` | v12 图像图层的关键帧姿态（要求 `doc.timeline`）：严格升序 `t` 0..1、逐属性向前继承、缓动作用于到达段、`along` 骑行已保存的文档路径；`null` 剥离 |
 | `setSwatches { swatches \| null }` | v12 命名色板（无中生有色板）：`{ name, colors: ["#rgb"\|"#rrggbb"] }` 整块替换；`null` 剥离 |
+| `setPerspective { perspective \| null }` | 透视助手（T13，加法字段）：`{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` 整块替换（三点透视第三点可离地平线=天点/地点；坐标 ±1e6 内有限值）；`null` 剥离——绘画辅助，绝不渲染；编辑器透视吸附在采集时把笔迹投影到其射线上 |
+| `paintBucket { id, at, color?, tolerance?, contiguous?, gapClose?, expand? }` | 油漆桶 (T14)：在 `at`（文档 px）洪水填充，走 `src/paint/bucket.ts`——与编辑器工具同一条数学；`tolerance` 0..1 Chebyshev 带魔棒软尾（默认 32/255），`contiguous` true 只填连成一片的区域，`gapClose` r 可跨 ≤2r 缺口（对匹配图形态学闭运算后再与原匹配相交），`expand` 向外扩张；取样图层自身像素；不带 `color` = 用种子同色做无变化填充（扩展仍生效） |
+| `lassoFill { id, points, color? }` | 套索一手势填充 (T14)：把文档空间多边形栅格化（偶奇填充，`pathfill.ts` 内核）并填色——编辑器的套索填充手势走同一栅格化+填色 |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
