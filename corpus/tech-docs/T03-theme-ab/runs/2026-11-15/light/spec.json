@@ -1,0 +1,184 @@
+{
+  "stem": "light",
+  "W": 3000,
+  "H": 1600,
+  "theme": {
+    "bg": [
+      245,
+      244,
+      242
+    ],
+    "polarity": "dark-ink"
+  },
+  "stages": [
+    "raw-watch-dark.jpg",
+    "step2-cutout.jpg",
+    "step3-final.jpg"
+  ],
+  "panels": [
+    {
+      "box": [
+        150,
+        330,
+        420,
+        420
+      ]
+    },
+    {
+      "box": [
+        840,
+        330,
+        420,
+        420
+      ]
+    },
+    {
+      "box": [
+        1530,
+        330,
+        420,
+        420
+      ]
+    }
+  ],
+  "badges": [
+    {
+      "box": [
+        162,
+        342,
+        56,
+        56
+      ],
+      "numeral": "1"
+    },
+    {
+      "box": [
+        852,
+        342,
+        56,
+        56
+      ],
+      "numeral": "2"
+    },
+    {
+      "box": [
+        1542,
+        342,
+        56,
+        56
+      ],
+      "numeral": "3"
+    }
+  ],
+  "badge": {
+    "color": [
+      42,
+      110,
+      86
+    ],
+    "shareMin": 0.4,
+    "numeralInkMin": 0.03,
+    "windows": [
+      [
+        157,
+        337,
+        66,
+        66
+      ],
+      [
+        847,
+        337,
+        66,
+        66
+      ],
+      [
+        1537,
+        337,
+        66,
+        66
+      ]
+    ]
+  },
+  "names": [
+    {
+      "text": "原始拍摄",
+      "window": [
+        150,
+        792,
+        420,
+        86
+      ],
+      "inkMin": 0.04,
+      "polarity": "dark-ink"
+    },
+    {
+      "text": "抠图合成",
+      "window": [
+        840,
+        792,
+        420,
+        86
+      ],
+      "inkMin": 0.04,
+      "polarity": "dark-ink"
+    },
+    {
+      "text": "光影重建",
+      "window": [
+        1530,
+        792,
+        420,
+        86
+      ],
+      "inkMin": 0.04,
+      "polarity": "dark-ink"
+    }
+  ],
+  "caps": [
+    {
+      "window": [
+        150,
+        932,
+        420,
+        120
+      ],
+      "inkMin": 0.025,
+      "polarity": "dark-ink"
+    },
+    {
+      "window": [
+        840,
+        932,
+        420,
+        120
+      ],
+      "inkMin": 0.025,
+      "polarity": "dark-ink"
+    },
+    {
+      "window": [
+        1530,
+        932,
+        420,
+        120
+      ],
+      "inkMin": 0.025,
+      "polarity": "dark-ink"
+    }
+  ],
+  "titleWin": [
+    980,
+    50,
+    1040,
+    130
+  ],
+  "titleInkMin": 0.05,
+  "subWin": [
+    1050,
+    165,
+    900,
+    80
+  ],
+  "subInkMin": 0.02,
+  "safeZone": 60
+}

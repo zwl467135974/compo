@@ -1,0 +1,315 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 3000,
+    "height": 1600
+  },
+  "layers": [
+    {
+      "id": "bg",
+      "kind": "image",
+      "imageFile": "images/bg.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "hTitle",
+      "kind": "image",
+      "text": {
+        "content": "手表精修 · 三步流程",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 76,
+        "color": [
+          40,
+          40,
+          44
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 3000
+      },
+      "transform": {
+        "x": 0,
+        "y": 55
+      },
+      "imageFile": "images/hTitle.png"
+    },
+    {
+      "id": "hSub",
+      "kind": "image",
+      "text": {
+        "content": "the compo pipeline, three steps",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 38,
+        "color": [
+          130,
+          130,
+          138
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 3000
+      },
+      "transform": {
+        "x": 0,
+        "y": 172
+      },
+      "imageFile": "images/hSub.png"
+    },
+    {
+      "id": "panel0",
+      "kind": "image",
+      "imageFile": "images/panel1.png",
+      "transform": {
+        "x": 150,
+        "y": 330
+      }
+    },
+    {
+      "id": "badge0",
+      "kind": "image",
+      "imageFile": "images/badge1.png",
+      "transform": {
+        "x": 162,
+        "y": 342
+      }
+    },
+    {
+      "id": "name0",
+      "kind": "image",
+      "text": {
+        "content": "原始拍摄",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 46,
+        "color": [
+          40,
+          40,
+          44
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 150,
+        "y": 800
+      },
+      "imageFile": "images/name0.png"
+    },
+    {
+      "id": "capA0",
+      "kind": "image",
+      "text": {
+        "content": "RAW CAPTURE · 原片直出",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 150,
+        "y": 940
+      },
+      "imageFile": "images/capA0.png"
+    },
+    {
+      "id": "capB0",
+      "kind": "image",
+      "text": {
+        "content": "保留环境光",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 150,
+        "y": 985
+      },
+      "imageFile": "images/capB0.png"
+    },
+    {
+      "id": "panel1",
+      "kind": "image",
+      "imageFile": "images/panel2.png",
+      "transform": {
+        "x": 840,
+        "y": 330
+      }
+    },
+    {
+      "id": "badge1",
+      "kind": "image",
+      "imageFile": "images/badge2.png",
+      "transform": {
+        "x": 852,
+        "y": 342
+      }
+    },
+    {
+      "id": "name1",
+      "kind": "image",
+      "text": {
+        "content": "抠图合成",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 46,
+        "color": [
+          40,
+          40,
+          44
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 840,
+        "y": 800
+      },
+      "imageFile": "images/name1.png"
+    },
+    {
+      "id": "capA1",
+      "kind": "image",
+      "text": {
+        "content": "MATTE CUTOUT · 主体分离",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 840,
+        "y": 940
+      },
+      "imageFile": "images/capA1.png"
+    },
+    {
+      "id": "capB1",
+      "kind": "image",
+      "text": {
+        "content": "纯净抠图",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 840,
+        "y": 985
+      },
+      "imageFile": "images/capB1.png"
+    },
+    {
+      "id": "panel2",
+      "kind": "image",
+      "imageFile": "images/panel3.png",
+      "transform": {
+        "x": 1530,
+        "y": 330
+      }
+    },
+    {
+      "id": "badge2",
+      "kind": "image",
+      "imageFile": "images/badge3.png",
+      "transform": {
+        "x": 1542,
+        "y": 342
+      }
+    },
+    {
+      "id": "name2",
+      "kind": "image",
+      "text": {
+        "content": "光影重建",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 46,
+        "color": [
+          40,
+          40,
+          44
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 1530,
+        "y": 800
+      },
+      "imageFile": "images/name2.png"
+    },
+    {
+      "id": "capA2",
+      "kind": "image",
+      "text": {
+        "content": "LIGHT REBUILD · 光影重建",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 1530,
+        "y": 940
+      },
+      "imageFile": "images/capA2.png"
+    },
+    {
+      "id": "capB2",
+      "kind": "image",
+      "text": {
+        "content": "场景合成",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          120,
+          120,
+          128
+        ],
+        "align": "center",
+        "bold": false,
+        "boxW": 420
+      },
+      "transform": {
+        "x": 1530,
+        "y": 985
+      },
+      "imageFile": "images/capB2.png"
+    }
+  ]
+}
