@@ -26,7 +26,7 @@ import type { Layer, TextSpec } from './types.js';
 import type { AssetMap } from './compose.js';
 import { throwIfCancelled } from './cancel.js';
 import type { Manifest } from './types.js';
-import { TreeRenderer, type ComposePlatform, type Surface } from './compose.js';
+import { TreeRenderer, flattenLayer, renderMaskPlane, type ComposePlatform, type Surface } from './compose.js';
 
 /** compo blend names → Photoshop blend keys (the subset both sides share). */
 const BLEND_TO_PS: Record<string, string> = {
@@ -48,6 +48,8 @@ export interface PsdExportReport {
   bakedAdjustments: string[];
   /** layers skipped entirely (empty bounds) */
   skipped: string[];
+  /** 真 mask 通道 (T20): layers exported with a real PSD mask channel */
+  masksWritten: number;
 }
 
 /** Alpha bounds of a surface — PSD layer rects stay tight, files stay small. */
@@ -213,6 +215,7 @@ function toAgText(spec: TextSpec): NonNullable<AgLayer['text']> {
 function buildTree(
   manifest: Manifest,
   renderer: TreeRenderer,
+  assets: AssetMap,
   platform: ComposePlatform,
   report: PsdExportReport,
 ): AgLayer[] {
@@ -266,7 +269,9 @@ function buildTree(
         continue;
       }
       const canvas = cropTo(unit, bounds, platform) as unknown as AgCanvas;
-      const ag: AgLayer & { canvas: unknown; left: number; top: number; right: number; bottom: number } = {
+      // 剪贴链 (T20): an image layer clipped to the one below writes the
+      // PSD clipping flag, same as adjustment layers already do
+      const ag: AgLayer & { canvas: unknown; left: number; top: number; right: number; bottom: number; mask?: unknown; clipping?: boolean } = {
         name: layer.name,
         left: bounds.left,
         top: bounds.top,
@@ -276,8 +281,46 @@ function buildTree(
         blendMode: BLEND_TO_PS[layer.blendMode ?? 'normal'] ?? 'norm',
         hidden,
         canvas,
+        ...(layer.clipTo !== undefined ? { clipping: true } : {}),
         ...(layer.text ? { text: toAgText(layer.text) } : {}),
       } as never;
+      // 真 mask 通道 (T20): the layer's own mask ships as a REAL PSD mask
+      // channel (a grayscale canvas over the same bounds) instead of being
+      // flattened into the pixels — editable in Photoshop after the export
+      if (layer.mask?.enabled) {
+        const full = renderMaskPlane(layer, assets, platform, { x: 0, y: 0, w: manifest.canvas.width, h: manifest.canvas.height });
+        if (full) {
+          const mw = bounds.right - bounds.left;
+          const mh = bounds.bottom - bounds.top;
+          const mcv = platform.createCanvas(mw, mh);
+          const mctx = mcv.getContext('2d')!;
+          const img = mctx.createImageData(mw, mh);
+          for (let y = 0; y < mh; y++) {
+            const fy = bounds.top - full.rect.y + y;
+            for (let x = 0; x < mw; x++) {
+              const fx = bounds.left - full.rect.x + x;
+              const v = fx >= 0 && fy >= 0 && fx < full.rect.w && fy < full.rect.h
+                ? full.plane[fy * full.rect.w + fx]
+                : 0;
+              const q = (y * mw + x) * 4;
+              img.data[q] = v;
+              img.data[q + 1] = v;
+              img.data[q + 2] = v;
+              img.data[q + 3] = 255;
+            }
+          }
+          mctx.putImageData(img, 0, 0);
+          ag.mask = {
+            top: bounds.top,
+            left: bounds.left,
+            bottom: bounds.bottom,
+            right: bounds.right,
+            canvas: mcv as unknown as HTMLCanvasElement,
+            defaultColor: 255,
+          };
+          report.masksWritten = (report.masksWritten ?? 0) + 1;
+        }
+      }
       out.push(ag);
       report.layersWritten++;
     }
@@ -297,8 +340,8 @@ export function exportPsd(
   composite?: Surface,
 ): { bytes: Uint8Array; report: PsdExportReport } {
   const renderer = new TreeRenderer(manifest, assets, platform);
-  const report: PsdExportReport = { layersWritten: 0, bakedAdjustments: [], skipped: [] };
-  const children = buildTree(manifest, renderer, platform, report);
+  const report: PsdExportReport = { layersWritten: 0, bakedAdjustments: [], skipped: [], masksWritten: 0 };
+  const children = buildTree(manifest, renderer, assets, platform, report);
   let merged = composite;
   if (!merged) {
     // renderTo paints into a context and returns nothing — keep the surface

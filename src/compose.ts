@@ -376,32 +376,53 @@ export function flattenLayer(
   lctx.restore();
 
   if (layer.mask?.enabled) {
-    const mimg = assets.get(layer.mask.file);
-    if (mimg) {
-      const mcv = platform.createCanvas(rect.w, rect.h);
-      const mctx = mcv.getContext('2d');
-      mctx.save();
-      mctx.translate(-rect.x, -rect.y);
-      if (layer.mask.maskLinked === false && layer.mask.maskPlacement) {
-        // unlinked: the mask keeps its own document-space placement
-        const mp = layer.mask.maskPlacement;
-        mctx.imageSmoothingEnabled = mp.width !== mimg.width || mp.height !== mimg.height;
-        mctx.imageSmoothingQuality = 'high';
-        mctx.drawImage(mimg, mp.x, mp.y, mp.width, mp.height);
-      } else {
-        drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
-      }
-      mctx.restore();
-      // white = reveal: the mask's luma plane scales the layer's alpha
-      const mid = mctx.getImageData(0, 0, rect.w, rect.h).data;
-      const plane = new Uint8ClampedArray(rect.w * rect.h);
-      for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
-        plane[p] = 0.2126 * mid[i] + 0.7152 * mid[i + 1] + 0.0722 * mid[i + 2];
-      }
-      multiplyAlpha(lctx, plane, rect.w, rect.h);
-    }
+    const plane = renderMaskPlane(layer, assets, platform, rect);
+    if (plane) multiplyAlpha(lctx, plane.plane, rect.w, rect.h);
   }
   return { surf: lcv, x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+}
+
+export interface MaskPlane {
+  /** the 8-bit reveal plane (row-major), rect-sized */
+  plane: Uint8ClampedArray;
+  rect: { x: number; y: number; w: number; h: number };
+}
+
+/** Renders a layer's MASK as an 8-bit reveal plane over its document-space
+ *  rect (linked masks follow the layer transform; unlinked keep their own
+ *  placement). Extracted (T20) so the PSD writer can emit REAL mask channels
+ *  while flattenLayer keeps compositing with it. null = no enabled mask or
+ *  no mask pixels. */
+export function renderMaskPlane(
+  layer: Layer,
+  assets: AssetMap,
+  platform: ComposePlatform,
+  rect: { x: number; y: number; w: number; h: number },
+): MaskPlane | null {
+  if (layer.kind !== 'image' || !layer.mask?.enabled) return null;
+  const mimg = assets.get(layer.mask.file);
+  if (!mimg) return null;
+  const mcv = platform.createCanvas(rect.w, rect.h);
+  const mctx = mcv.getContext('2d');
+  mctx.save();
+  mctx.translate(-rect.x, -rect.y);
+  if (layer.mask.maskLinked === false && layer.mask.maskPlacement) {
+    // unlinked: the mask keeps its own document-space placement
+    const mp = layer.mask.maskPlacement;
+    mctx.imageSmoothingEnabled = mp.width !== mimg.width || mp.height !== mimg.height;
+    mctx.imageSmoothingQuality = 'high';
+    mctx.drawImage(mimg, mp.x, mp.y, mp.width, mp.height);
+  } else {
+    drawWithTransform(mctx, mimg, layer, mimg.width, mimg.height);
+  }
+  mctx.restore();
+  // white = reveal: the mask's luma plane scales the layer's alpha
+  const mid = mctx.getImageData(0, 0, rect.w, rect.h).data;
+  const plane = new Uint8ClampedArray(rect.w * rect.h);
+  for (let p = 0, i = 0; p < plane.length; p++, i += 4) {
+    plane[p] = 0.2126 * mid[i] + 0.7152 * mid[i + 1] + 0.0722 * mid[i + 2];
+  }
+  return { plane, rect };
 }
 
 /** Takes a cleared W×H scratch from the pool (or builds one); release()
