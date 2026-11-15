@@ -1,0 +1,193 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1659,
+    "height": 1571
+  },
+  "layers": [
+    {
+      "id": "base",
+      "kind": "image",
+      "imageFile": "images/base.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "front",
+      "kind": "image",
+      "imageFile": "images/front-teal.png",
+      "transform": {
+        "x": 402,
+        "y": 431,
+        "width": 472,
+        "height": 709
+      }
+    },
+    {
+      "id": "sideA",
+      "kind": "image",
+      "imageFile": "images/summer-harvest.png",
+      "transform": {
+        "x": 107,
+        "y": 431,
+        "width": 295,
+        "height": 709
+      }
+    },
+    {
+      "id": "sideB",
+      "kind": "image",
+      "imageFile": "images/summer-harvest.png",
+      "transform": {
+        "x": 874,
+        "y": 431,
+        "width": 295,
+        "height": 709
+      }
+    },
+    {
+      "id": "brand1",
+      "kind": "image",
+      "text": {
+        "content": "SUMMER SOUNDS",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 44,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 473,
+        "y": 581
+      },
+      "imageFile": "images/brand1.png"
+    },
+    {
+      "id": "brand2",
+      "kind": "image",
+      "text": {
+        "content": "ACRYLIC POSTER PACK",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 30,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 473,
+        "y": 639
+      },
+      "imageFile": "images/brand2.png"
+    },
+    {
+      "id": "prod",
+      "kind": "image",
+      "text": {
+        "content": "FESTIVAL 2016 · 160×230 MM",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 22,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": false,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 473,
+        "y": 685
+      },
+      "imageFile": "images/prod.png"
+    },
+    {
+      "id": "label0",
+      "kind": "image",
+      "text": {
+        "content": "80 mm",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 26,
+        "color": [
+          30,
+          30,
+          30
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 420,
+        "y": 196
+      },
+      "imageFile": "images/label0.png"
+    },
+    {
+      "id": "label1",
+      "kind": "image",
+      "text": {
+        "content": "50 mm",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 26,
+        "color": [
+          30,
+          30,
+          30
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 420,
+        "y": 256
+      },
+      "imageFile": "images/label1.png"
+    },
+    {
+      "id": "label2",
+      "kind": "image",
+      "text": {
+        "content": "120 mm",
+        "font": "\"Segoe UI\", \"Microsoft YaHei\", sans-serif",
+        "size": 26,
+        "color": [
+          30,
+          30,
+          30
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 1000
+      },
+      "transform": {
+        "x": 420,
+        "y": 316
+      },
+      "imageFile": "images/label2.png"
+    },
+    {
+      "id": "dieline",
+      "kind": "image",
+      "imageFile": "images/dieline.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    }
+  ]
+}

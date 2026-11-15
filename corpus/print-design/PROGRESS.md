@@ -10,7 +10,7 @@ first print-geometry direction after 13 screen-RGB directions).
 | # | task 任务 | status 状态 | runs 执行 |
 |---|---|---|---|
 | T01 | 全出血活动海报 | **instrument CLOSED 2026-11-15 — PASS 15/15 + self-inspection PASS** (the Summer Sounds grammar at print discipline: bleed/trim/safe geometry + the inverted-teal painted bg + the orange sweep + the weaving white frame + three-tier engine-text type; the fingerprint clause composes the DECLARED recipe — invert → paper multiply; ISSUE #17/B9 recorded: shape-only layers rejected in ops) — owner review welcome, the gate judgment is the run's own | T01-poster/runs/RECORDS.md |
-| T02 | 包装刀线版 | queued | — |
+| T02 | 包装刀线版 | **instrument CLOSED 2026-11-15 — PASS 53/53 + self-inspection PASS** (the tuck-end flat W80×D50×H120 declared in px @150dpi: cut solid magenta / crease dashed blue per the Catalpha conventions, two internal slits, the navy brand field bleeding past every outer cut, labels as engine text on the void stock; the ladder: areal-share → presence-per-step, the cyan/teal family collision → industry-blue, the outline-chain diagonal bug found by probing the ASSET; the void's bottom re-filed as the front's top fold) — owner review welcome | T02-dieline/runs/RECORDS.md |
 | T03 | 画册跨页 | queued | — |
 
 ## Fix queue 待修队列

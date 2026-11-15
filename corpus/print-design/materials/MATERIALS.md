@@ -21,3 +21,19 @@ on the tutorial page). All files sha256-pinned in SHA256SUMS.
 | file | source | license | note |
 |---|---|---|---|
 | reference/summer-sounds-final.jpg | https://blog.spoongraphics.co.uk/wp-content/uploads/2016/summer-sounds/25.jpg (660×958) | tutorial-derived | the tutorial's FINAL poster — the grammar reference the human gate judges against (the craft, not a pixel clone) |
+
+## T02 additions (2026-11-15) — the packaging flat's reference
+
+| file | source | license | note |
+|---|---|---|---|
+| reference/kraft-box-ref.jpg | https://www.pexels.com/photo/a-brown-kraft-box-8015700/ (w=1600, 1600×2399) | pexels | the finished-box reference: a real product box photo — the craft target the flat folds into |
+
+The dieline CONVENTIONS (cut lines solid in a spot color — red/magenta;
+crease/score lines a second spot color — cyan/blue, dashed; glue,
+window and perforation areas each their own spot color; dielines on
+their own layer vs artwork; panels plotted from the product's
+dimensions) follow the Catalpha step-by-step dieline tutorial
+(https://blog.catalpha.com/step-by-step-package-dieline-tutorial —
+cited as the convention source; their sample template download was
+NOT taken: license unstated on the page). The panel artwork reuses
+the direction's registered acrylic pack (raw/ above).
