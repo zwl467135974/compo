@@ -18,11 +18,19 @@ lines.
 
 ## Task inventory 任务清单 (serial)
 
-| # | task 任务 | craft 工艺 | engine surface |
-|---|---|---|---|
-| T01 | 归一化批 + 署名条 | 2 photos → one wire register + credit strips, cross-photo deltas | camera-raw, text layers, batch |
-| T02 | 版式裁剪 | the photos cropped by the layout ratios (16:9 / 1:1 / 4:5) | spec-crop geometry |
-| T03 | 图文版式 | a photo + caption text plate (the 图文 layout) | text layers, layout |
+| # | task 任务 | craft 工艺 | engine surface | state |
+|---|---|---|---|---|
+| T01 | 归一化批 + 署名条 | 2 photos → one wire register + credit strips, cross-photo deltas | camera-raw, text layers, batch | **CLOSED 3/3** |
+| T02 | 版式裁剪 | the photos cropped by the layout ratios (16:9 / 1:1 / 4:5) | spec-crop geometry | **CLOSED 4/4** |
+| T03 | 图文版式 | a photo + caption text plate (the 图文 layout) | text layers, layout | **CLOSED 7/7** |
+
+**DIRECTION COMPLETE 3/3** (2026-11-15) — the wire-service craft is
+fully landed: one register across two opposite-native photos, the
+layout crops with fingerprint-pinned windows, and the 图文 plate with
+engine text layers. Standing lesson from T03: the fit-mapping formula
+(offset inside vs outside the scale) must be written once and shared
+by the generator and the instrument — independently hand-written
+versions diverged by 20 rows and only the fingerprint caught it.
 
 ## Quality bar 质量标准
 
