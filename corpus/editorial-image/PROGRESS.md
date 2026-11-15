@@ -9,7 +9,7 @@ completion. Direction doc: [README.md](README.md). Direction opened
 | # | task 任务 | status 状态 | runs 执行 |
 |---|---|---|---|
 | T01 | 归一化批 + 署名条 | **CLOSED 2026-11-15 — 3/3 + unify + parsed BATCH PASS + human gate PASS** (the wire register via 5 runs of measured WB/luma calibration: the temperature response is image-dependent at 2.9-3.8 R-B/step; the spread band re-declared [110,190] with the mechanism — the wire look evens COLOR/EXPOSURE, not the scenes' native drama; the clipping delta vs the source's own clip) | T01-normalize/runs/RECORDS.md |
-| T02 | 版式裁剪 | queued | — |
+| T02 | 版式裁剪 | **CLOSED 2026-11-15 — 4/4 + parsed BATCH PASS + human gate PASS** (16:9 / 1:1 / 4:5 crops from the two normalized photos, each with the declared crop window + the mapped fingerprint pinning the placement and the content; first-run green — the simplest card shape in the campaign so far) | T02-crops/runs/RECORDS.md |
 | T03 | 图文版式 | queued | — |
 
 ## Fix queue 待修队列

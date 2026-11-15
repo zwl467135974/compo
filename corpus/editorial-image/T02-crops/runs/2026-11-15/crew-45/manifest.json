@@ -1,0 +1,19 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 864,
+    "height": 1080
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/source.jpg",
+      "transform": {
+        "x": -368,
+        "y": 0
+      }
+    }
+  ]
+}
