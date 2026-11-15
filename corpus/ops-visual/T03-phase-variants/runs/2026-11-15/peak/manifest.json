@@ -1,0 +1,127 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1080,
+    "height": 1440
+  },
+  "layers": [
+    {
+      "id": "photo",
+      "kind": "image",
+      "imageFile": "images/raw-kv-coffee.jpg",
+      "transform": {
+        "x": -539,
+        "y": 0,
+        "width": 2158,
+        "height": 1441
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "chip",
+      "kind": "image",
+      "imageFile": "images/chip.png",
+      "transform": {
+        "x": 410,
+        "y": 1005
+      }
+    },
+    {
+      "id": "badgeLabel",
+      "kind": "image",
+      "text": {
+        "content": "开业中",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 40,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 260
+      },
+      "transform": {
+        "x": 410,
+        "y": 1017
+      },
+      "imageFile": "images/badgeLabel.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "慢煮时光",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 130,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1080
+      },
+      "transform": {
+        "x": 0,
+        "y": 880
+      },
+      "imageFile": "images/title.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "开业特调 · 第二杯半价",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 52,
+        "color": [
+          228,
+          232,
+          238
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1080
+      },
+      "transform": {
+        "x": 0,
+        "y": 1080
+      },
+      "imageFile": "images/subtitle.png"
+    },
+    {
+      "id": "brand",
+      "kind": "image",
+      "text": {
+        "content": "山雾咖啡 BRAND",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 36,
+        "color": [
+          200,
+          205,
+          212
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1080
+      },
+      "transform": {
+        "x": 0,
+        "y": 1330
+      },
+      "imageFile": "images/brand.png"
+    }
+  ]
+}
