@@ -1237,14 +1237,17 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
               issues.push(`paths[${i}].subpaths[${k}].op must be combine | subtract | intersect | exclude`);
             }
             const sp = sub.points;
-            const bad = !Array.isArray(sp) || sp.length < 3 || (sp as Array<Record<string, unknown>>).some((q) => {
+            // >= 2 anchors (T16): doc paths carry STROKES too now — a
+            // PowerStroke ribbon / an erase split legitimately has two
+            // anchors; fills skip <3 at rasterization time as before
+            const bad = !Array.isArray(sp) || sp.length < 2 || (sp as Array<Record<string, unknown>>).some((q) => {
               const badH = (key: string): boolean => {
                 const h = q[key] as Record<string, unknown> | undefined;
                 return h !== undefined && (typeof h !== 'object' || h === null || !Number.isFinite(h.x) || !Number.isFinite(h.y));
               };
               return typeof q !== 'object' || q === null || !Number.isFinite(q.x) || !Number.isFinite(q.y) || badH('h1') || badH('h2');
             });
-            if (bad) issues.push(`paths[${i}].subpaths[${k}].points must be >= 3 anchors with finite {x,y} and optional finite handles`);
+            if (bad) issues.push(`paths[${i}].subpaths[${k}].points must be >= 2 anchors with finite {x,y} and optional finite handles`);
           });
         }
       });

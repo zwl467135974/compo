@@ -91,6 +91,52 @@ function fillPoly(poly: Array<{ x: number; y: number }>, W: number, H: number, c
 }
 
 // ---------------------------------------------------------------------------
+// 按交点擦除 (T16 slice 2, self-built) + 直线角度吸附
+
+/** Split an OPEN polyline at the crossings with the circle (`at`, `radius`):
+ *  anchors inside the circle drop out, the surviving runs (each ≥ `minKeep`
+ *  anchors) become separate polylines. Anchor widths ride on the survivors
+ *  (a cut edge takes the nearest surviving anchor's width). null = nothing
+ *  inside the circle (the erase is a no-op); [] = hit but every surviving
+ *  run pruned (the subpath is fully erased — the caller drops it). */
+export function splitSubpathAtRadius(
+  points: Array<{ x: number; y: number; width?: number }>,
+  at: { x: number; y: number },
+  radius: number,
+  minKeep = 2,
+): Array<Array<{ x: number; y: number; width?: number }>> | null {
+  if (points.length === 0) return null;
+  const inside = points.map((p) => Math.hypot(p.x - at.x, p.y - at.y) <= radius);
+  if (!inside.some(Boolean)) return null;
+  const runs: Array<Array<{ x: number; y: number; width?: number }>> = [];
+  let run: Array<{ x: number; y: number; width?: number }> = [];
+  const flush = (): void => {
+    if (run.length >= minKeep) runs.push(run);
+    run = [];
+  };
+  for (let i = 0; i < points.length; i++) {
+    if (inside[i]) flush();
+    else run.push(points[i]);
+  }
+  flush();
+  return runs;
+}
+
+/** 直线角度吸附 (T16 slice 2): `p` projected onto the ray from `start` at
+ *  the nearest multiple of `stepDeg` (15° default — the shape-line Shift
+ *  constraint), preserving the distance. */
+export function snapAngle(start: { x: number; y: number }, p: { x: number; y: number }, stepDeg = 15): { x: number; y: number } {
+  const dx = p.x - start.x;
+  const dy = p.y - start.y;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return { x: p.x, y: p.y };
+  const angle = Math.atan2(dy, dx);
+  const step = (stepDeg * Math.PI) / 180;
+  const snapped = Math.round(angle / step) * step;
+  return { x: start.x + Math.cos(snapped) * len, y: start.y + Math.sin(snapped) * len };
+}
+
+// ---------------------------------------------------------------------------
 // PowerStroke (T16, self-built — the executable spec has no vector width)
 
 /** Max stamped steps for one ribbon (the walker's budget discipline): a

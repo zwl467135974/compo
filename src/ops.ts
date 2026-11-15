@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
-import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist } from './types.js';
+import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist, type PathOp } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
@@ -339,6 +339,13 @@ export type Op =
       color?: [number, number, number];
       /** 0..1 (default 1) */
       opacity?: number }
+  | { op: 'erasePathAt'; pathId: string;
+      /** 按交点擦除 (T16 slice 2): split the stored path's subpaths at the
+       *  circle (`at` doc px, `radius` px) — anchors inside drop out, the
+       *  surviving runs become separate subpaths; a fully-erased path is
+       *  removed. No hit = a no-op (no error). */
+      at: { x: number; y: number };
+      radius: number }
   | { op: 'paintGradient'; id: string;
       /** the gradient tool's math headless: fg→bg linear or radial sweep over
        *  the layer, start/end in doc space */
@@ -2381,6 +2388,28 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
+      break;
+    }
+    case 'erasePathAt': {
+      const p = m.paths?.find((q) => q.id === op.pathId);
+      if (!p) throw new Error(`erasePathAt: no path "${op.pathId}"`);
+      if (!(op.radius >= 0) || !Number.isFinite(op.radius)) throw new Error('erasePathAt: radius must be a finite number ≥ 0');
+      const { splitSubpathAtRadius } = await import('./paint/pathfill.js');
+      let hit = false;
+      const next: Array<{ op: PathOp; points: Array<{ x: number; y: number; width?: number }> }> = [];
+      for (const sp of p.subpaths) {
+        const runs = splitSubpathAtRadius(sp.points as Array<{ x: number; y: number; width?: number }>, op.at, op.radius);
+        if (runs === null) {
+          next.push(sp as { op: PathOp; points: Array<{ x: number; y: number; width?: number }> });
+          continue;
+        }
+        hit = true;
+        for (const run of runs) next.push({ op: 'combine', points: run });
+      }
+      if (!hit) break; // nothing inside the circle: an honest no-op
+      if (next.length > 0) p.subpaths = next as typeof p.subpaths;
+      else if (m.paths) m.paths = m.paths.filter((q) => q.id !== op.pathId);
+      console.log(`erasePathAt ${op.pathId}: split at ${op.at.x},${op.at.y}`);
       break;
     }
     case 'paintPowerStroke': {

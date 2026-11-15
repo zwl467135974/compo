@@ -5917,6 +5917,18 @@ async function boot(): Promise<void> {
   ($('btn-path-del') as HTMLButtonElement).addEventListener('click', () => {
     if (activePathId) doc.deleteDocPath(activePathId);
   });
+  // 按交点擦除 (T16)：武装一次画布点击（画笔大小的一半为半径），Esc 取消
+  ($('btn-path-erase') as HTMLButtonElement).addEventListener('click', () => {
+    if (!activePathId) { doc.onStatusHint?.('先选中一条路径'); return; }
+    paint.pathEraseArm = activePathId;
+    doc.onStatusHint?.('按交点擦除：点画布执行（半径=画笔大小一半）· Esc 取消');
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && paint.pathEraseArm) {
+      paint.pathEraseArm = null;
+      doc.onStatusHint?.('按交点擦除已取消');
+    }
+  });
 
   // crop ratios: 自由/画布/预设/自定义(w:h)
   const cropSel = $('opt-crop-ratio') as HTMLSelectElement;

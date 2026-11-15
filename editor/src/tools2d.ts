@@ -9,7 +9,7 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
-import { rasterizeSubpathsCoverage, powerStrokeCoverage } from '../../src/paint/pathfill.js';
+import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
@@ -310,6 +310,35 @@ export class PaintTools {
   private smoothY: number | null = null;
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
+  // ---- 按交点擦除 (T16)：路径面板按钮武装 → 画布下一击执行 ----
+  /** 由 main.ts 置为活跃路径 id；pointerDown 消费一次，Esc 取消 */
+  pathEraseArm: string | null = null;
+
+  /** 对武装路径在 `at` 处执行按交点擦除：半径 = 画笔大小的一半。 */
+  applyPathErase(at: { x: number; y: number }): void {
+    const pathId = this.pathEraseArm;
+    const path = this.doc.docPaths.find((q) => q.id === pathId);
+    this.pathEraseArm = null;
+    if (!path) return;
+    const radius = Math.max(2, this.state.size / 2);
+    this.doc.withUndo('按交点擦除路径', (m) => {
+      const mp = m.paths?.find((q) => q.id === pathId);
+      if (!mp) return;
+      const next: typeof mp.subpaths = [];
+      for (const sp of mp.subpaths) {
+        const runs = splitSubpathAtRadius(sp.points, at, radius);
+        if (runs === null) {
+          next.push(sp);
+          continue;
+        }
+        for (const run of runs) next.push({ op: 'combine', points: run });
+      }
+      if (next.length > 0) mp.subpaths = next;
+      else if (m.paths) m.paths = m.paths.filter((q) => q.id !== pathId);
+    });
+    this.viewport.draw();
+  }
+
   // ---- 快速蒙版 (T14)：文档空间的蒙版仓 + 会话撤销栈 + 叠加缓存 ----
   private qmStore: RasterStore | null = null;
   private qmStroke: { stroke: Stroke } | null = null;
@@ -345,6 +374,12 @@ export class PaintTools {
     // returns true when the paint system consumed the event
     const p = this.docPoint(e);
     const mode = e.shiftKey ? 1 : e.altKey ? 2 : 0;
+    // 按交点擦除 (T16)：武装态的下一击落到路径上（不画任何像素）
+    if (this.pathEraseArm) {
+      this.applyPathErase(p);
+      return true;
+    }
+
     const t = this.tool;
 
     if (t === 'eyedropper') {
@@ -1253,6 +1288,9 @@ export class PaintTools {
     const m = this.doc.manifest;
     if (!m) return;
     const kind = tool.slice(6) as LayerShape['kind'];
+    // 直线角度吸附 (T16): Shift on the line tool snaps the drag direction
+    // to 15° steps (the distance is preserved)
+    if (kind === 'line' && constrain) end = snapAngle(start, end, 15);
     let bx0 = Math.floor(Math.min(start.x, end.x));
     let by0 = Math.floor(Math.min(start.y, end.y));
     let bx1 = Math.ceil(Math.max(start.x, end.x));

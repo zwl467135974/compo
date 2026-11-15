@@ -256,7 +256,8 @@ loader 对 `file` 按 images/ 路径同样关押校验。
 
 可选的顶层 `guides` 数组：`{ id, axis: "horizontal" | "vertical", position }`
 ——至多 1000 条，位置在 ±1,000,000 文档像素内。参考线只是对齐辅助，绝不
-影响渲染。
+影响渲染。文档路径的子路径各携 ≥2 个锚点（T16：矢量笔画——PowerStroke
+缎带或按交点擦除的分割合法地只有两个；填充在栅格化时照旧跳过 <3）。
 
 ### 透视助手（加法字段，不限版本）
 
@@ -636,6 +637,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `setSwatches { swatches \| null }` | v12 命名色板（无中生有色板）：`{ name, colors: ["#rgb"\|"#rrggbb"] }` 整块替换；`null` 剥离 |
 | `setPerspective { perspective \| null }` | 透视助手（T13，加法字段）：`{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` 整块替换（三点透视第三点可离地平线=天点/地点；坐标 ±1e6 内有限值）；`null` 剥离——绘画辅助，绝不渲染；编辑器透视吸附在采集时把笔迹投影到其射线上 |
 | `paintBucket { id, at, color?, tolerance?, contiguous?, gapClose?, expand? }` | 油漆桶 (T14)：在 `at`（文档 px）洪水填充，走 `src/paint/bucket.ts`——与编辑器工具同一条数学；`tolerance` 0..1 Chebyshev 带魔棒软尾（默认 32/255），`contiguous` true 只填连成一片的区域，`gapClose` r 可跨 ≤2r 缺口（对匹配图形态学闭运算后再与原匹配相交），`expand` 向外扩张；取样图层自身像素；不带 `color` = 用种子同色做无变化填充（扩展仍生效） |
+| `erasePathAt { pathId, at, radius }` | 按交点擦除 (T16 切片 2)：在圆（`at` 文档 px，`radius` px）处分割存储路径的子路径——圆内锚点丢弃，存活段（≥2 锚点）各自成子路径；全被擦除则删除整条路径；未命中 = 无变化 no-op。编辑器路径面板按钮武装一次画布点击（半径 = 画笔大小一半） |
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16，加法字段)：经内联 `points`（逐点 `width` = px 直径）或存储 `pathId` 的锚点（缺宽取 `size`，默认 8）画变宽缎带——编辑器描边路径 PowerStroke 模式走同一 `powerStrokeCoverage`；`opacity` 0..1 over 合成 |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14)：把文档空间多边形栅格化（偶奇填充，`pathfill.ts` 内核）并填色——编辑器的套索填充手势走同一栅格化+填色 |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |

@@ -293,7 +293,9 @@ paints the full ink, 0 leaves the composite untouched. The loader jails `file` l
 
 An optional top-level `guides` array: `{ id, axis: "horizontal" | "vertical",
 position }` — at most 1000, positions within ±1,000,000 document pixels.
-Guides are alignment aids only; they never affect rendering.
+Guides are alignment aids only; they never affect rendering. A doc path's
+subpaths carry ≥ 2 anchors each (T16: vector strokes — a PowerStroke ribbon
+or an erase split legitimately has two; fills still skip <3 at rasterization).
 
 ### Perspective assistant (additive, any version)
 
@@ -746,6 +748,7 @@ the field claim `version: 13`.
 | `setKeyframes { id, keyframes \| null }` | v12 keyframe poses on an image layer (requires `doc.timeline`): strictly-ascending `t` 0..1, per-property carry-forward, `easing` into the arriving keyframe, `along` rides a saved doc path; `null` strips |
 | `setSwatches { swatches \| null }` | v12 named palettes (Genesis 色板): `{ name, colors: ["#rgb"\|"#rrggbb"] }` full-block replace; `null` strips |
 | `paintBucket { id, at, color?, tolerance?, contiguous?, gapClose?, expand? }` | 油漆桶 (T14): flood fill at `at` (doc px) through `src/paint/bucket.ts` — the editor tool's exact math; `tolerance` 0..1 Chebyshev with the wand's soft tail (default 32/255), `contiguous` true = flood only the joined region, `gapClose` r bridges gaps ≤ 2r (morphological closing of the match map, the fill then intersects the ORIGINAL match), `expand` dilates the fill outward; samples the layer's own pixels; no `color` = a no-op fill in the seed's own colour (still expands) |
+| `erasePathAt { pathId, at, radius }` | 按交点擦除 (T16 slice 2): split the stored path's subpaths at the circle (`at` doc px, `radius` px) — anchors inside drop out, surviving runs (≥2 anchors) become separate subpaths; a fully-erased path is removed; no hit = a no-op. The editor's 路径面板 button arms one canvas click (radius = half the brush size) |
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16, additive): the variable-width ribbon through inline `points` (per-point `width` = px diameter) or a stored `pathId`'s anchors (missing widths take `size`, default 8) — the editor's 描边路径 PowerStroke mode runs the same `powerStrokeCoverage`; `opacity` 0..1 over-composite |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14): rasterize the doc-space polygon (even–odd, `pathfill.ts`'s kernel) and fill it — the editor's lasso-fill gesture runs the same rasterizer+fill |
 | `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |

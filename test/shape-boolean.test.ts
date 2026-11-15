@@ -136,10 +136,16 @@ test('loader: v10 validates subpaths + doc paths; bad ones rejected', () => {
       shape: { kind: 'path', x0: 0, y0: 0, x1: 8, y1: 8, color: [0, 0, 0], subpaths: [{ op: 'union', points: sq(0, 0, 4, 4) }] },
     }],
   }).includes('op must be'), 'unknown op rejected');
-  assert(bad({
+  // T16: doc paths carry STROKES now — 2 anchors are valid (a PowerStroke
+  // ribbon / an erase split); a single anchor is still rejected
+  assert(!bad({
     format: 'compo-project', version: 10, canvas: { width: 8, height: 8 }, layers: [],
     paths: [{ id: 'p', name: 'x', subpaths: [{ op: 'combine', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] }] }],
-  }).includes('>= 3 anchors'), 'short subpath rejected');
+  }), 'two-anchor doc path accepted (T16 vector strokes)');
+  assert(bad({
+    format: 'compo-project', version: 10, canvas: { width: 8, height: 8 }, layers: [],
+    paths: [{ id: 'p', name: 'x', subpaths: [{ op: 'combine', points: [{ x: 0, y: 0 }] }] }],
+  }).includes('>= 2 anchors'), 'single-anchor subpath rejected');
   assert(bad({
     format: 'compo-project', version: 10, canvas: { width: 8, height: 8 }, layers: [],
     paths: [
