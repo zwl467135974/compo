@@ -1,0 +1,43 @@
+{
+  "stem": "skyline",
+  "W": 1600,
+  "H": 900,
+  "raw": {
+    "file": "raw-skyline-dusk.jpg"
+  },
+  "recipe": {
+    "exposure": 0.55,
+    "contrast": -12,
+    "highlights": -20,
+    "shadows": 24,
+    "whites": 0,
+    "blacks": 20,
+    "temperature": 18,
+    "vibrance": 4
+  },
+  "register": {
+    "luma": [
+      105,
+      150
+    ],
+    "wb": 12,
+    "spread": [
+      110,
+      190
+    ]
+  },
+  "unify": {
+    "luma": 25,
+    "wb": 8
+  },
+  "clipMax": 0.01,
+  "credit": {
+    "window": [
+      16,
+      852,
+      300,
+      40
+    ],
+    "inkMin": 0.03
+  }
+}

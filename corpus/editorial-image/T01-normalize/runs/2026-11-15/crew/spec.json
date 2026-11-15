@@ -1,0 +1,43 @@
+{
+  "stem": "crew",
+  "W": 1600,
+  "H": 900,
+  "raw": {
+    "file": "raw-film-crew.jpg"
+  },
+  "recipe": {
+    "exposure": 0.95,
+    "contrast": -10,
+    "highlights": -40,
+    "shadows": 14,
+    "whites": 0,
+    "blacks": 16,
+    "temperature": -8,
+    "vibrance": 3
+  },
+  "register": {
+    "luma": [
+      105,
+      150
+    ],
+    "wb": 12,
+    "spread": [
+      110,
+      190
+    ]
+  },
+  "unify": {
+    "luma": 25,
+    "wb": 8
+  },
+  "clipMax": 0.01,
+  "credit": {
+    "window": [
+      16,
+      852,
+      300,
+      40
+    ],
+    "inkMin": 0.03
+  }
+}
