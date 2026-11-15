@@ -4907,3 +4907,42 @@ The demand-driven backlog is now EMPTY: everything the engine renders,
 the editor surfaces, and the agent drives has its depth raised — the
 remaining unstarted work is ② step 2 (human pilots) and Track A's
 flywheel on the PS machine.
+
+## 2026-11-15 — the paint-port program CLOSES (T0–T23): the 38-item painting capability list is landed
+
+The paint-port program (docs/dev-plan-2026-11-14.md Track B, executed through
+docs/paint-port-checklist.md) is COMPLETE: **every row CLOSED or
+owner-visibly DEFERRED**. What landed across T10–T23:
+
+- **the paint engine v2 as data** (strokes-as-data v13): deterministic
+  strokes with stylus channels (pressure/tilt/rotation/wheel), the seed
+  protocol, coverage-with-cap ink — replayed bit-identically through the
+  native CLI, the wasm shell AND the editor's live brush (the flagship
+  gate: record → replay SAME, twice over, plus a symmetric-mirror SAME).
+- **the brush surface**: 38 builtins + Genesis texture presets + .abr
+  import (legacy v1/v2) + the v2 settings dialog (per-channel curves,
+  taper, scattering, texture, dual brush, color dynamics, smoothing
+  modes incl. One-Euro, mixer brush, canvas-grain channel, image tips).
+- **the canvas craft**: PowerStroke per-node widths, erase-at-intersection
+  vector splits, 15° line snapping, symmetry (4 mirror axes, one opacity
+  ceiling), perspective assistants 1/2/3-point with capture-time snap,
+  view flip, bucket fill (tolerance/gap-close/expand), lasso one-gesture
+  fill, lock-alpha, quick mask (Q), paint symmetry + perspective ray
+  overlays.
+- **the agent surface**: compo_stroke (pen-driving with stylus channels,
+  opId-idempotent), addStrokes/exportStrokes (the stroke library), the
+  strokes JSON export, the crash journal (gesture recovery), time-lapse
+  (the native CLI replays stroke records into a GIF).
+- **delivery formats**: PSD round trip 2 (real mask channels + clipping
+  chains), PSD write verified through the ag-psd write→read round trip.
+- **performance**: the single-copy stroke core (three full-canvas copies
+  per stroke → one), mip-cached tips verified, TRUE-8K (33 MP) + 300 px
+  budget MET: warm p95 13.7 ms / cold 62.7 ms.
+
+Owner-gate pending (taste/hardware, not automatable): the device matrix
+(Wacom/Huion/XP-Pen × Windows Ink, 0 dropped points), the human
+illustrator card, the C5 impasto taste pass on the Genesis head, the
+corpus re-save verdict ≥223 (ps-resave.ps1). The Genesis art-depth line
+(②.7 hair/neck/shoulders, pore micro-texture, part-level puppet warping)
+continues in docs/genesis.md — outside this program.
+

@@ -825,3 +825,18 @@ raster, no shape; the engine supports ellipse/roundrect/path kinds, the
 gap is geometry-aware import — corpus ISSUES #9, Track B candidate).
 zpsd1179 now imports and renders through TS; the cross-engine residual
 (mean 9.4) awaits the same localization pass.
+
+## 绘画移植程序（Track B, 2026-11-14 → 2026-11-15 CLOSED）
+
+The 38-item painting capability program
+(docs/paint-port-checklist.md) CLOSED: T0–T23 all CLOSED or owner-gated
+(the device matrix, the human illustrator card, the C5 impasto taste
+pass and the corpus re-save verdict ≥223 need the owner — marked
+owner-gate pending in the ledger). Engine surface: the paint v2
+strokes-as-data (stylus channels, seed protocol, symmetry, grain, mixer,
+smoothing incl. One-Euro, PowerStroke widths, vector erase), the editor
+wiring (v2 brush, mixer/grain session painters, quick mask, bucket,
+lasso-fill, journal recovery), the agent surface (compo_stroke,
+addStrokes/exportStrokes, timelapse CLI) and delivery (PSD mask
+channels + clipping chains). Budget: TRUE-8K + 300 px warm p95 13.7 ms.
+Details: docs/paint-port-checklist.md + docs/paint-direction.md.

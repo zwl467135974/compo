@@ -3811,3 +3811,34 @@ src/paint/refine-mask.ts（PS 自己的顺序：平滑 → 移动边缘 → 对�
 
 **需求驱动积压清空**：引擎渲染的、编辑器表面的、agent 驱动的，深度全
 部抬升——未启动的只剩②第二步（真人试点）与 PS 机上的 Track A 飞轮。
+
+## 2026-11-15 —— 绘画移植程序收官（T0–T23）：38 条绘画能力清单全部落地
+
+绘画移植程序（docs/dev-plan-2026-11-14.md B 轨，经
+docs/paint-port-checklist.zh-CN.md 执行）**完成：每一行 CLOSED 或 owner
+可见 DEFERRED**。T10–T23 落地清单：
+
+- **绘画引擎 v2 即数据**（strokes-as-data v13）：携带换手通道
+  （压力/倾斜/旋转/滚轮）的确定性笔画、种子协议、coverage-with-cap
+  着墨——经原生 CLI、wasm 壳与编辑器实时笔刷逐位一致重放（旗舰闸门：
+  记录→重放 SAME 两次，另含对称镜像 SAME）。
+- **笔刷面**：38 内置 + Genesis 质感预设 + .abr 导入（legacy v1/v2）+
+  v2 设置对话框（逐通道曲线/出锋/散布/纹理/双重笔刷/色彩动态/平滑模式
+  含 One-Euro/混色笔/画布纹理通道/图片笔尖）。
+- **画布工艺**：PowerStroke 逐节点宽度/按交点擦除矢量分割/15° 直线吸附/
+  对称（四镜轴同一不透明度上限）/透视助手 1·2·3 点（采集时吸附）/
+  视图翻转/油漆桶（容差·间隙闭合·扩展）/套索一手势填充/锁定透明像素/
+  快速蒙版（Q）/绘画对称与透视射线叠加。
+- **agent 面**：compo_stroke（换手通道握笔驱动，opId 幂等）、
+  addStrokes/exportStrokes（笔画库）、笔画 JSON 导出、崩溃 journal
+  （手势恢复）、延时摄影（原生 CLI 将笔画记录重放为 GIF）。
+- **交付格式**：PSD 写回二轮（真 mask 通道+剪贴链），经 ag-psd 写→读
+  往返验证。
+- **性能**：单拷贝笔画核心（每笔三份全画布拷贝→一份）、mip 缓存笔尖
+  验证接线、真 8K（33MP）+300px 预算达标：warm p95 13.7ms / cold 62.7ms。
+
+owner gate pending（品味/硬件，不可自动化）：设备矩阵（Wacom/绘王/
+XP-Pen × Windows Ink 零丢点）、人手原画卡、Genesis 头像的 C5 厚涂品味
+闸、语料 re-save verdict ≥223（ps-resave.ps1）。Genesis 美术深度线
+（②.7 发丝/颈/肩、毛孔微纹理、部件级 puppet 变形）在 docs/genesis.md
+继续——不在本程序范围。
