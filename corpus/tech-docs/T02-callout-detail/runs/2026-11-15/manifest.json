@@ -1,0 +1,148 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 900,
+    "height": 900
+  },
+  "layers": [
+    {
+      "id": "base",
+      "kind": "image",
+      "imageFile": "images/base.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "cap0a",
+      "kind": "image",
+      "text": {
+        "content": "表冠 CROWN",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          55,
+          55,
+          60
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 280
+      },
+      "transform": {
+        "x": 690,
+        "y": 196
+      },
+      "imageFile": "images/cap0a.png"
+    },
+    {
+      "id": "cap0b",
+      "kind": "image",
+      "text": {
+        "content": "金属质感 · 细节保留",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 26,
+        "color": [
+          95,
+          95,
+          102
+        ],
+        "align": "left",
+        "boxW": 280
+      },
+      "transform": {
+        "x": 690,
+        "y": 232
+      },
+      "imageFile": "images/cap0b.png"
+    },
+    {
+      "id": "cap1a",
+      "kind": "image",
+      "text": {
+        "content": "表链 BRACELET",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          55,
+          55,
+          60
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 280
+      },
+      "transform": {
+        "x": 80,
+        "y": 836
+      },
+      "imageFile": "images/cap1a.png"
+    },
+    {
+      "id": "cap1b",
+      "kind": "image",
+      "text": {
+        "content": "链节完整 · 无断口",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 26,
+        "color": [
+          95,
+          95,
+          102
+        ],
+        "align": "left",
+        "boxW": 280
+      },
+      "transform": {
+        "x": 80,
+        "y": 872
+      },
+      "imageFile": "images/cap1b.png"
+    },
+    {
+      "id": "cap2a",
+      "kind": "image",
+      "text": {
+        "content": "表盘 DIAL",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 30,
+        "color": [
+          55,
+          55,
+          60
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 280
+      },
+      "transform": {
+        "x": 710,
+        "y": 836
+      },
+      "imageFile": "images/cap2a.png"
+    },
+    {
+      "id": "cap2b",
+      "kind": "image",
+      "text": {
+        "content": "刻度清晰 · 对比保留",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 26,
+        "color": [
+          95,
+          95,
+          102
+        ],
+        "align": "left",
+        "boxW": 280
+      },
+      "transform": {
+        "x": 710,
+        "y": 872
+      },
+      "imageFile": "images/cap2b.png"
+    }
+  ]
+}
