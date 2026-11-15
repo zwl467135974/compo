@@ -1,0 +1,63 @@
+{
+  "stem": "h5_750",
+  "W": 750,
+  "H": 360,
+  "raw": {
+    "file": "raw-kv-coffee.jpg",
+    "w": 1600,
+    "h": 1068
+  },
+  "fit": {
+    "s": 0.46875,
+    "cropX": 0,
+    "cropY": 63
+  },
+  "scrim": {
+    "kind": "left",
+    "extent": 465,
+    "checkWindow": [
+      30,
+      198,
+      225,
+      108
+    ],
+    "minDelta": 15
+  },
+  "title": {
+    "text": "慢煮时光",
+    "size": 56,
+    "pos": [
+      36,
+      100
+    ],
+    "window": [
+      30,
+      100,
+      338,
+      81
+    ],
+    "inkMin": 0.06
+  },
+  "chip": {
+    "box": [
+      45,
+      225,
+      200,
+      48
+    ],
+    "color": [
+      42,
+      110,
+      86
+    ],
+    "shareMin": 0.4,
+    "labelInkMin": 0.05,
+    "window": [
+      40,
+      220,
+      210,
+      58
+    ]
+  },
+  "safeZone": 30
+}

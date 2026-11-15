@@ -1,0 +1,118 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 750,
+    "height": 360
+  },
+  "layers": [
+    {
+      "id": "hero",
+      "kind": "image",
+      "imageFile": "images/raw-kv-coffee.jpg",
+      "transform": {
+        "x": 0,
+        "y": -63,
+        "width": 750,
+        "height": 501
+      }
+    },
+    {
+      "id": "scrim",
+      "kind": "image",
+      "imageFile": "images/scrim.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "chip",
+      "kind": "image",
+      "imageFile": "images/chip.png",
+      "transform": {
+        "x": 45,
+        "y": 225
+      }
+    },
+    {
+      "id": "chipLabel",
+      "kind": "image",
+      "text": {
+        "content": "3.15 — 4.15",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 24,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 164
+      },
+      "transform": {
+        "x": 63,
+        "y": 235
+      },
+      "imageFile": "images/chipLabel.png"
+    },
+    {
+      "id": "title",
+      "kind": "image",
+      "text": {
+        "content": "慢煮时光",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 56,
+        "color": [
+          255,
+          255,
+          255
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 375
+      },
+      "transform": {
+        "x": 36,
+        "y": 100
+      },
+      "effects": {
+        "shadow": {
+          "angle": 90,
+          "distance": 4,
+          "blur": 10,
+          "color": [
+            0,
+            0,
+            0
+          ],
+          "opacity": 0.5
+        }
+      },
+      "imageFile": "images/title.png"
+    },
+    {
+      "id": "subtitle",
+      "kind": "image",
+      "text": {
+        "content": "春季手冲特调 · 门店开业",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 26,
+        "color": [
+          224,
+          228,
+          234
+        ],
+        "align": "left",
+        "bold": true,
+        "boxW": 375
+      },
+      "transform": {
+        "x": 36,
+        "y": 178
+      },
+      "imageFile": "images/subtitle.png"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "stem": "alipay1404",
+  "W": 1404,
+  "H": 400,
+  "raw": {
+    "file": "raw-kv-coffee.jpg",
+    "w": 1600,
+    "h": 1068
+  },
+  "fit": {
+    "s": 0.8775,
+    "cropX": 0,
+    "cropY": 226
+  },
+  "scrim": {
+    "kind": "left",
+    "extent": 870,
+    "checkWindow": [
+      50,
+      220,
+      421,
+      120
+    ],
+    "minDelta": 15
+  },
+  "title": {
+    "text": "慢煮时光",
+    "size": 84,
+    "pos": [
+      60,
+      120
+    ],
+    "window": [
+      50,
+      120,
+      632,
+      122
+    ],
+    "inkMin": 0.06
+  },
+  "chip": {
+    "box": [
+      80,
+      285,
+      260,
+      64
+    ],
+    "color": [
+      42,
+      110,
+      86
+    ],
+    "shareMin": 0.4,
+    "labelInkMin": 0.05,
+    "window": [
+      75,
+      280,
+      270,
+      74
+    ]
+  },
+  "safeZone": 50
+}
