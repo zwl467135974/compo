@@ -1829,7 +1829,8 @@ function askSaveDiscardCancel(): Promise<'save' | 'discard' | 'cancel'> {
     const box = document.createElement('div');
     box.className = 'dialog';
     box.innerHTML = `<div class="dialog-head"><span>关闭前保存？</span><span class="dialog-actions"><button data-act="save">保存</button><button data-act="discard">不保存</button><button data-act="cancel">取消</button></span></div>
-      <div class="dialog-body"><p class="dlg-msg">当前文档有未保存的修改。</p></div>`;
+      <div class="dialog-body"><p class="dlg-msg">当前文档有未保存的修改。</p>        <p class="hint" id="sp-width-hint" style="display:none">PowerStroke：宽度沿节点线性插值成变宽缎带（与 paintPowerStroke op 同一条栅格化）。</p>
+      </div>`;
     wrap.append(box);
     document.body.append(wrap);
     const done = (r: 'save' | 'discard' | 'cancel'): void => { wrap.remove(); resolve(r); };
@@ -5846,8 +5847,9 @@ async function boot(): Promise<void> {
     box.className = 'dialog';
     box.innerHTML = `<div class="dialog-head"><span>描边路径 — ${path.name}</span><span class="dialog-actions"><button data-act="ok">描边</button><button data-act="cancel">取消</button></span></div>
       <div class="dialog-body">
-        <div class="dlg-row"><span>工具</span><select id="sp-tool"><option value="brush">画笔（前景色）</option><option value="eraser">橡皮</option></select></div>
+        <div class="dlg-row"><span>工具</span><select id="sp-tool"><option value="brush">画笔（前景色）</option><option value="eraser">橡皮</option><option value="powerstroke">PowerStroke（逐节点宽度）</option></select></div>
         <div class="dlg-row"><span>大小</span><input id="sp-size" type="number" min="1" max="5000" step="1" value="${Math.round(paintState.size)}" style="width:70px"> px</div>
+        <div class="dlg-row" id="sp-width-row" style="display:none"><span>节点宽度</span><input id="sp-widths" style="flex:1" title="逗号分隔的 px 直径，按序循环应用到每条子路径的锚点（不足则重复末值）"><button id="sp-width-save" title="把节点宽度写入路径（保存，重描/重放都保留）">存入路径</button></div>
         <div class="dlg-row"><span>硬度</span><input id="sp-hard" type="number" min="0" max="100" step="1" value="${Math.round(paintState.hardness * 100)}" style="width:70px"> %</div>
         <div class="dlg-row"><span>不透明度</span><input id="sp-op" type="number" min="1" max="100" step="1" value="${Math.round(paintState.opacity * 100)}" style="width:70px"> %</div>
       </div>`;
@@ -5855,12 +5857,50 @@ async function boot(): Promise<void> {
     document.body.append(wrap);
     const close = (): void => wrap.remove();
     box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
+    const toolSel = box.querySelector('#sp-tool') as HTMLSelectElement;
+    const widthRow = box.querySelector('#sp-width-row') as HTMLElement;
+    const widthHint = box.querySelector('#sp-width-hint') as HTMLElement;
+    toolSel.addEventListener('change', () => {
+      const ps = toolSel.value === 'powerstroke';
+      widthRow.style.display = ps ? 'flex' : 'none';
+      widthHint.style.display = ps ? 'block' : 'none';
+    });
+    (box.querySelector('#sp-width-save') as HTMLButtonElement).addEventListener('click', () => {
+      const widths = ((box.querySelector('#sp-widths') as HTMLInputElement).value || '').split(/[,，\s]+/).map(Number).filter((q) => Number.isFinite(q) && q > 0);
+      if (!widths.length) { doc.onStatusHint?.('先填节点宽度'); return; }
+      doc.withUndo('路径节点宽度', (m) => {
+        const p = m.paths?.find((q) => q.id === path.id);
+        if (!p) return;
+        p.subpaths.forEach((sp) => sp.points.forEach((a, k) => {
+          a.width = widths[Math.min(widths.length - 1, k % widths.length)];
+        }));
+      });
+      doc.onStatusHint?.('节点宽度已存入路径');
+    });
     box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
-      const eraser = (box.querySelector('#sp-tool') as HTMLSelectElement).value === 'eraser';
+      const mode = (box.querySelector('#sp-tool') as HTMLSelectElement).value;
       const size = Math.max(1, Number((box.querySelector('#sp-size') as HTMLInputElement).value) || 8);
       const hardness = Math.min(1, Math.max(0, (Number((box.querySelector('#sp-hard') as HTMLInputElement).value) || 65) / 100));
       const opacity = Math.min(1, Math.max(0.01, (Number((box.querySelector('#sp-op') as HTMLInputElement).value) || 100) / 100));
       close();
+      if (mode === 'powerstroke') {
+        // widths saved into the path ride first; else the list box (pad to
+        // the anchor count by repeating the last value — the cyclic map)
+        const saved = path.subpaths.some((sp) => sp.points.some((a) => a.width !== undefined));
+        const widths = saved
+          ? []
+          : ((box.querySelector('#sp-widths') as HTMLInputElement).value || '').split(/[,，\s]+/).map(Number).filter((q) => Number.isFinite(q) && q > 0);
+        const polys = path.subpaths.map((sp) => sp.points.map((a) => ({ x: a.x, y: a.y, ...(a.width !== undefined ? { width: a.width } : {}) })));
+        const ok = paint.strokeDocPathWidths(layer.id, polys, {
+          widths: widths.length ? widths : [size],
+          size,
+          opacity,
+          color: paintState.fg,
+        });
+        doc.onStatusHint?.(ok ? '描边路径（PowerStroke）' : '描边没有落到像素上');
+        return;
+      }
+      const eraser = mode === 'eraser';
       const polys = path.subpaths.map((s) => flattenPathAnchors(s.points).map((q) => ({ x: q.x, y: q.y })));
       const ok = paint.strokeDocPath(layer.id, polys, { eraser, size, hardness, opacity, color: paintState.fg });
       doc.onStatusHint?.(ok ? (eraser ? '描边路径（橡皮）' : '描边路径') : '描边没有落到像素上');

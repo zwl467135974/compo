@@ -90,6 +90,96 @@ function fillPoly(poly: Array<{ x: number; y: number }>, W: number, H: number, c
   }
 }
 
+// ---------------------------------------------------------------------------
+// PowerStroke (T16, self-built — the executable spec has no vector width)
+
+/** Max stamped steps for one ribbon (the walker's budget discipline): a
+ *  pathological polyline stops spacing out instead of allocating forever. */
+const POWER_STROKE_MAX_STEPS = 2_000_000;
+
+/** Rasterize an OPEN polyline with per-anchor widths (px DIAMETER) as a
+ *  filled ribbon — CSP/Krita's PowerStroke, self-built for the owner's
+ *  vector-width item. `anchors` flatten through the shared kernel (handles
+ *  subdivide); each anchor's width lands at an evenly-indexed vertex of the
+ *  flattened polyline — EXACT for straight segments (the common case), a
+ *  documented approximation on subdivided curves. Coverage is
+ *  max-accumulated discs with a 0.5 px soft edge. `fallbackWidth` fills in
+ *  for anchors without one. null when nothing draws. */
+export function powerStrokeCoverage(
+  anchors: Array<{ x: number; y: number; width?: number }>,
+  W: number,
+  H: number,
+  fallbackWidth: number,
+): Float32Array | null {
+  const K = anchors.length;
+  if (K === 0 || W < 1 || H < 1) return null;
+  const flatAll = flattenPathAnchors(anchors as PathAnchor[]);
+  // the flatten CLOSES the polygon (fills need it); a PowerStroke is an
+  // OPEN stroke — drop the closing repeat
+  const flat = flatAll.length > 1 && flatAll[0].x === flatAll[flatAll.length - 1].x && flatAll[0].y === flatAll[flatAll.length - 1].y
+    ? flatAll.slice(0, -1)
+    : flatAll;
+  const V = flat.length;
+  if (V === 0) return null;
+  // vertex widths: anchor k sits at round(k·(V−1)/(K−1)); between anchors
+  // the diameter lerps linearly by vertex index
+  const vw = new Float64Array(V);
+  if (K === 1) {
+    // one anchor: a constant-width disc (the V===1 stamp below draws it)
+    vw.fill(Math.max(1, anchors[0].width ?? fallbackWidth));
+  } else {
+    for (let j = 0; j < V; j++) {
+    // which anchor interval does vertex j fall in
+    let k = 0;
+    while (k < K - 2 && Math.round((k + 1) * (V - 1) / (K - 1)) <= j) k++;
+    const v0 = Math.round(k * (V - 1) / (K - 1));
+    const v1 = Math.round((k + 1) * (V - 1) / (K - 1));
+    const t = v1 === v0 ? 0 : (j - v0) / (v1 - v0);
+    const w0 = anchors[k].width ?? fallbackWidth;
+    const w1 = anchors[k + 1].width ?? fallbackWidth;
+    vw[j] = Math.max(1, w0 + (w1 - w0) * t);
+    }
+  }
+  const cov = new Float32Array(W * H);
+  let steps = 0;
+  const stamp = (cx: number, cy: number, diameter: number): void => {
+    const r = diameter / 2;
+    const x0 = Math.max(0, Math.floor(cx - r - 1));
+    const x1 = Math.min(W - 1, Math.ceil(cx + r + 1));
+    const y0 = Math.max(0, Math.floor(cy - r - 1));
+    const y1 = Math.min(H - 1, Math.ceil(cy + r + 1));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+        const c = Math.min(1, Math.max(0, r - d + 0.5));
+        if (c > cov[y * W + x]) cov[y * W + x] = c;
+      }
+    }
+  };
+  // a single anchor stamps one disc
+  if (V === 1) {
+    stamp(flat[0].x, flat[0].y, vw[0]);
+    return cov;
+  }
+  for (let i = 0; i + 1 < V; i++) {
+    const a = flat[i];
+    const b = flat[i + 1];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    // spacing: a quarter of the smaller end diameter, clamped so a long
+    // stroke can't blow the budget
+    const spacing = Math.max(0.5, Math.min(vw[i], vw[i + 1]) / 4);
+    const n = Math.max(1, Math.ceil(len / spacing));
+    steps += n;
+    if (steps > POWER_STROKE_MAX_STEPS) continue; // budget out: sparse stamps
+    for (let s = 0; s <= n; s++) {
+      if (i > 0 && s === 0) continue; // shared endpoint, stamp once
+      const t = s / n;
+      stamp(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, vw[i] + (vw[i + 1] - vw[i]) * t);
+    }
+  }
+  return cov;
+}
+
 /** A subpath with its Photoshop path operation. */
 export interface FillSubpath {
   op: PathOp;

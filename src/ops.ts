@@ -326,6 +326,19 @@ export type Op =
       points: Array<{ x: number; y: number }>;
       /** fill colour (default black) */
       color?: [number, number, number] }
+  | { op: 'paintPowerStroke'; id: string;
+      /** PowerStroke 逐节点宽度 (T16, self-built): fill the variable-width
+       *  ribbon through `points` (doc px; per-point `width` = px diameter)
+       *  or a stored `pathId`'s anchors (anchors without `width` take
+       *  `size`). The same rasterizer as the editor's 描边路径 PowerStroke
+       *  mode (src/paint/pathfill.ts powerStrokeCoverage). */
+      points?: Array<{ x: number; y: number; width?: number }>;
+      pathId?: string;
+      /** px diameter for anchors/points without a width (default 8) */
+      size?: number;
+      color?: [number, number, number];
+      /** 0..1 (default 1) */
+      opacity?: number }
   | { op: 'paintGradient'; id: string;
       /** the gradient tool's math headless: fg→bg linear or radial sweep over
        *  the layer, start/end in doc space */
@@ -2368,6 +2381,74 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
+      break;
+    }
+    case 'paintPowerStroke': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintPowerStroke: needs an image layer');
+      if (layer.locked) throw new Error('paintPowerStroke: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('paintPowerStroke: rotated layers are not paint-targetable');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const id = ctx.getImageData(0, 0, img.width, img.height);
+      const d = id.data;
+      const t = layer.transform;
+      const nw = img.width, nh = img.height;
+      const sx = (t?.width ?? nw) / nw;
+      const sy = (t?.height ?? nh) / nh;
+      if (Math.abs(sx - sy) > 1e-6) throw new Error('paintPowerStroke: anisotropic transform — not paint-targetable');
+      const toLocal = (q: { x: number; y: number }): { x: number; y: number; width?: number } => {
+        let lx = (q.x - (t?.x ?? 0)) / sx;
+        let ly = (q.y - (t?.y ?? 0)) / sy;
+        if (t?.flipX) lx = nw - lx;
+        if (t?.flipY) ly = nh - ly;
+        return { x: lx, y: ly, ...(q as { width?: number }).width !== undefined ? { width: (q as { width?: number }).width } : {} };
+      };
+      // the ribbons: inline points, or the stored path's subpaths (each
+      // stroked separately, 描边路径 semantics)
+      const size = op.size ?? 8;
+      let polys: Array<Array<{ x: number; y: number; width?: number }>>;
+      if (op.pathId) {
+        const p = m.paths?.find((q) => q.id === op.pathId);
+        if (!p) throw new Error(`paintPowerStroke: no path "${op.pathId}"`);
+        polys = p.subpaths.map((sp) => sp.points.map(toLocal));
+      } else {
+        if (!op.points?.length) throw new Error('paintPowerStroke: needs points or pathId');
+        polys = [op.points.map(toLocal)];
+      }
+      const { powerStrokeCoverage } = await import('./paint/pathfill.js');
+      const acc = new Float32Array(nw * nh);
+      for (const poly of polys) {
+        if (poly.length === 0) continue;
+        const cov = powerStrokeCoverage(poly, nw, nh, size);
+        if (!cov) continue;
+        for (let i = 0; i < acc.length; i++) {
+          if (cov[i] > acc[i]) acc[i] = cov[i];
+        }
+      }
+      const [r, g, b] = op.color ?? [0, 0, 0];
+      const opa = Math.min(1, Math.max(0, op.opacity ?? 1));
+      const lockAlpha = layer.lockAlpha === true;
+      for (let i = 0, q = 0; i < acc.length; i++, q += 4) {
+        const c = acc[i] * opa;
+        if (c <= 0) continue;
+        if (lockAlpha && d[q + 3] === 0) continue;
+        // normal (over) composite of the colour at coverage×opacity
+        const sa = c;
+        const da = d[q + 3] / 255;
+        const oa = sa + da * (1 - sa);
+        if (oa <= 0) continue;
+        d[q] = Math.round((r * sa + d[q] * da * (1 - sa)) / oa);
+        d[q + 1] = Math.round((g * sa + d[q + 1] * da * (1 - sa)) / oa);
+        d[q + 2] = Math.round((b * sa + d[q + 2] * da * (1 - sa)) / oa);
+        d[q + 3] = Math.round(oa * 255);
+      }
+      ctx.putImageData(id, 0, 0);
+      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      console.log(`paintPowerStroke ${op.id}: ${polys.length} ribbon(s) stroked`);
       break;
     }
     case 'paintProcedural': {

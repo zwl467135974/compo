@@ -548,6 +548,10 @@ export interface LayerShape {
 export interface PathAnchor {
   x: number;
   y: number;
+  /** PowerStroke 逐节点宽度 (T16, additive): px DIAMETER at this anchor for
+   *  ribbon rendering (`paintPowerStroke`; 描边路径's PowerStroke mode).
+   *  Absent = the stroke's uniform size. */
+  width?: number;
   /** incoming handle (shapes the segment FROM the previous anchor) */
   h1?: { x: number; y: number };
   /** outgoing handle (shapes the segment TO the next anchor) */

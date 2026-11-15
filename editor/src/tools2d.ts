@@ -9,7 +9,7 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
-import { rasterizeSubpathsCoverage } from '../../src/paint/pathfill.js';
+import { rasterizeSubpathsCoverage, powerStrokeCoverage } from '../../src/paint/pathfill.js';
 import { Stroke } from '../../src/paint/stroke.js';
 import { convStamp } from '../../src/paint/conv.js';
 import { GpuStrokeEngine, gpuPaintEnabled } from './gpu-stroke.js';
@@ -1801,6 +1801,42 @@ export class PaintTools {
     }
   }
 
+  /** PowerStroke 描边 (T16): rasterize each doc-space subpath as a
+   *  variable-width ribbon (anchor widths = px diameter, `widths` list maps
+   *  cyclically onto each subpath's anchors; absent = `size`). The SAME
+   *  powerStrokeCoverage the paintPowerStroke op runs. */
+  strokeDocPathWidths(layerId: string, subpaths: Array<Array<{ x: number; y: number; width?: number }>>, opts: { widths: number[]; size: number; opacity: number; color: [number, number, number] }): boolean {
+    const store = this.doc.getRaster(layerId);
+    const p = this.doc.paintedLayer(layerId);
+    if (!store || !p) return false;
+    const K = Math.max(1, opts.widths.length);
+    const widthAt = (k: number): number => opts.widths[Math.min(opts.widths.length - 1, k)] ?? opts.size;
+    let painted = false;
+    for (const sp of subpaths) {
+      if (sp.length === 0) continue;
+      const local = sp.map((q) => {
+        const m = this.doc.docToLocal(layerId, q.x, q.y);
+        return m ? { x: m.x, y: m.y, width: q.width } : null;
+      });
+      if (local.some((q) => q === null)) continue;
+      // per-anchor widths: the anchor's own saved width wins, else the
+      // cyclic list, else `size`
+      const anchors = local.map((q, k) => ({ x: q!.x, y: q!.y, width: sp[k].width ?? widthAt(k % K) }));
+      const cov = powerStrokeCoverage(anchors, store.width, store.height, opts.size);
+      if (!cov) continue;
+      painted = true;
+      // hits gate on the binary presence; the coverage itself drives the
+      // blend (the ribbon's 0.5 px soft edge reads as partial alpha)
+      this.writeMaskOnLayer(layerId, opts.color, (lx, ly) => {
+        return lx >= 0 && ly >= 0 && lx < store.width && ly < store.height && cov[(ly | 0) * store.width + (lx | 0)] > 0;
+      }, {
+        opacity: opts.opacity,
+        coverAt: (lx, ly) => (lx >= 0 && ly >= 0 && lx < store.width && ly < store.height ? cov[(ly | 0) * store.width + (lx | 0)] : 0),
+      });
+    }
+    return painted;
+  }
+
   /** 套索一手势填充 (T14): rasterize the lasso polygon (doc space) and fill
    *  it — the paintLassoFill op runs the same rasterizer+fill. */
   lassoFillFill(points: Array<{ x: number; y: number }>, useBg: boolean): void {
@@ -1834,6 +1870,7 @@ export class PaintTools {
     layerId: string,
     color: [number, number, number],
     hits: (lx: number, ly: number, dx: number, dy: number) => boolean,
+    blend?: { opacity: number; coverAt(lx: number, ly: number, dx: number, dy: number): number },
   ): { keys: string[]; before: Map<string, Uint8ClampedArray> } | null {
     const store = this.doc.getRaster(layerId);
     const p = this.doc.paintedLayer(layerId);
@@ -1861,10 +1898,22 @@ export class PaintTools {
             const i = (y * TILE + x) * 4;
             if (lockAlpha && out[i + 3] === 0) continue;
             if (out[i] === r && out[i + 1] === g && out[i + 2] === b && out[i + 3] === 255) continue;
-            out[i] = r;
-            out[i + 1] = g;
-            out[i + 2] = b;
-            out[i + 3] = 255;
+            if (blend) {
+              // coverage blend: the colour over-composites at cover×opacity
+              const sa = Math.min(1, Math.max(0, blend.coverAt(lx, ly, d.x, d.y))) * blend.opacity;
+              if (sa <= 0) continue;
+              const da = out[i + 3] / 255;
+              const oa = sa + da * (1 - sa);
+              out[i] = Math.round((r * sa + out[i] * da * (1 - sa)) / oa);
+              out[i + 1] = Math.round((g * sa + out[i + 1] * da * (1 - sa)) / oa);
+              out[i + 2] = Math.round((b * sa + out[i + 2] * da * (1 - sa)) / oa);
+              out[i + 3] = Math.round(oa * 255);
+            } else {
+              out[i] = r;
+              out[i + 1] = g;
+              out[i + 2] = b;
+              out[i + 3] = 255;
+            }
             changed = true;
           }
         }

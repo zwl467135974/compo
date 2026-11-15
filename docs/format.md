@@ -746,6 +746,7 @@ the field claim `version: 13`.
 | `setKeyframes { id, keyframes \| null }` | v12 keyframe poses on an image layer (requires `doc.timeline`): strictly-ascending `t` 0..1, per-property carry-forward, `easing` into the arriving keyframe, `along` rides a saved doc path; `null` strips |
 | `setSwatches { swatches \| null }` | v12 named palettes (Genesis 色板): `{ name, colors: ["#rgb"\|"#rrggbb"] }` full-block replace; `null` strips |
 | `paintBucket { id, at, color?, tolerance?, contiguous?, gapClose?, expand? }` | 油漆桶 (T14): flood fill at `at` (doc px) through `src/paint/bucket.ts` — the editor tool's exact math; `tolerance` 0..1 Chebyshev with the wand's soft tail (default 32/255), `contiguous` true = flood only the joined region, `gapClose` r bridges gaps ≤ 2r (morphological closing of the match map, the fill then intersects the ORIGINAL match), `expand` dilates the fill outward; samples the layer's own pixels; no `color` = a no-op fill in the seed's own colour (still expands) |
+| `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16, additive): the variable-width ribbon through inline `points` (per-point `width` = px diameter) or a stored `pathId`'s anchors (missing widths take `size`, default 8) — the editor's 描边路径 PowerStroke mode runs the same `powerStrokeCoverage`; `opacity` 0..1 over-composite |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14): rasterize the doc-space polygon (even–odd, `pathfill.ts`'s kernel) and fill it — the editor's lasso-fill gesture runs the same rasterizer+fill |
 | `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
@@ -807,6 +808,20 @@ visibility, stacking order, opacity/blend and rename stay free. Ops treat
 the flag as advisory: an agent may still edit a locked layer deliberately
 (`updateLayer { patch: { locked: false } }` clears it). Files using the
 field claim `version: 8`; the editor's lock toggle bumps automatically.
+
+### Path anchor `width` — PowerStroke 逐节点宽度 (additive, any version)
+
+A `PathAnchor` may carry `width`: the px DIAMETER at that anchor for ribbon
+rendering (T16, self-built — the executable spec has no vector width).
+`paintPowerStroke { id, points | pathId, size?, color?, opacity? }` rasterizes
+each polyline as a variable-width ribbon (`powerStrokeCoverage` in
+`pathfill.ts`: the flatten CLOSES for fills, so the ribbon drops the closing
+repeat; widths sit at evenly-indexed flattened vertices — exact for straight
+segments, an approximation on subdivided curves; disc stamps at ¼ the local
+diameter, budget-capped). The 描边路径 dialog's PowerStroke mode writes
+widths onto the path's anchors (`存入路径`, one undo) and strokes through the
+same rasterizer; the composite is identical either way, hence additive. Renders
+through the layer's pixels only.
 
 ### `lockAlpha` — 锁定透明像素 (additive, any version)
 
