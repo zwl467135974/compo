@@ -1,0 +1,57 @@
+{
+  "raw": {
+    "file": "portrait-freckles.jpg",
+    "w": 1600,
+    "h": 1067
+  },
+  "freqRadius": 6,
+  "blurRadius": 56,
+  "skinWindows": [
+    [
+      600,
+      180,
+      260,
+      150
+    ],
+    [
+      900,
+      380,
+      240,
+      160
+    ],
+    [
+      880,
+      560,
+      220,
+      120
+    ]
+  ],
+  "localityWindows": [
+    [
+      30,
+      30,
+      180,
+      120
+    ],
+    [
+      1350,
+      60,
+      200,
+      140
+    ],
+    [
+      60,
+      860,
+      220,
+      160
+    ]
+  ],
+  "block": 32,
+  "textureRatio": [
+    0.85,
+    1.05
+  ],
+  "evenOut": 0.75,
+  "localityMax": 3,
+  "bandMax": 6
+}

@@ -1,0 +1,44 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1600,
+    "height": 1067
+  },
+  "layers": [
+    {
+      "id": "base",
+      "kind": "image",
+      "imageFile": "images/base-low.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "name": "base 低频"
+    },
+    {
+      "id": "even",
+      "kind": "adjustment",
+      "adjustment": {
+        "type": "gaussian-blur",
+        "radius": 56
+      },
+      "mask": {
+        "file": "images/even.mask.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "base-high",
+      "kind": "image",
+      "imageFile": "images/base-high.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "name": "base 高频",
+      "blendMode": "linear-light"
+    }
+  ]
+}
