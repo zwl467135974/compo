@@ -690,6 +690,15 @@ fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
 { locked: false } }` 即清除）。使用该字段的文件声明 `version: 8`；
 编辑器的锁开关自动升级。
 
+### `lockAlpha` —— 锁定透明像素（加法字段，不限版本）
+
+图层上的 `lockAlpha: true`（T14）即 PS 的锁定透明像素：绘画（笔/橡皮笔画、
+填充、渐变、油漆桶）只落在已经不透明（alpha > 0）的像素上——合成结果两种
+情况下完全一致，所以与参考线一样是加法字段、不占用版本号。经
+`updateLayer { patch: { lockAlpha: … } }` 设置/清除；编辑器绘画路径与
+paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成）都会
+按它闸门。
+
 ## 版本策略
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，

@@ -419,6 +419,10 @@ export interface Layer {
    *  input: painting, transform, move, nudge and delete are refused while
    *  true. Ops treat it as advisory (an agent may edit deliberately). */
   locked?: boolean;
+  /** 锁定透明像素 (T14, additive): painting lands only on pixels that are
+   *  already opaque (alpha > 0) — PS's transparency lock. Render-identical
+   *  metadata; the editor and the paint ops gate on it. */
+  lockAlpha?: boolean;
   /** v13 strokes-as-data (paint engine v2): the layer's painted strokes are
    *  recorded as data — the imageFile pixels are the rasterization of the
    *  list, so an agent replays the same strokes bit-identically (items

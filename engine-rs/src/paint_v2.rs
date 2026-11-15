@@ -47,8 +47,9 @@ pub fn stroke_v2_core_sym(
     points: &[StrokePoint],
     selection: Option<&GraySelection>,
     symmetry: Option<&crate::paint::symmetry::PresetSymmetry>,
+    lock_transparency: bool,
 ) -> (i32, i32, i32, i32) {
-    crate::paint::op_core::stroke_core_sym(px, w, h, brush, points, selection, symmetry)
+    crate::paint::op_core::stroke_core_sym(px, w, h, brush, points, selection, symmetry, lock_transparency)
 }
 
 #[cfg(test)]
@@ -224,7 +225,7 @@ mod tests {
         let points = vec![StrokePoint::new(30.0, 50.0, 1.0), StrokePoint::new(80.0, 50.0, 1.0)];
         let sym = crate::paint::symmetry::PresetSymmetry::new(
             crate::paint::symmetry::SymmetryMode::Vertical, [100.0, 50.0], 0.0).unwrap();
-        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, Some(&sym));
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, Some(&sym), false);
         let ink_at = |px: &[u8], x: usize| -> bool {
             (0..100).any(|y| px[(y * 200 + x) * 4 + 3] > 40)
         };
@@ -249,7 +250,7 @@ mod tests {
         let sym = crate::paint::symmetry::PresetSymmetry::new(
             crate::paint::symmetry::SymmetryMode::Dual, [100.0, 50.0], 0.0).unwrap();
         let mut pxs = vec![0u8; 200 * 100 * 4];
-        stroke_v2_core_sym(&mut pxs, 200, 100, &brush, &points, None, Some(&sym));
+        stroke_v2_core_sym(&mut pxs, 200, 100, &brush, &points, None, Some(&sym), false);
         let mut px1 = vec![0u8; 200 * 100 * 4];
         stroke_v2_core(&mut px1, 200, 100, &brush, &points, None);
         let alpha = |px: &[u8]| px[(50 * 200 + 100) * 4 + 3];

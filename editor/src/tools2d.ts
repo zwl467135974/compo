@@ -50,6 +50,9 @@ export interface PaintState {
   bucketGapClose: number;
   bucketExpand: number;
   bucketSampleAll: boolean;
+  /** 快速蒙版 (T14)：开=笔画画进蒙版仓（红色叠加显示），关=蒙版变选区
+   *  （≥50% 阈值）。蒙版内编辑走独立的会话撤销栈。 */
+  quickMask: boolean;
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
@@ -158,10 +161,143 @@ export class PaintTools {
   /** the crop tool's committed rect (doc space); null while none */
   cropRect: { x: number; y: number; w: number; h: number } | null = null;
   private cursorPos: { x: number; y: number } | null = null;
+  /** 锁定透明像素 (T14)：该图层把着墨限制在已不透明像素（alpha > 0）上 */
+  private lockAlphaOn(layerId: string): boolean {
+    return this.doc.layers.find((l) => l.id === layerId)?.lockAlpha === true;
+  }
+
+  // ---- 快速蒙版 (T14) ----
+
+  /** 进入快速蒙版：当前选区变成可画的红色蒙版（未选中处透明）。 */
+  enterQuickMask(): void {
+    if (this.qmStore) return;
+    const m = this.doc.manifest;
+    if (!m) return;
+    const W = m.canvas.width;
+    const H = m.canvas.height;
+    const store = new RasterStore(W, H);
+    if (this.selection.active && this.selection.mask) {
+      const sel = this.selection.mask;
+      const buf = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < W * H; i++) {
+        const v = sel[i];
+        if (v > 0) {
+          buf[i * 4] = 255;
+          buf[i * 4 + 3] = v; // partial selection = partial mask
+        }
+      }
+      store.loadFrom(buf, W);
+    }
+    this.qmStore = store;
+    this.qmUndoStack = [];
+    this.state.quickMask = true;
+    this.viewport.draw();
+    this.onStatus('快速蒙版：画笔画进蒙版（红），橡皮擦除；再按 Q 退出变选区');
+  }
+
+  toggleQuickMask(): void {
+    if (this.qmStore) this.exitQuickMask(true);
+    else this.enterQuickMask();
+  }
+
+  /** 退出快速蒙版：蒙版（≥50% 阈值）变选区；`commit` false 丢弃。 */
+  exitQuickMask(commit: boolean): void {
+    if (!this.qmStore) return;
+    const m = this.doc.manifest!;
+    const W = m.canvas.width;
+    const H = m.canvas.height;
+    if (commit) {
+      const buf = new Uint8ClampedArray(W * H * 4);
+      this.qmStore.exportTo(buf, W);
+      const mask = new Uint8Array(W * H);
+      let any = false;
+      for (let i = 0; i < W * H; i++) {
+        if (buf[i * 4 + 3] >= 128) {
+          mask[i] = 255;
+          any = true;
+        }
+      }
+      this.selection.mask = any ? mask : null;
+      this.selectionChanged();
+    }
+    this.qmStore = null;
+    this.qmStroke = null;
+    this.qmUndoStack = [];
+    this.qmCanvas = null;
+    this.qmVersion = -1;
+    this.state.quickMask = false;
+    this.viewport.draw();
+  }
+
+  quickMaskActive(): boolean {
+    return this.qmStore !== null;
+  }
+
+  /** 蒙版仓的叠加位图（缓canvas 按 qmVersion 失效）。 */
+  quickMaskCanvas(): HTMLCanvasElement | null {
+    if (!this.qmStore) return null;
+    if (this.qmCanvas && this.qmVersion === this.qmStoreVersion()) return this.qmCanvas;
+    const W = this.qmStore.width;
+    const H = this.qmStore.height;
+    const cv = document.createElement('canvas');
+    cv.width = W;
+    cv.height = H;
+    const buf = new Uint8ClampedArray(W * H * 4);
+    this.qmStore.exportTo(buf, W);
+    cv.getContext('2d')!.putImageData(new ImageData(buf, W, H), 0, 0);
+    this.qmCanvas = cv;
+    this.qmVersion = this.qmStoreVersion();
+    return cv;
+  }
+
+  private qmStoreVersion(): number {
+    // RasterStore has no version — the stroke-commit path bumps our own counter
+    return this.qmEditCount;
+  }
+
+  private qmEditCount = 0;
+
+  /** 蒙版内撤销（会话栈；doc 撤销不覆盖快速蒙版编辑）。 */
+  quickMaskUndo(): boolean {
+    const rec = this.qmUndoStack.pop();
+    if (!this.qmStore || !rec) return false;
+    for (const [key, before] of rec.before) {
+      this.qmStore.tiles.set(key, before.slice());
+    }
+    this.qmEditCount++;
+    this.viewport.draw();
+    return true;
+  }
+
+  /** lockAlpha enforcement for STROKES: the engines composite onto the base,
+   *  so pixels that were transparent stay transparent — restore them from
+   *  the before-tiles (in place). */
+  private gateStrokeTiles(layerId: string, before: Map<string, Uint8ClampedArray>, after: Map<string, Uint8ClampedArray>): void {
+    if (!this.lockAlphaOn(layerId)) return;
+    for (const [key, aft] of after) {
+      const bef = before.get(key);
+      if (!bef) continue;
+      for (let i = 0; i < aft.length; i += 4) {
+        if (bef[i + 3] === 0 && aft[i + 3] !== 0) {
+          aft[i] = bef[i];
+          aft[i + 1] = bef[i + 1];
+          aft[i + 2] = bef[i + 2];
+          aft[i + 3] = bef[i + 3];
+        }
+      }
+    }
+  }
+
   private smoothX: number | null = null;
   private smoothY: number | null = null;
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
+  // ---- 快速蒙版 (T14)：文档空间的蒙版仓 + 会话撤销栈 + 叠加缓存 ----
+  private qmStore: RasterStore | null = null;
+  private qmStroke: { stroke: Stroke } | null = null;
+  private qmUndoStack: Array<{ before: Map<string, Uint8ClampedArray>; after: Map<string, Uint8ClampedArray> }> = [];
+  private qmVersion = -1;
+  private qmCanvas: HTMLCanvasElement | null = null;
 
   constructor(
     private readonly doc: DocumentModel,
@@ -260,7 +396,24 @@ export class PaintTools {
         gpu.lineTo(local.x, local.y, pressure);
         return true;
       }
-      if (this.state.v2Brush && t === 'brush' && !isMask && !selMask) {
+    // 快速蒙版 (T14): brush/eraser paint INTO the mask store (red, doc
+    // space) — the legacy Stroke engine, one branch of its own
+    if (this.state.quickMask && (t === 'brush' || t === 'eraser') && this.qmStore) {
+      const params = {
+        opacity: this.state.opacity,
+        eraser: t === 'eraser',
+        color: [255, 0, 0] as [number, number, number],
+        selection: null,
+        selectionWidth: 0,
+      };
+      const stroke = new Stroke(this.qmStore, params, { diameter: Math.max(1, this.state.size), hardness: this.state.hardness });
+      this.qmStroke = { stroke };
+      const pressure = e.pressure > 0 ? e.pressure : 1;
+      stroke.lineTo(p.x, p.y, pressure);
+      return true;
+    }
+    const lockAlpha = this.lockAlphaOn(layerId);
+      if (this.state.v2Brush && t === 'brush' && !isMask && !selMask && !lockAlpha) {
         const v2 = V2StrokeEngine.tryCreate(store, {
           size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
           hardness: this.state.hardness,
@@ -433,6 +586,14 @@ export class PaintTools {
     const p = this.docPoint(e);
     this.cursorPos = p;
     const t = this.tool;
+    if (this.qmStroke) {
+      if (e.buttons === 1 && (t === 'brush' || t === 'eraser')) {
+        const pressure = e.pressure > 0 ? e.pressure : 1;
+        this.qmStroke.stroke.lineTo(p.x, p.y, pressure);
+      }
+      return;
+    }
+
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
         // 透视吸附 (T13): project the pointer onto the nearest vanishing-
@@ -584,6 +745,21 @@ export class PaintTools {
       this.selectionChanged();
       return;
     }
+    if (this.qmStroke) {
+      // the legacy Stroke engine reports its own before/after tiles —
+      // one session-undo entry per mask stroke (doc undo doesn't cover
+      // quick-mask edits)
+      const c = this.qmStroke.stroke.commit();
+      this.qmStroke = null;
+      if (c.keys.length > 0) {
+        this.qmUndoStack.push({ before: c.before, after: c.after });
+        if (this.qmUndoStack.length > 50) this.qmUndoStack.shift();
+        this.qmEditCount++;
+        this.viewport.draw();
+      }
+      return;
+    }
+
     if (t === 'lasso-fill' && this.lassoPoints.length >= 3) {
       this.lassoFillFill(this.lassoPoints, e.altKey);
       this.lassoPoints = [];
@@ -725,6 +901,7 @@ export class PaintTools {
           this.cpuReplay(active);
           const c = active.stroke.commit();
           if (c.keys.length === 0) return;
+          this.gateStrokeTiles(active.layerId, c.before, c.after);
           this.doc.pushPaintHistory(active.layerId, label, c.before, c.after, c.keys);
         }
       }).catch(() => {
@@ -733,6 +910,7 @@ export class PaintTools {
           this.cpuReplay(active);
           const c = active.stroke.commit();
           if (c.keys.length === 0) return;
+          this.gateStrokeTiles(active.layerId, c.before, c.after);
           this.doc.pushPaintHistory(active.layerId, label, c.before, c.after, c.keys);
         }
       });
@@ -741,6 +919,7 @@ export class PaintTools {
     const { before, after, keys } = active.stroke.commit();
     this.doc.endStrokeVisual(active.layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
+    this.gateStrokeTiles(active.layerId, before, after);
     this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask);
   }
 
@@ -988,8 +1167,10 @@ export class PaintTools {
     const sel = this.selection.active ? this.selection.mask : null;
     const selW = this.selection.width;
     const [r, g, b] = color;
+    const lockAlpha = this.lockAlphaOn(layerId);
     const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dx, dy) => {
       if (sel && sel[(dy | 0) * selW + (dx | 0)] < 8) return false;
+      if (lockAlpha && out[i + 3] === 0) return false;
       out[i] = r; out[i + 1] = g; out[i + 2] = b; out[i + 3] = 255;
       return true;
     });
@@ -1008,10 +1189,12 @@ export class PaintTools {
     const len2 = dx * dx + dy * dy || 1;
     const sel = this.selection.active ? this.selection.mask : null;
     const selW = this.selection.width;
+    const lockAlpha = this.lockAlphaOn(layerId);
     const radial = this.state.gradientType === 'radial';
     const rev = this.state.gradientReverse;
     const res = this.forEachDocPixel(layerId, { x0: 0, y0: 0, x1: W, y1: H }, (out, i, _lx, _ly, dxc, dyc) => {
       if (sel && sel[(dyc | 0) * selW + (dxc | 0)] < 8) return false;
+      if (lockAlpha && out[i + 3] === 0) return false;
       let tt: number;
       if (radial) {
         // distance from the drag start, clamped at the drag radius
@@ -1640,6 +1823,7 @@ export class PaintTools {
         const cols = Math.min(TILE, store.width - tx * TILE);
         const rows = Math.min(TILE, store.height - ty * TILE);
         let changed = false;
+        const lockAlpha = this.lockAlphaOn(layerId);
         for (let y = 0; y < rows; y++) {
           const ly = ty * TILE + y;
           for (let x = 0; x < cols; x++) {
@@ -1647,6 +1831,7 @@ export class PaintTools {
             const d = this.doc.localToDoc(layerId, lx + 0.5, ly + 0.5);
             if (!d || !hits(lx, ly, d.x, d.y)) continue;
             const i = (y * TILE + x) * 4;
+            if (lockAlpha && out[i + 3] === 0) continue;
             if (out[i] === r && out[i + 1] === g && out[i + 2] === b && out[i + 3] === 255) continue;
             out[i] = r;
             out[i + 1] = g;

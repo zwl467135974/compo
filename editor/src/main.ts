@@ -103,6 +103,7 @@ const paintState: PaintState = {
   bucketGapClose: 0,
   bucketExpand: 0,
   bucketSampleAll: false,
+  quickMask: false,
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -1293,6 +1294,18 @@ function drawOverlays(): void {
       }
     }
 
+    // 快速蒙版叠加（T14）：红色半透明蒙版仓，随文档变换
+    {
+      const qmc = paint?.quickMaskCanvas?.();
+      if (qmc) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        viewport.applyDocTransform(ctx);
+        ctx.drawImage(qmc, 0, 0);
+        ctx.restore();
+      }
+    }
+
     // 透视助手射线（T13）：每个消失点过画布四角的射线 + 视平线
     if (doc.manifest?.perspective && W && H) {
       ctx.strokeStyle = 'rgba(255,190,90,0.4)';
@@ -1358,7 +1371,7 @@ function wireActions(): ShortcutActions {
       await backend.saveProjectAs(dst, JSON.stringify(doc.manifest, null, 2) + '\n', files);
       await openProject(dst);
     },
-    undo: () => { doc.undo(); renderChrome(); },
+    undo: () => { if (paint?.quickMaskUndo()) { return; } doc.undo(); renderChrome(); },
     redo: () => { doc.redo(); renderChrome(); },
     duplicate: () => {
       if (doc.activeLayerId) void doc.duplicateLayer(doc.activeLayerId).catch(showError);
@@ -4704,6 +4717,8 @@ function buildMenuBar(): void {
         });
       }, undefined, hasDoc],
       ['sep', undefined],
+      ['快速蒙版 开/关 (Q)', () => paint.toggleQuickMask(), undefined, hasDoc],
+      ['退出快速蒙版并放弃', () => paint.exitQuickMask(false), undefined, () => hasDoc() && paint.quickMaskActive()],
       ['透视助手…', () => openPerspectiveDialog(), undefined, hasDoc],
       ['sep', undefined],
       ['视图翻转 水平（画布不变）', () => { viewport.setFlip(!viewport.flipH, viewport.flipV); }, undefined, hasDoc],
@@ -5994,6 +6009,7 @@ async function boot(): Promise<void> {
           return (actionsRef!.setPixelTool(next), true);
         }
         case 'toolWand': return (actionsRef!.setPixelTool('wand'), true);
+        case 'quickMask': return (paint.toggleQuickMask(), true);
         case 'toolGradient': return (actionsRef!.setPixelTool('gradient'), true);
         case 'toolShapeRect': return (actionsRef!.setPixelTool('shape-rect'), true);
         case 'toolShapeRoundrect': {

@@ -470,8 +470,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     h: nh as i32,
                     buf: sl.iter().map(|&v| v as f32 / 255.0).collect(),
                 });
+                // 锁定透明像素 (T14): the layer flag rides the engine's
+                // atop composite — ink lands only on already-opaque pixels
+                let li0 = find_idx(layers_mut(m), &id);
+                let lock_alpha = layers_mut(m)[li0].get("lockAlpha").and_then(|v| v.as_bool()).unwrap_or(false);
                 let mut px = img.px.clone();
-                let dmg = crate::paint_v2::stroke_v2_core_sym(&mut px, nw as i32, nh as i32, &brush, &local_pts, sel.as_ref(), symmetry.as_ref());
+                let dmg = crate::paint_v2::stroke_v2_core_sym(&mut px, nw as i32, nh as i32, &brush, &local_pts, sel.as_ref(), symmetry.as_ref(), lock_alpha);
                 let _ = dmg;
                 img.px = px;
                 // Recording: append the executed stroke to the layer's `strokes`

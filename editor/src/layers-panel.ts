@@ -305,6 +305,23 @@ export class LayersPanel {
         this.render();
       });
       row.append(lock);
+      // 锁定透明像素 (T14, PS transparency lock): painting lands only on
+      // already-opaque pixels — additive layer flag, render-identical
+      const la = document.createElement('button');
+      la.className = 'layer-lock' + (layer.lockAlpha ? ' on' : '');
+      la.textContent = '▦';
+      la.title = layer.lockAlpha ? '解除锁定透明像素' : '锁定透明像素（着墨只落在已不透明像素上）';
+      la.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.doc.withUndo(layer.lockAlpha ? '解除锁定透明像素' : '锁定透明像素', (m) => {
+          const l = m.layers.find((x) => x.id === layer.id);
+          if (!l) return;
+          if (l.lockAlpha) delete l.lockAlpha;
+          else l.lockAlpha = true;
+        });
+        this.render();
+      });
+      row.append(la);
       row.append(thumb);
       if (layer.locked) row.classList.add('locked');
 

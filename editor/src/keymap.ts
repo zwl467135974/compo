@@ -59,6 +59,7 @@ const DEFAULTS: Binding[] = [
   { id: 'toolLasso', label: '工具：套索', key: 'l' },
   { id: 'toolPolyLasso', label: '工具：多边形套索', key: 'shift+l' },
   { id: 'toolWand', label: '工具：魔棒', key: 'w' },
+  { id: 'quickMask', label: '快速蒙版 开/关', key: 'q' },
   { id: 'toolGradient', label: '工具：渐变', key: 'g' },
   { id: 'toolShapeRect', label: '工具：矩形', key: 'u' },
   { id: 'toolShapeRoundrect', label: '工具：圆角矩形', key: 'shift+u' },

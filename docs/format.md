@@ -808,6 +808,16 @@ the flag as advisory: an agent may still edit a locked layer deliberately
 (`updateLayer { patch: { locked: false } }` clears it). Files using the
 field claim `version: 8`; the editor's lock toggle bumps automatically.
 
+### `lockAlpha` — 锁定透明像素 (additive, any version)
+
+`lockAlpha: true` on a layer (T14) is PS's transparency lock: painting
+(brush/eraser strokes, fills, gradient, bucket) lands ONLY on pixels that
+are already opaque (alpha > 0) — the composite is identical either way, so
+like the guides it is additive and not gated on a version. Set/cleared
+through `updateLayer { patch: { lockAlpha: … } }`; the editor's paint paths
+and the paint ops (the legacy stroke family, `paintBucket`, and the native
+v2 engine's atop composite) all gate on it.
+
 ## Versioning
 
 Additive optional fields keep version 1. Semantic changes bump `version`;

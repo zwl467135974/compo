@@ -68,7 +68,7 @@ pub fn stroke_core(
     points: &[StrokePoint],
     selection: Option<&GraySelection>,
 ) -> (i32, i32, i32, i32) {
-    stroke_core_sym(px, w, h, brush, points, selection, None)
+    stroke_core_sym(px, w, h, brush, points, selection, None, false)
 }
 
 /// Parse the op's optional `symmetry` (paint symmetry — T13): absent/null →
@@ -113,6 +113,7 @@ pub fn stroke_core_sym(
     points: &[StrokePoint],
     selection: Option<&GraySelection>,
     symmetry: Option<&PresetSymmetry>,
+    lock_transparency: bool,
 ) -> (i32, i32, i32, i32) {
     let Some(sym) = symmetry else {
         let mut surf = Surface { w, h, buf: px.to_vec() };
@@ -120,7 +121,7 @@ pub fn stroke_core_sym(
         r.push(points);
         r.finish();
         let pre = surf.clone();
-        let dmg = r.composite(&pre, &mut surf, selection, false, true);
+        let dmg = r.composite(&pre, &mut surf, selection, lock_transparency, true);
         px.copy_from_slice(&surf.buf);
         return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
     };
@@ -137,7 +138,7 @@ pub fn stroke_core_sym(
     for mirror in sym.reflected_passes(points) {
         make_pass(mirror);
     }
-    let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, false);
+    let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, lock_transparency);
     px.copy_from_slice(&surf.buf);
     (dmg.x0, dmg.y0, dmg.x1, dmg.y1)
 }

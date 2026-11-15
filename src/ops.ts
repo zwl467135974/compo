@@ -1938,7 +1938,22 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
             for (const p of local) stroke.lineTo(p.x, p.y);
           }
           stroke.commit();
-          store.exportTo(id.data, nw);
+          if (layer.lockAlpha) {
+            // 锁定透明像素 (T14): pixels that were transparent stay so —
+            // id.data still holds the PRE-stroke raster here
+            const pre = new Uint8ClampedArray(id.data);
+            store.exportTo(id.data, nw);
+            for (let i = 0; i < id.data.length; i += 4) {
+              if (pre[i + 3] === 0 && id.data[i + 3] !== 0) {
+                id.data[i] = pre[i];
+                id.data[i + 1] = pre[i + 1];
+                id.data[i + 2] = pre[i + 2];
+                id.data[i + 3] = pre[i + 3];
+              }
+            }
+          } else {
+            store.exportTo(id.data, nw);
+          }
         } else if (op.tool === 'clone') {
           // PS's aligned clone stamp: the offset anchors at source − the
           // FIRST polyline's start and every stamp samples the PRE-stroke
@@ -2292,7 +2307,21 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         expand: op.expand ?? 0,
       });
       const color = op.color ?? [d[(seedY * nw + seedX) * 4], d[(seedY * nw + seedX) * 4 + 1], d[(seedY * nw + seedX) * 4 + 2]];
-      applyBucket(d, nw, nh, region, color);
+      if (layer.lockAlpha) {
+        // 锁定透明像素 (T14): transparent pixels stay untouched
+        const pre = new Uint8ClampedArray(d);
+        applyBucket(d, nw, nh, region, color);
+        for (let i = 0; i < d.length; i += 4) {
+          if (pre[i + 3] === 0 && d[i + 3] !== 0) {
+            d[i] = pre[i];
+            d[i + 1] = pre[i + 1];
+            d[i + 2] = pre[i + 2];
+            d[i + 3] = pre[i + 3];
+          }
+        }
+      } else {
+        applyBucket(d, nw, nh, region, color);
+      }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
       console.log(`paintBucket ${op.id}: filled at ${op.at.x},${op.at.y}`);
@@ -2327,8 +2356,10 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const cov = rasterizeSubpathsCoverage([{ op: 'combine', points: localPts }], nw, nh);
       if (!cov) throw new Error('lassoFill: the polygon rasterizes to nothing');
       const [r, g, b] = op.color ?? [0, 0, 0];
+      const lockAlpha = layer.lockAlpha === true;
       for (let i = 0, q = 0; i < cov.length; i++, q += 4) {
         if (cov[i] <= 0) continue;
+        if (lockAlpha && d[q + 3] === 0) continue;
         d[q] = r;
         d[q + 1] = g;
         d[q + 2] = b;
