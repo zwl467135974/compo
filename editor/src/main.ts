@@ -105,6 +105,7 @@ const paintState: PaintState = {
   bucketSampleAll: false,
   quickMask: false,
   recentColors: [],
+  importedPresets: [],
   v2Brush: false,
   flow: 0.5,
   pressureSize: false,
@@ -4930,6 +4931,15 @@ function wireV2BrushOptions(): void {
   settingsBtn?.addEventListener('click', () => {
     void import('./v2-brush-dialog.js').then(({ openV2BrushDialog }) => {
       openV2BrushDialog(currentV2Extras(), {
+        importedPresets: () => paintState.importedPresets,
+        importAbr: async (file) => {
+          const { parseAbr, mapToPresets } = await import('../../src/abr.js');
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const parsed = parseAbr(bytes);
+          const { presets, warnings } = mapToPresets(parsed, file.name.replace(/\.abr$/i, ''));
+          paintState.importedPresets.push(...presets);
+          return { count: presets.length, warnings: warnings.length, fileVersion: parsed.version };
+        },
         onClosed: (ex) => { paintState.v2Extras = ex as Record<string, unknown>; },
         onPreset: (brush) => {
           // 预设即规格基础：对话框把笔刷字段镜像进 extras 并刷新控件；这里

@@ -220,9 +220,29 @@ class CurveEditor {
  *  extras, `onPreset` fires when the painter picks a built-in preset (the
  *  caller applies its size to the options bar — the preset IS the spec
  *  basis; this dialog mirrors its fields into the controls). */
+export interface ImportedPreset {
+  name: string;
+  brush: {
+    size: number;
+    hardness: number;
+    spacing: number;
+    angle: number;
+    roundness: number;
+    aliased?: boolean;
+    tipImage?: { width: number; height: number; data: string };
+  };
+}
+
 export function openV2BrushDialog(
   extras: V2Extras,
-  hooks: { onClosed: (extras: V2Extras) => void; onPreset?: (brushJson: Record<string, unknown>) => void },
+  hooks: {
+    onClosed: (extras: V2Extras) => void;
+    onPreset?: (brushJson: Record<string, unknown>) => void;
+    /** 会话里已导入的 .abr 预设（T18）；absent = 无导入面 */
+    importedPresets?: () => ImportedPreset[];
+    /** 解析并导入一个 .abr 文件；returns 摘要给状态提示 */
+    importAbr?: (file: File) => Promise<{ count: number; warnings: number; fileVersion: number }>;
+  },
 ): void {
   const { body, close } = openShell('v2 笔刷设置');
   const ex: V2Extras = { ...extras };
@@ -402,6 +422,63 @@ export function openV2BrushDialog(
         applyPreset(brush);
       });
     } catch { /* presets unavailable */ }
+  }
+
+  // ---- .abr 导入 (T18)：文件选择 → 解析映射 → 会话 optgroup ----
+  if (hooks.importAbr && hooks.importedPresets) {
+    const abrBtn = document.createElement('button');
+    abrBtn.textContent = '导入 .abr…';
+    abrBtn.title = 'Photoshop 笔刷文件（legacy v1/v2；v6+ 暂不支持）——导入进会话预设组';
+    const abrIn = document.createElement('input');
+    abrIn.type = 'file';
+    abrIn.accept = '.abr';
+    abrIn.style.display = 'none';
+    const rebuildImported = (): void => {
+      // drop the previous imported optgroup, re-add from the session list
+      presetSelect.querySelector('optgroup[data-imported]')?.remove();
+      const list = hooks.importedPresets?.() ?? [];
+      if (list.length === 0) return;
+      const og = document.createElement('optgroup') as HTMLOptGroupElement;
+      og.label = '导入（会话）';
+      og.dataset.imported = '1';
+      list.forEach((p, i) => {
+        const o = document.createElement('option');
+        o.value = `__imp_${i}`;
+        o.textContent = p.name;
+        og.append(o);
+      });
+      presetSelect.append(og);
+    };
+    abrIn.addEventListener('change', () => {
+      const f = abrIn.files?.[0];
+      if (!f) return;
+      void hooks.importAbr!(f).then(({ count, warnings, fileVersion }) => {
+        rebuildImported();
+        abrBtn.textContent = warnings > 0 ? `已导入 ${count}（${warnings} 条警告）` : `已导入 ${count}`;
+        presetSelect.value = `__imp_${count - 1}`;
+        presetSelect.dispatchEvent(new Event('change'));
+      }).catch((err: Error) => {
+        abrBtn.textContent = '导入失败';
+        abrBtn.title = err.message;
+      });
+    });
+    abrBtn.addEventListener('click', () => abrIn.click());
+    const abrRow = document.createElement('div');
+    abrRow.className = 'dlg-row';
+    abrRow.append(abrBtn, abrIn);
+    body.append(abrRow);
+    rebuildImported();
+    // picking an IMPORTED preset spreads its engine-shaped fragment into ex
+    presetSelect.addEventListener('change', () => {
+      if (!presetSelect.value.startsWith('__imp_')) return;
+      const list = hooks.importedPresets?.() ?? [];
+      const p = list[Number(presetSelect.value.slice(6))];
+      if (!p) return;
+      ex.spacing = p.brush.spacing;
+      ex.tipImage = p.brush.tipImage;
+      hooks.onPreset?.({ size: p.brush.size });
+      hint(`已应用导入预设：${p.name}（${p.brush.size}px）`);
+    });
   }
 
   // ---- 笔尖（计算圆头 / 图片笔尖）----

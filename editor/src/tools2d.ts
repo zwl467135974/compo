@@ -55,6 +55,19 @@ export interface PaintState {
   quickMask: boolean;
   /** 最近用色 (T15)：会话内按使用顺序，前=最新，hex 去重，≤16 */
   recentColors: string[];
+  /** 导入的 .abr 预设 (T18)：会话级——引擎形 brush 片段（v2 对话框直接展开） */
+  importedPresets: Array<{
+    name: string;
+    brush: {
+      size: number;
+      hardness: number;
+      spacing: number;
+      angle: number;
+      roundness: number;
+      aliased?: boolean;
+      tipImage?: { width: number; height: number; data: string };
+    };
+  }>;
   /** v2 brush (paint engine v2): route brush strokes through the wasm
    *  engine — pressure→size, flow, scatter (experimental; the legacy TS
    *  brush stays the default until the device matrix passes) */
