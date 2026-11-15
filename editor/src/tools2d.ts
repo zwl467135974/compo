@@ -7,6 +7,7 @@
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
+import { journalAppend } from './journal.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
@@ -1032,6 +1033,8 @@ export class PaintTools {
       if (rec) {
         this.state.strokeRecords.push({ layerId: active.layerId, ...rec });
         if (this.state.strokeRecords.length > 5000) this.state.strokeRecords.splice(0, this.state.strokeRecords.length - 5000);
+        // 崩溃 journal (T21)：记录随提交落 localStorage，崩溃后可恢复
+        journalAppend(localStorage, this.doc.dir ?? '', { layerId: active.layerId, ...rec });
       }
       const before = new Map<string, Uint8ClampedArray>();
       const after = new Map<string, Uint8ClampedArray>();

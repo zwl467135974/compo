@@ -1,0 +1,86 @@
+/**
+ * 崩溃 journal (T21 slice 2): the append/read/clear lifecycle over an
+ * injectable storage — per-project slots, the freshest unsaved session wins,
+ * trim at 500 records, the quota-failure half-drop retry, and recovery only
+ * matching the opened dir.
+ * Run: npx tsx test/journal.test.ts
+ */
+import { journalAppend, journalRead, journalClear, type JournalStorage } from '../editor/src/journal.js';
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+
+let passed = 0, failed = 0;
+async function test(name: string, fn: () => Promise<void> | void): Promise<void> {
+  try {
+    await fn();
+    passed++;
+    console.log(`  ok  ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`FAIL  ${name}\n      ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+function shim(opts: { failAt?: number } = {}): JournalStorage & { dump(): Record<string, string> } {
+  const map = new Map<string, string>();
+  let writes = 0;
+  return {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => {
+      writes++;
+      if (opts.failAt !== undefined && writes > opts.failAt) throw new Error('quota');
+      map.set(k, v);
+    },
+    removeItem: (k) => map.delete(k),
+    dump: () => Object.fromEntries(map),
+  };
+}
+
+const rec = (i: number) => ({ layerId: 'l', brush: { size: 20, seed: i }, points: [{ x: i, y: 0, pressure: 1 }], seed: i });
+
+await test('append/read/clear lifecycle', () => {
+  const st = shim();
+  journalAppend(st, '/proj', rec(1));
+  journalAppend(st, '/proj', rec(2));
+  const entry = journalRead(st, '/proj')!;
+  assert(entry.records.length === 2 && entry.records[1].seed === 2, 'records in order');
+  assert(entry.dir === '/proj', 'dir recorded');
+  assert(entry.ts > 0, 'timestamped');
+  assert(journalRead(st, '/other') === null, 'a different dir recovers nothing');
+  journalClear(st);
+  assert(journalRead(st, '/proj') === null, 'cleared');
+});
+
+await test('a different project replaces the one-slot journal', () => {
+  const st = shim();
+  journalAppend(st, '/a', rec(1));
+  journalAppend(st, '/b', rec(2));
+  const entry = journalRead(st, '/b')!;
+  assert(entry.records.length === 1 && entry.records[0].seed === 2, 'the freshest session wins');
+  assert(journalRead(st, '/a') === null, 'the old session is gone');
+});
+
+await test('trims to the last 500 records', () => {
+  const st = shim();
+  for (let i = 0; i < 520; i++) journalAppend(st, '/p', rec(i));
+  const entry = journalRead(st, '/p')!;
+  assert(entry.records.length === 500, `trimmed to 500, got ${entry.records.length}`);
+  assert(entry.records[0].seed === 20 && entry.records[499].seed === 519, 'the newest 500 kept');
+});
+
+await test('quota failure drops the journal instead of throwing', () => {
+  // 499 appends succeed; the 500th write hits the quota — the half-drop
+  // retry fails too, so the journal drops (never a thrown error mid-paint)
+  const st = shim({ failAt: 499 });
+  for (let i = 0; i < 499; i++) journalAppend(st, '/p', rec(i));
+  const entry = journalRead(st, '/p')!;
+  assert(entry.records.length === 499, 'the pre-quota records intact');
+  journalAppend(st, '/p', rec(999)); // quota hit: drop + retry both fail
+  assert(journalRead(st, '/p') === null, 'quota overflow drops the journal cleanly');
+});
+
+const results = `${passed} passed, ${failed} failed`;
+console.log(`journal: ${results}`);
+if (failed > 0) process.exit(1);

@@ -4959,6 +4959,84 @@ function wireV2BrushOptions(): void {
 }
 
 
+/** 打开项目后的崩溃 journal 恢复 (T21): 未保存的 v2 笔画记录经 wasm 逐条重放
+ *  回图层（精确重放），一条撤销；或丢弃清空 journal。 */
+async function recoverJournal(dir: string): Promise<void> {
+  const { journalRead, journalClear } = await import('./journal.js');
+  const entry = journalRead(localStorage, dir);
+  if (!entry) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'dialog-wrap';
+  const box = document.createElement('div');
+  box.className = 'dialog';
+  box.innerHTML = `<div class="dialog-head"><span>崩溃恢复</span><span class="dialog-actions"><button data-act="ok">恢复 ${entry.records.length} 笔</button><button data-act="cancel">丢弃</button></span></div>
+    <div class="dialog-body"><p class="hint">发现上次会话未保存的 ${entry.records.length} 条笔画记录（${new Date(entry.ts).toLocaleString()}）。恢复会重放到对应图层并生成一条撤销。</p></div>`;
+  wrap.append(box);
+  document.body.append(wrap);
+  const close = (): void => wrap.remove();
+  box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => {
+    journalClear(localStorage);
+    close();
+  });
+  box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
+    close();
+    void (async () => {
+      const { v2SessionFor } = await import('./v2-brush.js');
+      const before = new Map<string, Uint8ClampedArray>();
+      const after = new Map<string, Uint8ClampedArray>();
+      const keys = new Set<string>();
+      let applied = 0;
+      for (const rec of entry.records) {
+        const store = doc.getRaster(rec.layerId);
+        if (!store) continue;
+        const session = v2SessionFor(store);
+        if (!session) continue;
+        try {
+          const brush = { ...rec.brush };
+          const dmg = session.stroke({ brush, points: rec.points, seed: rec.seed });
+          const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
+          const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
+          const x1i = Math.floor(Math.min(store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / 256);
+          const y1i = Math.floor(Math.min(store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / 256);
+          for (let ty = y0i; ty <= y1i; ty++) {
+            for (let tx = x0i; tx <= x1i; tx++) {
+              const key = `${tx},${ty}`;
+              if (!before.has(key)) before.set(key, store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(256 * 256 * 4));
+              const cols = Math.min(256, store.width - tx * 256);
+              const rows = Math.min(256, store.height - ty * 256);
+              const tile = new Uint8ClampedArray(256 * 256 * 4);
+              const src = session.bytes;
+              for (let y = 0; y < rows; y++) {
+                const from = ((ty * 256 + y) * store.width + tx * 256) * 4;
+                for (let x = 0; x < cols; x++) {
+                  tile[(y * 256 + x) * 4] = src[from + x * 4];
+                  tile[(y * 256 + x) * 4 + 1] = src[from + x * 4 + 1];
+                  tile[(y * 256 + x) * 4 + 2] = src[from + x * 4 + 2];
+                  tile[(y * 256 + x) * 4 + 3] = src[from + x * 4 + 3];
+                }
+              }
+              store.tiles.set(key, tile);
+              doc.paintedLayer(rec.layerId)?.dirtyTiles.add(key);
+              after.set(key, tile);
+              keys.add(key);
+            }
+          }
+          applied++;
+        } finally {
+          session.free();
+        }
+      }
+      if (applied > 0) {
+        doc.live.invalidateLayer(entry.records[0].layerId);
+        doc.pushPaintHistory(entry.records[0].layerId, '崩溃恢复', before, after, [...keys]);
+        doc.recompose();
+      }
+      journalClear(localStorage);
+      showToast(`已恢复 ${applied} 条笔画记录`);
+    })().catch(showError);
+  });
+}
+
 /** 视图 › 悬浮参考窗… (T15): the floating reference image with eyedropper.
  *  Workspace paths read through the dev fs jail when present. */
 function openReferenceWindow(): void {
