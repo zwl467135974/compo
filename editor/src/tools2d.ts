@@ -35,7 +35,7 @@ export interface PaintState {
    *  pulled string. The v2 engine smooths INSIDE its walk from these fields
    *  (deterministic, replay-exact); the legacy TS brush keeps the capture-
    *  time low-pass. */
-  smoothingMode: 'off' | 'ease' | 'pulled';
+  smoothingMode: 'off' | 'ease' | 'pulled' | 'oneEuro';
   /** 绘画对称 (T13)：关 / 垂直 / 水平 / 双轴 / 对角——轴心取画布中心映射到
    *  图层局部；v2 笔刷生效（引擎按 pass 反射+联合合成） */
   symmetryMode: 'off' | 'vertical' | 'horizontal' | 'dual' | 'diagonal';
@@ -271,6 +271,8 @@ export class PaintTools {
             enabled: this.state.smoothingMode !== 'off' && this.state.smoothing > 0,
             amount: this.state.smoothing,
             pulledString: this.state.smoothingMode === 'pulled',
+            // One-Euro: the adaptive cutoff (beta rides the engine default)
+            oneEuro: this.state.smoothingMode === 'oneEuro',
           },
           // paint symmetry: the axis center mapped into the layer-local frame
           // the points live in (canvas center in doc space)

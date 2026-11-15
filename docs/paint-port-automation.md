@@ -1,5 +1,7 @@
 # The paint-port automation — paused state + how to resume (2026-11-14)
 
+> **RESUMED 2026-11-15**: the owner asked for an hourly cadence to finish through T23. Active automation `automation-a7cb9c8f-d2bb-4110-b599-e60cc3314941` — hourly at :17 (`17 * * * *`), same contract as below (stop condition: T22+T23 CLOSED → CronPauseSelf). This page keeps the original paused definition for reference.
+
 [English](paint-port-automation.md) | [中文](paint-port-automation.zh-CN.md)
 
 The owner paused the recurring paint-port automation on 2026-11-14. This

@@ -619,6 +619,17 @@ pub struct Smoothing {
     /// Lazy-mouse: paint only when the pointer pulls a string of
     /// `amount × 100 px` taut.
     pub pulled_string: bool,
+    /// One-Euro adaptive filter (the checklist's self-built "+ One-Euro"
+    /// option, T13): the low-pass cutoff rises with pointer speed, so slow
+    /// micro-jitter gets heavily smoothed while fast strokes pass through
+    /// nearly untouched. `amount` sets the base cutoff (stronger smoothing
+    /// = lower Hz); `beta` scales the speed term. Wins over the exponential
+    /// mode when set; `pulled_string` still wins over both (the modes are
+    /// distinct in the UI).
+    pub one_euro: bool,
+    /// Speed coefficient of the One-Euro cutoff (document px/s per Hz; the
+    /// classic paper's default is 0.007, ours a touch livelier).
+    pub beta: f32,
     /// Keep catching up with the pointer while it pauses (uses point
     /// timestamps).
     pub catch_up: bool,
@@ -631,7 +642,7 @@ pub struct Smoothing {
 
 impl Default for Smoothing {
     fn default() -> Self {
-        Self { enabled: true, amount: 0.0, pulled_string: false, catch_up: true, catch_up_on_end: false, adjust_for_zoom: true }
+        Self { enabled: true, amount: 0.0, pulled_string: false, one_euro: false, beta: 0.01, catch_up: true, catch_up_on_end: false, adjust_for_zoom: true }
     }
 }
 

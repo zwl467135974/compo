@@ -1,5 +1,7 @@
 # 绘画移植定时任务 —— 暂停状态与恢复方式（2026-11-14）
 
+> **已恢复（2026-11-15）**：owner 要求每小时一次直到做完 T23。现行任务 `automation-a7cb9c8f-d2bb-4110-b599-e60cc3314941`——每小时 :17（`17 * * * *`），契约与下文相同（停止条件：T22+T23 CLOSED → CronPauseSelf）。本页保留原暂停定义备查。
+
 [English](paint-port-automation.md) | [中文](paint-port-automation.zh-CN.md)
 
 owner 于 2026-11-14 暂停了绘画移植的周期自动化。本页存其精确定义，可逐字

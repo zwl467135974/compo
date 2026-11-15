@@ -5518,7 +5518,7 @@ async function boot(): Promise<void> {
   // 可回放）；legacy TS 笔刷沿用采集时低通
   const smMode = document.getElementById('opt-smoothing-mode') as HTMLSelectElement | null;
   smMode?.addEventListener('change', () => {
-    paintState.smoothingMode = smMode.value as 'off' | 'ease' | 'pulled';
+    paintState.smoothingMode = smMode.value as 'off' | 'ease' | 'pulled' | 'oneEuro';
   });
 
   // 绘画对称（v2 笔刷：引擎按 pass 反射 + 联合合成；叠加层画轴线）

@@ -59,7 +59,7 @@ export interface V2BrushSpec {
   extras?: Record<string, unknown>;
   /** Stroke smoothing (PS Smoothing): applied INSIDE the engine walk, so
    *  the stroke record's raw points replay exactly. */
-  smoothing?: { enabled: boolean; amount: number; pulledString: boolean };
+  smoothing?: { enabled: boolean; amount: number; pulledString: boolean; oneEuro?: boolean };
   /** Paint symmetry (T13): the stroke's mirror passes. */
   symmetry?: V2Symmetry;
 }

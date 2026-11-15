@@ -185,6 +185,28 @@ impl Smoother {
             }
             return;
         }
+        if self.cfg.one_euro && self.cfg.amount > 0.0 {
+            // One-Euro (T13): the cutoff rises with the INPUT speed, so slow
+            // micro-jitter is smoothed hard and fast strokes pass through.
+            // dt from the point timestamps (16 ms default without them);
+            // speeds read as screen px/s, so divide by the view zoom.
+            let dt = prev_input.map_or(SMOOTHING_STEP_MS / 1000.0, |q| ((p.time - q.time) / 1000.0).clamp(1e-4, 1.0));
+            let mut speed = match prev_input {
+                Some(q) => ((p.x - q.x).hypot(p.y - q.y)) / dt,
+                None => 0.0,
+            };
+            if self.cfg.adjust_for_zoom {
+                speed /= self.zoom;
+            }
+            let min_cutoff = (1.0 - amount.min(1.0)) * 4.0 + 0.2; // Hz
+            let cutoff = (min_cutoff + f64::from(self.cfg.beta.max(0.0)) * speed).max(0.01);
+            let tau = 1.0 / (2.0 * std::f64::consts::PI * cutoff);
+            let alpha = dt / (dt + tau);
+            let np = pull(&pos, &p, alpha);
+            self.pos = Some(np);
+            out.push(np);
+            return;
+        }
         // Exponential: every SMOOTHING_STEP_MS of stroke time moves `a` of
         // the way towards the pointer, so the feel doesn't depend on how
         // often the device reports. Input without timestamps takes one step
@@ -1152,5 +1174,72 @@ mod streaming_tests {
         let brush = BrushSettings { size: 1.0, aliased: true, spacing: 1.0, ..BrushSettings::default() };
         let (dabs, _) = streamed(&brush, &[StrokePoint::new(0.0, 0.0, 1.0), StrokePoint::new(2.0e6, 3.0, 1.0)], 1000);
         assert_eq!(dabs.len(), 2_000_001);
+    }
+}
+
+#[cfg(test)]
+mod one_euro_tests {
+    use super::*;
+
+    fn cfg(amount: f32, beta: f32) -> Smoothing {
+        Smoothing { enabled: true, amount, pulled_string: false, one_euro: true, beta, ..Default::default() }
+    }
+
+    fn flick(step_px: f64, n: usize) -> Vec<StrokePoint> {
+        (0..n)
+            .map(|i| {
+                let mut p = StrokePoint::new((i as f64) * step_px, 0.0, 1.0);
+                p.time = (i as f64) * 16.0;
+                p
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_euro_passes_fast_strokes_nearly_through() {
+        // 40 px per 16 ms (2500 px/s): the cutoff rises with speed, so the
+        // filtered trail stays a small fraction of the stroke behind
+        let pts = flick(40.0, 20);
+        let out = smooth_points(&cfg(0.7, 0.02), 1.0, &pts);
+        let last_in = pts.last().unwrap().x;
+        let last_out = out.last().unwrap().x;
+        assert!(last_out > last_in * 0.85, "fast stroke lagged too far: {last_out} of {last_in}");
+    }
+
+    #[test]
+    fn one_euro_damps_slow_micro_jitter() {
+        // ±2 px wobble every 16 ms around a slow crawl — the whole point of
+        // the filter: hand jitter reads much smaller than the input's
+        let mut pts = Vec::new();
+        for i in 0..60 {
+            // the first point is the unfiltered seed by design (the dab lands
+            // where the pointer is) — start on-axis and measure after settling
+            let y = if i == 0 { 0.0 } else if i % 2 == 0 { 2.0 } else { -2.0 };
+            let mut p = StrokePoint::new((i as f64) * 1.0, y, 1.0);
+            p.time = (i as f64) * 16.0;
+            pts.push(p);
+        }
+        let out = smooth_points(&cfg(0.8, 0.01), 1.0, &pts);
+        let max_out = out.iter().skip(3).map(|p| p.y.abs()).fold(0.0, f64::max);
+        assert!(max_out < 1.0, "slow jitter not damped: max |y| = {max_out}");
+    }
+
+    #[test]
+    fn one_euro_with_zero_amount_is_a_passthrough() {
+        let pts = flick(10.0, 10);
+        let out = smooth_points(&cfg(0.0, 0.01), 1.0, &pts);
+        assert_eq!(out.len(), pts.len());
+        for (o, i) in out.iter().zip(&pts) {
+            assert_eq!(o.x, i.x, "inactive smoothing must pass points through");
+        }
+    }
+
+    #[test]
+    fn one_euro_serde_defaults_are_lively() {
+        let s: Smoothing = serde_json::from_str("{}").unwrap();
+        assert!(!s.one_euro, "off by default — the exponential mode is PS's");
+        assert!((s.beta - 0.01).abs() < 1e-9, "beta defaults to 0.01, got {}", s.beta);
+        let back: Smoothing = serde_json::from_str(r#"{"oneEuro": true, "beta": 0.05, "amount": 0.6}"#).unwrap();
+        assert!(back.one_euro && (back.beta - 0.05).abs() < 1e-9 && (back.amount - 0.6).abs() < 1e-6);
     }
 }
