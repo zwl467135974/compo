@@ -1,0 +1,90 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 3200,
+    "height": 1100
+  },
+  "layers": [
+    {
+      "id": "platebg",
+      "kind": "image",
+      "imageFile": "images/plate-bg.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "before-layer",
+      "kind": "image",
+      "imageFile": "images/before-crop.jpg",
+      "transform": {
+        "x": 100,
+        "y": 40
+      }
+    },
+    {
+      "id": "after-layer",
+      "kind": "image",
+      "imageFile": "images/after-crop.jpg",
+      "transform": {
+        "x": 1600,
+        "y": 40
+      }
+    },
+    {
+      "id": "divider",
+      "kind": "image",
+      "imageFile": "images/divider.png",
+      "transform": {
+        "x": 1550,
+        "y": 40
+      }
+    },
+    {
+      "id": "label-100",
+      "kind": "image",
+      "text": {
+        "content": "BEFORE · 原始",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 44,
+        "color": [
+          50,
+          50,
+          55
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1500
+      },
+      "transform": {
+        "x": 100,
+        "y": 1008
+      },
+      "imageFile": "images/label-100.png"
+    },
+    {
+      "id": "label-1600",
+      "kind": "image",
+      "text": {
+        "content": "AFTER · 黄昏氛围",
+        "font": "\"Microsoft YaHei\", system-ui, sans-serif",
+        "size": 44,
+        "color": [
+          50,
+          50,
+          55
+        ],
+        "align": "center",
+        "bold": true,
+        "boxW": 1500
+      },
+      "transform": {
+        "x": 1600,
+        "y": 1008
+      },
+      "imageFile": "images/label-1600.png"
+    }
+  ]
+}
