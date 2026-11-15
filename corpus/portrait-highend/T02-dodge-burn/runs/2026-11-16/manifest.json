@@ -1,0 +1,31 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1600,
+    "height": 1067
+  },
+  "layers": [
+    {
+      "id": "base",
+      "kind": "image",
+      "name": "raw",
+      "imageFile": "images/portrait-freckles.jpg",
+      "transform": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "db",
+      "kind": "image",
+      "name": "dodge-burn",
+      "imageFile": "images/db.png",
+      "transform": {
+        "x": 0,
+        "y": 0
+      },
+      "blendMode": "soft-light"
+    }
+  ]
+}

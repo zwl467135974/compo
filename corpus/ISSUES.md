@@ -219,3 +219,14 @@ closes it → `wontfix <reason>` by owner decision only.
   agent surface. Track B row B9. · evidence:
   print-design/T01-poster/tools/gen-poster.mjs (the asset workaround),
   the apply error in runs/2026-11-15 · open
+- #18 [engine-finding] 2026-11-16 · portrait-highend/T02 · the native
+  brush spec's `flow`/`opacity` are normalized 0..1 f32 and any larger
+  value clamps SILENTLY to full strength — an agent writing
+  Photoshop-units integers (`flow: 25, opacity: 60`, the UI's percent
+  reading) gets a FULL-STRENGTH brush with no validation warning; two
+  differently-calibrated runs rendered byte-identically before the
+  diagnosis. Candidate: reject/clamp-with-warning values >1 in brush
+  validation (the sharp edge is agent-shaped). · evidence:
+  T02-dodge-burn/runs/2026-11-15..16 verdicts (identical deltas
+  +48.5/-58.1 across "different" calibrations), tools/gen-db.mjs (the
+  normalized workaround) · open
