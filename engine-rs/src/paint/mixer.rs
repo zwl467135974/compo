@@ -28,6 +28,11 @@ pub const PICKUP_RATE: f32 = 0.25;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MixerSettings {
+    /// 混色笔开关 (T17, self-built): the spec's tool selection implies the
+    /// mixer; our single-brush model needs the explicit flag. False = a
+    /// normal paint stroke (the settings are inert).
+    #[serde(default)]
+    pub enabled: bool,
     pub wet: f32,
     pub load: f32,
     pub mix: f32,
@@ -50,7 +55,7 @@ pub struct MixerSettings {
 
 impl Default for MixerSettings {
     fn default() -> Self {
-        Self { wet: 0.5, load: 0.5, mix: 0.5, flow: 1.0, sample_all_layers: false, clean_after_stroke: true, load_after_stroke: true, solid_colors_only: false }
+        Self { enabled: false, wet: 0.5, load: 0.5, mix: 0.5, flow: 1.0, sample_all_layers: false, clean_after_stroke: true, load_after_stroke: true, solid_colors_only: false }
     }
 }
 

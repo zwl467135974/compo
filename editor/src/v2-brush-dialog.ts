@@ -31,6 +31,19 @@ export interface V2Extras {
   fadeSteps?: number;
   hueJitter?: number;
   saturationJitter?: number;
+  /** 混色笔湿度抖动 (T17)：走 Transfer.wetness（引擎仅在 transfer 启用时读取） */
+  wetnessJitter?: number;
+  /** 混色笔 (T17)：透传引擎 MixerSettings（enabled 开关 + Wet/Load/Mix/Flow） */
+  mixer?: {
+    enabled: boolean;
+    wet: number;
+    load: number;
+    mix: number;
+    flow: number;
+    sampleAllLayers: boolean;
+    cleanAfterStroke: boolean;
+    loadAfterStroke: boolean;
+  };
   wetEdges?: boolean;
   noise?: boolean;
   textureEnabled?: boolean;
@@ -535,7 +548,25 @@ export function openV2BrushDialog(
   slider('角度抖动 %', 0, 100, () => Math.round((ex.angleJitter ?? 0) * 100), (v) => { ex.angleJitter = v / 100; });
   slider('色相抖动 %', 0, 100, () => Math.round((ex.hueJitter ?? 0) * 100), (v) => { ex.hueJitter = v / 100; });
   slider('饱和抖动 %', 0, 100, () => Math.round((ex.saturationJitter ?? 0) * 100), (v) => { ex.saturationJitter = v / 100; });
+  slider('湿度抖动 %', 0, 100, () => Math.round((ex.wetnessJitter ?? 0) * 100), (v) => { ex.wetnessJitter = v / 100; });
   checkbox('湿边', () => ex.wetEdges === true, (v) => { ex.wetEdges = v; });
+
+  // ---- 混色笔 (T17)：湿/载入/混合/流量——引擎经 brush.mixer 走蓄水池路径 ----
+  const mxSection = details('混色笔');
+  const mx = (): { enabled: boolean; wet: number; load: number; mix: number; flow: number; sampleAllLayers: boolean; cleanAfterStroke: boolean; loadAfterStroke: boolean } =>
+    ex.mixer ?? { enabled: false, wet: 0.5, load: 0.5, mix: 0.5, flow: 1, sampleAllLayers: false, cleanAfterStroke: true, loadAfterStroke: true };
+  const setMx = (patch: Partial<ReturnType<typeof mx>>): void => {
+    ex.mixer = { ...mx(), ...patch };
+  };
+  checkbox('启用混色笔', () => mx().enabled, (v) => { setMx({ enabled: v }); }, mxSection);
+  slider('湿度 Wet %', 0, 100, () => Math.round(mx().wet * 100), (v) => { setMx({ wet: v / 100 }); }, pct, mxSection);
+  slider('载入 Load %', 0, 100, () => Math.round(mx().load * 100), (v) => { setMx({ load: v / 100 }); }, pct, mxSection);
+  slider('混合 Mix %', 0, 100, () => Math.round(mx().mix * 100), (v) => { setMx({ mix: v / 100 }); }, pct, mxSection);
+  slider('流量 Flow %', 1, 100, () => Math.round(mx().flow * 100), (v) => { setMx({ flow: v / 100 }); }, pct, mxSection);
+  checkbox('取样所有图层', () => mx().sampleAllLayers, (v) => { setMx({ sampleAllLayers: v }); }, mxSection);
+  checkbox('描边后清洁', () => mx().cleanAfterStroke, (v) => { setMx({ cleanAfterStroke: v }); }, mxSection);
+  checkbox('描边后载入', () => mx().loadAfterStroke, (v) => { setMx({ loadAfterStroke: v }); }, mxSection);
+  hint('混色笔经蓄水池路径作画：湿=拾取画布色的速度，混合=画布色进入落笔色的比例，载入=蓄水池补充速度。v1 每笔起笔即载入前景色（跨笔蓄水为会话态，不参与回放——文档化偏离）；无实时预览，抬笔落定。', mxSection);
   checkbox('噪点', () => ex.noise === true, (v) => { ex.noise = v; });
 
   // ---- 纹理 ----

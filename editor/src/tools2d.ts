@@ -6,7 +6,7 @@
  * through a one-shot stroke. Everything clips to the selection.
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import { V2StrokeEngine, type V2BrushSpec } from './v2-brush.js';
+import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
@@ -310,6 +310,8 @@ export class PaintTools {
   private smoothY: number | null = null;
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
+  // ---- 混色笔 (T17)：蓄水池路径没有实时渲染器——抬笔经会话一次落定 ----
+  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }> } | null = null;
   // ---- 按交点擦除 (T16)：路径面板按钮武装 → 画布下一击执行 ----
   /** 由 main.ts 置为活跃路径 id；pointerDown 消费一次，Esc 取消 */
   pathEraseArm: string | null = null;
@@ -464,6 +466,17 @@ export class PaintTools {
       const pressure = e.pressure > 0 ? e.pressure : 1;
       stroke.lineTo(p.x, p.y, pressure);
       return true;
+    }
+    // 混色笔 (T17)：brush.mixer.enabled 时走蓄水池路径——实时渲染器没有
+    // 混色语义，抬笔经会话一次落定（v1 无实时预览，文档化）
+    const mixerOn = this.state.v2Brush && t === 'brush' && !isMask && !selMask
+      && (this.state.v2Extras as { mixer?: { enabled?: boolean } } | undefined)?.mixer?.enabled === true;
+    if (mixerOn) {
+      const store2 = this.doc.getRaster(layerId);
+      if (store2) {
+        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }] };
+        return true;
+      }
     }
     const lockAlpha = this.lockAlphaOn(layerId);
       if (this.state.v2Brush && t === 'brush' && !isMask && !selMask && !lockAlpha) {
@@ -647,6 +660,16 @@ export class PaintTools {
       return;
     }
 
+    // 混色笔：只累积点（无实时预览）
+    if (this.mixerStroke) {
+      if (e.buttons === 1 && t === 'brush') {
+        const pressure = e.pressure > 0 ? e.pressure : 1;
+        const m = this.doc.docToLocal(this.mixerStroke.layerId, p.x, p.y);
+        if (m) this.mixerStroke.pts.push({ x: m.x, y: m.y, pressure });
+      }
+      return;
+    }
+
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
         // 透视吸附 (T13): project the pointer onto the nearest vanishing-
@@ -798,6 +821,70 @@ export class PaintTools {
       this.selectionChanged();
       return;
     }
+    if (this.mixerStroke) {
+      const rec = this.mixerStroke;
+      this.mixerStroke = null;
+      if (rec.pts.length === 0) return;
+      const session = v2SessionFor(rec.store);
+      if (!session) return;
+      try {
+        const spec: V2BrushSpec = {
+          size: Math.max(0.5, this.state.size),
+          hardness: this.state.hardness,
+          opacity: 1,
+          flow: this.state.flow,
+          color: this.state.fg,
+          erase: false,
+          pressureSize: this.state.pressureSize,
+          extras: this.state.v2Extras,
+        };
+        const brush = buildV2Brush(spec);
+        const dmg = session.stroke({ brush, points: rec.pts, seed: brush.seed as number });
+        // land the touched tiles with before/after for one undo entry
+        const before = new Map<string, Uint8ClampedArray>();
+        const after = new Map<string, Uint8ClampedArray>();
+        const keys: string[] = [];
+        const x0i = Math.max(0, Math.floor(dmg.x0 / TILE));
+        const y0i = Math.max(0, Math.floor(dmg.y0 / TILE));
+        const x1i = Math.floor(Math.min(rec.store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / TILE);
+        const y1i = Math.floor(Math.min(rec.store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / TILE);
+        const blank = new Uint8ClampedArray(TILE * TILE * 4);
+        for (let ty = y0i; ty <= y1i; ty++) {
+          for (let tx = x0i; tx <= x1i; tx++) {
+            const key = tileKey(tx, ty);
+            const cols = Math.min(TILE, rec.store.width - tx * TILE);
+            const rows = Math.min(TILE, rec.store.height - ty * TILE);
+            const tile = new Uint8ClampedArray(TILE * TILE * 4);
+            const src = session.bytes;
+            for (let y = 0; y < rows; y++) {
+              const from = ((ty * TILE + y) * rec.store.width + tx * TILE) * 4;
+              for (let x = 0; x < cols; x++) {
+                tile[(y * TILE + x) * 4] = src[from + x * 4];
+                tile[(y * TILE + x) * 4 + 1] = src[from + x * 4 + 1];
+                tile[(y * TILE + x) * 4 + 2] = src[from + x * 4 + 2];
+                tile[(y * TILE + x) * 4 + 3] = src[from + x * 4 + 3];
+              }
+            }
+            const base = rec.store.tiles.get(key);
+            before.set(key, base?.slice() ?? blank.slice());
+            rec.store.tiles.set(key, tile);
+            this.doc.paintedLayer(rec.layerId)?.dirtyTiles.add(key);
+            after.set(key, tile);
+            keys.push(key);
+          }
+        }
+        if (keys.length > 0) {
+          this.doc.live.invalidateLayer(rec.layerId);
+          this.doc.pushPaintHistory(rec.layerId, '混色笔', before, after, keys);
+          this.doc.recompose();
+          this.pushRecent();
+        }
+      } finally {
+        session.free();
+      }
+      return;
+    }
+
     if (this.qmStroke) {
       // the legacy Stroke engine reports its own before/after tiles —
       // one session-undo entry per mask stroke (doc undo doesn't cover

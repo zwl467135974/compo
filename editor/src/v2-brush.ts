@@ -202,6 +202,8 @@ export function translateExtras(ex: Record<string, unknown>): Record<string, unk
   const flowDyn = dyn('flowControl', 'flowCurve');
   if (opDyn) tr.opacity = opDyn;
   if (flowDyn) tr.flow = flowDyn;
+  // 混色笔的逐 dab 湿度抖动 (T17)——引擎仅在 transfer 启用时读取
+  if (num('wetnessJitter') !== undefined) tr.wetness = { jitter: clamp01(ex.wetnessJitter) };
   if (Object.keys(tr).length > 0) out.transfer = { enabled: true, ...tr };
 
   if (ex.wetEdges === true) out.wetEdges = true;
@@ -341,6 +343,63 @@ export function symmetryAxes(sym: V2Symmetry, w: number, h: number): Array<[[num
     .filter((s): s is [[number, number], [number, number]] => s !== null);
 }
 
+/** A session over the store's CURRENT raster (the mixer's session painter;
+ *  freed by the caller). null when the engine isn't loaded. */
+export function v2SessionFor(store: RasterStore): import('./paint-engine.js').PaintSession | null {
+  if (!v2Engine) return null;
+  const len = store.width * store.height * 4;
+  const seed = new Uint8Array(len);
+  seedFromStore(store, seed);
+  return v2Engine.session(seed, store.width, store.height);
+}
+
+/** Copy the store's tiles into a fresh doc-space RGBA8 buffer (the session
+ *  seed). */
+function seedFromStore(store: RasterStore, seed: Uint8Array): void {
+  for (let ty = 0; ty * TILE < store.height; ty++) {
+    for (let tx = 0; tx * TILE < store.width; tx++) {
+      const base = store.peek(tx, ty);
+      if (!base) continue;
+      const cols = Math.min(TILE, store.width - tx * TILE);
+      const rows = Math.min(TILE, store.height - ty * TILE);
+      for (let y = 0; y < rows; y++) {
+        const src = y * TILE * 4;
+        const dst = ((ty * TILE + y) * store.width + tx * TILE) * 4;
+        for (let x = 0; x < cols; x++) {
+          seed[dst + x * 4] = base[src + x * 4];
+          seed[dst + x * 4 + 1] = base[src + x * 4 + 1];
+          seed[dst + x * 4 + 2] = base[src + x * 4 + 2];
+          seed[dst + x * 4 + 3] = base[src + x * 4 + 3];
+        }
+      }
+    }
+  }
+}
+
+/** Build the engine brush JSON from the spec (core fields + the translated
+ *  extras + smoothing + a PINNED jitter seed — the engine otherwise derives
+ *  it from Rust Debug formatting, which TS cannot reproduce). Shared by the
+ *  live path and the mixer's session painter. */
+export function buildV2Brush(spec: V2BrushSpec): Record<string, unknown> {
+  return {
+    size: spec.size,
+    hardness: spec.hardness,
+    opacity: spec.opacity,
+    flow: spec.flow,
+    color: [spec.color[0] / 255, spec.color[1] / 255, spec.color[2] / 255, 1],
+    erase: spec.erase,
+    pressureSize: spec.pressureSize,
+    spacing: 0.02,
+    // the dialog's extras over the defaults (a preset carries its own
+    // size/spacing — the preset IS the spec basis)
+    ...translateExtras(spec.extras ?? {}),
+    // smoothing rides the engine's Smoother (exponential catch-up or
+    // pulled string) — raw points in, deterministic path out
+    ...(spec.smoothing ? { smoothing: spec.smoothing } : {}),
+    seed: (Math.random() * 0xffffffff) >>> 0,
+  };
+}
+
 export class V2StrokeEngine {
   /** tiles whose display content the last update changed */
   onTiles: ((tiles: Array<{ key: string; tile: Uint8ClampedArray }>) => void) | null = null;
@@ -371,48 +430,10 @@ export class V2StrokeEngine {
   static tryCreate(store: RasterStore, spec: V2BrushSpec): V2StrokeEngine | null {
     if (!v2Engine) return null;
     try {
-      // Seed the session buffer with the layer's current raster (store.peek
-      // per tile; absent tiles stay transparent).
+      const brush = buildV2Brush(spec);
       const len = store.width * store.height * 4;
       const seed = new Uint8Array(len);
-      for (let ty = 0; ty * TILE < store.height; ty++) {
-        for (let tx = 0; tx * TILE < store.width; tx++) {
-          const base = store.peek(tx, ty);
-          if (!base) continue;
-          const cols = Math.min(TILE, store.width - tx * TILE);
-          const rows = Math.min(TILE, store.height - ty * TILE);
-          for (let y = 0; y < rows; y++) {
-            const src = y * TILE * 4;
-            const dst = ((ty * TILE + y) * store.width + tx * TILE) * 4;
-            for (let x = 0; x < cols; x++) {
-              seed[dst + x * 4] = base[src + x * 4];
-              seed[dst + x * 4 + 1] = base[src + x * 4 + 1];
-              seed[dst + x * 4 + 2] = base[src + x * 4 + 2];
-              seed[dst + x * 4 + 3] = base[src + x * 4 + 3];
-            }
-          }
-        }
-      }
-      const brush: Record<string, unknown> = {
-        size: spec.size,
-        hardness: spec.hardness,
-        opacity: spec.opacity,
-        flow: spec.flow,
-        color: [spec.color[0] / 255, spec.color[1] / 255, spec.color[2] / 255, 1],
-        erase: spec.erase,
-        pressureSize: spec.pressureSize,
-        spacing: 0.02,
-        // the dialog's extras over the defaults (a preset carries its own
-        // size/spacing — the preset IS the spec basis)
-        ...translateExtras(spec.extras ?? {}),
-        // smoothing rides the engine's Smoother (exponential catch-up or
-        // pulled string) — raw points in, deterministic path out
-        ...(spec.smoothing ? { smoothing: spec.smoothing } : {}),
-        // pin the jitter seed so the stroke replays bit-identically from its
-        // record (the engine otherwise derives it from Rust Debug formatting,
-        // which TS cannot reproduce)
-        seed: (Math.random() * 0xffffffff) >>> 0,
-      };
+      seedFromStore(store, seed);
       const ls = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
       // symmetry mirrors (T13): one live renderer per reflected pass, each
       // seeded with the same pre-stroke raster. The LIVE preview composites
@@ -432,6 +453,7 @@ export class V2StrokeEngine {
       return null;
     }
   }
+
 
   /** Feed one pointer sample; composites the changed tiles and hands them to
    *  `onTiles`. Mirrors GpuStrokeEngine.lineTo. */

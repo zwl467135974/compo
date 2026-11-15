@@ -6,8 +6,9 @@
 use serde_json::json;
 
 use super::surface::{GraySelection, Surface};
+use super::mixer::{MixerState, MixerSettings};
 use super::symmetry::{PresetSymmetry, SymmetryMode};
-use super::{BrushSettings, StrokePoint, StrokeRenderer};
+use super::{BrushSettings, Rect, Stroke, StrokePoint, StrokeRenderer};
 
 /// Parse the op's `points` into StrokePoint (stylus channels optional; bare
 /// `{x, y}` = pressure 1, no tilt). Returns Err(message) on bad input.
@@ -117,6 +118,28 @@ pub fn stroke_core_sym(
 ) -> (i32, i32, i32, i32) {
     let Some(sym) = symmetry else {
         let mut surf = Surface { w, h, buf: px.to_vec() };
+        // 混色笔 (T17): the mixer brush takes the reservoir path instead of
+        // the coverage composite. Per-stroke determinism: the reservoir
+        // STARTS loaded with the stroke colour (自动载入 semantics) — the
+        // cross-stroke reservoir carry is session tool state and cannot
+        // replay, so it is not modelled here (documented deviation).
+        if brush.mixer.enabled {
+            let mut state = MixerState::default();
+            state.load(brush.color);
+            let mut mixer = MixerSettings::clone(&brush.mixer);
+            mixer.enabled = true;
+            mixer.load_after_stroke = true;
+            let stroke = Stroke { brush: brush.clone(), points: points.to_vec() };
+            let pre = surf.clone();
+            let dmg = match super::mixer::apply_mixer_stroke(&mut surf, None, &stroke, &mixer, &mut state, selection, lock_transparency) {
+                Ok(r) => r,
+                // over the stroke budget: the full canvas is the honest
+                // conservative damage (the mixer's own budget guard fired)
+                Err(_) => Rect { x0: 0, y0: 0, x1: w, y1: h },
+            };
+            px.copy_from_slice(&surf.buf);
+            return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
+        }
         let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
         r.push(points);
         r.finish();

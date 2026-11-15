@@ -74,6 +74,19 @@ function testTranslateSpacingAndPassthrough(): void {
   assert(Object.keys(translateExtras({})).length === 0, 'empty extras translate to nothing');
 }
 
+function testMixerWetness(): void {
+  // 混色笔湿度抖动 rides Transfer.wetness (the engine reads it only when
+  // transfer is enabled)
+  const out = translateExtras({ wetnessJitter: 0.4 }) as Record<string, Record<string, unknown>>;
+  const tr = out.transfer as Record<string, unknown>;
+  assert(tr.enabled === true, 'transfer enabled');
+  assert((tr.wetness as Record<string, unknown>).jitter === 0.4, 'wetness jitter mapped');
+  // the mixer OBJECT passes through to the engine's MixerSettings verbatim
+  const mixer = { enabled: true, wet: 0.8, load: 1, mix: 0.6, flow: 1, sampleAllLayers: false, cleanAfterStroke: true, loadAfterStroke: true };
+  const out2 = translateExtras({ mixer }) as Record<string, unknown>;
+  assert(JSON.stringify(out2.mixer) === JSON.stringify(mixer), 'mixer passes through untouched');
+}
+
 function testSymmetryMirrorMath(): void {
   // ports of symmetry.rs — vertical reflects x about the axis
   const pts = [{ x: 30, y: 50, pressure: 0.7 }];
@@ -125,6 +138,7 @@ const tests: Array<[string, () => void]> = [
   ['translateExtras: spacing + passthrough', testTranslateSpacingAndPassthrough],
   ['fcSample: Rust goldens', testFcMatchesRustGoldens],
   ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
+  ['translateExtras: mixer wetness + mixer passthrough', testMixerWetness],
 ];
 
 let failed = 0;

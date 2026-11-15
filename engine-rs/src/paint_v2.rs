@@ -294,3 +294,91 @@ mod tests {
         assert_eq!(back_pts[0], pts[0]);
     }
 }
+
+#[cfg(test)]
+mod mixer_tests {
+    use super::*;
+    use crate::paint::mixer::MixerSettings;
+
+    fn mixer_brush(wet: f32, mix: f32) -> BrushSettings {
+        let mut b = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, flow: 1.0, ..Default::default() };
+        b.mixer.enabled = true;
+        b.mixer.wet = wet;
+        b.mixer.mix = mix;
+        b.mixer.load = 1.0;
+        b
+    }
+
+    fn colored_canvas(r: u8, g: u8, b: u8) -> Vec<u8> {
+        let mut px = vec![0u8; 200 * 100 * 4];
+        for i in 0..(200 * 100) {
+            px[i * 4] = r;
+            px[i * 4 + 1] = g;
+            px[i * 4 + 2] = b;
+            px[i * 4 + 3] = 255;
+        }
+        px
+    }
+
+    #[test]
+    fn a_wet_mixer_stroke_smears_the_canvas() {
+        // red canvas + a black-loaded wet brush crossing it: pixels along the
+        // stroke MOVE towards the reservoir colour (the smear exists)
+        let mut px = colored_canvas(220, 30, 30);
+        let before = px[(50 * 200 + 60) * 4];
+        let brush = mixer_brush(1.0, 0.8);
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        let after = px[(50 * 200 + 60) * 4];
+        assert!(after < before, "wet mixer moved the canvas colour towards the reservoir: {before} → {after}");
+    }
+
+    #[test]
+    fn mixer_strokes_replay_bit_identically() {
+        let brush = mixer_brush(0.8, 0.6);
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        let mut a = colored_canvas(200, 120, 40);
+        let mut b = colored_canvas(200, 120, 40);
+        stroke_v2_core_sym(&mut a, 200, 100, &brush, &points, None, None, false);
+        stroke_v2_core_sym(&mut b, 200, 100, &brush, &points, None, None, false);
+        assert_eq!(a, b, "the mixer is deterministic per stroke (per-stroke reservoir)");
+    }
+
+    #[test]
+    fn a_dry_mixer_brush_paints_the_reservoir_colour() {
+        // wet = 0: no canvas pickup — the stroke lays the loaded colour only
+        let mut px = colored_canvas(220, 30, 30);
+        let brush = mixer_brush(0.0, 0.0);
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        // brush.color default is black: the stroke band is near-black
+        assert!(px[(50 * 200 + 60) * 4] < 40, "dry brush deposits reservoir colour, got {}", px[(50 * 200 + 60) * 4]);
+        // far from the band the canvas is untouched
+        assert_eq!(px[(20 * 200 + 60) * 4], 220, "off-band canvas untouched");
+    }
+
+    #[test]
+    fn mixer_disabled_keeps_normal_paint_semantics() {
+        // the same brush with enabled=false is a NORMAL stroke: it respects
+        // the coverage-with-cap model (transparent canvas stays transparent)
+        let mut px = vec![0u8; 200 * 100 * 4];
+        let mut brush = mixer_brush(1.0, 0.8);
+        brush.mixer.enabled = false;
+        let points = vec![StrokePoint::new(20.0, 50.0, 1.0), StrokePoint::new(180.0, 50.0, 1.0)];
+        stroke_v2_core_sym(&mut px, 200, 100, &brush, &points, None, None, false);
+        assert!(px[(50 * 200 + 60) * 4 + 3] > 0, "normal stroke painted");
+        let mut clean = vec![0u8; 200 * 100 * 4];
+        let normal = BrushSettings { size: 30.0, hardness: 1.0, spacing: 0.05, ..Default::default() };
+        stroke_v2_core_sym(&mut clean, 200, 100, &normal, &points, None, None, false);
+        assert_eq!(px, clean, "disabled mixer = identical to the normal stroke");
+    }
+
+    #[test]
+    fn mixer_settings_serde_defaults_to_disabled() {
+        let m: MixerSettings = serde_json::from_str("{}").unwrap();
+        assert!(!m.enabled, "off by default");
+        assert!((m.wet - 0.5).abs() < 1e-6 && (m.load - 0.5).abs() < 1e-6, "PS defaults wet/load 50%");
+        let back: MixerSettings = serde_json::from_str(r#"{"enabled": true, "wet": 0.8, "mix": 0.3}"#).unwrap();
+        assert!(back.enabled && (back.wet - 0.8).abs() < 1e-6);
+    }
+}
