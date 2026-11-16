@@ -1,7 +1,10 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { drawFaceTemplate } from '../src/paint/facetemplate.js';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, readFileSync } from 'node:fs';
 const img = await loadImage('demo/genesis-face/compare/images/real-id.png');
+const reading = JSON.parse(readFileSync('demo/genesis-face/face-reading.json', 'utf8'));
+const dt = reading.derivedTemplate;
+
 const W = img.width, H = img.height;
 const photo = createCanvas(W, H);
 photo.getContext('2d').drawImage(img, 0, 0);

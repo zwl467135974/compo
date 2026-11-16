@@ -33,6 +33,11 @@ export interface FaceTemplateSpec {
   mode?: FaceMode;
   /** face height ratio of the box (stage ④ dial): 0.5..0.95, default 0.78 */
   faceH?: number;
+  /** measurement-driven overrides (genesis-faceread output) — when present
+   *  these REPLACE the canon: the construction is generated from the reading */
+  maxHalfRatio?: number;
+  rowRatios?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+  outlineAnchors?: Array<[number, number]>;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
   /** render mode only: value contrast multiplier (default 1) */
@@ -117,15 +122,18 @@ function bezEval(segs: Array<[Pt, Pt, Pt, Pt]>, steps = 20): Pt[] {
 
 /** Catmull-Rom (finite-difference Hermite) through the measured anchors. */
 export function outlineHalf(t: number): number {
-  const n = OUTLINE.length;
-  if (t <= 0) return OUTLINE[0][1];
+  return splineHalf(t, OUTLINE);
+}
+function splineHalf(t: number, anchors: Array<[number, number]>): number {
+  const n = anchors.length;
+  if (t <= 0) return anchors[0][1];
   if (t >= 1) return 0;
   let i = 0;
-  while (i < n - 2 && OUTLINE[i + 1][0] < t) i++;
-  const p0 = OUTLINE[Math.max(0, i - 1)];
-  const p1 = OUTLINE[i];
-  const p2 = OUTLINE[i + 1];
-  const p3 = OUTLINE[Math.min(n - 1, i + 2)];
+  while (i < n - 2 && anchors[i + 1][0] < t) i++;
+  const p0 = anchors[Math.max(0, i - 1)];
+  const p1 = anchors[i];
+  const p2 = anchors[i + 1];
+  const p3 = anchors[Math.min(n - 1, i + 2)];
   const s = (t - p1[0]) / (p2[0] - p1[0]);
   const m1 = ((p2[1] - p0[1]) / (p2[0] - p0[0])) * (p2[0] - p1[0]);
   const m2 = ((p3[1] - p1[1]) / (p3[0] - p1[0])) * (p2[0] - p1[0]);
@@ -171,7 +179,13 @@ export interface Geom {
   sideX(s: 1 | -1, base: number): number;
 }
 
-export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785): Geom {
+export interface FaceMeasure {
+  maxHalfRatio?: number;
+  rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+  outline?: Array<[number, number]>;
+}
+
+export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785, measure: FaceMeasure = {}): Geom {
   const t = turn;
   const at = Math.abs(t);
   const cx = w / 2;
@@ -183,10 +197,10 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const faceH = faceHRatio * h;
   const yHairline = h - faceH;
   const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
-  const yBrow = yHairline + 0.287 * faceH; // brow strokes y≈91.5
-  const yEyes = yHairline + 0.439 * faceH; // eye centers — YuNet (109.1)
-  const yNose = yHairline + 0.73 * faceH; // nose base y≈144.5
-  const yMouth = yHairline + 0.805 * faceH; // lip parting y≈154 — YuNet corners
+  const yBrow = yHairline + (measure.rows?.brow ?? 0.287) * faceH; // brow strokes y≈91.5
+  const yEyes = yHairline + (measure.rows?.eyes ?? 0.439) * faceH; // eye centers — YuNet (109.1)
+  const yNose = yHairline + (measure.rows?.noseBase ?? 0.73) * faceH; // nose base y≈144.5
+  const yMouth = yHairline + (measure.rows?.mouth ?? 0.805) * faceH; // lip parting y≈154 — YuNet corners
   const yChin = h;
   // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
   // with the cheek expansion (widening the cheeks must not grow the eyes)
@@ -201,6 +215,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // the hair: TUCKED BEHIND THE EARS — it shows as the crown dome above
   // the hairline arch, a thin rim beyond the face edge, and waves widening
   // beside the jaw below the ears; the ears themselves poke out (skin)
+  const outlineA = measure.outline ?? OUTLINE; // the reading's outline when present
   const hairHalfMax = Math.min(0.63 * faceH, 0.47 * w); // matte: crest half ≈ 0.63·faceH
   const halfAt = (y: number, s: 1 | -1): number => {
     const scale = scaleFor(s);
@@ -221,19 +236,19 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const faceHalfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin) return 0;
     if (y < yHairline) return 0;
-    return maxHalf * outlineHalf((y - yHairline) / faceH) * scaleFor(s);
+    return maxHalf * splineHalf((y - yHairline) / faceH, outlineA) * scaleFor(s);
   };
   // the hairline ARCH = the OUTLINE curve itself, inverted: the hair sweep
   // hugs the face edge, so the skin starts (per column x) at the y where
   // the outline reaches |x−fcx| — one curve, two roles
   const hairlineYAt = (x: number): number => {
     const dx = Math.abs(x - fcx) / maxHalf;
-    if (dx <= OUTLINE[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
+    if (dx <= outlineA[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
     if (dx >= 1) return yChin; // beyond the face's widest zone: all hair
     let i = 0;
-    while (i < OUTLINE.length - 1 && OUTLINE[i + 1][1] < dx) i++;
-    const p1 = OUTLINE[i];
-    const p2 = OUTLINE[i + 1];
+    while (i < outlineA.length - 1 && outlineA[i + 1][1] < dx) i++;
+    const p1 = outlineA[i];
+    const p2 = outlineA[i + 1];
     const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
@@ -414,6 +429,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
 /** Validated spec from the op's raw JSON. */
 export function validateFaceSpec(raw: {
   w?: unknown; h?: unknown; turn?: unknown; lightDeg?: unknown; mode?: unknown; faceH?: unknown;
+  maxHalfRatio?: unknown; rowRatios?: unknown; outlineAnchors?: unknown;
   ambient?: unknown; contrast?: unknown; elev?: unknown;
 }): FaceTemplateSpec {
   const w = raw.w;
@@ -427,6 +443,27 @@ export function validateFaceSpec(raw: {
   const mode = raw.mode ?? 'both';
   if (mode !== 'lines' && mode !== 'planes' && mode !== 'both' && mode !== 'render') throw new Error('faceTemplate: mode must be lines|planes|both|render');
   const faceH = raw.faceH ?? 0.785;
+  const maxHalfRatio = raw.maxHalfRatio === undefined ? undefined : raw.maxHalfRatio;
+  if (maxHalfRatio !== undefined && (typeof maxHalfRatio !== 'number' || !Number.isFinite(maxHalfRatio) || maxHalfRatio < 0.3 || maxHalfRatio > 0.55)) throw new Error('faceTemplate: maxHalfRatio must be a number in 0.3..0.55');
+  const rowRatios = raw.rowRatios === undefined ? undefined : raw.rowRatios;
+  if (rowRatios !== undefined) {
+    if (typeof rowRatios !== 'object' || rowRatios === null) throw new Error('faceTemplate: rowRatios must be an object');
+    for (const [k, lo, hi] of [['brow', 0.15, 0.45], ['eyes', 0.3, 0.55], ['noseBase', 0.55, 0.85], ['mouth', 0.65, 0.92]] as const) {
+      const v = (rowRatios as Record<string, unknown>)[k];
+      if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < lo || v > hi)) throw new Error(`faceTemplate: rowRatios.${k} must be in ${lo}..${hi}`);
+    }
+  }
+  const outlineAnchors = raw.outlineAnchors === undefined ? undefined : raw.outlineAnchors;
+  if (outlineAnchors !== undefined) {
+    if (!Array.isArray(outlineAnchors) || outlineAnchors.length < 6 || outlineAnchors.length > 40) throw new Error('faceTemplate: outlineAnchors must be 6..40 [t, halfW] pairs');
+    let prevT = -1;
+    for (const a of outlineAnchors) {
+      if (!Array.isArray(a) || a.length !== 2 || typeof a[0] !== 'number' || typeof a[1] !== 'number') throw new Error('faceTemplate: outlineAnchors must be [t, halfW] number pairs');
+      if (a[0] <= prevT || a[0] < 0 || a[0] > 1) throw new Error('faceTemplate: outlineAnchors t must ascend in 0..1');
+      if (a[1] < 0 || a[1] > 1.2) throw new Error('faceTemplate: outlineAnchors halfW must be in 0..1.2');
+      prevT = a[0];
+    }
+  }
   if (typeof faceH !== 'number' || !Number.isFinite(faceH) || faceH < 0.5 || faceH > 0.95) throw new Error('faceTemplate: faceH must be a number in 0.5..0.95');
   const ambient = raw.ambient ?? 0.34;
   if (typeof ambient !== 'number' || !Number.isFinite(ambient) || ambient < 0 || ambient > 1) throw new Error('faceTemplate: ambient must be 0..1');
@@ -434,7 +471,7 @@ export function validateFaceSpec(raw: {
   if (typeof contrast !== 'number' || !Number.isFinite(contrast) || contrast <= 0) throw new Error('faceTemplate: contrast must be > 0');
   const elev = raw.elev ?? 38;
   if (typeof elev !== 'number' || !Number.isFinite(elev) || elev < 5 || elev > 85) throw new Error('faceTemplate: elev must be 5..85 degrees');
-  return { w, h: h as number, turn, lightDeg, mode, faceH, ambient, contrast, elev };
+  return { w, h: h as number, turn, lightDeg, mode, faceH, maxHalfRatio, rowRatios, outlineAnchors, ambient, contrast, elev };
 }
 
 // ---- stage ②: the value render (单光源明暗) -------------------------------
