@@ -731,20 +731,14 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         if (hy > 0.35 && hy < 0.75) lipHi = (1 - Math.abs(hy - 0.55) / 0.2) * lipLens;
       }
 
-      // skin tone: PROBED from the model photo (pixel patches) — porcelain
-      // with near-CONSTANT chroma gaps: highlight (242,204,187), mid
-      // (233,205,190), jaw shadow (222,187,171), neck (190,162,139).
-      // r−g shrinks 36→28 but g−b GROWS 17→23 as the value drops (probed:
-      // highlight (242,204,187) vs neck (190,162,139) — the shadow keeps
-      // its blue; a cool-shifted shadow reads mauve instead)
-      const wS = Math.min(1, Math.max(0, (150 - g2) / 50));
-      const gap1 = 36 - 8 * wS;
-      const gap2 = 17 + 6 * wS;
-      // value stays ~1:1 with the Lambert field (a compressed slope kills
-      // the light response); the chroma comes from the measured gaps
-      let r = Math.min(255, g2 * 0.92 + 40);
-      let gg = Math.max(120, r - gap1);
-      let b = Math.max(110, gg - gap2);
+      // skin tone: the VALUE tracks the Lambert field 1:1 (full light
+      // response); the CHROMA uses the measured gaps from the photo
+      // (r−g ≈ 38 lit → 28 shadow; g−b ≈ 17 lit → 22 shadow — the
+      // probed swatch chroma, not a formula)
+      const wS = Math.min(1, Math.max(0, (150 - g2) / 60));
+      let r = Math.min(255, g2);
+      let gg = Math.max(100, r - (38 - 10 * wS));
+      let b = Math.max(90, gg - (17 + 5 * wS));
       // blush: soft pink on the cheek mounds + around the mouth — the
       // photo's cheeks run (242,204,187) vs forehead (233,205,190): the
       // blush widens the r−g gap and leaves g,b alone
