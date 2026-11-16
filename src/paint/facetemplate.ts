@@ -79,7 +79,7 @@ const OUTLINE: [number, number][] = [
   [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.10, 0.58], [0.14, 0.65],
   [0.18, 0.73], [0.23, 0.81], [0.28, 0.89], [0.33, 0.96], [0.37, 1.00],
   [0.46, 0.97], [0.57, 0.94], [0.61, 0.855], [0.66, 0.80], [0.72, 0.72],
-  [0.78, 0.60], [0.84, 0.46], [0.90, 0.32], [0.95, 0.20], [1.00, 0.05],
+  [0.78, 0.60], [0.84, 0.49], [0.90, 0.35], [0.95, 0.20], [1.00, 0.05],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -523,21 +523,21 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------
-  const SKIN: [number, number, number] = [237, 206, 191];
-  const SKIN_HI: [number, number, number] = [242, 216, 202];
-  const SKIN_SH: [number, number, number] = [212, 170, 154];
-  const SKIN_DP: [number, number, number] = [178, 132, 120];
+  const SKIN: [number, number, number] = [232, 201, 186];
+  const SKIN_HI: [number, number, number] = [238, 212, 198];
+  const SKIN_SH: [number, number, number] = [209, 167, 152];
+  const SKIN_DP: [number, number, number] = [176, 130, 118];
   const HAIR: [number, number, number] = [54, 42, 36];
   const HAIR_LIT: [number, number, number] = [96, 74, 61];
   const HAIR_DK: [number, number, number] = [30, 22, 20];
   const HAIR_SHEEN: [number, number, number] = [118, 94, 76];
   const BROW: [number, number, number] = [138, 110, 95];   // probed (146,121,108), a step deeper for read
-  const LIP_UP: [number, number, number] = [192, 92, 92];  // probed lips (205,98,99); upper lip a step darker
-  const LIP_LO: [number, number, number] = [210, 100, 96];
+  const LIP_UP: [number, number, number] = [212, 146, 138]; // photo-measured upper lip (216,151,140) — blends toward skin
+  const LIP_LO: [number, number, number] = [219, 106, 112]; // photo-measured lower lip (217,112,114) — the saturated one
   const LIP_SEAM: [number, number, number] = [122, 60, 64];
   const SCLERA: [number, number, number] = [243, 240, 236];
-  const IRIS: [number, number, number] = [80, 52, 40];
-  const IRIS_RIM: [number, number, number] = [44, 28, 24];
+  const IRIS: [number, number, number] = [94, 62, 48];
+  const IRIS_RIM: [number, number, number] = [54, 36, 30];
   const LASH: [number, number, number] = [40, 30, 28];
   const NOSTRIL: [number, number, number] = [88, 64, 56];
 
@@ -649,10 +649,12 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // ---- hair vs skin --------------------------------------------------
       const archY = g.hairlineYAt(x);
       let hairA = 0;
-      if (y < archY) hairA = Math.min(1, (archY - y) / (0.008 * h));
+      // soft boundary (the photo's silhouette gradient is ~14/px — a hard
+      // 1-2px edge reads CG; 3-4px feather reads painted)
+      if (y < archY) hairA = Math.min(1, (archY - y) / (0.022 * h));
       else if (tFace < 0.99) {
         const out = Math.abs(dx) - g.faceHalfAt(y, dx < 0 ? -1 : 1);
-        if (out > -0.0015 * h) hairA = Math.min(1, (out + 0.0015 * h) / (0.003 * h));
+        if (out > -0.004 * h) hairA = Math.min(1, (out + 0.004 * h) / (0.008 * h));
       }
       if (hairA > 0) {
         // clean hair: lit crown centre → dark sides → darker lengths, a
@@ -667,6 +669,14 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const faceEdge = g.faceHalfAt(y, dx < 0 ? -1 : 1);
           const rim = Math.max(0, 1 - Math.abs(Math.abs(dx) - faceEdge) / (0.06 * faceH));
           hc = mix(hc, HAIR_LIT, rim * 0.22);
+        }
+        // LATERAL LIGHT (photo-measured: right side lit (121,83,78), left in
+        // deep shadow (26,21,17) — the FACE stays symmetric, only the HAIR
+        // carries the key-light bias)
+        {
+          const lat = smoothstep(0.0, 0.9, dx / Math.max(1e-6, hw));
+          hc = mix(hc, HAIR_LIT, lat * 0.42);
+          hc = mix(hc, HAIR_DK, (1 - lat) * 0.34);
         }
         // CLUSTER BANDS (the hair tutorials: masses, not strands) — two
         // low-frequency band fields pick per-cluster tone: shadow bands
@@ -685,11 +695,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // FLYAWAYS (save them for last, the tutorials say) — a few thin lit
         // strands crossing the silhouette edge; deterministic per row
         {
-          const row = Math.imul(y * 668265263, 1274126177);
-          const pick = ((row ^ (row >>> 13)) >>> 0) / 4294967295;
-          if (pick > 0.86 && Math.abs(dx) > hw * 0.90 && tFace > 0.1 && tFace < 0.9) {
-            const near = Math.max(0, 1 - Math.abs(Math.abs(dx) - hw) / (0.02 * faceH));
-            hc = mix(hc, HAIR_SHEEN, near * 0.85);
+          const colh = Math.imul(x * 374761393, 1274126177);
+          const pick = ((colh ^ (colh >>> 13)) >>> 0) / 4294967295;
+          const wave = Math.abs(Math.abs(dx) - hw - 3.0 * Math.sin(y * 0.09 + pick * 6.0));
+          if (pick > 0.90 && wave < 2.0 && tFace > 0.1 && tFace < 0.9) {
+            hc = mix(hc, HAIR_SHEEN, 0.75);
           }
         }
         data[p] = Math.round(PAPER[0] * (1 - hairA) + hc[0] * hairA);
@@ -715,8 +725,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       {
         const un = bump(Math.hypot((x - fcx) / (0.035 * faceH), (y - (yNose + 0.018 * faceH)) / (0.020 * faceH)));
         I *= 1 - 0.45 * un; // under-nose
-        const ul = bump(Math.hypot((x - fcx) / (0.040 * faceH), (y - (yMouth + 0.050 * faceH)) / (0.012 * faceH)));
-        I *= 1 - 0.15 * ul; // under-lip → chin top
+        const ul = bump(Math.hypot((x - fcx) / (0.060 * faceH), (y - (yMouth + 0.070 * faceH)) / (0.032 * faceH)));
+        I *= 1 - 0.42 * ul; // under-lip → chin top（photo 实测强阴影）
       }
       I *= 1 - 0.20 * smoothstep(0.86, 1.0, tFace); // jaw / under-chin core
       if (contrast !== 1) I = (I - 0.72) * contrast + 0.72;
@@ -792,9 +802,42 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const dot = ((hsh ^ (hsh >>> 13)) >>> 0) / 4294967295;
         const litBand = Math.max(0, 1 - Math.abs(I - 0.72) / 0.20);
         if (dot > 0.72 && litBand > 0.15) {
-          const k = (dot - 0.72) * 2.2 * litBand * 0.55;
-          r -= 16 * k; gg -= 20 * k; b -= 24 * k; // dark brown, not gray
+        // zone variation (photo-measured σ: forehead 1.2 / cheeks 3.9 / chin 5.5)
+        const zone = 0.35 + 0.95 * smoothstep(yEyes, yNose, y);
+        const k = (dot - 0.72) * 2.2 * litBand * 0.55 * zone;
+        r -= 16 * k; gg -= 20 * k; b -= 24 * k; // dark brown, not gray
+      }
+      }
+
+      // ---- the photo's DARK ZONES the flat light was missing (measured:
+      // 鼻翼 -30, 眼下 -33, 人中 -24 vs ours) -----------------------------
+      {
+        // alar crease — the fold where the wing meets the cheek
+        const ac = Math.max(0, 1 - Math.hypot(
+          (Math.abs(dx) - 0.082 * faceH) / (0.030 * faceH),
+          (y - (yNose - 0.008 * faceH)) / (0.030 * faceH)));
+        if (ac > 0 && y > yNose - 0.07 * faceH && y < yNose + 0.05 * faceH) {
+          r -= 38 * ac; gg -= 33 * ac; b -= 30 * ac;
         }
+        // tear trough — the under-eye band (YuNet-measured: photo 眼下 darker)
+        for (const s2 of [-1, 1] as const) {
+          const tu = (x - g.sideX(s2, eyeDX)) / (0.075 * faceH);
+          const tv = (y - (yEyes + 0.055 * faceH)) / (0.030 * faceH);
+          const td = Math.max(0, 1 - Math.sqrt(tu * tu + tv * tv));
+          if (td > 0) { r -= 30 * td; gg -= 28 * td; b -= 25 * td; }
+        }
+        // temples — the recessed strip beside the brow (photo 太阳穴 darker)
+        for (const s2 of [-1, 1] as const) {
+          const tu2 = (x - (fcx + s2 * 0.24 * faceH)) / (0.050 * faceH);
+          const tv2 = (y - (yHairline + 0.22 * faceH)) / (0.060 * faceH);
+          const td2 = Math.max(0, 1 - Math.sqrt(tu2 * tu2 + tv2 * tv2));
+          if (td2 > 0) { r -= 14 * td2; gg -= 11 * td2; b -= 8 * td2; }
+        }
+        // philtrum — the soft vertical shading between nose and lip
+        const ph = Math.max(0, 1 - Math.abs(dx) / (0.022 * faceH))
+          * smoothstep(yNose + 0.02 * faceH, yNose + 0.06 * faceH, y)
+          * (1 - smoothstep(yMouth - 0.03 * faceH, yMouth - 0.01 * faceH, y));
+        if (ph > 0) { r -= 22 * ph; gg -= 20 * ph; b -= 18 * ph; }
       }
 
       // ---- brows: long soft arcs, thicker in the inner half --------------
@@ -868,12 +911,13 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             const ea = Math.min(1, Math.min(y - (yU - 0.5), yL - y) / 1.0 + 0.2);
             r += (cr - r) * ea; gg += (cg - gg) * ea; b += (cb - b) * ea;
           }
-          // lash band: dark over the upper edge, thicker to the outer corner
-          const lashHW = 1.0 + 1.3 * Math.max(0, s * u);
+          // lash band: photo-measured near-BLACK (min luma 29) — full alpha,
+          // darker ink, slightly thicker
+          const lashHW = 1.1 + 1.4 * Math.max(0, s * u);
           const dU = yU - y;
-          if (dU > -0.6 && dU < lashHW) {
-            const la = 0.95 * Math.max(0, 1 - Math.abs(dU - lashHW * 0.3) / (lashHW * 0.8));
-            r += (LASH[0] - r) * la; gg += (LASH[1] - gg) * la; b += (LASH[2] - b) * la;
+          if (dU > -0.7 && dU < lashHW) {
+            const la = Math.max(0, 1 - Math.abs(dU - lashHW * 0.3) / (lashHW * 0.9));
+            r += (22 - r) * la; gg += (17 - gg) * la; b += (16 - b) * la;
           }
           // lower lash hint, then the WATERLINE — the wet lower rim catches
           // light: a bright line just inside the lower lid (Domestika step 7)
@@ -933,13 +977,13 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       if (lipU < 1) {
         const lens = Math.sqrt(1 - lipU * lipU);
         const bow = Math.min(1, lipU * 2.4); // 0 at the centre dip, 1 at the peaks
-        const hUp = 0.024 * faceH * (0.5 + 0.5 * bow);
-        const hLo = 0.040 * faceH * (1 - 0.28 * lipU * lipU);
+        const hUp = 0.028 * faceH * (0.5 + 0.5 * bow);
+        const hLo = 0.054 * faceH * (1 - 0.28 * lipU * lipU);
         const upEdge = (yMouth - y) / (hUp * Math.max(0.25, lens));
         const loEdge = (y - yMouth) / (hLo * Math.max(0.25, lens));
         let lipA = 0, isUp = false;
         if (y <= yMouth && upEdge >= 0 && upEdge < 1) { lipA = 1 - upEdge * upEdge * 0.30; isUp = true; }
-        else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.22;
+        else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.10;
         lipA *= Math.min(1, lens * 2.4);
         if (lipA > 0) {
           const base = isUp ? LIP_UP : LIP_LO;
@@ -954,7 +998,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           }
           const seamD = Math.abs(y - (yMouth + (1 - lipU) * 0.8));
           if (seamD < 0.9) {
-            const k = (1 - seamD / 0.9) * 0.7;
+            const k = (1 - seamD / 0.9) * 0.45;
             lr += (LIP_SEAM[0] - lr) * k; lg += (LIP_SEAM[1] - lg) * k; lb += (LIP_SEAM[2] - lb) * k;
           }
           r += (lr - r) * lipA; gg += (lg - gg) * lipA; b += (lb - b) * lipA;

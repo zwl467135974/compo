@@ -47,7 +47,7 @@ const check = (name: string, ok: boolean, detail: string) => {
 const forehead = avg(cx, yH + 0.16 * fH);
 const cheekL = avg(cx - 0.30 * fH, yH + 0.52 * fH);
 const cheekR = avg(cx + 0.30 * fH, yH + 0.52 * fH);
-const jaw = avg(cx, yH + 0.70 * fH);
+const jaw = avg(cx - 0.18 * fH, yH + 0.70 * fH); // off the philtrum (a designed shading zone now)
 const spread = Math.max(...[forehead, cheekL, cheekR, jaw].map(c => Math.abs(luma(c) - luma(forehead))));
 check('G1 skin uniformity (luma spread < 19; photo ≈ 11 — the finish stack adds the tutorials’ deliberate variation)', spread < 19, `forehead=${forehead.map(v => v.toFixed(0))} cheekL=${cheekL.map(v => v.toFixed(0))} cheekR=${cheekR.map(v => v.toFixed(0))} jaw=${jaw.map(v => v.toFixed(0))} spread=${spread.toFixed(1)}`);
 
