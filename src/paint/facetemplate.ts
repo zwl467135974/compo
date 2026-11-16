@@ -224,7 +224,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // the chin). The old dome+curtain formula capped the crest at 0.47·faceH,
   // half the photo's hair mass — the helmet-head bug.
   const HAIRW: [number, number][] = [
-    [-0.30, 0.00], [-0.27, 0.10], [-0.23, 0.26], [-0.15, 0.34], [-0.07, 0.40],
+    [-0.30, 0.00], [-0.294, 0.02], [-0.285, 0.05], [-0.27, 0.10], [-0.23, 0.26], [-0.15, 0.34], [-0.07, 0.40],
     [0.00, 0.45], [0.09, 0.49], [0.25, 0.55], [0.40, 0.58], [0.88, 0.58],
     [1.00, 0.59],
   ];
@@ -644,7 +644,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       data[p + 3] = 255;
       const dx = x - fcx;
       const hw = dx < 0 ? hl : hr;
-      if (Math.abs(dx) > hw || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
+      if (Math.abs(dx) >= hw || hw <= 0 || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
 
       // ---- hair vs skin --------------------------------------------------
       const archY = g.hairlineYAt(x);
@@ -668,9 +668,30 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const rim = Math.max(0, 1 - Math.abs(Math.abs(dx) - faceEdge) / (0.06 * faceH));
           hc = mix(hc, HAIR_LIT, rim * 0.22);
         }
+        // CLUSTER BANDS (the hair tutorials: masses, not strands) — two
+        // low-frequency band fields pick per-cluster tone: shadow bands
+        // (dark) and one broad highlight ribbon across the crown/cheek line
+        {
+          const bandN = smoothstep(0.45, 0.78, Math.sin(x * 0.055 + y * 0.028 + 2.4));
+          hc = mix(hc, HAIR_DK, bandN * 0.35);
+          const ribbonY = yHairline + faceH * 0.16;
+          const ribbon = Math.max(0, 1 - Math.abs((y - ribbonY) - (x - fcx) * 0.22) / (0.10 * faceH))
+            * Math.max(0, 1 - Math.abs(Math.abs(dx) - 0.62 * hw) / (0.30 * hw));
+          hc = mix(hc, HAIR_SHEEN, ribbon * 0.45);
+        }
         const sheen = smoothstep(0.62, 1.0, Math.sin(x * 0.18 + y * 0.012 + 1.7))
           * (1 - smoothstep(0.45, 0.9, tFace));
-        hc = mix(hc, HAIR_SHEEN, sheen * 0.24);
+        hc = mix(hc, HAIR_SHEEN, sheen * 0.18);
+        // FLYAWAYS (save them for last, the tutorials say) — a few thin lit
+        // strands crossing the silhouette edge; deterministic per row
+        {
+          const row = Math.imul(y * 668265263, 1274126177);
+          const pick = ((row ^ (row >>> 13)) >>> 0) / 4294967295;
+          if (pick > 0.86 && Math.abs(dx) > hw * 0.90 && tFace > 0.1 && tFace < 0.9) {
+            const near = Math.max(0, 1 - Math.abs(Math.abs(dx) - hw) / (0.02 * faceH));
+            hc = mix(hc, HAIR_SHEEN, near * 0.85);
+          }
+        }
         data[p] = Math.round(PAPER[0] * (1 - hairA) + hc[0] * hairA);
         data[p + 1] = Math.round(PAPER[1] * (1 - hairA) + hc[1] * hairA);
         data[p + 2] = Math.round(PAPER[2] * (1 - hairA) + hc[2] * hairA);
@@ -707,6 +728,49 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const k = (1 - dArch / (0.012 * h)) * 0.10;
         r *= 1 - k; gg *= 1 - k; b *= 1 - k * 0.9;
       }
+      // ---- the realistic FINISH STACK (the portrait-tutorial craft) ----
+      // (1) the TERMINATOR SATURATION LINE — real skin jumps to vivid warm
+      // saturation at the light/shadow boundary (AriaVon's L7: vivid orange
+      // sprayed at the edge in overlay); the single most 'real' cue
+      {
+        const ts = Math.exp(-((I - 0.60) * (I - 0.60)) / (0.018));
+        const k = 0.22 * ts;
+        r += (255 - r) * k * 0.95;
+        gg += (150 - gg) * k * 0.75;
+        b += (70 - b) * k * 0.9;
+      }
+      // (2) SUBSURFACE MICRO-SPOTS — green/red blotches airbrushed and
+      // blurred under the skin (AriaVon's L2): two low-frequency value
+      // noises, green pulls g up, red pulls r up
+      {
+        const cell = (X: number, Y: number, salt: number): number => {
+          const x0 = Math.floor(X / 11), y0 = Math.floor(Y / 11);
+          const hsh = Math.imul(x0 * 374761393 + y0 * 668265263 + salt, 1274126177);
+          return ((hsh ^ (hsh >>> 13)) >>> 0) / 4294967295;
+        };
+        const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+        const noise = (X: number, Y: number, salt: number): number => {
+          const gx = X / 11, gy = Y / 11;
+          const x0 = Math.floor(gx), y0 = Math.floor(gy);
+          const fx = gx - x0, fy = gy - y0;
+          const tx = fx * fx * (3 - 2 * fx), ty = fy * fy * (3 - 2 * fy);
+          return lerp(
+            lerp(cell(x0, y0, salt), cell(x0 + 1, y0, salt), tx),
+            lerp(cell(x0, y0 + 1, salt), cell(x0 + 1, y0 + 1, salt), tx), ty);
+        };
+        const greenN = noise(x, y, 91), redN = noise(x, y, 417);
+        r += 7 * redN; gg += 4 * greenN; b -= 3 * redN + 2 * greenN;
+      }
+      // (3) SHADOW SATURATION — AriaVon's L3 paints shadows with the BASE
+      // colour in Multiply: darker AND richer (never toward gray). Push the
+      // channels away from their luminance as I falls.
+      {
+        const lum = 0.3 * r + 0.59 * gg + 0.11 * b;
+        const sat = 1 + 0.20 * Math.max(0, 0.85 - I);
+        r = lum + (r - lum) * sat;
+        gg = lum + (gg - lum) * sat;
+        b = lum + (b - lum) * sat;
+      }
       // subtle cheek warmth (probed: cheeks sit redder than the forehead)
       {
         let warm = 0;
@@ -718,6 +782,19 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         }
         warm = Math.min(1, warm);
         r += 7 * warm; gg += 1 * warm; b -= 2 * warm;
+      }
+
+      // (4) PORE TEXTURE — AriaVon's L6: a granular dark-brown pass over the
+      // whole form at low opacity, most visible in LIT areas (midtones) —
+      // 2px deterministic dots, features painted after will cover theirs
+      {
+        const hsh = Math.imul(x * 374761393 + y * 668265263, 1274126177);
+        const dot = ((hsh ^ (hsh >>> 13)) >>> 0) / 4294967295;
+        const litBand = Math.max(0, 1 - Math.abs(I - 0.72) / 0.20);
+        if (dot > 0.72 && litBand > 0.15) {
+          const k = (dot - 0.72) * 2.2 * litBand * 0.55;
+          r -= 16 * k; gg -= 20 * k; b -= 24 * k; // dark brown, not gray
+        }
       }
 
       // ---- brows: long soft arcs, thicker in the inner half --------------
@@ -766,8 +843,20 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             if (idr < rI) {
               const ring = smoothstep(0.68 * rI, rI, idr);
               const ic = mix(IRIS, IRIS_RIM, ring);
-              const fibre = 0.93 + 0.07 * Math.sin(Math.atan2(y - icy, dxp) * 7 + idr * 0.9);
+              // radial FIBRES from the pupil (Domestika: fine radial strokes
+              // radiating outward) + radial HIGHLIGHT streaks between them
+              const ang = Math.atan2(y - icy, dxp);
+              const spokes = 9;
+              const spoke = ((ang / (2 * Math.PI)) * spokes + 0.5) % 1;
+              const fibreDark = 0.80 + 0.22 * Math.abs(Math.sin(spoke * Math.PI));
+              const streak = Math.max(0, 1 - Math.abs(spoke - 0.62) / 0.10) * (idr > rI * 0.45 ? 1 : 0);
+              const fibre = fibreDark * (1 - 0.22 * streak);
               cr = ic[0] * fibre; cg = ic[1] * fibre; cb = ic[2] * fibre;
+              // the upper lid CASTS ITS SHADOW on the iris top third
+              if (y < icy - rI * 0.05) {
+                const k = smoothstep(icy + rI * 0.1, icy - rI * 0.28, y) * 0.45;
+                cr *= 1 - k; cg *= 1 - k; cb *= 1 - k;
+              }
               if (idr < rI * 0.36) { cr = 24; cg = 20; cb = 18; } // pupil
               // catchlight — the life cue, same side both eyes (one light)
               const ccd = Math.hypot(x - (ecx + lightS * rI * 0.16), y - (icy - rI * 0.40));
@@ -786,14 +875,36 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             const la = 0.95 * Math.max(0, 1 - Math.abs(dU - lashHW * 0.3) / (lashHW * 0.8));
             r += (LASH[0] - r) * la; gg += (LASH[1] - gg) * la; b += (LASH[2] - b) * la;
           }
-          // lower lash hint, then the under-eye light band
+          // lower lash hint, then the WATERLINE — the wet lower rim catches
+          // light: a bright line just inside the lower lid (Domestika step 7)
           const dL = y - yL;
           if (dL > 0 && dL < 0.9) {
             const la = 0.25 * (1 - dL / 0.9);
             r += (LASH[0] - r) * la; gg += (LASH[1] - gg) * la; b += (LASH[2] - b) * la;
-          } else if (dL >= 0.9 && dL < EH * 0.8) {
-            const k = (1 - (dL - 0.9) / (EH * 0.8)) * 0.25;
+          } else if (dL >= 0.9 && dL < 1.8) {
+            const k = (1 - (dL - 0.9) / 0.9) * 0.55;
+            r += (235 - r) * k; gg += (228 - gg) * k; b += (222 - b) * k;
+          } else if (dL >= 1.8 && dL < EH * 0.8) {
+            const k = (1 - (dL - 1.8) / (EH * 0.8 - 0.9)) * 0.25;
             r += 6 * k; gg += 5 * k; b += 3 * k;
+          }
+          // the TEAR DUCT — a warm pink highlight at the inner corner
+          if (Math.abs(u) > 0.78 && s * u < 0) {
+            const ductD = Math.hypot(dxp - s * eyeHW * 0.86, y - yEyes);
+            if (ductD < EH * 0.30) {
+              const k = (1 - ductD / (EH * 0.30)) * 0.5;
+              r += (236 - r) * k; gg += (150 - gg) * k; b += (150 - b) * k;
+            }
+          }
+          // LASH CLUSTERS (Domestika: 3-4 converging, fanning outward) — the
+          // outer third of the upper lid grows 2-3 dark tufts that extend
+          // the lash line upward
+          if (s * u > 0.15 && s * u < 0.95 && dU > -EH * 0.55 && dU <= lashHW) {
+            const tuftPhase = Math.abs(Math.sin((u * 11.0) + s));
+            if (tuftPhase > 0.62) {
+              const la = 0.85 * tuftPhase * Math.max(0, 1 - Math.abs(dU - 0.4) / (EH * 0.5));
+              r += (LASH[0] - r) * la; gg += (LASH[1] - gg) * la; b += (LASH[2] - b) * la;
+            }
           }
           // double-lid crease — a soft dark line above the lash
           if (Math.abs(u) < 0.9) {
