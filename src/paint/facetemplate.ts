@@ -638,7 +638,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // below it (hair tucked BEHIND the ears) — EXCEPT the ear patch
       const archY = g.hairlineYAt(x);
       let hairA = 0;
-      if (y < archY) hairA = Math.min(1, (archY - y) / (0.010 * h));
+      if (y < archY) hairA = Math.min(1, (archY - y) / (0.024 * h));
       else if (tFace < 0.99) {
         const out = Math.abs(dx) - g.faceHalfAt(y, dx < 0 ? -1 : 1);
         if (out > -0.004 * h) hairA = Math.min(1, (out + 0.004 * h) / (0.008 * h));
@@ -684,19 +684,32 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           if (du < 1) nasoA = Math.max(nasoA, (1 - du) * 0.35 * Math.min(1, (u - 0.15) * 3));
         }
       }
-      // lips: a soft-edged lens pair — upper thinner, lower fuller, corners
-      // taper to points; hard masks read as a decal
-      const lipU = Math.abs(x - fcx) / (mouthHW * 0.92);
+      // lips: a soft-edged pair with a CUPID'S BOW — the upper lip's top
+      // edge dips at the center (the philtrum meets the bow's two peaks)
+      // and rises to full by |u|≈0.45; the lower lip is fuller with a
+      // center highlight; the parting line dips gently at the center
+      const lipU = Math.abs(x - fcx) / (mouthHW * 0.95);
       const lipLens = lipU < 1 ? Math.sqrt(1 - lipU * lipU) : 0;
+      // the bow profile: 0 at the center (the dip), 1 at the two peaks |u|≈0.42
+      const bow = Math.min(1, lipU * 2.4);
+      const hUp = 0.026 * faceH * (0.45 + 0.55 * bow);
+      const hLo = 0.042 * faceH * (1 - 0.30 * lipU * lipU);
       let lipA = 0;
       if (lipLens > 0) {
-        const upEdge = (yMouth - y) / (0.030 * faceH * lipLens);
-        const loEdge = (y - yMouth) / (0.044 * faceH * lipLens);
+        const upEdge = (yMouth - y) / (hUp * lipLens);
+        const loEdge = (y - yMouth) / (hLo * lipLens);
         if (y <= yMouth && upEdge >= 0 && upEdge < 1) lipA = 1 - upEdge * upEdge * 0.35;
         else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.25;
         lipA *= Math.min(1, lipLens * 2.2);
       }
-      const isMouthLine = lipU < 0.95 && Math.abs(y - yMouth) < 0.003 * faceH;
+      const partDip = Math.round(1.2 * (1 - Math.abs(x - fcx) / (mouthHW * 0.5))); // the parting dips at the center
+      const isMouthLine = lipU < 0.95 && Math.abs(y - yMouth - partDip) < 0.003 * faceH;
+      // the lower-lip highlight: a soft bright band on the lower lip's center
+      let lipHi = 0;
+      if (lipA > 0 && y > yMouth) {
+        const hy = (y - yMouth) / (hLo * lipLens);
+        if (hy > 0.35 && hy < 0.75) lipHi = (1 - Math.abs(hy - 0.55) / 0.2) * lipLens;
+      }
 
       // skin tone: PROBED from the model photo (pixel patches) — porcelain
       // with near-CONSTANT chroma gaps: highlight (242,204,187), mid
@@ -741,6 +754,12 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           }
         }
       }
+      // the bridge highlight band + the tip ball: the nose reads sculpted
+      // once it carries its own specular
+      const nBridge = Math.max(0, 1 - Math.abs(x - fcx) / (0.016 * w)) * Math.max(0, 1 - Math.abs(y - (yEyes + 0.30 * faceH)) / (0.22 * faceH));
+      const nTip = Math.max(0, 1 - Math.hypot((x - fcx) / (0.020 * w), (y - (yNose - 0.02 * faceH)) / (0.020 * faceH)));
+      const noseHi = Math.max(nBridge, nTip * 0.9);
+      if (noseHi > 0) { r += 10 * noseHi; gg += 8 * noseHi; b += 6 * noseHi; }
       // nasolabial creases: the real alar shadow runs (165,128,110) —
       // much deeper than the surrounding skin
       if (nasoA > 0) {
@@ -749,16 +768,19 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         b -= 30 * nasoA;
       }
       if (lipA > 0) {
-        // bright coral — the lips read lighter and more saturated than the
-        // skin value suggests (they catch the light)
-        // probed: the lower lip center runs (187, 82, 81) — high-saturation
-        // coral, r−g ≈ 105
-        const lr = Math.min(230, g2 * 0.45 + 115);
-        const lg = Math.min(120, g2 * 0.20 + 35);
-        const lb = Math.min(120, g2 * 0.18 + 38);
+        // bright coral — probed: the lower lip center runs (187, 82, 81).
+        // The UPPER lip is a step darker (it faces down); the lower catches
+        // light and gets the center highlight band
+        const upper = y <= yMouth - partDip * 0.5;
+        const lr = Math.min(230, g2 * (upper ? 0.34 : 0.45) + (upper ? 98 : 115));
+        const lg = Math.min(120, g2 * (upper ? 0.16 : 0.20) + (upper ? 30 : 35));
+        const lb = Math.min(120, g2 * (upper ? 0.15 : 0.18) + (upper ? 33 : 38));
         r += (lr - r) * lipA;
         gg += (lg - gg) * lipA;
         b += (lb - b) * lipA;
+        if (lipHi > 0) {
+          r += 26 * lipHi; gg += 16 * lipHi; b += 14 * lipHi;
+        }
       }
       // ---- the eyes: a LAYERED mini-render per eye (the C5 fix list #1):
       // opening → sclera (corner-shaded) → iris (its top clipped by the lid) →
@@ -840,7 +862,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // hair alpha-composites over the skin — probed chestnut: lit crown
       // (85,62,51), mid (49,36,31), dark (40,27,27)
       if (hairA > 0) {
-        const hr = Math.min(95, g2 * 0.32 + 6), hgn = Math.min(70, g2 * 0.24 + 3), hb = Math.min(58, g2 * 0.19 + 2);
+        // hair LAYERS (no more flat helmet): the strand wave runs down the
+        // hair (a deterministic sine — ports to Rust f32::sin), the crown
+        // catches the overhead light, the depths stay dark
+        const strand = Math.sin(x * 0.11 + y * 0.05) * 0.5 + 0.5; // 0..1
+        const crownLight = 1 + 0.22 * Math.max(0, 1 - (y - yHairline + faceH * 0.18) / (faceH * 0.18));
+        const depth = 0.82 - 0.10 * Math.min(1, Math.max(0, (tFace - 0.35) / 0.65)); // deeper past the cheeks
+        const hl = 0.36 + 0.30 * strand;
+        const hr = Math.min(120, (g2 * 0.30 + 10) * hl * crownLight * depth);
+        const hgn = Math.min(88, (g2 * 0.225 + 6) * hl * crownLight * depth);
+        const hb = Math.min(70, (g2 * 0.185 + 4) * hl * crownLight * depth);
         r = r * (1 - hairA) + hr * hairA;
         gg = gg * (1 - hairA) + hgn * hairA;
         b = b * (1 - hairA) + hb * hairA;
