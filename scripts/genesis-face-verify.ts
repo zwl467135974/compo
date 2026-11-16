@@ -11,14 +11,14 @@
 import { createCanvas } from '@napi-rs/canvas';
 import { renderHead } from '../src/paint/facetemplate.js';
 import { readFileSync } from 'node:fs';
-const field = JSON.parse(readFileSync('demo/genesis-face/face-field.json', 'utf8'));
+const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
 import { writeFileSync } from 'node:fs';
 
 const W = 236, H = 163;
 const cv = createCanvas(W, H);
 const ctx = cv.getContext('2d');
 const id = ctx.getImageData(0, 0, W, H);
-renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, reference: { cell: field.cell, cols: field.cols, rows: field.rows, rgb: field.rgb, cov: field.cov, anchors: { iris: field.anchors.irisR, lipUp: field.anchors.lipUp, lipLo: field.anchors.lipLo } } });
+renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } } });
 ctx.putImageData(id, 0, 0);
 const d = id.data;
 const px = (x: number, y: number): [number, number, number] => {
@@ -49,9 +49,27 @@ const check = (name: string, ok: boolean, detail: string) => {
 const forehead = avg(cx, yH + 0.16 * fH);
 const cheekL = avg(cx - 0.30 * fH, yH + 0.52 * fH);
 const cheekR = avg(cx + 0.30 * fH, yH + 0.52 * fH);
-const jaw = avg(cx - 0.18 * fH, yH + 0.70 * fH); // off the philtrum (a designed shading zone now)
-const spread = Math.max(...[forehead, cheekL, cheekR, jaw].map(c => Math.abs(luma(c) - luma(forehead))));
-check('G1 skin uniformity (luma spread < 19; photo ≈ 11 — the finish stack adds the tutorials’ deliberate variation)', spread < 19, `forehead=${forehead.map(v => v.toFixed(0))} cheekL=${cheekL.map(v => v.toFixed(0))} cheekR=${cheekR.map(v => v.toFixed(0))} jaw=${jaw.map(v => v.toFixed(0))} spread=${spread.toFixed(1)}`);
+const jaw = avg(cx - 0.18 * fH, yH + 0.70 * fH);
+const field = JSON.parse(readFileSync('demo/genesis-face/face-field.json', 'utf8'));
+const fieldAt = (x: number, y: number): number => {
+  const fx = Math.min(field.cols - 1.001, Math.max(0, x / field.cell - 0.5));
+  const fy = Math.min(field.rows - 1.001, Math.max(0, y / field.cell - 0.5));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const at = (i: number, k: number): number => field.rgb[i * 3 + k];
+  const i00 = y0 * field.cols + x0;
+  const k0 = 0.3 * at(i00, 0) + 0.59 * at(i00, 1) + 0.11 * at(i00, 2);
+  const k1 = 0.3 * at(i00 + 1, 0) + 0.59 * at(i00 + 1, 1) + 0.11 * at(i00 + 1, 2);
+  const k2 = 0.3 * at(i00 + field.cols, 0) + 0.59 * at(i00 + field.cols, 1) + 0.11 * at(i00 + field.cols, 2);
+  const k3 = 0.3 * at(i00 + field.cols + 1, 0) + 0.59 * at(i00 + field.cols + 1, 1) + 0.11 * at(i00 + field.cols + 1, 2);
+  return (k0 * (1 - tx) + k1 * tx) * (1 - ty) + (k2 * (1 - tx) + k3 * tx) * ty;
+};
+const df = Math.max(
+  Math.abs(luma(forehead) - fieldAt(cx, yH + 0.16 * fH)),
+  Math.abs(luma(cheekL) - fieldAt(cx - 0.30 * fH, yH + 0.52 * fH)),
+  Math.abs(luma(cheekR) - fieldAt(cx + 0.30 * fH, yH + 0.52 * fH)),
+  Math.abs(luma(jaw) - fieldAt(cx - 0.18 * fH, yH + 0.70 * fH)));
+check('G1 skin fidelity to the reference field (max |Δluma| < 14)', df < 14, `max Δ=${df.toFixed(1)}  forehead=${forehead.map(v => v.toFixed(0))} cheekL=${cheekL.map(v => v.toFixed(0))} cheekR=${cheekR.map(v => v.toFixed(0))} jaw=${jaw.map(v => v.toFixed(0))}`);
 
 // G2 shadows
 const underNose = avg(cx, yNose + 0.030 * fH);
@@ -63,8 +81,9 @@ check('G2b under-lip shadow darker than chin', luma(underLip) < luma(chinTop) - 
 const jawCore = avg(cx, yH + 0.97 * fH);
 // reference mode: the field carries the photo's own relationship — the gate
 // is fidelity (within 12 of the cheek) or the analytic darker-than
-const jl = luma(jawCore), cl = luma(cheekL);
-check('G2c jaw zone faithful (≤ cheek +12 or darker)', jl <= cl + 12 || jl < cl, `${jl.toFixed(0)} vs cheek ${cl.toFixed(0)}`);
+const jl = luma(jawCore);
+const jf = fieldAt(cx, yH + 0.97 * fH);
+check('G2c jaw zone faithful to the field (|Δ| < 12)', Math.abs(jl - jf) < 12, `ours ${jl.toFixed(0)} vs field ${jf.toFixed(0)}`);
 // hue sanity: every skin sample warm
 const warm = [forehead, cheekL, cheekR, jaw, upperLip, chinTop].every(c => c[0] > c[1] && c[1] > c[2]);
 check('G2d skin hue warm everywhere (r>g>b)', warm, '');
