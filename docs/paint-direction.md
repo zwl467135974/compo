@@ -429,7 +429,12 @@ device matrix.
    report's F8.
 3. **Genesis stage ③–④**: the face line's skin-texture semantics as
    brush presets + the parametric-pipeline end state — THE remaining
-   work, and the next session's face verification consumes it.
+   work. First blood drawn this round: `scripts/genesis-face-paint-v2.ts`
+   paints the measured construction as 17 pressure-tapered v2 strokes
+   through the forwarder (442 ms; strokes-as-data records in the
+   manifest), the overlay over the real photo verifies alignment — the
+   per-photo geometry deltas it surfaces (the arch, eye size, jaw width)
+   are the next measured-correction list.
 
 **Explicitly deferred (owner-visible, not forgotten):** in-app 3D
 underlay (30) — image import + external Blender renders cover the route,

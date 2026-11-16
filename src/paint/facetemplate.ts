@@ -90,8 +90,10 @@ function smoothstep(a: number, b: number, x: number): number {
 
 /** cubic bezier through anchor points — the PEN TOOL's smooth curve
  *  (点线面: the anchors are the 点, the evaluated curve is the 线; handles
- *  = 1/6 of the neighbor spacing, C1 — no polygonal faceting) */
-function bezThrough(pts: Pt[]): Array<[Pt, Pt, Pt, Pt]> {
+ *  = 1/6 of the neighbor spacing, C1 — no polygonal faceting). Exported
+ *  for the paint sessions (genesis-face-paint-v2): the same C5 curves
+ *  drive the v2 brush strokes. */
+export function bezThrough(pts: Pt[]): Array<[Pt, Pt, Pt, Pt]> {
   const segs: Array<[Pt, Pt, Pt, Pt]> = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
@@ -105,7 +107,7 @@ function bezThrough(pts: Pt[]): Array<[Pt, Pt, Pt, Pt]> {
   return segs;
 }
 /** evaluate bezier segments into a dense polyline for stroking */
-function bezEval(segs: Array<[Pt, Pt, Pt, Pt]>, steps = 20): Pt[] {
+export function bezEval(segs: Array<[Pt, Pt, Pt, Pt]>, steps = 20): Pt[] {
   const out: Pt[] = [];
   for (const [p0, c0, c1, p1] of segs) {
     for (let i = 0; i < steps; i++) {
