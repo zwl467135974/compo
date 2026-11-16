@@ -1,0 +1,70 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 460,
+    "height": 620
+  },
+  "layers": [
+    {
+      "id": "aov-base",
+      "kind": "image",
+      "name": "1-Base Skin",
+      "imageFile": "images/aov-base.png"
+    },
+    {
+      "id": "aov-warm-shadow",
+      "kind": "image",
+      "name": "2-Warm Shadow",
+      "imageFile": "images/aov-warm-shadow.png"
+    },
+    {
+      "id": "aov-redness",
+      "kind": "image",
+      "name": "3-Skin Redness",
+      "imageFile": "images/aov-redness.png"
+    },
+    {
+      "id": "aov-yellow",
+      "kind": "image",
+      "name": "4-Yellow Variation",
+      "imageFile": "images/aov-yellow.png"
+    },
+    {
+      "id": "aov-micro-colour",
+      "kind": "image",
+      "name": "5-Micro Colour",
+      "imageFile": "images/aov-micro-colour.png"
+    },
+    {
+      "id": "aov-pore",
+      "kind": "image",
+      "name": "6-Pore Texture",
+      "imageFile": "images/aov-pore.png"
+    },
+    {
+      "id": "aov-bump",
+      "kind": "image",
+      "name": "7-Micro Bump",
+      "imageFile": "images/aov-bump.png"
+    },
+    {
+      "id": "aov-spec-large",
+      "kind": "image",
+      "name": "8-Specular Large",
+      "imageFile": "images/aov-spec-large.png"
+    },
+    {
+      "id": "aov-spec-micro",
+      "kind": "image",
+      "name": "9-Specular Micro",
+      "imageFile": "images/aov-spec-micro.png"
+    },
+    {
+      "id": "aov-grain",
+      "kind": "image",
+      "name": "10-Fine Grain",
+      "imageFile": "images/aov-grain.png"
+    }
+  ]
+}

@@ -739,6 +739,45 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       let r = Math.min(255, g2);
       let gg = Math.max(100, r - (38 - 10 * wS));
       let b = Math.max(90, gg - (17 + 5 * wS));
+
+      // ---- AOV chain (each pass builds on the previous) ----------------
+      // AOV: the FORM TURN — the face planes darken toward the silhouette
+      // (the large-scale roundness a flat Lambert field can't express)
+      {
+        const edgeK = Math.pow(Math.min(1, Math.abs(dx) / Math.max(1e-6, hw)), 1.7);
+        const ed = 15 * edgeK;
+        r -= ed; gg -= ed * 0.95; b -= ed * 0.9;
+      }
+      // AOV: warm shadow — the shadow zones shift warm (not Lambert black)
+      if (g2 < 140) {
+        const sw = (140 - g2) / 140;
+        r += 8 * sw; b -= 4 * sw;
+      }
+      // AOV: SUBSURFACE — thin skin (nose tip, under-eye, ears) picks up
+      // red from transmitted light
+      {
+        const sss = Math.max(0, 1 - Math.hypot((x - fcx) / (0.06 * faceH), (y - (yNose - 0.04 * faceH)) / (0.05 * faceH)));
+        if (sss > 0) { r += 8 * sss; gg += 1 * sss; b -= 2 * sss; }
+      }
+      // AOV: skin redness — the blood zones (cheeks, nose tip, chin)
+      {
+        let redness = 0;
+        const ckL = Math.max(0, 1 - Math.hypot((x - (fcx - 0.16 * faceH)) / (0.07 * faceH), (y - (yHairline + 0.50 * faceH)) / (0.06 * faceH)));
+        const ckR = Math.max(0, 1 - Math.hypot((x - (fcx + 0.16 * faceH)) / (0.07 * faceH), (y - (yHairline + 0.50 * faceH)) / (0.06 * faceH)));
+        const chinZ = Math.max(0, 1 - Math.hypot((x - fcx) / (0.05 * faceH), (y - (yChin - 0.08 * faceH)) / (0.05 * faceH)));
+        redness = Math.min(1, (ckL + ckR) * 0.3 + chinZ * 0.25);
+        if (redness > 0) { r += 18 * redness; gg += 2 * redness; b -= 4 * redness; }
+      }
+      // AOV: yellow variation — the forehead/temples/jaw cast
+      {
+        const fy = Math.max(0, 1 - Math.hypot((x - fcx) / (0.14 * faceH), (y - (yHairline + 0.22 * faceH)) / (0.10 * faceH)));
+        const jt = Math.max(0, 1 - Math.hypot((x - (fcx - 0.35 * faceH)) / (0.06 * faceH), (y - (yHairline + 0.45 * faceH)) / (0.08 * faceH)));
+        const jt2 = Math.max(0, 1 - Math.hypot((x - (fcx + 0.35 * faceH)) / (0.06 * faceH), (y - (yHairline + 0.45 * faceH)) / (0.08 * faceH)));
+        const yv = Math.min(1, fy * 0.4 + jt * 0.3 + jt2 * 0.3);
+        if (yv > 0) { r += 5 * yv; gg += 3 * yv; }
+      }
+      // ---- end AOV chain ------------------------------------------------
+
       // blush: soft pink on the cheek mounds + around the mouth — the
       // photo's cheeks run (242,204,187) vs forehead (233,205,190): the
       // blush widens the r−g gap and leaves g,b alone
