@@ -345,9 +345,16 @@ blocked by the same F2.
    already native (engine-rs/src/paint/brush.rs — the T-series port);
    the TS forwarder exercises them via the one shared core.
 
-### P2 — line feel & coloring (the SAI/CSP block)
+### P2 — line feel & coloring (the SAI/CSP block) — LANDED (the T-series port)
 
-Items 13–21, 23, 25.
+Items 13–21, 23, 25 shipped 2026-11-14..16: pulled-string + One-Euro
+smoothing (the v2 engine smooths inside its walk — `BrushStroke`'s
+provisional-straight-tail UX), symmetry (mirror/multi-axis/radial + the
+editor overlay), PowerStroke-style vector width (`paintPowerStroke`),
+perspective assistants with vanishing-point snap, bucket fill v2
+(tolerance + gap closing + expand), lock-transparent, HSV wheel picker,
+view horizontal flip (document untouched), the floating reference window
+(T15). The editor's stroke input consumes coalesced events (P1.1).
 
 1. Stabilizer upgrade: three modes (raw / exponential / pulled-string
    with length) + One-Euro adaptive option; 拉线 mode.
@@ -372,9 +379,18 @@ Items 13–21, 23, 25.
    input; symmetry probe (radial N=6 stamp lands 6 rotated dabs); fill
    gap-closing probe on a gapped outline fixture.
 
-### P3 — texture & finish (the Painter/厚涂 block)
+### P3 — texture & finish (the Painter/厚涂 block) — LANDED except the perf program
 
-Items 8, 9, 11, 24 (deep), 31, 33, 34.
+Items 8, 9, 11, 31, 33, 34 shipped in the T-series: mixer brush
+parameterization on the smudge tip-buffer (T17), wet edges, canvas-grain
+stroke texture, the preset system + `.abr` import (`src/abr.ts`), PSD
+write round 2 (real mask channels, T20), the crash journal (T21), and —
+this round — **timelapse** (`render --timelapse <layerId>`: the composite
+after each stroke record, GIF/APNG; `src/timelapse.ts`). The perf program
+is measured, not guessed: 8K canvas + 300px brush = 0.8 s headless
+(`scripts/perf-budget.mts`; the cost is the 8K PNG encode, not the
+engine); the interactive first-stamp budget rides the GPU twin and the
+device matrix.
 
 1. Mixer brush parameterization (load/flow/wetness/clean) on the smudge
    tip-buffer base (photocraft `mixer.rs` + libmypaint smudge as specs);
@@ -400,18 +416,20 @@ Items 8, 9, 11, 24 (deep), 31, 33, 34.
    texture-brush semantics — the two programs share this gate); PSD
    re-save verdict ≥ current floor.
 
-### P4 — the agent deepening
+### P4 — the agent deepening — P4.1 LANDED; P4.2 deferred by design; P4.3 is the face work
 
-The compo-only surface, after P1's channels exist.
-
-1. MCP: pen-driving tool (photocraft `ui.pointer` semantics on compo's
-   opId model) so an agent can sketch stroke-by-stroke with pressure;
-   stroke-library ops (`addStrokes`/`exportStrokes`) treating stroke
-   records as composable assets.
-2. Part-local stroke coordinates riding layer transforms (item 38; the
-   battle-frame part-library direction consumes this directly).
-3. Genesis stage ③–④: skin ramps and texture-brush semantics as brush
-   presets; the parametric-pipeline end state shares the same engine.
+1. **MCP pen-driving LANDED** (T22): `compo_stroke` — points carry the
+   stylus channels through the op pipeline with opId replay semantics;
+   the stroke-library ops (`addStrokes`/`setStrokes`/`exportStrokes`)
+   are live, and since P1.4 the records re-materialize headless.
+2. **Part-local stroke coordinates riding layer transforms** — largely
+   free in the v13 design (records are layer-local; the PNG rasterizes
+   under the layer transform), the cross-part replay normalization is a
+   roguelike-integration-layer increment, deferred there with the field
+   report's F8.
+3. **Genesis stage ③–④**: the face line's skin-texture semantics as
+   brush presets + the parametric-pipeline end state — THE remaining
+   work, and the next session's face verification consumes it.
 
 **Explicitly deferred (owner-visible, not forgotten):** in-app 3D
 underlay (30) — image import + external Blender renders cover the route,

@@ -270,6 +270,28 @@ try {
         console.log(`${out} (${bytes.byteLength} bytes, profile: ${profile}${asCmyk ? '' : `, quality ${quality}`})`);
         break;
       }
+      // P3.5: --timelapse <layerId> walks the paint layer's stroke records —
+      // the composite after each stroke, encoded GIF/APNG (the document is
+      // the timeline; no screen recording)
+      const tlIdx = rest.indexOf('--timelapse');
+      if (tlIdx >= 0) {
+        const layerId = rest[tlIdx + 1];
+        if (!layerId || layerId.startsWith('--')) throw new Error('render --timelapse: a layer id is required');
+        if (!out.toLowerCase().endsWith('.gif') && !out.toLowerCase().endsWith('.apng')) {
+          throw new Error('render --timelapse: the output must be .gif or .apng');
+        }
+        const fpsIdx = rest.indexOf('--fps');
+        const strideIdx = rest.indexOf('--stride');
+        const { renderTimelapse } = await import('./timelapse.js');
+        const { bytes, frames } = await renderTimelapse(p.root, layerId, {
+          fps: fpsIdx >= 0 ? Number(rest[fpsIdx + 1]) || 8 : 8,
+          stride: strideIdx >= 0 ? Number(rest[strideIdx + 1]) || 1 : 1,
+          apng: out.toLowerCase().endsWith('.apng'),
+        });
+        writeFileSync(out, bytes);
+        console.log(`${out} (${bytes.byteLength} bytes, ${frames} frames @ ${rest[fpsIdx + 1] ?? 8} fps)`);
+        break;
+      }
       // v12: --frame <k> poses the document timeline at frame k for still
       // exports (GIF/APNG ignore it — they render all frames)
       const frameIdx = rest.indexOf('--frame');
