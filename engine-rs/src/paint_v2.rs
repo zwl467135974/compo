@@ -545,3 +545,50 @@ mod perf_tests {
         assert_eq!(px.len(), 200 * 100 * 4, "the buffer identity returned intact");
     }
 }
+
+/// Shared v2 stroke execution — the `apply` op path (apply.rs) and the
+/// `paint-stroke` rasterizer subcommand (main.rs, the TS headless
+/// forwarder) both run THIS function so the two entry points cannot drift
+/// (P0.2, field-knight F2). `to_local` maps doc points into layer-local px
+/// (the layer transform); `sel` is the layer-local selection coverage;
+/// returns the stroke record (format v13) for the caller to store on the
+/// layer when the op carries `record: true`.
+pub fn stroke_v2_execute(
+    px: &mut Vec<u8>,
+    w: i32,
+    h: i32,
+    op: &serde_json::Value,
+    to_local: &dyn Fn((f64, f64)) -> (f64, f64),
+    sx: f64,
+    sel: Option<GraySelection>,
+    lock_alpha: bool,
+) -> Result<serde_json::Value, String> {
+    let brush: BrushSettings = serde_json::from_value(
+        op.get("brush").cloned().ok_or_else(|| "strokePath brush: missing".to_string())?,
+    )
+    .map_err(|e| format!("strokePath brush: {e}"))?;
+    let pts = parse_points(op.get("points").unwrap_or(&serde_json::Value::Null))?;
+    // doc → layer-local (same mapping rules as the legacy tools)
+    let local_pts: Vec<StrokePoint> = pts
+        .iter()
+        .map(|p| {
+            let (lx, ly) = to_local((p.x, p.y));
+            StrokePoint { x: lx, y: ly, ..*p }
+        })
+        .collect();
+    let mut brush = brush;
+    brush.size = ((brush.size as f64 / sx) as f32).clamp(0.5, crate::paint::MAX_BRUSH_SIZE);
+    brush.seed = resolve_seed(op, &local_pts);
+    // paint symmetry (T13): parsed here, center mapped into the same
+    // layer-local frame the points live in
+    let symmetry = crate::paint::op_core::parse_symmetry(op.get("symmetry")).map_err(|e| e)?;
+    let symmetry = symmetry.map(|mut s| {
+        let (lx, ly) = to_local((s.center[0], s.center[1]));
+        s.center = [lx, ly];
+        s
+    });
+    let grain = crate::paint::op_core::parse_grain(op.get("grain")).map_err(|e| e)?;
+    let dmg = stroke_v2_core_sym(px, w, h, &brush, &local_pts, sel.as_ref(), symmetry.as_ref(), lock_alpha, grain.as_ref());
+    let _ = dmg;
+    Ok(crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref()))
+}

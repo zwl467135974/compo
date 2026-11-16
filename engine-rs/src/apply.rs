@@ -439,32 +439,6 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             if op.get("brush").is_some() {
                 if target != "pixels" { fail("strokePath v2: target pixels only (mask lands with the mask-v2 increment)"); }
                 if op.get("discrete").is_some() { fail("strokePath v2: discrete is legacy-tool semantics"); }
-                let brush: crate::paint::BrushSettings = match op.get("brush").cloned() {
-                    Some(v) => serde_json::from_value(v).unwrap_or_else(|e| fail(&format!("strokePath brush: {e}"))),
-                    None => unreachable!(),
-                };
-                let pts = crate::paint_v2::parse_points(op.get("points").unwrap_or(&serde_json::Value::Null))
-                    .unwrap_or_else(|e| fail(&e));
-                // doc → layer-local (same mapping rules as the legacy tools).
-                let local_pts: Vec<crate::paint::StrokePoint> = if mask_doc_space { pts.clone() } else {
-                    pts.iter().map(|p| {
-                        let (lx, ly) = to_local((p.x, p.y));
-                        crate::paint::StrokePoint { x: lx, y: ly, ..*p }
-                    }).collect()
-                };
-                let mut brush = brush;
-                brush.size = ((brush.size as f64 / sx) as f32).clamp(0.5, crate::paint::MAX_BRUSH_SIZE);
-                brush.seed = crate::paint_v2::resolve_seed(op, &local_pts);
-                // paint symmetry (T13): parsed here, center mapped into the
-                // same layer-local frame the points live in
-                let symmetry = crate::paint::op_core::parse_symmetry(op.get("symmetry")).unwrap_or_else(|e| fail(&e));
-                let symmetry = symmetry.map(|mut s| {
-                    if !mask_doc_space {
-                        let (lx, ly) = to_local((s.center[0], s.center[1]));
-                        s.center = [lx, ly];
-                    }
-                    s
-                });
                 let sel: Option<crate::paint::surface::GraySelection> = sel_local.map(|sl| crate::paint::surface::GraySelection {
                     w: nw as i32,
                     h: nh as i32,
@@ -474,11 +448,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // atop composite — ink lands only on already-opaque pixels
                 let li0 = find_idx(layers_mut(m), &id);
                 let lock_alpha = layers_mut(m)[li0].get("lockAlpha").and_then(|v| v.as_bool()).unwrap_or(false);
-                let grain = crate::paint::op_core::parse_grain(op.get("grain")).unwrap_or_else(|e| fail(&e));
-                let mut px = img.px.clone();
-                let dmg = crate::paint_v2::stroke_v2_core_sym(&mut px, nw as i32, nh as i32, &brush, &local_pts, sel.as_ref(), symmetry.as_ref(), lock_alpha, grain.as_ref());
-                let _ = dmg;
-                img.px = px;
+                // the execution core is SHARED with the paint-stroke
+                // rasterizer subcommand (paint_v2::stroke_v2_execute) — one
+                // implementation, the two entry points cannot drift (P0.2)
+                let record = crate::paint_v2::stroke_v2_execute(
+                    &mut img.px, nw as i32, nh as i32, op, &to_local, sx, sel, lock_alpha,
+                ).unwrap_or_else(|e| fail(&e));
                 // Recording: append the executed stroke to the layer's `strokes`
                 // (format v13 — the layer PNG is the rasterization of its strokes).
                 if op.get("record").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -486,7 +461,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
                     let strokes = lobj.entry("strokes".to_string()).or_insert_with(|| serde_json::Value::Array(vec![]));
                     if let Some(arr) = strokes.as_array_mut() {
-                        arr.push(crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref()));
+                        arr.push(record);
                     }
                     let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
                     if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }

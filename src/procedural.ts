@@ -36,6 +36,10 @@ export interface ProceduralSpec {
   /** 'paint' (default) composites the ramp OVER the existing pixels
    *  (straight-space source-over — a subtle grain keeps the paper opaque);
    *  'replace' overwrites, the gradient-tool's semantics. */
+  /** P0.3 (field-knight F3): 'preserve' (default) masks the pass by the
+   *  destination layer's existing alpha — procedural pixels land only
+   *  inside the subject; 'overwrite' is the pre-P0 whole-rect behavior. */
+  alpha?: 'preserve' | 'overwrite';
   blend?: 'paint' | 'replace';
 }
 
@@ -183,12 +187,28 @@ export function compositeInto(d: Uint8ClampedArray, dstW: number, dstH: number, 
   const a = parseColor(spec.colorA, [0, 0, 0]);
   const b = parseColor(spec.colorB, [255, 255, 255]);
   const f = field(spec.kind, spec, dstW, dstH);
+  // P0.3: 'preserve' keeps the destination's silhouette — the pass paints
+  // INSIDE the existing alpha (a live mask sampling dst alpha), so
+  // transparent background never picks up procedural pixels.
+  const preserve = (spec.alpha ?? 'preserve') === 'preserve';
   for (let y = 0; y < rh; y++) {
     for (let x = 0; x < rw; x++) {
       const di = ((y + ry) * dstW + (x + rx)) * 4;
       const v = f(x, y);
       const pa = (a[3] + (b[3] - a[3]) * v);
       const da = d[di + 3] / 255;
+      if (preserve) {
+        // inside-silhouette paint: alpha stays da; color lerps to the proc
+        // colour by pa within that coverage; fully transparent stays put
+        if (da <= 0) continue;
+        for (let c = 0; c < 3; c++) {
+          const pc = (a[c] + (b[c] - a[c]) * v) / 255;
+          const dc = d[di + c] / 255;
+          const oc = pa * pc + (1 - pa) * dc;
+          d[di + c] = Math.min(255, Math.max(0, Math.round(oc * 255)));
+        }
+        continue;
+      }
       const oa = pa + (1 - pa) * da;
       if (oa <= 0) {
         d[di] = 0;
@@ -212,7 +232,7 @@ export function compositeInto(d: Uint8ClampedArray, dstW: number, dstH: number, 
 export function validateSpec(raw: {
   kind?: unknown; seed?: unknown; scale?: unknown; octaves?: unknown;
   colorA?: unknown; colorB?: unknown; direction?: unknown; cx?: unknown; cy?: unknown;
-  blend?: unknown;
+  blend?: unknown; alpha?: unknown;
 }): ProceduralSpec {
   const kinds: ProceduralKind[] = ['grain', 'clouds', 'checker', 'stripes', 'dots', 'glow'];
   if (!kinds.includes(raw.kind as ProceduralKind)) {
@@ -234,6 +254,8 @@ export function validateSpec(raw: {
   if (dir !== 'x' && dir !== 'y') throw new Error('paintProcedural: direction must be "x" or "y"');
   const blend = raw.blend ?? 'paint';
   if (blend !== 'paint' && blend !== 'replace') throw new Error('paintProcedural: blend must be "paint" or "replace"');
+  const alphaMode = raw.alpha ?? 'preserve';
+  if (alphaMode !== 'preserve' && alphaMode !== 'overwrite') throw new Error('paintProcedural: alpha must be "preserve" or "overwrite"');
   const color = (v: unknown, name: string): ProceduralColor | undefined => {
     if (v === undefined) return undefined;
     if (!Array.isArray(v) || (v.length !== 3 && v.length !== 4)) {
@@ -257,6 +279,7 @@ export function validateSpec(raw: {
     colorB: color(raw.colorB, 'colorB'),
     direction: dir,
     blend: blend as 'paint' | 'replace',
+    alpha: alphaMode as 'preserve' | 'overwrite',
   };
   if (spec.kind === 'clouds') spec.octaves = octaves;
   if (raw.cx !== undefined) {

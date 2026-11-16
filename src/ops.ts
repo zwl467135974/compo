@@ -4,7 +4,9 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
@@ -201,16 +203,30 @@ export type Op =
       /** deterministic seed for the fill search */
       seed?: number }
   | { op: 'strokePath'; id: string;
+      /** P0.2 (field-knight F2): the paint engine v2 spec — stylus channels,
+       *  flow, scattering, airbrush, texture/dual tips, symmetry … the FULL
+       *  BrushSettings vocabulary (docs/format.md §brush). Present means the
+       *  op forwards to the native paint engine (`compo-rs paint-stroke` —
+       *  the one shared v2 core); without the engine the error carries the
+       *  build one-liner. Points carry pressure/tiltX/tiltY/rotation. */
+      brush?: Record<string, unknown>;
+      /** v13 strokes-as-data: store the executed stroke on the layer's
+       *  `strokes` (the layer PNG is its rasterization) */
+      record?: boolean;
+      /** v2 seed protocol: explicit seed, or hash of the points */
+      seed?: number;
       /** the editor's stamp family, headless: brush/eraser run the shared
        *  density Stroke engine, the convolution tools run the same kernels
        *  the interactive brush uses (src/paint/conv.ts) — parity by
        *  construction. clone stamps source pixels along the path (needs
        *  `source`) */
-      tool: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp' | 'background-eraser';
+      tool?: 'brush' | 'eraser' | 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge' | 'clone' | 'color-replace' | 'stamp' | 'background-eraser';
       /** document-space polyline the stroke follows — required unless
        *  `pathId` sources a stored document path (描边路径: its subpaths
-       *  each stroke separately, holes never connect) */
-      points?: Array<{ x: number; y: number }>;
+       *  each stroke separately, holes never connect). v13 (P0.2): points
+       *  carry the stylus channels — bare {x,y} = pressure 1 (backward
+       *  compatible; the v2 core reads pressure/tiltX/tiltY/rotation/dt) */
+      points?: Array<{ x: number; y: number; pressure?: number; tiltX?: number; tiltY?: number; rotation?: number; dt?: number }>;
       /** stroke a STORED document path instead of `points` (flattened per
        *  subpath, boolean ops' geometry as drawn) */
       pathId?: string;
@@ -411,6 +427,10 @@ export type Op =
       scale?: number;
       /** clouds octaves 1..8 */
       octaves?: number;
+      /** P0.3 (field-knight F3): 'preserve' (default) masks the pass by the
+       *  destination layer's existing alpha — grain lands only inside the
+       *  subject; 'overwrite' paints the whole rect (the pre-P0 behavior) */
+      alpha?: 'preserve' | 'overwrite';
       colorA?: [number, number, number, number?];
       colorB?: [number, number, number, number?];
       direction?: 'x' | 'y';
@@ -466,6 +486,139 @@ function findIndex(m: Manifest, id: string): number {
 
 const COPYABLE_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.svg'];
 const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.heif)';
+
+/** A fully transparent canvas-sized PNG — the blank paint layer's
+ *  rasterization (P0.1). Hand-rolled IHDR/IDAT so the helper stays
+ *  dependency-light and synchronous. */
+function writeBlankPng(abs: string, w: number, h: number): void {
+  const cv = createCanvas(w, h);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, cv.toBuffer('image/png'));
+}
+
+/** Locates the native paint engine (compo-rs): COMPO_NATIVE_ENGINE wins,
+ *  then the dev build location. P0.2 (field-knight F2). */
+function findNativeEngine(): string | null {
+  const env = process.env.COMPO_NATIVE_ENGINE;
+  if (env) return env;
+  const cand = resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  return existsSync(cand) ? cand : null;
+}
+
+/** P0.2 (field-knight F2): forwards a v2 `brush`-spec strokePath to the
+ *  native paint engine (`compo-rs paint-stroke`). The native side runs the
+ *  ONE shared v2 core (paint_v2::stroke_v2_execute — the same function the
+ *  native `apply` path runs), so headless agents get the full brush
+ *  semantics (stylus channels, flow, scattering, airbrush, …) and the
+ *  pixels are exactly what the native CLI would write. TS owns the context
+ *  mapping (transform, selection — the legacy tools' own rules); Rust
+ *  executes the core. `record: true` mirrors the stroke into the layer's
+ *  `strokes` (format v13) from the native record, keeping TS and native
+ *  manifests identical. */
+async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unknown>, layer: Layer): Promise<void> {
+  const engine = findNativeEngine();
+  if (!engine) {
+    throw new Error('strokePath: the "brush" spec (paint engine v2, stylus channels, strokes-as-data) needs the native paint engine — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+  }
+  if (op.target === 'mask') throw new Error('strokePath v2: target pixels only (mask lands with the mask-v2 increment)');
+  if (op.discrete !== undefined) throw new Error('strokePath v2: discrete is legacy-tool semantics');
+  if (!layer.imageFile) throw new Error('strokePath: needs an image layer');
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(resolve(root, layer.imageFile));
+  const nw = img.width;
+  const nh = img.height;
+  const t = layer.transform;
+  if (t?.rotation) throw new Error('strokePath: rotated layers are not stroke-targetable (same rule as the editor)');
+  let sx = 1;
+  let sy = 1;
+  if (t) {
+    sx = (t.width ?? nw) / nw;
+    sy = (t.height ?? nh) / nh;
+    if (Math.abs(sx - sy) > 1e-6) throw new Error('strokePath: anisotropic transform — not stroke-targetable (same rule as the editor)');
+  }
+  // polyline source: the stored path's flattened subpaths, or the raw points
+  let polys: Array<Array<{ x: number; y: number }>>;
+  if (op.pathId) {
+    const p = m.paths?.find((q) => q.id === op.pathId);
+    if (!p) throw new Error(`strokePath: no path "${op.pathId}"`);
+    const { flattenPathAnchors } = await import('./paint/pathfill.js');
+    polys = p.subpaths.map((sub) => flattenPathAnchors(sub.points).map((q) => ({ x: q.x, y: q.y })));
+  } else {
+    if (!(op.points as Array<unknown> | undefined)?.length) throw new Error('strokePath: needs points or pathId');
+    polys = [op.points as Array<{ x: number; y: number }>];
+  }
+  const bad = polys.findIndex((q) => q.some((pt) => !Number.isFinite(pt?.x) || !Number.isFinite(pt?.y)));
+  if (bad >= 0)
+    throw new Error(`strokePath: points[${bad}] has a non-finite coordinate — points is Array<{x, y}> (objects, not [x, y] pairs), and the values must be numbers`);
+  // selection clip: doc-space rect → layer-local 0/255 mask png (the
+  // legacy tools' localSelectionFor remap, nearest-sampled)
+  let selFile: string | null = null;
+  const sel = op.selection as { x: number; y: number; w: number; h: number } | undefined;
+  let selDoc: Uint8Array | null = null;
+  if (sel) {
+    if (![sel.x, sel.y, sel.w, sel.h].every((n) => typeof n === 'number' && Number.isFinite(n)) || sel.w <= 0 || sel.h <= 0)
+      throw new Error('strokePath selection: {x, y, w, h} with w/h > 0');
+    const W = m.canvas.width, H = m.canvas.height;
+    selDoc = new Uint8Array(W * H);
+    const rx0 = Math.max(0, Math.floor(sel.x));
+    const ry0 = Math.max(0, Math.floor(sel.y));
+    const rx1 = Math.min(W, Math.ceil(sel.x + sel.w));
+    const ry1 = Math.min(H, Math.ceil(sel.y + sel.h));
+    for (let y = ry0; y < ry1; y++) selDoc.fill(255, y * W + rx0, y * W + rx1);
+  }
+  const tmp = mkdtempSync(resolve(tmpdir(), `compo-v2-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`));
+  try {
+    if (selDoc) {
+      selFile = resolve(tmp, 'sel.png');
+      const scv = createCanvas(nw, nh);
+      const sid = scv.getContext('2d').createImageData(nw, nh);
+      for (let y = 0; y < nh; y++) {
+        for (let x = 0; x < nw; x++) {
+          const dx = (t?.flipX ? nw - (x + 0.5) : x + 0.5) * sx + (t?.x ?? 0);
+          const dy = (t?.flipY ? nh - (y + 0.5) : y + 0.5) * sy + (t?.y ?? 0);
+          const v = dx < 0 || dy < 0 || dx >= m.canvas.width || dy >= m.canvas.height ? 0 : selDoc![(dy | 0) * m.canvas.width + (dx | 0)];
+          const pi = (y * nw + x) * 4;
+          sid.data[pi] = v; sid.data[pi + 1] = v; sid.data[pi + 2] = v; sid.data[pi + 3] = 255;
+        }
+      }
+      scv.getContext('2d').putImageData(sid, 0, 0);
+      writeFileSync(selFile, scv.toBuffer('image/png'));
+    }
+    const opPath = resolve(tmp, 'op.json');
+    // the engine's colour is straight RGBA (display RGB 0..255, alpha 0..1):
+    // a 3-channel [r,g,b] pads with alpha 1
+    const brush = op.brush as Record<string, unknown>;
+    const col = brush.color as number[] | undefined;
+    if (Array.isArray(col) && col.length === 3) brush.color = [col[0], col[1], col[2], 1];
+    for (const poly of polys) {
+      writeFileSync(opPath, JSON.stringify({ ...op, points: poly }));
+      const args = [
+        'paint-stroke', resolve(root, layer.imageFile), opPath,
+        '--sx', String(sx), '--sy', String(sy), '--tx', String(t?.x ?? 0), '--ty', String(t?.y ?? 0),
+        ...(t?.flipX ? ['--flip-x'] : []), ...(t?.flipY ? ['--flip-y'] : []),
+        ...(layer.lockAlpha === true ? ['--lock-alpha'] : []),
+        ...(selFile ? ['--sel', selFile] : []),
+        ...(op.record ? ['--record'] : []),
+      ];
+      const res = spawnSync(engine, args, { encoding: 'utf8' });
+      if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('strokePath: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+      }
+      if (res.error) throw new Error(`strokePath (native v2): ${res.error.message}`);
+      if (res.status !== 0) throw new Error(`strokePath (native v2): ${res.stderr?.trim() || `exit ${res.status}`}`);
+      if (op.record) {
+        const out = JSON.parse(res.stdout) as { record: Record<string, unknown> };
+        const strokes = (layer.strokes ?? []) as Array<Record<string, unknown>>;
+        strokes.push(out.record);
+        layer.strokes = strokes;
+        if (m.version < 13) m.version = 13;
+      }
+    }
+    console.log(`strokePath ${op.id}: v2 brush stroke applied (native engine)`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 /** Stages an external image into the project as `images/<name>` and returns
  *  the project-relative path plus whether the pixels are deep (16-bit PNG,
@@ -728,7 +881,14 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           layer.imageFile = rel;
         }
         if (!layer.imageFile) {
-          throw new Error('addLayer: image layers need imageFile or imageSource');
+          // P0.1 (field-knight F1): a BLANK PAINT LAYER — the op
+          // materializes the transparent raster itself (the text-layer
+          // pattern: pixels are a rasterization of a spec), so a headless
+          // agent starts painting with `{op:'addLayer',
+          // layer:{id,kind:'image'}}` and never touches the filesystem.
+          const rel = `images/${layer.id}.png`;
+          writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+          layer.imageFile = rel;
         }
       }
       const at = op.above != null ? findIndex(m, op.above) + 1 : m.layers.length;
@@ -1817,10 +1977,15 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'strokePath': {
       // v2 (`brush` spec — the paint/ engine, stylus channels, strokes-as-data):
-      // native-engine only. The frozen TS engine keeps the legacy tools (D2) and
-      // refuses the new spec loudly rather than mis-rendering it.
+      // P0.2 forwards to the native paint engine (compo-rs paint-stroke — the
+      // ONE shared v2 core the native `apply` path also runs); without the
+      // engine present the error carries the build one-liner.
       if ((op as Record<string, unknown>).brush !== undefined) {
-        throw new Error('strokePath: the "brush" spec (paint engine v2, stylus channels, strokes-as-data) renders only through the native engine — run it via the native CLI/MCP; the frozen TS engine does not implement it');
+        const layer0 = m.layers[findIndex(m, op.id)];
+        if (layer0.kind !== 'image') throw new Error('strokePath: needs an image layer');
+        if (layer0.locked) throw new Error('strokePath: layer is locked (advisory — clear it first if the edit is deliberate)');
+        await forwardStrokeV2(root, m, op as Record<string, unknown>, layer0);
+        break;
       }
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image') throw new Error('strokePath: needs an image layer');
@@ -2225,7 +2390,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
           const { convStamp } = await import('./paint/conv.js');
           const strength = Math.min(1, Math.max(0, op.strength ?? 0.5));
           const st: import('./paint/conv.js').ConvStroke = {
-            kind: op.tool,
+            // v2 brush specs never reach here (they forward above), so the
+            // legacy tool is always present on this path
+            kind: op.tool as NonNullable<typeof op.tool>,
             radius: Math.max(1, localSize / 2),
             strength,
             spacing: Math.max(2, localSize * 0.15),
@@ -2540,14 +2707,18 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         compositeInto(d, nw, nh, spec, { x: rx, y: ry, w: rw, h: rh });
       } else {
         const { rgba } = proceduralRgba(rw, rh, spec);
+        const preserve = (spec.alpha ?? 'preserve') === 'preserve';
         for (let y = 0; y < rh; y++) {
           for (let x = 0; x < rw; x++) {
             const si = (y * rw + x) * 4;
             const di = ((y + ry) * nw + (x + rx)) * 4;
+            const da = d[di + 3] / 255;
+            if (preserve && da <= 0) continue; // transparent stays transparent
+            const pa = rgba[si + 3] / 255 * (preserve ? da : 1);
             d[di] = rgba[si];
             d[di + 1] = rgba[si + 1];
             d[di + 2] = rgba[si + 2];
-            d[di + 3] = rgba[si + 3];
+            d[di + 3] = Math.round(pa * 255);
           }
         }
       }

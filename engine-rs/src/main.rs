@@ -352,7 +352,7 @@ use apply::apply_command;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json> | facelandmarks <image.png>"));
+    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json> | facelandmarks <image.png> | paint-stroke <png> <op.json>"));
     // Ctrl+C stops the long walks at the next scanline checkpoint (exit 130)
     // instead of mid-write; serve installs its own cancellation via
     // notifications/cancelled, so the handler must not swallow it there
@@ -392,6 +392,54 @@ fn main() {
         let (w, h) = (m.pointer("/canvas/width").and_then(|v| v.as_i64()).unwrap_or(0), m.pointer("/canvas/height").and_then(|v| v.as_i64()).unwrap_or(0));
         let n = m.get("layers").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
         println!("OK {w}×{h}, {n} layers");
+        return;
+    }
+    if cmd == "paint-stroke" {
+        // P0.2 (field-knight F2): the headless TS forwarder's rasterizer.
+        // TS prepares the full op context (transform mapping, selection
+        // mask — it owns that code) and this subcommand executes the ONE
+        // shared v2 core (paint_v2::stroke_v2_execute) on the layer PNG in
+        // place. Usage:
+        //   paint-stroke <layer.png> <op.json> --sx S --sy S --tx T --ty T
+        //     [--flip-x] [--flip-y] [--lock-alpha] [--sel mask.png] [--record]
+        // Prints {"record": …} on stdout when --record is set.
+        let png = PathBuf::from(args.get(2).unwrap_or_else(|| fail("paint-stroke: missing layer.png")));
+        let op_path = PathBuf::from(args.get(3).unwrap_or_else(|| fail("paint-stroke: missing op.json")));
+        let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+        let num = |name: &str, d: f64| flag(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+        let sx = num("--sx", 1.0);
+        let sy = num("--sy", 1.0);
+        let tx = num("--tx", 0.0);
+        let ty = num("--ty", 0.0);
+        let flip_x = args.iter().any(|a| a == "--flip-x");
+        let flip_y = args.iter().any(|a| a == "--flip-y");
+        let lock_alpha = args.iter().any(|a| a == "--lock-alpha");
+        let record = args.iter().any(|a| a == "--record");
+        let bytes = fs::read(&png).unwrap_or_else(|e| fail(&format!("{}: {e}", png.display())));
+        let img = crate::decode_png(&bytes, &png.to_string_lossy());
+        let (w, h) = (img.w as i32, img.h as i32);
+        let op: serde_json::Value = serde_json::from_slice(&fs::read(&op_path).unwrap_or_else(|e| fail(&format!("op read: {e}")))).unwrap_or_else(|e| fail(&format!("op parse: {e}")));
+        let to_local = |p: (f64, f64)| -> (f64, f64) {
+            let mut lx = (p.0 - tx) / sx;
+            let mut ly = (p.1 - ty) / sy;
+            if flip_x { lx = w as f64 - lx; }
+            if flip_y { ly = h as f64 - ly; }
+            (lx, ly)
+        };
+        let sel = flag("--sel").map(|sp| {
+            let sb = fs::read(&sp).unwrap_or_else(|e| fail(&format!("{sp}: {e}")));
+            let simg = crate::decode_png(&sb, &sp);
+            if simg.w as i32 != w || simg.h as i32 != h { fail("paint-stroke: --sel mask dims must match the layer"); }
+            crate::paint::surface::GraySelection { w, h, buf: simg.px.iter().enumerate().filter(|(i, _)| i % 4 == 3).map(|(_, &v)| v as f32 / 255.0).collect() }
+        });
+        let mut px = img.px;
+        let record_out = crate::paint_v2::stroke_v2_execute(&mut px, w, h, &op, &to_local, sx, sel, lock_alpha).unwrap_or_else(|e| fail(&e));
+        // The paint engine quantises through its own ties_even_u8; the SKIA
+        // boundary tables are a TS-canvas emulation it does not pass through (D1).
+        crate::encode_png(&png, w as u32, h as u32, &px);
+        if record {
+            println!("{}", serde_json::to_string(&serde_json::json!({ "record": record_out })).unwrap());
+        }
         return;
     }
     if cmd == "__puppet-warp" {

@@ -431,7 +431,7 @@ await test('strokePath discrete stamps only at the points', async () => {
   assert(rep.points[1].r < 128, `the point itself is stamped (${rep.points[1].r})`);
 });
 
-await test('strokePath v2 (brush spec) is refused loudly by the frozen TS engine', async () => {
+await test('strokePath v2 (brush spec) forwards to the native engine headless (P0.2)', async () => {
   const dir = join(TMP, 'v2-refusal');
   mkdirSync(join(dir, 'images'), { recursive: true });
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
@@ -444,15 +444,15 @@ await test('strokePath v2 (brush spec) is refused loudly by the frozen TS engine
   cx.fillRect(0, 0, 100, 100);
   writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
   const op = { op: 'strokePath', id: 'l', tool: 'brush',
-    brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }] } as unknown as never;
-  let message = '';
-  try {
-    await applyOps(dir, [op]);
-  } catch (e) {
-    message = e instanceof Error ? e.message : String(e);
-  }
-  assert(message.includes('native engine'), `the refusal names the native engine: ${message}`);
-  assert(message.includes('v2'), `the refusal names the v2 spec: ${message}`);
+    brush: { size: 20, hardness: 1, color: [0, 0, 0] }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }] } as unknown as never;
+  // the op now RUNS headless — the native paint-stroke rasterizer (P0.2)
+  await applyOps(dir, [op]);
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img2 = await loadImage(join(dir, 'images', 'l.png'));
+  const cv2 = createCanvas(100, 100);
+  cv2.getContext('2d').drawImage(img2, 0, 0);
+  const ink = cv2.getContext('2d').getImageData(0, 0, 100, 100).data;
+  assert(ink[(50 * 100 + 50) * 4] < 128, `the stroke ink landed headless (${ink[(50 * 100 + 50) * 4]})`);
   // loadProject accepts the v13 manifest with strokes (reader-side validation)
   const withStrokes = { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
     layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png',

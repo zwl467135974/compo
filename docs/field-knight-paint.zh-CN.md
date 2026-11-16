@@ -78,22 +78,26 @@
 - 校验报错的教育性（points 格式错误信息直接教了正确写法）
 - validate→apply 原子性、探针（probe）+ 逐层开关 bisect 的可调试性
 
-## 处置（2026-11-16 —— 已并入 paint-direction）
+## 处置（2026-11-16 —— 已并入 paint-direction；P0 已落地）
+
+P0 当日交付：F1/F2/F3/F9 已修复，闸门在 `test/paint-p0.test.ts`
+（空白层一等公民、转发与 `apply` 路径逐字节一致、保 alpha 颗粒、
+配方进手册——capabilities/headless-painting）。
 
 每条发现都有 [paint-direction](paint-direction.md) 里的落地槽位；
 **P0 因本报告而生**。脸部真实感线（Genesis 阶段③ / C5 厚涂品味闸门）
 消化的是同一批 raise——一次引擎 raise 同时服务游戏资产画师、人类画师
 和脸部管线。
 
-- F1 → **P0.1** 空白绘画层（惰性 tile 光栅）
-- F2 → **P0.2** v13 `brush` spec 的原生引擎转发
-- F3 → **P0.3** `paintProcedural` `alpha: 'preserve'`
+- F1 → **P0.1** 空白绘画层 —— 已落地（op 自物化光栅；调用方零文件操作）
+- F2 → **P0.2** 原生引擎转发 —— 已落地（`compo-rs paint-stroke`，与 `apply` 同一 v2 核心；逐字节一致）
+- F3 → **P0.3** `paintProcedural` `alpha: 'preserve'` —— 已落地（默认 preserve）
 - F4 → **P1.3** 笔尖模型 v2 —— Genesis 阶段③的质感笔刷语义就是这批工作
 - F5 → **P1.2** 动力学通道（flow 按 PS 语义）
 - F6 → **P1.2** 起收笔 taper
 - F7 → **P3.2** 预设库 + `.abr`（笔画数据化之下，预设就是 manifest 数据）
 - F8 → **P4.2** 部件局部坐标随变换；逐骨骼帧批处理可放 roguelike 集成层
-- F9 → **P0.4** 透明主体配方进 op 注释 + 手册
+- F9 → **P0.4** 透明主体配方 —— 已落地（capabilities/headless-painting 双语 + format.md op 行）
 - 「验证可用」清单 → 回归守卫（不许回退清单）
 
 ## 复现

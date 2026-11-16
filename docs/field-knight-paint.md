@@ -111,7 +111,12 @@
 - Educational validation errors (the points-format error taught the correct shape inline)
 - validate→apply atomicity; probe + layer-toggle bisect debuggability
 
-## Disposition (2026-11-16 — merged into paint-direction)
+## Disposition (2026-11-16 — merged into paint-direction; P0 LANDED)
+
+P0 shipped same-day: F1/F2/F3/F9 fixed under `test/paint-p0.test.ts`
+(blank-layer first-class citizen, native forwarding byte-identical to the
+`apply` path, alpha-preserve grain, the recipe in the manual —
+capabilities/headless-painting).
 
 Every finding has a landing slot in [paint-direction](paint-direction.md);
 **P0 exists because of this report**. The face-realism track (Genesis
@@ -119,15 +124,15 @@ stage ③ / the C5 impasto gate) consumes the same raises — one engine
 raise serves the game-asset painter, the human painter and the face
 pipeline.
 
-- F1 → **P0.1** blank paint layer (lazy tiled raster)
-- F2 → **P0.2** native-engine forwarding for v13 `brush` specs
-- F3 → **P0.3** `paintProcedural` `alpha: 'preserve'`
+- F1 → **P0.1** blank paint layer — LANDED (the op materializes the raster; the caller touches no filesystem)
+- F2 → **P0.2** native-engine forwarding — LANDED (`compo-rs paint-stroke`, the one shared v2 core; byte-identical to `apply`)
+- F3 → **P0.3** `paintProcedural` `alpha: 'preserve'` — LANDED (default preserve)
 - F4 → **P1.3** tip model v2 — Genesis stage ③'s texture-brush semantics are the same work
 - F5 → **P1.2** dynamics channels (flow per PS semantics)
 - F6 → **P1.2** taper in/out
 - F7 → **P3.2** preset library + `.abr` (presets are manifest data under strokes-as-data)
 - F8 → **P4.2** part-local coordinates riding transforms; per-rig-frame batching may live in the roguelike integration layer
-- F9 → **P0.4** the transparent-subject recipe in op comments + manual
+- F9 → **P0.4** the transparent-subject recipe — LANDED (capabilities/headless-painting, en/zh + format.md op rows)
 - "Verified working" → regression guards (the don't-regress list)
 
 ## Repro

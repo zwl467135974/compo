@@ -489,6 +489,18 @@
       "file": "groups.md"
     },
     {
+      "id": "headless-painting",
+      "title": "Headless painting (blank layers, v2 brush, alpha-safe grain)",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "the same strokes in the editor's brush; headless agents use the ops below",
+      "when": "An agent paints on a canvas without an editor: detail passes on rendered frames, seams/rivets/wear on game assets, grain on a cut subject. The three P0 moves, in order:",
+      "verify": "`compo probe <dir> <points.json>` on the inked pixels",
+      "file": "headless-painting.md"
+    },
+    {
       "id": "healing-brush",
       "title": "Healing brush",
       "kind": "capability",

@@ -40,6 +40,7 @@
 | Gradient | Same as Photoshop’s gradient | gradient |
 | Gradient map and black & white | Same as Photoshop’s Gradient Map and Black & White | gradient-map |
 | Groups and ungrouping | Same as Photoshop’s groups | groups |
+| Headless painting (blank layers, v2 brush, alpha-safe grain) | Photoshop painting | headless-painting |
 | Healing brush | Same as Photoshop’s Healing Brush | healing-brush |
 | History brush | Same as Photoshop’s History Brush | history-brush |
 | Hue/saturation and vibrance | Same as Photoshop’s Hue/Saturation | hsl |
