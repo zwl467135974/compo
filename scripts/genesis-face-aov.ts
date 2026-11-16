@@ -228,15 +228,15 @@ writeFileSync(join(DIR, 'manifest.json'), JSON.stringify({
 
 await applyOps(DIR, [
   { op: 'addLayer', layer: { id: 'aov-base', kind: 'image', name: '1-Base Skin' }, imageSource: basePng },
-  { op: 'addLayer', layer: { id: 'aov-warm-shadow', kind: 'image', name: '2-Warm Shadow' }, imageSource: wsPng, blendMode: 'multiply', opacity: 28 },
-  { op: 'addLayer', layer: { id: 'aov-redness', kind: 'image', name: '3-Skin Redness' }, imageSource: redPng, blendMode: 'soft-light', opacity: 22 },
-  { op: 'addLayer', layer: { id: 'aov-yellow', kind: 'image', name: '4-Yellow Variation' }, imageSource: yelPng, blendMode: 'color', opacity: 15 },
-  { op: 'addLayer', layer: { id: 'aov-micro-colour', kind: 'image', name: '5-Micro Colour' }, imageSource: mcPng, blendMode: 'soft-light', opacity: 8 },
-  { op: 'addLayer', layer: { id: 'aov-pore', kind: 'image', name: '6-Pore Texture' }, imageSource: porePng, blendMode: 'overlay', opacity: 15 },
-  { op: 'addLayer', layer: { id: 'aov-bump', kind: 'image', name: '7-Micro Bump' }, imageSource: bumpPng, blendMode: 'soft-light', opacity: 8 },
-  { op: 'addLayer', layer: { id: 'aov-spec-large', kind: 'image', name: '8-Specular Large' }, imageSource: slPng, blendMode: 'screen', opacity: 18 },
-  { op: 'addLayer', layer: { id: 'aov-spec-micro', kind: 'image', name: '9-Specular Micro' }, imageSource: smPng, blendMode: 'linear-dodge', opacity: 5 },
-  { op: 'addLayer', layer: { id: 'aov-grain', kind: 'image', name: '10-Fine Grain' }, imageSource: grPng, blendMode: 'soft-light', opacity: 7 },
+  { op: 'addLayer', layer: { id: 'aov-warm-shadow', kind: 'image', name: '2-Warm Shadow', blendMode: 'multiply', opacity: 0.28 }, imageSource: wsPng },
+  { op: 'addLayer', layer: { id: 'aov-redness', kind: 'image', name: '3-Skin Redness', blendMode: 'soft-light', opacity: 0.22 }, imageSource: redPng },
+  { op: 'addLayer', layer: { id: 'aov-yellow', kind: 'image', name: '4-Yellow Variation', blendMode: 'color', opacity: 0.15 }, imageSource: yelPng },
+  { op: 'addLayer', layer: { id: 'aov-micro-colour', kind: 'image', name: '5-Micro Colour', blendMode: 'soft-light', opacity: 0.08 }, imageSource: mcPng },
+  { op: 'addLayer', layer: { id: 'aov-pore', kind: 'image', name: '6-Pore Texture', blendMode: 'overlay', opacity: 0.15 }, imageSource: porePng },
+  { op: 'addLayer', layer: { id: 'aov-bump', kind: 'image', name: '7-Micro Bump', blendMode: 'soft-light', opacity: 0.08 }, imageSource: bumpPng },
+  { op: 'addLayer', layer: { id: 'aov-spec-large', kind: 'image', name: '8-Specular Large', blendMode: 'screen', opacity: 0.18 }, imageSource: slPng },
+  { op: 'addLayer', layer: { id: 'aov-spec-micro', kind: 'image', name: '9-Specular Micro', blendMode: 'linear-dodge', opacity: 0.05 }, imageSource: smPng },
+  { op: 'addLayer', layer: { id: 'aov-grain', kind: 'image', name: '10-Fine Grain', blendMode: 'soft-light', opacity: 0.07 }, imageSource: grPng },
 ]);
 
 const proj = loadProject(DIR);
