@@ -283,6 +283,13 @@ F2 卡死。
    `compo export-strokes` / 存档字段（第 37 条的人手→数据桥）。
    验收：固定合成笔画（线性压力坡）探针实测粗细/流量曲线；重放
    parity TS↔Rust 0 delta；录一段人手笔画重放逐像素一致。
+   无头闸门已落地（test/paint-p1.test.ts，10 项探针）：压力→粗细、fade
+   taper、flow 积累、整笔 opacity 上限、种子化散布、铅笔 AA-off、纹理
+   笔尖颗粒、湿边轮辋、色彩动力学、笔画数据化重放（setStrokes/addStrokes
+   经同一 v2 核心重新物化层 PNG——记录即 spec，PNG 是其光栅化）。引擎侧
+   语义（映射曲线、倾斜、喷枪积累、双笔刷、混色笔）原生早已具备
+   （engine-rs/src/paint/brush.rs —— T 系列移植）；TS 转发器经同一核心
+   调用它们。
 
 ### P2 —— 线稿手感与上色（SAI/CSP 块）
 
