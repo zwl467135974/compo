@@ -167,6 +167,10 @@ MIT/Apache-2.0（`crates/paint/src/`）：
   已是现成形状。
 - `symmetry.rs`、`presets.rs`、`mixer.rs`、`replace.rs`、`bg_erase.rs`、
   `mip_cache.rs` —— 清单上的其余项。
+- `procedural.rs` —— **种子化 value-noise/fbm 无缝图案瓦片**，供内置
+  预设的纹理笔尖使用（原创代码，`hash2` 种子化、完全确定性、无捆绑
+  笔刷文件）：纹理笔尖图案源的规范——同一确定性模式也适用于 Genesis
+  脸部线阶段③的毛孔纹理瓦片。
 - `crates/psd/src/abr.rs` —— **.abr 读 + 写**：v1/v2 计算笔尖
   （直径/硬度/角度/圆度/间距）+ 采样笔尖（8/16 位、RLE）、v6–v10 分节
   （`samp`/`patt`/`desc`/`phry`）；纹理/双重笔刷的 descriptor 目前以原始
@@ -177,19 +181,32 @@ MIT/Apache-2.0（`crates/paint/src/`）：
   pressure?, tiltX?, tiltY?, rotation?}]}`：agent 握笔协议，其超时幂等
   语义与 compo 的 opId 重放一脉相承。
 
+已同步至 2026-11-15：盘点之后的改动是 PSD/CMS/IO 基础设施——绘画引擎
+本身未变，盘点的判定继续有效。
+
 按常设规则，photocraft 只作*规范不作依赖* —— 但它就是规范：逐特性移植
 进 `src/paint/`（TS）+ `engine-rs/src/`（Rust 镜像），过 parity 门，
 每个行为对照真实 PS 文件/笔刷验证，而不是只对照 photocraft 的输出。
 
 ### Compositor-ref（主参考，Swift/AppKit）—— 取什么
 
-`Compositor/Document/BrushStroke.swift`（1225 行）：间距携带
-`distanceToNext` 余量跨事件、笔尖 blit 限位（≤160 px 预渲染 stamp；
-`gridTip` ≤3000 px 走 1:1 blit；再往上才退回径向渐变逐 dab 绘制）、逐
-dab `pressures[]`、整笔不透明度覆盖上限、GPU 段流式传输带两端动态。
-另有 `penPressure(event)` 数位板管线、`PatchPixels.c`（多尺度 PatchMatch
-填充 —— 已移植为 patchfill）和 `GuidedMatte.swift`（导向滤波 —— 可用于
-平滑压力导出的覆盖）。
+已同步至 **v1.6.7**（2026-11-16）。`Compositor/Document/BrushStroke.swift`
+（1225 行）：间距携带 `distanceToNext` 余量跨事件、笔尖 blit 限位
+（≤160 px 预渲染 stamp；`gridTip` ≤3000 px 走 1:1 blit；再往上才退回
+径向渐变逐 dab 绘制）、逐 dab `pressures[]`、整笔不透明度覆盖上限、GPU
+段流式传输带两端动态。另有 `penPressure(event)` 数位板管线、
+`PatchPixels.c`（多尺度 PatchMatch 填充 —— 已移植为 patchfill）和
+`GuidedMatte.swift`（导向滤波 —— 可用于平滑压力导出的覆盖）。盘点之后
+新增的：
+
+- **Anti-alias off = 铅笔模式**（v1.6.7，BrushSettings 的 `antialiased`）：
+  AA-off 会绕过预渲染 `gridTip`/`stamp` 的快速路径（它们要求
+  `antialiased`），并以 `setShouldAntialias(false)` 绘制——画与擦都是硬
+  像素边（`PencilTests.swift` 即行为规范）。它是笔尖模型上的一个开关，
+  不是独立工具；正是骑士（游戏资产）画师每天工作的锐利像素场景。
+- **平滑滑杆就是拉线式防抖**（`BrushStroke.swift:313`）：笔画先以一段
+  临时直线尾巴绘制——永远不落后于光标——然后被线拉直。这个 UX 细节
+  （而不只是滤波器本身）就是第 13 条拉线模式的规范。
 
 ### 外部（只读规范，注意许可）
 

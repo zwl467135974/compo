@@ -181,6 +181,11 @@ engine, clean-room, Rust, MIT/Apache-2.0 (`crates/paint/src/`):
   36–38 solved in the reference's own shape.
 - `symmetry.rs`, `presets.rs`, `mixer.rs`, `replace.rs`, `bg_erase.rs`,
   `mip_cache.rs` — the rest of the checklist.
+- `procedural.rs` — **seeded value-noise/fbm seamless pattern tiles**
+  powering the built-in presets' texture tips (original code, `hash2`
+  -seeded, fully deterministic, no bundled brush files): the spec for
+  texture-tip pattern sources — and, by the same determinism pattern,
+  for the Genesis face line's stage-③ pore-texture tiles.
 - `crates/psd/src/abr.rs` — **.abr read AND write**: v1/v2 computed
   (diameter/hardness/angle/roundness/spacing) + sampled tips (8/16-bit,
   RLE), v6–v10 sections (`samp`/`patt`/`desc`/`phry`); texture/dual-brush
@@ -193,6 +198,10 @@ engine, clean-room, Rust, MIT/Apache-2.0 (`crates/paint/src/`):
   protocol, with the timeout-idempotency semantics compo's opId replay
   already mirrors.
 
+Synced to 2026-11-15: the churn since the audit is PSD/CMS/IO
+infrastructure — the paint engine itself is unchanged, so the audit's
+verdicts stand.
+
 Per the standing rule, photocraft is read as a *spec, never a
 dependency* — but it is the spec: port feature-by-feature into
 `src/paint/` (TS) + `engine-rs/src/` (Rust mirror) with the parity gate,
@@ -201,14 +210,28 @@ photocraft's output alone.
 
 ### Compositor-ref (the primary reference, Swift/AppKit) — what to take
 
-`Compositor/Document/BrushStroke.swift` (1225 lines): spacing with a
-carried `distanceToNext` remainder across events, tip blit limits
-(≤160 px stamps pre-rendered; `gridTip` ≤3000 px for 1:1 blitting; radial
-fallback above), per-dab `pressures[]`, stroke-opacity coverage cap,
-GPU segment streaming with per-end dynamics. Also `penPressure(event)`
-tablet plumbing, `PatchPixels.c` (multi-scale PatchMatch fill —
-already ported into compo as patchfill) and `GuidedMatte.swift`
-(guided filter — reusable to smooth pressure-derived coverage).
+Synced to **v1.6.7** (2026-11-16). `Compositor/Document/BrushStroke.swift`
+(1225 lines): spacing with a carried `distanceToNext` remainder across
+events, tip blit limits (≤160 px stamps pre-rendered; `gridTip` ≤3000 px
+for 1:1 blitting; radial fallback above), per-dab `pressures[]`,
+stroke-opacity coverage cap, GPU segment streaming with per-end dynamics.
+Also `penPressure(event)` tablet plumbing, `PatchPixels.c` (multi-scale
+PatchMatch fill — already ported into compo as patchfill) and
+`GuidedMatte.swift` (guided filter — reusable to smooth pressure-derived
+coverage). New since the audit:
+
+- **Anti-alias off = pencil mode** (v1.6.7, `antialiased` on
+  BrushSettings): AA-off bypasses the pre-rendered `gridTip`/`stamp` tip
+  fast paths (they require `antialiased`) and draws with
+  `setShouldAntialias(false)` — hard pixel edges for paint AND erase
+  (`PencilTests.swift` is the behavior spec). A toggle on the tip model,
+  not a separate tool; the crisp-pixel case the knight (game-asset)
+  painter works in daily.
+- **The smoothing slider is a pulled-string stabilizer**
+  (`BrushStroke.swift:313`): the stroke is first drawn as a provisional
+  straight tail — it never trails the cursor — and the string then pulls
+  it taut. That UX detail, not just the filter, is the spec for item
+  13's pulled-string mode.
 
 ### External (spec-only, license-aware)
 
