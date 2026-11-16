@@ -582,6 +582,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const sv = (y - (yEyes + 0.004 * faceH)) / (0.036 * h);
       z += 0.018 * w * bump(Math.sqrt(su * su + sv * sv));
     }
+    // the nose tip ball + the alar wings — the nose reads 3D once the tip
+    // carries its own sphere and the wings flank it
+    const tipY2 = yNose - 0.02 * faceH;
+    const tu2 = (x - fcx) / (0.045 * faceH), tv2 = (y - tipY2) / (0.05 * faceH);
+    z += 0.022 * w * bump(Math.sqrt(tu2 * tu2 + tv2 * tv2));
+    for (const s of [-1, 1] as const) {
+      const au = (x - (fcx + s * noseHW * 0.85)) / (0.030 * faceH);
+      const av = (y - (yNose + 0.005 * faceH)) / (0.035 * faceH);
+      z += 0.010 * w * bump(Math.sqrt(au * au + av * av));
+    }
     // ear domes — visible (the hair is tucked behind them)
     for (const s of [-1, 1] as const) {
       const su = (x - g.sideX(s, earX)) / (0.10 * faceH);
@@ -677,10 +687,10 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // both the eye and the CNN's nose landmark read
       let nostrilA = 0;
       for (const s of [-1, 1] as const) {
-        const nu = (x - g.sideX(s, 0.017 * h)) / (0.012 * h);
-        const nv = (y - (yNose + 0.016 * faceH)) / (0.010 * faceH);
+        const nu = (x - g.sideX(s, 0.016 * h)) / (0.010 * h);
+        const nv = (y - (yNose + 0.016 * faceH)) / (0.009 * faceH);
         const nd = nu * nu + nv * nv;
-        if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 1.0);
+        if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 0.72);
       }
       // nasolabial hints: soft creases from the ala toward the mouth corners
       let nasoA = 0;
@@ -749,7 +759,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const sd = su * su + sv * sv;
         if (sd < 1) warm += (1 - sd) * 0.35;
       }
-      r = Math.min(255, r + 14 * warm);
+      r = Math.min(255, r + 10 * warm);
       // the tear-trough: the photo's under-eye zone (202,165,150) sits
       // clearly below the cheek tone — a soft dark band reads as structure
       const underEye = 0.14 * Math.max(0, 1 - Math.abs(y - (yEyes + 0.055 * faceH)) / (0.03 * faceH));
@@ -773,18 +783,18 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // nasolabial creases: the real alar shadow runs (165,128,110) —
       // much deeper than the surrounding skin
       if (nasoA > 0) {
-        r -= 52 * nasoA;
-        gg -= 44 * nasoA;
-        b -= 36 * nasoA;
+        r -= 30 * nasoA;
+        gg -= 25 * nasoA;
+        b -= 20 * nasoA;
       }
       if (lipA > 0) {
         // bright coral — probed: the lower lip center runs (187, 82, 81).
         // The UPPER lip is a step darker (it faces down); the lower catches
         // light and gets the center highlight band
         const upper = y <= yMouth - partDip * 0.5;
-        const lr = Math.min(230, g2 * (upper ? 0.34 : 0.45) + (upper ? 98 : 115));
-        const lg = Math.min(120, g2 * (upper ? 0.16 : 0.20) + (upper ? 30 : 35));
-        const lb = Math.min(120, g2 * (upper ? 0.15 : 0.18) + (upper ? 33 : 38));
+        const lr = Math.min(225, g2 * (upper ? 0.30 : 0.40) + (upper ? 88 : 102));
+        const lg = Math.min(125, g2 * (upper ? 0.16 : 0.20) + (upper ? 34 : 40));
+        const lb = Math.min(125, g2 * (upper ? 0.15 : 0.18) + (upper ? 36 : 42));
         r += (lr - r) * lipA;
         gg += (lg - gg) * lipA;
         b += (lb - b) * lipA;
@@ -821,7 +831,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           // warm off-white, darkening toward the corners and under the lid
           const cornerShade = 1 - 0.22 * Math.pow(Math.abs(u), 1.5) - (y - yU < EH * 0.12 ? 0.10 : 0);
           const w = 0.9;
-          return [235 * cornerShade, 231 * cornerShade, 224 * cornerShade, w];
+          return [224 * cornerShade, 220 * cornerShade, 213 * cornerShade, w];
         };
         let cr: number, cg: number, cb: number, w: number;
         if (idr < rI * 0.42) {
@@ -844,11 +854,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // THE life cue (a dead eye has no specular)
         const cdx = x - (icx - rI * 0.30), cdy = y - (icy - rI * 0.34);
         const cd = Math.hypot(cdx, cdy);
-        if (cd < rI * 0.20) { eA = Math.max(eA, 0.85); eR = 238; eG = 236; eB = 230; }
+        if (cd < rI * 0.16) { eA = Math.max(eA, 0.78); eR = 232; eG = 230; eB = 224; }
         // the lash band: dark above the upper edge, thicker outward (the
         // outer lash wing extends the eye's apparent size)
-        if (y <= yU && y > yU - EH * (0.20 + 0.22 * Math.max(0, s * u))) {
-          lashA = Math.max(lashA, (1 - (yU - y) / (EH * (0.20 + 0.22 * Math.max(0, s * u)))) * 0.9);
+        if (y <= yU && y > yU - EH * (0.16 + 0.18 * Math.max(0, s * u))) {
+          lashA = Math.max(lashA, (1 - (yU - y) / (EH * (0.16 + 0.18 * Math.max(0, s * u)))) * 0.7);
         }
         // the lower lash hint: a faint line just below the lower edge
         if (y >= yL && y < yL + EH * 0.10) creaseA = Math.max(creaseA, (y - yL) / (EH * 0.10) * 0.22);
@@ -859,7 +869,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       if (lashA > 0) { r -= 30 * lashA; gg -= 26 * lashA; b -= 22 * lashA; }
       if (creaseA > 0) { r -= 16 * creaseA; gg -= 13 * creaseA; b -= 10 * creaseA; }
       if (aegyoA > 0) { r += 8 * aegyoA; gg += 7 * aegyoA; b += 5 * aegyoA; }
-      if (isMouthLine) { r *= 0.78; gg *= 0.68; b *= 0.65; }
+      if (isMouthLine) { r *= 0.82; gg *= 0.74; b *= 0.70; }
       if (nostrilA > 0) {
         r = r * (1 - nostrilA) + g2 * 0.16 * nostrilA;
         gg = gg * (1 - nostrilA) + g2 * 0.12 * nostrilA;
@@ -896,6 +906,50 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       data[p + 1] = Math.round(Math.min(255, Math.max(0, gg)));
       data[p + 2] = Math.round(Math.min(255, Math.max(0, b)));
       data[p + 3] = 255;
+    }
+  }
+
+  // ---- the UNIFYING GLAZE (the painter's glaze pass): a 5px box blur
+  // mixed at 24% over the finished face melts the independent feature
+  // layers into one continuous surface — 乱糟糟的补丁感 comes from
+  // elements painted as islands, each with its own hard edge
+  {
+    const src = new Uint8ClampedArray(data);
+    const R = 5, mix = 0.24;
+    for (let y = 0; y < h; y++) {
+      const rowTop = Math.max(0, y - R), rowBot = Math.min(h - 1, y + R);
+      for (let x = 0; x < w; x++) {
+        const colL = Math.max(0, x - R), colR = Math.min(w - 1, x + R);
+        let sr = 0, sg = 0, sb = 0, n = 0;
+        for (let yy = rowTop; yy <= rowBot; yy++) {
+          const rowOff = yy * w;
+          for (let xx = colL; xx <= colR; xx++) {
+            const q = (rowOff + xx) * 4;
+            sr += src[q]; sg += src[q + 1]; sb += src[q + 2]; n++;
+          }
+        }
+        const p = (y * w + x) * 4;
+        data[p] = src[p] * (1 - mix) + (sr / n) * mix;
+        data[p + 1] = src[p + 1] * (1 - mix) + (sg / n) * mix;
+        data[p + 2] = src[p + 2] * (1 - mix) + (sb / n) * mix;
+      }
+    }
+  }
+
+  // ---- the unified pore grain: applied AFTER the glaze so the texture
+  // survives it, and over SKIN AND FEATURES alike — a grain on skin only
+  // reads as noise patches. ±4, masked to the midtones.
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      const lum = 0.3 * data[p] + 0.59 * data[p + 1] + 0.11 * data[p + 2];
+      const gA = Math.min(1, Math.max(0, 1 - Math.abs(lum - 185) / 110)) * 0.3;
+      if (gA <= 0) continue;
+      const gseed = Math.imul(x * 374761393 + y * 668265263, 1274126177);
+      const grain = ((gseed ^ (gseed >>> 13)) >>> 0) / 4294967295 - 0.5;
+      data[p] += grain * 6 * gA;
+      data[p + 1] += grain * 5 * gA;
+      data[p + 2] += grain * 4 * gA;
     }
   }
 }
