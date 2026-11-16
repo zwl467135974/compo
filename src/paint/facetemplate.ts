@@ -766,10 +766,10 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
       // the bridge highlight band + the tip ball: the nose reads sculpted
       // once it carries its own specular
-      const nBridge = Math.max(0, 1 - Math.abs(x - fcx) / (0.016 * w)) * Math.max(0, 1 - Math.abs(y - (yEyes + 0.30 * faceH)) / (0.22 * faceH));
-      const nTip = Math.max(0, 1 - Math.hypot((x - fcx) / (0.020 * w), (y - (yNose - 0.02 * faceH)) / (0.020 * faceH)));
+      const nBridge = Math.max(0, 1 - Math.abs(x - fcx) / (0.011 * w)) * Math.max(0, 1 - Math.abs(y - (yEyes + 0.30 * faceH)) / (0.22 * faceH));
+      const nTip = Math.max(0, 1 - Math.hypot((x - fcx) / (0.016 * w), (y - (yNose - 0.02 * faceH)) / (0.020 * faceH)));
       const noseHi = Math.max(nBridge, nTip * 0.9);
-      if (noseHi > 0) { r += 10 * noseHi; gg += 8 * noseHi; b += 6 * noseHi; }
+      if (noseHi > 0) { r += 15 * noseHi; gg += 11 * noseHi; b += 8 * noseHi; }
       // nasolabial creases: the real alar shadow runs (165,128,110) —
       // much deeper than the surrounding skin
       if (nasoA > 0) {
