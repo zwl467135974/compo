@@ -760,42 +760,70 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         gg += (lg - gg) * lipA;
         b += (lb - b) * lipA;
       }
-      // eyes: almond with an UPPLIED outer corner, the upper lid covering
-      // the iris top, a dark lash line on the lid edge, a double-lid crease
+      // ---- the eyes: a LAYERED mini-render per eye (the C5 fix list #1):
+      // opening → sclera (corner-shaded) → iris (its top clipped by the lid) →
+      // pupil → catchlight → the upper lash band → the lower lash hint →
+      // the double-lid crease → the aegyo-sal light band. The outer corner
+      // rides up on a shear; the lids arc over the iris.
       let eR = 0, eG = 0, eB = 0, eA = 0;
-      let lashA = 0, creaseA = 0;
+      let lashA = 0, creaseA = 0, aegyoA = 0, cornerPinkA = 0;
+      const EH = 0.042 * faceH;  // the upper-lid peak height above the eye row
+      const EW = eyeHW * 1.06;   // the opening's half width
+      const rI = EH * 0.80;      // the iris radius (the lid clips its top)
       for (const s of [-1, 1] as const) {
         const ecx = g.sideX(s, eyeDX);
-        const edx = x - ecx;
-        const edy0 = y - yEyes;
-        const edy = edy0 - s * 0.20 * edx; // outer corner rides up
-        const wrx = eyeHW * 0.98;
-        const wryTop = 0.034 * faceH; // the lid sits lower over the iris
-        const wryBot = 0.048 * faceH;
-        const inTop = edy < 0 ? edy / wryTop : edy / wryBot;
-        const dist = edx * edx / (wrx * wrx) + inTop * inTop;
-        if (dist < 1) {
-          const ed = Math.sqrt(edx * edx + edy * edy);
-          let cr: number, cg: number, cb: number, w = Math.min(1, (1 - dist) * 2.2);
-          if (ed < 0.013 * faceH) { cr = g2 * 0.12 + 4; cg = g2 * 0.09 + 3; cb = g2 * 0.08 + 3; w = 1; } // pupil
-          else if (ed < 0.046 * faceH) { cr = g2 * 0.42 + 14; cg = g2 * 0.30 + 9; cb = g2 * 0.19 + 5; w = 1; } // warm brown iris
-          else {
-            // sclera: real eye whites ARE bright
-            cr = Math.min(240, Math.max(205, g2 * 0.5 + 128));
-            cg = Math.min(236, Math.max(200, g2 * 0.48 + 124));
-            cb = Math.min(230, Math.max(192, g2 * 0.44 + 118));
-          }
-          if (w > eA) { eA = w; eR = cr; eG = cg; eB = cb; }
-          // lash line: a thin dark stroke on the very top edge
-          if (edy < 0 && dist > 0.78) lashA = Math.max(lashA, (dist - 0.78) / 0.22 * 0.5);
+        const dxp = x - ecx;
+        const u = Math.max(-1, Math.min(1, dxp / EW)); // -1 … 1 across the eye
+        const shear = -s * 0.10 * (x - ecx);           // the outer corner rides up
+        const arc = Math.sqrt(Math.max(0, 1 - u * u));
+        const yU = yEyes - EH * arc + shear;           // the upper lid edge
+        const yL = yEyes + EH * 0.55 * arc + shear;    // the lower lid edge
+        const inOpening = y > yU - 1.2 && y < yL + 1.2;
+        if (!inOpening) continue;
+        // the iris/pupil: a disc whose top is clipped by the upper lid
+        const icx = ecx, icy = yEyes - 0.10 * EH + shear * 0.2;
+        const idr = Math.hypot(dxp, y - icy);
+        const sclera = (): [number, number, number, number] => {
+          // warm off-white, darkening toward the corners and under the lid
+          const cornerShade = 1 - 0.22 * Math.pow(Math.abs(u), 1.5) - (y - yU < EH * 0.12 ? 0.10 : 0);
+          const w = 0.9;
+          return [235 * cornerShade, 231 * cornerShade, 224 * cornerShade, w];
+        };
+        let cr: number, cg: number, cb: number, w: number;
+        if (idr < rI * 0.42) {
+          // pupil
+          cr = 24 + g2 * 0.05; cg = 20 + g2 * 0.04; cb = 18 + g2 * 0.04; w = 1;
+        } else if (idr < rI) {
+          // warm brown iris with a darker limbal ring
+          const ring = Math.min(1, (idr / rI - 0.72) / 0.28);
+          cr = (88 - 36 * ring) + g2 * 0.06;
+          cg = (60 - 26 * ring) + g2 * 0.045;
+          cb = (42 - 20 * ring) + g2 * 0.03;
+          w = 1;
+        } else {
+          [cr, cg, cb, w] = sclera();
         }
-        // double-lid crease: a soft arc just above the lid
-        const cdist = edx * edx / (wrx * wrx) + ((edy0 + 0.016 * faceH) / (0.05 * faceH)) ** 2;
-        if (cdist > 0.8 && cdist < 1.3 && edy0 < 0) creaseA = Math.max(creaseA, (1 - Math.abs(cdist - 1.05) / 0.25) * 0.4);
+        // the upper-lid shadow: the sclera right under the lash line darkens
+        if (y - yU < EH * 0.10 && y > yU) { cr *= 0.86; cg *= 0.85; cb *= 0.86; }
+        if (w > eA) { eA = w; eR = cr; eG = cg; eB = cb; }
+        // the catchlight: a small bright dot on the upper-left of the iris —
+        // THE life cue (a dead eye has no specular)
+        const cdx = x - (icx - rI * 0.30), cdy = y - (icy - rI * 0.34);
+        const cd = Math.hypot(cdx, cdy);
+        if (cd < rI * 0.20) { eA = Math.max(eA, 0.85); eR = 238; eG = 236; eB = 230; }
+        // the lash band: dark above the upper edge, tapering thinner inward
+        if (y <= yU && y > yU - EH * (0.16 + 0.14 * Math.max(0, s * u))) {
+          lashA = Math.max(lashA, (1 - (yU - y) / (EH * (0.16 + 0.14 * Math.max(0, s * u)))) * 0.9);
+        }
+        // the lower lash hint: a faint line just below the lower edge
+        if (y >= yL && y < yL + EH * 0.10) creaseA = Math.max(creaseA, (y - yL) / (EH * 0.10) * 0.22);
+        // the aegyo-sal: a light band under the lower lid
+        if (y >= yL + EH * 0.10 && y < yL + EH * 0.30) aegyoA = Math.max(aegyoA, (1 - (y - yL - EH * 0.10) / (EH * 0.20)) * 0.30);
       }
       if (eA > 0) { r += (eR - r) * eA; gg += (eG - gg) * eA; b += (eB - b) * eA; }
-      if (lashA > 0) { r -= 26 * lashA; gg -= 22 * lashA; b -= 18 * lashA; }
-      if (creaseA > 0) { r -= 14 * creaseA; gg -= 12 * creaseA; b -= 8 * creaseA; }
+      if (lashA > 0) { r -= 30 * lashA; gg -= 26 * lashA; b -= 22 * lashA; }
+      if (creaseA > 0) { r -= 16 * creaseA; gg -= 13 * creaseA; b -= 10 * creaseA; }
+      if (aegyoA > 0) { r += 8 * aegyoA; gg += 7 * aegyoA; b += 5 * aegyoA; }
       if (isMouthLine) { r *= 0.78; gg *= 0.68; b *= 0.65; }
       if (nostrilA > 0) {
         r = r * (1 - nostrilA) + g2 * 0.16 * nostrilA;
