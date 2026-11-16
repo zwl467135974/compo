@@ -778,6 +778,78 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
       // ---- end AOV chain ------------------------------------------------
 
+      // ---- the LARGE FORM SHADING — the Asaro plane structure -----------
+      // The face is a 3D form with distinct planes. This adds the
+      // large-scale light/shadow that the flat dome Lambert can't express.
+
+      // the FOREHEAD: catches overhead light — brighter
+      {
+        const fh = Math.max(0, 1 - Math.hypot(
+          (x - fcx) / (0.14 * faceH),
+          (y - (yHairline + 0.14 * faceH)) / (0.09 * faceH)));
+        r += 7 * fh; gg += 5 * fh; b += 3 * fh;
+      }
+      // the TEMPLES: recessed between the hair and the cheek — darker
+      {
+        const tl = Math.max(0, 1 - Math.hypot(
+          (x - (fcx - 0.30 * faceH)) / (0.05 * faceH),
+          (y - (yHairline + 0.25 * faceH)) / (0.07 * faceH)));
+        const tr = Math.max(0, 1 - Math.hypot(
+          (x - (fcx + 0.30 * faceH)) / (0.05 * faceH),
+          (y - (yHairline + 0.25 * faceH)) / (0.07 * faceH)));
+        const tz = Math.max(tl, tr);
+        r -= 14 * tz; gg -= 11 * tz; b -= 6 * tz;
+      }
+      // the CHEEKBONE: the brightest zone (catches the key light) —
+      // the highlight sits at the apex, falls off below and behind
+      {
+        const ck = Math.max(0, 1 - Math.hypot(
+          (x - (fcx - 0.14 * faceH)) / (0.08 * faceH),
+          (y - (yHairline + 0.45 * faceH)) / (0.08 * faceH)));
+        r += 9 * ck; gg += 6 * ck; b += 3 * ck;
+      }
+      // the shadow UNDER the cheekbone: the plane turns away from the
+      // light below the bone — a soft dark band
+      {
+        const uc = Math.max(0, 1 - Math.hypot(
+          (x - (fcx - 0.12 * faceH)) / (0.10 * faceH),
+          (y - (yHairline + 0.64 * faceH)) / (0.05 * faceH)));
+        r -= 18 * uc; gg -= 14 * uc; b -= 8 * uc;
+      }
+      // the JAW shadow: the plane below the cheek faces down and away
+      {
+        const jaw = Math.max(0, 1 - Math.hypot(
+          (x - fcx) / (0.18 * faceH),
+          (y - (yHairline + 0.74 * faceH)) / (0.05 * faceH)));
+        r -= 12 * jaw; gg -= 9 * jaw; b -= 5 * jaw;
+      }
+      // the UNDER-NOSE shadow: the nose projects and casts a shadow on
+      // the upper lip zone
+      {
+        const un = Math.max(0, 1 - Math.hypot(
+          (x - fcx) / (0.025 * faceH),
+          (y - (yNose + 0.02 * faceH)) / (0.014 * faceH)));
+        r -= 18 * un; gg -= 14 * un; b -= 9 * un;
+      }
+      // the UNDER-LIP shadow: the lower lip projects and casts a shadow
+      // on the chin above
+      {
+        const ul = Math.max(0, 1 - Math.hypot(
+          (x - fcx) / (0.038 * faceH),
+          (y - (yMouth + 0.035 * faceH)) / (0.016 * faceH)));
+        r -= 14 * ul; gg -= 11 * ul; b -= 7 * ul;
+      }
+      // the EARS: poke out at the sides — skin patches catching light
+      {
+        const earC = Math.round(yHairline + 0.58 * faceH);
+        const eu = Math.abs(x - (fcx + (x > fcx ? 1 : -1) * Math.round(0.36 * faceH))) / (0.045 * faceH);
+        const ev = Math.abs(y - earC) / (0.06 * faceH);
+        const ed = eu * eu + ev * ev;
+        if (ed < 1) {
+          r += 18 * (1 - ed); gg += 6 * (1 - ed); b -= 2 * (1 - ed);
+        }
+      }
+
       // blush: soft pink on the cheek mounds + around the mouth — the
       // photo's cheeks run (242,204,187) vs forehead (233,205,190): the
       // blush widens the r−g gap and leaves g,b alone
