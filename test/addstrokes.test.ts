@@ -87,10 +87,10 @@ await test('addStrokes appends through applyOps (validation + cap)', async () =>
 
 await test('appended records render through the native engine (replay parity)', async () => {
   makeProject();
-  // A: addStrokes (data op) then render the same records via strokePath
+  // A: addStrokes alone — P1.4 replays the records onto the raster
+  // (the layer PNG is the rasterization of its strokes)
   await applyOps(PROJ, [{ op: 'addStrokes', id: 'l', strokes }]);
-  run(strokes.map((st) => ({ op: 'strokePath', id: 'l', brush: st.brush, points: st.points, seed: st.seed })));
-  assert(existsSync(join(PROJ, 'images', 'l.png')), 'raster written');
+  assert(existsSync(join(PROJ, 'images', 'l.png')), 'raster written by the replay');
   // B: the second layer (fresh raster) painted DIRECTLY with the same
   // strokePath ops
   const cvb = createCanvas(64, 64);

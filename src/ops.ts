@@ -496,6 +496,40 @@ function writeBlankPng(abs: string, w: number, h: number): void {
   writeFileSync(abs, cv.toBuffer('image/png'));
 }
 
+/** P1.4 (strokes-as-data): re-materializes a paint layer's PNG from its
+ *  stroke records through the native engine — each record replays through
+ *  the SAME v2 core (paint_v2::stroke_v2_execute) it was written with, so
+ *  a replay is bit-identical to the original strokes. Records carry
+ *  layer-local points, so the mapping is identity. `from` replays only the
+ *  tail (addStrokes' incremental half). */
+async function replayStrokes(root: string, layer: Layer, records: Array<Record<string, unknown>>, from = 0): Promise<void> {
+  if (!layer.imageFile) throw new Error('replayStrokes: needs an image layer');
+  const engine = findNativeEngine();
+  if (!engine) {
+    throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+  }
+  const tmp = resolve(tmpdir(), `compo-replay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  mkdirSync(tmp, { recursive: true });
+  try {
+    for (let i = from; i < records.length; i++) {
+      const rec = records[i];
+      // records carry the engine-native colour (0..1 floats) — replay as-is
+      const recBrush = rec.brush as Record<string, unknown>;
+      const col = recBrush.color as number[] | undefined;
+      if (Array.isArray(col) && col.length === 3) recBrush.color = [col[0], col[1], col[2], 1];
+      const opPath = resolve(tmp, `r${i}.json`);
+      writeFileSync(opPath, JSON.stringify(rec));
+      const res = spawnSync(engine, ['paint-stroke', resolve(root, layer.imageFile), opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
+      if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+      }
+      if (res.status !== 0) throw new Error(`replayStrokes: stroke ${i}: ${res.stderr?.trim() || `exit ${res.status}`}`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 /** Locates the native paint engine (compo-rs): COMPO_NATIVE_ENGINE wins,
  *  then the dev build location. P0.2 (field-knight F2). */
 function findNativeEngine(): string | null {
@@ -585,11 +619,18 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
       writeFileSync(selFile, scv.toBuffer('image/png'));
     }
     const opPath = resolve(tmp, 'op.json');
-    // the engine's colour is straight RGBA (display RGB 0..255, alpha 0..1):
-    // a 3-channel [r,g,b] pads with alpha 1
+    // the engine's colour fields are straight RGBA in 0..1 floats (the
+    // default [0,0,0,1] = black): agents write 0..255 8-bit channels —
+    // normalize, padding a 3-channel [r,g,b] with alpha 1
     const brush = op.brush as Record<string, unknown>;
-    const col = brush.color as number[] | undefined;
-    if (Array.isArray(col) && col.length === 3) brush.color = [col[0], col[1], col[2], 1];
+    for (const key of ['color', 'background'] as const) {
+      const c = brush[key] as number[] | undefined;
+      if (Array.isArray(c) && c.some((v) => v > 1)) {
+        brush[key] = [c[0] / 255, c[1] / 255, c[2] / 255, (c[3] ?? 1) > 1 ? (c[3] as number) / 255 : (c[3] ?? 1)];
+      } else if (Array.isArray(c) && c.length === 3) {
+        brush[key] = [c[0], c[1], c[2], 1];
+      }
+    }
     for (const poly of polys) {
       writeFileSync(opPath, JSON.stringify({ ...op, points: poly }));
       const args = [
@@ -1032,6 +1073,21 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       });
       layer.strokes = op.strokes as Array<Record<string, unknown>>;
       if (m.version < 13) m.version = 13;
+      // P1.4: the PNG is the rasterization of the stroke list — re-materialize
+      if (layer.strokes.length > 0) {
+        if (!layer.imageFile) {
+          const rel = `images/${id}.png`;
+          writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+          layer.imageFile = rel;
+        }
+        const { loadImage } = await import('@napi-rs/canvas');
+        const img = await loadImage(resolve(root, layer.imageFile));
+        const cv = createCanvas(img.width, img.height);
+        cv.getContext('2d').clearRect(0, 0, img.width, img.height);
+        writeFileSync(resolve(root, layer.imageFile), cv.toBuffer('image/png'));
+        await replayStrokes(root, layer, layer.strokes, 0);
+        console.log(`setStrokes ${id}: ${layer.strokes.length} strokes replayed`);
+      }
       break;
     }
     case 'addStrokes': {
@@ -1052,6 +1108,14 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       });
       layer.strokes = [...existing, ...(op.strokes as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;
+      // P1.4: incremental materialization — only the appended tail replays
+      if (!layer.imageFile) {
+        const rel = `images/${id}.png`;
+        writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+        layer.imageFile = rel;
+      }
+      await replayStrokes(root, layer, layer.strokes, existing.length);
+      console.log(`addStrokes ${id}: +${op.strokes.length} strokes replayed`);
       break;
     }
     case 'exportStrokes': {

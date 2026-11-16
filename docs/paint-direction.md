@@ -263,11 +263,13 @@ Standing constraints honored throughout: CPU-complete and CPU-authoritative
 it free), every core raise ships its UI affordance, TS+Rust parity gate
 on every engine change, bilingual docs in the same commit.
 
-### P0 — the field blockers (2026-11-16, from the knight production test)
+### P0 — the field blockers (2026-11-16, from the knight production test) — LANDED
 
-Small, sharp, days-not-weeks; they unblock the roguelike project's
-production line immediately and de-risk P1's surface. Fix sketches come
-from the field report itself.
+All four shipped same-day under `test/paint-p0.test.ts` (blank paint
+layer, native forwarding byte-identical to `apply`, alpha-preserve
+procedural grain, the recipe in the manual). Small, sharp, days-not-weeks;
+they unblock the roguelike project's production line immediately and
+de-risk P1's surface. Fix sketches come from the field report itself.
 
 1. **Blank paint layer** (F1): `addLayer` accepts an image layer with no
    `imageFile`/`imageSource` — a lazy tiled raster materializes on first
@@ -333,6 +335,15 @@ blocked by the same F2.
    Acceptance: fixed synthetic strokes (linear pressure ramps) probe-
    measured for width/flow curves; replay parity 0-delta TS↔Rust; a
    recorded human stroke replays pixel-identical.
+   Headless gates LANDED (test/paint-p1.test.ts, 10 probes): pressure→size,
+   fade taper, flow accumulation, the whole-stroke opacity cap, seeded
+   scattering, pencil AA-off, texture-tip grain, wet-edge rims, color
+   dynamics, and strokes-as-data replay (setStrokes/addStrokes
+   re-materialize the layer PNG through the shared v2 core — the records
+   are the spec, the PNG their rasterization). The engine-side semantics
+   (mapping curves, tilt, airbrush build-up, dual brush, mixer) were
+   already native (engine-rs/src/paint/brush.rs — the T-series port);
+   the TS forwarder exercises them via the one shared core.
 
 ### P2 — line feel & coloring (the SAI/CSP block)
 
