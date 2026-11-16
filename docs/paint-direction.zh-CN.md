@@ -7,7 +7,8 @@ Owner 设定方向：原画师/概念设计师要能在 compo 里从草图一路
 的盘点（每条判定都带 file:line 证据）、参考地图（从哪里取什么）、以及
 分阶段路线。它沿用 [ps-techniques](ps-techniques.md) 的三层框架，并把
 [Genesis](genesis.md) 的北极星重定义（数字绘画，2026-11-13）作为自己的
-agent 侧延伸来消化。
+agent 侧延伸来消化。优先级经实测校准：[骑士生产实测](field-knight-paint.md)
+（2026-11-16）在真实使用中验证了核心链路，并把发现提升为 P0。
 
 **一句话论题：笔画即数据（strokes as data）。** compo 已经把文字和形状
 渲染为「spec 的光栅化」、把动画渲染为「t 的函数」。绘画加入同一个模式
@@ -29,6 +30,32 @@ agent 侧延伸来消化。
   和 owner 设定的桌面采用闸门（ps-techniques Goal 2 #4：「触感广度的
   工作要从画师实际报出的摩擦清单里长出来」）都指向这里：这份 38 条清单
   就是那张摩擦清单。
+
+## 实测校准 —— 骑士生产测试（2026-11-16）
+
+真实项目（roguelike-build）让 agent 用纯 op 给游戏资产加细节——甲片缝线、
+雕纹、铆钉、边缘磨损、颗粒；一个 37 op 批次。结论：**核心绘画链路是好的**
+（strokePath 线质量、实时蒙版、probe/bisect 循环——不许回退）。缺口恰好落在
+盘点预言的地方（"没有动力学通道、没有笔尖形状、没有笔画数据"），外加三个
+从编辑器侧看不见的无头工作流阻塞项。每条发现现在都有路线槽位；脸部真实感线
+（Genesis 阶段③ / C5 厚涂品味闸门）消化的是同一批工作——一次引擎 raise
+同时服务游戏资产画师、人类画师和脸部管线。
+
+| 实测发现 | 阻塞了什么 | 审计条目 | 路线槽位 |
+|---|---|---|---|
+| F1 无空白绘画层 | 无头 agent 不碰文件系统就无法开始作画——破坏 ops 唯一变更面的纯粹性 | 新增（工作流） | **P0.1** |
+| F2 v13 `brush` spec 被无头路径拒绝 | 最新笔画语义（笔通道、重放）CLI/MCP 用不了——正是大师级脸部线需要的压感路径 | 1, 36–38 | **P0.2** |
+| F3 paintProcedural 无视目标 alpha | 给非矩形主体加纹理——最高频的质感操作——静默污染全画布 | 8 相邻 | **P0.3** |
+| F4 无图片/纹理笔尖 | 绘画感表面靠叠层假扮，op 数 3–5 倍；Genesis 阶段③的质感笔刷语义就是这个 | 6 | **P1.3** |
+| F5 flow 与 opacity 不分 | 罩釉/渐次堆积要 N 条低 opacity 笔画（脸部渲染的罩釉因缺这个原语只能逐像素手搓） | 10 | **P1.2** |
+| F6 无 taper | 线稿收锋（睫毛线、发丝、刀光）要多段变宽路径，op 数 3–4 倍 | 4 | **P1.2** |
+| F7 无预设系统 | 37 op 里重复 25+ 组参数块；一致性靠自觉 | 11 | **P3.2** |
+| F8 笔画 × 骨骼帧 | 笔画数据化 × 骨骼动画 | 38 相邻 | **P4.2**（或 roguelike 集成层） |
+| F9 程序化文档缺口 | `setMaskSource` 透明主体配方无文档 | — | **P0.4** |
+
+PS 大师级真人质感这条升级方向（Genesis 脸部线明言的：压感软笔刷、纹理
+笔尖、flow 罩釉、smudge 混合、taper 线稿手感）与这份实测报告要的是同一批
+raise。P0 因实测报告而生；P1–P3 携带它的证据。
 
 ## 盘点 —— 38 条 vs 代码（2026-11-14）
 
@@ -181,15 +208,41 @@ dab `pressures[]`、整笔不透明度覆盖上限、GPU 段流式传输带两�
   高频原始路径）、`getPredictedEvents()`（预测渲染）：浏览器输入工具箱
   全套；Tauri 壳（WebView2）经 Chromium 全部继承。
 
-## 路线（四个阶段，每阶段带闸门）
+## 路线（五个阶段，每阶段带闸门）
 
 全程遵守常设约束：CPU 完备且 CPU 权威（owner 政策 2026-11-03；GPU 只
 加速）、format-first（agent 层免费获得）、每个 core raise 带它的 UI
 affordance、每次引擎改动过 TS+Rust parity 门、文档双语同提交。
 
+### P0 —— 实测阻塞项（2026-11-16，源自骑士生产测试）
+
+小而锋利，以天计而非以周计；立刻解锁 roguelike 项目的生产线，同时为 P1
+的表面去风险。修法草案直接来自实测报告。
+
+1. **空白绘画层**（F1）：`addLayer` 接受不带 `imageFile`/`imageSource`
+   的图像层——惰性 tile 光栅在第一笔落地时物化（像素仍是光栅化结果；
+   画之前不落任何东西）。agent 路径只需
+   `{op:'addLayer', layer:{id, kind:'image'}}`。
+2. **原生引擎转发**（F2）：CLI/MCP 的 `strokePath` 携带 v13 `brush` spec
+   时探测原生引擎并自动转发（parity 照常把关）；无引擎时报错文案自带
+   一行切换指引。TS 侧两种情况都校验 spec——静默回退 legacy 字段是 bug，
+   不是路径。
+3. **保 alpha 的程序化纹理**（F3）：`paintProcedural` 增加
+   `alpha: 'preserve' | 'overwrite'`（默认 preserve：程序化像素只落在
+   目标已有 alpha 之内）；`setMaskSource` 配方写进 op 注释，作为显式
+   蒙版的替代路径。
+4. **透明主体配方进文档**（F9）：paintProcedural / definePattern /
+   stamp(pattern) 的 op 注释带上三行「颗粒 → 蒙版 → 混合」工作流；
+   手册补无头绘画一节。
+   验收：骑士试点的 37 op 批次重放时，工程目录之外零文件系统写入；
+   v13 brush spec 经原生引擎被接受；颗粒只落在甲片上；probe 点稳定。
+
 ### P1 —— 笔画引擎核 + 笔画数据化（v13）
 
-解锁性 raise；覆盖条目 1–5、7、10、36–38 及 34/35 的地基。
+解锁性 raise；覆盖条目 1–5、7、10、36–38 及 34/35 的地基——现在带着
+生产证据：骑士一个 37 op 批次内接连撞上 F2（spec 被拒）、F4（无笔尖）、
+F5（无 flow）、F6（无 taper），而 Genesis 大师级脸部线的压感路径同样被
+F2 卡死。
 
 1. **输入管线**：消费 coalesced 事件 + 与 rAF 解耦的笔画输入缓冲；
    绘画层只从自己的脏 tile 合成（消灭每 move 全栈 recompose）；先测量
@@ -202,6 +255,8 @@ affordance、每次引擎改动过 TS+Rust parity 门、文档双语同提交。
 3. **笔尖模型 v2**：图片笔尖 + 纹理笔尖 + 双重笔刷；间距/散布/角度
    抖动/圆度/方向跟随成为 stamp 参数；间距成为参数（photocraft/
    Compositor 的余量携带；大笔尖用 libmypaint 的对数空间间距）。
+   Genesis 阶段③（脸部线的皮肤质感语义）直接消化它——F4 的"3–5 倍
+   叠层假扮"正是脸部渲染在逐像素代码里付过的同一笔税。
 4. **笔画进 manifest（格式 v13）**：绘画层携带 `strokes` 记录（点带
    `pressure/tiltX/tiltY/rotation/dt`，笔刷规格按 id 引用）；像素仍是
    其光栅化（text 图层的模式）。`strokePath` 获得同样的可选逐点通道
@@ -240,6 +295,8 @@ affordance、每次引擎改动过 TS+Rust parity 门、文档双语同提交。
 1. 混色笔参数化（load/flow/wetness/clean）在 smudge tip-buffer 基座上
    （photocraft `mixer.rs` + libmypaint smudge 作规范）；湿边；画布纹
    理笔画质感（`paintProcedural` 的 grain 升为笔刷级纹理通道）。
+   Genesis 脸部线剩下的工艺缺口（向 PS 大师级皮肤档迈进的柔化混合）与
+   C5 厚涂品味闸门都消化这一条。
 2. 预设库 UI（分组/搜索/收藏）+ `.abr` 导入（photocraft `abr.rs` 作
    规范：先采样笔尖 —— 90% 场景 —— 后计算笔尖；纹理/双重 descriptor
    随后）。内置入门套件 + CC0 的 libmypaint 笔刷定义。

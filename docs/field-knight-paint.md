@@ -111,6 +111,25 @@
 - Educational validation errors (the points-format error taught the correct shape inline)
 - validate→apply atomicity; probe + layer-toggle bisect debuggability
 
+## Disposition (2026-11-16 — merged into paint-direction)
+
+Every finding has a landing slot in [paint-direction](paint-direction.md);
+**P0 exists because of this report**. The face-realism track (Genesis
+stage ③ / the C5 impasto gate) consumes the same raises — one engine
+raise serves the game-asset painter, the human painter and the face
+pipeline.
+
+- F1 → **P0.1** blank paint layer (lazy tiled raster)
+- F2 → **P0.2** native-engine forwarding for v13 `brush` specs
+- F3 → **P0.3** `paintProcedural` `alpha: 'preserve'`
+- F4 → **P1.3** tip model v2 — Genesis stage ③'s texture-brush semantics are the same work
+- F5 → **P1.2** dynamics channels (flow per PS semantics)
+- F6 → **P1.2** taper in/out
+- F7 → **P3.2** preset library + `.abr` (presets are manifest data under strokes-as-data)
+- F8 → **P4.2** part-local coordinates riding transforms; per-rig-frame batching may live in the roguelike integration layer
+- F9 → **P0.4** the transparent-subject recipe in op comments + manual
+- "Verified working" → regression guards (the don't-regress list)
+
 ## Repro
 
 - Project: `D:/work/_knight_compo/knight.compo` (1024×768, v13+, base + 4 paint layers)

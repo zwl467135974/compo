@@ -9,7 +9,10 @@ requirement list audited against the actual code (every verdict has a
 file:line pointer), the reference map (what to take from where), and the
 phased route. It extends the [ps-techniques](ps-techniques.md) three-layer
 framework and consumes the [Genesis](genesis.md) north-star redefinition
-(digital painting, 2026-11-13) as its agent-side half.
+(digital painting, 2026-11-13) as its agent-side half. Priorities are
+field-calibrated: the [knight production test](field-knight-paint.md)
+(2026-11-16) validated the core chain in real use and promoted its
+findings to P0.
 
 **One-line thesis: strokes are data.** compo already renders text and
 shapes as *rasterizations of a spec*, and animation as *a function of t*.
@@ -36,6 +39,36 @@ every data-derived feature (replay, timelapse, part libraries) for free.
   (ps-techniques Goal 2 #4: "tactile-breadth work built from the
   friction list artists actually report") both point here: this 38-item
   list IS the friction list.
+
+## Field calibration — the knight production test (2026-11-16)
+
+A real project (roguelike-build) ran an agent painting game-asset details
+through pure ops — armor seams, engraving, rivets, edge wear, grain; one
+37-op batch. Verdict: **the core painting chain works** (strokePath line
+quality, live masks, probe/bisect loop — do not regress). The gaps land
+exactly where the audit predicted ("no dynamics channels, no tip shapes,
+no stroke data") plus three headless-workflow blockers nobody could see
+from the editor side. Each finding now has a route slot; the face-realism
+track (Genesis stage ③ / the C5 impasto gate) consumes the same work —
+one engine raise serves the game-asset painter, the human painter and the
+face pipeline alike.
+
+| Field | What it blocked | Audit | Route slot |
+|---|---|---|---|
+| F1 no blank paint layer | headless agent must touch the filesystem before painting — breaks ops-only purity | new (workflow) | **P0.1** |
+| F2 v13 `brush` spec rejected headless | the newest stroke semantics (stylus channels, replay) unusable from CLI/MCP — exactly the pressure path the master-face line needs | 1, 36–38 | **P0.2** |
+| F3 paintProcedural ignores destination alpha | texturing a non-rectangular subject — the highest-frequency texturing move — silently pollutes | 8-adjacent | **P0.3** |
+| F4 no image/texture tips | painterly surfaces faked by layered stacking, 3–5× the ops; Genesis stage ③'s texture-brush semantics ARE this | 6 | **P1.3** |
+| F5 no flow | glaze/build-up needs N low-opacity strokes (the face render's glaze was hand-rolled per-pixel for lack of this primitive) | 10 | **P1.2** |
+| F6 no taper | line-work ends (lash lines, hair strands, blade light) need 3–4× the ops as multi-segment paths | 4 | **P1.2** |
+| F7 no preset system | 25+ repeated parameter blocks per 37-op run; consistency by discipline | 11 | **P3.2** |
+| F8 strokes × rig frames | strokes-as-data × skeletal animation | 38-adjacent | **P4.2** (or the roguelike integration layer) |
+| F9 procedural docs | the `setMaskSource` transparent-subject recipe undocumented | — | **P0.4** |
+
+The PS-master realism bar (the Genesis face track's stated upgrade
+direction — pressure soft brushes, texture tips, flow glazing, smudge
+blending, taper line quality) and this field report demand the same
+raises. P0 exists because of the field report; P1–P3 carry its evidence.
 
 ## The audit — 38 items vs the code (2026-11-14)
 
@@ -200,17 +233,50 @@ already ported into compo as patchfill) and `GuidedMatte.swift`
   (predictive rendering): the complete browser input toolbox; WebView2
   (the Tauri shell) inherits all of it via Chromium.
 
-## The route (four phases, each gated)
+## The route (five phases, each gated)
 
 Standing constraints honored throughout: CPU-complete and CPU-authoritative
 (owner policy 2026-11-03; GPU only accelerates), format-first (agent gets
 it free), every core raise ships its UI affordance, TS+Rust parity gate
 on every engine change, bilingual docs in the same commit.
 
+### P0 — the field blockers (2026-11-16, from the knight production test)
+
+Small, sharp, days-not-weeks; they unblock the roguelike project's
+production line immediately and de-risk P1's surface. Fix sketches come
+from the field report itself.
+
+1. **Blank paint layer** (F1): `addLayer` accepts an image layer with no
+   `imageFile`/`imageSource` — a lazy tiled raster materializes on first
+   stroke (pixels stay the rasterization; nothing persists until
+   painted). The agent path is `{op:'addLayer', layer:{id, kind:'image'}}`
+   alone.
+2. **Native-engine forwarding** (F2): CLI/MCP `strokePath` carrying a v13
+   `brush` spec detects the native engine and forwards automatically
+   (parity gate applies); without the engine present, the error carries
+   the one-liner to switch. The TS side validates the spec either way —
+   silent fallback to legacy fields is a bug, not a path.
+3. **Alpha-preserving procedural texture** (F3): `paintProcedural` gains
+   `alpha: 'preserve' | 'overwrite'` (default preserve: procedural
+   pixels land only inside the target's existing alpha); the
+   `setMaskSource` recipe is documented in the op comment as the
+   explicit-mask alternative.
+4. **The transparent-subject recipe in docs** (F9): paintProcedural /
+   definePattern / stamp(pattern) op comments carry the three-line
+   grain → mask → blend workflow; the manual gains the headless-painting
+   section.
+   Acceptance: the knight pilot's 37-op batch replays with zero
+   filesystem writes outside the project dir; v13 brush specs accepted
+   via the native engine; grain lands only on the armor; probe points
+   stable.
+
 ### P1 — the stroke engine core + strokes-as-data (v13)
 
 The unblocking raise; items 1–5, 7, 10, 36–38 and the substrate for
-34/35.
+34/35 — now with production evidence: the knight run hit F2 (spec
+rejected headless), F4 (no tips), F5 (no flow), F6 (no taper) in a
+single 37-op batch, and the Genesis master-face line's pressure path is
+blocked by the same F2.
 
 1. **Input pipeline**: coalesced-event consumption + a stroke input
    buffer decoupled from rAF; paint layer composited from its own dirty
@@ -228,6 +294,9 @@ The unblocking raise; items 1–5, 7, 10, 36–38 and the substrate for
    scatter / angle jitter / roundness / follow-direction as stamp
    parameters; spacing becomes a parameter (photocraft/Compositor
    remainder-carry; libmypaint log-space spacing for large tips).
+   Genesis stage ③ (the face line's skin-texture semantics) consumes
+   this directly — F4's "3–5× fake-pile" is the same tax the face
+   render paid in per-pixel code.
 4. **Strokes as manifest data (format v13)**: paint layers carry a
    `strokes` record (points with `pressure/tiltX/tiltY/rotation/dt`,
    brush spec by id); pixels remain the rasterization (the text-layer
@@ -276,7 +345,9 @@ Items 8, 9, 11, 24 (deep), 31, 33, 34.
 1. Mixer brush parameterization (load/flow/wetness/clean) on the smudge
    tip-buffer base (photocraft `mixer.rs` + libmypaint smudge as specs);
    wet edges; canvas-grain stroke texture (`paintProcedural` grain
-   becomes a brush-level texture channel).
+   becomes a brush-level texture channel). The Genesis face line's
+   remaining craft gap (soft blending toward the PS-master skin bar) and
+   the C5 impasto taste gate consume this item.
 2. Preset library UI (groups/search/favorites) + `.abr` import
    (photocraft `abr.rs` as spec: sampled tips first — the 90% case —
    computed tips second; texture/dual descriptors later). Bundled starter
