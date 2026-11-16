@@ -184,9 +184,9 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const yHairline = h - faceH;
   const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
   const yBrow = yHairline + 0.287 * faceH; // brow strokes y≈91.5
-  const yEyes = yHairline + 0.439 * faceH; // eye centers — YuNet (109.1 of 123.2)
-  const yNose = yHairline + 0.688 * faceH; // nose base y≈144
-  const yMouth = yHairline + 0.763 * faceH; // lip parting y≈152 — chin 0.237·faceH below
+  const yEyes = yHairline + 0.439 * faceH; // eye centers — YuNet (109.1)
+  const yNose = yHairline + 0.73 * faceH; // nose base y≈144.5
+  const yMouth = yHairline + 0.805 * faceH; // lip parting y≈154 — YuNet corners
   const yChin = h;
   // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
   // with the cheek expansion (widening the cheeks must not grow the eyes)

@@ -27,8 +27,8 @@ const faceH = 0.785 * H;
 const yHairline = Math.round(0.215 * H); // 133
 const yBrow = Math.round(yHairline + 0.287 * faceH); // 273
 const yEyes = Math.round(yHairline + 0.439 * faceH); // 351
-const yNose = Math.round(yHairline + 0.688 * faceH); // 468
-const yMouth = Math.round(yHairline + 0.763 * faceH); // 505
+const yNose = Math.round(yHairline + 0.695 * faceH); // 490
+const yMouth = Math.round(yHairline + 0.773 * faceH); // 514
 const maxHalf = 0.43 * faceH; // 191
 const eyeDX = Math.round(0.206 * faceH); // 101 — eye centers at 179/379
 

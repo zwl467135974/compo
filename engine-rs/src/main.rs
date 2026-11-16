@@ -332,6 +332,7 @@ mod patchfill;
 mod heal;
 mod liquify;
 mod ml;
+mod faces;
 mod psd;
 mod mcp;
 mod probe;
@@ -351,7 +352,7 @@ use apply::apply_command;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json>"));
+    let cmd = args.get(1).map(String::as_str).unwrap_or_else(|| fail("usage: compo-rs render <dir> -o <out.png> | apply <dir> <ops.json> | facelandmarks <image.png>"));
     // Ctrl+C stops the long walks at the next scanline checkpoint (exit 130)
     // instead of mid-write; serve installs its own cancellation via
     // notifications/cancelled, so the handler must not swallow it there
@@ -544,7 +545,17 @@ fn main() {
         println!("{{\"applied\":{}}}", steps.len());
         return;
     }
-    if cmd == "mcp" {
+    if cmd == "facelandmarks" {
+        let path = PathBuf::from(args.get(2).unwrap_or_else(|| fail("facelandmarks: missing image path")));
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| fail(&format!("facelandmarks: {{e}}")));
+        let img = decode_png(&bytes, "facelandmarks");
+        let px: Vec<[f32; 4]> = img.px.chunks_exact(4)
+            .map(|c| [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, c[3] as f32 / 255.0])
+            .collect();
+        let faces = faces::detect(&px, img.w as usize, img.h as usize, 0.3);
+        println!("{}", serde_json::to_string_pretty(&faces.unwrap_or_default()).unwrap_or_else(|e| fail(&format!("json: {e}"))));
+        return;
+    } else if cmd == "mcp" {
         // the agent surface (src/mcp.ts port) — stdio JSON-RPC
         mcp::serve();
         return;
