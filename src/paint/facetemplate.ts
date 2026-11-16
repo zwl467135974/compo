@@ -73,14 +73,46 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 const OUTLINE: [number, number][] = [
   [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.10, 0.58], [0.14, 0.65],
   [0.18, 0.73], [0.23, 0.81], [0.28, 0.89], [0.33, 0.96], [0.37, 1.00],
-  [0.46, 0.97], [0.57, 0.94], [0.61, 0.855], [0.69, 0.74], [0.79, 0.583],
-  [0.845, 0.333], [0.88, 0.30], [0.93, 0.20], [1.00, 0.05],
+  [0.46, 0.97], [0.57, 0.94], [0.61, 0.855], [0.66, 0.80], [0.72, 0.72],
+  [0.78, 0.60], [0.84, 0.46], [0.90, 0.32], [0.95, 0.20], [1.00, 0.05],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
 function smoothstep(a: number, b: number, x: number): number {
   const u = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return u * u * (3 - 2 * u);
+}
+
+/** cubic bezier through anchor points — the PEN TOOL's smooth curve
+ *  (点线面: the anchors are the 点, the evaluated curve is the 线; handles
+ *  = 1/6 of the neighbor spacing, C1 — no polygonal faceting) */
+function bezThrough(pts: Pt[]): Array<[Pt, Pt, Pt, Pt]> {
+  const segs: Array<[Pt, Pt, Pt, Pt]> = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    segs.push([
+      p1,
+      [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+      [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+      p2,
+    ]);
+  }
+  return segs;
+}
+/** evaluate bezier segments into a dense polyline for stroking */
+function bezEval(segs: Array<[Pt, Pt, Pt, Pt]>, steps = 20): Pt[] {
+  const out: Pt[] = [];
+  for (const [p0, c0, c1, p1] of segs) {
+    for (let i = 0; i < steps; i++) {
+      const s = i / steps, s2 = s * s, s3 = s2 * s, q = 1 - s;
+      out.push([
+        q * q * q * p0[0] + 3 * q * q * s * c0[0] + 3 * q * s * s * c1[0] + s3 * p1[0],
+        q * q * q * p0[1] + 3 * q * q * s * c0[1] + 3 * q * s * s * c1[1] + s3 * p1[1],
+      ]);
+    }
+  }
+  out.push(segs[segs.length - 1][3]);
+  return out;
 }
 
 /** Catmull-Rom (finite-difference Hermite) through the measured anchors. */
@@ -334,29 +366,29 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
     // curtains easing down past the jaw); the second is the face outline —
     // two curves, because hair and skin have different boundaries
     for (const s of [-1, 1] as const) {
-      const n = 40;
-      const hair: Pt[] = [];
-      for (let i = 0; i <= n; i++) hair.push([fcx + s * g.halfAt((i / n) * yHairline, s), (i / n) * yHairline]);
+      const n = 14; // coarse anchors — the BEZIER supplies the smoothness
+      const hairPts: Pt[] = [];
+      for (let i = 0; i <= n; i++) hairPts.push([fcx + s * g.halfAt((i / n) * yHairline, s), (i / n) * yHairline]);
       for (let i = 1; i <= n; i++) {
         const y = yHairline + (i / n) * (yChin - yHairline);
-        hair.push([fcx + s * g.halfAt(y, s), y]);
+        hairPts.push([fcx + s * g.halfAt(y, s), y]);
       }
-      strokes.push(hair);
-      const face: Pt[] = [];
+      strokes.push(bezEval(bezThrough(hairPts), 10));
+      const facePts: Pt[] = [];
       for (let i = 0; i <= n; i++) {
         const y = yHairline + (i / n) * (yChin - yHairline);
-        face.push([fcx + s * g.faceHalfAt(y, s), y]);
+        facePts.push([fcx + s * g.faceHalfAt(y, s), y]);
       }
-      strokes.push(face);
+      strokes.push(bezEval(bezThrough(facePts), 12));
     }
     // guides at the measured lines
     {
-      const arch: Pt[] = [];
-      for (let i = 0; i <= 24; i++) {
-        const x = fcx + (-0.66 + (1.32 * i) / 24) * g.maxHalf;
-        arch.push([x, g.hairlineYAt(x)]);
+      const archPts: Pt[] = [];
+      for (let i = 0; i <= 12; i++) {
+        const x = fcx + (-0.66 + (1.32 * i) / 12) * g.maxHalf;
+        archPts.push([x, g.hairlineYAt(x)]);
       }
-      strokes.push(arch);
+      strokes.push(bezEval(bezThrough(archPts), 10));
     }
     strokes.push([[fcx - g.faceHalfAt(yBrow, -1) * 0.95, yBrow], [fcx + g.faceHalfAt(yBrow, 1) * 0.95, yBrow]]);
     strokes.push([[fcx - g.faceHalfAt(yEyes, -1) * 0.9, yEyes], [fcx + g.faceHalfAt(yEyes, 1) * 0.9, yEyes]]);
@@ -374,7 +406,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
         [ex - eyeHW, yEyes], [ex - eyeHW * 0.45, yEyes - 0.020 * faceH], [ex + eyeHW * 0.45, yEyes - 0.020 * faceH],
         [ex + eyeHW, yEyes], [ex + eyeHW * 0.45, yEyes + 0.024 * faceH], [ex - eyeHW * 0.45, yEyes + 0.024 * faceH], [ex - eyeHW, yEyes],
       ];
-      paintStroke(data, w, h, almond, lw * 0.85, INK, 0.6);
+      paintStroke(data, w, h, bezEval(bezThrough(almond), 8), lw * 0.85, INK, 0.6);
     }
   }
 }
