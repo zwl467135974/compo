@@ -33,3 +33,6 @@ tmp-dyn-rs/
 corpus/AUTORUN.lock
 tmp-photocraft/
 tmp-release.json
+
+tmp-*.mjs
+tmp-*.json
