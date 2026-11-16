@@ -18,7 +18,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
 import { drawFaceTemplate, renderHead, validateFaceSpec } from '../src/paint/facetemplate.js';
 
-const W = 560; // wide enough for the hair rim + ears beyond the face edge
+const W = 640; // wide enough for the measured hair curtains (0.58·faceH) + the ear zone
 const H = 620;
 const CX = W / 2;
 // measured canon (buildGeom): faceH = 0.78h, crown 0.22h, face nearly as
@@ -93,9 +93,10 @@ test('construction lines — measured lines inked at their canon rows', async ()
     return 0;
   })();
   assert.ok(peakEdge - CX > 0.90 * maxHalf, `cheek peak wide (${peakEdge - CX})`);
-  // the EARS poke past the face edge at t≈0.63
+  // the HAIR curtain rides well past the face edge at the ear row —
+  // measured on the photo (dark-pixel scan): ≈0.58·faceH = 1.35·maxHalf
   const earY = Math.round(yHairline + 0.63 * faceH);
-  const earEdge = (() => {
+  const curtainEdge = (() => {
     let mx = 0;
     for (let y = earY - 2; y < earY + 7; y++) {
       for (let x = W - 1; x > CX; x--) {
@@ -104,7 +105,8 @@ test('construction lines — measured lines inked at their canon rows', async ()
     }
     return mx;
   })();
-  assert.ok(earEdge - CX > 1.02 * maxHalf, `ear pokes past the face edge (${earEdge - CX})`);
+  assert.ok(curtainEdge - CX > 1.25 * maxHalf && curtainEdge - CX < 1.50 * maxHalf,
+    `hair curtain at the measured 0.58·faceH band (${curtainEdge - CX}, maxHalf ${maxHalf.toFixed(0)})`);
 });
 
 test('plane shading — sockets darker than the forehead, light flips the asymmetry', async () => {
@@ -188,16 +190,16 @@ test('value render — light side brighter, nose flank lit, socket occluded', as
   // a pure side light grazes the ridge crest — the lit LEFT FLANK of the
   // nose wedge carries the highlight, the far flank only picks up the fill
   assert.ok(lum(CX - 22, 420) > lum(CX + 14, 420) + 6, 'side light: the lit side of the nose brighter than the shadow side');
-  // the socket DIP darkens its walls (the bottom is flat — the occlusion
-  // lives on the slopes): the socket upper wall vs the forehead above it
-  const patchLum = (x0: number, y0: number): number => {
+  // the socket DIP darkens its upper wall (the clean pipeline keeps the
+  // shading gentle — the dip band sits ~8 luma under the forehead above it)
+  const patchLum = (x0: number, y0: number, rows: number): number => {
     let s = 0;
-    for (let y = y0; y < y0 + 16; y++) {
+    for (let y = y0; y < y0 + rows; y++) {
       for (let x = x0; x < x0 + 28; x++) s += lum(x, y);
     }
-    return s / (16 * 28);
+    return s / (rows * 28);
   };
-  assert.ok(patchLum(CX - 134, 292) < patchLum(CX - 134, 245) - 3, 'socket upper wall occluded vs forehead zone');
+  assert.ok(patchLum(CX - 134, 285, 10) < patchLum(CX - 134, 245, 10) - 4, 'socket upper wall occluded vs forehead zone');
   // the forehead's lit side brighter than its shadow side
   assert.ok(lum(CX - 100, 240) > lum(CX, 240), 'forehead lit side brighter than shadow side');
 });

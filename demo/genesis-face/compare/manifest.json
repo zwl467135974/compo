@@ -3,13 +3,13 @@
   "version": 10,
   "canvas": {
     "width": 788,
-    "height": 439
+    "height": 303
   },
   "layers": [
     {
       "id": "real",
       "kind": "image",
-      "name": "真人 ID 照",
+      "name": "真人 ID 照(同框裁剪)",
       "transform": {
         "x": 30,
         "y": 80
@@ -29,7 +29,7 @@
     {
       "id": "face-2",
       "kind": "image",
-      "name": "②明暗",
+      "name": "②干净渲染",
       "imageFile": "images/face-2.png",
       "transform": {
         "x": 522,
@@ -41,7 +41,7 @@
       "kind": "image",
       "name": "标注",
       "text": {
-        "content": "真人 ID  |  ① Loomis 构造  |  ② 明暗渲染    —  同比例对照",
+        "content": "真人 ID  |  ① 构造  |  ② 干净渲染    —  同一 head box 对照",
         "font": "\"Microsoft YaHei\", sans-serif",
         "size": 18,
         "color": [
@@ -53,7 +53,7 @@
       },
       "imageFile": "images/cap.png",
       "transform": {
-        "y": 399
+        "y": 263
       }
     }
   ]

@@ -14,7 +14,7 @@ const BH = 163;
 const faceCv = createCanvas(W, BH);
 const cctx = faceCv.getContext('2d');
 const id = cctx.getImageData(0, 0, W, BH);
-drawFaceTemplate(id.data, W, BH, { w: W, h: BH, mode: 'both', turn: 0, lightDeg: 90 });
+drawFaceTemplate(id.data, W, BH, { w: W, h: BH, mode: 'both', turn: 0, lightDeg: 90, faceH: dt.faceHRatio, rowRatios: dt.rows });
 cctx.putImageData(id, 0, 0);
 // taller overlay canvas: the face (153) + margin below the chin, so the
 // chin rounding is never cut by the canvas edge
