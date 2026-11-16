@@ -43,7 +43,8 @@ async function renderFrame(mode: 'lines' | 'planes' | 'both' | 'render', turn = 
 }
 
 test('validateSpec — box bounds and enums', () => {
-  assert.deepEqual(validateFaceSpec({ w: 560, h: 620 }), { w: 560, h: 620, turn: 0, lightDeg: 0, mode: 'both', ambient: 0.34, contrast: 1, elev: 38 });
+  assert.deepEqual(validateFaceSpec({ w: 560, h: 620 }), { w: 560, h: 620, turn: 0, lightDeg: 0, mode: 'both', faceH: 0.785, ambient: 0.34, contrast: 1, elev: 38 });
+  assert.throws(() => validateFaceSpec({ w: 560, h: 620, faceH: 0.3 }), /faceH/);
   assert.throws(() => validateFaceSpec({ w: 10, h: 620 }), /w must be/);
   assert.throws(() => validateFaceSpec({ w: 460, h: 620, turn: 2 }), /turn/);
   assert.throws(() => validateFaceSpec({ w: 460, h: 620, lightDeg: 360 }), /lightDeg/);

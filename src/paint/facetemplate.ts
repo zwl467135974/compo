@@ -31,6 +31,8 @@ export interface FaceTemplateSpec {
   /** light direction, degrees: 0..179 = from the viewer's LEFT, 180..359 = right; default 0 */
   lightDeg?: number;
   mode?: FaceMode;
+  /** face height ratio of the box (stage ④ dial): 0.5..0.95, default 0.78 */
+  faceH?: number;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
   /** render mode only: value contrast multiplier (default 1) */
@@ -137,7 +139,7 @@ export interface Geom {
   sideX(s: 1 | -1, base: number): number;
 }
 
-export function buildGeom(w: number, h: number, turn: number): Geom {
+export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785): Geom {
   const t = turn;
   const at = Math.abs(t);
   const cx = w / 2;
@@ -146,7 +148,7 @@ export function buildGeom(w: number, h: number, turn: number): Geom {
   // classifier + u2net matte (see OUTLINE): faceH = 123px of the 158px
   // head (crown 0.22h — the chin bottom reaches y≈178, verified on the
   // taller overlay); maxW = 0.774·faceH at the eye row
-  const faceH = 0.785 * h;
+  const faceH = faceHRatio * h;
   const yHairline = h - faceH;
   const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
   const yBrow = yHairline + 0.287 * faceH; // brow strokes y≈91.5
@@ -252,7 +254,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
   }
   const lightSide = ((spec.lightDeg ?? 0) % 360) < 180 ? -1 : 1; // -1 = viewer's left
   const mode = spec.mode ?? 'both';
-  const g = buildGeom(w, h, spec.turn ?? 0);
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH);
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, farS } = g;
   const lw = Math.max(2, w * 0.004);
 
@@ -379,7 +381,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
 
 /** Validated spec from the op's raw JSON. */
 export function validateFaceSpec(raw: {
-  w?: unknown; h?: unknown; turn?: unknown; lightDeg?: unknown; mode?: unknown;
+  w?: unknown; h?: unknown; turn?: unknown; lightDeg?: unknown; mode?: unknown; faceH?: unknown;
   ambient?: unknown; contrast?: unknown; elev?: unknown;
 }): FaceTemplateSpec {
   const w = raw.w;
@@ -392,13 +394,15 @@ export function validateFaceSpec(raw: {
   if (typeof lightDeg !== 'number' || !Number.isFinite(lightDeg) || lightDeg < 0 || lightDeg >= 360) throw new Error('faceTemplate: lightDeg must be 0..359');
   const mode = raw.mode ?? 'both';
   if (mode !== 'lines' && mode !== 'planes' && mode !== 'both' && mode !== 'render') throw new Error('faceTemplate: mode must be lines|planes|both|render');
+  const faceH = raw.faceH ?? 0.785;
+  if (typeof faceH !== 'number' || !Number.isFinite(faceH) || faceH < 0.5 || faceH > 0.95) throw new Error('faceTemplate: faceH must be a number in 0.5..0.95');
   const ambient = raw.ambient ?? 0.34;
   if (typeof ambient !== 'number' || !Number.isFinite(ambient) || ambient < 0 || ambient > 1) throw new Error('faceTemplate: ambient must be 0..1');
   const contrast = raw.contrast ?? 1;
   if (typeof contrast !== 'number' || !Number.isFinite(contrast) || contrast <= 0) throw new Error('faceTemplate: contrast must be > 0');
   const elev = raw.elev ?? 38;
   if (typeof elev !== 'number' || !Number.isFinite(elev) || elev < 5 || elev > 85) throw new Error('faceTemplate: elev must be 5..85 degrees');
-  return { w, h: h as number, turn, lightDeg, mode, ambient, contrast, elev };
+  return { w, h: h as number, turn, lightDeg, mode, faceH, ambient, contrast, elev };
 }
 
 // ---- stage ②: the value render (单光源明暗) -------------------------------
@@ -441,7 +445,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fy = -Math.sin(elev * 0.7);
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
 
-  const g = buildGeom(w, h, spec.turn ?? 0);
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH);
   const { cx, fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS } = g;
   const t = spec.turn ?? 0;
   const earX = mh * outlineHalf(0.63) + 0.02 * faceH; // ear center just outside the face edge

@@ -422,7 +422,7 @@ export type Op =
       /** Loomis head construction (Genesis north-star stage ①): ball+plane
        *  skeleton, facial thirds, five-eye placement, Asaro plane blocks —
        *  deterministic paint into a new images/face-N.png layer */
-      turn?: number; lightDeg?: number; mode?: 'lines' | 'planes' | 'both' | 'render'; ambient?: number; contrast?: number; elev?: number; name?: string }
+      turn?: number; lightDeg?: number; mode?: 'lines' | 'planes' | 'both' | 'render'; faceH?: number; ambient?: number; contrast?: number; elev?: number; name?: string }
   | { op: 'setLayerAnimation'; id: string; animation: { frames: Array<{ file: string; delayMs: number }>; loopCount: number } | null } // v7 GIF timeline — full-block replace (retime/delete/duplicate are array edits); null strips animation
   | { op: 'setTimeline'; timeline: { fps: number; frameCount: number; loopCount: number } | null } // v12 document timeline (Genesis 时间维) — full-block replace; null strips
   | { op: 'setKeyframes'; id: string; keyframes: Keyframe[] | null } // v12 keyframe poses on an image layer — requires doc.timeline; null strips
