@@ -689,46 +689,54 @@ export class PaintTools {
 
     if (t === 'brush' || t === 'eraser') {
       if (this.stroke && e.buttons === 1) {
-        // 透视吸附 (T13): project the pointer onto the nearest vanishing-
-        // point ray through the previous point — CAPTURE-side, so the
-        // recorded points are the snapped ones and replays stay exact
-        let sx = p.x;
-        let sy = p.y;
-        if (this.state.perspectiveSnap) {
-          const snapped = snapToAssistant(p, this.snapPrev ?? p, this.doc.manifest?.perspective);
-          sx = snapped.x;
-          sy = snapped.y;
+        // P1.1: consume every hardware sample between frames — Chromium
+        // batches pointermove samples into coalesced events; the live
+        // stroke takes them all so fast strokes keep their pressure profile
+        // (the T11 drop-point gate reads this path)
+        const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+        const samples: PointerEvent[] = coalesced.length ? coalesced : [e];
+        for (const ev of samples) {
+          const sp = this.docPoint(ev);
+          // 透视吸附 (T13): project the pointer onto the nearest vanishing-
+          // point ray through the previous point — CAPTURE-side, so the
+          // recorded points are the snapped ones and replays stay exact
+          let sx = sp.x;
+          let sy = sp.y;
+          if (this.state.perspectiveSnap) {
+            const snapped = snapToAssistant(sp, this.snapPrev ?? sp, this.doc.manifest?.perspective);
+            sx = snapped.x;
+            sy = snapped.y;
+          }
+          this.snapPrev = { x: sx, y: sy };
+          // path smoothing: low-pass the pointer position (PS "smoothing").
+          // The v2 engine smooths inside its own walk from brush.smoothing —
+          // it gets the RAW pointer feed so the recorded points replay exactly.
+          const k = this.stroke.v2 ? 0 : this.state.smoothing;
+          let lx = this.smoothX === null ? sx : this.smoothX + (sx - this.smoothX) * (1 - k);
+          let ly = this.smoothY === null ? sy : this.smoothY + (sy - this.smoothY) * (1 - k);
+          this.smoothX = lx;
+          this.smoothY = ly;
+          if (this.stroke.local) {
+            const mapped = this.doc.docToLocal(this.stroke.layerId, lx, ly);
+            if (!mapped) continue;
+            lx = mapped.x;
+            ly = mapped.y;
+          }
+          const pressure = ev.pressure > 0 ? ev.pressure : 1;
+          this.stroke.points.push({ x: lx, y: ly, p: pressure });
+          if (this.stroke.gpu) {
+            this.stroke.gpu.lineTo(lx, ly, pressure);
+            // the GPU engine died on this segment (device loss, degenerate
+            // dispatch) — continue the stroke on the CPU, replaying so far
+            if (this.stroke.gpu.broken) this.cpuReplay(this.stroke);
+            continue;
+          }
+          if (this.stroke.v2) {
+            this.stroke.v2.lineTo(lx, ly, pressure);
+            continue;
+          }
+          this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));
         }
-        this.snapPrev = { x: sx, y: sy };
-        // path smoothing: low-pass the pointer position (PS "smoothing").
-        // The v2 engine smooths inside its own walk from brush.smoothing —
-        // it gets the RAW pointer feed so the recorded points replay exactly.
-        const k = this.stroke.v2 ? 0 : this.state.smoothing;
-        let lx = this.smoothX === null ? sx : this.smoothX + (sx - this.smoothX) * (1 - k);
-        let ly = this.smoothY === null ? sy : this.smoothY + (sy - this.smoothY) * (1 - k);
-        this.smoothX = lx;
-        this.smoothY = ly;
-        if (this.stroke.local) {
-          const mapped = this.doc.docToLocal(this.stroke.layerId, lx, ly);
-          if (!mapped) return;
-          lx = mapped.x;
-          ly = mapped.y;
-        }
-        const pressure = e.pressure > 0 ? e.pressure : 1;
-        this.stroke.points.push({ x: lx, y: ly, p: pressure });
-        if (this.stroke.gpu) {
-          this.stroke.gpu.lineTo(lx, ly, pressure);
-          // the GPU engine died on this segment (device loss, degenerate
-          // dispatch) — continue the stroke on the CPU, replaying so far
-          if (this.stroke.gpu.broken) this.cpuReplay(this.stroke);
-          return;
-        }
-        if (this.stroke.v2) {
-        this.stroke.points.push({ x: lx, y: ly, p: pressure });
-        this.stroke.v2.lineTo(lx, ly, pressure);
-        return;
-      }
-      this.applyStale(this.stroke.stroke.lineTo(lx, ly, pressure));
       }
       return;
     }
