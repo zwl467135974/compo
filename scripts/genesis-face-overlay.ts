@@ -27,6 +27,19 @@ ctx.drawImage(photo, 0, 0);
 ctx.globalAlpha = 0.55;
 ctx.drawImage(ctor, 0, 20);
 ctx.globalAlpha = 1;
+// the YuNet five landmarks (photocraft-cli image.detectFaces — see
+// demo/genesis-face/yunet-landmarks.json): CNN-measured truth drawn into
+// the same image so drawn-vs-measured is directly comparable
+const LM: Array<[number, number]> = [
+  [96.45, 110.13], [137.27, 108.05], [117.06, 136.19],
+  [100.97, 154.78], [138.31, 153.15],
+];
+ctx.fillStyle = 'rgba(0,120,255,0.9)';
+for (const [lx, ly] of LM) {
+  ctx.beginPath();
+  ctx.arc(lx, ly, 2.2, 0, Math.PI * 2);
+  ctx.fill();
+}
 const big = createCanvas(W * 3, H * 3);
 const bctx = big.getContext('2d');
 bctx.imageSmoothingEnabled = true;

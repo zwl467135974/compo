@@ -31,3 +31,5 @@ probe-*.bin
 src-tauri/binaries/
 tmp-dyn-rs/
 corpus/AUTORUN.lock
+tmp-photocraft/
+tmp-release.json
