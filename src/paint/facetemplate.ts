@@ -487,6 +487,22 @@ export interface HeadRenderSpec extends FaceTemplateSpec {
   contrast?: number;
   /** light elevation, degrees above the image plane (default 38) */
   elev?: number;
+  /** P4.3 dense-read reference (field-knight/owner proposal): the photo's
+   *  own low-pass field drives the base colour — the shading IS the
+   *  reference's, our features draw crisp on top. rgb = cols*rows*3
+   *  0..255, cov = cols*rows 0..1 (subject-matte coverage). */
+  reference?: {
+    cell: number;
+    cols: number;
+    rows: number;
+    rgb: number[];
+    cov: number[];
+    anchors?: {
+      iris?: [number, number, number];
+      lipUp?: [number, number, number];
+      lipLo?: [number, number, number];
+    };
+  };
 }
 
 /** smooth polynomial bump: 1 at u=0, 0 at u=1, C1 — portable (no exp) */
@@ -532,11 +548,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const HAIR_DK: [number, number, number] = [30, 22, 20];
   const HAIR_SHEEN: [number, number, number] = [118, 94, 76];
   const BROW: [number, number, number] = [138, 110, 95];   // probed (146,121,108), a step deeper for read
-  const LIP_UP: [number, number, number] = [212, 146, 138]; // photo-measured upper lip (216,151,140) — blends toward skin
-  const LIP_LO: [number, number, number] = [219, 106, 112]; // photo-measured lower lip (217,112,114) — the saturated one
+  const LIP_UP: [number, number, number] = spec.reference?.anchors?.lipUp ?? [212, 146, 138];
+  const LIP_LO: [number, number, number] = spec.reference?.anchors?.lipLo ?? [219, 106, 112];
   const LIP_SEAM: [number, number, number] = [122, 60, 64];
   const SCLERA: [number, number, number] = [243, 240, 236];
-  const IRIS: [number, number, number] = [94, 62, 48];
+  const IRIS: [number, number, number] = spec.reference?.anchors?.iris ?? [94, 62, 48];
   const IRIS_RIM: [number, number, number] = [54, 36, 30];
   const LASH: [number, number, number] = [40, 30, 28];
   const NOSTRIL: [number, number, number] = [88, 64, 56];
@@ -632,6 +648,23 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
     return z;
   };
 
+  const ref = spec.reference;
+  const refAt = (x: number, y: number): { cov: number; rgb: [number, number, number] } => {
+    if (!ref) return { cov: 0, rgb: [0, 0, 0] };
+    const fx = Math.min(ref.cols - 1.001, Math.max(0, x / ref.cell - 0.5));
+    const fy = Math.min(ref.rows - 1.001, Math.max(0, y / ref.cell - 0.5));
+    const x0 = Math.floor(fx), y0 = Math.floor(fy);
+    const tx = fx - x0, ty = fy - y0;
+    const i00 = y0 * ref.cols + x0, i10 = i00 + 1, i01 = i00 + ref.cols, i11 = i01 + 1;
+    const sample = (i: number, k: number): number => ref.rgb[i * 3 + k];
+    const covA = ref.cov[i00], covB = ref.cov[i10], covC = ref.cov[i01], covD = ref.cov[i11];
+    const cov = (covA * (1 - tx) + covB * tx) * (1 - ty) + (covC * (1 - tx) + covD * tx) * ty;
+    const rgb: [number, number, number] = [0, 1, 2].map((k) =>
+      (sample(i00, k) * (1 - tx) + sample(i10, k) * tx) * (1 - ty) +
+      (sample(i01, k) * (1 - tx) + sample(i11, k) * tx) * ty) as [number, number, number];
+    return { cov, rgb };
+  };
+
   for (let y = 0; y < h; y++) {
     const tFace = (y - yHairline) / faceH;
     const hl = g.halfAt(y, -1);
@@ -646,6 +679,27 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const hw = dx < 0 ? hl : hr;
       if (Math.abs(dx) >= hw || hw <= 0 || x <= 0 || x >= w - 1 || y <= 0 || y >= h - 1) continue;
 
+      let refMode = false;
+      let r: number, gg: number, b: number;
+      if (ref) {
+        // ---- REFERENCE MODE: the photo's own low-pass field is the base —
+        // the shading IS the reference's; our features draw crisp on top
+        const f = refAt(x, y);
+        if (f.cov <= 0.02) continue;
+        refMode = true;
+        const k = Math.min(1, f.cov * 1.3);
+        r = PAPER[0] * (1 - k) + f.rgb[0] * k;
+        gg = PAPER[1] * (1 - k) + f.rgb[1] * k;
+        b = PAPER[2] * (1 - k) + f.rgb[2] * k;
+        // pores add back the high frequency the field's blur removed
+        const hsh0 = Math.imul(x * 374761393 + y * 668265263, 1274126177);
+        const dot0 = ((hsh0 ^ (hsh0 >>> 13)) >>> 0) / 4294967295;
+        const l0 = 0.3 * r + 0.59 * gg + 0.11 * b;
+        if (dot0 > 0.74 && l0 > 90 && l0 < 205) {
+          const k2 = (dot0 - 0.74) * 2.0 * 0.5;
+          r -= 14 * k2; gg -= 18 * k2; b -= 22 * k2;
+        }
+      } else {
       // ---- hair vs skin --------------------------------------------------
       const archY = g.hairlineYAt(x);
       let hairA = 0;
@@ -730,7 +784,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
       I *= 1 - 0.20 * smoothstep(0.86, 1.0, tFace); // jaw / under-chin core
       if (contrast !== 1) I = (I - 0.72) * contrast + 0.72;
-      let [r, gg, b] = skinRamp(Math.min(1, Math.max(0, I)));
+      [r, gg, b] = skinRamp(Math.min(1, Math.max(0, I)));
 
       // hairline root shadow — a 2px darker band where hair meets skin
       const dArch = y - archY;
@@ -839,6 +893,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           * (1 - smoothstep(yMouth - 0.03 * faceH, yMouth - 0.01 * faceH, y));
         if (ph > 0) { r -= 22 * ph; gg -= 20 * ph; b -= 18 * ph; }
       }
+
+      } // end analytic branch
 
       // ---- brows: long soft arcs, thicker in the inner half --------------
       let browA = 0;

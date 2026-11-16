@@ -38,6 +38,7 @@ crop.getContext('2d').drawImage(img, 0, -20);
 writeFileSync(join(DIR, 'compare', 'images', 'real-head.png'), crop.toBuffer('image/png'));
 
 const reading = JSON.parse(readFileSync('demo/genesis-face/face-reading.json', 'utf8'));
+const field = JSON.parse(readFileSync('demo/genesis-face/face-field.json', 'utf8'));
 const dt = reading.derivedTemplate;
 writeFileSync(join(DIR, 'compare', 'manifest.json'), JSON.stringify({
   format: 'compo-project', version: 10, canvas: { width: CW, height: CH }, layers: [],
