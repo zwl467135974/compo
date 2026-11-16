@@ -205,9 +205,9 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
   // with the cheek expansion (widening the cheeks must not grow the eyes)
   const eyeDX = 0.166 * faceH; // pupils ±20.4px — YuNet-measured
-  const eyeHW = 0.083 * faceH; // eye opening 20px
+  const eyeHW = 0.088 * faceH; // eye opening 20px — the lash line extends it visually
   const noseHW = 0.132 * faceH; // alar span 32.5px — trimmed per owner
-  const mouthHW = 0.152 * faceH; // lip corners 37.3px — YuNet-measured
+  const mouthHW = 0.146 * faceH; // lip corners 37.3px — YuNet-measured
   const farS: 1 | -1 = t >= 0 ? -1 : 1;
   const sideX = (s: 1 | -1, base: number): number =>
     fcx + s * base * (s === farS ? 1 - 0.45 * at : 1 - 0.08 * at);
@@ -627,6 +627,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
       // downward-facing surfaces pick up occlusion (under-brow/nose/chin)
       I *= 1 - 0.32 * Math.max(0, Ny);
+      // the FORM TURN: the face planes darken toward its own silhouette —
+      // the large-scale roundness a flat Lambert field can't express
+      // (without this the head reads as a flat cutout)
+      const edgeK = Math.pow(Math.min(1, Math.abs(dx) / Math.max(1e-6, hw)), 1.7);
+      I *= 1 - 0.15 * edgeK;
       let g2 = Math.round(Math.min(1, Math.max(0, I)) * 255);
       g2 = Math.round((g2 - 128) * contrast + 128);
       g2 = Math.min(255, Math.max(0, g2));
@@ -668,13 +673,14 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           }
         }
       }
-      // nostrils: two small dark dots under the nose wedge
+      // nostrils: two dark dots under the nose wedge — the anchor points
+      // both the eye and the CNN's nose landmark read
       let nostrilA = 0;
       for (const s of [-1, 1] as const) {
-        const nu = (x - g.sideX(s, 0.016 * h)) / (0.010 * h);
-        const nv = (y - (yNose + 0.018 * faceH)) / (0.008 * faceH);
+        const nu = (x - g.sideX(s, 0.017 * h)) / (0.012 * h);
+        const nv = (y - (yNose + 0.016 * faceH)) / (0.010 * faceH);
         const nd = nu * nu + nv * nv;
-        if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 0.8);
+        if (nd < 1) nostrilA = Math.max(nostrilA, (1 - nd) * 1.0);
       }
       // nasolabial hints: soft creases from the ala toward the mouth corners
       let nasoA = 0;
@@ -767,9 +773,9 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // nasolabial creases: the real alar shadow runs (165,128,110) —
       // much deeper than the surrounding skin
       if (nasoA > 0) {
-        r -= 42 * nasoA;
-        gg -= 36 * nasoA;
-        b -= 30 * nasoA;
+        r -= 52 * nasoA;
+        gg -= 44 * nasoA;
+        b -= 36 * nasoA;
       }
       if (lipA > 0) {
         // bright coral — probed: the lower lip center runs (187, 82, 81).
@@ -793,15 +799,17 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       // rides up on a shear; the lids arc over the iris.
       let eR = 0, eG = 0, eB = 0, eA = 0;
       let lashA = 0, creaseA = 0, aegyoA = 0, cornerPinkA = 0;
-      const EH = 0.042 * faceH;  // the upper-lid peak height above the eye row
+      const EH = 0.048 * faceH;  // the upper-lid peak height above the eye row
       const EW = eyeHW * 1.06;   // the opening's half width
-      const rI = EH * 0.80;      // the iris radius (the lid clips its top)
+      const rI = EH * 0.86;      // the iris radius (the lid clips its top)
       for (const s of [-1, 1] as const) {
         const ecx = g.sideX(s, eyeDX);
         const dxp = x - ecx;
         const u = Math.max(-1, Math.min(1, dxp / EW)); // -1 … 1 across the eye
         const shear = -s * 0.10 * (x - ecx);           // the outer corner rides up
-        const arc = Math.sqrt(Math.max(0, 1 - u * u));
+        // the almond is ASYMMETRIC: the outer half falls sharper (a tighter
+        // corner), the inner half stays fuller — the upturned lens
+        const arc = Math.pow(Math.sqrt(Math.max(0, 1 - u * u)), s * u > 0 ? 1.25 : 0.85);
         const yU = yEyes - EH * arc + shear;           // the upper lid edge
         const yL = yEyes + EH * 0.55 * arc + shear;    // the lower lid edge
         const inOpening = y > yU - 1.2 && y < yL + 1.2;
@@ -837,9 +845,10 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const cdx = x - (icx - rI * 0.30), cdy = y - (icy - rI * 0.34);
         const cd = Math.hypot(cdx, cdy);
         if (cd < rI * 0.20) { eA = Math.max(eA, 0.85); eR = 238; eG = 236; eB = 230; }
-        // the lash band: dark above the upper edge, tapering thinner inward
-        if (y <= yU && y > yU - EH * (0.16 + 0.14 * Math.max(0, s * u))) {
-          lashA = Math.max(lashA, (1 - (yU - y) / (EH * (0.16 + 0.14 * Math.max(0, s * u)))) * 0.9);
+        // the lash band: dark above the upper edge, thicker outward (the
+        // outer lash wing extends the eye's apparent size)
+        if (y <= yU && y > yU - EH * (0.20 + 0.22 * Math.max(0, s * u))) {
+          lashA = Math.max(lashA, (1 - (yU - y) / (EH * (0.20 + 0.22 * Math.max(0, s * u)))) * 0.9);
         }
         // the lower lash hint: a faint line just below the lower edge
         if (y >= yL && y < yL + EH * 0.10) creaseA = Math.max(creaseA, (y - yL) / (EH * 0.10) * 0.22);
@@ -869,13 +878,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // hair LAYERS (no more flat helmet): the strand wave runs down the
         // hair (a deterministic sine — ports to Rust f32::sin), the crown
         // catches the overhead light, the depths stay dark
+        // the ROOTS: the band where hair meets skin runs darker — a pure
+        // gradient reads as a fade, not hair growing from skin
+        const roots = hairA > 0.25 && hairA < 0.85 ? 0.8 : 1;
         const strand = Math.sin(x * 0.11 + y * 0.05) * 0.5 + 0.5; // 0..1
         const crownLight = 1 + 0.22 * Math.max(0, 1 - (y - yHairline + faceH * 0.18) / (faceH * 0.18));
         const depth = 0.82 - 0.10 * Math.min(1, Math.max(0, (tFace - 0.35) / 0.65)); // deeper past the cheeks
         const hl = 0.36 + 0.30 * strand;
-        const hr = Math.min(120, (g2 * 0.30 + 10) * hl * crownLight * depth);
-        const hgn = Math.min(88, (g2 * 0.225 + 6) * hl * crownLight * depth);
-        const hb = Math.min(70, (g2 * 0.185 + 4) * hl * crownLight * depth);
+        const hr = Math.min(120, (g2 * 0.30 + 10) * hl * crownLight * depth * roots);
+        const hgn = Math.min(88, (g2 * 0.225 + 6) * hl * crownLight * depth * roots);
+        const hb = Math.min(70, (g2 * 0.185 + 4) * hl * crownLight * depth * roots);
         r = r * (1 - hairA) + hr * hairA;
         gg = gg * (1 - hairA) + hgn * hairA;
         b = b * (1 - hairA) + hb * hairA;

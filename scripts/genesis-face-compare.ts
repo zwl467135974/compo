@@ -31,7 +31,7 @@ writeFileSync(join(DIR, 'compare', 'manifest.json'), JSON.stringify({
 await applyOps(join(DIR, 'compare'), [
   { op: 'addLayer', layer: { id: 'real', kind: 'image', name: '真人 ID 照', transform: { x: 30, y: 80 } }, imageSource: join(DIR, 'compare', 'images', 'real-id.png') },
   { op: 'faceTemplate', x: 40 + BW, y: 80, w: BW, h: BH, turn: 0, lightDeg: 0, mode: 'both', name: '①构造', maxHalfRatio: dt.maxHalfRatio, rowRatios: dt.rows, outlineAnchors: dt.outlineAnchors },
-  { op: 'faceTemplate', x: 50 + BW * 2, y: 80, w: BW, h: BH, turn: 0, lightDeg: 90, elev: 40, ambient: 0.55, mode: 'render', name: '②明暗', maxHalfRatio: dt.maxHalfRatio, rowRatios: dt.rows, outlineAnchors: dt.outlineAnchors },
+  { op: 'faceTemplate', x: 50 + BW * 2, y: 80, w: BW, h: BH, turn: 0, lightDeg: 90, elev: 40, ambient: 0.62, mode: 'render', name: '②明暗', maxHalfRatio: dt.maxHalfRatio, rowRatios: dt.rows, outlineAnchors: dt.outlineAnchors },
   { op: 'addLayer', layer: { id: 'cap', kind: 'image', name: '标注',
       text: { content: '真人 ID  |  ① Loomis 构造  |  ② 明暗渲染    —  同比例对照', font: '"Microsoft YaHei", sans-serif', size: 18, color: [90, 82, 70], align: 'center' } } },
   { op: 'alignLayers', ids: ['cap'], to: 'canvas', edge: 'hcenter' },
