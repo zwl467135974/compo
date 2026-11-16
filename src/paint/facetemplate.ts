@@ -190,7 +190,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const yChin = h;
   // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
   // with the cheek expansion (widening the cheeks must not grow the eyes)
-  const eyeDX = 0.193 * faceH; // pupils ±23.75px
+  const eyeDX = 0.206 * faceH; // pupils ±25.5px (dark-cluster measured)
   const eyeHW = 0.083 * faceH; // eye opening 20px
   const noseHW = 0.132 * faceH; // alar span 32.5px — trimmed per owner
   const mouthHW = 0.173 * faceH; // lip corners 42.5px (soft smile)
