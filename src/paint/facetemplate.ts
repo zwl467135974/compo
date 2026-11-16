@@ -661,7 +661,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         if (Math.abs(bu) < 1) {
           const lens = 1 - bu * bu * 0.7;
           const top = yBrow - 0.010 * faceH - 0.026 * faceH * lens + (s * bu < 0 ? 0.008 * faceH : 0);
-          if (y > top && y < yBrow + 0.008 * faceH) browA = Math.max(browA, lens * 0.9);
+          const bot = yBrow + 0.008 * faceH;
+          if (y > top && y < bot) {
+            const vEdge = Math.min(1, Math.min(y - top, bot - y) / (0.007 * faceH));
+            browA = Math.max(browA, lens * 0.9 * Math.min(1, 0.25 + vEdge));
+          }
         }
       }
       // nostrils: two small dark dots under the nose wedge
