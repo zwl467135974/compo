@@ -106,7 +106,10 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 .color-swap input#bg-color { bottom: 0; right: 0; }
 
 #canvas-host { position: relative; flex: 1; min-width: 0; background: #161616; }
-#viewport { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* touch-action:none — a pen/touch drag on the canvas must never become a
+ * browser pan: Chromium answers it with pointercancel, which killed every
+ * stroke mid-draw (mouse was unaffected, so the mouse subset never saw it) */
+#viewport { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #start-overlay {
   position: absolute; inset: 0; display: grid; place-items: center;
   background: rgba(0,0,0,0.5); text-align: center;

@@ -815,7 +815,10 @@ function wireCanvas(): void {
     if (e.buttons === 1) tools.pointerMove(e.offsetX, e.offsetY);
   });
 
-  canvas.addEventListener('pointerup', (e) => {
+  // pointerup AND pointercancel share the same end-of-gesture body — a
+  // canceled pointer (OS gesture takeover, driver hiccup) must still commit
+  // the in-flight stroke, not leave it dangling half-open
+  const endPointerGesture = (e: PointerEvent) => {
     panLast = null;
     if (tools.transforming) {
       tools.pointerUp();
@@ -859,7 +862,9 @@ function wireCanvas(): void {
       return;
     }
     tools.pointerUp();
-  });
+  };
+  canvas.addEventListener('pointerup', endPointerGesture);
+  canvas.addEventListener('pointercancel', endPointerGesture);
 
   canvas.addEventListener('pointerleave', () => {
     status.pos.textContent = '';

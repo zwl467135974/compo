@@ -670,7 +670,7 @@ export class PaintTools {
     this.cursorPos = p;
     const t = this.tool;
     if (this.qmStroke) {
-      if (e.buttons === 1 && (t === 'brush' || t === 'eraser')) {
+      if ((e.buttons & 1) === 1 && (t === 'brush' || t === 'eraser')) {
         const pressure = e.pressure > 0 ? e.pressure : 1;
         this.qmStroke.stroke.lineTo(p.x, p.y, pressure);
       }
@@ -679,7 +679,7 @@ export class PaintTools {
 
     // 混色笔：只累积点（无实时预览）
     if (this.mixerStroke) {
-      if (e.buttons === 1 && t === 'brush') {
+      if ((e.buttons & 1) === 1 && t === 'brush') {
         const pressure = e.pressure > 0 ? e.pressure : 1;
         const m = this.doc.docToLocal(this.mixerStroke.layerId, p.x, p.y);
         if (m) this.mixerStroke.pts.push({ x: m.x, y: m.y, pressure });
@@ -688,7 +688,7 @@ export class PaintTools {
     }
 
     if (t === 'brush' || t === 'eraser') {
-      if (this.stroke && e.buttons === 1) {
+      if (this.stroke && (e.buttons & 1) === 1) {
         // P1.1: consume every hardware sample between frames — Chromium
         // batches pointermove samples into coalesced events; the live
         // stroke takes them all so fast strokes keep their pressure profile
@@ -740,11 +740,11 @@ export class PaintTools {
       }
       return;
     }
-    if ((t === 'lasso' || t === 'lasso-fill') && e.buttons === 1 && this.lassoPoints.length) {
+    if ((t === 'lasso' || t === 'lasso-fill') && (e.buttons & 1) === 1 && this.lassoPoints.length) {
       this.lassoPoints.push(p);
       return;
     }
-    if ((t === 'blur' || t === 'smudge' || t === 'warp') && this.conv && e.buttons === 1) {
+    if ((t === 'blur' || t === 'smudge' || t === 'warp') && this.conv && (e.buttons & 1) === 1) {
       const mapped = this.doc.docToLocal(this.conv.layerId, p.x, p.y);
       if (!mapped) return;
       // walk from the last stamp to the pointer in fixed spacing steps so
@@ -759,7 +759,7 @@ export class PaintTools {
       }
       return;
     }
-    if (t === 'rotate-view' && this.rotateDrag && e.buttons === 1) {
+    if (t === 'rotate-view' && this.rotateDrag && (e.buttons & 1) === 1) {
       const deg = this.rotateDrag.startRotation + (e.offsetX - this.rotateDrag.startX) * 0.4;
       this.viewport.rotation = ((deg % 360) + 360) % 360;
       if (e.shiftKey) this.viewport.snapRotation();
@@ -789,14 +789,14 @@ export class PaintTools {
       }
       return;
     }
-    if (t === 'hand' && e.buttons === 1) {
+    if (t === 'hand' && (e.buttons & 1) === 1) {
       // the hand tool pans exactly like space-drag does
       if (this.handLast) this.viewport.panBy(e.offsetX - this.handLast.x, e.offsetY - this.handLast.y);
       this.handLast = { x: e.offsetX, y: e.offsetY };
       this.viewport.draw();
       return;
     }
-    if ((t === 'marquee' || t === 'ellipse-marquee') && this.marqueeMode === 0 && e.buttons === 1) {
+    if ((t === 'marquee' || t === 'ellipse-marquee') && this.marqueeMode === 0 && (e.buttons & 1) === 1) {
       // PS: Shift constrains to square/circle, Alt draws from the center —
       // live, decided while dragging, only in "new selection" mode
       this.marqueeConstrain = e.shiftKey;
