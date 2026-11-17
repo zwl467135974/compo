@@ -41,6 +41,9 @@ export interface PlannerRegion {
   faceHalf: (y: number, side: 1 | -1) => number;
   /** head/hair silhouette half width at y */
   hairHalf: (y: number, side: 1 | -1) => number;
+  /** the hairline ARCH: skin starts (per column x) at this y — a point
+   *  below it and inside the face lies ON the forehead (strands die) */
+  hairlineYAt?: (x: number) => number;
   /** the parting x at the crown (hair flows away from it) */
   partX: number;
   eyeDX: number;
@@ -192,7 +195,7 @@ export class StrokePlanner {
 
   planHairStrands(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut, hairlineYAt } = this.region;
     const F = faceH;
     for (let i = 0; i < count; i++) {
       // strands follow the FLOW FIELD: start at a seeded point in the hair,
@@ -212,6 +215,10 @@ export class StrokePlanner {
         // keep inside the hair, outside the face (below the hairline)
         if (x > fcx + hwR) x = fcx + hwR;
         if (x < fcx - hwL) x = fcx - hwL;
+        // the hairline ARCH: below it and inside the face is FOREHEAD —
+        // a strand that walks onto the skin stops (it drew wires over the
+        // forehead otherwise)
+        if (hairlineYAt && y > hairlineYAt(x) + 0.004 * F && Math.abs(x - fcx) < fhR + 0.045 * F) break;
         if (y > yHairline + 0.016 * F) {
           if (x >= fcx && x < fcx + fhR) x = fcx + fhR;
           if (x < fcx && x > fcx - fhL) x = fcx - fhL;
@@ -253,7 +260,7 @@ export class StrokePlanner {
    *  face. Same seed = same plan, like every planner pass. */
   planHairLocks(locks: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut, hairlineYAt } = this.region;
     const F = faceH;
     const clampPt = (px: number, py: number): { x: number; y: number; dead: boolean } => {
       let qx = px, qy = py;
@@ -263,13 +270,16 @@ export class StrokePlanner {
       const fhR = faceHalf(qy, 1) + 0.045 * F;
       if (qx > fcx + hwR) qx = fcx + hwR;
       if (qx < fcx - hwL) qx = fcx - hwL;
+      // below the hairline ARCH and inside the face is FOREHEAD — dead
+      const onSkin = !!(hairlineYAt && qy > hairlineYAt(qx) + 0.004 * F && Math.abs(qx - fcx) < fhR);
+      // the ear window: strands stop at it (the hair is behind the ear)
+      const dead = onSkin || !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
+        && Math.abs(qx - fcx) < earOut + 0.016 * F);
+      if (dead) return { x: qx, y: qy, dead };
       if (qy > yHairline + 0.016 * F) {
         if (qx >= fcx && qx < fcx + fhR) qx = fcx + fhR;
         if (qx < fcx && qx > fcx - fhL) qx = fcx - fhL;
       }
-      // the ear window: strands stop at it (the hair is behind the ear)
-      const dead = !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
-        && Math.abs(qx - fcx) < earOut + 0.016 * F);
       return { x: qx, y: qy, dead };
     };
     for (let i = 0; i < locks; i++) {
@@ -373,29 +383,31 @@ export class StrokePlanner {
     return out;
   }
 
-  /** lash clusters: 4 clusters per eye on the outer half, 3 converging
-   *  strokes each (Domestika: sets of 3-4 that fan outwards) — attached to
-   *  the lash line, lengths varied per hair so they don't read as combs */
+  /** lash accents: 3 clusters per eye on the outer half — soft curved
+   *  strokes melting into the base's lash line (4 stiff triplets read as
+   *  insect legs on top of it) */
   planLashClusters(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { eyeDX, eyeHW, EH, eyeYL, eyeYR, faceH } = this.region;
     for (const s of [-1, 1] as const) {
       const ecx = this.region.fcx + s * eyeDX;
       const eyeY = s < 0 ? eyeYL : eyeYR;
-      for (let c = 0; c < 4; c++) {
-        const u = s * (0.3 + 0.62 * (c / 3)) + (this.rnd() - 0.5) * 0.10;
+      for (let c = 0; c < 3; c++) {
+        const u = s * (0.35 + 0.55 * (c / 2)) + (this.rnd() - 0.5) * 0.10;
         const cx0 = ecx + u * eyeHW;
-        for (let k = 0; k < 3; k++) {
-          const pts: Array<{ x: number; y: number; pressure: number }> = [];
-          const len = EH * (0.30 + 0.22 * ((c + k) / 6)) * (0.8 + this.rnd() * 0.5);
-          const fan = s * (0.35 + k * 0.22) + (this.rnd() - 0.5) * 0.15;
-          for (let t = 0; t <= 3; t++) {
-            const q = t / 3;
-            // rise from the lash line itself, not from above it
-            pts.push({ x: cx0 + fan * q * len * 0.5, y: eyeY - EH * 0.55 - q * len, pressure: (1 - q * 0.55) * 0.85 });
-          }
-          out.push(this.stroke(pts, { size: 0.005 * faceH, hardness: 1, color: [24, 18, 16], opacity: 0.72, flow: 1 }));
+        const len = EH * (0.38 + 0.20 * (c / 2)) * (0.8 + this.rnd() * 0.5);
+        const bend = s * (0.55 + this.rnd() * 0.3);
+        const pts: Array<{ x: number; y: number; pressure: number }> = [];
+        for (let t = 0; t <= 4; t++) {
+          const q = t / 4;
+          // rise from the lash line and curve outward as it lifts
+          pts.push({
+            x: cx0 + bend * q * len * 0.6,
+            y: eyeY - EH * 0.55 - q * len * (1 - 0.25 * q * q),
+            pressure: (1 - q * 0.7) * 0.75,
+          });
         }
+        out.push(this.stroke(pts, { size: 0.005 * faceH, hardness: 1, color: [24, 18, 16], opacity: 0.55, flow: 1 }));
       }
     }
     return out;
@@ -472,7 +484,13 @@ export class StrokePlanner {
    *  alone they read as sparse wires), flyaways, brow hairs, lash clusters,
    *  iris accents, the lip gloss. */
   planAll(opts?: { hairStrands?: number; hairLocks?: number; flyaways?: number }): PlannerStroke[] {
-    const o = { hairStrands: 64, flyaways: 10, ...opts };
+    // explicit undefined keys must not kill the defaults (the op layer
+    // spreads its optional params straight through)
+    const o = {
+      hairStrands: opts?.hairStrands ?? 64,
+      hairLocks: opts?.hairLocks,
+      flyaways: opts?.flyaways ?? 10,
+    };
     return [
       ...this.planHairStrands(o.hairStrands),
       ...(o.hairLocks ? this.planHairLocks(o.hairLocks) : []),

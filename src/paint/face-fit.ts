@@ -165,9 +165,13 @@ export function fitFace(
   // geometry
   const measured = measureFace(pix);
   const yHairline = measured.yHairline;
-  // opts.faceH pins the head-box ratio (faceH = faceHpx / H) — the measured
-  // hairline serves without it
-  const faceHpx = opts.faceH ? Math.round(H * opts.faceH) : measured.faceHpx;
+  // opts.faceH pins the head-box ratio (faceH = faceHpx / H) — otherwise
+  // the measured value serves, UNLESS it ran out of the plausible band
+  // (the skin-run measure fails on tight crops; the head-box convention
+  // puts faceH ≈ 0.76 — the calibrated-photo value)
+  const ratio = measured.faceHpx / H;
+  const faceHpx = opts.faceH ? Math.round(H * opts.faceH)
+    : (ratio > 0.65 && ratio < 0.85 ? measured.faceHpx : Math.round(H * 0.761));
   const faceH = +(faceHpx / H).toFixed(4);
   const centerX = measured.centerX;
   // landmark rows when provided (YuNet), else the caller's rows, else the
@@ -299,17 +303,6 @@ export function fitFace(
     return [R[i], G[i], B[i], C[i]];
   };
   const clamp = (v: number): number => Math.max(0.60, Math.min(1.55, v));
-  // the hairline arch t for a column: the outline t whose half-width equals
-  // |x−fcx|/maxHalf (the outline curve inverted — hairlineYAt's inverse)
-  const archT = (dx: number): number => {
-    if (dx <= 0.35) return 0;
-    const table: Array<[number, number]> = [[0, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00]];
-    for (let i = 0; i < table.length - 1; i++) {
-      const [t1, v1] = table[i], [t2, v2] = table[i + 1];
-      if (dx <= v2) return t1 + ((dx - v1) / (v2 - v1)) * (t2 - t1);
-    }
-    return 0.48;
-  };
   for (let iter = 0; iter < 3; iter++) {
     const stage = renderFit(mult);
     for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
@@ -355,6 +348,25 @@ export function fitFace(
       const b1 = clamp(1 + ((tb / n) / Math.max(1, ob / n) - 1) * damp);
       mult[gi] = clamp(mult[gi] * r1); mult[gi + 1] = clamp(mult[gi + 1] * g1); mult[gi + 2] = clamp(mult[gi + 2] * b1);
     }
+  }
+
+  // smooth the fitted grid one box-blur pass: the guard-skipped cells sit
+  // beside fitted ones, and the bilinear between them traced a bright halo
+  // along the hairline arch with staircase edges at every cell boundary
+  {
+    const sm = new Array(mult.length).fill(0) as number[];
+    for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
+      for (let k = 0; k < 3; k++) {
+        let sum = 0, n = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const xx = gx + dx, yy = gy + dy;
+          if (xx < 0 || yy < 0 || xx >= gcols || yy >= grows) continue;
+          sum += mult[(yy * gcols + xx) * 3 + k]; n++;
+        }
+        sm[(gy * gcols + gx) * 3 + k] = sum / n;
+      }
+    }
+    for (let i = 0; i < mult.length; i++) mult[i] = mult[i] * 0.5 + sm[i] * 0.5;
   }
 
   // the persisted planning field: downsample 3px → 6px (planner sampling),
@@ -452,6 +464,9 @@ export function fitRegion(fit: FaceFitData): {
   earTop: number; earBot: number; earOut: number;
   faceHalf: (y: number, side: 1 | -1) => number;
   hairHalf: (y: number, side: 1 | -1) => number;
+  /** the hairline ARCH: the skin starts (per column x) at this y — a strand
+   *  point below it (and inside the face) lies ON the forehead */
+  hairlineYAt: (x: number) => number;
   partX: number; eyeDX: number; eyeYL: number; eyeYR: number; eyeHW: number; EH: number;
   yBrow: number; yMouth: number; mouthHW: number; yNose: number; noseHW: number; yEyes: number;
 } {
@@ -468,6 +483,7 @@ export function fitRegion(fit: FaceFitData): {
     // the RENDERER's hair silhouette (the measured HAIRW table) — the
     // strands must clamp to what the base actually draws
     hairHalf: (y) => hairHalfAt((y - fit.yHairline) / fit.faceHpx) * fit.faceHpx,
+    hairlineYAt: (x) => fit.yHairline + archT(Math.abs(x - fit.centerX) / maxHalf) * fit.faceHpx,
     partX: fit.centerX,
     eyeDX: 0.163 * fit.faceHpx,
     eyeYL: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.left) * fit.faceHpx,
@@ -485,6 +501,18 @@ export function fitRegion(fit: FaceFitData): {
 
 // ---- the planner bridge ----
 import { StrokePlanner, type PlannerStroke } from './stroke-planner.js';
+
+/** the hairline arch t for a column: the outline t whose half-width equals
+ *  |x−fcx|/maxHalf (the outline curve inverted — hairlineYAt's inverse) */
+const archT = (dx: number): number => {
+  if (dx <= 0.35) return 0;
+  const table: Array<[number, number]> = [[0, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00]];
+  for (let i = 0; i < table.length - 1; i++) {
+    const [t1, v1] = table[i], [t2, v2] = table[i + 1];
+    if (dx <= v2) return t1 + ((dx - v1) / (v2 - v1)) * (t2 - t1);
+  }
+  return 0.48;
+};
 
 /** scale a fit to a target raster: the geometry and the two grid cells
  *  follow the size (ratios, palette, grid COUNTS are size-free), so the
