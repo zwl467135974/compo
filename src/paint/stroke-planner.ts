@@ -245,6 +245,88 @@ export class StrokePlanner {
     return out;
   }
 
+  /** HAIR LOCKS (发缕组): strands organized into clumps — each lock follows
+   *  one flow-walking root path, carries ONE tone (the photo's hair bands
+   *  by lock), and fans 2-4 strands around it (core thickest); 30% of
+   *  locks fork mid-way into two diverging sub-locks. Every offset point
+   *  re-clamps to the hair silhouette — offsets must not wire across the
+   *  face. Same seed = same plan, like every planner pass. */
+  planHairLocks(locks: number): PlannerStroke[] {
+    const out: PlannerStroke[] = [];
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut } = this.region;
+    const F = faceH;
+    const clampPt = (px: number, py: number): { x: number; y: number; dead: boolean } => {
+      let qx = px, qy = py;
+      const hwL = hairHalf(qy, -1) - 0.010 * F;
+      const hwR = hairHalf(qy, 1) - 0.010 * F;
+      const fhL = faceHalf(qy, -1) + 0.045 * F;
+      const fhR = faceHalf(qy, 1) + 0.045 * F;
+      if (qx > fcx + hwR) qx = fcx + hwR;
+      if (qx < fcx - hwL) qx = fcx - hwL;
+      if (qy > yHairline + 0.016 * F) {
+        if (qx >= fcx && qx < fcx + fhR) qx = fcx + fhR;
+        if (qx < fcx && qx > fcx - fhL) qx = fcx - fhL;
+      }
+      // the ear window: strands stop at it (the hair is behind the ear)
+      const dead = !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
+        && Math.abs(qx - fcx) < earOut + 0.016 * F);
+      return { x: qx, y: qy, dead };
+    };
+    for (let i = 0; i < locks; i++) {
+      let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + F * 0.1, 1) * 0.85);
+      let y = yHairline - F * (0.08 + this.rnd() * 0.22);
+      const steps = 12 + Math.floor(this.rnd() * 8);
+      const stepLen = (F * 0.95) / steps;
+      const root: Array<{ x: number; y: number }> = [];
+      for (let t = 0; t <= steps; t++) {
+        const c = clampPt(x, y);
+        if (c.dead) break;
+        root.push({ x: c.x, y: c.y });
+        const a = this.flowAt(c.x, c.y) + (this.rnd() - 0.5) * 0.3;
+        x = c.x + Math.cos(a) * stepLen * (0.85 + this.rnd() * 0.3);
+        y = c.y + Math.sin(a) * stepLen * (0.85 + this.rnd() * 0.3);
+        if (y > yChin - 0.016 * F) break;
+      }
+      if (root.length < 8) continue;
+      // one tone per lock, sampled OUTSIDE the ear window rows
+      const inWin = (q: { x: number; y: number }): boolean =>
+        !!(earOut && q.y > (earTop ?? 0) && q.y < (earBot ?? 0) && Math.abs(q.x - fcx) < earOut + 0.016 * F);
+      const samplePt = [...root].reverse().find((q) => !inWin(q)) ?? root[Math.floor(root.length / 2)];
+      const { rgb, cov } = this.fieldAt(samplePt.x, samplePt.y);
+      if (cov < 0.3) continue;
+      const tone = this.palette.hair;
+      const r = this.rnd();
+      const pickT = r < 0.28 ? tone.lit : r < 0.62 ? tone.dark : tone.base;
+      const lockTone = mix(rgb, pickT, 0.6 + 0.25 * this.rnd());
+      const per = 3 + Math.floor(this.rnd() * 3); // 3-5 strands per lock
+      const fork = this.rnd() < 0.3;
+      const forkAt = 0.45 + this.rnd() * 0.2;
+      for (let sIdx = 0; sIdx < per; sIdx++) {
+        const core = (per - 1) / 2;
+        const taper = 1 - Math.abs(sIdx - core) / (core || 1); // 1 at the core
+        const offF = (sIdx - core) * (0.007 + this.rnd() * 0.006) * F;
+        const forkDir = sIdx % 2 === 0 ? 1 : -1;
+        const pts: Array<{ x: number; y: number; pressure: number }> = [];
+        for (let t = 0; t < root.length; t++) {
+          const p = root[t];
+          const jx = offF * (0.6 + 0.4 * Math.sin(t * 0.9 + sIdx * 2.1));
+          const forkShift = fork && t > root.length * forkAt
+            ? forkDir * 0.020 * F * ((t - root.length * forkAt) / (root.length * (1 - forkAt)))
+            : 0;
+          const c = clampPt(p.x + jx + forkShift, p.y);
+          if (c.dead) break;
+          pts.push({ x: c.x, y: c.y, pressure: (0.45 + 0.5 * taper) * (1 - 0.65 * t / root.length) });
+        }
+        if (pts.length < 8) continue;
+        out.push(this.stroke(pts, {
+          size: F * (0.007 + 0.005 * taper + this.rnd() * 0.002), hardness: 0.9,
+          color: lockTone, opacity: 0.26 + 0.22 * taper + this.rnd() * 0.08, flow: 0.85,
+        }));
+      }
+    }
+    return out;
+  }
+
   planFlyaways(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { yHairline, faceH, hairHalf, fcx } = this.region;
@@ -386,13 +468,14 @@ export class StrokePlanner {
 
   /** the detail plan — the BASE (the fitted renderHead) already carries the
    *  colour masses and shading; strokes add what a brush adds over a base:
-   *  strand texture, flyaways, brow hairs, lash clusters, iris accents,
-   *  the lip seam + highlight. (planHairMasses/planShadingAccents remain
-   *  available for base-less painting but are NOT part of the detail pass.) */
-  planAll(opts?: { hairStrands?: number; flyaways?: number }): PlannerStroke[] {
+   *  strand texture (locks ADD accent clumps on top of the plain strands —
+   *  alone they read as sparse wires), flyaways, brow hairs, lash clusters,
+   *  iris accents, the lip gloss. */
+  planAll(opts?: { hairStrands?: number; hairLocks?: number; flyaways?: number }): PlannerStroke[] {
     const o = { hairStrands: 64, flyaways: 10, ...opts };
     return [
       ...this.planHairStrands(o.hairStrands),
+      ...(o.hairLocks ? this.planHairLocks(o.hairLocks) : []),
       ...this.planFlyaways(o.flyaways),
       ...this.planBrows(),
       ...this.planLashClusters(),

@@ -11,7 +11,7 @@
  */
 import { openShell } from './dialogs.js';
 import { mlSubjectMask } from './ml-subject.js';
-import { fitFace, planStrokesForFace, scaleFit, type FaceFitData } from '../../src/paint/face-fit.js';
+import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
@@ -68,15 +68,30 @@ export function openFacePaintPanel(doc: DocumentModel): void {
   seed.style.cssText = 'flex:1;';
   row('种子', seed);
 
-  const density = document.createElement('input');
-  density.type = 'range'; density.min = '20'; density.max = '140'; density.value = '64';
-  density.style.cssText = 'flex:1;';
-  row('发丝密度', density);
-  const densityV = document.createElement('span');
-  densityV.textContent = '64';
-  densityV.style.cssText = 'font-size:11px;width:24px;';
-  row('', densityV);
-  density.addEventListener('input', () => { densityV.textContent = density.value; });
+  const locks = document.createElement('input');
+  locks.type = 'number'; locks.value = '26';
+  locks.style.cssText = 'flex:1;';
+  row('发缕数（0=平铺发丝）', locks);
+
+  const detailBoxes: Array<{ name: string; el: HTMLInputElement }> = [];
+  const detailRow = document.createElement('div');
+  detailRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;font-size:12px;';
+  for (const name of ['eyeL', 'eyeR', 'earL', 'earR', 'mouth', 'nose']) {
+    const l = document.createElement('label');
+    l.style.cssText = 'display:flex;align-items:center;gap:2px;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = name.startsWith('ear') || name === 'mouth';
+    l.append(cb, document.createTextNode(name));
+    detailRow.append(l);
+    detailBoxes.push({ name, el: cb });
+  }
+  body.append(detailRow);
+
+  const detailScale = document.createElement('input');
+  detailScale.type = 'number'; detailScale.value = '3'; detailScale.min = '2'; detailScale.max = '6';
+  detailScale.style.cssText = 'flex:1;';
+  row('重绘倍率', detailScale);
 
   const paletteRow = document.createElement('div');
   paletteRow.style.cssText = 'display:flex;gap:4px;margin:8px 0;min-height:20px;';
@@ -154,7 +169,7 @@ export function openFacePaintPanel(doc: DocumentModel): void {
     }
   });
 
-  const strokeBtn = btn('③ 规划笔画（发丝/眉/睫毛簇/唇 — 笔画数据化）');
+  const strokeBtn = btn('③ 规划笔画（发缕/眉/睫毛簇/唇 — 笔画数据化）');
   body.append(strokeBtn);
   strokeBtn.addEventListener('click', async () => {
     try {
@@ -163,8 +178,9 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       const engine = await warmV2();
       if (!engine) throw new Error('绘画引擎未加载（wasm 缺失）');
       const cw = doc.manifest?.canvas.width ?? fit.W, ch = doc.manifest?.canvas.height ?? fit.H;
+      const locksN = Number(locks.value) || 0;
       const strokes = planStrokesForFace(scaleFit(fit, cw, ch), Number(seed.value) || 20261117, {
-        hairStrands: Number(density.value) || 64, flyaways: 10,
+        ...(locksN > 0 ? { hairLocks: locksN } : { hairStrands: 64 }), flyaways: 10,
       });
       const { buf, w, h } = pixelsOf(paintSel.value);
       const session = engine.session(buf as unknown as Uint8Array, w, h);
@@ -172,11 +188,33 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       const bytes = session.bytes;
       doc.applyPixelsToLayer(paintSel.value, '面部笔画', (data) => { data.set(bytes.subarray(0, data.length)); });
       session.free();
-      say(`${strokes.length} 笔已画出（笔画即数据——可撤销/重放）`);
+      say(`${strokes.length} 笔已画出（${locksN > 0 ? `发缕 ${locksN} 组` : '平铺发丝'}——笔画即数据，可撤销/重放）`);
     } catch (e) {
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       strokeBtn.disabled = false;
+    }
+  });
+
+  const detailBtn = btn('④ 局部高精度重绘（勾选区域 × 倍率，超采样回写底图）');
+  body.append(detailBtn);
+  detailBtn.addEventListener('click', () => {
+    try {
+      detailBtn.disabled = true;
+      if (!fit) throw new Error('先执行 ① 面部读取拟合');
+      const regions = detailBoxes.filter((b) => b.el.checked).map((b) => b.name);
+      if (!regions.length) throw new Error('至少勾选一个区域');
+      const { buf, w, h } = pixelsOf(paintSel.value);
+      const S = Math.max(2, Math.min(6, Number(detailScale.value) || 3));
+      // faceDetailRender scales the fit to the canvas itself
+      faceDetailRender(buf, w, h, fit, regions, S);
+      const ok = doc.applyPixelsToLayer(paintSel.value, '局部高精度重绘', (data) => { data.set(buf.subarray(0, data.length)); });
+      if (!ok) throw new Error('底图图层没有像素');
+      say(`已重绘 ${regions.join(', ')} @${S}×（超采样回写——只动勾选的区域）`);
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      detailBtn.disabled = false;
     }
   });
 

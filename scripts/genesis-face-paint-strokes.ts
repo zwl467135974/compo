@@ -16,7 +16,7 @@ import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 import { renderHead } from '../src/paint/facetemplate.js';
-import { scaleFit, planStrokesForFace, type FaceFitData } from '../src/paint/face-fit.js';
+import { scaleFit, planStrokesForFace, faceDetailRender, type FaceFitData } from '../src/paint/face-fit.js';
 
 const W = 236, H = 163; // the head box (photo rows 20..183)
 const S = 3; // native render scale
@@ -36,13 +36,18 @@ renderHead(bid.data, W3, H3, {
     residual: fit.residual, fcell: fit.fcell, fcols: fit.fcols, frows: fit.frows,
   },
 });
+// LOCAL HIGH-RESOLUTION REPAINT: ears + mouth + nose re-rendered at 9× and
+// box-averaged back — sub-pixel-smooth exactly where the features are
+faceDetailRender(bid.data, W3, H3, fit1, ['earL', 'earR', 'mouth', 'nose'], 9);
 baseCv.getContext('2d').putImageData(bid, 0, 0);
 const basePng = baseCv.toBuffer('image/png');
 
-// 2. plan the strokes at the same scale (the planner lengths are faceH
-//    fractions — identical plan, scaled coordinates)
-const plan = planStrokesForFace(fit, 20261117, { hairStrands: 64, flyaways: 10 });
-console.log(`planned ${plan.length} strokes @${W3}×${H3}`);
+// 2. plan the strokes at the same scale — plain strands carry the texture,
+//    LOCKS add the accent clumps (one tone per lock, 3-5 strands, some
+//    forking); the planner lengths are faceH fractions, so the identical
+//    plan scales to any resolution
+const plan = planStrokesForFace(fit, 20261117, { hairStrands: 64, hairLocks: 12, flyaways: 12 });
+console.log(`planned ${plan.length} strokes (64 strands + 12 locks) @${W3}×${H3}`);
 
 // 3. execute: base image + blank paint layer + addStrokes (the records
 //    materialize through the native v2 core — the same engine a human's

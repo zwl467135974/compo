@@ -432,8 +432,15 @@ export type Op =
   | { op: 'planStrokes'; id: string; into: string;
       /** plan the face-detail strokes from `id`'s faceFit and append them
        *  to `into`'s strokes (strokes-as-data; materialized through the
-       *  native v2 core) */
-      seed?: number; hairStrands?: number; flyaways?: number }
+       *  native v2 core). hairLocks plans the hair as LOCKS (one tone per
+       *  lock, 2-4 strands each, some forking) instead of plain strands. */
+      seed?: number; hairStrands?: number; hairLocks?: number; flyaways?: number }
+  | { op: 'faceDetail'; id: string; into: string;
+      /** LOCAL HIGH-RESOLUTION REPAINT: re-render the fitted frame at
+       *  `scale`× and box-average the named regions back onto `into`'s
+       *  raster — sub-pixel-smooth ears/eyes/mouth, the rest untouched.
+       *  Regions: eyeL eyeR earL earR mouth nose (default: all six). */
+      regions?: string[]; scale?: number }
   | { op: 'paintProcedural'; id: string;
       /** procedural asset paint headless (Genesis track, docs/genesis):
        *  grain / clouds / checker / stripes / dots / glow over the layer
@@ -2867,7 +2874,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       // the plan lands in canvas space — scale the fit to the canvas first
       const sfit = scaleFit(fit, m.canvas.width, m.canvas.height);
       const strokes = planStrokesForFace(sfit, op.seed ?? 20261117, {
-        hairStrands: op.hairStrands, flyaways: op.flyaways,
+        hairStrands: op.hairStrands, hairLocks: op.hairLocks, flyaways: op.flyaways,
       });
       const existing = (into.strokes ?? []) as Array<Record<string, unknown>>;
       if (existing.length + strokes.length > 10_000) throw new Error('planStrokes: the combined strokes exceed the 10_000 cap');
@@ -2880,6 +2887,28 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       }
       await replayStrokes(root, into, into.strokes as Array<Record<string, unknown>>, existing.length);
       console.log(`planStrokes ${op.into}: ${strokes.length} strokes planned + replayed`);
+      break;
+    }
+    case 'faceDetail': {
+      // LOCAL HIGH-RESOLUTION REPAINT: the fitted frame re-rendered at
+      // scale×, the named regions box-averaged back onto `into`'s raster
+      const src = m.layers[findIndex(m, op.id)];
+      if (!src.faceFit) throw new Error('faceDetail: the source layer carries no faceFit (faceFit first)');
+      const into = m.layers[findIndex(m, op.into)];
+      if (into.kind !== 'image' || !into.imageFile) throw new Error('faceDetail: into must be an image layer with pixels (faceRender first)');
+      const fit = src.faceFit as unknown as import('./paint/face-fit.js').FaceFitData;
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, into.imageFile));
+      const cv = createCanvas(img.width, img.height);
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      const rid = ctx.getImageData(0, 0, img.width, img.height);
+      const { faceDetailRender } = await import('./paint/face-fit.js');
+      const regions = op.regions ?? ['eyeL', 'eyeR', 'earL', 'earR', 'mouth', 'nose'];
+      faceDetailRender(rid.data, img.width, img.height, fit, regions, op.scale ?? 3);
+      ctx.putImageData(rid, 0, 0);
+      writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
+      console.log(`faceDetail ${op.into}: ${regions.join(',')} re-rendered at ${op.scale ?? 3}×`);
       break;
     }
     case 'paintProcedural': {

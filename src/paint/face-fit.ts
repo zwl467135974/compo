@@ -488,9 +488,15 @@ import { StrokePlanner, type PlannerStroke } from './stroke-planner.js';
 
 /** scale a fit to a target raster: the geometry and the two grid cells
  *  follow the size (ratios, palette, grid COUNTS are size-free), so the
- *  same fitted parameters render and plan identically at any resolution */
+ *  same fitted parameters render and plan identically at any resolution.
+ *  Same ASPECT required — this scales a fit, it does not re-frame it
+ *  (mismatched aspect silently mis-maps every grid row); crop the head
+ *  box first. */
 export function scaleFit(fit: FaceFitData, w: number, h: number): FaceFitData {
   const s = w / fit.W;
+  if (Math.abs(h / fit.H - s) > 0.02) {
+    throw new Error(`scaleFit: aspect mismatch (fit ${fit.W}×${fit.H} → ${w}×${h}) — crop the photo to the head box before faceFit`);
+  }
   if (Math.abs(s - 1) < 1e-9 && Math.abs(h / fit.H - 1) < 1e-9) return fit;
   const r = (v: number): number => Math.round(v * 1000) / 1000;
   return {
@@ -501,13 +507,77 @@ export function scaleFit(fit: FaceFitData, w: number, h: number): FaceFitData {
   };
 }
 
+/** the detail regions of a fitted face, in fit coordinates — the named
+ *  boxes faceDetail re-renders at high resolution */
+export function faceRegions(fit: FaceFitData): Record<string, { x: number; y: number; w: number; h: number }> {
+  const F = fit.faceHpx;
+  const fh = 0.464 * F;
+  const box = (cx: number, cy: number, hw: number, hh: number): { x: number; y: number; w: number; h: number } => {
+    const x0 = Math.max(0, Math.round(cx - hw)), y0 = Math.max(0, Math.round(cy - hh));
+    const x1 = Math.min(fit.W, Math.round(cx + hw)), y1 = Math.min(fit.H, Math.round(cy + hh));
+    return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
+  };
+  const eyeY = fit.yHairline + fit.rows.eyes * F;
+  return {
+    eyeL: box(fit.centerX - 0.163 * F, eyeY + fit.eyeOffset.left * F, 0.135 * F, 0.085 * F),
+    eyeR: box(fit.centerX + 0.163 * F, eyeY + fit.eyeOffset.right * F, 0.135 * F, 0.085 * F),
+    earL: box(fit.centerX - (fh + 0.055 * F), fit.yHairline + 0.55 * F, 0.075 * F, 0.125 * F),
+    earR: box(fit.centerX + (fh + 0.055 * F), fit.yHairline + 0.55 * F, 0.075 * F, 0.125 * F),
+    mouth: box(fit.centerX, fit.yHairline + fit.rows.mouth * F + 0.010 * F, 0.185 * F, 0.075 * F),
+    nose: box(fit.centerX, fit.yHairline + fit.rows.noseBase * F - 0.030 * F, 0.150 * F, 0.070 * F),
+  };
+}
+
+/** LOCAL HIGH-RESOLUTION REPAINT (the region-detail capability): re-render
+ *  the whole frame at `scale`× with the fitted parameters (the analytic
+ *  pipeline is resolution-free — scaleFit carries it) and box-average the
+ *  named regions back down onto `base`. Sub-pixel-smooth features exactly
+ *  where they matter (ears/mouth/eyes), the rest untouched. Mutates base.
+ *  Browser-safe: no canvas, deterministic. */
+export function faceDetailRender(
+  base: Uint8ClampedArray, w: number, h: number,
+  fitRaw: FaceFitData, regions: string[], scale: number,
+): void {
+  const fit = scaleFit(fitRaw, w, h);
+  const all = faceRegions(fit);
+  const boxes = regions.map((r) => {
+    const b = all[r];
+    if (!b) throw new Error(`faceDetail: unknown region '${r}' (known: ${Object.keys(all).join(', ')})`);
+    return b;
+  });
+  const S = Math.max(2, Math.round(scale));
+  const hi = new Uint8ClampedArray(w * S * h * S * 4);
+  renderHeadRef(hi, w * S, h * S, {
+    w: w * S, h: h * S, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
+    faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
+    fit: {
+      skin: fit.skin, hair: fit.hair,
+      grid: { cell: fit.gcell * S, cols: fit.gcols, rows: fit.grows, mult: fit.mult },
+      residual: fit.residual, fcell: fit.fcell * S, fcols: fit.fcols, frows: fit.frows,
+    },
+  });
+  for (const b of boxes) {
+    for (let y = b.y; y < b.y + b.h; y++) {
+      for (let x = b.x; x < b.x + b.w; x++) {
+        let r = 0, g = 0, bl = 0;
+        for (let dy = 0; dy < S; dy++) for (let dx = 0; dx < S; dx++) {
+          const p = ((y * S + dy) * (w * S) + (x * S + dx)) * 4;
+          r += hi[p]; g += hi[p + 1]; bl += hi[p + 2];
+        }
+        const n = S * S, q = (y * w + x) * 4;
+        base[q] = r / n; base[q + 1] = g / n; base[q + 2] = bl / n; base[q + 3] = 255;
+      }
+    }
+  }
+}
+
 /** plans the face-detail strokes from the fitted parameters: the planner's
  *  colours sample the persisted fit field (hers, low-pass) — the strokes
  *  then replay through the v2 engine as data. */
 export function planStrokesForFace(
   fit: FaceFitData,
   seed: number,
-  counts?: { hairStrands?: number; flyaways?: number },
+  counts?: { hairStrands?: number; hairLocks?: number; flyaways?: number },
 ): PlannerStroke[] {
   const region = fitRegion(fit);
   const field = { cell: fit.fcell, cols: fit.fcols, rows: fit.frows, rgb: fit.frgb, cov: fit.fcov, flow: fit.flow, residual: fit.residual };

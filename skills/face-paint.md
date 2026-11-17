@@ -16,3 +16,7 @@ Turn a reference photo into a painted face: the reference's tones and light plac
 - `faceFit` needs pixels on the photo layer, and the matte model installed (`models/u2net.onnx`; the pure-TS geometry fallback serves without the native CLI)
 - `planStrokes` materializes through the native engine — build it once (`cd engine-rs && cargo build --release`) or the replay says so
 - the stroke colours are engine-native 0..1 floats in records; ops accept 0..255 and normalize
+- resolution-free by construction: `scaleFit` moves the fit to the target raster (geometry and the two grid cells follow; ratios and grid counts travel), and every planner length is a faceH fraction — render/plan at the output size (native), never render small and upscale
+- SAME ASPECT required: `scaleFit` scales a fit, it does not re-frame it — the photo layer `faceFit` fits should already be the head box (same aspect as the canvas), or the ops refuse with a clear error
+- hair strands TERMINATE at the ear window (the hair is tucked behind the ear there); clamping them to the window edge drew a straight run that cut the ear in two
+- locks ACCENT the plain strands — alone they read as sparse wires; the strands carry the texture, the locks add tone bands and forks on top

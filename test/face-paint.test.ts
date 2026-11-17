@@ -25,7 +25,13 @@ async function newProject(): Promise<string> {
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
     format: 'compo-project', version: 10, canvas: { width: W, height: H }, layers: [],
   }));
-  copyFileSync(PHOTO, join(dir, 'images', 'photo.png'));
+  // stage the HEAD-BOX crop (rows 20..183): the fit's coordinate space is
+  // the raster it renders into — same aspect required (scaleFit scales,
+  // it does not re-frame)
+  const img = await loadImage(PHOTO);
+  const crop = createCanvas(W, H);
+  crop.getContext('2d').drawImage(img, 0, -20);
+  writeFileSync(join(dir, 'images', 'photo.png'), crop.toBuffer('image/png'));
   return dir;
 }
 
@@ -46,7 +52,7 @@ test('closed loop — faceFit stores fitted parameters (v14)', async () => {
     const cv = createCanvas(img.width, img.height);
     cv.getContext('2d').drawImage(img, 0, 0);
     const d = cv.getContext('2d').getImageData(0, 0, img.width, img.height).data;
-    const p = ((78 * img.width) + 118) * 4; // the forehead centre
+    const p = ((58 * img.width) + 118) * 4; // the forehead centre (head-box coords)
     const lit = ff.skin.lit;
     assert.ok(Math.abs(lit[0] - d[p]) < 25 && Math.abs(lit[1] - d[p + 1]) < 25, `the fitted lit stop matches the photo forehead (palette ${lit})`);
   } finally {
@@ -106,6 +112,92 @@ test('closed loop — planStrokes appends brush strokes, materialized + replayab
     // the full render walks
     const out = await renderProjectPng(loadProject(dir));
     assert.ok(out.length > 1000, 'the composite rendered');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('hairLocks — lock strands group under one tone per lock, deterministic', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'planStrokes', id: 'photo', into: 'paint', seed: 20261117, hairLocks: 12, hairStrands: 20 },
+    ]);
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const strokes = m.layers.find((l: { id: string }) => l.id === 'paint').strokes as Array<{ brush: { color: number[]; size: number } }>;
+    // locks ADD to the strands: a plan with locks is strictly richer than
+    // strands-only at the same seed
+    await applyOps(dir, [{ op: 'addLayer', layer: { id: 'plain', kind: 'image' } }]);
+    await applyOps(dir, [{ op: 'planStrokes', id: 'photo', into: 'plain', seed: 20261117, hairStrands: 20 }]);
+    const m2 = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const plain = m2.layers.find((l: { id: string }) => l.id === 'plain').strokes as unknown[];
+    assert.ok(strokes.length > plain.length, `locks add strokes (${strokes.length} > ${plain.length})`);
+    // determinism with locks: same seed + same counts = identical records
+    await applyOps(dir, [{ op: 'addLayer', layer: { id: 'again', kind: 'image' } }]);
+    await applyOps(dir, [{ op: 'planStrokes', id: 'photo', into: 'again', seed: 20261117, hairLocks: 12, hairStrands: 20 }]);
+    const m3 = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const again = m3.layers.find((l: { id: string }) => l.id === 'again').strokes;
+    assert.deepEqual(JSON.stringify(strokes), JSON.stringify(again), 'same seed + counts = same lock plan');
+    // one tone per lock: lock strokes appear with REPEATED colours
+    const colourCounts = new Map<string, number>();
+    for (const st of strokes) {
+      const k = st.brush.color.join(',');
+      colourCounts.set(k, (colourCounts.get(k) ?? 0) + 1);
+    }
+    const repeated = [...colourCounts.values()].filter((n) => n >= 2).length;
+    assert.ok(repeated >= 6, `lock tones repeat across their strands (${repeated} repeated colours)`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('faceDetail — regions re-rendered hi-res, everything else untouched', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'faceRender', id: 'photo', into: 'paint', w: W, h: H },
+    ]);
+    // snapshot the plain render
+    const before = readFileSync(join(dir, 'images', 'paint.png'));
+    await applyOps(dir, [{ op: 'faceDetail', id: 'photo', into: 'paint', regions: ['earL', 'earR', 'mouth'], scale: 3 }]);
+    const { faceRegions, scaleFit } = await import('../src/paint/face-fit.js');
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const fit = m.layers[0].faceFit;
+    // the regions live in TARGET-raster coordinates — the op scaled the
+    // fit to the render size internally, the test must too
+    const regions = faceRegions(scaleFit(fit, W, H));
+    const b = await loadImage(join(dir, 'images', 'paint.png'));
+    const cvA = createCanvas(W, H); cvA.getContext('2d').drawImage(b, 0, 0);
+    const a = cvA.getContext('2d').getImageData(0, 0, W, H).data;
+    const cb = createCanvas(W, H); cb.getContext('2d').drawImage(await loadImage(before), 0, 0);
+    const c = cb.getContext('2d').getImageData(0, 0, W, H).data;
+    // inside a detailed region: the hi-res resample changed something
+    const er = regions.earL;
+    let diffIn = 0, n = 0;
+    for (let y = er.y; y < er.y + er.h; y++) for (let x = er.x; x < er.x + er.w; x++) {
+      const p = (y * W + x) * 4;
+      if (Math.abs(a[p] - c[p]) + Math.abs(a[p + 1] - c[p + 1]) > 2) diffIn++;
+      n++;
+    }
+    assert.ok(diffIn > n * 0.2, `the ear region was repainted (${diffIn}/${n} px differ)`);
+    // far outside every detailed region: untouched (eyeR not requested)
+    const far = regions.eyeR;
+    let diffOut = 0;
+    for (let y = far.y; y < far.y + far.h; y++) for (let x = far.x; x < far.x + far.w; x++) {
+      const p = (y * W + x) * 4;
+      if (Math.abs(a[p] - c[p]) + Math.abs(a[p + 1] - c[p + 1]) > 2) diffOut++;
+    }
+    assert.equal(diffOut, 0, `outside the regions is untouched (${diffOut} px changed)`);
+    // still warm + opaque skin (the paint stayed ours)
+    const p = ((60 * W) + 100) * 4;
+    assert.equal(a[p + 3], 255, 'opaque');
+    assert.ok(a[p] > a[p + 1] && a[p + 1] > a[p + 2], 'warm hue kept');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
