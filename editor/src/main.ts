@@ -10,7 +10,7 @@ import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
-import { symmetryAxes } from './v2-brush.js';
+import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
@@ -4928,7 +4928,14 @@ function wireV2BrushOptions(): void {
   }
   const v2 = document.getElementById('opt-v2-brush') as HTMLInputElement | null;
   if (v2) {
-    try { v2.checked = localStorage.getItem('compo-v2-brush') === '1'; } catch { /* settings won't persist */ }
+    try {
+      v2.checked = localStorage.getItem('compo-v2-brush') === '1';
+      // boot sync — the checkbox restores from localStorage but the state
+      // defaulted false and only tracked USER toggles: after any reload the
+      // box LOOKED checked while every stroke went legacy (no records, the
+      // export item stayed greyed)
+      paintState.v2Brush = v2.checked;
+    } catch { /* settings won't persist */ }
     v2.addEventListener('change', () => {
       paintState.v2Brush = v2.checked;
       try { localStorage.setItem('compo-v2-brush', v2.checked ? '1' : '0'); } catch { /* settings won't persist */ }
@@ -6410,6 +6417,11 @@ async function boot(): Promise<void> {
   wireCanvasContextMenu();
   wireScrubbableOptions();
   wireV2BrushOptions();
+  // the wasm paint engine's boot prewarm — WITHOUT this the module handle
+  // stays null forever and every v2-checked stroke silently falls back to
+  // the legacy TS brush (no records, the export item never enables — the
+  // latent break since T11 slice 4 that only a live pen session could see)
+  initV2();
   for (const [id, mode] of [['sel-new', 0], ['sel-add', 1], ['sel-sub', 2], ['sel-xor', 3]] as const) {
     document.getElementById(id)?.addEventListener('click', () => {
       paintState.selectionMode = mode;

@@ -462,7 +462,8 @@ export class V2StrokeEngine {
         }
       }
       return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors);
-    } catch {
+    } catch (e) {
+      console.warn('[v2] tryCreate threw → legacy fallback:', e);
       return null;
     }
   }
@@ -495,7 +496,8 @@ export class V2StrokeEngine {
       this.lastX = x;
       this.lastY = y;
       this.landDamage(dmg.x0, dmg.y0, dmg.x1, dmg.y1);
-    } catch {
+    } catch (e) {
+      console.warn('[v2] lineTo threw → stroke broken:', e);
       this.broken = true;
     }
   }
