@@ -459,10 +459,11 @@ export function fitRegion(fit: FaceFitData): {
   return {
     W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
     // the ear window (buildGeom's constants): ears show between the eye and
-    // mouth base rows, just outside the face outline
+    // mouth base rows, just outside the face outline — wide enough for the
+    // whole ear
     earTop: fit.yHairline + 0.40 * fit.faceHpx,
     earBot: fit.yHairline + 0.70 * fit.faceHpx,
-    earOut: maxHalf + 0.085 * fit.faceHpx,
+    earOut: maxHalf + 0.115 * fit.faceHpx,
     faceHalf: (y) => outlineHalf((y - fit.yHairline) / fit.faceHpx) * maxHalf,
     // the RENDERER's hair silhouette (the measured HAIRW table) — the
     // strands must clamp to what the base actually draws

@@ -274,10 +274,12 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
   // the ear window: the photo's ears show between the eye and the mouth
-  // base rows, just outside the face outline
+  // base rows, just outside the face outline — wide enough for the WHOLE
+  // ear (the hair tucks BEHIND it; a narrower window clipped the ear into
+  // a wedge)
   const earTop = yHairline + 0.40 * faceH;
   const earBot = yHairline + 0.70 * faceH;
-  const earOut = maxHalf + 0.085 * faceH;
+  const earOut = maxHalf + 0.115 * faceH;
   return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
@@ -688,14 +690,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       z += 0.006 * w * bump(Math.sqrt(au * au + av * av));
     }
     // upper + lower lip mounds — lens profile tapering to the corners
+    // (the upper mound sits INSIDE the fuller lip now, so its lit slope
+    // reads as lip shine, not a band above the mouth)
     const lu = Math.abs(x - fcx) / (mouthHW * 0.95);
     if (lu < 1) {
       const lens = Math.sqrt(1 - lu * lu);
-      const lipY1 = yMouth - 0.03 * faceH;
+      const lipY1 = yMouth - 0.026 * faceH;
       const lipY2 = yMouth + 0.034 * faceH;
       const u1 = (y - lipY1) / (0.032 * faceH);
       const u2 = (y - lipY2) / (0.038 * faceH);
-      if (u1 > -1 && u1 < 1) z += 0.022 * w * lens * bump(Math.abs(u1));
+      if (u1 > -1 && u1 < 1) z += 0.016 * w * lens * bump(Math.abs(u1));
       if (u2 > -1 && u2 < 1) z += 0.032 * w * lens * bump(Math.abs(u2));
     }
     return z;
@@ -844,7 +848,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
       const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
-      I *= 1 - 0.30 * earK; // the ear window sits in the hair's shade
+      I *= 1 - 0.20 * earK; // the ear window sits in the hair's shade (was 0.30 — it read as a dark wedge)
       I *= 1 - 0.14 * Math.max(0, Ny); // downward-facing occlusion
       I *= 1 - 0.08 * Math.pow(Math.min(1, Math.abs(dx) / hw), 1.7); // form turn
       // soft occlusion masks — they modulate I, so the ramp keeps hues warm
@@ -921,12 +925,13 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
 
       // ---- the EARS (photo: hair tucked behind, ears show) — the helix
-      // rim, the concha bowl, the lobe; the ear sits in half-shadow
+      // rim, the concha bowl, the lobe; the ear sits in half-shadow, and a
+      // contact shadow where it tucks into the hair behind
       {
         const earMidY = (earTop + earBot) / 2;
         for (const s2 of [-1, 1] as const) {
           const ecx = fcx + s2 * (fh + 0.055 * faceH);
-          const u = (x - ecx) / (0.052 * faceH);
+          const u = (x - ecx) / (0.055 * faceH);
           const v = (y - earMidY) / (0.095 * faceH);
           const dd = u * u + v * v;
           if (dd >= 1) continue;
@@ -934,9 +939,12 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const mass = Math.min(1, (1 - dd) * 2.0);
           const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq));
           const concha = 1 - smoothstep(0.0, 0.5, sq);
-          r -= 16 * mass; gg -= 14 * mass; b -= 12 * mass;      // half-shadow mass
-          r -= 26 * rim; gg -= 22 * rim; b -= 18 * rim;         // the helix rim
-          r -= 20 * concha; gg -= 16 * concha; b -= 13 * concha; // the concha bowl
+          r -= 22 * mass; gg -= 19 * mass; b -= 16 * mass;      // half-shadow mass
+          r -= 34 * rim; gg -= 30 * rim; b -= 26 * rim;         // the helix rim
+          r -= 24 * concha; gg -= 19 * concha; b -= 15 * concha; // the concha bowl
+          // tucks into the hair behind: the outer arc darkens into it
+          const contact = smoothstep(0.55, 0.95, sq) * smoothstep(-0.3, 0.5, u * s2);
+          r -= 14 * contact; gg -= 13 * contact; b -= 12 * contact;
           // the lobe: a small warm blob at the bottom
           const lv = (y - (earMidY + 0.070 * faceH)) / (0.032 * faceH);
           const lu = (x - ecx) / (0.030 * faceH);
@@ -1140,18 +1148,21 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       }
 
       // ---- the mouth: cupid's-bow lips in the probed colours + seam ------
+      // a thin upper lip read as NO lip at 3x — and the shading mound's lit
+      // slope above it read as a mystery band; the lip now fills its mound
       const lipU = Math.abs(x - fcx) / (mouthHW * 0.98);
       if (lipU < 1) {
         const lens = Math.sqrt(1 - lipU * lipU);
-        const bow = Math.min(1, lipU * 2.4); // 0 at the centre dip, 1 at the peaks
-        const hUp = 0.034 * faceH * (0.5 + 0.5 * bow);
-        const hLo = 0.054 * faceH * (1 - 0.28 * lipU * lipU);
-        const upEdge = (yMouth - y) / (hUp * Math.max(0.25, lens));
-        const loEdge = (y - yMouth) / (hLo * Math.max(0.25, lens));
+        // the bow: two peaks around lipU≈0.42, a real dip at the centre
+        const peak = Math.sin(Math.min(Math.PI, (lipU / 0.85) * Math.PI));
+        const hUp = 0.048 * faceH * (0.60 + 0.40 * peak);
+        const hLo = 0.056 * faceH * (1 - 0.28 * lipU * lipU);
+        const upEdge = (yMouth - y) / (hUp * Math.max(0.30, lens));
+        const loEdge = (y - yMouth) / (hLo * Math.max(0.30, lens));
         let lipA = 0, isUp = false;
         if (y <= yMouth && upEdge >= 0 && upEdge < 1) { lipA = 1 - upEdge * upEdge * 0.30; isUp = true; }
         else if (y > yMouth && loEdge >= 0 && loEdge < 1) lipA = 1 - loEdge * loEdge * 0.10;
-        lipA *= Math.min(1, lens * 2.4);
+        lipA *= Math.min(1, lens * 2.4) * smoothstep(1.0, 0.90, lipU); // fade the corners
         if (lipA > 0) {
           const base = isUp ? LIP_UP : LIP_LO;
           const corner = 1 - 0.30 * lipU * lipU;
@@ -1163,9 +1174,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
               lr += 26 * k; lg += 18 * k; lb += 16 * k;
             }
           }
-          const seamD = Math.abs(y - (yMouth + (1 - lipU) * 0.8));
-          if (seamD < 0.9) {
-            const k = (1 - seamD / 0.9) * 0.30;
+          // the seam dips at the centre (faceH-relative — the old absolute
+          // px constants shrank to nothing at 3x)
+          const seamD = Math.abs(y - (yMouth + (1 - lipU) * 0.012 * faceH));
+          if (seamD < 0.010 * faceH) {
+            const k = (1 - seamD / (0.010 * faceH)) * 0.38;
             lr += (LIP_SEAM[0] - lr) * k; lg += (LIP_SEAM[1] - lg) * k; lb += (LIP_SEAM[2] - lb) * k;
           }
           r += (lr - r) * lipA; gg += (lg - gg) * lipA; b += (lb - b) * lipA;

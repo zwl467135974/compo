@@ -222,9 +222,10 @@ export class StrokePlanner {
         if (earOut && y > (earTop ?? 0) && y < (earBot ?? 0)
           && Math.abs(x - fcx) < earOut + 0.016 * F) break;
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
-        const a = this.flowAt(x, y);
-        x += Math.cos(a) * stepLen;
-        y += Math.sin(a) * stepLen;
+        // per-step wander: hair never falls in a perfectly straight line
+        const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.4;
+        x += Math.cos(a) * stepLen * (0.8 + this.rnd() * 0.4);
+        y += Math.sin(a) * stepLen * (0.8 + this.rnd() * 0.4);
         if (y > yChin - 0.016 * F) break;
       }
       if (pts.length < 8) continue;
@@ -264,25 +265,27 @@ export class StrokePlanner {
     return out;
   }
 
-  /** brows: strokes following the growth, inner→outer, slight upward fan */
+  /** brows: strokes following the growth, inner→outer, slight upward fan —
+   *  many fine hairs that melt into the base brow (few fat ones read as
+   *  dashes on top of it) */
   planBrows(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const F = this.region.faceH;
     for (const s of [-1, 1] as const) {
       const bx = this.region.fcx + s * this.region.eyeDX;
-      const N = 11;
+      const N = 16;
       for (let i = 0; i < N; i++) {
         const u = -0.9 + (1.8 * i) / (N - 1);
         const cx0 = bx + s * u * this.region.eyeHW * 1.6;
         // growth direction: inner hairs up-outward, outer hairs down-outward
         const dir = s * (u < 0 ? -0.25 : 0.1 + u * 0.2);
-        const len = F * (0.018 + this.rnd() * 0.015) * (1 - Math.abs(u) * 0.25);
+        const len = F * (0.014 + this.rnd() * 0.011) * (1 - Math.abs(u) * 0.25);
         const pts: Array<{ x: number; y: number; pressure: number }> = [];
         for (let t = 0; t <= 3; t++) {
           const q = t / 3;
           pts.push({ x: cx0 + s * q * len * 0.6, y: this.region.yBrow - 0.018 * F + dir * q * len - (u < 0 ? q * 0.005 * F : -q * 0.0024 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
         }
-        out.push(this.stroke(pts, { size: F * (0.0073 + this.rnd() * 0.0057), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.4 + this.rnd() * 0.25, flow: 0.9 }));
+        out.push(this.stroke(pts, { size: F * (0.006 + this.rnd() * 0.004), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.30 + this.rnd() * 0.20, flow: 0.9 }));
       }
     }
     return out;
@@ -345,18 +348,13 @@ export class StrokePlanner {
     return out;
   }
 
-  /** lips: the seam + highlight detail (the colour masses live in the base) */
+  /** lips: a whisper of gloss over the lower lip — the base paints the
+   *  masses AND the seam (a planned straight seam stroke drew a dark rod
+   *  right across the painted cupid's bow) */
   planLipsDetail(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { yMouth, mouthHW, faceH, fcx } = this.region;
     const F = faceH;
-    // seam — slightly curved, dips at the centre
-    out.push(this.stroke(
-      [fcx - mouthHW * 0.92, fcx - mouthHW * 0.35, fcx, fcx + mouthHW * 0.35, fcx + mouthHW * 0.92]
-        .map((x, i) => ({ x, y: yMouth + 0.005 * F + (i === 2 ? 0.004 * F : 0) - (i === 0 || i === 4 ? 0.004 * F : 0), pressure: 0.75 })),
-      { size: 0.009 * F, hardness: 1, color: [124, 60, 64], opacity: 0.45, flow: 1 }));
-    // lower-lip highlight — a WHISPER of gloss (a wide opaque stroke reads
-    // as a smeared blob over the painted lip masses)
     out.push(this.stroke(
       [fcx - mouthHW * 0.4, fcx, fcx + mouthHW * 0.4].map((x) => ({ x, y: yMouth + 0.034 * F, pressure: 0.3 })),
       { size: 0.018 * F, hardness: 0.3, color: [228, 160, 150], opacity: 0.18, flow: 0.7 }));
