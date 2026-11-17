@@ -11,7 +11,7 @@
  */
 import { openShell } from './dialogs.js';
 import { mlSubjectMask } from './ml-subject.js';
-import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFit, type FaceFitData } from '../../src/paint/face-fit.js';
+import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFit, planBoundarySoften, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
@@ -19,7 +19,7 @@ import type { DocumentModel } from './document.js';
 let panel: { body: HTMLDivElement; close: () => void } | null = null;
 let lastFit: FaceFitData | null = null;
 
-export function openFacePaintPanel(doc: DocumentModel): void {
+export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>): void {
   if (panel) { panel.close(); return; }
   panel = openShell('面部绘画 — 读取拟合 → 底图 → 笔画');
   const body = panel.body;
@@ -72,6 +72,11 @@ export function openFacePaintPanel(doc: DocumentModel): void {
   locks.type = 'number'; locks.value = '26';
   locks.style.cssText = 'flex:1;';
   row('发缕数（0=平铺发丝）', locks);
+
+  const glints = document.createElement('input');
+  glints.type = 'number'; glints.value = '22';
+  glints.style.cssText = 'flex:1;';
+  row('反光条数（发流方向的亮条）', glints);
 
   const detailBoxes: Array<{ name: string; el: HTMLInputElement }> = [];
   const detailRow = document.createElement('div');
@@ -175,7 +180,7 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       const cw = doc.manifest?.canvas.width ?? fit.W, ch = doc.manifest?.canvas.height ?? fit.H;
       const locksN = Number(locks.value) || 0;
       const strokes = planStrokesForFace(scaleFit(fit, cw, ch), Number(seed.value) || 20261117, {
-        ...(locksN > 0 ? { hairLocks: locksN } : { hairStrands: 64 }), flyaways: 10,
+        ...(locksN > 0 ? { hairLocks: locksN } : { hairStrands: 64 }), flyaways: 10, glints: Number(glints.value) || 0,
       });
       const { buf, w, h } = pixelsOf(paintSel.value);
       const session = engine.session(buf as unknown as Uint8Array, w, h);
@@ -210,6 +215,59 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       detailBtn.disabled = false;
+    }
+  });
+
+  // ⑤ 边界柔化 (v16/v17): small blur records walking the MEASURED
+  // silhouette edges (face outline per side, curtains, the hairline sweep)
+  // through the shared conv kernels — the same records convStrokes
+  // persists, so the agent replays the exact pass
+  const softenBtn = btn('⑤ 边界柔化（实测轮廓/发幕/发际线行走的模糊——软焦收尾）');
+  body.append(softenBtn);
+  softenBtn.addEventListener('click', async () => {
+    try {
+      softenBtn.disabled = true;
+      if (!fit) throw new Error('先执行 ① 面部读取拟合');
+      const w = doc.manifest?.canvas.width ?? 0, h = doc.manifest?.canvas.height ?? 0;
+      if (!w || !h) throw new Error('无打开的文档');
+      const records = planBoundarySoften(scaleFit(fit, w, h));
+      const { buf, w: bw, h: bh } = pixelsOf(paintSel.value);
+      const { RasterStore } = await import('../../src/paint/tiles.js');
+      const { convStamp } = await import('../../src/paint/conv.js');
+      const store = new RasterStore(bw, bh);
+      store.loadFrom(buf, bw);
+      for (const cr of records) {
+        const st: import('../../src/paint/conv.js').ConvStroke = {
+          kind: cr.tool,
+          radius: Math.max(1, cr.size / 2),
+          strength: cr.strength,
+          spacing: Math.max(2, cr.size * 0.15),
+          last: null, selLocal: null,
+          before: new Map(), touched: new Set(),
+          tip: null, tipW: 0, tipH: 0,
+        };
+        const pts = cr.points;
+        convStamp(store, st, pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1], b = pts[i];
+          const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / st.spacing));
+          for (let k = 1; k <= steps; k++) {
+            convStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+          }
+        }
+      }
+      store.exportTo(buf, bw);
+      const ok = doc.applyPixelsToLayer(paintSel.value, '边界柔化', (data) => { data.set(buf.subarray(0, data.length)); });
+      if (!ok) throw new Error('底图图层没有像素');
+      // the human→data trail: the export writes these as convStrokes ops
+      if (convTrail) {
+        for (const cr of records) convTrail.push({ layerId: paintSel.value, tool: cr.tool, points: cr.points, size: cr.size, strength: cr.strength });
+      }
+      say(`${records.length} 条柔化记录已应用（轮廓/发幕/发际线 ${records.reduce((s2, r) => s2 + r.points.length, 0)} 点——记录随导出走 convStrokes）`);
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      softenBtn.disabled = false;
     }
   });
 

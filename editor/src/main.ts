@@ -4564,7 +4564,7 @@ function buildMenuBar(): void {
     ] },
     { title: '图层', items: [
       ['新建图层', () => void actions.addEmptyLayer(), 'addLayer', hasDoc],
-      ['面部绘画…', () => openFacePaintPanel(doc), undefined, hasDoc],
+      ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords), undefined, hasDoc],
       ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
       ['sep', undefined],
@@ -5257,7 +5257,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '导出 PNG/JPEG', run: () => void openExportDialog() },
     { label: '导入图像 / PSD', run: () => void importFiles() },
     { label: '新建图层 (Ctrl+N)', run: actions.addEmptyLayer },
-    { label: '面部绘画…', run: () => openFacePaintPanel(doc) },
+    { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords) },
     { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
     { label: '删除图层', run: actions.deleteLayer },
     { label: '成组', run: () => document.getElementById('btn-group')!.click() },

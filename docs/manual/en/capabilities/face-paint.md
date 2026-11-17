@@ -67,7 +67,7 @@ brush strokes). The closed loop: read → fit → render → plan → **grid-com
 ```
 
 The MCP composite: `compo_face_paint { projectDir, photoLayer, paintLayer,
-seed, hairLocks?, detail?, detailRegions?, detailScale?, soften? }` runs
+seed, hairLocks?, glints?, detail?, detailRegions?, detailScale?, soften? }` runs
 the batch atomically (opId replay semantics).
 
 ## Verify: the grid compare (the SEE capability)

@@ -309,13 +309,14 @@ server.tool(
     hairStrands: z.number().default(64),
     hairLocks: z.number().optional().describe('plan the hair as LOCKS (one tone per lock, 2-4 strands each, some forking) instead of plain strands — e.g. 26'),
     flyaways: z.number().default(10),
+    glints: z.number().default(22).describe('anisotropic hair-glint streaks: elongated lit strokes along the flow direction in the field lit band (Kajiya-Kay tangent alignment, as stroke data)'),
     detail: z.boolean().default(false).describe('after faceRender, re-render the named regions at detailScale× and box-average them back onto the base (local high-resolution repaint)'),
     detailRegions: z.array(z.enum(['eyeL', 'eyeR', 'earL', 'earR', 'mouth', 'nose'])).optional().describe('regions for detail (default: all six)'),
     detailScale: z.number().default(3),
     soften: z.boolean().default(false).describe('after planStrokes, soften the silhouette boundary: planBoundarySoften (blur records walking the MEASURED outline/curtain edges from the fit) + convStrokes — the crisp paint edge gains the reference\'s soft-focus read (format v16)'),
     opId: OP_ID,
   },
-  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, detail, detailRegions, detailScale, soften, opId }, extra) =>
+  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, glints, detail, detailRegions, detailScale, soften, opId }, extra) =>
     withLedger('compo_face_paint', opId, extra?.signal, async () => {
       const strokes = strokeLayer ?? `${paintLayer}-strokes`;
       const ops = [
@@ -323,7 +324,7 @@ server.tool(
         { op: 'faceRender', id: photoLayer, into: paintLayer },
         ...(detail ? [{ op: 'faceDetail', id: photoLayer, into: paintLayer, ...(detailRegions ? { regions: detailRegions } : {}), scale: detailScale }] : []),
         { op: 'addLayer', layer: { id: strokes, kind: 'image', name: 'face strokes' } },
-        { op: 'planStrokes', id: photoLayer, into: strokes, seed, hairStrands, flyaways, ...(hairLocks ? { hairLocks } : {}) },
+        { op: 'planStrokes', id: photoLayer, into: strokes, seed, hairStrands, flyaways, glints, ...(hairLocks ? { hairLocks } : {}) },
         ...(soften ? [{ op: 'softenBoundary', id: paintLayer, from: photoLayer }] : []),
       ];
       const report = await applyOps(projectDir, ops as never);
