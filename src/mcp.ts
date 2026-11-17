@@ -351,4 +351,56 @@ server.tool(
   },
 );
 
+server.tool(
+  'compo_face_grid',
+  'The face line\'s SEE capability, agent-side (v17): split the photo layer\'s raster and the same rect of the render into a cols×rows grid, compare per-cell mean colour (ΔE) and edge energy, and answer with the ranked worst cells + the ASCII heat — objective WHERE before any WHY. The photo layer must sit axis-aligned (uniform scale/translate); its own pixels are the reference (the fit\'s head-box convention: fit the photo layer before faceFit).',
+  {
+    projectDir: z.string(),
+    photoLayer: z.string().describe('the image layer whose pixels are the reference'),
+    cols: z.number().default(10),
+    rows: z.number().default(12),
+  },
+  async ({ projectDir, photoLayer, cols, rows }) => {
+    const { loadProject } = await import('./loader.js');
+    const { renderProjectPng } = await import('./render.js');
+    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+    const project = loadProject(projectDir);
+    const layer = project.manifest.layers.find((l) => l.id === photoLayer);
+    if (!layer || layer.kind !== 'image' || !layer.imageFile) return text(`compo_face_grid: no image layer '${photoLayer}'`);
+    const t = layer.transform;
+    if (t?.rotation) return text('compo_face_grid: rotated photo layers are not comparable (axis-aligned only)');
+    const png = await renderProjectPng(project);
+    const full = await loadImage(png);
+    const photo = await loadImage(resolve(projectDir, layer.imageFile));
+    // the photo's doc rect (its transform + natural size), intersected with
+    // the canvas — the reference is its own raster at native size
+    const px = t?.x ?? 0, py = t?.y ?? 0;
+    const sw = (t?.width ?? photo.width) / photo.width, sh = (t?.height ?? photo.height) / photo.height;
+    const sc = (sw + sh) / 2; // uniform placement scale (rotated layers refused above)
+    const rx0 = Math.max(0, Math.round(px)), ry0 = Math.max(0, Math.round(py));
+    const rx1 = Math.min(full.width, Math.round(px + photo.width * sc));
+    const ry1 = Math.min(full.height, Math.round(py + photo.height * sc));
+    if (rx1 - rx0 < 8 || ry1 - ry0 < 8) return text('compo_face_grid: the photo layer\'s doc rect is degenerate');
+    const W = Math.max(8, Math.min(photo.width, rx1 - rx0));
+    const H = Math.max(8, Math.min(photo.height, ry1 - ry0));
+    const ref = createCanvas(W, H);
+    ref.getContext('2d').drawImage(photo, 0, 0, W, H);
+    const ren = createCanvas(W, H);
+    ren.getContext('2d').drawImage(full, rx0, ry0, rx1 - rx0, ry1 - ry0, 0, 0, W, H);
+    const { gridCompare } = await import('./paint/grid-compare.js');
+    const result = gridCompare(
+      ref.getContext('2d').getImageData(0, 0, W, H).data,
+      ren.getContext('2d').getImageData(0, 0, W, H).data,
+      W, H, cols, rows,
+    );
+    return text(JSON.stringify({
+      canvas: { width: W, height: H },
+      grid: `${cols}x${rows}`,
+      meanDE: result.meanDE, p90DE: result.p90DE, maxDE: result.maxDE,
+      heat: result.heat,
+      worst: result.worst.map((k) => ({ cell: `c${k.c}r${k.r}`, photo: [k.pr, k.pg, k.pb], render: [k.rr, k.rg, k.rb], dE: k.dE, edge: [k.ep, k.er] })),
+    }, null, 2));
+  },
+);
+
 await server.connect(new StdioServerTransport());

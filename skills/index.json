@@ -23,9 +23,9 @@
       "kind": "capability",
       "family": "batch",
       "op": [],
-      "tool": "compo_manifest",
-      "ui": "MCP：compo_new / manifest / apply / cut_subject / render / export_psd / status / probe",
-      "when": "Eight tools cover the whole loop: create, read, edit, cut, render, deliver, check status, verify.",
+      "tool": "compo_apply",
+      "ui": "MCP：new / manifest / apply / asset_search / asset_import / cut_subject /",
+      "when": "Fifteen tools cover the whole loop: create, read, edit, assets, cut, render, deliver, pack, paint (v2 + the face line), verify (probe + the per-cell grid), and check status.",
       "verify": "compo validate <dir>",
       "file": "agent-surface.md"
     },

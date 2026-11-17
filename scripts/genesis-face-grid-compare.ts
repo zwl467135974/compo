@@ -36,48 +36,19 @@ pc3.getContext('2d').drawImage(photoImg, 0, Y0, W, H, 0, 0, W3, H3);
 const P3 = pc3.getContext('2d').getImageData(0, 0, W3, H3).data;
 const R3 = rc3.getContext('2d').getImageData(0, 0, W3, H3).data;
 
-const lum = (d: Uint8ClampedArray, i: number) =>
-  0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
-
-// edge energy at native 3x: mean |∇L| per cell
-const edgeAt = (d: Uint8ClampedArray, cx0: number, cy0: number, cx1: number, cy1: number) => {
-  let s = 0, n = 0;
-  for (let y = cy0 + 3; y < cy1 - 3; y += 3) for (let x = cx0 + 3; x < cx1 - 3; x += 3) {
-    const i = (y * W3 + x) * 4;
-    const gx = lum(d, i + 12) - lum(d, i - 12);
-    const gy = lum(d, i + W3 * 12) - lum(d, i - W3 * 12);
-    s += Math.hypot(gx, gy); n++;
-  }
-  return n ? s / n : 0;
-};
-
-type Cell = { c: number; r: number; pr: number; pg: number; pb: number; rr: number; rg: number; rb: number; dE: number; ep: number; er: number };
-const cells: Cell[] = [];
-for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-  const x0 = Math.round(c * CW) * S, x1 = Math.round((c + 1) * CW) * S;
-  const y0 = Math.round(r * CH) * S, y1 = Math.round((r + 1) * CH) * S;
-  let pr = 0, pg = 0, pb = 0, rr = 0, rg = 0, rb = 0, n = 0;
-  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) {
-    const i = (y * W3 + x) * 4;
-    pr += P3[i]; pg += P3[i + 1]; pb += P3[i + 2];
-    rr += R3[i]; rg += R3[i + 1]; rb += R3[i + 2]; n++;
-  }
-  pr /= n; pg /= n; pb /= n; rr /= n; rg /= n; rb /= n;
-  const dE = Math.hypot(pr - rr, pg - rg, pb - rb);
-  cells.push({ c, r, pr, pg, pb, rr, rg, rb, dE, ep: edgeAt(P3, x0, y0, x1, y1), er: edgeAt(R3, x0, y0, x1, y1) });
-}
-
-const mean = (f: (k: Cell) => number) => cells.reduce((s, k) => s + f(k), 0) / cells.length;
+// the numbers come from the SHARED kernel (src/paint/grid-compare.ts) —
+// the same cells the agent's compo_face_grid answers with, so the script's
+// gate and the agent's numbers cannot drift
+const { gridCompare } = await import('../src/paint/grid-compare.js');
+const result = gridCompare(P3, R3, W3, H3, COLS, ROWS);
+const cells = result.cells;
 const sorted = [...cells].sort((a, b) => b.dE - a.dE);
-const meanDE = mean(k => k.dE);
-console.log(`cells=${cells.length}  meanΔE=${meanDE.toFixed(1)}  p90ΔE=${sorted[Math.floor(cells.length * 0.1)].dE.toFixed(1)}  maxΔE=${sorted[0].dE.toFixed(1)}`);
+const meanDE = result.meanDE;
+console.log(`cells=${cells.length}  meanΔE=${result.meanDE.toFixed(1)}  p90ΔE=${result.p90DE.toFixed(1)}  maxΔE=${result.maxDE.toFixed(1)}`);
+const mean = (f: (k: typeof cells[number]) => number) => cells.reduce((s, k) => s + f(k), 0) / cells.length;
 console.log(`edge  mean photo=${mean(k => k.ep).toFixed(1)} render=${mean(k => k.er).toFixed(1)}`);
 console.log('\nASCII ΔE heat (row-major, one char per cell, 0-9):');
-for (let r = 0; r < ROWS; r++) {
-  let line = '';
-  for (let c = 0; c < COLS; c++) line += Math.min(9, Math.round(cells[r * COLS + c].dE / 12)).toString();
-  console.log(`  r${String(r).padStart(2)} ${line}`);
-}
+for (const line of result.heat) console.log(`  ${line}`);
 console.log('\nworst 18 cells (col,row | photo RGB | render RGB | ΔE | edgeP/edgeR):');
 for (const k of sorted.slice(0, 18)) {
   const at = (v: number) => Math.round(v).toString().padStart(3);
