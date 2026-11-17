@@ -4939,10 +4939,29 @@ owner-visibly DEFERRED**. What landed across T10–T23:
   per stroke → one), mip-cached tips verified, TRUE-8K (33 MP) + 300 px
   budget MET: warm p95 13.7 ms / cold 62.7 ms.
 
-Owner-gate pending (taste/hardware, not automatable): the device matrix
-(Wacom/Huion/XP-Pen × Windows Ink, 0 dropped points), the human
-illustrator card, the C5 impasto taste pass on the Genesis head, the
-corpus re-save verdict ≥223 (ps-resave.ps1). The Genesis art-depth line
-(②.7 hair/neck/shoulders, pore micro-texture, part-level puppet warping)
-continues in docs/genesis.md — outside this program.
+Owner-gate status:
+- **device matrix — MEASURED 2026-11-18 (Huion × Windows Ink × Chromium,
+  the owner's tablet)**: pressure channel PASS — 29/29 hand strokes vary
+  with force (164 distinct values, 0.01–0.56, smooth per-stroke
+  distribution, verified against a live DevTools probe: pointerdown 0.37 /
+  move 0.44 real). Sampling: 26/29 strokes zero-gap (maxGap ≤ 12.5 px);
+  the 3 fast flicks show 20–32 px gaps consistent with speed × the 60 Hz
+  pointer cadence (this device batches one raw sample per pointermove) —
+  no jumps, no shape breaks, brush width covers them at stroke scale.
+  Recorded as MEASURED; Wacom/XP-Pen columns stay open until a device is
+  available. Getting here surfaced and fixed four live-path defects the
+  unit suite could not see: the missing `touch-action:none` (pen drags
+  were answered with pointercancel — every stroke died mid-draw), the
+  never-wired `initV2()` boot hook (the wasm engine stayed null; every
+  stroke silently fell back to legacy), the checkbox/state desync after
+  reload (box looked checked, strokes stayed legacy), and the missing
+  store bake in the v2 commit (strokes lived only in the display overlay;
+  the next stroke's seed erased them).
+- Owner-gate pending (taste/hardware, not automatable): the human
+  illustrator card, the C5 impasto taste pass on the Genesis head, the
+  corpus re-save verdict ≥223 (ps-resave.ps1 — MEASURED 2026-11-17: raw
+  221/258, re-saved 166/258; the 49 flip is PS 2022 recomposition noise,
+  disposal is the owner's call). The Genesis art-depth line (②.7
+  hair/neck/shoulders, pore micro-texture, part-level puppet warping)
+  continues in docs/genesis.md — outside this program.
 

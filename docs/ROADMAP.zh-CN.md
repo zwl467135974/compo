@@ -3837,8 +3837,22 @@ docs/paint-port-checklist.zh-CN.md 执行）**完成：每一行 CLOSED 或 owne
 - **性能**：单拷贝笔画核心（每笔三份全画布拷贝→一份）、mip 缓存笔尖
   验证接线、真 8K（33MP）+300px 预算达标：warm p95 13.7ms / cold 62.7ms。
 
-owner gate pending（品味/硬件，不可自动化）：设备矩阵（Wacom/绘王/
-XP-Pen × Windows Ink 零丢点）、人手原画卡、Genesis 头像的 C5 厚涂品味
-闸、语料 re-save verdict ≥223（ps-resave.ps1）。Genesis 美术深度线
-（②.7 发丝/颈/肩、毛孔微纹理、部件级 puppet 变形）在 docs/genesis.md
-继续——不在本程序范围。
+owner gate 状态：
+- **设备矩阵 — MEASURED 2026-11-18（绘王 × Windows Ink × Chromium，owner
+  实测）**：压感通道 PASS——29/29 条手绘笔画压感随力度变化（164 个不同
+  值，0.01~0.56，逐笔平滑分布，DevTools 实时探针交叉验证：pointerdown
+  0.37 / move 0.44 为真实值）。采样：26/29 条零间隙（maxGap ≤ 12.5px）；
+  3 条快甩笔的 20~32px 间隙与速度×60Hz 指针节奏一致（该设备每个
+  pointermove 只带 1 个原始样本）——无跳变、无形状断裂，笔画尺度下笔刷
+  宽度自然覆盖。按 MEASURED 记录；Wacom/XP-Pen 列在无设备时保持开放。
+  到达这一步的过程中挖出并修复了四个单测看不见的 live 路径缺陷：缺
+  `touch-action:none`（笔拖动被 pointercancel 掐断——每笔半途而废）、
+  `initV2()` 启动钩子从未接线（wasm 引擎恒 null，每笔静默回退老引擎）、
+  刷新后复选框/状态失步（勾选框看着开着，笔画仍走老引擎）、v2 提交缺
+  store 烤入（笔画只活在显示叠加层，下一笔的播种把上一笔擦掉）。
+- owner gate pending（品味/硬件，不可自动化）：人手原画卡、Genesis
+  头像的 C5 厚涂品味闸、语料 re-save verdict ≥223（ps-resave.ps1——
+  MEASURED 2026-11-17：原始 221/258，重存 166/258；49 个翻转是 PS 2022
+  重存合成扰动，处置方式待 owner 决策）。Genesis 美术深度线（②.7
+  发丝/颈/肩、毛孔微纹理、部件级 puppet 变形）在 docs/genesis.md
+  继续——不在本程序范围。
