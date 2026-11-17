@@ -46,7 +46,8 @@ for (let i = 0; i < records.length; i++) {
     if (d > maxGap) maxGap = d;
     if (d > GAP_PX) gaps++;
   }
-  const ps = pts.map((q) => q.p ?? 1);
+  // v2 stroke records carry `pressure`; the legacy display path carries `p`
+  const ps = pts.map((q) => (q as Pt & { pressure?: number }).pressure ?? q.p ?? 1);
   const pMin = Math.min(...ps), pMax = Math.max(...ps);
   const distinct = new Set(ps.map((v) => v.toFixed(3))).size;
   const flags: string[] = [];
