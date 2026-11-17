@@ -20,6 +20,9 @@
   },
   "include": [
     "src",
-    "vite.config.ts"
+    "vite.config.ts",
+    "../src/paint/face-fit.ts",
+    "../src/paint/stroke-planner.ts",
+    "../src/paint/facetemplate.ts"
   ]
 }

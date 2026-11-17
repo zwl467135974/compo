@@ -32,6 +32,7 @@
 | Export PSD | Same as Photoshop’s Save As PSD | export-psd |
 | Exposure | Same as Photoshop’s Exposure | exposure |
 | Eyedropper and foreground/background colour | Same as Photoshop’s eyedropper | eyedropper-color |
+| Face paint: fit a photo, paint the face | painting a portrait over a reference — the difference: the read is dense | face-paint |
 | Feather and edge-aware feather | Same as Photoshop’s feather | feather |
 | Fill with foreground or background | Same shortcuts as Photoshop | fill-color |
 | Flip canvas | Same as Photoshop’s Image › Image Rotation › Flip Canvas | flip-canvas |

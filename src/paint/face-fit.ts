@@ -1,0 +1,433 @@
+/**
+ * face-fit — the FACE READ + FIT module (P4.3, the Genesis face line):
+ * reads a photo densely (matte → masked low-pass field → palette → light
+ * placement) and FITS the parameters our own renderer paints with. The
+ * photo's pixels never enter the output — only parameters do (the owner's
+ * correction, 2026-11-16).
+ *
+ * Consumers: the `faceFit`/`faceRender`/`planStrokes` ops (CLI/MCP), the
+ * MCP composite tool, and the editor's face-paint panel.
+ *
+ * Geometry: compo-rs YuNet landmarks when available (the native CLI), a
+ * pure-TS skin-run + dark-band fallback otherwise (the calibrated
+ * classifier from scripts/genesis-faceread).
+ */
+import { renderHead as renderHeadRef } from './facetemplate.js';
+
+export interface FaceFitData {
+  /** fitted geometry, head-box px + ratios */
+  W: number;
+  H: number;
+  faceHpx: number;
+  yHairline: number;
+  centerX: number;
+  faceH: number; // faceHpx / H
+  rows: { brow: number; eyes: number; noseBase: number; mouth: number };
+  eyeOffset: { left: number; right: number };
+  landmarksUsed: boolean;
+  /** the fitted palette (0..255) */
+  skin: { lit: [number, number, number]; mid: [number, number, number]; shadow: [number, number, number]; deep: [number, number, number] };
+  hair: { lit: [number, number, number]; base: [number, number, number]; dark: [number, number, number] };
+  anchors: {
+    irisL: [number, number, number];
+    irisR: [number, number, number];
+    lipUp: [number, number, number];
+    lipLo: [number, number, number];
+  };
+  /** the light-placement correction grid (parameters, not pixels) */
+  gcell: number;
+  gcols: number;
+  grows: number;
+  mult: number[];
+  /** the dense field (planner colour sampling), 6px cells */
+  fcell: number;
+  fcols: number;
+  frows: number;
+  frgb: number[];
+  fcov: number[];
+}
+
+export interface FaceFitOptions {
+  modelRoot?: string; // the matte model root (models/)
+  matteBytes?: Uint8Array; // a pre-computed matte PNG (white = subject)
+  /** landmarks [x,y] photo coords: rightEye, leftEye, nose, mouthRight, mouthLeft */
+  landmarks?: Array<[number, number]>;
+  faceH?: number; // the head-box ratio (default measured/canon 0.761)
+  rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+}
+
+export interface FacePixels {
+  W: number;
+  H: number;
+  data: Uint8ClampedArray;
+}
+
+/** the calibrated skin classifier (probed on the sample photo) */
+function isSkin(d: Uint8ClampedArray, W: number, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= W) return false;
+  const p = (y * W + x) * 4;
+  const r = d[p], g = d[p + 1], b = d[p + 2];
+  return r >= 138 && r - b >= 24 && r - b <= 62 && r - g >= 14 && r - g <= 48 && g >= b;
+}
+
+/** pure-TS geometry: skin-run rows → hairline/chin/center/maxW; the nose
+ *  base by the dark-band search; the brow/eyes from the canon offsets */
+export function measureFace(pix: FacePixels): {
+  yHairline: number; chinY: number; centerX: number; maxW: number; faceHpx: number;
+  rows: { brow: number; eyes: number; noseBase: number; mouth: number };
+} {
+  const { W, H, data: d } = pix;
+  const lum = (x: number, y: number): number => {
+    const p = (y * W + x) * 4;
+    return 0.3 * d[p] + 0.59 * d[p + 1] + 0.11 * d[p + 2];
+  };
+  // per-row longest skin run
+  const rows: Array<{ y: number; x0: number; x1: number; n: number }> = [];
+  for (let y = 0; y < H; y++) {
+    let r0 = -1, r1 = -1, b0 = -1, b1 = -1, bN = 0;
+    for (let x = 0; x <= W; x++) {
+      const skin = x < W && isSkin(d, W, x, y);
+      if (skin) { if (r0 < 0) r0 = x; r1 = x; }
+      else if (r0 >= 0 && (x - r1 > 3 || x === W)) {
+        const n = r1 - r0 + 1;
+        if (n > bN) { bN = n; b0 = r0; b1 = r1; }
+        r0 = -1;
+      }
+    }
+    if (bN > 0) rows.push({ y, x0: b0, x1: b1, n: bN });
+  }
+  if (!rows.length) throw new Error('faceFit: no skin detected in the image');
+  const maxRow = rows.reduce((a, b) => (b.n > a.n ? b : a));
+  const maxW = maxRow.n;
+  // hairline: the first row reaching 30% of max width with the next row too
+  let yHairline = rows[0].y;
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (rows[i].n > 0.30 * maxW && rows[i + 1].n > 0.30 * maxW) { yHairline = rows[i].y; break; }
+  }
+  // chin: the under-chin shadow dip — walk up the centre band for the luma
+  // minimum in the last ~45 skin rows (the calibrated read)
+  const centerEst = Math.round((maxRow.x0 + maxRow.x1) / 2);
+  const lastSkin = rows[rows.length - 1].y;
+  const scanTop = Math.max(yHairline + 30, lastSkin - 45);
+  let minLuma = Infinity, chinY = lastSkin - 2;
+  for (let y = lastSkin - 2; y >= scanTop; y--) {
+    let l = 0, n = 0;
+    for (let x = centerEst - 8; x <= centerEst + 8; x++) { l += lum(x, y); n++; }
+    l /= n;
+    if (l < minLuma) { minLuma = l; chinY = y; }
+  }
+  const faceHpx = chinY - yHairline;
+  const centerX = centerEst;
+  // the nose base: the darkest band between the eye line and the mouth line
+  const probeRow = Math.round(yHairline + faceHpx * 0.4);
+  const probe = rows.find((r) => r.y === probeRow) ?? maxRow;
+  let noseBaseY = Math.round(yHairline + 0.68 * faceHpx), darkBest = 0;
+  const yFrom = Math.round(yHairline + 0.45 * faceHpx);
+  const yTo = Math.round(yHairline + 0.72 * faceHpx);
+  for (let y = yFrom; y <= yTo; y++) {
+    let darkN = 0;
+    for (let x = centerX - 24; x <= centerX + 24; x++) if (lum(x, y) < 165) darkN++;
+    if (darkN > darkBest) { darkBest = darkN; noseBaseY = y; }
+  }
+  const rowsM = {
+    brow: +((yHairline + 0.283 * faceHpx - yHairline) / faceHpx).toFixed(3),
+    eyes: +((probeRow - yHairline) / faceHpx).toFixed(3),
+    noseBase: +((noseBaseY - yHairline) / faceHpx).toFixed(3),
+    mouth: +((yHairline + 0.754 * faceHpx - yHairline) / faceHpx).toFixed(3),
+  };
+  return { yHairline, chinY, centerX, maxW, faceHpx, rows: rowsM };
+}
+
+/** the full fit: matte → masked 3px field → two-stage palette/grid fit */
+export function fitFace(
+  pix: FacePixels,
+  matteRaw: Uint8Array | null,
+  opts: FaceFitOptions = {},
+): FaceFitData {
+  const { W, H, data: pd } = pix;
+  const pPx = (x: number, y: number): [number, number, number] => {
+    const p = ((y | 0) * W + (x | 0)) * 4;
+    return [pd[p], pd[p + 1], pd[p + 2]];
+  };
+  // the subject mask (raw W*H map, white = subject, 0..255)
+  let mAt: (x: number, y: number) => number = () => 1;
+  if (matteRaw) {
+    mAt = (x, y) => matteRaw[((y | 0) * W + (x | 0))] / 255;
+  }
+  // geometry
+  const measured = measureFace(pix);
+  const yHairline = measured.yHairline;
+  const faceHpx = opts.faceH ? Math.round((H - yHairline) / (1 / opts.faceH)) || measured.faceHpx : measured.faceHpx;
+  const faceH = +(faceHpx / H).toFixed(4);
+  const centerX = measured.centerX;
+  // landmark rows when provided (YuNet), else the measured/canon rows
+  let rows: { brow: number; eyes: number; noseBase: number; mouth: number } = {
+    brow: measured.rows.brow, eyes: measured.rows.eyes, noseBase: measured.rows.noseBase, mouth: measured.rows.mouth,
+  };
+  let eyeOffset = { left: 0, right: 0 };
+  if (opts.landmarks && opts.landmarks.length >= 5) {
+    const [re, le] = opts.landmarks;
+    const eyeMid = (le[1] + re[1]) / 2;
+    eyeOffset = {
+      left: +((le[1] - eyeMid) / faceHpx).toFixed(4),
+      right: +((re[1] - eyeMid) / faceHpx).toFixed(4),
+    };
+    rows = {
+      brow: rows.brow,
+      eyes: +((eyeMid - yHairline) / faceHpx).toFixed(3),
+      noseBase: +((opts.landmarks[2][1] - yHairline) / faceHpx).toFixed(3),
+      mouth: +(((opts.landmarks[3][1] + opts.landmarks[4][1]) / 2 - yHairline) / faceHpx).toFixed(3),
+    };
+  }
+  const yEyes = yHairline + rows.eyes * faceHpx;
+  const yNose = yHairline + rows.noseBase * faceHpx;
+  const yMouth = yHairline + rows.mouth * faceHpx;
+  const eyeDX = 0.163 * faceHpx;
+  const eyeHW = 0.082 * faceHpx;
+  const mouthHW = 0.150 * faceHpx;
+
+  // the masked low-pass field (3px cells)
+  const CELL = 3;
+  const cols = Math.ceil(W / CELL), rowsN = Math.ceil(H / CELL);
+  let FR = new Float32Array(cols * rowsN), FG = new Float32Array(cols * rowsN), FB = new Float32Array(cols * rowsN), FC = new Float32Array(cols * rowsN);
+  for (let cy = 0; cy < rowsN; cy++) for (let cx = 0; cx < cols; cx++) {
+    let r = 0, g = 0, b = 0, c = 0;
+    for (let dy = 0; dy < CELL; dy++) { const y = cy * CELL + dy; if (y >= H) break;
+      for (let dx = 0; dx < CELL; dx++) { const x = cx * CELL + dx; if (x >= W) break;
+        const m = mAt(x, y + 0); if (m < 0.5) continue;
+        const [pr, pg, pb] = pPx(x, y);
+        r += pr * m; g += pg * m; b += pb * m; c += m;
+      } }
+    const i = cy * cols + cx;
+    if (c > 0) { FR[i] = r / c; FG[i] = g / c; FB[i] = b / c; FC[i] = Math.min(1, c / (CELL * CELL * 0.6)); }
+  }
+  const blur = (arr: Float32Array): Float32Array => {
+    const out = new Float32Array(arr.length);
+    for (let cy = 0; cy < rowsN; cy++) for (let cx = 0; cx < cols; cx++) {
+      let s = 0, n = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = cx + dx, yy = cy + dy;
+        if (xx < 0 || yy < 0 || xx >= cols || yy >= rowsN) continue;
+        s += arr[yy * cols + xx]; n++;
+      }
+      out[cy * cols + cx] = s / n;
+    }
+    return out;
+  };
+  const R = blur(blur(FR)), G = blur(blur(FG)), B = blur(blur(FB)), C = blur(blur(FC));
+
+  // palette: face/hair region luminance percentiles
+  const lum = (c: number[]) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+  const faceCells: Array<{ l: number; c: [number, number, number] }> = [];
+  const hairCells: Array<{ l: number; c: [number, number, number] }> = [];
+  for (let cy = 0; cy < rowsN; cy++) for (let cx = 0; cx < cols; cx++) {
+    const i = cy * cols + cx;
+    if (C[i] < 0.5) continue;
+    const x = cx * CELL + CELL / 2, y = cy * CELL + CELL / 2;
+    const c: [number, number, number] = [R[i], G[i], B[i]];
+    const t = (y - yHairline) / faceHpx;
+    const isFace = t > 0.03 && t < 0.97 && Math.abs(x - centerX) < 0.42 * faceHpx * 0.93;
+    if (isFace && lum(c) < 110) continue;
+    (isFace ? faceCells : hairCells).push({ l: lum(c), c });
+  }
+  faceCells.sort((a, b) => a.l - b.l);
+  hairCells.sort((a, b) => a.l - b.l);
+  const pick = (arr: Array<{ l: number; c: [number, number, number] }>, q: number): [number, number, number] => {
+    if (!arr.length) return [0, 0, 0];
+    return arr[Math.min(arr.length - 1, Math.floor(q * arr.length))].c;
+  };
+  const skin = { lit: pick(faceCells, 0.88), mid: pick(faceCells, 0.60), shadow: pick(faceCells, 0.28), deep: pick(faceCells, 0.16) };
+  const hair = { lit: pick(hairCells, 0.88), base: pick(hairCells, 0.50), dark: pick(hairCells, 0.14) };
+
+  // anchors at the measured feature positions
+  const avgAt = (x: number, y: number, rad: number): [number, number, number] => {
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+      if (mAt(x + dx, y + dy) < 0.5) continue;
+      const [pr, pg, pb] = pPx(x + dx, y + dy);
+      r += pr; g += pg; b += pb; n++;
+    }
+    return n ? [Math.round(r / n), Math.round(g / n), Math.round(b / n)] : [0, 0, 0];
+  };
+  const anchors = {
+    irisL: avgAt(centerX - eyeDX, yEyes, 2),
+    irisR: avgAt(centerX + eyeDX, yEyes, 2),
+    lipUp: avgAt(centerX, Math.round(yMouth - 0.012 * faceHpx), 2),
+    lipLo: avgAt(centerX, Math.round(yMouth + 0.032 * faceHpx), 2),
+  };
+
+  // two-stage fit against our own renderer (the SAME code path the op runs —
+  // renderHead with the fit)
+  const renderHead = renderHeadRef;
+  // browser-safe: renderHead writes every pixel of the raw buffer itself
+  const renderFit = (gridMult: number[]): Uint8ClampedArray => {
+    const buf = new Uint8ClampedArray(W * H * 4);
+    renderHead(buf, W, H, {
+      w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
+      faceH, rowRatios: rows, eyeOffset,
+      fit: { skin, hair, grid: { cell: 6, cols: Math.ceil(W / 6), rows: Math.ceil(H / 6), mult: gridMult } },
+    });
+    return buf;
+  };
+  const GCELL = 6;
+  const gcols = Math.ceil(W / GCELL), grows = Math.ceil(H / GCELL);
+  const stage1 = renderFit(new Array(gcols * grows * 3).fill(1));
+  void stage1;
+  // (the palette is fitted from the field directly; the grid then fits the
+  // residual of the PALETTE-applied render — two-stage, damped iterations)
+  const mult: number[] = new Array(gcols * grows * 3).fill(1);
+  const fieldAt = (x: number, y: number): [number, number, number, number] | null => {
+    const i = (Math.floor(y / CELL)) * cols + Math.floor(x / CELL);
+    if (C[i] < 0.5) return null;
+    return [R[i], G[i], B[i], C[i]];
+  };
+  const clamp = (v: number): number => Math.max(0.60, Math.min(1.55, v));
+  for (let iter = 0; iter < 3; iter++) {
+    const stage = renderFit(mult);
+    for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
+      let tr = 0, tg = 0, tb = 0, or_ = 0, og = 0, ob = 0, n = 0;
+      for (let dy = 0; dy < GCELL; dy++) { const y = gy * GCELL + dy; if (y >= H) break;
+        for (let dx = 0; dx < GCELL; dx++) { const x = gx * GCELL + dx; if (x >= W) break;
+          const f = fieldAt(x, y);
+          if (!f) continue;
+          const p2 = (y * W + x) * 4;
+          const sl = 0.3 * stage[p2] + 0.59 * stage[p2 + 1] + 0.11 * stage[p2 + 2];
+          const fl = 0.3 * f[0] + 0.59 * f[1] + 0.11 * f[2];
+          if (Math.abs(sl - fl) > 55) continue; // face|hair straddler guard
+          tr += f[0]; tg += f[1]; tb += f[2];
+          or_ += stage[p2]; og += stage[p2 + 1]; ob += stage[p2 + 2]; n++;
+        } }
+      const gi = (gy * gcols + gx) * 3;
+      if (n < 6) continue;
+      const damp = 0.7;
+      const r1 = clamp(1 + ((tr / n) / Math.max(1, or_ / n) - 1) * damp);
+      const g1 = clamp(1 + ((tg / n) / Math.max(1, og / n) - 1) * damp);
+      const b1 = clamp(1 + ((tb / n) / Math.max(1, ob / n) - 1) * damp);
+      mult[gi] = clamp(mult[gi] * r1); mult[gi + 1] = clamp(mult[gi + 1] * g1); mult[gi + 2] = clamp(mult[gi + 2] * b1);
+    }
+  }
+
+  // the persisted planning field: downsample 3px → 6px (planner sampling)
+  const fcell = 6;
+  const fcols = Math.ceil(W / fcell), frows = Math.ceil(H / fcell);
+  const frgb: number[] = [], fcov: number[] = [];
+  for (let cy = 0; cy < frows; cy++) for (let cx = 0; cx < fcols; cx++) {
+    const sx = Math.min(cols - 1, Math.floor((cx * fcell + fcell / 2) / CELL));
+    const sy = Math.min(rowsN - 1, Math.floor((cy * fcell + fcell / 2) / CELL));
+    const i = sy * cols + sx;
+    frgb.push(Math.round(R[i]), Math.round(G[i]), Math.round(B[i]));
+    fcov.push(Math.round(C[i] * 100) / 100);
+  }
+
+  return {
+    W, H, faceHpx, yHairline, centerX, faceH, rows, eyeOffset,
+    landmarksUsed: !!opts.landmarks,
+    skin, hair, anchors,
+    gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
+    fcell, fcols, frows, frgb, fcov,
+  };
+}
+
+/** the material colour at (x, y) — the fitted analytic approximation of the
+ *  reference (palette ramp × correction grid): what the planner's strokes
+ *  sample instead of photo pixels */
+export function sampleFitColor(fit: FaceFitData, x: number, y: number): [number, number, number] {
+  const t = Math.min(1, Math.max(0, (y - fit.yHairline) / fit.faceHpx));
+  const stops: Array<[number, [number, number, number]]> = [
+    [1.00, fit.skin.lit], [0.72, fit.skin.mid], [0.42, fit.skin.shadow], [0.10, fit.skin.deep],
+  ];
+  let c: [number, number, number] = stops[stops.length - 1][1];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [t1, c1] = stops[i];
+    const [t0, c0] = stops[i + 1];
+    if (t <= t1 && t >= t0) {
+      const k = (t - t0) / (t1 - t0 || 1e-6);
+      c = [c0[0] + (c1[0] - c0[0]) * k, c0[1] + (c1[1] - c0[1]) * k, c0[2] + (c1[2] - c0[2]) * k];
+      break;
+    }
+    if (t > t1) { c = c1; break; }
+    c = c0;
+  }
+  // the correction grid multiplier
+  const fx = Math.min(fit.gcols - 1.001, Math.max(0, x / fit.gcell - 0.5));
+  const fy = Math.min(fit.grows - 1.001, Math.max(0, y / fit.gcell - 0.5));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const i00 = (y0 * fit.gcols + x0) * 3, i10 = i00 + 3, i01 = i00 + fit.gcols * 3, i11 = i01 + 3;
+  const m = [0, 1, 2].map((k) =>
+    (fit.mult[i00 + k] * (1 - tx) + fit.mult[i10 + k] * tx) * (1 - ty)
+    + (fit.mult[i01 + k] * (1 - tx) + fit.mult[i11 + k] * tx) * ty);
+  return [
+    Math.min(255, Math.max(0, c[0] * m[0])),
+    Math.min(255, Math.max(0, c[1] * m[1])),
+    Math.min(255, Math.max(0, c[2] * m[2])),
+  ];
+}
+
+/** the head-box planner geometry from the fit */
+export function fitRegion(fit: FaceFitData): {
+  W: number; H: number; fcx: number; yHairline: number; faceH: number; yChin: number;
+  faceHalf: (y: number, side: 1 | -1) => number;
+  hairHalf: (y: number, side: 1 | -1) => number;
+  partX: number; eyeDX: number; eyeYL: number; eyeYR: number; eyeHW: number; EH: number;
+  yBrow: number; yMouth: number; mouthHW: number; yNose: number; noseHW: number; yEyes: number;
+} {
+  const mh = 0.43 * fit.faceHpx;
+  const spline = (t: number): number => {
+    // the canon outline half-width profile (facets omitted — planning only)
+    const A: Array<[number, number]> = [[0, 0.40], [0.10, 0.58], [0.18, 0.73], [0.28, 0.89], [0.37, 1.00], [0.46, 0.97], [0.57, 0.94], [0.66, 0.80], [0.78, 0.60], [0.90, 0.32], [1.00, 0.05]];
+    const u = Math.min(1, Math.max(0, t));
+    let i = 0;
+    while (i < A.length - 2 && A[i + 1][0] < u) i++;
+    const [x1, v1] = A[i];
+    const [x2, v2] = A[i + 1];
+    const k = (u - x1) / (x2 - x1 || 1e-6);
+    return v1 + (v2 - v1) * k;
+  };
+  return {
+    W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
+    faceHalf: (y, side) => spline((y - fit.yHairline) / fit.faceHpx) * mh * (side === -1 ? 1 : 1),
+    hairHalf: (y, side) => {
+      const t = (y - fit.yHairline) / fit.faceHpx;
+      if (t < 0) {
+        const u = Math.min(1, -t / 0.30);
+        return fit.faceHpx * 0.58 * Math.sqrt(Math.max(0, 1 - u * u * 0.72));
+      }
+      return fit.faceHpx * (0.45 + 0.14 * Math.min(1, Math.max(0, (t - 0) / 0.4)));
+    },
+    partX: fit.centerX,
+    eyeDX: 0.163 * fit.faceHpx,
+    eyeYL: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.left) * fit.faceHpx,
+    eyeYR: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.right) * fit.faceHpx,
+    eyeHW: 0.082 * fit.faceHpx,
+    EH: 0.05 * fit.faceHpx,
+    yBrow: fit.yHairline + fit.rows.brow * fit.faceHpx,
+    yMouth: fit.yHairline + fit.rows.mouth * fit.faceHpx,
+    mouthHW: 0.150 * fit.faceHpx,
+    yNose: fit.yHairline + fit.rows.noseBase * fit.faceHpx,
+    noseHW: 0.120 * fit.faceHpx,
+    yEyes: fit.yHairline + fit.rows.eyes * fit.faceHpx,
+  };
+}
+
+// ---- the planner bridge ----
+import { StrokePlanner, type PlannerStroke } from './stroke-planner.js';
+
+/** plans the face-detail strokes from the fitted parameters: the planner's
+ *  colours sample the persisted fit field (hers, low-pass) — the strokes
+ *  then replay through the v2 engine as data. */
+export function planStrokesForFace(
+  fit: FaceFitData,
+  seed: number,
+  counts?: { hairStrands?: number; flyaways?: number },
+): PlannerStroke[] {
+  const region = fitRegion(fit);
+  const field = { cell: fit.fcell, cols: fit.fcols, rows: fit.frows, rgb: fit.frgb, cov: fit.fcov };
+  const planner = new StrokePlanner(region, field, {
+    hair: fit.hair,
+    skin: { lit: fit.skin.lit, mid: fit.skin.mid, shadow: fit.skin.shadow },
+    brow: [116, 92, 78],
+    lip: { up: fit.anchors.lipUp, lo: fit.anchors.lipLo },
+  }, seed);
+  return planner.planAll(counts);
+}

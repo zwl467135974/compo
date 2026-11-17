@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 13 as const; // v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
+export const FORMAT_VERSION = 14 as const; // v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -431,6 +431,10 @@ export interface Layer {
    *  seed: number }. Written by strokePath `record: true` / the native
    *  engine; the frozen TS engine reads and validates but does not render. */
   strokes?: Array<Record<string, unknown>>;
+  /** v14 face-paint fit (the Genesis face line): the fitted parameters the
+   *  face renderer and the stroke planner consume — palette, light grid,
+   *  geometry, the planning field. Written by `faceFit`. */
+  faceFit?: Record<string, unknown>;
   /** PS "Fill Opacity" (0..1, default 1): scales the layer's own pixels only —
    *  layer effects keep their full strength. A solid-colour fill at 0 shows
    *  nothing but its effects, which is exactly how PS uses it as a shadow/
@@ -645,7 +649,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(doc.version as number)) {
-    issues.push(`version must be 1..13 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(doc.version as number)) {
+    issues.push(`version must be 1..14 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -788,6 +788,18 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       // v13 strokes-as-data (paint engine v2): reader-side shape validation —
       // the pixels are the rasterization of the records, so the shape must be
       // exact even though the frozen TS engine does not render them.
+      // v14 faceFit (the Genesis face-paint fit): reader-side shape check —
+      // the fitted parameters the face renderer and stroke planner consume
+      if (layer.faceFit !== undefined) {
+        if ((doc.version as number) < 14) {
+          issues.push(`${label}: faceFit requires version 14`);
+        } else {
+          const ff = layer.faceFit as Record<string, unknown>;
+          if (!ff.rows || typeof ff.rows !== 'object') issues.push(`${label}.faceFit: rows required`);
+          if (!Array.isArray(ff.mult) || ff.mult.length === 0) issues.push(`${label}.faceFit: mult grid required`);
+          if (!Array.isArray(ff.frgb) || !Array.isArray(ff.fcov)) issues.push(`${label}.faceFit: field required`);
+        }
+      }
       if (layer.strokes !== undefined) {
         if ((doc.version as number) < 13) {
           issues.push(`${label}: strokes require version 13`);

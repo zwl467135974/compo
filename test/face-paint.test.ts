@@ -1,0 +1,112 @@
+/**
+ * face-paint.test — the Genesis face-paint feature's op-level closed loop
+ * (format v14): faceFit (dense read + parameter fit) → faceRender (our own
+ * pipeline renders the fitted face) → planStrokes (the stroke planner's
+ * detail strokes, materialized through the native v2 core). The fixture is
+ * the real measured photo; every gate is numeric.
+ * Run: npx tsx test/face-paint.test.ts
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, copyFileSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { applyOps } from '../src/ops.js';
+import { loadProject } from '../src/loader.js';
+import { renderProjectPng } from '../src/render.js';
+
+const PHOTO = resolve('demo/genesis-face/compare/images/real-id.png');
+const W = 236, H = 163; // the head box (photo rows 20..183)
+
+async function newProject(): Promise<string> {
+  const dir = mkdtempSync(join(tmpdir(), 'compo-face-'));
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
+    format: 'compo-project', version: 10, canvas: { width: W, height: H }, layers: [],
+  }));
+  copyFileSync(PHOTO, join(dir, 'images', 'photo.png'));
+  return dir;
+}
+
+test('closed loop — faceFit stores fitted parameters (v14)', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
+    await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(m.version, 14, 'the format bumped to 14');
+    const ff = m.layers[0].faceFit;
+    assert.ok(ff, 'faceFit stored');
+    assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
+    assert.ok(ff.mult?.length > 500, `the light grid (${ff.mult?.length} values)`);
+    assert.ok(ff.rows?.eyes > 0.3 && ff.rows.eyes < 0.5, 'the measured eye row');
+    // fidelity: the palette is HER skin (the photo's own lit stop)
+    const img = await loadImage(join(dir, 'images', 'photo.png'));
+    const cv = createCanvas(img.width, img.height);
+    cv.getContext('2d').drawImage(img, 0, 0);
+    const d = cv.getContext('2d').getImageData(0, 0, img.width, img.height).data;
+    const p = ((78 * img.width) + 118) * 4; // the forehead centre
+    const lit = ff.skin.lit;
+    assert.ok(Math.abs(lit[0] - d[p]) < 25 && Math.abs(lit[1] - d[p + 1]) < 25, `the fitted lit stop matches the photo forehead (palette ${lit})`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('closed loop — faceRender paints the fitted face (analytic × fitted params)', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'faceRender', id: 'photo', into: 'paint', w: W, h: H },
+    ]);
+    assert.ok(existsSync(join(dir, 'images', 'paint.png')), 'the fitted face rasterized');
+    const img = await loadImage(join(dir, 'images', 'paint.png'));
+    const cv = createCanvas(W, H);
+    cv.getContext('2d').drawImage(img, 0, 0);
+    const d = cv.getContext('2d').getImageData(0, 0, W, H).data;
+    // skin present at the cheeks (warm, opaque)
+    const p = ((60 * W) + 100) * 4;
+    assert.equal(d[p + 3], 255, 'opaque skin');
+    assert.ok(d[p] > d[p + 1] && d[p + 1] > d[p + 2], 'warm hue (r>g>b)');
+    // eyes present (dark iris at the measured row)
+    const eyeP = ((50 * W) + 97) * 4;
+    assert.ok(d[eyeP + 3] === 255, 'eye zone painted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('closed loop — planStrokes appends brush strokes, materialized + replayable', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'planStrokes', id: 'photo', into: 'paint', seed: 20261117 },
+    ]);
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const pl = m.layers.find((l: { id: string }) => l.id === 'paint');
+    const strokes = pl.strokes as Array<{ brush: { color: number[] }; points: Array<{ x: number; y: number }> }>;
+    assert.ok(strokes.length > 60, `the plan appended (${strokes.length} strokes)`);
+    // the stroke colours are engine-native 0..1 (replay-safe)
+    for (const st of strokes.slice(0, 20)) {
+      for (const c of st.brush.color) assert.ok(c >= 0 && c <= 1, 'colour channels in 0..1');
+    }
+    // determinism: a fresh layer planned with the same seed → identical records
+    await applyOps(dir, [{ op: 'addLayer', layer: { id: 'paint2', kind: 'image' } }]);
+    await applyOps(dir, [{ op: 'planStrokes', id: 'photo', into: 'paint2', seed: 20261117 }]);
+    const m2 = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const p2 = m2.layers.find((l: { id: string }) => l.id === 'paint2').strokes;
+    assert.deepEqual(JSON.stringify(strokes), JSON.stringify(p2), 'same seed = same plan');
+    // the full render walks
+    const out = await renderProjectPng(loadProject(dir));
+    assert.ok(out.length > 1000, 'the composite rendered');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
