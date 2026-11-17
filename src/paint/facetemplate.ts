@@ -37,6 +37,9 @@ export interface FaceTemplateSpec {
    *  these REPLACE the canon: the construction is generated from the reading */
   maxHalfRatio?: number;
   rowRatios?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+  /** per-eye row offsets (real faces are asymmetric — photo YuNet:
+   *  right eye 108.05 vs left 110.13 on the sample) */
+  eyeOffset?: { left?: number; right?: number };
   outlineAnchors?: Array<[number, number]>;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
@@ -156,6 +159,8 @@ export interface Geom {
   faceH: number;
   yBrow: number;
   yEyes: number;
+  eyeYL: number;
+  eyeYR: number;
   yNose: number;
   yMouth: number;
   yChin: number;
@@ -184,6 +189,7 @@ export interface Geom {
 export interface FaceMeasure {
   maxHalfRatio?: number;
   rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+  eyeOffset?: { left?: number; right?: number };
   outline?: Array<[number, number]>;
 }
 
@@ -201,6 +207,9 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
   const yBrow = yHairline + (measure.rows?.brow ?? 0.287) * faceH; // brow strokes y≈91.5
   const yEyes = yHairline + (measure.rows?.eyes ?? 0.439) * faceH; // eye centers — YuNet (109.1)
+  // per-eye asymmetry (photo truth: real eyes differ by 1-3px vertically)
+  const eyeYL = yEyes + (measure.eyeOffset?.left ?? 0) * faceH;
+  const eyeYR = yEyes + (measure.eyeOffset?.right ?? 0) * faceH;
   const yNose = yHairline + (measure.rows?.noseBase ?? 0.73) * faceH; // nose base y≈144.5
   const yMouth = yHairline + (measure.rows?.mouth ?? 0.805) * faceH; // lip parting y≈154 — YuNet corners
   const yChin = h;
@@ -251,7 +260,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
-  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
@@ -300,7 +309,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
   }
   const lightSide = ((spec.lightDeg ?? 0) % 360) < 180 ? -1 : 1; // -1 = viewer's left
   const mode = spec.mode ?? 'both';
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, outline: spec.outlineAnchors });
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors });
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, farS } = g;
   const lw = Math.max(2, w * 0.004);
 
@@ -428,7 +437,7 @@ export function drawFaceTemplate(data: Uint8ClampedArray, w: number, h: number, 
 /** Validated spec from the op's raw JSON. */
 export function validateFaceSpec(raw: {
   w?: unknown; h?: unknown; turn?: unknown; lightDeg?: unknown; mode?: unknown; faceH?: unknown;
-  maxHalfRatio?: unknown; rowRatios?: unknown; outlineAnchors?: unknown;
+  maxHalfRatio?: unknown; rowRatios?: unknown; eyeOffset?: unknown; outlineAnchors?: unknown;
   ambient?: unknown; contrast?: unknown; elev?: unknown;
 }): FaceTemplateSpec {
   const w = raw.w;
@@ -470,7 +479,17 @@ export function validateFaceSpec(raw: {
   if (typeof contrast !== 'number' || !Number.isFinite(contrast) || contrast <= 0) throw new Error('faceTemplate: contrast must be > 0');
   const elev = raw.elev ?? 38;
   if (typeof elev !== 'number' || !Number.isFinite(elev) || elev < 5 || elev > 85) throw new Error('faceTemplate: elev must be 5..85 degrees');
-  return { w, h: h as number, turn, lightDeg, mode, faceH, maxHalfRatio, rowRatios, outlineAnchors, ambient, contrast, elev };
+  let eyeOffset: { left?: number; right?: number } | undefined;
+  if (raw.eyeOffset !== undefined) {
+    if (typeof raw.eyeOffset !== 'object' || raw.eyeOffset === null) throw new Error('faceTemplate: eyeOffset must be an object');
+    const eo = raw.eyeOffset as Record<string, unknown>;
+    for (const k of ['left', 'right'] as const) {
+      const v = eo[k];
+      if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v) || v < -0.06 || v > 0.06)) throw new Error(`faceTemplate: eyeOffset.${k} must be a number in -0.06..0.06`);
+    }
+    eyeOffset = eo as { left?: number; right?: number };
+  }
+  return { w, h: h as number, turn, lightDeg, mode, faceH, maxHalfRatio, rowRatios, eyeOffset, outlineAnchors, ambient, contrast, elev };
 }
 
 // ---- stage ②: the value render (单光源明暗) -------------------------------
@@ -545,8 +564,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, outline: spec.outlineAnchors });
-  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors });
+  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------
   const SKIN: [number, number, number] = spec.fit?.skin.mid ?? [232, 201, 186];
@@ -557,7 +576,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const HAIR_LIT: [number, number, number] = spec.fit?.hair.lit ?? [96, 74, 61];
   const HAIR_DK: [number, number, number] = spec.fit?.hair.dark ?? [30, 22, 20];
   const HAIR_SHEEN: [number, number, number] = [118, 94, 76];
-  const BROW: [number, number, number] = [138, 110, 95];   // probed (146,121,108), a step deeper for read
+  const BROW: [number, number, number] = [116, 92, 78];   // probed (146,121,108), a step deeper for read
   const LIP_UP: [number, number, number] = spec.reference?.anchors?.lipUp ?? [212, 146, 138];
   const LIP_LO: [number, number, number] = spec.reference?.anchors?.lipLo ?? [219, 106, 112];
   const LIP_SEAM: [number, number, number] = [122, 60, 64];
@@ -936,9 +955,10 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           if (Math.abs(dxp) > eyeHW * 1.18) continue;
           const u = Math.max(-1, Math.min(1, dxp / eyeHW));
           const shear = -s * 0.05 * dxp; // the outer corner rides up
+          const eyeY = s < 0 ? eyeYL : eyeYR; // per-eye asymmetry
           const arc = Math.pow(Math.sqrt(Math.max(0, 1 - u * u)), s * u > 0 ? 1.25 : 0.8);
-          const yU = yEyes - EH * arc + shear;
-          const yL = yEyes + EH * 0.58 * arc + shear;
+          const yU = eyeY - EH * arc + shear;
+          const yL = eyeY + EH * 0.58 * arc + shear;
           if (y > yU - 0.5 && y < yL) {
             const cornerShade = 1 - 0.16 * Math.pow(Math.abs(u), 1.6);
             let cr = SCLERA[0] * cornerShade, cg = SCLERA[1] * cornerShade, cb = SCLERA[2] * cornerShade;
@@ -947,7 +967,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
               const k = 1 - lidD / (EH * 0.22);
               cr *= 1 - 0.14 * k; cg *= 1 - 0.14 * k; cb *= 1 - 0.12 * k;
             }
-            const icy = yEyes - EH * 0.10 + shear * 0.3;
+            const icy = eyeY - EH * 0.10 + shear * 0.3;
             const idr = Math.hypot(dxp, y - icy);
             if (idr < rI) {
               const ring = smoothstep(0.68 * rI, rI, idr);
@@ -1000,7 +1020,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           }
           // the TEAR DUCT — a warm pink highlight at the inner corner
           if (Math.abs(u) > 0.78 && s * u < 0) {
-            const ductD = Math.hypot(dxp - s * eyeHW * 0.86, y - yEyes);
+            const ductD = Math.hypot(dxp - s * eyeHW * 0.86, y - eyeY);
             if (ductD < EH * 0.30) {
               const k = (1 - ductD / (EH * 0.30)) * 0.5;
               r += (236 - r) * k; gg += (150 - gg) * k; b += (150 - b) * k;

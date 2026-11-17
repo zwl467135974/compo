@@ -16,7 +16,7 @@ const photoPath = 'demo/genesis-face/compare/images/real-id.png';
 const Y0 = 20;
 const W = 236, H = 163;
 const CELL = 3;   // field cell
-const GCELL = 12; // correction-grid cell (parameters, not pixels)
+const GCELL = 6; // correction-grid cell (finer light structure, still parameters)
 const gcols = Math.ceil(W / GCELL), grows = Math.ceil(H / GCELL);
 
 const photo = await loadImage(photoPath);
@@ -108,18 +108,33 @@ const pick = (arr: Array<{ l: number; c: [number, number, number] }>, q: number)
 };
 const skin = { lit: pick(faceCells, 0.88), mid: pick(faceCells, 0.60), shadow: pick(faceCells, 0.28), deep: pick(faceCells, 0.16) };
 const hair = { lit: pick(hairCells, 0.88), base: pick(hairCells, 0.50), dark: pick(hairCells, 0.14) };
+// per-eye asymmetry (YuNet: real eyes differ vertically — the symmetric
+// render was one source of the 'drawn' look)
+const lm = reading.landmarks;
+const eyeMid = (lm.leftEye[1] + lm.rightEye[1]) / 2;
+const eyeOffset = {
+  left: +(((lm.leftEye[1] - eyeMid) / fH).toFixed(4)),
+  right: +(((lm.rightEye[1] - eyeMid) / fH).toFixed(4)),
+};
 
 // ---- correction grid: ITERATIVE fit (2 rounds — round k renders with the
 // round k-1 grid and multiplies in the residual, converging to the field) ----
 const mult: number[] = new Array(gcols * grows * 3).fill(1);
 for (let iter = 0; iter < 3; iter++) { // damped: round 3 corrects the overshoot
-  const stage = renderBase({ fit: { skin, hair, grid: { cell: GCELL, cols: gcols, rows: grows, mult } } });
+  const stage = renderBase({ eyeOffset, fit: { skin, hair, grid: { cell: GCELL, cols: gcols, rows: grows, mult } } });
   for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
     let tr = 0, tg = 0, tb = 0, or_ = 0, og = 0, ob = 0, n = 0;
     for (let dy = 0; dy < GCELL; dy++) { const y = gy * GCELL + dy; if (y >= H) break;
       for (let dx = 0; dx < GCELL; dx++) { const x = gx * GCELL + dx; if (x >= W) break;
         const f = fieldAt(x, y);
         if (!f) continue;
+        const p2 = (y * W + x) * 4;
+        const sl = 0.3 * stage[p2] + 0.59 * stage[p2 + 1] + 0.11 * stage[p2 + 2];
+        const fl = 0.3 * f[0] + 0.59 * f[1] + 0.11 * f[2];
+        // boundary-contamination guard: cells where the field and our render
+        // disagree wildly are face|hair straddlers — their multipliers would
+        // paint a light rim along the boundary
+        if (Math.abs(sl - fl) > 55) continue;
         tr += f[0]; tg += f[1]; tb += f[2];
         const p = (y * W + x) * 4;
         or_ += stage[p]; og += stage[p + 1]; ob += stage[p + 2]; n++;
@@ -141,7 +156,7 @@ void stage1;
 
 const fit = {
   gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
-  skin, hair,
+  skin, hair, eyeOffset,
 };
 writeFileSync('demo/genesis-face/face-fit.json', JSON.stringify(fit));
 console.log('palette skin:', JSON.stringify(skin));

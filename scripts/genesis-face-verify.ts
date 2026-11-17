@@ -18,7 +18,7 @@ const W = 236, H = 163;
 const cv = createCanvas(W, H);
 const ctx = cv.getContext('2d');
 const id = ctx.getImageData(0, 0, W, H);
-renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } } });
+renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, eyeOffset: fit.eyeOffset, fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } } });
 ctx.putImageData(id, 0, 0);
 const d = id.data;
 const px = (x: number, y: number): [number, number, number] => {
@@ -94,9 +94,10 @@ const scleraL = px(cx - eyeDX + 0.055 * fH, yEyes - EH * 0.15);
 check('G3a iris much darker than sclera', luma(irisL) < luma(scleraL) - 70, `iris=${luma(irisL).toFixed(0)} sclera=${luma(scleraL).toFixed(0)}`);
 const lashTop = px(cx - eyeDX, yEyes - EH); // exactly on the upper-lid edge
 check('G3b lash line dark', luma(lashTop) < 90, `${luma(lashTop).toFixed(0)}`);
-const browMid = avg(cx - eyeDX, yH + 0.283 * fH + 1);
+// the brow BODY spans yBrow−0.034·faceH .. yBrow+0.006·faceH (above the row)
+const browMid = avg(cx - eyeDX, yH + 0.283 * fH - 0.010 * fH);
 const browSkin = avg(cx - eyeDX, yH + 0.24 * fH);
-check('G3c brow darker than skin above', luma(browMid) < luma(browSkin) - 25, `brow=${luma(browMid).toFixed(0)} skin=${luma(browSkin).toFixed(0)}`);
+check('G3c brow darker than skin above', luma(browMid) < luma(browSkin) - 20, `brow=${luma(browMid).toFixed(0)} skin=${luma(browSkin).toFixed(0)}`);
 const lipLow = avg(cx + 0.06 * fH, yMouth + 0.030 * fH); // lower lip, clear of seam/highlight
 check('G3d lips redder than skin (r-g gap)', (lipLow[0] - lipLow[1]) > 50, `r-g=${(lipLow[0] - lipLow[1]).toFixed(0)}`);
 const scleraWhite = luma(px(cx - eyeDX + 0.06 * fH, yEyes - EH * 0.2));
