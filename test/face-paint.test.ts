@@ -41,7 +41,7 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 15, 'the format bumped to 15');
+    assert.equal(m.version, 17, 'the format bumped to 17');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
@@ -56,6 +56,16 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     assert.ok(ff.hairHalf[0][0] < 0, 'the hair table reaches above the hairline (crown)');
     assert.ok(Array.isArray(ff.hairDens) && ff.hairDens.every((a: number[]) => a[1] > 0 && a[1] <= 1), 'the curtain density table (0..1)');
     assert.ok(ff.earBand === null || (ff.earBand.top < ff.earBand.bot && [1, -1].includes(ff.earBand.side)), 'the measured ear band + side (or null)');
+    // v17: the per-side outlines + the per-column hairline
+    for (const tbl of ['outlineL', 'outlineR'] as const) {
+      assert.ok(Array.isArray(ff[tbl]) && ff[tbl].length >= 12, `the per-side outline ${tbl} (${ff[tbl]?.length} anchors)`);
+    }
+    const peakL = Math.max(...ff.outlineL.map((a: number[]) => a[1]));
+    const peakR = Math.max(...ff.outlineR.map((a: number[]) => a[1]));
+    assert.ok(Math.abs(peakL - peakR) <= 0.06, `the per-side peaks stay near the symmetric model (L ${peakL} R ${peakR})`);
+    assert.ok(Array.isArray(ff.hairlineCols) && ff.hairlineCols.length >= 40, `the per-column hairline (${ff.hairlineCols?.length} columns)`);
+    const hlMin = Math.min(...ff.hairlineCols);
+    assert.ok(hlMin <= 0.05, `the hairline table opens at the centre part (min ${hlMin})`);
     assert.ok(Array.isArray(ff.paper) && ff.paper.length === 3, 'the measured paper (background tone)');
     // fidelity: the palette is HER skin (the photo's own lit stop)
     const img = await loadImage(join(dir, 'images', 'photo.png'));
@@ -225,7 +235,7 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
     const before = readFileSync(join(dir, 'images', 'paint.png'));
     await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 16, 'the format bumped to 16');
+    assert.equal(m.version, 17, 'the format bumped to 17');
     const conv = m.layers[1].conv;
     assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
     assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');

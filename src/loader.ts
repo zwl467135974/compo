@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].includes(doc.version as number)) {
-    issues.push(`version must be 1..16 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17].includes(doc.version as number)) {
+    issues.push(`version must be 1..17 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -800,7 +800,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           if (!ff.rows || typeof ff.rows !== 'object') issues.push(`${label}.faceFit: rows required`);
           if (!Array.isArray(ff.mult) || ff.mult.length === 0) issues.push(`${label}.faceFit: mult grid required`);
           if (!Array.isArray(ff.frgb) || !Array.isArray(ff.fcov)) issues.push(`${label}.faceFit: field required`);
-          for (const tbl of ['outline', 'hairHalf'] as const) {
+          for (const tbl of ['outline', 'outlineL', 'outlineR', 'hairHalf'] as const) {
             const a = ff[tbl];
             if (a === undefined) continue;
             if (!Array.isArray(a) || a.length < 6 || a.length > 40
@@ -808,6 +808,11 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
                 && typeof p[0] === 'number' && typeof p[1] === 'number')) {
               issues.push(`${label}.faceFit.${tbl}: must be 6..40 [t, half] pairs`);
             }
+          }
+          const hl = ff.hairlineCols;
+          if (hl !== undefined && (!Array.isArray(hl) || hl.length < 8 || hl.length > 400
+            || !hl.every((v: unknown) => typeof v === 'number' && isFinite(v as number) && (v as number) >= -0.3 && (v as number) <= 1.3))) {
+            issues.push(`${label}.faceFit.hairlineCols: must be 8..400 faceH ratios in -0.3..1.3`);
           }
           if (ff.earBand !== undefined && ff.earBand !== null) {
             const eb = ff.earBand as Record<string, unknown>;

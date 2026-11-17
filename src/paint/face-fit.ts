@@ -57,6 +57,15 @@ export interface FaceFitData {
    *  bottom). The renderer and the stroke planner consume these instead of
    *  the static tables; absent (older fits) = the canon tables serve. */
   outline?: Array<[number, number]>;
+  /** the PER-SIDE outlines (v17, same convention as outline) — the photo's
+   *  real asymmetry: faceHalfAt serves the side's table when present */
+  outlineL?: Array<[number, number]>;
+  outlineR?: Array<[number, number]>;
+  /** the per-column hairline (v17 — the first sustained skin row per
+   *  column, faceH ratios from the hairline row; HC_STEP=3 columns spanning
+   *  the fit width). The real fringe/part shape; absent = the arch
+   *  inversion of `outline` serves. */
+  hairlineCols?: number[];
   hairHalf?: Array<[number, number]>;
   /** the measured ear band (faceH fractions from the hairline — where the
    *  ear actually pokes past the face edge) and WHICH side (1 = +x, the
@@ -305,6 +314,53 @@ export function fitFace(
   // the chin tip closes BELOW the head box (the box cuts at the jaw) — the
   // closure anchor is the canon's measured taper
   outlineM.push([1.0, 0.12]);
+  // the PER-SIDE outlines (v17): the walk measured each side separately —
+  // the min-of-sides table stays the symmetric jaw model (the arch
+  // fallback, feature placement), the per-side tables carry the photo's
+  // real asymmetry (the visible-ear side bulges; the covered side hugs the
+  // fringe line at temple rows). faceHalfAt consumes the side's table when
+  // present — it is the VISIBLE SKIN boundary, which is exactly per-side.
+  const sideAt = (t: number, side: 'sl' | 'sr'): number => {
+    let best = samples[0];
+    for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
+    // a side with no clean reading at a row (hair fully over it) falls back
+    // to the symmetric face — never collapses to 0
+    return Math.max(2, best[side] >= 4 ? best[side] : best.face) / maxHalfM;
+  };
+  const outlineL = OUT_T.map((t) => [t, +sideAt(t, 'sl').toFixed(3)]) as Array<[number, number]>;
+  outlineL.push([1.0, 0.12]);
+  const outlineR = OUT_T.map((t) => [t, +sideAt(t, 'sr').toFixed(3)]) as Array<[number, number]>;
+  outlineR.push([1.0, 0.12]);
+  // BOUND the divergence: the soft jaw-to-hair boundary lets the walk
+  // overshoot into the curtain (warm-brown edge pixels pass the skin test
+  // — the right jaw read 0.724 where the photo's curtain covers at 0.655).
+  // The per-side table may only diverge ±0.02 (≈1px) from the symmetric
+  // jaw model: the real ear/cheek asymmetry (≤0.017) survives, the
+  // soft-edge overshoot does not.
+  const clampSide = (tbl: Array<[number, number]>): Array<[number, number]> =>
+    tbl.map(([t, v], i) => {
+      const sym = outlineM[Math.min(i, outlineM.length - 1)][1];
+      return [t, +Math.min(sym + 0.02, Math.max(sym - 0.02, v)).toFixed(3)];
+    }) as Array<[number, number]>;
+  // the PER-COLUMN hairline (v17): the first SUSTAINED skin row per column
+  // (3 contiguous skin rows — a lit strand passing the skin test must not
+  // anchor a column) — the real fringe/part shape, not the smooth arch
+  // inversion. Columns with no skin in range read 1.2 (all hair).
+  const HC_STEP = 3;
+  const hairlineCols: number[] = [];
+  const hlTop = Math.max(0, Math.round(yHairline - 0.30 * faceHpx));
+  const hlBot = Math.min(H - 3, Math.round(yHairline + 0.55 * faceHpx));
+  for (let x = 0; x < W; x += HC_STEP) {
+    let found = -1;
+    for (let y = hlTop; y < hlBot; y++) {
+      if (isSkin(pd, W, x, y) && isSkin(pd, W, x, y + 1) && isSkin(pd, W, x, y + 2)) { found = y; break; }
+    }
+    hairlineCols.push(found < 0 ? 1.2 : +Math.min(1.2, Math.max(-0.30, (found - yHairline) / faceHpx)).toFixed(3));
+  }
+  // 3-tap smooth: a single-column shadow dip must not notch the sweep
+  for (let i = 1; i < hairlineCols.length - 1; i++) {
+    hairlineCols[i] = +((hairlineCols[i - 1] + hairlineCols[i] * 2 + hairlineCols[i + 1]) / 4).toFixed(3);
+  }
   const HAIR_T = [-0.28, -0.24, -0.20, -0.16, -0.12, -0.08, -0.04, 0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.55, 0.70, 0.85, 1.0];
   const hairM = HAIR_T.map((t) => [t, +Math.min(1.2, hairAt(t)).toFixed(3)]) as Array<[number, number]>;
   // the curtain DENSITY: the share of DARK pixels across the hair band at
@@ -611,7 +667,7 @@ export function fitFace(
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, hairHalf: hairM, earBand: earBandM, paper: paperM, hairDens: hairDensM,
+    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, earBand: earBandM, paper: paperM, hairDens: hairDensM,
   };
 }
 
@@ -667,42 +723,57 @@ export function fitRegion(fit: FaceFitData): {
 } {
   const maxHalf = 0.464 * fit.faceHpx;
   const outlineM = fit.outline ?? null;
-  const faceHalfAt = (y: number): number =>
-    outlineM ? splineHalfAt(outlineM, (y - fit.yHairline) / fit.faceHpx) * maxHalf
-      : outlineHalf((y - fit.yHairline) / fit.faceHpx) * maxHalf;
+  const outL = fit.outlineL, outR = fit.outlineR;
+  const faceHalfAt = (y: number, s: 1 | -1): number => {
+    const t = (y - fit.yHairline) / fit.faceHpx;
+    const tbl = s < 0 ? outL : outR;
+    return (tbl ? splineHalfAt(tbl, t) : outlineM ? splineHalfAt(outlineM, t) : outlineHalf(t)) * maxHalf;
+  };
   const hairT = fit.hairHalf;
   const hairLastT = hairT ? hairT[hairT.length - 1][0] : 1;
+  // the per-column hairline (v17): the measured fringe/part shape; the arch
+  // inversion of the outline serves when absent
+  const hl = fit.hairlineCols;
+  const hairlineYAt = hl && hl.length > 4
+    ? (x: number): number => {
+      const u = Math.min(1, Math.max(0, x / fit.W)) * (hl.length - 1);
+      const i = Math.floor(u);
+      const a = hl[Math.min(hl.length - 1, i)];
+      const b = hl[Math.min(hl.length - 1, i + 1)];
+      return Math.min(fit.H, fit.yHairline + (a + (b - a) * (u - i)) * fit.faceHpx);
+    }
+    : (() => {
+      const table = outlineM ?? OUTLINE;
+      let peakIdx = 0;
+      for (let k = 1; k < table.length; k++) if (table[k][1] > table[peakIdx][1]) peakIdx = k;
+      const archI = table.slice(0, peakIdx + 1);
+      return (x: number): number => {
+        const dx = Math.abs(x - fit.centerX) / maxHalf;
+        if (dx <= archI[0][1]) return fit.yHairline;
+        if (dx >= archI[archI.length - 1][1]) return fit.H;
+        let i = 0;
+        while (i < archI.length - 1 && archI[i + 1][1] < dx) i++;
+        const [t1, v1] = archI[i], [t2, v2] = archI[i + 1];
+        return fit.yHairline + (t1 + ((dx - v1) / Math.max(1e-6, v2 - v1)) * (t2 - t1)) * fit.faceHpx;
+      };
+    })();
   // the ear window: the measured band; null = the photo shows no ear — an
   // empty window (never opens) so neither the curtain gap nor the ear
   // ellipse draws over hair-covered ears
   const eb = fit.earBand;
   const earTop = eb === null || eb === undefined ? fit.yHairline + 0.29 * fit.faceHpx : fit.yHairline + eb.top * fit.faceHpx;
   const earBot = eb === null ? fit.yHairline + 0.289 * fit.faceHpx : fit.yHairline + (eb?.bot ?? 0.50) * fit.faceHpx;
-  // the hairline arch: the MEASURED outline inverted (rising prefix only —
-  // the same walk buildGeom does)
-  const table = outlineM ?? OUTLINE;
-  let peakIdx = 0;
-  for (let k = 1; k < table.length; k++) if (table[k][1] > table[peakIdx][1]) peakIdx = k;
-  const archI = table.slice(0, peakIdx + 1);
   return {
     W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
     earTop, earBot,
     earOut: maxHalf + 0.08 * fit.faceHpx,
-    faceHalf: (y) => faceHalfAt(y),
+    faceHalf: (y, side) => faceHalfAt(y, side ?? 1),
     // the RENDERER's hair silhouette (the measured table when present) —
     // the strands must clamp to what the base actually draws
     hairHalf: (y) => hairT
       ? splineHalfAt(hairT, Math.min((y - fit.yHairline) / fit.faceHpx, hairLastT)) * fit.faceHpx
       : hairHalfAt((y - fit.yHairline) / fit.faceHpx) * fit.faceHpx,
-    hairlineYAt: (x) => {
-      const dx = Math.abs(x - fit.centerX) / maxHalf;
-      if (dx <= archI[0][1]) return fit.yHairline;
-      if (dx >= archI[archI.length - 1][1]) return fit.H;
-      let i = 0;
-      while (i < archI.length - 1 && archI[i + 1][1] < dx) i++;
-      const [t1, v1] = archI[i], [t2, v2] = archI[i + 1];
-      return fit.yHairline + (t1 + ((dx - v1) / Math.max(1e-6, v2 - v1)) * (t2 - t1)) * fit.faceHpx;
-    },
+    hairlineYAt,
     partX: fit.centerX,
     eyeDX: 0.163 * fit.faceHpx,
     eyeYL: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.left) * fit.faceHpx,
@@ -765,6 +836,20 @@ export function planBoundarySoften(
     // the curtains run past the chin to the box bottom
     edge(g.hairHalf, -1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
     edge(g.hairHalf, 1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
+    // the HAIRLINE sweep (the measured fringe/part curve): the arch band's
+    // skin/hair seam is the face's most visible boundary — without this
+    // walk the part line reads as a crack
+    (() => {
+      const points: Array<{ x: number; y: number; pressure?: number }> = [];
+      const browY = fit.yHairline + (fit.rows.brow ?? 0.283) * F;
+      const xL = g.fcx - g.faceHalf(browY, -1), xR = g.fcx + g.faceHalf(browY, 1);
+      for (let x = Math.max(1, xL); x <= Math.min(fit.W - 1, xR); x += step) {
+        const y = g.hairlineYAt(x);
+        if (y <= fit.yHairline - 0.25 * F || y >= fit.yHairline + 0.55 * F) continue;
+        points.push({ x: +x.toFixed(2), y: +y.toFixed(2), pressure: 1 });
+      }
+      return { tool: 'blur' as const, points, size, strength };
+    })(),
   ].filter((r) => r.points.length >= 2);
 }
 
@@ -822,13 +907,17 @@ export function headSpecFromFit(fit: FaceFitData): {
   faceH: number; rowRatios: { brow: number; eyes: number; noseBase: number; mouth: number };
   eyeOffset: { left: number; right: number };
   outlineAnchors: Array<[number, number]> | undefined;
+  outlineLAnchors: Array<[number, number]> | undefined;
+  outlineRAnchors: Array<[number, number]> | undefined;
+  hairlineCols: number[] | undefined;
   hairAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
   fit: NonNullable<Parameters<typeof renderHeadRef>[3]['fit']>;
 } {
   return {
     faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
-    outlineAnchors: fit.outline, hairAnchors: fit.hairHalf, earBand: fit.earBand,
+    outlineAnchors: fit.outline, outlineLAnchors: fit.outlineL, outlineRAnchors: fit.outlineR,
+    hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, earBand: fit.earBand,
     fit: {
       skin: fit.skin, hair: fit.hair,
       grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },
@@ -887,7 +976,7 @@ export function faceDetailRender(
 export function planStrokesForFace(
   fit: FaceFitData,
   seed: number,
-  counts?: { hairStrands?: number; hairLocks?: number; flyaways?: number },
+  counts?: { hairStrands?: number; hairLocks?: number; flyaways?: number; glints?: number },
 ): PlannerStroke[] {
   const region = fitRegion(fit);
   const field = { cell: fit.fcell, cols: fit.fcols, rows: fit.frows, rgb: fit.frgb, cov: fit.fcov, flow: fit.flow, residual: fit.residual };

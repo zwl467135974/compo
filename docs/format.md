@@ -765,7 +765,7 @@ the field claim `version: 13`.
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
 | `distributeLayers { ids, axis }` | even center spacing between the extremes (≥3 layers; extremes hold still) |
-| `faceFit { id, modelRoot? }` | the dense face read + fit (Genesis face line): matte (u2net), masked low-pass field, palette (skin/hair from luminance percentiles, plus the measured crown stop), light-placement grid (two-stage damped fit vs our own renderer), geometry (YuNet rows when the native CLI is present, a pure-TS fallback otherwise), and the MEASURED silhouette tables (v15: `outline` / `hairHalf` / `hairDens` / `earBand` / `paper` — this person's geometry, not the canon template's) → stored as the layer's `faceFit` (v15). Zero photo pixels in the output |
+| `faceFit { id, modelRoot? }` | the dense face read + fit (Genesis face line): matte (u2net), masked low-pass field, palette (skin/hair from luminance percentiles, plus the measured crown stop), light-placement grid (two-stage damped fit vs our own renderer), geometry (YuNet rows when the native CLI is present, a pure-TS fallback otherwise), and the MEASURED silhouette tables (v15: `outline` / `hairHalf` / `hairDens` / `earBand` / `paper`; v17 adds `outlineL` / `outlineR` / `hairlineCols` — this person's geometry, not the canon template's) → stored as the layer's `faceFit` (v17). Zero photo pixels in the output |
 | `faceRender { id, into, w?, h? }` | render the fitted face into `into`'s raster — the analytic pipeline (renderHead) × the fitted parameters; the painting is fully generated |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways? }` | plan the face-detail strokes from `id`'s faceFit — hair strands (field-sampled colours, silhouette-clamped; `hairLocks` adds LOCK clumps on top: one tone per lock, 3-5 strands each, some forking mid-way), flyaways, brow hairs, lash clusters, iris accents, the lip gloss — appended to `into`'s strokes and materialized through the native v2 core. Same seed = same plan |
 | `faceDetail { id, into, regions?, scale? }` | local high-resolution repaint: re-render the fitted frame at `scale`× (default 3) and box-average the named regions back onto `into`'s raster — regions `eyeL eyeR earL earR mouth nose` (default: all six), everything outside them untouched. The fit's aspect must match the raster (scaleFit scales a fit, it does not re-frame) |
@@ -857,6 +857,14 @@ v2 engine's atop composite) all gate on it.
 Additive optional fields keep version 1. Semantic changes bump `version`;
 readers reject newer versions loudly rather than misrender.
 
+- **v17** — `layer.faceFit` per-side outlines + per-column hairline:
+  `outlineL` / `outlineR` (the walk measured each side separately — the
+  visible skin boundary is per-side; tables are clamped to ±0.02 of the
+  symmetric jaw model because the soft jaw-to-hair boundary lets the walk
+  overshoot into the curtain), and `hairlineCols` (the first sustained
+  skin row per 3px column, faceH ratios spanning the fit width — the real
+  fringe/part shape; the arch inversion of `outline` is the fallback).
+  `faceHalfAt` and `hairlineYAt` consume the tables; all fields optional.
 - **v16** — `layer.conv` (the convolution tools as persisted records): the
   layer's blur/smudge/warp/dodge/burn/sponge drags recorded as data —
   `{ kind: 'conv', tool, points: [{x, y, pressure}], size, strength,

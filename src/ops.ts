@@ -434,7 +434,7 @@ export type Op =
        *  to `into`'s strokes (strokes-as-data; materialized through the
        *  native v2 core). hairLocks plans the hair as LOCKS (one tone per
        *  lock, 2-4 strands each, some forking) instead of plain strands. */
-      seed?: number; hairStrands?: number; hairLocks?: number; flyaways?: number }
+      seed?: number; hairStrands?: number; hairLocks?: number; flyaways?: number; glints?: number }
   | { op: 'faceDetail'; id: string; into: string;
       /** LOCAL HIGH-RESOLUTION REPAINT: re-render the fitted frame at
        *  `scale`× and box-average the named regions back onto `into`'s
@@ -2876,7 +2876,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 15) m.version = 15;
+      if (m.version < 17) m.version = 17;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }
@@ -2927,7 +2927,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       // the plan lands in canvas space — scale the fit to the canvas first
       const sfit = scaleFit(fit, m.canvas.width, m.canvas.height);
       const strokes = planStrokesForFace(sfit, op.seed ?? 20261117, {
-        hairStrands: op.hairStrands, hairLocks: op.hairLocks, flyaways: op.flyaways,
+        hairStrands: op.hairStrands, hairLocks: op.hairLocks, flyaways: op.flyaways, glints: op.glints,
       });
       const existing = (into.strokes ?? []) as Array<Record<string, unknown>>;
       if (existing.length + strokes.length > 10_000) throw new Error('planStrokes: the combined strokes exceed the 10_000 cap');

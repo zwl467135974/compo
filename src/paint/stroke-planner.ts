@@ -388,6 +388,64 @@ export class StrokePlanner {
     return out;
   }
 
+  /** GLINTS (墙A — the anisotropic hair shine as data): the photo's falls
+   *  carry lit streaks running ALONG the hair (Kajiya-Kay: the specular
+   *  band shifts with the tangent); stroke-based rendering places
+   *  elongated lit strokes guided by the field. Lit hair cells (luma band,
+   *  off the face, on the curtain) become short lit streaks walking the
+   *  flow direction — sampled from the field, not invented. */
+  planGlints(count: number): PlannerStroke[] {
+    const out: PlannerStroke[] = [];
+    const { yHairline, faceH, fcx, faceHalf, hairHalf } = this.region;
+    const F = faceH;
+    const cell = this.field.cell;
+    type Cand = { x: number; y: number; rgb: [number, number, number] };
+    const cands: Cand[] = [];
+    for (let cy = 0; cy < this.field.rows; cy++) {
+      for (let cx = 0; cx < this.field.cols; cx++) {
+        const i = cy * this.field.cols + cx;
+        if (this.field.cov[i] < 0.55) continue;
+        const x = cx * cell + cell / 2, y = cy * cell + cell / 2;
+        const rgb = [this.field.rgb[i * 3], this.field.rgb[i * 3 + 1], this.field.rgb[i * 3 + 2]] as [number, number, number];
+        const l = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
+        // the lit band: brighter than the falls' base, darker than skin
+        if (l < 92 || l > 150) continue;
+        const t = (y - yHairline) / F;
+        if (t < 0.10 || t > 0.88) continue;
+        if (Math.abs(x - fcx) < faceHalf(y, 1) + 0.01 * F) continue; // on the face
+        if (Math.abs(x - fcx) > hairHalf(y, 1) - 0.01 * F) continue; // off the curtain
+        cands.push({ x, y, rgb });
+      }
+    }
+    // greedy spread: seeded shuffle, then take cells ≥0.055F apart
+    const order = cands.map((c) => ({ c, k: this.rnd() })).sort((a, b) => a.k - b.k);
+    const picked: Cand[] = [];
+    for (const { c } of order) {
+      if (picked.length >= count) break;
+      if (picked.every((p) => Math.hypot(p.x - c.x, p.y - c.y) > 0.055 * F)) picked.push(c);
+    }
+    for (const p of picked) {
+      const len = F * (0.10 + this.rnd() * 0.07);
+      const steps = 6;
+      const pts: Array<{ x: number; y: number; pressure: number }> = [];
+      const a0 = this.flowAt(p.x, p.y);
+      // start half a length up-flow, walk DOWN the strand — the flow
+      // re-sampled at each step so the streak bends with the hair
+      let x = p.x - Math.cos(a0) * len / 2;
+      let y = p.y - Math.sin(a0) * len / 2;
+      for (let i = 0; i <= steps; i++) {
+        pts.push({ x, y, pressure: 0.4 + 0.5 * Math.sin((i / steps) * Math.PI) });
+        const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.16;
+        const d = len / steps;
+        x += Math.cos(a) * d;
+        y += Math.sin(a) * d;
+      }
+      const color = mix(p.rgb, this.palette.hair.lit, 0.45);
+      out.push(this.stroke(pts, { size: F * (0.006 + this.rnd() * 0.004), hardness: 0.9, color, opacity: 0.3 + this.rnd() * 0.25, flow: 0.9 }));
+    }
+    return out;
+  }
+
   /** brows: strokes following the growth, inner→outer, slight upward fan —
    *  many fine hairs that melt into the base brow (few fat ones read as
    *  dashes on top of it) */
@@ -517,18 +575,20 @@ export class StrokePlanner {
    *  strand texture (locks ADD accent clumps on top of the plain strands —
    *  alone they read as sparse wires), flyaways, brow hairs, lash clusters,
    *  iris accents, the lip gloss. */
-  planAll(opts?: { hairStrands?: number; hairLocks?: number; flyaways?: number }): PlannerStroke[] {
+  planAll(opts?: { hairStrands?: number; hairLocks?: number; flyaways?: number; glints?: number }): PlannerStroke[] {
     // explicit undefined keys must not kill the defaults (the op layer
     // spreads its optional params straight through)
     const o = {
       hairStrands: opts?.hairStrands ?? 64,
       hairLocks: opts?.hairLocks,
       flyaways: opts?.flyaways ?? 10,
+      glints: opts?.glints ?? 22,
     };
     return [
       ...this.planHairStrands(o.hairStrands),
       ...(o.hairLocks ? this.planHairLocks(o.hairLocks) : []),
       ...this.planFlyaways(o.flyaways),
+      ...this.planGlints(o.glints),
       ...this.planBrows(),
       ...this.planLashClusters(),
       ...this.planIrisStrokes(),

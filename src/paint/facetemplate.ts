@@ -41,8 +41,14 @@ export interface FaceTemplateSpec {
    *  right eye 108.05 vs left 110.13 on the sample) */
   eyeOffset?: { left?: number; right?: number };
   outlineAnchors?: Array<[number, number]>;
+  /** the PER-SIDE outlines (same convention) — the measured asymmetry */
+  outlineLAnchors?: Array<[number, number]>;
+  outlineRAnchors?: Array<[number, number]>;
   /** the measured hair silhouette table (HAIRW convention) */
   hairAnchors?: Array<[number, number]>;
+  /** the per-column hairline (faceH ratios spanning the raster width) —
+   *  the real fringe/part shape */
+  hairlineCols?: number[];
   /** the measured ear band (faceH fractions from the hairline) + which side
    *  (1 = +x / viewer's right, 0/absent = both); null = no ear visible */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
@@ -236,6 +242,15 @@ export interface FaceMeasure {
   rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
   eyeOffset?: { left?: number; right?: number };
   outline?: Array<[number, number]>;
+  /** the PER-SIDE outlines (same convention as outline) — the photo's real
+   *  asymmetry; faceHalfAt serves the side's table when present (it is the
+   *  VISIBLE SKIN boundary, which is exactly per-side) */
+  outlineL?: Array<[number, number]>;
+  outlineR?: Array<[number, number]>;
+  /** the per-column hairline (faceH ratios from the hairline row, spanning
+   *  the raster width) — the real fringe/part shape; the arch inversion of
+   *  `outline` is the fallback */
+  hairlineCols?: number[];
   /** the measured HAIR silhouette — same convention as HAIRW (t in faceH
    *  units from the hairline, half-width in faceH units); when present it
    *  replaces the static table in halfAt */
@@ -285,6 +300,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // the hairline arch, a thin rim beyond the face edge, and waves widening
   // beside the jaw below the ears; the ears themselves poke out (skin)
   const outlineA = measure.outline ?? OUTLINE; // the reading's outline when present
+  const outL = measure.outlineL, outR = measure.outlineR;
   const hairA = measure.hairHalf ?? HAIRW; // the measured curtain table when present
   const hairLastT = hairA[hairA.length - 1][0];
   const halfAt = (y: number, s: 1 | -1): number => {
@@ -295,9 +311,11 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     return splineHalf(Math.min((y - yHairline) / faceH, hairLastT), hairA) * faceH * scaleFor(s);
   };
   const faceHalfAt = (y: number, s: 1 | -1): number => {
-    if (y >= yChin) return 0;
-    if (y < yHairline) return 0;
-    return maxHalf * splineHalf((y - yHairline) / faceH, outlineA) * scaleFor(s);
+    if (y >= yChin || y < yHairline) return 0;
+    // the side's own table when present (the visible skin boundary is
+    // per-side: the covered side hugs the fringe line, the ear side bulges)
+    const tbl = s < 0 ? (outL ?? outlineA) : (outR ?? outlineA);
+    return maxHalf * splineHalf((y - yHairline) / faceH, tbl) * scaleFor(s);
   };
   // the hairline ARCH = the OUTLINE curve itself, inverted: the hair sweep
   // hugs the face edge, so the skin starts (per column x) at the y where
@@ -307,17 +325,29 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   let peakIdx = 0;
   for (let k = 1; k < outlineA.length; k++) if (outlineA[k][1] > outlineA[peakIdx][1]) peakIdx = k;
   const ARCHI = outlineA.slice(0, peakIdx + 1);
-  const hairlineYAt = (x: number): number => {
-    const dx = Math.abs(x - fcx) / maxHalf;
-    if (dx <= ARCHI[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
-    if (dx >= ARCHI[ARCHI.length - 1][1]) return yChin; // beyond the peak: all hair down this column
-    let i = 0;
-    while (i < ARCHI.length - 1 && ARCHI[i + 1][1] < dx) i++;
-    const p1 = ARCHI[i];
-    const p2 = ARCHI[i + 1];
-    const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
-    return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
-  };
+  // the PER-COLUMN hairline (v17): the measured fringe/part shape serves
+  // directly when present — the arch inversion approximated it with a
+  // smooth sweep and the crown/fringe cells paid for it
+  const hl = measure.hairlineCols;
+  const hairlineYAt = hl && hl.length > 4
+    ? (x: number): number => {
+      const u = Math.min(1, Math.max(0, x / w)) * (hl.length - 1);
+      const i = Math.floor(u);
+      const a = hl[Math.min(hl.length - 1, i)];
+      const b = hl[Math.min(hl.length - 1, i + 1)];
+      return Math.min(yChin, yHairline + (a + (b - a) * (u - i)) * faceH);
+    }
+    : (x: number): number => {
+      const dx = Math.abs(x - fcx) / maxHalf;
+      if (dx <= ARCHI[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
+      if (dx >= ARCHI[ARCHI.length - 1][1]) return yChin; // beyond the peak: all hair down this column
+      let i = 0;
+      while (i < ARCHI.length - 1 && ARCHI[i + 1][1] < dx) i++;
+      const p1 = ARCHI[i];
+      const p2 = ARCHI[i + 1];
+      const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
+      return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
+    };
   // the ear window: the photo-measured band (real-id: the ear pokes past
   // the face edge at brow-to-eye height, t≈0.30..0.45 — the old 0.50..0.66
   // guess drew ears at MOUTH height and read as pale rectangles). The fit
@@ -566,6 +596,25 @@ export function validateFaceSpec(raw: {
       prevT = a[0];
     }
   }
+  for (const key of ['outlineLAnchors', 'outlineRAnchors'] as const) {
+    const tbl = (raw as Record<string, unknown>)[key];
+    if (tbl === undefined) continue;
+    if (!Array.isArray(tbl) || tbl.length < 6 || tbl.length > 40) throw new Error(`faceTemplate: ${key} must be 6..40 [t, halfW] pairs`);
+    let prevT = -1;
+    for (const a of tbl) {
+      if (!Array.isArray(a) || a.length !== 2 || typeof a[0] !== 'number' || typeof a[1] !== 'number') throw new Error(`faceTemplate: ${key} must be [t, halfW] number pairs`);
+      if (a[0] <= prevT || a[0] < 0 || a[0] > 1) throw new Error(`faceTemplate: ${key} t must ascend in 0..1`);
+      if (a[1] < 0 || a[1] > 1.2) throw new Error(`faceTemplate: ${key} halfW must be in 0..1.2`);
+      prevT = a[0];
+    }
+  }
+  const hairlineCols = (raw as { hairlineCols?: unknown }).hairlineCols;
+  if (hairlineCols !== undefined) {
+    if (!Array.isArray(hairlineCols) || hairlineCols.length < 8 || hairlineCols.length > 400
+      || !hairlineCols.every((v) => typeof v === 'number' && isFinite(v) && v >= -0.3 && v <= 1.3)) {
+      throw new Error('faceTemplate: hairlineCols must be 8..400 faceH ratios in -0.3..1.3');
+    }
+  }
   const earBand = (raw as { earBand?: unknown }).earBand;
   if (earBand !== undefined && earBand !== null) {
     const eb = earBand as { top?: unknown; bot?: unknown; side?: unknown };
@@ -679,7 +728,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, hairHalf: spec.hairAnchors, earBand: spec.earBand, hairDens: spec.fit?.hairDens });
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, earBand: spec.earBand, hairDens: spec.fit?.hairDens });
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------

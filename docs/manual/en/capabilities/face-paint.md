@@ -112,24 +112,31 @@ corrections); the grid told us WHERE, the pixels told us WHY.
 
 - **Soft-focus boundary cells**: the reference is lens-blurred (an ~8px
   gradient at every silhouette edge); the paint edge is crisp. ADDRESSED
-  for the silhouette (v16): `softenBoundary` walks the measured edges with
-  blur records and the boundary cells' ΔE drops (c1r10 54→36, c7r8 42→35
-  on the demo); the gate is green. The residual: soft-focus INTERIOR
-  textures (the lens blur inside the hair mass) are not modeled — that
-  would be a whole-frame soften pass, not a boundary walk.
-- **Symmetric silhouette model**: one `outline` table serves both sides;
-  the photo's curtains differ left/right (the measured min-of-sides is the
-  clean edge). Per-side tables would need `outlineL/outlineR`.
-- **Fringe/part topology**: the centre-part fringe (hair strands crossing
-  the forehead opening) is approximated by the smooth arch + planner
-  strands; a per-column hairline table (not an arch inversion) would be
-  the data-driven raise.
-- **Hair glint**: the falls' lit streaks are anisotropic (angle-dependent)
-  — the analytic sheen is a scalar ribbon. The reference projects carry
-  the executable spec: photocraft's brush tip is `angle`/`roundness`
-  dynamics with a `Direction` control (the tip follows the stroke); our
-  stroke records already carry per-point pressure — adding angle/roundness
-  is the raise.
+  for the silhouette (v16): `softenBoundary` walks the measured edges —
+  face outline, curtains, AND the hairline sweep — with blur records; the
+  boundary cells' ΔE drops and the part line reads soft. The residual:
+  soft-focus INTERIOR textures (the lens blur inside the hair mass) are
+  not modeled — a whole-frame soften pass, not a boundary walk.
+- **Symmetric silhouette model**: SOLVED as far as measurement allows
+  (v17): per-side outline tables (`outlineL`/`outlineR`, clamped ±0.02 to
+  the symmetric jaw model — the soft jaw-to-hair boundary lets the walk
+  overshoot into the curtain, and at THIS photo the true asymmetry (≤1px
+  at the jaw, the ear bulge) sits at the measurement noise floor, so the
+  visible gain is the ear-side boundary only).
+- **Fringe/part topology**: SOLVED (v17): the per-column hairline table
+  (`hairlineCols` — first sustained skin row per 3px column) replaced the
+  smooth arch inversion; the real centre part and temple sweeps render,
+  and the soften pass walks the measured curve.
+- **Hair glint**: SOLVED as data (v17): `planGlints` places elongated lit
+  streaks ALONG the flow direction in the field's lit band (the
+  Kajiya-Kay tangent-alignment principle adapted to stroke data) — the
+  falls' lit streaks are strokes, replayable like everything else. The
+  engine-level raise (per-point tip angle/roundness dynamics, the
+  photocraft spec) remains open for the generic brush.
 - **Ear micro-structure**: the ear is an ellipse + helix/concha/lobe
   shading inside the measured window; a parametric ear mesh (curvature
-  from the photo) would be the next step.
+  from the photo) would be the next step — no reference exists, it is
+  self-developed work.
+- **Pore follicle-level distribution**: pores follow the residual grid
+  (where the reference had texture); follicle-level clustering would be a
+  procedural raise, self-developed.
