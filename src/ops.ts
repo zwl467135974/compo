@@ -2819,8 +2819,8 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 14) m.version = 14;
-      console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'})`);
+      if (m.version < 15) m.version = 15;
+      console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }
     case 'faceRender': {
@@ -2848,14 +2848,10 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const { renderHead } = await import('./paint/facetemplate.js');
       const { scaleFit } = await import('./paint/face-fit.js');
       const sfit = scaleFit(fit, nw, nh);
+      const { headSpecFromFit } = await import('./paint/face-fit.js');
       renderHead(rid.data, nw, nh, {
         w: nw, h: nh, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
-        faceH: sfit.faceH, rowRatios: sfit.rows, eyeOffset: sfit.eyeOffset,
-        fit: {
-          skin: sfit.skin, hair: sfit.hair,
-          grid: { cell: sfit.gcell, cols: sfit.gcols, rows: sfit.grows, mult: sfit.mult },
-          residual: sfit.residual, fcell: sfit.fcell, fcols: sfit.fcols, frows: sfit.frows,
-        },
+        ...headSpecFromFit(sfit),
       });
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));

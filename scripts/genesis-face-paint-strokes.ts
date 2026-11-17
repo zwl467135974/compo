@@ -16,7 +16,7 @@ import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 import { renderHead } from '../src/paint/facetemplate.js';
-import { scaleFit, planStrokesForFace, faceDetailRender, type FaceFitData } from '../src/paint/face-fit.js';
+import { scaleFit, planStrokesForFace, faceDetailRender, headSpecFromFit, type FaceFitData } from '../src/paint/face-fit.js';
 
 const W = 236, H = 163; // the head box (photo rows 20..183)
 const S = 3; // native render scale
@@ -24,17 +24,13 @@ const W3 = W * S, H3 = H * S;
 const fit1 = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8')) as FaceFitData;
 const fit = scaleFit(fit1, W3, H3);
 
-// 1. the fitted base at NATIVE 3x (renderHead fit mode × the scaled params)
+// 1. the fitted base at NATIVE 3x (renderHead fit mode × the scaled params —
+//    including the MEASURED silhouette tables, so the face is this person's)
 const baseCv = createCanvas(W3, H3);
 const bid = baseCv.getContext('2d').getImageData(0, 0, W3, H3);
 renderHead(bid.data, W3, H3, {
   w: W3, h: H3, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
-  faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
-  fit: {
-    skin: fit.skin, hair: fit.hair,
-    grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },
-    residual: fit.residual, fcell: fit.fcell, fcols: fit.fcols, frows: fit.frows,
-  },
+  ...headSpecFromFit(fit),
 });
 // LOCAL HIGH-RESOLUTION REPAINT: ears + mouth + nose re-rendered at 9× and
 // box-averaged back — sub-pixel-smooth exactly where the features are
@@ -74,7 +70,8 @@ try {
   const inkImg = await loadImage(join(dir, pl.imageFile));
   const solo = createCanvas(W3, H3);
   const sctx = solo.getContext('2d');
-  sctx.fillStyle = '#f6f3ee';
+  const paper = fit.paper ?? [246, 243, 238];
+  sctx.fillStyle = `rgb(${paper[0]},${paper[1]},${paper[2]})`;
   sctx.fillRect(0, 0, W3, H3);
   sctx.drawImage(inkImg, 0, 0, W3, H3);
   writeFileSync('demo/genesis-face/painted-strokes-solo.png', solo.toBuffer('image/png'));

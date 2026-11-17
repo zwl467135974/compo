@@ -1,6 +1,6 @@
 /**
  * face-paint.test — the Genesis face-paint feature's op-level closed loop
- * (format v14): faceFit (dense read + parameter fit) → faceRender (our own
+ * (format v15): faceFit (dense read + parameter fit + measured silhouette tables) → faceRender (our own
  * pipeline renders the fitted face) → planStrokes (the stroke planner's
  * detail strokes, materialized through the native v2 core). The fixture is
  * the real measured photo; every gate is numeric.
@@ -35,18 +35,28 @@ async function newProject(): Promise<string> {
   return dir;
 }
 
-test('closed loop — faceFit stores fitted parameters (v14)', async () => {
+test('closed loop — faceFit stores fitted parameters (v15, measured silhouette tables)', async () => {
   const dir = await newProject();
   try {
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 14, 'the format bumped to 14');
+    assert.equal(m.version, 15, 'the format bumped to 15');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
     assert.ok(ff.mult?.length > 500, `the light grid (${ff.mult?.length} values)`);
     assert.ok(ff.rows?.eyes > 0.3 && ff.rows.eyes < 0.5, 'the measured eye row');
+    // v15: the measured silhouette tables — THIS person's geometry
+    assert.ok(Array.isArray(ff.outline) && ff.outline.length >= 12, `the measured outline (${ff.outline?.length} anchors)`);
+    assert.ok(ff.outline.every((a: unknown) => Array.isArray(a) && a.length === 2 && a[0] >= 0 && a[0] <= 1 && a[1] > 0 && a[1] <= 1.2), 'outline anchors are [t, half] in range');
+    const peak = Math.max(...ff.outline.map((a: number[]) => a[1]));
+    assert.ok(peak > 0.85 && peak < 1.05, `the outline peaks at the cheekbones (${peak})`);
+    assert.ok(Array.isArray(ff.hairHalf) && ff.hairHalf.length >= 12, `the measured hairHalf (${ff.hairHalf?.length} anchors)`);
+    assert.ok(ff.hairHalf[0][0] < 0, 'the hair table reaches above the hairline (crown)');
+    assert.ok(Array.isArray(ff.hairDens) && ff.hairDens.every((a: number[]) => a[1] > 0 && a[1] <= 1), 'the curtain density table (0..1)');
+    assert.ok(ff.earBand === null || (ff.earBand.top < ff.earBand.bot && [1, -1].includes(ff.earBand.side)), 'the measured ear band + side (or null)');
+    assert.ok(Array.isArray(ff.paper) && ff.paper.length === 3, 'the measured paper (background tone)');
     // fidelity: the palette is HER skin (the photo's own lit stop)
     const img = await loadImage(join(dir, 'images', 'photo.png'));
     const cv = createCanvas(img.width, img.height);

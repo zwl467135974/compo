@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(doc.version as number)) {
-    issues.push(`version must be 1..14 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(doc.version as number)) {
+    issues.push(`version must be 1..15 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -789,7 +789,9 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       // the pixels are the rasterization of the records, so the shape must be
       // exact even though the frozen TS engine does not render them.
       // v14 faceFit (the Genesis face-paint fit): reader-side shape check —
-      // the fitted parameters the face renderer and stroke planner consume
+      // the fitted parameters the face renderer and stroke planner consume.
+      // v15 adds the measured silhouette tables (all optional — older fits
+      // fall back to the canon tables)
       if (layer.faceFit !== undefined) {
         if ((doc.version as number) < 14) {
           issues.push(`${label}: faceFit requires version 14`);
@@ -798,6 +800,21 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           if (!ff.rows || typeof ff.rows !== 'object') issues.push(`${label}.faceFit: rows required`);
           if (!Array.isArray(ff.mult) || ff.mult.length === 0) issues.push(`${label}.faceFit: mult grid required`);
           if (!Array.isArray(ff.frgb) || !Array.isArray(ff.fcov)) issues.push(`${label}.faceFit: field required`);
+          for (const tbl of ['outline', 'hairHalf'] as const) {
+            const a = ff[tbl];
+            if (a === undefined) continue;
+            if (!Array.isArray(a) || a.length < 6 || a.length > 40
+              || !a.every((p: unknown) => Array.isArray(p) && p.length === 2
+                && typeof p[0] === 'number' && typeof p[1] === 'number')) {
+              issues.push(`${label}.faceFit.${tbl}: must be 6..40 [t, half] pairs`);
+            }
+          }
+          if (ff.earBand !== undefined && ff.earBand !== null) {
+            const eb = ff.earBand as Record<string, unknown>;
+            if (typeof eb !== 'object' || typeof eb.top !== 'number' || typeof eb.bot !== 'number') {
+              issues.push(`${label}.faceFit.earBand: must be { top, bot } or null`);
+            }
+          }
         }
       }
       if (layer.strokes !== undefined) {

@@ -11,7 +11,7 @@
  */
 import { openShell } from './dialogs.js';
 import { mlSubjectMask } from './ml-subject.js';
-import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, type FaceFitData } from '../../src/paint/face-fit.js';
+import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFit, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
@@ -152,12 +152,7 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       const buf = new Uint8ClampedArray(w * h * 4);
       renderHead(buf, w, h, {
         w, h, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
-        faceH: sfit.faceH, rowRatios: sfit.rows, eyeOffset: sfit.eyeOffset,
-        fit: {
-          skin: sfit.skin, hair: sfit.hair,
-          grid: { cell: sfit.gcell, cols: sfit.gcols, rows: sfit.grows, mult: sfit.mult },
-          residual: sfit.residual, fcell: sfit.fcell, fcols: sfit.fcols, frows: sfit.frows,
-        },
+        ...headSpecFromFit(sfit),
       });
       const ok = doc.applyPixelsToLayer(paintSel.value, '面部底图', (data) => { data.set(buf.subarray(0, data.length)); });
       if (!ok) throw new Error('底图图层没有像素（新建空图层后先画一笔，或选择有像素的图层）');

@@ -211,8 +211,8 @@ export class StrokePlanner {
       const stepLen = (F * 0.9) / steps;
       const pts: Array<{ x: number; y: number; pressure: number }> = [];
       for (let t = 0; t <= steps; t++) {
-        const hwL = hairHalf(y, -1) - 0.010 * F;
-        const hwR = hairHalf(y, 1) - 0.010 * F;
+        const hwL = hairHalf(y, -1) - 0.026 * F;
+        const hwR = hairHalf(y, 1) - 0.026 * F;
         // the strand floor sits clear of the face edge: ON it read as dark
         // scratches over skin (the base curtain already paints the seam)
         const fhL = faceHalf(y, -1) + 0.045 * F;
@@ -252,7 +252,13 @@ export class StrokePlanner {
       const tone = this.palette.hair;
       const r = this.rnd();
       const pickT = r < 0.28 ? tone.lit : r < 0.62 ? tone.dark : tone.base;
-      const color = mix(rgb, pickT, 0.6 + 0.3 * this.rnd());
+      // in LIT field cells the photo's own tone wins (the crown highlight
+      // must survive: pickT pulled every strand toward base/dark and
+      // darkened the lit crown back down); in shadow the strand tone
+      // variation carries the texture
+      const ml = 0.3 * rgb[0] + 0.59 * rgb[1] + 0.11 * rgb[2];
+      const k = ml > 85 ? 0.25 + 0.25 * this.rnd() : 0.6 + 0.3 * this.rnd();
+      const color = mix(rgb, pickT, k);
       out.push(this.stroke(pts, { size: F * (0.008 + this.rnd() * 0.0105), hardness: 0.9, color, opacity: 0.30 + this.rnd() * 0.28, flow: 0.85 }));
     }
     return out;
@@ -270,8 +276,8 @@ export class StrokePlanner {
     const F = faceH;
     const clampPt = (px: number, py: number): { x: number; y: number; dead: boolean } => {
       let qx = px, qy = py;
-      const hwL = hairHalf(qy, -1) - 0.010 * F;
-      const hwR = hairHalf(qy, 1) - 0.010 * F;
+      const hwL = hairHalf(qy, -1) - 0.026 * F;
+      const hwR = hairHalf(qy, 1) - 0.026 * F;
       const fhL = faceHalf(qy, -1) + 0.045 * F;
       const fhR = faceHalf(qy, 1) + 0.045 * F;
       if (qx > fcx + hwR) qx = fcx + hwR;
@@ -361,19 +367,23 @@ export class StrokePlanner {
     const F = faceH;
     for (let i = 0; i < count; i++) {
       const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const y = yHairline + F * (0.15 + this.rnd() * 0.65);
+      const y = yHairline + F * (0.05 + this.rnd() * 0.55);
       // the ear-window rows: the edge there is the EAR, not the curtain —
       // a flyaway crossing it hung over the background as a stray wire
       if (earTop !== undefined && earBot !== undefined && y > earTop && y < earBot) continue;
       const hw = hairHalf(y, side);
-      // a short arc crossing the silhouette edge
+      // a short arc crossing the silhouette edge. DARK and THIN: the
+      // photo's wisps are sparse dark strands against the light background
+      // — the old lit-colour fat arcs read as gray wires on the paper
+      // (the ablation render isolated them)
       const pts: Array<{ x: number; y: number; pressure: number }> = [];
-      const len = F * (0.05 + this.rnd() * 0.08);
+      const len = F * (0.04 + this.rnd() * 0.07);
       for (let t = 0; t <= 5; t++) {
         const q = t / 5;
-        pts.push({ x: fcx + side * (hw - 0.016 * F + q * 0.04 * F), y: y - len / 2 + q * len, pressure: 0.5 + 0.4 * Math.sin(q * Math.PI) });
+        pts.push({ x: fcx + side * (hw - 0.014 * F + q * 0.032 * F), y: y - len / 2 + q * len, pressure: 0.5 + 0.4 * Math.sin(q * Math.PI) });
       }
-      out.push(this.stroke(pts, { size: 0.008 * F, hardness: 1, color: this.palette.hair.lit, opacity: 0.5 + this.rnd() * 0.3, flow: 0.9 }));
+      const tone = this.rnd() < 0.5 ? this.palette.hair.dark : this.palette.hair.base;
+      out.push(this.stroke(pts, { size: F * (0.004 + this.rnd() * 0.003), hardness: 1, color: tone, opacity: 0.35 + this.rnd() * 0.25, flow: 0.9 }));
     }
     return out;
   }
@@ -386,19 +396,22 @@ export class StrokePlanner {
     const F = this.region.faceH;
     for (const s of [-1, 1] as const) {
       const bx = this.region.fcx + s * this.region.eyeDX;
-      const N = 16;
+      const N = 26;
       for (let i = 0; i < N; i++) {
         const u = -0.9 + (1.8 * i) / (N - 1);
         const cx0 = bx + s * u * this.region.eyeHW * 1.6;
         // growth direction: inner hairs up-outward, outer hairs down-outward
         const dir = s * (u < 0 ? -0.25 : 0.1 + u * 0.2);
-        const len = F * (0.014 + this.rnd() * 0.011) * (1 - Math.abs(u) * 0.25);
+        // the strokes must live INSIDE the base's analytic brow band
+        // (top ≈ yBrow−0.034F): hairs starting higher dotted a second line
+        // above the filled brow
+        const len = F * (0.010 + this.rnd() * 0.007) * (1 - Math.abs(u) * 0.25);
         const pts: Array<{ x: number; y: number; pressure: number }> = [];
         for (let t = 0; t <= 3; t++) {
           const q = t / 3;
-          pts.push({ x: cx0 + s * q * len * 0.6, y: this.region.yBrow - 0.018 * F + dir * q * len - (u < 0 ? q * 0.005 * F : -q * 0.0024 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
+          pts.push({ x: cx0 + s * q * len * 0.6, y: this.region.yBrow - 0.006 * F + dir * q * len - (u < 0 ? q * 0.004 * F : -q * 0.002 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
         }
-        out.push(this.stroke(pts, { size: F * (0.006 + this.rnd() * 0.004), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.30 + this.rnd() * 0.20, flow: 0.9 }));
+        out.push(this.stroke(pts, { size: F * (0.005 + this.rnd() * 0.003), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.26 + this.rnd() * 0.18, flow: 0.9 }));
       }
     }
     return out;

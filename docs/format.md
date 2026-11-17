@@ -765,7 +765,7 @@ the field claim `version: 13`.
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
 | `distributeLayers { ids, axis }` | even center spacing between the extremes (≥3 layers; extremes hold still) |
-| `faceFit { id, modelRoot? }` | the dense face read + fit (Genesis face line): matte (u2net), masked low-pass field, palette (skin/hair from luminance percentiles), light-placement grid (two-stage damped fit vs our own renderer), geometry (YuNet rows when the native CLI is present, a pure-TS fallback otherwise) → stored as the layer's `faceFit` (v14). Zero photo pixels in the output |
+| `faceFit { id, modelRoot? }` | the dense face read + fit (Genesis face line): matte (u2net), masked low-pass field, palette (skin/hair from luminance percentiles, plus the measured crown stop), light-placement grid (two-stage damped fit vs our own renderer), geometry (YuNet rows when the native CLI is present, a pure-TS fallback otherwise), and the MEASURED silhouette tables (v15: `outline` / `hairHalf` / `hairDens` / `earBand` / `paper` — this person's geometry, not the canon template's) → stored as the layer's `faceFit` (v15). Zero photo pixels in the output |
 | `faceRender { id, into, w?, h? }` | render the fitted face into `into`'s raster — the analytic pipeline (renderHead) × the fitted parameters; the painting is fully generated |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways? }` | plan the face-detail strokes from `id`'s faceFit — hair strands (field-sampled colours, silhouette-clamped; `hairLocks` adds LOCK clumps on top: one tone per lock, 3-5 strands each, some forking mid-way), flyaways, brow hairs, lash clusters, iris accents, the lip gloss — appended to `into`'s strokes and materialized through the native v2 core. Same seed = same plan |
 | `faceDetail { id, into, regions?, scale? }` | local high-resolution repaint: re-render the fitted frame at `scale`× (default 3) and box-average the named regions back onto `into`'s raster — regions `eyeL eyeR earL earR mouth nose` (default: all six), everything outside them untouched. The fit's aspect must match the raster (scaleFit scales a fit, it does not re-frame) |
@@ -855,8 +855,21 @@ v2 engine's atop composite) all gate on it.
 Additive optional fields keep version 1. Semantic changes bump `version`;
 readers reject newer versions loudly rather than misrender.
 
+- **v15** — `layer.faceFit` measured silhouette tables: the fit now carries
+  THIS person's geometry, not the canon template's — `outline` (the face
+  half-width profile, [t, half/maxHalf], t 0=hairline → 1=chin, measured
+  per-row by the calibrated skin classifier walked out from the face centre
+  with interior-feature bridging), `hairHalf` (the curtain silhouette,
+  [t, half/faceH], crown −0.28 → box bottom, matte ∧ photo-darkness gated),
+  `hairDens` (the curtain density per row — the see-through bottom wisps vs
+  the solid mass), `earBand` ({ top, bot, side } — where the ear actually
+  pokes past the face edge, and which side; `null` = no ear visible), and
+  `paper` (the photo's own background tone). `faceRender`, `faceDetail`
+  and `planStrokes` consume the tables; fits from older versions fall back
+  to the canon tables. All fields optional — a v14 fit still loads.
 - **v14** — `layer.faceFit` (the Genesis face line): the fitted parameters
-  `faceFit` writes — palette (skin four-stop + hair three-stop), the
+  `faceFit` writes — palette (skin four-stop + hair three-stop, plus the
+  measured crown stop in v15), the
   6px light-placement correction grid, the measured geometry (rows +
   per-eye offsets), and the 6px planning field. Written by `faceFit`;
   consumed by `faceRender` and `planStrokes`. Zero photo pixels —

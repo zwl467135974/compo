@@ -652,7 +652,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
-| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）→ 存为层的 `faceFit`（v14）。输出零照片像素 |
+| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v15）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
 | `faceDetail { id, into, regions?, scale? }` | 局部高精度重绘：以 `scale`×（默认 3）重渲染整帧，把指定区域盒平均回写 `into` 的光栅——区域 `eyeL eyeR earL earR mouth nose`（默认全部六个），区域外一字不动。fit 的宽高比必须与目标栅格一致（scaleFit 是等比缩放，不重新构图） |
@@ -729,8 +729,17 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
 
+- **v15** —— `layer.faceFit` 实测轮廓表：拟合现在携带**这个人自己的**
+  几何，而非规范模板——`outline`（脸部半宽剖面，[t, half/maxHalf]，
+  t 0=发际线 → 1=下巴；校准肤色分类器从脸部中心向外走、桥接内部五官
+  逐行实测）、`hairHalf`（发幕轮廓，[t, half/faceH]，发冠 −0.28 → 盒底；
+  matte ∧ 照片暗色双门控）、`hairDens`（逐行发幕密度——底部可透视的
+  稀疏发丝 vs 实心发体）、`earBand`（{ top, bot, side }——耳朵真正露出的
+  行带与哪一侧；`null` = 双耳都被头发遮挡）、`paper`（照片自身的背景
+  色调）。`faceRender`、`faceDetail`、`planStrokes` 消费这些表；旧版拟合
+  回退到规范表。全部可选字段——v14 拟合仍可读。
 - **v14** —— `layer.faceFit`（Genesis 脸部线）：`faceFit` 写入的拟合参数——
-  调色板（肤色四档 + 发色三档）、6px 光落点修正网格、实测几何（五官行 +
-  双眼偏移）、6px 规划场。由 `faceFit` 写入；`faceRender` 与 `planStrokes`
-  消费。零照片像素——只有参数。
+  调色板（肤色四档 + 发色三档，v15 加实测发冠档）、6px 光落点修正网格、
+  实测几何（五官行 + 双眼偏移）、6px 规划场。由 `faceFit` 写入；
+  `faceRender` 与 `planStrokes` 消费。零照片像素——只有参数。
 而不是错误渲染。
