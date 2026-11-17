@@ -339,11 +339,14 @@ export class StrokePlanner {
 
   planFlyaways(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, fcx } = this.region;
+    const { yHairline, faceH, hairHalf, fcx, earTop, earBot } = this.region;
     const F = faceH;
     for (let i = 0; i < count; i++) {
       const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
       const y = yHairline + F * (0.15 + this.rnd() * 0.65);
+      // the ear-window rows: the edge there is the EAR, not the curtain —
+      // a flyaway crossing it hung over the background as a stray wire
+      if (earTop !== undefined && earBot !== undefined && y > earTop && y < earBot) continue;
       const hw = hairHalf(y, side);
       // a short arc crossing the silhouette edge
       const pts: Array<{ x: number; y: number; pressure: number }> = [];

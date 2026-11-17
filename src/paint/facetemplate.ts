@@ -773,9 +773,13 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         hairA = out <= 0 ? 0 : Math.min(1, out / (0.006 * h));
         // the EAR WINDOW (photo: hair tucked behind, ears show): between the
         // window rows the skin/ear shows from the face edge to earOut —
-        // feathered (earK), never a hard rectangle
-        if (y > earTop && y < earBot && dAbs > fh + 0.010 * faceH) {
-          const inner = smoothstep(fh + 0.010 * faceH, fh + 0.032 * faceH, dAbs);
+        // feathered (earK), never a hard rectangle. The window takes over AT
+        // the face edge: the 1px face feather still applied there drew a
+        // dark hair line over the ear/face seam. The feather starts AT the
+        // face edge too (the ear attaches to the face — a hair strip
+        // between them read as a seam)
+        if (y > earTop && y < earBot && dAbs > fh) {
+          const inner = smoothstep(fh, fh + 0.020 * faceH, dAbs);
           const outer = 1 - smoothstep(earOut - 0.020 * faceH, earOut + 0.008 * faceH, dAbs);
           earK = inner * outer;
           hairA *= 1 - earK;
@@ -828,9 +832,9 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           }
         }
         // partial hair composites over what the hair hangs over: skin beside
-        // the face (jaw feather, ear window) — over PAPER it drew a white
-        // rim along the whole boundary
-        const under = tFace < 0 ? PAPER : SKIN;
+        // the face (jaw feather, ear window) AND skin in the arch fade (the
+        // forehead) — over PAPER they drew a white rim / a cap-brim band
+        const under = (tFace >= 0 || y >= archY - 0.030 * h) ? SKIN : PAPER;
         data[p] = Math.round(under[0] * (1 - hairA) + hc[0] * hairA);
         data[p + 1] = Math.round(under[1] * (1 - hairA) + hc[1] * hairA);
         data[p + 2] = Math.round(under[2] * (1 - hairA) + hc[2] * hairA);
@@ -931,16 +935,20 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const earMidY = (earTop + earBot) / 2;
         for (const s2 of [-1, 1] as const) {
           const ecx = fcx + s2 * (fh + 0.055 * faceH);
-          const u = (x - ecx) / (0.055 * faceH);
+          // the ear tilts: the top leans OUTWARD (away from the face), the
+          // lobe tucks toward the jaw
+          const u = ((x - ecx) / (0.055 * faceH)) + 0.15 * ((y - earMidY) / (0.095 * faceH)) * s2;
           const v = (y - earMidY) / (0.095 * faceH);
           const dd = u * u + v * v;
           if (dd >= 1) continue;
           const sq = Math.sqrt(dd);
           const mass = Math.min(1, (1 - dd) * 2.0);
-          const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq));
+          // the helix rim is the OUTER arc only — a full ring put a dark
+          // arc right on the face boundary (a hook cutting the ear off)
+          const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq)) * smoothstep(-0.3, 0.5, u * s2);
           const concha = 1 - smoothstep(0.0, 0.5, sq);
-          r -= 22 * mass; gg -= 19 * mass; b -= 16 * mass;      // half-shadow mass
-          r -= 34 * rim; gg -= 30 * rim; b -= 26 * rim;         // the helix rim
+          r -= 16 * mass; gg -= 14 * mass; b -= 12 * mass;      // half-shadow mass
+          r -= 28 * rim; gg -= 24 * rim; b -= 20 * rim;         // the helix rim
           r -= 24 * concha; gg -= 19 * concha; b -= 15 * concha; // the concha bowl
           // tucks into the hair behind: the outer arc darkens into it
           const contact = smoothstep(0.55, 0.95, sq) * smoothstep(-0.3, 0.5, u * s2);

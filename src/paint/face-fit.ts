@@ -336,7 +336,10 @@ export function fitFace(
           const inRing = Math.abs(Math.abs(x - centerX) - ringFaceHalf) < 0.06 * faceHpx
             // arch boundary: y ≈ the hairline sweep at this column
             || (y < yHairline + 0.30 * faceHpx && Math.abs((y - yHairline) / faceHpx - archT(Math.abs(x - centerX) / (0.464 * faceHpx))) < 0.06);
-          if (inRing && fl > 100) continue;
+          // luminance alone misses WARM boundary pixels (a red-113 field reads
+          // as luminance 90 and slipped through, driving the red channel up);
+          // the red test rides at the same 100 as the luminance one
+          if (inRing && (fl > 100 || f[0] > 100)) continue;
           tr += f[0]; tg += f[1]; tb += f[2];
           or_ += stage[p2]; og += stage[p2 + 1]; ob += stage[p2 + 2]; n++;
         } }
