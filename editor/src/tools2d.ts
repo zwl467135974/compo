@@ -1048,7 +1048,14 @@ export class PaintTools {
       const after = new Map<string, Uint8ClampedArray>();
       for (const key of keys) {
         before.set(key, v2.baselinePixels(key));
-        after.set(key, v2.tilePixels(key));
+        const tile = v2.tilePixels(key);
+        after.set(key, tile);
+        // bake the session tiles into the store — legacy Stroke.commit()
+        // semantics. WITHOUT this the stroke lives only in strokeDisplay:
+        // the next stroke seeds from the unchanged store and erases it
+        // tile-by-tile (the 后笔擦前笔 bug)
+        active.store.tiles.set(key, tile.slice());
+        this.doc.paintedLayer(active.layerId)?.dirtyTiles.add(key);
       }
       this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
       return;
