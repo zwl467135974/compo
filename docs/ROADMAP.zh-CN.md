@@ -3850,9 +3850,21 @@ owner gate 状态：
   `initV2()` 启动钩子从未接线（wasm 引擎恒 null，每笔静默回退老引擎）、
   刷新后复选框/状态失步（勾选框看着开着，笔画仍走老引擎）、v2 提交缺
   store 烤入（笔画只活在显示叠加层，下一笔的播种把上一笔擦掉）。
-- owner gate pending（品味/硬件，不可自动化）：人手原画卡、Genesis
-  头像的 C5 厚涂品味闸、语料 re-save verdict ≥223（ps-resave.ps1——
-  MEASURED 2026-11-17：原始 221/258，重存 166/258；49 个翻转是 PS 2022
-  重存合成扰动，处置方式待 owner 决策）。Genesis 美术深度线（②.7
-  发丝/颈/肩、毛孔微纹理、部件级 puppet 变形）在 docs/genesis.md
-  继续——不在本程序范围。
+- **人手原画卡 — IN PROGRESS 2026-11-18（第一张 owner 卡已画；数据→引擎
+  半边闭环成立，记录侧有真实缺口）**：owner 用绘王笔在编辑器里画了一张
+  卡（26 条 v2 记录、1 896 点、压感 0.018~1.000）并导出。经原生引擎重放
+  （`scripts/verify-human-card.ts`，Node applyOps → P1.4
+  `replayStrokes`）——每一条重放笔画都像素级精确：207 835 墨迹像素逐字节
+  一致，57 216 像素软边缘差（活画布增量渲染 vs 原生 op 全量渲染——有界，
+  待定性）。但约 23.1 万墨迹像素——整条整条的笔画——从未进入记录库：
+  只有普通 v2 笔画写记录；混色/纹理笔画是会话画师状态（已文档化偏离），
+  legacy 回退同样不写记录。具体是哪一种仍未定——owner 原话
+  "这里肯定还有问题"；下次会话用 `scripts/verify-human-card.ts` 加
+  `materials/human-card/` 里的证据（卡面、记录、重放栅格、对照图）继续挖。
+- owner gate pending（品味/硬件，不可自动化）：人手原画卡（见上）、
+  Genesis 头像的 C5 厚涂品味闸（owner 2026-11-18 搁置——判的是旧渲染图，
+  待新产出重判）、语料 re-save verdict ≥223（ps-resave.ps1——MEASURED
+  2026-11-17：原始 221/258，重存 166/258；49 个翻转是 PS 2022 重存合成
+  扰动，处置方式待 owner 决策）。Genesis 美术深度线（②.7 发丝/颈/肩、
+  毛孔微纹理、部件级 puppet 变形）在 docs/genesis.md 继续——不在本程序
+  范围。

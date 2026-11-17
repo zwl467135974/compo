@@ -1,0 +1,16 @@
+{
+  "format": "compo-project",
+  "version": 13,
+  "canvas": {
+    "width": 1024,
+    "height": 768
+  },
+  "layers": [
+    {
+      "id": "paint",
+      "kind": "image",
+      "name": "画",
+      "imageFile": "images/base.png"
+    }
+  ]
+}

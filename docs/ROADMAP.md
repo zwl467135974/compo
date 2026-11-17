@@ -4957,11 +4957,27 @@ Owner-gate status:
   reload (box looked checked, strokes stayed legacy), and the missing
   store bake in the v2 commit (strokes lived only in the display overlay;
   the next stroke's seed erased them).
+- **human illustrator card — IN PROGRESS 2026-11-18 (first owner card
+  painted; the data→engine half closed, the record side has a real gap)**:
+  the owner painted a card in the editor with the Huion pen (26 v2
+  records, 1 896 points, pressure 0.018–1.000) and exported them. The
+  replay through the native engine (`scripts/verify-human-card.ts`, Node
+  applyOps → P1.4 `replayStrokes`) reproduced every replayed stroke
+  pixel-exact: 207 835 ink px byte-identical, 57 216 px soft-edge deltas
+  (the live incremental render vs the native op-path render — bounded,
+  to characterize). BUT ~231 k ink px — whole strokes — never entered the
+  record library: only plain v2 strokes record; mixer/grain strokes are
+  session-painter state (the documented deviation) and a legacy fallback
+  doesn't record either. Which of those it was is still open — the
+  owner: "这里肯定还有问题" (there is definitely still a problem here);
+  dig next session with `scripts/verify-human-card.ts` + the evidence in
+  `materials/human-card/` (card, records, replay raster, review sheet).
 - Owner-gate pending (taste/hardware, not automatable): the human
-  illustrator card, the C5 impasto taste pass on the Genesis head, the
-  corpus re-save verdict ≥223 (ps-resave.ps1 — MEASURED 2026-11-17: raw
-  221/258, re-saved 166/258; the 49 flip is PS 2022 recomposition noise,
-  disposal is the owner's call). The Genesis art-depth line (②.7
-  hair/neck/shoulders, pore micro-texture, part-level puppet warping)
-  continues in docs/genesis.md — outside this program.
+  illustrator card (above), the C5 impasto taste pass on the Genesis head
+  (PARKED 2026-11-18 by the owner — judged stale renders; to redo against
+  fresh output), the corpus re-save verdict ≥223 (ps-resave.ps1 —
+  MEASURED 2026-11-17: raw 221/258, re-saved 166/258; the 49 flip is PS
+  2022 recomposition noise, disposal is the owner's call). The Genesis
+  art-depth line (②.7 hair/neck/shoulders, pore micro-texture, part-level
+  puppet warping) continues in docs/genesis.md — outside this program.
 
