@@ -34,7 +34,8 @@ const planner = new StrokePlanner({
   W, H, fcx: g.fcx, yHairline: g.yHairline, faceH: g.faceH, yChin: g.yChin,
   faceHalf: (y, side) => g.faceHalfAt(y, side),
   hairHalf: (y, side) => g.halfAt(y, side),
-  partX: g.fcx, eyeDX: g.eyeDX, eyeYL: g.eyeYL, eyeYR: g.eyeYR, eyeHW: g.eyeHW,
+  partX: g.fcx, earTop: g.earTop, earBot: g.earBot, earOut: g.earOut,
+  eyeDX: g.eyeDX, eyeYL: g.eyeYL, eyeYR: g.eyeYR, eyeHW: g.eyeHW,
   EH: 0.05 * g.faceH, yBrow: g.yBrow, yMouth: g.yMouth, mouthHW: g.mouthHW,
   yNose: g.yNose, noseHW: g.noseHW, yEyes: g.yEyes,
 }, field, {

@@ -79,10 +79,11 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // opening, widening 0.58 by t=0.09, 0.73 by t=0.18, ~0.89 at the brow,
 // 0.98 at the eye row); lower anchors: the owner's red-line jaw
 const OUTLINE: [number, number][] = [
-  [0.00, 0.40], [0.03, 0.42], [0.06, 0.44], [0.10, 0.58], [0.14, 0.65],
-  [0.18, 0.73], [0.23, 0.81], [0.28, 0.89], [0.33, 0.96], [0.37, 1.00],
-  [0.46, 0.97], [0.57, 0.94], [0.61, 0.855], [0.66, 0.80], [0.72, 0.72],
-  [0.78, 0.60], [0.84, 0.49], [0.90, 0.35], [0.95, 0.20], [1.00, 0.05],
+  // photo-measured (real-id, per-row skin runs): the cheekbones peak at
+  // t=0.48 and the chin is ROUND — full to t=0.96 before the tip
+  [0.00, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00],
+  [0.56, 0.94], [0.64, 0.80], [0.72, 0.68], [0.80, 0.62], [0.88, 0.53],
+  [0.96, 0.51], [1.00, 0.12],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -168,6 +169,11 @@ export interface Geom {
   eyeHW: number;
   noseHW: number;
   mouthHW: number;
+  /** the EAR window: ears visible beside the face between these rows (the
+   *  photo's hair is tucked behind them); x spans faceHalf .. earOuter */
+  earTop: number;
+  earBot: number;
+  earOut: number;
   at: number;
   farS: 1 | -1;
   /** head-silhouette half-width (hair dome above the hairline; below it the
@@ -204,7 +210,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // taller overlay); maxW = 0.774·faceH at the eye row
   const faceH = faceHRatio * h;
   const yHairline = h - faceH;
-  const maxHalf = 0.43 * faceH; // cheeks expanded outward per owner (瓜子脸)
+  const maxHalf = 0.464 * faceH; // photo-measured max half (maxW row t=0.48)
   const yBrow = yHairline + (measure.rows?.brow ?? 0.287) * faceH; // brow strokes y≈91.5
   const yEyes = yHairline + (measure.rows?.eyes ?? 0.439) * faceH; // eye centers — YuNet (109.1)
   // per-eye asymmetry (photo truth: real eyes differ by 1-3px vertically)
@@ -260,7 +266,12 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
-  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
+  // the ear window: the photo's ears show between the eye and the mouth
+  // base rows, just outside the face outline
+  const earTop = yHairline + 0.40 * faceH;
+  const earBot = yHairline + 0.70 * faceH;
+  const earOut = maxHalf + 0.085 * faceH;
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
@@ -571,7 +582,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
   const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors });
-  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
+  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------
   const SKIN: [number, number, number] = spec.fit?.skin.mid ?? [232, 201, 186];
@@ -740,12 +751,24 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       let hairA = 0;
       // soft boundary (the photo's silhouette gradient is ~14/px — a hard
       // 1-2px edge reads CG; 3-4px feather reads painted)
+      const dAbs = Math.abs(dx);
+      const fh = g.faceHalfAt(y, dx < 0 ? -1 : 1);
+      let earK = 0;
       if (y < archY) hairA = Math.min(1, (archY - y) / (0.022 * h));
       else if (tFace < 0.99) {
-        const out = Math.abs(dx) - g.faceHalfAt(y, dx < 0 ? -1 : 1);
+        const out = dAbs - fh;
         // ONE-SIDED feather: the skin stays clean to the outline; the blend
         // lives in the hair zone (the photo's jaw gradient sits there)
         hairA = out <= 0 ? 0 : Math.min(1, out / (0.006 * h));
+        // the EAR WINDOW (photo: hair tucked behind, ears show): between the
+        // window rows the skin/ear shows from the face edge to earOut —
+        // feathered (earK), never a hard rectangle
+        if (y > earTop && y < earBot && dAbs > fh + 0.010 * faceH) {
+          const inner = smoothstep(fh + 0.010 * faceH, fh + 0.032 * faceH, dAbs);
+          const outer = 1 - smoothstep(earOut - 0.020 * faceH, earOut + 0.008 * faceH, dAbs);
+          earK = inner * outer;
+          hairA *= 1 - earK;
+        }
       }
       if (hairA > 0) {
         // clean hair: lit crown centre → dark sides → darker lengths, a
@@ -810,6 +833,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
       const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
+      I *= 1 - 0.30 * earK; // the ear window sits in the hair's shade
       I *= 1 - 0.14 * Math.max(0, Ny); // downward-facing occlusion
       I *= 1 - 0.08 * Math.pow(Math.min(1, Math.abs(dx) / hw), 1.7); // form turn
       // soft occlusion masks — they modulate I, so the ramp keeps hues warm
@@ -883,6 +907,31 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         }
         warm = Math.min(1, warm);
         r += 7 * warm; gg += 1 * warm; b -= 2 * warm;
+      }
+
+      // ---- the EARS (photo: hair tucked behind, ears show) — the helix
+      // rim, the concha bowl, the lobe; the ear sits in half-shadow
+      {
+        const earMidY = (earTop + earBot) / 2;
+        for (const s2 of [-1, 1] as const) {
+          const ecx = fcx + s2 * (fh + 0.055 * faceH);
+          const u = (x - ecx) / (0.052 * faceH);
+          const v = (y - earMidY) / (0.095 * faceH);
+          const dd = u * u + v * v;
+          if (dd >= 1) continue;
+          const sq = Math.sqrt(dd);
+          const mass = Math.min(1, (1 - dd) * 2.0);
+          const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq));
+          const concha = 1 - smoothstep(0.0, 0.5, sq);
+          r -= 16 * mass; gg -= 14 * mass; b -= 12 * mass;      // half-shadow mass
+          r -= 26 * rim; gg -= 22 * rim; b -= 18 * rim;         // the helix rim
+          r -= 20 * concha; gg -= 16 * concha; b -= 13 * concha; // the concha bowl
+          // the lobe: a small warm blob at the bottom
+          const lv = (y - (earMidY + 0.070 * faceH)) / (0.032 * faceH);
+          const lu = (x - ecx) / (0.030 * faceH);
+          const ld = lu * lu + lv * lv;
+          if (ld < 1) { const k = (1 - ld) * 0.6; r += 14 * k; gg += 4 * k; b -= 2 * k; }
+        }
       }
 
       // (4) PORE TEXTURE — AriaVon's L6: a granular dark-brown pass over the

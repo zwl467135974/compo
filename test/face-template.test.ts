@@ -43,7 +43,7 @@ async function renderFrame(mode: 'lines' | 'planes' | 'both' | 'render', turn = 
 }
 
 test('validateSpec — box bounds and enums', () => {
-  assert.deepEqual(validateFaceSpec({ w: 560, h: 620 }), { w: 560, h: 620, turn: 0, lightDeg: 0, mode: 'both', faceH: 0.785, maxHalfRatio: undefined, rowRatios: undefined, outlineAnchors: undefined, ambient: 0.34, contrast: 1, elev: 38 });
+  assert.deepEqual(validateFaceSpec({ w: 560, h: 620 }), { w: 560, h: 620, turn: 0, lightDeg: 0, mode: 'both', faceH: 0.785, maxHalfRatio: undefined, rowRatios: undefined, eyeOffset: undefined, outlineAnchors: undefined, ambient: 0.34, contrast: 1, elev: 38 });
   assert.throws(() => validateFaceSpec({ w: 560, h: 620, faceH: 0.3 }), /faceH/);
   assert.throws(() => validateFaceSpec({ w: 10, h: 620 }), /w must be/);
   assert.throws(() => validateFaceSpec({ w: 460, h: 620, turn: 2 }), /turn/);
@@ -119,12 +119,15 @@ test('plane shading — sockets darker than the forehead, light flips the asymme
   // sockets sit under the brow line, forehead above it
   assert.ok(lum(leftLit, CX - 111, 320) < lum(leftLit, CX - 111, 240) - 8, 'socket darker than forehead');
   // temple: with light from the left, the left temple is lighter than the right
-  const ltL = lum(leftLit, CX - 160, 240);
-  const ltR = lum(leftLit, CX + 160, 240);
+  const mhNew = 0.464 * faceH;
+  const temX = Math.round(0.72 * mhNew);
+  const temY = Math.round(yHairline + 0.12 * faceH);
+  const ltL = lum(leftLit, CX - temX, temY);
+  const ltR = lum(leftLit, CX + temX, temY);
   assert.ok(ltL > ltR, `left-lit: left temple ${ltL} should be lighter than right ${ltR}`);
   // flipping the light flips the temples
-  const rtL = lum(rightLit, CX - 160, 240);
-  const rtR = lum(rightLit, CX + 160, 240);
+  const rtL = lum(rightLit, CX - temX, temY);
+  const rtR = lum(rightLit, CX + temX, temY);
   assert.ok(rtR > rtL, `right-lit: right temple ${rtR} should be lighter than left ${rtL}`);
 });
 

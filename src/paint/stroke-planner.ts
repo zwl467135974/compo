@@ -33,6 +33,10 @@ export interface PlannerRegion {
   yHairline: number;
   faceH: number;
   yChin: number;
+  /** the ear window — strands pass BEHIND it (outside earOut) */
+  earTop?: number;
+  earBot?: number;
+  earOut?: number;
   /** face-skin half width at y (the strands stay outside it) */
   faceHalf: (y: number, side: 1 | -1) => number;
   /** head/hair silhouette half width at y */
@@ -205,6 +209,11 @@ export class StrokePlanner {
         if (y > yHairline + 2) {
           if (x >= fcx && x < fcx + fhR) x = fcx + fhR;
           if (x < fcx && x > fcx - fhL) x = fcx - fhL;
+        }
+        // strands pass BEHIND the ears (outside earOut) in the ear window
+        if (this.region.earOut && y > (this.region.earTop ?? 0) && y < (this.region.earBot ?? 0)) {
+          const eo = this.region.earOut + 2;
+          if (x > fcx - eo && x < fcx + eo) x = fcx + Math.sign(x - fcx || 1) * eo;
         }
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         const a = this.flowAt(x, y);
