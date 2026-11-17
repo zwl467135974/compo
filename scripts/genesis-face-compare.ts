@@ -1,14 +1,11 @@
 /**
- * Genesis: the real ID photo vs the construction vs the render — ALL THREE
- * in the SAME head box (photo rows 20..183: hair top → extended chin, the
- * box the owner validated on the overlay), so every proportion, feature and
- * value difference is directly comparable. The render is the CLEAN portrait
- * pipeline (uniform warm skin, soft correct shadows, crisp features).
- *
- * The measured row ratios (YuNet/CNN truth) drive the features; the canon
- * outline (owner red-line jaw) drives the silhouette — the faceread
- * outlineAnchors are NOT passed (its width profile is corrupted at the
- * eye/mouth rows by the dark feature runs).
+ * Genesis: the real ID photo vs the construction vs THE PAINTED RESULT —
+ * ALL THREE in the SAME head box (photo rows 20..183: hair top → extended
+ * chin, the box the owner validated on the overlay), so every proportion,
+ * feature and value difference is directly comparable. Panel ③ is the
+ * CURRENT painted result (demo/genesis-face/painted-strokes.png — the
+ * fitted render + the planned strokes), downscaled into the panel; run
+ * genesis-face-paint-strokes.ts first.
  *
  * Run: npx tsx scripts/genesis-face-compare.ts
  */
@@ -37,8 +34,13 @@ const crop = createCanvas(BW, BH);
 crop.getContext('2d').drawImage(img, 0, -20);
 writeFileSync(join(DIR, 'compare', 'images', 'real-head.png'), crop.toBuffer('image/png'));
 
+// panel ③: the CURRENT painted result (native 3x) downscaled to the box
+const painted = await loadImage(join(DIR, 'painted-strokes.png'));
+const paintBox = createCanvas(BW, BH);
+paintBox.getContext('2d').drawImage(painted, 0, 0, BW, BH);
+writeFileSync(join(DIR, 'compare', 'images', 'painted.png'), paintBox.toBuffer('image/png'));
+
 const reading = JSON.parse(readFileSync('demo/genesis-face/face-reading.json', 'utf8'));
-const field = JSON.parse(readFileSync('demo/genesis-face/face-field.json', 'utf8'));
 const dt = reading.derivedTemplate;
 writeFileSync(join(DIR, 'compare', 'manifest.json'), JSON.stringify({
   format: 'compo-project', version: 10, canvas: { width: CW, height: CH }, layers: [],
@@ -46,9 +48,9 @@ writeFileSync(join(DIR, 'compare', 'manifest.json'), JSON.stringify({
 await applyOps(join(DIR, 'compare'), [
   { op: 'addLayer', layer: { id: 'real', kind: 'image', name: '真人 ID 照(同框裁剪)', transform: { x: 30, y: 80 } }, imageSource: join(DIR, 'compare', 'images', 'real-head.png') },
   { op: 'faceTemplate', x: 40 + BW, y: 80, w: BW, h: BH, turn: 0, lightDeg: 0, mode: 'both', name: '①构造', faceH: dt.faceHRatio, rowRatios: dt.rows },
-  { op: 'faceTemplate', x: 50 + BW * 2, y: 80, w: BW, h: BH, turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, mode: 'render', name: '②干净渲染', faceH: dt.faceHRatio, rowRatios: dt.rows },
+  { op: 'addLayer', layer: { id: 'painted', kind: 'image', name: '②笔画成画（拟合+规划）', transform: { x: 50 + BW * 2, y: 80 } }, imageSource: join(DIR, 'compare', 'images', 'painted.png') },
   { op: 'addLayer', layer: { id: 'cap', kind: 'image', name: '标注',
-      text: { content: '真人 ID  |  ① 构造  |  ② 干净渲染    —  同一 head box 对照', font: '"Microsoft YaHei", sans-serif', size: 18, color: [90, 82, 70], align: 'center' } } },
+      text: { content: '真人 ID  |  ① 构造  |  ② 笔画成画（拟合 + 规划笔画）    —  同一 head box 对照', font: '"Microsoft YaHei", sans-serif', size: 18, color: [90, 82, 70], align: 'center' } } },
   { op: 'alignLayers', ids: ['cap'], to: 'canvas', edge: 'hcenter' },
   { op: 'updateLayer', id: 'cap', patch: { transform: { y: BH + 100 } } },
 ]);

@@ -2839,10 +2839,16 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.clearRect(0, 0, nw, nh);
       const rid = ctx.getImageData(0, 0, nw, nh);
       const { renderHead } = await import('./paint/facetemplate.js');
+      const { scaleFit } = await import('./paint/face-fit.js');
+      const sfit = scaleFit(fit, nw, nh);
       renderHead(rid.data, nw, nh, {
         w: nw, h: nh, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
-        faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
-        fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } },
+        faceH: sfit.faceH, rowRatios: sfit.rows, eyeOffset: sfit.eyeOffset,
+        fit: {
+          skin: sfit.skin, hair: sfit.hair,
+          grid: { cell: sfit.gcell, cols: sfit.gcols, rows: sfit.grows, mult: sfit.mult },
+          residual: sfit.residual, fcell: sfit.fcell, fcols: sfit.fcols, frows: sfit.frows,
+        },
       });
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
@@ -2857,8 +2863,10 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const into = m.layers[findIndex(m, op.into)];
       if (into.kind !== 'image') throw new Error('planStrokes: into must be an image layer');
       const fit = src.faceFit as unknown as import('./paint/face-fit.js').FaceFitData;
-      const { planStrokesForFace } = await import('./paint/face-fit.js');
-      const strokes = planStrokesForFace(fit, op.seed ?? 20261117, {
+      const { planStrokesForFace, scaleFit } = await import('./paint/face-fit.js');
+      // the plan lands in canvas space — scale the fit to the canvas first
+      const sfit = scaleFit(fit, m.canvas.width, m.canvas.height);
+      const strokes = planStrokesForFace(sfit, op.seed ?? 20261117, {
         hairStrands: op.hairStrands, flyaways: op.flyaways,
       });
       const existing = (into.strokes ?? []) as Array<Record<string, unknown>>;

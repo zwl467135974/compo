@@ -27,21 +27,21 @@
       }
     },
     {
-      "id": "face-2",
+      "id": "painted",
       "kind": "image",
-      "name": "②干净渲染",
-      "imageFile": "images/face-2.png",
+      "name": "②笔画成画（拟合+规划）",
       "transform": {
         "x": 522,
         "y": 80
-      }
+      },
+      "imageFile": "images/painted.png"
     },
     {
       "id": "cap",
       "kind": "image",
       "name": "标注",
       "text": {
-        "content": "真人 ID  |  ① 构造  |  ② 干净渲染    —  同一 head box 对照",
+        "content": "真人 ID  |  ① 构造  |  ② 笔画成画（拟合 + 规划笔画）    —  同一 head box 对照",
         "font": "\"Microsoft YaHei\", sans-serif",
         "size": 18,
         "color": [

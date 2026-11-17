@@ -54,3 +54,10 @@ seed }` runs the batch atomically (opId replay semantics).
   (`cd engine-rs && cargo build --release`) or the replay says so
 - the stroke colours are engine-native 0..1 floats in records; ops accept
   0..255 and normalize
+- resolution-free by construction: `scaleFit` moves the fit to the target
+  raster (geometry and the two grid cells follow; ratios and grid counts
+  travel), and every planner length is a faceH fraction — render/plan at
+  the output size (native), never render small and upscale
+- hair strands TERMINATE at the ear window (the hair is tucked behind the
+  ear there); clamping them to the window edge drew a straight run that
+  cut the ear in two

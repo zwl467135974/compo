@@ -48,3 +48,8 @@ MCP 组合：`compo_face_paint { projectDir, photoLayer, paintLayer, seed }`
 - `planStrokes` 经原生引擎物化——先构建一次
   （`cd engine-rs && cargo build --release`），否则重放会说明
 - 笔画记录的颜色是引擎原生 0..1 浮点；op 接受 0..255 并自动归一
+- 分辨率无关是构造出来的：`scaleFit` 把拟合搬到目标栅格（几何和两个
+  网格的 cell 跟着走；比例和网格数量不变），规划器所有长度都是 faceH
+  比例——按输出尺寸原生渲染/规划，不要画小了再放大
+- 发丝在耳窗处终止（那里的头发掖在耳后）；把发丝钳到窗沿会画出一条
+  切开耳朵的直线段

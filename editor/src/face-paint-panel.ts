@@ -11,7 +11,7 @@
  */
 import { openShell } from './dialogs.js';
 import { mlSubjectMask } from './ml-subject.js';
-import { fitFace, planStrokesForFace, type FaceFitData } from '../../src/paint/face-fit.js';
+import { fitFace, planStrokesForFace, scaleFit, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
@@ -132,11 +132,17 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       if (!fit) throw new Error('先执行 ① 面部读取拟合');
       const w = doc.manifest?.canvas.width ?? 0, h = doc.manifest?.canvas.height ?? 0;
       if (!w || !h) throw new Error('无打开的文档');
+      // scale the fitted parameters to the document (ratios travel, cells follow)
+      const sfit = scaleFit(fit, w, h);
       const buf = new Uint8ClampedArray(w * h * 4);
       renderHead(buf, w, h, {
         w, h, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
-        faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
-        fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } },
+        faceH: sfit.faceH, rowRatios: sfit.rows, eyeOffset: sfit.eyeOffset,
+        fit: {
+          skin: sfit.skin, hair: sfit.hair,
+          grid: { cell: sfit.gcell, cols: sfit.gcols, rows: sfit.grows, mult: sfit.mult },
+          residual: sfit.residual, fcell: sfit.fcell, fcols: sfit.fcols, frows: sfit.frows,
+        },
       });
       const ok = doc.applyPixelsToLayer(paintSel.value, '面部底图', (data) => { data.set(buf.subarray(0, data.length)); });
       if (!ok) throw new Error('底图图层没有像素（新建空图层后先画一笔，或选择有像素的图层）');
@@ -156,7 +162,8 @@ export function openFacePaintPanel(doc: DocumentModel): void {
       if (!fit) throw new Error('先执行 ① 面部读取拟合');
       const engine = await warmV2();
       if (!engine) throw new Error('绘画引擎未加载（wasm 缺失）');
-      const strokes = planStrokesForFace(fit, Number(seed.value) || 20261117, {
+      const cw = doc.manifest?.canvas.width ?? fit.W, ch = doc.manifest?.canvas.height ?? fit.H;
+      const strokes = planStrokesForFace(scaleFit(fit, cw, ch), Number(seed.value) || 20261117, {
         hairStrands: Number(density.value) || 64, flyaways: 10,
       });
       const { buf, w, h } = pixelsOf(paintSel.value);

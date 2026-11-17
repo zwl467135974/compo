@@ -130,16 +130,18 @@ export class StrokePlanner {
     };
   }
 
-  /** a flow curve down the hair: starts near the parting, drifts outward */
+  /** a flow curve down the hair: starts near the parting, drifts outward.
+   *  All lengths are faceH fractions — the plan is resolution-free. */
   private hairPath(side: 1 | -1, yTop: number, yBot: number, spread: number, drift: number): Array<{ x: number; y: number }> {
     const pts: Array<{ x: number; y: number }> = [];
     const N = 14;
+    const F = this.region.faceH;
     const x0 = this.region.partX + side * spread;
     for (let i = 0; i <= N; i++) {
       const t = i / N;
       const y = yTop + t * (yBot - yTop);
       // drift: outward as it falls, with a gentle S (hair never falls straight)
-      const x = x0 + side * (drift * t * t + 2.2 * Math.sin(t * Math.PI + this.rnd() * 0.2));
+      const x = x0 + side * (drift * t * t + 0.018 * F * Math.sin(t * Math.PI + this.rnd() * 0.2));
       pts.push({ x, y });
     }
     return pts;
@@ -148,12 +150,13 @@ export class StrokePlanner {
   planHairMasses(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { fcx, yHairline, faceH, yChin, faceHalf, hairHalf } = this.region;
+    const F = faceH;
     for (let i = 0; i < count; i++) {
       const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const spread = 6 + this.rnd() * 10;
-      const yTop = yHairline - faceH * 0.18 + this.rnd() * faceH * 0.12;
-      const yBot = yHairline + faceH * (0.55 + this.rnd() * 0.4);
-      const path = this.hairPath(side, yTop, yBot, spread, (6 + this.rnd() * 14) * side);
+      const spread = F * (0.05 + this.rnd() * 0.08);
+      const yTop = yHairline - F * 0.18 + this.rnd() * F * 0.12;
+      const yBot = yHairline + F * (0.55 + this.rnd() * 0.4);
+      const path = this.hairPath(side, yTop, yBot, spread, F * (0.05 + this.rnd() * 0.11) * side);
       // colour: field sample at the path's middle, pulled toward a palette tone
       const mid = path[Math.floor(path.length / 2)];
       const { rgb, cov } = this.fieldAt(mid.x, mid.y);
@@ -162,8 +165,8 @@ export class StrokePlanner {
       const pickT = this.rnd() < 0.3 ? tone.lit : this.rnd() < 0.5 ? tone.dark : tone.base;
       const color = mix(rgb, pickT, 0.55);
       const pts = path.map((q) => ({ x: q.x, y: q.y, pressure: 0.5 + 0.4 * this.rnd() }));
-      out.push(this.stroke(pts, { size: 14 + this.rnd() * 12, hardness: 0.18, color, opacity: 0.22, flow: 0.6 }));
-      void fcx; void faceHalf; void hairHalf; void faceH;
+      out.push(this.stroke(pts, { size: F * (0.11 + this.rnd() * 0.10), hardness: 0.18, color, opacity: 0.22, flow: 0.6 }));
+      void fcx; void faceHalf; void hairHalf; void yChin;
     }
     return out;
   }
@@ -189,47 +192,54 @@ export class StrokePlanner {
 
   planHairStrands(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut } = this.region;
+    const F = faceH;
     for (let i = 0; i < count; i++) {
       // strands follow the FLOW FIELD: start at a seeded point in the hair,
       // walk step-by-step along the local flow angle, clamped to the hair
-      let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + faceH * 0.1, 1) * 0.9);
-      let y = yHairline - faceH * (0.1 + this.rnd() * 0.2);
+      let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + F * 0.1, 1) * 0.9);
+      let y = yHairline - F * (0.1 + this.rnd() * 0.2);
       const steps = 10 + Math.floor(this.rnd() * 8);
-      const stepLen = (faceH * 0.9) / steps;
+      const stepLen = (F * 0.9) / steps;
       const pts: Array<{ x: number; y: number; pressure: number }> = [];
       for (let t = 0; t <= steps; t++) {
-        const hwL = hairHalf(y, -1) - 1.2;
-        const hwR = hairHalf(y, 1) - 1.2;
-        const fhL = faceHalf(y, -1) + 0.8;
-        const fhR = faceHalf(y, 1) + 0.8;
+        const hwL = hairHalf(y, -1) - 0.010 * F;
+        const hwR = hairHalf(y, 1) - 0.010 * F;
+        // the strand floor sits clear of the face edge: ON it read as dark
+        // scratches over skin (the base curtain already paints the seam)
+        const fhL = faceHalf(y, -1) + 0.045 * F;
+        const fhR = faceHalf(y, 1) + 0.045 * F;
         // keep inside the hair, outside the face (below the hairline)
         if (x > fcx + hwR) x = fcx + hwR;
         if (x < fcx - hwL) x = fcx - hwL;
-        if (y > yHairline + 2) {
+        if (y > yHairline + 0.016 * F) {
           if (x >= fcx && x < fcx + fhR) x = fcx + fhR;
           if (x < fcx && x > fcx - fhL) x = fcx - fhL;
         }
-        // strands pass BEHIND the ears (outside earOut) in the ear window
-        if (this.region.earOut && y > (this.region.earTop ?? 0) && y < (this.region.earBot ?? 0)) {
-          const eo = this.region.earOut + 2;
-          if (x > fcx - eo && x < fcx + eo) x = fcx + Math.sign(x - fcx || 1) * eo;
-        }
+        // the EAR WINDOW: the hair there is tucked behind the ear — a strand
+        // that walks into it STOPS (clamping it to the window edge drew a
+        // straight pale run that cut the ear in two)
+        if (earOut && y > (earTop ?? 0) && y < (earBot ?? 0)
+          && Math.abs(x - fcx) < earOut + 0.016 * F) break;
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         const a = this.flowAt(x, y);
         x += Math.cos(a) * stepLen;
         y += Math.sin(a) * stepLen;
-        if (y > yChin - 2) break;
+        if (y > yChin - 0.016 * F) break;
       }
       if (pts.length < 8) continue;
-      const mid = pts[Math.floor(pts.length / 2)];
+      // colour sample OUTSIDE the ear window rows (the window holds the ear —
+      // sampling there gave strands a pale skin tone)
+      const inWin = (q: { x: number; y: number }): boolean =>
+        !!(earOut && q.y > (earTop ?? 0) && q.y < (earBot ?? 0) && Math.abs(q.x - fcx) < earOut + 0.016 * F);
+      const mid = [...pts].reverse().find((q) => !inWin(q)) ?? pts[Math.floor(pts.length / 2)];
       const { rgb, cov } = this.fieldAt(mid.x, mid.y);
       if (cov < 0.3) continue;
       const tone = this.palette.hair;
       const r = this.rnd();
       const pickT = r < 0.28 ? tone.lit : r < 0.62 ? tone.dark : tone.base;
       const color = mix(rgb, pickT, 0.6 + 0.3 * this.rnd());
-      out.push(this.stroke(pts, { size: 1.0 + this.rnd() * 1.3, hardness: 0.9, color, opacity: 0.30 + this.rnd() * 0.28, flow: 0.85 }));
+      out.push(this.stroke(pts, { size: F * (0.008 + this.rnd() * 0.0105), hardness: 0.9, color, opacity: 0.30 + this.rnd() * 0.28, flow: 0.85 }));
     }
     return out;
   }
@@ -237,18 +247,19 @@ export class StrokePlanner {
   planFlyaways(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { yHairline, faceH, hairHalf, fcx } = this.region;
+    const F = faceH;
     for (let i = 0; i < count; i++) {
       const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const y = yHairline + faceH * (0.15 + this.rnd() * 0.65);
+      const y = yHairline + F * (0.15 + this.rnd() * 0.65);
       const hw = hairHalf(y, side);
       // a short arc crossing the silhouette edge
       const pts: Array<{ x: number; y: number; pressure: number }> = [];
-      const len = 6 + this.rnd() * 10;
+      const len = F * (0.05 + this.rnd() * 0.08);
       for (let t = 0; t <= 5; t++) {
         const q = t / 5;
-        pts.push({ x: fcx + side * (hw - 2 + q * 5), y: y - len / 2 + q * len, pressure: 0.5 + 0.4 * Math.sin(q * Math.PI) });
+        pts.push({ x: fcx + side * (hw - 0.016 * F + q * 0.04 * F), y: y - len / 2 + q * len, pressure: 0.5 + 0.4 * Math.sin(q * Math.PI) });
       }
-      out.push(this.stroke(pts, { size: 1, hardness: 1, color: this.palette.hair.lit, opacity: 0.5 + this.rnd() * 0.3, flow: 0.9 }));
+      out.push(this.stroke(pts, { size: 0.008 * F, hardness: 1, color: this.palette.hair.lit, opacity: 0.5 + this.rnd() * 0.3, flow: 0.9 }));
     }
     return out;
   }
@@ -256,8 +267,7 @@ export class StrokePlanner {
   /** brows: strokes following the growth, inner→outer, slight upward fan */
   planBrows(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yBrow, faceH, eyeDX, fcx, mh } = { ...this.region, mh: this.region.faceH * 0.43 };
-    void fcx; void mh;
+    const F = this.region.faceH;
     for (const s of [-1, 1] as const) {
       const bx = this.region.fcx + s * this.region.eyeDX;
       const N = 11;
@@ -266,38 +276,40 @@ export class StrokePlanner {
         const cx0 = bx + s * u * this.region.eyeHW * 1.6;
         // growth direction: inner hairs up-outward, outer hairs down-outward
         const dir = s * (u < 0 ? -0.25 : 0.1 + u * 0.2);
-        const len = (2.2 + this.rnd() * 1.8) * (1 - Math.abs(u) * 0.25);
+        const len = F * (0.018 + this.rnd() * 0.015) * (1 - Math.abs(u) * 0.25);
         const pts: Array<{ x: number; y: number; pressure: number }> = [];
         for (let t = 0; t <= 3; t++) {
           const q = t / 3;
-          pts.push({ x: cx0 + s * q * len * 0.6, y: yBrow - 0.018 * faceH + dir * q * len - (u < 0 ? q * 0.6 : -q * 0.3), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
+          pts.push({ x: cx0 + s * q * len * 0.6, y: this.region.yBrow - 0.018 * F + dir * q * len - (u < 0 ? q * 0.005 * F : -q * 0.0024 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
         }
-        out.push(this.stroke(pts, { size: 0.9 + this.rnd() * 0.7, hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.4 + this.rnd() * 0.25, flow: 0.9 }));
+        out.push(this.stroke(pts, { size: F * (0.0073 + this.rnd() * 0.0057), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.4 + this.rnd() * 0.25, flow: 0.9 }));
       }
     }
     return out;
   }
 
   /** lash clusters: 4 clusters per eye on the outer half, 3 converging
-   *  strokes each (Domestika: sets of 3-4 that fan outwards) */
+   *  strokes each (Domestika: sets of 3-4 that fan outwards) — attached to
+   *  the lash line, lengths varied per hair so they don't read as combs */
   planLashClusters(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { eyeDX, eyeHW, EH, eyeYL, eyeYR } = this.region;
+    const { eyeDX, eyeHW, EH, eyeYL, eyeYR, faceH } = this.region;
     for (const s of [-1, 1] as const) {
       const ecx = this.region.fcx + s * eyeDX;
       const eyeY = s < 0 ? eyeYL : eyeYR;
       for (let c = 0; c < 4; c++) {
-        const u = s * (0.3 + 0.62 * (c / 3));
+        const u = s * (0.3 + 0.62 * (c / 3)) + (this.rnd() - 0.5) * 0.10;
         const cx0 = ecx + u * eyeHW;
         for (let k = 0; k < 3; k++) {
           const pts: Array<{ x: number; y: number; pressure: number }> = [];
-          const len = EH * (0.30 + 0.22 * ((c + k) / 6));
-          const fan = s * (0.35 + k * 0.22);
+          const len = EH * (0.30 + 0.22 * ((c + k) / 6)) * (0.8 + this.rnd() * 0.5);
+          const fan = s * (0.35 + k * 0.22) + (this.rnd() - 0.5) * 0.15;
           for (let t = 0; t <= 3; t++) {
             const q = t / 3;
-            pts.push({ x: cx0 + fan * q * len * 0.5, y: eyeY - EH * 0.85 - q * len, pressure: 1 - q * 0.55 });
+            // rise from the lash line itself, not from above it
+            pts.push({ x: cx0 + fan * q * len * 0.5, y: eyeY - EH * 0.55 - q * len, pressure: (1 - q * 0.55) * 0.85 });
           }
-          out.push(this.stroke(pts, { size: 1, hardness: 1, color: [24, 18, 16], opacity: 0.9, flow: 1 }));
+          out.push(this.stroke(pts, { size: 0.005 * faceH, hardness: 1, color: [24, 18, 16], opacity: 0.72, flow: 1 }));
         }
       }
     }
@@ -307,18 +319,19 @@ export class StrokePlanner {
   /** iris strokes: short radial darks around the pupil + 2 light streaks */
   planIrisStrokes(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { eyeDX, eyeHW, EH, eyeYL, eyeYR } = this.region;
+    const { eyeDX, eyeHW, EH, eyeYL, eyeYR, faceH } = this.region;
+    void eyeHW;
     const rI = EH;
     for (const s of [-1, 1] as const) {
       const ecx = this.region.fcx + s * eyeDX;
       const eyeY = s < 0 ? eyeYL : eyeYR;
       for (let i = 0; i < 7; i++) {
         const a = (i / 7) * Math.PI * 2 + s + this.rnd() * 0.3;
-        const r0 = rI * 0.4, r1 = rI * 0.92;
+        const r0 = rI * 0.35, r1 = rI * 0.75; // stay inside the lid line
         const pts = [r0, (r0 + r1) / 2, r1].map((r) => ({
           x: ecx + Math.cos(a) * r, y: eyeY + Math.sin(a) * r, pressure: 0.6,
         }));
-        out.push(this.stroke(pts, { size: 0.9, hardness: 1, color: [36, 24, 20], opacity: 0.5, flow: 1 }));
+        out.push(this.stroke(pts, { size: 0.0073 * faceH, hardness: 1, color: [36, 24, 20], opacity: 0.5, flow: 1 }));
       }
       // 2 light streaks
       for (const off of [-0.5, 0.4]) {
@@ -326,7 +339,7 @@ export class StrokePlanner {
         const pts = [0.35, 0.6, 0.85].map((q) => ({
           x: ecx + Math.cos(a) * rI * q, y: eyeY + Math.sin(a) * rI * q, pressure: 0.35,
         }));
-        out.push(this.stroke(pts, { size: 0.8, hardness: 1, color: [150, 110, 80], opacity: 0.5, flow: 1 }));
+        out.push(this.stroke(pts, { size: 0.0065 * faceH, hardness: 1, color: [150, 110, 80], opacity: 0.5, flow: 1 }));
       }
     }
     return out;
@@ -336,15 +349,17 @@ export class StrokePlanner {
   planLipsDetail(): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { yMouth, mouthHW, faceH, fcx } = this.region;
+    const F = faceH;
     // seam — slightly curved, dips at the centre
     out.push(this.stroke(
       [fcx - mouthHW * 0.92, fcx - mouthHW * 0.35, fcx, fcx + mouthHW * 0.35, fcx + mouthHW * 0.92]
-        .map((x, i, a) => ({ x, y: yMouth + 0.6 + (i === 2 ? 0.5 : 0) - (i === 0 || i === 4 ? 0.5 : 0), pressure: 0.75 })),
-      { size: 1.1, hardness: 1, color: [124, 60, 64], opacity: 0.45, flow: 1 }));
-    // lower-lip highlight
+        .map((x, i) => ({ x, y: yMouth + 0.005 * F + (i === 2 ? 0.004 * F : 0) - (i === 0 || i === 4 ? 0.004 * F : 0), pressure: 0.75 })),
+      { size: 0.009 * F, hardness: 1, color: [124, 60, 64], opacity: 0.45, flow: 1 }));
+    // lower-lip highlight — a WHISPER of gloss (a wide opaque stroke reads
+    // as a smeared blob over the painted lip masses)
     out.push(this.stroke(
-      [fcx - mouthHW * 0.4, fcx, fcx + mouthHW * 0.4].map((x) => ({ x, y: yMouth + 0.034 * faceH, pressure: 0.3 })),
-      { size: 0.026 * faceH, hardness: 0.3, color: [228, 160, 150], opacity: 0.30, flow: 0.7 }));
+      [fcx - mouthHW * 0.4, fcx, fcx + mouthHW * 0.4].map((x) => ({ x, y: yMouth + 0.034 * F, pressure: 0.3 })),
+      { size: 0.018 * F, hardness: 0.3, color: [228, 160, 150], opacity: 0.18, flow: 0.7 }));
     return out;
   }
 
@@ -353,19 +368,20 @@ export class StrokePlanner {
   planShadingAccents(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
     const { yHairline, faceH, fcx, faceHalf, yChin } = this.region;
+    const F = faceH;
     for (let i = 0; i < count; i++) {
       const side: 1 | -1 = (i % 2 === 0 ? 1 : -1);
-      const y = yHairline + faceH * (0.30 + this.rnd() * 0.45);
+      const y = yHairline + F * (0.30 + this.rnd() * 0.45);
       const fh = faceHalf(y, side);
       // the terminator lives near the silhouette; sweep along it
-      const y2 = y + faceH * (0.06 + this.rnd() * 0.08);
-      const fh2 = faceHalf(Math.min(y2, yChin - 2), side);
+      const y2 = y + F * (0.06 + this.rnd() * 0.08);
+      const fh2 = faceHalf(Math.min(y2, yChin - 0.016 * F), side);
       const pts = [0, 0.5, 1].map((q) => ({
         x: fcx + side * (fh * (1 - q) + fh2 * q) * (0.88 + 0.06 * q),
         y: y * (1 - q) + y2 * q,
         pressure: 0.5,
       }));
-      out.push(this.stroke(pts, { size: 16 + this.rnd() * 12, hardness: 0.15, color: mix(this.palette.skin.shadow, [120, 70, 55], 0.3), opacity: 0.10 + this.rnd() * 0.06, flow: 0.5 }));
+      out.push(this.stroke(pts, { size: F * (0.13 + this.rnd() * 0.10), hardness: 0.15, color: mix(this.palette.skin.shadow, [120, 70, 55], 0.3), opacity: 0.10 + this.rnd() * 0.06, flow: 0.5 }));
     }
     return out;
   }

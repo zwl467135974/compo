@@ -12,7 +12,7 @@
  * pure-TS skin-run + dark-band fallback otherwise (the calibrated
  * classifier from scripts/genesis-faceread).
  */
-import { renderHead as renderHeadRef } from './facetemplate.js';
+import { renderHead as renderHeadRef, outlineHalf, hairHalfAt } from './facetemplate.js';
 
 export interface FaceFitData {
   /** fitted geometry, head-box px + ratios */
@@ -57,8 +57,11 @@ export interface FaceFitOptions {
   matteBytes?: Uint8Array; // a pre-computed matte PNG (white = subject)
   /** landmarks [x,y] photo coords: rightEye, leftEye, nose, mouthRight, mouthLeft */
   landmarks?: Array<[number, number]>;
-  faceH?: number; // the head-box ratio (default measured/canon 0.761)
+  /** pin the feature rows (head-box ratios) — skips the landmark override */
   rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
+  /** pin the per-eye vertical asymmetry (head-box ratio) */
+  eyeOffset?: { left: number; right: number };
+  faceH?: number; // the head-box ratio (default measured/canon 0.761)
 }
 
 export interface FacePixels {
@@ -162,14 +165,20 @@ export function fitFace(
   // geometry
   const measured = measureFace(pix);
   const yHairline = measured.yHairline;
-  const faceHpx = opts.faceH ? Math.round((H - yHairline) / (1 / opts.faceH)) || measured.faceHpx : measured.faceHpx;
+  // opts.faceH pins the head-box ratio (faceH = faceHpx / H) — the measured
+  // hairline serves without it
+  const faceHpx = opts.faceH ? Math.round(H * opts.faceH) : measured.faceHpx;
   const faceH = +(faceHpx / H).toFixed(4);
   const centerX = measured.centerX;
-  // landmark rows when provided (YuNet), else the measured/canon rows
+  // landmark rows when provided (YuNet), else the caller's rows, else the
+  // measured/canon rows
   let rows: { brow: number; eyes: number; noseBase: number; mouth: number } = {
-    brow: measured.rows.brow, eyes: measured.rows.eyes, noseBase: measured.rows.noseBase, mouth: measured.rows.mouth,
+    brow: opts.rows?.brow ?? measured.rows.brow,
+    eyes: opts.rows?.eyes ?? measured.rows.eyes,
+    noseBase: opts.rows?.noseBase ?? measured.rows.noseBase,
+    mouth: opts.rows?.mouth ?? measured.rows.mouth,
   };
-  let eyeOffset = { left: 0, right: 0 };
+  let eyeOffset = opts.eyeOffset ? { ...opts.eyeOffset } : { left: 0, right: 0 };
   if (opts.landmarks && opts.landmarks.length >= 5) {
     const [re, le] = opts.landmarks;
     const eyeMid = (le[1] + re[1]) / 2;
@@ -233,6 +242,9 @@ export function fitFace(
     const t = (y - yHairline) / faceHpx;
     const isFace = t > 0.03 && t < 0.97 && Math.abs(x - centerX) < 0.42 * faceHpx * 0.93;
     if (isFace && lum(c) < 110) continue;
+    // outside the face: bright cells are leaked skin (neck/ear), not hair —
+    // letting them in pushed the hair palette's lit stop to skin tone
+    if (!isFace && lum(c) > 140) continue;
     (isFace ? faceCells : hairCells).push({ l: lum(c), c });
   }
   faceCells.sort((a, b) => a.l - b.l);
@@ -287,10 +299,38 @@ export function fitFace(
     return [R[i], G[i], B[i], C[i]];
   };
   const clamp = (v: number): number => Math.max(0.60, Math.min(1.55, v));
+  // the hairline arch t for a column: the outline t whose half-width equals
+  // |x−fcx|/maxHalf (the outline curve inverted — hairlineYAt's inverse)
+  const archT = (dx: number): number => {
+    if (dx <= 0.35) return 0;
+    const table: Array<[number, number]> = [[0, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00]];
+    for (let i = 0; i < table.length - 1; i++) {
+      const [t1, v1] = table[i], [t2, v2] = table[i + 1];
+      if (dx <= v2) return t1 + ((dx - v1) / (v2 - v1)) * (t2 - t1);
+    }
+    return 0.48;
+  };
   for (let iter = 0; iter < 3; iter++) {
     const stage = renderFit(mult);
     for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
+      // the EAR WINDOWS are feature zones (like lips/eyes): the photo's lit
+      // ear drove the grid to a saturated pale wedge — the analytic ear
+      // shading owns these cells, the grid stays neutral
+      const ccx = gx * GCELL + GCELL / 2, ccy = gy * GCELL + GCELL / 2;
+      const tC = (ccy - yHairline) / faceHpx;
+      const fhC = outlineHalf(tC) * 0.464 * faceHpx;
+      const dC = Math.abs(ccx - centerX);
+      if (ccy > yHairline + 0.40 * faceHpx && ccy < yHairline + 0.70 * faceHpx
+        && dC > fhC + 0.008 * faceHpx && dC < fhC + 0.115 * faceHpx) continue;
       let tr = 0, tg = 0, tb = 0, or_ = 0, og = 0, ob = 0, n = 0;
+      // the boundary ring: cells straddling our face outline (sides) or its
+      // arch (the hairline sweep). The low-pass field smears the photo's
+      // bright skin INTO them, so fitting them brightened the hair into a
+      // pale ring around the face — skip the bright ones (dark targets
+      // there are real shadowed hair, keep those)
+      const cyMid = gy * GCELL + GCELL / 2;
+      const tMid = (cyMid - yHairline) / faceHpx;
+      const ringFaceHalf = outlineHalf(tMid) * 0.464 * faceHpx;
       for (let dy = 0; dy < GCELL; dy++) { const y = gy * GCELL + dy; if (y >= H) break;
         for (let dx = 0; dx < GCELL; dx++) { const x = gx * GCELL + dx; if (x >= W) break;
           const f = fieldAt(x, y);
@@ -299,6 +339,11 @@ export function fitFace(
           const sl = 0.3 * stage[p2] + 0.59 * stage[p2 + 1] + 0.11 * stage[p2 + 2];
           const fl = 0.3 * f[0] + 0.59 * f[1] + 0.11 * f[2];
           if (Math.abs(sl - fl) > 55) continue; // face|hair straddler guard
+          // side boundary: |x−fcx| ≈ the outline half at this row
+          const inRing = Math.abs(Math.abs(x - centerX) - ringFaceHalf) < 0.06 * faceHpx
+            // arch boundary: y ≈ the hairline sweep at this column
+            || (y < yHairline + 0.30 * faceHpx && Math.abs((y - yHairline) / faceHpx - archT(Math.abs(x - centerX) / (0.464 * faceHpx))) < 0.06);
+          if (inRing && fl > 100) continue;
           tr += f[0]; tg += f[1]; tb += f[2];
           or_ += stage[p2]; og += stage[p2 + 1]; ob += stage[p2 + 2]; n++;
         } }
@@ -337,12 +382,21 @@ export function fitFace(
         acc += Math.abs(l0 - l1); n++;
       } }
     residual.push(Math.round(Math.min(1, (acc / Math.max(1, n)) / 14) * 100) / 100);
-    // hair flow: away from the parting, bending toward straight-down
+    // hair flow: ABOVE the hairline the dome sweeps down-and-outward (a
+    // radial-from-parting angle there points up/sideways — strands climbed
+    // out of the head); below it, away from the parting, bending down
     const x = cx * fcell + fcell / 2, y = cy * fcell + fcell / 2;
-    const fromPart = Math.atan2(y - partY, (x - partX) * 1.6);
-    const down = Math.PI / 2;
-    const t = Math.min(1, Math.max(0, (y - yHairline) / faceHpx + 0.2));
-    flow.push(+(fromPart * (1 - t * 0.65) + down * t * 0.65).toFixed(3));
+    let a: number;
+    if (y < yHairline) {
+      const splay = Math.max(-1, Math.min(1, (x - partX) / (0.55 * faceHpx)));
+      a = Math.PI / 2 - splay * 0.55;
+    } else {
+      const fromPart = Math.atan2(y - partY, (x - partX) * 1.6);
+      const t = Math.min(1, Math.max(0, (y - yHairline) / faceHpx));
+      const w = Math.min(0.8, 0.35 + 0.45 * t);
+      a = fromPart * (1 - w) + (Math.PI / 2) * w;
+    }
+    flow.push(+a.toFixed(3));
   }
 
   return {
@@ -390,37 +444,29 @@ export function sampleFitColor(fit: FaceFitData, x: number, y: number): [number,
   ];
 }
 
-/** the head-box planner geometry from the fit */
+/** the head-box planner geometry from the fit — the SAME constants as
+ *  buildGeom (the measured outline, maxHalf 0.464, the ear window) so the
+ *  planner's strands hug exactly the silhouette the renderer drew */
 export function fitRegion(fit: FaceFitData): {
   W: number; H: number; fcx: number; yHairline: number; faceH: number; yChin: number;
+  earTop: number; earBot: number; earOut: number;
   faceHalf: (y: number, side: 1 | -1) => number;
   hairHalf: (y: number, side: 1 | -1) => number;
   partX: number; eyeDX: number; eyeYL: number; eyeYR: number; eyeHW: number; EH: number;
   yBrow: number; yMouth: number; mouthHW: number; yNose: number; noseHW: number; yEyes: number;
 } {
-  const mh = 0.43 * fit.faceHpx;
-  const spline = (t: number): number => {
-    // the canon outline half-width profile (facets omitted — planning only)
-    const A: Array<[number, number]> = [[0, 0.40], [0.10, 0.58], [0.18, 0.73], [0.28, 0.89], [0.37, 1.00], [0.46, 0.97], [0.57, 0.94], [0.66, 0.80], [0.78, 0.60], [0.90, 0.32], [1.00, 0.05]];
-    const u = Math.min(1, Math.max(0, t));
-    let i = 0;
-    while (i < A.length - 2 && A[i + 1][0] < u) i++;
-    const [x1, v1] = A[i];
-    const [x2, v2] = A[i + 1];
-    const k = (u - x1) / (x2 - x1 || 1e-6);
-    return v1 + (v2 - v1) * k;
-  };
+  const maxHalf = 0.464 * fit.faceHpx;
   return {
     W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
-    faceHalf: (y, side) => spline((y - fit.yHairline) / fit.faceHpx) * mh * (side === -1 ? 1 : 1),
-    hairHalf: (y, side) => {
-      const t = (y - fit.yHairline) / fit.faceHpx;
-      if (t < 0) {
-        const u = Math.min(1, -t / 0.30);
-        return fit.faceHpx * 0.58 * Math.sqrt(Math.max(0, 1 - u * u * 0.72));
-      }
-      return fit.faceHpx * (0.45 + 0.14 * Math.min(1, Math.max(0, (t - 0) / 0.4)));
-    },
+    // the ear window (buildGeom's constants): ears show between the eye and
+    // mouth base rows, just outside the face outline
+    earTop: fit.yHairline + 0.40 * fit.faceHpx,
+    earBot: fit.yHairline + 0.70 * fit.faceHpx,
+    earOut: maxHalf + 0.085 * fit.faceHpx,
+    faceHalf: (y) => outlineHalf((y - fit.yHairline) / fit.faceHpx) * maxHalf,
+    // the RENDERER's hair silhouette (the measured HAIRW table) — the
+    // strands must clamp to what the base actually draws
+    hairHalf: (y) => hairHalfAt((y - fit.yHairline) / fit.faceHpx) * fit.faceHpx,
     partX: fit.centerX,
     eyeDX: 0.163 * fit.faceHpx,
     eyeYL: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.left) * fit.faceHpx,
@@ -438,6 +484,21 @@ export function fitRegion(fit: FaceFitData): {
 
 // ---- the planner bridge ----
 import { StrokePlanner, type PlannerStroke } from './stroke-planner.js';
+
+/** scale a fit to a target raster: the geometry and the two grid cells
+ *  follow the size (ratios, palette, grid COUNTS are size-free), so the
+ *  same fitted parameters render and plan identically at any resolution */
+export function scaleFit(fit: FaceFitData, w: number, h: number): FaceFitData {
+  const s = w / fit.W;
+  if (Math.abs(s - 1) < 1e-9 && Math.abs(h / fit.H - 1) < 1e-9) return fit;
+  const r = (v: number): number => Math.round(v * 1000) / 1000;
+  return {
+    ...fit,
+    W: Math.round(fit.W * s), H: Math.round(fit.H * s),
+    faceHpx: r(fit.faceHpx * s), yHairline: r(fit.yHairline * s), centerX: r(fit.centerX * s),
+    gcell: r(fit.gcell * s), fcell: r(fit.fcell * s),
+  };
+}
 
 /** plans the face-detail strokes from the fitted parameters: the planner's
  *  colours sample the persisted fit field (hers, low-pass) — the strokes

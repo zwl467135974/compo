@@ -78,7 +78,7 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // 56..101 — the arch top IS narrow: half ≈ 0.22·maxHalf at the hairline
 // opening, widening 0.58 by t=0.09, 0.73 by t=0.18, ~0.89 at the brow,
 // 0.98 at the eye row); lower anchors: the owner's red-line jaw
-const OUTLINE: [number, number][] = [
+export const OUTLINE: [number, number][] = [
   // photo-measured (real-id, per-row skin runs): the cheekbones peak at
   // t=0.48 and the chin is ROUND — full to t=0.96 before the tip
   [0.00, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00],
@@ -129,6 +129,23 @@ export function bezEval(segs: Array<[Pt, Pt, Pt, Pt]>, steps = 20): Pt[] {
 /** Catmull-Rom (finite-difference Hermite) through the measured anchors. */
 export function outlineHalf(t: number): number {
   return splineHalf(t, OUTLINE);
+}
+// the hair silhouette: MEASURED per-row extents (dark-pixel scan of the
+// photo; t in faceH units, half-width in faceH units — crown top 0.28·faceH
+// above the hairline, curtains plateau at 0.58 through the cheeks, 0.59 at
+// the chin). The old dome+curtain formula capped the crest at 0.47·faceH,
+// half the photo's hair mass — the helmet-head bug.
+const HAIRW: [number, number][] = [
+  [-0.30, 0.00], [-0.294, 0.02], [-0.285, 0.05], [-0.27, 0.10], [-0.23, 0.26], [-0.15, 0.34], [-0.07, 0.40],
+  [0.00, 0.45], [0.09, 0.49], [0.25, 0.55], [0.40, 0.58], [0.88, 0.58],
+  [1.00, 0.59],
+];
+/** the HAIR silhouette (the HAIRW table) — shared with the stroke
+ *  planner so planned strands clamp to the hair the renderer actually
+ *  draws (a private dome formula clamped them far outside it: sketch
+ *  marks floating in the background) */
+export function hairHalfAt(t: number): number {
+  return splineHalf(t, HAIRW);
 }
 function splineHalf(t: number, anchors: Array<[number, number]>): number {
   const n = anchors.length;
@@ -233,16 +250,6 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // the hairline arch, a thin rim beyond the face edge, and waves widening
   // beside the jaw below the ears; the ears themselves poke out (skin)
   const outlineA = measure.outline ?? OUTLINE; // the reading's outline when present
-  // the hair silhouette: MEASURED per-row extents (dark-pixel scan of the
-  // photo; t in faceH units, half-width in faceH units — crown top 0.28·faceH
-  // above the hairline, curtains plateau at 0.58 through the cheeks, 0.59 at
-  // the chin). The old dome+curtain formula capped the crest at 0.47·faceH,
-  // half the photo's hair mass — the helmet-head bug.
-  const HAIRW: [number, number][] = [
-    [-0.30, 0.00], [-0.294, 0.02], [-0.285, 0.05], [-0.27, 0.10], [-0.23, 0.26], [-0.15, 0.34], [-0.07, 0.40],
-    [0.00, 0.45], [0.09, 0.49], [0.25, 0.55], [0.40, 0.58], [0.88, 0.58],
-    [1.00, 0.59],
-  ];
   const halfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin) return 0;
     return splineHalf((y - yHairline) / faceH, HAIRW) * faceH * scaleFor(s);
@@ -594,7 +601,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const HAIR_DK: [number, number, number] = spec.fit?.hair.dark ?? [30, 22, 20];
   const HAIR_SHEEN: [number, number, number] = [118, 94, 76];
   const BROW: [number, number, number] = [116, 92, 78];   // probed (146,121,108), a step deeper for read
-  const LIP_UP: [number, number, number] = spec.reference?.anchors?.lipUp ?? [224, 158, 148];
+  const LIP_UP: [number, number, number] = spec.reference?.anchors?.lipUp ?? [208, 148, 143];
   const LIP_LO: [number, number, number] = spec.reference?.anchors?.lipLo ?? [219, 106, 112];
   const LIP_SEAM: [number, number, number] = [122, 60, 64];
   const SCLERA: [number, number, number] = [243, 240, 236];
@@ -816,9 +823,13 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             hc = mix(hc, HAIR_SHEEN, 0.75);
           }
         }
-        data[p] = Math.round(PAPER[0] * (1 - hairA) + hc[0] * hairA);
-        data[p + 1] = Math.round(PAPER[1] * (1 - hairA) + hc[1] * hairA);
-        data[p + 2] = Math.round(PAPER[2] * (1 - hairA) + hc[2] * hairA);
+        // partial hair composites over what the hair hangs over: skin beside
+        // the face (jaw feather, ear window) — over PAPER it drew a white
+        // rim along the whole boundary
+        const under = tFace < 0 ? PAPER : SKIN;
+        data[p] = Math.round(under[0] * (1 - hairA) + hc[0] * hairA);
+        data[p + 1] = Math.round(under[1] * (1 - hairA) + hc[1] * hairA);
+        data[p + 2] = Math.round(under[2] * (1 - hairA) + hc[2] * hairA);
         continue;
       }
 
