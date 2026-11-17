@@ -718,8 +718,55 @@ export function fitRegion(fit: FaceFitData): {
   };
 }
 
-// ---- the planner bridge ----
+/** the planner bridge ---- */
 import { StrokePlanner, type PlannerStroke } from './stroke-planner.js';
+
+/** a convolution record as the ops layer accepts it (the op stamps
+ *  `kind: 'conv'` on top when persisting) */
+export interface ConvRecord {
+  tool: 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge';
+  points: Array<{ x: number; y: number; pressure?: number }>;
+  size: number;
+  strength: number;
+  seed?: number;
+}
+
+/** BOUNDARY SOFTEN (the wall-1 capability on the face line): small blur
+ *  records walking the MEASURED silhouette edges — the face outline and
+ *  the hair curtains — so the crisp paint edge gains the reference's
+ *  soft-focus read. The same tables the renderer consumed (v15) now drive
+ *  the finishing pass; points land exactly on the drawn boundary. Pure
+ *  function of the fit (deterministic). */
+export function planBoundarySoften(
+  fit: FaceFitData,
+  opts?: { size?: number; strength?: number },
+): ConvRecord[] {
+  const g = fitRegion(fit);
+  const F = fit.faceHpx;
+  // the reference's silhouette gradient is ~8px wide (lens soft-focus);
+  // a strip narrower than that leaves the boundary cells' ΔE untouched
+  const size = +(opts?.size ?? Math.max(5, 0.045 * F)).toFixed(2);
+  const strength = opts?.strength ?? 0.65;
+  const step = Math.max(2, 0.016 * F);
+  const yTop = fit.yHairline + 0.06 * F;
+  const yBot = Math.min(fit.H - 1, fit.yHairline + 0.96 * F);
+  const edge = (half: (y: number, s: 1 | -1) => number, s: 1 | -1, yFrom: number, yTo: number): ConvRecord => {
+    const points: Array<{ x: number; y: number; pressure?: number }> = [];
+    for (let y = yFrom; y <= yTo; y += step) {
+      const h = half(y, s);
+      if (h <= 1) continue;
+      points.push({ x: +(g.fcx + s * h).toFixed(2), y: +y.toFixed(2), pressure: 1 });
+    }
+    return { tool: 'blur', points, size, strength };
+  };
+  return [
+    edge(g.faceHalf, -1, yTop, yBot),
+    edge(g.faceHalf, 1, yTop, yBot),
+    // the curtains run past the chin to the box bottom
+    edge(g.hairHalf, -1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
+    edge(g.hairHalf, 1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
+  ].filter((r) => r.points.length >= 2);
+}
 
 /** scale a fit to a target raster: the geometry and the two grid cells
  *  follow the size (ratios, palette, grid COUNTS are size-free), so the

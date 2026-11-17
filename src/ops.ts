@@ -441,6 +441,23 @@ export type Op =
        *  raster — sub-pixel-smooth ears/eyes/mouth, the rest untouched.
        *  Regions: eyeL eyeR earL earR mouth nose (default: all six). */
       regions?: string[]; scale?: number }
+  | { op: 'convStrokes'; id: string;
+      /** v16 convolution-as-data: append the records to the layer's `conv`
+       *  AND materialize them immediately through the shared TS kernels
+       *  (src/paint/conv.ts — the same math the editor's tools run). The
+       *  pixels are the rasterization of the list; smudge carries its
+       *  colour buffer dab-to-dab, so the records replay in list order. */
+      strokes: Array<{ tool: 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge';
+        points: Array<{ x: number; y: number; pressure?: number }>;
+        size: number; strength: number; seed?: number }> }
+  | { op: 'softenBoundary'; id: string;
+      /** BOUNDARY SOFTEN (the face line's wall-1 pass): plan small blur
+       *  records walking the fit's MEASURED silhouette edges (the v15
+       *  tables — face outline + hair curtains) and apply them through
+       *  convStrokes semantics. `from` names the layer whose faceFit
+       *  serves (default: `id` itself). The records persist on `id`'s
+       *  `conv` — replayable like paint strokes. */
+      from?: string; size?: number; strength?: number }
   | { op: 'paintProcedural'; id: string;
       /** procedural asset paint headless (Genesis track, docs/genesis):
        *  grain / clouds / checker / stripes / dots / glow over the layer
@@ -518,6 +535,46 @@ function writeBlankPng(abs: string, w: number, h: number): void {
   const cv = createCanvas(w, h);
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, cv.toBuffer('image/png'));
+}
+
+/** v16 convolution-as-data: materialize conv records onto a layer's raster
+ *  through the shared TS kernels — the SAME stamp walk the strokePath
+ *  conv tools and the editor run. Writes the layer PNG back. */
+async function convMaterialize(root: string, layer: Layer, records: Array<{ tool: 'blur' | 'smudge' | 'warp' | 'dodge' | 'burn' | 'sponge'; points: Array<{ x: number; y: number }>; size: number; strength: number }>): Promise<void> {
+  if (!layer.imageFile) throw new Error('convMaterialize: needs an image layer with pixels');
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(resolve(root, layer.imageFile));
+  const cv = createCanvas(img.width, img.height);
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const id = ctx.getImageData(0, 0, img.width, img.height);
+  const { RasterStore } = await import('./paint/tiles.js');
+  const { convStamp } = await import('./paint/conv.js');
+  const store = new RasterStore(img.width, img.height);
+  store.loadFrom(id.data, img.width);
+  for (const cr of records) {
+    const st: import('./paint/conv.js').ConvStroke = {
+      kind: cr.tool,
+      radius: Math.max(1, cr.size / 2),
+      strength: cr.strength,
+      spacing: Math.max(2, cr.size * 0.15),
+      last: null, selLocal: null,
+      before: new Map(), touched: new Set(),
+      tip: null, tipW: 0, tipH: 0,
+    };
+    const pts = cr.points;
+    convStamp(store, st, pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / st.spacing));
+      for (let k = 1; k <= steps; k++) {
+        convStamp(store, st, a.x + ((b.x - a.x) * k) / steps, a.y + ((b.y - a.y) * k) / steps);
+      }
+    }
+  }
+  store.exportTo(id.data, img.width);
+  ctx.putImageData(id, 0, 0);
+  writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
 }
 
 /** P1.4 (strokes-as-data): re-materializes a paint layer's PNG from its
@@ -2905,6 +2962,58 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
       console.log(`faceDetail ${op.into}: ${regions.join(',')} re-rendered at ${op.scale ?? 3}×`);
+      break;
+    }
+    case 'convStrokes': {
+      // v16 convolution-as-data: append the records to the layer's `conv`
+      // AND materialize them in list order through the shared TS kernels —
+      // the layer PNG is the rasterization of the list, the same contract
+      // as layer.strokes (paint engine v2). smudge carries its colour
+      // buffer dab-to-dab, so order IS the semantics.
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('convStrokes: needs an image layer with pixels');
+      if (layer.locked) throw new Error('convStrokes: layer is locked (advisory — clear it first if the edit is deliberate)');
+      if (layer.transform?.rotation) throw new Error('convStrokes: rotated layers are not paint-targetable');
+      if (!Array.isArray(op.strokes) || op.strokes.length === 0) throw new Error('convStrokes: strokes must be a non-empty array');
+      const TOOLS = ['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge'];
+      for (const cr of op.strokes) {
+        if (!TOOLS.includes(cr.tool)) throw new Error(`convStrokes: tool must be one of ${TOOLS.join('|')}`);
+        if (!Array.isArray(cr.points) || cr.points.length === 0 || cr.points.length > LIMITS.maxConvPoints) {
+          throw new Error(`convStrokes: points must be 1..${LIMITS.maxConvPoints}`);
+        }
+        if (typeof cr.size !== 'number' || !isFinite(cr.size) || cr.size < 1 || cr.size > 1000) throw new Error('convStrokes: size must be 1..1000 px');
+        if (typeof cr.strength !== 'number' || !isFinite(cr.strength) || cr.strength < 0 || cr.strength > 1) throw new Error('convStrokes: strength must be 0..1');
+      }
+      if ((layer.conv?.length ?? 0) + op.strokes.length > LIMITS.maxConvRecords) {
+        throw new Error(`convStrokes: the combined conv records exceed ${LIMITS.maxConvRecords}`);
+      }
+      await convMaterialize(root, layer, op.strokes);
+      layer.conv = [...(layer.conv ?? []), ...op.strokes.map((cr) => ({ kind: 'conv' as const, ...cr })) as unknown as Array<Record<string, unknown>>];
+      if (m.version < 16) m.version = 16;
+      console.log(`convStrokes ${op.id}: +${op.strokes.length} conv records (${op.strokes.map((cr) => cr.tool).join(',')}) materialized`);
+      break;
+    }
+    case 'softenBoundary': {
+      // the face line's wall-1 pass: blur records walking the fit's
+      // MEASURED silhouette edges — the crisp paint edge gains the
+      // reference's soft-focus read, and the records persist like strokes
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('softenBoundary: needs an image layer with pixels');
+      if (layer.locked) throw new Error('softenBoundary: layer is locked (advisory — clear it first if the edit is deliberate)');
+      const fitLayer = op.from ? m.layers[findIndex(m, op.from)] : layer;
+      const fit = (fitLayer.faceFit ?? (op.from ? undefined : layer.faceFit)) as unknown as import('./paint/face-fit.js').FaceFitData | undefined;
+      if (!fit) throw new Error('softenBoundary: no faceFit found (faceFit first, or name the fit layer with `from`)');
+      const { planBoundarySoften } = await import('./paint/face-fit.js');
+      const records = planBoundarySoften(fit, { size: op.size, strength: op.strength });
+      if (!records.length) throw new Error('softenBoundary: the fit yielded no boundary walk (degenerate silhouette)');
+      if ((layer.conv?.length ?? 0) + records.length > LIMITS.maxConvRecords) {
+        throw new Error(`softenBoundary: the combined conv records exceed ${LIMITS.maxConvRecords}`);
+      }
+      await convMaterialize(root, layer, records);
+      layer.conv = [...(layer.conv ?? []), ...records.map((cr) => ({ kind: 'conv' as const, ...cr })) as unknown as Array<Record<string, unknown>>];
+      if (m.version < 16) m.version = 16;
+      const pts = records.reduce((s, r) => s + r.points.length, 0);
+      console.log(`softenBoundary ${op.id}: ${records.length} records / ${pts} boundary points materialized`);
       break;
     }
     case 'paintProcedural': {

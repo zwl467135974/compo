@@ -112,6 +112,7 @@ const paintState: PaintState = {
   pressureSize: false,
   v2Extras: {},
   strokeRecords: [],
+  convRecords: [] as Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>,
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -4523,6 +4524,7 @@ function buildMenuBar(): void {
       ['导入图像…', () => void importFiles(), undefined, hasDoc],
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
       ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.length > 0],
+      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.convRecords.length > 0],
       ...recentItems,
     ] },
     { title: '编辑', items: [
@@ -5179,6 +5181,40 @@ function exportStrokeRecords(): void {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   void backend.exportFile('compo-strokes.json', `data:application/json;base64,${btoa(bin)}`);
   showToast(`已导出 ${records.length} 条笔画记录`);
+}
+
+/** 文件 › 导出柔化记录 (v16, human→data): write this session's convolution
+ *  drags as a ready-to-apply convStrokes ops file — the agent replays the
+ *  artist's softening pass bit-identically through the same TS kernels
+ *  (smudge carries its colour buffer dab-to-dab, so order is preserved). */
+function exportConvRecords(): void {
+  const records = paintState.convRecords;
+  if (records.length === 0) {
+    showToast('本会话还没有柔化记录（用模糊/涂抹/液化画几笔）');
+    return;
+  }
+  const byLayer = new Map<string, typeof records>();
+  for (const r of records) {
+    const list = byLayer.get(r.layerId) ?? [];
+    list.push(r);
+    byLayer.set(r.layerId, list);
+  }
+  const ops = [...byLayer.entries()].map(([layer, list]) => ({
+    op: 'convStrokes',
+    id: layer,
+    strokes: list.map((r) => ({ tool: r.tool, points: r.points, size: r.size, strength: r.strength })),
+  }));
+  const json = JSON.stringify({
+    format: 'compo-conv',
+    version: 16,
+    caveat: 'records replay over the layer pixels in recorded order (convolution-as-data; smudge carries its colour buffer)',
+    ops,
+  }, null, 2);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  void backend.exportFile('compo-conv.json', `data:application/json;base64,${btoa(bin)}`);
+  showToast(`已导出 ${records.length} 条柔化记录`);
 }
 
 /** 设置 › 性能: the opt-in GPU brush acceleration. Off by default — the

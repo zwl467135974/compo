@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].includes(doc.version as number)) {
-    issues.push(`version must be 1..15 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].includes(doc.version as number)) {
+    issues.push(`version must be 1..16 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -815,6 +815,46 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
               issues.push(`${label}.faceFit.earBand: must be { top, bot } or null`);
             }
           }
+        }
+      }
+      // v16 layer.conv (the convolution tools as persisted records): the
+      // pixels are the rasterization of the list — the shape must be exact
+      // so the records replay through the shared TS kernels
+      if (layer.conv !== undefined) {
+        if ((doc.version as number) < 16) {
+          issues.push(`${label}: conv records require version 16`);
+        } else if (!Array.isArray(layer.conv)) {
+          issues.push(`${label}: conv must be an array of records`);
+        } else {
+          if (layer.conv.length > LIMITS.maxConvRecords) {
+            issues.push(`${label}: conv exceeds ${LIMITS.maxConvRecords} records`);
+          }
+          layer.conv.forEach((cr: Record<string, unknown> | null, ci: number) => {
+            const cl = `${label}.conv[${ci}]`;
+            if (!cr || typeof cr !== 'object') { issues.push(`${cl}: must be an object`); return; }
+            const TOOLS = ['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge'];
+            if (!TOOLS.includes(cr.tool as string)) issues.push(`${cl}.tool: must be one of ${TOOLS.join('|')}`);
+            if (!Array.isArray(cr.points) || cr.points.length === 0 || cr.points.length > LIMITS.maxConvPoints) {
+              issues.push(`${cl}.points: must be 1..${LIMITS.maxConvPoints} points`);
+            } else {
+              for (const pt of cr.points as Record<string, unknown>[]) {
+                if (typeof pt.x !== 'number' || !isFinite(pt.x) || typeof pt.y !== 'number' || !isFinite(pt.y)) {
+                  issues.push(`${cl}.points: every point needs finite x/y`);
+                  break;
+                }
+                if (pt.pressure !== undefined && (typeof pt.pressure !== 'number' || pt.pressure < 0 || pt.pressure > 1)) {
+                  issues.push(`${cl}.points: pressure must be 0..1`);
+                  break;
+                }
+              }
+            }
+            if (typeof cr.size !== 'number' || !isFinite(cr.size) || cr.size < 1 || cr.size > 1000) {
+              issues.push(`${cl}.size: must be 1..1000 px`);
+            }
+            if (typeof cr.strength !== 'number' || !isFinite(cr.strength) || cr.strength < 0 || cr.strength > 1) {
+              issues.push(`${cl}.strength: must be 0..1`);
+            }
+          });
         }
       }
       if (layer.strokes !== undefined) {

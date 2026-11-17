@@ -86,6 +86,10 @@ export interface PaintState {
    *  human→data): the brush JSON the engine ran + the points + the pinned
    *  seed. Capped — the export UI writes them out. */
   strokeRecords: Array<{ layerId: string } & import('./v2-brush.js').V2StrokeRecord>;
+  /** v16 human→data: this session's convolution drag records (the export
+   *  writes them as convStrokes ops — the agent replays the softening
+   *  pass bit-identically) */
+  convRecords: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>;
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
@@ -143,6 +147,9 @@ interface ActiveConvolution {
   tip: Float32Array | null; // smudge color buffer (w*h*4), set on first stamp
   tipW: number;
   tipH: number;
+  /** the layer-local stamp points this drag visited — the v16 record trail
+   *  (human→data: the same list convStrokes persists) */
+  points: Array<{ x: number; y: number }>;
 }
 
 export class PaintTools {
@@ -572,6 +579,7 @@ export class PaintTools {
         tip: null,
         tipW: 0,
         tipH: 0,
+        points: [],
       };
       this.convolutionStamp(mapped.x, mapped.y);
       return true;
@@ -829,6 +837,13 @@ export class PaintTools {
         for (const key of conv.touched) after.set(key, store.tiles.get(key)!);
         const convLabel: Record<string, string> = { blur: '模糊画笔', warp: '液化', smudge: '涂抹', dodge: '减淡', burn: '加深', sponge: '海绵' };
         this.doc.pushPaintHistory(conv.layerId, convLabel[conv.kind] ?? conv.kind, conv.before, after, [...conv.touched]);
+      }
+      // the v16 human→data trail: the drag's stamp points persist as a conv
+      // record (the export writes them as convStrokes ops — the agent can
+      // replay the artist's softening pass bit-identically)
+      if (conv.points.length > 0) {
+        this.state.convRecords.push({ layerId: conv.layerId, tool: conv.kind, points: conv.points, size: Math.round(conv.radius * 2 * 100) / 100, strength: conv.strength });
+        if (this.state.convRecords.length > 5000) this.state.convRecords.splice(0, this.state.convRecords.length - 5000);
       }
       return;
     }
@@ -1215,6 +1230,7 @@ export class PaintTools {
     if (!store || !p) return;
     // kernels live in shared src/paint/conv.ts so the ops strokePath runs
     // the EXACT interactive math; this wrapper adds live display + undo
+    conv.points.push({ x: lx, y: ly });
     convStamp(store, conv, lx, ly);
     if (conv.touched.size) {
       const display = new Map<string, Uint8ClampedArray>();

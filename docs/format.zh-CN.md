@@ -656,6 +656,8 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
 | `faceDetail { id, into, regions?, scale? }` | 局部高精度重绘：以 `scale`×（默认 3）重渲染整帧，把指定区域盒平均回写 `into` 的光栅——区域 `eyeL eyeR earL earR mouth nose`（默认全部六个），区域外一字不动。fit 的宽高比必须与目标栅格一致（scaleFit 是等比缩放，不重新构图） |
+| `convStrokes { id, strokes: [{tool, points, size, strength}] }` | v16 卷积即数据：把记录追加进图层的 `conv` 并按列表顺序经共享 TS 内核立即物化（blur/smudge/warp/dodge/burn/sponge；涂抹的色彩缓冲逐 dab 传递）——图层 PNG 就是列表的光栅化。适用绘制目标规则（锁定/旋转拒绝） |
+| `softenBoundary { id, from?, size?, strength? }` | 规划沿 faceFit 实测轮廓边行走的小模糊记录（v15 表——脸轮廓 + 发幕），按 convStrokes 语义应用；`from` 指定 fit 图层（默认 `id` 自身）。人脸线的软焦 pass，以数据持久化 |
 | `paintProcedural { id, kind, seed?, scale?, … }` | 程序化素材绘制（无中生有）：grain / clouds / checker / stripes / dots / glow 画入图层（或 rect），`blend: 'paint'（source-over，默认）| 'replace'`，`alpha: 'preserve'（默认——pass 以层自身 alpha 为蒙版；field-knight P0.3）| 'overwrite'（整个矩形）`；数学无超越函数，双引擎位级一致 |
 | `faceTemplate { x, y, w, h, turn?, lightDeg?, mode?, name? }` | 实测轮廓脸部构造模板（无中生有北极星①）：剪影为过实测锚点的 Catmull-Rom 样条——发际拱形发量掠过脸侧（盒子=头顶→下巴，脸=0.80h），五官线按实测比例（眉 30% / 眼 43% / 鼻 74% / 嘴 82% 脸高），五眼定位，按 `lightDeg` 受光的 Asaro 块面；绘制新的 `images/face-N.png` 图层；确定性。`mode: 'render'` 改为输出明暗头（单光源明暗，阶段②）：解析高度场 → 按 `lightDeg`/`elev` 做 Lambert，`ambient`/`contrast` 可调，分区上色（肤/发/眉/眼/唇，阶段②.5） |
 | `strokePath { id, tool, points?, pathId?, discrete?, source?, target?, selection?, mode?, tolerance?, sampling?, limits?, background?, protectForeground?, image?, pattern?, aligned?, stampMode?, size?, hardness?, opacity?, strength?, color? }` | 编辑器画笔家族的无头驱动：brush/eraser 跑共享密度 `Stroke` 引擎，卷积族（blur/smudge/warp/dodge/burn/sponge）跑编辑器同款内核（`src/paint/conv.ts`），`color-replace` 经共享内核（`src/paint/replace.ts`）重着色匹配像素——切比雪夫 RGB 匹配带容差末端软衰减，`mode` 色相/饱和度/颜色/明度走 W3C 不可分混合，`sampling` 连续/一次/背景色板，`limits` 邻近/不连续/查找边缘（编辑器 Shift+B 工具图章同一套数学），`stamp` 把源栅格刷回图层：`image` 为项目相对路径的源、1:1 对齐刷回（无头版历史记录画笔：先用 importImage 备好目标状态再刷回）；或 `pattern` 为项目相对路径的图案瓦片，在图层上按文档空间平铺重复（PS 的图案图章；`aligned` 缺省 true 时瓦片网格锚定文档原点，false 时每次笔画以其首点重新锚定；`image`/`pattern` 二选一）；`tolerance` 0..1 挂上艺术历史门——只在当前像素与源差超过该切比雪夫距离处落笔，超过即全笔、低于其 ¾ 不落笔（PS 艺术历史画笔的容差；缺省/0 处处落笔，即普通历史画笔）；`stampMode` 正常或不可分混合（从源取色相/饱和度/明度）；编辑器的 Y 工具经同一内核从任意历史状态取源，其选项栏带艺术历史容差；`background-eraser` 为 PS 的边缘感知橡皮擦：每一蘸在笔心取色（`sampling` 连续/一次/背景色板）并擦除容差（缺省 0.5）内的匹配像素——容差末端软衰减即边缘保持，反锯齿边界按比例部分擦除；`limits` 邻近/不连续（查找边缘为颜色替换专属，拒绝），`protectForeground` 屏蔽 `color` 容差内的像素（被屏蔽像素同样打断连通泛洪）；写入即橡皮擦语义——alpha 与 RGB 同缩。`points` 为文档空间折线——笔画沿段按工具间距插值（brush/eraser 为 size 的 2.5%，clone/color-replace 为 15%），即拖拽笔刷语义；`discrete: true` 退出插值、只在给定点落章；`pathId` 改为沿存储文档路径描边（描边路径——每条子路径经同一引擎独立描画，洞绝不连线；编辑器的 描边… 对话框即同一走法）。锁定图层与非均匀/带旋转变换按编辑器绘制目标规则拒绝。`clone` 沿路径图章采样源像素——`source {x, y}` 为文档空间采样锚点（PS 的 Alt+点击）；偏移（source − points[0]）全程对齐，每次图章都采样笔画前的像素。`target: "mask"` 把笔画路由到图层蒙版栅格而非像素：文档空间直写（不过图层变换）、仅接受 brush/eraser、颜色 luma 即显现强度（白显黑藏）；图层还没有蒙版时先自动建全白蒙版。`selection {x, y, w, h}` 为文档空间裁剪矩形——笔画只落在其内（交互画笔的选区规则，经同一 doc→局部映射重采样） `dynamics`（仅 brush/eraser，确定性）：`sizeJitter`（基准尺寸的 0..1）、`minSize`（最小 dab 份额 0..1）、`opacityJitter`（密度乘数 1−jitter×rand）、`seed`——逐 dab 变化键在跨引擎一致的整数哈希上，抖动笔画逐位可重放（agent-first；编辑器笔刷共用同一引擎） |
@@ -729,6 +731,13 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
 
+- **v16** —— `layer.conv`（卷积工具即持久化记录）：图层的模糊/涂抹/
+  液化/减淡/加深/海绵拖拽以数据记录——`{ kind: 'conv', tool, points:
+  [{x, y, pressure}], size, strength, seed? }`，图层局部像素。图层 PNG
+  是列表的光栅化：`convStrokes` 追加并立即经共享 TS 内核物化
+  （`src/paint/conv.ts`；涂抹的色彩缓冲逐 dab 传递，记录按列表顺序
+  回放），`softenBoundary` 从 faceFit 的实测轮廓表规划记录。编辑器的
+  卷积工具追加同样的记录（人→数据）。
 - **v15** —— `layer.faceFit` 实测轮廓表：拟合现在携带**这个人自己的**
   几何，而非规范模板——`outline`（脸部半宽剖面，[t, half/maxHalf]，
   t 0=发际线 → 1=下巴；校准肤色分类器从脸部中心向外走、桥接内部五官

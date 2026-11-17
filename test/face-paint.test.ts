@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
-import { loadProject } from '../src/loader.js';
+import { loadProject, validateProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 
 const PHOTO = resolve('demo/genesis-face/compare/images/real-id.png');
@@ -208,6 +208,74 @@ test('faceDetail — regions re-rendered hi-res, everything else untouched', asy
     const p = ((60 * W) + 100) * 4;
     assert.equal(a[p + 3], 255, 'opaque');
     assert.ok(a[p] > a[p + 1] && a[p + 1] > a[p + 2], 'warm hue kept');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v16 convolution-as-data — softenBoundary walks the measured edges and persists the records', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'faceRender', id: 'photo', into: 'paint' },
+    ]);
+    const before = readFileSync(join(dir, 'images', 'paint.png'));
+    await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
+    const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    assert.equal(m.version, 16, 'the format bumped to 16');
+    const conv = m.layers[1].conv;
+    assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
+    assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');
+    const pts = conv.reduce((s: number, r: { points: unknown[] }) => s + r.points.length, 0);
+    assert.ok(pts > 150, `the boundary walk covered ${pts} points (both sides, outline + curtains)`);
+    // the loader gate: conv records at v15 are rejected loudly
+    let issues: string[] = [];
+    try {
+      validateProject(dir, { format: 'compo-project', version: 15, canvas: { width: 8, height: 8 }, layers: [{ id: 'x', kind: 'image', conv: [{ tool: 'blur', points: [{ x: 1, y: 1 }], size: 4, strength: 0.5 }] }] } as never);
+    } catch (e) {
+      issues = (e as { issues?: string[] }).issues ?? [];
+    }
+    const msg = issues.join('\n');
+    assert.ok(msg.includes('conv records require version 16'), 'conv records at v15 rejected');
+    // the pixels DID soften: the boundary strip changed
+    const b = await loadImage(before);
+    const cb = createCanvas(W, H); cb.getContext('2d').drawImage(b, 0, 0);
+    const c = cb.getContext('2d').getImageData(0, 0, W, H).data;
+    const a = await loadImage(join(dir, 'images', 'paint.png'));
+    const cvA = createCanvas(W, H); cvA.getContext('2d').drawImage(a, 0, 0);
+    const d = cvA.getContext('2d').getImageData(0, 0, W, H).data;
+    // count changed pixels in a band around the RIGHT cheek edge (t≈0.5)
+    const m0 = m.layers[0].faceFit;
+    const half = m0.outline ? Math.max(...m0.outline.map((x: number[]) => x[1])) * 0.464 * m0.faceHpx : 57;
+    const ey = Math.round(m0.yHairline + 0.5 * m0.faceHpx);
+    const ex = Math.round(m0.centerX + half);
+    let diff = 0, total = 0;
+    for (let y = ey - 8; y <= ey + 8; y++) for (let x = ex - 4; x <= ex + 4; x++) {
+      const p = (y * W + x) * 4;
+      if (Math.abs(d[p] - c[p]) + Math.abs(d[p + 1] - c[p + 1]) > 2) diff++;
+      total++;
+    }
+    assert.ok(diff > total * 0.15, `the boundary strip softened (${diff}/${total} px changed)`);
+    // determinism: the same op sequence on a fresh project rasterizes
+    // bit-identically (the kernels are pure, the walk is deterministic)
+    const once = readFileSync(join(dir, 'images', 'paint.png'));
+    const dir2 = await newProject();
+    try {
+      await applyOps(dir2, [
+        { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir2, 'images', 'photo.png') },
+        { op: 'addLayer', layer: { id: 'paint', kind: 'image' } },
+        { op: 'faceFit', id: 'photo' },
+        { op: 'faceRender', id: 'photo', into: 'paint' },
+        { op: 'softenBoundary', id: 'paint', from: 'photo' },
+      ]);
+      const again = readFileSync(join(dir2, 'images', 'paint.png'));
+      assert.ok(once.equals(again), 'the soften pass is bit-identical across runs');
+    } finally {
+      rmSync(dir2, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -100,9 +100,9 @@
       "family": "retouch",
       "op": [],
       "tool": null,
-      "ui": "工具栏「模糊画笔」(Shift+B) / 「涂抹」",
+      "ui": "工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录（v16）",
       "when": "Soften locally, push texture around, fake a depth-of-field transition. A brush, not a filter — it goes exactly where you paint.",
-      "verify": "compo probe <dir> --at 320,240",
+      "verify": "compo probe <dir> --at 320,240; the record trail (layer.conv) after a",
       "file": "blur-smudge.md"
     },
     {

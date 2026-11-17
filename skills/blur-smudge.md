@@ -5,8 +5,8 @@ description: Soften locally, push texture around, fake a depth-of-field transiti
 
 # Blur and smudge
 
-**UI:** 工具栏「模糊画笔」(Shift+B) / 「涂抹」
-**Photoshop:** Same as Photoshop’s blur and smudge tools; the difference: no “sample all layers” option.
+**UI:** 工具栏「模糊画笔」(Shift+B) / 「涂抹」；文件 › 导出柔化记录（v16）
+**Photoshop:** Same as Photoshop’s blur and smudge tools; the difference: no “sample all
 
 ## When
 Soften locally, push texture around, fake a depth-of-field transition. A brush, not a filter — it goes exactly where you paint.
@@ -19,6 +19,7 @@ Soften locally, push texture around, fake a depth-of-field transition. A brush, 
 ## Traps
 - Blur eats detail — keep it off faces
 - Smudge direction decides the texture flow; against the structure it turns muddy
+- Records replay in order over the layer's pixels — appending a record to a layer that already contains the blur double-applies it (the pixels are the rasterization of the list)
 
 ## Verify
 ```

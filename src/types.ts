@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 15 as const; // v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
+export const FORMAT_VERSION = 16 as const; // v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -30,6 +30,10 @@ export const LIMITS = {
   animMaxFrames: 1024,
   /** total pixels across one layer's animation frames (~1 GiB RGBA) */
   animMaxFramePixels: 268_435_456,
+  /** convolution records on one layer (layer.conv, v16 — the softening/
+   *  smudging trail; each record walks its points at 0.15×size spacing) */
+  maxConvRecords: 2000,
+  maxConvPoints: 2000,
 } as const;
 
 /** GIF stores delays in centiseconds; ours stay in ms with the same bounds
@@ -431,6 +435,16 @@ export interface Layer {
    *  seed: number }. Written by strokePath `record: true` / the native
    *  engine; the frozen TS engine reads and validates but does not render. */
   strokes?: Array<Record<string, unknown>>;
+  /** v16 convolution-as-data: the layer's softening/smudging strokes recorded
+   *  as data — the imageFile pixels are the rasterization of the list (the
+   *  op materializes immediately), so the finishing pass is replayable and
+   *  inspectable like paint strokes. Each record: { kind: 'conv', tool:
+   *  'blur'|'smudge'|'warp'|'dodge'|'burn'|'sponge', points: [{x, y,
+   *  pressure}], size, strength, seed? }. Written by `convStrokes` and the
+   *  editor's convolution tools; materialized through the shared TS kernels
+   *  (src/paint/conv.ts) — smudge carries its colour buffer dab-to-dab, so
+   *  records replay in list order. */
+  conv?: Array<Record<string, unknown>>;
   /** v14 face-paint fit (the Genesis face line): the fitted parameters the
    *  face renderer and the stroke planner consume — palette, light grid,
    *  geometry, the planning field. Written by `faceFit`. */
@@ -649,7 +663,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

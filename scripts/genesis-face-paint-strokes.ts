@@ -16,7 +16,7 @@ import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 import { renderHead } from '../src/paint/facetemplate.js';
-import { scaleFit, planStrokesForFace, faceDetailRender, headSpecFromFit, type FaceFitData } from '../src/paint/face-fit.js';
+import { scaleFit, planStrokesForFace, faceDetailRender, headSpecFromFit, planBoundarySoften, type FaceFitData } from '../src/paint/face-fit.js';
 
 const W = 236, H = 163; // the head box (photo rows 20..183)
 const S = 3; // native render scale
@@ -55,10 +55,16 @@ try {
     format: 'compo-project', version: 13, canvas: { width: W3, height: H3 }, layers: [],
   }));
   writeFileSync(join(dir, 'images', 'base.png'), basePng);
+  // the boundary soften pass (v16): blur records walking the MEASURED
+  // silhouette edges — the crisp paint edge gains the reference's
+  // soft-focus read; the records persist on the layer as data
+  const soften = planBoundarySoften(fit);
   await applyOps(dir, [
     { op: 'addLayer', layer: { id: 'base', kind: 'image' }, imageSource: join(dir, 'images', 'base.png') } as never,
     { op: 'addLayer', layer: { id: 'paint', kind: 'image', name: 'strokes' } },
     { op: 'addStrokes', id: 'paint', strokes: plan as never },
+    // the boundary lives on the BASE (the fitted render) — soften there
+    { op: 'convStrokes', id: 'base', strokes: soften as never },
   ]);
   writeFileSync('demo/genesis-face/paint-plan.json', JSON.stringify(plan));
   const out = await renderProjectPng(loadProject(dir));

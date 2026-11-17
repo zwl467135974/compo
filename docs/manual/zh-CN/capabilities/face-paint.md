@@ -8,7 +8,8 @@ ui: 编辑器的「面部绘画…」面板（工具菜单 / 命令面板）
 verify: `npx tsx scripts/genesis-face-grid-compare.ts`（逐格 ΔE 网格 + 热图，
     门槛 mean ΔE ≤ 15）+ `compo probe` 探拟合区
 ps: 参照照片画人像；区别——读取是密集的（抠图+场+调色板+光拟合+实测轮廓），
-    画完全由我们自己的管线生成（零照片像素），且每一笔都是可重放的笔画数据。
+    画完全由我们自己的管线生成（零照片像素），且每一笔都是可重放的笔画
+    数据——柔化 pass 也是（v16 卷积记录）。
 ---
 # 面部绘画：读取照片，画出脸来
 
@@ -37,6 +38,9 @@ ps: 参照照片画人像；区别——读取是密集的（抠图+场+调色�
 4. **`faceDetail { id, into, regions?, scale? }`** — 局部高精度重绘：以
    `scale`× 重渲染整帧，把指定区域（`eyeL eyeR earL earR mouth nose`）
    盒平均回写底图——五官关键处获得子像素平滑，区域外一字不动。
+5. **`softenBoundary { id, from? }`**（v16）——软焦 pass：小模糊记录沿
+   **实测**轮廓边行走（同一批 v15 表），经共享卷积内核物化；记录持久在
+   图层的 `conv`——收尾 pass 也是数据，像笔画一样可重放。
 
 ```json
 [
@@ -44,12 +48,13 @@ ps: 参照照片画人像；区别——读取是密集的（抠图+场+调色�
   { "op": "faceRender", "id": "photo", "into": "paint" },
   { "op": "faceDetail", "id": "photo", "into": "paint", "regions": ["earL", "earR", "mouth"], "scale": 3 },
   { "op": "addLayer", "layer": { "id": "strokes", "kind": "image" } },
-  { "op": "planStrokes", "id": "photo", "into": "strokes", "seed": 20261117, "hairLocks": 12 }
+  { "op": "planStrokes", "id": "photo", "into": "strokes", "seed": 20261117, "hairLocks": 12 },
+  { "op": "softenBoundary", "id": "paint", "from": "photo" }
 ]
 ```
 
 MCP 组合：`compo_face_paint { projectDir, photoLayer, paintLayer, seed,
-hairLocks?, detail?, detailRegions?, detailScale? }`
+hairLocks?, detail?, detailRegions?, detailScale?, soften? }`
 原子跑完整个批次（opId 重放语义）。
 
 ## 验证：格子对比（「看」的能力）
@@ -86,14 +91,18 @@ hairLocks?, detail?, detailRegions?, detailScale? }`
 
 ## 能力墙（诚实的边界，2026-11-17）
 
-- **软焦边界格**：参照图有镜头虚化（每条轮廓边约 8px 渐变）；画的
-  边缘是清晰的（3px 羽化）。边界格的 ΔE 收不掉——需要「柔化/涂抹
-  即数据」（v16 候选：卷积族持久化为记录）。
+- **软焦边界格**：参照图有镜头虚化（每条轮廓边约 8px 渐变）；画的边是
+  清晰的。**轮廓已解决**（v16）：`softenBoundary` 沿实测边行走模糊
+  记录，边界格 ΔE 下降（demo 上 c1r10 54→36、c7r8 42→35），门槛绿。
+  残余：发量**内部**的镜头虚化纹理未建模——那是整幅柔化，不是边界
+  行走。
 - **对称轮廓模型**：一张 `outline` 表服务两侧；照片的左右发幕并不
   相同（实测取两侧较小值为干净边）。逐侧表需要 `outlineL/outlineR`。
 - **刘海/分缝拓扑**：中分刘海（发丝跨过额头开口）目前用平滑拱 +
   规划发丝近似；逐列发际线表（而非拱反演）才是数据驱动的升级。
 - **发丝反光**：垂落的受光条是各向异性的（随角度变化）——解析 sheen
-  是标量条带。各向异性发丝反光笔刷是核心升级。
+  是标量条带。参考项目里有可执行规格：photocraft 的笔尖是
+  `angle`/`roundness` 动力学 + `Direction` 控制（笔尖跟随笔画方向）；
+  我们的笔画记录已带逐点 pressure——补 angle/roundness 即升级。
 - **耳朵微观结构**：耳朵是实测窗内的椭圆 + 耳轮/耳甲/耳垂阴影；
   参数化耳网格（从照片测曲率）是下一步。
