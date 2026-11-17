@@ -531,6 +531,12 @@ export interface HeadRenderSpec extends FaceTemplateSpec {
     skin: { lit: [number, number, number]; mid: [number, number, number]; shadow: [number, number, number]; deep: [number, number, number] };
     hair: { lit: [number, number, number]; base: [number, number, number]; dark: [number, number, number] };
     grid: { cell: number; cols: number; rows: number; mult: number[] };
+    /** the field's high-frequency residual per cell (0..1) — pores
+     *  concentrate where the reference had texture */
+    residual?: number[];
+    fcell?: number;
+    fcols?: number;
+    frows?: number;
   };
 }
 
@@ -887,7 +893,20 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         if (dot > 0.72 && litBand > 0.15) {
         // zone variation (photo-measured σ: forehead 1.2 / cheeks 3.9 / chin 5.5)
         const zone = 0.35 + 0.95 * smoothstep(yEyes, yNose, y);
-        const k = (dot - 0.72) * 2.2 * litBand * 0.55 * zone;
+        // residual concentration (fit): pores pile up where the reference
+        // had texture — bilinear from the 6px residual grid
+        let res = 0.5;
+        const fitR = spec.fit?.residual;
+        if (fitR && spec.fit?.fcols) {
+          const fx2 = Math.min((spec.fit.fcols ?? 1) - 1.001, Math.max(0, x / (spec.fit.fcell ?? 6) - 0.5));
+          const fy2 = Math.min((spec.fit.frows ?? 1) - 1.001, Math.max(0, y / (spec.fit.fcell ?? 6) - 0.5));
+          const x02 = Math.floor(fx2), y02 = Math.floor(fy2);
+          const tx2 = fx2 - x02, ty2 = fy2 - y02;
+          const w00 = (1 - tx2) * (1 - ty2), w10 = tx2 * (1 - ty2), w01 = (1 - tx2) * ty2, w11 = tx2 * ty2;
+          const ii = y02 * (spec.fit.fcols ?? 1) + x02;
+          res = (fitR[ii] ?? 0.5) * w00 + (fitR[ii + 1] ?? 0.5) * w10 + (fitR[ii + (spec.fit.fcols ?? 1)] ?? 0.5) * w01 + (fitR[ii + (spec.fit.fcols ?? 1) + 1] ?? 0.5) * w11;
+        }
+        const k = (dot - 0.72) * 2.2 * litBand * 0.55 * zone * (0.4 + 1.2 * res);
         r -= 16 * k; gg -= 20 * k; b -= 24 * k; // dark brown, not gray
       }
       }

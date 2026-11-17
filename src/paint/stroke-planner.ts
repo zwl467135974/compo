@@ -21,6 +21,10 @@ export interface PlannerField {
   rows: number;
   rgb: number[];
   cov: number[];
+  /** hair flow angle per cell (radians) — strands follow it */
+  flow?: number[];
+  /** high-frequency residual per cell (0..1) — strands concentrate here */
+  residual?: number[];
 }
 export interface PlannerRegion {
   W: number;
@@ -160,39 +164,63 @@ export class StrokePlanner {
     return out;
   }
 
+  /** the flow angle at (x, y) — from the field when present, the analytic
+   *  fallback otherwise (away from the parting, bending down) */
+  private flowAt(x: number, y: number): number {
+    const f = this.field;
+    if (f.flow) {
+      const cx = Math.min(f.cols - 1, Math.max(0, Math.floor(x / f.cell)));
+      const cy = Math.min(f.rows - 1, Math.max(0, Math.floor(y / f.cell)));
+      return f.flow[cy * f.cols + cx] ?? Math.PI / 2;
+    }
+    return Math.PI / 2;
+  }
+  private residualAt(x: number, y: number): number {
+    const f = this.field;
+    if (!f.residual) return 0.5;
+    const cx = Math.min(f.cols - 1, Math.max(0, Math.floor(x / f.cell)));
+    const cy = Math.min(f.rows - 1, Math.max(0, Math.floor(y / f.cell)));
+    return f.residual[cy * f.cols + cx] ?? 0.5;
+  }
+
   planHairStrands(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, faceHalf, hairHalf, yChin } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin } = this.region;
     for (let i = 0; i < count; i++) {
-      const side: 1 | -1 = i % 2 === 0 ? 1 : -1;
-      const spread = 4 + this.rnd() * 26;
-      const yTop = yHairline - faceH * 0.16 + this.rnd() * faceH * 0.18;
-      const yBot = yHairline + faceH * (0.45 + this.rnd() * 0.5);
-      const path = this.hairPath(side, yTop, yBot, spread, (4 + this.rnd() * 18) * side);
-      // a strand hugs the hair: clamped INSIDE the silhouette and OUTSIDE
-      // the face (below the hairline) — drift beyond the edge wraps back
-      const { fcx } = this.region;
-      const clipped = path.map((q) => {
-        const hw = hairHalf(q.y, side) - 1.2;
-        const fh = faceHalf(q.y, side) + 0.8;
-        let d = Math.abs(q.x - fcx);
-        // the side is the STROKE'S OWN planned side — per-point sign flips
-        // made the clamp jump across the face (the full-width bands)
-        d = Math.min(d, Math.max(1.2, hw));
-        if (q.y > yHairline + 2) d = Math.max(d, Math.min(fh, hw));
-        return { x: fcx + side * d, y: q.y };
-      });
-      if (clipped.length < 6) continue;
-      const mid = clipped[Math.floor(clipped.length / 2)];
+      // strands follow the FLOW FIELD: start at a seeded point in the hair,
+      // walk step-by-step along the local flow angle, clamped to the hair
+      let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + faceH * 0.1, 1) * 0.9);
+      let y = yHairline - faceH * (0.1 + this.rnd() * 0.2);
+      const steps = 10 + Math.floor(this.rnd() * 8);
+      const stepLen = (faceH * 0.9) / steps;
+      const pts: Array<{ x: number; y: number; pressure: number }> = [];
+      for (let t = 0; t <= steps; t++) {
+        const hwL = hairHalf(y, -1) - 1.2;
+        const hwR = hairHalf(y, 1) - 1.2;
+        const fhL = faceHalf(y, -1) + 0.8;
+        const fhR = faceHalf(y, 1) + 0.8;
+        // keep inside the hair, outside the face (below the hairline)
+        if (x > fcx + hwR) x = fcx + hwR;
+        if (x < fcx - hwL) x = fcx - hwL;
+        if (y > yHairline + 2) {
+          if (x >= fcx && x < fcx + fhR) x = fcx + fhR;
+          if (x < fcx && x > fcx - fhL) x = fcx - fhL;
+        }
+        pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
+        const a = this.flowAt(x, y);
+        x += Math.cos(a) * stepLen;
+        y += Math.sin(a) * stepLen;
+        if (y > yChin - 2) break;
+      }
+      if (pts.length < 8) continue;
+      const mid = pts[Math.floor(pts.length / 2)];
       const { rgb, cov } = this.fieldAt(mid.x, mid.y);
       if (cov < 0.3) continue;
       const tone = this.palette.hair;
       const r = this.rnd();
       const pickT = r < 0.28 ? tone.lit : r < 0.62 ? tone.dark : tone.base;
       const color = mix(rgb, pickT, 0.6 + 0.3 * this.rnd());
-      const pts = clipped.map((q) => ({ x: q.x, y: q.y, pressure: 0.5 + 0.45 * this.rnd() }));
       out.push(this.stroke(pts, { size: 1.0 + this.rnd() * 1.3, hardness: 0.9, color, opacity: 0.30 + this.rnd() * 0.28, flow: 0.85 }));
-      void yChin;
     }
     return out;
   }

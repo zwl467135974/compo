@@ -45,6 +45,11 @@ export interface FaceFitData {
   frows: number;
   frgb: number[];
   fcov: number[];
+  /** high-frequency residual per field cell (0..1) — WHERE texture lives */
+  residual: number[];
+  /** hair flow angle per field cell (radians; hair cells only) — WHERE
+   *  strands run */
+  flow: number[];
 }
 
 export interface FaceFitOptions {
@@ -307,16 +312,37 @@ export function fitFace(
     }
   }
 
-  // the persisted planning field: downsample 3px → 6px (planner sampling)
+  // the persisted planning field: downsample 3px → 6px (planner sampling),
+  // plus the per-cell RESIDUAL (high-frequency texture intensity — the
+  // cell's own luma std-dev vs its blurred self) and the HAIR FLOW angle
+  // (away from the parting, bending down as it falls)
   const fcell = 6;
   const fcols = Math.ceil(W / fcell), frows = Math.ceil(H / fcell);
-  const frgb: number[] = [], fcov: number[] = [];
+  const frgb: number[] = [], fcov: number[] = [], residual: number[] = [], flow: number[] = [];
+  const partX = centerX, partY = yHairline - Math.round(0.18 * faceHpx);
   for (let cy = 0; cy < frows; cy++) for (let cx = 0; cx < fcols; cx++) {
     const sx = Math.min(cols - 1, Math.floor((cx * fcell + fcell / 2) / CELL));
     const sy = Math.min(rowsN - 1, Math.floor((cy * fcell + fcell / 2) / CELL));
     const i = sy * cols + sx;
     frgb.push(Math.round(R[i]), Math.round(G[i]), Math.round(B[i]));
     fcov.push(Math.round(C[i] * 100) / 100);
+    // residual: the cell's own detail — |cell − blur| averaged over the
+    // 3px sub-cells (needs the un-blurred field vs the blurred)
+    let acc = 0, n = 0;
+    for (let dy = 0; dy < CELL; dy++) { const y = cy * CELL + dy; if (y >= H) break;
+      for (let dx = 0; dx < CELL; dx++) { const x = cx * CELL + dx; if (x >= W) break;
+        const j = (Math.floor(y / CELL)) * cols + Math.floor(x / CELL);
+        const l0 = 0.3 * FR[j] + 0.59 * FG[j] + 0.11 * FB[j];
+        const l1 = 0.3 * R[j] + 0.59 * G[j] + 0.11 * B[j];
+        acc += Math.abs(l0 - l1); n++;
+      } }
+    residual.push(Math.round(Math.min(1, (acc / Math.max(1, n)) / 14) * 100) / 100);
+    // hair flow: away from the parting, bending toward straight-down
+    const x = cx * fcell + fcell / 2, y = cy * fcell + fcell / 2;
+    const fromPart = Math.atan2(y - partY, (x - partX) * 1.6);
+    const down = Math.PI / 2;
+    const t = Math.min(1, Math.max(0, (y - yHairline) / faceHpx + 0.2));
+    flow.push(+(fromPart * (1 - t * 0.65) + down * t * 0.65).toFixed(3));
   }
 
   return {
@@ -324,7 +350,7 @@ export function fitFace(
     landmarksUsed: !!opts.landmarks,
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
-    fcell, fcols, frows, frgb, fcov,
+    fcell, fcols, frows, frgb, fcov, residual, flow,
   };
 }
 
@@ -422,7 +448,7 @@ export function planStrokesForFace(
   counts?: { hairStrands?: number; flyaways?: number },
 ): PlannerStroke[] {
   const region = fitRegion(fit);
-  const field = { cell: fit.fcell, cols: fit.fcols, rows: fit.frows, rgb: fit.frgb, cov: fit.fcov };
+  const field = { cell: fit.fcell, cols: fit.fcols, rows: fit.frows, rgb: fit.frgb, cov: fit.fcov, flow: fit.flow, residual: fit.residual };
   const planner = new StrokePlanner(region, field, {
     hair: fit.hair,
     skin: { lit: fit.skin.lit, mid: fit.skin.mid, shadow: fit.skin.shadow },

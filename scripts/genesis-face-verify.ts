@@ -18,7 +18,7 @@ const W = 236, H = 163;
 const cv = createCanvas(W, H);
 const ctx = cv.getContext('2d');
 const id = ctx.getImageData(0, 0, W, H);
-renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, eyeOffset: fit.eyeOffset, fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult } } });
+renderHead(id.data, W, H, { w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62, faceH: 0.761, rowRatios: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, eyeOffset: fit.eyeOffset, fit: { skin: fit.skin, hair: fit.hair, grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult }, residual: fit.residual, fcell: fit.fcell, fcols: fit.fcols, frows: fit.frows } });
 ctx.putImageData(id, 0, 0);
 const d = id.data;
 const px = (x: number, y: number): [number, number, number] => {
