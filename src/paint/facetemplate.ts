@@ -80,10 +80,14 @@ interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 // 0.98 at the eye row); lower anchors: the owner's red-line jaw
 export const OUTLINE: [number, number][] = [
   // photo-measured (real-id, per-row skin runs): the cheekbones peak at
-  // t=0.48 and the chin is ROUND — full to t=0.96 before the tip
-  [0.00, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.48, 1.00],
-  [0.56, 0.94], [0.64, 0.80], [0.72, 0.68], [0.80, 0.62], [0.88, 0.53],
-  [0.96, 0.51], [1.00, 0.12],
+  // t≈0.40 and the chin is ROUND — full to t=0.96 before the tip.
+  // The EAR NOTCH (t 0.48..0.66): the original runs merged the ear into the
+  // cheek (both are skin) — the calibrated-classifier re-measure puts the
+  // true face edge at 0.82/0.70/0.64 through the ear rows (the ear sits
+  // OUTSIDE it; the owner's red-box correction)
+  [0.00, 0.35], [0.09, 0.50], [0.21, 0.68], [0.33, 0.80], [0.42, 0.93],
+  [0.48, 0.82], [0.54, 0.70], [0.60, 0.64], [0.66, 0.66], [0.72, 0.68],
+  [0.80, 0.62], [0.88, 0.53], [0.96, 0.51], [1.00, 0.12],
 ];
 
 /** smooth polynomial ease 0→1 — portable (no transcendentals) */
@@ -261,15 +265,20 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   };
   // the hairline ARCH = the OUTLINE curve itself, inverted: the hair sweep
   // hugs the face edge, so the skin starts (per column x) at the y where
-  // the outline reaches |x−fcx| — one curve, two roles
+  // the outline reaches |x−fcx| — one curve, two roles. The inversion walks
+  // the RISING prefix only (up to the peak anchor) — the ear notch makes the
+  // full table non-monotonic and the walk ran off its end
+  let peakIdx = 0;
+  for (let k = 1; k < outlineA.length; k++) if (outlineA[k][1] > outlineA[peakIdx][1]) peakIdx = k;
+  const ARCHI = outlineA.slice(0, peakIdx + 1);
   const hairlineYAt = (x: number): number => {
     const dx = Math.abs(x - fcx) / maxHalf;
-    if (dx <= outlineA[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
-    if (dx >= 1) return yChin; // beyond the face's widest zone: all hair
+    if (dx <= ARCHI[0][1]) return yHairline; // inside the arch opening: skin from the hairline row
+    if (dx >= ARCHI[ARCHI.length - 1][1]) return yChin; // beyond the peak: all hair down this column
     let i = 0;
-    while (i < outlineA.length - 1 && outlineA[i + 1][1] < dx) i++;
-    const p1 = outlineA[i];
-    const p2 = outlineA[i + 1];
+    while (i < ARCHI.length - 1 && ARCHI[i + 1][1] < dx) i++;
+    const p1 = ARCHI[i];
+    const p2 = ARCHI[i + 1];
     const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
