@@ -198,10 +198,15 @@ export class StrokePlanner {
     const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut, hairlineYAt } = this.region;
     const F = faceH;
     for (let i = 0; i < count; i++) {
-      // strands follow the FLOW FIELD: start at a seeded point in the hair,
-      // walk step-by-step along the local flow angle, clamped to the hair
+      // strands start IN THE CURTAIN ANNULUS (outside the face, inside the
+      // hair): the centre-part strands would descend onto the exposed
+      // forehead (this subject has no bangs — the photo shows skin there)
       let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + F * 0.1, 1) * 0.9);
       let y = yHairline - F * (0.1 + this.rnd() * 0.2);
+      {
+        const fh0 = faceHalf(y, 1) + 0.045 * F;
+        if (Math.abs(x - fcx) < fh0) x = fcx + (Math.sign(x - fcx) || 1) * fh0;
+      }
       const steps = 10 + Math.floor(this.rnd() * 8);
       const stepLen = (F * 0.9) / steps;
       const pts: Array<{ x: number; y: number; pressure: number }> = [];
@@ -216,18 +221,19 @@ export class StrokePlanner {
         if (x > fcx + hwR) x = fcx + hwR;
         if (x < fcx - hwL) x = fcx - hwL;
         // the hairline ARCH: below it and inside the face is FOREHEAD —
-        // a strand that walks onto the skin stops (it drew wires over the
-        // forehead otherwise)
-        if (hairlineYAt && y > hairlineYAt(x) + 0.004 * F && Math.abs(x - fcx) < fhR + 0.045 * F) break;
-        if (y > yHairline + 0.016 * F) {
-          if (x >= fcx && x < fcx + fhR) x = fcx + fhR;
-          if (x < fcx && x > fcx - fhL) x = fcx - fhL;
-        }
-        // the EAR WINDOW: the hair there is tucked behind the ear — a strand
-        // that walks into it STOPS (clamping it to the window edge drew a
-        // straight pale run that cut the ear in two)
+        // a strand that walks onto the skin stops, EXCEPT over the temple
+        // sweep band (hair over hair — the photo's sweep lies on the face
+        // edge at the temple rows)
+        const tStrand = (y - yHairline) / F;
+        const inFace = Math.abs(x - fcx) < faceHalf(y, 1);
+        const sweepBand = inFace
+          && Math.abs(x - fcx) > faceHalf(y, 1) - 0.085 * F
+          && tStrand > 0.30 && tStrand < 0.52;
+        if (hairlineYAt && y > hairlineYAt(x) + 0.004 * F && inFace && !sweepBand) break;
+        // the ear seam only: strands may cross the ear itself (the photo's
+        // wisps lie OVER the ear) — they just must not walk the face seam
         if (earOut && y > (earTop ?? 0) && y < (earBot ?? 0)
-          && Math.abs(x - fcx) < earOut + 0.016 * F) break;
+          && Math.abs(x - fcx) < faceHalf(y, 1) + 0.020 * F) break;
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         // per-step wander: hair never falls in a perfectly straight line
         const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.4;
@@ -235,7 +241,7 @@ export class StrokePlanner {
         y += Math.sin(a) * stepLen * (0.8 + this.rnd() * 0.4);
         if (y > yChin - 0.016 * F) break;
       }
-      if (pts.length < 8) continue;
+      if (pts.length < 5) continue;
       // colour sample OUTSIDE the ear window rows (the window holds the ear —
       // sampling there gave strands a pale skin tone)
       const inWin = (q: { x: number; y: number }): boolean =>
@@ -270,13 +276,21 @@ export class StrokePlanner {
       const fhR = faceHalf(qy, 1) + 0.045 * F;
       if (qx > fcx + hwR) qx = fcx + hwR;
       if (qx < fcx - hwL) qx = fcx - hwL;
-      // below the hairline ARCH and inside the face is FOREHEAD — dead
-      const onSkin = !!(hairlineYAt && qy > hairlineYAt(qx) + 0.004 * F && Math.abs(qx - fcx) < fhR);
-      // the ear window: strands stop at it (the hair is behind the ear)
-      const dead = onSkin || !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
-        && Math.abs(qx - fcx) < earOut + 0.016 * F);
+      // face interior below the arch = forehead/skin: dead, except over the
+      // temple sweep band (hair over hair)
+      const tS = (qy - yHairline) / F;
+      const inFace = Math.abs(qx - fcx) < faceHalf(qy, 1);
+      const sweepBand = inFace
+        && Math.abs(qx - fcx) > faceHalf(qy, 1) - 0.085 * F
+        && tS > 0.30 && tS < 0.52;
+      const onSkin = !!(hairlineYAt && qy > hairlineYAt(qx) + 0.004 * F && inFace && !sweepBand);
+      // the ear seam: strands must not walk the face-attachment seam (over
+      // the ear itself is fine — the photo's wisps lie on the ear)
+      const onSeam = !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
+        && Math.abs(qx - fcx) < faceHalf(qy, 1) + 0.020 * F);
+      const dead = onSkin || onSeam;
       if (dead) return { x: qx, y: qy, dead };
-      if (qy > yHairline + 0.016 * F) {
+      if (qy > yHairline + 0.016 * F && !sweepBand) {
         if (qx >= fcx && qx < fcx + fhR) qx = fcx + fhR;
         if (qx < fcx && qx > fcx - fhL) qx = fcx - fhL;
       }
@@ -285,6 +299,10 @@ export class StrokePlanner {
     for (let i = 0; i < locks; i++) {
       let x = fcx + (this.rnd() * 2 - 1) * (hairHalf(yHairline + F * 0.1, 1) * 0.85);
       let y = yHairline - F * (0.08 + this.rnd() * 0.22);
+      {
+        const fh0 = faceHalf(y, 1) + 0.045 * F;
+        if (Math.abs(x - fcx) < fh0) x = fcx + (Math.sign(x - fcx) || 1) * fh0;
+      }
       const steps = 12 + Math.floor(this.rnd() * 8);
       const stepLen = (F * 0.95) / steps;
       const root: Array<{ x: number; y: number }> = [];
@@ -327,7 +345,7 @@ export class StrokePlanner {
           if (c.dead) break;
           pts.push({ x: c.x, y: c.y, pressure: (0.45 + 0.5 * taper) * (1 - 0.65 * t / root.length) });
         }
-        if (pts.length < 8) continue;
+        if (pts.length < 5) continue;
         out.push(this.stroke(pts, {
           size: F * (0.007 + 0.005 * taper + this.rnd() * 0.002), hardness: 0.9,
           color: lockTone, opacity: 0.26 + 0.22 * taper + this.rnd() * 0.08, flow: 0.85,

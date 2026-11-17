@@ -273,13 +273,11 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     const f = (dx - p1[1]) / Math.max(1e-6, p2[1] - p1[1]);
     return yHairline + (p1[0] + f * (p2[0] - p1[0])) * faceH;
   };
-  // the ear window: the photo's ears show between the eye and the mouth
-  // base rows, just outside the face outline — wide enough for the WHOLE
-  // ear (the hair tucks BEHIND it; a narrower window clipped the ear into
-  // a wedge)
-  const earTop = yHairline + 0.40 * faceH;
-  const earBot = yHairline + 0.70 * faceH;
-  const earOut = maxHalf + 0.115 * faceH;
+  // the ear window: the photo's ear is SMALL and partly hair-covered —
+  // rows 0.50..0.66 of faceH, extending 0.08·faceH past the face outline
+  const earTop = yHairline + 0.50 * faceH;
+  const earBot = yHairline + 0.66 * faceH;
+  const earOut = maxHalf + 0.08 * faceH;
   return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, sideX };
 }
 
@@ -771,19 +769,21 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // ONE-SIDED feather: the skin stays clean to the outline; the blend
         // lives in the hair zone (the photo's jaw gradient sits there)
         hairA = out <= 0 ? 0 : Math.min(1, out / (0.006 * h));
-        // the EAR WINDOW (photo: hair tucked behind, ears show): between the
-        // window rows the skin/ear shows from the face edge to earOut —
-        // feathered (earK), never a hard rectangle. The window takes over AT
-        // the face edge: the 1px face feather still applied there drew a
-        // dark hair line over the ear/face seam. The feather starts AT the
-        // face edge too (the ear attaches to the face — a hair strip
-        // between them read as a seam)
+        // the EAR WINDOW (photo: hair tucked behind, the small ear shows):
+        // rows 0.47..0.68, from the face edge to earOut — feathered (earK).
+        // The window takes over AT the face edge: the 1px face feather still
+        // applied there drew a dark hair line over the ear/face seam. The
+        // feather starts AT the face edge too (the ear attaches to the face)
         if (y > earTop && y < earBot && dAbs > fh) {
           const inner = smoothstep(fh, fh + 0.020 * faceH, dAbs);
           const outer = 1 - smoothstep(earOut - 0.020 * faceH, earOut + 0.008 * faceH, dAbs);
           earK = inner * outer;
           hairA *= 1 - earK;
         }
+        // (the temple sweep as an alpha wash FAILED visually — translucent
+        // curtain colour over pale skin reads as flat gray patches; the
+        // temple is covered by the planner's strands walking the sweep band
+        // instead — hair over hair, strands with gaps)
       }
       if (hairA > 0) {
         // clean hair: lit crown centre → dark sides → darker lengths, a
@@ -852,7 +852,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
       const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
-      I *= 1 - 0.20 * earK; // the ear window sits in the hair's shade (was 0.30 — it read as a dark wedge)
+      I *= 1 - 0.26 * earK; // the ear sits in half-shadow (photo: ear ~140-175
+      // luma vs the face's 175+ — the old 0.20 read as face)
       I *= 1 - 0.14 * Math.max(0, Ny); // downward-facing occlusion
       I *= 1 - 0.08 * Math.pow(Math.min(1, Math.abs(dx) / hw), 1.7); // form turn
       // soft occlusion masks — they modulate I, so the ramp keeps hues warm
@@ -928,17 +929,18 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         r += 7 * warm; gg += 1 * warm; b -= 2 * warm;
       }
 
-      // ---- the EARS (photo: hair tucked behind, ears show) — the helix
-      // rim, the concha bowl, the lobe; the ear sits in half-shadow, and a
-      // contact shadow where it tucks into the hair behind
+      // ---- the EARS (photo: hair tucked behind, the small ear shows) — the
+      // helix rim, the concha bowl, the lobe; the ear sits in half-shadow
+      // (photo: ear luma ~140-175 vs the face's 175+), and a contact shadow
+      // where it tucks into the hair behind
       {
         const earMidY = (earTop + earBot) / 2;
         for (const s2 of [-1, 1] as const) {
-          const ecx = fcx + s2 * (fh + 0.055 * faceH);
+          const ecx = fcx + s2 * (fh + 0.040 * faceH);
           // the ear tilts: the top leans OUTWARD (away from the face), the
           // lobe tucks toward the jaw
-          const u = ((x - ecx) / (0.055 * faceH)) + 0.15 * ((y - earMidY) / (0.095 * faceH)) * s2;
-          const v = (y - earMidY) / (0.095 * faceH);
+          const u = ((x - ecx) / (0.040 * faceH)) + 0.15 * ((y - earMidY) / (0.08 * faceH)) * s2;
+          const v = (y - earMidY) / (0.08 * faceH);
           const dd = u * u + v * v;
           if (dd >= 1) continue;
           const sq = Math.sqrt(dd);

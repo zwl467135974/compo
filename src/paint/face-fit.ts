@@ -313,8 +313,8 @@ export function fitFace(
       const tC = (ccy - yHairline) / faceHpx;
       const fhC = outlineHalf(tC) * 0.464 * faceHpx;
       const dC = Math.abs(ccx - centerX);
-      if (ccy > yHairline + 0.40 * faceHpx && ccy < yHairline + 0.70 * faceHpx
-        && dC > fhC + 0.008 * faceHpx && dC < fhC + 0.115 * faceHpx) continue;
+      if (ccy > yHairline + 0.50 * faceHpx && ccy < yHairline + 0.66 * faceHpx
+        && dC > fhC + 0.008 * faceHpx && dC < fhC + 0.08 * faceHpx) continue;
       let tr = 0, tg = 0, tb = 0, or_ = 0, og = 0, ob = 0, n = 0;
       // the boundary ring: cells straddling our face outline (sides) or its
       // arch (the hairline sweep). The low-pass field smears the photo's
@@ -476,12 +476,11 @@ export function fitRegion(fit: FaceFitData): {
   const maxHalf = 0.464 * fit.faceHpx;
   return {
     W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
-    // the ear window (buildGeom's constants): ears show between the eye and
-    // mouth base rows, just outside the face outline — wide enough for the
-    // whole ear
-    earTop: fit.yHairline + 0.40 * fit.faceHpx,
-    earBot: fit.yHairline + 0.70 * fit.faceHpx,
-    earOut: maxHalf + 0.115 * fit.faceHpx,
+    // the ear window (buildGeom's constants): the photo's ear is SMALL and
+    // partly hair-covered — rows 0.50..0.66, extending 0.08·faceH out
+    earTop: fit.yHairline + 0.50 * fit.faceHpx,
+    earBot: fit.yHairline + 0.66 * fit.faceHpx,
+    earOut: maxHalf + 0.08 * fit.faceHpx,
     faceHalf: (y) => outlineHalf((y - fit.yHairline) / fit.faceHpx) * maxHalf,
     // the RENDERER's hair silhouette (the measured HAIRW table) — the
     // strands must clamp to what the base actually draws
@@ -552,8 +551,8 @@ export function faceRegions(fit: FaceFitData): Record<string, { x: number; y: nu
   return {
     eyeL: box(fit.centerX - 0.163 * F, eyeY + fit.eyeOffset.left * F, 0.135 * F, 0.085 * F),
     eyeR: box(fit.centerX + 0.163 * F, eyeY + fit.eyeOffset.right * F, 0.135 * F, 0.085 * F),
-    earL: box(fit.centerX - (fh + 0.055 * F), fit.yHairline + 0.55 * F, 0.075 * F, 0.125 * F),
-    earR: box(fit.centerX + (fh + 0.055 * F), fit.yHairline + 0.55 * F, 0.075 * F, 0.125 * F),
+    earL: box(fit.centerX - (fh + 0.042 * F), fit.yHairline + 0.575 * F, 0.062 * F, 0.105 * F),
+    earR: box(fit.centerX + (fh + 0.042 * F), fit.yHairline + 0.575 * F, 0.062 * F, 0.105 * F),
     mouth: box(fit.centerX, fit.yHairline + fit.rows.mouth * F + 0.010 * F, 0.185 * F, 0.075 * F),
     nose: box(fit.centerX, fit.yHairline + fit.rows.noseBase * F - 0.030 * F, 0.150 * F, 0.070 * F),
   };
