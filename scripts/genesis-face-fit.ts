@@ -120,7 +120,7 @@ const eyeOffset = {
 // ---- correction grid: ITERATIVE fit (2 rounds — round k renders with the
 // round k-1 grid and multiplies in the residual, converging to the field) ----
 const mult: number[] = new Array(gcols * grows * 3).fill(1);
-for (let iter = 0; iter < 3; iter++) { // damped: round 3 corrects the overshoot
+for (let iter = 0; iter < 6; iter++) { // low-damped: smooth convergence
   const stage = renderBase({ eyeOffset, fit: { skin, hair, grid: { cell: GCELL, cols: gcols, rows: grows, mult } } });
   for (let gy = 0; gy < grows; gy++) for (let gx = 0; gx < gcols; gx++) {
     let tr = 0, tg = 0, tb = 0, or_ = 0, og = 0, ob = 0, n = 0;
@@ -145,7 +145,7 @@ for (let iter = 0; iter < 3; iter++) { // damped: round 3 corrects the overshoot
     // round 2 corrects round 1's leftover
     const clamp = (v: number) => Math.max(0.60, Math.min(1.55, v));
     // damped update (0.7) — undamped products oscillate around the target
-    const damp = 0.7;
+    const damp = 0.55;
     const r1 = clamp(1 + ((tr / n) / Math.max(1, or_ / n) - 1) * damp);
     const g1 = clamp(1 + ((tg / n) / Math.max(1, og / n) - 1) * damp);
     const b1 = clamp(1 + ((tb / n) / Math.max(1, ob / n) - 1) * damp);
