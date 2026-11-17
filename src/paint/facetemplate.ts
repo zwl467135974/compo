@@ -58,7 +58,7 @@ const TONES = {
   deep: [104, 99, 92] as [number, number, number],
 };
 
-type Pt = [number, number];
+export type Pt = [number, number];
 interface Facet { pts: Pt[]; alpha: number; tone: [number, number, number] }
 
 // ---- the measured face outline (the model) --------------------------------

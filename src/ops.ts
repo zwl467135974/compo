@@ -513,10 +513,19 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
   try {
     for (let i = from; i < records.length; i++) {
       const rec = records[i];
-      // records carry the engine-native colour (0..1 floats) — replay as-is
+      // records normally carry engine-native colours (0..1); a record with
+      // 8-bit channels (or 3-channel RGB) is normalized defensively — the
+      // engine clamps >1 to white, which painted whole strokes white
       const recBrush = rec.brush as Record<string, unknown>;
-      const col = recBrush.color as number[] | undefined;
-      if (Array.isArray(col) && col.length === 3) recBrush.color = [col[0], col[1], col[2], 1];
+      for (const key of ['color', 'background'] as const) {
+        const c = recBrush[key] as number[] | undefined;
+        if (!Array.isArray(c)) continue;
+        if (c.some((v) => v > 1)) {
+          recBrush[key] = [c[0] / 255, c[1] / 255, c[2] / 255, (c[3] ?? 1) > 1 ? (c[3] as number) / 255 : (c[3] ?? 1)];
+        } else if (c.length === 3) {
+          recBrush[key] = [c[0], c[1], c[2], 1];
+        }
+      }
       const opPath = resolve(tmp, `r${i}.json`);
       writeFileSync(opPath, JSON.stringify(rec));
       const res = spawnSync(engine, ['paint-stroke', resolve(root, layer.imageFile), opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
