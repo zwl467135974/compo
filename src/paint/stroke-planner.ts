@@ -225,15 +225,18 @@ export class StrokePlanner {
         // sweep band (hair over hair — the photo's sweep lies on the face
         // edge at the temple rows)
         const tStrand = (y - yHairline) / F;
-        const inFace = Math.abs(x - fcx) < faceHalf(y, 1);
+        // per-side fitted halves (v17): gate on the point's OWN side — the
+        // fixed right half let left-side strands slip the face guard
+        const side = x >= fcx ? 1 : -1;
+        const inFace = Math.abs(x - fcx) < faceHalf(y, side);
         const sweepBand = inFace
-          && Math.abs(x - fcx) > faceHalf(y, 1) - 0.085 * F
+          && Math.abs(x - fcx) > faceHalf(y, side) - 0.085 * F
           && tStrand > 0.30 && tStrand < 0.52;
         if (hairlineYAt && y > hairlineYAt(x) + 0.004 * F && inFace && !sweepBand) break;
         // the ear seam only: strands may cross the ear itself (the photo's
         // wisps lie OVER the ear) — they just must not walk the face seam
         if (earOut && y > (earTop ?? 0) && y < (earBot ?? 0)
-          && Math.abs(x - fcx) < faceHalf(y, 1) + 0.020 * F) break;
+          && Math.abs(x - fcx) < faceHalf(y, side) + 0.020 * F) break;
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         // per-step wander: hair never falls in a perfectly straight line
         const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.4;
@@ -285,15 +288,16 @@ export class StrokePlanner {
       // face interior below the arch = forehead/skin: dead, except over the
       // temple sweep band (hair over hair)
       const tS = (qy - yHairline) / F;
-      const inFace = Math.abs(qx - fcx) < faceHalf(qy, 1);
+      const qSide = qx >= fcx ? 1 : -1; // per-side fitted halves (v17)
+      const inFace = Math.abs(qx - fcx) < faceHalf(qy, qSide);
       const sweepBand = inFace
-        && Math.abs(qx - fcx) > faceHalf(qy, 1) - 0.085 * F
+        && Math.abs(qx - fcx) > faceHalf(qy, qSide) - 0.085 * F
         && tS > 0.30 && tS < 0.52;
       const onSkin = !!(hairlineYAt && qy > hairlineYAt(qx) + 0.004 * F && inFace && !sweepBand);
       // the ear seam: strands must not walk the face-attachment seam (over
       // the ear itself is fine — the photo's wisps lie on the ear)
       const onSeam = !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
-        && Math.abs(qx - fcx) < faceHalf(qy, 1) + 0.020 * F);
+        && Math.abs(qx - fcx) < faceHalf(qy, qSide) + 0.020 * F);
       const dead = onSkin || onSeam;
       if (dead) return { x: qx, y: qy, dead };
       if (qy > yHairline + 0.016 * F && !sweepBand) {

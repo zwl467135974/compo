@@ -7,24 +7,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { StrokePlanner, mulberry32 } from '../src/paint/stroke-planner.js';
-import { buildGeom } from '../src/paint/facetemplate.js';
+import { fitRegion } from '../src/paint/face-fit.js';
 import { readFileSync } from 'node:fs';
 
 const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
 const field = JSON.parse(readFileSync('demo/genesis-face/face-field.json', 'utf8'));
-const W = 236, H = 163;
 
 function makePlanner(seed: number): StrokePlanner {
-  const g = buildGeom(W, H, 0, 0.761, { rows: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, eyeOffset: fit.eyeOffset });
-  return new StrokePlanner({
-    W, H,
-    fcx: g.fcx, yHairline: g.yHairline, faceH: g.faceH, yChin: g.yChin,
-    faceHalf: (y, side) => g.faceHalfAt(y, side),
-    hairHalf: (y, side) => g.halfAt(y, side),
-    partX: g.fcx,
-    eyeDX: g.eyeDX, eyeYL: g.eyeYL, eyeYR: g.eyeYR, eyeHW: g.eyeHW, EH: 0.05 * g.faceH,
-    yBrow: g.yBrow, yMouth: g.yMouth, mouthHW: g.mouthHW, yNose: g.yNose, noseHW: g.noseHW, yEyes: g.yEyes,
-  }, field, {
+  // the PRODUCTION region (fitRegion) — the exact tables the renderer drew.
+  // A hand-rolled region silently misses newer fields: when the per-column
+  // hairline (v17) landed, this fixture's region lacked hairlineYAt and the
+  // planner's on-skin guard went dark in tests while production stayed right.
+  return new StrokePlanner(fitRegion(fit), field, {
     hair: fit.hair, skin: { lit: fit.skin.lit, mid: fit.skin.mid, shadow: fit.skin.shadow },
     brow: [116, 92, 78],
     lip: { up: fit.anchorsUp ?? [224, 170, 158], lo: fit.anchorsLo ?? [219, 106, 112] },
@@ -48,18 +42,27 @@ test('plan shape — every category present, counts sane', () => {
 });
 
 test('hair strands stay in the hair region (not on the face, not off-head)', () => {
-  const g = buildGeom(W, H, 0, 0.761, { rows: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 }, eyeOffset: fit.eyeOffset });
+  const g = fitRegion(fit);
   const planner = makePlanner(11);
-  const strands = planner.planHairStrands(80);
+  // the real region's hairline guard terminates strands that walk onto the
+  // skin (by design), so request more strands for the same coverage bar
+  const strands = planner.planHairStrands(110);
   let checked = 0;
   for (const st of strands) {
     for (const p of st.points) {
       const side = p.x >= g.fcx ? 1 : -1;
-      const hw = g.halfAt(p.y, side);
-      const fh = g.faceHalfAt(p.y, side);
+      const hw = g.hairHalf(p.y, side);
+      const fh = g.faceHalf(p.y, side);
       const d = Math.abs(p.x - g.fcx);
       assert.ok(d < hw, `strand point off-head: ${p.x},${p.y} d=${d.toFixed(1)} hw=${hw.toFixed(1)}`);
-      if (p.y > g.yHairline + 2) assert.ok(d > fh - 1, `strand point on the face: ${p.x},${p.y}`);
+      // "on the face" = below the point's OWN column's hairline (the v17
+      // per-column table) and inside the face half — above the local
+      // hairline is hair even where the scalar row would say skin. The
+      // temple sweep band (t 0.30..0.52 within 0.085F of the edge) is
+      // sanctioned: the photo's sweep lies ON the face edge there.
+      const tS = (p.y - g.yHairline) / g.faceH;
+      const inSweep = d > fh - 0.085 * g.faceH && tS > 0.30 && tS < 0.52;
+      if (p.y > g.hairlineYAt(p.x) + 2 && !inSweep) assert.ok(d > fh - 1, `strand point on the face: ${p.x},${p.y}`);
       checked++;
     }
   }
