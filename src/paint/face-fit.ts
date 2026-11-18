@@ -494,9 +494,18 @@ export function fitFace(
   // table takes two window-3 passes (endpoints pinned). The big shape
   // survives; the per-row jitter cannot.
   const regularize = (tbl: Array<[number, number]>, passes = 2): Array<[number, number]> => {
+    // 3-point MEDIAN, not mean: the mean flattened the jaw's steep taper
+    // (a monotone descent's mid anchors get pulled ~3px toward the flat
+    // neighbours by the low values beyond them — the owner's red line sat
+    // exactly in that gap). The median kills single-row noise spikes and
+    // preserves monotone tapers and bump peaks untouched.
     let v = tbl.map(([, x]) => x);
     for (let p = 0; p < passes; p++) {
-      v = v.map((x, i) => (i === 0 || i === v.length - 1 ? x : 0.25 * v[i - 1] + 0.5 * x + 0.25 * v[i + 1]));
+      v = v.map((x, i) => {
+        if (i === 0 || i === v.length - 1) return x;
+        const tri = [v[i - 1], x, v[i + 1]].sort((a, b) => a - b);
+        return tri[1];
+      });
     }
     return tbl.map(([t], i) => [t, +v[i].toFixed(3)]) as Array<[number, number]>;
   };

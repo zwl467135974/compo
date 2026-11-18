@@ -246,7 +246,18 @@ export class StrokePlanner {
         // (the base render cuts the curtain there on purpose). Stop the
         // strand at the band: it may fall above or below the ear, not on it
         const win = side < 0 ? earWinL : earWinR;
-        if (win && y > win.top && y < win.bot && Math.abs(x - fcx) > faceHalf(y, side) - 0.004 * F) break;
+        // the EAR SLAB keep-out (v21c): only the ear's own region — between
+        // the smooth cheek line and the silhouette edge. A band-wide
+        // keep-out left a strand-free rectangle in the curtain (the base
+        // without its strands = a hard-edged dark patch the eye catches).
+        // The hair above/behind the ear keeps its strands.
+        if (win && y > win.top && y < win.bot) {
+          const fTop = faceHalf(win.top - 2, side);
+          const fBot = faceHalf(win.bot + 5, side);
+          const cheekY = fTop + (fBot - fTop) * ((y - win.top) / (win.bot - win.top));
+          const xIn = (x - fcx) * side - cheekY;
+          if (xIn > 0.002 * F && xIn < 0.11 * F) break;
+        }
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         // per-step wander: hair never falls in a perfectly straight line
         const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.4;
@@ -314,8 +325,13 @@ export class StrokePlanner {
       // the EAR WINDOWS (v19, per side): a lock point inside the side's
       // window paints hair over the exposed ear — dead
       const qWin = qSide < 0 ? earWinL : earWinR;
-      const onSeam = !!(qWin && qy > qWin.top && qy < qWin.bot
-        && Math.abs(qx - fcx) > faceHalf(qy, qSide) - 0.004 * F);
+      const onSeam = !!(qWin && qy > qWin.top && qy < qWin.bot && (() => {
+        const fTop = faceHalf(qWin.top - 2, qSide);
+        const fBot = faceHalf(qWin.bot + 5, qSide);
+        const cheekY = fTop + (fBot - fTop) * ((qy - qWin.top) / (qWin.bot - qWin.top));
+        const xIn = (qx - fcx) * qSide - cheekY;
+        return xIn > 0.002 * F && xIn < 0.11 * F;
+      })());
       const dead = onSkin || onSeam;
       if (dead) return { x: qx, y: qy, dead };
       if (qy > yHairline + 0.016 * F && !sweepBand) {
