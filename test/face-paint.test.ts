@@ -41,7 +41,7 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 21, 'the format bumped to 21');
+    assert.equal(m.version, 22, 'the format bumped to 22');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
@@ -249,7 +249,7 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
     const before = readFileSync(join(dir, 'images', 'paint.png'));
     await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 21, 'the format bumped to 21');
+    assert.equal(m.version, 22, 'the format bumped to 22');
     const conv = m.layers[1].conv;
     assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
     assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');

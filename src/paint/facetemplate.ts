@@ -64,7 +64,7 @@ export interface FaceTemplateSpec {
   } | null;
   /** the PER-SIDE ear bands (v19) — a photo may show BOTH ears, each with
    *  its own window and shading; earring = the measured metal sparkle */
-  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
   /** render mode only: value contrast multiplier (default 1) */
@@ -273,9 +273,9 @@ export interface Geom {
   /** the PER-SIDE ear windows (v19, pixel rows) — a photo may show both
    *  ears; null side = hair covers it. These drive the curtain cut, the
    *  strand keep-out and the ear shading */
-  earWinL: { top: number; bot: number } | null;
-  earWinR: { top: number; bot: number } | null;
-  earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
+  earWinL: { top: number; bot: number; poke?: number } | null;
+  earWinR: { top: number; bot: number; poke?: number } | null;
+  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
   /** the PER-SIDE brow boxes (v21, pixel coords) — the band shading and
    *  the brow hairs follow the measured mask span; null = analytic band */
   browBoxL: { x0: number; x1: number; top: number; bot: number } | null;
@@ -339,7 +339,7 @@ export interface FaceMeasure {
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   } | null;
   /** the PER-SIDE ear bands (v19) — both ears when the photo shows both */
-  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
   /** the measured curtain DENSITY table (same t convention as hairHalf,
    *  value 0..1) — solid mass vs the see-through bottom wisps */
   hairDens?: Array<[number, number]>;
@@ -446,8 +446,8 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // photo may show BOTH ears — each side gets its own window and shading,
   // with the measured earring flag for the sparkle pass
   const ebs = measure.earBands;
-  const winAt = (b: { top: number; bot: number } | null | undefined): { top: number; bot: number } | null =>
-    b ? { top: yHairline + b.top * faceH, bot: yHairline + b.bot * faceH } : null;
+  const winAt = (b: { top: number; bot: number; poke?: number } | null | undefined): { top: number; bot: number; poke?: number } | null =>
+    b ? { top: yHairline + b.top * faceH, bot: yHairline + b.bot * faceH, poke: b.poke } : null;
   // the PER-SIDE brow boxes (v21): the mask spans in pixel coords — the
   // band shading and the brow hairs follow the real brows, not the
   // analytic ±0.30·maxHalf band
@@ -768,13 +768,16 @@ export function validateFaceSpec(raw: {
     for (const k of ['left', 'right'] as const) {
       const b = ebs[k];
       if (b === null || b === undefined) continue;
-      const bb = b as { top?: unknown; bot?: unknown; earring?: unknown };
+      const bb = b as { top?: unknown; bot?: unknown; earring?: unknown; poke?: unknown };
       if (typeof bb !== 'object' || bb === null || typeof bb.top !== 'number' || typeof bb.bot !== 'number'
         || bb.top < 0 || bb.bot > 1 || bb.top >= bb.bot) {
         throw new Error(`faceTemplate: earBands.${k} must be { top, bot, earring? } faceH fractions, top < bot (or null)`);
       }
       if (bb.earring !== undefined && typeof bb.earring !== 'boolean') {
         throw new Error(`faceTemplate: earBands.${k}.earring must be a boolean`);
+      }
+      if (bb.poke !== undefined && (typeof bb.poke !== 'number' || bb.poke < 0 || bb.poke > 0.12)) {
+        throw new Error(`faceTemplate: earBands.${k}.poke must be a faceH fraction 0..0.12`);
       }
     }
   }
@@ -1108,8 +1111,16 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           // tips), so the skin region comes out EAR-SHAPED, not a straight
           // rectangle. The top rows keep their hair (the photo's hair
           // covers the ear's top ~3px).
+          // the POKE cap (v22): the visible ear is a sliver — this photo's
+          // probe measured 2-5px past the cheek line while fh (the bridged
+          // ear outer edge) opened the whole cheek→hair gap as skin (the
+          // pale patches). Cap the cut's outer edge to the measured poke:
+          // the gap keeps its hair, the sliver keeps its shading lines.
+          const outer = win.poke !== undefined
+            ? Math.min(fh, slabInner + Math.max(0.004, win.poke) * faceH)
+            : fh;
           const cut = smoothstep(slabInner - 0.004 * faceH, slabInner + 0.004 * faceH, dAbs)
-            * (1 - smoothstep(fh - 0.004 * faceH, fh + 0.004 * faceH, dAbs))
+            * (1 - smoothstep(outer - 0.004 * faceH, outer + 0.004 * faceH, dAbs))
             * smoothstep(win.top, win.top + 0.02 * faceH, y)
             * (1 - smoothstep(win.bot - 0.012 * faceH, win.bot, y));
           earK = cut;
@@ -1224,7 +1235,20 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const ul = bump(Math.hypot((x - fcx) / (0.060 * faceH), (y - (yMouth + 0.070 * faceH)) / (0.032 * faceH)));
         I *= 1 - 0.42 * ul; // under-lip → chin top（photo 实测强阴影）
       }
-      I *= 1 - 0.20 * smoothstep(0.86, 1.0, tFace); // jaw / under-chin core
+      // jaw / under-chin core + the NECK SHADOW: the jaw occludes the strip
+      // below and beside the chin mound (photo: neck lum ~105-130 vs the lit
+      // chin ~200 — the light grid's 0.60 floor could not reach it, the
+      // strip stayed lit-skin bright and the bottom cells held ΔE 50-80).
+      // Dark OUTSIDE the chin mound (the same mound relief() raises), lit ON
+      // it — the occlusion is physical, the grid then fits the residual.
+      {
+        const cu2 = (x - fcx) / (0.07 * h);
+        const cv2 = (y - (yChin - 0.05 * faceH)) / (0.06 * faceH);
+        const offBall = Math.min(1.6, Math.sqrt(cu2 * cu2 + cv2 * cv2));
+        const core = 0.20 * smoothstep(0.86, 1.0, tFace);
+        const neck = 0.34 * smoothstep(0.84, 0.96, tFace) * smoothstep(1.0, 1.6, offBall);
+        I *= 1 - Math.min(0.62, core + neck);
+      }
       if (contrast !== 1) I = (I - 0.72) * contrast + 0.72;
       [r, gg, b] = skinRamp(Math.min(1, Math.max(0, I)));
 

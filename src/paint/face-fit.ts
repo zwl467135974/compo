@@ -86,7 +86,7 @@ export interface FaceFitData {
    *  legacy single-side `earBand` keeps the taller window for old readers.
    *  `earring` = a bright stud/dangle measured inside the band (ear luma
    *  140-175, metal 215+) — the shading pass adds the sparkle */
-  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null };
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null };
   /** the PER-SIDE brow shapes (v21, faceHpx fractions: dx from centerX, dy
    *  from the hairline row) — the semantic mask's own brow span. The
    *  analytic band sat up to 9px inward of the real brows and one row
@@ -270,7 +270,7 @@ export function fitFace(
   // sides). The matte half gives the hair silhouette. Anchored on fixed t
   // grids so the tables are resolution-free ratios (scaleFit carries them
   // untouched), normalized so the renderer's own maxHalf convention holds.
-  const skinRun = (y: number): [number, number] => {
+  const skinRun = (y: number): [number, number, boolean, boolean] => {
     // [halfL, halfR] from centerX: walk OUT from the face centre per side,
     // bridging gaps up to 0.18·faceH (interior features — brows, eyes,
     // lashes, an eye WITH its shadow band is ~0.16·faceH wide — split the
@@ -278,19 +278,59 @@ export function fitFace(
     // SUSTAINED barrier (the hair mass past the face edge is dark for far
     // more than the bridge budget). A 1-3px lit strand inside the hair
     // cannot resume the walk (it must sustain skin-like for the budget).
+    // THE EDGE IS THE MIDPOINT (2026-11-18, owner: the image is the judge —
+    // the forensic overlay showed the red parameter curve narrower and
+    // cornered against the photo's own edge): stopping at the last
+    // skin-classifier pixel reads the soft jaw edge NARROW (the blur's
+    // shadow zone fails the classifier — plateau then snap-back at the ear
+    // band: corner-plateau-corner, the owner's waves). The photo's visible
+    // boundary is the BLUR'S MIDDLE: find the first sustained dark barrier
+    // (hair, lum<120 ×3) or paper (lum>235 ×3) past the last clear-skin
+    // pixel and split the difference — the edge lands mid-gradient, where
+    // a human reads the silhouette.
     const GAP = Math.max(8, Math.round(0.18 * faceHpx));
+    const SEEK = Math.max(6, Math.round(0.12 * faceHpx));
+    const lumAt = (x: number): number => {
+      const p = (y * W + x) * 4;
+      return 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
+    };
     const ok = (x: number): boolean =>
       x >= 0 && x < W && isSkin(pd, W, x, y) && (!matteRaw || matteRaw[y * W + x] > 100);
-    if (!ok(centerX)) return [-1, -1];
-    const walk = (dir: 1 | -1): number => {
-      let edge = centerX, gap = 0;
+    const sustained = (x: number, dir: 1 | -1, test: (xx: number) => boolean): boolean => {
+      for (let k = 0; k < 3; k++) {
+        const xx = x + dir * k;
+        if (xx < 0 || xx >= W || !test(xx)) return false;
+      }
+      return true;
+    };
+    if (!ok(centerX)) return [-1, -1, false, false];
+    const walk = (dir: 1 | -1): [number, boolean] => {
+      let edge = centerX, gap = 0, lastSkin = centerX;
       for (let x = centerX + dir; x >= 0 && x < W; x += dir) {
-        if (ok(x)) { edge = x; gap = 0; }
+        if (ok(x)) { edge = x; gap = 0; lastSkin = x; }
         else if (++gap > GAP) break;
       }
-      return Math.abs(edge - centerX);
+      // the soft-edge midpoint: from the last clear-skin pixel, seek the
+      // first sustained hair/paper barrier within SEEK px and split the
+      // difference. NO barrier in range means the boundary is AMBIGUOUS —
+      // the see-through wisp zone (hair strands over paper, lum 135-200:
+      // neither a dark barrier nor sustained white within reach) — the row
+      // reports unreliable and the anchor builder interpolates the smooth
+      // envelope from the reliable neighbours instead of trusting a read
+      // that dips wherever the classifier happened to fail (the owner's
+      // notches: cheek wide → wisp rows narrow → jaw wide again)
+      let barrier = -1;
+      for (let k = 1; k <= SEEK; k++) {
+        const x = lastSkin + dir * k;
+        if (x < 0 || x >= W) break;
+        if (sustained(x, dir, (xx) => lumAt(xx) < 120) || sustained(x, dir, (xx) => lumAt(xx) > 235)) { barrier = x; break; }
+      }
+      if (barrier >= 0) return [Math.abs(Math.round((lastSkin + barrier) / 2) - centerX), true];
+      return [Math.abs(edge - centerX), false];
     };
-    return [walk(-1), walk(1)];
+    const [hl, fl] = walk(-1);
+    const [hr, fr] = walk(1);
+    return [hl, hr, fl, fr];
   };
   const matteHalfSideAt = (y: number, side: 1 | -1): number => {
     // the matte alone LEAKS (u2net smears the subject over the white
@@ -318,13 +358,13 @@ export function fitFace(
   };
   const matteHalfAt = (y: number): number =>
     Math.max(matteHalfSideAt(y, -1), matteHalfSideAt(y, 1));
-  const samples: Array<{ t: number; face: number; sl: number; sr: number }> = [];
+  const samples: Array<{ t: number; face: number; sl: number; sr: number; rl: boolean; rr: boolean }> = [];
   let maxHalfM = 1;
   for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + faceHpx)); y++) {
-    const [sl, sr] = skinRun(y);
+    const [sl, sr, rl, rr] = skinRun(y);
     const face = sl >= 0 && sr >= 0 ? Math.min(sl, sr) : Math.max(sl, sr);
     if (face < 4) continue; // strays (a lit strand passing the skin test)
-    samples.push({ t: (y - yHairline) / faceHpx, face, sl, sr });
+    samples.push({ t: (y - yHairline) / faceHpx, face, sl, sr, rl, rr });
     if (face > maxHalfM) maxHalfM = face;
   }
   if (samples.length < 12) throw new Error('faceFit: silhouette read failed (too few clean skin rows)');
@@ -414,10 +454,70 @@ export function fitFace(
   // therefore CARRIES the ear; the ear structure (helix/concha/lobe lines)
   // renders on the protrusion. The earlier earClamp here pulled the
   // outline in and split the ear off into a floating pocket — reverted.
-  const earBandsM: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null }
+  // The POKE (v22): the visible ear is a SLIVER — this photo's probe puts
+  // it at 2-5px past the cheek line, while the trend heuristic opened
+  // 26-30px windows and the slab painted the cheek→hair GAP as skin (the
+  // pale patches). poke = the band's max run minus the zone trend, in
+  // faceH fractions; the render caps the cut's outer edge to it.
+  const pokeOf = (band: { top: number; bot: number } | null, key: 'sl' | 'sr', relKey: 'rl' | 'rr'): number => {
+    if (!band) return 0;
+    // the cheek reference is a MONOTONE spline through the reliable rows
+    // bracketing the band — a linear bracket cannot carry the cheekbone's
+    // own convexity and counted the bulge into the ear (12px where the
+    // photo probe says 2-5px). Three reliable rows per side feed the
+    // spline; the residual at band rows is the ear.
+    const rel = samples.filter((s) => s[relKey] && s[key] >= 4);
+    const below = rel.filter((s) => s.t < band.top).slice(-3);
+    const above = rel.filter((s) => s.t > band.bot).slice(0, 3);
+    if (below.length < 2 || above.length < 2) return 0;
+    const pairs = [...below, ...above].map((s) => [s.t, s[key] / maxHalfM] as [number, number]);
+    // the VISIBLE edge per band row: barrier-first with a 3px gap budget —
+    // the samples' walk bridges the thin hair veil ONTO the ear (the
+    // anatomical extent, 11-12px on this photo per the parse mask) while
+    // the photo SHOWS a 2-5px sliver; the slab must cap to what is visible
+    const SEEK2 = Math.max(6, Math.round(0.12 * faceHpx));
+    const visibleEdgeAt = (t: number, dir: 1 | -1): number => {
+      const y = Math.max(0, Math.min(H - 1, Math.round(yHairline + t * faceHpx)));
+      const lumAt = (x: number): number => {
+        const p = (y * W + x) * 4;
+        return 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
+      };
+      const skinOk = (x: number): boolean =>
+        x >= 0 && x < W && isSkin(pd, W, x, y) && (!matteRaw || matteRaw[y * W + x] > 100);
+      const sus = (x: number, test: (xx: number) => boolean): boolean => {
+        for (let k = 0; k < 3; k++) {
+          const xx = x + dir * k;
+          if (xx < 0 || xx >= W || !test(xx)) return false;
+        }
+        return true;
+      };
+      let lastSkin = centerX, gap = 0;
+      for (let x = centerX + dir; x >= 0 && x < W; x += dir) {
+        if (skinOk(x)) { lastSkin = x; gap = 0; }
+        else if (++gap > 3) break;
+      }
+      for (let k = 1; k <= SEEK2; k++) {
+        const x = lastSkin + dir * k;
+        if (x < 0 || x >= W) break;
+        if (sus(x, (xx) => lumAt(xx) < 120) || sus(x, (xx) => lumAt(xx) > 235)) {
+          return Math.abs(Math.round((lastSkin + x) / 2) - centerX);
+        }
+      }
+      return Math.abs(lastSkin - centerX);
+    };
+    let maxPoke = 0;
+    for (const s of samples) {
+      if (s.t < band.top || s.t > band.bot || !s[relKey]) continue;
+      const splineRef = splineHalfAt(pairs, s.t) * maxHalfM;
+      const dir: 1 | -1 = key === 'sr' ? 1 : -1;
+      maxPoke = Math.max(maxPoke, visibleEdgeAt(s.t, dir) - splineRef);
+    }
+    return +(Math.min(0.12, Math.max(0, maxPoke) / faceHpx)).toFixed(3);
+  };
+  const earBandsM: { left: { top: number; bot: number; earring: boolean; poke: number } | null; right: { top: number; bot: number; earring: boolean; poke: number } | null }
     = {
-      left: earBandL ? { top: earBandL.top, bot: earBandL.bot, earring: earBandL.earring } : null,
-      right: earBandR ? { top: earBandR.top, bot: earBandR.bot, earring: earBandR.earring } : null,
+      left: earBandL ? { top: earBandL.top, bot: earBandL.bot, earring: earBandL.earring, poke: pokeOf(earBandL, 'sl', 'rl') } : null,
+      right: earBandR ? { top: earBandR.top, bot: earBandR.bot, earring: earBandR.earring, poke: pokeOf(earBandR, 'sr', 'rr') } : null,
     };
   // the legacy single band (older readers): the side whose window is taller
   const earLegacy: { top: number; bot: number; side: 1 | -1 } | null =
@@ -428,18 +528,39 @@ export function fitFace(
       : earBandR ? { top: earBandR.top, bot: earBandR.bot, side: 1 as const }
       : earBandL ? { top: earBandL.top, bot: earBandL.bot, side: -1 as const }
       : null;
+  // the ENVELOPE reader (2026-11-18, owner: the image is the judge): per
+  // side, only the rows where the walk found a real barrier (hair mass or
+  // paper) are measurements; the ambiguous rows (wisp zone — no barrier in
+  // reach) interpolate the smooth envelope between their reliable
+  // neighbours. Anchors then window-average the envelope, never the raw
+  // dips. The reliable row series is precomputed once per side.
+  const envelopeAt = (key: 'sl' | 'sr', relKey: 'rl' | 'rr', t: number): number => {
+    const rel = samples.filter((s) => s[relKey] && s[key] >= 4);
+    if (rel.length === 0) return -1;
+    const near = rel.filter((s) => Math.abs(s.t - t) <= 0.015);
+    if (near.length) {
+      let sum = 0;
+      for (const s of near) sum += s[key];
+      return sum / near.length;
+    }
+    // envelope: the reliable rows bracketing t, linear in t
+    const below = rel.filter((s) => s.t < t);
+    const above = rel.filter((s) => s.t > t);
+    if (!below.length) return above[0][key];
+    if (!above.length) return below[below.length - 1][key];
+    const b = below[below.length - 1], a = above[0];
+    return b[key] + ((t - b.t) / Math.max(1e-6, a.t - b.t)) * (a[key] - b[key]);
+  };
   const faceAt = (t: number): number => {
     // the anchors AVERAGE a ±0.015·faceH sample window (≈4 rows) — the
     // single nearest row carries the classifier's per-row jitter (see
-    // regularize). The ear rows read the raw runs: the ear IS part of the
-    // visible skin silhouette (see the NOTE above earBandsM)
-    const near = samples.filter((s) => Math.abs(s.t - t) <= 0.015);
-    const rows = near.length ? near : [samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), samples[0])];
-    let sum = 0;
-    for (const s of rows) {
-      sum += s.sl >= 0 && s.sr >= 0 ? Math.min(s.sl, s.sr) : Math.max(s.sl, s.sr);
-    }
-    return sum / rows.length / maxHalfM;
+    // regularize). The envelope covers the wisp rows (see envelopeAt)
+    const sl = envelopeAt('sl', 'rl', t);
+    const sr = envelopeAt('sr', 'rr', t);
+    if (sl < 0 && sr < 0) return 0;
+    if (sl < 0) return sr / maxHalfM;
+    if (sr < 0) return sl / maxHalfM;
+    return Math.min(sl, sr) / maxHalfM;
   };
   const hairAt = (t: number): number => {
     // the matte serves EVERY row directly (the crown rows t<0 have no skin
@@ -485,7 +606,16 @@ export function fitFace(
     }
     return Math.max(0, Math.abs(stop - centerX));
   };
-  const OUT_T = [0, 0.05, 0.11, 0.18, 0.24, 0.31, 0.37, 0.42, 0.47, 0.53, 0.58, 0.63, 0.68, 0.73, 0.79, 0.85, 0.92, 0.98];
+  const OUT_T = [0, 0.05, 0.11, 0.18, 0.24,
+    // DENSE from the cheekbone down (0.025 step): the ear bump and the jaw
+    // arc are SMOOTH curves in the photo, but at 0.05 spacing the anchors
+    // sampled them as plateau+steep-flank trapezoids — the spline rendered
+    // the corners (the owner's waves). Dense anchors let the monotone
+    // spline trace the measured arcs; 35 anchors stays inside the loader's
+    // 6..40 window.
+    0.30, 0.325, 0.35, 0.375, 0.40, 0.425, 0.45, 0.475, 0.50, 0.525, 0.55,
+    0.575, 0.60, 0.625, 0.65, 0.675, 0.70, 0.725, 0.75, 0.775, 0.80, 0.825,
+    0.85, 0.875, 0.90, 0.925, 0.95, 0.975];
   // REGULARIZE the silhouette: a real jaw is a SMOOTH curve, and the
   // 1px-row walks are noisy (the classifier's soft edge, strand gaps) —
   // the owner's red boxes were the noise imaging straight onto the face
@@ -520,33 +650,27 @@ export function fitFace(
   // fringe line at temple rows). faceHalfAt consumes the side's table when
   // present — it is the VISIBLE SKIN boundary, which is exactly per-side.
   const sideAt = (t: number, side: 'sl' | 'sr'): number => {
-    // the same ±0.015·faceH window average as faceAt
+    // the envelope: reliable rows window-average, ambiguous rows interpolate
+    // (see envelopeAt). A side with no clean reading at all falls back to
+    // the symmetric face — never collapses to 0
+    const v = envelopeAt(side, side === 'sl' ? 'rl' : 'rr', t);
+    if (v >= 0) return Math.max(2, v) / maxHalfM;
     const near = samples.filter((s) => Math.abs(s.t - t) <= 0.015);
     const rows = near.length ? near : [samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), samples[0])];
     let sum = 0;
-    for (const s of rows) {
-      // a side with no clean reading at a row (hair fully over it) falls
-      // back to the symmetric face — never collapses to 0. The ear rows
-      // read raw: the ear's outer edge IS the visible skin boundary
-      sum += s[side] >= 4 ? s[side] : s.face;
-    }
+    for (const s of rows) sum += s[side] >= 4 ? s[side] : s.face;
     return Math.max(2, sum / rows.length) / maxHalfM;
   };
   const outlineL = regularize(OUT_T.map((t) => [t, +sideAt(t, 'sl').toFixed(3)]) as Array<[number, number]>);
   outlineL.push([1.0, 0.12]);
   const outlineR = regularize(OUT_T.map((t) => [t, +sideAt(t, 'sr').toFixed(3)]) as Array<[number, number]>);
   outlineR.push([1.0, 0.12]);
-  // BOUND the divergence: the soft jaw-to-hair boundary lets the walk
-  // overshoot into the curtain (warm-brown edge pixels pass the skin test
-  // — the right jaw read 0.724 where the photo's curtain covers at 0.655).
-  // The per-side table may only diverge ±0.02 (≈1px) from the symmetric
-  // jaw model: the real ear/cheek asymmetry (≤0.017) survives, the
-  // soft-edge overshoot does not.
-  const clampSide = (tbl: Array<[number, number]>): Array<[number, number]> =>
-    tbl.map(([t, v], i) => {
-      const sym = outlineM[Math.min(i, outlineM.length - 1)][1];
-      return [t, +Math.min(sym + 0.02, Math.max(sym - 0.02, v)).toFixed(3)];
-    }) as Array<[number, number]>;
+  // NO clamp to the symmetric model: the ±0.02 freeze created flat walls
+  // (three anchors pinned at the ceiling = a vertical run in the rendered
+  // edge — a wave). The midpoint edge localization (skinRun) measures the
+  // photo's visible boundary directly; the tables stand on their own.
+  // BOUND the divergence instead where it matters: sideAt's floor (≥2px)
+  // and the loader's 6..40-pair shape check.
   // the PER-COLUMN hairline (v17): the first SUSTAINED skin row per column
   // (3 contiguous skin rows — a lit strand passing the skin test must not
   // anchor a column) — the real fringe/part shape, not the smooth arch
@@ -788,11 +912,18 @@ export function fitFace(
           const p2 = (y * W + x) * 4;
           const sl = 0.3 * stage[p2] + 0.59 * stage[p2 + 1] + 0.11 * stage[p2 + 2];
           const fl = 0.3 * f[0] + 0.59 * f[1] + 0.11 * f[2];
-          if (Math.abs(sl - fl) > 55) continue; // face|hair straddler guard
           // side boundary: |x−fcx| ≈ the outline half at this row
           const inRing = Math.abs(Math.abs(x - centerX) - ringFaceHalf) < 0.06 * faceHpx
             // arch boundary: y ≈ the hairline sweep at this column
             || (y < yHairline + 0.30 * faceHpx && Math.abs((y - yHairline) / faceHpx - archTOf(Math.abs(x - centerX) / (0.464 * faceHpx))) < 0.06);
+          // the straddler guard serves the face|hair RING only (the low-pass
+          // field smears the photo's skin across it). Interior cells must fit
+          // even when the render is far off: the guard used to skip ANY cell
+          // with a >55 lum gap, which skipped exactly the worst-fitted cells —
+          // the shadowed neck strip stayed lit-skin bright (render 156 vs
+          // photo 105) because the correction never reached it (a deadlock:
+          // wrong → skipped → stays wrong)
+          if (inRing && Math.abs(sl - fl) > 55) continue;
           // luminance alone misses WARM boundary pixels (a red-113 field reads
           // as luminance 90 and slipped through, driving the red channel up);
           // the red test rides at the same 100 as the luminance one
@@ -905,7 +1036,7 @@ export function fitFace(
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
+    outline: outlineM, outlineL, outlineR, hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
   };
 }
 
@@ -1198,7 +1329,7 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairLAnchors: Array<[number, number]> | undefined;
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
-  earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null | undefined;
+  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null | undefined;
   browShape: {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;

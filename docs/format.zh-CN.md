@@ -653,7 +653,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
 | `faceParse { id, modelRoot? }` | 人脸解析标签图（Genesis 脸部线，可选——存在时同时供给 `faceFit` 的逐侧眉形（v21））：在图层照片上跑 19 类 BiSeNet-R18（`models/face-parse-r18.onnx`，CPU ~120ms，每次拟合一次），把**语义区域**——皮肤 / 逐侧耳 / 眉 / 眼 / 鼻 / 唇 / 发 / 颈 / 衣——以 RLE 对存为层的 `faceParse`（v20）。模型缺失时错误信息带获取命令。输出零照片像素 |
-| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
+| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）；v22 加 `earBands.poke`（实测可见耳外凸量——渲染把耳窗切割钳到它）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光、发丝反光条（沿发流方向的长条亮笔触——场亮带里取样，各向异性反光即数据）——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
 | `faceDetail { id, into, regions?, scale? }` | 局部高精度重绘：以 `scale`×（默认 3）重渲染整帧，把指定区域盒平均回写 `into` 的光栅——区域 `eyeL eyeR earL earR mouth nose`（默认全部六个），区域外一字不动。fit 的宽高比必须与目标栅格一致（scaleFit 是等比缩放，不重新构图） |
@@ -732,6 +732,7 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
 
+- **v22** —— `layer.faceFit` `earBands.poke`：实测可见耳过颊线的外凸量（faceH 比例，0..0.12）。照片探针显示可见耳只有 2-5px 的窄条，而趋势启发式开了 26-30px 的窗——耳窗切割现在把外缘钳到外凸量，颊→发的缝隙保住头发（苍白耳板就是缝隙被画成皮肤）。由 `faceFit` 写入；可选（旧拟合仍合法，缺省时不钳）。
 - **v21** —— `layer.faceFit` 逐侧眉形：`browShape { left, right }`——`{ dx0, dx1, top, bot }` faceH 比例（dx 自面部中心，dy 自发际行）。语义掩码自身的眉跨度：解析带比真眉向内最多 9px、下缘短一行（实测 browL 差距）。带着色与眉毛发沿实测盒；缺省 = 解析几何顶上。由 `faceFit` 在可选解析模型服务时写入（见 v20）。
 - **v20** —— `layer.faceParse`：人脸解析标签图——照片图层的 19 个语义
   类（皮肤、逐侧耳、眉、眼、鼻、唇、发、颈、衣），以游程对
