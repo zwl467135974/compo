@@ -765,6 +765,7 @@ the field claim `version: 13`.
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
 | `distributeLayers { ids, axis }` | even center spacing between the extremes (≥3 layers; extremes hold still) |
+| `faceParse { id, modelRoot? }` | the face-parsing label map (Genesis face line, optional): run the 19-class BiSeNet-R18 (`models/face-parse-r18.onnx`, CPU ~120 ms, once per fit) over the layer's photo and store the SEMANTIC regions — skin / per-side ears / brows / eyes / nose / lips / hair / neck / cloth — as RLE pairs on the layer's `faceParse` (v20). The error carries the fetch one-liner when the model is absent. Zero photo pixels in the output |
 | `faceFit { id, modelRoot? }` | the dense face read + fit (Genesis face line): matte (u2net), masked low-pass field, palette (skin/hair from luminance percentiles, plus the measured crown stop), light-placement grid (two-stage damped fit vs our own renderer), geometry (YuNet rows when the native CLI is present, a pure-TS fallback otherwise), and the MEASURED silhouette tables (v15: `outline` / `hairHalf` / `hairDens` / `earBand` / `paper`; v17 adds `outlineL` / `outlineR` / `hairlineCols`; v18 adds `hairHalfL` / `hairHalfR` — the crown lean; v19 adds `earBands` (per-side ear windows + the measured earring) — this person's geometry, not the canon template's) → stored as the layer's `faceFit` (v19). Zero photo pixels in the output |
 | `faceRender { id, into, w?, h? }` | render the fitted face into `into`'s raster — the analytic pipeline (renderHead) × the fitted parameters; the painting is fully generated |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | plan the face-detail strokes from `id`'s faceFit — hair strands (field-sampled colours, silhouette-clamped; `hairLocks` adds LOCK clumps on top: one tone per lock, 3-5 strands each, some forking mid-way), flyaways, brow hairs, lash clusters, iris accents, the lip gloss, and the hair GLINTS (elongated lit strokes along the flow direction in the field lit band — the anisotropic shine as data) — appended to `into`'s strokes and materialized through the native v2 core. Same seed = same plan |
@@ -857,6 +858,16 @@ v2 engine's atop composite) all gate on it.
 Additive optional fields keep version 1. Semantic changes bump `version`;
 readers reject newer versions loudly rather than misrender.
 
+- **v20** — `layer.faceParse`: the face-parsing label map — the
+  19 semantic classes (skin, per-side ears, brows, eyes, nose, lips,
+  hair, neck, cloth) of the photo layer as run-length pairs
+  `{ W, H, rle: [count, class, …] }` summing to W*H. Written by
+  `faceParse` (needs the optional model
+  `models/face-parse-r18.onnx`, CPU ~120 ms; gitignored until it earns
+  its size — the error carries the fetch one-liner). Consumed by the
+  measured upgrades (per-side ear bands, feature shapes). The loader
+  validates shape and class range; shared core in
+  `src/paint/face-parse-core.ts`.
 - **v19** — `layer.faceFit` per-side ear bands: `earBands { left, right }`,
   each side `{ top, bot, earring } | null` (faceH fractions from the
   hairline). A photo may show BOTH ears — the old single band + side vote

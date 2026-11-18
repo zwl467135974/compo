@@ -652,6 +652,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
+| `faceParse { id, modelRoot? }` | 人脸解析标签图（Genesis 脸部线，可选）：在图层照片上跑 19 类 BiSeNet-R18（`models/face-parse-r18.onnx`，CPU ~120ms，每次拟合一次），把**语义区域**——皮肤 / 逐侧耳 / 眉 / 眼 / 鼻 / 唇 / 发 / 颈 / 衣——以 RLE 对存为层的 `faceParse`（v20）。模型缺失时错误信息带获取命令。输出零照片像素 |
 | `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光、发丝反光条（沿发流方向的长条亮笔触——场亮带里取样，各向异性反光即数据）——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
@@ -730,6 +731,14 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 ## 版本策略
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
+
+- **v20** —— `layer.faceParse`：人脸解析标签图——照片图层的 19 个语义
+  类（皮肤、逐侧耳、眉、眼、鼻、唇、发、颈、衣），以游程对
+  `{ W, H, rle: [count, class, …] }` 存储且计数和为 W*H。由 `faceParse`
+  写入（需可选模型 `models/face-parse-r18.onnx`，CPU ~120ms；未赢得
+  体积前不入仓已 gitignore——错误信息带获取一行命令）。被测量升级
+  消费（逐侧耳带、特征形状）。加载器校验形状与类别范围；共享核心在
+  `src/paint/face-parse-core.ts`。
 
 - **v19** —— `layer.faceFit` 逐侧耳带：`earBands { left, right }`，每侧
   `{ top, bot, earring } | null`（发际行起的 faceH 比例）。一张照片可能

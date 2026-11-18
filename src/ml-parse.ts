@@ -9,33 +9,12 @@ import { existsSync } from 'node:fs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as ort from 'onnxruntime-node';
 import { throwIfCancelled } from './cancel.js';
+import { FACE_PARSE_CLASSES as FACE_PARSE, type FaceParseData } from './paint/face-parse-core.js';
+
+export { FACE_PARSE };
+export type { FaceParseData };
 
 export const FACE_PARSE_MODEL = 'face-parse-r18.onnx';
-
-/** empirical class map of this export (verified on the genesis photo —
- *  the label ORDER is export-specific, do not assume the dataset doc):
- *  0 background, 1 skin/face, 2 r_brow, 3 l_brow, 4/5 eyes, 6 eye_g,
- *  7 r_ear, 8 l_ear, 9 ear_r (earring), 10 nose, 11/13 neck, 12 mouth,
- *  14 cloth, 17 hair */
-export const FACE_PARSE = {
-  background: 0,
-  skin: 1,
-  rBrow: 2,
-  lBrow: 3,
-  rEar: 7,
-  lEar: 8,
-  earRing: 9,
-  nose: 10,
-  mouth: 12,
-  hair: 17,
-} as const;
-
-export interface FaceParseData {
-  W: number;
-  H: number;
-  /** per-pixel class label, row-major, box resolution */
-  labels: Uint8Array;
-}
 
 const sessionCache = new Map<string, Promise<ort.InferenceSession>>();
 

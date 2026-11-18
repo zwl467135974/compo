@@ -50,6 +50,17 @@ brush strokes). The closed loop: read → fit → render → plan → **grid-com
    box-average the named regions (`eyeL eyeR earL earR mouth nose`) back
    onto the base — sub-pixel-smooth features exactly where they matter,
    everything outside untouched.
+4b. **`faceParse { id, modelRoot? }`** (v20, optional) — face parsing: the
+   19-class semantic label map (skin / per-side ears / brows / eyes /
+   nose / lips / hair / neck / cloth) stored as RLE on the layer's
+   `faceParse`. Needs the optional model (50 MB, CPU ~120 ms); the panel
+   ⑥ shows the overlay and the region census, the agent runs
+   `compo_face_paint { parse: true }`.
+4c. **panel ⑦ grid compare** — the shared kernel (the same one
+   `compo_face_grid` and the verify script answer with) runs the 10×12
+   per-cell ΔE in the editor: mean/p90/max + the worst cells in the
+   status line, the heat overlay lands on the paint layer (diagnostic;
+   re-run ②③ to restore).
 5. **`softenBoundary { id, from? }`** (v16) — the soft-focus pass: small
    blur records walking the MEASURED silhouette edges (the same v15
    tables) and materializing through the shared convolution kernels; the

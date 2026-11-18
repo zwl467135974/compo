@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(doc.version as number)) {
-    issues.push(`version must be 1..19 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(doc.version as number)) {
+    issues.push(`version must be 1..20 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -839,7 +839,34 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           }
         }
       }
-      // v16 layer.conv (the convolution tools as persisted records): the
+      // v20 layer.faceParse (the face-parsing label map): reader-side shape
+      // check — the RLE pairs must sum to W*H and the classes stay 0..18
+      if (layer.faceParse !== undefined) {
+        if ((doc.version as number) < 20) {
+          issues.push(`${label}: faceParse requires version 20`);
+        } else {
+          const fp = layer.faceParse as Record<string, unknown>;
+          if (typeof fp !== 'object' || fp === null || typeof fp.W !== 'number' || typeof fp.H !== 'number'
+            || fp.W < 1 || fp.H < 1 || !Number.isInteger(fp.W) || !Number.isInteger(fp.H)) {
+            issues.push(`${label}: faceParse.W/H must be positive integers`);
+          } else if (!Array.isArray(fp.rle) || fp.rle.length === 0 || fp.rle.length % 2 !== 0
+            || !fp.rle.every((v: unknown) => typeof v === 'number' && Number.isInteger(v) && (v as number) >= 0)
+            || fp.rle.length > LIMITS.maxFaceParseRle) {
+            issues.push(`${label}: faceParse.rle must be 1..${LIMITS.maxFaceParseRle} [count, class] pairs`);
+          } else {
+            let total = 0;
+            let badClass = false;
+            for (let i = 0; i < fp.rle.length; i += 2) total += fp.rle[i] as number;
+            for (let i = 1; i < fp.rle.length; i += 2) {
+              if ((fp.rle[i] as number) > 18) { badClass = true; break; }
+            }
+            if (total !== fp.W * fp.H) {
+              issues.push(`${label}: faceParse.rle counts must sum to W*H (${total} ≠ ${(fp.W as number) * (fp.H as number)})`);
+            }
+            if (badClass) issues.push(`${label}: faceParse class labels must be 0..18`);
+          }
+        }
+      }
       // pixels are the rasterization of the list — the shape must be exact
       // so the records replay through the shared TS kernels
       if (layer.conv !== undefined) {

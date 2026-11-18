@@ -425,6 +425,14 @@ export type Op =
        *  only parameters do. Landmarks come from the native CLI when
        *  present, a pure-TS fallback otherwise. */
       modelRoot?: string }
+  | { op: 'faceParse'; id: string;
+      /** the face-parsing label map (format v20): run the 19-class
+       *  BiSeNet-R18 (models/face-parse-r18.onnx, CPU ~120ms, ONCE per
+       *  fit) over the layer's photo and store the semantic regions
+       *  (skin / per-side ears / brows / eyes / nose / lips / hair / neck
+       *  / cloth) as RLE pairs on the layer's `faceParse`. Needs the model
+       *  file; the error carries the fetch one-liner. */
+      modelRoot?: string }
   | { op: 'faceRender'; id: string; into: string;
       /** render the fitted face (renderHead in fit mode) into the `into`
        *  layer's raster (created canvas-sized when missing) */
@@ -2878,6 +2886,29 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       layer.faceFit = data as unknown as Record<string, unknown>;
       if (m.version < 19) m.version = 19;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
+      break;
+    }
+    case 'faceParse': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.kind !== 'image' || !layer.imageFile) throw new Error('faceParse: needs an image layer with pixels');
+      const modelRoot = op.modelRoot ?? process.env.COMPO_MODELS ?? resolve('models');
+      const { loadImage: loadImg3 } = await import('@napi-rs/canvas');
+      const pimg = await loadImg3(resolve(root, layer.imageFile));
+      const pcv = createCanvas(pimg.width, pimg.height);
+      pcv.getContext('2d').drawImage(pimg, 0, 0);
+      const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
+      const { parseFaceLabels, FACE_PARSE_MODEL } = await import('./ml-parse.js');
+      if (!existsSync(resolve(modelRoot, FACE_PARSE_MODEL))) {
+        throw new Error(`faceParse: the parsing model is not installed (${resolve(modelRoot, FACE_PARSE_MODEL)}). Fetch it: curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`);
+      }
+      const parse = await parseFaceLabels(pix, modelRoot);
+      if (!parse) throw new Error('faceParse: the model did not serve a label map');
+      const { rleEncodeFaceParse, faceParseCensus } = await import('./paint/face-parse-core.js');
+      const rle = rleEncodeFaceParse(parse.labels);
+      layer.faceParse = { W: parse.W, H: parse.H, rle };
+      if (m.version < 20) m.version = 20;
+      const census = faceParseCensus(parse.labels).slice(0, 5).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
+      console.log(`faceParse ${op.id}: parsed (${pix.W}×${pix.H}, ${rle.length / 2} runs; top: ${census})`);
       break;
     }
     case 'faceRender': {

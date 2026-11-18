@@ -39,6 +39,13 @@ ps: 参照照片画人像；区别——读取是密集的（抠图+场+调色�
 4. **`faceDetail { id, into, regions?, scale? }`** — 局部高精度重绘：以
    `scale`× 重渲染整帧，把指定区域（`eyeL eyeR earL earR mouth nose`）
    盒平均回写底图——五官关键处获得子像素平滑，区域外一字不动。
+4b. **`faceParse { id, modelRoot? }`**（v20，可选）——人脸解析：19 类
+   语义掩码（皮肤/逐侧耳/眉/眼/鼻/唇/发/颈/衣）以 RLE 存为层的
+   `faceParse`。需可选模型（50 MB，CPU ~120ms）；面板 ⑥ 显示覆盖层与
+   区域占比，agent 走 `compo_face_paint { parse: true }`。
+4c. **面板 ⑦ 网格对比**——共享内核（与 `compo_face_grid`、验收脚本同一
+   个）在编辑器内跑 10×12 逐格 ΔE：状态行给 mean/p90/max + 最差格，
+   热图覆盖层落在绘画层（诊断用，重跑 ②③ 即恢复）。
 5. **`softenBoundary { id, from? }`**（v16）——软焦 pass：小模糊记录沿
    **实测**轮廓边行走（同一批 v15 表），经共享卷积内核物化；记录持久在
    图层的 `conv`——收尾 pass 也是数据，像笔画一样可重放。

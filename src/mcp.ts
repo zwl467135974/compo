@@ -314,9 +314,10 @@ server.tool(
     detailRegions: z.array(z.enum(['eyeL', 'eyeR', 'earL', 'earR', 'mouth', 'nose'])).optional().describe('regions for detail (default: all six)'),
     detailScale: z.number().default(3),
     soften: z.boolean().default(false).describe('after planStrokes, soften the silhouette boundary: planBoundarySoften (blur records walking the MEASURED outline/curtain edges from the fit) + convStrokes — the crisp paint edge gains the reference\'s soft-focus read (format v16)'),
+    parse: z.boolean().default(false).describe('also run faceParse on the photo layer: the 19-class face-parsing label map (skin / per-side ears / brows / eyes / nose / lips / hair / neck / cloth) stored as layer.faceParse RLE — the semantic regions for the measured upgrades. Needs models/face-parse-r18.onnx (50 MB, CPU ~120 ms; fetch one-liner in the error when absent)'),
     opId: OP_ID,
   },
-  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, glints, detail, detailRegions, detailScale, soften, opId }, extra) =>
+  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, glints, detail, detailRegions, detailScale, soften, parse, opId }, extra) =>
     withLedger('compo_face_paint', opId, extra?.signal, async () => {
       const strokes = strokeLayer ?? `${paintLayer}-strokes`;
       const ops = [
@@ -326,6 +327,7 @@ server.tool(
         { op: 'addLayer', layer: { id: strokes, kind: 'image', name: 'face strokes' } },
         { op: 'planStrokes', id: photoLayer, into: strokes, seed, hairStrands, flyaways, glints, ...(hairLocks ? { hairLocks } : {}) },
         ...(soften ? [{ op: 'softenBoundary', id: paintLayer, from: photoLayer }] : []),
+        ...(parse ? [{ op: 'faceParse', id: photoLayer }] : []),
       ];
       const report = await applyOps(projectDir, ops as never);
       return JSON.stringify(report, null, 2);

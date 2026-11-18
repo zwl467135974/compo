@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 19 as const; // v19: layer.faceFit per-side ear bands (earBands { left, right } with the measured earring flag — a photo may show BOTH ears; the window fade opens the full band); v18: layer.faceFit per-side hair tables (hairHalfL/hairHalfR — the crown lean, measured by the per-side centre-out crown walk); v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
+export const FORMAT_VERSION = 20 as const; // v20: layer.faceParse (the face-parsing label map as RLE pairs [count, class, …] summing to W*H — the semantic regions the measured upgrade reads; v19: layer.faceFit per-side ear bands (earBands { left, right } with the measured earring flag — a photo may show BOTH ears; the window fade opens the full band); v18: layer.faceFit per-side hair tables (hairHalfL/hairHalfR — the crown lean, measured by the per-side centre-out crown walk); v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -33,6 +33,7 @@ export const LIMITS = {
   /** convolution records on one layer (layer.conv, v16 — the softening/
    *  smudging trail; each record walks its points at 0.15×size spacing) */
   maxConvRecords: 2000,
+  maxFaceParseRle: 200000,
   maxConvPoints: 2000,
 } as const;
 
@@ -449,6 +450,13 @@ export interface Layer {
    *  face renderer and the stroke planner consume — palette, light grid,
    *  geometry, the planning field. Written by `faceFit`. */
   faceFit?: Record<string, unknown>;
+  /** v20 face-parsing label map (the Genesis face line): the semantic
+   *  regions (19 classes — skin, per-side ears, brows, eyes, nose, lips,
+   *  hair, neck, cloth) of the photo layer as run-length pairs [count,
+   *  class, …] summing to W*H. Written by `faceParse` (needs
+   *  models/face-parse-r18.onnx); consumed by the measured-upgrade reads
+   *  (per-side ear bands, feature shapes). */
+  faceParse?: Record<string, unknown>;
   /** PS "Fill Opacity" (0..1, default 1): scales the layer's own pixels only —
    *  layer effects keep their full strength. A solid-colour fill at 0 shows
    *  nothing but its effects, which is exactly how PS uses it as a shadow/
@@ -663,7 +671,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

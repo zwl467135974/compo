@@ -11,8 +11,11 @@
  */
 import { openShell } from './dialogs.js';
 import { mlSubjectMask } from './ml-subject.js';
+import { parseFaceMaskWeb } from './ml-parse-web.js';
 import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFit, planBoundarySoften, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
+import { gridCompare } from '../../src/paint/grid-compare.js';
+import { PARSE_OVERLAY_COLORS, faceParseCensus } from '../../src/paint/face-parse-core.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
 
@@ -268,6 +271,83 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       softenBtn.disabled = false;
+    }
+  });
+
+  // ⑥ 人脸解析 (v20, optional): the 19-class semantic label map — the
+  // overlay shows what the model sees, the census answers in words. The
+  // model is an OPTIONAL 50 MB fetch; absent → the button says how to get
+  // it. The same labels the measured-upgrade reads consume (per-side ear
+  // bands; feature shapes next).
+  const parseBtn = btn('⑥ 人脸解析（语义掩码覆盖层 + 区域占比——可选模型）');
+  body.append(parseBtn);
+  parseBtn.addEventListener('click', async () => {
+    try {
+      parseBtn.disabled = true;
+      const { buf, w, h } = pixelsOf(photoSel.value);
+      say('人脸解析中（可选模型 ~50 MB，首次会下载）…');
+      const parse = await parseFaceMaskWeb(buf, w, h);
+      if (!parse) throw new Error('解析模型未安装（models/face-parse-r18.onnx，50 MB）。获取：curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx');
+      const store = doc.getRaster(paintSel.value);
+      if (!store) throw new Error('覆盖层没有像素（选择一个有像素的草稿层）');
+      const bw = store.width, bh = store.height;
+      const buf2 = new Uint8ClampedArray(bw * bh * 4);
+      store.exportTo(buf2, bw);
+      for (let i = 0; i < bw * bh; i++) {
+        const c = PARSE_OVERLAY_COLORS[parse.labels[i]] ?? [255, 0, 255];
+        buf2[i * 4] = c[0]; buf2[i * 4 + 1] = c[1]; buf2[i * 4 + 2] = c[2]; buf2[i * 4 + 3] = 255;
+      }
+      doc.applyPixelsToLayer(paintSel.value, '人脸解析覆盖', (data) => { data.set(buf2.subarray(0, data.length)); });
+      const census = faceParseCensus(parse.labels).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
+      say(`解析完成：${census}`);
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      parseBtn.disabled = false;
+    }
+  });
+
+  // ⑦ 网格对比 (the SEE capability's UI side): the same shared kernel the
+  // agent's compo_face_grid and the verify script answer with — 10×12
+  // per-cell ΔE + edge energy, worst cells ranked. Numbers in the status
+  // line; a heat overlay lands on the paint layer.
+  const gridBtn = btn('⑦ 网格对比（照片 vs 渲染 逐格 ΔE——客观点的「哪里」）');
+  body.append(gridBtn);
+  gridBtn.addEventListener('click', () => {
+    try {
+      gridBtn.disabled = true;
+      const photo = pixelsOf(photoSel.value);
+      const paint = pixelsOf(paintSel.value);
+      if (photo.w !== paint.w || photo.h !== paint.h) throw new Error(`尺寸不同：照片 ${photo.w}×${photo.h} vs 渲染 ${paint.w}×${paint.h}`);
+      const r = gridCompare(photo.buf, paint.buf, photo.w, photo.h, 10, 12);
+      const worst = [...r.cells].sort((a, b) => b.dE - a.dE).slice(0, 5)
+        .map((k) => `c${k.c}r${k.r}:${k.dE.toFixed(0)}`).join(' ');
+      say(`meanΔE=${r.meanDE.toFixed(1)}  p90=${r.p90DE.toFixed(1)}  max=${r.maxDE.toFixed(1)}  最差: ${worst} （门 ≤15：${r.meanDE <= 15 ? '绿' : '红'}）`);
+      // the heat overlay onto the paint layer (diagnostic, repaint ②③ to restore)
+      const store = doc.getRaster(paintSel.value);
+      if (store) {
+        const bw = store.width, bh = store.height;
+        const buf2 = new Uint8ClampedArray(bw * bh * 4);
+        store.exportTo(buf2, bw);
+        const CW = photo.w / 10, CH = photo.h / 12;
+        for (const k of r.cells) {
+          const t = Math.min(1, k.dE / 60);
+          const R = Math.round(255 * Math.min(1, t * 2)), G = Math.round(255 * Math.min(1, 2 - t * 2)), B = 40;
+          for (let y = Math.round(k.r * CH); y < Math.round((k.r + 1) * CH); y++) {
+            if (y >= photo.h) break;
+            for (let x = Math.round(k.c * CW); x < Math.round((k.c + 1) * CW); x++) {
+              if (x >= photo.w) break;
+              const di = (y * bw + x) * 4;
+              buf2[di] = R; buf2[di + 1] = G; buf2[di + 2] = B; buf2[di + 3] = 255;
+            }
+          }
+        }
+        doc.applyPixelsToLayer(paintSel.value, '网格热图', (data) => { data.set(buf2.subarray(0, data.length)); });
+      }
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      gridBtn.disabled = false;
     }
   });
 
