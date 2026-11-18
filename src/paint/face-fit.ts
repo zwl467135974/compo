@@ -264,7 +264,7 @@ export function fitFace(
     };
     return [walk(-1), walk(1)];
   };
-  const matteHalfAt = (y: number): number => {
+  const matteHalfAt = (y: number, lumGate = 135): number => {
     // the matte alone LEAKS (u2net smears the subject over the white
     // background at stray wisps and the shoulder band — the leak measured
     // 10-15px past the true curtain edge, painting hair over white
@@ -280,8 +280,11 @@ export function fitFace(
       const l = 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
       // 135: the curtain's soft edge blur (lum 135-200 over white) is
       // background the paint must not fill — 150 still let the bottom
-      // corners' blur band anchor the edge 5px past the true hair
-      if (l >= 135) continue;
+      // corners' blur band anchor the edge 5px past the true hair. The
+      // CROWN rows relax to 175: at the apex the blur core IS the hair
+      // (the photo's dome tip reads lum 140-175) and the 135 gate zeroes
+      // the tip the photo clearly shows
+      if (l >= lumGate) continue;
       half = Math.max(half, Math.abs(x - centerX));
     }
     return half;
@@ -305,9 +308,10 @@ export function fitFace(
   const hairAt = (t: number): number => {
     // the matte serves EVERY row directly (the crown rows t<0 have no skin
     // samples — the nearest-sample fallback clamped them all to the
-    // hairline row and flattened the dome)
+    // hairline row and flattened the dome); crown rows read with the
+    // relaxed gate (the apex blur core is hair, not background leak)
     const y = Math.round(yHairline + t * faceHpx);
-    return Math.max(matteHalfAt(y), t >= 0 ? maxHalfM * faceAt(t) : 0) / faceHpx;
+    return Math.max(matteHalfAt(y, t < -0.24 ? 175 : 135), t >= 0 ? maxHalfM * faceAt(t) : 0) / faceHpx;
   };
   const OUT_T = [0, 0.05, 0.11, 0.18, 0.24, 0.31, 0.37, 0.42, 0.47, 0.53, 0.58, 0.63, 0.68, 0.73, 0.79, 0.85, 0.92, 0.98];
   const outlineM = OUT_T.map((t) => [t, +faceAt(t).toFixed(3)]) as Array<[number, number]>;
@@ -362,7 +366,14 @@ export function fitFace(
     hairlineCols[i] = +((hairlineCols[i - 1] + hairlineCols[i] * 2 + hairlineCols[i + 1]) / 4).toFixed(3);
   }
   const HAIR_T = [-0.28, -0.24, -0.20, -0.16, -0.12, -0.08, -0.04, 0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.55, 0.70, 0.85, 1.0];
-  const hairM = HAIR_T.map((t) => [t, +Math.min(1.2, hairAt(t)).toFixed(3)]) as Array<[number, number]>;
+  // the box-top apex anchor: the fixed grid stops at −0.28 but the head box
+  // reaches t≈−0.315 — without an anchor there the renderer clamps to the
+  // −0.28 width and paints a 51px-wide flat cap across apex rows the photo
+  // shows narrowing to the crown tip (grid round 2026-11-18: render row 0
+  // spanned 92..143 where the photo's apex is 110..115)
+  const tTop = +(-yHairline / faceHpx).toFixed(3);
+  const HAIR_GRID = tTop < HAIR_T[0] ? [tTop, ...HAIR_T] : HAIR_T;
+  const hairM = HAIR_GRID.map((t) => [t, +Math.min(1.2, hairAt(t)).toFixed(3)]) as Array<[number, number]>;
   // the curtain DENSITY: the share of DARK pixels across the hair band at
   // each anchor row. The matte lies SOLID over the bottom wisps (u2net
   // paints subject where the photo shows sparse strands over white), so
@@ -385,7 +396,7 @@ export function fitFace(
     }
     return n ? +(Math.max(0.30, Math.min(1, s / n))).toFixed(3) : 1;
   };
-  const hairDensM = HAIR_T.map((t) => [t, densAt(t)]) as Array<[number, number]>;
+  const hairDensM = HAIR_GRID.map((t) => [t, densAt(t)]) as Array<[number, number]>;
   // the EAR band: rows where one side's run pokes past the other's smooth
   // edge by >0.10·maxHalf (the protrusion); margins widen it to the window.
   // The SIDE is measured too (the photo may show one ear, the other tucked
@@ -836,6 +847,21 @@ export function planBoundarySoften(
     // the curtains run past the chin to the box bottom
     edge(g.hairHalf, -1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
     edge(g.hairHalf, 1, fit.yHairline + 0.10 * F, Math.min(fit.H - 1, fit.yHairline + 1.15 * F)),
+    // the CROWN arc: the photo's dome tip is lens-blurred into the paper —
+    // the crisp painted cap reads as a hard sticker there. Both dome edges
+    // walk from the apex down to where the curtain walk takes over
+    (() => {
+      const points: Array<{ x: number; y: number; pressure?: number }> = [];
+      const tApex = Math.min(-0.24, -fit.yHairline / F);
+      for (let t = tApex; t <= -0.20; t += step / F) {
+        const y = fit.yHairline + t * F;
+        const h = g.hairHalf(y, 1);
+        if (h <= 1.5) continue;
+        points.push({ x: +(g.fcx - h).toFixed(2), y: +y.toFixed(2), pressure: 1 });
+        points.push({ x: +(g.fcx + h).toFixed(2), y: +y.toFixed(2), pressure: 1 });
+      }
+      return { tool: 'blur' as const, points, size, strength };
+    })(),
     // the HAIRLINE sweep (the measured fringe/part curve): the arch band's
     // skin/hair seam is the face's most visible boundary — without this
     // walk the part line reads as a crack
