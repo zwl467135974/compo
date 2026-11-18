@@ -80,6 +80,12 @@ export interface FaceFitData {
    *  viewer's right); null = no ear visible (hair covers both sides, no
    *  window, no ear shading) */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
+  /** the PER-SIDE ear bands (v19, faceH fractions from the hairline) — a
+   *  photo may show BOTH ears (this one does, each with an earring); the
+   *  legacy single-side `earBand` keeps the taller window for old readers.
+   *  `earring` = a bright stud/dangle measured inside the band (ear luma
+   *  140-175, metal 215+) — the shading pass adds the sparkle */
+  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null };
   /** the measured curtain DENSITY per row (same t grid as hairHalf, 0..1):
    *  the mean matte coverage across the hair band — solid mass ≈ 1, the
    *  bottom wisps ≈ 0.3-0.5 (the photo's curtain thins to sparse strands
@@ -308,11 +314,113 @@ export function fitFace(
     if (face > maxHalfM) maxHalfM = face;
   }
   if (samples.length < 12) throw new Error('faceFit: silhouette read failed (too few clean skin rows)');
-  const faceAt = (t: number): number => {
-    // nearest sample (rows step 1px; smoothing comes from the anchor grid)
+  // the EAR bands PER SIDE (v19): rows where the side's skin run pokes past
+  // its own smooth trend (a least-squares line over the brow-to-nose zone —
+  // the cheek tapers roughly linearly) by >0.05·maxHalf. The old cross-side
+  // test (|sl − sr| > 0.10·maxHalf) structurally missed SYMMETRIC ears:
+  // both visible = both sides poke = no cross-side asymmetry to trip it.
+  // This photo shows BOTH ears (each with an earring). Measured BEFORE the
+  // outline tables: the outline must NOT carry the ear — the walk bridges
+  // cheek→ear (the GAP) and reads the ear's outer edge as the face edge,
+  // which drew skin fins into the curtain (the owner's red boxes)
+  const zone = samples.filter((s) => s.t >= 0.20 && s.t <= 0.62);
+  const linTrend = (rows: Array<[number, number]>): ((t: number) => number) => {
+    const n = rows.length;
+    if (n < 3) return () => (rows[0]?.[1] ?? 0);
+    let st = 0, sv = 0, stt = 0, stv = 0;
+    for (const [t, v] of rows) { st += t; sv += v; stt += t * t; stv += t * v; }
+    const den = n * stt - st * st;
+    const a = den === 0 ? 0 : (n * stv - st * sv) / den;
+    return (t: number) => a * t + (sv - a * st) / n;
+  };
+  const earSide = (key: 'sl' | 'sr'): { top: number; bot: number; earring: boolean; trend: (t: number) => number } | null => {
+    const rows = zone.map((s) => [s.t, s[key]] as [number, number]);
+    if (rows.length < 5) return null;
+    const trend = linTrend(rows);
+    let top = -1, bot = -1;
+    for (const [t, v] of rows) {
+      if (v > trend(t) + 0.05 * maxHalfM) {
+        if (top < 0) top = t;
+        bot = t;
+      }
+    }
+    if (top < 0 || bot - top < 0.05) return null; // an ear is ≥0.05·faceH tall
+    // the earring: a bright stud/dangle inside the band's lower half — the
+    // ear itself reads lum 140-175, a metal earring 215+
+    let earring = false;
+    const yLo = Math.round(yHairline + (top + (bot - top) * 0.55) * faceHpx);
+    const yHi = Math.min(H - 1, Math.round(yHairline + (bot + 0.06) * faceHpx));
+    const edge = Math.round(maxHalfM * 1.15);
+    for (let y = yLo; y <= yHi && !earring; y++) {
+      for (let x = Math.max(0, Math.round(centerX - edge)); x <= Math.min(W - 1, Math.round(centerX + edge)); x++) {
+        const p = (y * W + x) * 4;
+        if ((x - centerX) * (key === 'sl' ? -1 : 1) < 2) continue;
+        const l = 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
+        if (l > 215) { earring = true; break; }
+      }
+    }
+    return {
+      top: +(Math.max(0.12, top - 0.03)).toFixed(3),
+      bot: +(Math.min(0.80, bot + 0.07)).toFixed(3),
+      earring,
+      trend,
+    };
+  };
+  const earBandL = earSide('sl');
+  const earBandR = earSide('sr');
+  const runNear = (key: 'sl' | 'sr', t: number): number => {
     let best = samples[0];
     for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
-    return best.face / maxHalfM;
+    return best[key];
+  };
+  // a side's run at its own ear band reads the EAR (the bridge), not the
+  // cheek. The linear zone trend is too flat to clamp with (the cheek
+  // taper is a curve — the fit stays at the cheekbone's width and the jaw
+  // rows kept skin teeth showing through the curtain): instead interpolate
+  // the run BETWEEN the band's neighbours — the last pre-ear row and the
+  // first post-ear row — so the face edge glides from cheek to jaw through
+  // the band while the ear itself renders in its window
+  const earTaper = (key: 'sl' | 'sr'): ((t: number) => number) | null => {
+    const band = key === 'sl' ? earBandL : earBandR;
+    if (!band) return null;
+    const pre = runNear(key, Math.max(0, band.top - 0.03));
+    const post = runNear(key, Math.min(0.9, band.bot + 0.06));
+    return (t: number): number => {
+      const u = Math.min(1, Math.max(0, (t - band.top) / Math.max(1e-6, band.bot - band.top)));
+      return pre + (post - pre) * u;
+    };
+  };
+  const taperL = earTaper('sl');
+  const taperR = earTaper('sr');
+  const earClamp = (key: 'sl' | 'sr', t: number, v: number): number => {
+    const taper = key === 'sl' ? taperL : taperR;
+    const band = key === 'sl' ? earBandL : earBandR;
+    if (!taper || !band || t < band.top - 0.01 || t > band.bot + 0.04) return v;
+    return Math.min(v, taper(t) + 0.008 * maxHalfM);
+  };
+  const earBandsM: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null }
+    = {
+      left: earBandL ? { top: earBandL.top, bot: earBandL.bot, earring: earBandL.earring } : null,
+      right: earBandR ? { top: earBandR.top, bot: earBandR.bot, earring: earBandR.earring } : null,
+    };
+  // the legacy single band (older readers): the side whose window is taller
+  const earLegacy: { top: number; bot: number; side: 1 | -1 } | null =
+    earBandL && earBandR
+      ? (earBandR.bot - earBandR.top >= earBandL.bot - earBandL.top
+        ? { top: earBandR.top, bot: earBandR.bot, side: 1 as const }
+        : { top: earBandL.top, bot: earBandL.bot, side: -1 as const })
+      : earBandR ? { top: earBandR.top, bot: earBandR.bot, side: 1 as const }
+      : earBandL ? { top: earBandL.top, bot: earBandL.bot, side: -1 as const }
+      : null;
+  const faceAt = (t: number): number => {
+    // nearest sample (rows step 1px; smoothing comes from the anchor grid);
+    // the ear rows clamp to the cheek trend (see earClamp)
+    let best = samples[0];
+    for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
+    const slC = earClamp('sl', best.t, best.sl);
+    const srC = earClamp('sr', best.t, best.sr);
+    const face = slC >= 0 && srC >= 0 ? Math.min(slC, srC) : Math.max(slC, srC);
+    return face / maxHalfM;
   };
   const hairAt = (t: number): number => {
     // the matte serves EVERY row directly (the crown rows t<0 have no skin
@@ -373,8 +481,10 @@ export function fitFace(
     let best = samples[0];
     for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
     // a side with no clean reading at a row (hair fully over it) falls back
-    // to the symmetric face — never collapses to 0
-    return Math.max(2, best[side] >= 4 ? best[side] : best.face) / maxHalfM;
+    // to the symmetric face — never collapses to 0; ear rows clamp to the
+    // cheek trend (the ear is not the jaw)
+    const clamped = earClamp(side, best.t, best[side]);
+    return Math.max(2, clamped >= 4 ? clamped : best.face) / maxHalfM;
   };
   const outlineL = OUT_T.map((t) => [t, +sideAt(t, 'sl').toFixed(3)]) as Array<[number, number]>;
   outlineL.push([1.0, 0.12]);
@@ -460,26 +570,6 @@ export function fitFace(
     return n ? +(Math.max(0.30, Math.min(1, s / n))).toFixed(3) : 1;
   };
   const hairDensM = HAIR_GRID.map((t) => [t, densAt(t)]) as Array<[number, number]>;
-  // the EAR band: rows where one side's run pokes past the other's smooth
-  // edge by >0.10·maxHalf (the protrusion); margins widen it to the window.
-  // The SIDE is measured too (the photo may show one ear, the other tucked
-  // under hair — a symmetric window drew a pale notch over covered hair)
-  let earT = -1, earB = -1, earD = 0;
-  for (const s of samples) {
-    if (s.t < 0.20 || s.t > 0.60) continue;
-    if (Math.abs(s.sl - s.sr) > 0.10 * maxHalfM) {
-      if (earT < 0) earT = s.t;
-      earB = s.t;
-      earD += s.sr > s.sl ? 1 : -1;
-    }
-  }
-  const earBandM: { top: number; bot: number; side: 1 | -1 } | null = earT >= 0
-    ? {
-      top: +(Math.max(0.12, earT - 0.03)).toFixed(3),
-      bot: +(Math.min(0.80, earB + 0.07)).toFixed(3),
-      side: earD >= 0 ? 1 : -1,
-    }
-    : null;
 
   // the fitted PAPER: the photo's own background tone (median of the matte's
   // background cells) — the painting sits on THIS paper, and the compare
@@ -590,7 +680,7 @@ export function fitFace(
     renderHead(buf, W, H, {
       w: W, h: H, mode: 'render', turn: 0, lightDeg: 90, elev: 25, ambient: 0.62,
       faceH, rowRatios: rows, eyeOffset,
-      outlineAnchors: outlineM, hairAnchors: hairM, earBand: earBandM,
+      outlineAnchors: outlineM, hairAnchors: hairM, earBand: earLegacy,
       fit: { skin, hair, paper: paperM, grid: { cell: 6, cols: Math.ceil(W / 6), rows: Math.ceil(H / 6), mult: gridMult } },
     });
     return buf;
@@ -612,7 +702,7 @@ export function fitFace(
     const [t1, v1] = archI[i], [t2, v2] = archI[i + 1];
     return t1 + ((dx - v1) / Math.max(1e-6, v2 - v1)) * (t2 - t1);
   };
-  const ebT = earBandM ? earBandM.top : 0.29, ebB = earBandM ? earBandM.bot : 0.50;
+  const ebT = earLegacy ? earLegacy.top : 0.29, ebB = earLegacy ? earLegacy.bot : 0.50;
   const stage1 = renderFit(new Array(gcols * grows * 3).fill(1));
   void stage1;
   // (the palette is fitted from the field directly; the grid then fits the
@@ -741,7 +831,7 @@ export function fitFace(
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earBandM, paper: paperM, hairDens: hairDensM,
+    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM,
   };
 }
 
@@ -787,6 +877,10 @@ export function sampleFitColor(fit: FaceFitData, x: number, y: number): [number,
 export function fitRegion(fit: FaceFitData): {
   W: number; H: number; fcx: number; yHairline: number; faceH: number; yChin: number;
   earTop: number; earBot: number; earOut: number;
+  /** the PER-SIDE ear windows (pixel coords) — the strands must not paint
+   *  over an exposed ear; null side = hair covers it */
+  earWinL: { top: number; bot: number } | null;
+  earWinR: { top: number; bot: number } | null;
   faceHalf: (y: number, side: 1 | -1) => number;
   hairHalf: (y: number, side: 1 | -1) => number;
   /** the hairline ARCH: the skin starts (per column x) at this y — a strand
@@ -830,15 +924,25 @@ export function fitRegion(fit: FaceFitData): {
         return fit.yHairline + (t1 + ((dx - v1) / Math.max(1e-6, v2 - v1)) * (t2 - t1)) * fit.faceHpx;
       };
     })();
-  // the ear window: the measured band; null = the photo shows no ear — an
-  // empty window (never opens) so neither the curtain gap nor the ear
-  // ellipse draws over hair-covered ears
+  // the ear windows PER SIDE (v19): the measured bands; null side = no ear
+  // shows on that side (hair covers it — the window never opens, no ear
+  // shading draws). Falls back through earBands → the legacy single band.
+  const ebs = fit.earBands;
+  const win = (b: { top: number; bot: number } | null | undefined): { top: number; bot: number } | null =>
+    b ? { top: fit.yHairline + b.top * fit.faceHpx, bot: fit.yHairline + b.bot * fit.faceHpx } : null;
+  const earWinL = ebs ? win(ebs.left)
+    : fit.earBand && (fit.earBand.side ?? 0) <= 0 ? win(fit.earBand)
+    : null;
+  const earWinR = ebs ? win(ebs.right)
+    : fit.earBand && (fit.earBand.side ?? 0) >= 0 ? win(fit.earBand)
+    : null;
   const eb = fit.earBand;
   const earTop = eb === null || eb === undefined ? fit.yHairline + 0.29 * fit.faceHpx : fit.yHairline + eb.top * fit.faceHpx;
   const earBot = eb === null ? fit.yHairline + 0.289 * fit.faceHpx : fit.yHairline + (eb?.bot ?? 0.50) * fit.faceHpx;
   return {
     W: fit.W, H: fit.H, fcx: fit.centerX, yHairline: fit.yHairline, faceH: fit.faceHpx, yChin: fit.H - 0,
     earTop, earBot,
+    earWinL, earWinR,
     earOut: maxHalf + 0.08 * fit.faceHpx,
     faceHalf: (y, side) => faceHalfAt(y, side ?? 1),
     // the RENDERER's hair silhouette (the measured table when present) —
@@ -1007,12 +1111,13 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairLAnchors: Array<[number, number]> | undefined;
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
+  earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null | undefined;
   fit: NonNullable<Parameters<typeof renderHeadRef>[3]['fit']>;
 } {
   return {
     faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
     outlineAnchors: fit.outline, outlineLAnchors: fit.outlineL, outlineRAnchors: fit.outlineR,
-    hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand,
+    hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand, earBands: fit.earBands,
     fit: {
       skin: fit.skin, hair: fit.hair,
       grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },

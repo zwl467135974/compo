@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18].includes(doc.version as number)) {
-    issues.push(`version must be 1..18 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19].includes(doc.version as number)) {
+    issues.push(`version must be 1..19 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -818,6 +818,23 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             const eb = ff.earBand as Record<string, unknown>;
             if (typeof eb !== 'object' || typeof eb.top !== 'number' || typeof eb.bot !== 'number') {
               issues.push(`${label}.faceFit.earBand: must be { top, bot } or null`);
+            }
+          }
+          // v19: the PER-SIDE ear bands — { left, right }, each a band or null
+          if (ff.earBands !== undefined && ff.earBands !== null) {
+            const ebs = ff.earBands as Record<string, unknown>;
+            if (typeof ebs !== 'object' || !('left' in ebs) || !('right' in ebs)) {
+              issues.push(`${label}.faceFit.earBands: must be { left, right } (each a band or null)`);
+            } else {
+              for (const k of ['left', 'right'] as const) {
+                const b = ebs[k];
+                if (b === null || b === undefined) continue;
+                const bb = b as Record<string, unknown>;
+                if (typeof bb !== 'object' || typeof bb.top !== 'number' || typeof bb.bot !== 'number'
+                  || (bb.earring !== undefined && typeof bb.earring !== 'boolean')) {
+                  issues.push(`${label}.faceFit.earBands.${k}: must be { top, bot, earring? } or null`);
+                }
+              }
             }
           }
         }

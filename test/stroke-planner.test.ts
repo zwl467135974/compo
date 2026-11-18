@@ -34,7 +34,9 @@ test('determinism — the same seed plans identical strokes', () => {
 
 test('plan shape — every category present, counts sane', () => {
   const plan = makePlanner(7).planAll();
-  assert.ok(plan.length > 120, `plan size ${plan.length}`);
+  // the ear-window keep-outs (v19) and the bleed-band colour skips trim
+  // strands by design — the bar is "a sane multi-category plan", not a count
+  assert.ok(plan.length > 100, `plan size ${plan.length}`);
   for (const st of plan) {
     assert.ok(st.points.length >= 2, 'each stroke has a path');
     assert.ok((st.brush.size as number) > 0, 'each stroke has a size');

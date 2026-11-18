@@ -652,7 +652,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
-| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v18）。输出零照片像素 |
+| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光、发丝反光条（沿发流方向的长条亮笔触——场亮带里取样，各向异性反光即数据）——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
 | `faceDetail { id, into, regions?, scale? }` | 局部高精度重绘：以 `scale`×（默认 3）重渲染整帧，把指定区域盒平均回写 `into` 的光栅——区域 `eyeL eyeR earL earR mouth nose`（默认全部六个），区域外一字不动。fit 的宽高比必须与目标栅格一致（scaleFit 是等比缩放，不重新构图） |
@@ -731,6 +731,15 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
 
+- **v19** —— `layer.faceFit` 逐侧耳带：`earBands { left, right }`，每侧
+  `{ top, bot, earring } | null`（发际行起的 faceH 比例）。一张照片可能
+  **两只耳都可见**——旧的单带+侧投票结构上抓不到对称双耳（双侧都凸出 =
+  没有跨侧不对称可触发 `|sl − sr|`）。每侧耳带 = 该侧皮肤行走越过自身
+  最小二乘颊线趋势 0.05·maxHalf 的行；`earring` = 带内下半实测到 lum 215+
+  像素（金属 vs 耳朵本体的 140-175）——阴影 pass 据此加高光耳钉。耳窗
+  渐隐打开**整条带**（旧 0.35 起收的渐隐把 19px 带压成 6px 底缝，耳朵在
+  幕帘下消失）；strand/lock/glint 对耳窗让位。旧 `earBand` 保留给老读取
+  器（取较高的一侧）。全部可选。
 - **v18** —— `layer.faceFit` 逐侧发幕表：`hairHalfL` / `hairHalfR`（与
   `hairHalf` 同约定）。头顶会倾斜——歪头的穹顶顶点偏离面部中心，对称表会
   把前肩 overshoot 进照片的白背景。冠顶行（t < −0.24）逐侧从最暗核心像素

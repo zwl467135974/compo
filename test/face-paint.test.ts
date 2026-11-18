@@ -41,7 +41,7 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 18, 'the format bumped to 18');
+    assert.equal(m.version, 19, 'the format bumped to 19');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
@@ -74,6 +74,12 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     // the crown lean is real (the apex anchors diverge across the sides)
     const apexL = ff.hairHalfL[0][1], apexR = ff.hairHalfR[0][1];
     assert.ok(apexL > 0 && apexR > 0, `both crown tips measured (L ${apexL} R ${apexR})`);
+    // v19: the PER-SIDE ear bands — this photo shows BOTH ears (each with
+    // an earring); a band is { top, bot, earring } with top < bot
+    assert.ok(ff.earBands && typeof ff.earBands === 'object' && 'left' in ff.earBands && 'right' in ff.earBands, 'the per-side ear bands exist');
+    const ears = [ff.earBands.left, ff.earBands.right];
+    assert.ok(ears.every((b) => b === null || (b.top < b.bot && typeof b.earring === 'boolean')), 'each ear band is { top < bot, earring } or null');
+    assert.ok(ears.some((b) => b !== null), 'at least one ear shows in the photo');
     assert.ok(Array.isArray(ff.paper) && ff.paper.length === 3, 'the measured paper (background tone)');
     // fidelity: the palette is HER skin (the photo's own lit stop)
     const img = await loadImage(join(dir, 'images', 'photo.png'));
@@ -243,7 +249,7 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
     const before = readFileSync(join(dir, 'images', 'paint.png'));
     await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 18, 'the format bumped to 18');
+    assert.equal(m.version, 19, 'the format bumped to 19');
     const conv = m.layers[1].conv;
     assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
     assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');
@@ -276,7 +282,10 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
       if (Math.abs(d[p] - c[p]) + Math.abs(d[p + 1] - c[p + 1]) > 2) diff++;
       total++;
     }
-    assert.ok(diff > total * 0.15, `the boundary strip softened (${diff}/${total} px changed)`);
+    // 0.10: the v19 arch fix made the curtain columns solid hair above
+    // their per-column arch (the bright-fringe pixels the blur used to
+    // chew on are gone) — the softened band is narrower but real
+    assert.ok(diff > total * 0.10, `the boundary strip softened (${diff}/${total} px changed)`);
     // determinism: the same op sequence on a fresh project rasterizes
     // bit-identically (the kernels are pure, the walk is deterministic)
     const once = readFileSync(join(dir, 'images', 'paint.png'));

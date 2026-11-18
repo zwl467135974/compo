@@ -55,6 +55,9 @@ export interface FaceTemplateSpec {
   /** the measured ear band (faceH fractions from the hairline) + which side
    *  (1 = +x / viewer's right, 0/absent = both); null = no ear visible */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
+  /** the PER-SIDE ear bands (v19) — a photo may show BOTH ears, each with
+   *  its own window and shading; earring = the measured metal sparkle */
+  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
   /** render mode only: value contrast multiplier (default 1) */
@@ -218,6 +221,12 @@ export interface Geom {
   earBot: number;
   earOut: number;
   earS: 1 | -1 | 0;
+  /** the PER-SIDE ear windows (v19, pixel rows) — a photo may show both
+   *  ears; null side = hair covers it. These drive the curtain cut, the
+   *  strand keep-out and the ear shading */
+  earWinL: { top: number; bot: number } | null;
+  earWinR: { top: number; bot: number } | null;
+  earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
   at: number;
   farS: 1 | -1;
   /** head-silhouette half-width (hair dome above the hairline; below it the
@@ -269,6 +278,8 @@ export interface FaceMeasure {
    *  the viewer's right; 0 = both); null = the photo shows no ear (hair
    *  covers both sides) and no window may open */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
+  /** the PER-SIDE ear bands (v19) — both ears when the photo shows both */
+  earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
   /** the measured curtain DENSITY table (same t convention as hairHalf,
    *  value 0..1) — solid mass vs the see-through bottom wisps */
   hairDens?: Array<[number, number]>;
@@ -371,6 +382,18 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const earBot = eb === null ? yChin : yHairline + (eb ? eb.bot : 0.50) * faceH;
   const earOut = maxHalf + 0.08 * faceH;
   const earS: 1 | -1 | 0 = eb === null ? 0 : eb?.side ?? 0;
+  // the PER-SIDE ear windows (v19): the measured bands in pixel coords; a
+  // photo may show BOTH ears — each side gets its own window and shading,
+  // with the measured earring flag for the sparkle pass
+  const ebs = measure.earBands;
+  const winAt = (b: { top: number; bot: number } | null | undefined): { top: number; bot: number } | null =>
+    b ? { top: yHairline + b.top * faceH, bot: yHairline + b.bot * faceH } : null;
+  const earWinL = ebs ? winAt(ebs.left)
+    : eb && (eb.side ?? 0) <= 0 && eb !== null ? { top: earTop, bot: earBot }
+    : null;
+  const earWinR = ebs ? winAt(ebs.right)
+    : eb && (eb.side ?? 0) >= 0 && eb !== null ? { top: earTop, bot: earBot }
+    : null;
   // the curtain density walk (linear interp — density is a soft measure, no
   // spline overshoot wanted)
   const densT = measure.hairDens;
@@ -385,7 +408,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     }
     return densT[densT.length - 1][1];
   };
-  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands: ebs ?? null, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
@@ -649,6 +672,26 @@ export function validateFaceSpec(raw: {
       || eb.top < 0 || eb.bot > 1 || eb.top >= eb.bot) throw new Error('faceTemplate: earBand must be { top, bot, side? } faceH fractions, top < bot (or null)');
     if (eb.side !== undefined && eb.side !== 1 && eb.side !== -1) throw new Error('faceTemplate: earBand.side must be 1 or -1');
   }
+  // the PER-SIDE ear bands (v19): { left, right }, each side a band or null
+  const earBandsRaw = (raw as { earBands?: unknown }).earBands;
+  if (earBandsRaw !== undefined && earBandsRaw !== null) {
+    const ebs = earBandsRaw as Record<string, unknown>;
+    if (typeof ebs !== 'object' || ebs === null || !('left' in ebs) || !('right' in ebs)) {
+      throw new Error('faceTemplate: earBands must be { left, right } (each a band or null)');
+    }
+    for (const k of ['left', 'right'] as const) {
+      const b = ebs[k];
+      if (b === null || b === undefined) continue;
+      const bb = b as { top?: unknown; bot?: unknown; earring?: unknown };
+      if (typeof bb !== 'object' || bb === null || typeof bb.top !== 'number' || typeof bb.bot !== 'number'
+        || bb.top < 0 || bb.bot > 1 || bb.top >= bb.bot) {
+        throw new Error(`faceTemplate: earBands.${k} must be { top, bot, earring? } faceH fractions, top < bot (or null)`);
+      }
+      if (bb.earring !== undefined && typeof bb.earring !== 'boolean') {
+        throw new Error(`faceTemplate: earBands.${k}.earring must be a boolean`);
+      }
+    }
+  }
   if (typeof faceH !== 'number' || !Number.isFinite(faceH) || faceH < 0.5 || faceH > 0.95) throw new Error('faceTemplate: faceH must be a number in 0.5..0.95');
   const ambient = raw.ambient ?? 0.34;
   if (typeof ambient !== 'number' || !Number.isFinite(ambient) || ambient < 0 || ambient > 1) throw new Error('faceTemplate: ambient must be 0..1');
@@ -755,8 +798,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors, earBand: spec.earBand, hairDens: spec.fit?.hairDens });
-  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, eyeDX, eyeHW, noseHW, mouthHW } = g;
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors, earBand: spec.earBand, earBands: spec.earBands, hairDens: spec.fit?.hairDens });
+  const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------
   const SKIN: [number, number, number] = spec.fit?.skin.mid ?? [232, 201, 186];
@@ -934,34 +977,45 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const dAbs = Math.abs(dx);
       const side: 1 | -1 = dx < 0 ? -1 : 1;
       const fh = g.faceHalfAt(y, side);
-      let earK = 0;
-      if (y < archY) hairA = Math.min(1, (archY - y) / (0.022 * h));
-      else if (tFace < 0.99) {
-        const out = dAbs - fh;
-        // ONE-SIDED feather: the skin stays clean to the outline; the blend
-        // lives in the hair zone (the photo's jaw gradient sits there)
-        hairA = out <= 0 ? 0 : Math.min(1, out / (0.006 * h));
-        // the EAR WINDOW (photo: hair tucked behind, the small ear shows in
-        // the sliver between the face edge and the curtain). THREE measured
-        // guards kill the old rectangle look: the window's outer edge is the
-        // HAIR silhouette at this row (never paint skin past the curtain),
-        // it fades to nothing toward the band ends (only the ear's own rows
-        // open — elsewhere the curtain meets the face edge), and only the
-        // MEASURED side opens (the tucked ear draws no pale notch)
-        if (y > earTop && y < earBot && dAbs > fh && (earS === 0 || earS === side)) {
-          const earMidY = (earTop + earBot) / 2;
-          const vert = 1 - smoothstep(0.35, 1.0, Math.abs(y - earMidY) / (0.5 * (earBot - earTop)));
-          const outerEdge = Math.min(g.halfAt(y, side), earOut);
-          const inner = smoothstep(fh, fh + 0.020 * faceH, dAbs);
-          const outer = (1 - smoothstep(outerEdge - 0.020 * faceH, outerEdge + 0.008 * faceH, dAbs)) * vert;
-          earK = inner * outer;
-          hairA *= 1 - earK;
+        let earK = 0;
+        if (y < archY) {
+          // the soft ramp is the FOREHEAD hairline's feather (over skin:
+          // under=SKIN reads soft there). On the CURTAIN columns (outside
+          // the face edge) the same ramp left hairA≈0 pixels just above
+          // the arch — each painted flat bright SKIN over dark hair: the
+          // dashed bright line along the jaw the owner red-boxed. There
+          // the curtain is dense: full hair.
+          hairA = dAbs > fh ? 1 : Math.min(1, (archY - y) / (0.022 * h));
+        } else if (tFace < 0.99) {
+          const out = dAbs - fh;
+          // ONE-SIDED feather: the skin stays clean to the outline; the blend
+          // lives in the hair zone (the photo's jaw gradient sits there)
+          hairA = out <= 0 ? 0 : Math.min(1, out / (0.006 * h));
         }
         // (the temple sweep as an alpha wash FAILED visually — translucent
         // curtain colour over pale skin reads as flat gray patches; the
         // temple is covered by the planner's strands walking the sweep band
         // instead — hair over hair, strands with gaps)
-      }
+        // the EAR WINDOWS (v19, per side — a photo may show both ears). The
+        // cut applies to BOTH cover paths (the arch branch covers the
+        // temple columns: without this the ear zone stayed hair and the ear
+        // vanished). The cut is the EAR MASS MASK (the tilted ellipse,
+        // dilated 1.3x, easing at the band tips) — NOT the whole sliver:
+        // the full-sliver cut painted a pale rectangle patch, while the
+        // photo shows the ear as a skin pocket SURROUNDED by hair (dark
+        // above/behind/below). earK doubles as the half-shadow term.
+        const win = side < 0 ? earWinL : earWinR;
+        if (win && y > win.top - 0.012 * faceH && y < win.bot + 0.012 * faceH) {
+          const earMidY = (win.top + win.bot) / 2;
+          const ecx = fcx + side * (fh + 0.048 * faceH);
+          const u2 = ((x - ecx) / (0.036 * faceH)) + 0.15 * ((y - earMidY) / (0.071 * faceH)) * side;
+          const v2 = (y - earMidY) / (0.071 * faceH);
+          const mask = (1 - smoothstep(0.82, 1.05, Math.sqrt(u2 * u2 + v2 * v2)))
+            * smoothstep(win.top, win.top + 0.012 * faceH, y)
+            * (1 - smoothstep(win.bot - 0.012 * faceH, win.bot, y));
+          earK = mask;
+          hairA *= 1 - 0.85 * earK; // a thin hair veil stays over the ear mass
+        }
       // the MEASURED curtain density: the photo's curtain thins to sparse
       // wisps toward the bottom — painting it opaque read as four dark
       // slabs against the white background (the grid compare caught it)
@@ -975,7 +1029,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         } else {
           hc = mix(HAIR, HAIR_DK, smoothstep(0.12, 0.85, tFace) * 0.85);
           const faceEdge = g.faceHalfAt(y, dx < 0 ? -1 : 1);
-          const rim = Math.max(0, 1 - Math.abs(Math.abs(dx) - faceEdge) / (0.06 * faceH));
+          // the lit rim at the face edge lives in the UPPER curtain only —
+          // at the jaw rows the photo's curtain is uniformly dark to the
+          // edge (the rim there read as a pale channel between jaw and hair)
+          const rim = Math.max(0, 1 - Math.abs(Math.abs(dx) - faceEdge) / (0.06 * faceH))
+            * (1 - smoothstep(0.55, 0.75, tFace));
           hc = mix(hc, HAIR_LIT, rim * 0.22);
         }
         // the CROWN LIGHT as a post-mix over BOTH zones: the photo's crown
@@ -1011,8 +1069,11 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             * Math.max(0, 1 - Math.abs(Math.abs(dx) - 0.62 * hw) / (0.30 * hw));
           hc = mix(hc, HAIR_SHEEN, ribbon * 0.45);
         }
+        // the vertical-wave sheen lives in the UPPER curtain only — its
+        // crests read as bright dashed stripes on the dark jaw-row curtain
+        // (the photo shows none there)
         const sheen = smoothstep(0.62, 1.0, Math.sin(x * 0.18 + y * 0.012 + 1.7))
-          * (1 - smoothstep(0.45, 0.9, tFace));
+          * (1 - smoothstep(0.35, 0.55, tFace));
         hc = mix(hc, HAIR_SHEEN, sheen * 0.18);
         // FLYAWAYS (save them for last, the tutorials say) — a few thin lit
         // strands crossing the silhouette edge; deterministic per row
@@ -1026,8 +1087,15 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         }
         // partial hair composites over what the hair hangs over: skin beside
         // the face (jaw feather, ear window) AND skin in the arch fade (the
-        // forehead) — over PAPER they drew a white rim / a cap-brim band
-        const under = (tFace >= 0 || y >= archY - 0.030 * h) ? SKIN : PAPERC;
+        // forehead) — over PAPER they drew a white rim / a cap-brim band.
+        // Ear-mask pixels composite over the EAR-SHADOWED skin (the photo's
+        // ear reads 140-175; the flat lit stop is 200+ — the bright blob the
+        // grid/eye caught came from the veil mixing over the lit stop)
+        let under = (tFace >= 0 || y >= archY - 0.030 * h) ? SKIN : PAPERC;
+        if (earK > 0) {
+          const ek = 1 - 0.45 * earK;
+          under = [under[0] * ek, under[1] * ek, under[2] * ek];
+        }
         data[p] = Math.round(under[0] * (1 - hairA) + hc[0] * hairA);
         data[p + 1] = Math.round(under[1] * (1 - hairA) + hc[1] * hairA);
         data[p + 2] = Math.round(under[2] * (1 - hairA) + hc[2] * hairA);
@@ -1045,7 +1113,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
       const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
-      I *= 1 - 0.34 * earK; // the ear sits in half-shadow (photo: ear ~140-175
+      I *= 1 - 0.45 * earK; // the ear sits in half-shadow (photo: ear ~140-175
       // luma vs the face's 175+ — 0.20 read as face, 0.26 still read light
       // against the grid compare's ear cells)
       I *= 1 - 0.14 * Math.max(0, Ny); // downward-facing occlusion
@@ -1123,21 +1191,38 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         r += 7 * warm; gg += 1 * warm; b -= 2 * warm;
       }
 
-      // ---- the EARS (photo: hair tucked behind, the small ear shows) — the
-      // helix rim, the concha bowl, the lobe; the ear sits in half-shadow
-      // (photo: ear luma ~140-175 vs the face's 175+), and a contact shadow
-      // where it tucks into the hair behind. Skipped entirely when the fit
-      // says no ear shows (earBand null — the window is empty).
-      if (earBot > earTop) {
-        const earMidY = (earTop + earBot) / 2;
+      // ---- the EARS (v19, per side: a photo may show BOTH) — the helix
+      // rim, the concha bowl, the lobe; the ear sits in half-shadow (photo:
+      // ear luma ~140-175 vs the face's 175+), a contact shadow where it
+      // tucks into the hair behind, and the MEASURED earring sparkle.
+      // Skipped per side when no window opens (hair covers that ear).
+      {
         for (const s2 of [-1, 1] as const) {
-          if (earS !== 0 && s2 !== earS) continue; // the tucked ear draws nothing
-          const ecx = fcx + s2 * (fh + 0.040 * faceH);
+          const win2 = s2 < 0 ? earWinL : earWinR;
+          if (!win2 || win2.bot <= win2.top) continue;
+          const earMidY = (win2.top + win2.bot) / 2;
+          const ecx = fcx + s2 * (fh + 0.048 * faceH);
           // the ear tilts: the top leans OUTWARD (away from the face), the
           // lobe tucks toward the jaw
-          const u = ((x - ecx) / (0.040 * faceH)) + 0.15 * ((y - earMidY) / (0.08 * faceH)) * s2;
-          const v = (y - earMidY) / (0.08 * faceH);
+          const u = ((x - ecx) / (0.034 * faceH)) + 0.15 * ((y - earMidY) / (0.068 * faceH)) * s2;
+          const v = (y - earMidY) / (0.068 * faceH);
           const dd = u * u + v * v;
+          // the EARRING (v19, measured): a bright metal stud below the
+          // lobe — drawn BEFORE the ellipse guard (the stud hangs BELOW
+          // the ear mass, where dd >= 1). The fit found lum 215+ pixels
+          // in the band's lower half (the ear itself reads 140-175)
+          const band2 = earBands ? (s2 < 0 ? earBands.left : earBands.right) : null;
+          if (band2?.earring) {
+            const su = (x - ecx + s2 * 0.004 * faceH) / (0.011 * faceH);
+            const sv = (y - (earMidY + 0.098 * faceH)) / (0.011 * faceH);
+            const sd = su * su + sv * sv;
+            if (sd < 1) {
+              const k = (1 - sd) * (1 - sd);
+              r += 130 * k; gg += 118 * k; b += 96 * k;
+              const core = 1 - smoothstep(0.35, 0.75, Math.sqrt(sd));
+              r += 90 * core; gg += 90 * core; b += 84 * core; // the specular core
+            }
+          }
           if (dd >= 1) continue;
           const sq = Math.sqrt(dd);
           const mass = Math.min(1, (1 - dd) * 2.0);

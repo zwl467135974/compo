@@ -37,6 +37,10 @@ export interface PlannerRegion {
   earTop?: number;
   earBot?: number;
   earOut?: number;
+  /** the PER-SIDE ear windows (v19, pixel rows): an exposed ear is a
+   *  keep-out — strands/locks/glints never paint over it */
+  earWinL?: { top: number; bot: number } | null;
+  earWinR?: { top: number; bot: number } | null;
   /** face-skin half width at y (the strands stay outside it) */
   faceHalf: (y: number, side: 1 | -1) => number;
   /** head/hair silhouette half width at y */
@@ -195,7 +199,7 @@ export class StrokePlanner {
 
   planHairStrands(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut, hairlineYAt } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earWinL, earWinR, hairlineYAt } = this.region;
     const F = faceH;
     for (let i = 0; i < count; i++) {
       // strands start IN THE CURTAIN ANNULUS (outside the face, inside the
@@ -233,10 +237,12 @@ export class StrokePlanner {
           && Math.abs(x - fcx) > faceHalf(y, side) - 0.085 * F
           && tStrand > 0.30 && tStrand < 0.52;
         if (hairlineYAt && y > hairlineYAt(x) + 0.004 * F && inFace && !sweepBand) break;
-        // the ear seam only: strands may cross the ear itself (the photo's
-        // wisps lie OVER the ear) — they just must not walk the face seam
-        if (earOut && y > (earTop ?? 0) && y < (earBot ?? 0)
-          && Math.abs(x - fcx) < faceHalf(y, side) + 0.020 * F) break;
+        // the EAR WINDOWS (v19, per side): the photo's ears are EXPOSED —
+        // a strand point inside the side's window paints hair OVER the ear
+        // (the base render cuts the curtain there on purpose). Stop the
+        // strand at the band: it may fall above or below the ear, not on it
+        const win = side < 0 ? earWinL : earWinR;
+        if (win && y > win.top && y < win.bot && Math.abs(x - fcx) > faceHalf(y, side) - 0.004 * F) break;
         pts.push({ x, y, pressure: Math.min(1, 0.5 + 0.45 * (1 - t / steps) + 0.2 * this.rnd()) });
         // per-step wander: hair never falls in a perfectly straight line
         const a = this.flowAt(x, y) + (this.rnd() - 0.5) * 0.4;
@@ -245,11 +251,18 @@ export class StrokePlanner {
         if (y > yChin - 0.016 * F) break;
       }
       if (pts.length < 5) continue;
-      // colour sample OUTSIDE the ear window rows (the window holds the ear —
-      // sampling there gave strands a pale skin tone)
-      const inWin = (q: { x: number; y: number }): boolean =>
-        !!(earOut && q.y > (earTop ?? 0) && q.y < (earBot ?? 0) && Math.abs(q.x - fcx) < earOut + 0.016 * F);
-      const mid = [...pts].reverse().find((q) => !inWin(q)) ?? pts[Math.floor(pts.length / 2)];
+      // colour sample OUTSIDE the ear windows AND outside the face-edge
+      // bleed band (the inner-band field cells average hair+skin: a strand
+      // tinted there reads as a bright dash on the dark curtain — the same
+      // lesson the glints' 0.05F margin learned)
+      const inWin = (q: { x: number; y: number }): boolean => {
+        const w = q.x >= fcx ? earWinR : earWinL;
+        return !!(w && q.y > w.top && q.y < w.bot);
+      };
+      const inBleed = (q: { x: number; y: number }): boolean =>
+        Math.abs(q.x - fcx) < faceHalf(q.y, q.x >= fcx ? 1 : -1) + 0.05 * F;
+      const mid = [...pts].reverse().find((q) => !inWin(q) && !inBleed(q));
+      if (!mid) continue; // the whole strand lives in the bleed band — no honest colour
       const { rgb, cov } = this.fieldAt(mid.x, mid.y);
       if (cov < 0.3) continue;
       const tone = this.palette.hair;
@@ -275,7 +288,7 @@ export class StrokePlanner {
    *  face. Same seed = same plan, like every planner pass. */
   planHairLocks(locks: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earTop, earBot, earOut, hairlineYAt } = this.region;
+    const { yHairline, faceH, hairHalf, faceHalf, fcx, yChin, earWinL, earWinR, hairlineYAt } = this.region;
     const F = faceH;
     const clampPt = (px: number, py: number): { x: number; y: number; dead: boolean } => {
       let qx = px, qy = py;
@@ -294,10 +307,11 @@ export class StrokePlanner {
         && Math.abs(qx - fcx) > faceHalf(qy, qSide) - 0.085 * F
         && tS > 0.30 && tS < 0.52;
       const onSkin = !!(hairlineYAt && qy > hairlineYAt(qx) + 0.004 * F && inFace && !sweepBand);
-      // the ear seam: strands must not walk the face-attachment seam (over
-      // the ear itself is fine — the photo's wisps lie on the ear)
-      const onSeam = !!(earOut && qy > (earTop ?? 0) && qy < (earBot ?? 0)
-        && Math.abs(qx - fcx) < faceHalf(qy, qSide) + 0.020 * F);
+      // the EAR WINDOWS (v19, per side): a lock point inside the side's
+      // window paints hair over the exposed ear — dead
+      const qWin = qSide < 0 ? earWinL : earWinR;
+      const onSeam = !!(qWin && qy > qWin.top && qy < qWin.bot
+        && Math.abs(qx - fcx) > faceHalf(qy, qSide) - 0.004 * F);
       const dead = onSkin || onSeam;
       if (dead) return { x: qx, y: qy, dead };
       if (qy > yHairline + 0.016 * F && !sweepBand) {
@@ -326,10 +340,17 @@ export class StrokePlanner {
         if (y > yChin - 0.016 * F) break;
       }
       if (root.length < 8) continue;
-      // one tone per lock, sampled OUTSIDE the ear window rows
-      const inWin = (q: { x: number; y: number }): boolean =>
-        !!(earOut && q.y > (earTop ?? 0) && q.y < (earBot ?? 0) && Math.abs(q.x - fcx) < earOut + 0.016 * F);
-      const samplePt = [...root].reverse().find((q) => !inWin(q)) ?? root[Math.floor(root.length / 2)];
+      // one tone per lock, sampled OUTSIDE the ear windows and the face-edge
+      // bleed band (same lesson as the strands': inner-band cells average
+      // hair+skin and tint the lock pale)
+      const inWin = (q: { x: number; y: number }): boolean => {
+        const w = q.x >= fcx ? earWinR : earWinL;
+        return !!(w && q.y > w.top && q.y < w.bot);
+      };
+      const inBleed = (q: { x: number; y: number }): boolean =>
+        Math.abs(q.x - fcx) < faceHalf(q.y, q.x >= fcx ? 1 : -1) + 0.05 * F;
+      const samplePt = [...root].reverse().find((q) => !inWin(q) && !inBleed(q));
+      if (!samplePt) continue;
       const { rgb, cov } = this.fieldAt(samplePt.x, samplePt.y);
       if (cov < 0.3) continue;
       const tone = this.palette.hair;
@@ -400,7 +421,7 @@ export class StrokePlanner {
    *  flow direction — sampled from the field, not invented. */
   planGlints(count: number): PlannerStroke[] {
     const out: PlannerStroke[] = [];
-    const { yHairline, faceH, fcx, faceHalf, hairHalf } = this.region;
+    const { yHairline, faceH, fcx, faceHalf, hairHalf, earWinL, earWinR } = this.region;
     const F = faceH;
     const cell = this.field.cell;
     type Cand = { x: number; y: number; rgb: [number, number, number] };
@@ -415,9 +436,16 @@ export class StrokePlanner {
         // the lit band: brighter than the falls' base, darker than skin
         if (l < 92 || l > 150) continue;
         const t = (y - yHairline) / F;
-        if (t < 0.10 || t > 0.88) continue;
-        if (Math.abs(x - fcx) < faceHalf(y, 1) + 0.01 * F) continue; // on the face
+        if (t < 0.10 || t > 0.60) continue; // the photo's lit streaks: the falls' upper band, none at the jaw
+        // 0.05F in from the face edge: the inner-band field cells average
+        // hair+skin (the 6px low-pass) and their luma lands in the lit band
+        // without the photo showing any streak there — bright dashes on
+        // dark hair (the grid/eye caught them at the jaw rows)
+        if (Math.abs(x - fcx) < faceHalf(y, 1) + 0.05 * F) continue; // on the face or its bleed band
         if (Math.abs(x - fcx) > hairHalf(y, 1) - 0.01 * F) continue; // off the curtain
+        // never on the exposed ears (v19 per-side windows)
+        const gwin = x >= fcx ? earWinR : earWinL;
+        if (gwin && y > gwin.top && y < gwin.bot) continue;
         cands.push({ x, y, rgb });
       }
     }

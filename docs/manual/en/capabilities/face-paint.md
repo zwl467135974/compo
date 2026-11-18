@@ -32,9 +32,10 @@ brush strokes). The closed loop: read → fit → render → plan → **grid-com
    the MEASURED silhouette tables (v15) — `outline` (face half-width per
    row, centre-out walk with interior-feature bridging), `hairHalf` (the
    curtain silhouette, matte ∧ photo-darkness gated), `hairDens` (solid
-   mass vs the see-through bottom wisps), `earBand` (where the ear pokes
-   past the face edge, and which side) → stored as the layer's `faceFit`
-   (format v15). Zero photo pixels in the output.
+   mass vs the see-through bottom wisps), `earBands` (v19, per side —
+   where each ear pokes, + the measured earring flag; `earBand` keeps the
+   taller side for older readers) → stored as the layer's `faceFit`
+   (format v15, fields through v19). Zero photo pixels in the output.
 2. **`faceRender { id, into }`** — render the fitted face into `into`'s
    raster. The analytic pipeline × the fitted parameters × the measured
    tables — the face is THIS person's, not the canon template's.
@@ -101,12 +102,31 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   (brows/eyes/lashes split a naive longest-run scan and collapsed its
   anchors into a pinched face); the matte alone leaks over the white
   background — every hair pixel must ALSO be photo-dark (the lum gate)
-- the ear window opens on the MEASURED side only (`earBand.side`); a
-  symmetric window drew a pale notch over the hair-covered ear
+- the ear windows are PER SIDE since v19 (`earBands { left, right }` — a
+  photo may show BOTH ears; the legacy `earBand.side` still serves older
+  fits). The window CUT applies in BOTH cover paths — the per-column
+  hairline (arch) branch covers the temple columns: gating the cut in the
+  outline branch alone left the ear as hair. And the cut is the EAR MASS
+  mask (a tilted ellipse, easing at the band tips), not the whole sliver —
+  the sliver cut painted a pale rectangle patch; the photo shows the ear
+  as a skin pocket SURROUNDED by hair, read through a thin strand veil
+- the EAR is NOT the jaw: the skin run bridges cheek→ear (the GAP) and
+  reads the ear's outer edge as the face — the outline rows inside the
+  ear band clamp to the interpolation between the band's neighbouring
+  rows, or skin fins jut into the curtain (the owner's red boxes)
+- the arch fade (the per-column hairline ramp) is the FOREHEAD's feather
+  only: on the curtain columns (outside the face edge) a ramping hairA
+  left hairA≈0 pixels just above the arch, each painted flat bright SKIN
+  over dark hair — a dashed bright line down the jaw. Curtain columns
+  take full hair above their arch
 - locks ACCENT the plain strands — alone they read as sparse wires; the
   strands carry the texture, the locks add tone bands and forks on top
 - flyaways must be thin and DARK (the photo's wisps are dark strands
   against light background) — lit-colour fat arcs read as gray wires
+- the field's inner-band cells average hair+skin (the 6px low-pass):
+  glints and strand/lock COLOUR SAMPLES must stay 0.05·faceH away from
+  the face edge, or bright dashes/tints land on the dark curtain where
+  the photo shows none
 
 ## The walls (honest limits, 2026-11-18)
 
