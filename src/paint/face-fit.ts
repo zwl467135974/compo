@@ -272,14 +272,17 @@ export function fitFace(
     };
     return [walk(-1), walk(1)];
   };
-  const matteHalfAt = (y: number): number => {
+  const matteHalfSideAt = (y: number, side: 1 | -1): number => {
     // the matte alone LEAKS (u2net smears the subject over the white
     // background at stray wisps and the shoulder band — the leak measured
     // 10-15px past the true curtain edge, painting hair over white
     // background): a pixel is HAIR only if the matte claims it AND the
     // photo is dark there (hair lum ≤ ~130; the soft edge blur 150-255 is
     // background the paint must not fill — 150 still let the bottom
-    // corners' blur band anchor the edge 5px past the true hair)
+    // corners' blur band anchor the edge 5px past the true hair).
+    // Per side: the subject's own asymmetry (the bottom rows' clothing tail
+    // sits 5px further out on the right; the symmetric max mirrored it into
+    // the left corner the photo shows as background)
     if (!matteRaw) return 0;
     const yy = Math.max(0, Math.min(H - 1, y));
     let half = 0;
@@ -288,10 +291,13 @@ export function fitFace(
       const p = (yy * W + x) * 4;
       const l = 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
       if (l >= 135) continue;
-      half = Math.max(half, Math.abs(x - centerX));
+      const d = (x - centerX) * side;
+      if (d > half) half = d;
     }
     return half;
   };
+  const matteHalfAt = (y: number): number =>
+    Math.max(matteHalfSideAt(y, -1), matteHalfSideAt(y, 1));
   const samples: Array<{ t: number; face: number; sl: number; sr: number }> = [];
   let maxHalfM = 1;
   for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + faceHpx)); y++) {
@@ -311,9 +317,14 @@ export function fitFace(
   const hairAt = (t: number): number => {
     // the matte serves EVERY row directly (the crown rows t<0 have no skin
     // samples — the nearest-sample fallback clamped them all to the
-    // hairline row and flattened the dome)
+    // hairline row and flattened the dome). The face term keeps the hair
+    // outside the face silhouette where the matte might pinch — but stops
+    // at the jaw closure (t >= 0.95): the raw samples there read the
+    // neck/warm clothing as skin and stretched the bottom anchors 5px past
+    // the photo's visible subject edge (the grid caught the render dark
+    // from x40 where the photo's first dark pixel is x45)
     const y = Math.round(yHairline + t * faceHpx);
-    return Math.max(matteHalfAt(y), t >= 0 ? maxHalfM * faceAt(t) : 0) / faceHpx;
+    return Math.max(matteHalfAt(y), t >= 0 && t < 0.95 ? maxHalfM * faceAt(t) : 0) / faceHpx;
   };
   // the PER-SIDE crown walk (v18): the dome leans (this head tilts right at
   // the apex — the symmetric matte measure overshoots the leading shoulder
@@ -407,11 +418,20 @@ export function fitFace(
   // spanned 92..143 where the photo's apex is 110..115)
   const tTop = +(-yHairline / faceHpx).toFixed(3);
   const HAIR_GRID = tTop < HAIR_T[0] ? [tTop, ...HAIR_T] : HAIR_T;
-  // crown rows: the per-side walk wins over the matte (halo); half is the
-  // larger side for the symmetric table, and each side's own walk feeds the
-  // per-side tables
-  const hairSideAt = (t: number, side: 1 | -1): number =>
-    t < -0.24 ? crownWalk(t, side) / faceHpx : hairAt(t);
+  // per-side applies only where the asymmetry is DENSE: the crown dome
+  // (t < −0.24, the walk) and the below-jaw bust tail (t ≥ 0.92, the
+  // matte halves). The mid-row curtains are SEE-THROUGH WISPS (lum
+  // 135-200 over white — the matte∧135 measure cannot see them, and the
+  // per-side tables went tight and left paper where the photo shows gray
+  // strands, ΔE +47): there the SYMMETRIC max width plus the density
+  // table (which carries the transparency) is the honest model.
+  const hairSideAt = (t: number, side: 1 | -1): number => {
+    const y = Math.round(yHairline + t * faceHpx);
+    const base = t < -0.24 ? crownWalk(t, side)
+      : t >= 0.92 ? matteHalfSideAt(y, side)
+      : matteHalfAt(y);
+    return Math.max(base, t >= 0 && t < 0.95 ? maxHalfM * faceAt(t) : 0) / faceHpx;
+  };
   const hairM = HAIR_GRID.map((t) => [t, +Math.min(1.2, t < -0.24
     ? Math.max(crownWalk(t, -1), crownWalk(t, 1)) / faceHpx
     : hairAt(t)).toFixed(3)]) as Array<[number, number]>;

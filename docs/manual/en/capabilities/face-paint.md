@@ -108,7 +108,7 @@ corrections); the grid told us WHERE, the pixels told us WHY.
 - flyaways must be thin and DARK (the photo's wisps are dark strands
   against light background) — lit-colour fat arcs read as gray wires
 
-## The walls (honest limits, 2026-11-17)
+## The walls (honest limits, 2026-11-18)
 
 - **Soft-focus boundary cells**: the reference is lens-blurred (an ~8px
   gradient at every silhouette edge); the paint edge is crisp. ADDRESSED
@@ -140,3 +140,19 @@ corrections); the grid told us WHERE, the pixels told us WHY.
 - **Pore follicle-level distribution**: pores follow the residual grid
   (where the reference had texture); follicle-level clustering would be a
   procedural raise, self-developed.
+- **The bust strip (below the jaw)**: the head box's bottom rows hold the
+  NECK/SHOULDERS/CLOTHING, not hair — the photo's dark collar reads 52-76
+  where the hair-tone curtain paints 77-111 (bottom-row cells c6r11/c7r11
+  hold ΔE 41-53). The silhouette is honest since the per-side bottom
+  anchors (v18: the corner cells cleared), the TONE is not: painting it
+  right means modeling the bust, outside the face line's scope. A flat
+  measured clothing fill would win ΔE and lose the eye (the slab lesson
+  the density table already paid for).
+- **Wisps want symmetric width + measured density**: a measured trap, kept
+  as a rule — the mid-row curtains are SEE-THROUGH wisps (lum 135-200 over
+  white); the matte∧135 measure cannot see them, so per-side body tables
+  went tight and left paper where the photo shows gray strands (the grid
+  caught it: ΔE +47 in one round, reverted). Width stays symmetric-max in
+  the wisp zone; the density table carries the transparency. Per-side
+  applies only where the asymmetry is DENSE (the crown dome, the bust
+  tail).
