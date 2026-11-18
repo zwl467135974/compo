@@ -406,12 +406,14 @@ export function fitFace(
   };
   const taperL = earTaper('sl');
   const taperR = earTaper('sr');
-  const earClamp = (key: 'sl' | 'sr', t: number, v: number): number => {
-    const taper = key === 'sl' ? taperL : taperR;
-    const band = key === 'sl' ? earBandL : earBandR;
-    if (!taper || !band || t < band.top - 0.01 || t > band.bot + 0.04) return v;
-    return Math.min(v, taper(t) + 0.008 * maxHalfM);
-  };
+  void taperL; void taperR;
+  // NOTE (the owner's red-box round, 2026-11-18): the ear is part of the
+  // face SILHOUETTE — the walk's cheek→ear bridge reads the ear's outer
+  // edge, and that edge IS the visible skin boundary (the ear attaches to
+  // the face; the photo shows skin flowing cheek→ear→hair). The outline
+  // therefore CARRIES the ear; the ear structure (helix/concha/lobe lines)
+  // renders on the protrusion. The earlier earClamp here pulled the
+  // outline in and split the ear off into a floating pocket — reverted.
   const earBandsM: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null }
     = {
       left: earBandL ? { top: earBandL.top, bot: earBandL.bot, earring: earBandL.earring } : null,
@@ -429,14 +431,13 @@ export function fitFace(
   const faceAt = (t: number): number => {
     // the anchors AVERAGE a ±0.015·faceH sample window (≈4 rows) — the
     // single nearest row carries the classifier's per-row jitter (see
-    // regularize); the ear rows clamp to the cheek trend (see earClamp)
+    // regularize). The ear rows read the raw runs: the ear IS part of the
+    // visible skin silhouette (see the NOTE above earBandsM)
     const near = samples.filter((s) => Math.abs(s.t - t) <= 0.015);
     const rows = near.length ? near : [samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), samples[0])];
     let sum = 0;
     for (const s of rows) {
-      const slC = earClamp('sl', s.t, s.sl);
-      const srC = earClamp('sr', s.t, s.sr);
-      sum += slC >= 0 && srC >= 0 ? Math.min(slC, srC) : Math.max(slC, srC);
+      sum += s.sl >= 0 && s.sr >= 0 ? Math.min(s.sl, s.sr) : Math.max(s.sl, s.sr);
     }
     return sum / rows.length / maxHalfM;
   };
@@ -516,10 +517,9 @@ export function fitFace(
     let sum = 0;
     for (const s of rows) {
       // a side with no clean reading at a row (hair fully over it) falls
-      // back to the symmetric face — never collapses to 0; ear rows clamp
-      // to the cheek trend (the ear is not the jaw)
-      const clamped = earClamp(side, s.t, s[side]);
-      sum += clamped >= 4 ? clamped : s.face;
+      // back to the symmetric face — never collapses to 0. The ear rows
+      // read raw: the ear's outer edge IS the visible skin boundary
+      sum += s[side] >= 4 ? s[side] : s.face;
     }
     return Math.max(2, sum / rows.length) / maxHalfM;
   };

@@ -164,7 +164,7 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   falls' lit streaks are strokes, replayable like everything else. The
   engine-level raise (per-point tip angle/roundness dynamics, the
   photocraft spec) remains open for the generic brush.
-- **Ear micro-structure**: ADDRESSED as measured line art (2026-11-18):
+- **Ear micro-structure**: ADDRESSED as measured cross-section anatomy (2026-11-18, owner-corrected):
   the photo's own luma map gave the ear's structure (the rear rim line
   +9px past the face edge at the band top, curving to +2px at mid band,
   the concha slab in front of it, the bright lobe, the tragus notch) and
