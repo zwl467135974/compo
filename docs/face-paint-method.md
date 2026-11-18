@@ -99,7 +99,7 @@ everything much harder.**
 On compo this maps natively — layers are already our native structure; what
 is missing is splitting the face pipeline **into the layer tree**:
 
-- **L1 the line-art layer (first — the direct execution of the verdict)**:
+- **L1 the line-art layer (LANDED 2026-11-18, owner-launched)**:
   a `faceOutline` op — the measured tables + landmarks rendered as
   **pen-tool-grade Bézier line art** (anchors + handles, C1 smooth — the C5
   impasto verdict already on file) onto its own layer, composited over the

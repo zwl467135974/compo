@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
+import { splineHalfAt } from '../src/paint/facetemplate.js';
 import { loadProject, validateProject } from '../src/loader.js';
 import { renderProjectPng } from '../src/render.js';
 
@@ -115,6 +116,49 @@ test('closed loop — faceRender paints the fitted face (analytic × fitted para
     // eyes present (dark iris at the measured row)
     const eyeP = ((50 * W) + 97) * 4;
     assert.ok(d[eyeP + 3] === 255, 'eye zone painted');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('closed loop — faceOutline draws the line-art layer (the master workflow L1)', async () => {
+  const dir = await newProject();
+  try {
+    await applyOps(dir, [
+      { op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') },
+      { op: 'addLayer', layer: { id: 'lines', kind: 'image' } },
+      { op: 'faceFit', id: 'photo' },
+      { op: 'faceOutline', id: 'photo', into: 'lines', w: W, h: H },
+    ]);
+    assert.ok(existsSync(join(dir, 'images', 'lines.png')), 'the line-art layer rasterized');
+    const read = async (): Promise<Uint8ClampedArray> => {
+      const img = await loadImage(join(dir, 'images', 'lines.png'));
+      const cv = createCanvas(W, H);
+      cv.getContext('2d').drawImage(img, 0, 0);
+      return cv.getContext('2d').getImageData(0, 0, W, H).data;
+    };
+    const d = await read();
+    // paper-filled, not transparent (the ink composites over the photo's
+    // own background tone)
+    assert.equal(d[3], 255, 'opaque paper');
+    // ink lines present: the face edge at mid-face height carries dark pixels
+    const fitM = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+    const ff = fitM.layers[0].faceFit;
+    const maxHalfPx = 0.464 * ff.faceHpx;
+    const edgeX = Math.round(ff.centerX - splineHalfAt(ff.outlineL, 0.55) * maxHalfPx);
+    let inkAtEdge = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      const p = (((Math.round(ff.yHairline + 0.55 * ff.faceHpx) + dy) * W) + edgeX) * 4;
+      const lum = 0.3 * d[p] + 0.59 * d[p + 1] + 0.11 * d[p + 2];
+      if (lum < 160) inkAtEdge++;
+    }
+    assert.ok(inkAtEdge >= 1, `the face contour inks at the measured edge (${inkAtEdge} dark rows)`);
+    // determinism: the same op twice renders byte-identical rasters
+    await applyOps(dir, [{ op: 'faceOutline', id: 'photo', into: 'lines', w: W, h: H }]);
+    const d2 = await read();
+    let same = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] === d2[i] && d[i + 1] === d2[i + 1] && d[i + 2] === d2[i + 2]) same++;
+    assert.equal(same, d.length / 4, 'the line art is byte-reproducible');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

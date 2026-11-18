@@ -315,9 +315,10 @@ server.tool(
     detailScale: z.number().default(3),
     soften: z.boolean().default(false).describe('after planStrokes, soften the silhouette boundary: planBoundarySoften (blur records walking the MEASURED outline/curtain edges from the fit) + convStrokes — the crisp paint edge gains the reference\'s soft-focus read (format v16)'),
     parse: z.boolean().default(false).describe('also run faceParse on the photo layer: the 19-class face-parsing label map (skin / per-side ears / brows / eyes / nose / lips / hair / neck / cloth) stored as layer.faceParse RLE — the semantic regions for the measured upgrades. Needs models/face-parse-r18.onnx (50 MB, CPU ~120 ms; fetch one-liner in the error when absent)'),
+    outlineInto: z.string().optional().describe("the master workflow's L1: also render the LINE ART layer (the measured geometry as ink lines on the photo's paper tone) into this layer — composite it over the photo at ~0.55 opacity for the geometry gate A/B; lines hugging the photo's edges = the green light for colour"),
     opId: OP_ID,
   },
-  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, glints, detail, detailRegions, detailScale, soften, parse, opId }, extra) =>
+  async ({ projectDir, photoLayer, paintLayer, strokeLayer, seed, hairStrands, hairLocks, flyaways, glints, detail, detailRegions, detailScale, soften, parse, outlineInto, opId }, extra) =>
     withLedger('compo_face_paint', opId, extra?.signal, async () => {
       const strokes = strokeLayer ?? `${paintLayer}-strokes`;
       const ops = [

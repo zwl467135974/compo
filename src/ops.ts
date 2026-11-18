@@ -437,6 +437,14 @@ export type Op =
       /** render the fitted face (renderHead in fit mode) into the `into`
        *  layer's raster (created canvas-sized when missing) */
       w?: number; h?: number }
+  | { op: 'faceOutline'; id: string; into: string;
+      /** the master workflow's L1: render the measured geometry as the
+       *  LINE ART layer (the measured tables + feature shapes + accessories
+       *  as ink lines on the photo's paper tone) into `into`'s raster.
+       *  Composited over the photo at layer opacity ~0.55 it is the
+       *  geometry gate: lines hugging the photo's edges = the green light
+       *  for colour. guides=false drops the light construction lines. */
+      w?: number; h?: number; guides?: boolean }
   | { op: 'planStrokes'; id: string; into: string;
       /** plan the face-detail strokes from `id`'s faceFit and append them
        *  to `into`'s strokes (strokes-as-data; materialized through the
@@ -2891,7 +2899,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       } catch { /* the walks serve */ }
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks, parse });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 21) m.version = 21;
+      if (m.version < 22) m.version = 22;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }
@@ -2951,6 +2959,44 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
       console.log(`faceRender ${op.into}: the fitted face rendered (${nw}×${nh})`);
+      break;
+    }
+    case 'faceOutline': {
+      // the master workflow's L1: the measured geometry as the LINE ART
+      // layer — the same fitted tables the renderer consumes, drawn as
+      // two-weight ink (light guides, dark contours) over the photo's own
+      // paper tone. The geometry gate: over the photo at ~0.55 opacity,
+      // lines hugging the edges = colour may proceed.
+      const src = m.layers[findIndex(m, op.id)];
+      if (!src.faceFit) throw new Error('faceOutline: the source layer carries no faceFit (faceFit first)');
+      const into = m.layers[findIndex(m, op.into)];
+      if (into.kind !== 'image') throw new Error('faceOutline: into must be an image layer');
+      const fit = src.faceFit as unknown as import('./paint/face-fit.js').FaceFitData;
+      const w = op.w ?? fit.W;
+      const h = op.h ?? fit.H;
+      if (!into.imageFile) {
+        const rel = `images/${op.into}.png`;
+        writeBlankPng(resolve(root, rel), w, h);
+        into.imageFile = rel;
+      }
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, into.imageFile));
+      const nw = Math.max(img.width, w), nh = Math.max(img.height, h);
+      const cv = createCanvas(nw, nh);
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, nw, nh);
+      const rid = ctx.getImageData(0, 0, nw, nh);
+      const { scaleFit } = await import('./paint/face-fit.js');
+      const sfit = scaleFit(fit, nw, nh);
+      const { headSpecFromFit } = await import('./paint/face-fit.js');
+      const { drawFaceOutline } = await import('./paint/face-outline.js');
+      drawFaceOutline(rid.data, nw, nh, {
+        w: nw, h: nh, ...headSpecFromFit(sfit),
+        paper: fit.paper ?? [244, 241, 236], guides: op.guides,
+      });
+      ctx.putImageData(rid, 0, 0);
+      writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
+      console.log(`faceOutline ${op.into}: the line-art layer drawn (${nw}×${nh}, guides=${op.guides !== false})`);
       break;
     }
     case 'planStrokes': {

@@ -482,7 +482,9 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
  *  all segment quads into a single even-odd polygon would fill the path's
  *  interior (a closed ring paints as a disc) — learned live. */
-function paintStroke(data: Uint8ClampedArray, w: number, h: number, pts: Pt[], width: number, color: [number, number, number], alpha: number): void {
+/** AA polyline stroke — thin quads through the shared coverage kernel; the
+ *  line-art layer's pen (exported for face-outline). */
+export function paintStroke(data: Uint8ClampedArray, w: number, h: number, pts: Pt[], width: number, color: [number, number, number], alpha: number): void {
   const hw = width / 2;
   for (let i = 0; i < pts.length - 1; i++) {
     const [x1, y1] = pts[i];

@@ -64,10 +64,18 @@ step order, the honest score, the layered line-art-first roadmap) lives at
    status line, the heat overlay lands on the paint layer (diagnostic;
    re-run ②③ to restore).
 5. **`softenBoundary { id, from? }`** (v16) — the soft-focus pass: small
-   blur records walking the MEASURED silhouette edges (the same v15
-   tables) and materializing through the shared convolution kernels; the
-   records persist on the layer's `conv` — the finishing pass is data,
+   blur records walking the MEASURED silhouette edges (the same v15 tables)
+   and materializing through the shared convolution kernels; the records
+   persist on the layer's `conv` — the finishing pass is data,
    replayable like the strokes.
+6. **`faceOutline { id, into, guides? }`** (the master workflow L1) — the
+   LINE ART layer: the fitted tables + feature shapes + accessories
+   (earrings) drawn as two-weight ink over the photo's own paper tone.
+   Composited over the photo at ~55% opacity it is the GEOMETRY GATE:
+   lines hugging the photo's edges = the green light for colour. It
+   consumes the same tables the renderer consumes — the line art cannot
+   disagree with the paint. MCP: `compo_face_paint { outlineInto }`;
+   the panel: the line-art layer select + button.
 
 ```json
 [

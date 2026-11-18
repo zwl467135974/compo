@@ -14,6 +14,7 @@ import { mlSubjectMask } from './ml-subject.js';
 import { parseFaceMaskWeb } from './ml-parse-web.js';
 import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFit, planBoundarySoften, type FaceFitData } from '../../src/paint/face-fit.js';
 import { renderHead } from '../../src/paint/facetemplate.js';
+import { drawFaceOutline } from '../../src/paint/face-outline.js';
 import { gridCompare } from '../../src/paint/grid-compare.js';
 import { PARSE_OVERLAY_COLORS, faceParseCensus } from '../../src/paint/face-parse-core.js';
 import { warmV2 } from './v2-brush.js';
@@ -62,9 +63,12 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
   fillLayers(photoSel, () => true);
   const paintSel = select();
   fillLayers(paintSel, (kind, group) => kind === 'image' && !group);
+  const outlineSel = select();
+  fillLayers(outlineSel, (kind, group) => kind === 'image' && !group);
 
   row('照片图层', photoSel);
   row('底图图层', paintSel);
+  row('线稿图层', outlineSel);
 
   const seed = document.createElement('input');
   seed.type = 'number'; seed.value = '20261117';
@@ -144,6 +148,30 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       fitBtn.disabled = false;
+    }
+  });
+
+  const outlineBtn = btn('线稿层（大师工作流 L1：实测几何描线）');
+  body.append(outlineBtn);
+  outlineBtn.addEventListener('click', () => {
+    try {
+      outlineBtn.disabled = true;
+      if (!fit) throw new Error('先执行 ① 面部读取拟合');
+      const w = doc.manifest?.canvas.width ?? 0, h = doc.manifest?.canvas.height ?? 0;
+      if (!w || !h) throw new Error('无打开的文档');
+      const sfit = scaleFit(fit, w, h);
+      const buf = new Uint8ClampedArray(w * h * 4);
+      drawFaceOutline(buf, w, h, {
+        w, h, ...headSpecFromFit(sfit),
+        paper: fit.paper ?? [244, 241, 236],
+      });
+      const ok = doc.applyPixelsToLayer(outlineSel.value, '面部线稿', (data) => { data.set(buf.subarray(0, data.length)); });
+      if (!ok) throw new Error('线稿图层没有像素（新建空图层后选择它）');
+      say('线稿已生成——把该图层叠在照片上、不透明度 ~55% 对位：线贴住照片边缘 = 几何闸门通过，才进上色');
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      outlineBtn.disabled = false;
     }
   });
 

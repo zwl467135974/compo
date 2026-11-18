@@ -652,6 +652,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
+| `faceOutline { id, into, w?, h?, guides? }` | 大师工作流 L1——线稿层：拟合表 + 五官形状 + 装饰以双墨重（浅构造线、深实测轮廓）画在照片自身纸色上，写入 `into` 的栅格。叠照片 ~0.55 不透明度即几何闸门：线贴住照片边缘 = 上色的绿灯。消费与渲染器同一套表（几何单一来源——线稿不可能与上色矛盾） |
 | `faceParse { id, modelRoot? }` | 人脸解析标签图（Genesis 脸部线，可选——存在时同时供给 `faceFit` 的逐侧眉形（v21））：在图层照片上跑 19 类 BiSeNet-R18（`models/face-parse-r18.onnx`，CPU ~120ms，每次拟合一次），把**语义区域**——皮肤 / 逐侧耳 / 眉 / 眼 / 鼻 / 唇 / 发 / 颈 / 衣——以 RLE 对存为层的 `faceParse`（v20）。模型缺失时错误信息带获取命令。输出零照片像素 |
 | `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）；v22 加 `earBands.poke`（实测可见耳外凸量——渲染把耳窗切割钳到它）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
