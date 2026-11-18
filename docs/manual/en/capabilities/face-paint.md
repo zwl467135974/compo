@@ -164,10 +164,14 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   falls' lit streaks are strokes, replayable like everything else. The
   engine-level raise (per-point tip angle/roundness dynamics, the
   photocraft spec) remains open for the generic brush.
-- **Ear micro-structure**: the ear is an ellipse + helix/concha/lobe
-  shading inside the measured window; a parametric ear mesh (curvature
-  from the photo) would be the next step — no reference exists, it is
-  self-developed work.
+- **Ear micro-structure**: ADDRESSED as measured line art (2026-11-18):
+  the photo's own luma map gave the ear's structure (the rear rim line
+  +9px past the face edge at the band top, curving to +2px at mid band,
+  the concha slab in front of it, the bright lobe, the tragus notch) and
+  the shading draws those as crisp lines inside the mask window. Next
+  step: a fully parametric ear mesh per photo (curvature measured from
+  the mask boundary) — the current line placement is measured-but-fixed
+  anatomy, best on upright IDs like this one.
 - **Pore follicle-level distribution**: pores follow the residual grid
   (where the reference had texture); follicle-level clustering would be a
   procedural raise, self-developed.

@@ -1235,56 +1235,63 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         r += 7 * warm; gg += 1 * warm; b -= 2 * warm;
       }
 
-      // ---- the EARS (v19, per side: a photo may show BOTH) — the helix
-      // rim, the concha bowl, the lobe; the ear sits in half-shadow (photo:
-      // ear luma ~140-175 vs the face's 175+), a contact shadow where it
-      // tucks into the hair behind, and the MEASURED earring sparkle.
-      // Skipped per side when no window opens (hair covers that ear).
+      // ---- the EARS (v21 line art, per side: a photo may show BOTH) —
+      // measured from the photo's own luma map (the right ear: the rear
+      // rim line rides +9px past the face edge at the band top, curves in
+      // to +2px at v0.56, +4px at the lobe; the concha is the mid-dark
+      // slab in FRONT of the rim; the lobe is the bright warm bottom; the
+      // top of the band stays hair-covered). The old soft-ellipse shading
+      // read as a grey disc — an ear reads through its LINES. Skipped per
+      // side when no window opens (hair covers that ear).
       {
         for (const s2 of [-1, 1] as const) {
           const win2 = s2 < 0 ? earWinL : earWinR;
           if (!win2 || win2.bot <= win2.top) continue;
-          const earMidY = (win2.top + win2.bot) / 2;
-          const ecx = fcx + s2 * (fh + 0.048 * faceH);
-          // the ear tilts: the top leans OUTWARD (away from the face), the
-          // lobe tucks toward the jaw
-          const u = ((x - ecx) / (0.034 * faceH)) + 0.15 * ((y - earMidY) / (0.068 * faceH)) * s2;
-          const v = (y - earMidY) / (0.068 * faceH);
-          const dd = u * u + v * v;
+          const v = Math.max(0, Math.min(1, (y - win2.top) / (win2.bot - win2.top)));
+          const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+          // the rear rim line's offset past the face edge (faceH fractions),
+          // measured: +0.073 at v0.15 → +0.016 at v0.56 → +0.032 at v0.88
+          const rimOff = v <= 0.56
+            ? lerp(0.073, 0.016, Math.min(1, v / 0.56))
+            : lerp(0.016, 0.032, Math.min(1, (v - 0.56) / 0.32));
+          const rimX = fcx + s2 * (fh + rimOff * faceH);
+          const frontX = fcx + s2 * (fh - 0.004 * faceH);
+          // the top fade: the hair covers the band's first rows (measured:
+          // the photo's ear emerges at v≈0.15)
+          const topFade = smoothstep(0.04, 0.16, v);
+          if (topFade <= 0) continue;
+          // the rear rim LINE (crisp, ~1px): the ear's most distinctive
+          // feature — dark against the pocket's bright interior
+          const rimLine = 1 - smoothstep(0.35, 1.0, Math.abs(x - rimX) / (0.008 * faceH));
+          // the concha: the mid-dark slab between the tragus and the rim
+          const conchaZone = smoothstep(frontX, frontX + 0.006 * faceH, x) * (1 - smoothstep(rimX - 0.004 * faceH, rimX, x));
+          const concha = conchaZone * (0.55 + 0.45 * smoothstep(0.10, 0.30, v)) * (1 - smoothstep(0.70, 0.95, v));
+          // the tragus notch: a small dark bite at the face edge, mid band
+          const tragus = smoothstep(0.28, 0.34, v) * (1 - smoothstep(0.50, 0.58, v)) * (1 - smoothstep(0.0, 0.006 * faceH, Math.abs(x - frontX)));
+          // the lobe: the bright warm bottom, in front of the rim
+          const lobeZone = smoothstep(0.58, 0.68, v) * (1 - smoothstep(0.88, 1.0, v));
+          const lobe = lobeZone * smoothstep(frontX, frontX + 0.006 * faceH, x) * (1 - smoothstep(rimX + 0.002 * faceH, rimX + 0.010 * faceH, x));
+          if (rimLine <= 0 && concha <= 0 && tragus <= 0 && lobe <= 0) continue;
+          const k = topFade;
+          r -= 52 * rimLine * k; gg -= 46 * rimLine * k; b -= 38 * rimLine * k; // the rim line
+          r -= 30 * concha * k; gg -= 24 * concha * k; b -= 18 * concha * k;  // the concha slab
+          r -= 22 * tragus * k; gg -= 18 * tragus * k; b -= 14 * tragus * k;  // the tragus notch
+          r += 16 * lobe * k; gg += 5 * lobe * k; b -= 3 * lobe * k;          // the lobe: bright warm
           // the EARRING (v19, measured): a bright metal stud below the
-          // lobe — drawn BEFORE the ellipse guard (the stud hangs BELOW
-          // the ear mass, where dd >= 1). The fit found lum 215+ pixels
-          // in the band's lower half (the ear itself reads 140-175)
+          // lobe — the fit found lum 215+ pixels in the band's lower half
           const band2 = earBands ? (s2 < 0 ? earBands.left : earBands.right) : null;
           if (band2?.earring) {
+            const ecx = fcx + s2 * (fh + 0.030 * faceH);
             const su = (x - ecx + s2 * 0.004 * faceH) / (0.011 * faceH);
-            const sv = (y - (earMidY + 0.098 * faceH)) / (0.011 * faceH);
+            const sv = (y - (win2.bot - 0.018 * faceH)) / (0.011 * faceH);
             const sd = su * su + sv * sv;
             if (sd < 1) {
-              const k = (1 - sd) * (1 - sd);
-              r += 130 * k; gg += 118 * k; b += 96 * k;
+              const k2 = (1 - sd) * (1 - sd) * k;
+              r += 130 * k2; gg += 118 * k2; b += 96 * k2;
               const core = 1 - smoothstep(0.35, 0.75, Math.sqrt(sd));
-              r += 90 * core; gg += 90 * core; b += 84 * core; // the specular core
+              r += 90 * core * k2; gg += 90 * core * k2; b += 84 * core * k2;
             }
           }
-          if (dd >= 1) continue;
-          const sq = Math.sqrt(dd);
-          const mass = Math.min(1, (1 - dd) * 2.0);
-          // the helix rim is the OUTER arc only — a full ring put a dark
-          // arc right on the face boundary (a hook cutting the ear off)
-          const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq)) * smoothstep(-0.3, 0.5, u * s2);
-          const concha = 1 - smoothstep(0.0, 0.5, sq);
-          r -= 16 * mass; gg -= 14 * mass; b -= 12 * mass;      // half-shadow mass
-          r -= 46 * rim; gg -= 40 * rim; b -= 34 * rim;         // the helix rim (the pocket read flat at 28)
-          r -= 36 * concha; gg -= 29 * concha; b -= 23 * concha; // the concha bowl
-          // tucks into the hair behind: the outer arc darkens into it
-          const contact = smoothstep(0.55, 0.95, sq) * smoothstep(-0.3, 0.5, u * s2);
-          r -= 14 * contact; gg -= 13 * contact; b -= 12 * contact;
-          // the lobe: a small warm blob at the bottom
-          const lv = (y - (earMidY + 0.070 * faceH)) / (0.032 * faceH);
-          const lu = (x - ecx) / (0.030 * faceH);
-          const ld = lu * lu + lv * lv;
-          if (ld < 1) { const k = (1 - ld) * 0.6; r += 14 * k; gg += 4 * k; b -= 2 * k; }
         }
       }
 
