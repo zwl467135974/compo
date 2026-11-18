@@ -115,12 +115,16 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   (brows/eyes/lashes split a naive longest-run scan and collapsed its
   anchors into a pinched face); the matte alone leaks over the white
   background — every hair pixel must ALSO be photo-dark (the lum gate)
-- the TABLE EVALUATION must be monotone too (the 2026-11-18 wave):
+- the TABLE EVALUATION must be monotone too (2026-11-18):
   Catmull–Rom tangents overshoot at uneven anchor spacing + the
   near-vertical chin closure — 17 sampled rows bulged outward inside a
   strictly descending taper. Tables evaluate through a Steffen monotone
-  Hermite: monotone runs render monotone, the wave is retired in a
-  regression test
+  Hermite (regression test on file). **But the wave has two more
+  sources**: the measured table's plateau at the soft jaw edge (a
+  plateau at t≈0.79 then a −0.149 drop — corner-plateau-corner reads as
+  a wave; needs soft-edge compensation) and the patch seams (ear-slab
+  rectangles, faceDetail box edges) — see
+  [face-paint-method](../../../face-paint-method.md)'s layered roadmap
 - the ear windows are PER SIDE since v19 (`earBands { left, right }` — a
   photo may show BOTH ears; the legacy `earBand.side` still serves older
   fits). The window CUT applies in BOTH cover paths — the per-column

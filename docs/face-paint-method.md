@@ -22,7 +22,7 @@ their measured capabilities:
 |---|---|---|
 | **Silhouette walk** (software parameters) | walks outward per row from the face centre: skin test + gap bridging + luminance gating (matte ∧ photo-dark) → the per-row half-width tables `outline`, the curtain tables `hairHalf`, the per-column hairline `hairlineCols` | **The ground truth for geometry.** A naive longest-run scan gets cut by brows/eyes/lashes (anchors collapse into a pinched face); the matte alone leaks over white; the walk's ±1-2px noise must be regularized |
 | **Median regularization** | 3-point median × 2 passes, endpoints pinned | the MEAN flattened the jaw's steep taper ~3px (the owner's red line sat exactly in that gap); the median kills single-row noise spikes and preserves monotone tapers and bump peaks |
-| **Monotone spline evaluation** | the tables evaluate through a Steffen monotone cubic Hermite | **the 2026-11-18 wave, root-caused**: Catmull–Rom tangents overshoot at uneven anchor spacing + the near-vertical chin closure — 17 sampled rows bulged OUTWARD inside a strictly descending taper. The wave was not the measurement, it was the evaluation. A monotone spline keeps monotone runs monotone |
+| **Monotone spline evaluation** | the tables evaluate through a Steffen monotone cubic Hermite | **a proven evaluation defect, fixed 2026-11-18**: Catmull–Rom tangents overshoot at uneven anchor spacing + the near-vertical chin closure — 17 sampled rows bulged OUTWARD inside a strictly descending taper (fixed, with a regression test). **But this is not the whole wave**: the measured table's plateau at t≈0.79 (the soft jaw edge lets the walk read hair-shadow wide, then the skin test finally fails — plateau, then a −0.149 drop: corner-plateau-corner images as a wave) remains, and needs soft-edge compensation (the ledger's next-round mask capability); the patch-class seams (ear-slab rectangles, faceDetail box edges) also read as waves — exactly what the layered line-art-first workflow exists to kill |
 | **u2net matte** (88MB CPU) | the subject mask (`models/u2net.onnx`; u2netp 4.6MB fallback) | answers "where is the subject", emits no pixels; the soft-focus edge smears past the visible subject — the mask edge needs the luminance gate; per-side crown/bust asymmetry splits between it and the walks |
 | **YuNet landmarks** (libfacedetection, native CLI) | five points + face box + score | one call ended three rounds of eye-distance oscillation; a pure-TS geometric fallback serves without it. **Where the eyes/mouth go is answered by this, not by eyeballing** |
 | **face-parse BiSeNet 19-class** (optional 50MB, CPU ~120ms) | the semantic mask: skin / per-side ears / brows / eyes / nose / lips / hair / neck / cloth | measured (2026-11-18): the **per-side ear bands are exact**; the skin class is a solid core 2-4px narrower than the visible soft-focus skin (the mask outline painted hair onto the photo's visible jaw, ΔE +1.3) — the mask does not drive the shipped outline yet; the walks + regularize stay the measurement |
@@ -105,9 +105,13 @@ is missing is splitting the face pipeline **into the layer tree**:
   impasto verdict already on file) onto its own layer, composited over the
   photo at 55% for direct A/B. The geometry gate (line-art overlap =
   probeable anchor deltas + the grid compare) **precedes all painting**.
-  Today's lesson is exactly this: the wave was neither the measurement nor
-  the painting — it was the line-art evaluation. With the geometry layer
-  standing alone, that defect is caught in round one.
+  The 2026-11-18 wave is this roadmap's argument: the spline overshoot
+  (an evaluation defect) is fixed, but the jaw plateau (a measurement
+  defect — the soft-edge walk artifact) and the patch seams (a rendering
+  defect — box edges on a single raster) remain — **three defect classes
+  that only a standalone line-art layer can localize layer by layer**:
+  the line art over the photo exposes the plateau to the eye in round
+  one, instead of guessing it from the waves after painting.
 - **L2 the region layers**: `faceRender` writes per-region rasters (face
   base / value blocks / features / hair / ears); layer opacity is the
   adjustment strength — the panel toggles layers, compares in isolation,
