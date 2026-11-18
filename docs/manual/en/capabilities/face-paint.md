@@ -168,7 +168,11 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   the photo's own luma map gave the ear's structure (the rear rim line
   +9px past the face edge at the band top, curving to +2px at mid band,
   the concha slab in front of it, the bright lobe, the tragus notch) and
-  the shading draws those as crisp lines inside the mask window. Next
+  the shading draws those as crisp lines inside the mask window. The
+  cut mechanism (the final fix): the window's inner boundary is the
+  CHEEK LINE through the band (the outline's band-neighbour
+  interpolation), NOT fh — fh carries the ear, so gating the cut on it
+  left the cheek-to-ear slab as hair with a floating pocket outside. Next
   step: a fully parametric ear mesh per photo (curvature measured from
   the mask boundary) — the current line placement is measured-but-fixed
   anatomy, best on upright IDs like this one.

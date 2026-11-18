@@ -1040,25 +1040,38 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // curtain colour over pale skin reads as flat gray patches; the
         // temple is covered by the planner's strands walking the sweep band
         // instead — hair over hair, strands with gaps)
-        // the EAR WINDOWS (v19, per side — a photo may show both ears). The
-        // cut applies to BOTH cover paths (the arch branch covers the
-        // temple columns: without this the ear zone stayed hair and the ear
-        // vanished). The cut is the EAR MASS MASK (the tilted ellipse,
-        // dilated 1.3x, easing at the band tips) — NOT the whole sliver:
-        // the full-sliver cut painted a pale rectangle patch, while the
-        // photo shows the ear as a skin pocket SURROUNDED by hair (dark
-        // above/behind/below). earK doubles as the half-shadow term.
+        // the EAR WINDOWS (v21b, per side — a photo may show both ears).
+        // The cut's INNER boundary is the CHEEK LINE through the band (the
+        // outline's interpolation of the band's neighbouring rows — the
+        // no-ear face edge), NOT fh: fh carries the ear bump, so gating on
+        // it left the whole cheek→ear slab as hair while the pocket floated
+        // outside it (the owner's 'part of the face IS the ear'). The cut
+        // spans cheek→ear-back, feathered at the slab edges; earK doubles
+        // as the half-shadow term.
         const win = side < 0 ? earWinL : earWinR;
+        const band = earBands ? (side < 0 ? earBands.left : earBands.right) : null;
+        let cheekEdge = -1;
+        if (win && band) {
+          const t0y = yHairline + Math.max(0.05, band.top - 0.03) * faceH;
+          const t1y = yHairline + Math.min(0.9, band.bot + 0.06) * faceH;
+          const c0 = g.faceHalfAt(t0y, side);
+          const c1 = g.faceHalfAt(t1y, side);
+          const uu = Math.max(0, Math.min(1, (y - t0y) / Math.max(1e-6, t1y - t0y)));
+          cheekEdge = c0 + (c1 - c0) * uu;
+        }
+        const slabInner = cheekEdge > 0 ? cheekEdge : fh;
         if (win && y > win.top - 0.012 * faceH && y < win.bot + 0.012 * faceH) {
-          const earMidY = (win.top + win.bot) / 2;
-          const ecx = fcx + side * (fh + 0.048 * faceH);
-          const u2 = ((x - ecx) / (0.036 * faceH)) + 0.15 * ((y - earMidY) / (0.071 * faceH)) * side;
-          const v2 = (y - earMidY) / (0.071 * faceH);
-          const mask = (1 - smoothstep(0.82, 1.05, Math.sqrt(u2 * u2 + v2 * v2)))
-            * smoothstep(win.top, win.top + 0.012 * faceH, y)
+          // the cut spans cheek → fh: fh carries the ear bump (the
+          // outline's own ear contour — wider mid-band, tapering at the
+          // tips), so the skin region comes out EAR-SHAPED, not a straight
+          // rectangle. The top rows keep their hair (the photo's hair
+          // covers the ear's top ~3px).
+          const cut = smoothstep(slabInner - 0.004 * faceH, slabInner + 0.004 * faceH, dAbs)
+            * (1 - smoothstep(fh - 0.004 * faceH, fh + 0.004 * faceH, dAbs))
+            * smoothstep(win.top, win.top + 0.02 * faceH, y)
             * (1 - smoothstep(win.bot - 0.012 * faceH, win.bot, y));
-          earK = mask;
-          hairA *= 1 - earK; // full cut: the pocket falls to the skin path where the ear shading draws (a 15% veil kept hairA>0, and the hair branch CONTINUED past the ear shading — a flat grey disc)
+          earK = cut;
+          hairA *= 1 - earK; // the slab falls to the skin path where the ear shading draws
         }
       // the MEASURED curtain density: the photo's curtain thins to sparse
       // wisps toward the bottom — painting it opaque read as four dark
@@ -1261,7 +1274,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const xIn = (x - (fcx + s2 * cheek)) * s2; // 0 at the cheek line, w at the hair
           const uFrac = xIn / w;
           // the top fade: the hair covers the band's first rows
-          const topFade = smoothstep(0.02, 0.14, v) * (1 - smoothstep(0.97, 1.05, v));
+          const topFade = smoothstep(0.02, 0.10, v) * (1 - smoothstep(0.97, 1.05, v));
           // the TRAGUS fold: dark at ~12% across
           const tragusX = 0.12;
           const tragusLine = 1 - smoothstep(0.25, 0.9, Math.abs(uFrac - tragusX) * w / (0.006 * faceH));
