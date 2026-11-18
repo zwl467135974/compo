@@ -693,6 +693,65 @@ fn main() {
         encode_png(&PathBuf::from(args.get(3).unwrap_or_else(|| fail("__matte: out path required"))), w as u32, h as u32, &px);
         return;
     }
+    if cmd == "__face-parse" {
+        // the Tauri sidecar entry: <in.png> <out.png> — native inference
+        // for the editor's face parsing (format v20; wasm stays the
+        // fallback). The labels ride R (classes 0..18), G=B=0.
+        let dylib = ort_dylib();
+        let root = models_root();
+        let bytes = fs::read(args.get(2).unwrap_or_else(|| fail("__face-parse <in.png> <out.png>"))).unwrap_or_else(|e| fail(&format!("read: {e}")));
+        let mut img = decode_image(&bytes, "face-parse.png");
+        canvas_boundary(&mut img.px, crate::SKIA_READ);
+        let (w, h) = (img.w as usize, img.h as usize);
+        if w < 8 || h < 8 {
+            fail("image too small to parse");
+        }
+        let model = root.join("face-parse-r18.onnx");
+        if !model.exists() {
+            fail(&format!("face-parse model missing at {}", model.display()));
+        }
+        let spec = ml::MlModelSpec { input: 512, norm_unit: false, post_minmax: false };
+        let chw = ml::ml_preprocess(&img.px, w, h, &spec);
+        let env = ort::init_from(&dylib)
+            .unwrap_or_else(|e| fail(&format!("onnxruntime at {}: {e}", dylib.display())))
+            .build()
+            .unwrap_or_else(|e| fail(&format!("onnxruntime environment: {e}")));
+        let builder = ort::session::Session::builder(&env)
+            .unwrap_or_else(|e| fail(&format!("onnxruntime session builder: {e}")));
+        let mut session = builder.with_optimization_level(ort::session::builder::GraphOptimizationLevel::All)
+            .unwrap_or_else(|e| fail(&format!("onnxruntime options: {e}")))
+            .commit_from_file(&model)
+            .unwrap_or_else(|e| fail(&format!("onnxruntime session: {e}")));
+        let input_name = session.inputs().first()
+            .map(|i| i.name().to_string())
+            .unwrap_or_else(|| fail("model has no inputs"));
+        let output_name = session.outputs().first()
+            .map(|o| o.name().to_string())
+            .unwrap_or_else(|| fail("model has no outputs"));
+        let tensor = ort::value::Tensor::from_array(([1usize, 3, spec.input, spec.input], chw.to_vec()))
+            .unwrap_or_else(|e| fail(&format!("input tensor: {e}")));
+        let outputs = session.run(ort::inputs![input_name => tensor])
+            .unwrap_or_else(|e| fail(&format!("inference: {e}")));
+        let raw = outputs[output_name.as_str()]
+            .try_extract_tensor::<f32>()
+            .unwrap_or_else(|e| fail(&format!("output tensor: {e}")))
+            .1
+            .to_vec();
+        let classes = raw.len() / (spec.input * spec.input);
+        if classes == 0 || raw.len() % (spec.input * spec.input) != 0 {
+            fail(&format!("face-parse: unexpected output size {} for {}²", raw.len(), spec.input));
+        }
+        let labels = ml::face_parse_labels(&raw, classes, spec.input, w, h);
+        let mut px = vec![0u8; w * h * 4];
+        for i in 0..w * h {
+            px[i * 4] = labels[i];
+            px[i * 4 + 1] = 0;
+            px[i * 4 + 2] = 0;
+            px[i * 4 + 3] = 255;
+        }
+        encode_png(&PathBuf::from(args.get(3).unwrap_or_else(|| fail("__face-parse: out path required"))), w as u32, h as u32, &px);
+        return;
+    }
     if cmd == "watch" {
         // compo watch <dir> [--port 3987] — the live view (blocking)
         let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("watch <dir> [--port N]")));

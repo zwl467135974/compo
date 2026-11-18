@@ -162,3 +162,38 @@ pub fn ml_postprocess(raw: &[f32], guide: &[u8], w: usize, h: usize, spec: &MlMo
     let radius = ((w.min(h) as f64 / 128.0).round() as usize).clamp(2, 8);
     guided_refine(&coarse, guide, w, h, radius)
 }
+
+// ---- face parsing (format v20) ---------------------------------------------
+// the 19-class BiSeNet-R18 (models/face-parse-r18.onnx): 512² input,
+// ImageNet normalization, argmax over the class logits, nearest-resampled
+// to the input resolution. The label ids match FACE_PARSE_CLASSES
+// (src/paint/face-parse-core.ts) — verified empirically on the genesis
+// photo (the export's label ORDER differs from the dataset doc).
+
+/// Raw class logits [1, classes, n, n] → argmax labels, nearest-resampled
+/// to the input resolution.
+pub fn face_parse_labels(raw: &[f32], classes: usize, n: usize, w: usize, h: usize) -> Vec<u8> {
+    let px = n * n;
+    let mut grid = vec![0u8; px];
+    for i in 0..px {
+        let mut best = 0u8;
+        let mut bv = -f32::INFINITY;
+        for c in 0..classes {
+            let v = raw[c * px + i];
+            if v > bv {
+                bv = v;
+                best = c as u8;
+            }
+        }
+        grid[i] = best;
+    }
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        let gy = (((y as f64 + 0.5) * n as f64 / h as f64 - 0.5).round() as i64).clamp(0, n as i64 - 1) as usize;
+        for x in 0..w {
+            let gx = (((x as f64 + 0.5) * n as f64 / w as f64 - 0.5).round() as i64).clamp(0, n as i64 - 1) as usize;
+            out[y * w + x] = grid[gy * n + gx];
+        }
+    }
+    out
+}
