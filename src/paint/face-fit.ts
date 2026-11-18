@@ -413,14 +413,18 @@ export function fitFace(
       : earBandL ? { top: earBandL.top, bot: earBandL.bot, side: -1 as const }
       : null;
   const faceAt = (t: number): number => {
-    // nearest sample (rows step 1px; smoothing comes from the anchor grid);
-    // the ear rows clamp to the cheek trend (see earClamp)
-    let best = samples[0];
-    for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
-    const slC = earClamp('sl', best.t, best.sl);
-    const srC = earClamp('sr', best.t, best.sr);
-    const face = slC >= 0 && srC >= 0 ? Math.min(slC, srC) : Math.max(slC, srC);
-    return face / maxHalfM;
+    // the anchors AVERAGE a ±0.015·faceH sample window (≈4 rows) — the
+    // single nearest row carries the classifier's per-row jitter (see
+    // regularize); the ear rows clamp to the cheek trend (see earClamp)
+    const near = samples.filter((s) => Math.abs(s.t - t) <= 0.015);
+    const rows = near.length ? near : [samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), samples[0])];
+    let sum = 0;
+    for (const s of rows) {
+      const slC = earClamp('sl', s.t, s.sl);
+      const srC = earClamp('sr', s.t, s.sr);
+      sum += slC >= 0 && srC >= 0 ? Math.min(slC, srC) : Math.max(slC, srC);
+    }
+    return sum / rows.length / maxHalfM;
   };
   const hairAt = (t: number): number => {
     // the matte serves EVERY row directly (the crown rows t<0 have no skin
@@ -467,7 +471,21 @@ export function fitFace(
     return Math.max(0, Math.abs(stop - centerX));
   };
   const OUT_T = [0, 0.05, 0.11, 0.18, 0.24, 0.31, 0.37, 0.42, 0.47, 0.53, 0.58, 0.63, 0.68, 0.73, 0.79, 0.85, 0.92, 0.98];
-  const outlineM = OUT_T.map((t) => [t, +faceAt(t).toFixed(3)]) as Array<[number, number]>;
+  // REGULARIZE the silhouette: a real jaw is a SMOOTH curve, and the
+  // 1px-row walks are noisy (the classifier's soft edge, strand gaps) —
+  // the owner's red boxes were the noise imaging straight onto the face
+  // edge as waves. Two layers of honesty-preserving smoothing: each anchor
+  // averages a ±0.015·faceH sample window (faceAt/sideAt below), then the
+  // table takes two window-3 passes (endpoints pinned). The big shape
+  // survives; the per-row jitter cannot.
+  const regularize = (tbl: Array<[number, number]>, passes = 2): Array<[number, number]> => {
+    let v = tbl.map(([, x]) => x);
+    for (let p = 0; p < passes; p++) {
+      v = v.map((x, i) => (i === 0 || i === v.length - 1 ? x : 0.25 * v[i - 1] + 0.5 * x + 0.25 * v[i + 1]));
+    }
+    return tbl.map(([t], i) => [t, +v[i].toFixed(3)]) as Array<[number, number]>;
+  };
+  const outlineM = regularize(OUT_T.map((t) => [t, +faceAt(t).toFixed(3)]) as Array<[number, number]>);
   // the chin tip closes BELOW the head box (the box cuts at the jaw) — the
   // closure anchor is the canon's measured taper
   outlineM.push([1.0, 0.12]);
@@ -478,17 +496,22 @@ export function fitFace(
   // fringe line at temple rows). faceHalfAt consumes the side's table when
   // present — it is the VISIBLE SKIN boundary, which is exactly per-side.
   const sideAt = (t: number, side: 'sl' | 'sr'): number => {
-    let best = samples[0];
-    for (const s of samples) if (Math.abs(s.t - t) < Math.abs(best.t - t)) best = s;
-    // a side with no clean reading at a row (hair fully over it) falls back
-    // to the symmetric face — never collapses to 0; ear rows clamp to the
-    // cheek trend (the ear is not the jaw)
-    const clamped = earClamp(side, best.t, best[side]);
-    return Math.max(2, clamped >= 4 ? clamped : best.face) / maxHalfM;
+    // the same ±0.015·faceH window average as faceAt
+    const near = samples.filter((s) => Math.abs(s.t - t) <= 0.015);
+    const rows = near.length ? near : [samples.reduce((b, s) => (Math.abs(s.t - t) < Math.abs(b.t - t) ? s : b), samples[0])];
+    let sum = 0;
+    for (const s of rows) {
+      // a side with no clean reading at a row (hair fully over it) falls
+      // back to the symmetric face — never collapses to 0; ear rows clamp
+      // to the cheek trend (the ear is not the jaw)
+      const clamped = earClamp(side, s.t, s[side]);
+      sum += clamped >= 4 ? clamped : s.face;
+    }
+    return Math.max(2, sum / rows.length) / maxHalfM;
   };
-  const outlineL = OUT_T.map((t) => [t, +sideAt(t, 'sl').toFixed(3)]) as Array<[number, number]>;
+  const outlineL = regularize(OUT_T.map((t) => [t, +sideAt(t, 'sl').toFixed(3)]) as Array<[number, number]>);
   outlineL.push([1.0, 0.12]);
-  const outlineR = OUT_T.map((t) => [t, +sideAt(t, 'sr').toFixed(3)]) as Array<[number, number]>;
+  const outlineR = regularize(OUT_T.map((t) => [t, +sideAt(t, 'sr').toFixed(3)]) as Array<[number, number]>);
   outlineR.push([1.0, 0.12]);
   // BOUND the divergence: the soft jaw-to-hair boundary lets the walk
   // overshoot into the curtain (warm-brown edge pixels pass the skin test
