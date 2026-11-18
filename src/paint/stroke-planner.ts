@@ -41,6 +41,10 @@ export interface PlannerRegion {
    *  keep-out — strands/locks/glints never paint over it */
   earWinL?: { top: number; bot: number } | null;
   earWinR?: { top: number; bot: number } | null;
+  /** the PER-SIDE brow boxes (v21, pixel coords): the hairs plan inside
+   *  the measured mask span instead of the analytic ±0.30·maxHalf band */
+  browBoxL?: { x0: number; x1: number; top: number; bot: number } | null;
+  browBoxR?: { x0: number; x1: number; top: number; bot: number } | null;
   /** face-skin half width at y (the strands stay outside it) */
   faceHalf: (y: number, side: 1 | -1) => number;
   /** head/hair silhouette half width at y */
@@ -485,21 +489,27 @@ export class StrokePlanner {
     const out: PlannerStroke[] = [];
     const F = this.region.faceH;
     for (const s of [-1, 1] as const) {
-      const bx = this.region.fcx + s * this.region.eyeDX;
+      // the MEASURED brow box (v21, the parse mask's own span) when the fit
+      // carries it — the analytic band sat up to 9px inward of the real
+      // brows; otherwise the analytic band serves
+      const box = s < 0 ? this.region.browBoxL : this.region.browBoxR;
+      const bx = box ? (box.x0 + box.x1) / 2 : this.region.fcx + s * this.region.eyeDX;
+      const spanHalf = box ? (box.x1 - box.x0) / 2 : this.region.eyeHW * 1.6;
+      const yCenter = box ? (box.top + box.bot) / 2 - 0.004 * F : this.region.yBrow - 0.006 * F;
       const N = 26;
       for (let i = 0; i < N; i++) {
         const u = -0.9 + (1.8 * i) / (N - 1);
-        const cx0 = bx + s * u * this.region.eyeHW * 1.6;
+        const cx0 = bx + s * u * spanHalf;
         // growth direction: inner hairs up-outward, outer hairs down-outward
         const dir = s * (u < 0 ? -0.25 : 0.1 + u * 0.2);
-        // the strokes must live INSIDE the base's analytic brow band
-        // (top ≈ yBrow−0.034F): hairs starting higher dotted a second line
-        // above the filled brow
+        // the strokes must live INSIDE the base's brow band (the measured
+        // mask box, or top ≈ yBrow−0.034F analytic): hairs starting higher
+        // dotted a second line above the filled brow
         const len = F * (0.010 + this.rnd() * 0.007) * (1 - Math.abs(u) * 0.25);
         const pts: Array<{ x: number; y: number; pressure: number }> = [];
         for (let t = 0; t <= 3; t++) {
           const q = t / 3;
-          pts.push({ x: cx0 + s * q * len * 0.6, y: this.region.yBrow - 0.006 * F + dir * q * len - (u < 0 ? q * 0.004 * F : -q * 0.002 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
+          pts.push({ x: cx0 + s * q * len * 0.6, y: yCenter + dir * q * len - (u < 0 ? q * 0.004 * F : -q * 0.002 * F), pressure: 0.4 + 0.5 * Math.sin(q * Math.PI) });
         }
         out.push(this.stroke(pts, { size: F * (0.005 + this.rnd() * 0.003), hardness: 0.95, color: mix(this.palette.brow, [40, 30, 26], 0.3), opacity: 0.26 + this.rnd() * 0.18, flow: 0.9 }));
       }

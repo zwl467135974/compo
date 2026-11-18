@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].includes(doc.version as number)) {
-    issues.push(`version must be 1..20 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21].includes(doc.version as number)) {
+    issues.push(`version must be 1..21 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files

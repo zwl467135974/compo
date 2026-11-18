@@ -10,6 +10,7 @@
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { mlSubjectMatte } from '../src/ml-matte.js';
+import { parseFaceLabels } from '../src/ml-parse.js';
 import { fitFace } from '../src/paint/face-fit.js';
 
 const photoPath = 'demo/genesis-face/compare/images/real-id.png';
@@ -42,7 +43,10 @@ const reading = JSON.parse(readFileSync('demo/genesis-face/face-reading.json', '
 const lm = reading.landmarks;
 const faceHpx = Math.round(H * 0.761);
 const eyeMid = (lm.leftEye[1] + lm.rightEye[1]) / 2 - Y0;
+const parse = await parseFaceLabels(pix, modelRoot);
+console.log('face parse:', parse ? 'served (semantic brow shapes)' : 'model absent — hand-rolled rows');
 const fit = fitFace(pix, matteRaw, {
+  parse: parse ?? undefined,
   faceH: 0.761,
   rows: { brow: 0.283, eyes: 0.398, noseBase: 0.659, mouth: 0.754 },
   eyeOffset: {

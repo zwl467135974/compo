@@ -13,6 +13,7 @@
  * classifier from scripts/genesis-faceread).
  */
 import { renderHead as renderHeadRef, outlineHalf, hairHalfAt, splineHalfAt, OUTLINE } from './facetemplate.js';
+import { FACE_PARSE_CLASSES, type FaceParseData } from './face-parse-core.js';
 
 export interface FaceFitData {
   /** fitted geometry, head-box px + ratios */
@@ -86,6 +87,14 @@ export interface FaceFitData {
    *  `earring` = a bright stud/dangle measured inside the band (ear luma
    *  140-175, metal 215+) — the shading pass adds the sparkle */
   earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null };
+  /** the PER-SIDE brow shapes (v21, faceHpx fractions: dx from centerX, dy
+   *  from the hairline row) — the semantic mask's own brow span. The
+   *  analytic band sat up to 9px inward of the real brows and one row
+   *  short at the bottom (the measured browL gap). Null side = no parse */
+  browShape?: {
+    left: { dx0: number; dx1: number; top: number; bot: number } | null;
+    right: { dx0: number; dx1: number; top: number; bot: number } | null;
+  };
   /** the measured curtain DENSITY per row (same t grid as hairHalf, 0..1):
    *  the mean matte coverage across the hair band — solid mass ≈ 1, the
    *  bottom wisps ≈ 0.3-0.5 (the photo's curtain thins to sparse strands
@@ -100,6 +109,11 @@ export interface FaceFitData {
 export interface FaceFitOptions {
   modelRoot?: string; // the matte model root (models/)
   matteBytes?: Uint8Array; // a pre-computed matte PNG (white = subject)
+  /** the face-parsing label map (v21, src/ml-parse.ts): when present the
+   *  PER-SIDE BROW SHAPES read the semantic masks (brows/ears are their own
+   *  classes — the spans are direct); the silhouette keeps the regularized
+   *  walks (the mask's skin class is a solid core — measured ledger) */
+  parse?: { W: number; H: number; labels: Uint8Array };
   /** landmarks [x,y] photo coords: rightEye, leftEye, nose, mouthRight, mouthLeft */
   landmarks?: Array<[number, number]>;
   /** pin the feature rows (head-box ratios) — skips the landmark override */
@@ -848,13 +862,41 @@ export function fitFace(
     flow.push(+a.toFixed(3));
   }
 
+  // the PER-SIDE brow shapes from the parse masks (v21): the mask spans are
+  // DIRECT — the analytic band sat up to 9px inward of the real brows (the
+  // left brow's bottom row was the browL gap the grid measured at -18 luma)
+  let browShapeM: FaceFitData['browShape'] | undefined;
+  if (opts.parse) {
+    const L = opts.parse.labels;
+    const browSide = (key: 'sl' | 'sr'): { dx0: number; dx1: number; top: number; bot: number } | null => {
+      const label = key === 'sl' ? FACE_PARSE_CLASSES.lBrow : FACE_PARSE_CLASSES.rBrow;
+      let x0 = 999, x1 = -1, top = 999, bot = -1;
+      for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + 0.55 * faceHpx)); y++) {
+        for (let x = 0; x < W; x++) {
+          if (L[y * W + x] === label) {
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            top = Math.min(top, y); bot = Math.max(bot, y);
+          }
+        }
+      }
+      if (x1 < 0 || bot - top < 2) return null;
+      return {
+        dx0: +((x0 - centerX) / faceHpx).toFixed(3),
+        dx1: +((x1 - centerX) / faceHpx).toFixed(3),
+        top: +((top - yHairline) / faceHpx).toFixed(3),
+        bot: +((bot - yHairline) / faceHpx).toFixed(3),
+      };
+    };
+    browShapeM = { left: browSide('sl'), right: browSide('sr') };
+  }
+
   return {
     W, H, faceHpx, yHairline, centerX, faceH, rows, eyeOffset,
     landmarksUsed: !!opts.landmarks,
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM,
+    outline: outlineM, outlineL: clampSide(outlineL), outlineR: clampSide(outlineR), hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
   };
 }
 
@@ -911,6 +953,12 @@ export function fitRegion(fit: FaceFitData): {
   hairlineYAt: (x: number) => number;
   partX: number; eyeDX: number; eyeYL: number; eyeYR: number; eyeHW: number; EH: number;
   yBrow: number; yMouth: number; mouthHW: number; yNose: number; noseHW: number; yEyes: number;
+  /** the PER-SIDE brow boxes (pixel coords) from the parse masks — the
+   *  brow hairs plan inside the measured span instead of the analytic
+   * ±0.30·maxHalf band (up to 9px inward of the real brows); null = the
+   * analytic band serves */
+  browBoxL: { x0: number; x1: number; top: number; bot: number } | null;
+  browBoxR: { x0: number; x1: number; top: number; bot: number } | null;
 } {
   const maxHalf = 0.464 * fit.faceHpx;
   const outlineM = fit.outline ?? null;
@@ -980,6 +1028,13 @@ export function fitRegion(fit: FaceFitData): {
     },
     hairlineYAt,
     partX: fit.centerX,
+    // the PER-SIDE brow boxes (v21): the mask spans in pixel coords
+    browBoxL: fit.browShape?.left
+      ? { x0: fit.centerX + fit.browShape.left.dx0 * fit.faceHpx, x1: fit.centerX + fit.browShape.left.dx1 * fit.faceHpx, top: fit.yHairline + fit.browShape.left.top * fit.faceHpx, bot: fit.yHairline + fit.browShape.left.bot * fit.faceHpx }
+      : null,
+    browBoxR: fit.browShape?.right
+      ? { x0: fit.centerX + fit.browShape.right.dx0 * fit.faceHpx, x1: fit.centerX + fit.browShape.right.dx1 * fit.faceHpx, top: fit.yHairline + fit.browShape.right.top * fit.faceHpx, bot: fit.yHairline + fit.browShape.right.bot * fit.faceHpx }
+      : null,
     eyeDX: 0.163 * fit.faceHpx,
     eyeYL: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.left) * fit.faceHpx,
     eyeYR: fit.yHairline + (fit.rows.eyes + fit.eyeOffset.right) * fit.faceHpx,
@@ -1135,12 +1190,16 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
   earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null | undefined;
+  browShape: {
+    left: { dx0: number; dx1: number; top: number; bot: number } | null;
+    right: { dx0: number; dx1: number; top: number; bot: number } | null;
+  } | null | undefined;
   fit: NonNullable<Parameters<typeof renderHeadRef>[3]['fit']>;
 } {
   return {
     faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
     outlineAnchors: fit.outline, outlineLAnchors: fit.outlineL, outlineRAnchors: fit.outlineR,
-    hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand, earBands: fit.earBands,
+    hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand, earBands: fit.earBands, browShape: fit.browShape,
     fit: {
       skin: fit.skin, hair: fit.hair,
       grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },

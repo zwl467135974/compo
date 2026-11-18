@@ -2882,9 +2882,16 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const pcv = createCanvas(pimg.width, pimg.height);
       pcv.getContext('2d').drawImage(pimg, 0, 0);
       const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
-      const data = fitFace(pix, matteRaw, { modelRoot, landmarks });
+      // the face-parsing label map: once per fit (~120ms CPU), null when
+      // the model is absent — the walks then serve (see the manual ledger)
+      let parse: { W: number; H: number; labels: Uint8Array } | undefined;
+      try {
+        const { parseFaceLabels } = await import('./ml-parse.js');
+        parse = (await parseFaceLabels(pix, modelRoot)) ?? undefined;
+      } catch { /* the walks serve */ }
+      const data = fitFace(pix, matteRaw, { modelRoot, landmarks, parse });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 19) m.version = 19;
+      if (m.version < 21) m.version = 21;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }

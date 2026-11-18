@@ -55,6 +55,13 @@ export interface FaceTemplateSpec {
   /** the measured ear band (faceH fractions from the hairline) + which side
    *  (1 = +x / viewer's right, 0/absent = both); null = no ear visible */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
+  /** the PER-SIDE brow shapes (v21, faceH fractions from the hairline; dx
+   *  from the face centre) — the mask's own brow span for the band shading
+   *  and the brow hairs */
+  browShape?: {
+    left: { dx0: number; dx1: number; top: number; bot: number } | null;
+    right: { dx0: number; dx1: number; top: number; bot: number } | null;
+  } | null;
   /** the PER-SIDE ear bands (v19) — a photo may show BOTH ears, each with
    *  its own window and shading; earring = the measured metal sparkle */
   earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
@@ -227,6 +234,10 @@ export interface Geom {
   earWinL: { top: number; bot: number } | null;
   earWinR: { top: number; bot: number } | null;
   earBands: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
+  /** the PER-SIDE brow boxes (v21, pixel coords) — the band shading and
+   *  the brow hairs follow the measured mask span; null = analytic band */
+  browBoxL: { x0: number; x1: number; top: number; bot: number } | null;
+  browBoxR: { x0: number; x1: number; top: number; bot: number } | null;
   at: number;
   farS: 1 | -1;
   /** head-silhouette half-width (hair dome above the hairline; below it the
@@ -278,6 +289,13 @@ export interface FaceMeasure {
    *  the viewer's right; 0 = both); null = the photo shows no ear (hair
    *  covers both sides) and no window may open */
   earBand?: { top: number; bot: number; side?: 1 | -1 } | null;
+  /** the PER-SIDE brow shapes (v21, faceH fractions from the hairline; dx
+   *  from the face centre) — the mask's own brow span for the band shading
+   *  and the brow hairs */
+  browShape?: {
+    left: { dx0: number; dx1: number; top: number; bot: number } | null;
+    right: { dx0: number; dx1: number; top: number; bot: number } | null;
+  } | null;
   /** the PER-SIDE ear bands (v19) — both ears when the photo shows both */
   earBands?: { left: { top: number; bot: number; earring: boolean } | null; right: { top: number; bot: number; earring: boolean } | null } | null;
   /** the measured curtain DENSITY table (same t convention as hairHalf,
@@ -388,6 +406,14 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const ebs = measure.earBands;
   const winAt = (b: { top: number; bot: number } | null | undefined): { top: number; bot: number } | null =>
     b ? { top: yHairline + b.top * faceH, bot: yHairline + b.bot * faceH } : null;
+  // the PER-SIDE brow boxes (v21): the mask spans in pixel coords — the
+  // band shading and the brow hairs follow the real brows, not the
+  // analytic ±0.30·maxHalf band
+  const brows = measure.browShape;
+  const browBoxAt = (b: { dx0: number; dx1: number; top: number; bot: number } | null | undefined) =>
+    b ? { x0: fcx + b.dx0 * faceH, x1: fcx + b.dx1 * faceH, top: yHairline + b.top * faceH, bot: yHairline + b.bot * faceH } : null;
+  const browBoxL = browBoxAt(brows?.left);
+  const browBoxR = browBoxAt(brows?.right);
   const earWinL = ebs ? winAt(ebs.left)
     : eb && (eb.side ?? 0) <= 0 && eb !== null ? { top: earTop, bot: earBot }
     : null;
@@ -408,7 +434,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     }
     return densT[densT.length - 1][1];
   };
-  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands: ebs ?? null, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands: ebs ?? null, browBoxL, browBoxR, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining
@@ -672,6 +698,24 @@ export function validateFaceSpec(raw: {
       || eb.top < 0 || eb.bot > 1 || eb.top >= eb.bot) throw new Error('faceTemplate: earBand must be { top, bot, side? } faceH fractions, top < bot (or null)');
     if (eb.side !== undefined && eb.side !== 1 && eb.side !== -1) throw new Error('faceTemplate: earBand.side must be 1 or -1');
   }
+  // the PER-SIDE brow shapes (v21): { left, right }, each a mask span (dx
+  // from the face centre, dy from the hairline) or null
+  const browShapeRaw = (raw as { browShape?: unknown }).browShape;
+  if (browShapeRaw !== undefined && browShapeRaw !== null) {
+    const bsr = browShapeRaw as Record<string, unknown>;
+    if (typeof bsr !== 'object' || bsr === null || !('left' in bsr) || !('right' in bsr)) {
+      throw new Error('faceTemplate: browShape must be { left, right } (each a span or null)');
+    }
+    for (const k of ['left', 'right'] as const) {
+      const b = bsr[k];
+      if (b === null || b === undefined) continue;
+      const bb = b as Record<string, unknown>;
+      if (typeof bb !== 'object' || bb === null || typeof bb.dx0 !== 'number' || typeof bb.dx1 !== 'number'
+        || typeof bb.top !== 'number' || typeof bb.bot !== 'number' || bb.dx0 > bb.dx1 || bb.top >= bb.bot) {
+        throw new Error(`faceTemplate: browShape.${k} must be { dx0 < dx1, top < bot } numbers (or null)`);
+      }
+    }
+  }
   // the PER-SIDE ear bands (v19): { left, right }, each side a band or null
   const earBandsRaw = (raw as { earBands?: unknown }).earBands;
   if (earBandsRaw !== undefined && earBandsRaw !== null) {
@@ -798,7 +842,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors, earBand: spec.earBand, earBands: spec.earBands, hairDens: spec.fit?.hairDens });
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors, earBand: spec.earBand, earBands: spec.earBands, browShape: spec.browShape, hairDens: spec.fit?.hairDens });
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------
@@ -1014,7 +1058,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
             * smoothstep(win.top, win.top + 0.012 * faceH, y)
             * (1 - smoothstep(win.bot - 0.012 * faceH, win.bot, y));
           earK = mask;
-          hairA *= 1 - 0.85 * earK; // a thin hair veil stays over the ear mass
+          hairA *= 1 - earK; // full cut: the pocket falls to the skin path where the ear shading draws (a 15% veil kept hairA>0, and the hair branch CONTINUED past the ear shading — a flat grey disc)
         }
       // the MEASURED curtain density: the photo's curtain thins to sparse
       // wisps toward the bottom — painting it opaque read as four dark
@@ -1093,7 +1137,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         // grid/eye caught came from the veil mixing over the lit stop)
         let under = (tFace >= 0 || y >= archY - 0.030 * h) ? SKIN : PAPERC;
         if (earK > 0) {
-          const ek = 1 - 0.45 * earK;
+          const ek = 1 - 0.28 * earK;
           under = [under[0] * ek, under[1] * ek, under[2] * ek];
         }
         data[p] = Math.round(under[0] * (1 - hairA) + hc[0] * hairA);
@@ -1113,7 +1157,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
       const diff = Math.max(0, Nx * Lx + Ny * Ly + Nz * Lz);
       const fill = Math.max(0, Nx * Fx + Ny * Fy + Nz * Fz);
       let I = ambient + (1 - ambient) * diff + 0.16 * fill;
-      I *= 1 - 0.45 * earK; // the ear sits in half-shadow (photo: ear ~140-175
+      I *= 1 - 0.28 * earK; // the ear reads LIGHTER than the surrounding hair (photo: ear ~140-175 vs hair ~60-90 — the 0.45 shadow made a dark disc)
       // luma vs the face's 175+ — 0.20 read as face, 0.26 still read light
       // against the grid compare's ear cells)
       I *= 1 - 0.14 * Math.max(0, Ny); // downward-facing occlusion
@@ -1231,8 +1275,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const rim = smoothstep(0.52, 0.78, sq) * (1 - smoothstep(0.78, 0.98, sq)) * smoothstep(-0.3, 0.5, u * s2);
           const concha = 1 - smoothstep(0.0, 0.5, sq);
           r -= 16 * mass; gg -= 14 * mass; b -= 12 * mass;      // half-shadow mass
-          r -= 28 * rim; gg -= 24 * rim; b -= 20 * rim;         // the helix rim
-          r -= 24 * concha; gg -= 19 * concha; b -= 15 * concha; // the concha bowl
+          r -= 46 * rim; gg -= 40 * rim; b -= 34 * rim;         // the helix rim (the pocket read flat at 28)
+          r -= 36 * concha; gg -= 29 * concha; b -= 23 * concha; // the concha bowl
           // tucks into the hair behind: the outer arc darkens into it
           const contact = smoothstep(0.55, 0.95, sq) * smoothstep(-0.3, 0.5, u * s2);
           r -= 14 * contact; gg -= 13 * contact; b -= 12 * contact;
@@ -1305,15 +1349,37 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
 
       } // end analytic branch
 
-      // ---- brows: long soft arcs, thicker in the inner half --------------
+      // ---- brows: long soft arcs, thicker in the inner half. The band
+      // follows the MEASURED brow box (v21, the parse mask's own span —
+      // the analytic ±0.30·maxHalf band sat up to 9px inward and one row
+      // short); analytic geometry serves when no box exists --------------
       let browA = 0;
       for (const s of [-1, 1] as const) {
-        const bx = g.sideX(s, eyeDX);
+        const box = s < 0 ? g.browBoxL : g.browBoxR;
+        let bx: number, half: number, top: number, bot: number;
+        if (box) {
+          bx = (box.x0 + box.x1) / 2;
+          half = (box.x1 - box.x0) / 2;
+          const bh = box.bot - box.top;
+          const bu = (x - bx) / half;
+          if (Math.abs(bu) >= 1) continue;
+          const lens = 1 - bu * bu * 0.7;
+          // thicker in the middle-outer (the arch), thinner at both tips —
+          // the inner edge hangs lower (the mask's inner rows sit lowest)
+          top = box.top + bh * (1 - lens) * 0.45 + (s * bu < 0 ? 0.10 * bh : 0);
+          bot = box.bot - bh * (1 - lens) * 0.10;
+          if (y > top && y < bot) {
+            const vEdge = Math.min(1, Math.min(y - top, bot - y) / Math.max(1, bh * 0.25));
+            browA = Math.max(browA, lens * 0.92 * Math.min(1, 0.25 + vEdge) * (1 - smoothstep(0.72, 1.0, Math.abs(bu))));
+          }
+          continue;
+        }
+        bx = g.sideX(s, eyeDX);
         const bu = (x - bx) / (0.30 * mh); // -1 inner … +1 outer on side s
         if (Math.abs(bu) < 1) {
           const lens = 1 - bu * bu * 0.7;
-          const top = yBrow - 0.012 * faceH - 0.022 * faceH * lens + (s * bu < 0 ? 0.006 * faceH : 0);
-          const bot = yBrow + 0.006 * faceH;
+          top = yBrow - 0.012 * faceH - 0.022 * faceH * lens + (s * bu < 0 ? 0.006 * faceH : 0);
+          bot = yBrow + 0.006 * faceH;
           if (y > top && y < bot) {
             const vEdge = Math.min(1, Math.min(y - top, bot - y) / (0.006 * faceH));
             browA = Math.max(browA, lens * 0.92 * Math.min(1, 0.25 + vEdge) * (1 - smoothstep(0.72, 1.0, Math.abs(bu))));
