@@ -36,3 +36,7 @@ tmp-release.json
 
 tmp-*.mjs
 tmp-*.json
+# the face-parsing model is an OPTIONAL capability (not wired into the
+# shipped fit yet — see docs/manual/*/capabilities/face-paint.md): fetch it
+# locally when needed, don't bundle the 50 MB until it earns its size
+models/face-parse-r18.onnx

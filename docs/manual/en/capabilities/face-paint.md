@@ -168,6 +168,19 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   right means modeling the bust, outside the face line's scope. A flat
   measured clothing fill would win ΔE and lose the eye (the slab lesson
   the density table already paid for).
+- **Face-parsing model (optional, measured 2026-11-18)**: a 19-class
+  BiSeNet-R18 (`models/face-parse-r18.onnx`, 50 MB, CPU ~120 ms — fetch:
+  `curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`;
+  CelebAMask-HQ-trained — non-commercial licence). The runner
+  (`src/ml-parse.ts`) serves a label map for the measured upgrade; the
+  PER-SIDE EAR BANDS from the ear classes are exact (both ears, no
+  protrusion heuristic). NOT yet driving the shipped fit: the skin class
+  is a solid core 2-4px narrower than the visible soft-focus skin (the
+  mask outline painted hair over the photo's visible jaw, dE +1.3), its
+  ear label runs long below the lobe, and the tuned trend bands measured
+  better (dE 12.2 vs 13.5). The walks + regularize stay the shipped
+  measurement; the mask is the ledger's next-round capability (soft-edge
+  compensation, feature-shape precision).
 - **Wisps want symmetric width + measured density**: a measured trap, kept
   as a rule — the mid-row curtains are SEE-THROUGH wisps (lum 135-200 over
   white); the matte∧135 measure cannot see them, so per-side body tables
