@@ -181,19 +181,61 @@ const HAIRW: [number, number][] = [
 export function hairHalfAt(t: number): number {
   return splineHalf(t, HAIRW);
 }
+// STEFFEN tangents per anchor table — monotone-safe: any monotone run of
+// anchors renders monotone, so the steep jaw taper cannot bulge outward
+// mid-fall (the Catmull–Rom tangent at the table's uneven spacing overshoots
+// the near-vertical chin closure; even Fritsch–Carlson's raw-secant endpoint
+// rule does — the owner's wave was the spline, not the measurement: 17
+// sampled rows rose OUTWARD inside a strictly descending taper). Cached per
+// array identity.
+const pchipCache = new WeakMap<Array<[number, number]>, number[]>();
+function pchipTangents(anchors: Array<[number, number]>): number[] {
+  const hit = pchipCache.get(anchors);
+  if (hit) return hit;
+  const n = anchors.length;
+  const h: number[] = [];
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const hi = anchors[i + 1][0] - anchors[i][0];
+    h.push(hi > 0 ? hi : 1e-6);
+    d.push((anchors[i + 1][1] - anchors[i][1]) / h[i]);
+  }
+  // (sign(d0)+sign(d1))·min{|d0|,|d1|,|p|} — signs disagreeing means a
+  // local extremum the Hermite must NOT swing past: tangent 0
+  const lim = (d0: number, d1: number, p: number): number =>
+    Math.sign(d0) + Math.sign(d1) === 0 ? 0 : Math.sign(d0) * Math.min(Math.abs(d0), Math.abs(d1), Math.abs(p));
+  const m: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (i === 0 && n > 2) {
+      // one-sided three-point estimate at the ends (Steffen's endpoints)
+      const p = ((2 * h[0] + h[1]) * d[0] - h[0] * d[1]) / (h[0] + h[1]);
+      m.push(lim(d[0], d[1], p));
+    } else if (i === n - 1 && n > 2) {
+      const p = ((2 * h[n - 2] + h[n - 3]) * d[n - 2] - h[n - 2] * d[n - 3]) / (h[n - 2] + h[n - 3]);
+      m.push(lim(d[n - 2], d[n - 3], p));
+    } else if (n === 2) {
+      m.push(d[0]);
+    } else {
+      const p = (d[i - 1] * h[i] + d[i] * h[i - 1]) / (h[i - 1] + h[i]);
+      m.push(lim(d[i - 1], d[i], p));
+    }
+  }
+  pchipCache.set(anchors, m);
+  return m;
+}
 function splineHalf(t: number, anchors: Array<[number, number]>): number {
   const n = anchors.length;
   if (t <= anchors[0][0]) return anchors[0][1];
   if (t >= 1) return 0;
   let i = 0;
   while (i < n - 2 && anchors[i + 1][0] < t) i++;
-  const p0 = anchors[Math.max(0, i - 1)];
   const p1 = anchors[i];
   const p2 = anchors[i + 1];
-  const p3 = anchors[Math.min(n - 1, i + 2)];
+  const m = pchipTangents(anchors);
   const s = (t - p1[0]) / (p2[0] - p1[0]);
-  const m1 = ((p2[1] - p0[1]) / (p2[0] - p0[0])) * (p2[0] - p1[0]);
-  const m2 = ((p3[1] - p1[1]) / (p3[0] - p1[0])) * (p2[0] - p1[0]);
+  // the tangents are d/dt; the Hermite basis runs on normalized s
+  const m1 = m[i] * (p2[0] - p1[0]);
+  const m2 = m[i + 1] * (p2[0] - p1[0]);
   const s2 = s * s;
   const s3 = s2 * s;
   const v = (2 * s3 - 3 * s2 + 1) * p1[1] + (s3 - 2 * s2 + s) * m1 + (-2 * s3 + 3 * s2) * p2[1] + (s3 - s2) * m2;

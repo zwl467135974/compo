@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
-import { drawFaceTemplate, renderHead, validateFaceSpec } from '../src/paint/facetemplate.js';
+import { drawFaceTemplate, renderHead, validateFaceSpec, splineHalfAt } from '../src/paint/facetemplate.js';
 
 const W = 640; // wide enough for the measured hair curtains (0.58·faceH) + the ear zone
 const H = 620;
@@ -268,4 +268,33 @@ test('T23 stage ④: the light dials each move the render deterministically', ()
     }
     assert.ok(diff > 20, `${name} moves the render (${diff} px changed)`);
   }
+});
+
+test('splineHalfAt — the measured outline spline never bulges inside a monotone taper', () => {
+  // the owner's wave was the SPLINE, not the measurement: Catmull–Rom
+  // tangents overshot the steep jaw taper (17 sampled rows rose outward
+  // mid-descent). PCHIP must keep a monotone anchor run monotone — uneven
+  // spacing and the near-vertical closure anchor included.
+  const jaw: Array<[number, number]> = [
+    [0.58, 0.920], [0.63, 0.845], [0.68, 0.716], [0.73, 0.661], [0.79, 0.655],
+    [0.85, 0.506], [0.92, 0.477], [0.98, 0.466], [1.0, 0.12],
+  ];
+  let bad = 0;
+  let prev = splineHalfAt(jaw, 0.58);
+  for (let t = 0.5805; t < 1.0; t += 0.001) {
+    const v = splineHalfAt(jaw, t);
+    if (v > prev + 1e-6) bad++;
+    prev = v;
+  }
+  assert.equal(bad, 0, `monotone descent stayed monotone (${bad} rising rows)`);
+  // and the same holds for a monotone RISE (the temple run)
+  const temple: Array<[number, number]> = [[0, 0.302], [0.05, 0.422], [0.11, 0.513], [0.18, 0.608], [0.24, 0.672], [0.31, 0.754]];
+  let badRise = 0;
+  let prevR = splineHalfAt(temple, 0);
+  for (let t = 0.001; t <= 0.31; t += 0.001) {
+    const v = splineHalfAt(temple, t);
+    if (v < prevR - 1e-6) badRise++;
+    prevR = v;
+  }
+  assert.equal(badRise, 0, `monotone ascent stayed monotone (${badRise} falling rows)`);
 });
