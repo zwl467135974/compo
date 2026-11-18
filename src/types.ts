@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 17 as const; // v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
+export const FORMAT_VERSION = 18 as const; // v18: layer.faceFit per-side hair tables (hairHalfL/hairHalfR — the crown lean, measured by the per-side centre-out crown walk); v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -663,7 +663,7 @@ export interface Manifest {
    *  3 = group masks, 4 = live masks, 5 = deep pixels (16-bit PNG / EXR
    *  layer images — detected from the files themselves, not manifest
    *  fields). All readable; writers bump on first use of a feature. */
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18;
   /** `linear: true` marks a document whose samples are LINEAR light (a 32-bit
    *  PSD import): adjustments then evaluate in linear, unclipped, as Photoshop
    *  does on 32-bit documents. */

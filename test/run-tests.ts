@@ -995,14 +995,15 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
   validateProject(root, { format: 'compo-project', version: 15, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 16, canvas: { width: 8, height: 8 }, layers: [] });
   validateProject(root, { format: 'compo-project', version: 17, canvas: { width: 8, height: 8 }, layers: [] });
-  let v18issues: string[] = [];
+  validateProject(root, { format: 'compo-project', version: 18, canvas: { width: 8, height: 8 }, layers: [] });
+  let v19issues: string[] = [];
   try {
-    validateProject(root, { format: 'compo-project', version: 18, canvas: { width: 8, height: 8 }, layers: [] });
+    validateProject(root, { format: 'compo-project', version: 19, canvas: { width: 8, height: 8 }, layers: [] });
   } catch (e) {
     assert.ok(e instanceof CompoValidationError);
-    v18issues = e.issues;
+    v19issues = e.issues;
   }
-  assert.ok(v18issues.join('\n').includes('version must be 1..17'), 'v18 must be rejected loudly');
+  assert.ok(v19issues.join('\n').includes('version must be 1..18'), 'v19 must be rejected loudly');
   // a 16-bit PNG layer at v4 is deep data — v4 readers would silently drop to 8 bits
   const { encodePng16 } = await import('../src/png16.js');
   writeFileSync(join(root, 'images', 'deep16.png'), await encodePng16(new Uint16Array(16).fill(0xffff), 2, 2));

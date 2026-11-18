@@ -46,6 +46,9 @@ export interface FaceTemplateSpec {
   outlineRAnchors?: Array<[number, number]>;
   /** the measured hair silhouette table (HAIRW convention) */
   hairAnchors?: Array<[number, number]>;
+  /** the PER-SIDE hair tables (same convention) — the crown lean */
+  hairLAnchors?: Array<[number, number]>;
+  hairRAnchors?: Array<[number, number]>;
   /** the per-column hairline (faceH ratios spanning the raster width) —
    *  the real fringe/part shape */
   hairlineCols?: number[];
@@ -255,6 +258,11 @@ export interface FaceMeasure {
    *  units from the hairline, half-width in faceH units); when present it
    *  replaces the static table in halfAt */
   hairHalf?: Array<[number, number]>;
+  /** the PER-SIDE hair tables (same convention as hairHalf) — the crown
+   *  leans (a tilted head's dome tip sits off the face centre); halfAt
+   *  serves the side's table when present */
+  hairHalfL?: Array<[number, number]>;
+  hairHalfR?: Array<[number, number]>;
   /** the measured EAR band (faceH fractions from the hairline) — where the
    *  photo's ear actually pokes past the face edge (brow-to-eye height, NOT
    *  the mouth-height guess that drew rectangle ears) + WHICH side (1 = +x,
@@ -302,13 +310,18 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const outlineA = measure.outline ?? OUTLINE; // the reading's outline when present
   const outL = measure.outlineL, outR = measure.outlineR;
   const hairA = measure.hairHalf ?? HAIRW; // the measured curtain table when present
+  const hairL = measure.hairHalfL, hairR = measure.hairHalfR;
   const hairLastT = hairA[hairA.length - 1][0];
   const halfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin) return 0;
     // CLAMP to the table's last anchor: the photo's curtains run past the
     // chin to the box bottom — returning 0 for t>1 cut them off with a
-    // straight horizontal line (the slab-bottom bug)
-    return splineHalf(Math.min((y - yHairline) / faceH, hairLastT), hairA) * faceH * scaleFor(s);
+    // straight horizontal line (the slab-bottom bug). The side's own table
+    // when present (v18): the crown leans, the symmetric table overshoots
+    // the leading shoulder
+    const tbl = s < 0 ? (hairL ?? hairA) : (hairR ?? hairA);
+    const lastT = tbl[tbl.length - 1][0];
+    return splineHalf(Math.min((y - yHairline) / faceH, lastT), tbl) * faceH * scaleFor(s);
   };
   const faceHalfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin || y < yHairline) return 0;
@@ -608,6 +621,20 @@ export function validateFaceSpec(raw: {
       prevT = a[0];
     }
   }
+  // the per-side hair tables (v18): the hair convention — negative t (the
+  // crown reaches above the hairline), ascending
+  for (const key of ['hairLAnchors', 'hairRAnchors'] as const) {
+    const tbl = (raw as Record<string, unknown>)[key];
+    if (tbl === undefined) continue;
+    if (!Array.isArray(tbl) || tbl.length < 6 || tbl.length > 40) throw new Error(`faceTemplate: ${key} must be 6..40 [t, halfW] pairs`);
+    let prevT = -0.6;
+    for (const a of tbl) {
+      if (!Array.isArray(a) || a.length !== 2 || typeof a[0] !== 'number' || typeof a[1] !== 'number') throw new Error(`faceTemplate: ${key} must be [t, halfW] number pairs`);
+      if (a[0] <= prevT || a[0] < -0.5 || a[0] > 1) throw new Error(`faceTemplate: ${key} t must ascend in -0.5..1`);
+      if (a[1] < 0 || a[1] > 1.2) throw new Error(`faceTemplate: ${key} halfW must be in 0..1.2`);
+      prevT = a[0];
+    }
+  }
   const hairlineCols = (raw as { hairlineCols?: unknown }).hairlineCols;
   if (hairlineCols !== undefined) {
     if (!Array.isArray(hairlineCols) || hairlineCols.length < 8 || hairlineCols.length > 400
@@ -728,7 +755,7 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
   const Fz = Math.sin(azF) * Math.cos(elev * 0.7);
   const lightS = lightDeg % 360 < 180 ? -1 : 1; // -1 = light from viewer's left
 
-  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, earBand: spec.earBand, hairDens: spec.fit?.hairDens });
+  const g = buildGeom(w, h, spec.turn ?? 0, spec.faceH, { maxHalfRatio: spec.maxHalfRatio, rows: spec.rowRatios, eyeOffset: spec.eyeOffset, outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors, hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors, earBand: spec.earBand, hairDens: spec.fit?.hairDens });
   const { fcx, maxHalf: mh, faceH, yHairline, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, eyeDX, eyeHW, noseHW, mouthHW } = g;
 
   // ---- colour anchors probed off the real-id photo -----------------------

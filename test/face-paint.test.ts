@@ -41,7 +41,7 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 17, 'the format bumped to 17');
+    assert.equal(m.version, 18, 'the format bumped to 18');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
@@ -66,6 +66,14 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     assert.ok(Array.isArray(ff.hairlineCols) && ff.hairlineCols.length >= 40, `the per-column hairline (${ff.hairlineCols?.length} columns)`);
     const hlMin = Math.min(...ff.hairlineCols);
     assert.ok(hlMin <= 0.05, `the hairline table opens at the centre part (min ${hlMin})`);
+    // v18: the per-side hair tables — the crown lean, measured per side
+    for (const tbl of ['hairHalfL', 'hairHalfR'] as const) {
+      assert.ok(Array.isArray(ff[tbl]) && ff[tbl].length >= 12, `the per-side hair table ${tbl} (${ff[tbl]?.length} anchors)`);
+      assert.ok(ff[tbl][0][0] < 0, `${tbl} reaches the crown rows`);
+    }
+    // the crown lean is real (the apex anchors diverge across the sides)
+    const apexL = ff.hairHalfL[0][1], apexR = ff.hairHalfR[0][1];
+    assert.ok(apexL > 0 && apexR > 0, `both crown tips measured (L ${apexL} R ${apexR})`);
     assert.ok(Array.isArray(ff.paper) && ff.paper.length === 3, 'the measured paper (background tone)');
     // fidelity: the palette is HER skin (the photo's own lit stop)
     const img = await loadImage(join(dir, 'images', 'photo.png'));
@@ -235,7 +243,7 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
     const before = readFileSync(join(dir, 'images', 'paint.png'));
     await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 17, 'the format bumped to 17');
+    assert.equal(m.version, 18, 'the format bumped to 18');
     const conv = m.layers[1].conv;
     assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
     assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');

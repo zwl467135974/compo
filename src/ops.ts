@@ -2876,7 +2876,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 17) m.version = 17;
+      if (m.version < 18) m.version = 18;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }

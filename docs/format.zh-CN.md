@@ -652,7 +652,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
-| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v17）。输出零照片像素 |
+| `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v18）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光、发丝反光条（沿发流方向的长条亮笔触——场亮带里取样，各向异性反光即数据）——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
 | `faceDetail { id, into, regions?, scale? }` | 局部高精度重绘：以 `scale`×（默认 3）重渲染整帧，把指定区域盒平均回写 `into` 的光栅——区域 `eyeL eyeR earL earR mouth nose`（默认全部六个），区域外一字不动。fit 的宽高比必须与目标栅格一致（scaleFit 是等比缩放，不重新构图） |
@@ -730,6 +730,13 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 ## 版本策略
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
+
+- **v18** —— `layer.faceFit` 逐侧发幕表：`hairHalfL` / `hairHalfR`（与
+  `hairHalf` 同约定）。头顶会倾斜——歪头的穹顶顶点偏离面部中心，对称表会
+  把前肩 overshoot 进照片的白背景。冠顶行（t < −0.24）逐侧从最暗核心像素
+  向外行走测量（行走期间行保持发色 lum ≤ 200；第一段持续白 ≥205 × 3px 结束
+  该侧——不查 matte：u2net 把主体涂抹到可见 blur 之外，光晕会锚住边缘）；
+  主体行重复对称的 matte∧暗度测量。全部可选；缺省 = 对称表顶上。
 
 - **v17** —— `layer.faceFit` 逐侧轮廓 + 逐列发际线：`outlineL` / `outlineR`（行走逐侧实测——可见皮肤边界本来就是逐侧的；表被钳制在对称下颌模型 ±0.02——软颌发缘会让行走越入发幕）、`hairlineCols`（每 3px 列的第一段持续皮肤行，faceH 比例横跨拟合宽度——真实刘海/分缝形状；`outline` 的拱反演是回退）。`faceHalfAt` 与 `hairlineYAt` 消费这些表；全部可选字段。
 
