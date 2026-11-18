@@ -1275,6 +1275,14 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           const uFrac = xIn / w;
           // the top fade: the hair covers the band's first rows
           const topFade = smoothstep(0.02, 0.10, v) * (1 - smoothstep(0.97, 1.05, v));
+          // the FACE/EAR SEPARATION line (v21c): the crease where the
+          // cheek folds into the ear — sits ON the cheek line, ~1px wide,
+          // strongest mid-band (measured: the photo's x164-166 fold, the
+          // darkest at y90-100), fading into the lobe. Behind it the ear's
+          // front wall carries a softer shadow (the fold's side wall)
+          const sepProfile = (0.55 + 0.45 * smoothstep(0.08, 0.30, v)) * (1 - smoothstep(0.86, 1.02, v));
+          const sepLine = (1 - smoothstep(0.30, 1.0, Math.abs(xIn) / (0.006 * faceH))) * sepProfile * topFade;
+          const sepWall = smoothstep(0.02, 0.05, xIn / faceH) * (1 - smoothstep(0.05, 0.16, uFrac)) * sepProfile * topFade;
           // the TRAGUS fold: dark at ~12% across
           const tragusX = 0.12;
           const tragusLine = 1 - smoothstep(0.25, 0.9, Math.abs(uFrac - tragusX) * w / (0.006 * faceH));
@@ -1293,7 +1301,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
           r += 14 * bowl * k; gg += 8 * bowl * k; b += 2 * bowl * k;                    // the concha bowl: bright
           r -= 40 * helixLine * k; gg -= 34 * helixLine * k; b -= 28 * helixLine * k;   // the helix fold: dark
           r -= 10 * earBack * k; gg -= 9 * earBack * k; b -= 8 * earBack * k;           // the ear back: mid
-          // the EARRING (v19, measured): the bright stud below the lobe —
+          r -= 26 * sepLine; gg -= 22 * sepLine; b -= 18 * sepLine;                     // the face/ear separation crease
+          r -= 14 * sepWall; gg -= 11 * sepWall; b -= 8 * sepWall;                     // the fold's side wall          // the EARRING (v19, measured): the bright stud below the lobe —
           // the fit found lum 215+ pixels in the band's lower half
           const band2 = band;
           if (band2.earring) {
