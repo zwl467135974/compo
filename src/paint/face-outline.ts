@@ -159,12 +159,16 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     for (let t = capT; t >= faceStart; t -= 0.006) {
       right.push([fcx + halfAt(1)(t), yHairline + t * fh]);
     }
-    const capW = halfAt(1)(capT);
     const capY = yHairline + capT * fh;
     const capH = (chinT - capT) * fh + 0.012 * faceH;
+    // each jaw keeps its OWN width into the cap — one shared width left a
+    // step where the wider jaw met the narrower cap (cold review 5). The
+    // cos form gives vertical tangents at both ends
+    const capWL = halfAt(-1)(capT), capWR = halfAt(1)(capT);
     const arc: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.03) {
-      arc.push([fcx - capW * Math.cos(Math.PI * u), capY + capH * Math.sin(Math.PI * u)]);
+      const off = (capWR - capWL) / 2 - ((capWR + capWL) / 2) * Math.cos(Math.PI * u);
+      arc.push([fcx + off, capY + capH * Math.sin(Math.PI * u)]);
     }
     // dense through-fit (no thinning): the jaw→cap corners are where the
     // bezier overshoots — thinning let the control tangents swing wide
@@ -293,15 +297,16 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // un-mirrored form drew the left eye's lids sweeping INTO the face
     // centre (the owner's separated-iris bug)
     const uLid: Pt[] = [], dLid: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.05) {
+    // the opening's height ratio ~0.42 (the tall 2.3·hh opening read as a
+    // rounded television screen around the iris, cold review 5)
+    for (let u = 0.02; u <= 0.98; u += 0.05) {
       const x = cx + s * hw * 0.95 * (1 - 1.9 * u);
       const dome = Math.sin(Math.PI * u);
-      uLid.push([x, cy - dome * hh * (0.75 + 0.55 * u) - hh * 0.06]);
+      uLid.push([x, cy - dome * hh * (0.6 + 0.3 * u) - hh * 0.06]);
       // the lower lash line: only the OUTER two thirds state themselves —
       // a full-width shallow arc read as a straight diameter slicing the
-      // iris (the cold review's construction-circle eye). u=0 is the
-      // OUTER corner on both sides (the sweep is mirrored)
-      if (u <= 0.66) dLid.push([x, cy + dome * hh * (0.75 + 0.5 * (1 - u))]);
+      // iris. u=0 is the OUTER corner on both sides (the sweep is mirrored)
+      if (u <= 0.66) dLid.push([x, cy + dome * hh * (0.55 + 0.25 * (1 - u))]);
     }
     // the opening's upper bound at a given x (from the upper-lid points)
     const lidUAt = (x: number): number => {
@@ -310,7 +315,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     };
     const lidYAt = (x: number): number => {
       const uu = lidUAt(x);
-      return cy - Math.sin(Math.PI * uu) * hh * (0.75 + 0.55 * uu) - hh * 0.06 + hh * 0.14;
+      return cy - Math.sin(Math.PI * uu) * hh * (0.6 + 0.3 * uu) - hh * 0.06 + hh * 0.12;
     };
     // iris + pupil: hidden under the upper lid AND open at the bottom —
     // a draftsman fades the ring into the lower lid instead of cutting a
@@ -343,7 +348,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     for (let u = 0.2; u <= 0.82; u += 0.05) {
       const x = cx + s * hw * 0.85 * (1 - 2 * u);
       const dome = Math.sin(Math.PI * u);
-      fold.push([x, cy - dome * hh * 0.55 - hh * 0.26]);
+      fold.push([x, cy - dome * hh * 0.5 - hh * 0.49]);
     }
     paintStroke(data, w, h, fold, wGuide, INK, 0.38 * a);
   }
@@ -353,8 +358,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // read as nothing at all; earlier, long wing arcs read as a moustache.)
   {
     const bridge: Pt[] = [];
+    // reaching the tip U — the 16% gap above it read as a floating
+    // stray line (cold review 5: "悬空断线")
     for (let u = 0; u <= 1.0001; u += 0.06) {
-      bridge.push([fcx, yNose - 0.16 * fh + u * 0.16 * fh]);
+      bridge.push([fcx, yNose - 0.2 * fh + u * 0.2 * fh]);
     }
     paintStroke(data, w, h, smoothCurve(bridge), wGuide * 0.9, INK, 0.4 * a);
     const under: Pt[] = [];
@@ -378,29 +385,29 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // lens read as a fish)
   {
     const mw = mouthHW;
-    const lift = 0.01 * fh;
-    // the three lip lines FULLY separated — at the old 2.5% face-height
-    // stack the three strokes moiré'd into scribble (the cold review);
-    // the reference lips are ~5% of face height
+    // THREE lines, each a single smooth curve, each ending at a different
+    // width — the old corner terms (abs-power lifts over mismatched
+    // widths) crossed each other and knotted both corners (cold review 5)
     const upper: Pt[] = [];
-    for (let u = 0.04; u <= 0.96; u += 0.05) {
-      const x = fcx - mw + 2 * mw * u;
-      const bow = Math.abs(u - 0.5) < 0.22
-        ? 0.01 * fh
-        : 0.022 * fh * Math.sin(Math.PI * Math.min(1, Math.abs(u - 0.5) * 2.4));
-      upper.push([x, yMouth - bow]);
+    for (let u = 0; u <= 1.0001; u += 0.05) {
+      const x = fcx - mw * 0.92 + 1.84 * mw * u;
+      // the cupid's bow: one smooth swell with a philtrum dip — no
+      // piecewise switch (the switch put two SPIKES on the lip line)
+      const bow = 0.018 * fh * Math.pow(Math.sin(Math.PI * u), 1.2) * (1 - 0.5 * Math.exp(-Math.pow((u - 0.5) / 0.13, 2)));
+      upper.push([x, yMouth - 0.007 * fh - bow]);
     }
     paintStroke(data, w, h, smoothCurve(upper), wContour * 0.95, INK, 0.9 * a);
     const line: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      const x = fcx - mw * 0.96 + 1.92 * mw * u;
-      line.push([x, yMouth + 0.004 * fh * Math.sin(Math.PI * u) - lift * Math.pow(Math.abs(u - 0.5) * 2, 2.2)]);
+      const x = fcx - mw * 0.98 + 1.96 * mw * u;
+      // mid dips a hair, the corners lift (the reference's gentle smile)
+      line.push([x, yMouth + 0.007 * fh * Math.sin(Math.PI * u) - 0.006 * fh * Math.pow(Math.abs(u - 0.5) * 2, 6)]);
     }
     paintStroke(data, w, h, line, wContour * 0.95, INK, 0.85 * a);
     const lower: Pt[] = [];
-    for (let u = 0.08; u <= 0.92; u += 0.05) {
-      const x = fcx - mw * 0.72 + 1.44 * mw * u;
-      lower.push([x, yMouth + 0.006 * fh + 0.02 * fh * Math.sin(Math.PI * Math.min(1, u * 1.08)) + lift * 0.4 * Math.pow(Math.abs(u - 0.5) * 2, 2.2)]);
+    for (let u = 0; u <= 1.0001; u += 0.05) {
+      const x = fcx - mw * 0.7 + 1.4 * mw * u;
+      lower.push([x, yMouth + 0.004 * fh + 0.02 * fh * Math.pow(Math.sin(Math.PI * u), 1.1)]);
     }
     paintStroke(data, w, h, smoothCurve(lower), wContour * 0.9, INK, 0.7 * a);
   }
@@ -419,20 +426,22 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const pokeFh = 0.11 * fh;
     if (pokeFh < 2) continue;
     const bandH = band.bot - band.top;
-    // the lobe hangs BELOW the measured band (a real ear's lobe does) —
-    // the old loop stopped at band.bot and the ring floated past it
-    const tAt = (u: number): number => band.top + (band.bot + bandH * 0.22 - band.top) * u;
-    // the silhouette: TWO bulges with a waist — the rim swells in the
-    // upper third, the concha pinches at mid-height, the lobe rounds low
-    // (one sine hump read as a scimitar; both cold reviews)
+    // the lobe hangs just PAST the measured band (canon: ear spans brow
+    // line to nose base) — the 0.22 extension dropped the lobe to mouth
+    // height and the ear read as a ribbon down the cheek (cold review 5)
+    const tAt = (u: number): number => band.top + (band.bot + bandH * 0.06 - band.top) * u;
+    // the silhouette: two WIDE bulges with a shallow waist — the rim
+    // swells in the upper third, the lobe rounds low (deep waists read as
+    // a wavy ribbon, cold review 5)
     const kAt = (u: number): number =>
-      pokeFh * (0.62 * Math.exp(-Math.pow((u - 0.32) / 0.24, 2)) + 0.58 * Math.exp(-Math.pow((u - 0.82) / 0.2, 2)));
+      pokeFh * (0.6 * Math.exp(-Math.pow((u - 0.32) / 0.34, 2)) + 0.52 * Math.exp(-Math.pow((u - 0.8) / 0.28, 2)));
     const earPt = (u: number, k: number): Pt => [fcx + s * (cheekAt(tAt(u)) + k), yHairline + tAt(u) * fh];
-    // the closed loop: down the rim, the lobe cap, back up the concha
-    // side — the face line under it is the cheek/ear separation
+    // the closed loop: down the rim, the lobe cap, back up hugging the
+    // face line — the return edge coincides with the cheek (a parallel
+    // inner path carved a double-line groove down the face, review 5)
     const loop: Pt[] = [];
     for (let u = 0.01; u <= 0.995; u += 0.03) loop.push(earPt(u, Math.max(0.04 * pokeFh, kAt(u))));
-    for (let u = 0.995; u >= 0.05; u -= 0.05) loop.push(earPt(u, Math.max(0.02 * pokeFh, kAt(u) * 0.3)));
+    for (let u = 0.995; u >= 0.05; u -= 0.05) loop.push(earPt(u, Math.max(0.01 * pokeFh, kAt(u) * 0.06)));
     loop.push(loop[0]);
     paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);
     // the helix fold: a parallel arc inside the rim
@@ -442,8 +451,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the earring stud ON the lobe: inside the outline, touching its
     // lower edge
     if (band.earring) {
-      const lx = fcx + s * (cheekAt(tAt(0.93)) + kAt(0.93) * 0.45);
-      const ly = yHairline + tAt(0.94) * fh;
+      const lx = fcx + s * (cheekAt(tAt(0.95)) + kAt(0.95) * 0.45);
+      const ly = yHairline + tAt(0.97) * fh;
       const rr = Math.max(1.2, 0.01 * fh);
       const ring: Pt[] = [];
       for (let u = 0; u <= 1.0001; u += 0.08) {
