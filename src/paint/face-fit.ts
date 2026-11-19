@@ -1148,7 +1148,7 @@ export function fitFace(
     const comp = 0.024;
     const rowsL: Array<[number, number]> = [];
     const rowsR: Array<[number, number]> = [];
-    for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + 0.99 * faceHpx)); y += 3) {
+    for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + 0.99 * faceHpx)); y += 4) {
       let xL = -1, xR = -1;
       for (let x = 0; x < W; x++) {
         if (L[y * W + x] === FACE_PARSE_CLASSES.skin) { if (xL < 0) xL = x; xR = x; }
