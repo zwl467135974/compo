@@ -461,58 +461,28 @@ export function fitFace(
   // faceH fractions; the render caps the cut's outer edge to it.
   const pokeOf = (band: { top: number; bot: number } | null, key: 'sl' | 'sr', relKey: 'rl' | 'rr'): number => {
     if (!band) return 0;
-    // the cheek reference is a MONOTONE spline through the reliable rows
-    // bracketing the band — a linear bracket cannot carry the cheekbone's
-    // own convexity and counted the bulge into the ear (12px where the
-    // photo probe says 2-5px). Three reliable rows per side feed the
-    // spline; the residual at band rows is the ear.
+    // the ANATOMICAL poke: the samples' bridged reading minus a monotone
+    // spline through the reliable rows bracketing the band (three per
+    // side — the cheekbone's own curvature rides the spline, the residual
+    // at band rows is the ear). The 2026-11-19 A/B taught the lesson the
+    // hard way: the photo shows a FULL exposed ear (hair behind it) — the
+    // "barrier-first visible sliver" variant measured the poke against the
+    // table edge that itself under-reads the ear (the midpoint rule
+    // halves the ear's width at the hair-behind-ear barrier) and shrank
+    // the ear to squiggles in both the render and the line art. The
+    // bridged walk crosses the cheek→ear boundary ONTO the ear — its
+    // reading IS the ear's outer edge.
     const rel = samples.filter((s) => s[relKey] && s[key] >= 4);
     const below = rel.filter((s) => s.t < band.top).slice(-3);
     const above = rel.filter((s) => s.t > band.bot).slice(0, 3);
     if (below.length < 2 || above.length < 2) return 0;
     const pairs = [...below, ...above].map((s) => [s.t, s[key] / maxHalfM] as [number, number]);
-    // the VISIBLE edge per band row: barrier-first with a 3px gap budget —
-    // the samples' walk bridges the thin hair veil ONTO the ear (the
-    // anatomical extent, 11-12px on this photo per the parse mask) while
-    // the photo SHOWS a 2-5px sliver; the slab must cap to what is visible
-    const SEEK2 = Math.max(6, Math.round(0.12 * faceHpx));
-    const visibleEdgeAt = (t: number, dir: 1 | -1): number => {
-      const y = Math.max(0, Math.min(H - 1, Math.round(yHairline + t * faceHpx)));
-      const lumAt = (x: number): number => {
-        const p = (y * W + x) * 4;
-        return 0.3 * pd[p] + 0.59 * pd[p + 1] + 0.11 * pd[p + 2];
-      };
-      const skinOk = (x: number): boolean =>
-        x >= 0 && x < W && isSkin(pd, W, x, y) && (!matteRaw || matteRaw[y * W + x] > 100);
-      const sus = (x: number, test: (xx: number) => boolean): boolean => {
-        for (let k = 0; k < 3; k++) {
-          const xx = x + dir * k;
-          if (xx < 0 || xx >= W || !test(xx)) return false;
-        }
-        return true;
-      };
-      let lastSkin = centerX, gap = 0;
-      for (let x = centerX + dir; x >= 0 && x < W; x += dir) {
-        if (skinOk(x)) { lastSkin = x; gap = 0; }
-        else if (++gap > 3) break;
-      }
-      for (let k = 1; k <= SEEK2; k++) {
-        const x = lastSkin + dir * k;
-        if (x < 0 || x >= W) break;
-        if (sus(x, (xx) => lumAt(xx) < 120) || sus(x, (xx) => lumAt(xx) > 235)) {
-          return Math.abs(Math.round((lastSkin + x) / 2) - centerX);
-        }
-      }
-      return Math.abs(lastSkin - centerX);
-    };
     let maxPoke = 0;
     for (const s of samples) {
       if (s.t < band.top || s.t > band.bot || !s[relKey]) continue;
-      const splineRef = splineHalfAt(pairs, s.t) * maxHalfM;
-      const dir: 1 | -1 = key === 'sr' ? 1 : -1;
-      maxPoke = Math.max(maxPoke, visibleEdgeAt(s.t, dir) - splineRef);
+      maxPoke = Math.max(maxPoke, (s[key] / maxHalfM - splineHalfAt(pairs, s.t)) * maxHalfM);
     }
-    return +(Math.min(0.12, Math.max(0, maxPoke) / faceHpx)).toFixed(3);
+    return +(Math.min(0.16, Math.max(0, maxPoke) / faceHpx)).toFixed(3);
   };
   const earBandsM: { left: { top: number; bot: number; earring: boolean; poke: number } | null; right: { top: number; bot: number; earring: boolean; poke: number } | null }
     = {
@@ -1030,13 +1000,36 @@ export function fitFace(
     browShapeM = { left: browSide('sl'), right: browSide('sr') };
   }
 
+  // the EAR-RAISED silhouette (2026-11-19, owner: the line art crossed
+  // the face at the ear — an X): the silhouette at band rows IS the
+  // ear's outer edge, but the midpoint rule halves the ear's width at
+  // the hair-behind-ear barrier (read ~57.5px where the photo's helix
+  // reaches ~52). Raise the band anchors to the cheek reference (the
+  // anchors outside the band, through the same monotone spline) + the
+  // measured poke with a sinusoidal profile — the outline, the line art
+  // and the ear slab then all trace ONE ear.
+  const raiseEar = (tbl: Array<[number, number]>, band: { top: number; bot: number; poke: number } | null): Array<[number, number]> => {
+    if (!band || !band.poke) return tbl;
+    const outside = tbl.filter(([t]) => t < band.top - 0.03 || t > band.bot + 0.05);
+    if (outside.length < 4) return tbl;
+    return tbl.map(([t, v]) => {
+      if (t < band.top || t > band.bot) return [t, v];
+      const u = (t - band.top) / Math.max(1e-6, band.bot - band.top);
+      const cheek = splineHalfAt(outside, t);
+      const raised = cheek + (band.poke * faceHpx * Math.sin(Math.PI * u)) / maxHalfM;
+      return [t, +Math.max(v, raised).toFixed(3)] as [number, number];
+    });
+  };
+  const outlineLR = raiseEar(outlineL, earBandsM.left);
+  const outlineRR = raiseEar(outlineR, earBandsM.right);
+
   return {
     W, H, faceHpx, yHairline, centerX, faceH, rows, eyeOffset,
     landmarksUsed: !!opts.landmarks,
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, outlineL, outlineR, hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
+    outline: outlineM, outlineL: outlineLR, outlineR: outlineRR, hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
   };
 }
 

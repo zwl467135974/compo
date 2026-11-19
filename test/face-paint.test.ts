@@ -142,17 +142,21 @@ test('closed loop — faceOutline draws the line-art layer (the master workflow 
     // own background tone)
     assert.equal(d[3], 255, 'opaque paper');
     // ink lines present: the face edge at mid-face height carries dark pixels
+    // (a small box — the thin stroke walks columns on a steep descent)
     const fitM = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
     const ff = fitM.layers[0].faceFit;
     const maxHalfPx = 0.464 * ff.faceHpx;
     const edgeX = Math.round(ff.centerX - splineHalfAt(ff.outlineL, 0.55) * maxHalfPx);
+    const edgeY = Math.round(ff.yHairline + 0.55 * ff.faceHpx);
     let inkAtEdge = 0;
-    for (let dy = -2; dy <= 2; dy++) {
-      const p = (((Math.round(ff.yHairline + 0.55 * ff.faceHpx) + dy) * W) + edgeX) * 4;
-      const lum = 0.3 * d[p] + 0.59 * d[p + 1] + 0.11 * d[p + 2];
-      if (lum < 160) inkAtEdge++;
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const p = (((edgeY + dy) * W) + edgeX + dx) * 4;
+        const lum = 0.3 * d[p] + 0.59 * d[p + 1] + 0.11 * d[p + 2];
+        if (lum < 160) inkAtEdge++;
+      }
     }
-    assert.ok(inkAtEdge >= 1, `the face contour inks at the measured edge (${inkAtEdge} dark rows)`);
+    assert.ok(inkAtEdge >= 1, `the face contour inks at the measured edge (${inkAtEdge} dark px)`);
     // determinism: the same op twice renders byte-identical rasters
     await applyOps(dir, [{ op: 'faceOutline', id: 'photo', into: 'lines', w: W, h: H }]);
     const d2 = await read();

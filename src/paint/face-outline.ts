@@ -15,7 +15,7 @@
  * curtain, hairline sweep, feature shapes, accessories). Deterministic,
  * browser-safe (pixel buffer only).
  */
-import { buildGeom, paintStroke, type Geom } from './facetemplate.js';
+import { buildGeom, paintStroke, splineHalfAt, type Geom } from './facetemplate.js';
 
 type Pt = [number, number];
 
@@ -53,7 +53,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors,
     earBand: spec.earBand, earBands: spec.earBands, browShape: spec.browShape,
   });
-  const { fcx, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
+  const { fcx, maxHalf, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
   const a = (spec.alpha ?? 1);
   const wContour = Math.max(0.9, 0.0055 * fh);
   const wGuide = Math.max(0.7, 0.003 * fh);
@@ -192,43 +192,64 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     }
     paintStroke(data, w, h, lower, wContour * 0.8, INK, 0.45 * a);
   }
-  // ears: the visible sliver's C-curve + the earring ring — only where the
-  // measured poke is real (the photo shows a sliver, the window knows it)
+  // ears: the INNER anatomy only — the face silhouette now carries the
+  // ear's outer edge (the raised outline table), so the line art draws
+  // the helix fold and concha INSIDE it, the tragus notch at the cheek,
+  // and the earring ring at the lobe. The cheek reference interpolates
+  // the outline anchors OUTSIDE the band (the anchors at band rows carry
+  // the ear itself).
   for (const s of [-1, 1] as const) {
     const win = s < 0 ? g.earWinL : g.earWinR;
     const band = g.earBands ? (s < 0 ? g.earBands.left : g.earBands.right) : null;
-    if (!win || !band) continue;
-    const poke = (band.poke ?? 0) * fh;
-    if (poke < 1.5) continue;
-    const hgt = win.bot - win.top;
-    const outerAt = (y: number): number => {
-      const cheek = g.faceHalfAt(Math.min(yChin - 1, Math.max(yHairline, y)), s);
-      const u = Math.min(1, Math.max(0, (y - win.top) / Math.max(1e-6, hgt)));
-      return cheek + poke * Math.sin(Math.PI * u);
+    if (!win || !band || !band.poke) continue;
+    const poke = band.poke * fh;
+    if (poke < 3) continue;
+    const tbl = (s < 0 ? spec.outlineLAnchors : spec.outlineRAnchors) ?? spec.outlineAnchors;
+    if (!tbl) continue;
+    const cheekAt = (t: number): number => {
+      const outside = tbl.filter(([tt]) => tt < band.top - 0.03 || tt > band.bot + 0.05);
+      return splineHalfAt(outside.length >= 4 ? outside : tbl, t) * maxHalf;
     };
-    const earC: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.05) {
-      const y = win.top + hgt * u;
-      earC.push([fcx + s * outerAt(y), y]);
+    const topT = band.top, botT = Math.min(0.78, band.bot + 0.07); // the lobe rides below the band
+    const botY = yHairline + botT * fh;
+    // the helix fold — inside the outer edge, rows 15-72% of the band
+    const fold: Pt[] = [];
+    for (let u = 0.15; u <= 0.72; u += 0.04) {
+      const t = topT + (botT - topT) * u;
+      const y = yHairline + t * fh;
+      const cheek = cheekAt(t);
+      const out = poke * Math.sin(Math.PI * Math.min(1, u * 1.12)) * 0.72;
+      fold.push([fcx + s * (cheek + out), y]);
     }
-    paintStroke(data, w, h, earC, wContour * 0.9, INK, 0.75 * a);
-    // the inner C (the ear's own contour line, squeezed into the sliver)
-    const earIn: Pt[] = [];
-    for (let u = 0.2; u <= 0.85; u += 0.05) {
-      const y = win.top + hgt * u;
-      earIn.push([fcx + s * (outerAt(y) - poke * 0.45 * Math.sin(Math.PI * u)), y]);
+    paintStroke(data, w, h, fold, wContour * 0.9, INK, 0.7 * a);
+    // the concha curve — deeper inside, rows 25-75%
+    const concha: Pt[] = [];
+    for (let u = 0.25; u <= 0.75; u += 0.04) {
+      const t = topT + (botT - topT) * u;
+      const y = yHairline + t * fh;
+      const cheek = cheekAt(t);
+      const out = poke * Math.sin(Math.PI * Math.min(1, u * 1.12)) * 0.45;
+      concha.push([fcx + s * (cheek + out), y]);
     }
-    paintStroke(data, w, h, earIn, wGuide, INK, 0.45 * a);
+    paintStroke(data, w, h, concha, wGuide, INK, 0.5 * a);
+    // the tragus notch: a short line at the cheek line, mid-band
+    {
+      const t = topT + (botT - topT) * 0.5;
+      const y = yHairline + t * fh;
+      const cheek = cheekAt(t);
+      paintStroke(data, w, h, [[fcx + s * (cheek - 0.008 * fh), y - 0.015 * fh], [fcx + s * (cheek + 0.004 * fh), y + 0.008 * fh]], wGuide, INK, 0.45 * a);
+    }
+    // the earring ring at the lobe
     if (band.earring) {
-      const ly = win.bot - hgt * 0.08;
-      const lx = fcx + s * (g.faceHalfAt(Math.min(yChin - 1, ly), s) + poke * 0.5);
-      const rr = Math.max(1.2, 0.011 * fh);
+      const ly = botY - 0.012 * fh;
+      const lx = fcx + s * (cheekAt(botT) + poke * 0.4);
+      const rr = Math.max(1.2, 0.012 * fh);
       const ring: Pt[] = [];
       for (let u = 0; u <= 1.0001; u += 0.08) {
         const ang = Math.PI * 2 * u;
         ring.push([lx + Math.cos(ang) * rr, ly + Math.sin(ang) * rr]);
       }
-      paintStroke(data, w, h, ring, wGuide, INK, 0.65 * a);
+      paintStroke(data, w, h, ring, wGuide, INK, 0.7 * a);
     }
   }
 }
