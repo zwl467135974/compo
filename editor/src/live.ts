@@ -92,10 +92,19 @@ export class LiveCompositor {
         ctx.clearRect(px0, py0, cols, rows);
         continue;
       }
-      const clipped = cols === TILE && rows === TILE
-        ? tile
-        : tile.slice(0, cols * 4 * rows);
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(clipped), cols, rows), px0, py0);
+      // tiles store TILE-wide rows: a partial edge tile must be copied
+      // ROW BY ROW — one flat slice reads the next tile row's bytes into
+      // every output row past the first, shearing the edge into streaks
+      // (the dashed garbage across the right column of a 708px canvas)
+      if (cols === TILE && rows === TILE) {
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(tile), cols, rows), px0, py0);
+      } else {
+        const clipped = new Uint8ClampedArray(cols * rows * 4);
+        for (let y = 0; y < rows; y++) {
+          clipped.set(tile.subarray(y * TILE * 4, y * TILE * 4 + cols * 4), y * cols * 4);
+        }
+        ctx.putImageData(new ImageData(clipped, cols, rows), px0, py0);
+      }
     }
     p.dirtyTiles.clear();
   }

@@ -15,9 +15,15 @@
     {
       "id": "line-art",
       "kind": "image",
-      "name": "线稿 L1",
+      "name": "线稿 L1（代码稿·参考）",
       "imageFile": "images/line-art.png",
-      "opacity": 0.62
+      "opacity": 0.5
+    },
+    {
+      "id": "owner-fixes",
+      "kind": "image",
+      "name": "自由修正（在这层画）",
+      "imageFile": "images/owner-fixes.png"
     }
   ]
 }

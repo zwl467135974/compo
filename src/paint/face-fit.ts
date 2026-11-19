@@ -103,6 +103,13 @@ export interface FaceFitData {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   };
+  /** the OWNER'S hand-drawn face (v25): the master-workflow corrections —
+   *  an axis-aligned ellipse measured off the owner-fixes paint layer
+   *  (least-squares on the drawn oval's stroke midpoints), plus the drawn
+   *  hairline apex and ear band. When present it OVERRIDES the measured
+   *  face span / chin taper / hairline apex / ear band: the owner's eyes
+   *  outrank the parse model. Pixel fields in FIT space */
+  ownerFace?: { cx: number; cy: number; a: number; b: number; apexY: number; earTopT: number; earBotT: number; poke: number };
   /** the measured curtain DENSITY per row (same t grid as hairHalf, 0..1):
    *  the mean matte coverage across the hair band — solid mass ≈ 1, the
    *  bottom wisps ≈ 0.3-0.5 (the photo's curtain thins to sparse strands
@@ -1413,8 +1420,17 @@ export function scaleFit(fit: FaceFitData, w: number, h: number): FaceFitData {
   }
   if (Math.abs(s - 1) < 1e-9 && Math.abs(h / fit.H - 1) < 1e-9) return fit;
   const r = (v: number): number => Math.round(v * 1000) / 1000;
+  const own = fit.ownerFace
+    ? {
+        ...fit.ownerFace,
+        cx: r(fit.ownerFace.cx * s), cy: r(fit.ownerFace.cy * s),
+        a: r(fit.ownerFace.a * s), b: r(fit.ownerFace.b * s),
+        apexY: r(fit.ownerFace.apexY * s),
+      }
+    : undefined;
   return {
     ...fit,
+    ownerFace: own,
     W: Math.round(fit.W * s), H: Math.round(fit.H * s),
     faceHpx: r(fit.faceHpx * s), yHairline: r(fit.yHairline * s), centerX: r(fit.centerX * s),
     gcell: r(fit.gcell * s), fcell: r(fit.fcell * s),
@@ -1462,6 +1478,7 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
   earBands: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null | undefined;
+  ownerFace?: { cx: number; cy: number; a: number; b: number; apexY: number; earTopT: number; earBotT: number; poke: number };
   browShape: {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
@@ -1475,6 +1492,7 @@ export function headSpecFromFit(fit: FaceFitData): {
     outlineAnchors: fit.outline, outlineLAnchors: fit.outlineL, outlineRAnchors: fit.outlineR,
     hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand, earBands: fit.earBands, browShape: fit.browShape,
     curtainInnerL: fit.curtainInnerL, curtainInnerR: fit.curtainInnerR,
+    ownerFace: fit.ownerFace,
     fit: {
       skin: fit.skin, hair: fit.hair,
       grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },

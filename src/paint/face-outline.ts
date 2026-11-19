@@ -38,6 +38,10 @@ export interface FaceOutlineSpec {
   } | null;
   curtainInnerL?: Array<[number, number]>;
   curtainInnerR?: Array<[number, number]>;
+  /** the owner's hand-drawn corrections (v25): the face IS this ellipse,
+   *  the hairline apex and ear band follow the drawing — they outrank the
+   *  measured tables (pixel fields, render space) */
+  ownerFace?: { cx: number; cy: number; a: number; b: number; apexY: number; earTopT: number; earBotT: number; poke: number };
   paper: [number, number, number];
   /** the hair-flow field (per-cell angle, radians) — the line art's
    *  interior hair strands follow it so the curtains read as MASS */
@@ -120,7 +124,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // v24 visible-skin-span experiment drew the face narrowed by the hair
   // curtains — the cold review judged it 15-20% narrow (a face line is
   // the FACE, not the hair's coverage).
+  const own = spec.ownerFace;
   const faceSpanAt = (s: 1 | -1) => (t: number): number => {
+    // the OWNER'S oval outranks the measured spline (v25)
+    if (own) {
+      const dy = (yHairline + t * fh - own.cy) / own.b;
+      return Math.abs(dy) >= 1 ? 0 : own.a * Math.sqrt(1 - dy * dy);
+    }
     const { cheekAt } = earOf(s);
     return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
   };
@@ -132,14 +142,18 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // the chin tip. The CHIN ROW follows the canon third off the measured
   // mouth row: mouth + 0.13·faceH (the cold review measured the drawn
   // chin a near-double length because the contour ran to the box bottom).
-  const chinT = Math.min(0.95, spec.rowRatios.mouth + 0.13);
+  const chinT = own
+    ? Math.min((own.cy + own.b - yHairline) / fh, (h - yHairline - 2) / fh)
+    : Math.min(0.95, spec.rowRatios.mouth + 0.13);
   // the face line starts BELOW the fringe (t≈0.30): the hair-covered
   // upper face edge is implied by the hair lines, not drawn — the hard
   // upper segment read as a slash across the temples (the cold review)
   const faceStart = 0.30;
   const halfAt = (s: 1 | -1) => (t: number): number => {
     let half = faceSpanAt(s)(t);
-    if (t > 0.70) {
+    // the owner's oval tapers to its own chin — the neck-row taper
+    // heuristic serves only the measured spline
+    if (!own && t > 0.70) {
       const v0 = faceSpanAt(s)(0.70);
       const u = (t - 0.70) / Math.max(1e-6, chinT - 0.70);
       half = v0 + (0.12 - v0) * u * u;
@@ -149,8 +163,9 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   {
     // the jaw lines stop at t=0.86 and a HALF-ELLIPSE cap closes the
     // chin — the old 10px chord + 5px arc packed three curves into a
-    // pixel-wide cluster that read as a hook past the tip
-    const capT = 0.86;
+    // pixel-wide cluster that read as a hook past the tip. The OWNER'S
+    // oval IS an ellipse: it closes to a point at chinT by itself
+    const capT = own ? chinT : 0.86;
     const left: Pt[] = [];
     for (let t = faceStart; t <= capT; t += 0.006) {
       left.push([fcx - halfAt(-1)(t), yHairline + t * fh]);
@@ -166,9 +181,11 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // cos form gives vertical tangents at both ends
     const capWL = halfAt(-1)(capT), capWR = halfAt(1)(capT);
     const arc: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.03) {
-      const off = (capWR - capWL) / 2 - ((capWR + capWL) / 2) * Math.cos(Math.PI * u);
-      arc.push([fcx + off, capY + capH * Math.sin(Math.PI * u)]);
+    if (!own) {
+      for (let u = 0; u <= 1.0001; u += 0.03) {
+        const off = (capWR - capWL) / 2 - ((capWR + capWL) / 2) * Math.cos(Math.PI * u);
+        arc.push([fcx + off, capY + capH * Math.sin(Math.PI * u)]);
+      }
     }
     // dense through-fit (no thinning): the jaw→cap corners are where the
     // bezier overshoots — thinning let the control tangents swing wide
@@ -242,9 +259,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   {
     const apexT = 0.13;
     // a half-cosine dome: vertical tangent where it meets the face line's
-    // tops, smooth apex under the part (the linear tent kinked)
+    // tops, smooth apex under the part (the linear tent kinked). The
+    // owner's drawn apex outranks the canon third
     const endY = yHairline + faceStart * fh;
-    const apexY = yHairline + apexT * fh;
+    const apexY = own ? own.apexY : yHairline + apexT * fh;
     const W = halfAt(-1)(faceStart) * 0.985; // the ends tuck just INSIDE the face line
     const H = endY - apexY;
     const arch: Pt[] = [];
@@ -418,12 +436,17 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // line: its inner edge rides the cheek (the separation the owner asked
   // for), the rim bulges out modestly, the lobe rounds back to the cheek.
   for (const s of [-1, 1] as const) {
-    const { band, cheekAt } = earOf(s);
+    const earData = earOf(s);
+    const { cheekAt } = earData;
+    // the owner's drawn ear band + poke override the measured band (v25)
+    const band = own && earData.band
+      ? { ...earData.band, top: own.earTopT, bot: own.earBotT, poke: own.poke }
+      : earData.band;
     if (!band || !cheekAt) continue;
     // the measured poke ran ~0.015 (the parse read the hidden ear) — a
     // crescent 5px wide × 150px tall. The FULL ear (the owner wants the
     // whole outline, hair-shadowed or not) is ~45% of its height wide.
-    const pokeFh = 0.11 * fh;
+    const pokeFh = (own ? own.poke : 0.11) * fh;
     if (pokeFh < 2) continue;
     const bandH = band.bot - band.top;
     // the lobe hangs just PAST the measured band (canon: ear spans brow
@@ -435,7 +458,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // a wavy ribbon, cold review 5)
     const kAt = (u: number): number =>
       pokeFh * (0.6 * Math.exp(-Math.pow((u - 0.32) / 0.34, 2)) + 0.52 * Math.exp(-Math.pow((u - 0.8) / 0.28, 2)));
-    const earPt = (u: number, k: number): Pt => [fcx + s * (cheekAt(tAt(u)) + k), yHairline + tAt(u) * fh];
+    // the ear rides the ACTIVE face line — the owner's oval, not the
+    // measured spline (the drawn ears sat on their own oval)
+    const baseAt = (t: number): number => (own ? faceSpanAt(s)(t) : cheekAt(t));
+    const earPt = (u: number, k: number): Pt => [fcx + s * (baseAt(tAt(u)) + k), yHairline + tAt(u) * fh];
     // the closed loop: down the rim, the lobe cap, back up hugging the
     // face line — the return edge coincides with the cheek (a parallel
     // inner path carved a double-line groove down the face, review 5)
@@ -451,7 +477,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the earring stud ON the lobe: inside the outline, touching its
     // lower edge
     if (band.earring) {
-      const lx = fcx + s * (cheekAt(tAt(0.95)) + kAt(0.95) * 0.45);
+      const lx = fcx + s * (baseAt(tAt(0.95)) + kAt(0.95) * 0.45);
       const ly = yHairline + tAt(0.97) * fh;
       const rr = Math.max(1.2, 0.01 * fh);
       const ring: Pt[] = [];
