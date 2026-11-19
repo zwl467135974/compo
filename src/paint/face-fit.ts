@@ -92,6 +92,8 @@ export interface FaceFitData {
    *  dxOuter the helix. The line art TRACES this (no parametric ear
    *  guesses) and the silhouette raise follows it. Absent = the parse
    *  model didn't serve; the band + poke scalars serve the older paths */
+  curtainInnerL?: Array<[number, number]>;
+  curtainInnerR?: Array<[number, number]>;
   earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null };
   /** the PER-SIDE brow shapes (v21, faceHpx fractions: dx from centerX, dy
    *  from the hairline row) — the semantic mask's own brow span. The
@@ -317,11 +319,17 @@ export function fitFace(
         else if (++gap > GAP) break;
       }
       // the soft-edge midpoint: from the last clear-skin pixel, seek the
-      // first sustained hair/paper barrier within SEEK px and split the
-      // difference. NO barrier in range means the boundary is AMBIGUOUS —
-      // the see-through wisp zone (hair strands over paper, lum 135-200:
-      // neither a dark barrier nor sustained white within reach) — the row
-      // reports unreliable and the anchor builder interpolates the smooth
+      // first sustained hair/paper barrier within SEEK px and place the
+      // edge at the LUMINANCE 50% CROSSING — where the skin's own luma
+      // halves — not the position midpoint. The position midpoint lands
+      // mid-strand on a defined hair boundary (the visible cheek edge at
+      // the cheekbone read 8px into the hair: the drawn face was a wider
+      // shield than the photo's); the 50% crossing is the perceptual edge
+      // on both soft (jaw blur) and defined (curtain) boundaries. NO
+      // barrier in range means the boundary is AMBIGUOUS — the see-through
+      // wisp zone (hair strands over paper, lum 135-200: neither a dark
+      // barrier nor sustained white within reach) — the row reports
+      // unreliable and the anchor builder interpolates the smooth
       // envelope from the reliable neighbours instead of trusting a read
       // that dips wherever the classifier happened to fail (the owner's
       // notches: cheek wide → wisp rows narrow → jaw wide again)
@@ -331,7 +339,15 @@ export function fitFace(
         if (x < 0 || x >= W) break;
         if (sustained(x, dir, (xx) => lumAt(xx) < 120) || sustained(x, dir, (xx) => lumAt(xx) > 235)) { barrier = x; break; }
       }
-      if (barrier >= 0) return [Math.abs(Math.round((lastSkin + barrier) / 2) - centerX), true];
+      if (barrier >= 0) {
+        const skinL = Math.max(1, lumAt(lastSkin));
+        const thresh = Math.max(95, skinL * 0.52);
+        let edge = barrier;
+        for (let x = lastSkin + dir; x !== barrier; x += dir) {
+          if (lumAt(x) < thresh) { edge = x; break; }
+        }
+        return [Math.abs(edge - centerX), true];
+      }
       return [Math.abs(edge - centerX), false];
     };
     const [hl, fl] = walk(-1);
@@ -1110,6 +1126,41 @@ export function fitFace(
   };
   const outlineLR = raiseEar(outlineL, earBandsM.left);
   const outlineRR = raiseEar(outlineR, earBandsM.right);
+  // the CURTAIN INNER EDGE (v24): the pre-raise outline rows — the honest
+  // VISIBLE skin boundary (temples/ears where hair falls over the face).
+  // The line art's face contour draws THIS (the photo's face reads narrow
+  // because the hair covers the sides); the raised tables serve the
+  // render's silhouette and the ear
+  const curtainInnerL = outlineL.map(([t, v]) => [t, v] as [number, number]);
+  const curtainInnerR = outlineR.map(([t, v]) => [t, v] as [number, number]);
+  // the FACE CONTOUR from the parse SKIN class (v24) — the photo's own
+  // visible face, row by row. The walk-based outline tables at the
+  // temple/ear rows mix three different objects (the curtain inner edge,
+  // the crease, the ear outer — whichever the row's bridge happened to
+  // reach) and no drawing can be honest on top of that mix. The skin
+  // class is clean: eyes/lips/ears/hair are separate classes, so the
+  // span IS the face. The mask's skin is a solid core ~2-4px narrower
+  // than the visible skin (soft focus) — compensated per side.
+  let faceContourL: Array<[number, number]> | undefined;
+  let faceContourR: Array<[number, number]> | undefined;
+  if (opts.parse) {
+    const L = opts.parse.labels;
+    const comp = 0.024;
+    const rowsL: Array<[number, number]> = [];
+    const rowsR: Array<[number, number]> = [];
+    for (let y = Math.max(0, Math.round(yHairline)); y < Math.min(H, Math.round(yHairline + 0.99 * faceHpx)); y += 3) {
+      let xL = -1, xR = -1;
+      for (let x = 0; x < W; x++) {
+        if (L[y * W + x] === FACE_PARSE_CLASSES.skin) { if (xL < 0) xL = x; xR = x; }
+      }
+      if (xL < 0) continue;
+      const t = +((y - yHairline) / faceHpx).toFixed(3);
+      rowsL.push([t, +Math.max(0.03, (centerX - xL) / faceHpx + comp).toFixed(3)]);
+      rowsR.push([t, +Math.max(0.03, (xR - centerX) / faceHpx + comp).toFixed(3)]);
+    }
+    if (rowsL.length >= 12) faceContourL = rowsL;
+    if (rowsR.length >= 12) faceContourR = rowsR;
+  }
 
   return {
     W, H, faceHpx, yHairline, centerX, faceH, rows, eyeOffset,
@@ -1117,7 +1168,7 @@ export function fitFace(
     skin, hair, anchors,
     gcell: GCELL, gcols, grows, mult: mult.map((v) => Math.round(v * 1000) / 1000),
     fcell, fcols, frows, frgb, fcov, residual, flow,
-    outline: outlineM, outlineL: outlineLR, outlineR: outlineRR, hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
+    curtainInnerL: faceContourL ?? curtainInnerL, curtainInnerR: faceContourR ?? curtainInnerR, outline: outlineM, outlineL: outlineLR, outlineR: outlineRR, hairlineCols, hairHalf: hairM, hairHalfL: hairML, hairHalfR: hairMR, earBand: earLegacy, earBands: earBandsM, paper: paperM, hairDens: hairDensM, browShape: browShapeM,
   };
 }
 

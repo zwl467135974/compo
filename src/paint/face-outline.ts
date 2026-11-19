@@ -36,6 +36,8 @@ export interface FaceOutlineSpec {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   } | null;
+  curtainInnerL?: Array<[number, number]>;
+  curtainInnerR?: Array<[number, number]>;
   paper: [number, number, number];
   /** the ink strength multiplier (layer opacity serves the A/B too) */
   alpha?: number;
@@ -117,11 +119,40 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const u = (t - 0.72) / 0.28;
     return v0 + (0.10 - v0) * u * u;
   };
+  // the FACE CONTOUR from the parse skin class (v24 curtainInner) — the
+  // photo's own visible face, row by row; the walk-based cheek/outline
+  // mix can't serve (see the comment on the field). The jaw taper below
+  // (the bottom rows of the span are the neck) keeps the chin statement.
+  const faceSpanAt = (s: 1 | -1) => (t: number): number => {
+    const curtain = s < 0 ? spec.curtainInnerL : spec.curtainInnerR;
+    if (curtain && curtain.length >= 4) {
+      if (t <= curtain[0][0]) return curtain[0][1] * maxHalf;
+      const last = curtain[curtain.length - 1];
+      if (t >= last[0]) return last[1] * maxHalf;
+      for (let i = 0; i < curtain.length - 1; i++) {
+        if (t >= curtain[i][0] && t <= curtain[i + 1][0]) {
+          const u = (t - curtain[i][0]) / Math.max(1e-6, curtain[i + 1][0] - curtain[i][0]);
+          return (curtain[i][1] + u * (curtain[i + 1][1] - curtain[i][1])) * maxHalf;
+        }
+      }
+    }
+    return cheekFallback(s)(t);
+  };
+  const cheekFallback = (s: 1 | -1) => (t: number): number => {
+    const { cheekAt } = earOf(s);
+    return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
+  };
   for (const s of [-1, 1] as const) {
     const pts: Pt[] = [];
     for (let t = 0; t <= 1.0001; t += 0.004) {
       const y = yHairline + t * fh;
-      pts.push([fcx + s * jawHalfAt(s)(t), y]);
+      let half = faceSpanAt(s)(t);
+      if (t > 0.72) {
+        const v0 = faceSpanAt(s)(0.72);
+        const u = (t - 0.72) / 0.28;
+        half = v0 + (0.10 - v0) * u * u;
+      }
+      pts.push([fcx + s * half, y]);
     }
     paintStroke(data, w, h, smoothCurve(pts), wContour, INK, 0.8 * a);
   }
@@ -182,12 +213,12 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       const x = box.x0 + bw * u;
       brow.push([x, box.bot - bh * 0.12 * Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.1))]);
     }
-    paintStroke(data, w, h, brow, wContour * 0.85, INK, 0.75 * a);
+    paintStroke(data, w, h, brow, wContour * 0.9, INK, 0.9 * a);
     // three brow hairs along the arch
     for (const hu of [0.3, 0.5, 0.7]) {
       const x = box.x0 + bw * hu;
       const y = box.bot - bh * 0.25 - Math.sin(Math.PI * Math.min(1, hu * 1.15)) * bh * 0.85;
-      paintStroke(data, w, h, [[x, y + bh * 0.3], [x + bw * 0.06, y - bh * 0.15]], wGuide, INK, 0.3 * a);
+      paintStroke(data, w, h, [[x, y + bh * 0.3], [x + bw * 0.06, y - bh * 0.15]], wGuide, INK, 0.45 * a);
     }
   }
   // eyes: the complete eye per side — lids, iris, pupil, the double-lid
@@ -204,13 +235,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       const ang = Math.PI * 2 * u;
       iris.push([cx + Math.cos(ang) * ir, cy - hh * 0.12 + Math.sin(ang) * ir]);
     }
-    paintStroke(data, w, h, iris, wGuide, INK, 0.55 * a);
+    paintStroke(data, w, h, iris, wGuide, INK, 0.7 * a);
     const pupil: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.08) {
       const ang = Math.PI * 2 * u;
       pupil.push([cx + Math.cos(ang) * ir * 0.42, cy - hh * 0.12 + Math.sin(ang) * ir * 0.42]);
     }
-    paintStroke(data, w, h, pupil, wGuide, INK, 0.6 * a);
+    paintStroke(data, w, h, pupil, wGuide, INK, 0.8 * a);
     // lids: the inner corner lower, the outer corner lifted (canon: 外角上扬)
     const uLid: Pt[] = [], dLid: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
@@ -219,8 +250,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       uLid.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.06]);
       dLid.push([x, cy + dome * hh * (0.5 + 0.25 * (1 - u))]);
     }
-    paintStroke(data, w, h, uLid, wContour * 0.95, INK, 0.85 * a);
-    paintStroke(data, w, h, dLid, wContour * 0.85, INK, 0.6 * a);
+    paintStroke(data, w, h, uLid, wContour * 1.15, INK, 0.95 * a);
+    paintStroke(data, w, h, dLid, wContour * 0.9, INK, 0.7 * a);
     // the double-lid fold above the upper lid
     const fold: Pt[] = [];
     for (let u = 0.12; u <= 0.9; u += 0.05) {
@@ -228,7 +259,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       const dome = Math.sin(Math.PI * u);
       fold.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.5]);
     }
-    paintStroke(data, w, h, fold, wGuide, INK, 0.35 * a);
+    paintStroke(data, w, h, fold, wGuide, INK, 0.5 * a);
   }
   // nose: the bridge lines, the tip ball, the wings and the base
   {
@@ -238,7 +269,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       const ang = Math.PI * u;
       tip.push([fcx - Math.cos(ang) * noseHW * 0.42, yNose - 0.012 * fh + Math.sin(ang) * noseHW * 0.22]);
     }
-    paintStroke(data, w, h, tip, wContour * 0.8, INK, 0.4 * a);
+    paintStroke(data, w, h, tip, wContour * 0.85, INK, 0.65 * a);
     // the wings + base: out from the tip sides, around the nostrils, along
     // the base
     for (const s of [-1, 1] as const) {
@@ -250,9 +281,9 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
           yNose - 0.012 * fh + (1 - Math.cos(ang)) * noseHW * 0.16,
         ]);
       }
-      paintStroke(data, w, h, wing, wContour * 0.8, INK, 0.45 * a);
+      paintStroke(data, w, h, wing, wContour * 0.85, INK, 0.65 * a);
     }
-    paintStroke(data, w, h, [[fcx - noseHW * 0.92, yNose + 0.008 * fh], [fcx + noseHW * 0.92, yNose + 0.008 * fh]], wGuide, INK, 0.4 * a);
+    paintStroke(data, w, h, [[fcx - noseHW * 0.92, yNose + 0.008 * fh], [fcx + noseHW * 0.92, yNose + 0.008 * fh]], wGuide, INK, 0.55 * a);
   }
   // mouth: the full lip outlines — corners, the cupid's bow, the parting
   // line, the lower lip
@@ -267,21 +298,21 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         : 0.012 * fh * Math.sin(Math.PI * Math.min(1, Math.abs(u - 0.5) * 2.4));
       upper.push([x, yMouth - bow]);
     }
-    paintStroke(data, w, h, upper, wContour * 0.9, INK, 0.75 * a);
+    paintStroke(data, w, h, upper, wContour * 0.95, INK, 0.9 * a);
     // the parting line
     const line: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = fcx - mw * 0.96 + 1.92 * mw * u;
       line.push([x, yMouth + 0.004 * fh * Math.sin(Math.PI * u)]);
     }
-    paintStroke(data, w, h, line, wContour * 0.9, INK, 0.7 * a);
+    paintStroke(data, w, h, line, wContour * 0.95, INK, 0.85 * a);
     // the lower lip: full curve from corner to corner
     const lower: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = fcx - mw * 0.9 + 1.8 * mw * u;
       lower.push([x, yMouth + 0.016 * fh * Math.sin(Math.PI * u)]);
     }
-    paintStroke(data, w, h, lower, wContour * 0.85, INK, 0.55 * a);
+    paintStroke(data, w, h, lower, wContour * 0.9, INK, 0.7 * a);
   }
   // ears: TRACE the measured contour (v23) — the parse mask's own ear
   // segmentation, row by row. The INNER edge is the cheek crease (the
@@ -309,7 +340,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         ...outerRows.slice().reverse().map(([t, , d1]) => [fcx + s * Math.abs(d1) * fh, yHairline + t * fh] as Pt),
       ];
       loop.push(loop[0]); // close
-      paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);
+      paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.9 * a);
       // the inner anatomy (measured-span derived): the helix fold at 45%
       // of the span, the concha line deeper at 68%
       for (const [k, uuA, uuB, alpha] of [[0.45, 0.18, 0.72, 0.45], [0.68, 0.34, 0.6, 0.3]] as const) {
@@ -333,7 +364,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
           const ang = Math.PI * 2 * u;
           ring.push([lx + Math.cos(ang) * rr, ly + Math.sin(ang) * rr]);
         }
-        paintStroke(data, w, h, ring, wGuide, INK, 0.7 * a);
+        paintStroke(data, w, h, ring, wGuide, INK, 0.8 * a);
       }
       continue;
     }
@@ -349,7 +380,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     paintStroke(data, w, h, outer, wContour, INK, 0.5 * a);
     const fold: Pt[] = [];
     for (let u = 0.18; u <= 0.8; u += 0.04) fold.push(earPt(u, 0.6));
-    paintStroke(data, w, h, fold, wGuide, INK, 0.35 * a);
+    paintStroke(data, w, h, fold, wGuide, INK, 0.5 * a);
     if (band.earring) {
       const ly = yHairline + band.bot * fh + 0.014 * fh;
       const lx = fcx + s * (cheekAt(band.bot) + poke * 0.18);
@@ -359,7 +390,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         const ang = Math.PI * 2 * u;
         ring.push([lx + Math.cos(ang) * rr, ly + Math.sin(ang) * rr]);
       }
-      paintStroke(data, w, h, ring, wGuide, INK, 0.7 * a);
+      paintStroke(data, w, h, ring, wGuide, INK, 0.8 * a);
     }
   }
 }
