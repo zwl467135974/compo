@@ -133,6 +133,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // mouth row: mouth + 0.13·faceH (the cold review measured the drawn
   // chin a near-double length because the contour ran to the box bottom).
   const chinT = Math.min(0.95, spec.rowRatios.mouth + 0.13);
+  // the face line starts BELOW the fringe (t≈0.30): the hair-covered
+  // upper face edge is implied by the hair lines, not drawn — the hard
+  // upper segment read as a slash across the temples (the cold review)
+  const faceStart = 0.30;
   const halfAt = (s: 1 | -1) => (t: number): number => {
     let half = faceSpanAt(s)(t);
     if (t > 0.70) {
@@ -144,16 +148,19 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   };
   {
     const left: Pt[] = [];
-    for (let t = 0; t <= chinT; t += 0.006) {
+    for (let t = faceStart; t <= chinT; t += 0.006) {
       left.push([fcx - halfAt(-1)(t), yHairline + t * fh]);
     }
     // the chin arc across the tip
     const right: Pt[] = [];
-    for (let t = chinT; t >= 0; t -= 0.006) {
+    for (let t = chinT; t >= faceStart; t -= 0.006) {
       right.push([fcx + halfAt(1)(t), yHairline + t * fh]);
     }
     const tipL = left[left.length - 1];
-    const tipR = right[right.length - 1];
+    // `right` runs chin → temple (t descending), so its CHIN tip is the
+    // FIRST point — the last element is the temple, and closing the arc to
+    // it dragged a diagonal across the whole face (the slash, every round)
+    const tipR = right[0];
     const arc: Pt[] = [];
     for (let u = 0.02; u <= 0.98; u += 0.03) {
       const mx = tipL[0] + (tipR[0] - tipL[0]) * u;
@@ -162,13 +169,11 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     }
     const all = smoothCurve([...left, ...arc, ...right]);
     paintStroke(data, w, h, all, wContour, INK, 0.8 * a);
-    if (process.env.FACE_ONLY === '1') {
-      paintStroke(data, w, h, all, 4.5, [255, 0, 0], 1);
-      const probe: string[] = [];
-      for (let i = 0; i < all.length; i += Math.floor(all.length / 40)) {
-        const p = all[Math.min(all.length - 1, i)];
-        probe.push(`${i}:(${p[0].toFixed(0)},${p[1].toFixed(0)})`);
-      }
+    if (process.env.FACE_DUMP === '1') {
+      const dump = (name: string, pts: Pt[]) =>
+        console.log(name, pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / 24)) === 0).map((p) => `(${p[0].toFixed(0)},${p[1].toFixed(0)})`).join(' '));
+      dump('L', left); dump('ARC', arc); dump('R', right);
+      dump('ALL', all);
     }
   }
   if (process.env.FACE_ONLY === '1') return;
@@ -189,7 +194,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // face contour and the hair outline read as a slash across the face —
   // a 线稿 draws hair as flowing strokes; the fit's flow field gives the
   // per-cell direction, the strands walk it from the part down both sides
-  if (spec.flow?.flow?.length) {
+  if (spec.flow?.flow?.length && process.env.NO_FLOW !== '1') {
     const { fcell, fcols, frows, flow } = spec.flow;
     const angleAt = (x: number, y: number): number => {
       const cx = Math.min(fcols - 1, Math.max(0, Math.floor(x / fcell)));
@@ -225,7 +230,9 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // segments wherever the sweep jumps (the arch opening is not a line)
   if (g.hairlineYAt) {
     let seg: Pt[] = [];
-    const flush = () => { if (seg.length > 1) paintStroke(data, w, h, smoothCurve(seg), wGuide, INK, (process.env.NO_SWEEP ? 0 : 0.35) * a); seg = []; };
+    // fragments of 2-3 columns read as stray ticks (the right temple) —
+    // a sweep stroke needs a handful of measured columns to be a LINE
+    const flush = () => { if (seg.length > 3) paintStroke(data, w, h, smoothCurve(seg), wGuide, INK, (process.env.NO_SWEEP ? 0 : 0.35) * a); seg = []; };
     for (let x = 0; x <= w; x += Math.max(1, Math.round(w / 160))) {
       const y = g.hairlineYAt(x);
       const t = (y - yHairline) / fh;
@@ -235,7 +242,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       // slash). Inside the face the sweep stops — the brow region is not
       // hair.
       const side = x < fcx ? -1 : 1;
-      if (Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, Math.max(0, t))) * faceH + 2) { flush(); continue; }
+      // faceSpanAt already returns PIXELS (splineHalfAt · maxHalf) — the
+      // stray × faceH made the threshold ~490× too wide and silenced the
+      // sweep entirely
+      if (Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, Math.max(0, t))) + 2) { flush(); continue; }
       if (t >= 0.42 || y <= yHairline + 0.001 * fh) { flush(); continue; }
       if (seg.length && Math.abs(y - seg[seg.length - 1][1]) > 0.08 * fh) flush();
       seg.push([x, y]);
@@ -328,7 +338,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     for (let u = 0.12; u <= 0.9; u += 0.05) {
       const x = cx + s * hw * 0.85 * (1 - 2 * u);
       const dome = Math.sin(Math.PI * u);
-      fold.push([x, cy - dome * hh * (0.75 + 0.55 * u) - hh * 0.26]);
+      fold.push([x, cy - dome * hh * 0.55 - hh * 0.26]);
     }
     paintStroke(data, w, h, fold, wGuide, INK, 0.5 * a);
   }
