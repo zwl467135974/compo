@@ -1250,8 +1250,8 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         const cv2 = (y - (yChin - 0.05 * faceH)) / (0.06 * faceH);
         const offBall = Math.min(1.6, Math.sqrt(cu2 * cu2 + cv2 * cv2));
         const core = 0.20 * smoothstep(0.86, 1.0, tFace);
-        const neck = 0.34 * smoothstep(0.84, 0.96, tFace) * smoothstep(1.0, 1.6, offBall);
-        I *= 1 - Math.min(0.62, core + neck);
+        const neck = 0.26 * smoothstep(0.84, 0.96, tFace) * smoothstep(1.0, 1.6, offBall);
+        I *= 1 - Math.min(0.52, core + neck);
       }
       if (contrast !== 1) I = (I - 0.72) * contrast + 0.72;
       [r, gg, b] = skinRamp(Math.min(1, Math.max(0, I)));
