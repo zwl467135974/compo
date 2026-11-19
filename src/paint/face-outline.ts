@@ -105,18 +105,30 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // its own closed loop (below), the way a draftsman draws an ear: the
   // cheek line passes, the ear loop hangs on it. (Splicing the crease
   // INTO the cheek stroke doubled the line back on itself — scribble.)
-  for (const s of [-1, 1] as const) {
+  // the JAW TAPER helper: below t≈0.72 the measured rows read the NECK
+  // (constant ~0.5·maxHalf skin→hair down the neck — the render paints
+  // those as the neck strip), but a 线稿 face outline curves inward to
+  // the chin tip (the owner's C-arc shape: accelerating taper). Drawing
+  // the neck widths as the face outline got a rectangle jaw.
+  const jawHalfAt = (s: 1 | -1) => (t: number): number => {
     const { cheekAt } = earOf(s);
+    if (t <= 0.72) return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
+    const v0 = cheekAt ? cheekAt(0.72) : g.faceHalfAt(yHairline + 0.72 * fh, s);
+    const u = (t - 0.72) / 0.28;
+    return v0 + (0.10 - v0) * u * u;
+  };
+  for (const s of [-1, 1] as const) {
     const pts: Pt[] = [];
     for (let t = 0; t <= 1.0001; t += 0.004) {
       const y = yHairline + t * fh;
-      pts.push([fcx + s * (cheekAt ? cheekAt(t) : g.faceHalfAt(y, s)), y]);
+      pts.push([fcx + s * jawHalfAt(s)(t), y]);
     }
     paintStroke(data, w, h, smoothCurve(pts), wContour, INK, 0.8 * a);
   }
-  // the chin arc: connect the two closure anchors through the tip
-  const tipL: Pt = [fcx - g.faceHalfAt(yChin - 1, -1), Math.min(h - 1, yChin - 1)];
-  const tipR: Pt = [fcx + g.faceHalfAt(yChin - 1, 1), Math.min(h - 1, yChin - 1)];
+  // the chin arc: connect the two jaw-taper ends through the tip
+  const tipY = Math.min(h - 1, yHairline + 0.995 * fh);
+  const tipL: Pt = [fcx - jawHalfAt(-1)(0.995), tipY];
+  const tipR: Pt = [fcx + jawHalfAt(1)(0.995), tipY];
   const chin: Pt[] = [];
   for (let u = 0; u <= 1.0001; u += 0.05) {
     // quadratic through the box's chin tip
@@ -125,10 +137,17 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     chin.push([mx, base + 0.03 * faceH * (1 - Math.abs(2 * u - 1))]);
   }
   paintStroke(data, w, h, chin, wContour, INK, 0.7 * a);
-  // the hair curtain silhouette, both sides (crown dome → the box bottom)
-  for (const s of [-1, 1] as const) {
+  // the hair curtain silhouette as ONE stroke: up the left side, over the
+  // rounded crown, down the right side — separate side curves + a cap arc
+  // met at the apex and notched
+  {
     const pts: Pt[] = [];
-    for (let y = 0; y < h; y += Math.max(1, Math.round(fh / 90))) pts.push([fcx + s * g.halfAt(y, s), y]);
+    for (let y = h - 1; y >= 2; y -= Math.max(1, Math.round(fh / 90))) pts.push([fcx - g.halfAt(y, -1), y]);
+    const xL = fcx - g.halfAt(2, -1), xR = fcx + g.halfAt(2, 1);
+    for (let u = 0.02; u <= 0.9999; u += 0.02) {
+      pts.push([xL + (xR - xL) * u, 1 + 1.5 * Math.sin(Math.PI * u)]);
+    }
+    for (let y = 2; y < h; y += Math.max(1, Math.round(fh / 90))) pts.push([fcx + g.halfAt(y, 1), y]);
     paintStroke(data, w, h, pts, wContour, INK, 0.8 * a);
   }
   // the hairline sweep (the measured fringe/part contour) — broken into
