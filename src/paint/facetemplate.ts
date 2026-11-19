@@ -64,7 +64,7 @@ export interface FaceTemplateSpec {
   } | null;
   /** the PER-SIDE ear bands (v19) — a photo may show BOTH ears, each with
    *  its own window and shading; earring = the measured metal sparkle */
-  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null;
   /** render mode only: ambient floor 0..1 (default 0.34) */
   ambient?: number;
   /** render mode only: value contrast multiplier (default 1) */
@@ -273,9 +273,9 @@ export interface Geom {
   /** the PER-SIDE ear windows (v19, pixel rows) — a photo may show both
    *  ears; null side = hair covers it. These drive the curtain cut, the
    *  strand keep-out and the ear shading */
-  earWinL: { top: number; bot: number; poke?: number } | null;
-  earWinR: { top: number; bot: number; poke?: number } | null;
-  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
+  earWinL: { top: number; bot: number; poke?: number; contour?: Array<[number, number, number]> } | null;
+  earWinR: { top: number; bot: number; poke?: number; contour?: Array<[number, number, number]> } | null;
+  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null;
   /** the PER-SIDE brow boxes (v21, pixel coords) — the band shading and
    *  the brow hairs follow the measured mask span; null = analytic band */
   browBoxL: { x0: number; x1: number; top: number; bot: number } | null;
@@ -339,7 +339,7 @@ export interface FaceMeasure {
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   } | null;
   /** the PER-SIDE ear bands (v19) — both ears when the photo shows both */
-  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null;
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null;
   /** the measured curtain DENSITY table (same t convention as hairHalf,
    *  value 0..1) — solid mass vs the see-through bottom wisps */
   hairDens?: Array<[number, number]>;
@@ -770,7 +770,7 @@ export function validateFaceSpec(raw: {
     for (const k of ['left', 'right'] as const) {
       const b = ebs[k];
       if (b === null || b === undefined) continue;
-      const bb = b as { top?: unknown; bot?: unknown; earring?: unknown; poke?: unknown };
+      const bb = b as { top?: unknown; bot?: unknown; earring?: unknown; poke?: unknown; contour?: unknown };
       if (typeof bb !== 'object' || bb === null || typeof bb.top !== 'number' || typeof bb.bot !== 'number'
         || bb.top < 0 || bb.bot > 1 || bb.top >= bb.bot) {
         throw new Error(`faceTemplate: earBands.${k} must be { top, bot, earring? } faceH fractions, top < bot (or null)`);
@@ -1108,21 +1108,14 @@ export function renderHead(data: Uint8ClampedArray, w: number, h: number, spec: 
         }
         const slabInner = cheekEdge > 0 ? cheekEdge : fh;
         if (win && y > win.top - 0.012 * faceH && y < win.bot + 0.012 * faceH) {
-          // the cut spans cheek → fh: fh carries the ear bump (the
-          // outline's own ear contour — wider mid-band, tapering at the
-          // tips), so the skin region comes out EAR-SHAPED, not a straight
-          // rectangle. The top rows keep their hair (the photo's hair
-          // covers the ear's top ~3px).
-          // the POKE cap (v22): the visible ear is a sliver — this photo's
-          // probe measured 2-5px past the cheek line while fh (the bridged
-          // ear outer edge) opened the whole cheek→hair gap as skin (the
-          // pale patches). Cap the cut's outer edge to the measured poke:
-          // the gap keeps its hair, the sliver keeps its shading lines.
-          const outer = win.poke !== undefined
-            ? Math.min(fh, slabInner + Math.max(0.004, win.poke) * faceH)
-            : fh;
+          // the cut spans cheek → fh: fh carries the ear bump — with the
+          // v23 contour raise it IS the photo's measured ear outer edge
+          // (row by row), so the skin region comes out EAR-SHAPED. (The
+          // v22 poke-cap experiment shrank the ear to a sliver — the
+          // sliver conclusion measured against the table that itself
+          // under-read the ear; gone.)
           const cut = smoothstep(slabInner - 0.004 * faceH, slabInner + 0.004 * faceH, dAbs)
-            * (1 - smoothstep(outer - 0.004 * faceH, outer + 0.004 * faceH, dAbs))
+            * (1 - smoothstep(fh - 0.004 * faceH, fh + 0.004 * faceH, dAbs))
             * smoothstep(win.top, win.top + 0.02 * faceH, y)
             * (1 - smoothstep(win.bot - 0.012 * faceH, win.bot, y));
           earK = cut;

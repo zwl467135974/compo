@@ -2899,7 +2899,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       } catch { /* the walks serve */ }
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks, parse });
       layer.faceFit = data as unknown as Record<string, unknown>;
-      if (m.version < 22) m.version = 22;
+      if (m.version < 23) m.version = 23;
       console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }

@@ -86,7 +86,13 @@ export interface FaceFitData {
    *  legacy single-side `earBand` keeps the taller window for old readers.
    *  `earring` = a bright stud/dangle measured inside the band (ear luma
    *  140-175, metal 215+) — the shading pass adds the sparkle */
-  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null };
+  /** the MEASURED EAR CONTOUR (v23, per row [t, dxInner, dxOuter] — faceH
+   *  fractions, dx from centerX): the parse mask's own ear segmentation,
+   *  per row — dxInner is the cheek crease (the cheek|ear separation),
+   *  dxOuter the helix. The line art TRACES this (no parametric ear
+   *  guesses) and the silhouette raise follows it. Absent = the parse
+   *  model didn't serve; the band + poke scalars serve the older paths */
+  earBands?: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null };
   /** the PER-SIDE brow shapes (v21, faceHpx fractions: dx from centerX, dy
    *  from the hairline row) — the semantic mask's own brow span. The
    *  analytic band sat up to 9px inward of the real brows and one row
@@ -484,11 +490,84 @@ export function fitFace(
     }
     return +(Math.min(0.16, Math.max(0, maxPoke) / faceHpx)).toFixed(3);
   };
-  const earBandsM: { left: { top: number; bot: number; earring: boolean; poke: number } | null; right: { top: number; bot: number; earring: boolean; poke: number } | null }
+  const earBandsM: { left: { top: number; bot: number; earring: boolean; poke: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke: number; contour?: Array<[number, number, number]> } | null }
     = {
       left: earBandL ? { top: earBandL.top, bot: earBandL.bot, earring: earBandL.earring, poke: pokeOf(earBandL, 'sl', 'rl') } : null,
       right: earBandR ? { top: earBandR.top, bot: earBandR.bot, earring: earBandR.earring, poke: pokeOf(earBandR, 'sr', 'rr') } : null,
     };
+  // the MEASURED EAR CONTOURS (v23 — the owner's verdict: stop
+  // synthesizing ears, TRACE the photo). The parse mask's ear classes are
+  // the photo's own ear segmentation: per row, the largest contiguous
+  // labeled run near the face edge gives the ear's inner edge (the cheek
+  // crease — the separation line) and outer edge (the helix). Stray rows
+  // (the mask occasionally labels hair) drop against the median span.
+  // The line art TRACES this; the silhouette raise follows it.
+  if (opts.parse) {
+    const L = opts.parse.labels;
+    const contourOf = (label: number): { rows: Array<[number, number, number]>; cx: number } | null => {
+      const raw: Array<{ y: number; x0: number; x1: number }> = [];
+      let sumX = 0, n = 0;
+      const scanTop = Math.max(0, Math.round(yHairline));
+      const scanBot = Math.min(H, Math.round(yHairline + 0.8 * faceHpx));
+      for (let y = scanTop; y < scanBot; y++) {
+        let runStart = -1, bx0 = -1, bx1 = -1, blen = 0;
+        for (let x = 0; x <= W; x++) {
+          const hit = x < W && L[y * W + x] === label;
+          if (hit && runStart < 0) runStart = x;
+          if (!hit && runStart >= 0) {
+            if (x - runStart > blen) { blen = x - runStart; bx0 = runStart; bx1 = x - 1; }
+            runStart = -1;
+          }
+        }
+        if (blen >= 2) { raw.push({ y, x0: bx0, x1: bx1 }); sumX += (bx0 + bx1) / 2; n++; }
+      }
+      if (raw.length < 6) return null;
+      const cx = sumX / n;
+      const xs0 = raw.map((r) => r.x0).sort((a, b) => a - b);
+      const xs1 = raw.map((r) => r.x1).sort((a, b) => a - b);
+      const med0 = xs0[xs0.length >> 1], med1 = xs1[xs1.length >> 1];
+      const tol = 0.10 * faceHpx;
+      const keep = raw.filter((r) => r.x0 >= med0 - tol && r.x1 <= med1 + tol);
+      if (keep.length < 6) return null;
+      // one 3-tap pass — the mask is chunky at photo resolution
+      const sm = keep.map((r, i) => {
+        if (i === 0 || i === keep.length - 1) return r;
+        const a = keep[i - 1], b = keep[i + 1];
+        return { y: r.y, x0: Math.round((a.x0 + 2 * r.x0 + b.x0) / 4), x1: Math.round((a.x1 + 2 * r.x1 + b.x1) / 4) };
+      });
+      const rows = sm.map((r) => {
+        // orientation-free inner/outer: the bound NEARER the centre is the
+        // crease (dxInner), the further one the helix (dxOuter) — on the
+        // image-left the raw min/max are swapped, and mislabeled edges
+        // drew the crease on the helix
+        const xIn = Math.abs(r.x0 - centerX) <= Math.abs(r.x1 - centerX) ? r.x0 : r.x1;
+        const xOut = xIn === r.x0 ? r.x1 : r.x0;
+        return [
+          +((r.y - yHairline) / faceHpx).toFixed(3),
+          +((xIn - centerX) / faceHpx).toFixed(3),
+          +((xOut - centerX) / faceHpx).toFixed(3),
+        ] as [number, number, number];
+      });
+      return { rows, cx };
+    };
+    const cands = [contourOf(FACE_PARSE_CLASSES.rEar), contourOf(FACE_PARSE_CLASSES.lEar)].filter((c): c is { rows: Array<[number, number, number]>; cx: number } => c !== null);
+    for (const c of cands) {
+      const side = c.cx < centerX ? 'left' : 'right';
+      const key = side === 'left' ? 'sl' as const : 'sr' as const;
+      const relKey = side === 'left' ? 'rl' as const : 'rr' as const;
+      const t0 = c.rows[0][0], t1 = c.rows[c.rows.length - 1][0];
+      let slot = earBandsM[side];
+      if (!slot) {
+        slot = { top: 0, bot: 0, earring: false, poke: 0 };
+        earBandsM[side] = slot;
+      }
+      if (slot.contour) continue;
+      slot.top = +Math.max(0.12, t0 - 0.02).toFixed(3);
+      slot.bot = +Math.min(0.8, t1 + 0.04).toFixed(3);
+      slot.poke = pokeOf(slot, key, relKey);
+      slot.contour = c.rows;
+    }
+  }
   // the legacy single band (older readers): the side whose window is taller
   const earLegacy: { top: number; bot: number; side: 1 | -1 } | null =
     earBandL && earBandR
@@ -1000,24 +1079,27 @@ export function fitFace(
     browShapeM = { left: browSide('sl'), right: browSide('sr') };
   }
 
-  // the EAR-RAISED silhouette (2026-11-19, owner: the line art crossed
-  // the face at the ear — an X): the silhouette at band rows IS the
-  // ear's outer edge, but the midpoint rule halves the ear's width at
-  // the hair-behind-ear barrier (read ~57.5px where the photo's helix
-  // reaches ~52). Raise the band anchors to the cheek reference (the
-  // anchors outside the band, through the same monotone spline) + the
-  // measured poke with a sinusoidal profile — the outline, the line art
-  // and the ear slab then all trace ONE ear.
-  const raiseEar = (tbl: Array<[number, number]>, band: { top: number; bot: number; poke: number } | null): Array<[number, number]> => {
-    if (!band || !band.poke) return tbl;
-    const outside = tbl.filter(([t]) => t < band.top - 0.03 || t > band.bot + 0.05);
-    if (outside.length < 4) return tbl;
+  // the EAR-TRACED silhouette (v23): the outline anchors at the ear rows
+  // rise to the MEASURED contour's outer edge (the parse mask's own ear
+  // segmentation, row by row — no profile formula). The outline, the line
+  // art and the ear slab then all trace the photo's ear.
+  const raiseEar = (tbl: Array<[number, number]>, band: { top: number; bot: number; poke?: number; contour?: Array<[number, number, number]> } | null): Array<[number, number]> => {
+    const c = band?.contour;
+    if (!c || c.length < 4) return tbl;
+    const outerAt = (t: number): number => {
+      if (t <= c[0][0]) return Math.abs(c[0][2]);
+      if (t >= c[c.length - 1][0]) return Math.abs(c[c.length - 1][2]);
+      for (let i = 0; i < c.length - 1; i++) {
+        if (t >= c[i][0] && t <= c[i + 1][0]) {
+          const u = (t - c[i][0]) / Math.max(1e-6, c[i + 1][0] - c[i][0]);
+          return (Math.abs(c[i][2]) + u * (Math.abs(c[i + 1][2]) - Math.abs(c[i][2])));
+        }
+      }
+      return 0;
+    };
     return tbl.map(([t, v]) => {
-      if (t < band.top || t > band.bot) return [t, v];
-      const u = (t - band.top) / Math.max(1e-6, band.bot - band.top);
-      const cheek = splineHalfAt(outside, t);
-      const raised = cheek + (band.poke * faceHpx * Math.sin(Math.PI * u)) / maxHalfM;
-      return [t, +Math.max(v, raised).toFixed(3)] as [number, number];
+      if (t < band!.top || t > band!.bot) return [t, v];
+      return [t, +Math.max(v, (outerAt(t) * faceHpx) / maxHalfM).toFixed(3)] as [number, number];
     });
   };
   const outlineLR = raiseEar(outlineL, earBandsM.left);
@@ -1322,7 +1404,7 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairLAnchors: Array<[number, number]> | undefined;
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
-  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number } | null; right: { top: number; bot: number; earring: boolean; poke?: number } | null } | null | undefined;
+  earBands: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null | undefined;
   browShape: {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;

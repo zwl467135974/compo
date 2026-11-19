@@ -596,8 +596,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].includes(doc.version as number)) {
-    issues.push(`version must be 1..22 (found ${String(doc.version)})`);
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23].includes(doc.version as number)) {
+    issues.push(`version must be 1..23 (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -832,8 +832,12 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
                 const bb = b as Record<string, unknown>;
                 if (typeof bb !== 'object' || typeof bb.top !== 'number' || typeof bb.bot !== 'number'
                   || (bb.earring !== undefined && typeof bb.earring !== 'boolean')
-                  || (bb.poke !== undefined && typeof bb.poke !== 'number')) {
-                  issues.push(`${label}.faceFit.earBands.${k}: must be { top, bot, earring?, poke? } or null`);
+                  || (bb.poke !== undefined && typeof bb.poke !== 'number')
+                  || (bb.contour !== undefined && (!Array.isArray(bb.contour) || bb.contour.length < 4 || bb.contour.length > 120
+                    || !bb.contour.every((p: unknown) => Array.isArray(p) && p.length === 3
+                      && (p as number[]).every((q) => typeof q === 'number' && Number.isFinite(q))
+                      && typeof (p as number[])[0] === 'number' && (p as number[])[0] >= 0 && (p as number[])[0] <= 1)))) {
+                  issues.push(`${label}.faceFit.earBands.${k}: must be { top, bot, earring?, poke?, contour? } or null`);
                 }
               }
             }

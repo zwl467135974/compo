@@ -733,6 +733,7 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
 
+- **v23** —— `layer.faceFit` `earBands.contour`：parse 掩码自己的耳朵分割，逐行 `[t, dxInner, dxOuter]`（faceH 比例，dx 相对脸中心；dxInner = 颊|耳折线——分离线，dxOuter = 耳廓）。线稿**描**它（实测的耳朵，与原图对应——不再参数化猜耳），剪影抬升逐行跟随。可选；解析模型在场时由 `faceFit` 写入。4..120 行。
 - **v22** —— `layer.faceFit` `earBands.poke`：实测可见耳过颊线的外凸量（faceH 比例，0..0.12）。照片探针显示可见耳只有 2-5px 的窄条，而趋势启发式开了 26-30px 的窗——耳窗切割现在把外缘钳到外凸量，颊→发的缝隙保住头发（苍白耳板就是缝隙被画成皮肤）。由 `faceFit` 写入；可选（旧拟合仍合法，缺省时不钳）。
 - **v21** —— `layer.faceFit` 逐侧眉形：`browShape { left, right }`——`{ dx0, dx1, top, bot }` faceH 比例（dx 自面部中心，dy 自发际行）。语义掩码自身的眉跨度：解析带比真眉向内最多 9px、下缘短一行（实测 browL 差距）。带着色与眉毛发沿实测盒；缺省 = 解析几何顶上。由 `faceFit` 在可选解析模型服务时写入（见 v20）。
 - **v20** —— `layer.faceParse`：人脸解析标签图——照片图层的 19 个语义

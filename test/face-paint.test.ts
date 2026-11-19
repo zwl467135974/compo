@@ -42,7 +42,7 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     await applyOps(dir, [{ op: 'addLayer', layer: { id: 'photo', kind: 'image' }, imageSource: join(dir, 'images', 'photo.png') }]);
     await applyOps(dir, [{ op: 'faceFit', id: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 22, 'the format bumped to 22');
+    assert.equal(m.version, 23, 'the format bumped to 23');
     const ff = m.layers[0].faceFit;
     assert.ok(ff, 'faceFit stored');
     assert.ok(ff.skin?.lit && ff.skin.mid && ff.skin.shadow && ff.skin.deep, 'the four-stop skin palette');
@@ -67,6 +67,19 @@ test('closed loop — faceFit stores fitted parameters (v15, measured silhouette
     assert.ok(Array.isArray(ff.hairlineCols) && ff.hairlineCols.length >= 40, `the per-column hairline (${ff.hairlineCols?.length} columns)`);
     const hlMin = Math.min(...ff.hairlineCols);
     assert.ok(hlMin <= 0.05, `the hairline table opens at the centre part (min ${hlMin})`);
+    // v23: the measured ear contours — the parse mask's own ear
+    // segmentation traced into the fit (rows when the parse model served;
+    // the inner edge is the cheek|ear crease, the outer the helix)
+    for (const side of ['left', 'right'] as const) {
+      const c = ff.earBands?.[side]?.contour;
+      if (!c) continue; // the parse model absent — the trend band serves
+      assert.ok(c.length >= 6, `${side} ear contour rows (${c.length})`);
+      assert.ok(c.every((p: number[]) => p.length === 3 && p[0] >= 0 && p[0] <= 1), 'contour rows are [t, dxInner, dxOuter] in range');
+      const span = Math.abs(c[c.length - 1][0] - c[0][0]);
+      assert.ok(span >= 0.1, `${side} contour spans the ear (${span.toFixed(2)} faceH)`);
+      const outerBeyond = c.filter((p: number[]) => Math.abs(p[2]) > Math.abs(p[1])).length;
+      assert.ok(outerBeyond >= c.length * 0.7, `the outer edge beyond the crease on most rows (${outerBeyond}/${c.length})`);
+    }
     // v18: the per-side hair tables — the crown lean, measured per side
     for (const tbl of ['hairHalfL', 'hairHalfR'] as const) {
       assert.ok(Array.isArray(ff[tbl]) && ff[tbl].length >= 12, `the per-side hair table ${tbl} (${ff[tbl]?.length} anchors)`);
@@ -297,7 +310,7 @@ test('v16 convolution-as-data — softenBoundary walks the measured edges and pe
     const before = readFileSync(join(dir, 'images', 'paint.png'));
     await applyOps(dir, [{ op: 'softenBoundary', id: 'paint', from: 'photo' }]);
     const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
-    assert.equal(m.version, 22, 'the format bumped to 22');
+    assert.equal(m.version, 23, 'the format bumped to 23');
     const conv = m.layers[1].conv;
     assert.ok(Array.isArray(conv) && conv.length >= 4, `the conv records persisted (${conv?.length})`);
     assert.ok(conv.every((r: { kind?: string; tool?: string }) => r.kind === 'conv' && r.tool === 'blur'), 'every record is kind:conv blur');

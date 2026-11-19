@@ -71,30 +71,51 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     }
   }
   // --- the measured contours (dark) -------------------------------------
-  // per-side ear data: the band + the cheek-crease reference (the outline
-  // anchors OUTSIDE the band through the same monotone spline — the
-  // anchors at band rows carry the ear itself)
-  const earOf = (s: 1 | -1): { band: { top: number; bot: number; earring: boolean; poke?: number } | null; cheekAt: ((t: number) => number) | null } => {
+  // per-side ear data: the band + the measured contour (when the parse
+  // model served) + the parametric cheek fallback (the outline anchors
+  // OUTSIDE the band through the same monotone spline)
+  const earOf = (s: 1 | -1): {
+    band: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null;
+    cheekAt: ((t: number) => number) | null;
+    contour: Array<[number, number, number]> | null;
+  } => {
     const band = g.earBands ? (s < 0 ? g.earBands.left : g.earBands.right) : null;
-    if (!band || !band.poke || band.poke * fh < 3) return { band: null, cheekAt: null };
+    if (!band) return { band: null, cheekAt: null, contour: null };
     const tbl = (s < 0 ? spec.outlineLAnchors : spec.outlineRAnchors) ?? spec.outlineAnchors;
-    if (!tbl) return { band: null, cheekAt: null };
-    const outside = tbl.filter(([tt]) => tt < band.top - 0.03 || tt > band.bot + 0.05);
-    const src = outside.length >= 4 ? outside : tbl;
-    return { band, cheekAt: (t: number) => splineHalfAt(src, t) * maxHalf };
+    let cheekAt: ((t: number) => number) | null = null;
+    if (tbl) {
+      const outside = tbl.filter(([tt]) => tt < band.top - 0.03 || tt > band.bot + 0.05);
+      const src = outside.length >= 4 ? outside : tbl;
+      cheekAt = (t: number) => splineHalfAt(src, t) * maxHalf;
+    }
+    const contour = band.contour && band.contour.length >= 4 ? band.contour : null;
+    return { band, cheekAt, contour };
   };
   // the face silhouette, both sides + the rounded chin closure. Through
-  // the ear band the FACE contour draws the CHEEK CREASE (the owner's
-  // separation line, 2026-11-19: the cheek|ear line that carves the ear's
-  // shape out of the face) — the ear is its own closed contour outside it
+  // the ear band the FACE contour draws the SEPARATION LINE — the mask's
+  // measured inner ear edge when present (the actual cheek|ear crease),
+  // else the smooth cheek continuation. The ear's own contour draws
+  // outside it (see the ear block below).
   for (const s of [-1, 1] as const) {
-    const { band, cheekAt } = earOf(s);
+    const { band, cheekAt, contour } = earOf(s);
     const pts: Pt[] = [];
     for (let t = 0; t <= 1.0001; t += 0.004) {
       const y = yHairline + t * fh;
-      const half = band && cheekAt && t >= band.top && t <= band.bot
-        ? cheekAt(t)
-        : g.faceHalfAt(y, s);
+      let half = g.faceHalfAt(y, s);
+      if (band && t >= band.top && t <= band.bot) {
+        if (contour) {
+          // the mask's inner edge, linear between the measured rows
+          let d0 = contour[0][1];
+          for (let i = 0; i < contour.length - 1; i++) {
+            if (t >= contour[i][0] && t <= contour[i + 1][0]) {
+              const u = (t - contour[i][0]) / Math.max(1e-6, contour[i + 1][0] - contour[i][0]);
+              d0 = contour[i][1] + u * (contour[i + 1][1] - contour[i][1]);
+              break;
+            }
+          }
+          half = Math.abs(d0) * fh;
+        } else if (cheekAt) half = cheekAt(t);
+      }
       pts.push([fcx + s * half, y]);
     }
     paintStroke(data, w, h, pts, wContour, INK, 0.8 * a);
@@ -211,38 +232,50 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     }
     paintStroke(data, w, h, lower, wContour * 0.8, INK, 0.45 * a);
   }
-  // ears: the COMPLETE ear contour, matching the photo (the owner's spec
-  // 2026-11-19). The face contour above already draws the cheek crease
-  // through the band — the separation line; here the ear's own CLOSED
-  // contour draws outside it: attachment (band top, on the crease) →
-  // the helix arc out to the measured poke → the lobe → back to the
-  // crease at the band bottom. sin(π·u) meets the cheek at both ends, so
-  // crease + arc enclose the ear — the ear reads as its own shape carved
-  // from the face. The helix fold rides inside; the earring at the lobe.
+  // ears: TRACE the measured contour (v23) — the parse mask's own ear
+  // segmentation, row by row. The INNER edge is the cheek crease (the
+  // separation line the owner asked for); the OUTER edge is the helix.
+  // Together they close the ear's shape, matching the photo because they
+  // ARE the photo's measurement. No contour stored (no parse model) →
+  // the parametric arc serves, flagged as an approximation.
   for (const s of [-1, 1] as const) {
     const { band, cheekAt } = earOf(s);
     if (!band || !cheekAt) continue;
     const poke = (band.poke ?? 0) * fh;
+    const contour = band.contour;
+    if (contour && contour.length >= 4) {
+      // the measured helix trace (the crease already drew with the face
+      // contour above — one line, one meaning)
+      const outer: Pt[] = contour.map(([t, , d1]) => [fcx + s * Math.abs(d1) * fh, yHairline + t * fh]);
+      paintStroke(data, w, h, outer, wContour, INK, 0.85 * a);
+      // the earring ring just below the contour's bottom rows
+      if (band.earring) {
+        const bt = contour[contour.length - 1][0];
+        const ly = yHairline + (bt + 0.03) * fh;
+        const lx = fcx + s * Math.abs(contour[contour.length - 1][1] + 0.01) * fh;
+        const rr = Math.max(1.2, 0.012 * fh);
+        const ring: Pt[] = [];
+        for (let u = 0; u <= 1.0001; u += 0.08) {
+          const ang = Math.PI * 2 * u;
+          ring.push([lx + Math.cos(ang) * rr, ly + Math.sin(ang) * rr]);
+        }
+        paintStroke(data, w, h, ring, wGuide, INK, 0.7 * a);
+      }
+      continue;
+    }
+    // NO measured contour — the parametric approximation (flagged by the
+    // lighter ink: an unverified guess, not a measurement)
+    if (poke < 3) continue;
     const earPt = (u: number, k: number): Pt => {
       const t = band.top + (band.bot - band.top) * u;
       return [fcx + s * (cheekAt(t) + poke * k * Math.sin(Math.PI * u)), yHairline + t * fh];
     };
-    // the full outer contour — attachment → helix → lobe → attachment
     const outer: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.03) outer.push(earPt(u, 1));
-    paintStroke(data, w, h, outer, wContour, INK, 0.8 * a);
-    // the helix fold — the rim's inner line, nested in the contour
+    paintStroke(data, w, h, outer, wContour, INK, 0.5 * a);
     const fold: Pt[] = [];
     for (let u = 0.18; u <= 0.8; u += 0.04) fold.push(earPt(u, 0.6));
-    paintStroke(data, w, h, fold, wGuide, INK, 0.5 * a);
-    // the tragus notch at the separation line, mid-band
-    {
-      const t = band.top + (band.bot - band.top) * 0.5;
-      const y = yHairline + t * fh;
-      const cheek = cheekAt(t);
-      paintStroke(data, w, h, [[fcx + s * (cheek - 0.008 * fh), y - 0.015 * fh], [fcx + s * (cheek + 0.004 * fh), y + 0.008 * fh]], wGuide, INK, 0.45 * a);
-    }
-    // the earring ring just below the lobe
+    paintStroke(data, w, h, fold, wGuide, INK, 0.35 * a);
     if (band.earring) {
       const ly = yHairline + band.bot * fh + 0.014 * fh;
       const lx = fcx + s * (cheekAt(band.bot) + poke * 0.18);
