@@ -242,20 +242,25 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       pupil.push([cx + Math.cos(ang) * ir * 0.42, cy - hh * 0.12 + Math.sin(ang) * ir * 0.42]);
     }
     paintStroke(data, w, h, pupil, wGuide, INK, 0.8 * a);
-    // lids: the inner corner lower, the outer corner lifted (canon: 外角上扬)
+    // lids: the inner corner lower, the outer corner lifted (canon: 外角
+    // 上扬). The sweep is MIRRORED per side — `cx + s·hw·0.95·(1−1.9u)`
+    // walks the corner nearest the nose to the corner nearest the temple;
+    // the un-mirrored form drew the left eye's lids sweeping INTO the face
+    // centre (the owner's separated-iris bug: the left lids became an
+    // empty almond beside the nose)
     const uLid: Pt[] = [], dLid: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      const x = cx - s * hw * 0.95 + 1.9 * hw * 0.95 * u;
+      const x = cx + s * hw * 0.95 * (1 - 1.9 * u);
       const dome = Math.sin(Math.PI * u);
       uLid.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.06]);
       dLid.push([x, cy + dome * hh * (0.5 + 0.25 * (1 - u))]);
     }
     paintStroke(data, w, h, uLid, wContour * 1.15, INK, 0.95 * a);
     paintStroke(data, w, h, dLid, wContour * 0.9, INK, 0.7 * a);
-    // the double-lid fold above the upper lid
+    // the double-lid fold above the upper lid (mirrored sweep)
     const fold: Pt[] = [];
     for (let u = 0.12; u <= 0.9; u += 0.05) {
-      const x = cx - s * hw * 0.85 + 1.7 * hw * 0.85 * u;
+      const x = cx + s * hw * 0.85 * (1 - 2 * u);
       const dome = Math.sin(Math.PI * u);
       fold.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.5]);
     }
@@ -341,6 +346,11 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       ];
       loop.push(loop[0]); // close
       paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.9 * a);
+      // the OUTER EDGE as its own confident stroke — the ear's boundary
+      // against the hair is the line a viewer reads first; the closed
+      // loop above encloses, this states the rim
+      const rim: Pt[] = outerRows.map(([t, , d1]) => [fcx + s * Math.abs(d1) * fh, yHairline + t * fh]);
+      paintStroke(data, w, h, smoothCurve(rim), wContour * 1.1, INK, 0.95 * a);
       // the inner anatomy (measured-span derived): the helix fold at 45%
       // of the span, the concha line deeper at 68%
       for (const [k, uuA, uuB, alpha] of [[0.45, 0.18, 0.72, 0.45], [0.68, 0.34, 0.6, 0.3]] as const) {
