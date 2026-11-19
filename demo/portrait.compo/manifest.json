@@ -1,0 +1,23 @@
+{
+  "format": "compo-project",
+  "version": 24,
+  "canvas": {
+    "width": 708,
+    "height": 489
+  },
+  "layers": [
+    {
+      "id": "photo-ref",
+      "kind": "image",
+      "name": "底稿·参考照",
+      "imageFile": "images/photo-base.png"
+    },
+    {
+      "id": "line-art",
+      "kind": "image",
+      "name": "线稿 L1",
+      "imageFile": "images/line-art.png",
+      "opacity": 0.62
+    }
+  ]
+}
