@@ -15,7 +15,7 @@
  * curtain, hairline sweep, feature shapes, accessories). Deterministic,
  * browser-safe (pixel buffer only).
  */
-import { buildGeom, paintStroke, splineHalfAt, type Geom } from './facetemplate.js';
+import { bezEval, bezThrough, buildGeom, paintStroke, splineHalfAt, type Geom } from './facetemplate.js';
 
 type Pt = [number, number];
 
@@ -39,7 +39,8 @@ export interface FaceOutlineSpec {
   paper: [number, number, number];
   /** the ink strength multiplier (layer opacity serves the A/B too) */
   alpha?: number;
-  /** the light construction guides (centre + feature rows) — default on */
+  /** the light construction guides (centre + feature rows) — opt-IN:
+   *  a 线稿 is clean contours; the guides clutter unless asked for */
   guides?: boolean;
 }
 
@@ -55,21 +56,29 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   });
   const { fcx, maxHalf, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
   const a = (spec.alpha ?? 1);
-  const wContour = Math.max(0.9, 0.0055 * fh);
+  const wContour = Math.max(0.9, 0.005 * fh);
   const wGuide = Math.max(0.7, 0.003 * fh);
   for (let i = 0; i < w * h; i++) {
     const p = i * 4;
     data[p] = spec.paper[0]; data[p + 1] = spec.paper[1]; data[p + 2] = spec.paper[2]; data[p + 3] = 255;
   }
-  // --- light construction guides ---------------------------------------
-  if (spec.guides !== false) {
-    paintStroke(data, w, h, [[fcx, yHairline], [fcx, Math.min(h - 1, yChin)]], wGuide, INK, 0.14 * a);
-    for (const [row, y] of [['brow', yBrow], ['eyes', yEyes], ['nose', yNose], ['mouth', yMouth]] as const) {
-      void row;
+  // --- light construction guides (opt-in) -------------------------------
+  if (spec.guides === true) {
+    paintStroke(data, w, h, [[fcx, yHairline], [fcx, Math.min(h - 1, yChin)]], wGuide, INK, 0.10 * a);
+    for (const [, y] of [['brow', yBrow], ['eyes', yEyes], ['nose', yNose], ['mouth', yMouth]] as const) {
       const half = Math.max(4, g.faceHalfAt(y, -1) * 0.94);
-      paintStroke(data, w, h, [[fcx - half, y], [fcx + g.faceHalfAt(y, 1) * 0.94, y]], wGuide, INK, 0.14 * a);
+      paintStroke(data, w, h, [[fcx - half, y], [fcx + g.faceHalfAt(y, 1) * 0.94, y]], wGuide, INK, 0.10 * a);
     }
   }
+  // the pen: bezThrough + bezEval — every contour is ONE confident curve
+  // through the measured points (the C5 pen-tool verdict), not a
+  // per-row polyline
+  const smoothCurve = (pts: Pt[]): Pt[] => {
+    if (pts.length < 3) return pts;
+    const every = pts.length > 26 ? 2 : 1;
+    const thinned = pts.filter((_, i) => i % every === 0 || i === pts.length - 1);
+    return bezEval(bezThrough(thinned), 14);
+  };
   // --- the measured contours (dark) -------------------------------------
   // per-side ear data: the band + the measured contour (when the parse
   // model served) + the parametric cheek fallback (the outline anchors
@@ -91,34 +100,19 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const contour = band.contour && band.contour.length >= 4 ? band.contour : null;
     return { band, cheekAt, contour };
   };
-  // the face silhouette, both sides + the rounded chin closure. Through
-  // the ear band the FACE contour draws the SEPARATION LINE — the mask's
-  // measured inner ear edge when present (the actual cheek|ear crease),
-  // else the smooth cheek continuation. The ear's own contour draws
-  // outside it (see the ear block below).
+  // the face silhouette, both sides + the rounded chin closure. ONE
+  // smooth cheek stroke per side, temple → chin — the ear rides ON it as
+  // its own closed loop (below), the way a draftsman draws an ear: the
+  // cheek line passes, the ear loop hangs on it. (Splicing the crease
+  // INTO the cheek stroke doubled the line back on itself — scribble.)
   for (const s of [-1, 1] as const) {
-    const { band, cheekAt, contour } = earOf(s);
+    const { cheekAt } = earOf(s);
     const pts: Pt[] = [];
     for (let t = 0; t <= 1.0001; t += 0.004) {
       const y = yHairline + t * fh;
-      let half = g.faceHalfAt(y, s);
-      if (band && t >= band.top && t <= band.bot) {
-        if (contour) {
-          // the mask's inner edge, linear between the measured rows
-          let d0 = contour[0][1];
-          for (let i = 0; i < contour.length - 1; i++) {
-            if (t >= contour[i][0] && t <= contour[i + 1][0]) {
-              const u = (t - contour[i][0]) / Math.max(1e-6, contour[i + 1][0] - contour[i][0]);
-              d0 = contour[i][1] + u * (contour[i + 1][1] - contour[i][1]);
-              break;
-            }
-          }
-          half = Math.abs(d0) * fh;
-        } else if (cheekAt) half = cheekAt(t);
-      }
-      pts.push([fcx + s * half, y]);
+      pts.push([fcx + s * (cheekAt ? cheekAt(t) : g.faceHalfAt(y, s)), y]);
     }
-    paintStroke(data, w, h, pts, wContour, INK, 0.8 * a);
+    paintStroke(data, w, h, smoothCurve(pts), wContour, INK, 0.8 * a);
   }
   // the chin arc: connect the two closure anchors through the tip
   const tipL: Pt = [fcx - g.faceHalfAt(yChin - 1, -1), Math.min(h - 1, yChin - 1)];
@@ -141,7 +135,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // segments wherever the sweep jumps (the arch opening is not a line)
   if (g.hairlineYAt) {
     let seg: Pt[] = [];
-    const flush = () => { if (seg.length > 1) paintStroke(data, w, h, seg, wContour, INK, 0.65 * a); seg = []; };
+    const flush = () => { if (seg.length > 1) paintStroke(data, w, h, smoothCurve(seg), wContour, INK, 0.65 * a); seg = []; };
     for (let x = 0; x <= w; x += Math.max(1, Math.round(w / 160))) {
       const y = g.hairlineYAt(x);
       const t = (y - yHairline) / fh;
@@ -244,10 +238,21 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const poke = (band.poke ?? 0) * fh;
     const contour = band.contour;
     if (contour && contour.length >= 4) {
-      // the measured helix trace (the crease already drew with the face
-      // contour above — one line, one meaning)
-      const outer: Pt[] = contour.map(([t, , d1]) => [fcx + s * Math.abs(d1) * fh, yHairline + t * fh]);
-      paintStroke(data, w, h, outer, wContour, INK, 0.85 * a);
+      // the ear's CLOSED loop hanging on the cheek line — the draftsman's
+      // construction: down the inner edge (the crease, trimmed to the
+      // cheek-adjacent core), around the lobe, up the outer edge (the
+      // helix, from where it emerges from the hair), close at the
+      // attachment. Measured row by row; bez-evaluated as one stroke
+      const uu0 = contour[0][0], uu1 = contour[contour.length - 1][0];
+      const uu = (t: number): number => (t - uu0) / Math.max(1e-6, uu1 - uu0);
+      const creaseRows = contour.filter(([t]) => uu(t) >= 0.30 && uu(t) <= 0.88);
+      const outerRows = contour.filter(([t]) => uu(t) >= 0.12);
+      const loop: Pt[] = [
+        ...creaseRows.map(([t, d0]) => [fcx + s * Math.abs(d0) * fh, yHairline + t * fh] as Pt),
+        ...outerRows.slice().reverse().map(([t, , d1]) => [fcx + s * Math.abs(d1) * fh, yHairline + t * fh] as Pt),
+      ];
+      loop.push(loop[0]); // close
+      paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);
       // the earring ring just below the contour's bottom rows
       if (band.earring) {
         const bt = contour[contour.length - 1][0];

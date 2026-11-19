@@ -529,12 +529,18 @@ export function fitFace(
       const tol = 0.10 * faceHpx;
       const keep = raw.filter((r) => r.x0 >= med0 - tol && r.x1 <= med1 + tol);
       if (keep.length < 6) return null;
-      // one 3-tap pass — the mask is chunky at photo resolution
-      const sm = keep.map((r, i) => {
-        if (i === 0 || i === keep.length - 1) return r;
-        const a = keep[i - 1], b = keep[i + 1];
-        return { y: r.y, x0: Math.round((a.x0 + 2 * r.x0 + b.x0) / 4), x1: Math.round((a.x1 + 2 * r.x1 + b.x1) / 4) };
-      });
+      // FOUR 3-tap passes — the mask is chunky at photo resolution and a
+      // 线稿 draws confident strokes, not staircase steps; the endpoints
+      // pin so the ear's attachment and lobe stay put. The shape survives
+      // (the passes are small-kernel), the wobble does not.
+      let sm = keep;
+      for (let pass = 0; pass < 4; pass++) {
+        sm = sm.map((r, i) => {
+          if (i === 0 || i === sm.length - 1) return r;
+          const a = sm[i - 1], b = sm[i + 1];
+          return { y: r.y, x0: Math.round((a.x0 + 2 * r.x0 + b.x0) / 4), x1: Math.round((a.x1 + 2 * r.x1 + b.x1) / 4) };
+        });
+      }
       const rows = sm.map((r) => {
         // orientation-free inner/outer: the bound NEARER the centre is the
         // crease (dxInner), the further one the helix (dxOuter) — on the
