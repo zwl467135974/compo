@@ -485,6 +485,12 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
 /** AA polyline stroke — thin quads through the shared coverage kernel; the
  *  line-art layer's pen (exported for face-outline). */
 export function paintStroke(data: Uint8ClampedArray, w: number, h: number, pts: Pt[], width: number, color: [number, number, number], alpha: number): void {
+  if (process.env.EYE_TRACE === '1') {
+    const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
+    const bx0 = Math.round(Math.min(...xs)), bx1 = Math.round(Math.max(...xs));
+    const by0 = Math.round(Math.min(...ys)), by1 = Math.round(Math.max(...ys));
+    if (bx0 <= 430 && bx1 >= 355 && by0 <= 460 && by1 >= 140) console.log(`[zone] x ${bx0}..${bx1} y ${by0}..${by1} n=${pts.length} al=${alpha.toFixed(2)} w=${width.toFixed(2)} first=(${pts[0][0].toFixed(0)},${pts[0][1].toFixed(0)})`);
+  }
   const hw = width / 2;
   for (let i = 0; i < pts.length - 1; i++) {
     const [x1, y1] = pts[i];
@@ -848,6 +854,9 @@ export interface HeadRenderSpec extends FaceTemplateSpec {
     fcell?: number;
     fcols?: number;
     frows?: number;
+    /** the hair-flow angle per field cell (radians) — the line art's
+     *  interior hair strands follow it so the curtains read as mass */
+    flow?: number[];
     /** the fitted PAPER — the photo's own background tone (measured from
      *  the matte's background cells); the painting sits on THIS paper */
     paper?: [number, number, number];

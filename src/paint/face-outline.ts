@@ -39,6 +39,9 @@ export interface FaceOutlineSpec {
   curtainInnerL?: Array<[number, number]>;
   curtainInnerR?: Array<[number, number]>;
   paper: [number, number, number];
+  /** the hair-flow field (per-cell angle, radians) — the line art's
+   *  interior hair strands follow it so the curtains read as MASS */
+  flow?: { fcell: number; fcols: number; frows: number; flow: number[] };
   /** the ink strength multiplier (layer opacity serves the A/B too) */
   alpha?: number;
   /** the light construction guides (centre + feature rows) — opt-IN:
@@ -112,62 +115,63 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // those as the neck strip), but a 线稿 face outline curves inward to
   // the chin tip (the owner's C-arc shape: accelerating taper). Drawing
   // the neck widths as the face outline got a rectangle jaw.
-  const jawHalfAt = (s: 1 | -1) => (t: number): number => {
-    const { cheekAt } = earOf(s);
-    if (t <= 0.72) return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
-    const v0 = cheekAt ? cheekAt(0.72) : g.faceHalfAt(yHairline + 0.72 * fh, s);
-    const u = (t - 0.72) / 0.28;
-    return v0 + (0.10 - v0) * u * u;
-  };
-  // the FACE CONTOUR from the parse skin class (v24 curtainInner) — the
-  // photo's own visible face, row by row; the walk-based cheek/outline
-  // mix can't serve (see the comment on the field). The jaw taper below
-  // (the bottom rows of the span are the neck) keeps the chin statement.
+  // the FACE CONTOUR = the FULL smooth cheek (the draftsman's line: the
+  // face's own contour, hair drawn separately as mass lines on top). The
+  // v24 visible-skin-span experiment drew the face narrowed by the hair
+  // curtains — the cold review judged it 15-20% narrow (a face line is
+  // the FACE, not the hair's coverage).
   const faceSpanAt = (s: 1 | -1) => (t: number): number => {
-    const curtain = s < 0 ? spec.curtainInnerL : spec.curtainInnerR;
-    if (curtain && curtain.length >= 4) {
-      if (t <= curtain[0][0]) return curtain[0][1] * maxHalf;
-      const last = curtain[curtain.length - 1];
-      if (t >= last[0]) return last[1] * maxHalf;
-      for (let i = 0; i < curtain.length - 1; i++) {
-        if (t >= curtain[i][0] && t <= curtain[i + 1][0]) {
-          const u = (t - curtain[i][0]) / Math.max(1e-6, curtain[i + 1][0] - curtain[i][0]);
-          return (curtain[i][1] + u * (curtain[i + 1][1] - curtain[i][1])) * maxHalf;
-        }
-      }
-    }
-    return cheekFallback(s)(t);
-  };
-  const cheekFallback = (s: 1 | -1) => (t: number): number => {
     const { cheekAt } = earOf(s);
     return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
   };
-  for (const s of [-1, 1] as const) {
-    const pts: Pt[] = [];
-    for (let t = 0; t <= 1.0001; t += 0.004) {
-      const y = yHairline + t * fh;
-      let half = faceSpanAt(s)(t);
-      if (t > 0.72) {
-        const v0 = faceSpanAt(s)(0.72);
-        const u = (t - 0.72) / 0.28;
-        half = v0 + (0.10 - v0) * u * u;
-      }
-      pts.push([fcx + s * half, y]);
+  // the FACE LINE as ONE closed stroke: down the left cheek, around the
+  // chin arc, up the right cheek — no 6-o'clock gap (the separate chin
+  // arc left the jaw open). The JAW TAPER: below t≈0.70 the measured rows
+  // read the NECK (constant widths down the neck — the render paints
+  // those as the neck strip), but a 线稿 face outline curves inward to
+  // the chin tip. The CHIN ROW follows the canon third off the measured
+  // mouth row: mouth + 0.13·faceH (the cold review measured the drawn
+  // chin a near-double length because the contour ran to the box bottom).
+  const chinT = Math.min(0.95, spec.rowRatios.mouth + 0.13);
+  const halfAt = (s: 1 | -1) => (t: number): number => {
+    let half = faceSpanAt(s)(t);
+    if (t > 0.70) {
+      const v0 = faceSpanAt(s)(0.70);
+      const u = (t - 0.70) / Math.max(1e-6, chinT - 0.70);
+      half = v0 + (0.12 - v0) * u * u;
     }
-    paintStroke(data, w, h, smoothCurve(pts), wContour, INK, 0.8 * a);
+    return half;
+  };
+  {
+    const left: Pt[] = [];
+    for (let t = 0; t <= chinT; t += 0.006) {
+      left.push([fcx - halfAt(-1)(t), yHairline + t * fh]);
+    }
+    // the chin arc across the tip
+    const right: Pt[] = [];
+    for (let t = chinT; t >= 0; t -= 0.006) {
+      right.push([fcx + halfAt(1)(t), yHairline + t * fh]);
+    }
+    const tipL = left[left.length - 1];
+    const tipR = right[right.length - 1];
+    const arc: Pt[] = [];
+    for (let u = 0.02; u <= 0.98; u += 0.03) {
+      const mx = tipL[0] + (tipR[0] - tipL[0]) * u;
+      const my = tipL[1] + (tipR[1] - tipL[1]) * u;
+      arc.push([mx, my + 0.018 * faceH * Math.sin(Math.PI * u)]);
+    }
+    const all = smoothCurve([...left, ...arc, ...right]);
+    paintStroke(data, w, h, all, wContour, INK, 0.8 * a);
+    if (process.env.FACE_ONLY === '1') {
+      paintStroke(data, w, h, all, 4.5, [255, 0, 0], 1);
+      const probe: string[] = [];
+      for (let i = 0; i < all.length; i += Math.floor(all.length / 40)) {
+        const p = all[Math.min(all.length - 1, i)];
+        probe.push(`${i}:(${p[0].toFixed(0)},${p[1].toFixed(0)})`);
+      }
+    }
   }
-  // the chin arc: connect the two jaw-taper ends through the tip
-  const tipY = Math.min(h - 1, yHairline + 0.995 * fh);
-  const tipL: Pt = [fcx - jawHalfAt(-1)(0.995), tipY];
-  const tipR: Pt = [fcx + jawHalfAt(1)(0.995), tipY];
-  const chin: Pt[] = [];
-  for (let u = 0; u <= 1.0001; u += 0.05) {
-    // quadratic through the box's chin tip
-    const mx = tipL[0] + (tipR[0] - tipL[0]) * u;
-    const base = tipL[1] + (tipR[1] - tipL[1]) * u;
-    chin.push([mx, base + 0.03 * faceH * (1 - Math.abs(2 * u - 1))]);
-  }
-  paintStroke(data, w, h, chin, wContour, INK, 0.7 * a);
+  if (process.env.FACE_ONLY === '1') return;
   // the hair curtain silhouette as ONE stroke: up the left side, over the
   // rounded crown, down the right side — separate side curves + a cap arc
   // met at the apex and notched
@@ -179,18 +183,61 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       pts.push([xL + (xR - xL) * u, 1 + 1.5 * Math.sin(Math.PI * u)]);
     }
     for (let y = 2; y < h; y += Math.max(1, Math.round(fh / 90))) pts.push([fcx + g.halfAt(y, 1), y]);
-    paintStroke(data, w, h, pts, wContour, INK, 0.8 * a);
+    paintStroke(data, w, h, pts, wContour, INK, (process.env.NO_HAIR ? 0 : 0.8) * a);
+  }
+  // the hair INTERIOR strands (the mass lines): the empty band between the
+  // face contour and the hair outline read as a slash across the face —
+  // a 线稿 draws hair as flowing strokes; the fit's flow field gives the
+  // per-cell direction, the strands walk it from the part down both sides
+  if (spec.flow?.flow?.length) {
+    const { fcell, fcols, frows, flow } = spec.flow;
+    const angleAt = (x: number, y: number): number => {
+      const cx = Math.min(fcols - 1, Math.max(0, Math.floor(x / fcell)));
+      const cy = Math.min(frows - 1, Math.max(0, Math.floor(y / fcell)));
+      return flow[cy * fcols + cx] ?? Math.PI / 2;
+    };
+    for (const side of [-1, 1] as const) {
+      // the strands start just OUTSIDE the face line and walk with the
+      // flow field, filling the curtain band between the face contour and
+      // the hair outline — without them the face line floats as a slash
+      // in empty space
+      for (const startT of [0.10, 0.24, 0.38]) {
+        // the strands start just OUTSIDE the face line (the curtain edge
+        // + a few px) at three heights and walk DOWN with the flow field
+        // (the angle already encodes the outward direction — no side flip;
+        // the un-flipped left strands walked INTO the face = the slash)
+        const x0 = fcx + side * (faceSpanAt(side)(startT) + fh * 0.05);
+        let x = x0;
+        let y = yHairline + startT * fh;
+        const strand: Pt[] = [[x, y]];
+        for (let step = 0; step < 30; step++) {
+          const a = angleAt(Math.min(w - 2, Math.max(2, x)), Math.min(h - 2, Math.max(2, y)));
+          x += Math.cos(a) * fh * 0.05;
+          y += Math.abs(Math.sin(a)) * fh * 0.05 + fh * 0.01;
+          if (x < 4 || x > w - 4 || y > h - 4 || Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, (y - yHairline) / fh)) + 1) break;
+          strand.push([x, y]);
+        }
+        if (strand.length >= 4) paintStroke(data, w, h, smoothCurve(strand), wGuide, INK, 0.3 * a);
+      }
+    }
   }
   // the hairline sweep (the measured fringe/part contour) — broken into
   // segments wherever the sweep jumps (the arch opening is not a line)
   if (g.hairlineYAt) {
     let seg: Pt[] = [];
-    const flush = () => { if (seg.length > 1) paintStroke(data, w, h, smoothCurve(seg), wContour, INK, 0.65 * a); seg = []; };
+    const flush = () => { if (seg.length > 1) paintStroke(data, w, h, smoothCurve(seg), wGuide, INK, (process.env.NO_SWEEP ? 0 : 0.35) * a); seg = []; };
     for (let x = 0; x <= w; x += Math.max(1, Math.round(w / 160))) {
       const y = g.hairlineYAt(x);
       const t = (y - yHairline) / fh;
-      if (t >= 0.9 || y <= yHairline + 0.001 * fh) { flush(); continue; } // all-hair or arch opening
-      if (seg.length && Math.abs(y - seg[seg.length - 1][1]) > 0.12 * fh) flush();
+      // the sweep lives OUTSIDE the face span: at the columns over the
+      // brows/eyes the first skin row is BELOW the brow (the measured
+      // descent ran the line through the right brow/eye to the chin — the
+      // slash). Inside the face the sweep stops — the brow region is not
+      // hair.
+      const side = x < fcx ? -1 : 1;
+      if (Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, Math.max(0, t))) * faceH + 2) { flush(); continue; }
+      if (t >= 0.42 || y <= yHairline + 0.001 * fh) { flush(); continue; }
+      if (seg.length && Math.abs(y - seg[seg.length - 1][1]) > 0.08 * fh) flush();
       seg.push([x, y]);
     }
     flush();
@@ -202,120 +249,134 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     if (!box) continue;
     const bw = box.x1 - box.x0, bh = box.bot - box.top;
     if (bw <= 2 || bh <= 1) continue;
-    // the closed shape: bottom line → tail rise → top arch → head drop
-    const brow: Pt[] = [];
+    // the brow as a TAPERED hair flow (the cold review: the closed
+    // blade-with-a-horizontal-baseline read wrong — the reference brow is
+    // a tapered arc with no hard lower edge): the top arch carries the
+    // ink, a SHORT softer under-stroke only over the middle third
+    const arch: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = box.x0 + bw * u;
       const lift = Math.sin(Math.PI * Math.min(1, u * 1.15)) * bh * 0.85;
-      brow.push([x, box.bot - bh * 0.25 - lift]);
+      arch.push([x, box.bot - bh * 0.25 - lift]);
     }
-    for (let u = 1; u >= -0.0001; u -= 0.05) {
+    paintStroke(data, w, h, smoothCurve(arch), wContour * 1.05, INK, 0.9 * a);
+    const under: Pt[] = [];
+    for (let u = 0.3; u <= 0.72; u += 0.05) {
       const x = box.x0 + bw * u;
-      brow.push([x, box.bot - bh * 0.12 * Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.1))]);
+      under.push([x, box.bot - bh * 0.12 * Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.1))]);
     }
-    paintStroke(data, w, h, brow, wContour * 0.9, INK, 0.9 * a);
-    // three brow hairs along the arch
-    for (const hu of [0.3, 0.5, 0.7]) {
+    paintStroke(data, w, h, under, wGuide, INK, 0.4 * a);
+    // two brow hairs along the arch
+    for (const hu of [0.35, 0.55]) {
       const x = box.x0 + bw * hu;
       const y = box.bot - bh * 0.25 - Math.sin(Math.PI * Math.min(1, hu * 1.15)) * bh * 0.85;
-      paintStroke(data, w, h, [[x, y + bh * 0.3], [x + bw * 0.06, y - bh * 0.15]], wGuide, INK, 0.45 * a);
+      paintStroke(data, w, h, [[x, y + bh * 0.3], [x + bw * 0.05, y - bh * 0.15]], wGuide, INK, 0.35 * a);
     }
   }
-  // eyes: the complete eye per side — lids, iris, pupil, the double-lid
-  // fold. Iris drawn as a full circle (line-art convention: the lids pass
-  // over it), pupil filled
+  // eyes: the complete eye per side — lids FIRST (their curve defines the
+  // eye opening), then the iris/pupil CLIPPED to the opening (the
+  // reference's iris top hides under the upper lid — a full circle
+  // piercing the lid read as a glass bead), then the double-lid fold
+  // hugging the lid
   for (const s of [-1, 1] as const) {
     const cy = s < 0 ? g.eyeYL : g.eyeYR;
     const cx = fcx + s * eyeDX;
-    const hw = eyeHW, hh = eyeHW * 0.52;
-    // iris + pupil
-    const ir = hh * 1.0;
+    const hw = eyeHW, hh = eyeHW * 0.62;
+    // lids: the inner corner lower, the outer corner lifted (canon: 外角
+    // 上扬). The sweep is MIRRORED per side — `cx + s·hw·0.95·(1−1.9u)`
+    // walks the nose-side corner to the temple-side corner; the
+    // un-mirrored form drew the left eye's lids sweeping INTO the face
+    // centre (the owner's separated-iris bug)
+    const uLid: Pt[] = [], dLid: Pt[] = [];
+    for (let u = 0; u <= 1.0001; u += 0.05) {
+      const x = cx + s * hw * 0.95 * (1 - 1.9 * u);
+      const dome = Math.sin(Math.PI * u);
+      uLid.push([x, cy - dome * hh * (0.75 + 0.55 * u) - hh * 0.06]);
+      dLid.push([x, cy + dome * hh * (0.55 + 0.3 * (1 - u))]);
+    }
+    // the opening's upper bound at a given x (from the upper-lid points)
+    const lidYAt = (x: number): number => {
+      const u = (x - (cx + s * hw * 0.95)) / (-1.9 * hw * 0.95 * s);
+      const uu = Math.min(1, Math.max(0, u));
+      const dome = Math.sin(Math.PI * uu);
+      return cy - dome * hh * (0.75 + 0.55 * uu) - hh * 0.06 + hh * 0.18;
+    };
+    // iris + pupil, clipped
+    const ir = hh * 1.15;
     const iris: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.06) {
+    for (let u = 0; u <= 1.0001; u += 0.04) {
       const ang = Math.PI * 2 * u;
-      iris.push([cx + Math.cos(ang) * ir, cy - hh * 0.12 + Math.sin(ang) * ir]);
+      const px = cx + Math.cos(ang) * ir;
+      const py = cy - hh * 0.1 + Math.sin(ang) * ir;
+      if (py < lidYAt(px)) continue; // hidden under the lid
+      iris.push([px, py]);
     }
     paintStroke(data, w, h, iris, wGuide, INK, 0.7 * a);
     const pupil: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.08) {
       const ang = Math.PI * 2 * u;
-      pupil.push([cx + Math.cos(ang) * ir * 0.42, cy - hh * 0.12 + Math.sin(ang) * ir * 0.42]);
+      const px = cx + Math.cos(ang) * ir * 0.42;
+      const py = cy - hh * 0.1 + Math.sin(ang) * ir * 0.42;
+      if (py < lidYAt(px)) continue;
+      pupil.push([px, py]);
     }
     paintStroke(data, w, h, pupil, wGuide, INK, 0.8 * a);
-    // lids: the inner corner lower, the outer corner lifted (canon: 外角
-    // 上扬). The sweep is MIRRORED per side — `cx + s·hw·0.95·(1−1.9u)`
-    // walks the corner nearest the nose to the corner nearest the temple;
-    // the un-mirrored form drew the left eye's lids sweeping INTO the face
-    // centre (the owner's separated-iris bug: the left lids became an
-    // empty almond beside the nose)
-    const uLid: Pt[] = [], dLid: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.05) {
-      const x = cx + s * hw * 0.95 * (1 - 1.9 * u);
-      const dome = Math.sin(Math.PI * u);
-      uLid.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.06]);
-      dLid.push([x, cy + dome * hh * (0.5 + 0.25 * (1 - u))]);
-    }
     paintStroke(data, w, h, uLid, wContour * 1.15, INK, 0.95 * a);
     paintStroke(data, w, h, dLid, wContour * 0.9, INK, 0.7 * a);
-    // the double-lid fold above the upper lid (mirrored sweep)
+    // the double-lid fold hugging the upper lid (mirrored sweep)
     const fold: Pt[] = [];
     for (let u = 0.12; u <= 0.9; u += 0.05) {
       const x = cx + s * hw * 0.85 * (1 - 2 * u);
       const dome = Math.sin(Math.PI * u);
-      fold.push([x, cy - dome * hh * (0.7 + 0.5 * u) - hh * 0.5]);
+      fold.push([x, cy - dome * hh * (0.75 + 0.55 * u) - hh * 0.26]);
     }
     paintStroke(data, w, h, fold, wGuide, INK, 0.5 * a);
   }
-  // nose: the bridge lines, the tip ball, the wings and the base
+  // nose: MINIMAL front-view lines (the cold review: the long wing arcs +
+  // the straight base read as a moustache) — one gentle U under the tip
+  // and two small nostril arcs, nothing else
   {
-    // the tip ball
-    const tip: Pt[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.08) {
+    const under: Pt[] = [];
+    for (let u = 0; u <= 1.0001; u += 0.06) {
       const ang = Math.PI * u;
-      tip.push([fcx - Math.cos(ang) * noseHW * 0.42, yNose - 0.012 * fh + Math.sin(ang) * noseHW * 0.22]);
+      under.push([fcx - Math.cos(ang) * noseHW * 0.55, yNose + 0.006 * fh + Math.sin(ang) * noseHW * 0.14]);
     }
-    paintStroke(data, w, h, tip, wContour * 0.85, INK, 0.65 * a);
-    // the wings + base: out from the tip sides, around the nostrils, along
-    // the base
+    paintStroke(data, w, h, smoothCurve(under), wContour * 0.8, INK, 0.6 * a);
     for (const s of [-1, 1] as const) {
-      const wing: Pt[] = [];
-      for (let u = 0; u <= 1.0001; u += 0.1) {
-        const ang = Math.PI * 0.5 * u;
-        wing.push([
-          fcx + s * (noseHW * 0.42 + Math.sin(ang) * noseHW * 0.5),
-          yNose - 0.012 * fh + (1 - Math.cos(ang)) * noseHW * 0.16,
-        ]);
+      const nostril: Pt[] = [];
+      for (let u = 0; u <= 1.0001; u += 0.12) {
+        const ang = Math.PI * (0.15 + 0.55 * u);
+        nostril.push([fcx + s * (noseHW * 0.58 + Math.cos(ang) * noseHW * 0.1), yNose + 0.002 * fh + Math.sin(ang) * noseHW * 0.16]);
       }
-      paintStroke(data, w, h, wing, wContour * 0.85, INK, 0.65 * a);
+      paintStroke(data, w, h, nostril, wGuide, INK, 0.5 * a);
     }
-    paintStroke(data, w, h, [[fcx - noseHW * 0.92, yNose + 0.008 * fh], [fcx + noseHW * 0.92, yNose + 0.008 * fh]], wGuide, INK, 0.55 * a);
   }
-  // mouth: the full lip outlines — corners, the cupid's bow, the parting
-  // line, the lower lip
+  // mouth: the full lip outlines — the corners LIFT (the reference's
+  // gentle smile), the cupid's bow above, the parting line, the lower lip
+  // narrower than the parting (the cold review: the full-width symmetric
+  // lens read as a fish)
   {
     const mw = mouthHW;
-    // the upper lip: corner → bow peak → centre dip → bow peak → corner
+    const lift = 0.008 * fh;
     const upper: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = fcx - mw + 2 * mw * u;
       const bow = Math.abs(u - 0.5) < 0.22
-        ? 0.006 * fh  // the dip between the bow peaks
+        ? 0.006 * fh
         : 0.012 * fh * Math.sin(Math.PI * Math.min(1, Math.abs(u - 0.5) * 2.4));
       upper.push([x, yMouth - bow]);
     }
     paintStroke(data, w, h, upper, wContour * 0.95, INK, 0.9 * a);
-    // the parting line
     const line: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = fcx - mw * 0.96 + 1.92 * mw * u;
-      line.push([x, yMouth + 0.004 * fh * Math.sin(Math.PI * u)]);
+      line.push([x, yMouth + 0.004 * fh * Math.sin(Math.PI * u) - lift * Math.pow(Math.abs(u - 0.5) * 2, 2.2)]);
     }
     paintStroke(data, w, h, line, wContour * 0.95, INK, 0.85 * a);
-    // the lower lip: full curve from corner to corner
     const lower: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      const x = fcx - mw * 0.9 + 1.8 * mw * u;
-      lower.push([x, yMouth + 0.016 * fh * Math.sin(Math.PI * u)]);
+      const x = fcx - mw * 0.72 + 1.44 * mw * u;
+      lower.push([x, yMouth + 0.014 * fh * Math.sin(Math.PI * Math.min(1, u * 1.08)) + lift * Math.pow(Math.abs(u - 0.5) * 2, 2.2)]);
     }
     paintStroke(data, w, h, lower, wContour * 0.9, INK, 0.7 * a);
   }
@@ -363,12 +424,14 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         }
         paintStroke(data, w, h, smoothCurve(inner), wGuide, INK, alpha * a);
       }
-      // the earring ring just below the contour's bottom rows
+      // the earring ON the lobe (the cold review: the floating ring below
+      // the contour detached from the ear — the reference's stud sits on
+      // the lobe's lower edge, touching the ear shape)
       if (band.earring) {
         const bt = contour[contour.length - 1][0];
-        const ly = yHairline + (bt + 0.03) * fh;
-        const lx = fcx + s * Math.abs(contour[contour.length - 1][1] + 0.01) * fh;
-        const rr = Math.max(1.2, 0.012 * fh);
+        const ly = yHairline + (bt - 0.012) * fh;
+        const lx = fcx + s * Math.abs((contour[contour.length - 1][1] + contour[contour.length - 1][2]) / 2) * fh;
+        const rr = Math.max(1.2, 0.011 * fh);
         const ring: Pt[] = [];
         for (let u = 0; u <= 1.0001; u += 0.08) {
           const ang = Math.PI * 2 * u;

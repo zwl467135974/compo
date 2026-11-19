@@ -1466,16 +1466,19 @@ export function headSpecFromFit(fit: FaceFitData): {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   } | null | undefined;
+  curtainInnerL: Array<[number, number]> | undefined;
+  curtainInnerR: Array<[number, number]> | undefined;
   fit: NonNullable<Parameters<typeof renderHeadRef>[3]['fit']>;
 } {
   return {
     faceH: fit.faceH, rowRatios: fit.rows, eyeOffset: fit.eyeOffset,
     outlineAnchors: fit.outline, outlineLAnchors: fit.outlineL, outlineRAnchors: fit.outlineR,
     hairlineCols: fit.hairlineCols, hairAnchors: fit.hairHalf, hairLAnchors: fit.hairHalfL, hairRAnchors: fit.hairHalfR, earBand: fit.earBand, earBands: fit.earBands, browShape: fit.browShape,
+    curtainInnerL: fit.curtainInnerL, curtainInnerR: fit.curtainInnerR,
     fit: {
       skin: fit.skin, hair: fit.hair,
       grid: { cell: fit.gcell, cols: fit.gcols, rows: fit.grows, mult: fit.mult },
-      residual: fit.residual, fcell: fit.fcell, fcols: fit.fcols, frows: fit.frows,
+      residual: fit.residual, flow: fit.flow, fcell: fit.fcell, fcols: fit.fcols, frows: fit.frows,
       paper: fit.paper,
     },
   };
