@@ -1,143 +1,312 @@
-import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { drawWithTransform } from '../src/compose.js';
-import type { FaceFitData } from '../src/paint/face-fit.js';
-import type { Manifest } from '../src/types.js';
-import { fitToDoc, PORTRAIT_SCALE } from './portrait-frame.js';
+// trace the OWNER'S drawing on the big base into face-fit.json ownerFace:
+// the white connected-component containing the face centre is the FACE
+// INTERIOR — its boundary IS the drawn face line + hairline arch; the
+// outer ink extents per row are the HAIR/BODY silhouette; the side-zone
+// blobs beside the face are the EARS; the remaining ink chains (neck,
+// necklace, shoulders, waves) become generic traced strokes.
+// All coordinates are stored as canvas FRACTIONS (x/W, y/H) — the doc
+// canvas IS the render space, so nothing needs rescaling downstream.
+import { loadImage, createCanvas } from '@napi-rs/canvas';
+import { writeFileSync, readFileSync } from 'node:fs';
 
-const fitPath = 'demo/genesis-face/face-fit.json';
-const root = 'demo/portrait.compo';
-const fitData: FaceFitData = JSON.parse(readFileSync(fitPath, 'utf8'));
-const manifest: Manifest = JSON.parse(readFileSync(`${root}/manifest.json`, 'utf8'));
-const { width: W, height: H } = manifest.canvas;
-const [cx, yHairline] = fitToDoc(fitData.centerX, fitData.yHairline);
-const fh = fitData.faceHpx * PORTRAIT_SCALE;
-const tAt = (y: number) => (y - yHairline) / fh;
-type Row = { y: number; lo: number; hi: number };
-type FaceRows = Array<[number, number]>;
-type EarRows = Array<[number, number, number]>;
+const manifest = JSON.parse(readFileSync('demo/portrait.compo/manifest.json', 'utf8'));
+const W = manifest.canvas.width, H = manifest.canvas.height;
 
-function stop(reason: string): never {
-  console.error(`未写入 face-fit.json：${reason}`);
-  process.exit(1);
+// composite every owner layer at its transform
+const masks: Uint8ClampedArray[] = [];
+const dims: Array<[number, number, number, number]> = [];
+for (const l of manifest.layers) {
+  if (!l.imageFile || ['photo-ref', 'line-art'].includes(l.id)) continue;
+  if (l.visible === false) continue;
+  const img = await loadImage('demo/portrait.compo/' + l.imageFile);
+  const c = createCanvas(img.width, img.height);
+  c.getContext('2d').drawImage(img, 0, 0);
+  masks.push(c.getContext('2d').getImageData(0, 0, img.width, img.height).data);
+  const t = l.transform ?? { x: 0, y: 0, width: img.width, height: img.height };
+  dims.push([t.x, t.y, t.width, t.height]);
 }
-
-// 填充轮廓每行通常一段，空心轮廓最多两段。只接受单个八连通墨迹，
-// 不把头发、五官、衣服等独立线条之间的空白算成脸宽。
-function singleContour(data: Uint8ClampedArray, id: string): Row[] {
-  type Run = { lo: number; hi: number; label: number };
-  const rows: Row[] = [], parents: number[] = [];
-  let previous: Run[] = [], inGap = false, seenGap = false;
-  const labelOf = (i: number): number => {
-    while (i !== parents[i]) i = parents[i] = parents[parents[i]];
-    return i;
-  };
-  for (let y = 0; y < H; y++) {
-    const runs: Run[] = [];
-    for (let x = 0; x < W;) {
-      if (data[(y * W + x) * 4 + 3] <= 60) { x++; continue; }
-      const lo = x++;
-      while (x < W && data[(y * W + x) * 4 + 3] > 60) x++;
-      const hi = x - 1, label = parents.length;
-      parents.push(label);
-      for (const p of previous) {
-        if (p.lo <= hi + 1 && lo <= p.hi + 1) parents[labelOf(p.label)] = label;
-      }
-      runs.push({ lo, hi, label });
-      if (runs.length > 2) stop(`${id} 同一行有三段以上墨迹，请将脸和耳分别放在独立图层。`);
+if (!masks.length) { console.log('NO OWNER STROKES — draw first'); process.exit(1); }
+const ink = (x: number, y: number): boolean => {
+  if (x < 0 || y < 0 || x >= W || y >= H) return false;
+  for (let k = 0; k < masks.length; k++) {
+    const [tx, ty, tw, th] = dims[k];
+    const lx = x - tx, ly = y - ty;
+    if (lx >= 0 && ly >= 0 && lx < tw && ly < th) {
+      const p = (ly * tw + lx) * 4;
+      if (masks[k][p + 3] > 60) return true;
     }
-    if (runs.length === 2 && !inGap) {
-      if (seenGap) stop(`${id} 有不止一个分叉区，不能确认为单个轮廓。`);
-      seenGap = true;
-    }
-    inGap = runs.length === 2;
-    if (runs.length) rows.push({ y, lo: runs[0].lo, hi: runs[runs.length - 1].hi });
-    previous = runs;
   }
-  if (parents.filter((parent, i) => parent === i).length > 1) stop(`${id} 包含分离的墨迹，请先分层。`);
-  return rows;
-}
+  return false;
+};
 
-function smooth(values: number[], radius: number): number[] {
-  return values.map((v, i) => {
-    if (i === 0 || i === values.length - 1) return v;
-    const a = values.slice(Math.max(0, i - radius), i + radius + 1);
-    return a.reduce((sum, n) => sum + n, 0) / a.length;
+// morphological CLOSING of the ink (dilate then erode, radius R): the
+// owner's hand-drawn outline has small gaps — the white flood used to
+// escape through one and claim the whole canvas background
+const R = 7;
+const raw = new Uint8Array(W * H);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) raw[y * W + x] = ink(x, y) ? 1 : 0;
+const dil = new Uint8Array(W * H);
+for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  let v = 0;
+  for (let d = -R; d <= R && !v; d++) { const xx = Math.min(W - 1, Math.max(0, x + d)); v = raw[y * W + xx]; }
+  dil[y * W + x] = v;
+}
+const closedInk = new Uint8Array(W * H);
+for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) {
+  let v = 0;
+  for (let d = -R; d <= R && !v; d++) { const yy = Math.min(H - 1, Math.max(0, y + d)); v = dil[yy * W + x]; }
+  closedInk[y * W + x] = v;
+}
+const inkC = (x: number, y: number): boolean => {
+  if (x < 0 || y < 0 || x >= W || y >= H) return false;
+  return closedInk[y * W + x] === 1;
+};
+
+// ---- 1. the FACE INTERIOR: the white component holding the face centre
+const label = new Int32Array(W * H).fill(-1);
+const seedX = Math.round(W / 2), seedY = Math.round(H * 0.42);
+const queue: number[] = [seedY * W + seedX];
+label[seedY * W + seedX] = 0;
+const comps: Array<{ minX: number; maxX: number; minY: number; maxY: number; n: number }> = [{ minX: W, maxX: 0, minY: H, maxY: 0, n: 0 }];
+const perRow: Array<Map<number, [number, number]>> = [];
+while (queue.length) {
+  const idx = queue.pop()!;
+  const cid = label[idx];
+  const x = idx % W, y = (idx / W) | 0;
+  const cc = comps[cid];
+  if (x < cc.minX) cc.minX = x;
+  if (x > cc.maxX) cc.maxX = x;
+  if (y < cc.minY) cc.minY = y;
+  if (y > cc.maxY) cc.maxY = y;
+  cc.n++;
+  if (!perRow[y]) perRow[y] = new Map();
+  const r = perRow[y].get(cid);
+  if (!r) perRow[y].set(cid, [x, x]);
+  else { if (x < r[0]) r[0] = x; if (x > r[1]) r[1] = x; }
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+    const ni = ny * W + nx;
+    if (inkC(nx, ny) || label[ni] >= 0) continue;
+    label[ni] = cid;
+    queue.push(ni);
+  }
+}
+const face = comps[0];
+console.log('face interior:', face.minX, '-', face.maxX, 'x', face.minY, '-', face.maxY, 'px', face.n);
+
+// ---- 2. the face outline rows: interior extents pulled halfway through
+// the surrounding stroke
+const rawFace: Array<{ y: number; xl: number; xr: number }> = [];
+for (let y = face.minY; y <= face.maxY; y++) {
+  const r = perRow[y]?.get(0);
+  if (!r) continue;
+  const xlOut = (() => { let x = r[0] - 1, n = 0; while (x >= 0 && ink(x, y) && n < 40) { x--; n++; } return n; })();
+  const xrOut = (() => { let x = r[1] + 1, n = 0; while (x < W && ink(x, y) && n < 40) { x++; n++; } return n; })();
+  rawFace.push({ y, xl: r[0] - xlOut / 2, xr: r[1] + xrOut / 2 });
+}
+console.log('face outline rows:', rawFace.length);
+if (rawFace.length < 60) { console.log('NOT ENOUGH FACE OUTLINE'); process.exit(1); }
+
+// ---- 3. the HAIR/BODY outer silhouette: global outer ink extents per row
+const outer: Array<{ y: number; xl: number; xr: number }> = [];
+for (let y = 0; y < H; y++) {
+  let xl = -1, xr = -1;
+  for (let x = 0; x < W; x++) if (ink(x, y)) { if (xl < 0) xl = x; xr = x; }
+  if (xl >= 0) outer.push({ y, xl, xr });
+}
+console.log('outer rows:', outer.length, 'y', outer[0]?.y, '-', outer[outer.length - 1]?.y);
+
+// ---- 4. the ears: ink runs in the side zones between the face line and
+// the hair silhouette
+const faceXL = new Map<number, number>(), faceXR = new Map<number, number>();
+for (const r of rawFace) { faceXL.set(r.y, r.xl); faceXR.set(r.y, r.xr); }
+const traceEar = (side: -1 | 1): Array<[number, number, number]> => {
+  const out: Array<[number, number, number]> = [];
+  for (let y = face.minY + 30; y <= Math.min(H - 2, face.maxY); y += 2) {
+    const fl = faceXL.get(y), fr = faceXR.get(y);
+    if (fl === undefined || fr === undefined) continue;
+    const runs: Array<[number, number]> = [];
+    let s = -1;
+    const xa = side < 0 ? Math.max(0, fl - 130) : fr + 4;
+    const xb = side < 0 ? fl - 4 : Math.min(W - 1, fr + 130);
+    for (let x = xa; x <= xb; x++) {
+      if (ink(x, y) && s < 0) s = x;
+      else if (!ink(x, y) && s >= 0) { runs.push([s, x - 1]); s = -1; }
+    }
+    if (s >= 0) runs.push([s, xb]);
+    let rs = runs.filter(([a, b]) => b - a >= 3);
+    const o = outer.find((oo) => oo.y === y);
+    if (o) {
+      // drop the outermost run when it hugs the hair silhouette edge —
+      // that is the outline stroke, not ear ink
+      if (side < 0 && rs.length && Math.abs(rs[0][0] - o.xl) < 14) rs = rs.slice(1);
+      else if (side > 0 && rs.length && Math.abs(rs[rs.length - 1][1] - o.xr) < 14) rs = rs.slice(0, -1);
+    }
+    if (!rs.length) continue;
+    const yF = +(y / H).toFixed(4);
+    const oF = +((side < 0 ? rs[0][0] : rs[rs.length - 1][1]) / W).toFixed(4);
+    const iF = +((side < 0 ? rs[rs.length - 1][1] : rs[0][0]) / W).toFixed(4);
+    out.push([yF, oF, iF]);
+  }
+  return out;
+};
+const smoothF = (vals: number[], k = 3): number[] => vals.map((_, i) => {
+  const a = vals.slice(Math.max(0, i - k), i + k + 1);
+  return +(a.reduce((p, q) => p + q, 0) / a.length).toFixed(4);
+});
+const earRowsL = traceEar(-1);
+const earRowsR = traceEar(1);
+const smL = smoothF(earRowsL.map((r) => r[1])), smLi = smoothF(earRowsL.map((r) => r[2]));
+earRowsL.forEach((r, i) => { r[1] = smL[i]; r[2] = smLi[i]; });
+const smR = smoothF(earRowsR.map((r) => r[1])), smRi = smoothF(earRowsR.map((r) => r[2]));
+earRowsR.forEach((r, i) => { r[1] = smR[i]; r[2] = smRi[i]; });
+console.log('ear rows L/R:', earRowsL.length, '/', earRowsR.length);
+
+// ---- 5. the neck: vertical runs below the chin within the neck window
+const chinY = rawFace[rawFace.length - 1].y;
+const neckRows: Array<[number, number, number]> = [];
+scan: for (let y = chinY + 12; y < H - 4; y += 3) {
+  const runs: Array<[number, number]> = [];
+  let s = -1;
+  for (let x = Math.round(W * 0.38); x < Math.round(W * 0.62); x++) {
+    if (ink(x, y) && s < 0) s = x;
+    else if (!ink(x, y) && s >= 0) { runs.push([s, x - 1]); s = -1; }
+  }
+  if (s >= 0) runs.push([s, Math.round(W * 0.62) - 1]);
+  // the necklace V-chain hugs the centre — the neck lines never do
+  const vs = runs.filter(([a, b]) => b - a <= 30 && Math.abs((a + b) / 2 - W / 2) > 55);
+  if (vs.length >= 2) {
+    // stop at the first gap: below the neck the body/necklace strokes
+    // pollute the window and the lines wander
+    if (neckRows.length) {
+      const prevY = neckRows[neckRows.length - 1][0] * H;
+      if (y - prevY > 24) break scan;
+    }
+    const l = vs[0], r = vs[vs.length - 1];
+    neckRows.push([+(y / H).toFixed(4), +(l[0] / W).toFixed(4), +(r[1] / W).toFixed(4)]);
+  }
+}
+console.log('neck rows:', neckRows.length);
+
+// ---- 6. generic chains: remaining ink (necklace, shoulders, waves, tips)
+// raster run-chaining with row overlap; chains claimed by the traced
+// zones (face line, hair outline, ears, neck, part line) are dropped
+const claimed = (x: number, y: number): boolean => {
+  const r = perRow[y]?.get(0);
+  if (r && x >= r[0] - 6 && x <= r[1] + 6) return true; // the face line
+  for (const [ny, a, b] of neckRows) {
+    if (Math.abs(ny * H - y) < 5 && x >= a * W - 9 && x <= b * W + 9) return true;
+  }
+  return false;
+};
+const openChains: Array<{ pts: Array<[number, number]>; x0: number; x1: number; lastY: number }> = [];
+const closed: Array<Array<[number, number]>> = [];
+for (let y = 0; y < H; y++) {
+  const runs: Array<[number, number]> = [];
+  let s = -1;
+  for (let x = 0; x < W; x++) {
+    if (ink(x, y) && s < 0) s = x;
+    else if (!ink(x, y) && s >= 0) { runs.push([s, x - 1]); s = -1; }
+  }
+  if (s >= 0) runs.push([s, W - 1]);
+  const free = runs.filter(([a, b]) => {
+    for (let x = a; x <= b; x++) if (!claimed(x, y)) return true;
+    return false;
+  });
+  const matched = new Set<number>();
+  for (const [a, b] of free) {
+    let best = -1, bestOv = 0;
+    for (let i = 0; i < openChains.length; i++) {
+      const oc = openChains[i];
+      if (y - oc.lastY > 6) continue;
+      const ov = Math.min(b, oc.x1) - Math.max(a, oc.x0);
+      if (ov > bestOv) { bestOv = ov; best = i; }
+    }
+    if (best < 0 || bestOv < 1) {
+      openChains.push({ pts: [[(a + b) / 2, y]], x0: a, x1: b, lastY: y });
+    } else {
+      const oc = openChains[best];
+      oc.pts.push([(a + b) / 2, y]);
+      oc.x0 = Math.min(oc.x0, a); oc.x1 = Math.max(oc.x1, b); oc.lastY = y;
+      matched.add(best);
+    }
+  }
+  for (let i = openChains.length - 1; i >= 0; i--) {
+    if (!matched.has(i) && y - openChains[i].lastY > 6) {
+      closed.push(openChains[i].pts);
+      openChains.splice(i, 1);
+    }
+  }
+}
+closed.push(...openChains.filter((oc) => oc.pts.length > 4).map((oc) => oc.pts));
+// to strokes: smooth, min length, fractions; drop chains claimed by the
+// face line / hair outline / ears / neck / the centre part line
+const strokes: Array<Array<[number, number]>> = [];
+for (const pts of closed) {
+  if (pts.length < 12) continue;
+  const mid = pts[Math.floor(pts.length / 2)];
+  // the centre part line hugs W/2 above the face apex
+  if (Math.abs(mid[0] - W / 2) < 26 && mid[1] < face.minY + 30) continue;
+  // the hair outline hugs the outer extents
+  let hugsOuter = 0;
+  for (const [x, y] of pts) {
+    const o = outer.find((oo) => oo.y === y);
+    if (o && (Math.abs(x - o.xl) < 12 || Math.abs(x - o.xr) < 12)) hugsOuter++;
+  }
+  if (hugsOuter > pts.length * 0.6) continue;
+  // the face line sits inside the face extents
+  let hugsFace = 0;
+  for (const [x, y] of pts) {
+    const fl = faceXL.get(y), fr = faceXR.get(y);
+    if (fl !== undefined && x > fl - 10 && x < fr + 10) hugsFace++;
+  }
+  if (hugsFace > pts.length * 0.7) continue;
+  // the neck window rows
+  let hugsNeck = 0;
+  for (const [x, y] of pts) {
+    for (const [ny, a, b] of neckRows) {
+      if (Math.abs(ny * H - y) < 9 && x >= a * W - 9 && x <= b * W + 9) { hugsNeck++; break; }
+    }
+  }
+  if (hugsNeck > pts.length * 0.5) continue;
+  const sx = smoothF(pts.map((p) => +(p[0] / W).toFixed(4)), 3);
+  const sy = smoothF(pts.map((p) => +(p[1] / H).toFixed(4)), 3);
+  strokes.push(pts.map((_, i) => [sx[i], sy[i]]));
+}
+console.log('generic traced strokes:', strokes.length, '(chains', closed.length + ')');
+
+// ---- 7. emit ownerFace v4 (canvas fractions)
+const fitData = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
+const rows: Array<[number, number]> = [];
+{
+  const span = rawFace[rawFace.length - 1].y - rawFace[0].y;
+  const halves = smoothF(rawFace.map((r) => +((r.xr - r.xl) / 2 / W).toFixed(4)), 3);
+  rawFace.forEach((r, i) => {
+    const t = +((r.y - rawFace[0].y) / span).toFixed(3);
+    rows.push([t, halves[i]]);
   });
 }
-
-function traceFace(raw: Row[]): FaceRows {
-  const rows: FaceRows = [];
-  const first = raw[0].y, last = raw[raw.length - 1].y;
-  const intervals = Math.max(1, Math.round((last - first) / (0.025 * fh)));
-  for (let i = 0; i <= intervals; i++) {
-    const y = first + (last - first) * i / intervals;
-    const near = raw.filter(r => Math.abs(r.y - y) <= fh * 0.0125);
-    const half = near.reduce((sum, r) => sum + (r.hi - r.lo) / 2, 0) / near.length;
-    rows.push([+tAt(y).toFixed(3), half / fh]);
-  }
-  // Seven samples suppress mouse wobble while smooth() pins both endpoints.
-  const halves = smooth(rows.map(r => r[1]), 3);
-  return rows.map(([t], i) => [t, +halves[i].toFixed(4)]);
+const hairRows: Array<[number, number, number]> = [];
+{
+  // mouse jitter + wave noise: resample coarsely and smooth wide — the
+  // owner's shape survives, the tremor does not
+  const picked = outer.filter((_, i) => i % 6 === 0);
+  const ol = smoothF(picked.map((o) => +(o.xl / W).toFixed(4)), 6);
+  const orr = smoothF(picked.map((o) => +(o.xr / W).toFixed(4)), 6);
+  picked.forEach((o, i) => hairRows.push([+(o.y / H).toFixed(4), ol[i], orr[i]]));
 }
-
-function traceEar(raw: Row[], left: boolean): EarRows {
-  const distance = (x: number) => Math.abs(x - cx) / fh;
-  const outer = smooth(raw.map(r => distance(left ? r.lo : r.hi)), 4);
-  const inner = smooth(raw.map(r => distance(left ? r.hi : r.lo)), 4);
-  return raw.map((r, i) => [+tAt(r.y).toFixed(3), +outer[i].toFixed(4), +inner[i].toFixed(4)]);
-}
-
-let rows: FaceRows | undefined;
-const ears: { earRowsL?: EarRows; earRowsR?: EarRows } = {};
-const ctx = createCanvas(W, H).getContext('2d');
-for (const layer of manifest.layers) {
-  if (layer.id === 'photo-ref' || layer.id === 'line-art' || layer.visible === false || layer.opacity === 0 || layer.kind !== 'image') continue;
-  if (!layer.imageFile || layer.mask?.enabled) stop(`${layer.id} 不是可直接测量的无蒙版图像。`);
-  const img = await loadImage(`${root}/${layer.imageFile}`);
-  ctx.clearRect(0, 0, W, H);
-  drawWithTransform(ctx, img, layer, img.width, img.height);
-  const raw = singleContour(ctx.getImageData(0, 0, W, H).data, layer.id);
-  if (!raw.length) continue;
-
-  const lo = Math.min(...raw.map(r => r.lo)), hi = Math.max(...raw.map(r => r.hi));
-  const width = (hi - lo) / fh, height = raw.length / fh;
-  const top = tAt(raw[0].y), bottom = tAt(raw[raw.length - 1].y);
-  const centered = raw.filter(r => r.lo < cx && cx < r.hi).length / raw.length;
-  // 用整条墨迹的位置和尺度筛选，不裁掉身体后把剩下的部分当脸。
-  if (centered > 0.75 && Math.abs((lo + hi) / 2 - cx) < 0.2 * fh && width >= 0.35 && width <= 1.4
-      && top >= -0.4 && top <= 0.35 && bottom >= 0.65 && bottom <= 1.2 && height >= 0.5) {
-    if (rows) stop(`有多个可能的脸部图层（${layer.id}），请只保留一个可见候选。`);
-    rows = traceFace(raw);
-    continue;
-  }
-
-  const left = hi < cx;
-  const nearEdge = Math.min(Math.abs(lo - cx), Math.abs(hi - cx)) / fh;
-  const farEdge = Math.max(Math.abs(lo - cx), Math.abs(hi - cx)) / fh;
-  const band = fitData.earBands?.[left ? 'left' : 'right'];
-  const mid = (top + bottom) / 2;
-  if ((left || lo > cx) && nearEdge >= 0.22 && farEdge <= 0.8 && width >= 0.01 && width <= 0.32
-      && height >= 0.04 && height <= 0.55 && height > width && top >= -0.1 && bottom <= 1.05
-      && mid >= (band?.top ?? 0.25) - 0.1 && mid <= (band?.bot ?? 0.7) + 0.1) {
-    const key = left ? 'earRowsL' : 'earRowsR';
-    if (ears[key]) stop(`${layer.id} 与同侧另一张耳迹冲突。`);
-    ears[key] = traceEar(raw, left);
-    continue;
-  }
-  stop(`${layer.id} 的位置或轮廓不能确认为单脸或单耳。`);
-}
-
-if (!rows && !ears.earRowsL && !ears.earRowsR) stop('没有可测量的墨迹。');
-const old = fitData.ownerFace;
-const faceRows = rows ?? old?.rows;
-if (!faceRows?.length) stop('只有耳迹，且没有可保留的既有脸迹。');
-// 未重画的一侧保留原 t 和距离幅值；仅在成功写回时修正旧版的距离符号。
-for (const key of ['earRowsL', 'earRowsR'] as const) {
-  if (!ears[key] && old?.[key]) ears[key] = old[key].map(([t, o, i]) => [t, Math.max(Math.abs(o), Math.abs(i)), Math.min(Math.abs(o), Math.abs(i))]);
-}
-fitData.ownerFace = {
-  ...old, apexY: old?.apexY ?? +(fitData.yHairline + 0.13 * fitData.faceHpx).toFixed(2), rows: faceRows, ...ears,
+const ownerFace = {
+  faceTopF: +(face.minY / H).toFixed(4),
+  faceBotF: +(face.maxY / H).toFixed(4),
+  rows,
+  ...(earRowsL.length ? { earRowsL } : {}),
+  ...(earRowsR.length ? { earRowsR } : {}),
+  ...(neckRows.length ? { neckRows } : {}),
+  hairRows,
+  tracedStrokes: strokes,
 };
-writeFileSync(fitPath, JSON.stringify(fitData, null, 1));
-console.log('已写入 face-fit.json。');
+console.log('ownerFace v4: rows', rows.length, 'hair', hairRows.length, 'neck', neckRows.length, 'strokes', strokes.length);
+fitData.ownerFace = ownerFace;
+writeFileSync('demo/genesis-face/face-fit.json', JSON.stringify(fitData, null, 1));
+console.log('written to face-fit.json');

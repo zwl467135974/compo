@@ -40,6 +40,9 @@ export interface FaceTemplateSpec {
   /** per-eye row offsets (real faces are asymmetric — photo YuNet:
    *  right eye 108.05 vs left 110.13 on the sample) */
   eyeOffset?: { left?: number; right?: number };
+  /** per-eye horizontal nudge (faceH fractions) — one eye can sit a hair
+   *  closer to the centre than the canon spacing */
+  eyeDxOff?: { left?: number; right?: number };
   outlineAnchors?: Array<[number, number]>;
   /** the PER-SIDE outlines (same convention) — the measured asymmetry */
   outlineLAnchors?: Array<[number, number]>;
@@ -259,6 +262,8 @@ export interface Geom {
   yMouth: number;
   yChin: number;
   eyeDX: number;
+  eyeDXL: number;
+  eyeDXR: number;
   eyeHW: number;
   noseHW: number;
   mouthHW: number;
@@ -312,6 +317,9 @@ export interface FaceMeasure {
   yHairlinePx?: number;
   rows?: { brow?: number; eyes?: number; noseBase?: number; mouth?: number };
   eyeOffset?: { left?: number; right?: number };
+  /** per-eye horizontal nudge (faceH fractions) — one eye can sit a hair
+   *  closer to the centre than the canon spacing */
+  eyeDxOff?: { left?: number; right?: number };
   outline?: Array<[number, number]>;
   /** the PER-SIDE outlines (same convention as outline) — the photo's real
    *  asymmetry; faceHalfAt serves the side's table when present (it is the
@@ -376,6 +384,8 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   // 0.173: the round-8 iris measurement — the photo's pupil spacing is
   // 172px at faceH 496 (0.166 read 6px narrow, the right eye rode left)
   const eyeDX = 0.173 * faceH;
+  const eyeDXL = eyeDX + (measure.eyeDxOff?.left ?? 0) * faceH;
+  const eyeDXR = eyeDX + (measure.eyeDxOff?.right ?? 0) * faceH;
   const eyeHW = 0.088 * faceH; // eye opening 20px — the lash line extends it visually
   const noseHW = 0.132 * faceH; // alar span 32.5px — trimmed per owner
   const mouthHW = 0.146 * faceH; // lip corners 37.3px — YuNet-measured
@@ -483,7 +493,7 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
     }
     return densT[densT.length - 1][1];
   };
-  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands: ebs ?? null, browBoxL, browBoxR, eyeDX, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
+  return { cx, fcx, maxHalf, yHairline, faceH, yBrow, yEyes, eyeYL, eyeYR, yNose, yMouth, yChin, earTop, earBot, earOut, earS, earWinL, earWinR, earBands: ebs ?? null, browBoxL, browBoxR, eyeDX, eyeDXL, eyeDXR, eyeHW, noseHW, mouthHW, at, farS, halfAt, faceHalfAt, hairlineYAt, hairDensAt, sideX };
 }
 
 /** A stroke = one quad PER SEGMENT, each painted as its own facet. Chaining

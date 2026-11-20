@@ -19,7 +19,8 @@ export function portraitOutlineSpec(fit: FaceFitData, w: number, h: number): Fac
   return {
     ...headSpecFromFit(scaled), w, h, centerXPx, yHairlinePx,
     faceH: scaled.faceHpx / h,
-    ownerFace: fit.ownerFace && { ...fit.ownerFace, apexY: fitToDoc(0, fit.ownerFace.apexY)[1] },
+    ownerFace: fit.ownerFace && { ...fit.ownerFace },
+    eyeDxOffL: fit.eyeDxOff?.left, eyeDxOffR: fit.eyeDxOff?.right,
     // The old curtain is an extrapolation, not an owner stroke. Stop it at
     // the reference edge; the blank margin is still available for new paths.
     hairBoundsPx: { top: fitToDoc(0, 0)[1], bottom: photo.y + photo.height * PORTRAIT_SCALE - 1 },

@@ -38,19 +38,27 @@ export interface FaceOutlineSpec {
   } | null;
   curtainInnerL?: Array<[number, number]>;
   curtainInnerR?: Array<[number, number]>;
-  /** the owner's hand-drawn corrections (v26): the drawn silhouettes
-   *  THEMSELVES, traced row by row — no parametric approximation. rows:
-   *  [t, half/fh] of the drawn face outline (t from the hairline row);
-   *  earRowsL/R: [t, outerFrac, innerFrac] — the drawn ear ink's outer and
-   *  inner x as fractions of fh from the face centre; apexY: the drawn
-   *  hairline apex (render px). When present they ARE the face line, the
-   *  ears and the hairline apex — the owner outranks every model */
+  /** the owner's hand-drawn corrections (v27): everything TRACED from
+   *  the owner-fixes layer as canvas fractions. faceTopF/faceBotF: the
+   *  drawn face span; rows: [tF, halfFw] its outline (the hairline arch
+   *  included); earRowsL/R: [yF, outerFw, innerFw]; hairRows: [yF, xlFw,
+   *  xrFw] the drawn hair/body silhouette; neckRows: [yF, xlFw, xrFw]
+   *  the drawn neck lines; tracedStrokes: [xFw, yFh] generic chains
+   *  (necklace, shoulders, waves). When present they ARE the face line,
+   *  ears, hair, neck and figure details — the owner outranks every
+   *  model. The FEATURES (brow/eye/nose/mouth) stay on the measured
+   *  photo rows */
   ownerFace?: {
-    apexY: number;
+    faceTopF: number; faceBotF: number;
     rows: Array<[number, number]>;
-    earRowsL?: Array<[number, number, number]>;
-    earRowsR?: Array<[number, number, number]>;
+    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
+    hairRows?: Array<[number, number, number]>;
+    neckRows?: Array<[number, number, number]>;
+    tracedStrokes?: Array<Array<[number, number]>>;
   };
+  /** per-eye horizontal nudge (faceH fractions) */
+  eyeDxOffL?: number;
+  eyeDxOffR?: number;
   paper: [number, number, number];
   /** the hair-flow field (per-cell angle, radians) — the line art's
    *  interior hair strands follow it so the curtains read as MASS */
@@ -85,12 +93,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   };
   const g: Geom = buildGeom(w, h, 0, spec.faceH, {
     yHairlinePx: spec.yHairlinePx, centerXPx: spec.centerXPx,
+    eyeDxOff: { left: spec.eyeDxOffL, right: spec.eyeDxOffR },
     rows: spec.rowRatios, eyeOffset: spec.eyeOffset,
     outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors,
     hairlineCols: spec.hairlineCols, hairHalf: shapeHair(spec.hairAnchors), hairHalfL: shapeHair(spec.hairLAnchors), hairHalfR: shapeHair(spec.hairRAnchors),
     earBand: spec.earBand, earBands: spec.earBands, browShape: spec.browShape,
   });
-  const { fcx, maxHalf, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
+  const { fcx, maxHalf, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeDXL, eyeDXR, eyeHW, noseHW, mouthHW } = g;
   const a = (spec.alpha ?? 1);
   const wContour = Math.max(0.9, 0.005 * fh);
   const wGuide = Math.max(0.7, 0.003 * fh);
@@ -151,7 +160,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // v24 visible-skin-span experiment drew the face narrowed by the hair
   // curtains — the cold review judged it 15-20% narrow (a face line is
   // the FACE, not the hair's coverage).
-  const own = spec.ownerFace;
+  const own = process.env.NO_OWNER === '1' ? undefined : spec.ownerFace;
   // the traced silhouette: linear interp over the drawn rows — dense
   // (3px steps) and the stroke's bezier pass smooths the pen facets
   const rowHalfAt = own
@@ -168,7 +177,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     : null;
   const faceSpanAt = (s: 1 | -1) => (t: number): number => {
     // the OWNER'S traced outline outranks the measured spline (v26)
-    if (own && rowHalfAt) return rowHalfAt(t) * fh;
+    if (own && rowHalfAt) return rowHalfAt(t) * w; // rows half is a W fraction
     const { cheekAt } = earOf(s);
     return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
   };
@@ -186,7 +195,12 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // the face line starts BELOW the fringe (t≈0.30): the hair-covered
   // upper face edge is implied by the hair lines, not drawn — the hard
   // upper segment read as a slash across the temples (the cold review)
-  const faceStart = 0.30;
+  // the traced rows span the DRAWN face (faceTopF..faceBotF), not the
+  // photo box — row y follows the trace under the owner's hand
+  const faceStart = own ? own.rows[0][0] : 0.30;
+  const ownTopY = own ? own.faceTopF * h : 0;
+  const ownSpanY = own ? (own.faceBotF - own.faceTopF) * h : 0;
+  const rowYAt = (t: number): number => (own ? ownTopY + t * ownSpanY : yHairline + t * fh);
   const halfAt = (s: 1 | -1) => (t: number): number => {
     let half = faceSpanAt(s)(t);
     // the owner's oval tapers to its own chin — the neck-row taper
@@ -206,13 +220,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const capT = own ? chinT : 0.86;
     const left: Pt[] = [];
     for (let t = faceStart; t <= capT; t += 0.006) {
-      left.push([fcx - halfAt(-1)(t), yHairline + t * fh]);
+      left.push([fcx - halfAt(-1)(t), rowYAt(t)]);
     }
     const right: Pt[] = [];
     for (let t = capT; t >= faceStart; t -= 0.006) {
-      right.push([fcx + halfAt(1)(t), yHairline + t * fh]);
+      right.push([fcx + halfAt(1)(t), rowYAt(t)]);
     }
-    const capY = yHairline + capT * fh;
+    const capY = rowYAt(capT);
     const capH = (chinT - capT) * fh + 0.012 * faceH;
     // each jaw keeps its OWN width into the cap — one shared width left a
     // step where the wider jaw met the narrower cap (cold review 5). The
@@ -248,12 +262,25 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // met at the apex and notched
   const hairTopY = Math.max(2, spec.hairBoundsPx?.top ?? 2);
   const hairBottomY = Math.min(h - 1, spec.hairBoundsPx?.bottom ?? h - 1);
-  // below the chin g.halfAt is 0 by contract (the planner + render read
-  // the HAIR REGION there) — the falling curtains hold their width at
-  // the chin row themselves (used by both the curtain and the locks)
-  const holdY = Math.min(hairBottomY - 1, yChin - 1);
+  // below the PHOTO chin row g.halfAt hard-returns 0 (splineHalf's
+  // t>=1 convention — and g.yChin is the CANVAS bottom in this space,
+  // useless as the gate): the falling curtains hold their width at the
+  // chin row themselves (both the curtain and the locks read this)
+  const chinRow = yHairline + fh;
+  const holdY = Math.min(hairBottomY - 1, chinRow - 1);
   const holdL = g.halfAt(holdY, -1), holdR = g.halfAt(holdY, 1);
-  if (process.env.NO_CURTAIN !== '1') {
+  // v27: the DRAWN hair/body silhouette — three strokes (left fall, top
+  // chord, right fall) tracing the owner's outline directly
+  if (own?.hairRows?.length && process.env.NO_CURTAIN !== '1') {
+    const hr = own.hairRows;
+    const leftPts: Pt[] = hr.map(([yF, xlF]) => [xlF * w, yF * h] as Pt);
+    const rightPts: Pt[] = hr.map(([yF, , xrF]) => [xrF * w, yF * h] as Pt);
+    const topChord: Pt[] = [[hr[0][1] * w, hr[0][0] * h], [hr[0][2] * w, hr[0][0] * h]];
+    const inkA = (process.env.NO_HAIR ? 0 : 0.8) * a;
+    paintStroke(data, w, h, smoothCurve(leftPts), wContour, INK, inkA);
+    paintStroke(data, w, h, rightPts, wContour, INK, inkA);
+    paintStroke(data, w, h, topChord, wContour, INK, inkA);
+  } else if (process.env.NO_CURTAIN !== '1') {
     // the side strokes run from the canvas bottom UP to where the hair
     // actually starts (the table's first anchor = the dome tip, half 0 —
     // in the full-photo space the old canvas-top cap collapsed to a nub
@@ -268,21 +295,21 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     };
     const topL = hairTop(-1), topR = hairTop(1);
     const pts: Pt[] = [];
-    for (let y = hairBottomY; y > topL.y; y -= step) pts.push([fcx - (y >= yChin ? holdL : g.halfAt(y, -1)), y]);
+    for (let y = hairBottomY; y > topL.y; y -= step) pts.push([fcx - (y >= chinRow ? holdL : g.halfAt(y, -1)), y]);
     const rise = spec.hairBoundsPx ? Math.min(topL.y, topR.y) - hairTopY : 0.06 * fh;
     for (let u = 0; u <= 1.0001; u += 0.04) {
       const x = topL.x + (topR.x - topL.x) * u;
       const yBase = topL.y + (topR.y - topL.y) * u;
       pts.push([x, yBase - rise * Math.sin(Math.PI * u)]);
     }
-    for (let y = topR.y; y < hairBottomY; y += step) pts.push([fcx + (y >= yChin ? holdR : g.halfAt(y, 1)), y]);
+    for (let y = topR.y; y < hairBottomY; y += step) pts.push([fcx + (y >= chinRow ? holdR : g.halfAt(y, 1)), y]);
     paintStroke(data, w, h, pts, wContour, INK, (process.env.NO_HAIR ? 0 : 0.8) * a);
   }
   // the hair INTERIOR strands (the mass lines): the empty band between the
   // face contour and the hair outline read as a slash across the face —
   // a 线稿 draws hair as flowing strokes; the fit's flow field gives the
   // per-cell direction, the strands walk it from the part down both sides
-  if (spec.flow?.flow?.length && process.env.NO_FLOW !== '1') {
+  if (spec.flow?.flow?.length && !own && process.env.NO_FLOW !== '1') {
     const { fcell, fcols, frows, flow } = spec.flow;
     const angleAt = (x: number, y: number): number => {
       const cx = Math.min(fcols - 1, Math.max(0, Math.floor(x / fcell)));
@@ -323,10 +350,12 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   {
     const apexT = 0.13;
     // a half-cosine dome: vertical tangent where it meets the face line's
-    // tops, smooth apex under the part (the linear tent kinked). The
-    // owner's drawn apex outranks the canon third
+    // tops, smooth apex under the part (the linear tent kinked). Under
+    // the owner's trace the drawn hairline arch IS the face line's top
+    // (the traced rows include it) — the parametric dome is skipped and
+    // the part line ends at the drawn hairline apex
     const endY = yHairline + faceStart * fh;
-    const apexY = own ? own.apexY : yHairline + apexT * fh;
+    const apexY = own ? own.faceTopF * h : yHairline + apexT * fh;
     const W = halfAt(-1)(faceStart) * 0.985; // the ends tuck just INSIDE the face line
     const H = endY - apexY;
     const arch: Pt[] = [];
@@ -335,7 +364,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // horizontal slash across the brow region)
     for (let v = 1; v >= -0.0001; v -= 0.04) arch.push([fcx - W * v, endY - H * Math.cos(Math.PI * v / 2)]);
     for (let v = 0; v <= 1.0001; v += 0.04) arch.push([fcx + W * v, endY - H * Math.cos(Math.PI * v / 2)]);
-    paintStroke(data, w, h, smoothCurve(arch), wContour * 0.9, INK, 0.55 * a);
+    if (!own) paintStroke(data, w, h, smoothCurve(arch), wContour * 0.9, INK, 0.55 * a);
     // the middle part: crown apex down to the hairline apex
     const part: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
@@ -346,12 +375,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the band between the face line and the silhouette — the smooth
     // symmetric helmet read as a wig (cold review 7)
     for (const side of [-1, 1] as const) {
+      if (own) break; // the drawn waves come through the traced strokes; parametric locks on traced geometry zigzag
       for (const [k, phase] of [[0.45, 0.9], [0.72, 2.2]] as const) {
         const lock: Pt[] = [];
         for (let y = hairTopY + 68; y <= hairBottomY - 11; y += 6) {
           const t = Math.min(chinT - 0.02, (y - yHairline) / fh);
           const face = faceSpanAt(side)(t);
-          const hair = y >= yChin ? (side < 0 ? holdL : holdR) : g.halfAt(y, side);
+          const hair = y >= chinRow ? (side < 0 ? holdL : holdR) : g.halfAt(y, side);
           const band = hair - face;
           if (band < 26) continue; // no curtain band at this row
           const x = fcx + side * (face + band * k + 11 * Math.sin(y / 34 + phase));
@@ -393,7 +423,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // hugging the lid
   for (const s of [-1, 1] as const) {
     const cy = s < 0 ? g.eyeYL : g.eyeYR;
-    const cx = fcx + s * eyeDX;
+    const cx = fcx + s * (s < 0 ? eyeDXL : eyeDXR);
     // the owner (round 7): the measured eyes read small — 12% up
     const hw = eyeHW * 1.12, hh = hw * 0.62;
     // lids: the inner corner lower, the outer corner lifted (canon: 外角
@@ -515,8 +545,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     paintStroke(data, w, h, line, wContour * 0.95, INK, 0.85 * a);
     const lower: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      const x = fcx - mw * 0.7 + 1.4 * mw * u;
-      lower.push([x, yMouth + 0.004 * fh + 0.02 * fh * Math.pow(Math.sin(Math.PI * u), 1.1)]);
+      const x = fcx - mw * 0.74 + 1.48 * mw * u;
+      lower.push([x, yMouth + 0.006 * fh + 0.027 * fh * Math.pow(Math.sin(Math.PI * u), 1.1)]);
     }
     paintStroke(data, w, h, smoothCurve(lower), wContour * 0.9, INK, 0.7 * a);
   }
@@ -532,15 +562,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     if (own) {
       const rows = s < 0 ? own.earRowsL : own.earRowsR;
       if (rows && rows.length >= 4) {
-        // v26 stored both ears' distances negated. The side comes from
-        // the track name, not its sign; replay old and new traces alike.
+        // v27 traces store the drawn ear ink's own canvas coordinates
         const loop: Pt[] = [];
-        for (const [t, oF] of rows) {
-          loop.push([fcx + s * Math.abs(oF) * fh, yHairline + t * fh]);
-        }
-        for (let i = rows.length - 1; i >= 0; i--) {
-          loop.push([fcx + s * Math.abs(rows[i][2]) * fh, yHairline + rows[i][0] * fh]);
-        }
+        for (const [yF, oF, iF] of rows) loop.push([oF * w, yF * h]);
+        for (let i = rows.length - 2; i >= 0; i--) loop.push([rows[i][2] * w, rows[i][0] * h]);
         loop.push(loop[0]);
         paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);
         continue;
@@ -596,6 +621,21 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         ring.push([lx + Math.cos(ang) * rr, ly + Math.sin(ang) * rr]);
       }
       paintStroke(data, w, h, ring, wGuide, INK, 0.8 * a);
+    }
+  }
+  // the traced NECK lines: two smoothed verticals through the drawn runs
+  if (own?.neckRows?.length) {
+    for (const side of [-1, 1] as const) {
+      const pts: Pt[] = own.neckRows.map(([yF, xlF, xrF]) => [(side < 0 ? xlF : xrF) * w, yF * h] as Pt);
+      if (pts.length > 2) paintStroke(data, w, h, smoothCurve(pts), wContour * 0.85, INK, 0.7 * a);
+    }
+  }
+  // the remaining TRACED strokes (necklace, shoulders, interior waves) —
+  // the owner's own lines, replayed as drawn
+  if (false && own?.tracedStrokes?.length) { // deferred: run-chaining merges parallel strokes into zigzag masses
+    for (const st of own!.tracedStrokes!) {
+      if (st.length < 3) continue;
+      paintStroke(data, w, h, st.map(([xF, yF]) => [xF * w, yF * h] as Pt), wContour * 0.85, INK, 0.72 * a);
     }
   }
 }

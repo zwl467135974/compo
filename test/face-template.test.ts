@@ -36,7 +36,8 @@ test('portrait registration — crop origin, placed photo, measured axis and own
   assert.deepEqual(docToFit(...fitToDoc(100.25, -4.5)), [100.25, -4.5]);
   assert.equal(g.fcx, 240 + 4 * fit.centerX);
   assert.equal(g.yEyes, 80 + 4 * (20 + fit.yHairline + fit.rows.eyes * fit.faceHpx));
-  assert.equal(s.ownerFace?.apexY, 80 + 4 * (20 + fit.ownerFace.apexY));
+  assert.equal(s.ownerFace?.faceTopF, fit.ownerFace.faceTopF);
+  assert.equal(s.ownerFace?.faceBotF, fit.ownerFace.faceBotF);
   assert.deepEqual(s.hairBoundsPx, { top: 160, bottom: 80 + 4 * full.height - 1 });
 });
 

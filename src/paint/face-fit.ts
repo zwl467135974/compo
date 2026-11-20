@@ -103,14 +103,25 @@ export interface FaceFitData {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
   };
-  /** the OWNER'S hand-drawn face (v26): the drawn silhouettes TRACED row
-   *  by row off the owner-fixes paint layer — rows: [t, half/faceHpx] of
-   *  the drawn face outline; earRowsL/R: [t, outer/faceHpx, inner/faceHpx]
-   *  signed distances from centre; apexY: the drawn hairline apex (fit px).
-   *  When present they ARE the face line, the ears and the hairline apex:
-   *  the owner's eyes outrank the parse model. t/fraction fields are
-   *  scale-free; apexY is in FIT space */
-  ownerFace?: { apexY: number; rows: Array<[number, number]>; earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]> };
+  /** the OWNER'S hand-drawn face (v27): everything is TRACED from the
+   *  owner-fixes layer as canvas fractions — rows: [tF, halfFw] the drawn
+   *  face outline (tF 0..1 over the drawn span, half as a fraction of the
+   *  canvas width); earRowsL/R: [yF, outerFw, innerFw]; hairRows: the
+   *  drawn hair/body outer silhouette [yF, xlFw, xrFw]; neckRows: the
+   *  drawn neck lines [yF, xlFw, xrFw]; tracedStrokes: generic chains
+   *  (necklace, shoulders, waves). When present they ARE the face line,
+   *  the ears, the hair silhouette, the neck and the figure details */
+  ownerFace?: {
+    faceTopF: number; faceBotF: number;
+    rows: Array<[number, number]>;
+    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
+    hairRows?: Array<[number, number, number]>;
+    neckRows?: Array<[number, number, number]>;
+    tracedStrokes?: Array<Array<[number, number]>>;
+  };
+  /** per-eye horizontal nudge (faceH fractions) — the round-9 left-eye
+   *  verdict: a hair left and up */
+  eyeDxOff?: { left?: number; right?: number };
   /** the measured curtain DENSITY per row (same t grid as hairHalf, 0..1):
    *  the mean matte coverage across the hair band — solid mass ≈ 1, the
    *  bottom wisps ≈ 0.3-0.5 (the photo's curtain thins to sparse strands
@@ -1421,9 +1432,7 @@ export function scaleFit(fit: FaceFitData, w: number, h: number): FaceFitData {
   }
   if (Math.abs(s - 1) < 1e-9 && Math.abs(h / fit.H - 1) < 1e-9) return fit;
   const r = (v: number): number => Math.round(v * 1000) / 1000;
-  const own = fit.ownerFace
-    ? { ...fit.ownerFace, apexY: r(fit.ownerFace.apexY * s) }
-    : undefined;
+  const own = fit.ownerFace ? { ...fit.ownerFace } : undefined; // fractions: scale-free
   return {
     ...fit,
     ownerFace: own,
@@ -1474,7 +1483,15 @@ export function headSpecFromFit(fit: FaceFitData): {
   hairRAnchors: Array<[number, number]> | undefined;
   earBand: { top: number; bot: number; side?: 1 | -1 } | null | undefined;
   earBands: { left: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null; right: { top: number; bot: number; earring: boolean; poke?: number; contour?: Array<[number, number, number]> } | null } | null | undefined;
-  ownerFace?: { apexY: number; rows: Array<[number, number]>; earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]> };
+  ownerFace?: {
+    faceTopF: number; faceBotF: number;
+    rows: Array<[number, number]>;
+    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
+    hairRows?: Array<[number, number, number]>;
+    neckRows?: Array<[number, number, number]>;
+    tracedStrokes?: Array<Array<[number, number]>>;
+  };
+  eyeDxOff?: { left?: number; right?: number };
   browShape: {
     left: { dx0: number; dx1: number; top: number; bot: number } | null;
     right: { dx0: number; dx1: number; top: number; bot: number } | null;
