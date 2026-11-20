@@ -280,9 +280,28 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the middle part: crown apex down to the hairline apex
     const part: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      part.push([fcx + 0.004 * fh * Math.sin(Math.PI * u), 2 + (apexY - 2) * u]);
+      part.push([fcx + 0.007 * fh * Math.sin(Math.PI * u), 2 + (apexY - 2) * u]);
     }
-    paintStroke(data, w, h, smoothCurve(part), wGuide, INK, 0.45 * a);
+    paintStroke(data, w, h, smoothCurve(part), wGuide, INK, 0.32 * a);
+    // the curtain INTERIOR locks: a couple of long S-waves per side in
+    // the band between the face line and the silhouette — the smooth
+    // symmetric helmet read as a wig (cold review 7)
+    for (const side of [-1, 1] as const) {
+      for (const [k, phase] of [[0.45, 0.9], [0.72, 2.2]] as const) {
+        const lock: Pt[] = [];
+        for (let y = 70; y <= h - 12; y += 6) {
+          const t = Math.min(chinT - 0.02, (y - yHairline) / fh);
+          const face = faceSpanAt(side)(t);
+          const hair = g.halfAt(y, side);
+          const band = hair - face;
+          if (band < 26) continue; // no curtain band at this row
+          const x = fcx + side * (face + band * k + 11 * Math.sin(y / 34 + phase));
+          if (x < 6 || x > w - 6) continue;
+          lock.push([x, y]);
+        }
+        if (lock.length > 8) paintStroke(data, w, h, smoothCurve(lock), wGuide * 0.9, INK, 0.28 * a);
+      }
+    }
   }
   // --- features: the COMPLETE anatomy, clearly outlined (no shading —
   // a 线稿 states every part with line work) ------------------------------
@@ -298,8 +317,11 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const arch: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
       const x = box.x0 + bw * u;
-      const lift = Math.sin(Math.PI * Math.min(1, u * 1.15)) * bh * 0.85;
-      arch.push([x, box.bot - bh * 0.25 - lift]);
+      // lower + flatter: the tall arch above a big gap read as a
+      // surprised brow (cold review 7 — the reference brow hugs the eye
+      // socket, gently arched)
+      const lift = Math.sin(Math.PI * Math.min(1, u * 1.15)) * bh * 0.6;
+      arch.push([x, box.bot - bh * 0.18 - lift]);
     }
     paintStroke(data, w, h, smoothCurve(arch), wContour * 1.05, INK, 0.9 * a);
     // ONE tapered arch only: the under-stroke read as a detached gray
@@ -370,10 +392,12 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the double-lid fold hugging the upper lid (mirrored sweep) —
     // SHORT: a full-width parallel arc stacked the lid lines into scribble
     const fold: Pt[] = [];
-    for (let u = 0.2; u <= 0.82; u += 0.05) {
+    // SHORT and hugging: a long floating fold above the lid read as a
+    // stray line (cold review 7's "游离短横线" around the eyes)
+    for (let u = 0.26; u <= 0.76; u += 0.05) {
       const x = cx + s * hw * 0.85 * (1 - 2 * u);
       const dome = Math.sin(Math.PI * u);
-      fold.push([x, cy - dome * hh * 0.5 - hh * 0.49]);
+      fold.push([x, cy - dome * hh * 0.42 - hh * 0.44]);
     }
     paintStroke(data, w, h, fold, wGuide, INK, 0.38 * a);
   }
@@ -386,7 +410,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // reaching the tip U — the 16% gap above it read as a floating
     // stray line (cold review 5: "悬空断线")
     for (let u = 0; u <= 1.0001; u += 0.06) {
-      bridge.push([fcx, yNose - 0.2 * fh + u * 0.2 * fh]);
+      // a SHORT bridge segment landing on the tip — the brow-to-nose-base
+      // run read as a sky-piercing line a whole eye-height too long
+      // (cold review 7)
+      bridge.push([fcx, yNose - 0.11 * fh + u * 0.1 * fh]);
     }
     paintStroke(data, w, h, smoothCurve(bridge), wGuide * 0.9, INK, 0.4 * a);
     const under: Pt[] = [];
