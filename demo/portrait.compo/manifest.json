@@ -7,11 +7,19 @@
   },
   "layers": [
     {
+      "id": "canvas-tone",
+      "kind": "image",
+      "name": "画布底色",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/canvas-tone.png"
+    },
+    {
       "id": "photo-ref",
       "kind": "image",
       "name": "底稿·参考照（全幅）",
       "imageFile": "images/photo-base.png",
-      "visible": true,
+      "visible": false,
       "faceFit": {
         "W": 236,
         "H": 163,
@@ -11638,6 +11646,12 @@
         "y": 160,
         "width": 944,
         "height": 652
+      },
+      "visible": true,
+      "mask": {
+        "file": "images/paint-base.mask.png",
+        "enabled": true,
+        "linked": true
       }
     },
     {
