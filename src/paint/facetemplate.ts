@@ -390,41 +390,16 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const outL = measure.outlineL, outR = measure.outlineR;
   const hairA = measure.hairHalf ?? HAIRW; // the measured curtain table when present
   const hairL = measure.hairHalfL, hairR = measure.hairHalfR;
-  // the measured tables end where the crop ended — their trailing rows
-  // can read ~0 and drag the falling curtain onto the centre line; trim
-  // each side to its last HEALTHY anchor (half ≥ 0.25 of faceH) so the
-  // hair holds its width as it falls past the face box
-  const trimTail = (tbl: Array<[number, number]>): Array<[number, number]> => {
-    let lastI = tbl.length - 1;
-    while (lastI > 0 && tbl[lastI][1] < 0.25) lastI--;
-    return lastI === tbl.length - 1 ? tbl : tbl.slice(0, lastI + 1);
-  };
-  // and ROUND THE HEAD: the leading anchors carry crown-edge noise (a 25px
-  // half at the very top) — clamped, they draw as a floating rectangle
-  // above the crown. A ramp anchor from 0 lets the dome widen naturally
-  const trimHead = (tbl: Array<[number, number]>): Array<[number, number]> =>
-    tbl[0][1] < 0.15 ? [[+(tbl[0][0] - 0.06).toFixed(3), 0], ...tbl] : tbl;
-  const shape = (tbl: Array<[number, number]>): Array<[number, number]> => trimHead(trimTail(tbl));
-  const hairA2 = shape(hairA);
-  const hairL2 = hairL ? shape(hairL) : hairL;
-  const hairR2 = hairR ? shape(hairR) : hairR;
   const hairLastT = hairA[hairA.length - 1][0];
   const halfAt = (y: number, s: 1 | -1): number => {
-    // CLAMP to the table's last anchor: the photo's curtains run past the
-    // chin to the box bottom — returning 0 for t>1 cut them off with a
-    // straight horizontal line (the slab-bottom bug) — and in the
-    // full-photo space (yHairlinePx) they collapsed onto the centre line.
-    // The hair holds its last measured width as it falls. The side's own
-    // table when present (v18): the crown leans, the symmetric table
-    // overshoots the leading shoulder
-    const tbl = s < 0 ? (hairL2 ?? hairA2) : (hairR2 ?? hairA2);
+    // CLAMP to the table's last anchor, and 0 at/below the chin (the face
+    // outline's convention — the planner and render read the HAIR REGION
+    // here, which ends at the chin). The LINE ART's falling curtains hold
+    // the width themselves below the chin (face-outline)
+    if (y >= yChin) return 0;
+    const tbl = s < 0 ? (hairL ?? hairA) : (hairR ?? hairA);
     const lastT = tbl[tbl.length - 1][0];
-    const lastV = tbl[tbl.length - 1][1];
-    const tc = Math.min((y - yHairline) / faceH, lastT);
-    // splineHalf hard-returns 0 at t ≥ 1 (the FACE outline's chin
-    // convention — half collapses to the chin point); the HAIR table's
-    // last anchor is the falling curtain's width — hold it instead
-    return (tc >= 1 ? lastV : splineHalf(tc, tbl)) * faceH * scaleFor(s);
+    return splineHalf(Math.min((y - yHairline) / faceH, lastT), tbl) * faceH * scaleFor(s);
   };
   const faceHalfAt = (y: number, s: 1 | -1): number => {
     if (y >= yChin || y < yHairline) return 0;

@@ -49,7 +49,9 @@ test('hair strands stay in the hair region (not on the face, not off-head)', () 
   // the real region's hairline guard terminates strands that walk onto the
   // skin (by design), and the per-side crown tables (v18) tighten the left
   // shoulder — request more strands for the same coverage bar
-  const strands = planner.planHairStrands(130);
+  // centerX's measured correction (115 -> 118.25) shifted the strand
+  // starts 3px right — request more strands for the same coverage bar
+  const strands = planner.planHairStrands(150);
   let checked = 0;
   for (const st of strands) {
     for (const p of st.points) {

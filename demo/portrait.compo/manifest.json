@@ -10,20 +10,23 @@
       "id": "photo-ref",
       "kind": "image",
       "name": "底稿·参考照（全幅）",
-      "imageFile": "images/photo-base.png"
+      "imageFile": "images/photo-base.png",
+      "visible": true
     },
     {
       "id": "line-art",
       "kind": "image",
       "name": "线稿 L1（代码稿·参考）",
       "imageFile": "images/line-art.png",
-      "opacity": 0.5
+      "opacity": 0.5,
+      "visible": true
     },
     {
       "id": "owner-fixes",
       "kind": "image",
       "name": "自由修正（在这层画）",
-      "imageFile": "images/owner-fixes.png"
+      "imageFile": "images/owner-fixes.png",
+      "visible": true
     }
   ]
 }

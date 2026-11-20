@@ -72,11 +72,22 @@ const INK: [number, number, number] = [46, 42, 38]; // graphite
 
 function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: FaceOutlineSpec): void {
   const faceH = h * spec.faceH;
+  // the hair tables are LINE-ART presentation here: trim the crop-end
+  // ~0 tail (the falling curtains must not taper to the centre) and round
+  // the head (leading ~0 anchors drew a floating rectangle above the
+  // crown). The planner + render read the untrimmed measured truth
+  const shapeHair = (tbl: Array<[number, number]> | undefined): Array<[number, number]> | undefined => {
+    if (!tbl) return tbl;
+    let lastI = tbl.length - 1;
+    while (lastI > 0 && tbl[lastI][1] < 0.25) lastI--;
+    const tail = tbl.slice(0, lastI + 1);
+    return tail[0][1] < 0.15 ? [[+(tail[0][0] - 0.06).toFixed(3), 0], ...tail] : tail;
+  };
   const g: Geom = buildGeom(w, h, 0, spec.faceH, {
     yHairlinePx: spec.yHairlinePx, centerXPx: spec.centerXPx,
     rows: spec.rowRatios, eyeOffset: spec.eyeOffset,
     outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors,
-    hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors,
+    hairlineCols: spec.hairlineCols, hairHalf: shapeHair(spec.hairAnchors), hairHalfL: shapeHair(spec.hairLAnchors), hairHalfR: shapeHair(spec.hairRAnchors),
     earBand: spec.earBand, earBands: spec.earBands, browShape: spec.browShape,
   });
   const { fcx, maxHalf, yHairline, faceH: fh, yBrow, yEyes, yNose, yMouth, yChin, eyeDX, eyeHW, noseHW, mouthHW } = g;
@@ -237,6 +248,11 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // met at the apex and notched
   const hairTopY = Math.max(2, spec.hairBoundsPx?.top ?? 2);
   const hairBottomY = Math.min(h - 1, spec.hairBoundsPx?.bottom ?? h - 1);
+  // below the chin g.halfAt is 0 by contract (the planner + render read
+  // the HAIR REGION there) — the falling curtains hold their width at
+  // the chin row themselves (used by both the curtain and the locks)
+  const holdY = Math.min(hairBottomY - 1, yChin - 1);
+  const holdL = g.halfAt(holdY, -1), holdR = g.halfAt(holdY, 1);
   if (process.env.NO_CURTAIN !== '1') {
     // the side strokes run from the canvas bottom UP to where the hair
     // actually starts (the table's first anchor = the dome tip, half 0 —
@@ -252,15 +268,14 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     };
     const topL = hairTop(-1), topR = hairTop(1);
     const pts: Pt[] = [];
-    for (let y = hairBottomY; y > topL.y; y -= step) pts.push([fcx - g.halfAt(y, -1), y]);
+    for (let y = hairBottomY; y > topL.y; y -= step) pts.push([fcx - (y >= yChin ? holdL : g.halfAt(y, -1)), y]);
     const rise = spec.hairBoundsPx ? Math.min(topL.y, topR.y) - hairTopY : 0.06 * fh;
     for (let u = 0; u <= 1.0001; u += 0.04) {
       const x = topL.x + (topR.x - topL.x) * u;
       const yBase = topL.y + (topR.y - topL.y) * u;
       pts.push([x, yBase - rise * Math.sin(Math.PI * u)]);
     }
-    for (let y = topR.y; y < hairBottomY; y += step) pts.push([fcx + g.halfAt(y, 1), y]);
-    pts.push([fcx + g.halfAt(hairBottomY, 1), hairBottomY]);
+    for (let y = topR.y; y < hairBottomY; y += step) pts.push([fcx + (y >= yChin ? holdR : g.halfAt(y, 1)), y]);
     paintStroke(data, w, h, pts, wContour, INK, (process.env.NO_HAIR ? 0 : 0.8) * a);
   }
   // the hair INTERIOR strands (the mass lines): the empty band between the
@@ -336,7 +351,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
         for (let y = hairTopY + 68; y <= hairBottomY - 11; y += 6) {
           const t = Math.min(chinT - 0.02, (y - yHairline) / fh);
           const face = faceSpanAt(side)(t);
-          const hair = g.halfAt(y, side);
+          const hair = y >= yChin ? (side < 0 ? holdL : holdR) : g.halfAt(y, side);
           const band = hair - face;
           if (band < 26) continue; // no curtain band at this row
           const x = fcx + side * (face + band * k + 11 * Math.sin(y / 34 + phase));
