@@ -7,8 +7,8 @@ const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
 // the FULL-PHOTO render space: the owner draws on the whole photo, so the
 // line art renders at the doc canvas with the head box placed by
 // yHairlinePx (buildGeom's bottom-anchored default would fill the canvas)
-const S = 4, W = 236 * S, H = 299 * S;
-const OFF = 20 * S;
+const S = 4, W = 356 * S, H = 449 * S; // 1424 x 1796 — margins for the body/hair the owner draws
+const PX = (W - 236 * S) / 2, OFF = 20 * S; // the photo sits centred, top margin 80
 const sfit = scaleFit(fit, 236 * S, 163 * S);
 const headSpec = headSpecFromFit(sfit);
 const fhDoc = fit.faceHpx * S;

@@ -6,8 +6,8 @@ import { loadImage, createCanvas } from '@napi-rs/canvas';
 import { writeFileSync, readFileSync } from 'node:fs';
 
 const fitData = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
-const S = 4, OFF = 80;
-const cx = fitData.centerX * S;
+const S = 4, OFF = 80, PX = 240; // the photo sits at (240, 80) on the 1424x1796 canvas
+const cx = fitData.centerX * S + PX;
 const yHairline = fitData.yHairline * S + OFF;
 const fh = fitData.faceHpx * S;
 const manifest = JSON.parse(readFileSync('demo/portrait.compo/manifest.json', 'utf8'));

@@ -12,13 +12,17 @@ import { FORMAT_ID, FORMAT_VERSION, type Manifest } from '../src/types.js';
 
 const root = 'demo/portrait.compo';
 mkdirSync(root + '/images', { recursive: true });
-const S = 4, CROP_Y = 20, OFF = CROP_Y * S; // 80
-const W = 236 * S, H = 299 * S; // 944 x 1196
+const S = 4, CROP_Y = 20, OFF = CROP_Y * S; // 80 — photo top margin
+const PX = 240; // the photo sits centred: (1424 - 944) / 2
+const W = 1424, H = 1796; // margins for the body/hair the owner draws
 
-// the full photo at x4
+// the full photo at x4, centred
 const photo = await loadImage('demo/genesis-face/compare/images/real-id.png');
 const base = createCanvas(W, H);
-base.getContext('2d').drawImage(photo, 0, 0, photo.width, photo.height, 0, 0, W, H);
+const bg = base.getContext('2d');
+bg.fillStyle = '#ffffff';
+bg.fillRect(0, 0, W, H);
+bg.drawImage(photo, 0, 0, photo.width, photo.height, PX, OFF, 236 * S, 299 * S);
 writeFileSync(root + '/images/photo-base.png', await base.encode('png'));
 
 // the line art composite + curtain continuation
@@ -28,7 +32,7 @@ soloScratch.getContext('2d').drawImage(soloImg, 0, 0);
 const solo = soloScratch;
 const la = createCanvas(W, H);
 const lac = la.getContext('2d');
-lac.drawImage(solo, 0, OFF);
+lac.drawImage(solo, 0, 0);
 // continue the two outermost strokes downward: sample their x per row in
 // the last 40 rows, extend with the mean slope, clamped to drift inward
 const sd = solo.getContext('2d').getImageData(0, 0, solo.width, solo.height).data;
@@ -61,12 +65,9 @@ writeFileSync(root + '/images/line-art.png', await la.encode('png'));
 const blank = createCanvas(W, H);
 writeFileSync(root + '/images/owner-fixes.png', await blank.encode('png'));
 
-// rebuild the document at the big canvas, PRESERVING the owner's pen
-// shape layers (they are the corrections this whole loop measures)
-const prev = JSON.parse(readFileSync(root + '/manifest.json', 'utf8'));
-const BASE = new Set(['photo-ref', 'line-art', 'owner-fixes']);
-const kept = prev.layers.filter((l: any) => !BASE.has(l.id) && l.kind === 'image');
-if (kept.length) console.log('keeping owner layers:', kept.map((l: any) => l.id).join(', '));
+// rebuild at the big canvas; the previous round's pen layers are dropped
+// — the owner draws a COMPLETE new outer shape (their strokes live in
+// git history and in the fit's traces)
 const seed: Manifest = {
   format: FORMAT_ID,
   version: FORMAT_VERSION,
@@ -75,7 +76,6 @@ const seed: Manifest = {
     { id: 'photo-ref', kind: 'image', name: '底稿·参考照（全幅）', imageFile: 'images/photo-base.png' },
     { id: 'line-art', kind: 'image', name: '线稿 L1（代码稿·参考）', imageFile: 'images/line-art.png', opacity: 0.5 },
     { id: 'owner-fixes', kind: 'image', name: '自由修正（在这层画）', imageFile: 'images/owner-fixes.png' },
-    ...kept,
   ],
 };
 writeFileSync(root + '/manifest.json', JSON.stringify(seed, null, 2) + '\n');
