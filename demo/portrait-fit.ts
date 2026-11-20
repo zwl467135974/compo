@@ -73,21 +73,6 @@ const closeAt = (src: Uint8Array, R: number): Uint8Array => {
   }
   return out;
 };
-const dilateAt = (src: Uint8Array, R: number): Uint8Array => {
-  const out = new Uint8Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let v = 0;
-    for (let d = -R; d <= R && !v; d++) { const xx = Math.min(W - 1, Math.max(0, x + d)); v = src[y * W + xx]; }
-    out[y * W + x] = v;
-  }
-  const out2 = new Uint8Array(W * H);
-  for (let x = 0; x < W; x++) for (let y = 0; y < H; y++) {
-    let v = 0;
-    for (let d = -R; d <= R && !v; d++) { const yy = Math.min(H - 1, Math.max(0, y + d)); v = out[yy * W + x]; }
-    out2[y * W + x] = v;
-  }
-  return out2;
-};
 const closedInk = closeAt(raw, 16);
 const inkC = (x: number, y: number): boolean => {
   if (x < 0 || y < 0 || x >= W || y >= H) return false;
@@ -253,12 +238,6 @@ for (let y = 0; y < face.minY + 40 && y < H; y++) {
     if (grown[y * W + x]) claimed[y * W + x] = 1;
   }
 }
-// claimed dilated (a true DILATION — closeAt only seals gaps). Narrow:
-// the claim corridors themselves are already exact (±7 around the
-// measured stroke centres), so this only needs to catch the fringes that
-// hug them — a wide dilation was eating the ear strokes that touch the
-// face line
-const claimedNear = dilateAt(claimed, 8);
 
 // ---- 6. free ink -> vector strokes -------------------------------------
 // per connected component: Zhang-Suen thinning, skeleton graph split at
@@ -269,7 +248,7 @@ if (process.env.PROBE) {
   for (const spec of process.env.PROBE.split(';')) {
     const [px, py] = spec.split(',').map(Number);
     const i = py * W + px;
-    console.log(`probe (${px},${py}): raw=${raw[i]} claimed=${claimed[i]} near=${claimedNear[i]} free=${free[i]}`);
+    console.log(`probe (${px},${py}): raw=${raw[i]} claimed=${claimed[i]} free=${free[i]}`);
   }
 }
 
@@ -650,9 +629,12 @@ const vectorize = (): Array<Array<[number, number]>> => {
       acc += Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]);
       if (acc >= 6) { rs.push(poly[i]); acc = 0; }
     }
-    let near = 0;
-    for (const [x, y] of rs) if (claimedNear[y * W + x]) near++;
-    if (near > rs.length * 0.72) continue; // a fragment hugging a claimed band
+    // (no near-filter: the claim corridors themselves are exact now —
+    // face-line/hair bands cover their strokes fully, so claimed-stroke
+    // fringes are already claimed. The old near-ratio dropped REAL
+    // strokes that legitimately run alongside a band: the ear contour and
+    // the leftmost face-side wave hug the hair band for most of their
+    // length and were being eaten)
     const sx = smoothF(rs.map((p) => +(p[0] / W).toFixed(4)), 2);
     const sy = smoothF(rs.map((p) => +(p[1] / H).toFixed(4)), 2);
     out.push(rs.map((_, i) => [sx[i], sy[i]]));
@@ -689,8 +671,21 @@ const rows: Array<[number, number]> = [];
     }
     return rawFace[i].xr - rawFace[i].xl;
   });
-  const halves = smoothF(clamped.map((w) => +(w / 2 / W).toFixed(4)), 3);
+  // the clamp leaves 1.5px-per-row stairs where it bit; a second, wider
+  // pass over the clamped tail melts them before the spline overshoots
+  // at the jaw→arc joins
+  const tail = clamped.slice();
+  for (let i = peak; i < tail.length; i++) {
+    const a = clamped.slice(Math.max(peak, i - 4), Math.min(tail.length, i + 5));
+    tail[i] = a.reduce((p, q) => p + q, 0) / a.length;
+  }
+  const halves = smoothF(tail.map((w) => +(w / 2 / W).toFixed(4)), 3);
   rawFace.forEach((r, i) => {
+    // tip noise: below the peak, interior islands narrower than 24px are
+    // the chin tip's scattered closing fragments — their widths and y
+    // positions staircase the outline. The last solid row ends the trace
+    // and the face-outline chin arc closes the point
+    if (i > peak && ws[i] < 24) return;
     const t = +((r.y - rawFace[0].y) / span).toFixed(3);
     rows.push([t, halves[i]]);
   });

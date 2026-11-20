@@ -226,20 +226,21 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       right.push([fcx + halfAt(1)(t), rowYAt(t)]);
     }
     const capY = rowYAt(capT);
-    const capH = (chinT - capT) * fh + 0.012 * faceH;
+    const capH = own ? 0.022 * fh : (chinT - capT) * fh + 0.012 * faceH;
     // each jaw keeps its OWN width into the cap — one shared width left a
     // step where the wider jaw met the narrower cap (cold review 5). The
     // cos form gives vertical tangents at both ends
     const capWL = halfAt(-1)(capT), capWR = halfAt(1)(capT);
     const arc: Pt[] = [];
     if (own) {
-      // the traced rows stop at the drawn tip's measurable width — close
-      // the chin to a POINT past the last row (rows narrower than the
-      // scan's 12px floor were dropped, and an open bottom got closed by
-      // the bezier as a straight chord). The tip y follows the DRAWN span
-      // (rowYAt), not the photo box — yHairline + chinT·fh is a different
-      // row whenever the drawn face top ≠ the photo hairline
-      arc.push([fcx, rowYAt(chinT) + 0.012 * fh]);
+      // the traced rows stop at the last solid chin row (tip islands
+      // narrower than 24px staircase the outline) — close with a small
+      // half-ellipse from jaw end to jaw end through the tip, deep enough
+      // to reach the drawn tip's stroke centre (a single arc point made
+      // the bezier swing a flat-bottomed U with steps at the joins)
+      for (let u = 0; u <= 1.0001; u += 0.04) {
+        arc.push([fcx - capWL + (capWL + capWR) * u, capY + capH * Math.sin(Math.PI * u)]);
+      }
     } else {
       for (let u = 0; u <= 1.0001; u += 0.03) {
         const off = (capWR - capWL) / 2 - ((capWR + capWL) / 2) * Math.cos(Math.PI * u);
@@ -622,12 +623,13 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   }
   // the remaining TRACED strokes (neck, necklace, shoulders, waves,
   // curtain tips) — the owner's own lines, centerline-vectorized by the
-  // tracer and replayed as drawn. A hair lighter than the contours
-  // (secondary ink weight, like a real 线稿's inner strokes)
+  // tracer and replayed as drawn. Near-full contour weight: at 0.6 alpha
+  // they read as ghost hairs next to the owner's fat strokes (the owner
+  // verdict on the faint round)
   if (own?.tracedStrokes?.length) {
     for (const st of own.tracedStrokes) {
       if (st.length < 3) continue;
-      paintStroke(data, w, h, smoothCurve(st.map(([xF, yF]) => [xF * w, yF * h] as Pt)), wContour * 0.8, INK, 0.6 * a);
+      paintStroke(data, w, h, smoothCurve(st.map(([xF, yF]) => [xF * w, yF * h] as Pt)), wContour * 0.95, INK, 0.75 * a);
     }
   }
 }
