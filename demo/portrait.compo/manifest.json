@@ -26,7 +26,7 @@
       "kind": "image",
       "name": "自由修正（在这层画）",
       "imageFile": "images/owner-fixes.png",
-      "visible": false
+      "visible": true
     }
   ]
 }
