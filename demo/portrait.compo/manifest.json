@@ -11,7 +11,31 @@
       "kind": "image",
       "name": "底稿·参考照（全幅）",
       "imageFile": "images/photo-base.png",
-      "visible": true
+      "visible": false
+    },
+    {
+      "id": "color-base",
+      "kind": "image",
+      "name": "色底·照片",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/color-base.png"
+    },
+    {
+      "id": "skin-even",
+      "kind": "adjustment",
+      "name": "肤色匀净",
+      "visible": true,
+      "opacity": 0.55,
+      "adjustment": {
+        "type": "gaussian-blur",
+        "radius": 6
+      },
+      "mask": {
+        "file": "images/skin-even.mask.png",
+        "enabled": true,
+        "linked": true
+      }
     },
     {
       "id": "line-art",

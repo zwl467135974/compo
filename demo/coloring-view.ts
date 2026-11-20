@@ -1,0 +1,13 @@
+import { loadProject } from '../src/loader.js';
+import { renderProjectPng } from '../src/render.js';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { writeFileSync } from 'node:fs';
+const png = await renderProjectPng(loadProject('demo/portrait.compo'));
+writeFileSync('demo/genesis-face/coloring-view-full.png', png);
+const la = await loadImage('demo/genesis-face/coloring-view-full.png');
+const X0 = 380, Y0 = 240, X1 = 1060, Y1 = 1160;
+const c = createCanvas(X1 - X0, Y1 - Y0);
+c.getContext('2d').drawImage(la, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, X1 - X0, Y1 - Y0);
+const out = `demo/genesis-face/coloring-view-${Date.now() % 100000}.png`;
+writeFileSync(out, c.toBuffer('image/png'));
+console.log(out);
