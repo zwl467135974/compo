@@ -1,0 +1,11 @@
+import { loadImage, createCanvas } from '@napi-rs/canvas';
+import { writeFileSync } from 'node:fs';
+const img = await loadImage(process.argv[2]);
+const c = createCanvas(720, 720);
+const ctx = c.getContext('2d');
+ctx.fillStyle = '#fff';
+ctx.fillRect(0, 0, 720, 720);
+ctx.drawImage(img, Number(process.argv[3]), Number(process.argv[4]), 240, 240, 0, 0, 720, 720);
+const out = `demo/genesis-face/ear-zoom-${Date.now() % 100000}.png`;
+writeFileSync(out, c.toBuffer('image/png'));
+console.log(out);

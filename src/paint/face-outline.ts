@@ -51,7 +51,6 @@ export interface FaceOutlineSpec {
   ownerFace?: {
     faceTopF: number; faceBotF: number;
     rows: Array<[number, number]>;
-    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
     hairRows?: Array<[number, number, number]>;
     neckRows?: Array<[number, number, number]>;
     tracedStrokes?: Array<Array<[number, number]>>;
@@ -237,8 +236,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       // the traced rows stop at the drawn tip's measurable width — close
       // the chin to a POINT past the last row (rows narrower than the
       // scan's 12px floor were dropped, and an open bottom got closed by
-      // the bezier as a straight chord)
-      arc.push([fcx, yHairline + chinT * fh + 0.012 * fh]);
+      // the bezier as a straight chord). The tip y follows the DRAWN span
+      // (rowYAt), not the photo box — yHairline + chinT·fh is a different
+      // row whenever the drawn face top ≠ the photo hairline
+      arc.push([fcx, rowYAt(chinT) + 0.012 * fh]);
     } else {
       for (let u = 0; u <= 1.0001; u += 0.03) {
         const off = (capWR - capWL) / 2 - ((capWR + capWL) / 2) * Math.cos(Math.PI * u);
@@ -277,8 +278,10 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     const rightPts: Pt[] = hr.map(([yF, , xrF]) => [xrF * w, yF * h] as Pt);
     const topChord: Pt[] = [[hr[0][1] * w, hr[0][0] * h], [hr[0][2] * w, hr[0][0] * h]];
     const inkA = (process.env.NO_HAIR ? 0 : 0.8) * a;
+    // BOTH falls go through the pen — the right side was fed as a raw
+    // polyline once and its per-row jitter read as a faceted wire
     paintStroke(data, w, h, smoothCurve(leftPts), wContour, INK, inkA);
-    paintStroke(data, w, h, rightPts, wContour, INK, inkA);
+    paintStroke(data, w, h, smoothCurve(rightPts), wContour, INK, inkA);
     paintStroke(data, w, h, topChord, wContour, INK, inkA);
   } else if (process.env.NO_CURTAIN !== '1') {
     // the side strokes run from the canvas bottom UP to where the hair
@@ -557,22 +560,9 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // line: its inner edge rides the cheek (the separation the owner asked
   // for), the rim bulges out modestly, the lobe rounds back to the cheek.
   for (const s of [-1, 1] as const) {
-    // v26: the owner's TRACED ear ink — the drawn blob's outer/inner rows
-    // are the ear outline directly (no parametric shape, no ring)
-    if (own) {
-      const rows = s < 0 ? own.earRowsL : own.earRowsR;
-      if (rows && rows.length >= 4) {
-        // v27 traces store the drawn ear ink's own canvas coordinates
-        const loop: Pt[] = [];
-        for (const [yF, oF, iF] of rows) loop.push([oF * w, yF * h]);
-        for (let i = rows.length - 2; i >= 0; i--) loop.push([rows[i][2] * w, rows[i][0] * h]);
-        loop.push(loop[0]);
-        paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);
-        continue;
-      }
-    }
-    // under the owner trace an undrawn ear stays undrawn (v26 — the
-    // v25 band/poke overrides served the parametric ear, now replaced)
+    // under the owner trace the drawn ears replay through the traced
+    // strokes (the ear is two open strokes — contour + fold — not a
+    // band), and an undrawn ear stays undrawn
     if (own) continue;
     const earData = earOf(s);
     const { cheekAt } = earData;
@@ -630,12 +620,14 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       if (pts.length > 2) paintStroke(data, w, h, smoothCurve(pts), wContour * 0.85, INK, 0.7 * a);
     }
   }
-  // the remaining TRACED strokes (necklace, shoulders, interior waves) —
-  // the owner's own lines, replayed as drawn
-  if (false && own?.tracedStrokes?.length) { // deferred: run-chaining merges parallel strokes into zigzag masses
-    for (const st of own!.tracedStrokes!) {
+  // the remaining TRACED strokes (neck, necklace, shoulders, waves,
+  // curtain tips) — the owner's own lines, centerline-vectorized by the
+  // tracer and replayed as drawn. A hair lighter than the contours
+  // (secondary ink weight, like a real 线稿's inner strokes)
+  if (own?.tracedStrokes?.length) {
+    for (const st of own.tracedStrokes) {
       if (st.length < 3) continue;
-      paintStroke(data, w, h, st.map(([xF, yF]) => [xF * w, yF * h] as Pt), wContour * 0.85, INK, 0.72 * a);
+      paintStroke(data, w, h, smoothCurve(st.map(([xF, yF]) => [xF * w, yF * h] as Pt)), wContour * 0.8, INK, 0.6 * a);
     }
   }
 }

@@ -106,15 +106,14 @@ export interface FaceFitData {
   /** the OWNER'S hand-drawn face (v27): everything is TRACED from the
    *  owner-fixes layer as canvas fractions — rows: [tF, halfFw] the drawn
    *  face outline (tF 0..1 over the drawn span, half as a fraction of the
-   *  canvas width); earRowsL/R: [yF, outerFw, innerFw]; hairRows: the
-   *  drawn hair/body outer silhouette [yF, xlFw, xrFw]; neckRows: the
-   *  drawn neck lines [yF, xlFw, xrFw]; tracedStrokes: generic chains
-   *  (necklace, shoulders, waves). When present they ARE the face line,
-   *  the ears, the hair silhouette, the neck and the figure details */
+   *  canvas width); hairRows: the drawn hair/body outer silhouette
+   *  [yF, xlFw, xrFw]; neckRows: the drawn neck lines [yF, xlFw, xrFw];
+   *  tracedStrokes: generic centerline chains (ears, necklace, shoulders,
+   *  waves). When present they ARE the face line, the hair silhouette,
+   *  the neck and the figure details */
   ownerFace?: {
     faceTopF: number; faceBotF: number;
     rows: Array<[number, number]>;
-    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
     hairRows?: Array<[number, number, number]>;
     neckRows?: Array<[number, number, number]>;
     tracedStrokes?: Array<Array<[number, number]>>;
@@ -1486,7 +1485,6 @@ export function headSpecFromFit(fit: FaceFitData): {
   ownerFace?: {
     faceTopF: number; faceBotF: number;
     rows: Array<[number, number]>;
-    earRowsL?: Array<[number, number, number]>; earRowsR?: Array<[number, number, number]>;
     hairRows?: Array<[number, number, number]>;
     neckRows?: Array<[number, number, number]>;
     tracedStrokes?: Array<Array<[number, number]>>;
