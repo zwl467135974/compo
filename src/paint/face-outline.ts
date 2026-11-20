@@ -129,7 +129,12 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the OWNER'S oval outranks the measured spline (v25)
     if (own) {
       const dy = (yHairline + t * fh - own.cy) / own.b;
-      return Math.abs(dy) >= 1 ? 0 : own.a * Math.sqrt(1 - dy * dy);
+      if (Math.abs(dy) >= 1) return 0;
+      let half = own.a * Math.sqrt(1 - dy * dy);
+      // the owner (round 7): the chin is a bit POINTED — below the
+      // ellipse's mid the oval narrows faster than a true ellipse
+      if (dy > 0.45) half *= 1 - 0.42 * Math.pow((dy - 0.45) / 0.55, 1.6);
+      return half;
     }
     const { cheekAt } = earOf(s);
     return cheekAt ? cheekAt(t) : g.faceHalfAt(yHairline + t * fh, s);
@@ -308,7 +313,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   for (const s of [-1, 1] as const) {
     const cy = s < 0 ? g.eyeYL : g.eyeYR;
     const cx = fcx + s * eyeDX;
-    const hw = eyeHW, hh = eyeHW * 0.62;
+    // the owner (round 7): the measured eyes read small — 12% up
+    const hw = eyeHW * 1.12, hh = hw * 0.62;
     // lids: the inner corner lower, the outer corner lifted (canon: 外角
     // 上扬). The sweep is MIRRORED per side — `cx + s·hw·0.95·(1−1.9u)`
     // walks the nose-side corner to the temple-side corner; the
@@ -338,7 +344,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // iris + pupil: hidden under the upper lid AND open at the bottom —
     // a draftsman fades the ring into the lower lid instead of cutting a
     // flat shelf (the shelf read as a construction chord)
-    const ir = hh * 0.92;
+    // the iris grows with the eye AND a step of its own (round 7)
+    const ir = hh * 1.05;
     const icY = cy - hh * 0.16;
     const iris: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.04) {
@@ -402,7 +409,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // narrower than the parting (the cold review: the full-width symmetric
   // lens read as a fish)
   {
-    const mw = mouthHW;
+    // the owner (round 7): the mouth reads small — 18% up
+    const mw = mouthHW * 1.18;
     // THREE lines, each a single smooth curve, each ending at a different
     // width — the old corner terms (abs-power lifts over mismatched
     // widths) crossed each other and knotted both corners (cold review 5)
@@ -443,10 +451,18 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
       ? { ...earData.band, top: own.earTopT, bot: own.earBotT, poke: own.poke }
       : earData.band;
     if (!band || !cheekAt) continue;
+    // the owner (round 7): the generated ear reads BIGGER than the sketch
+    // it was fitted to — 20% narrower poke, the band tightened 12% about
+    // its centre
+    if (own) {
+      const c = (band.top + band.bot) / 2, half2 = (band.bot - band.top) * 0.44;
+      band.top = c - half2;
+      band.bot = c + half2;
+    }
     // the measured poke ran ~0.015 (the parse read the hidden ear) — a
     // crescent 5px wide × 150px tall. The FULL ear (the owner wants the
     // whole outline, hair-shadowed or not) is ~45% of its height wide.
-    const pokeFh = (own ? own.poke : 0.11) * fh;
+    const pokeFh = (own ? own.poke * 0.8 : 0.11) * fh;
     if (pokeFh < 2) continue;
     const bandH = band.bot - band.top;
     // the lobe hangs just PAST the measured band (canon: ear spans brow
