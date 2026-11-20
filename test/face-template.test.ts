@@ -14,9 +14,31 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { docToFit, fitToDoc, portraitOutlineSpec } from '../demo/portrait-frame.js';
+import { buildGeom } from '../src/paint/facetemplate.js';
 import { applyOps } from '../src/ops.js';
 import { drawFaceTemplate, renderHead, validateFaceSpec, splineHalfAt } from '../src/paint/facetemplate.js';
+
+test('portrait registration — crop origin, placed photo, measured axis and owner apex', async () => {
+  const dir = 'demo/genesis-face/';
+  const fit = JSON.parse(readFileSync(dir + 'face-fit.json', 'utf8'));
+  const s = portraitOutlineSpec(fit, 1424, 1796);
+  const g = buildGeom(s.w, s.h, 0, s.faceH, { ...s, rows: s.rowRatios });
+  const full = await loadImage(dir + 'compare/images/real-id.png');
+  const head = await loadImage(dir + 'compare/images/real-head.png');
+  const ctx = createCanvas(head.width, head.height).getContext('2d');
+  ctx.drawImage(full, 0, -20);
+  const crop = ctx.getImageData(0, 0, head.width, head.height).data;
+  ctx.drawImage(head, 0, 0);
+  assert.deepEqual(crop, ctx.getImageData(0, 0, head.width, head.height).data);
+  assert.deepEqual(fitToDoc(0, 0), [240, 160]);
+  assert.deepEqual(docToFit(...fitToDoc(100.25, -4.5)), [100.25, -4.5]);
+  assert.equal(g.fcx, 240 + 4 * fit.centerX);
+  assert.equal(g.yEyes, 80 + 4 * (20 + fit.yHairline + fit.rows.eyes * fit.faceHpx));
+  assert.equal(s.ownerFace?.apexY, 80 + 4 * (20 + fit.ownerFace.apexY));
+  assert.deepEqual(s.hairBoundsPx, { top: 160, bottom: 80 + 4 * full.height - 1 });
+});
 
 const W = 640; // wide enough for the measured hair curtains (0.58·faceH) + the ear zone
 const H = 620;

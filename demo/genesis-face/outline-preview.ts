@@ -1,39 +1,33 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { drawFaceOutline } from '../../src/paint/face-outline.js';
-import { scaleFit, headSpecFromFit } from '../../src/paint/face-fit.js';
+import { loadProject } from '../../src/loader.js';
+import { portraitOutlineSpec } from '../portrait-frame.js';
 
+const { root, manifest } = loadProject('demo/portrait.compo');
+const { width: w, height: h } = manifest.canvas;
+const photo = manifest.layers.find(l => l.id === 'photo-ref');
+const line = manifest.layers.find(l => l.id === 'line-art');
+if (!photo?.imageFile || !line || photo.transform || line.transform) {
+  throw new Error('Expected photo-ref and line-art in native document coordinates');
+}
 const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
-// the FULL-PHOTO render space: the owner draws on the whole photo, so the
-// line art renders at the doc canvas with the head box placed by
-// yHairlinePx (buildGeom's bottom-anchored default would fill the canvas)
-const S = 4, W = 356 * S, H = 449 * S; // 1424 x 1796 — margins for the body/hair the owner draws
-const PX = (W - 236 * S) / 2, OFF = 20 * S; // the photo sits centred, top margin 80
-const sfit = scaleFit(fit, 236 * S, 163 * S);
-const headSpec = headSpecFromFit(sfit);
-const fhDoc = fit.faceHpx * S;
-const spec = {
-  ...headSpec,
-  faceH: fhDoc / H,
-  yHairlinePx: fit.yHairline * S + OFF,
-  ownerFace: fit.ownerFace
-    ? { ...fit.ownerFace, apexY: fit.ownerFace.apexY * S }
-    : undefined,
-  paper: fit.paper ?? [244, 241, 236],
-};
-const cv = createCanvas(W, H);
+const cv = createCanvas(w, h);
 const ctx = cv.getContext('2d');
-const id = ctx.getImageData(0, 0, W, H);
-drawFaceOutline(id.data, W, H, spec);
+const id = ctx.createImageData(w, h);
+drawFaceOutline(id.data, w, h, portraitOutlineSpec(fit, w, h));
 ctx.putImageData(id, 0, 0);
 writeFileSync('demo/genesis-face/outline-solo.png', cv.toBuffer('image/png'));
-// the A/B: the FULL photo at x4, line art over it at 0.55 (same space)
-const photo = await loadImage('demo/genesis-face/compare/images/real-id.png');
-const c2 = createCanvas(W, H);
-const g2 = c2.getContext('2d');
-g2.drawImage(photo, 0, 0, photo.width, photo.height, 0, 0, W, H);
-g2.globalAlpha = 0.55;
-g2.drawImage(cv, 0, 0);
-g2.globalAlpha = 1;
-writeFileSync('demo/genesis-face/outline-over-photo.png', c2.toBuffer('image/png'));
+
+// Only the comparison sees the photo. The base already has its margins;
+// do not stretch the 236x299 source to the document or include owner ink.
+const base = await loadImage(join(root, photo.imageFile));
+if (base.width !== w || base.height !== h) throw new Error('Photo base is not document-sized');
+const compare = createCanvas(w, h);
+const overlay = compare.getContext('2d');
+overlay.drawImage(base, 0, 0);
+overlay.globalAlpha = line.opacity ?? 1;
+overlay.drawImage(cv, 0, 0);
+writeFileSync('demo/genesis-face/outline-over-photo.png', compare.toBuffer('image/png'));
 console.log('wrote outline-solo.png + outline-over-photo.png');

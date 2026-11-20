@@ -58,6 +58,9 @@ export interface FaceOutlineSpec {
   /** explicit hairline row (canvas px) — the full-photo render space
    *  anchors the head box to the photo, not the canvas bottom */
   yHairlinePx?: number;
+  centerXPx?: number;
+  /** Measured crown row and last reference row for the extrapolated curtains. */
+  hairBoundsPx?: { top: number; bottom: number };
   /** the ink strength multiplier (layer opacity serves the A/B too) */
   alpha?: number;
   /** the light construction guides (centre + feature rows) — opt-IN:
@@ -70,7 +73,7 @@ const INK: [number, number, number] = [46, 42, 38]; // graphite
 function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: FaceOutlineSpec): void {
   const faceH = h * spec.faceH;
   const g: Geom = buildGeom(w, h, 0, spec.faceH, {
-    yHairlinePx: spec.yHairlinePx,
+    yHairlinePx: spec.yHairlinePx, centerXPx: spec.centerXPx,
     rows: spec.rowRatios, eyeOffset: spec.eyeOffset,
     outline: spec.outlineAnchors, outlineL: spec.outlineLAnchors, outlineR: spec.outlineRAnchors,
     hairlineCols: spec.hairlineCols, hairHalf: spec.hairAnchors, hairHalfL: spec.hairLAnchors, hairHalfR: spec.hairRAnchors,
@@ -232,6 +235,8 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
   // the hair curtain silhouette as ONE stroke: up the left side, over the
   // rounded crown, down the right side — separate side curves + a cap arc
   // met at the apex and notched
+  const hairTopY = Math.max(2, spec.hairBoundsPx?.top ?? 2);
+  const hairBottomY = Math.min(h - 1, spec.hairBoundsPx?.bottom ?? h - 1);
   if (process.env.NO_CURTAIN !== '1') {
     // the side strokes run from the canvas bottom UP to where the hair
     // actually starts (the table's first anchor = the dome tip, half 0 —
@@ -239,22 +244,23 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // at the centre); the cap connects the two tops over the tip
     const step = Math.max(1, Math.round(fh / 90));
     const hairTop = (s: 1 | -1): { y: number; x: number } => {
-      for (let y = 2; y <= h - 2; y++) {
+      for (let y = hairTopY; y <= hairBottomY; y++) {
         const half = g.halfAt(y, s);
         if (half >= 1.5) return { y, x: fcx + s * half };
       }
-      return { y: 2, x: fcx };
+      return { y: hairTopY, x: fcx };
     };
     const topL = hairTop(-1), topR = hairTop(1);
     const pts: Pt[] = [];
-    for (let y = h - 1; y >= topL.y; y -= step) pts.push([fcx - g.halfAt(y, -1), y]);
-    const tipY = Math.max(2, Math.min(topL.y, topR.y) - 0.06 * fh);
+    for (let y = hairBottomY; y > topL.y; y -= step) pts.push([fcx - g.halfAt(y, -1), y]);
+    const rise = spec.hairBoundsPx ? Math.min(topL.y, topR.y) - hairTopY : 0.06 * fh;
     for (let u = 0; u <= 1.0001; u += 0.04) {
       const x = topL.x + (topR.x - topL.x) * u;
       const yBase = topL.y + (topR.y - topL.y) * u;
-      pts.push([x, yBase - 0.06 * fh * Math.sin(Math.PI * u)]);
+      pts.push([x, yBase - rise * Math.sin(Math.PI * u)]);
     }
-    for (let y = topR.y; y <= h - 1; y += step) pts.push([fcx + g.halfAt(y, 1), y]);
+    for (let y = topR.y; y < hairBottomY; y += step) pts.push([fcx + g.halfAt(y, 1), y]);
+    pts.push([fcx + g.halfAt(hairBottomY, 1), hairBottomY]);
     paintStroke(data, w, h, pts, wContour, INK, (process.env.NO_HAIR ? 0 : 0.8) * a);
   }
   // the hair INTERIOR strands (the mass lines): the empty band between the
@@ -286,7 +292,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
           const a = angleAt(Math.min(w - 2, Math.max(2, x)), Math.min(h - 2, Math.max(2, y)));
           x += Math.cos(a) * fh * 0.05;
           y += Math.abs(Math.sin(a)) * fh * 0.05 + fh * 0.01;
-          if (x < 4 || x > w - 4 || y > h - 4 || Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, (y - yHairline) / fh)) + 1) break;
+          if (x < 4 || x > w - 4 || y > hairBottomY - 3 || Math.abs(x - fcx) < faceSpanAt(side)(Math.min(chinT - 0.02, (y - yHairline) / fh)) + 1) break;
           strand.push([x, y]);
         }
         if (strand.length >= 4) paintStroke(data, w, h, smoothCurve(strand), wGuide, INK, 0.3 * a);
@@ -318,7 +324,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     // the middle part: crown apex down to the hairline apex
     const part: Pt[] = [];
     for (let u = 0; u <= 1.0001; u += 0.05) {
-      part.push([fcx + 0.007 * fh * Math.sin(Math.PI * u), 2 + (apexY - 2) * u]);
+      part.push([fcx + 0.007 * fh * Math.sin(Math.PI * u), hairTopY + (apexY - hairTopY) * u]);
     }
     if (process.env.NO_PART !== '1') paintStroke(data, w, h, smoothCurve(part), wGuide, INK, 0.32 * a);
     // the curtain INTERIOR locks: a couple of long S-waves per side in
@@ -327,7 +333,7 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     for (const side of [-1, 1] as const) {
       for (const [k, phase] of [[0.45, 0.9], [0.72, 2.2]] as const) {
         const lock: Pt[] = [];
-        for (let y = 70; y <= h - 12; y += 6) {
+        for (let y = hairTopY + 68; y <= hairBottomY - 11; y += 6) {
           const t = Math.min(chinT - 0.02, (y - yHairline) / fh);
           const face = faceSpanAt(side)(t);
           const hair = g.halfAt(y, side);
@@ -511,12 +517,14 @@ function drawFaceOutline(data: Uint8ClampedArray, w: number, h: number, spec: Fa
     if (own) {
       const rows = s < 0 ? own.earRowsL : own.earRowsR;
       if (rows && rows.length >= 4) {
+        // v26 stored both ears' distances negated. The side comes from
+        // the track name, not its sign; replay old and new traces alike.
         const loop: Pt[] = [];
-        for (const [t, oF, iF] of rows) {
-          loop.push([fcx + s * oF * fh, yHairline + t * fh]);
+        for (const [t, oF] of rows) {
+          loop.push([fcx + s * Math.abs(oF) * fh, yHairline + t * fh]);
         }
         for (let i = rows.length - 1; i >= 0; i--) {
-          loop.push([fcx + s * rows[i][2] * fh, yHairline + rows[i][0] * fh]);
+          loop.push([fcx + s * Math.abs(rows[i][2]) * fh, yHairline + rows[i][0] * fh]);
         }
         loop.push(loop[0]);
         paintStroke(data, w, h, smoothCurve(loop), wContour, INK, 0.8 * a);

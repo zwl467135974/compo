@@ -303,6 +303,8 @@ export interface Geom {
 }
 
 export interface FaceMeasure {
+  /** Measured frontal axis on a placed photo; uncropped templates default to w/2. */
+  centerXPx?: number;
   maxHalfRatio?: number;
   /** explicit hairline row in CANVAS px — the head box normally anchors to
    *  the canvas bottom (yHairline = h − faceH); the full-photo render space
@@ -352,7 +354,7 @@ export interface FaceMeasure {
 export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785, measure: FaceMeasure = {}): Geom {
   const t = turn;
   const at = Math.abs(t);
-  const cx = w / 2;
+  const cx = measure.centerXPx ?? w / 2;
   const fcx = cx + t * w * 0.05;
   // all constants measured on the model photo with the calibrated
   // classifier + u2net matte (see OUTLINE): faceH = 123px of the 158px
@@ -371,7 +373,9 @@ export function buildGeom(w: number, h: number, turn: number, faceHRatio = 0.785
   const yChin = h;
   // feature sizes are PHYSICAL measurements — pinned to faceH, NOT scaled
   // with the cheek expansion (widening the cheeks must not grow the eyes)
-  const eyeDX = 0.166 * faceH; // pupils ±20.4px — YuNet-measured
+  // 0.173: the round-8 iris measurement — the photo's pupil spacing is
+  // 172px at faceH 496 (0.166 read 6px narrow, the right eye rode left)
+  const eyeDX = 0.173 * faceH;
   const eyeHW = 0.088 * faceH; // eye opening 20px — the lash line extends it visually
   const noseHW = 0.132 * faceH; // alar span 32.5px — trimmed per owner
   const mouthHW = 0.146 * faceH; // lip corners 37.3px — YuNet-measured
