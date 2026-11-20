@@ -4,7 +4,7 @@ import { drawFaceOutline } from '../../src/paint/face-outline.js';
 import { scaleFit, headSpecFromFit } from '../../src/paint/face-fit.js';
 
 const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
-const S = 3, W = 236 * S, H = 163 * S;
+const S = 4, W = 236 * S, H = 163 * S;
 const sfit = scaleFit(fit, W, H);
 const spec = { w: W, h: H, ...headSpecFromFit(sfit), paper: fit.paper ?? [244, 241, 236] };
 const cv = createCanvas(W, H);

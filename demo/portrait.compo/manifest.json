@@ -2,14 +2,14 @@
   "format": "compo-project",
   "version": 24,
   "canvas": {
-    "width": 708,
-    "height": 489
+    "width": 944,
+    "height": 1196
   },
   "layers": [
     {
       "id": "photo-ref",
       "kind": "image",
-      "name": "底稿·参考照",
+      "name": "底稿·参考照（全幅）",
       "imageFile": "images/photo-base.png"
     },
     {
@@ -23,8 +23,7 @@
       "id": "owner-fixes",
       "kind": "image",
       "name": "自由修正（在这层画）",
-      "imageFile": "images/owner-fixes.png",
-      "visible": false
+      "imageFile": "images/owner-fixes.png"
     }
   ]
 }

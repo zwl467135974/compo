@@ -1,7 +1,14 @@
-// fit the OWNER's hand-drawn face geometry from the owner-fixes layer:
-// clean-row ellipse fit + dome apex + ear extents -> face-fit.json ownerFace
+// measure the OWNER's hand-drawn corrections on the BIG base (944x1196)
+// -> least-squares ellipse + hairline apex + ear band -> face-fit.json
+// doc->fit mapping: fit = (doc - OFF) / S  (x), (doc - OFF) / S (y)
 import { loadImage, createCanvas } from '@napi-rs/canvas';
 import { writeFileSync, readFileSync } from 'node:fs';
+
+const fitData = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
+const S = 4, OFF = 80;
+const cxGuess = fitData.centerX * S;
+const yHairline = fitData.yHairline * S + OFF;
+const fh = fitData.faceHpx * S;
 
 const img = await loadImage('demo/portrait.compo/images/owner-fixes.png');
 const c = createCanvas(img.width, img.height);
@@ -19,29 +26,31 @@ const runsAt = (y: number): Array<[number, number]> => {
   if (s >= 0) runs.push([s, img.width - 1]);
   return runs;
 };
-const cxGuess = 354;
 const mid = (r: [number, number]) => (r[0] + r[1]) / 2;
 
 // CLEAN oval rows: exactly curtain+oval on each side (ear rows have 3+)
 const pts: Array<[number, number]> = [];
-for (let y = 110; y <= 475; y += 2) {
+const faceTop = yHairline + 0.28 * fh, faceBot = yHairline + 1.05 * fh;
+for (let y = Math.round(faceTop); y <= Math.min(img.height - 4, Math.round(faceBot)); y += 3) {
   const L = runsAt(y).filter((r) => mid(r) < cxGuess);
   const R = runsAt(y).filter((r) => mid(r) > cxGuess);
   if (L.length !== 2 || R.length !== 2) continue;
   const [curtL, ovalL] = L;
   const [ovalR, curtR] = R;
-  if (mid(curtL) > 165 || mid(ovalL) < 175 || mid(ovalL) > 330) continue;
-  if (mid(curtR) < 545 || mid(ovalR) > 535 || mid(ovalR) < 380) continue;
+  // the curtain hugs the canvas side, the oval is the inner pair
+  if (mid(curtL) > cxGuess - 240 || mid(ovalL) > cxGuess - 30 || mid(ovalL) < cxGuess - 165) continue;
+  if (mid(curtR) < cxGuess + 240 || mid(ovalR) > cxGuess + 165 || mid(ovalR) < cxGuess + 30) continue;
   pts.push([mid(ovalL), y, mid(ovalR)]);
 }
 console.log('clean oval rows:', pts.length);
+if (pts.length < 40) { console.log('NOT ENOUGH OVAL STROKES — draw the face outline first'); process.exit(1); }
 
 // the ellipse says a is CONSTANT: fit (cy,b) by minimizing the variance
-// of the per-row implied a (the old symmetric-residual metric was blind
-// to b — it slid the boundary and sheared the ellipse tall)
+// of the per-row implied a
 let best: any = null;
-for (let cy = 250; cy <= 330; cy += 1) {
-  for (let b = 150; b <= 230; b += 1) {
+const bMax = Math.round(fh * 0.62), bMin = Math.round(fh * 0.42);
+for (let cy = Math.round(yHairline + fh * 0.5); cy <= Math.round(yHairline + fh * 0.72); cy += 1) {
+  for (let b = bMin; b <= bMax; b += 1) {
     const as: number[] = [];
     for (const [xl, y, xr] of pts) {
       const dy = (y - cy) / b;
@@ -55,55 +64,48 @@ for (let cy = 250; cy <= 330; cy += 1) {
     if (!best || err < best.e) best = { cy, b, e: err, m, cnt: as.length };
   }
 }
+if (!best) { console.log('ELLIPSE FIT FAILED'); process.exit(1); }
 const a = best.m;
 
 // the dome apex: the first WIDE run crossing the centre band (the part
-// line stays ~12px; the flattened dome stroke goes 30+)
+// line stays ~16px at x4; the flattened dome stroke goes 40+)
 let apexY = -1;
-for (let y = 20; y < 220; y++) {
-  const hit = runsAt(y).find((r) => r[0] < cxGuess + 20 && r[1] > cxGuess - 20 && r[1] - r[0] >= 30);
+for (let y = Math.round(yHairline - 0.25 * fh); y < yHairline + 0.35 * fh; y++) {
+  const hit = runsAt(y).find((r) => r[0] < cxGuess + 27 && r[1] > cxGuess - 27 && r[1] - r[0] >= 40);
   if (hit) { apexY = y; break; }
 }
 
 // ears: dark runs just OUTSIDE the oval edge (not the far curtain)
 let earLtop = 1e9, earLbot = -1, earRtop = 1e9, earRbot = -1, pokeL = 0, pokeR = 0;
-for (let y = 150; y < img.height; y += 2) {
+for (let y = Math.round(yHairline + 0.2 * fh); y < img.height; y += 2) {
   const dy = (y - best.cy) / best.b;
   if (Math.abs(dy) >= 1) continue;
   const edgeL = cxGuess - a * Math.sqrt(1 - dy * dy);
   const edgeR = cxGuess + a * Math.sqrt(1 - dy * dy);
   for (const r of runsAt(y)) {
     const m = mid(r);
-    if (r[1] > edgeL - 55 && r[1] < edgeL - 4 && m > 140) {
+    if (r[1] > edgeL - 73 && r[1] < edgeL - 5 && m > edgeL - 110) {
       earLtop = Math.min(earLtop, y); earLbot = Math.max(earLbot, y);
       pokeL = Math.max(pokeL, edgeL - r[0]);
     }
-    if (r[0] > edgeR + 4 && r[0] < edgeR + 55 && m < 620) {
+    if (r[0] > edgeR + 5 && r[0] < edgeR + 73 && m < edgeR + 110) {
       earRtop = Math.min(earRtop, y); earRbot = Math.max(earRbot, y);
       pokeR = Math.max(pokeR, r[1] - edgeR);
     }
   }
 }
-const yHairline = 100, fh = 371;
-// the ear BAND = the intersection of the two sides (a stray curtain run
-// on one side must not stretch the band); the poke = the smaller side
 const earTop = Math.max(earLtop, earRtop);
 const earBot = Math.min(earLbot, earRbot);
-// the fit file lives in FIT space (236x163) — the measurements came off
-// the 708x489 render, so divide the pixel fields by S; the t-ratios are
-// space-free
-const S = 3;
 const ownerFace = {
   cx: +(cxGuess / S).toFixed(2), cy: +(best.cy / S).toFixed(2),
   a: +(a / S).toFixed(2), b: +(best.b / S).toFixed(2),
-  apexY: +(apexY / S).toFixed(2),
+  apexY: +((apexY - OFF) / S).toFixed(2),
   earTopT: +(((earTop) - yHairline) / fh).toFixed(3),
   earBotT: +(((earBot) - yHairline) / fh).toFixed(3),
   poke: +((Math.min(pokeL, pokeR)) / fh).toFixed(3),
 };
 console.log('fit:', JSON.stringify(ownerFace), 'rows', best.cnt, 'residual', best.e.toFixed(1),
-  'earL y', earLtop, '-', earLbot, 'earR y', earRtop, '-', earRbot, 'pokeL', pokeL.toFixed(0), 'pokeR', pokeR.toFixed(0));
-const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
-fit.ownerFace = ownerFace;
-writeFileSync('demo/genesis-face/face-fit.json', JSON.stringify(fit, null, 1));
+  'earL y', earLtop, '-', earLbot, 'earR y', earRtop, '-', earRbot);
+fitData.ownerFace = ownerFace;
+writeFileSync('demo/genesis-face/face-fit.json', JSON.stringify(fitData, null, 1));
 console.log('written to face-fit.json');
