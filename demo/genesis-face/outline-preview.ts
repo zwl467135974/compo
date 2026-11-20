@@ -4,20 +4,34 @@ import { drawFaceOutline } from '../../src/paint/face-outline.js';
 import { scaleFit, headSpecFromFit } from '../../src/paint/face-fit.js';
 
 const fit = JSON.parse(readFileSync('demo/genesis-face/face-fit.json', 'utf8'));
-const S = 4, W = 236 * S, H = 163 * S;
-const sfit = scaleFit(fit, W, H);
-const spec = { w: W, h: H, ...headSpecFromFit(sfit), paper: fit.paper ?? [244, 241, 236] };
+// the FULL-PHOTO render space: the owner draws on the whole photo, so the
+// line art renders at the doc canvas with the head box placed by
+// yHairlinePx (buildGeom's bottom-anchored default would fill the canvas)
+const S = 4, W = 236 * S, H = 299 * S;
+const OFF = 20 * S;
+const sfit = scaleFit(fit, 236 * S, 163 * S);
+const headSpec = headSpecFromFit(sfit);
+const fhDoc = fit.faceHpx * S;
+const spec = {
+  ...headSpec,
+  faceH: fhDoc / H,
+  yHairlinePx: fit.yHairline * S + OFF,
+  ownerFace: fit.ownerFace
+    ? { ...fit.ownerFace, apexY: fit.ownerFace.apexY * S }
+    : undefined,
+  paper: fit.paper ?? [244, 241, 236],
+};
 const cv = createCanvas(W, H);
 const ctx = cv.getContext('2d');
 const id = ctx.getImageData(0, 0, W, H);
 drawFaceOutline(id.data, W, H, spec);
 ctx.putImageData(id, 0, 0);
 writeFileSync('demo/genesis-face/outline-solo.png', cv.toBuffer('image/png'));
-// the A/B: photo head box at 3x, line art over it at 0.55
+// the A/B: the FULL photo at x4, line art over it at 0.55 (same space)
 const photo = await loadImage('demo/genesis-face/compare/images/real-id.png');
 const c2 = createCanvas(W, H);
 const g2 = c2.getContext('2d');
-g2.drawImage(photo, 0, 20, 236, 163, 0, 0, W, H);
+g2.drawImage(photo, 0, 0, photo.width, photo.height, 0, 0, W, H);
 g2.globalAlpha = 0.55;
 g2.drawImage(cv, 0, 0);
 g2.globalAlpha = 1;

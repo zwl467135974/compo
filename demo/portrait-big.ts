@@ -3,7 +3,7 @@
 // space (944x652 = the fit's 236x163 box at x4) and composites at the
 // crop offset (y0=20px -> 80); the curtain silhouettes continue to the
 // canvas bottom so the hair does not stop mid-air.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
@@ -61,7 +61,12 @@ writeFileSync(root + '/images/line-art.png', await la.encode('png'));
 const blank = createCanvas(W, H);
 writeFileSync(root + '/images/owner-fixes.png', await blank.encode('png'));
 
-// rebuild the document at the big canvas
+// rebuild the document at the big canvas, PRESERVING the owner's pen
+// shape layers (they are the corrections this whole loop measures)
+const prev = JSON.parse(readFileSync(root + '/manifest.json', 'utf8'));
+const BASE = new Set(['photo-ref', 'line-art', 'owner-fixes']);
+const kept = prev.layers.filter((l: any) => !BASE.has(l.id) && l.kind === 'image');
+if (kept.length) console.log('keeping owner layers:', kept.map((l: any) => l.id).join(', '));
 const seed: Manifest = {
   format: FORMAT_ID,
   version: FORMAT_VERSION,
@@ -70,6 +75,7 @@ const seed: Manifest = {
     { id: 'photo-ref', kind: 'image', name: '底稿·参考照（全幅）', imageFile: 'images/photo-base.png' },
     { id: 'line-art', kind: 'image', name: '线稿 L1（代码稿·参考）', imageFile: 'images/line-art.png', opacity: 0.5 },
     { id: 'owner-fixes', kind: 'image', name: '自由修正（在这层画）', imageFile: 'images/owner-fixes.png' },
+    ...kept,
   ],
 };
 writeFileSync(root + '/manifest.json', JSON.stringify(seed, null, 2) + '\n');
