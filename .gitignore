@@ -40,3 +40,4 @@ tmp-*.json
 # shipped fit yet — see docs/manual/*/capabilities/face-paint.md): fetch it
 # locally when needed, don't bundle the 50 MB until it earns its size
 models/face-parse-r18.onnx
+tmp-pen-analysis/
