@@ -19,7 +19,7 @@
       "kind": "image",
       "name": "底稿·参考照（全幅）",
       "imageFile": "images/photo-base.png",
-      "visible": true,
+      "visible": false,
       "faceFit": {
         "W": 236,
         "H": 163,
