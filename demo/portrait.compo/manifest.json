@@ -11663,6 +11663,14 @@
       }
     },
     {
+      "id": "hair-detail",
+      "kind": "image",
+      "name": "头发·光波与发丝",
+      "visible": true,
+      "opacity": 0.8,
+      "imageFile": "images/hair-detail.png"
+    },
+    {
       "id": "neck-paint",
       "kind": "image",
       "name": "脖子·肤色",
