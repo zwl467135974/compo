@@ -15,6 +15,14 @@
       "imageFile": "images/canvas-tone.png"
     },
     {
+      "id": "body-paint",
+      "kind": "image",
+      "name": "身体·发丝与上衣",
+      "visible": true,
+      "opacity": 0.95,
+      "imageFile": "images/body-paint.png"
+    },
+    {
       "id": "photo-ref",
       "kind": "image",
       "name": "底稿·参考照（全幅）",
