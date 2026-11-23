@@ -15,12 +15,150 @@
       "imageFile": "images/canvas-tone.png"
     },
     {
-      "id": "body-paint",
+      "id": "p-cloth",
       "kind": "image",
-      "name": "身体·发丝与上衣",
+      "name": "上衣·底色",
       "visible": true,
-      "opacity": 0.95,
-      "imageFile": "images/body-paint.png"
+      "opacity": 1,
+      "imageFile": "images/p-cloth.png",
+      "mask": {
+        "file": "images/cloth.region.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-cloth-light",
+      "kind": "image",
+      "name": "上衣·褶皱亮部",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-cloth-light.png",
+      "clipTo": "p-cloth",
+      "mask": {
+        "file": "images/cloth.light.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair",
+      "kind": "image",
+      "name": "头发·底色",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-hair.png",
+      "mask": {
+        "file": "images/hair.region.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair-dark",
+      "kind": "image",
+      "name": "头发·暗部",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-hair-dark.png",
+      "clipTo": "p-hair",
+      "mask": {
+        "file": "images/hair.dark.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair-light",
+      "kind": "image",
+      "name": "头发·受光发波",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-hair-light.png",
+      "clipTo": "p-hair",
+      "mask": {
+        "file": "images/hair.light.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair-glint",
+      "kind": "image",
+      "name": "头发·光泽",
+      "visible": true,
+      "opacity": 0.9,
+      "imageFile": "images/p-hair-glint.png",
+      "clipTo": "p-hair",
+      "mask": {
+        "file": "images/hair.glint.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin",
+      "kind": "image",
+      "name": "肤色·脸脖耳",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-skin.png",
+      "mask": {
+        "file": "images/skin.region.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-shadow",
+      "kind": "image",
+      "name": "肤色·明暗",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-skin-shadow.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.shadow.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-deep",
+      "kind": "image",
+      "name": "肤色·最深阴影",
+      "visible": true,
+      "opacity": 0.9,
+      "imageFile": "images/p-skin-deep.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.deep.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-light",
+      "kind": "image",
+      "name": "肤色·受光面",
+      "visible": true,
+      "opacity": 0.55,
+      "imageFile": "images/p-skin-light.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.light.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-features",
+      "kind": "image",
+      "name": "五官·眉眼鼻唇",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-features.png",
+      "clipTo": "p-skin"
     },
     {
       "id": "photo-ref",
@@ -11642,68 +11780,6 @@
           "left": 0.008,
           "right": 0
         }
-      }
-    },
-    {
-      "id": "paint-base",
-      "kind": "image",
-      "name": "画布底·肤色（参数化，零照片像素）",
-      "imageFile": "images/paint-base.png",
-      "transform": {
-        "x": 240,
-        "y": 160,
-        "width": 944,
-        "height": 652
-      },
-      "visible": true,
-      "mask": {
-        "file": "images/paint-base.mask.png",
-        "enabled": true,
-        "linked": true
-      }
-    },
-    {
-      "id": "hair-detail",
-      "kind": "image",
-      "name": "头发·光波与发丝",
-      "visible": true,
-      "opacity": 0.8,
-      "imageFile": "images/hair-detail.png"
-    },
-    {
-      "id": "neck-paint",
-      "kind": "image",
-      "name": "脖子·肤色",
-      "visible": true,
-      "opacity": 0.92,
-      "imageFile": "images/neck-paint.png"
-    },
-    {
-      "id": "face-zones",
-      "kind": "image",
-      "name": "脸部肤色分区",
-      "visible": true,
-      "opacity": 1,
-      "imageFile": "images/face-zones.png",
-      "transform": {
-        "x": 240,
-        "y": 160,
-        "width": 944,
-        "height": 652
-      }
-    },
-    {
-      "id": "ear-paint",
-      "kind": "image",
-      "name": "双耳·肤色（owner 结构 + 分割轮廓）",
-      "visible": true,
-      "opacity": 0.9,
-      "imageFile": "images/ear-paint.fill.png",
-      "transform": {
-        "x": 240,
-        "y": 160,
-        "width": 944,
-        "height": 652
       }
     },
     {

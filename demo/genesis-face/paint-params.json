@@ -1,0 +1,97 @@
+{
+ "note": "stage C — flat colour layers (compo procedural fills) + measured luminance-band masks. Colours: mean photo colour of a luminance band under the region (b-palette.ts).",
+ "colours": {
+  "p-cloth": [
+   27,
+   23,
+   24
+  ],
+  "p-cloth-light": [
+   70,
+   62,
+   62
+  ],
+  "p-hair": [
+   46,
+   32,
+   28
+  ],
+  "p-hair-dark": [
+   20,
+   13,
+   11
+  ],
+  "p-hair-light": [
+   122,
+   95,
+   82
+  ],
+  "p-hair-glint": [
+   178,
+   144,
+   124
+  ],
+  "p-skin": [
+   228,
+   197,
+   179
+  ],
+  "p-skin-shadow": [
+   198,
+   160,
+   142
+  ],
+  "p-skin-deep": [
+   156,
+   114,
+   102
+  ],
+  "p-skin-light": [
+   246,
+   218,
+   204
+  ]
+ },
+ "skin": {
+  "featureFillSigma": 14,
+  "fieldSigma": 4.5,
+  "bands": {
+   "shadow": [
+    0.1,
+    0.8
+   ],
+   "deep": [
+    0.62,
+    1
+   ],
+   "light": [
+    0.25,
+    1
+   ]
+  },
+  "lumaPct": [
+   0.04,
+   0.78,
+   0.97
+  ]
+ },
+ "hair": {
+  "fieldSigma": 2.2,
+  "lumaPct": [
+   0.02,
+   0.5,
+   0.9
+  ],
+  "glintLuma": [
+   125,
+   175
+  ]
+ },
+ "cloth": {
+  "fieldSigma": 5,
+  "luma": [
+   27,
+   52
+  ]
+ }
+}
