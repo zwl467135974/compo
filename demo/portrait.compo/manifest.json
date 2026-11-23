@@ -11655,6 +11655,24 @@
       }
     },
     {
+      "id": "ear-paint",
+      "kind": "image",
+      "name": "左耳·肤色",
+      "visible": true,
+      "opacity": 0.85,
+      "imageFile": "images/ear-paint.fill.png",
+      "transform": {
+        "x": 410,
+        "y": 470,
+        "width": 150,
+        "height": 220
+      },
+      "mask": {
+        "file": "images/ear-paint.mask.png",
+        "enabled": true
+      }
+    },
+    {
       "id": "line-art",
       "kind": "image",
       "name": "线稿 L1（代码稿·参考）",
