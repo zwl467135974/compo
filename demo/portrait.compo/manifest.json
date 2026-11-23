@@ -11657,19 +11657,15 @@
     {
       "id": "ear-paint",
       "kind": "image",
-      "name": "左耳·肤色",
+      "name": "双耳·肤色（owner 结构 + 分割轮廓）",
       "visible": true,
-      "opacity": 0.85,
+      "opacity": 0.9,
       "imageFile": "images/ear-paint.fill.png",
       "transform": {
-        "x": 410,
-        "y": 470,
-        "width": 150,
-        "height": 220
-      },
-      "mask": {
-        "file": "images/ear-paint.mask.png",
-        "enabled": true
+        "x": 240,
+        "y": 160,
+        "width": 944,
+        "height": 652
       }
     },
     {

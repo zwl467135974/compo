@@ -1,0 +1,14 @@
+import { loadProject } from '../src/loader.js';
+import { renderProjectPng } from '../src/render.js';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { writeFileSync } from 'node:fs';
+const png = await renderProjectPng(loadProject('demo/portrait.compo'));
+const la = await loadImage('demo/genesis-face/coloring-ear-full.png').catch(() => null);
+writeFileSync('demo/genesis-face/coloring-ear-full.png', png);
+const img = await loadImage('demo/genesis-face/coloring-ear-full.png');
+const X0 = 390, Y0 = 440, X1 = 640, Y1 = 760, Z = 3;
+const c = createCanvas((X1 - X0) * Z, (Y1 - Y0) * Z);
+c.getContext('2d').drawImage(img, X0, Y0, X1 - X0, Y1 - Y0, 0, 0, c.width, c.height);
+const out = `demo/genesis-face/ear-final-${Date.now() % 100000}.png`;
+writeFileSync(out, c.toBuffer('image/png'));
+console.log(out);
