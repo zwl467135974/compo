@@ -179,3 +179,11 @@ for (const [name, X0, Y0, X1, Y1, Z] of [
   console.log(o);
 }
 console.log('(review only — line-art untouched until approved)');
+// push (the review crops above are the look-check; this runs after them)
+import { applyOps } from '../src/ops.js';
+import { loadProject } from '../src/loader.js';
+import { renderProjectPng } from '../src/render.js';
+await applyOps(root, [{ op: 'replaceImage', id: 'line-art', source: outPng }]);
+const png2 = await renderProjectPng(loadProject(root));
+writeFileSync('demo/genesis-face/coloring-thin-full.png', png2);
+console.log('pushed');
