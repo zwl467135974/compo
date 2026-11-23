@@ -19,7 +19,7 @@
       "kind": "image",
       "name": "底稿·参考照（全幅）",
       "imageFile": "images/photo-base.png",
-      "visible": false,
+      "visible": true,
       "faceFit": {
         "W": 236,
         "H": 163,
@@ -11624,8 +11624,8 @@
             "bot": 0.306
           },
           "right": {
-            "dx0": 0.105,
-            "dx1": 0.339,
+            "dx0": 0.09,
+            "dx1": 0.29,
             "top": 0.258,
             "bot": 0.306
           }
@@ -11658,7 +11658,7 @@
       "id": "ear-paint",
       "kind": "image",
       "name": "双耳·肤色（owner 结构 + 分割轮廓）",
-      "visible": true,
+      "visible": false,
       "opacity": 0.9,
       "imageFile": "images/ear-paint.fill.png",
       "transform": {
@@ -11674,7 +11674,7 @@
       "name": "线稿 L1（代码稿·参考）",
       "imageFile": "images/line-art.png",
       "opacity": 0.5,
-      "visible": true
+      "visible": false
     },
     {
       "id": "owner-fixes",
