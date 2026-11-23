@@ -11655,6 +11655,28 @@
       }
     },
     {
+      "id": "neck-paint",
+      "kind": "image",
+      "name": "脖子·肤色",
+      "visible": true,
+      "opacity": 0.92,
+      "imageFile": "images/neck-paint.png"
+    },
+    {
+      "id": "face-zones",
+      "kind": "image",
+      "name": "脸部肤色分区",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/face-zones.png",
+      "transform": {
+        "x": 240,
+        "y": 160,
+        "width": 944,
+        "height": 652
+      }
+    },
+    {
       "id": "ear-paint",
       "kind": "image",
       "name": "双耳·肤色（owner 结构 + 分割轮廓）",
