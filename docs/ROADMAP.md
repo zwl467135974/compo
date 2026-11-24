@@ -4981,3 +4981,43 @@ Owner-gate status:
   art-depth line (②.7 hair/neck/shoulders, pore micro-texture, part-level
   puppet warping) continues in docs/genesis.md — outside this program.
 
+## 2026-11-24 — record: the replication line's tooling verdict, an iteration list for both surfaces
+
+The Genesis replication line (line art + colour, 11-13 → 11-24) was the
+longest real task compo has been driven through. Its audit is
+[docs/compo-iteration-list-2026-11-24.md](compo-iteration-list-2026-11-24.md).
+Recorded here because it bears on the direction decision of 11-05 ("every
+failure is a software defect (fix) or a skill defect (train)"):
+
+- **What the line used**: the project format, `applyOps`, the compositor,
+  git — about 280 commits without a wrecked document. **What it did not**:
+  of the 56 ops the painting calls five, all storage (`updateLayer`,
+  `importImage`, `addLayer`, `removeLayer`, `setMask`); the imaging was
+  written on raw canvas (3,050 lines in `demo/paint/`).
+- **Three agent gaps by the roadmap's own rule** (an editor-resident
+  algorithm ships with its op): the refine-mask chain
+  (`src/paint/refine-mask.ts`) has no op; expand / contract / feather of an
+  existing mask has no op; `compo_render` takes no rect, scale or layer
+  subset and returns no image. One verified defect: a clip cannot be
+  released over JSON (`clipTo: null` is rejected, `undefined` cannot be sent).
+- **Two gaps on both surfaces**: neither can measure (no histogram anywhere,
+  not even in Levels and Curves; `compo_probe` is points and rects), and
+  neither has a linked comparison of a reference against the work (the
+  editor's reference window is not linked to the canvas; the agent has no
+  crop or layer-subset render).
+- **One finding that belongs to the product**: with the document open in the
+  editor, a human's unsaved edits and an agent's write are reconciled per
+  document, all or nothing, and a reload clears the undo history; the layer
+  lock binds 13 brush-type ops but not `replaceImage`, `removeLayer` or
+  `updateLayer`. The line's most effective loop — the owner's stroke as the
+  spec — ran on a merge script outside the product.
+- **Proposed order**: P0 look, measure, the missing mask ops, apply receipts
+  and dry run; P1 locks with provenance, per-layer reconciliation, correction
+  as a protocol; P2 tone bands as layers, strokes from a direction field,
+  recipes and snapshots, instance guards, the face-parse model shipped.
+  Sizes in the doc are estimates; nothing is scheduled — the ranking is the
+  owner's.
+- **Acceptance proposed**: the replication line re-run through compo instead
+  of around it, with the portrait as a task-corpus card ("photo → painted
+  portrait").
+

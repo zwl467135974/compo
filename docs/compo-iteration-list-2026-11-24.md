@@ -1,0 +1,188 @@
+# compo's iteration list, from the portrait replication line (2026-11-24)
+
+[English](compo-iteration-list-2026-11-24.md) | [中文](compo-iteration-list-2026-11-24.zh-CN.md)
+
+The Genesis replication line (line art 11-13 → 11-20, colour 11-20 → 11-24)
+was run as a real task: paint a photograph with zero photo pixels, the owner
+correcting by hand. It is the longest task compo has been driven through —
+about 280 commits, both agent surfaces and the editor in daily use — so it
+is also the best evidence yet of what compo should get better at. This is
+the audit: what the line actually used, where each surface stood, and what
+to build. Everything below was read in the tree at commit 8e26d60 (file and
+line given); nothing is taken from memory.
+
+## 1. What compo was used for
+
+- The final colouring toolkit (`demo/paint/`, 3,050 lines) calls five ops:
+  `updateLayer` (14 call sites), `importImage` (7), `addLayer` (5),
+  `removeLayer` (2), `setMask` (1). All five store or remove pixels. compo
+  has 56 ops; not one that produces pixels is in the painting. The features
+  stage alone has 127 lines of raw 2D-context calls, and nine files import
+  `@napi-rs/canvas` directly.
+- What the toolkit borrows from compo is the frame, not the imaging:
+  `applyOps` (atomic apply + validation), the loader, the renderer, the path
+  tracer.
+- What held for the whole line: the project-as-folder under git (every step
+  revertible, the owner signs off commits), `applyOps` (no wrecked document
+  in about 280 commits), the compositor (26 layers, clips, masks), the live
+  view.
+
+So compo was a reliable document format, transaction engine and compositor.
+It was not the imaging and measuring toolbox this work needed: the agent
+wrote that itself, on raw canvas, and met every engine quirk doing it.
+
+## 2. The two surfaces, area by area
+
+The north star says human editing is the product. The first version of this
+list was written from the agent's side; the editor was audited afterwards
+and changed it (§4).
+
+| area | editor (the human) | agent (ops · MCP · CLI) | the gap is on |
+|---|---|---|---|
+| 1 looking and comparing | zoom, navigator, rulers; Alt+click on an eye solos a layer; a floating reference window (image, zoom, eyedropper) that is not linked to the canvas; the 差值 blend mode by hand; a 10×12 ΔE grid compare inside the face panel | `compo_render` writes the whole image only — no rect, scale or layer subset, and no image back over MCP; `compo_face_grid` ranks grid cells | both: a comparison is by eye in a 324×260 panel, or a full render cropped by a script |
+| 2 measuring | cursor position in the status bar; the eyedropper sets the foreground colour | `compo_probe`: RGBA at points; mean / min / max / coverage for rects | both: no histogram anywhere, not even in Levels and Curves; no info panel, no statistics by mask, no profiles, no difference against a reference |
+| 3 selection and masks | wand, colour range, luminosity mask, object and subject select, expand, contract, feather, edge-aware feather, 选择并遮住 (smooth, shift edge, contrast, feather; the output is a selection or a layer mask), 清理蒙版 | `setMask` with a file, a colour key, a luminosity band, a colour range, the ML subject, a region snap; `pathToMask` | the agent: the refine chain and expand / contract / feather of an existing mask are editor-only. Both lack a boundary snapped to image edges, a zoomed refine preview, and masks from the face parse's classes |
+| 4 tone into colour layers | curves, levels, gradient map with a ramp editor, 25 kinds in the 调整图层 menu; `posterize` and `threshold` are in the format but have no editor dialog | the same adjustments, 41 kinds in the engine | both: no solid-colour layer kind, no "tone bands as layers". This line's rule was "no photo pixels", and an adjustment over the photo is the photo |
+| 5 strokes from a field | the brush family (38 built-ins, presets, .abr), power stroke; the face panel's planner, driven by the parametric fit | `strokePath`; `addStrokes` (10,000 per layer); `planStrokes` (fit-driven) | both: no stroke planning from a direction field measured on an image |
+| 6 the owner's correction | the layer lock (the editor refuses paint, move, transform, delete); an external-change watch with an all-or-nothing choice; autosave; a manual export of this session's v2 strokes | 13 brush-type ops refuse a locked layer; `replaceImage`, `importImage` when `as` names an existing image, `removeLayer`, `updateLayer` and `setMask` do not check it; no author on a stroke | both, and it is the most serious row: §3.5–3.7 |
+| 7 looking before committing | dialogs keep a snapshot from before they opened and Cancel restores it; sliders preview live; everything is undoable | `compo_apply` returns a text report; the pixels show only after a full render | the agent — and the editor cannot review an agent's change: with a clean document it reloads silently, and the reload clears the undo history |
+| 8 replay | adjustments re-open; v2 strokes replay bit-identically; a linear history dialog; a crash journal | ops replay by `opId`; nothing records which op made a layer | both: baked pixel operations have no recipe; no snapshots; no project hygiene (12 image files the manifest does not reference: 9 leftovers and 3 the stroke stage reads as inputs) |
+| 9 live view and instances | the editor reloads an agent's write within 1.5 s when the document is clean | `compo watch`: 136 lines, the whole image, no lock | both: no single-instance guard in the watcher or in the Tauri shell |
+| 10 models | face parse over wasm (0.5–2 s), the model an optional 50 MB fetch | the `faceParse` op, the model optional | both: the hard floor says heavy assets ship in the installer, and this one does not |
+| 11 clearing a clip | works | impossible over JSON: `null` is rejected by validation and `undefined` cannot be sent | the agent (verified: "clipTo must be a non-empty string") |
+| 12 incremental rendering | yes — the changed layer's dependency cone | no — every render is the whole document | the agent |
+
+Where the evidence lives:
+
+- reference window `editor/src/reference-window.ts` (canvas 324×260, lines
+  80–81); solo `editor/src/layers-panel.ts:223–228`; grid compare
+  `editor/src/face-paint-panel.ts:338–350`.
+- `compo_render` and `compo_probe` schemas `src/mcp.ts:173–200` and
+  `339–352`; MCP returns text only.
+- status bar `editor/index.html:347–355`; "histogram" appears in the editor
+  only as the comment on Auto Levels (`editor/src/document.ts:1336`).
+- selection toolkit `editor/src/selection.ts` (wand 142, colour range 174,
+  edge-aware feather 182, feather 224, expand / contract 277) and the Select
+  menu `editor/src/main.ts:4622–4660`; 选择并遮住 `editor/src/main.ts:4193–4315`
+  over `src/paint/refine-mask.ts:86–99`; `setMask` `src/ops.ts:61–82`.
+- layer kinds `src/types.ts:416`; mask `src/types.ts:96–106`; the adjustment
+  kinds `src/types.ts:265–412` against the editor's list
+  `editor/src/dialogs.ts:70–100` ("posterize" occurs nowhere in `editor/src`).
+- locks: the 13 checks `src/ops.ts:1168–3199`; `importImage` `src/ops.ts:3398–3413`
+  (it writes `images/<as>.png` in place); `replaceImage` `src/ops.ts:3414–3440`;
+  `removeLayer` `src/ops.ts:1397`.
+- external watch `editor/src/main.ts:413–452`, autosave `398–411`, history
+  cleared on load `editor/src/document.ts:434–435`, stroke export
+  `editor/src/main.ts:5160–5185`; the luminosity-mask entry
+  `editor/src/layers-panel.ts:482`.
+- `compo watch` `src/watch.ts`; Tauri dependencies `src-tauri/Cargo.toml:10–16`;
+  the wasm face parse `editor/src/ml-parse-web.ts:1–8`.
+- clearing a clip in the editor `editor/src/main.ts:5527`; the validation
+  `src/loader.ts:1019–1021`.
+- incremental compositor `editor/src/live.ts:1–6`.
+
+## 3. The list, in order
+
+Sizes are relative estimates. "Both" means the same kernel lands format-first
+and appears on the two surfaces together, which is the project's standing
+rule.
+
+### P0 — nothing new in the format or the engine; every task repeats them
+
+**3.1 A way to look (both, M).** `compo_render` takes a rect, a scale and a
+layer subset, and returns the image as MCP image content. The editor gains a
+linked comparison: a reference layer against the composite at the same zoom,
+with blink, wipe and difference. The face panel's `gridCompare` is generalized
+to a mask or a rect and offered as a command.
+
+**3.2 A way to measure (both, M).** In the editor: a histogram in Levels and
+Curves, a histogram panel, an info panel with position, colour and depth. On
+the agent side `compo_probe` learns statistics by mask (percentiles, mean,
+signed and absolute difference against a reference layer), row and column
+profiles, line tracking, and a direction field. Nearly every shape in the
+portrait came from a scan of this kind, written as a throwaway script.
+
+**3.3 The mask ops that are missing on the agent side (agent, S).** The
+refine chain (`refineSelectionMask`: smooth, shift edge, contrast, feather),
+expand, contract and feather applied to an existing mask, and one op that
+turns face-parse classes into masks. The kernels exist; only the ops are
+new. On both surfaces afterwards: a boundary snapped to image edges within a
+radius, and a refine preview that zooms to pixels.
+
+**3.4 Apply receipts, dry run, and the clip fix (agent, S).** `compo_apply`
+returns, per touched layer, the bounding box, the coverage, the mean colour
+and a thumbnail — the first attempt's broken layers (a mask that revealed 94%
+of the head) would have been visible in the same turn. A `preview` flag
+renders the touched layers and saves nothing. And a patch can clear an
+optional field: accept `null`, or add an explicit unclip op.
+
+### P1 — the human and the agent in one document
+
+**3.5 Locks that bind, and provenance (both, S to M).** Every op that changes
+a layer's pixels, mask or existence refuses a locked layer unless the batch
+says otherwise. Strokes and layers carry who made them (`owner` or `agent`);
+what the owner drew is protected by default. In the portrait, a rule of the
+agent's cut the owner's ear outlines into dashes; with provenance the rule
+would have had to ask.
+
+**3.6 Concurrent edits (editor, M).** Today the choice is per document:
+adopt the agent's version and drop the unsaved edits, or keep the edits and
+let the next save overwrite the agent's write. Reconcile per layer instead —
+the agent's layers apply, the owner's unsaved layers stay, a real conflict on
+one layer is named — and keep the undo history across a reload, so that an
+agent's change can be rejected from the editor. This row did not exist in
+the agent-side list, because the agent never meets it; the owner meets it
+every session.
+
+**3.7 Correction as a protocol (both, M).** A "submit correction" action
+commits the correction layer as a named revision: its strokes as data, plus
+an overlay image of them on the photo for the agent to read before it applies
+any rule. Review marks (a region and a note) reach the agent as structured
+input. The line's own merge script (`demo/portrait-merge.ts`) is the
+prototype.
+
+### P2 — turning the pipeline into a capability
+
+**3.8 Tone bands as layers (both, M).** A solid-colour layer kind, so that a
+flat colour with a mask is a number and not a full-size image. An op and a
+command that take a source, a mask and a band count, measure the luma-to-rgb
+curve, and write the bands as layers. Fifteen hand-built layers in the
+portrait are this operation done by hand; with a "photo → painted portrait"
+command it becomes a feature.
+
+**3.9 Strokes from a direction field (both, M to L).** A stroke planner that
+takes a field measured on an image (the structure tensor with an averaging
+radius — on the region's own pixels), a density, a length, a palette source
+and a seed; and a mode that rasterizes tens of thousands of strokes and keeps
+the recipe, for the cases past the 10,000 cap. The craft score rose from 28
+to 40 in the round that added the strokes; they were drawn on raw canvas
+because no op planned them.
+
+**3.10 Recipes, snapshots, hygiene (both, M).** A baked layer records the op,
+the parameters and the seed that made it, so it can be re-run; the history
+gains snapshots; a command lists and removes unreferenced assets.
+
+**3.11 Instances and models (both, S).** A single-instance guard in the
+watcher and in the shell; the face-parse model, or a smaller one, ships with
+the installer as the hard floor already requires.
+
+## 4. Corrections to the agent-side list
+
+1. Mask refinement is not missing. The editor has a full selection toolkit
+   and 选择并遮住; the kernel is `src/paint/refine-mask.ts`. What is missing
+   is its op — an agent gap of the kind the roadmap says must not exist.
+2. The editor already renders incrementally (`editor/src/live.ts`). The full
+   render on every look is the agent's cost alone.
+3. Clearing a clip works in the editor. The gap is JSON only.
+4. The list could not see §3.6. Concurrency is where a human's unsaved work
+   meets an agent's write, and only the editor is there.
+
+## 5. How we would know it is done
+
+The list is closed when the replication line can be re-run through compo
+instead of around it — the portrait painted from ops and editor commands,
+with the bespoke toolkit reduced to parameters — and when the owner can
+correct, review and reject agent work inside the editor without a merge
+script. The portrait is proposed as a task-corpus card ("photo → painted
+portrait"; acceptance: the calibration numbers and a cold judge), so that
+each item has a real task to fail on.
