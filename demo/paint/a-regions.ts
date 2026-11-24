@@ -53,7 +53,7 @@ hair = dilate(hair, DOC_W, DOC_H, 3);
 // boundary, next to skin only, each run end moves to the strongest luminance
 // step of the photo row (for upright stretches) or column (for flat ones);
 // where no step ≥ 40 (4px baseline) is found the parse boundary stands.
-function snapHairToSkin(hairIn: Float32Array, skinRaw: Float32Array): Float32Array {
+function snapToSkin(hairIn: Float32Array, skinRaw: Float32Array, what = 'hair'): Float32Array {
   const Ls = blurField(new Float32Array(N).map((_, i) => luma(photo.d[i * 4], photo.d[i * 4 + 1], photo.d[i * 4 + 2])), DOC_W, DOC_H, 1.0, 255);
   const nearSkin = dilate(skinRaw, DOC_W, DOC_H, 8);
   const OUT = 10, IN = 4, STEP = 35;
@@ -132,14 +132,14 @@ function snapHairToSkin(hairIn: Float32Array, skinRaw: Float32Array): Float32Arr
   }
   let snapped = smoothBinary(out, DOC_W, DOC_H, 2.2); // the per-row snap scallops; 2.2px rounds it
   snapped = fillHoles(snapped, DOC_W, DOC_H);
-  snapped = keepLargest(snapped, DOC_W, DOC_H, 1);
+  // (component filtering is the caller's: the hair is one piece, the cloth three)
   let moved = 0;
   for (let i = 0; i < N; i++) if (snapped[i] !== hairIn[i]) moved++;
-  console.log('hair|skin boundary snapped, px moved', moved);
+  console.log(what + '|skin boundary snapped, px moved', moved);
   return snapped;
 }
 const hairBefore = Float32Array.from(hair);
-hair = snapHairToSkin(hair, skin);
+hair = keepLargest(snapToSkin(hair, skin), DOC_W, DOC_H, 1);
 // whatever the snap took off the hair beside the skin is skin (the ear rim,
 // the hairline the parser had drawn too low)
 { const near = dilate(skin, DOC_W, DOC_H, 12);
@@ -147,6 +147,25 @@ hair = snapHairToSkin(hair, skin);
   for (let i = 0; i < N; i++) if (near[i] && hairBefore[i] && !hair[i]) { skin[i] = 1; add++; }
   skin = smoothBinary(skin, DOC_W, DOC_H, 1.2);
   console.log('skin gained', add, 'px from the snapped hair'); }
+
+// --- the neckline: the cloth's edge snaps to the photo's step the same way ---
+{
+  const before = Float32Array.from(cloth);
+  let snapped = snapToSkin(cloth, skin, 'cloth');
+  snapped = smoothBinary(snapped, DOC_W, DOC_H, 2.4); // the per-column scallops
+  snapped = keepLargest(snapped, DOC_W, DOC_H, 3, 3000); // the centre panel + the two shoulders
+  // only the neckline itself may hand cloth to skin: the smoothing also
+  // shaves thin slivers off the shoulders' photo-edge corners, and those
+  // must simply be gone (they showed as skin-toned specks on the black top)
+  const nearNeck = dilate(skin, DOC_W, DOC_H, 8);
+  let toSkin = 0, fromSkin = 0;
+  for (let i = 0; i < N; i++) {
+    if (before[i] && !snapped[i]) { if (nearNeck[i]) { skin[i] = 1; toSkin++; } }
+    else if (!before[i] && snapped[i] && skin[i]) { skin[i] = 0; fromSkin++; }
+  }
+  cloth = snapped;
+  console.log('neckline snapped: cloth → skin', toSkin, 'px, skin → cloth', fromSkin, 'px');
+}
 
 // --- unassigned pixels inside the subject ------------------------------------
 // The parser leaves small patches unassigned (a 15x15 patch of neck at the

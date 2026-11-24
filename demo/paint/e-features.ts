@@ -11,7 +11,8 @@
 //   lips   — the parser's upper/lower lip outlines, the parting line at the
 //            per-column luma minimum, corner dimples, the lower-lip sheen
 // Usage: npx tsx demo/paint/e-features.ts [--inspect]
-import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, luma, blurField, smoothBinary, erode, dilate, components, fillHoles, keepLargest, writeFileSync, Pad, traceWindow, pathOf, polylinePath, smooth1D, classBBoxes, clamp } from './lib.js';
+import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, luma, blurField, smoothBinary, erode, dilate, components, fillHoles, keepLargest, writeFileSync, Pad, traceWindow, pathOf, polylinePath, smooth1D, classBBoxes, clamp, gaussFloat } from './lib.js';
+import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { createCanvas, Path2D, type SKRSContext2D } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../../src/ops.js';
 import { loadProject } from '../../src/loader.js';
@@ -472,95 +473,150 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
 
 // ----------------------------------------------------------------- lips ----
 function paintLips(): void {
-  const cls = (c: number): Float32Array => { const m = new Float32Array(N); for (let i = 0; i < N; i++) m[i] = labels[i] === c ? 1 : 0; return m; };
-  // the parser's edge is a 2px staircase: blur + threshold rounds it before tracing
-  const [ux0, , ux1] = BB.get(CLS.lipLower)!;
-  const U0 = cls(CLS.lipUpper);
-  for (let y = 0; y < DOC_H; y++) for (let x = 0; x < DOC_W; x++) if (x < ux0 + 1 || x > ux1 - 1) U0[y * DOC_W + x] = 0;
-  const U = smoothBinary(U0, DOC_W, DOC_H, 2.6), W = smoothBinary(cls(CLS.lipLower), DOC_W, DOC_H, 2.6);
-  const both = new Float32Array(N);
-  for (let i = 0; i < N; i++) both[i] = U[i] || W[i] ? 1 : 0;
-  const [x0, y0, x1, y1] = BB.get(CLS.lipUpper)!;
-  const [x2, y2, x3, y3] = BB.get(CLS.lipLower)!;
-  const zx0 = Math.min(x0, x2) - 12, zy0 = Math.min(y0, y2) - 12, zx1 = Math.max(x1, x3) + 12, zy1 = Math.max(y1, y3) + 12;
+  // The lips are measured straight off the photo's REDNESS (R − G), column by
+  // column. The parser's lip classes were a few px off at both edges (its
+  // upper lip started 5px above the real red edge; its upper|lower boundary
+  // is a straight line where the photo's parting rises 7px toward the smiling
+  // corners). Per column: the first and last red row = the lip's top and
+  // bottom; the darkest row between them = the parting.
+  const [ux0, uy0, ux1, uy1] = BB.get(CLS.lipUpper)!, [wx0, wy0, wx1, wy1] = BB.get(CLS.lipLower)!;
+  const zx0 = Math.min(ux0, wx0) - 16, zy0 = Math.min(uy0, wy0) - 16, zx1 = Math.max(ux1, wx1) + 16, zy1 = Math.max(uy1, wy1) + 16;
   const zw = zx1 - zx0 + 1, zh = zy1 - zy0 + 1;
-  const mean = (mask: Float32Array, pred: (L: number) => boolean): [number, number, number] => {
-    const er = erode(mask, DOC_W, DOC_H, 2); let r = 0, g = 0, b = 0, n = 0;
-    for (let i = 0; i < N; i++) if (er[i] > 0.5) { const L = luma(P[i * 4], P[i * 4 + 1], P[i * 4 + 2]); if (pred(L)) { r += P[i * 4]; g += P[i * 4 + 1]; b += P[i * 4 + 2]; n++; } }
-    return n ? [r / n, g / n, b / n] : [200, 120, 115];
+  const red = new Float32Array(zw * zh);
+  for (let y = 0; y < zh; y++) for (let x = 0; x < zw; x++) { const i = (zy0 + y) * DOC_W + zx0 + x; red[y * zw + x] = P[i * 4] - P[i * 4 + 1]; }
+  const rs = gaussFloat(red, zw, zh, 1.0);
+  // a lip pixel is red AND lit: above the skin's own R − G (≈ 30), below the
+  // lips' (≈ 65–90) — and not a dark corner crease (those are reddish too and
+  // stretched the lips 10px into the corners as dark tails)
+  // (44 took the reddish skin above the upper lip too: the lip came out 4px
+  //  too tall — the upper lip's own R − G is ≈ 66, the skin above it ≈ 40–50)
+  const RED = 58, LIT = 168;
+  const top = new Int32Array(zw).fill(-1), bot = new Int32Array(zw).fill(-1), line = new Float32Array(zw).fill(-1);
+  for (let x = 0; x < zw; x++) {
+    let t = -1, b = -1;
+    for (let y = 0; y < zh; y++) if (rs[y * zw + x] > RED && P[((zy0 + y) * DOC_W + zx0 + x) * 4] > LIT) { if (t < 0) t = y; b = y; }
+    if (b - t < 4) continue; // the corner tips: slivers under 4px read as pink specks
+    let ly = t + 3, lv = 1e9;
+    for (let y = t + 3; y <= b - 3; y++) { const i = (zy0 + y) * DOC_W + zx0 + x; const Lv = luma(P[i * 4], P[i * 4 + 1], P[i * 4 + 2]); if (Lv < lv) { lv = Lv; ly = y; } }
+    top[x] = t; bot[x] = b; line[x] = ly;
+  }
+  // the lips = the longest run of lip columns
+  const runs: Array<[number, number]> = [];
+  { let s = -1;
+    for (let x = 0; x <= zw; x++) {
+      const on = x < zw && top[x] >= 0;
+      if (on && s < 0) s = x;
+      if (!on && s >= 0) { runs.push([s, x - 1]); s = -1; }
+    }
+    if (!runs.length) throw new Error('lips: the redness scan found no lips');
+    runs.sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+  }
+  const xa = runs[0][0], len = runs[0][1] - runs[0][0] + 1;
+  const T = new Float32Array(len), B = new Float32Array(len), Ln = new Float32Array(len);
+  for (let i = 0; i < len; i++) { T[i] = top[xa + i]; B[i] = bot[xa + i]; Ln[i] = line[xa + i]; }
+  const Ts = smooth1D(T, 7), Bs = smooth1D(B, 13), Ls = smooth1D(Ln, 9);
+  for (let i = 0; i < len; i++) Ls[i] = Math.min(Bs[i] - 2.5, Math.max(Ts[i] + 2.5, Ls[i]));
+  const U = new Float32Array(zw * zh), W = new Float32Array(zw * zh);
+  for (let i = 0; i < len; i++) {
+    const x = xa + i, l = Math.round(Ls[i]);
+    for (let y = Math.round(Ts[i]); y <= l; y++) U[y * zw + x] = 1;
+    for (let y = l + 1; y <= Math.round(Bs[i]); y++) W[y * zw + x] = 1;
+  }
+  const toDocPath = (m: Float32Array): Path2D => {
+    const u8 = new Uint8Array(zw * zh);
+    for (let o = 0; o < u8.length; o++) u8[o] = m[o] ? 255 : 0;
+    const subs = traceMaskToSubpaths(u8, zw, zh, 128, 1.6);
+    for (const s of subs) for (const a of s.points) {
+      a.x += zx0; a.y += zy0;
+      if (a.h1) { a.h1.x += zx0; a.h1.y += zy0; }
+      if (a.h2) { a.h2.x += zx0; a.h2.y += zy0; }
+    }
+    return pathOf(subs);
   };
-  const up = mean(U, (L) => L < 195), low = mean(W, (L) => L < 168), sheen = mean(W, (L) => L > 150);
-  console.log(`lips: upper (${up.map((v) => v.toFixed(0)).join(',')}) lower (${low.map((v) => v.toFixed(0)).join(',')}) sheen (${sheen.map((v) => v.toFixed(0)).join(',')}) span x ${zx0 + 12}..${zx1 - 12} y ${zy0 + 12}..${zy1 - 12}`);
-  const pU = pathOf(traceWindow(U, zx0, zy0, zw, zh, 2.2)), pW = pathOf(traceWindow(W, zx0, zy0, zw, zh, 2.2));
+  const pU = toDocPath(U), pW = toDocPath(W);
+  // the lip pixels 2px inside their edges (the blurred edge would dilute the
+  // colour); for the upper lip only the rows clear of the crease
+  const lumasOf = (m: Float32Array, clearOfCrease = false): Array<{ i: number; L: number }> => {
+    const er = erode(Float32Array.from(m), zw, zh, 2), out: Array<{ i: number; L: number }> = [];
+    for (let o = 0; o < zw * zh; o++) {
+      if (!er[o]) continue;
+      const x = o % zw, y = Math.floor(o / zw), li = x - xa;
+      if (clearOfCrease && (li < 0 || li >= len || y > Ls[li] - 2.5)) continue;
+      const i = (zy0 + y) * DOC_W + zx0 + x;
+      out.push({ i, L: luma(P[i * 4], P[i * 4 + 1], P[i * 4 + 2]) });
+    }
+    return out;
+  };
+  const meanOf = (px: Array<{ i: number }>): [number, number, number] => {
+    let r = 0, g = 0, b = 0;
+    for (const { i } of px) { r += P[i * 4]; g += P[i * 4 + 1]; b += P[i * 4 + 2]; }
+    return px.length ? [r / px.length, g / px.length, b / px.length] : [205, 118, 110];
+  };
+  // measured on this photo: upper lip ≈ (198,117,110), the crease (175,67,67)
+  // 6-8px tall, lower lip (208,114,114) rising to (235,132,135) at its centre
+  const upPx = lumasOf(U, true), lowPx = lumasOf(W).sort((a, b) => a.L - b.L);
+  const up = meanOf(upPx);
+  const low = meanOf(lowPx);
+  const sheen = meanOf(lowPx.slice(Math.floor(lowPx.length * 0.75)));
+  console.log(`lips: x ${zx0 + xa}..${zx0 + xa + len - 1}, parting y ${Math.min(...Ls).toFixed(1)} (corners) → ${Math.max(...Ls).toFixed(1)} (centre); upper (${up.map((v) => v.toFixed(0)).join(',')}) lower (${low.map((v) => v.toFixed(0)).join(',')}) sheen (${sheen.map((v) => v.toFixed(0)).join(',')})`);
+
   const base = new Pad(zx0, zy0, zw, zh);
-  // the upper lip: a touch deeper than its blurred band mean (the mean carries lid-lit edge pixels)
-  const upC: [number, number, number] = [Math.min(255, up[0] * 0.98), up[1] * 0.86, up[2] * 0.86];
-  const lowC: [number, number, number] = [Math.min(255, low[0] * 1.06), low[1] * 1.02, low[2] * 1.02];
-  base.ctx.fillStyle = `rgb(${upC.map(Math.round).join(',')})`; base.ctx.fill(pU, 'evenodd');
-  base.ctx.fillStyle = `rgb(${lowC.map(Math.round).join(',')})`; base.ctx.fill(pW, 'evenodd');
+  base.ctx.fillStyle = `rgb(${up.map(Math.round).join(',')})`; base.ctx.fill(pU);
+  base.ctx.fillStyle = `rgb(${low.map(Math.round).join(',')})`; base.ctx.fill(pW);
   base.commit(fx, { blur: 0.7 });
-  // the parting line: the per-column luma minimum in a band around the class boundary
+
+  // the parting: the photo's crease is 6-8px of shadow — a soft band first,
+  // then its dark core in three tapered passes (darkest in the middle)
   const part: Array<[number, number]> = [];
-  { const rawY = new Float32Array(zw).fill(-1), rawX = new Float32Array(zw);
-    for (let x = 0; x < zw; x++) {
-      let yu = -1, yw = -1;
-      for (let y = 0; y < zh; y++) { const o = (zy0 + y) * DOC_W + zx0 + x; if (U[o]) yu = y; if (W[o] && yw < 0) yw = y; }
-      if (yu < 0 || yw < 0) continue; // both lips meet in this column
-      const from = Math.max(0, (yu >= 0 ? yu : yw) - 4), to = Math.min(zh - 1, yw + 3);
-      let best = from, bv = 1e9;
-      for (let y = from; y <= to; y++) { const i = (zy0 + y) * DOC_W + zx0 + x; const L = luma(P[i * 4], P[i * 4 + 1], P[i * 4 + 2]); if (L < bv) { bv = L; best = y; } }
-      rawY[x] = best; rawX[x] = x;
-    }
-    // smoothed over the VALID columns only (the −1 sentinels of the lip ends
-    // would drag the ends upward), then trimmed three columns at each corner
-    const valid: number[] = [];
-    for (let x = 0; x < zw; x++) if (rawY[x] >= 0) valid.push(x);
-    for (let k = 3; k < valid.length - 3; k++) {
-      let sum = 0, n = 0;
-      for (let d = -5; d <= 5; d++) { const j = k + d; if (j >= 0 && j < valid.length) { sum += rawY[valid[j]]; n++; } }
-      part.push([zx0 + valid[k], zy0 + sum / n]);
-    }
-  }
-  const line = new Pad(zx0, zy0, zw, zh);
-  line.ctx.lineCap = 'round'; line.ctx.lineJoin = 'round';
-  for (const [frac, alpha, w] of [[1, 0.3, 1.7], [0.88, 0.38, 1.6], [0.7, 0.4, 1.5]] as Array<[number, number, number]>) {
+  for (let i = 3; i < len - 3; i++) part.push([zx0 + xa + i + 0.5, zy0 + Ls[i] + 0.5]);
+  const band = new Pad(zx0, zy0, zw, zh);
+  band.ctx.lineCap = 'round'; band.ctx.lineJoin = 'round';
+  band.ctx.strokeStyle = 'rgba(150,58,56,0.42)'; band.ctx.lineWidth = 6;
+  band.ctx.stroke(polylinePath(part.slice(Math.floor(part.length * 0.03), Math.ceil(part.length * 0.97))));
+  band.commit(fx, { blur: 2 });
+  const linePad = new Pad(zx0, zy0, zw, zh);
+  linePad.ctx.lineCap = 'round'; linePad.ctx.lineJoin = 'round';
+  for (const [frac, alpha, w] of [[1, 0.3, 2.2], [0.8, 0.36, 1.8], [0.55, 0.36, 1.5]] as Array<[number, number, number]>) {
     const a = Math.floor(part.length * (1 - frac) / 2), b = part.length - a;
-    line.ctx.strokeStyle = `rgba(118,44,42,${alpha})`; line.ctx.lineWidth = w;
-    line.ctx.stroke(polylinePath(part.slice(a, b)));
+    linePad.ctx.strokeStyle = `rgba(112,38,38,${alpha})`; linePad.ctx.lineWidth = w;
+    linePad.ctx.stroke(polylinePath(part.slice(a, b)));
   }
-  line.commit(fx, { blur: 0.35 });
+  linePad.commit(fx, { blur: 0.5 });
   // the corner dimples
   { const d = new Pad(zx0, zy0, zw, zh);
     for (const end of [part[0], part[part.length - 1]]) {
-      const g = d.ctx.createRadialGradient(end[0], end[1] + 0.5, 0, end[0], end[1] + 0.5, 3.4);
-      g.addColorStop(0, 'rgba(96,44,42,0.85)'); g.addColorStop(1, 'rgba(96,44,42,0)');
+      const g = d.ctx.createRadialGradient(end[0], end[1] + 0.5, 0, end[0], end[1] + 0.5, 3.0);
+      g.addColorStop(0, 'rgba(96,44,42,0.8)'); g.addColorStop(1, 'rgba(96,44,42,0)');
       d.ctx.fillStyle = g; d.ctx.fillRect(end[0] - 4, end[1] - 4, 8, 8);
     }
-    d.commit(fx, { blur: 0.9, alpha: 0.7 });
+    d.commit(fx, { blur: 0.9, alpha: 0.6 });
   }
-  // the lower lip: its sheen + its rolled bottom edge; the upper lip: the shadow over the parting
-  fx.save(); fx.clip(pW, 'evenodd');
-  { const s = new Pad(zx0, zy0, zw, zh);
-    let sx = 0, sy = 0, n = 0;
-    for (let y = 0; y < zh; y++) for (let x = 0; x < zw; x++) { const o = y * zw + x; if (!W[(zy0 + y) * DOC_W + zx0 + x]) continue; const i = (zy0 + y) * DOC_W + zx0 + x; if (luma(P[i * 4], P[i * 4 + 1], P[i * 4 + 2]) > 150) { sx += x; sy += y; n++; } }
-    const hx = zx0 + (n ? sx / n : zw / 2), hy = zy0 + (n ? sy / n : zh * 0.6);
-    const lw = x3 - x2 + 1;
-    const g = s.ctx.createRadialGradient(hx, hy, 0, hx, hy, lw * 0.26);
-    g.addColorStop(0, `rgba(${sheen.map(Math.round).join(',')},0.8)`); g.addColorStop(1, `rgba(${sheen.map(Math.round).join(',')},0)`);
-    s.ctx.save(); s.ctx.translate(hx, hy); s.ctx.scale(1, 0.42); s.ctx.translate(-hx, -hy);
-    s.ctx.fillStyle = g; s.ctx.beginPath(); s.ctx.arc(hx, hy, lw * 0.26, 0, Math.PI * 2); s.ctx.fill(); s.ctx.restore();
-    s.commit(fx, { alpha: 0.6 });
-    // the bottom edge: per column the lip's last row
+  // the lower lip: its sheen + its rolled bottom edge
+  fx.save(); fx.clip(pW);
+  { let sx = 0, sy = 0, n = 0;
+    for (const { i, L } of lowPx) if (L > lowPx[Math.floor(lowPx.length * 0.85)].L - 6) { sx += i % DOC_W; sy += Math.floor(i / DOC_W); n++; }
+    const hx = n ? sx / n : zx0 + zw / 2, hy = n ? sy / n : zy0 + zh * 0.7;
+    const lw = len;
+    const s = new Pad(zx0, zy0, zw, zh);
+    s.ctx.save(); s.ctx.translate(hx, hy); s.ctx.scale(1, 0.4); s.ctx.translate(-hx, -hy);
+    const g = s.ctx.createRadialGradient(hx, hy, 0, hx, hy, lw * 0.27);
+    g.addColorStop(0, `rgba(${sheen.map(Math.round).join(',')},0.95)`); g.addColorStop(1, `rgba(${sheen.map(Math.round).join(',')},0)`);
+    s.ctx.fillStyle = g; s.ctx.beginPath(); s.ctx.arc(hx, hy, lw * 0.27, 0, Math.PI * 2); s.ctx.fill();
+    s.ctx.restore();
+    s.commit(fx, { alpha: 0.8 });
     const bottom: Array<[number, number]> = [];
-    for (let x = 0; x < zw; x++) { let last = -1; for (let y = 0; y < zh; y++) if (W[(zy0 + y) * DOC_W + zx0 + x]) last = y; if (last >= 0) bottom.push([zx0 + x + 0.5, zy0 + last - 1.6]); }
+    for (let i = 2; i < len - 2; i++) bottom.push([zx0 + xa + i + 0.5, zy0 + Bs[i] - 1.5]);
     const e = new Pad(zx0, zy0, zw, zh);
-    e.ctx.strokeStyle = 'rgb(172,84,82)'; e.ctx.lineWidth = 3.2; e.ctx.lineCap = 'round'; e.ctx.stroke(polylinePath(bottom.slice(Math.floor(bottom.length * 0.06), Math.ceil(bottom.length * 0.94))));
-    e.commit(fx, { blur: 2.2, alpha: 0.45 });
+    e.ctx.strokeStyle = 'rgb(172,88,84)'; e.ctx.lineWidth = 3.8; e.ctx.lineCap = 'round';
+    e.ctx.stroke(polylinePath(bottom));
+    e.commit(fx, { blur: 2.4, alpha: 0.42 });
   }
   fx.restore();
-  fx.save(); fx.clip(pU, 'evenodd');
+  // the upper lip: the shadow over the parting (it turns down into the crease)
+  fx.save(); fx.clip(pU);
   { const u = new Pad(zx0, zy0, zw, zh);
-    u.ctx.strokeStyle = 'rgb(146,62,60)'; u.ctx.lineWidth = 3.4; u.ctx.lineCap = 'round'; u.ctx.stroke(polylinePath(part.slice(Math.floor(part.length * 0.05), Math.ceil(part.length * 0.95)).map(([x, y]) => [x, y - 1.2] as [number, number])));
+    u.ctx.strokeStyle = 'rgb(142,56,56)'; u.ctx.lineWidth = 3.6; u.ctx.lineCap = 'round';
+    u.ctx.stroke(polylinePath(part.slice(Math.floor(part.length * 0.04), Math.ceil(part.length * 0.96)).map(([x, y]) => [x, y - 1.3] as [number, number])));
     u.commit(fx, { blur: 1.6, alpha: 0.3 });
   }
   fx.restore();
@@ -687,17 +743,23 @@ function paintJewellery(): void {
     pad.commit(fx, { blur: 0.25 });
     // the pendant: a silver cap over a dark teardrop
     const pe = new Pad(x0, y0, w, h);
-    pe.ctx.fillStyle = 'rgb(190,190,196)';
-    pe.ctx.beginPath(); pe.ctx.ellipse(723, 1075, 3.4, 2.6, 0, 0, Math.PI * 2); pe.ctx.fill();
-    pe.ctx.fillStyle = 'rgb(30,30,46)';
+    // the bail, the silver cap, then a SOLID teardrop ~16x18px with one lit
+    // facet and a glint (the first version read as a hollow ring)
+    pe.ctx.fillStyle = 'rgb(150,150,158)';
+    pe.ctx.beginPath(); pe.ctx.ellipse(723, 1071, 1.6, 2.2, 0, 0, Math.PI * 2); pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgb(206,206,214)';
+    pe.ctx.beginPath(); pe.ctx.ellipse(723, 1076.5, 5.2, 3.6, 0, 0, Math.PI * 2); pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgb(34,30,50)';
     pe.ctx.beginPath();
-    pe.ctx.moveTo(723, 1077); pe.ctx.bezierCurveTo(719.5, 1080, 716.5, 1082.5, 716.5, 1085.5);
-    pe.ctx.bezierCurveTo(716.5, 1089.5, 719.5, 1091.5, 723, 1091.5);
-    pe.ctx.bezierCurveTo(726.5, 1091.5, 729.5, 1089.5, 729.5, 1085.5);
-    pe.ctx.bezierCurveTo(729.5, 1082.5, 726.5, 1080, 723, 1077);
+    pe.ctx.moveTo(723, 1078); pe.ctx.bezierCurveTo(718.5, 1081.5, 714.5, 1084.5, 714.5, 1088.5);
+    pe.ctx.bezierCurveTo(714.5, 1093, 718.5, 1095.5, 723, 1095.5);
+    pe.ctx.bezierCurveTo(727.5, 1095.5, 731.5, 1093, 731.5, 1088.5);
+    pe.ctx.bezierCurveTo(731.5, 1084.5, 727.5, 1081.5, 723, 1078);
     pe.ctx.fill();
-    pe.ctx.fillStyle = 'rgba(150,160,190,0.8)';
-    pe.ctx.beginPath(); pe.ctx.ellipse(720.6, 1083.4, 1.2, 2, -0.3, 0, Math.PI * 2); pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgba(128,142,182,0.75)';
+    pe.ctx.beginPath(); pe.ctx.moveTo(723, 1080.5); pe.ctx.bezierCurveTo(720, 1083.5, 717.5, 1086, 717.5, 1089); pe.ctx.bezierCurveTo(717.5, 1091.5, 719.5, 1093, 723, 1093.4); pe.ctx.closePath(); pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    pe.ctx.beginPath(); pe.ctx.ellipse(720.6, 1086.2, 1.1, 1.9, -0.35, 0, Math.PI * 2); pe.ctx.fill();
     pe.commit(fx, { blur: 0.3 });
   }
 }

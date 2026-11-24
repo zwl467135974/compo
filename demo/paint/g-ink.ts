@@ -8,7 +8,8 @@
 //             edge (the old hair contour floated 5-30px off the photo's
 //             hair edge and ran double on the right), the old feature lines
 //             (brows, eye outlines, the nose stroke — the paint carries
-//             them now), the old collar shapes, specks under 30px
+//             them now), the old collar shapes, compact specks (never a
+//             thin short stroke: the owner's ear hooks are that thin)
 //   DRAWN     the outer silhouette (hair + shoulder tops, from the region
 //             boundary), the neckline, the necklace chain
 // Usage: npx tsx demo/paint/g-ink.ts
@@ -68,14 +69,22 @@ for (let y = 984; y <= 1215; y++) for (let x = 560; x <= 890; x++) remove[y * DO
   }
   console.log('ink px removed over the bare top:', scratched);
 }
-{ // specks
+{ // specks: small AND compact. Area alone deleted one of the owner's ear
+  // strokes (a 25px-long, 1px hook of the inner ear: the hand-drawn structure
+  // is the spec — a thin short line is never a speck)
   const bin = new Float32Array(N);
   for (let i = 0; i < N; i++) bin[i] = ink.d[i * 4 + 3] > 40 && !remove[i] ? 1 : 0;
   const { lab, comps } = components(bin, DOC_W, DOC_H);
-  const small = new Set(comps.filter((c) => c.size < 30).map((c) => c.label));
+  const speck = new Set<number>();
+  for (const c of comps) {
+    if (c.size >= 30) continue;
+    let x0 = DOC_W, x1 = -1, y0 = DOC_H, y1 = -1;
+    for (let i = 0; i < N; i++) if (lab[i] === c.label) { const x = i % DOC_W, y = (i - x) / DOC_W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (Math.max(x1 - x0, y1 - y0) <= 7) speck.add(c.label);
+  }
   let dropped = 0;
-  for (let i = 0; i < N; i++) if (lab[i] && small.has(lab[i])) { remove[i] = 1; dropped++; }
-  console.log('kept ink components', comps.length - small.size, 'specks dropped', small.size, '(', dropped, 'px )');
+  for (let i = 0; i < N; i++) if (lab[i] && speck.has(lab[i])) { remove[i] = 1; dropped++; }
+  console.log('ink components', comps.length, '| compact specks dropped', speck.size, '(', dropped, 'px ) | thin short strokes kept', comps.length - speck.size);
 }
 let kept = 0, gone = 0;
 for (let i = 0; i < N; i++) { if (ink.d[i * 4 + 3] <= 8) continue; if (remove[i]) gone++; else kept++; }
@@ -87,15 +96,22 @@ const layer = createCanvas(DOC_W, DOC_H);
 const g = layer.getContext('2d');
 // the kept strokes, recoloured to the one ink tone
 { const id = g.createImageData(DOC_W, DOC_H);
-  // a 0.9px blur + a steep ramp smooths the thinned strokes' width (the jaw
-  // line came out of the thinning as a row of beads) without moving them
   const a0 = new Float32Array(N);
   for (let i = 0; i < N; i++) a0[i] = remove[i] ? 0 : ink.d[i * 4 + 3] / 255;
-  const a1 = blurField(a0, DOC_W, DOC_H, 0.9);
-  const e0 = 0.2, e1 = 0.8;
+  // Each stroke is re-inked at ONE width: a 1.15px blur smooths the thinned
+  // strokes' path (the owner's jaw line came out of the thinning as a
+  // wobbling, beaded thread), then the blurred field is divided by the
+  // stroke's own peak (a 5px max along it) and cut at a fixed share of that
+  // peak — so a 1px hair line and a 2.5px jaw line both come out ≈ 2.3px.
+  // (A plain blur + ramp made every line ~5px: the "thick black chin edge"
+  // the owner had already flagged.)
+  const a1 = blurField(a0, DOC_W, DOC_H, 1.15);
+  const peak = dilate(a1, DOC_W, DOC_H, 5);
   for (let i = 0; i < N; i++) {
-    const t = Math.max(0, Math.min(1, (a1[i] - e0) / (e1 - e0)));
-    const a = Math.round((t * t * (3 - 2 * t)) * 255);
+    const share = a1[i] / Math.max(0.06, peak[i]);
+    const t = Math.max(0, Math.min(1, (share - 0.55) / 0.25));
+    const faint = Math.min(1, peak[i] * 2.2); // very light strokes stay light
+    const a = Math.round((t * t * (3 - 2 * t)) * faint * 255);
     id.data[i * 4] = INK[0]; id.data[i * 4 + 1] = INK[1]; id.data[i * 4 + 2] = INK[2]; id.data[i * 4 + 3] = a;
   }
   g.putImageData(id, 0, 0);

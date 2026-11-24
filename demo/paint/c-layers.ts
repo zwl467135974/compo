@@ -53,16 +53,19 @@ const weightOf = (bin: Float32Array): Float32Array => new Float32Array(N).map((_
 // photo's own shading (lids, socket, under-brow, under-lip, the jaw's shadow) stays
 let skinField: Float32Array;
 {
-  const feat = classMask([CLS.browA, CLS.browB, CLS.eyeA, CLS.eyeB, CLS.lipUpper, CLS.lipLower]);
+  const eyesBrows = classMask([CLS.browA, CLS.browB, CLS.eyeA, CLS.eyeB]);
+  const lips = classMask([CLS.lipUpper, CLS.lipLower]);
+  const feat = new Float32Array(N);
+  for (let i = 0; i < N; i++) feat[i] = eyesBrows[i] || lips[i] ? 1 : 0;
   const w = new Float32Array(N);
   for (let i = 0; i < N; i++) w[i] = 1 - feat[i];
-  const filled = normalizedConvolution(L, w, DOC_W, DOC_H, 14);
-  // only ~4px around the features: the upper lid's own shade (4-12px above
-  // the lashes) is real and must stay — a wide fill left the lids pale
-  const m = blurField(dilate(feat, DOC_W, DOC_H, 4), DOC_W, DOC_H, 4);
-  const F0 = blurField(L, DOC_W, DOC_H, 4.5, 255), F1 = blurField(filled, DOC_W, DOC_H, 4.5, 255);
-  skinField = new Float32Array(N);
-  for (let i = 0; i < N; i++) skinField[i] = F1[i] * m[i] + F0[i] * (1 - m[i]);
+  // the skin's own low-pass: a NORMALIZED blur over the non-feature pixels.
+  // A plain blur mixed the lashes' and the lips' darkness into the skin
+  // around them (dark, bruise-like rings); blending a fill in over a zone
+  // only moved the ring outward. Excluding the features, the field next to
+  // an eye is the lid's own shade — and inside a feature it is the fill.
+  void eyesBrows; void lips;
+  skinField = normalizedConvolution(L, w, DOC_W, DOC_H, 4.5);
 }
 // HAIR: read only inside the parser's own hair class, extended to the painted
 // edge from the inside (the photo's silhouette is a 10px bright fringe). The
@@ -71,11 +74,16 @@ let skinField: Float32Array;
 let hairField: Float32Array;
 {
   // the parser carries "hair" on past the photo's bottom cut (white rows
-  // there): the weight stops at the painted hair region, which is cut
-  const hairCls = classMask([CLS.hair]);
-  const wHair = weightOf(erode(new Float32Array(N).map((_, i) => (hairCls[i] > 0.5 && hairR[i] >= 0.5 ? 1 : 0)), DOC_W, DOC_H, 2));
-  const ext = normalizedConvolution(L, wHair, DOC_W, DOC_H, 9);
-  hairField = blurField(ext, DOC_W, DOC_H, 2.1, 255); // broad enough not to marble, soft enough to keep the wave sheen
+  // there): everything stops at the painted hair region, which is cut
+  const inHair = new Float32Array(N).map((_, i) => (labels[i] === CLS.hair && hairR[i] >= 0.5 ? 1 : 0));
+  // the inward average feeds only the 5px rim between the parser's class
+  // and the painted edge (the photo's silhouette is a bright blur); inside,
+  // the field is the photo's OWN luma — the wave sheen lives there
+  const ext = normalizedConvolution(L, weightOf(erode(inHair, DOC_W, DOC_H, 2)), DOC_W, DOC_H, 9);
+  const core = erode(inHair, DOC_W, DOC_H, 6);
+  const mixed = new Float32Array(N);
+  for (let i = 0; i < N; i++) mixed[i] = core[i] > 0.5 ? L[i] : ext[i];
+  hairField = blurField(mixed, DOC_W, DOC_H, 1.8, 255);
 }
 // CLOTH: the same, from inside the top
 let clothField: Float32Array;
