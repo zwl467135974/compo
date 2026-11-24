@@ -4,7 +4,7 @@
 // cloth) and feathered 1px. No rectangle ever touches an edge again.
 // Writes images/<region>.region.png (compo masks) + a contour overlay.
 // Usage: npx tsx demo/paint/a-regions.ts
-import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, smoothBinary, fillHoles, keepLargest, blurField, luma, dilate, writeGrayPng, writeRgbPng } from './lib.js';
+import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, smoothBinary, fillHoles, keepLargest, blurField, luma, dilate, erode, smooth1D, writeGrayPng, writeRgbPng } from './lib.js';
 
 const labels = await labelsAtDoc();
 const photo = await loadRgba(ROOT + '/images/photo-base.png');
@@ -42,84 +42,117 @@ cloth = fillHoles(cloth, DOC_W, DOC_H); // the necklace sits on the top
 cloth = keepLargest(cloth, DOC_W, DOC_H, 3, 3000); // the centre panel + the two shoulders (the hair curtains part them)
 console.log('cloth px', area(cloth));
 
-// the parser's edge sits at the fringe START (luma 220); the eye reads the
-// hair to the blur's midpoint (luma 150, measured 3-4px further in) — so the
-// paint grows 3px to it. (The dark hair itself begins another 6-10px in:
-// that gradient is not lit — see the shade masks' interior in c-layers.ts.)
-hair = dilate(hair, DOC_W, DOC_H, 3);
-// --- the hair|skin boundary snaps to the photo's edge ------------------------
-// The parser draws this boundary a few px into the ear rim / under the
-// hairline (it ran on a stretched 512² grid). Within ±10px of the parse
-// boundary, next to skin only, each run end moves to the strongest luminance
-// step of the photo row (for upright stretches) or column (for flat ones);
-// where no step ≥ 40 (4px baseline) is found the parse boundary stands.
-function snapToSkin(hairIn: Float32Array, skinRaw: Float32Array, what = 'hair'): Float32Array {
+// The paint's outer silhouette is the photo's own edge — the luma MIDPOINT of
+// each soft transition (the silhouette is an ~8px blur) — found by the same
+// snap as the skin boundaries, below. A fixed growth does not do: the parser's
+// edge sits at the fringe start on the left (3-4px inside the midpoint) and
+// already 1-5px OUTSIDE it on the right, so "+3px" made the right side ~7px
+// too wide. (The dark hair itself begins another 6-10px inside the midpoint:
+// that gradient is not lit — see the hair field in c-layers.ts.)
+const backdrop = new Float32Array(N);
+for (let i = 0; i < N; i++) backdrop[i] = labels[i] === 0 && luma(photo.d[i * 4], photo.d[i * 4 + 1], photo.d[i * 4 + 2]) > 200 ? 1 : 0;
+// --- a region boundary snaps to the photo's edge ------------------------------
+// The parser draws its boundaries a few px off (it ran on a stretched 512²
+// grid): into the ear rim / under the hairline, off the fringe's midpoint.
+// Within ±10px of the parse boundary toward the neighbour (and a few px into
+// the region), each run end moves to the strongest luminance step of the
+// photo row (upright stretches) or column (flat ones); where no step ≥ 35
+// (4px means) is found the parse boundary stands.
+function snapToNeighbour(hairIn: Float32Array, skinRaw: Float32Array, what = 'hair', IN = 4): Float32Array {
   const Ls = blurField(new Float32Array(N).map((_, i) => luma(photo.d[i * 4], photo.d[i * 4 + 1], photo.d[i * 4 + 2])), DOC_W, DOC_H, 1.0, 255);
   const nearSkin = dilate(skinRaw, DOC_W, DOC_H, 8);
-  const OUT = 10, IN = 4, STEP = 35;
+  const OUT = 10, STEP = 35;
   const byRow = Float32Array.from(hairIn), byCol = Float32Array.from(hairIn);
-  // the signed hair→skin step at a candidate boundary (4px means each side),
-  // positive where the skin side is the lighter one
-  const stepAt = (get: (k: number) => number, skinDir: -1 | 1): number => {
-    let skin = 0, hair = 0;
-    for (let k = 1; k <= 4; k++) { skin += get(k * skinDir); hair += get(-k * skinDir); }
-    return (skin - hair) / 4;
+  // the signed region→neighbour step at a candidate boundary (4px means each
+  // side), positive where the neighbour side is the lighter one
+  const stepAt = (get: (k: number) => number, nDir: -1 | 1): number => {
+    let nb = 0, rg = 0;
+    for (let k = 1; k <= 4; k++) { nb += get(k * nDir); rg += get(-k * nDir); }
+    return (nb - rg) / 4;
   };
-  // runs along rows: the left / right run ends
-  for (let y = 2; y < DOC_H - 2; y++) {
-    for (let x = 1; x < DOC_W; x++) {
-      if (!hairIn[y * DOC_W + x] || hairIn[y * DOC_W + x - 1]) continue; // a run starts here
-      let e = x;
-      while (e + 1 < DOC_W && hairIn[y * DOC_W + e + 1]) e++;
-      for (const [end, dir] of [[x, -1], [e, 1]] as Array<[number, number]>) {
-        const out = end + dir;
-        if (out < 6 || out >= DOC_W - 6 || !nearSkin[y * DOC_W + out]) continue;
-        const skinDir: -1 | 1 = dir === -1 ? -1 : 1; // the skin lies outside the run
-        let best = 0, bx = end;
-        for (let k = -IN; k <= OUT; k++) {
-          const cand = end + skinDir * k;
-          if (cand + 4 >= DOC_W || cand - 4 < 0) continue;
-          const st = stepAt((kk) => Ls[y * DOC_W + cand + kk], skinDir);
-          const score = st * (1 - 0.05 * Math.abs(k));
-          if (st >= STEP && score > best) { best = score; bx = cand; }
-        }
-        if (!best) continue;
-        for (let k = -OUT; k <= OUT; k++) {
-          const xx = end + k;
-          if (xx < 0 || xx >= DOC_W) continue;
-          byRow[y * DOC_W + xx] = skinDir === -1 ? (xx >= bx ? 1 : 0) : (xx <= bx ? 1 : 0);
-        }
-      }
-      x = e;
+  // the best boundary for one run end: the strongest step within OUT px
+  // toward the neighbour and IN px into the region, the nearer preferred
+  const findStep = (end: number, nDir: -1 | 1, get: (k: number) => number, lim: number): number => {
+    let best = 0, bx = end;
+    for (let k = -IN; k <= OUT; k++) {
+      const cand = end + nDir * k;
+      if (cand + 4 >= lim || cand - 4 < 0) continue;
+      const st = stepAt((kk) => get(cand + kk), nDir);
+      const score = st * (1 - 0.05 * Math.abs(k));
+      if (st >= STEP && score > best) { best = score; bx = cand; }
     }
+    return bx;
+  };
+  // One record per run end that had the neighbour just outside: `a` the scan
+  // line, `p` the end's position, `sn` where the step says it belongs (its own
+  // place when none was found), `side` where the neighbour lies.
+  interface Rec { a: number; p: number; sn: number; side: -1 | 1 }
+  // Records are chained into TRACKS — consecutive scan lines, same side,
+  // positions within 9px — and every track is smoothed along itself before
+  // it is rasterized. Rasterizing each scan line's own snapped position drew
+  // a comb (lines snapping in and out independently) that read as a stitched
+  // fringe along the neckline and a trembling ear rim.
+  const layTracks = (recs: Rec[], raster: (r: Rec, pos: number) => void): void => {
+    const tracks: Rec[][] = [];
+    for (const r of recs) {
+      let best: Rec[] | null = null, gap = 9;
+      for (const t of tracks) {
+        const last = t[t.length - 1];
+        const da = r.a - last.a, dp = Math.abs(r.p - last.p);
+        if (da < 0 || da > 2 || dp > gap || last.side !== r.side) continue;
+        best = t; gap = dp;
+      }
+      if (best) best.push(r); else tracks.push([r]);
+    }
+    for (const t of tracks) {
+      const win = Math.max(1, Math.min(11, t.length % 2 ? t.length : t.length - 1));
+      const sm = smooth1D(new Float32Array(t.map((r) => r.sn)), win);
+      t.forEach((r, k) => raster(r, sm[k]));
+    }
+  };
+  // rows: every run end (left and right) with the neighbour just outside
+  { const recs: Rec[] = [];
+    for (let y = 2; y < DOC_H - 2; y++) {
+      for (let x = 1; x < DOC_W; x++) {
+        if (!hairIn[y * DOC_W + x] || hairIn[y * DOC_W + x - 1]) continue; // a run starts here
+        let e = x;
+        while (e + 1 < DOC_W && hairIn[y * DOC_W + e + 1]) e++;
+        for (const [end, side] of [[x, -1], [e, 1]] as Array<[number, -1 | 1]>) {
+          const out = end + side;
+          if (out < 6 || out >= DOC_W - 6 || !nearSkin[y * DOC_W + out]) continue;
+          recs.push({ a: y, p: end, side, sn: findStep(end, side, (k) => Ls[y * DOC_W + k], DOC_W) });
+        }
+        x = e;
+      }
+    }
+    layTracks(recs, (r, pos) => {
+      for (let xx = Math.round(r.p - OUT); xx <= Math.round(r.p + OUT); xx++) {
+        if (xx < 0 || xx >= DOC_W) continue;
+        byRow[r.a * DOC_W + xx] = r.side === -1 ? (xx >= pos ? 1 : 0) : (xx <= pos ? 1 : 0); // the region lies against the neighbour's far side
+      }
+    });
   }
-  // runs along columns: the top / bottom run ends
-  for (let x = 2; x < DOC_W - 2; x++) {
-    for (let y = 1; y < DOC_H; y++) {
-      if (!hairIn[y * DOC_W + x] || hairIn[(y - 1) * DOC_W + x]) continue;
-      let e = y;
-      while (e + 1 < DOC_H && hairIn[(e + 1) * DOC_W + x]) e++;
-      for (const [end, dir] of [[y, -1], [e, 1]] as Array<[number, number]>) {
-        const out = end + dir;
-        if (out < 6 || out >= DOC_H - 6 || !nearSkin[out * DOC_W + x]) continue;
-        const skinDir: -1 | 1 = dir === -1 ? -1 : 1;
-        let best = 0, by = end;
-        for (let k = -IN; k <= OUT; k++) {
-          const cand = end + skinDir * k;
-          if (cand + 4 >= DOC_H || cand - 4 < 0) continue;
-          const st = stepAt((kk) => Ls[(cand + kk) * DOC_W + x], skinDir);
-          const score = st * (1 - 0.05 * Math.abs(k));
-          if (st >= STEP && score > best) { best = score; by = cand; }
+  // columns: every run end (top and bottom) with the neighbour just outside
+  { const recs: Rec[] = [];
+    for (let x = 2; x < DOC_W - 2; x++) {
+      for (let y = 1; y < DOC_H; y++) {
+        if (!hairIn[y * DOC_W + x] || hairIn[(y - 1) * DOC_W + x]) continue;
+        let e = y;
+        while (e + 1 < DOC_H && hairIn[(e + 1) * DOC_W + x]) e++;
+        for (const [end, side] of [[y, -1], [e, 1]] as Array<[number, -1 | 1]>) {
+          const out = end + side;
+          if (out < 6 || out >= DOC_H - 6 || !nearSkin[out * DOC_W + x]) continue;
+          recs.push({ a: x, p: end, side, sn: findStep(end, side, (k) => Ls[k * DOC_W + x], DOC_H) });
         }
-        if (!best) continue;
-        for (let k = -OUT; k <= OUT; k++) {
-          const yy = end + k;
-          if (yy < 0 || yy >= DOC_H) continue;
-          byCol[yy * DOC_W + x] = skinDir === -1 ? (yy >= by ? 1 : 0) : (yy <= by ? 1 : 0);
-        }
+        y = e;
       }
-      y = e;
     }
+    layTracks(recs, (r, pos) => {
+      for (let yy = Math.round(r.p - OUT); yy <= Math.round(r.p + OUT); yy++) {
+        if (yy < 0 || yy >= DOC_H) continue;
+        byCol[yy * DOC_W + r.a] = r.side === -1 ? (yy >= pos ? 1 : 0) : (yy <= pos ? 1 : 0);
+      }
+    });
   }
   // blend by the boundary's own orientation: an upright edge trusts the row
   // scan, a flat one the column scan
@@ -130,16 +163,18 @@ function snapToSkin(hairIn: Float32Array, skinRaw: Float32Array, what = 'hair'):
     const gx = Math.abs(b[i + 1] - b[i - 1]), gy = Math.abs(b[i + DOC_W] - b[i - DOC_W]);
     out[i] = gx >= gy ? byRow[i] : byCol[i];
   }
-  let snapped = smoothBinary(out, DOC_W, DOC_H, 2.2); // the per-row snap scallops; 2.2px rounds it
+  // the two scans meet at the corners: a light rounding only (the tracks are
+  // smooth already)
+  let snapped = smoothBinary(out, DOC_W, DOC_H, 1.1);
   snapped = fillHoles(snapped, DOC_W, DOC_H);
   // (component filtering is the caller's: the hair is one piece, the cloth three)
   let moved = 0;
   for (let i = 0; i < N; i++) if (snapped[i] !== hairIn[i]) moved++;
-  console.log(what + '|skin boundary snapped, px moved', moved);
+  console.log(what + ' boundary snapped, px moved', moved);
   return snapped;
 }
 const hairBefore = Float32Array.from(hair);
-hair = keepLargest(snapToSkin(hair, skin), DOC_W, DOC_H, 1);
+hair = keepLargest(snapToNeighbour(hair, skin), DOC_W, DOC_H, 1);
 // whatever the snap took off the hair beside the skin is skin (the ear rim,
 // the hairline the parser had drawn too low)
 { const near = dilate(skin, DOC_W, DOC_H, 12);
@@ -147,12 +182,15 @@ hair = keepLargest(snapToSkin(hair, skin), DOC_W, DOC_H, 1);
   for (let i = 0; i < N; i++) if (near[i] && hairBefore[i] && !hair[i]) { skin[i] = 1; add++; }
   skin = smoothBinary(skin, DOC_W, DOC_H, 1.2);
   console.log('skin gained', add, 'px from the snapped hair'); }
+// the hair's outer silhouette: the photo's own edge (its midpoint), against
+// the white backdrop only — toward skin and cloth the boundary above stands
+hair = keepLargest(snapToNeighbour(hair, backdrop, 'hair|backdrop', 8), DOC_W, DOC_H, 1);
 
 // --- the neckline: the cloth's edge snaps to the photo's step the same way ---
 {
   const before = Float32Array.from(cloth);
-  let snapped = snapToSkin(cloth, skin, 'cloth');
-  snapped = smoothBinary(snapped, DOC_W, DOC_H, 2.4); // the per-column scallops
+  let snapped = snapToNeighbour(cloth, skin, 'cloth');
+  snapped = smoothBinary(snapped, DOC_W, DOC_H, 1.2);
   snapped = keepLargest(snapped, DOC_W, DOC_H, 3, 3000); // the centre panel + the two shoulders
   // only the neckline itself may hand cloth to skin: the smoothing also
   // shaves thin slivers off the shoulders' photo-edge corners, and those
@@ -163,8 +201,15 @@ hair = keepLargest(snapToSkin(hair, skin), DOC_W, DOC_H, 1);
     if (before[i] && !snapped[i]) { if (nearNeck[i]) { skin[i] = 1; toSkin++; } }
     else if (!before[i] && snapped[i] && skin[i]) { skin[i] = 0; fromSkin++; }
   }
+  // the skin's new edge along the neckline follows the snapped cloth's edge
+  skin = smoothBinary(skin, DOC_W, DOC_H, 1.2);
   cloth = snapped;
   console.log('neckline snapped: cloth → skin', toSkin, 'px, skin → cloth', fromSkin, 'px');
+  // the shoulders' top edge against the backdrop: the photo's own edge
+  let edge = snapToNeighbour(cloth, backdrop, 'cloth|backdrop', 8);
+  edge = smoothBinary(edge, DOC_W, DOC_H, 1.2);
+  edge = keepLargest(edge, DOC_W, DOC_H, 3, 3000);
+  cloth = edge;
 }
 
 // --- unassigned pixels inside the subject ------------------------------------
@@ -207,6 +252,20 @@ hair = keepLargest(snapToSkin(hair, skin), DOC_W, DOC_H, 1);
   console.log('unassigned pixels inside the subject assigned:', added, 'left:', left);
 }
 
+// --- the notch of hair above each ear's top -----------------------------------
+// A tongue of hair dips in front of the ear's root in the parser's map (a
+// few wisps in the photo). Painted as a solid region it read as a bold
+// "check mark" dangling over the ear. The skin is closed there (an opening
+// of 7px, confined to a small box over each ear's top).
+for (const [bx0, by0, bx1, by1] of [[462, 492, 512, 548], [878, 478, 926, 532]] as Array<[number, number, number, number]>) {
+  const zone = (i: number): boolean => { const x = i % DOC_W, y = (i - x) / DOC_W; return x >= bx0 && x <= bx1 && y >= by0 && y <= by1; };
+  const local = new Float32Array(N);
+  for (let i = 0; i < N; i++) local[i] = zone(i) && skin[i] > 0.5 ? 1 : 0;
+  const closed = dilate(erode(local, DOC_W, DOC_H, 7), DOC_W, DOC_H, 7);
+  for (let i = 0; i < N; i++) if (closed[i] > 0.5) { skin[i] = 1; hair[i] = 0; }
+}
+skin = smoothBinary(skin, DOC_W, DOC_H, 1.5);
+
 // --- priority: hair over skin over cloth -------------------------------------
 cloth = subtract(cloth, union(skin, hair));
 skin = subtract(skin, hair);
@@ -214,11 +273,17 @@ skin = subtract(skin, hair);
 // two half-transparent edges never both sit over the bare canvas (the pale
 // seam the neckline showed). The hair's overlap runs toward skin / cloth
 // only — toward the background its edge is the photo's own.
-const feather = (m: Float32Array): Float32Array => blurField(m, DOC_W, DOC_H, 1.5);
+// a 1px feather: wider, the neckline read as a fuzzy bright fringe
+const feather = (m: Float32Array): Float32Array => blurField(m, DOC_W, DOC_H, 1.0);
 const nearInner = dilate(new Float32Array(N).map((_, i) => (skin[i] || cloth[i] ? 1 : 0)), DOC_W, DOC_H, 3);
 const hairWide = dilate(hair, DOC_W, DOC_H, 2);
 const hairOverlap = new Float32Array(N).map((_, i) => (hair[i] || (hairWide[i] && nearInner[i]) ? 1 : 0));
 const skinM = feather(dilate(skin, DOC_W, DOC_H, 2)), hairM = feather(hairOverlap), clothM = feather(cloth);
+// where the hair falls over the black top (both dark), the hair fades in over
+// 3px: a straight hard cut between two near-blacks read as a seam
+{ const clothNear = dilate(cloth, DOC_W, DOC_H, 8);
+  const soft = blurField(hairOverlap, DOC_W, DOC_H, 3.0);
+  for (let i = 0; i < N; i++) if (clothNear[i]) hairM[i] = Math.max(hairM[i], soft[i]); }
 // the photo is cropped across the chest: every region ends on that ONE
 // straight line (the parser's last rows wobbled and the 3px hair growth ran
 // past it)
@@ -228,11 +293,19 @@ const skinM = feather(dilate(skin, DOC_W, DOC_H, 2)), hairM = feather(hairOverla
   let bottom = 0;
   for (let y = DOC_H - 1; y >= 0 && !bottom; y--) for (let x = 600; x < 840; x++) if (luma(photo.d[(y * DOC_W + x) * 4], photo.d[(y * DOC_W + x) * 4 + 1], photo.d[(y * DOC_W + x) * 4 + 2]) < 110) { bottom = y; break; }
   const keep = bottom - 7;
+  // ... and on its two vertical cuts: the photo ends there in a hard line (x
+  // 240 | 1184), where the feathered masks ended in a 4px grey fringe
+  const white = (x: number, y: number): boolean => luma(photo.d[(y * DOC_W + x) * 4], photo.d[(y * DOC_W + x) * 4 + 1], photo.d[(y * DOC_W + x) * 4 + 2]) > 245;
+  let cutL = 0, cutR = DOC_W - 1;
+  while (cutL < DOC_W - 1 && white(cutL, bottom - 1)) cutL++;
+  while (cutR > 0 && white(cutR, bottom - 1)) cutR--;
   for (const m of [skinM, hairM, clothM]) {
     for (let y = keep; y <= bottom - 1; y++) for (let x = 0; x < DOC_W; x++) m[y * DOC_W + x] = m[(keep - 1) * DOC_W + x];
     for (let y = bottom; y < DOC_H; y++) for (let x = 0; x < DOC_W; x++) m[y * DOC_W + x] = 0;
+    for (let y = 0; y < DOC_H; y++) for (let x = 0; x < cutL; x++) m[y * DOC_W + x] = 0;
+    for (let y = 0; y < DOC_H; y++) for (let x = cutR + 1; x < DOC_W; x++) m[y * DOC_W + x] = 0;
   }
-  console.log('regions cut straight at the photo bottom y =' + bottom);
+  console.log('regions cut straight at the photo bottom y =' + bottom + ', and at its sides x ' + cutL + ' | ' + cutR);
 }
 writeGrayPng(ROOT + '/images/skin.region.png', skinM, DOC_W, DOC_H);
 writeGrayPng(ROOT + '/images/hair.region.png', hairM, DOC_W, DOC_H);

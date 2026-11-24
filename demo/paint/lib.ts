@@ -380,3 +380,40 @@ export function gaussFloat(src: Float32Array, w: number, h: number, sigma: numbe
   for (let i = 0; i < n; i++) a = boxBlurF(a, w, h, Math.floor(((i < m ? wl : wu) - 1) / 2));
   return a;
 }
+
+// ------------------------------------------------------ orientation fields ----
+export interface Flow { cx: Float32Array; sy: Float32Array; rel: Float32Array; strength: Float32Array }
+/** a direction field from doubled-angle vectors (cos 2ψ, sin 2ψ), each
+ *  weighted by how sure it is, averaged over σ: per pixel the direction ψ
+ *  (as cos 2ψ / sin 2ψ), a 0..1 reliability (how the neighbourhood agrees)
+ *  and the mean weight */
+export function directionField(Vx: Float32Array, Vy: Float32Array, w: number, h: number, sigma: number): Flow {
+  const n = w * h;
+  const sx = gaussFloat(Vx, w, h, sigma), sy = gaussFloat(Vy, w, h, sigma);
+  const energy = gaussFloat(new Float32Array(n).map((_, i) => Math.hypot(Vx[i], Vy[i])), w, h, sigma);
+  const cx = new Float32Array(n), cy = new Float32Array(n), rel = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const m = Math.hypot(sx[i], sy[i]);
+    cx[i] = m > 1e-12 ? sx[i] / m : 0;
+    cy[i] = m > 1e-12 ? sy[i] / m : 1;
+    rel[i] = energy[i] > 1e-9 ? m / energy[i] : 0;
+  }
+  return { cx, sy: cy, rel, strength: energy };
+}
+/** the structure tensor of a field, as the flow ALONG its structures (the
+ *  tensor's minor axis): sigmaT smooths the tensor, sigmaAvg averages the
+ *  orientations over a neighbourhood (a raw per-pixel orientation is noise
+ *  wherever the structure is faint) */
+export function tensorFlow(L: Float32Array, w: number, h: number, sigmaT: number, sigmaAvg: number): Flow {
+  const n = w * h;
+  const Ls = gaussFloat(L, w, h, 1.2);
+  const Jxx = new Float32Array(n), Jxy = new Float32Array(n), Jyy = new Float32Array(n);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    const gx = (Ls[i + 1] - Ls[i - 1]) * 0.5, gy = (Ls[i + w] - Ls[i - w]) * 0.5;
+    Jxx[i] = gx * gx; Jxy[i] = gx * gy; Jyy[i] = gy * gy;
+  }
+  const Txx = gaussFloat(Jxx, w, h, sigmaT), Txy = gaussFloat(Jxy, w, h, sigmaT), Tyy = gaussFloat(Jyy, w, h, sigmaT);
+  // the minor axis is the major one + 90°: its doubled-angle vector is the negated one
+  return directionField(new Float32Array(n).map((_, i) => -(Txx[i] - Tyy[i])), new Float32Array(n).map((_, i) => -2 * Txy[i]), w, h, sigmaAvg);
+}

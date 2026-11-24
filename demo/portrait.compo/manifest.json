@@ -56,6 +56,15 @@
       }
     },
     {
+      "id": "p-cloth-strokes",
+      "kind": "image",
+      "name": "上衣·笔触",
+      "visible": true,
+      "opacity": 0.5,
+      "imageFile": "images/p-cloth-strokes.png",
+      "clipTo": "p-cloth"
+    },
+    {
       "id": "p-hair",
       "kind": "image",
       "name": "头发·底色",
@@ -137,6 +146,15 @@
         "enabled": true,
         "linked": true
       }
+    },
+    {
+      "id": "p-hair-strokes",
+      "kind": "image",
+      "name": "头发·发丝笔触（顺发流）",
+      "visible": true,
+      "opacity": 0.8,
+      "imageFile": "images/p-hair-strokes.png",
+      "clipTo": "p-hair"
     },
     {
       "id": "p-skin",
@@ -222,13 +240,43 @@
       }
     },
     {
+      "id": "p-skin-blush",
+      "kind": "image",
+      "name": "肤色·红晕（实测红度异常）",
+      "visible": true,
+      "opacity": 0.5,
+      "imageFile": "images/p-skin-blush.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.blush.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-strokes",
+      "kind": "image",
+      "name": "肤色·笔触（顺形体）",
+      "visible": true,
+      "opacity": 0.72,
+      "imageFile": "images/p-skin-strokes.png",
+      "clipTo": "p-skin"
+    },
+    {
       "id": "p-features",
       "kind": "image",
       "name": "五官·眉眼鼻唇",
       "visible": true,
       "opacity": 1,
-      "imageFile": "images/p-features.png",
-      "clipTo": "p-skin"
+      "imageFile": "images/p-features.png"
+    },
+    {
+      "id": "p-jaw-shadow",
+      "kind": "image",
+      "name": "颌下阴影（沿 owner 下颌线）",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-jaw-shadow.png"
     },
     {
       "id": "photo-ref",
@@ -11865,7 +11913,7 @@
       "kind": "image",
       "name": "线稿（与色块对齐稿）",
       "imageFile": "images/line-art.png",
-      "opacity": 0.62,
+      "opacity": 0.56,
       "visible": true
     },
     {

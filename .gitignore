@@ -41,3 +41,11 @@ tmp-*.json
 # locally when needed, don't bundle the 50 MB until it earns its size
 models/face-parse-r18.onnx
 tmp-pen-analysis/
+
+# demo/genesis-face reading sheets and stage previews are scratch output that
+# the tools regenerate on every run (a timestamp in the name) — never commit
+# them; the layer SOURCES the ops import (p-*.png, line-art-g.png) and the
+# authoritative live view (live-look-full.png) are tracked
+demo/genesis-face/*-[0-9]*.png
+demo/genesis-face/paint-[cegh]-full.png
+demo/genesis-face/_r*
