@@ -99,18 +99,37 @@ export function smoothBinary(bin: Float32Array, w: number, h: number, sigma: num
   for (let i = 0; i < b.length; i++) b[i] = b[i] >= 0.5 ? 1 : 0;
   return b;
 }
-/** square dilation (r px) of a 0/1 mask, via blur+threshold */
+/** true square max-filter of radius ri (separable) */
+function maxFilter(src: Float32Array, w: number, h: number, ri: number): Float32Array {
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let xx = Math.max(0, x - ri), x1 = Math.min(w - 1, x + ri); xx <= x1; xx++) if (src[row + xx] > m) m = src[row + xx];
+      tmp[row + x] = m;
+    }
+  }
+  for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
+    let m = 0;
+    for (let yy = Math.max(0, y - ri), y1 = Math.min(h - 1, y + ri); yy <= y1; yy++) if (tmp[yy * w + x] > m) m = tmp[yy * w + x];
+    out[y * w + x] = m;
+  }
+  return out;
+}
+/** square dilation of r px (rounded; exact — no blur) */
 export function dilate(bin: Float32Array, w: number, h: number, r: number): Float32Array {
   if (r <= 0) return Float32Array.from(bin);
-  const b = blurField(bin, w, h, r * 0.6);
-  for (let i = 0; i < b.length; i++) b[i] = b[i] > 0.004 ? 1 : 0;
-  return b;
+  return maxFilter(bin, w, h, Math.max(1, Math.round(r)));
 }
+/** square erosion of r px (rounded; exact — no blur) */
 export function erode(bin: Float32Array, w: number, h: number, r: number): Float32Array {
   if (r <= 0) return Float32Array.from(bin);
-  const b = blurField(bin, w, h, r * 0.6);
-  for (let i = 0; i < b.length; i++) b[i] = b[i] < 0.996 ? 0 : 1;
-  return b;
+  const inv = new Float32Array(w * h);
+  for (let i = 0; i < inv.length; i++) inv[i] = bin[i] > 0.5 ? 0 : 1;
+  const m = maxFilter(inv, w, h, Math.max(1, Math.round(r)));
+  for (let i = 0; i < m.length; i++) m[i] = m[i] > 0.5 ? 0 : 1;
+  return m;
 }
 
 interface Comp { size: number; label: number }
@@ -320,4 +339,44 @@ export function classBBoxes(labels: Uint8Array, minSize = 40): Map<number, [numb
     if (b) m.set(c, b);
   }
   return m;
+}
+
+// ------------------------------------------------------- float blurs ----------
+/** exact separable box blur of a Float32 field (edge-clamped) */
+export function boxBlurF(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  if (r <= 0) return Float32Array.from(src);
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h), win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let acc = 0;
+    for (let k = -r; k <= r; k++) acc += src[row + Math.max(0, Math.min(w - 1, k))];
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = acc / win;
+      acc += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let k = -r; k <= r; k++) acc += tmp[Math.max(0, Math.min(h - 1, k)) * w + x];
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = acc / win;
+      acc += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
+}
+/** a gaussian approximation: three box passes (full float precision — for
+ *  fields that are not 0..1 masks, e.g. structure-tensor entries) */
+export function gaussFloat(src: Float32Array, w: number, h: number, sigma: number): Float32Array {
+  if (sigma <= 0.05) return Float32Array.from(src);
+  const n = 3;
+  const wIdeal = Math.sqrt((12 * sigma * sigma) / n + 1);
+  let wl = Math.floor(wIdeal);
+  if (wl % 2 === 0) wl--;
+  if (wl < 1) return Float32Array.from(src);
+  const wu = wl + 2;
+  const m = Math.round((12 * sigma * sigma - n * wl * wl - 4 * n * wl - 3 * n) / (-4 * wl - 4));
+  let a: Float32Array<ArrayBufferLike> = src;
+  for (let i = 0; i < n; i++) a = boxBlurF(a, w, h, Math.floor(((i < m ? wl : wu) - 1) / 2));
+  return a;
 }

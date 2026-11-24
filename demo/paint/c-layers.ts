@@ -1,24 +1,28 @@
-// Colour rebuild, stage C — the flat-colour layers + their shade fields.
-// Every layer here is a SOLID colour (a compo procedural fill) revealed by a
-// mask: the region mask (stage A geometry) times a measured luminance band
-// of the photo. The photo's tone never enters an output pixel — only which
-// band of its own luminance a point falls in (a 0..1 mask value).
-//   p-cloth        flat black           mask cloth.region
-//   p-cloth-light  fold sheen        clip p-cloth      mask cloth.light
-//   p-hair         flat dark brown      mask hair.region
-//   p-hair-dark    the lengths       clip p-hair       mask hair.dark
-//   p-hair-light   the lit waves     clip p-hair       mask hair.light
-//   p-hair-glint   the crown sheen   clip p-hair       mask hair.glint
-//   p-skin         flat skin           mask skin.region
-//   p-skin-shadow  form shadow       clip p-skin       mask skin.shadow
-//   p-skin-deep    the deepest shade clip p-skin       mask skin.deep
-//   p-skin-light   the lit planes    clip p-skin       mask skin.light
+// Colour rebuild, stage C — the TONE-CURVE layers.
+// Each region (cloth / hair / skin) is painted from its own measured tone
+// curve: the mean photo colour of the region's pixels at each luminance
+// level. The levels are stacked as flat colour layers whose masks are the
+// CUMULATIVE shares of a smoothed luminance field —
+//   mask_k(x) = clamp((field(x) - level[k-1]) / (level[k] - level[k-1]), 0, 1)
+// with the darkest level as the opaque base, so ordinary source-over
+// compositing reproduces the piecewise-linear curve exactly:
+//   colour(x) = curve(field(x))
+// The field is a low-pass of the photo's luminance (never its colour), read
+// only inside the region and extended to its edges from the inside — the
+// photo's soft silhouettes (the hair's 10px bright fringe) cannot bleed in.
+//
+//   p-cloth        base (darkest stop)    mask cloth.region
+//   p-cloth-t1..   lighter stops          clip p-cloth
+//   p-hair         base                   mask hair.region
+//   p-hair-t1..    lighter stops          clip p-hair
+//   p-skin         base                   mask skin.region
+//   p-skin-t1..    lighter stops          clip p-skin
 // Usage: npx tsx demo/paint/c-layers.ts
-import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, luma, blurField, normalizedConvolution, dilate, writeGrayPng, writeFileSync } from './lib.js';
+import { loadRgba, labelsAtDoc, CLS, DOC_W, DOC_H, ROOT, luma, blurField, normalizedConvolution, dilate, erode, writeGrayPng, writeFileSync } from './lib.js';
 import { applyOps, type Op } from '../../src/ops.js';
 import { loadProject } from '../../src/loader.js';
 import { renderProjectPng } from '../../src/render.js';
-import { createCanvas } from '@napi-rs/canvas';
+import { loadImage, createCanvas } from '@napi-rs/canvas';
 
 const N = DOC_W * DOC_H;
 const photo = await loadRgba(ROOT + '/images/photo-base.png');
@@ -32,140 +36,157 @@ const regionOf = async (file: string): Promise<Float32Array> => {
 const skinR = await regionOf('skin.region.png'), hairR = await regionOf('hair.region.png'), clothR = await regionOf('cloth.region.png');
 const L = new Float32Array(N);
 for (let i = 0; i < N; i++) L[i] = luma(photo.d[i * 4], photo.d[i * 4 + 1], photo.d[i * 4 + 2]);
-const ss = (x: number, e0: number, e1: number): number => { const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-const pctUnder = (mask: Float32Array, fracs: number[]): number[] => {
-  const vals: number[] = [];
-  for (let i = 0; i < N; i++) if (mask[i] >= 0.99) vals.push(L[i]);
-  vals.sort((a, b) => a - b);
-  return fracs.map((f) => vals[Math.min(vals.length - 1, Math.floor(f * vals.length))] ?? 0);
-};
-const masked = (f: Float32Array, region: Float32Array): Float32Array => { const o = new Float32Array(N); for (let i = 0; i < N; i++) o[i] = f[i] * region[i]; return o; };
+const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
+const binOf = (m: Float32Array): Float32Array => { const b = new Float32Array(N); for (let i = 0; i < N; i++) b[i] = m[i] >= 0.5 ? 1 : 0; return b; };
 const classMask = (classes: number[]): Float32Array => {
   const set = new Set(classes);
   const m = new Float32Array(N);
   for (let i = 0; i < N; i++) m[i] = set.has(labels[i]) ? 1 : 0;
   return m;
 };
+const weightOf = (bin: Float32Array): Float32Array => new Float32Array(N).map((_, i) => (bin[i] > 0.5 ? 1 : 0));
 
-// ---------------------------------------------------------------- skin ----
-// the features (brows, eyes, lips) are painted as their own shapes later:
-// their luminance is not skin shading, so it is filled from the surroundings
-// before the field is read (the nose class stays — its shading IS the nose)
+// ------------------------------------------------------------ the fields ----
+// SKIN: the features (brows, eyes, lips — painted as their own shapes) are
+// not skin shading: their luminance is filled from the surroundings and that
+// fill rules on them and ~4px around, so no dark rings; further out the
+// photo's own shading (lids, socket, under-brow, under-lip, the jaw's shadow) stays
+let skinField: Float32Array;
 {
   const feat = classMask([CLS.browA, CLS.browB, CLS.eyeA, CLS.eyeB, CLS.lipUpper, CLS.lipLower]);
   const w = new Float32Array(N);
   for (let i = 0; i < N; i++) w[i] = 1 - feat[i];
   const filled = normalizedConvolution(L, w, DOC_W, DOC_H, 14);
-  // the fill rules ON the features and ~8px around them (fading out by ~15px):
-  // the lashes / the iris / the lips must not bleed into the skin as dark
-  // rings, while the real shading further out (socket, under-brow, under-lip)
-  // stays
-  const m = blurField(dilate(feat, DOC_W, DOC_H, 8), DOC_W, DOC_H, 6);
+  // only ~4px around the features: the upper lid's own shade (4-12px above
+  // the lashes) is real and must stay — a wide fill left the lids pale
+  const m = blurField(dilate(feat, DOC_W, DOC_H, 4), DOC_W, DOC_H, 4);
   const F0 = blurField(L, DOC_W, DOC_H, 4.5, 255), F1 = blurField(filled, DOC_W, DOC_H, 4.5, 255);
-  const Ls = new Float32Array(N);
-  for (let i = 0; i < N; i++) Ls[i] = F1[i] * m[i] + F0[i] * (1 - m[i]);
-  const [p04, p78, p97] = pctUnder(masked(new Float32Array(N).fill(1), skinR), [0.04, 0.78, 0.97]);
-  console.log('skin luma p04/p78/p97', p04, p78, p97);
-  const shadow = new Float32Array(N), deep = new Float32Array(N), light = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    if (skinR[i] <= 0) continue;
-    const s = Math.max(0, Math.min(1, (p78 - Ls[i]) / (p78 - p04)));
-    shadow[i] = ss(s, 0.1, 0.8) * skinR[i];
-    deep[i] = ss(s, 0.62, 1) * 0.85 * skinR[i];
-    light[i] = ss((Ls[i] - p78) / (p97 - p78), 0.35, 1) * skinR[i];
-  }
-  writeGrayPng(ROOT + '/images/skin.shadow.png', shadow, DOC_W, DOC_H);
-  writeGrayPng(ROOT + '/images/skin.deep.png', deep, DOC_W, DOC_H);
-  writeGrayPng(ROOT + '/images/skin.light.png', blurField(light, DOC_W, DOC_H, 7), DOC_W, DOC_H);
+  skinField = new Float32Array(N);
+  for (let i = 0; i < N; i++) skinField[i] = F1[i] * m[i] + F0[i] * (1 - m[i]);
 }
-
-// ---------------------------------------------------------------- hair ----
+// HAIR: read only inside the parser's own hair class, extended to the painted
+// edge from the inside (the photo's silhouette is a 10px bright fringe). The
+// photo's hair is soft — its sheen is broad bands, not per-strand streaks — so
+// the field is a real low-pass (a small blur read the 2-3px texture as marbling)
+let hairField: Float32Array;
 {
-  const Lh = blurField(L, DOC_W, DOC_H, 2.2, 255);
-  const [p02, p50, p90] = pctUnder(masked(new Float32Array(N).fill(1), hairR), [0.02, 0.5, 0.9]);
-  console.log('hair luma p02/p50/p90', p02, p50, p90);
-  const dark = new Float32Array(N), light = new Float32Array(N), glint = new Float32Array(N);
-  for (let i = 0; i < N; i++) {
-    if (hairR[i] <= 0) continue;
-    dark[i] = ss((p50 - Lh[i]) / (p50 - p02), 0.05, 0.95) * hairR[i];
-    light[i] = ss((Lh[i] - p50) / (p90 - p50), 0.05, 1) * hairR[i];
-    glint[i] = ss((Lh[i] - 125) / (175 - 125), 0, 1) * hairR[i];
-  }
-  writeGrayPng(ROOT + '/images/hair.dark.png', dark, DOC_W, DOC_H);
-  writeGrayPng(ROOT + '/images/hair.light.png', light, DOC_W, DOC_H);
-  writeGrayPng(ROOT + '/images/hair.glint.png', glint, DOC_W, DOC_H);
+  // the parser carries "hair" on past the photo's bottom cut (white rows
+  // there): the weight stops at the painted hair region, which is cut
+  const hairCls = classMask([CLS.hair]);
+  const wHair = weightOf(erode(new Float32Array(N).map((_, i) => (hairCls[i] > 0.5 && hairR[i] >= 0.5 ? 1 : 0)), DOC_W, DOC_H, 2));
+  const ext = normalizedConvolution(L, wHair, DOC_W, DOC_H, 9);
+  hairField = blurField(ext, DOC_W, DOC_H, 2.1, 255); // broad enough not to marble, soft enough to keep the wave sheen
 }
-
-// --------------------------------------------------------------- cloth ----
+// CLOTH: the same, from inside the top
+let clothField: Float32Array;
 {
-  const Lc = blurField(L, DOC_W, DOC_H, 5, 255);
-  const light = new Float32Array(N);
-  for (let i = 0; i < N; i++) light[i] = ss((Lc[i] - 27) / (52 - 27), 0.15, 1) * clothR[i];
-  writeGrayPng(ROOT + '/images/cloth.light.png', light, DOC_W, DOC_H);
+  const wCloth = weightOf(erode(binOf(clothR), DOC_W, DOC_H, 3));
+  clothField = blurField(normalizedConvolution(L, wCloth, DOC_W, DOC_H, 6), DOC_W, DOC_H, 2, 255);
 }
 
-// ------------------------------------------------------------- the layers ----
-// the palette: every colour of the painting, from palette.json's bands
-const PAINT = {
-  'p-cloth': [27, 23, 24], 'p-cloth-light': [70, 62, 62],
-  'p-hair': [46, 32, 28], 'p-hair-dark': [20, 13, 11], 'p-hair-light': [122, 95, 82], 'p-hair-glint': [178, 144, 124],
-  'p-skin': [228, 197, 179], 'p-skin-shadow': [198, 160, 142], 'p-skin-deep': [156, 114, 102], 'p-skin-light': [246, 218, 204],
-} as const;
+// ---------------------------------------------------------- the curves ----
+type RGB = [number, number, number];
+const hex = (c: RGB): string => '#' + c.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('');
+/** the mean photo colour of `inside` pixels at each luminance level (the
+ *  tone curve); levels too few pixels voted for take their neighbours'
+ *  interpolation */
+const toneCurve = (name: string, levels: number[], inside: Uint8Array): RGB[] => {
+  const sum: RGB[] = levels.map(() => [0, 0, 0]);
+  const votes: number[] = levels.map(() => 0);
+  // each pixel votes for the two levels it sits between
+  for (let i = 0; i < N; i++) {
+    if (!inside[i]) continue;
+    const Lv = L[i];
+    let k = 0;
+    while (k < levels.length - 2 && Lv > levels[k + 1]) k++;
+    const t = clamp((Lv - levels[k]) / (levels[k + 1] - levels[k]), 0, 1);
+    for (const [j, wt] of [[k, 1 - t], [k + 1, t]] as Array<[number, number]>) {
+      if (wt <= 0) continue;
+      sum[j][0] += photo.d[i * 4] * wt; sum[j][1] += photo.d[i * 4 + 1] * wt; sum[j][2] += photo.d[i * 4 + 2] * wt; votes[j] += wt;
+    }
+  }
+  const out: RGB[] = levels.map((_, j) => (votes[j] >= 40 ? (sum[j].map((v) => v / votes[j]) as RGB) : [NaN, NaN, NaN]));
+  for (let j = 0; j < levels.length; j++) {
+    if (!Number.isNaN(out[j][0])) continue;
+    let a = j - 1, b = j + 1;
+    while (a >= 0 && Number.isNaN(out[a][0])) a--;
+    while (b < levels.length && Number.isNaN(out[b][0])) b++;
+    if (a < 0 && b >= levels.length) throw new Error(name + ': no pixels at all');
+    if (a < 0) { out[j] = [...out[b]] as RGB; continue; }
+    if (b >= levels.length) { out[j] = [...out[a]] as RGB; continue; }
+    const t = (levels[j] - levels[a]) / (levels[b] - levels[a]);
+    out[j] = out[a].map((v, c) => v + (out[b][c] - v) * t) as RGB;
+  }
+  console.log(name + ' tone curve (luma → rgb):', levels.map((lv, j) => `${lv}→(${out[j].map(Math.round).join(',')})`).join('  '));
+  return out;
+};
+const insideOf = (bin: Float32Array, r: number): Uint8Array => { const e = erode(bin, DOC_W, DOC_H, r); const u = new Uint8Array(N); for (let i = 0; i < N; i++) u[i] = e[i] > 0.5 ? 1 : 0; return u; };
+
+const CLOTH_LEVELS = [22, 32, 55];
+const HAIR_LEVELS = [16, 28, 42, 60, 85, 125];
+const SKIN_LEVELS = [128, 152, 174, 192, 205, 216];
+const curves = {
+  cloth: toneCurve('cloth', CLOTH_LEVELS, insideOf(binOf(clothR), 4)),
+  hair: toneCurve('hair', HAIR_LEVELS, insideOf(classMask([CLS.hair]), 4)),
+  skin: toneCurve('skin', SKIN_LEVELS, insideOf(binOf(skinR), 3)),
+};
+
+// ----------------------------------------------------------- the layers ----
+type Spec = { id: string; name: string; above: string; clipTo?: string; mask: string; colour: RGB };
+const SPECS: Spec[] = [];
+const addRegion = (key: 'cloth' | 'hair' | 'skin', title: string, above: string, field: Float32Array, levels: number[], regionFile: string): string => {
+  const rgb = curves[key];
+  const ids = levels.map((_, k) => (k === 0 ? `p-${key}` : `p-${key}-t${k}`));
+  SPECS.push({ id: ids[0], name: `${title}·底色`, above, mask: regionFile, colour: rgb[0] });
+  for (let k = 1; k < levels.length; k++) {
+    const mask = new Float32Array(N);
+    for (let i = 0; i < N; i++) mask[i] = clamp((field[i] - levels[k - 1]) / (levels[k] - levels[k - 1]), 0, 1);
+    const file = `${key}.t${k}.png`;
+    writeGrayPng(`${ROOT}/images/${file}`, mask, DOC_W, DOC_H);
+    SPECS.push({ id: ids[k], name: `${title}·色阶${levels[k]}`, above: ids[k - 1], clipTo: ids[0], mask: file, colour: rgb[k] });
+  }
+  return ids[ids.length - 1];
+};
+let top = 'canvas-tone';
+top = addRegion('cloth', '上衣', top, clothField, CLOTH_LEVELS, 'cloth.region.png');
+top = addRegion('hair', '头发', top, hairField, HAIR_LEVELS, 'hair.region.png');
+top = addRegion('skin', '肤色', top, skinField, SKIN_LEVELS, 'skin.region.png');
+void top;
+
 writeFileSync('demo/genesis-face/paint-params.json', JSON.stringify({
-  note: 'stage C — flat colour layers (compo procedural fills) + measured luminance-band masks. Colours: mean photo colour of a luminance band under the region (b-palette.ts).',
-  colours: PAINT,
-  skin: { featureFillSigma: 14, fieldSigma: 4.5, bands: { shadow: [0.1, 0.8], deep: [0.62, 1], light: [0.25, 1] }, lumaPct: [0.04, 0.78, 0.97] },
-  hair: { fieldSigma: 2.2, lumaPct: [0.02, 0.5, 0.9], glintLuma: [125, 175] },
-  cloth: { fieldSigma: 5, luma: [27, 52] },
+  note: 'stage C — tone-curve layers: per region, the measured luma→rgb curve (mean photo colour of the region at each level) stacked as flat colour layers with cumulative-share masks over a low-pass luminance field. No photo colour is copied: a layer is a flat colour, its mask is a function of the smoothed luminance.',
+  cloth: { levels: CLOTH_LEVELS, curve: curves.cloth.map((c) => c.map(Math.round)) },
+  hair: { levels: HAIR_LEVELS, curve: curves.hair.map((c) => c.map(Math.round)) },
+  skin: { levels: SKIN_LEVELS, curve: curves.skin.map((c) => c.map(Math.round)) },
 }, null, 1));
 
-type Spec = { id: string; name: string; above: string; clipTo?: string; mask: string; opacity?: number };
-const SPECS: Spec[] = [
-  { id: 'p-cloth', name: '上衣·底色', above: 'canvas-tone', mask: 'cloth.region.png' },
-  { id: 'p-cloth-light', name: '上衣·褶皱亮部', above: 'p-cloth', clipTo: 'p-cloth', mask: 'cloth.light.png' },
-  { id: 'p-hair', name: '头发·底色', above: 'p-cloth-light', mask: 'hair.region.png' },
-  { id: 'p-hair-dark', name: '头发·暗部', above: 'p-hair', clipTo: 'p-hair', mask: 'hair.dark.png' },
-  { id: 'p-hair-light', name: '头发·受光发波', above: 'p-hair-dark', clipTo: 'p-hair', mask: 'hair.light.png' },
-  { id: 'p-hair-glint', name: '头发·光泽', above: 'p-hair-light', clipTo: 'p-hair', mask: 'hair.glint.png', opacity: 0.9 },
-  { id: 'p-skin', name: '肤色·脸脖耳', above: 'p-hair-glint', mask: 'skin.region.png' },
-  { id: 'p-skin-shadow', name: '肤色·明暗', above: 'p-skin', clipTo: 'p-skin', mask: 'skin.shadow.png' },
-  { id: 'p-skin-deep', name: '肤色·最深阴影', above: 'p-skin-shadow', clipTo: 'p-skin', mask: 'skin.deep.png', opacity: 0.9 },
-  { id: 'p-skin-light', name: '肤色·受光面', above: 'p-skin-deep', clipTo: 'p-skin', mask: 'skin.light.png', opacity: 0.55 },
-];
-
+// the first attempt's shade layers and the shelved strand layer leave the stack
+const RETIRED = ['p-cloth-light', 'p-hair-dark', 'p-hair-light', 'p-hair-glint', 'p-skin-shadow', 'p-skin-deep', 'p-skin-light', 'p-hair-strands'];
 const proj = loadProject(ROOT);
 const have = new Set(proj.manifest.layers.map((l) => l.id));
 const ops: Op[] = [];
-// the broken paint layers leave the view (removed for good in the wrap-up)
-for (const id of ['body-paint', 'paint-base', 'hair-detail', 'neck-paint', 'face-zones', 'ear-paint']) {
-  if (have.has(id)) ops.push({ op: 'updateLayer', id, patch: { visible: false } });
-}
+for (const id of RETIRED) if (have.has(id)) ops.push({ op: 'removeLayer', id });
 for (const s of SPECS) {
-  const hex = '#' + (PAINT as Record<string, readonly number[]>)[s.id].map((v) => v.toString(16).padStart(2, '0')).join('');
   if (have.has(s.id)) {
-    ops.push({ op: 'importImage', as: s.id, fill: { width: DOC_W, height: DOC_H, background: hex } });
-    ops.push({ op: 'updateLayer', id: s.id, patch: { name: s.name, visible: true, opacity: s.opacity ?? 1, ...(s.clipTo ? { clipTo: s.clipTo } : {}) } });
+    ops.push({ op: 'importImage', as: s.id, fill: { width: DOC_W, height: DOC_H, background: hex(s.colour) } });
+    ops.push({ op: 'updateLayer', id: s.id, patch: { name: s.name, visible: true, opacity: 1, ...(s.clipTo ? { clipTo: s.clipTo } : {}) } });
   } else {
-    ops.push({ op: 'importImage', as: s.id, fill: { width: DOC_W, height: DOC_H, background: hex } });
-    ops.push({ op: 'addLayer', above: s.above, layer: { id: s.id, kind: 'image', name: s.name, visible: true, opacity: s.opacity ?? 1, imageFile: `images/${s.id}.png`, ...(s.clipTo ? { clipTo: s.clipTo } : {}) } });
+    ops.push({ op: 'importImage', as: s.id, fill: { width: DOC_W, height: DOC_H, background: hex(s.colour) } });
+    ops.push({ op: 'addLayer', above: s.above, layer: { id: s.id, kind: 'image', name: s.name, visible: true, opacity: 1, imageFile: `images/${s.id}.png`, ...(s.clipTo ? { clipTo: s.clipTo } : {}) } });
   }
   ops.push({ op: 'setMask', id: s.id, file: `images/${s.mask}` });
 }
 ops.push({ op: 'updateLayer', id: 'photo-ref', patch: { visible: false } });
 ops.push({ op: 'updateLayer', id: 'line-art', patch: { visible: true } });
 await applyOps(ROOT, ops);
-console.log('layers pushed:', SPECS.length);
+console.log('layers pushed:', SPECS.length, '| retired:', RETIRED.filter((id) => have.has(id)).join(','));
 
 // ------------------------------------------------------------- the look ----
 const full = await renderProjectPng(loadProject(ROOT));
 writeFileSync('demo/genesis-face/paint-c-full.png', full);
-const img = await loadImageBytes(full);
+const img = await loadImage(full);
 const view = createCanvas(Math.round(DOC_W * 0.72), Math.round(DOC_H * 0.72));
 view.getContext('2d').drawImage(img, 0, 0, view.width, view.height);
 const out = `demo/genesis-face/paint-c-view-${Date.now() % 100000}.png`;
 writeFileSync(out, view.toBuffer('image/png'));
 console.log(out);
-
-async function loadImageBytes(bytes: Buffer): Promise<import('@napi-rs/canvas').Image> {
-  return (await import('@napi-rs/canvas')).loadImage(bytes);
-}

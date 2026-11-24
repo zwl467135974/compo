@@ -28,15 +28,29 @@
       }
     },
     {
-      "id": "p-cloth-light",
+      "id": "p-cloth-t1",
       "kind": "image",
-      "name": "上衣·褶皱亮部",
+      "name": "上衣·色阶32",
       "visible": true,
       "opacity": 1,
-      "imageFile": "images/p-cloth-light.png",
+      "imageFile": "images/p-cloth-t1.png",
       "clipTo": "p-cloth",
       "mask": {
-        "file": "images/cloth.light.png",
+        "file": "images/cloth.t1.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-cloth-t2",
+      "kind": "image",
+      "name": "上衣·色阶55",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-cloth-t2.png",
+      "clipTo": "p-cloth",
+      "mask": {
+        "file": "images/cloth.t2.png",
         "enabled": true,
         "linked": true
       }
@@ -55,43 +69,71 @@
       }
     },
     {
-      "id": "p-hair-dark",
+      "id": "p-hair-t1",
       "kind": "image",
-      "name": "头发·暗部",
+      "name": "头发·色阶28",
       "visible": true,
       "opacity": 1,
-      "imageFile": "images/p-hair-dark.png",
+      "imageFile": "images/p-hair-t1.png",
       "clipTo": "p-hair",
       "mask": {
-        "file": "images/hair.dark.png",
+        "file": "images/hair.t1.png",
         "enabled": true,
         "linked": true
       }
     },
     {
-      "id": "p-hair-light",
+      "id": "p-hair-t2",
       "kind": "image",
-      "name": "头发·受光发波",
+      "name": "头发·色阶42",
       "visible": true,
       "opacity": 1,
-      "imageFile": "images/p-hair-light.png",
+      "imageFile": "images/p-hair-t2.png",
       "clipTo": "p-hair",
       "mask": {
-        "file": "images/hair.light.png",
+        "file": "images/hair.t2.png",
         "enabled": true,
         "linked": true
       }
     },
     {
-      "id": "p-hair-glint",
+      "id": "p-hair-t3",
       "kind": "image",
-      "name": "头发·光泽",
+      "name": "头发·色阶60",
       "visible": true,
-      "opacity": 0.9,
-      "imageFile": "images/p-hair-glint.png",
+      "opacity": 1,
+      "imageFile": "images/p-hair-t3.png",
       "clipTo": "p-hair",
       "mask": {
-        "file": "images/hair.glint.png",
+        "file": "images/hair.t3.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair-t4",
+      "kind": "image",
+      "name": "头发·色阶85",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-hair-t4.png",
+      "clipTo": "p-hair",
+      "mask": {
+        "file": "images/hair.t4.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-hair-t5",
+      "kind": "image",
+      "name": "头发·色阶125",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-hair-t5.png",
+      "clipTo": "p-hair",
+      "mask": {
+        "file": "images/hair.t5.png",
         "enabled": true,
         "linked": true
       }
@@ -99,7 +141,7 @@
     {
       "id": "p-skin",
       "kind": "image",
-      "name": "肤色·脸脖耳",
+      "name": "肤色·底色",
       "visible": true,
       "opacity": 1,
       "imageFile": "images/p-skin.png",
@@ -110,43 +152,71 @@
       }
     },
     {
-      "id": "p-skin-shadow",
+      "id": "p-skin-t1",
       "kind": "image",
-      "name": "肤色·明暗",
+      "name": "肤色·色阶152",
       "visible": true,
       "opacity": 1,
-      "imageFile": "images/p-skin-shadow.png",
+      "imageFile": "images/p-skin-t1.png",
       "clipTo": "p-skin",
       "mask": {
-        "file": "images/skin.shadow.png",
+        "file": "images/skin.t1.png",
         "enabled": true,
         "linked": true
       }
     },
     {
-      "id": "p-skin-deep",
+      "id": "p-skin-t2",
       "kind": "image",
-      "name": "肤色·最深阴影",
+      "name": "肤色·色阶174",
       "visible": true,
-      "opacity": 0.9,
-      "imageFile": "images/p-skin-deep.png",
+      "opacity": 1,
+      "imageFile": "images/p-skin-t2.png",
       "clipTo": "p-skin",
       "mask": {
-        "file": "images/skin.deep.png",
+        "file": "images/skin.t2.png",
         "enabled": true,
         "linked": true
       }
     },
     {
-      "id": "p-skin-light",
+      "id": "p-skin-t3",
       "kind": "image",
-      "name": "肤色·受光面",
+      "name": "肤色·色阶192",
       "visible": true,
-      "opacity": 0.55,
-      "imageFile": "images/p-skin-light.png",
+      "opacity": 1,
+      "imageFile": "images/p-skin-t3.png",
       "clipTo": "p-skin",
       "mask": {
-        "file": "images/skin.light.png",
+        "file": "images/skin.t3.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-t4",
+      "kind": "image",
+      "name": "肤色·色阶205",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-skin-t4.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.t4.png",
+        "enabled": true,
+        "linked": true
+      }
+    },
+    {
+      "id": "p-skin-t5",
+      "kind": "image",
+      "name": "肤色·色阶216",
+      "visible": true,
+      "opacity": 1,
+      "imageFile": "images/p-skin-t5.png",
+      "clipTo": "p-skin",
+      "mask": {
+        "file": "images/skin.t5.png",
         "enabled": true,
         "linked": true
       }
@@ -11783,11 +11853,19 @@
       }
     },
     {
+      "id": "ink-original",
+      "kind": "image",
+      "name": "线稿原稿（整理前·owner 手绘在此）",
+      "visible": false,
+      "opacity": 1,
+      "imageFile": "images/ink-original.png"
+    },
+    {
       "id": "line-art",
       "kind": "image",
-      "name": "线稿 L1（代码稿·参考）",
+      "name": "线稿（与色块对齐稿）",
       "imageFile": "images/line-art.png",
-      "opacity": 0.5,
+      "opacity": 0.62,
       "visible": true
     },
     {

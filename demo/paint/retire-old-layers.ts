@@ -5,6 +5,7 @@
 // Usage: npx tsx demo/paint/retire-old-layers.ts
 import { applyOps } from '../../src/ops.js';
 import { loadProject } from '../../src/loader.js';
+import type { Op } from '../../src/ops.js';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { loadProject as _lp } from '../../src/loader.js';
 const root = 'demo/portrait.compo';
@@ -12,11 +13,12 @@ const OLD = ['body-paint', 'paint-base', 'hair-detail', 'neck-paint', 'face-zone
 const before = loadProject(root);
 const have = before.manifest.layers.filter((l) => OLD.includes(l.id));
 if (have.length) {
-  await applyOps(root, [
-    ...have.map((l) => ({ op: 'removeLayer', id: l.id })),
+  const ops: Op[] = [
+    ...have.map((l) => ({ op: 'removeLayer' as const, id: l.id })),
     { op: 'updateLayer', id: 'photo-ref', patch: { visible: false } },
     { op: 'updateLayer', id: 'line-art', patch: { visible: true } },
-  ]);
+  ];
+  await applyOps(root, ops);
   console.log('removed layers:', have.map((l) => l.id).join(', '));
 } else console.log('no old layers left');
 // which files are still referenced?

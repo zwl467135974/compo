@@ -61,7 +61,9 @@ function paintBrow(part: Part, side: string): void {
     if (part.mask[i]) own[o] = 1;
     else if (labels[i] === CLS.face) face[o] = 1;
   }
-  const allow = dilate(own, zw, zh, 10);
+  // the zone the brow may occupy: its class shape grown 6px, with a soft
+  // rounded falloff (a hard square zone cut the brows into boxes)
+  const allow = blurField(dilate(smoothBinary(own, zw, zh, 1.5), zw, zh, 6), zw, zh, 4);
   const pick = (mask: Float32Array, f: number): number => {
     const v: number[] = [];
     for (let o = 0; o < zw * zh; o++) if (mask[o]) v.push(Lz[o]);
@@ -71,7 +73,9 @@ function paintBrow(part: Part, side: string): void {
   const faceL = pick(face, 0.6), coreL = pick(own, 0.04);
   const a = new Float32Array(zw * zh);
   let r = 0, g = 0, b = 0;
-  for (let o = 0; o < zw * zh; o++) a[o] = Math.pow(clamp((faceL - Lz[o]) / (faceL - coreL), 0, 1), 0.9) * allow[o];
+  // a haze floor (the lid's own shade is not brow) and a firmer core than
+  // the photo's soft powder
+  for (let o = 0; o < zw * zh; o++) a[o] = Math.pow(clamp((((faceL - Lz[o]) / (faceL - coreL)) * 1.12 - 0.16) / 0.84, 0, 1), 0.8) * Math.min(1, allow[o] * 1.25);
   // the brow colour: the mean of the class pixels in its dark band
   { let sr = 0, sg = 0, sb = 0, k = 0;
     for (let y = 0; y < zh; y++) for (let x = 0; x < zw; x++) {
@@ -84,7 +88,7 @@ function paintBrow(part: Part, side: string): void {
   const pad = new Pad(zx0, zy0, zw, zh);
   const id = pad.ctx.createImageData(zw, zh);
   for (let o = 0; o < zw * zh; o++) {
-    id.data[o * 4] = Math.round(r); id.data[o * 4 + 1] = Math.round(g); id.data[o * 4 + 2] = Math.round(b); id.data[o * 4 + 3] = Math.round(as[o] * 255 * 0.94);
+    id.data[o * 4] = Math.round(r * 0.84); id.data[o * 4 + 1] = Math.round(g * 0.84); id.data[o * 4 + 2] = Math.round(b * 0.84); id.data[o * 4 + 3] = Math.round(as[o] * 255 * 0.96);
   }
   pad.ctx.putImageData(id, 0, 0);
   pad.commit(fx);
@@ -97,6 +101,8 @@ interface Eye {
   xa: number; xb: number; top: Float32Array<ArrayBufferLike>; bot: Float32Array<ArrayBufferLike>; th: Float32Array<ArrayBufferLike>;
   iris: { cx: number; cy: number; r: number; blob: Float32Array };
   glints: Array<{ x: number; y: number; r: number }>;
+  /** the dark run that starts under the lid skin, per zone column (−1: none) and its length — the corner wings are read off them */
+  lashTop: Int32Array; dlen: Int32Array;
 }
 function analyseEye(part: Part): Eye {
   const [x0, y0, x1, y1] = part.bbox;
@@ -197,7 +203,7 @@ function analyseEye(part: Part): Eye {
     const x = cols[i];
     const inIris = x >= gx0 && x <= gx1;
     top[i] = zy0 + (inIris ? lidFit(x) : lashTop[x] + dlen[x]); // doc y
-    th[i] = inIris ? 0 : Math.max(0.8, dlen[x] - 1.6);
+    th[i] = inIris ? 0 : Math.max(0.7, dlen[x] - 1.2); // the photo's lid band (liner + lashes) measures 7-9px
     // the lower lid, by column kind — the scan runs in zone rows
     let y = Math.max(0, Math.round(top[i]) - zy0 + 1);
     let sawBright = false;
@@ -234,11 +240,10 @@ function analyseEye(part: Part): Eye {
   const len = a1 - a0 + 1;
   const xa = zx0 + cols[a0];
   top = top.slice(a0, a1 + 1); bot = bot.slice(a0, a1 + 1); th = th.slice(a0, a1 + 1);
-  for (let i = 0; i < len; i++) {
-    const t = i / Math.max(1, len - 1);
-    const taper = Math.min(1, Math.min(t, 1 - t) / 0.2);
-    th[i] = Math.max(0.25, Math.max(th[i], 1.3) * (taper * taper * (3 - 2 * taper)));
-  }
+  // no end taper here: the painter thins the band toward the inner corner and
+  // lets it run on into the outer wing (a taper at both ends broke the band
+  // off from the wing with a pale gap)
+  for (let i = 0; i < len; i++) th[i] = Math.max(0.7, th[i]);
   // the iris: the dark blob under the lid, inside the opening
   const iris = new Float32Array(zw * zh);
   for (let i = 0; i < len; i++) {
@@ -275,7 +280,9 @@ function analyseEye(part: Part): Eye {
   const r = Math.max(3, Math.min((ix1 - ix0 + 1) / 2, chord / 2));
   const hMax = Math.max(...Array.from(bot, (b, i) => b - top[i]));
   if (inspect) console.log('dlen profile x ' + (zx0 + cols[0]) + '..: ' + Array.from(dlen.subarray(Math.max(0, cols[0] - 6), Math.min(zw, cols[cols.length - 1] + 7))).join(' '));
-  const eye: Eye = { zx0, zy0, zw, zh, Lz, xa, xb: xa + len - 1, top, bot, th, iris: { cx: zx0 + chordX, cy: zy0 + iy1 + 1 - r, r, blob }, glints };
+  // the iris sits ON the lower lid: its dark blob ends a px or two above
+  // the lid line (the photo blurs its lower rim), which left a white gap
+  const eye: Eye = { zx0, zy0, zw, zh, Lz, xa, xb: xa + len - 1, top, bot, th, iris: { cx: zx0 + chordX, cy: bot[Math.max(0, Math.min(len - 1, iCx))] - r - 0.3, r, blob }, glints, lashTop, dlen };
   console.log(`eye at (${x0},${y0}): span x ${eye.xa}..${eye.xb} (${len}px), lid y ${Math.min(...top).toFixed(1)}..${Math.max(...top).toFixed(1)}, opening h max ${hMax.toFixed(1)}, iris x ${zx0 + gx0}..${zx0 + gx1} c (${eye.iris.cx.toFixed(1)},${eye.iris.cy.toFixed(1)}) r ${r.toFixed(1)}, lash th ${Math.min(...th).toFixed(1)}..${Math.max(...th).toFixed(1)}, glints ${glints.map((gl) => `(${gl.x.toFixed(0)},${gl.y.toFixed(0)} r${gl.r.toFixed(1)})`).join(' ')}`);
   return eye;
 }
@@ -304,7 +311,7 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
   };
   // --- 1. the opening: sclera
   const sharp = new Pad(zx0, zy0, zw, zh);
-  sharp.ctx.fillStyle = 'rgb(232,224,221)';
+  sharp.ctx.fillStyle = 'rgb(198,189,188)'; // the photo's sclera is a shaded grey-pink, not paper white
   sharp.ctx.fill(open);
   sharp.commit(fx);
   // --- 2. the iris: a dark brown disc under the lid's shadow
@@ -312,8 +319,8 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
     inside(ip, open, () => {
       const R = Math.max(1.5, iris.r);
       const gr = ip.ctx.createRadialGradient(iris.cx, iris.cy, 0, iris.cx, iris.cy, R);
-      gr.addColorStop(0, 'rgb(24,18,17)'); gr.addColorStop(0.42, 'rgb(30,23,21)'); gr.addColorStop(0.56, 'rgb(58,43,37)');
-      gr.addColorStop(0.84, 'rgb(44,32,29)'); gr.addColorStop(1, 'rgb(28,22,21)');
+      gr.addColorStop(0, 'rgb(22,16,15)'); gr.addColorStop(0.42, 'rgb(27,21,19)'); gr.addColorStop(0.56, 'rgb(48,36,31)');
+      gr.addColorStop(0.84, 'rgb(38,28,25)'); gr.addColorStop(1, 'rgb(25,20,19)'); // the photo's iris is a near-black brown
       ip.ctx.fillStyle = gr;
       ip.ctx.beginPath(); ip.ctx.arc(iris.cx, iris.cy, R, 0, Math.PI * 2); ip.ctx.fill();
       // the lid's shadow over the iris's upper part
@@ -346,8 +353,8 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
     const lower = topPts.map(([x], i) => [x, top[i] + 0.62 * (bot[i] - top[i])] as [number, number]).reverse();
     for (const [lx, ly] of lower) p.lineTo(lx, ly); // lower already runs xb → xa
     p.closePath();
-    inside(sh, open, () => { sh.ctx.fillStyle = 'rgb(162,120,114)'; sh.ctx.fill(p); });
-    sh.commit(fx, { blur: 2.6, alpha: 0.6 });
+    inside(sh, open, () => { sh.ctx.fillStyle = 'rgb(158,118,112)'; sh.ctx.fill(p); });
+    sh.commit(fx, { blur: 2.6, alpha: 0.7 });
     // the corners run a little pink
     const car = new Pad(zx0, zy0, zw, zh);
     inside(car, open, () => {
@@ -368,8 +375,10 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
       const u = i / (len - 1);
       const toInner = inner === 'right' ? 1 - u : u;
       const toOuter = 1 - toInner;
-      const taper = Math.min(1, Math.min(toInner / 0.42, toOuter / 0.07));
-      const closed = Math.min(1, Math.max(0, (bot[i] - top[i] - 1.5) / 2.5));
+      // thinning only toward the inner corner: at the outer end the band runs
+      // straight on into the corner wing (a taper there left a visible gap)
+      const taper = Math.min(1, toInner / 0.42);
+      const closed = Math.min(1, Math.max(0, (bot[i] - top[i] + 3.5) / 3));
       return [x, top[i] - th[i] * taper * closed - 0.15] as [number, number];
     }).reverse();
     const p = new Path2D();
@@ -388,17 +397,47 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
     lash.ctx.stroke(polylinePath(root));
     lash.commit(fx, { blur: 2.4, alpha: 0.3 });
   }
-  // --- 4b. the outer corner: a short dark wedge where the lash line and the
-  // lower lid meet
-  { const oe = inner === 'right' ? 0 : len - 1;
-    const ox = xa + oe, oyT = top[oe], oyB = bot[oe];
+  // --- 4b. the outer corner: the lid lines run on past the opening as a long
+  // tapering wing — its upper edge is the photo's own lash-line top, its
+  // thickness falls from the opening's end to the tip
+  { const oe = inner === 'right' ? 0 : len - 1; // the opening's outer end
     const dir = inner === 'right' ? -1 : 1;
-    const corner = new Pad(zx0, zy0, zw, zh);
-    const tri = new Path2D();
-    tri.moveTo(ox, oyT - 0.6); tri.lineTo(ox + dir * 7, (oyT + oyB) / 2 + 1.2); tri.lineTo(ox, oyB + 0.2); tri.closePath();
-    corner.ctx.fillStyle = 'rgb(50,35,30)';
-    corner.ctx.fill(tri);
-    corner.commit(fx, { blur: 1.3 });
+    const ox = xa + oe;
+    const up: Array<[number, number]> = [[ox, top[oe] - Math.max(0.6, th[oe])]];
+    const lo: Array<[number, number]> = [[ox, bot[oe] + 0.3]];
+    const WING = 34;
+    // the wing starts as thick as the lid band over the opening's outer third
+    const third = th.subarray(oe === 0 ? 0 : Math.floor((len * 2) / 3), oe === 0 ? Math.ceil(len / 3) : len);
+    const rootTh = Math.max(3.5, ...third);
+    for (let k = 1; k <= WING; k++) {
+      const zi = ox + dir * k - zx0;
+      if (zi < 0 || zi >= zw || e.lashTop[zi] < 0 || e.dlen[zi] < 2) break;
+      const thick = Math.max(0.8, rootTh * (1 - (k / WING) * 1.12));
+      up.push([ox + dir * k, zy0 + e.lashTop[zi]]);
+      lo.push([ox + dir * k, zy0 + e.lashTop[zi] + thick]);
+    }
+    if (up.length > 4) {
+      const corner = new Pad(zx0, zy0, zw, zh);
+      const p = new Path2D();
+      p.addPath(polylinePath(up));
+      for (let k = lo.length - 1; k >= 0; k--) p.lineTo(lo[k][0], lo[k][1]);
+      p.closePath();
+      corner.ctx.fillStyle = 'rgb(52,37,32)';
+      corner.ctx.fill(p);
+      corner.commit(fx, { blur: 0.9 });
+      console.log(`eye at x ${xa}: outer wing ${up.length - 1}px, tip (${up[up.length - 1][0].toFixed(0)},${up[up.length - 1][1].toFixed(0)})`);
+      // a shadowed sliver of sclera still shows at the corner's root
+      const sl = new Pad(zx0, zy0, zw, zh);
+      const mid = (top[oe] + bot[oe]) / 2;
+      const t = new Path2D();
+      t.moveTo(ox + dir * Math.min(13, up.length - 2), mid + 2.5);
+      t.lineTo(ox - dir * 2, top[oe] + 1.2);
+      t.lineTo(ox - dir * 2, bot[oe] - 0.8);
+      t.closePath();
+      sl.ctx.fillStyle = 'rgba(176,158,154,0.85)';
+      sl.ctx.fill(t);
+      sl.commit(fx, { blur: 1.3 });
+    }
   }
   // --- 5. the crease + the lower lid
   { const soft = new Pad(zx0, zy0, zw, zh);
@@ -423,11 +462,11 @@ function paintEye(e: Eye, inner: 'left' | 'right'): void {
     p2.ctx.stroke(polylinePath(low2));
     p2.commit(fx, { blur: 1.9, alpha: 0.32 });
     const p3 = new Pad(zx0, zy0, zw, zh);
-    p3.ctx.strokeStyle = 'rgb(250,238,233)';
-    p3.ctx.lineWidth = 1.2;
+    p3.ctx.strokeStyle = 'rgb(244,224,218)';
+    p3.ctx.lineWidth = 1.0;
     p3.ctx.lineCap = 'round';
     p3.ctx.stroke(polylinePath(low));
-    p3.commit(fx, { blur: 0.4, alpha: 0.6 });
+    p3.commit(fx, { blur: 0.5, alpha: 0.38 });
   }
 }
 
@@ -582,6 +621,87 @@ function paintNose(): void {
   void y0;
 }
 
+// ------------------------------------------------------------- jewellery ----
+// The necklace: a thin silver chain from under each hair curtain down to a
+// dark teardrop pendant (the points read off the photo at 2.4x); the
+// earrings: the brightest speck in the lower third of each ear.
+function paintJewellery(): void {
+  // --- the ears: a touch redder than the face
+  { const ears = new Float32Array(N);
+    for (let i = 0; i < N; i++) ears[i] = labels[i] === CLS.earA || labels[i] === CLS.earB ? 1 : 0;
+    const em = blurField(keepLargest(ears, DOC_W, DOC_H, 2, 60), DOC_W, DOC_H, 3);
+    const pad = new Pad(0, 0, DOC_W, DOC_H);
+    const id = pad.ctx.createImageData(DOC_W, DOC_H);
+    for (let i = 0; i < N; i++) { id.data[i * 4] = 226; id.data[i * 4 + 1] = 138; id.data[i * 4 + 2] = 130; id.data[i * 4 + 3] = Math.round(Math.min(1, em[i] * 1.2) * 255 * 0.22); }
+    pad.ctx.putImageData(id, 0, 0);
+    pad.commit(fx);
+    // --- the earrings
+    // read off the photo at 4x: the left lobe carries a faint stud (barely a
+    // lighter smudge at 519,627), the right one a silver dangle from 897,629
+    // down to a bead at 899,645
+    for (const [bx, by, dangle] of [[519, 627, 0], [898, 640, 1]] as Array<[number, number, number]>) {
+      if (dangle) {
+        const dg = new Pad(bx - 16, by - 20, 32, 44);
+        dg.ctx.strokeStyle = 'rgba(196,198,204,0.95)';
+        dg.ctx.lineWidth = 1.5;
+        dg.ctx.lineCap = 'round';
+        dg.ctx.beginPath(); dg.ctx.moveTo(bx - 1, by - 10); dg.ctx.lineTo(bx + 1, by + 3); dg.ctx.stroke();
+        dg.commit(fx, { blur: 0.3 });
+      }
+      const st = new Pad(bx - 14, by - 14, 28, 28);
+      const g = st.ctx.createRadialGradient(bx, by, 0, bx, by, 4.2);
+      g.addColorStop(0, 'rgba(88,66,60,0.55)'); g.addColorStop(1, 'rgba(88,66,60,0)');
+      st.ctx.fillStyle = g;
+      st.ctx.fillRect(bx - 5, by - 5, 10, 10);
+      st.commit(fx, { blur: 1 });
+      const gl = new Pad(bx - 20, by - 20, 40, 40);
+      // a small cluster of stones (the photo's left one is ~10px across)
+      gl.ctx.fillStyle = 'rgb(214,218,226)';
+      gl.ctx.beginPath(); gl.ctx.arc(bx, by, 2.6, 0, Math.PI * 2); gl.ctx.fill();
+      gl.ctx.fillStyle = 'rgb(236,240,246)';
+      for (const [dx, dy, r] of [[-3.4, -2.6, 1.7], [3.2, -3, 1.8], [-3.6, 2.4, 1.6], [3.4, 2.8, 1.7], [0, -5.2, 1.5], [0.2, 5.2, 1.5]]) {
+        gl.ctx.beginPath(); gl.ctx.arc(bx + dx, by + dy, r, 0, Math.PI * 2); gl.ctx.fill();
+      }
+      gl.ctx.fillStyle = 'rgb(255,255,255)';
+      for (const [dx, dy] of [[-3.4, -2.6], [3.2, -3], [0, 0], [-3.6, 2.4]]) { gl.ctx.beginPath(); gl.ctx.arc(bx + dx - 0.4, by + dy - 0.4, 0.8, 0, Math.PI * 2); gl.ctx.fill(); }
+      gl.commit(fx, { blur: 0.25 });
+      console.log('earring at', bx, by);
+    }
+  }
+  // --- the necklace
+  { const x0 = 600, y0 = 960, w = 240, h = 150;
+    const pad = new Pad(x0, y0, w, h);
+    const chain: Array<[number, number]> = [[630, 986], [661, 1007], [719, 1068]];
+    const chainR: Array<[number, number]> = [[807, 986], [782, 1007], [727, 1068]];
+    pad.ctx.lineCap = 'round';
+    pad.ctx.lineJoin = 'round';
+    // the chain reads darker where it crosses the skin, silver over the top
+    for (const pts of [chain, chainR]) {
+      pad.ctx.strokeStyle = 'rgba(112,86,78,0.55)';
+      pad.ctx.lineWidth = 1.5;
+      pad.ctx.stroke(polylinePath([pts[0], pts[1]]));
+      pad.ctx.strokeStyle = 'rgba(176,170,164,0.9)';
+      pad.ctx.lineWidth = 1.3;
+      pad.ctx.stroke(polylinePath([pts[1], pts[2]]));
+    }
+    pad.commit(fx, { blur: 0.25 });
+    // the pendant: a silver cap over a dark teardrop
+    const pe = new Pad(x0, y0, w, h);
+    pe.ctx.fillStyle = 'rgb(190,190,196)';
+    pe.ctx.beginPath(); pe.ctx.ellipse(723, 1075, 3.4, 2.6, 0, 0, Math.PI * 2); pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgb(30,30,46)';
+    pe.ctx.beginPath();
+    pe.ctx.moveTo(723, 1077); pe.ctx.bezierCurveTo(719.5, 1080, 716.5, 1082.5, 716.5, 1085.5);
+    pe.ctx.bezierCurveTo(716.5, 1089.5, 719.5, 1091.5, 723, 1091.5);
+    pe.ctx.bezierCurveTo(726.5, 1091.5, 729.5, 1089.5, 729.5, 1085.5);
+    pe.ctx.bezierCurveTo(729.5, 1082.5, 726.5, 1080, 723, 1077);
+    pe.ctx.fill();
+    pe.ctx.fillStyle = 'rgba(150,160,190,0.8)';
+    pe.ctx.beginPath(); pe.ctx.ellipse(720.6, 1083.4, 1.2, 2, -0.3, 0, Math.PI * 2); pe.ctx.fill();
+    pe.commit(fx, { blur: 0.3 });
+  }
+}
+
 // ------------------------------------------------------------------ run ----
 const centreX = (BB.get(CLS.nose)![0] + BB.get(CLS.nose)![2]) / 2;
 const brows = parts([CLS.browA, CLS.browB], 80), eyes = parts([CLS.eyeA, CLS.eyeB], 80);
@@ -614,13 +734,14 @@ if (inspect) {
 for (const e of [eA, eB]) paintEye(e, e.xb < centreX ? 'right' : 'left');
 paintLips();
 paintNose();
+paintJewellery();
 
 writeFileSync('demo/genesis-face/p-features.png', F.toBuffer('image/png'));
 const proj = loadProject(ROOT);
 const have = proj.manifest.layers.some((l) => l.id === 'p-features');
 const ops: Op[] = [{ op: 'importImage', as: 'p-features', source: 'demo/genesis-face/p-features.png' }];
-if (have) ops.push({ op: 'updateLayer', id: 'p-features', patch: { visible: true, clipTo: 'p-skin', imageFile: 'images/p-features.png' } });
-else ops.push({ op: 'addLayer', above: 'p-skin-light', layer: { id: 'p-features', kind: 'image', name: '五官·眉眼鼻唇', visible: true, opacity: 1, imageFile: 'images/p-features.png', clipTo: 'p-skin' } });
+if (have) ops.push({ op: 'updateLayer', id: 'p-features', patch: { visible: true, imageFile: 'images/p-features.png' } });
+else ops.push({ op: 'addLayer', above: 'p-skin-t5', layer: { id: 'p-features', kind: 'image', name: '五官·眉眼鼻唇', visible: true, opacity: 1, imageFile: 'images/p-features.png' } });
 ops.push({ op: 'updateLayer', id: 'photo-ref', patch: { visible: false } });
 ops.push({ op: 'updateLayer', id: 'line-art', patch: { visible: true } });
 await applyOps(ROOT, ops);
