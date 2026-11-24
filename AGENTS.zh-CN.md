@@ -67,6 +67,9 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
   ```
 - 提交前跑 `npm run typecheck`；`npm test` 必须保持全绿。typecheck 同时覆盖
   `src/`（Node）与 `editor/`（DOM）——两边都要绿。
+- **提交和推送不用问**——owner 的长期指示（2026-11-24：“以后直接推送，不用问我”）。
+  一项工作验证通过（typecheck 与测试全绿）后，当次就落到 `main` 并推送到 `origin`：
+  不要停下来问，也不要留在侧分支上等回话。
 - 编辑器：`npm run editor:dev` 在浏览器起编辑器，带仅开发期的文件 API
   （监狱限定仓库根，见 `editor/vite.config.ts`）；`npm run editor:build` 产出到
   `gui/`；`npm run gui` 跑 Tauri 壳（IPC 文件 IO 在 `src-tauri/src/main.rs`）。

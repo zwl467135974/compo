@@ -79,6 +79,11 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
   ```
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
+- **Commit and push without asking** — the owner's standing instruction
+  (2026-11-24: “以后直接推送，不用问我”). Once a unit of work is verified
+  (typecheck and tests green), it lands on `main` and is pushed to `origin`
+  in the same sitting: do not stop to ask, and do not leave it on a side
+  branch.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only
   fs API jailed to the repo root (`editor/vite.config.ts`); `npm run
   editor:build` emits to `gui/`; `npm run gui` runs the Tauri shell (IPC file
