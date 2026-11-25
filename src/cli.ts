@@ -128,6 +128,17 @@ function usage(): never {
                                              (--subject: bbox, feet anchor, core height, color;
                                              --deep: float composite, 0..1, HDR > 1;
                                              --cmyk: also the ink percentages at each point)
+                                             measuring asks (any number; --layer / --mask
+                                             id[,mask|alpha] / --ref / --bins / --channel
+                                             qualify the ask before them):
+                    [--stats [x,y,w,h]]        percentiles, mean, spread, clipping, a luma
+                                             histogram; with --ref the signed / absolute
+                                             difference against that layer
+                    [--profile x,y,w,h,x|y]    the mean along every column / row of a rect
+                    [--track axis,start,from,to,window[,min|max|edge][,band]]
+                                             a line followed through the picture
+                    [--field [x,y,w,h[,step[,radius]]]]
+                                             the direction field as arrows and numbers
   compo cmyk [list]                          CMYK output profiles installed on this machine
   compo export-psd <dir> [-o out.psd]        write a Photoshop PSD (pixel layers keep their
                                              transform/mask/clip/effects baked in, groups stay
@@ -411,7 +422,64 @@ try {
           regions.push({ x, y, w, h });
         }
       }
+      // the measuring asks: each flag opens one, and --layer / --mask / --ref
+      // / --bins / --channel qualify the ask opened before them
+      const asks: { stats: Array<Record<string, unknown>>; profiles: Array<Record<string, unknown>>; tracks: Array<Record<string, unknown>>; fields: Array<Record<string, unknown>> } = { stats: [], profiles: [], tracks: [], fields: [] };
+      const rectOf = (text: string): { x: number; y: number; w: number; h: number } | undefined => {
+        const n = text.split(',').map(Number);
+        return n.length === 4 && n.every(Number.isFinite) ? { x: n[0], y: n[1], w: n[2], h: n[3] } : undefined;
+      };
+      let current: Record<string, unknown> | null = null;
+      for (let i = 1; i < rest.length; i++) {
+        const arg = rest[i];
+        const next = rest[i + 1];
+        const takesArg = next !== undefined && !next.startsWith('--');
+        const qualify = (): boolean => {
+          if (!current || !takesArg) return false;
+          if (arg === '--layer') current.layer = next;
+          else if (arg === '--ref') current.reference = next;
+          else if (arg === '--channel') current.channel = next;
+          else if (arg === '--bins') current.bins = Number(next);
+          else if (arg === '--mask') {
+            const [layer, channel] = next.split(',');
+            current.mask = { layer, ...(channel === 'alpha' ? { channel: 'alpha' } : {}) };
+          } else return false;
+          return true;
+        };
+        if (qualify()) {
+          i++;
+        } else if (arg === '--stats') {
+          // the rect may be left out (the whole canvas): --stats --layer photo
+          const rect = takesArg ? rectOf(next) : undefined;
+          current = { ...(rect ?? {}) };
+          asks.stats.push(current);
+          if (rect) i++;
+        } else if (arg === '--profile' && takesArg && rectOf(next.split(',').slice(0, 4).join(','))) {
+          const parts = next.split(',');
+          if (parts[4] !== 'x' && parts[4] !== 'y') throw new Error('--profile takes x,y,w,h,x|y');
+          current = { rect: rectOf(parts.slice(0, 4).join(',')), axis: parts[4] };
+          asks.profiles.push(current);
+          i++;
+        } else if (arg === '--track' && takesArg) {
+          // axis,start,from,to,window[,find][,band]
+          const parts = next.split(',').map(Number);
+          const words = next.split(',');
+          if (parts.slice(1, 5).some((n) => !Number.isFinite(n))) throw new Error('--track takes axis,start,from,to,window[,min|max|edge][,band]');
+          current = { axis: words[0] === 'y' ? 'y' : 'x', start: parts[1], from: parts[2], to: parts[3], window: parts[4], ...(words[5] ? { find: words[5] } : {}), ...(words[6] !== undefined ? { band: Number(words[6]) } : {}) };
+          asks.tracks.push(current);
+          i++;
+        } else if (arg === '--field' && takesArg && rectOf(next.split(',').slice(0, 4).join(','))) {
+          const parts = next.split(',');
+          current = { rect: rectOf(parts.slice(0, 4).join(',')), ...(parts[4] !== undefined ? { step: Number(parts[4]) } : {}), ...(parts[5] !== undefined ? { radius: Number(parts[5]) } : {}) };
+          asks.fields.push(current);
+          i++;
+        }
+      }
       const result = await probeProject(dir, { points, regions, deep: rest.includes('--deep'), subject: rest.includes('--subject') });
+      if (asks.stats.length || asks.profiles.length || asks.tracks.length || asks.fields.length) {
+        const { measureProject } = await import('./measure.js');
+        Object.assign(result, await measureProject(dir, asks as never));
+      }
       // --cmyk [profile]: ink percentages at each probe point
       const cmykIdx = rest.indexOf('--cmyk');
       if (cmykIdx >= 0 && points.length > 0) {

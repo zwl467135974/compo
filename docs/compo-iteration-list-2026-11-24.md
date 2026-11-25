@@ -115,6 +115,16 @@ signed and absolute difference against a reference layer), row and column
 profiles, line tracking, and a direction field. Nearly every shape in the
 portrait came from a scan of this kind, written as a throwaway script.
 
+*Landed 2026-11-25.* `compo_probe` takes `stats` (percentiles, spread,
+clipping, a luma histogram — of the composite or one layer, under a mask,
+against a reference layer), `profiles`, `tracks` and `fields`; the same
+kernels (`src/paint/measure.ts`) run in the editor's 直方图 panel, behind
+Curves and Levels, and in the 信息 panel (position, RGB, hex, HSB, alpha,
+size, depth, zoom). On the portrait: the skin inside the skin mask is 0.4
+luma from the photo's on average and 5.8 in absolute terms; the jaw line
+tracked from the chin reads as a smooth curve with a jitter of 0.6; the
+hair's field is arrows with a coherence above 0.7 (ROADMAP, 2026-11-25).
+
 **3.3 The mask ops that are missing on the agent side (agent, S).** The
 refine chain (`refineSelectionMask`: smooth, shift edge, contrast, feather),
 expand, contract and feather applied to an existing mask, and one op that

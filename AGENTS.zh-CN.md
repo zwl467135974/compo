@@ -27,8 +27,9 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 ## 验证你的工作
 
 5. **用 `compo probe` 验证，别靠肉眼。** 点返回精确 RGBA；区域返回
-   mean/min/max/coverage。对齐/覆盖/颜色这类问题，探针胜过视觉模型，而且
-   零成本。
+   mean/min/max/coverage；`stats` 返回蒙版内的分位数和相对参考层的有符号差；
+   `profiles`、`tracks`、`fields` 找边缘、找线、找方向。对齐/覆盖/颜色这类
+   问题，探针胜过视觉模型，而且零成本。
 6. 好的循环是：`apply → look → probe → adjust → probe`。用 `compo_render` 的视图去
    看——`rect` 加 `scale` 取局部，`layers` 单独看一层（隐藏的也行），
    `channel: "mask"` 看蒙版——它直接回图；`compo_face_grid` 给参考层与作品的差异

@@ -32,8 +32,10 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 ## Verifying your work
 
 5. **Verify with `compo probe`, not by eyeballing.** Points give exact RGBA;
-   regions give mean/min/max/coverage. Probing beats vision models for
-   alignment/coverage/color questions and costs nothing.
+   regions give mean/min/max/coverage. `stats` gives percentiles inside a
+   mask and the signed difference against a reference layer; `profiles`,
+   `tracks` and `fields` find an edge, a line and a direction. Probing beats
+   vision models for alignment/coverage/color questions and costs nothing.
 6. A good loop is: `apply → look → probe → adjust → probe`. Look with a
    `compo_render` view — a `rect` at a `scale`, `layers` alone (hidden ones
    too), a mask as `channel: "mask"` — it answers with the image itself;

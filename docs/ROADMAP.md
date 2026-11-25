@@ -5127,3 +5127,36 @@ First to land is 3.4, because its tools verify the rest.
   with the composite; a wipe between two arbitrary layers, and a numeric
   read-out of the difference, are not there.
 
+## 2026-11-25 — record: the iteration list, item 3.2 — measuring on both surfaces
+
+- **`compo_probe` measures.** `stats` gives, over a rect and under a mask,
+  the mean, spread, extremes and percentiles of luma and each channel, the
+  shares clipped to black and white, and a luma histogram — of the composite
+  or of one layer, hidden ones included — and against a reference layer the
+  signed and absolute difference with its rms and p95. `profiles` is the
+  mean along every column or row; `tracks` follows a line through the
+  picture (a chain of picks within a window, smoothed — a crossing line
+  does not derail it); `fields` is the structure tensor as a direction
+  along the structure and a coherence, in numbers and in arrows. The pixels
+  come through the render views, so a rect costs only its own pixels.
+- **The editor gets the same kernels** (`src/paint/measure.ts`): a 直方图
+  panel over the composite, the active layer or what an adjustment reads,
+  inside the selection; the histogram of what an adjustment reads behind
+  Curves and under Levels; an 信息 panel with position, RGB, hex, HSB,
+  alpha, document size and depth, zoom — the colour the eyedropper used to
+  cost the foreground.
+- **Read off the portrait**: the skin inside the skin mask is 0.4 luma from
+  the photo's on average and 5.8 in absolute terms (the throwaway
+  calibration scripts had said ≈5); the jaw line tracked from the chin is a
+  smooth curve with a jitter of 0.6; the hair's field reads as arrows of a
+  coherence above 0.7.
+- **Found while testing the dialogs**: the editor autosaves a dirty document
+  to the project three seconds after the last modal closes — two mistaken
+  clicks in a test landed in the portrait's manifest and were restored from
+  git. Interface tests that change the document belong on a copy of the
+  project; the floating panels were also above the modal dialogs (z-index
+  1000 over 100) and now sit below them.
+- **Not done**: the histograms read the composite at document resolution on
+  every refresh (a 400 ms poll keyed on the composite revision) — fine at
+  2.5 MP, not measured beyond; the info panel does not read a mask.
+

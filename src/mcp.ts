@@ -402,21 +402,63 @@ server.tool(
     }),
 );
 
+const RECT = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+const MASK = z.object({ layer: z.string(), channel: z.enum(['mask', 'alpha']).optional() });
+const CHANNEL = z.enum(['luma', 'r', 'g', 'b', 'a']);
+const SOURCE = {
+  rect: RECT.optional().describe('document-space rect [x, y, w, h] (default the whole canvas)'),
+  layer: z.string().optional().describe('this layer alone instead of the composite — hidden layers are fine'),
+  mask: MASK.optional().describe('count only pixels under this plane: a layer\'s mask (default) or its alpha'),
+};
+
 server.tool(
   'compo_probe',
-  'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render. deep: true reads the float composite instead of the dithered 8-bit view — 0..1 floats, HDR above 1.',
+  'Objective verification without a vision model: exact RGBA at points, and region stats (mean/min/max/coverage) for any number of regions of the render. deep: true reads the float composite instead of the dithered 8-bit view — 0..1 floats, HDR above 1. The measuring asks read at document resolution over a rect: `stats` — percentiles, mean, spread, clipping and a luma histogram, of the composite or of one layer, only under a mask, and the signed / absolute difference against a reference layer; `profiles` — the mean along every column or row of a rect; `tracks` — a line followed through the picture; `fields` — the direction field the strokes should follow.',
   {
     projectDir: z.string(),
     points: z.array(z.tuple([z.number(), z.number()])).optional(),
     regions: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).optional(),
     deep: z.boolean().default(false),
+    stats: z.array(z.object({
+      ...SOURCE,
+      reference: z.string().optional().describe('a layer whose own pixels are subtracted from the measured picture, pixel for pixel: render − reference'),
+      bins: z.number().int().min(8).max(256).optional().describe('histogram bins (default 32)'),
+    })).optional().describe('statistics over a rect: luma and per-channel mean, std, min, max, p1 p5 p50 p95 p99, the share clipped to black / white, a luma histogram — and with `reference` the difference'),
+    profiles: z.array(z.object({ ...SOURCE, axis: z.enum(['x', 'y']), channel: CHANNEL.optional().describe('default luma') })).optional()
+      .describe('the mean of a channel along every column (axis "x") or every row (axis "y") of a rect — the scan that finds where a line or an edge sits'),
+    tracks: z.array(z.object({
+      ...SOURCE,
+      axis: z.enum(['x', 'y']).describe('walk along x (a mostly horizontal line) or y'),
+      start: z.number().describe('the perpendicular document coordinate where the walk starts'),
+      from: z.number(),
+      to: z.number(),
+      window: z.number().min(0).max(256).describe('how far either side of the previous point the next one may sit, px'),
+      find: z.enum(['min', 'max', 'edge']).optional().describe('min: a dark line (default); max: a light line; edge: the steepest step across the line'),
+      band: z.number().int().min(0).max(16).optional().describe('min / max: average this many px along the line before judging (default 2)'),
+      channel: CHANNEL.optional(),
+    })).optional().describe('follow a line through the picture, in document coordinates; answers with the smoothed line as [x, y] points, its perpendicular range and its jitter'),
+    fields: z.array(z.object({
+      ...SOURCE,
+      step: z.number().positive().optional().describe('px between samples (default: about 48 across the rect)'),
+      radius: z.number().positive().optional().describe('the structure tensor averaging radius in px (default: half the step)'),
+    })).optional().describe('the direction field of a rect: at every sample the direction along the structure (0..179 degrees, +x towards +y) and its coherence 0..1, as rows of numbers and as an arrow map'),
   },
-  async ({ projectDir, points, regions, deep }) => {
+  async ({ projectDir, points, regions, deep, stats, profiles, tracks, fields }) => {
     const result = await probeProject(projectDir, {
       points: points?.map(([x, y]) => ({ x, y })),
       regions: regions?.map(([x, y, w, h]) => ({ x, y, w, h })),
       deep,
     });
+    if (stats?.length || profiles?.length || tracks?.length || fields?.length) {
+      const { measureProject } = await import('./measure.js');
+      const asks = {
+        ...(stats?.length ? { stats: stats.map(({ rect, ...rest }) => ({ ...rest, ...(rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {}) })) } : {}),
+        ...(profiles?.length ? { profiles: profiles.map(({ rect, ...rest }) => ({ ...rest, ...(rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {}) })) } : {}),
+        ...(tracks?.length ? { tracks: tracks.map(({ rect, channel, ...rest }) => ({ ...rest, ...(channel ? { ch: channel } : {}), ...(rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {}) })) } : {}),
+        ...(fields?.length ? { fields: fields.map(({ rect, ...rest }) => ({ ...rest, ...(rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {}) })) } : {}),
+      };
+      Object.assign(result, await measureProject(projectDir, asks));
+    }
     return text(JSON.stringify(result, null, 2));
   },
 );

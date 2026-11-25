@@ -11,6 +11,7 @@ import { rasterizeTextToCanvas } from './text-tool.js';
 import type { DocumentModel } from './document.js';
 import type { Backend } from './backend.js';
 import type { Selection } from './selection.js';
+import { histogramPicture, histogramStrip, heightsOf, type HistPicture } from './histogram.js';
 import { applyLayerWarp, geometryCorners, type GeometrySpec } from './distort.js';
 
 export interface DialogHandle {
@@ -125,19 +126,23 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
   const adj = layer.adjustment!;
   const before = doc.snapshot();
   const { body, close } = openShell(layer.name ?? `调整 — ${adj.type}`);
+  // what the adjustment reads, histogrammed once: the sliders below change
+  // what comes out of it, not what goes in
+  const input = adj.type === 'levels' || adj.type === 'curves' ? histogramPicture(doc, layer.id) : null;
 
   const build = (): void => {
     body.replaceChildren();
     if (adj.type === 'exposure') {
       slider(body, '曝光（档）', -10, 10, adj.exposure, 0.1, (v) => { adj.exposure = v; doc.recompose(); });
     } else if (adj.type === 'levels') {
+      body.append(histogramStrip(input));
       slider(body, '输入黑场', 0, 254, adj.inBlack, 1, (v) => { adj.inBlack = Math.min(v, adj.inWhite - 1); doc.recompose(); });
       slider(body, '输入白场', 1, 255, adj.inWhite, 1, (v) => { adj.inWhite = Math.max(v, adj.inBlack + 1); doc.recompose(); });
       slider(body, 'Gamma', 0.01, 10, adj.gamma, 0.01, (v) => { adj.gamma = v; doc.recompose(); });
       slider(body, '输出黑场', 0, 255, adj.outBlack, 1, (v) => { adj.outBlack = Math.min(v, adj.outWhite); doc.recompose(); });
       slider(body, '输出白场', 0, 255, adj.outWhite, 1, (v) => { adj.outWhite = Math.max(v, adj.outBlack); doc.recompose(); });
     } else if (adj.type === 'curves') {
-      buildCurves(body, adj, doc);
+      buildCurves(body, adj, doc, input);
     } else if (adj.type === 'hue-saturation') {
       slider(body, '色相', -180, 180, adj.hue, 1, (v) => { adj.hue = v; doc.recompose(); });
       slider(body, '饱和度', -100, 100, adj.saturation, 1, (v) => { adj.saturation = v; doc.recompose(); });
@@ -431,7 +436,7 @@ export function openAdjustmentDialog(doc: DocumentModel, layer: Layer, onClosed:
   actions.querySelector('[data-act="cancel"]')!.addEventListener('click', () => finish(false));
 }
 
-function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curves' }>, doc: DocumentModel): void {
+function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curves' }>, doc: DocumentModel, input: HistPicture | null): void {
   // the gestures are undiscoverable otherwise (audit ✗73)
   const hint = document.createElement('p');
   hint.className = 'hint';
@@ -451,6 +456,12 @@ function buildCurves(parent: HTMLElement, adj: Extract<Adjustment, { type: 'curv
     ctx.clearRect(0, 0, 256, 256);
     ctx.fillStyle = '#1b1b1b';
     ctx.fillRect(0, 0, 256, 256);
+    // the input's histogram under the grid
+    if (input) {
+      const h = heightsOf(input.hist.luma, 256);
+      ctx.fillStyle = '#6a6a6a';
+      for (let k = 0; k < h.length; k++) if (h[k] > 0) ctx.fillRect((k * 256) / h.length, 256 - h[k], 256 / h.length, h[k]);
+    }
     ctx.strokeStyle = '#3a3a3a';
     for (let g = 0; g <= 255; g += 32) {
       ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 256); ctx.stroke();

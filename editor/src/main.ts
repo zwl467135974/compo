@@ -39,6 +39,8 @@ import { PuppetSession, type PuppetSessionOpts } from './puppet-session.js';
 import { refineSelectionMask, type RefineParams } from '../../src/paint/refine-mask.js';
 import { snapMaskToEdges } from '../../src/paint/selection-mods.js';
 import { CompareView, GridHeat, openCompareDialog, openGridCompareDialog, type GridCompareResult } from './compare.js';
+import { openHistogramPanel } from './histogram.js';
+import { infoMove, openInfoPanel } from './info-panel.js';
 import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
@@ -4875,6 +4877,9 @@ function buildMenuBar(): void {
       ['关闭对照', () => compare.set('off'), undefined, () => compare.mode !== 'off'],
       ['网格对比…', () => openGridCompareDialog(doc, viewport, selection, gridHeat), undefined, hasDoc],
       ['网格热图 开/关', () => gridHeat.set(gridHeat.on ? null : gridHeat.last), undefined, () => hasDoc() && gridHeat.last !== null],
+      ['sep', undefined],
+      ['直方图', () => openHistogramPanel(doc, selection), undefined, hasDoc],
+      ['信息面板', () => openInfoPanel({ doc, viewport }), undefined, hasDoc],
       ['退出快速蒙版并放弃', () => paint.exitQuickMask(false), undefined, () => hasDoc() && paint.quickMaskActive()],
       ['透视助手…', () => openPerspectiveDialog(), undefined, hasDoc],
       ['sep', undefined],
@@ -5620,7 +5625,10 @@ function flip(axis: 'flipX' | 'flipY'): void {
 
 async function boot(): Promise<void> {
   viewport = new Viewport($('viewport') as HTMLCanvasElement, doc, {
-    onCursor: (x, y) => (status.pos.textContent = `${x}, ${y}`),
+    onCursor: (x, y) => {
+      status.pos.textContent = `${x}, ${y}`;
+      infoMove(x, y);
+    },
     onZoomChange: () => (status.zoom.textContent = `${Math.round(viewport.zoom * 100)}%`),
   });
   selection = new Selection(1, 1); // resized on open; PaintTools keeps this reference

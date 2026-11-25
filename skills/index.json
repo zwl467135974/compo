@@ -761,6 +761,18 @@
       "file": "mask-unlink.md"
     },
     {
+      "id": "measure",
+      "title": "Measure: statistics, profiles, a tracked line, a direction field",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": "compo_probe",
+      "ui": "`视图 › 直方图`、`视图 › 信息面板`、调整图层对话框里的直方图",
+      "when": "When a look is not enough: is the skin lighter than the photo's, and by how much — inside the skin mask only? Where exactly does the edge sit? Does a line run straight? Which way do the strands go? Nearly every shape of the portrait was found by a scan of this kind, written as a throwaway script; they are asks of compo probe now.",
+      "verify": "compo probe <dir> --at x,y",
+      "file": "measure.md"
+    },
+    {
       "id": "merge-down",
       "title": "Merge down",
       "kind": "capability",
