@@ -73,6 +73,10 @@ const FIELD_LABEL: Record<string, string> = {
 const fieldLabel = (k: string): string => FIELD_LABEL[k] ?? k;
 const list = (ks: string[]): string => ks.map(fieldLabel).join('、');
 
+/** document-level lists of records with an id, and what each is called in
+ *  the dialog — they merge item by item (mergeIdList), never as a whole */
+const ID_LISTS: Record<string, string> = { paths: '路径', swatches: '色板', marks: '审阅标记', revisions: '修订' };
+
 /** Three-way merge of one record, field by field. A field only one hand
  *  changed takes that hand's value; one both changed (to different values)
  *  takes `prefer`. `touchedBy` is a set, so both hands join it — who wrote a
@@ -317,9 +321,10 @@ export function reconcile(base: Manifest, mine: Manifest, theirs: Manifest, inpu
     }
     if (same(docB[k], docT[k]) || same(docM[k], docT[k])) continue; // only the owner changed it, or both the same way
     if (k === 'version') { out.version = Math.max(mine.version, theirs.version) as Manifest['version']; continue; }
-    if (k === 'paths' || k === 'swatches') {
-      const what = k === 'paths' ? '路径' : '色板';
-      const r = mergeIdList(docB[k], docM[k], docT[k], (rec) => String(rec.id ?? rec.name ?? ''), what, choices);
+    // lists of records with ids merge item by item: the owner adds a mark in
+    // the editor while the agent resolves another and read-stamps a revision
+    if (ID_LISTS[k] !== undefined) {
+      const r = mergeIdList(docB[k], docM[k], docT[k], (rec) => String(rec.id ?? rec.name ?? ''), ID_LISTS[k], choices);
       (out as Rec)[k] = r.value;
       applied.push(...r.applied);
       conflicts.push(...r.conflicts);

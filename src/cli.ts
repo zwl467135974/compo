@@ -10,6 +10,7 @@
  *   compo batch  <script.json>                in-process pipeline: [{new},{apply},{render}...]
  *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (u2net, falls back to u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
+ *   compo revisions <dir>                      the owner's corrections + review marks — read before a rule
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import { CompoValidationError, loadProject, validateProject } from './loader.js'
 import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg, renderProjectApng } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
+import { listReview } from './review.js';
 import { packProject, unpackProject } from './pack.js';
 import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
@@ -146,12 +148,18 @@ function usage(): never {
                                              adjustment layers affect the composite only)
   compo apply <dir> <ops.json | ->        apply a JSON ops batch atomically; the reply is a
                     [--dry-run] [--preview [out.png]]  receipt per touched layer (bounds, coverage,
+                    [--read r1,r2]
                     [--cone] [--thumbs N] [--maps N] mean colour, a written mask as an ASCII map).
                                              --dry-run runs on a scratch copy and saves nothing;
                                              --preview renders the result (returned, or written
                                              when a path is given); --cone renders only the touched
                                              layers and what their look depends on; --thumbs/--maps
-                                             cap the per-layer images (default 4 each, 0 = none)
+                                             cap the per-layer images (default 4 each, 0 = none);
+                                             --read marks the owner's correction revisions as
+                                             read (a rule over a protected layer needs it)
+  compo revisions <dir>                      the owner's corrections as revisions (strokes as data, a
+                                             note, the overlay picture's path) and the review marks,
+                                             open ones first — what compo_revisions answers
   compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
   compo unpack <archive> <dir>               recreate the folder from a pack
   compo asl <file.asl>                       list a Photoshop styles library (setLayerStyle applies one)
@@ -518,6 +526,11 @@ try {
         preview: pIdx >= 0 ? (rest.includes('--cone') ? 'cone' : true) : false,
         thumbs: num('--thumbs', 4),
         maps: num('--maps', 4),
+        // --read r1,r2: the corrections this batch has read
+        read: (() => {
+          const i = rest.indexOf('--read');
+          return i >= 0 && rest[i + 1] ? rest[i + 1].split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+        })(),
       });
       if (report.preview && pIdx >= 0 && rest[pIdx + 1] && !rest[pIdx + 1].startsWith('--')) {
         // the bytes follow their codec: a JPEG never lands under a .png name
@@ -670,6 +683,12 @@ try {
       const port = pIdx >= 0 ? Number(rest[pIdx + 1]) : 3987;
       const handle = await startWatch(dir, { port });
       console.log(`compo watch — live view at http://127.0.0.1:${handle.port} (Ctrl+C to stop)`);
+      break;
+    }
+    case 'revisions': {
+      // the owner's hand: corrections as revisions, and the review marks
+      const dir = rest[0] ?? usage();
+      console.log(JSON.stringify(listReview(dir), null, 2));
       break;
     }
     case 'asl': {

@@ -5327,3 +5327,42 @@ card came back with whole strokes missing from its export.
 - `test/cone-preview.test.ts`: clip chains, groups and live-mask sources,
   stack order, the picture with and without the rest of the document, and
   the pixel-only case.
+
+## 2026-11-25 — record: the iteration list, item 3.7 — correction as a protocol
+
+- **The owner's hand is a revision.** 图层 › 提交修正… commits a layer as a
+  named revision: this session's strokes as data (every route that has a
+  data form, each `by: "owner"`), a note, the open marks, and an overlay
+  picture — the strokes drawn on the photo, the backdrop dimmed so they
+  stand out. It is saved with the submission. The dialog says how many
+  strokes ride along and how many exist only in the picture.
+- **A mark is a region and a sentence.** 图层 › 添加审阅标记 arms a drag;
+  the sentence is asked on release. Marks are drawn on the canvas (the
+  owner's amber, the agent's blue) and listed in the 审阅标记 panel — jump
+  to one, answer it, reopen it, delete it.
+- **A rule cannot go over the correction unseen.** While a revision is
+  unread, an op that would rewrite a protected layer whole is refused and
+  `force` is suspended for it; the error names the revisions and the way
+  out. `read` on the batch records the reading before any op runs.
+  `compo_revisions` (CLI `compo revisions`) lists what waits and returns
+  each unread overlay as an image; every apply reply carries `review`.
+- **Marks are two-way.** `addMark`, `resolveMark { note }` and
+  `removeMark` are the agent's half: an owner's note is answered, never
+  deleted by the agent. Both lists merge item by item when the two hands
+  write them in one session (the reconcile's id-list rule now covers them).
+- **Both are additive records.** No version moves: nothing here renders. The
+  loader checks ids, rects, the overlay file and the record shape of a
+  revision's strokes.
+- **Checked through the running editor**: a mark dragged out and written;
+  a submission with a plain and a mixer stroke, a note and the mark; the
+  overlay read back (the faded photo, the strokes in place); the refusal of
+  a forced rule while unread and its passing after `read`; the agent's
+  answer and its own question merging back (the one real conflict — the
+  test's rule had rewritten a layer the owner painted — was put to the
+  owner, as 3.6 intends); the owner answering the agent's mark from the
+  panel. `test/review.test.ts` covers the loader, the guard, the reading,
+  the marks ops and the listing; `test/reconcile.test.ts` the item merge.
+- **Not done here**: the Rust engine mirrors none of it; a correction is
+  not applied by anything yet — reading it is the agent's job, and merging
+  it into a target layer (what the prototype did by script) is still a
+  `replaceImage` the agent composes itself.

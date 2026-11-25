@@ -624,6 +624,69 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
     }
   }
 
+  // corrections as named revisions + review marks (additive, the iteration
+  // list's 3.7): ids are unique across both, an overlay is a jailed file
+  // that exists, a revision's strokes are the strokePath record shape
+  const reviewIds = new Set<string>();
+  const who = (v: unknown): boolean => v === 'owner' || v === 'agent';
+  if (doc.marks !== undefined) {
+    if (!Array.isArray(doc.marks)) {
+      issues.push('marks must be an array');
+    } else {
+      doc.marks.forEach((mk: unknown, i: number) => {
+        const ml = `marks[${i}]`;
+        const k = mk as Record<string, unknown> | null;
+        if (!k || typeof k.id !== 'string' || !k.id) issues.push(`${ml}: id must be a non-empty string`);
+        else if (reviewIds.has(k.id)) issues.push(`${ml}: id "${k.id}" is duplicated`);
+        else reviewIds.add(k.id);
+        const rect = k?.rect as unknown[] | undefined;
+        if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(isFiniteNumber) || (rect[2] as number) < 0 || (rect[3] as number) < 0) {
+          issues.push(`${ml}.rect must be [x, y, w, h] in document px, w and h not below 0`);
+        }
+        if (typeof k?.text !== 'string' || k.text.length < 1 || k.text.length > 2000) issues.push(`${ml}.text must be 1..2000 chars`);
+        if (!who(k?.by)) issues.push(`${ml}.by must be "owner" or "agent"`);
+        if (!isFiniteNumber(k?.at)) issues.push(`${ml}.at must be epoch ms`);
+        if (k?.layerId !== undefined && typeof k.layerId !== 'string') issues.push(`${ml}.layerId must be a layer id`);
+        const res = k?.resolved as Record<string, unknown> | undefined;
+        if (res !== undefined && (!res || typeof res !== 'object' || !who(res.by) || !isFiniteNumber(res.at))) issues.push(`${ml}.resolved must be { by, at, note? }`);
+      });
+    }
+  }
+  if (doc.revisions !== undefined) {
+    if (!Array.isArray(doc.revisions)) {
+      issues.push('revisions must be an array');
+    } else {
+      doc.revisions.forEach((rv: unknown, i: number) => {
+        const rl = `revisions[${i}]`;
+        const r = rv as Record<string, unknown> | null;
+        const text = (k: string): boolean => typeof r?.[k] === 'string' && (r[k] as string).length > 0;
+        if (!r || !text('id') || !text('name') || !text('layer') || r.by !== 'owner' || !isFiniteNumber(r.at)) {
+          issues.push(`${rl}: needs id, name, layer, by: "owner" and at (epoch ms)`);
+        } else if (reviewIds.has(r.id as string)) {
+          issues.push(`${rl}: id "${r.id}" is duplicated`);
+        } else if (r) {
+          reviewIds.add(r.id as string);
+        }
+        if (typeof r?.overlay === 'string') checkSafeFile(root, r.overlay, `${rl}.overlay`, issues);
+        else issues.push(`${rl}.overlay: the overlay picture is required`);
+        if (!Array.isArray(r?.strokes)) {
+          issues.push(`${rl}.strokes must be an array (empty when the strokes had no data form)`);
+        } else if (r) {
+          r.strokes.forEach((st: unknown, si: number) => {
+            const s = st as Record<string, unknown> | null;
+            const pts = s?.points as unknown[] | undefined;
+            if (!s || typeof s.brush !== 'object' || s.brush === null || !Array.isArray(pts) || pts.length === 0 || typeof s.seed !== 'number' || s.by !== 'owner') {
+              issues.push(`${rl}.strokes[${si}]: needs brush, points, seed and by: "owner"`);
+            }
+          });
+        }
+        if (!Array.isArray(r?.marks)) issues.push(`${rl}.marks must be an array of mark ids`);
+        const read = r?.read as Record<string, unknown> | undefined;
+        if (read !== undefined && (!read || typeof read !== 'object' || read.by !== 'agent' || !isFiniteNumber(read.at))) issues.push(`${rl}.read must be { by: "agent", at, note? }`);
+      });
+    }
+  }
+
   const canvas = doc.canvas as Record<string, unknown> | undefined;
   if (!canvas || !isFiniteNumber(canvas.width) || !isFiniteNumber(canvas.height)
     || !Number.isInteger(canvas.width) || !Number.isInteger(canvas.height)

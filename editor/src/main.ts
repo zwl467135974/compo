@@ -11,6 +11,7 @@ import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
 import { journalAppend, journalClear, journalPopTail, journalRead } from './journal.js';
+import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps } from './review.js';
 import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
@@ -808,6 +809,8 @@ function wireCanvas(): void {
 
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* synthetic pointers have none */ }
+    // a mark being dragged out owns the gesture (the iteration list's 3.7)
+    if (markPointerDown(e, reviewDeps())) return;
     if (viewport.spacePressed || e.button === 1) return; // pan
     // locked layers refuse pixel edits (v8): stamp/convolution/gradient tools
     // write into the layer, the type tool re-rasterizes it — selection tools,
@@ -885,6 +888,7 @@ function wireCanvas(): void {
   let panLast: { x: number; y: number } | null = null;
   canvas.addEventListener('pointermove', (e) => {
     viewport.reportCursor(e.offsetX, e.offsetY);
+    if (markPointerMove(e, reviewDeps())) return;
     if (viewport.spacePressed || e.buttons === 4) {
       if (panLast) viewport.panBy(e.offsetX - panLast.x, e.offsetY - panLast.y);
       panLast = { x: e.offsetX, y: e.offsetY };
@@ -959,6 +963,7 @@ function wireCanvas(): void {
   // the in-flight stroke, not leave it dangling half-open
   const endPointerGesture = (e: PointerEvent) => {
     panLast = null;
+    if (markPointerUp(e, reviewDeps())) return;
     if (tools.transforming) {
       tools.pointerUp();
       renderChrome();
@@ -1478,7 +1483,24 @@ function drawOverlays(): void {
       ctx.fillStyle = '#ffd60a';
       ctx.fillText(label, bx + 8, by + 14);
     }
+
+    // review marks and the mark being dragged out (the iteration list's 3.7)
+    drawMarks(ctx, viewport, doc.manifest);
     ctx.restore();
+  };
+}
+
+/** what the review module needs from the app (the iteration list's 3.7) */
+function reviewDeps(): ReviewDeps {
+  return {
+    doc, viewport, backend,
+    strokes: () => paintState.strokeRecords,
+    unrecorded: () => paintState.unrecordedStrokes,
+    prompt: promptText,
+    save: () => saveAndSync(),
+    toast: showToast,
+    activeLayerId: () => doc.activeLayerId,
+    render: renderChrome,
   };
 }
 
@@ -4853,6 +4875,15 @@ function buildMenuBar(): void {
         if (layer?.text) openTextRunsDialog(doc, layer, () => renderChrome());
       }, undefined, () => !!doc.activeLayer()?.text],
       ['sep', undefined],
+      // correction as a protocol (the iteration list's 3.7)
+      ['提交修正…', () => openSubmitCorrection(reviewDeps()), undefined, () => hasDoc() && !!doc.dir],
+      ['修订…', () => openRevisions(reviewDeps()), undefined, hasDoc],
+      ['审阅标记', () => openMarksPanel(reviewDeps()), undefined, hasDoc],
+      ['添加审阅标记', () => {
+        armMark();
+        showToast('在画布上拖出一个区域，松手后写一句话（Esc 取消）', 4000);
+      }, undefined, hasDoc],
+      ['sep', undefined],
       ...liveMaskCommands().map((c): Entry => [c.label, c.run, undefined]),
     ] },
     { title: '选择', items: [
@@ -5606,6 +5637,10 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
     { label: '历史记录…', run: () => openHistoryDialog() },
+    { label: '提交修正…', run: () => openSubmitCorrection(reviewDeps()) },
+    { label: '修订…', run: () => openRevisions(reviewDeps()) },
+    { label: '审阅标记', run: () => openMarksPanel(reviewDeps()) },
+    { label: '添加审阅标记', run: () => { armMark(); showToast('在画布上拖出一个区域，松手后写一句话（Esc 取消）', 4000); } },
     { label: '快捷键设置…', run: () => openKeymapDialog() },
     { label: '性能设置…', run: () => openPerformanceDialog() },
     { label: '主体选择', run: actions.subjectSelect },
@@ -6395,6 +6430,12 @@ async function boot(): Promise<void> {
     if (e.key === 'Escape' && paint.pathEraseArm) {
       paint.pathEraseArm = null;
       doc.onStatusHint?.('按交点擦除已取消');
+    }
+    // a mark waiting to be dragged out is cancelled the same way
+    if (e.key === 'Escape' && markArmed()) {
+      disarmMark();
+      viewport.draw();
+      doc.onStatusHint?.('审阅标记已取消');
     }
   });
 

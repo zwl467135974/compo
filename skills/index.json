@@ -258,6 +258,22 @@
       "file": "content-aware-fill.md"
     },
     {
+      "id": "corrections",
+      "title": "Corrections: the owner's hand as a protocol",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "addMark",
+        "resolveMark",
+        "removeMark"
+      ],
+      "tool": "compo_revisions",
+      "ui": "the 「提交修正…」 dialog, the 「审阅标记」 panel and the 「修订…」 list in the 图层 menu",
+      "when": "When the owner corrects the agent's work by hand on a layer and the agent must take that correction as the spec. The line's own case: an agent's rule cut the owner's hand-drawn ear outlines into dashes. The correction used to travel through a merge script outside the product; now it is a named revision the agent has to read.",
+      "verify": "compo revisions <dir>",
+      "file": "corrections.md"
+    },
+    {
       "id": "crop-canvas",
       "title": "Crop and canvas size",
       "kind": "capability",

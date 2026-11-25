@@ -79,6 +79,15 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    `manifest.json` again before committing and retries a batch when the
    editor saved underneath it; do not work around a retry error by rewriting
    the manifest yourself.
+13. **Read the owner's corrections before any rule.** When the owner corrects
+   your work by hand, the editor commits it as a revision and the apply reply
+   says so under `review`. Call `compo_revisions` and look at each unread
+   overlay — the owner's strokes drawn on the photo, with their note and the
+   marks sent with it — then pass `read: ["r-…"]` with the batch that applies
+   the rule. Until then a rule that would rewrite a protected layer is
+   refused, `force` or not. Marks are for you too: answer them with
+   `resolveMark` and a note on what you did; never remove one the owner
+   wrote.
 
 ## Working on compo itself
 

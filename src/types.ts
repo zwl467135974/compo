@@ -679,6 +679,53 @@ export interface PerspectiveAssist {
   vanishingPoints: Array<{ x: number; y: number }>;
 }
 
+/** A review mark: a region of the document and a sentence, from either hand
+ *  (the iteration list's 3.7). It reaches the other side as structured
+ *  input — an op lists it, the editor draws it. Additive, any version. */
+export interface ReviewMark {
+  id: string;
+  /** document space: [x, y, w, h] */
+  rect: [number, number, number, number];
+  text: string;
+  by: 'owner' | 'agent';
+  /** epoch ms */
+  at: number;
+  /** the layer it is about, when it is about one */
+  layerId?: string;
+  /** absent while the mark is open */
+  resolved?: { by: 'owner' | 'agent'; at: number; note?: string };
+}
+
+/** A correction submitted as a named revision (the iteration list's 3.7).
+ *  The owner paints a correction on a layer; the editor commits that layer
+ *  as a revision: the strokes as data, and an overlay picture of them on
+ *  the photo for the agent to READ before it applies any rule. A rule that
+ *  would rewrite a protected layer is refused while a revision is unread.
+ *  Additive, any version — nothing here is rendered. */
+export interface Revision {
+  id: string;
+  name: string;
+  by: 'owner';
+  /** epoch ms */
+  at: number;
+  note?: string;
+  /** the layer that holds the correction — its pixels are the correction */
+  layer: string;
+  /** the correction's strokes as data (layer-local points, the strokePath
+   *  record shape), for the routes that have a data form */
+  strokes: Array<{ brush: Record<string, unknown>; points: Array<{ x: number; y: number; pressure?: number }>; seed: number; by: 'owner'; symmetry?: unknown }>;
+  /** strokes on the layer that had no data form and are only in the picture */
+  unrecorded?: number;
+  /** the correction drawn over `over`: a project-relative PNG at document size */
+  overlay: string;
+  /** the layer the overlay shows the correction on (the photo) */
+  over?: string;
+  /** the review marks submitted with it */
+  marks: string[];
+  /** set when the agent has read it (applyOps with `read`) */
+  read?: { by: 'agent'; at: number; note?: string };
+}
+
 export interface Manifest {
   format: typeof FORMAT_ID;
   /** 1 = legacy (no groups/clipping/effects), 2 = groups/effects,
@@ -719,6 +766,11 @@ export interface Manifest {
    *  the composite OVERPRINTS ink×density in that color; absent = the ink is
    *  preserved but not painted. */
   spotChannels?: Array<{ name: string; file: string; color?: [number, number, number] }>;
+  /** Corrections as named revisions (the iteration list's 3.7; additive,
+   *  any version — see Revision). */
+  revisions?: Revision[];
+  /** Review marks — a region and a sentence (additive, any version). */
+  marks?: ReviewMark[];
 }
 
 /** Photoshop's path operations — how a subpath combines with the ones

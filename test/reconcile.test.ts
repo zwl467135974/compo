@@ -270,5 +270,25 @@ await test('applyOps: a save that lands under a running batch is not dropped', a
   }
 });
 
+
+await test('marks and revisions merge item by item — the two hands on one review list', () => {
+  const base = picture();
+  base.marks = [{ id: 'm1', rect: [0, 0, 4, 4], text: '耳朵', by: 'owner', at: 1 }];
+  base.revisions = [{ id: 'r1', name: '下颌', by: 'owner', at: 1, layer: 'lines', strokes: [], overlay: 'images/revisions/r1.png', marks: ['m1'] }];
+  const mine = clone(base);
+  mine.marks!.push({ id: 'k-2', rect: [1, 1, 4, 4], text: '新标记', by: 'owner', at: 5 }); // the owner added one in the editor
+  const theirs = clone(base);
+  theirs.marks![0].resolved = { by: 'agent', at: 6, note: '已接上' }; // the agent answered
+  theirs.marks!.push({ id: 'm-abcd', rect: [2, 2, 4, 4], text: 'agent 的问题', by: 'agent', at: 7 });
+  theirs.revisions![0].read = { by: 'agent', at: 8 };
+  const r = reconcile(base, mine, theirs);
+  assert(r.conflicts.length === 0, `no conflict: ${JSON.stringify(r.conflicts)}`);
+  const marks = r.manifest.marks!;
+  assert(JSON.stringify(marks.map((k) => k.id)) === JSON.stringify(['m1', 'm-abcd', 'k-2']), `all three marks, in a stable order: ${JSON.stringify(marks.map((k) => k.id))}`);
+  assert(marks[0].resolved?.note === '已接上', "the agent's answer is adopted");
+  assert(r.manifest.revisions![0].read?.by === 'agent', 'the read stamp is adopted');
+  has(r.applied, '审阅标记「m1」', 'the answer is named');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

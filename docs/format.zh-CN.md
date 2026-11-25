@@ -629,6 +629,9 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `setMask { id, faceParse?, enabled? }` | 从人脸解析得到语义蒙版：某一图层的 `faceParse` 标签图里点名的类别成为显现区域——已核实的名称（`skin`、`hair`、`lEar`、`rEar`、`lBrow`、`rBrow`、`nose`、`mouth`、`earRing`、`background`；也接受 `earL`、`browR` 这类先写左右的拼法）和/或原始标签数字。`from` 指明被解析的图层（默认就是挂蒙版的图层本身）；目标是别的图层时，蒙版落在它自己的蒙版空间里，经文档空间重采样（没有像素的图层得到画布尺寸的蒙版）。照片图层必须先有解析结果（`faceParse { id }`） |
 | `refineMask { id, expand?, smooth?, shiftEdge?, contrast?, feather?, guided?, snap?, invert? }` | 原地精修图层蒙版——用的是编辑器自己的内核，所以「选择并遮住」、选择 › 修改、选择 › 羽化与这个 op 逐位一致。起点是图层的蒙版，没有蒙版时是它自身的透明区域（蒙版随之建立）。顺序固定：`expand`（正扩展 / 负收缩，以 128 为阈值的二值形态学）→ 「选择并遮住」链 `smooth`（开 + 闭的半径）· `shiftEdge`（±像素，保留软值）· `contrast`（S 曲线增益）→ `feather`（像素，三遍盒式模糊 ≈ 高斯）→ `guided { radius, edgeThreshold? }`（边缘感知羽化：边界变软，只有跨过 Sobel 亮度阈值（默认 120）以上的图像边缘处除外）→ `snap { radius, edgeThreshold? }`（磁性吸附：在半径之内，轮廓移到它够得着的图像边缘上——过头的被拉回，不足的长出去，够不着边缘的地方不动；移动过的地方边缘变硬，所以要先吸附后羽化）→ `invert`。`guided` 与 `snap` 读图层自身的像素，图层有旋转时拒绝执行 |
 | `clearMask { id }` | 去掉蒙版 |
+| `addMark { mark: { rect, text, layerId? } }` | agent 留下的审阅标记：文档空间的矩形 `[x, y, w, h]` 加一句话——画在编辑器的画布上，并列在它的「审阅标记」面板里（见“修正与审阅标记”） |
+| `resolveMark { id, note? }` | 回答一条标记，不管是谁写的，并记下做了什么 |
+| `removeMark { id }` | 删除 agent 自己的标记；owner 的话用 `resolveMark` 回答，agent 从不删除 |
 | `setLayerStyle { id, file, style, blend? }` | 把 Photoshop 样式库（`.asl`——Styles 面板 Export Styles 的格式）里的一个样式套到像素图层上：样式的效果经 PSD 导入同一条语料验证过的映射路径进入 compo 自己的效果词汇（图案叠加把库自带的图案像素落盘为 `images/<id>.style-pattern-N.png`，与 PSD 图案一样在资产处翻转行序）。`style` 可以是零基索引、库名原文、或显示名（PS `key=name` 条目里 `=` 之后的部分）。`blend: "apply"` 表示连样式的混合模式/不透明度/填充不透明度一起接管（库里有才生效；默认 `keep`）。`compo asl <file>` 列出库内容 |
 | `exportStyles { file, layers? }` | 往返的写半边：图层效果 → Photoshop 可加载的 `.asl`，写到 `file`（文件系统路径，与 setLayerStyle 的读取约定对称）。`layers` 指定哪些图层的效果成为样式（名 = 样式名，id = 样式 id）；缺省为清单顺序上所有带效果的像素图层。图案叠加把引用的项目 PNG 像素嵌入库的图案区（确定性 `cpt-<hash>` id；行序翻回文件顺序；16-bit 图案拒绝——图案按 8-bit 导出）。只有启用中的效果参与导出——样式即图层所现。以 Adobe 原版 Abstract Styles.asl 的写→读往返加上全词汇逐字段对拍验证 |
 | `contentAwareScale { id, width, height }` | 接缝雕刻（Avidan–Shamir）烘焙进图层 PNG：竖直接缝承担宽度变化、水平接缝承担高度；能量 = 亮度 + alpha 的双梯度，抠图主体与亮度边缘同样受保护。低能量接缝被删除（缩）或按邻均值复制（放，每轴至多 2×）；摆放比例重置——transform.width/height 变为新尺寸、x/y 不变。图层旋转必须为 0；拒绝深图层。agent 优先（编辑器的变换 UI 仍是等比缩放） |
@@ -797,6 +800,45 @@ op 上的 `force: true` 就是这一批在声明：这次改动是故意的。�
 op：下一个动同一图层的 op 需要自己的那一份。来源未记录、但其实是 agent
 自己的图层，说一次就放行——
 `updateLayer { id, patch: { madeBy: "agent" }, force: true }`。
+
+### 修正与审阅标记（加法字段，不限版本）
+
+两个文档级列表把 owner 的手送到 agent 那里，也把 agent 的回答送回来：
+
+```jsonc
+"revisions": [{
+  "id": "r-1ca8a245", "name": "下颌与耳朵", "by": "owner", "at": 1764100000000,
+  "note": "下颌线以我的手为准",
+  "layer": "owner-fixes",                       // 像素就是修正的那一层
+  "strokes": [{ "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },
+                "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "seed": 253814573, "by": "owner" }],
+  "unrecorded": 2,                              // 没有数据形式的笔画——只在图里
+  "overlay": "images/revisions/r-1ca8a245.png", // 修正画在照片上：agent 读的就是它
+  "over": "photo-ref",
+  "marks": ["k-2621d0a6"],                      // 随它提交的未解决标记
+  "read": { "by": "agent", "at": 1764100600000, "note": "照主人的线，规则不重画" }
+}],
+"marks": [{ "id": "k-2621d0a6", "rect": [20, 120, 180, 60], "text": "下颌线照这条画",
+            "by": "owner", "at": 1764099900000, "layerId": "owner-fixes",
+            "resolved": { "by": "agent", "at": 1764100600000, "note": "已按你的线接上" } }]
+```
+
+- **修订**是编辑器（图层 › 提交修正…）提交的一层修正：笔画作为数据——`strokePath`
+  的记录形状，凡有数据形式的路径都算——一条说明、随它提交的标记，以及一张
+  **叠图**：文档尺寸的 PNG，修正画在照片（`over`）上，底图调淡让修正醒目。
+- **标记**是一块区域加一句话，两只手都可以写；`resolved` 关掉它，并记下做了什么。
+- 两个列表里的 id 都不重复。这里的任何东西都不参与渲染，不认识这些列表的读取方
+  也不会渲染错。
+- **未读规则。** 修订没有 `read` 期间，会整层改写受保护图层的 op（上面那张清单）
+  一律被拒——`force` 也不行：规则不能越过 owner 的手而不被看见。读过才放行：
+  `applyOps` 的 `read` 选项（`compo_apply` 的 `read`，CLI 的 `--read r1,r2`）记下
+  这一批读过了点名的那几个修订，并且在本批任何 op 运行之前生效。
+  `compo_revisions`（CLI `compo revisions`）列出等待中的东西——未读的修订排在
+  前面，带说明和标记文字——并把每一张未读叠图作为图像返回。
+- 只要有东西在等，每份应用报告都带 `review`：
+  `{ unread: [{ id, name, layer, strokes, marks }], openMarks }`。
+- 编辑器把标记画在画布上，并列在「审阅标记」面板里；两只手在同一会话里写标记和
+  修订时，按条合并。
 
 ### 路径锚点 `width` —— PowerStroke 逐节点宽度（加法字段，不限版本）
 

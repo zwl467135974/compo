@@ -22,6 +22,7 @@
 | Command palette | Same as Photoshop’s quick search (Shift+Shift) | command-palette |
 | Concurrent edits: two hands, one document | Photoshop's external-change warning | concurrent-edits |
 | Content-aware fill | Same as Photoshop’s Content-Aware Fill | content-aware-fill |
+| Corrections: the owner's hand as a protocol | Photoshop has no counterpart: a correction is a conversation about pixels. Here the owner's hand arrives as data and a picture, and a rule cannot go over it unseen. | corrections |
 | Crop and canvas size | Same as Photoshop’s crop and canvas size | crop-canvas |
 | Curves and levels | Same as Photoshop’s curves and levels | curves-levels |
 | Cut out a subject | Select Subject / Select and Mask | cut-subject |

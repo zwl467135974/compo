@@ -15,6 +15,7 @@ import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
 import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
+import { listReview, overlayImage } from './review.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import type { ImageReply } from './image-reply.js';
@@ -105,6 +106,29 @@ server.tool(
   },
 );
 
+server.tool(
+  'compo_revisions',
+  'The owner\'s hand, to READ before any rule: the correction revisions the owner submitted (their strokes as data, a note, the review marks sent with them) and every review mark — a region and a sentence — open ones first. Each UNREAD revision\'s overlay (its strokes drawn on the photo) comes back as an image. While a revision is unread, compo_apply refuses a rule that would rewrite a protected layer, force or not: look, then pass read: [ids] with that batch. Marks are questions and remarks for you too — answer one with resolveMark (a note on what was done); only a mark you wrote may be removed.',
+  { projectDir: z.string() },
+  async ({ projectDir }) => {
+    const listing = listReview(projectDir);
+    const images: ImageContent[] = [];
+    const listed: string[] = [];
+    for (const r of listing.revisions) {
+      if (!r.unread) continue;
+      try {
+        const img = await overlayImage(projectDir, r.id);
+        images.push({ type: 'image', data: img.data, mimeType: img.mimeType });
+        listed.push(`overlay of revision ${r.id} (${r.name})`);
+      } catch (e) {
+        r.overlayError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    const body = JSON.stringify({ ...listing, ...(listed.length ? { images: listed } : {}) }, null, 2);
+    return text(body, images);
+  },
+);
+
 /** The apply report as tool content: the numbers as text, the pixels as
  *  image content (`images` in the text lists them in order). Base64 never
  *  enters the text — an agent would only pay to read it. */
@@ -135,17 +159,18 @@ function applyReply(report: ApplyReport): Reply {
 
 server.tool(
   'compo_apply',
-  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage and the rest of the op surface). Engine re-validates before saving; on failure nothing is written. The reply is a receipt: per layer the batch touched — its bounds, coverage and mean colour, the reveal share of its mask with an ASCII map of it, and a thumbnail for every layer whose pixels or mask were written. dryRun applies the batch to a scratch copy and saves nothing; preview also returns the composite of the result as an image — dryRun + preview is "look before committing". A patch value of null clears its optional field (updateLayer { clipTo: null } releases a clip). THE GUARD: a locked layer refuses any op that changes its pixels, mask, placement or existence, and a layer that is — or may be — the owner\'s (madeBy "owner", painted on by them, or carrying no record of who made it — every layer of a document that predates the record) refuses a whole rewrite — removal, replaced pixels, a swapped mask, a pass over all of it. The error names the layer, why it is protected and the ways out; force: true on that one op is the batch saying the rewrite is meant. Add it when it is meant, not to make the error go away: painting onto the layer is never refused.',
+  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage and the rest of the op surface). Engine re-validates before saving; on failure nothing is written. The reply is a receipt: per layer the batch touched — its bounds, coverage and mean colour, the reveal share of its mask with an ASCII map of it, and a thumbnail for every layer whose pixels or mask were written. dryRun applies the batch to a scratch copy and saves nothing; preview also returns the composite of the result as an image — dryRun + preview is "look before committing". A patch value of null clears its optional field (updateLayer { clipTo: null } releases a clip). THE GUARD: a locked layer refuses any op that changes its pixels, mask, placement or existence, and a layer that is — or may be — the owner\'s (madeBy "owner", painted on by them, or carrying no record of who made it — every layer of a document that predates the record) refuses a whole rewrite — removal, replaced pixels, a swapped mask, a pass over all of it. The error names the layer, why it is protected and the ways out; force: true on that one op is the batch saying the rewrite is meant. Add it when it is meant, not to make the error go away: painting onto the layer is never refused. CORRECTIONS: the reply carries review — the owner\'s revisions still unread and the open marks. While a revision is unread, a rule that would rewrite a protected layer is refused, force or not: read it (compo_revisions shows its overlay), then pass read: [ids] with the batch.',
   {
     projectDir: z.string(),
     ops: z.array(z.record(z.any())),
     dryRun: z.boolean().optional().describe('apply to a scratch copy and report the result without saving anything'),
     preview: z.union([z.boolean(), z.literal('cone')]).optional().describe('also return the composite of the result as an image (at most 1024 px a side). true: the whole document. "cone": only the layers the batch touched and what their look depends on (their groups, clip bases, live-mask sources, and what is clipped to or masked by them) — the reply names them under preview.layers'),
     thumbs: z.number().int().min(0).max(16).optional().describe('thumbnails for layers whose pixels or mask were written (default 4; 0 = none)'),
+    read: z.array(z.union([z.string(), z.object({ id: z.string(), note: z.string().optional() })])).optional().describe('revisions this batch has read (compo_revisions shows their overlay) — recorded on each; a rule over a protected layer needs the owner\'s corrections read first'),
     opId: OP_ID,
   },
-  async ({ projectDir, ops, dryRun, preview, thumbs, opId }, extra) => withLedger('compo_apply', opId, extra?.signal, async () => {
-    const report = await applyOps(projectDir, ops as Op[], { dryRun, preview, thumbs });
+  async ({ projectDir, ops, dryRun, preview, thumbs, read, opId }, extra) => withLedger('compo_apply', opId, extra?.signal, async () => {
+    const report = await applyOps(projectDir, ops as Op[], { dryRun, preview, thumbs, read });
     return applyReply(report);
   }),
 );

@@ -218,6 +218,22 @@ any rule. Review marks (a region and a note) reach the agent as structured
 input. The line's own merge script (`demo/portrait-merge.ts`) is the
 prototype.
 
+*2026-11-25 landed.* 图层 › 提交修正… commits a layer as a revision
+(`revisions[]`: the session's strokes as data with `by: "owner"`, a note, the
+open marks, and `images/revisions/<id>.png` — the strokes on the photo, the
+backdrop dimmed) and saves. Review marks (`marks[]`) are dragged out with
+图层 › 添加审阅标记, drawn on the canvas and listed in the 审阅标记 panel.
+On the agent's surface: while a revision is unread, a rule that would rewrite
+a protected layer is refused — `force` does not carry it;
+`compo_revisions` (CLI `compo revisions`) lists what waits and returns each
+unread overlay as an image; `read: [ids]` on `compo_apply` records the
+reading; every reply carries `review`; `addMark` / `resolveMark` /
+`removeMark` are the agent's half of the marks (an owner's note is answered,
+never deleted). Checked through the running editor: a mark, a submission
+carrying two stroke routes and a note, the refusal, the reading, and the
+agent's answer and question merging back item by item. Not mirrored in the
+Rust engine, like 3.5 and 3.6.
+
 ### P2 — turning the pipeline into a capability
 
 **3.8 Tone bands as layers (both, M).** A solid-colour layer kind, so that a

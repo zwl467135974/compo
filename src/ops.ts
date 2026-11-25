@@ -568,7 +568,13 @@ type OpBody =
   | { op: 'setPerspective'; perspective: PerspectiveAssist | null } // 透视助手 (T13) — full-block replace; null strips (a painting aid: additive, never rendered)
   | { op: 'paletteApply'; id: string; swatch: string; index: number; target: 'fill' | 'stroke' | 'text' } // v12 stamp a swatch color onto a shape fill / shape stroke / text color
   | { op: 'alignLayers'; ids: string[]; to: 'canvas' | 'group'; edge: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' } // the layout affordance: move layer frames to canvas or group-union edges/centers (transform-frame bounds)
-  | { op: 'distributeLayers'; ids: string[]; axis: 'x' | 'y' }; // even center spacing between the extremes (≥3 layers)
+  | { op: 'distributeLayers'; ids: string[]; axis: 'x' | 'y' } // even center spacing between the extremes (≥3 layers)
+  // review marks (the iteration list's 3.7): a region and a sentence. The
+  // owner's reach the agent through the apply report and compo_revisions;
+  // the agent's reach the owner drawn on the canvas
+  | { op: 'addMark'; mark: { rect: [number, number, number, number]; text: string; layerId?: string } }
+  | { op: 'resolveMark'; id: string; note?: string } // the agent answers a mark, whoever wrote it
+  | { op: 'removeMark'; id: string }; // the agent's own mark only — an owner's note is resolved, never deleted by the agent
 
 /** Any op may carry `force: true`: the batch states that this edit of
  *  a LOCKED layer, or of one that is (or may be) the owner's work, is
@@ -580,12 +586,18 @@ export interface ApplyReport {
   applied: number;
   layerIds: string[];
   /** the layers this batch changed — added, or different after it (the receipt list) */
+  /** `touched`: the layers this batch changed — added, or different after it (the receipt list) */
   touched: string[];
   removed: string[];
   /** project-relative image files the batch wrote or created */
   written: string[];
   /** set when the batch ran on a scratch copy and the project was not saved */
   dryRun?: boolean;
+  /** the review state after the batch — on every report, so a correction
+   *  or a question cannot go unnoticed: the revisions still unread (the
+   *  owner's hand; read them with compo_revisions before any rule) and how
+   *  many marks are open */
+  review?: { unread: Array<{ id: string; name: string; layer: string; strokes: number; marks: number }>; openMarks: number };
   /** what the batch did to each touched layer (see receipt.ts) */
   receipts?: LayerReceipt[];
   /** the receipts could not be read; the batch itself landed */
@@ -617,10 +629,29 @@ export interface ApplyOptions {
    *  clipped to or masked by them) — a small edit in a large document
    *  answers without composing the rest of the stack */
   preview?: boolean | 'cone';
+  /** revisions the batch has read (compo_revisions shows the overlay of
+   *  each). Recorded on the revision with the batch. While a revision is
+   *  unread, a rule that would rewrite a protected layer is refused —
+   *  `force` does not carry it; reading does. */
+  read?: Array<string | { id: string; note?: string }>;
   /** ASCII maps (default 4) and thumbnails (default 4) for layers whose
    *  pixels or mask were written; 0 = none */
   maps?: number;
   thumbs?: number;
+}
+
+/** Records that the batch read the named revisions. An id that is no
+ *  revision is the batch's own mistake — named before anything runs. */
+function stampRead(m: Manifest, read: ApplyOptions['read']): void {
+  if (!read?.length) return;
+  const at = Date.now();
+  for (const entry of read) {
+    const id = typeof entry === 'string' ? entry : entry?.id;
+    const note = typeof entry === 'string' ? undefined : entry?.note;
+    const rev = m.revisions?.find((r) => r.id === id);
+    if (!rev) throw new Error(`read: no revision with id "${id}" — compo_revisions lists them`);
+    rev.read = { by: 'agent', at, ...(note ? { note } : {}) };
+  }
 }
 
 function findIndex(m: Manifest, id: string): number {
@@ -1241,19 +1272,33 @@ function protectedWhy(layer: Layer): string | null {
   return layer.madeBy === 'agent' ? null : UNATTRIBUTED;
 }
 
+/** how a batch gets past an unread correction: it reads it */
+function readFirst(unread: NonNullable<Manifest['revisions']>): string {
+  const n = unread.length;
+  const names = unread.map((r) => `"${r.name}" (${r.id})`).join(', ');
+  const ids = unread.map((r) => `"${r.id}"`).join(', ');
+  return `${n} correction revision${n === 1 ? '' : 's'} by the owner ${n === 1 ? 'is' : 'are'} unread — ${names}. Read ${n === 1 ? 'it' : 'them'} first (compo_revisions returns the overlay of each), then pass read: [${ids}] with the batch; force alone does not carry a rule over the owner's hand`;
+}
+
 /** Refuses an op that a locked layer, or a layer that is (or may be) the
- *  owner's, must refuse. A missing layer id is left to the op's own error. */
+ *  owner's, must refuse. A missing layer id is left to the op's own error.
+ *  While the owner has a correction nobody has read (the iteration list's
+ *  3.7), `force` is suspended for a whole rewrite: a rule does not go over
+ *  the owner's hand unseen. Reading the revision is what carries it. */
 function guard(m: Manifest, op: Op): void {
-  if (op.force === true) return;
+  const unread = m.revisions?.filter((r) => !r.read) ?? [];
+  if (op.force === true && unread.length === 0) return;
   for (const { id, what, whole } of opTargets(op, m)) {
     const layer = m.layers.find((l) => l.id === id);
     if (!layer) continue;
-    if (layer.locked) {
+    if (layer.locked && op.force !== true) {
       const change = what === 'existence' ? 'being removed' : what === 'place' ? 'being moved' : `changes to its ${what}`;
       throw new Error(`${op.op}: layer "${id}" is locked and refuses ${change}. Unlock it first (updateLayer { id: "${id}", patch: { locked: null } }), or pass force: true on the op when the edit is meant`);
     }
     const why = what === 'place' ? null : protectedWhy(layer);
     if (why && (WHOLESALE.has(op.op) || whole)) {
+      if (unread.length) throw new Error(`${op.op}: layer "${id}" ${why}, and ${op.op} would rewrite it whole — ${readFirst(unread)}`);
+      if (op.force === true) continue;
       const out = why === UNATTRIBUTED
         ? `Look at it first (compo_render with layers: ["${id}"]), then pass force: true on the op when the rewrite is meant — and if the layer is the agent's own, say so once (updateLayer { id: "${id}", patch: { madeBy: "agent" }, force: true }) and it stops asking`
         : 'Paint onto it instead, or pass force: true on the op when the rewrite is meant';
@@ -1266,6 +1311,7 @@ function guard(m: Manifest, op: Op): void {
     const layer = m.layers.find((l) => l.id === op.id);
     const why = layer ? protectedWhy(layer) : null;
     if (why) {
+      if (unread.length) throw new Error(`${op.op}: layer "${op.id}" ${why}; changing who it is recorded as waits on the owner's corrections — ${readFirst(unread)}`);
       throw new Error(`${op.op}: layer "${op.id}" ${why}; changing who it is recorded as needs force: true on the op`);
     }
   }
@@ -1698,6 +1744,40 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (axis === 'x') e.layer.transform.x = Math.round(center - e.w / 2);
         else e.layer.transform.y = Math.round(center - e.h / 2);
       }
+      break;
+    }
+    // ---- review marks (the iteration list's 3.7) -------------------------
+    case 'addMark': {
+      const { rect, text, layerId } = op.mark;
+      if (!Array.isArray(rect) || rect.length !== 4 || !rect.every((n) => Number.isFinite(n)) || rect[2] < 0 || rect[3] < 0) {
+        throw new Error('addMark: mark.rect must be [x, y, w, h] in document px');
+      }
+      if (typeof text !== 'string' || text.trim().length === 0) throw new Error('addMark: mark.text is the sentence — it cannot be empty');
+      if (text.length > 2000) throw new Error('addMark: mark.text is at most 2000 chars');
+      if (layerId !== undefined && !m.layers.some((l) => l.id === layerId)) throw new Error(`addMark: no layer with id "${layerId}"`);
+      const marks = m.marks ?? [];
+      let id: string;
+      do id = `m-${randomUUID().slice(0, 8)}`; while (marks.some((k) => k.id === id));
+      m.marks = [...marks, { id, rect: [rect[0], rect[1], rect[2], rect[3]], text: text.trim(), by: 'agent', at: Date.now(), ...(layerId !== undefined ? { layerId } : {}) }];
+      console.error(`addMark ${id}: "${text.trim().slice(0, 40)}"`);
+      break;
+    }
+    case 'resolveMark': {
+      const mark = (m.marks ?? []).find((k) => k.id === op.id);
+      if (!mark) throw new Error(`resolveMark: no mark with id "${op.id}"`);
+      if (mark.resolved) throw new Error(`resolveMark: mark "${op.id}" is already resolved`);
+      mark.resolved = { by: 'agent', at: Date.now(), ...(op.note ? { note: op.note } : {}) };
+      console.error(`resolveMark ${op.id}`);
+      break;
+    }
+    case 'removeMark': {
+      const at = (m.marks ?? []).findIndex((k) => k.id === op.id);
+      if (at < 0) throw new Error(`removeMark: no mark with id "${op.id}"`);
+      if (m.marks![at].by !== 'agent') {
+        throw new Error(`removeMark: mark "${op.id}" is the owner's note — answer it (resolveMark { id: "${op.id}", note }) with what was done; only the agent's own mark is removed`);
+      }
+      m.marks!.splice(at, 1);
+      console.error(`removeMark ${op.id}`);
       break;
     }
     case 'removeLayer': {
@@ -3942,6 +4022,9 @@ export async function applyOps(root: string, ops: Op[], opts: ApplyOptions = {})
     const before = new Map(project.manifest.layers.map((l) => [l.id, l]));
     const stamps = stampTree(resolve(project.root, 'images'), 'images');
     const draft: Manifest = structuredClone(project.manifest);
+    // read before any rule of the batch runs: the guard asks whether the
+    // owner's corrections have been seen, and the batch answers up front
+    stampRead(draft, opts.read);
     for (const op of ops) await applyOne(draft, op, project.root, dry);
 
     validateProject(project.root, draft); // throws → disk state untouched
@@ -3971,6 +4054,16 @@ export async function applyOps(root: string, ops: Op[], opts: ApplyOptions = {})
     removed: project.manifest.layers.filter((l) => !after.has(l.id)).map((l) => l.id),
     written: writtenBetween(stamps, stampTree(imagesDir, 'images')),
   };
+  // the review state, on every report: a correction or a question must not
+  // go unnoticed by a client that only reads the apply reply
+  const unread = (draft.revisions ?? []).filter((r) => !r.read);
+  const openMarks = (draft.marks ?? []).filter((k) => !k.resolved).length;
+  if (unread.length || openMarks) {
+    report.review = {
+      unread: unread.map((r) => ({ id: r.id, name: r.name, layer: r.layer, strokes: r.strokes.length, marks: r.marks.length })),
+      openMarks,
+    };
+  }
   // readings of a batch that already landed — a failure here is reported, never thrown
   try {
     report.receipts = await layerReceipts(project.root, draft, touched, {

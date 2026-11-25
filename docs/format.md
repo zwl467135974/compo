@@ -745,6 +745,9 @@ asks first.
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | two color-keyed mask builders over the layer's own pixels. `keyColor: [r,g,b]` + `keyTolerance` (Chebyshev, default 40) is the F4 magic wand — keyed pixels conceal, `invert: true` keys the subject instead (hard edges). `colorRange: { color?, sampleAt?, fuzziness? }` is PS Select > Color Range — normalized RGB distance to the sample (explicit `color` or sampled from the layer at layer-local `sampleAt {x,y}`; `fuzziness` 0..100, default 40) reveals within the band and falls off linearly to conceal at twice the band (the editor kernel's exact falloff, shared function); top-level `invert` flips the soft selection. Exactly one source per call |
 | `setMask { id, luminosity?, enabled? }` | the luminosity mask (the ⌘⌥2 semantic): the layer's own brightness is the reveal strength — `black` (0..250, default 0) and `white` (5..255, default 255) bound the revealed band, `feather` (luma units, default 0) softens both edges; top-level `invert` flips the soft mask. Exactly one source per call |
 | `clearMask { id }` | drop the mask |
+| `addMark { mark: { rect, text, layerId? } }` | a review mark from the agent: a document-space rect `[x, y, w, h]` and a sentence — drawn on the editor's canvas and listed in its 审阅标记 panel (see Corrections and review marks) |
+| `resolveMark { id, note? }` | answer a mark, whoever wrote it, with what was done |
+| `removeMark { id }` | remove the agent's own mark; an owner's note is answered with `resolveMark`, never deleted by the agent |
 | `setMask { id, faceParse?, enabled? }` | a semantic mask from a face parse: the named classes of a layer's `faceParse` label map become the reveal — verified names (`skin`, `hair`, `lEar`, `rEar`, `lBrow`, `rBrow`, `nose`, `mouth`, `earRing`, `background`; side-first spellings such as `earL` and `browR` are accepted) and/or raw label numbers. `from` names the parsed layer (default: the masked layer itself); another target gets the mask in its own mask space, resampled through document space (a layer without pixels gets a canvas-sized one). The photo layer must carry a parse (`faceParse { id }`) |
 | `refineMask { id, expand?, smooth?, shiftEdge?, contrast?, feather?, guided?, snap?, invert? }` | refine the layer's mask in place — the editor's own kernels, so 选择并遮住, Select › 修改 and Select › 羽化 and this op agree bit for bit. The start is the layer's mask, or its own transparency when it has none (the mask is created). The order is fixed: `expand` (+px / −px, binary at the 128 threshold) → the 选择并遮住 chain `smooth` (open+close radius) · `shiftEdge` (±px, soft) · `contrast` (S-curve gain) → `feather` (px, three box passes ≈ a gaussian) → `guided { radius, edgeThreshold? }` (an edge-aware feather: the boundary softens except across image edges at or above the Sobel-luma threshold, default 120) → `snap { radius, edgeThreshold? }` (the magnetic rule: the outline moves onto the image edges it reaches within the radius — an overshoot is pulled back, an undershoot grown out, nothing moves where no edge is in reach; it hardens where it moved, so feather after it) → `invert`. `guided` and `snap` read the layer's own pixels and refuse a rotated layer |
 | `setLayerStyle { id, file, style, blend? }` | apply one style from a Photoshop styles library (`.asl` — the Styles panel's Export Styles format) onto a pixel layer: the style's effects map to compo's own effect vocabulary through the same corpus-verified path the PSD import rides (pattern overlays stage the library's own pattern pixels as `images/<id>.style-pattern-N.png`, row-flipped at the asset like PSD patterns). `style` is the zero-based index, the exact library name, or its display name (the part after `=` in PS's `key=name` entries). `blend: "apply"` also takes the style's blend mode/opacity/fill opacity when the library carries them (default `keep`). `compo asl <file>` lists a library |
@@ -941,6 +944,52 @@ protects it.
 the next op on the same layer needs its own. An unattributed layer that is
 really the agent's is released by recording that once —
 `updateLayer { id, patch: { madeBy: "agent" }, force: true }`.
+
+### Corrections and review marks (additive, any version)
+
+Two document-level lists carry the owner's hand to the agent, and the
+agent's answers back:
+
+```jsonc
+"revisions": [{
+  "id": "r-1ca8a245", "name": "下颌与耳朵", "by": "owner", "at": 1764100000000,
+  "note": "下颌线以我的手为准",
+  "layer": "owner-fixes",                       // the layer whose pixels ARE the correction
+  "strokes": [{ "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },
+                "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "seed": 253814573, "by": "owner" }],
+  "unrecorded": 2,                              // strokes with no data form — only in the picture
+  "overlay": "images/revisions/r-1ca8a245.png", // the strokes drawn on the photo: what the agent READS
+  "over": "photo-ref",
+  "marks": ["k-2621d0a6"],                      // the open marks sent with it
+  "read": { "by": "agent", "at": 1764100600000, "note": "照主人的线，规则不重画" }
+}],
+"marks": [{ "id": "k-2621d0a6", "rect": [20, 120, 180, 60], "text": "下颌线照这条画",
+            "by": "owner", "at": 1764099900000, "layerId": "owner-fixes",
+            "resolved": { "by": "agent", "at": 1764100600000, "note": "已按你的线接上" } }]
+```
+
+- A **revision** is a correction layer committed from the editor (图层 ›
+  提交修正…): its strokes as data — the `strokePath` record shape, every
+  route that has a data form — a note, the marks sent with it, and an
+  **overlay**, a document-sized PNG of the strokes on the photo (`over`),
+  the backdrop dimmed so they stand out.
+- A **mark** is a region and a sentence from either hand; `resolved` closes
+  it with what was done.
+- Ids are unique across both lists. Nothing here is rendered, and a reader
+  that does not know the lists misrenders nothing.
+- **The unread rule.** While a revision has no `read`, an op that would
+  rewrite a protected layer whole (the list above) is refused — `force` or
+  not: a rule does not go over the owner's hand unseen. Reading carries it:
+  `applyOps`' `read` option (`compo_apply`'s `read`, the CLI's
+  `--read r1,r2`) records that the batch read the named revisions, before
+  any op of the batch runs. `compo_revisions` (CLI `compo revisions`) lists
+  what waits — unread revisions first, with their notes and mark texts — and
+  returns each unread overlay as an image.
+- Every apply report carries `review` while something waits:
+  `{ unread: [{ id, name, layer, strokes, marks }], openMarks }`.
+- In the editor the marks are drawn on the canvas and listed in the
+  审阅标记 panel; marks and revisions merge item by item when both hands
+  write them in one session.
 
 ### Path anchor `width` — PowerStroke 逐节点宽度 (additive, any version)
 
