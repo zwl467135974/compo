@@ -170,6 +170,12 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let obj = layers[i].as_object_mut().unwrap();
             for (k, v) in patch.as_object().unwrap_or_else(|| fail("updateLayer: patch must be an object")) {
                 if k == "imageFile" || k == "animation" { continue; } // TS deletes these from the patch
+                if v.is_null() {
+                    // a null patch value CLEARS the optional field (TS ops.ts) —
+                    // `clipTo: null` releases a clip; undefined cannot be sent
+                    obj.remove(k);
+                    continue;
+                }
                 obj.insert(k.clone(), v.clone());
             }
         }

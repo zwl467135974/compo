@@ -733,7 +733,7 @@ the field claim `version: 13`.
 | op | what it does |
 |----|--------------|
 | `addLayer { layer, imageSource? | imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project. A `.gif` source decodes to frame PNGs + an `animation` block (v7) |
-| `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops; never `animation` — timelines change through setLayerAnimation) |
+| `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops; never `animation` — timelines change through setLayerAnimation). A value of `null` clears its optional field — `clipTo: null` releases a clip |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten). `subject: { model?, threshold?, feather?, mode? }` — PS 选择主体 as a session: the u2net-family ML matte (onnxruntime-node, the same engine the editor's 选择主体 and `probe --subject` ride) becomes the layer's reveal mask (white reveals); `model` picks the model id; `threshold` 0..1 binarizes the edge; `feather` 0..60 px softens it; `mode` `add`/`subtract` folds the matte into the layer's EXISTING mask (union / carve — needs a mask, sizes must match); `invert` flips it like every source; deep layers refused |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | two color-keyed mask builders over the layer's own pixels. `keyColor: [r,g,b]` + `keyTolerance` (Chebyshev, default 40) is the F4 magic wand — keyed pixels conceal, `invert: true` keys the subject instead (hard edges). `colorRange: { color?, sampleAt?, fuzziness? }` is PS Select > Color Range — normalized RGB distance to the sample (explicit `color` or sampled from the layer at layer-local `sampleAt {x,y}`; `fuzziness` 0..100, default 40) reveals within the band and falls off linearly to conceal at twice the band (the editor kernel's exact falloff, shared function); top-level `invert` flips the soft selection. Exactly one source per call |
@@ -795,6 +795,36 @@ repoints every layer sharing the old asset, and drops the old file.
 `rect`/`ellipse` shapes (hex colors) — so masks and solid washes need no
 external script. On masks, luma is the reveal strength: `#ffffff` full,
 `#808080` half.
+
+#### The apply report
+
+`compo apply` and MCP `compo_apply` answer with more than a count. The
+report names the layers the batch **touched** (added, or different after
+it), the layers it **removed**, and the image files it **wrote**, and
+carries a **receipt** per touched layer: the raster size, the bounds of
+its pixels (raster space, and document space when the layer is unrotated),
+the share of the raster that is opaque and the alpha-weighted mean colour —
+and, with a mask, the mask's size, the share of it that reveals (`reveal`,
+the mean luma), the bounds of the revealed area and an ASCII map of it. A
+layer whose pixels or mask the batch wrote also gets a thumbnail (its
+visible pixels over a checker, ≤ 128 px), returned as MCP image content;
+the text lists the images in order under `images`. A mask that reveals 94%
+of a head is visible in the same turn as the op that made it.
+
+An `updateLayer` patch accepts `null` for any optional layer field and
+clears it: `{ "clipTo": null }` releases a clip. `undefined` cannot be sent
+over JSON, so before this rule a clip could be made but never released.
+
+**Dry run and preview.** `compo apply <dir> <ops> --dry-run` (MCP `dryRun:
+true`) runs the batch on a scratch copy of the project and returns the same
+report and receipts with nothing saved — an op that writes outside the
+project (an export to a named path) is skipped too. `--preview [out]` (MCP
+`preview: true`) also renders the result and returns it as an image ≤ 1024
+px a side. `dryRun` + `preview` is *look before committing*: the pixels of
+a batch that would take minutes to redo, before it lands. `--thumbs N` and
+`--maps N` (MCP `thumbs`) cap the per-layer images (default 4 each, 0 =
+none). Images are never replayed by `opId` — read the pixels again with
+`compo_render`.
 
 ### Version 9 — Warp Text + faux decorations
 

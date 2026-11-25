@@ -207,12 +207,20 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
     // base's own pixels, under-effects do not extend the region. A clipFold
     // child never reaches this branch: it renders folded INTO its base
     // (fold_clip_children) — this multiply is the non-foldable fallback.
+    // A source with no unit has no pixel on canvas, so it reveals nothing:
+    // skipping the gate there painted the layer ungated (compose.ts `gated`).
     if let Some(clip_id) = &layer.clip_to {
         if let Some(src) = ctx.by_id(clip_id) {
             if src.kind == "image" {
-                if let Some(su) = flatten_unit(src, ctx, chain) {
-                    let plane = coverage_plane(&su, &unit, CoverageKind::Alpha, src.opacity);
-                    multiply_alpha_coverage(&mut unit.body, &plane);
+                match flatten_unit(src, ctx, chain) {
+                    Some(su) => {
+                        let plane = coverage_plane(&su, &unit, CoverageKind::Alpha, src.opacity);
+                        multiply_alpha_coverage(&mut unit.body, &plane);
+                    }
+                    None => {
+                        let n = unit.body.len() / 4;
+                        multiply_alpha_coverage(&mut unit.body, &vec![0.0; n]);
+                    }
                 }
             }
         }
@@ -222,11 +230,17 @@ fn flatten_unit_inner(layer: &Layer, ctx: &TreeCtx, chain: &mut Vec<String>) -> 
     if let Some(ms) = &layer.mask_source_id {
         if let Some(src) = ctx.by_id(ms) {
             if src.kind == "image" && src.id != layer.id {
-                if let Some(su) = flatten_unit(src, ctx, chain) {
-                    let full = unit_full(&su);
-                    let fu = Unit { x0: su.x0, y0: su.y0, bw: su.bw, bh: su.bh, body: full, under: Vec::new() };
-                    let plane = coverage_plane(&fu, &unit, CoverageKind::Luma, 1.0);
-                    multiply_alpha_coverage(&mut unit.body, &plane);
+                match flatten_unit(src, ctx, chain) {
+                    Some(su) => {
+                        let full = unit_full(&su);
+                        let fu = Unit { x0: su.x0, y0: su.y0, bw: su.bw, bh: su.bh, body: full, under: Vec::new() };
+                        let plane = coverage_plane(&fu, &unit, CoverageKind::Luma, 1.0);
+                        multiply_alpha_coverage(&mut unit.body, &plane);
+                    }
+                    None => {
+                        let n = unit.body.len() / 4;
+                        multiply_alpha_coverage(&mut unit.body, &vec![0.0; n]);
+                    }
                 }
             }
         }

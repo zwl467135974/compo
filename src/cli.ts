@@ -13,13 +13,13 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { FORMAT_ID, FORMAT_VERSION } from './types.js';
 import { CancelledError, setCancelCheck } from './cancel.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
 import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg, renderProjectApng } from './render.js';
 import { probeProject } from './probe.js';
-import { applyOps, type Op } from './ops.js';
+import { applyOps, type ApplyReport, type Op } from './ops.js';
 import { packProject, unpackProject } from './pack.js';
 import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
@@ -126,7 +126,13 @@ function usage(): never {
                                              transform/mask/clip/effects baked in, groups stay
                                              groups, the merged composite is our own render;
                                              adjustment layers affect the composite only)
-  compo apply <dir> <ops.json | ->           apply a JSON ops batch atomically
+  compo apply <dir> <ops.json | ->        apply a JSON ops batch atomically; the reply is a
+                    [--dry-run] [--preview [out.png]]  receipt per touched layer (bounds, coverage,
+                    [--thumbs N] [--maps N]         mean colour, a written mask as an ASCII map).
+                                             --dry-run runs on a scratch copy and saves nothing;
+                                             --preview renders the result (returned, or written
+                                             when a path is given); --thumbs/--maps cap the
+                                             per-layer images (default 4 each, 0 = none)
   compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
   compo unpack <archive> <dir>               recreate the folder from a pack
   compo asl <file.asl>                       list a Photoshop styles library (setLayerStyle applies one)
@@ -142,6 +148,22 @@ function usage(): never {
                                              (adjustment layers + filters; unsupported steps
                                              fail loudly and are listed)`);
   process.exit(1);
+}
+
+/** The apply report for a terminal: the JSON without base64, then each
+ *  written mask's ASCII reveal (a terminal has no thumbnails). */
+function printApplyReport(report: ApplyReport): void {
+  const { preview, receipts, ...rest } = report;
+  console.log(JSON.stringify({
+    ...rest,
+    ...(preview ? { preview: { width: preview.width, height: preview.height, mimeType: preview.mimeType } } : {}),
+    receipts: receipts?.map(({ thumb, mask, ...r }) => (mask?.ascii ? { ...r, mask: { ...mask, ascii: '(printed below)' } } : r)),
+  }, null, 2));
+  for (const r of receipts ?? []) {
+    if (!r.mask?.ascii) continue;
+    console.log(`\n# ${r.id} — mask ${r.mask.width}×${r.mask.height}, ${(r.mask.reveal * 100).toFixed(1)}% revealed (# dense, . sparse)`);
+    console.log(r.mask.ascii.join('\n'));
+  }
 }
 
 function fail(e: unknown): never {
@@ -387,8 +409,28 @@ try {
       const src = rest[1] ?? usage();
       const raw = src === '-' ? readFileSync(0, 'utf8') : readFileSync(resolve(src), 'utf8');
       const ops = JSON.parse(raw) as Op[];
-      const report = await applyOps(dir, ops);
-      console.log(JSON.stringify(report, null, 2));
+      const num = (flag: string, dflt: number): number => {
+        const i = rest.indexOf(flag);
+        return i >= 0 ? Number(rest[i + 1]) : dflt;
+      };
+      const pIdx = rest.indexOf('--preview');
+      const report = await applyOps(dir, ops, {
+        dryRun: rest.includes('--dry-run'),
+        preview: pIdx >= 0,
+        thumbs: num('--thumbs', 4),
+        maps: num('--maps', 4),
+      });
+      if (report.preview && pIdx >= 0 && rest[pIdx + 1] && !rest[pIdx + 1].startsWith('--')) {
+        // the bytes follow their codec: a JPEG never lands under a .png name
+        const jpeg = report.preview.mimeType === 'image/jpeg';
+        let out = resolve(rest[pIdx + 1]);
+        if (jpeg && !/\.jpe?g$/i.test(out)) out = out.replace(/\.[^.]*$/, '') + '.jpg';
+        if (!jpeg && !/\.png$/i.test(out)) out = out.replace(/\.[^.]*$/, '') + '.png';
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, Buffer.from(report.preview.data, 'base64'));
+        console.error(`preview written: ${out}`); // stderr keeps stdout the JSON report
+      }
+      printApplyReport(report);
       break;
     }
     case 'cut-subject': {

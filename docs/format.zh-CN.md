@@ -619,7 +619,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | op | 作用 |
 |----|------|
 | `addLayer { layer, imageSource? | imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7） |
-| `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更） |
+| `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更）。值为 `null` 表示清除该可选字段——`clipTo: null` 解除剪贴 |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边）。`subject: { model?, threshold?, feather?, mode? }`——PS 选择主体（会话式）：u2net 族 ML 抠图（onnxruntime-node，与编辑器的 选择主体、`probe --subject` 同一引擎）成为图层的显示蒙版（白 = 显示）；`model` 选模型 id；`threshold` 0..1 二值化边缘；`feather` 0..60 px 软化；`mode` `add`/`subtract` 把抠图折进图层现有蒙版（并集 / 挖除——需已有蒙版且尺寸一致）；`invert` 与其余源一样翻转；深色图层拒绝 |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | 两个基于图层自身像素的色彩键控蒙版构建器。`keyColor: [r,g,b]` + `keyTolerance`（切比雪夫，默认 40）即 F4 魔棒——被键出的像素隐藏，`invert: true` 反转为抠出主体（硬边）。`colorRange: { color?, sampleAt?, fuzziness? }` 即 PS 选择 > 色彩范围——到采样色（显式 `color`，或从图层 `sampleAt {x,y}` 图层局部坐标取样）的归一化 RGB 距离，带内完全显现、线性衰减到两倍带处隐藏（编辑器内核的精确衰减，共享同一函数）；顶层 `invert` 反转软选区。每次调用恰好一种来源 |
@@ -680,6 +680,29 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 `fill` 程序化合成 PNG——一个 `background` 十六进制底色加若干
 `rect`/`ellipse` 形状（十六进制颜色）——蒙版与纯色色罩从此不需要外部脚本。
 在蒙版上，luma 即显现强度：`#ffffff` 全量，`#808080` 减半。
+
+#### apply 的回执
+
+`compo apply` 与 MCP `compo_apply` 的回复不止一个计数。报告点名这一批**改动**的
+图层（新增的，或改后不一样的）、**删除**的图层、**写入**的图片文件，并为每个
+改动的图层带一份**回执**：栅格尺寸、像素的外接框（栅格空间；图层未旋转时也给
+文档空间）、不透明像素占栅格的比例、按 alpha 加权的平均色；带蒙版时还有蒙版的
+尺寸、显现的比例（`reveal`，luma 均值）、显现区域的外接框和一张 ASCII 示意图。
+像素或蒙版被这一批写入的图层还带一张缩略图（可见像素叠在棋盘格上，≤ 128 px），
+作为 MCP 图像内容返回；文本里用 `images` 按序列出。一张把整颗头显现了 94% 的
+蒙版，在做出它的那一轮就看得见。
+
+`updateLayer` 的补丁里，任何可选图层字段接受 `null` 并表示清除：
+`{ "clipTo": null }` 解除剪贴。JSON 发不出 `undefined`，所以在这条规则之前，
+剪贴只能建立、永远解除不了。
+
+**试运行与预览。** `compo apply <dir> <ops> --dry-run`（MCP `dryRun: true`）
+在项目的一份临时副本上跑这一批，返回同样的报告与回执，但不保存任何东西——往
+项目外写入的 op（导出到指定路径）也会跳过。`--preview [out]`（MCP `preview:
+true`）再把结果渲染成一张 ≤ 1024 px 的图像返回。`dryRun` + `preview` 就是
+*落笔前先看*：一批准了要重做几分钟的改动，先看到它的像素。`--thumbs N` 与
+`--maps N`（MCP `thumbs`）限制每层的图像数量（默认各 4，0 为不附）。图像不会
+随 `opId` 重放——要再看像素，用 `compo_render`。
 
 ### 版本 9 —— 变形文字 + 伪装饰线
 

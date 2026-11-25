@@ -38,6 +38,17 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    points stable across iterations so numbers are comparable.
 7. **Run `compo validate` after structural edits** if you touched anything
    unusual — the error lists every issue at once.
+8. **Read the reply — it is a receipt.** Every apply names the layers it
+   touched, the layers it removed and the files it wrote, and carries per
+   layer its bounds, coverage, mean colour and mask reveal (an ASCII map of
+   a written mask, a thumbnail of a written layer). A layer that came out
+   empty, or a mask that reveals the whole canvas, shows in the same turn
+   as the op that made it — do not apply blind and move on.
+9. **Look before a batch you cannot cheaply redo.** `compo_apply` with
+   `dryRun: true, preview: true` runs the batch on a scratch copy and
+   returns the result as an image; nothing is saved until you send it again
+   without `dryRun`. And `null` in an `updateLayer` patch clears the field
+   — that is how a clip is released (`{ "clipTo": null }`).
 
 ## Working on compo itself
 

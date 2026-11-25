@@ -14,7 +14,7 @@ import { setCancelCheck, CancelledError } from './cancel.js';
 import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
-import { applyOps, type Op } from './ops.js';
+import { applyOps, type ApplyReport, type Op } from './ops.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
@@ -22,7 +22,11 @@ import { ML_MODELS } from './ml-matte-core.js';
 
 const server = new McpServer({ name: 'compo', version: '0.1.0' });
 
-const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] });
+type ImageContent = { type: 'image'; data: string; mimeType: string };
+/** a tool reply: its text (what the ledger records) plus image content —
+ *  the images are pixels read at reply time and are never replayed */
+type Reply = string | { text: string; images?: ImageContent[] };
+const text = (t: string, images: ImageContent[] = []) => ({ content: [{ type: 'text' as const, text: t }, ...images] });
 /** a FAILED reply is a tool error (isError), not a success-shaped string */
 const fail = (t: string) => ({ content: [{ type: 'text' as const, text: t }], isError: true as const });
 
@@ -33,18 +37,19 @@ const fail = (t: string) => ({ content: [{ type: 'text' as const, text: t }], is
  *  a completed edit is never applied twice; compo_status answers "did it
  *  run?" before re-sending. Read-only tools take no opId: they apply nothing,
  *  so retrying them is always safe. Never auto-resend an edit. */
-interface OpRecord { tool: string; state: 'done' | 'failed'; at: number; summary: string }
+interface OpRecord { tool: string; state: 'done' | 'failed'; at: number; summary: string; images: boolean }
 const opLedger = new Map<string, OpRecord>();
 const LEDGER_MAX = 256;
-const recordOp = (opId: string, tool: string, state: 'done' | 'failed', summary: string): void => {
+const recordOp = (opId: string, tool: string, state: 'done' | 'failed', summary: string, images: boolean): void => {
   if (opLedger.size >= LEDGER_MAX) opLedger.delete(opLedger.keys().next().value as string);
-  opLedger.set(opId, { tool, state, at: Date.now(), summary });
+  opLedger.set(opId, { tool, state, at: Date.now(), summary, images });
 };
-const withLedger = async (tool: string, opId: string | undefined, signal: AbortSignal | undefined, run: () => Promise<string>): Promise<ReturnType<typeof text>> => {
+const withLedger = async (tool: string, opId: string | undefined, signal: AbortSignal | undefined, run: () => Promise<Reply>): Promise<ReturnType<typeof text>> => {
   if (opId !== undefined) {
     const prior = opLedger.get(opId);
     if (prior) {
-      return text(`REPLAYED (not re-executed) opId=${opId} — ${prior.tool} ${prior.state} at ${new Date(prior.at).toISOString()}\n--- first outcome ---\n${prior.summary}`);
+      const note = prior.images ? '\n(the images of the first outcome are not replayed — compo_render reads the pixels again)' : '';
+      return text(`REPLAYED (not re-executed) opId=${opId} — ${prior.tool} ${prior.state} at ${new Date(prior.at).toISOString()}\n--- first outcome ---\n${prior.summary}${note}`);
     }
   }
   // the SDK aborts this signal on notifications/cancelled — the long walks
@@ -52,9 +57,16 @@ const withLedger = async (tool: string, opId: string | undefined, signal: AbortS
   // so a cancelled mutating call has applied nothing
   setCancelCheck(signal ? () => signal.aborted : null);
   let summary: string;
+  let images: ImageContent[] = [];
   let state: 'done' | 'failed' = 'done';
   try {
-    summary = await run();
+    const reply = await run();
+    if (typeof reply === 'string') {
+      summary = reply;
+    } else {
+      summary = reply.text;
+      images = reply.images ?? [];
+    }
     if (summary.startsWith('FAILED')) state = 'failed';
   } catch (e) {
     summary = e instanceof Error && e.name === 'CancelledError'
@@ -64,8 +76,8 @@ const withLedger = async (tool: string, opId: string | undefined, signal: AbortS
   } finally {
     setCancelCheck(null);
   }
-  if (opId !== undefined) recordOp(opId, tool, state, summary);
-  return summary.startsWith('FAILED') ? fail(summary) : text(summary);
+  if (opId !== undefined) recordOp(opId, tool, state, summary, images.length > 0);
+  return summary.startsWith('FAILED') ? fail(summary) : text(summary, images);
 };
 const OP_ID = z.string().optional().describe('timeout idempotency: re-sending a mutating call with the same opId replays the recorded outcome instead of executing again (query compo_status when unsure whether a timed-out call ran)');
 
@@ -92,13 +104,48 @@ server.tool(
   },
 );
 
+/** The apply report as tool content: the numbers as text, the pixels as
+ *  image content (`images` in the text lists them in order). Base64 never
+ *  enters the text — an agent would only pay to read it. */
+function applyReply(report: ApplyReport): Reply {
+  const images: ImageContent[] = [];
+  const listed: string[] = [];
+  if (report.preview) {
+    images.push({ type: 'image', data: report.preview.data, mimeType: report.preview.mimeType });
+    listed.push('preview');
+  }
+  const receipts = report.receipts?.map(({ thumb, ...r }) => {
+    if (thumb) {
+      images.push({ type: 'image', data: thumb, mimeType: 'image/png' });
+      listed.push(r.id);
+      return { ...r, thumb: true };
+    }
+    return r;
+  });
+  const { preview, ...rest } = report;
+  const body = JSON.stringify({
+    ...rest,
+    ...(preview ? { preview: { width: preview.width, height: preview.height, mimeType: preview.mimeType } } : {}),
+    ...(listed.length ? { images: listed } : {}),
+    receipts,
+  }, null, 2);
+  return { text: body, images };
+}
+
 server.tool(
   'compo_apply',
-  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage). Engine re-validates before saving; on failure nothing is written.',
-  { projectDir: z.string(), ops: z.array(z.record(z.any())), opId: OP_ID },
-  async ({ projectDir, ops, opId }, extra) => withLedger('compo_apply', opId, extra?.signal, async () => {
-    const report = await applyOps(projectDir, ops as Op[]);
-    return JSON.stringify(report, null, 2);
+  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage and the rest of the op surface). Engine re-validates before saving; on failure nothing is written. The reply is a receipt: per layer the batch touched — its bounds, coverage and mean colour, the reveal share of its mask with an ASCII map of it, and a thumbnail for every layer whose pixels or mask were written. dryRun applies the batch to a scratch copy and saves nothing; preview also returns the composite of the result as an image — dryRun + preview is "look before committing". A patch value of null clears its optional field (updateLayer { clipTo: null } releases a clip).',
+  {
+    projectDir: z.string(),
+    ops: z.array(z.record(z.any())),
+    dryRun: z.boolean().optional().describe('apply to a scratch copy and report the result without saving anything'),
+    preview: z.boolean().optional().describe('also return the composite of the result as an image (at most 1024 px a side)'),
+    thumbs: z.number().int().min(0).max(16).optional().describe('thumbnails for layers whose pixels or mask were written (default 4; 0 = none)'),
+    opId: OP_ID,
+  },
+  async ({ projectDir, ops, dryRun, preview, thumbs, opId }, extra) => withLedger('compo_apply', opId, extra?.signal, async () => {
+    const report = await applyOps(projectDir, ops as Op[], { dryRun, preview, thumbs });
+    return applyReply(report);
   }),
 );
 

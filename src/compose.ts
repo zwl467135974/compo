@@ -573,36 +573,33 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
       return plane;
     };
     const maskUnit = (): void => {
+      // A source with no unit has no pixel on this canvas, so it reveals
+      // nothing. Skipping the gate there painted the layer UNGATED — a base
+      // wholly off-canvas showed its clipped layers in full, and a region
+      // render that did not contain the base did the same (a one-point probe
+      // beside a clip's base read the unclipped pixel).
+      const gated = (sourceId: string | undefined, kind: 'alpha' | 'luma', opacity: number): void => {
+        const src = fx.byId.get(sourceId!);
+        if (!src || src.kind !== 'image' || src.id === layer.id) return;
+        const srcUnit = flattenWithDeps(src, fx, depth + 1);
+        const plane = srcUnit
+          ? coveragePlane(kind === 'alpha' ? srcUnit.body : srcUnit.full, kind, opacity)
+          : new Uint8ClampedArray(w * h);
+        for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, w, h);
+        multiplyAlpha(ctx, plane, w, h);
+      };
       if (layer.clipTo) {
-        const src = fx.byId.get(layer.clipTo);
-        if (src && src.kind === 'image') {
-          const srcUnit = flattenWithDeps(src, fx, depth + 1);
-          if (srcUnit) {
-            // coverage of the source (its own opacity included) scales alpha.
-            // PS clips to the base's OWN pixels — its raster mask applies but
-            // under-effects (outer stroke, shadow) do NOT extend the region
-            // clipped layers may paint in, so measure the body, not the full
-            // unit with its effect planes
-            const plane = coveragePlane(srcUnit.body, 'alpha', src.opacity ?? 1);
-            for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, w, h);
-            multiplyAlpha(ctx, plane, w, h);
-          }
-        }
+        // coverage of the source (its own opacity included) scales alpha.
+        // PS clips to the base's OWN pixels — its raster mask applies but
+        // under-effects (outer stroke, shadow) do NOT extend the region
+        // clipped layers may paint in, so measure the body, not the full
+        // unit with its effect planes
+        gated(layer.clipTo, 'alpha', fx.byId.get(layer.clipTo)?.opacity ?? 1);
       }
-      if (layer.maskSourceId) {
-        const src = fx.byId.get(layer.maskSourceId);
-        if (src && src.kind === 'image' && src.id !== layer.id) {
-          // live mask (v4): the source's document-space premultiplied luma
-          // (white = reveal) scales this layer's alpha — exact ImageData math,
-          // re-evaluated on every compose so source edits flow through live
-          const srcUnit = flattenWithDeps(src, fx, depth + 1);
-          if (srcUnit) {
-            const plane = coveragePlane(srcUnit.full, 'luma', 1);
-            for (const u of under) multiplyAlpha(u.surf.getContext('2d'), plane, w, h);
-            multiplyAlpha(ctx, plane, w, h);
-          }
-        }
-      }
+      // live mask (v4): the source's document-space premultiplied luma
+      // (white = reveal) scales this layer's alpha — exact ImageData math,
+      // re-evaluated on every compose so source edits flow through live
+      if (layer.maskSourceId) gated(layer.maskSourceId, 'luma', 1);
     };
     maskUnit();
     let full = unit;

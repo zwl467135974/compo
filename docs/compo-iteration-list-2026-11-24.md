@@ -116,6 +116,17 @@ of the head) would have been visible in the same turn. A `preview` flag
 renders the touched layers and saves nothing. And a patch can clear an
 optional field: accept `null`, or add an explicit unclip op.
 
+*Landed 2026-11-25.* The reply names touched / removed layers and written
+files and carries a receipt per touched layer (bounds in raster and
+document space, coverage, mean colour, a mask's reveal share, bounds and
+ASCII map, a thumbnail per written layer as image content). `dryRun` runs
+the whole batch on a scratch copy and saves nothing; `preview` returns the
+whole composite (only the touched layers' cone is not done). `null` clears
+an optional field, in the TS engine and the Rust mirror. The tests found
+two engine defects on the way — a clip whose base had no pixel on the
+rendered canvas was skipped, and `addLayer` could not create a group —
+both fixed (ROADMAP, 2026-11-25).
+
 ### P1 — the human and the agent in one document
 
 **3.5 Locks that bind, and provenance (both, S to M).** Every op that changes

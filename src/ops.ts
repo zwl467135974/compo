@@ -4,13 +4,15 @@
  * in-memory copy, the result is fully re-validated, and only then is
  * manifest.json replaced atomically (tmp + rename).
  */
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { basename, dirname, extname, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
+import { renderInputFiles } from './render.js';
+import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist, type PathOp } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
@@ -53,9 +55,14 @@ export interface FillSpec {
   shapes?: ShapeSpec[];
 }
 
+/** A layer patch. `null` CLEARS an optional field — over JSON `undefined`
+ *  cannot be sent, so before this rule a clip could be made but never
+ *  released (`clipTo: null` failed validation as "not a non-empty string"). */
+export type LayerPatch = { [K in Exclude<keyof Layer, 'id' | 'kind'>]?: Layer[K] | null };
+
 export type Op =
   | { op: 'addLayer'; layer: Layer; imageSource?: string; above?: string }
-  | { op: 'updateLayer'; id: string; patch: Partial<Omit<Layer, 'id' | 'kind'>> }
+  | { op: 'updateLayer'; id: string; patch: LayerPatch }
   | { op: 'removeLayer'; id: string }
   | { op: 'reorderLayer'; id: string; above?: string | null } // above=null → bottom
   | { op: 'setMask'; id: string; file?: string; source?: string; fill?: ShapeSpec[]; enabled?: boolean;
@@ -533,6 +540,33 @@ export interface ApplyReport {
   root: string;
   applied: number;
   layerIds: string[];
+  /** the layers this batch changed — added, or different after it (the receipt list) */
+  touched: string[];
+  removed: string[];
+  /** project-relative image files the batch wrote or created */
+  written: string[];
+  /** set when the batch ran on a scratch copy and the project was not saved */
+  dryRun?: boolean;
+  /** what the batch did to each touched layer (see receipt.ts) */
+  receipts?: LayerReceipt[];
+  /** the receipts could not be read; the batch itself landed */
+  receiptError?: string;
+  /** the preview render failed; the batch itself landed */
+  previewError?: string;
+  /** `preview`: the result's composite, downscaled to ≤ 1024 px a side (JPEG when opaque, PNG when not) */
+  preview?: { width: number; height: number; mimeType: string; data: string };
+}
+
+export interface ApplyOptions {
+  /** run the batch on a scratch copy of the project: the report, receipts
+   *  and preview describe the result and nothing on disk changes */
+  dryRun?: boolean;
+  /** also render the result and return it as `preview` */
+  preview?: boolean;
+  /** ASCII maps (default 4) and thumbnails (default 4) for layers whose
+   *  pixels or mask were written; 0 = none */
+  maps?: number;
+  thumbs?: number;
 }
 
 function findIndex(m: Manifest, id: string): number {
@@ -992,7 +1026,9 @@ async function regionMaskPng(
   writeFileSync(abs, cv.encodeSync('png'));
 }
 
-async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
+/** `dry`: the batch runs on a scratch copy — an op that writes OUTSIDE the
+ *  project (an export to a named path) is skipped, so a dry run writes nothing anywhere. */
+async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise<void> {
   switch (op.op) {
     case 'addLayer': {
       const layer = structuredClone(op.layer);
@@ -1003,7 +1039,9 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
       if (m.layers.some((l) => l.id === layer.id)) {
         throw new Error(`addLayer: duplicate id "${layer.id}"`);
       }
-      if (layer.kind === 'image') {
+      // a group carries no raster — the blank-paint fallback below used to
+      // hand one to every group, and validation then refused the layer
+      if (layer.kind === 'image' && layer.isGroup !== true) {
         if (op.imageSource) {
           if (extname(op.imageSource).toLowerCase() === '.gif') {
             const staged = await importGifFrames(root, layer.id, op.imageSource);
@@ -1044,9 +1082,15 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
     }
     case 'updateLayer': {
       const i = findIndex(m, op.id);
-      const patch = structuredClone(op.patch);
-      delete (patch as Partial<Layer>).imageFile; // assets change via addLayer/setMask ops, not patches
-      delete (patch as Partial<Layer>).animation; // timelines change via setLayerAnimation (keeps the imageFile mirror)
+      const patch = structuredClone(op.patch) as Record<string, unknown>;
+      delete patch.imageFile; // assets change via addLayer/setMask ops, not patches
+      delete patch.animation; // timelines change via setLayerAnimation (keeps the imageFile mirror)
+      for (const key of Object.keys(patch)) {
+        if (patch[key] === null) {
+          delete patch[key];
+          delete (m.layers[i] as unknown as Record<string, unknown>)[key];
+        }
+      }
       Object.assign(m.layers[i], patch);
       // shape.subpaths is the v10 form — readers ≤9 reject loudly, so the
       // writer bumps the moment a patch carries it
@@ -1456,6 +1500,7 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
         }
         return { name: layer.name ?? layer.id, id: layer.id, effects: layer.effects };
       });
+      if (dry) break; // the library is written outside the project — a dry run writes nothing
       // patterns pre-load synchronously-ordered (writeAsl's loader is sync):
       // compo stores top-down 8-bit RGBA PNGs (the import flipped at the asset)
       const pixels = new Map<string, { name: string; data: Uint8Array; width: number; height: number }>();
@@ -3465,12 +3510,100 @@ async function applyOne(m: Manifest, op: Op, root: string): Promise<void> {
   }
 }
 
+const PREVIEW_MAX_SIDE = 1024;
+
+/** A scratch copy of the project for a dry run: the manifest plus the pixels
+ *  a batch can read or overwrite. The whole `images/` while it is small (the
+ *  common case — then nothing can be missing); past DRY_RUN_FULL_COPY only
+ *  the files the manifest references and any `images/…` path the ops name.
+ *  A file the copy lacks fails the dry run loudly; the project is never touched. */
+const DRY_RUN_FULL_COPY = Number(process.env.COMPO_DRY_RUN_FULL_COPY) || 256 * 1024 * 1024;
+
+function stageDryRun(root: string, manifest: Manifest, ops: Op[], to: string): void {
+  copyFileSync(resolve(root, 'manifest.json'), resolve(to, 'manifest.json'));
+  const images = resolve(root, 'images');
+  if (!existsSync(images)) return;
+  let total = 0;
+  const walk = (abs: string): void => {
+    for (const name of readdirSync(abs)) {
+      const a = join(abs, name);
+      const st = statSync(a);
+      if (st.isDirectory()) walk(a);
+      else total += st.size;
+    }
+  };
+  walk(images);
+  if (total <= DRY_RUN_FULL_COPY) {
+    cpSync(images, resolve(to, 'images'), { recursive: true });
+    return;
+  }
+  const wanted = new Set(renderInputFiles(manifest));
+  const scan = (v: unknown): void => {
+    if (typeof v === 'string') {
+      if (v.startsWith('images/') && !v.includes('..')) wanted.add(v);
+    } else if (Array.isArray(v)) {
+      v.forEach(scan);
+    } else if (v && typeof v === 'object') {
+      Object.values(v).forEach(scan);
+    }
+  };
+  scan(ops);
+  for (const rel of wanted) {
+    const src = resolve(root, rel);
+    if (!existsSync(src) || !statSync(src).isFile()) continue;
+    const dst = resolve(to, rel);
+    mkdirSync(dirname(dst), { recursive: true });
+    copyFileSync(src, dst);
+  }
+}
+
+/** The result's composite at ≤ 1024 px a side: JPEG when fully opaque
+ *  (small to send), PNG when anything shows through. */
+async function previewOf(root: string): Promise<NonNullable<ApplyReport['preview']>> {
+  const { renderProjectCanvas } = await import('./render.js');
+  const full = await renderProjectCanvas(loadProject(root));
+  const s = Math.min(1, PREVIEW_MAX_SIDE / Math.max(full.width, full.height));
+  const w = Math.max(1, Math.round(full.width * s));
+  const h = Math.max(1, Math.round(full.height * s));
+  const cv = createCanvas(w, h);
+  const cx = cv.getContext('2d');
+  cx.drawImage(full as never, 0, 0, w, h);
+  const d = cx.getImageData(0, 0, w, h).data;
+  let opaque = true;
+  for (let i = 3; i < d.length; i += 4) {
+    if (d[i] !== 255) {
+      opaque = false;
+      break;
+    }
+  }
+  const bytes = opaque ? await cv.encode('jpeg', 88) : cv.toBuffer('image/png');
+  return { width: w, height: h, mimeType: opaque ? 'image/jpeg' : 'image/png', data: Buffer.from(bytes).toString('base64') };
+}
+
 /** Applies a batch of ops to the project on disk, atomically. Throws on any validation failure (nothing is written).
- *  Async because RAW/HEIF imports decode through wasm before the batch is validated. */
-export async function applyOps(root: string, ops: Op[]): Promise<ApplyReport> {
+ *  Async because RAW/HEIF imports decode through wasm before the batch is validated.
+ *  The report names the layers the batch touched and the image files it
+ *  wrote, and carries a receipt per touched layer. `dryRun` runs the whole
+ *  thing on a scratch copy; `preview` adds the result's composite. */
+export async function applyOps(root: string, ops: Op[], opts: ApplyOptions = {}): Promise<ApplyReport> {
+  const dry = opts.dryRun === true;
+  if (opts.dryRun) {
+    const scratch = mkdtempSync(join(tmpdir(), 'compo-dryrun-'));
+    try {
+      stageDryRun(root, loadProject(root).manifest, ops, scratch);
+      const report = await applyOps(scratch, ops, { ...opts, dryRun: false });
+      return { ...report, root: resolve(root), dryRun: true };
+    } finally {
+      // fresh files can still be held by the AV scanner on Windows
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }
   const project = loadProject(root);
+  const before = new Map(project.manifest.layers.map((l) => [l.id, l]));
+  const imagesDir = resolve(project.root, 'images');
+  const stamps = stampTree(imagesDir, 'images');
   const draft: Manifest = structuredClone(project.manifest);
-  for (const op of ops) await applyOne(draft, op, project.root);
+  for (const op of ops) await applyOne(draft, op, project.root, dry);
 
   validateProject(project.root, draft); // throws → disk state untouched
 
@@ -3478,5 +3611,33 @@ export async function applyOps(root: string, ops: Op[]): Promise<ApplyReport> {
   const tmpPath = manifestPath + '.tmp';
   writeFileSync(tmpPath, JSON.stringify(draft, null, 2) + '\n', 'utf8');
   renameSync(tmpPath, manifestPath);
-  return { root: project.root, applied: ops.length, layerIds: draft.layers.map((l) => l.id) };
+
+  const after = new Map(draft.layers.map((l) => [l.id, l]));
+  const touched = draft.layers
+    .filter((l) => { const p = before.get(l.id); return !p || JSON.stringify(p) !== JSON.stringify(l); })
+    .map((l) => l.id);
+  const report: ApplyReport = {
+    root: project.root,
+    applied: ops.length,
+    layerIds: draft.layers.map((l) => l.id),
+    touched,
+    removed: project.manifest.layers.filter((l) => !after.has(l.id)).map((l) => l.id),
+    written: writtenBetween(stamps, stampTree(imagesDir, 'images')),
+  };
+  // readings of a batch that already landed — a failure here is reported, never thrown
+  try {
+    report.receipts = await layerReceipts(project.root, draft, touched, {
+      written: report.written, maps: opts.maps, thumbs: opts.thumbs,
+    });
+  } catch (e) {
+    report.receiptError = e instanceof Error ? e.message : String(e);
+  }
+  if (opts.preview) {
+    try {
+      report.preview = await previewOf(project.root);
+    } catch (e) {
+      report.previewError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  return report;
 }

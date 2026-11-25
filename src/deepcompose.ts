@@ -1059,6 +1059,10 @@ function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Arra
             base[i - 2] *= cover;
             base[i - 3] *= cover;
           }
+        } else {
+          // no plane = the base has no pixel on canvas = nothing is revealed
+          // (skipping the gate here painted the clipped layer in full)
+          base.fill(0);
         }
       }
     }
@@ -1066,6 +1070,7 @@ function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Arra
       const src = ctx.byId.get(layer.maskSourceId);
       if (src && src.kind === 'image' && src.id !== layer.id) {
         const srcPlane = flattenWithDepsDeep(src, ctx, depth + 1);
+        if (!srcPlane) base.fill(0); // a source with no pixel reveals nothing
         if (srcPlane) {
           // premultiplied luma of the source gates alpha (white = reveal)
           for (let p = 0, i = 0; p < base.length; p += 4, i += 4) {

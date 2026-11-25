@@ -5021,3 +5021,36 @@ failure is a software defect (fix) or a skill defect (train)"):
   of around it, with the portrait as a task-corpus card ("photo → painted
   portrait").
 
+## 2026-11-25 — record: the iteration list, item 3.4 — apply receipts, dry run, and a clip bug
+
+The owner asked for the iteration list to be worked through item by item
+([docs/compo-iteration-list-2026-11-24.md](compo-iteration-list-2026-11-24.md)).
+First to land is 3.4, because its tools verify the rest.
+
+- **A mutation's reply is a receipt.** `applyOps` reports the layers a
+  batch touched, the layers it removed and the image files it wrote, and a
+  receipt per touched layer: raster size, pixel bounds (raster and document
+  space), coverage, mean colour, and for a mask its reveal share, its
+  bounds and an ASCII map. `compo_apply` returns a thumbnail per written
+  layer as image content.
+- **Look before committing.** `dryRun` runs a batch on a scratch copy of
+  the project (the whole `images/` up to 256 MB, beyond that only what the
+  batch can read) and saves nothing; `preview` returns the composite as an
+  image ≤ 1024 px a side. On the 26-layer portrait a dry run with preview
+  answers in 2.2 s over MCP.
+- **A patch can clear a field.** `null` in an `updateLayer` patch removes
+  the optional field. The verified defect "a clip cannot be released over
+  JSON" is closed, in the TS engine and in the Rust mirror.
+- **Two engine defects the new tests found, fixed in both engines.**
+  (1) A clip or live-mask source with no pixel on the rendered canvas was
+  skipped instead of gating to nothing: a clipped layer showed in full
+  beside an off-canvas base, and a one-point `compo probe` beside a clip's
+  base read the unclipped pixel — the verification the project's rules
+  tell agents to trust was wrong for exactly the region renders agents use
+  most. (2) `addLayer` handed a blank raster to every group and validation
+  then refused the layer: the agent surface could not create a group.
+- **Not done here**: the Rust engine mirrors 28 of the 55 ops — it gained
+  the null rule, not the ops that follow in this list; image files written
+  by ops that precede a failing op stay on disk (the manifest is what rolls
+  back) — that is 3.10's hygiene.
+

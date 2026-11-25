@@ -138,8 +138,8 @@
       "family": "batch",
       "op": [],
       "tool": "compo_apply",
-      "ui": "`compo apply <dir> <ops.json | ->`；MCP `compo_apply`",
-      "when": "Submit a batch of structural edits that either all apply or none do. The agent’s main editing entry.",
+      "ui": "`compo apply <dir> <ops.json | -> [--dry-run] [--preview [out.png]] [--thumbs N] [--maps N]`；MCP `compo_apply`",
+      "when": "Submit a batch of structural edits that either all apply or none do. The agent’s main editing entry. The reply is a receipt — what changed, what was written, what each touched layer looks like — and a dry run answers the same before anything is saved.",
       "verify": "compo validate <dir>",
       "file": "cli-apply.md"
     },
