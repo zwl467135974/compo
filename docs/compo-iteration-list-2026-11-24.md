@@ -156,7 +156,10 @@ files and carries a receipt per touched layer (bounds in raster and
 document space, coverage, mean colour, a mask's reveal share, bounds and
 ASCII map, a thumbnail per written layer as image content). `dryRun` runs
 the whole batch on a scratch copy and saves nothing; `preview` returns the
-whole composite (only the touched layers' cone is not done). `null` clears
+whole composite. *The open half landed 2026-11-25 (later the same day):*
+`preview: "cone"` renders only the touched layers' dependency cone and
+names it in the report (on the portrait 0.85 s against 1.85 s for the
+document). `null` clears
 an optional field, in the TS engine and the Rust mirror. The tests found
 two engine defects on the way — a clip whose base had no pixel on the
 rendered canvas was skipped, and `addLayer` could not create a group —

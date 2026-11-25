@@ -118,6 +118,18 @@ async function greyPlane(project: LoadedProject, layer: Layer, channel: 'mask' |
   return cv;
 }
 
+/** The named layers alone, composed at document size over nothing — the
+ *  `layers` view's semantics (a named group brings what sits inside it, a
+ *  named layer shows whatever its eye icon), with only their own files
+ *  decoded. The cone preview of `applyOps` renders through here. */
+export async function renderSubset(project: LoadedProject, ids: string[]): Promise<{ canvas: Canvas; layers: string[] }> {
+  const m = project.manifest;
+  for (const id of ids) if (!m.layers.some((l) => l.id === id)) throw new Error(`render view: no layer with id "${id}"`);
+  const sub = ids.length ? subsetManifest(m, new Set(ids)) : m;
+  const scoped: LoadedProject = sub === m ? project : { ...project, manifest: sub };
+  return { canvas: await renderProjectCanvas(scoped), layers: sub.layers.map((l) => l.id) };
+}
+
 export async function renderViewCanvas(project: LoadedProject, view: RenderView = {}): Promise<RenderViewResult> {
   const m = project.manifest;
   const cw = m.canvas.width;

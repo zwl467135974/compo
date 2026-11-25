@@ -702,7 +702,12 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 **试运行与预览。** `compo apply <dir> <ops> --dry-run`（MCP `dryRun: true`）
 在项目的一份临时副本上跑这一批，返回同样的报告与回执，但不保存任何东西——往
 项目外写入的 op（导出到指定路径）也会跳过。`--preview [out]`（MCP `preview:
-true`）再把结果渲染成一张 ≤ 1024 px 的图像返回。`dryRun` + `preview` 就是
+true`）再把结果渲染成一张 ≤ 1024 px 的图像返回。`--preview [out] --cone`（MCP
+`preview: "cone"`）只渲染这一批改动到的图层，以及它们的观感所依赖的东西——所在的
+组、剪贴基底、实时蒙版来源，以及剪贴到它们上面或以它们为实时蒙版的图层——并且只
+解码这些图层自己的文件；此时报告里的 `preview` 带 `scope: "cone"` 与 `layers`，
+文档其余部分不在画面里（依赖范围覆盖了全部图层时，按整文档返回）。`dryRun` +
+`preview` 就是
 *落笔前先看*：一批准了要重做几分钟的改动，先看到它的像素。`--thumbs N` 与
 `--maps N`（MCP `thumbs`）限制每层的图像数量（默认各 4，0 为不附）。图像不会
 随 `opId` 重放——要再看像素，用 `compo_render`。

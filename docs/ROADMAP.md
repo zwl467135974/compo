@@ -5306,3 +5306,24 @@ card came back with whole strokes missing from its export.
   demanded six — and `manual:check` reported every generated skill file
   stale on any checkout with autocrlf, because it compared raw text
   against LF output.
+
+## 2026-11-25 — record: the iteration list, item 3.4 closed — the cone preview
+
+- **`preview: 'cone'` renders what the edit can change.** The half 3.4 left
+  open. The batch's touched layers — its changed records and the layers
+  whose files it wrote — are grown into their dependency cone
+  (`src/dependents.ts`, pure): their groups, clip bases and live-mask
+  sources, and what is clipped to or masked by them, to a fixed point. Only
+  those layers are composed and only their files are decoded
+  (`renderSubset` in `render-view.ts`); the report's `preview` carries
+  `scope: 'cone'` and `layers`. A cone that covers every layer answers as
+  the document. CLI: `--preview [out] --cone`; MCP: `preview: "cone"`.
+- **On the portrait** (26 layers, 1424×1796, a dry run touching the skin
+  strokes): the document preview takes 1.85 s, the cone preview 0.85 s over
+  8 of the 26 layers.
+- **The seed reads the written files too.** A pixel-only write to a layer
+  already recorded as the agent's leaves its record identical, so the
+  report's `touched` list missed it; the cone is seeded from both.
+- `test/cone-preview.test.ts`: clip chains, groups and live-mask sources,
+  stack order, the picture with and without the rest of the document, and
+  the pixel-only case.

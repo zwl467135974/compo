@@ -592,16 +592,31 @@ export interface ApplyReport {
   receiptError?: string;
   /** the preview render failed; the batch itself landed */
   previewError?: string;
-  /** `preview`: the result's composite, downscaled to ≤ 1024 px a side (JPEG when opaque, PNG when not) */
-  preview?: { width: number; height: number; mimeType: string; data: string };
+  /** `preview`: the result's composite, downscaled to ≤ 1024 px a side (JPEG when opaque, PNG when not).
+   *  `scope: 'cone'` with `layers`: only the touched layers and what their
+   *  look depends on were rendered (preview: 'cone') — the rest of the
+   *  document is not in the picture */
+  preview?: { width: number; height: number; mimeType: string; data: string; scope?: 'document' | 'cone'; layers?: string[] };
+}
+
+/** The preview without its bytes — what a terminal or an MCP text reply
+ *  prints (the bytes travel as image content). */
+export function previewMeta(p: ApplyReport['preview']): Record<string, unknown> | undefined {
+  if (!p) return undefined;
+  const { data: _data, ...meta } = p;
+  return meta;
 }
 
 export interface ApplyOptions {
   /** run the batch on a scratch copy of the project: the report, receipts
    *  and preview describe the result and nothing on disk changes */
   dryRun?: boolean;
-  /** also render the result and return it as `preview` */
-  preview?: boolean;
+  /** also render the result and return it as `preview`. `true`: the whole
+   *  document. `'cone'`: only the touched layers and everything their look
+   *  depends on (their groups, clip bases, live-mask sources, and what is
+   *  clipped to or masked by them) — a small edit in a large document
+   *  answers without composing the rest of the stack */
+  preview?: boolean | 'cone';
   /** ASCII maps (default 4) and thumbnails (default 4) for layers whose
    *  pixels or mask were written; 0 = none */
   maps?: number;
@@ -3868,10 +3883,23 @@ function stageDryRun(root: string, manifest: Manifest, ops: Op[], to: string): v
 
 /** The result's composite at ≤ 1024 px a side: JPEG when fully opaque
  *  (small to send), PNG when anything shows through. */
-async function previewOf(root: string): Promise<NonNullable<ApplyReport['preview']>> {
+async function previewOf(root: string, cone?: string[]): Promise<NonNullable<ApplyReport['preview']>> {
   const { renderProjectCanvas } = await import('./render.js');
-  const full = await renderProjectCanvas(loadProject(root));
-  return imageReply(full, PREVIEW_MAX_SIDE);
+  // nothing to narrow: the whole document
+  if (!cone?.length) {
+    const full = await renderProjectCanvas(loadProject(root));
+    return imageReply(full, PREVIEW_MAX_SIDE);
+  }
+  const { dependencyCone } = await import('./dependents.js');
+  const { renderSubset } = await import('./render-view.js');
+  const project = loadProject(root);
+  const ids = dependencyCone(project.manifest, cone);
+  if (ids.length >= project.manifest.layers.length) {
+    const full = await renderProjectCanvas(project);
+    return imageReply(full, PREVIEW_MAX_SIDE);
+  }
+  const { canvas, layers } = await renderSubset(project, ids);
+  return { ...await imageReply(canvas, PREVIEW_MAX_SIDE), scope: 'cone', layers };
 }
 
 /** Applies a batch of ops to the project on disk, atomically. Throws on any validation failure (nothing is written).
@@ -3953,7 +3981,17 @@ export async function applyOps(root: string, ops: Op[], opts: ApplyOptions = {})
   }
   if (opts.preview) {
     try {
-      report.preview = await previewOf(project.root);
+      // the cone is seeded with every layer the batch can have changed: the
+      // layers whose record differs, and the layers whose files it wrote
+      // (a pixel-only write to a layer already recorded as the agent's
+      // leaves its record identical)
+      const seeds = new Set(report.touched);
+      if (report.written.length) {
+        for (const l of draft.layers) {
+          if ((l.imageFile !== undefined && report.written.includes(l.imageFile)) || (l.mask !== undefined && report.written.includes(l.mask.file))) seeds.add(l.id);
+        }
+      }
+      report.preview = await previewOf(project.root, opts.preview === 'cone' ? [...seeds] : undefined);
     } catch (e) {
       report.previewError = e instanceof Error ? e.message : String(e);
     }

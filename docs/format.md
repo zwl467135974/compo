@@ -828,7 +828,13 @@ true`) runs the batch on a scratch copy of the project and returns the same
 report and receipts with nothing saved — an op that writes outside the
 project (an export to a named path) is skipped too. `--preview [out]` (MCP
 `preview: true`) also renders the result and returns it as an image ≤ 1024
-px a side. `dryRun` + `preview` is *look before committing*: the pixels of
+px a side. `--preview [out] --cone` (MCP `preview: "cone"`) renders only the
+layers the batch touched and what their look depends on — their groups, clip
+bases and live-mask sources, and what is clipped to or masked by them —
+decoding only their files; the report's `preview` then carries `scope:
+"cone"` and `layers`, and the rest of the document is not in the picture (a
+cone that covers every layer answers as the document). `dryRun` + `preview`
+is *look before committing*: the pixels of
 a batch that would take minutes to redo, before it lands. `--thumbs N` and
 `--maps N` (MCP `thumbs`) cap the per-layer images (default 4 each, 0 =
 none). Images are never replayed by `opId` — read the pixels again with

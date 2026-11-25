@@ -14,7 +14,7 @@ import { setCancelCheck, CancelledError } from './cancel.js';
 import { loadProject } from './loader.js';
 import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.js';
 import { probeProject } from './probe.js';
-import { applyOps, type ApplyReport, type Op } from './ops.js';
+import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import type { ImageReply } from './image-reply.js';
@@ -126,7 +126,7 @@ function applyReply(report: ApplyReport): Reply {
   const { preview, ...rest } = report;
   const body = JSON.stringify({
     ...rest,
-    ...(preview ? { preview: { width: preview.width, height: preview.height, mimeType: preview.mimeType } } : {}),
+    ...(preview ? { preview: previewMeta(preview) } : {}),
     ...(listed.length ? { images: listed } : {}),
     receipts,
   }, null, 2);
@@ -140,7 +140,7 @@ server.tool(
     projectDir: z.string(),
     ops: z.array(z.record(z.any())),
     dryRun: z.boolean().optional().describe('apply to a scratch copy and report the result without saving anything'),
-    preview: z.boolean().optional().describe('also return the composite of the result as an image (at most 1024 px a side)'),
+    preview: z.union([z.boolean(), z.literal('cone')]).optional().describe('also return the composite of the result as an image (at most 1024 px a side). true: the whole document. "cone": only the layers the batch touched and what their look depends on (their groups, clip bases, live-mask sources, and what is clipped to or masked by them) — the reply names them under preview.layers'),
     thumbs: z.number().int().min(0).max(16).optional().describe('thumbnails for layers whose pixels or mask were written (default 4; 0 = none)'),
     opId: OP_ID,
   },

@@ -19,7 +19,7 @@ import { CancelledError, setCancelCheck } from './cancel.js';
 import { CompoValidationError, loadProject, validateProject } from './loader.js';
 import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr, renderProjectDpx, renderProjectGif, renderProjectJpg, renderProjectApng } from './render.js';
 import { probeProject } from './probe.js';
-import { applyOps, type ApplyReport, type Op } from './ops.js';
+import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
 import { packProject, unpackProject } from './pack.js';
 import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
@@ -146,11 +146,12 @@ function usage(): never {
                                              adjustment layers affect the composite only)
   compo apply <dir> <ops.json | ->        apply a JSON ops batch atomically; the reply is a
                     [--dry-run] [--preview [out.png]]  receipt per touched layer (bounds, coverage,
-                    [--thumbs N] [--maps N]         mean colour, a written mask as an ASCII map).
+                    [--cone] [--thumbs N] [--maps N] mean colour, a written mask as an ASCII map).
                                              --dry-run runs on a scratch copy and saves nothing;
                                              --preview renders the result (returned, or written
-                                             when a path is given); --thumbs/--maps cap the
-                                             per-layer images (default 4 each, 0 = none)
+                                             when a path is given); --cone renders only the touched
+                                             layers and what their look depends on; --thumbs/--maps
+                                             cap the per-layer images (default 4 each, 0 = none)
   compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
   compo unpack <archive> <dir>               recreate the folder from a pack
   compo asl <file.asl>                       list a Photoshop styles library (setLayerStyle applies one)
@@ -174,7 +175,7 @@ function printApplyReport(report: ApplyReport): void {
   const { preview, receipts, ...rest } = report;
   console.log(JSON.stringify({
     ...rest,
-    ...(preview ? { preview: { width: preview.width, height: preview.height, mimeType: preview.mimeType } } : {}),
+    ...(preview ? { preview: previewMeta(preview) } : {}),
     receipts: receipts?.map(({ thumb, mask, ...r }) => (mask?.ascii ? { ...r, mask: { ...mask, ascii: '(printed below)' } } : r)),
   }, null, 2));
   for (const r of receipts ?? []) {
@@ -514,7 +515,7 @@ try {
       const pIdx = rest.indexOf('--preview');
       const report = await applyOps(dir, ops, {
         dryRun: rest.includes('--dry-run'),
-        preview: pIdx >= 0,
+        preview: pIdx >= 0 ? (rest.includes('--cone') ? 'cone' : true) : false,
         thumbs: num('--thumbs', 4),
         maps: num('--maps', 4),
       });
