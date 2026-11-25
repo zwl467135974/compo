@@ -21,7 +21,8 @@ import { parsePsdFlattened, type ConversionReport } from '../../src/psd.js';
 import { openFacePaintPanel } from './face-paint-panel.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
-import type { Layer, PerspectiveAssist } from '../../src/types.js';
+import type { Layer, Manifest, PerspectiveAssist } from '../../src/types.js';
+import type { ReconcileResult, Side } from './reconcile.js';
 import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
 import { wireShortcuts, isTypingTarget, type ShortcutActions } from './shortcuts.js';
@@ -325,27 +326,41 @@ let lastKnownStat: { mtimeMs: number; size: number } | null = null;
 // the canvas flick to unexpected content). Saves claim a guard window the
 // watcher must silently adopt through.
 let selfSaveGuardUntil = 0;
+// …and a slow save (every painted layer's PNG is written first) outlives
+// that window: the flag holds the watcher off until the save has re-read
+// the file's stats, or it would adopt our own write as an external one.
+let selfSaveInFlight = false;
 
 async function saveAndSync(): Promise<void> {
   selfSaveGuardUntil = Date.now() + 4000;
-  // a background import write may still be flushing PNGs to disk — the
-  // manifest must not land before the files it references exist
-  if (doc.pendingAssetWrites) await doc.pendingAssetWrites;
-  // never clobber a concurrent external write: if the disk manifest moved
-  // since our last sync, an agent wrote it — skip this save (the human's
-  // edits stay in memory, dirty) and let the external watcher ask which
-  // version wins. Saving here would silently destroy the agent's write.
-  if (doc.dir) {
-    const st = await backend.statManifest(doc.dir).catch(() => null);
-    if (st && lastKnownStat && (st.mtimeMs !== lastKnownStat.mtimeMs || st.size !== lastKnownStat.size)) {
-      selfSaveGuardUntil = 0; // watcher may ask on its next poll
-      showToast('检测到外部修改，已暂缓保存');
-      return;
+  selfSaveInFlight = true;
+  try {
+    // a background import write may still be flushing PNGs to disk — the
+    // manifest must not land before the files it references exist
+    if (doc.pendingAssetWrites) await doc.pendingAssetWrites;
+    // never clobber a concurrent external write: if the disk manifest moved
+    // since our last sync, another hand wrote it — merge that write first,
+    // per layer, and save the result. Saving here as-is would silently
+    // destroy it.
+    if (doc.dir) {
+      const st = await backend.statManifest(doc.dir).catch(() => null);
+      if (st && lastKnownStat && (st.mtimeMs !== lastKnownStat.mtimeMs || st.size !== lastKnownStat.size)) {
+        selfSaveGuardUntil = 0; // watcher may ask on its next poll
+        const settled = await syncExternal();
+        if (!settled) {
+          showToast('检测到外部修改，等你确认后再保存');
+          return;
+        }
+        // a merge can leave the document equal to the disk
+        if (!doc.dirty) return;
+      }
     }
+    await doc.save();
+    if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
+    showToast('已保存');
+  } finally {
+    selfSaveInFlight = false;
   }
-  await doc.save();
-  if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
-  showToast('已保存');
 }
 
 /** Transient status pill — the save-success feedback (and any future
@@ -416,46 +431,159 @@ function startAutosave(): void {
   });
 }
 
-/** External-change watch (M6): agents write the project while it's open.
- *  Never silently replace unsaved human edits — ask (in-app dialog; the
- *  native confirm() was the last alert()-family straggler). */
+/** External-change watch (M6): agents write the project while it is open.
+ *  The write is merged per layer (reconcile.ts) instead of being offered as
+ *  the whole document to one side: the other hand's layers apply, the
+ *  owner's unsaved work stays, and what both changed is put to the owner by
+ *  name. The merge is one undo step — 撤销 rejects it. */
 let externalAsking = false;
-function startExternalWatch(): void {
-  setInterval(async () => {
-    if (!doc.dir) return;
-    const stat = await backend.statManifest(doc.dir).catch(() => null);
-    if (!stat) return;
-    if (!lastKnownStat) {
-      lastKnownStat = stat;
-      return;
-    }
-    if (stat.mtimeMs === lastKnownStat.mtimeMs && stat.size === lastKnownStat.size) return;
-    if (Date.now() < selfSaveGuardUntil) return; // our own write is in flight — re-check next tick (NEVER baseline here: an external write during the window would be swallowed forever)
-    if (!doc.dirty) {
-      // no unsaved work — adopt the agent's version silently
-      lastKnownStat = stat;
-      await openProject(doc.dir).catch(() => {});
-      return;
-    }
-    // conflict: unsaved human edits vs an external write — ask, never replace.
-    // While the dialog is open a newer external write just re-baselines; the
-    // user's one answer applies to whatever lands before they click.
+let externalBusy = false;
+async function checkExternal(): Promise<void> {
+  if (!doc.dir || externalAsking || externalBusy) return;
+  const stat = await backend.statManifest(doc.dir).catch(() => null);
+  if (!stat) return;
+  if (!lastKnownStat) {
     lastKnownStat = stat;
-    if (externalAsking) return;
-    externalAsking = true;
-    const adopt = await confirmText(
-      '外部修改',
-      '工程被外部修改（agent？）。\n\n采用磁盘版 = 放弃我未保存的修改。\n保留我的 = 忽略外部修改。',
-      '采用磁盘版',
-      '保留我的',
-    );
-    externalAsking = false;
-    if (adopt) {
-      await openProject(doc.dir).catch(() => {});
-    } else {
-      doc.dirty = true; // keep guarding until the human saves
+    return;
+  }
+  if (stat.mtimeMs === lastKnownStat.mtimeMs && stat.size === lastKnownStat.size) return;
+  if (selfSaveInFlight || Date.now() < selfSaveGuardUntil) return; // our own write is in flight — re-check next tick (NEVER baseline here: an external write during the window would be swallowed forever)
+  await syncExternal();
+}
+
+function startExternalWatch(): void {
+  setInterval(() => { void checkExternal(); }, 1500);
+}
+
+/** the document follows an adopted external write: the canvas may have changed size */
+function afterExternalSync(): void {
+  const canvas = doc.manifest?.canvas;
+  if (canvas && (selection.width !== canvas.width || selection.height !== canvas.height)) {
+    selection.resize(canvas.width, canvas.height);
+  }
+  renderChrome();
+}
+
+/** Merges the external write now on disk into the open document. Resolves
+ *  false while the owner is still being asked; true once disk and document
+ *  are settled — merged, or the owner kept their own version of everything. */
+async function syncExternal(): Promise<boolean> {
+  if (!doc.dir || !doc.manifest || externalBusy) return false;
+  externalBusy = true;
+  try {
+    const theirs = (await backend.readManifest(doc.dir).catch(() => null)) as Manifest | null;
+    const stat = await backend.statProject(doc.dir).catch(() => null);
+    if (!theirs || !stat?.manifest) return true; // unreadable: nothing to merge, and not ours to fix
+    const r = await doc.adoptExternal(theirs, stat);
+    if (!r.conflicts.length) {
+      lastKnownStat = stat.manifest;
+      afterExternalSync();
+      showToast(r.applied.length ? `已合并外部的 ${r.applied.length} 处修改（可撤销）` : '已同步外部修改');
+      return true;
     }
-  }, 1500);
+    if (externalAsking) return false;
+    externalAsking = true;
+    let answers: Record<string, Side> | null;
+    try {
+      answers = await openReconcileDialog(r);
+    } finally {
+      externalAsking = false;
+    }
+    lastKnownStat = stat.manifest;
+    if (answers === null) {
+      // the owner's version wins: nothing is adopted, the next save is theirs
+      doc.dirty = true;
+      showToast('已忽略外部修改——下次保存以你的版本为准');
+      return true;
+    }
+    const merged = await doc.adoptExternal(theirs, stat, answers);
+    afterExternalSync();
+    const kept = merged.conflicts.filter((c) => answers![c.key] !== 'theirs').length;
+    showToast(kept ? `已合并外部的修改，${kept} 处保留了你的设置（可撤销）` : `已合并外部的 ${merged.applied.length} 处修改（可撤销）`);
+    return true;
+  } catch (e) {
+    showError(`合并外部修改失败：${e instanceof Error ? e.message : String(e)}`);
+    return true; // re-baselined by the caller's next successful poll
+  } finally {
+    externalBusy = false;
+  }
+}
+
+/** The owner's half of a merge the manifest could not finish: what will be
+ *  adopted, and each conflict with both hands. Resolves with the answers, or
+ *  null when the owner keeps their own version of everything (nothing is
+ *  adopted — the next save is theirs). */
+function openReconcileDialog(r: ReconcileResult): Promise<Record<string, Side> | null> {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'dialog-wrap';
+    const box = document.createElement('div');
+    box.className = 'dialog reconcile';
+    box.innerHTML = `<div class="dialog-head"><span>外部修改</span><span class="dialog-actions">
+        <button data-act="theirs" title="每一处都采用 agent 的">全部采用</button>
+        <button data-act="ok">合并</button>
+        <button data-act="mine" title="不合并：下次保存以你的版本为准">全部保留我的</button>
+      </span></div>
+      <div class="dialog-body"><p class="dlg-msg"></p><div class="reconcile-list"></div></div>`;
+    box.querySelector('.dlg-msg')!.textContent = '工程被外部修改（agent？）。能直接合并的会合并；两边都改了的，由你定。合并之后可以撤销。';
+    const list = box.querySelector('.reconcile-list')!;
+    const section = (title: string): void => {
+      const h = document.createElement('div');
+      h.className = 'dlg-section';
+      h.textContent = title;
+      list.append(h);
+    };
+    if (r.applied.length) {
+      section(`直接合并（${r.applied.length} 处）`);
+      const ul = document.createElement('ul');
+      ul.className = 'reconcile-notes';
+      for (const note of r.applied) {
+        const li = document.createElement('li');
+        li.textContent = note;
+        ul.append(li);
+      }
+      list.append(ul);
+    }
+    section(`需要你定（${r.conflicts.length} 处）`);
+    const pick: Record<string, Side> = {};
+    const rows = new Map<string, HTMLElement>();
+    const paint = (key: string): void => {
+      for (const b of rows.get(key)!.querySelectorAll('button')) b.classList.toggle('on', b.dataset.side === pick[key]);
+    };
+    for (const c of r.conflicts) {
+      pick[c.key] = 'mine'; // the owner's work is never dropped by a default
+      const row = document.createElement('div');
+      row.className = 'reconcile-row';
+      row.innerHTML = `<span class="what"></span><span class="pick"><button data-side="mine">保留我的</button><button data-side="theirs">采用 agent 的</button></span>`;
+      row.querySelector('.what')!.textContent = c.what;
+      for (const b of row.querySelectorAll('button')) {
+        b.addEventListener('click', () => { pick[c.key] = b.dataset.side as Side; paint(c.key); });
+      }
+      rows.set(c.key, row);
+      list.append(row);
+    }
+    for (const key of Object.keys(pick)) paint(key);
+    const done = (v: Record<string, Side> | null): void => {
+      wrap.remove();
+      window.removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => done({ ...pick }));
+    box.querySelector('[data-act="theirs"]')!.addEventListener('click', () => {
+      for (const key of Object.keys(pick)) pick[key] = 'theirs';
+      done({ ...pick });
+    });
+    box.querySelector('[data-act="mine"]')!.addEventListener('click', () => done(null));
+    const onKey = (e: KeyboardEvent): void => {
+      e.stopPropagation();
+      if (e.key === 'Enter') done({ ...pick });
+      else if (e.key === 'Escape') done(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    wrap.append(box);
+    document.body.append(wrap);
+    (box.querySelector('[data-act="ok"]') as HTMLElement).focus();
+  });
 }
 
 /** Per-tool options-bar composition (audit ✗1/✗3/✗7/✗29): every paint-tip
@@ -1942,7 +2070,7 @@ async function tabStateDiff(dirA: string, dirB: string): Promise<{ pass: boolean
     return `${s.length}:${x >>> 0}`;
   };
   const histId = (e: import('./document.js').HistoryEntry): string =>
-    e.type === 'manifest' ? `m:${e.label}:${hashStr(e.before)}→${hashStr(e.after)}` : `p:${e.label}:${e.layerId}:${e.keys.join('|')}`;
+    e.type === 'paint' ? `p:${e.label}:${e.layerId}:${e.keys.join('|')}` : `m:${e.label}:${hashStr(e.before)}→${hashStr(e.after)}`;
   const snap = (): Record<string, unknown> => {
     const h = doc.exportHistory();
     return {
@@ -2245,39 +2373,6 @@ function promptText(title: string, defaultValue: string): Promise<string | null>
 /** A proper in-app confirm — window.confirm is untestable from automation
  *  and can freeze webviews (same debt family as prompt/alert). Resolves
  *  true on OK/Enter, false on cancel/Escape. */
-function confirmText(title: string, message: string, okLabel = '确定', cancelLabel = '取消'): Promise<boolean> {
-  return new Promise((resolve) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'dialog-wrap';
-    const box = document.createElement('div');
-    box.className = 'dialog';
-    box.innerHTML = `<div class="dialog-head"><span></span><span class="dialog-actions"><button data-act="ok"></button><button data-act="cancel"></button></span></div>
-      <div class="dialog-body"><p class="dlg-msg"></p></div>`;
-    box.querySelector('.dialog-head span')!.textContent = title;
-    const msg = box.querySelector('.dlg-msg') as HTMLElement;
-    msg.textContent = message;
-    msg.style.whiteSpace = 'pre-wrap';
-    box.querySelector('[data-act="ok"]')!.textContent = okLabel;
-    box.querySelector('[data-act="cancel"]')!.textContent = cancelLabel;
-    const done = (v: boolean): void => {
-      wrap.remove();
-      window.removeEventListener('keydown', onKey, true);
-      resolve(v);
-    };
-    box.querySelector('[data-act="ok"]')!.addEventListener('click', () => done(true));
-    box.querySelector('[data-act="cancel"]')!.addEventListener('click', () => done(false));
-    const onKey = (e: KeyboardEvent): void => {
-      e.stopPropagation();
-      if (e.key === 'Enter') done(true);
-      else if (e.key === 'Escape') done(false);
-    };
-    window.addEventListener('keydown', onKey, true);
-    wrap.append(box);
-    document.body.append(wrap);
-    (box.querySelector('[data-act="ok"]') as HTMLElement).focus();
-  });
-}
-
 /** 图像大小… (audit ✗27): PS-shaped dialog — W/H with aspect lock and a
  *  percent quick-entry; resizeImage resamples every layer. */
 function promptImageSize(): void {

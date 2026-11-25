@@ -20,6 +20,20 @@ export interface ImportedFile {
   size?: number;
 }
 
+/** mtime + size of one file — what tells an external write from our own */
+export interface FileStat {
+  mtimeMs: number;
+  size: number;
+}
+
+/** The manifest and every file under images/, statted in one call: the
+ *  external watch learns not only THAT an agent wrote, but which pixels. */
+export interface ProjectStat {
+  manifest: FileStat | null;
+  /** project-relative, forward slashes */
+  files: Record<string, FileStat>;
+}
+
 export interface Backend {
   pickProject(): Promise<string | null>;
   pickSaveDir(): Promise<string | null>;
@@ -27,6 +41,11 @@ export interface Backend {
   /** one referenced file's bytes — the lazy asset cache decodes layer PNGs
    *  on demand instead of holding every bitmap for the session */
   readProjectImage(dir: string, rel: string): Promise<Uint8Array>;
+  /** the manifest alone, as JSON — the external watch reads an agent's write
+   *  without shipping every pixel (readProject sends the whole project) */
+  readManifest(dir: string): Promise<unknown | null>;
+  /** manifest + images/ stats for external-change detection */
+  statProject(dir: string): Promise<ProjectStat | null>;
   writeManifest(dir: string, manifestJson: string): Promise<void>;
   writeImage(dir: string, rel: string, dataUrl: string): Promise<void>;
   /** batched writeImage — big imports otherwise pay one IPC round-trip per layer PNG */
@@ -70,6 +89,8 @@ function tauriBackend(): Backend {
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out;
     },
+    readManifest: async (dir) => (await invoke<unknown | null>('read_manifest', { dir })) ?? null,
+    statProject: (dir) => invoke<ProjectStat | null>('project_stat', { dir }),
     writeManifest: (dir, manifestJson) => invoke<void>('write_manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => invoke<void>('write_image', { dir, rel, dataUrl }),
     writeImages: (dir, items) => invoke<void>('write_images', { dir, items }),
@@ -158,6 +179,14 @@ function devBackend(): Backend {
       const res = await fetch(`/dev-api/read-file?path=${encodeURIComponent(`${dir}/${rel}`)}`);
       if (!res.ok) throw new Error(`read-file ${rel}: ${(await res.text()) || res.statusText}`);
       return new Uint8Array(await res.arrayBuffer());
+    },
+    readManifest: async (dir) => {
+      const res = await fetch(`/dev-api/manifest-read?dir=${encodeURIComponent(dir)}`);
+      return res.ok ? ((await res.json()) as { manifest: unknown }).manifest : null;
+    },
+    statProject: async (dir) => {
+      const res = await fetch(`/dev-api/project-stat?dir=${encodeURIComponent(dir)}`);
+      return res.ok ? ((await res.json()) as ProjectStat) : null;
     },
     writeManifest: (dir, manifestJson) => post('/manifest', { dir, json: manifestJson }),
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),

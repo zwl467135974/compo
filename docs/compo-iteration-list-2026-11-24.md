@@ -191,6 +191,22 @@ one layer is named — and keep the undo history across a reload, so that an
 agent's change can be rejected from the editor. This row did not exist in
 the agent-side list, because the agent never meets it; the owner meets it
 every session.
+*Landed 2026-11-25.* The editor now three-way merges an external write
+against the manifest it last read: agent-only layers and fields apply, owner-only
+edits stay, different fields on one layer merge, same-field edits become a named
+conflict, and two reorders become an order conflict. Pixel files are tracked too:
+if the owner painted a layer in this session while an agent wrote its image or
+mask, the dialog names the pixel conflict. The `外部修改` dialog keeps the
+owner's choice by default, offers per-conflict `保留我的` / `采用 agent 的`, and
+makes the whole sync one undo step; undo and redo carry cached pixels and given-up
+session paint where available. The dev API and Tauri shell now expose a manifest-
+only read and project file stats, so the watcher knows which files moved. A save
+that lands under an agent batch makes `applyOps` compare and retry on the new
+manifest instead of dropping the save. `test/reconcile.test.ts` has 13 pure merge
+and compare-and-commit cases; the scratch editor was exercised through clean
+adoption, same-field conflict, pixel conflict, undo/redo, and keep-mine autosave
+(ROADMAP, 2026-11-25).
+
 
 **3.7 Correction as a protocol (both, M).** A "submit correction" action
 commits the correction layer as a named revision: its strokes as data, plus

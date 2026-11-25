@@ -10,7 +10,8 @@ import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from 
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
-import type { Backend, ProjectData } from './backend.js';
+import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
+import { reconcile, sameRecord, type ReconcileResult, type Side } from './reconcile.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
 import { rasterizeShapePixels, shapeSubpaths } from './shape.js';
@@ -87,6 +88,24 @@ const browserPlatform: ComposePlatform = {
 
 const HISTORY_LIMIT = 100;
 
+/** A decoded bitmap as a PNG data URL — how a cached layer goes back onto
+ *  disk when an external write to it is rejected. */
+function bitmapDataUrl(img: DrawableImage): string | null {
+  const cv = document.createElement('canvas');
+  cv.width = img.width;
+  cv.height = img.height;
+  const cx = cv.getContext('2d');
+  if (!cx) return null;
+  cx.drawImage(img as CanvasImageSource, 0, 0);
+  return cv.toDataURL('image/png');
+}
+
+/** Raw file bytes in the data URL form the deep loaders take. */
+function bytesDataUrl(bytes: Uint8Array, rel: string): string {
+  const mime = /\.(exr|hdr)$/i.test(rel) ? 'application/octet-stream' : 'image/png';
+  return `data:${mime};base64,${toBase64(bytes)}`;
+}
+
 async function loadBitmap(dataUrl: string): Promise<DrawableImage> {
   const blob = await (await fetch(dataUrl)).blob();
   return createImageBitmap(blob);
@@ -98,8 +117,29 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(s);
 }
 
+/** A file another hand rewrote under the open document, with what the cache
+ *  held on each side of the adoption — undo puts the pixels back, not just
+ *  the manifest. `null`: never decoded here, so nothing to put back. */
+export interface SyncFile {
+  rel: string;
+  before: DrawableImage | null;
+  after: DrawableImage | null;
+  /** the file's exact bytes on each side, when they were in hand (deep containers) */
+  beforeUrl: string | null;
+  afterUrl: string | null;
+}
+
+/** a session paint store the owner gave up to the other hand's pixels —
+ *  kept by the entry, so that undo brings it back */
+export interface DroppedPaint {
+  id: string;
+  mask: boolean;
+  layer: PaintedLayer;
+}
+
 export type HistoryEntry =
   | { type: 'manifest'; label: string; before: string; after: string }
+  | { type: 'sync'; label: string; before: string; after: string; files: SyncFile[]; dropped: DroppedPaint[] }
   | {
       type: 'paint';
       label: string;
@@ -420,15 +460,8 @@ export class DocumentModel {
     this.selectedIds.clear();
     this.animFrames.clear();
     for (const [rel, dataUrl] of Object.entries(data.files)) {
-      const container = await deepContainerOf(rel, () => dataUrlBytes(dataUrl));
-      if (!container) continue; // 8-bit pixels stay on disk; ensureAssets() decodes the visible set
-      // deep layer: float plane + dithered 8-bit view for the tools
-      this.dataUrls.set(rel, dataUrl);
-      const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), container);
-      this.deepAssets.set(rel, asset);
-      const dithered = ditherQuantize(premultiply(asset.rgba), asset.width, asset.height);
-      this.deepBases.set(rel, dithered);
-      this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
+      // 8-bit pixels stay on disk; ensureAssets() decodes the visible set
+      if (await deepContainerOf(rel, () => dataUrlBytes(dataUrl))) await this.installDeep(rel, dataUrl);
     }
     this.activeLayerId = manifest.layers.at(-1)?.id ?? null;
     this.past = [];
@@ -436,6 +469,10 @@ export class DocumentModel {
     // what arrived from disk (the person's own earlier save, or an agent's
     // write) is the baseline: anything not in it at save time was made here
     this.knownLayerIds = new Set(manifest.layers.map((l) => l.id));
+    // the base the next external write is merged on, and what every file
+    // looked like at that moment
+    this.baseJson = JSON.stringify(manifest);
+    this.fileStats = (await this.backend.statProject(data.dir).catch(() => null))?.files ?? {};
     this.dirty = false;
     this.acc = null;
     this.live.invalidateAll();
@@ -1051,9 +1088,11 @@ export class DocumentModel {
   undo(): boolean {
     const entry = this.past.pop();
     if (!entry || !this.manifest) return false;
-    if (entry.type === 'manifest') {
-      this.future.push({ type: 'manifest', label: entry.label, before: entry.after, after: this.snapshot() });
+    if (entry.type === 'manifest' || entry.type === 'sync') {
+      this.future.push({ ...entry, before: entry.after, after: this.snapshot() });
       this.restoreManifest(entry.before);
+      // rejecting an adopted external write puts its pixels back too
+      if (entry.type === 'sync') this.rewindSync(entry, 'before');
     } else {
       const isMask = (entry as { mask?: boolean }).mask === true;
       const p = isMask ? this.paintedMaskLayers.get(entry.layerId) : this.painted.get(entry.layerId);
@@ -1078,9 +1117,10 @@ export class DocumentModel {
   redo(): boolean {
     const entry = this.future.pop();
     if (!entry || !this.manifest) return false;
-    if (entry.type === 'manifest') {
-      this.past.push({ type: 'manifest', label: entry.label, before: this.snapshot(), after: entry.after });
+    if (entry.type === 'manifest' || entry.type === 'sync') {
+      this.past.push({ ...entry, before: this.snapshot(), after: entry.after });
       this.restoreManifest(entry.after);
+      if (entry.type === 'sync') this.rewindSync(entry, 'after');
     } else {
       const isMask = (entry as { mask?: boolean }).mask === true;
       const p = isMask ? this.paintedMaskLayers.get(entry.layerId) : this.painted.get(entry.layerId);
@@ -1938,6 +1978,9 @@ export class DocumentModel {
     this.stampProvenance();
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;
+    this.baseJson = JSON.stringify(this.manifest);
+    const stat = await this.backend.statProject(this.dir).catch(() => null);
+    if (stat) this.fileStats = stat.files;
     this.onChange();
   }
 
@@ -1962,6 +2005,172 @@ export class DocumentModel {
       }
     }
     this.knownLayerIds = new Set(m.layers.map((l) => l.id));
+  }
+
+  // ---- an external write, merged (the iteration list's 3.6) ------------------
+
+  /** The manifest as last read from disk or saved — the base an external
+   *  write is merged on — and the stats of every file at that moment. */
+  private baseJson = '';
+  private fileStats: Record<string, FileStat> = {};
+
+  /** every file the manifest points at */
+  private referencedFiles(): Set<string> {
+    const out = new Set<string>();
+    for (const l of this.layers) {
+      if (l.kind === 'image' && l.imageFile) out.add(l.imageFile);
+      if (l.kind === 'image' && l.animation) for (const f of l.animation.frames) out.add(f.file);
+      if (l.mask) out.add(l.mask.file);
+      const pattern = l.effects?.patternOverlay;
+      if (pattern?.patternFile) out.add(pattern.patternFile);
+    }
+    return out;
+  }
+
+  /** a deep layer's float plane + dithered 8-bit view for the tools */
+  private async installDeep(rel: string, dataUrl: string): Promise<void> {
+    const container = await deepContainerOf(rel, () => dataUrlBytes(dataUrl));
+    if (!container) return;
+    this.dataUrls.set(rel, dataUrl);
+    const asset = await decodeDeepAsset(await dataUrlBytes(dataUrl), container);
+    this.deepAssets.set(rel, asset);
+    this.deepBases.set(rel, ditherQuantize(premultiply(asset.rgba), asset.width, asset.height));
+    this.assets.set(rel, ditheredViewCanvas(asset) as unknown as DrawableImage);
+  }
+
+  /** Merge what another hand just wrote to disk into the open document. The
+   *  base is the manifest as last read or saved: what only the other hand
+   *  changed is adopted, what only this one changed stays. With conflicts and
+   *  no answers nothing is applied — the caller puts them to the owner and
+   *  calls again with the answers (an unanswered conflict keeps the owner's
+   *  value). The adoption is one undo step: 撤销 rejects it, pixels included. */
+  async adoptExternal(theirs: Manifest, now: ProjectStat, choices?: Record<string, Side>): Promise<ReconcileResult> {
+    if (!this.manifest || !this.dir) throw new Error('没有打开的项目');
+    const base = JSON.parse(this.baseJson || this.snapshot()) as Manifest;
+    const changed = new Set<string>();
+    for (const rel of new Set([...Object.keys(this.fileStats), ...Object.keys(now.files)])) {
+      const a = this.fileStats[rel], b = now.files[rel];
+      if (!a || !b || a.mtimeMs !== b.mtimeMs || a.size !== b.size) changed.add(rel);
+    }
+    const wasDirty = this.dirty;
+    const r = reconcile(base, this.manifest, theirs, {
+      choices,
+      changedFiles: changed,
+      painted: this.painted.keys(),
+      paintedMasks: this.paintedMaskLayers.keys(),
+    });
+    if (r.conflicts.length && choices === undefined) return r;
+    // nothing to adopt is not a step (the watcher can get here on our own save)
+    if (r.applied.length === 0 && changed.size === 0 && sameRecord(this.manifest, theirs)) return r;
+    const before = this.snapshot();
+    const files: SyncFile[] = [...changed].map((rel) => ({
+      rel, before: this.assets.get(rel) ?? null, after: null, beforeUrl: this.dataUrls.get(rel) ?? null, afterUrl: null,
+    }));
+    // Everything below up to the history entry is synchronous: a keystroke
+    // that lands after it is the owner's own step, on top of the adoption.
+    // A session store the owner gives up is kept by the entry, so undo brings
+    // it back; the file itself belongs to the other hand for this state.
+    const dropped: DroppedPaint[] = [];
+    for (const id of r.dropPaint) {
+      const layer = this.painted.get(id);
+      if (layer) dropped.push({ id, mask: false, layer });
+      this.painted.delete(id);
+    }
+    for (const id of r.dropPaintMasks) {
+      const layer = this.paintedMaskLayers.get(id);
+      if (layer) dropped.push({ id, mask: true, layer });
+      this.paintedMaskLayers.delete(id);
+    }
+    this.manifest = r.manifest;
+    if (!this.layers.some((l) => l.id === this.activeLayerId)) this.activeLayerId = this.layers.at(-1)?.id ?? null;
+    for (const f of files) {
+      this.assets.delete(f.rel);
+      this.deepAssets.delete(f.rel);
+      this.deepBases.delete(f.rel);
+      this.dataUrls.delete(f.rel);
+    }
+    this.animFrames.clear();
+    this.knownLayerIds = new Set(this.layers.map((l) => l.id));
+    this.baseJson = JSON.stringify(theirs);
+    this.fileStats = now.files;
+    const n = r.applied.length;
+    // `files` is shared with the entry: the reload below fills its `after` side
+    this.past.push({ type: 'sync', label: n ? `同步外部修改（${n} 处）` : '同步外部修改', before, after: this.snapshot(), files, dropped });
+    if (this.past.length > HISTORY_LIMIT) this.past.shift();
+    this.future = [];
+    this.lastLabel = '同步外部修改';
+    // dirty while the document still differs from the disk: the owner's unsaved work,
+    // or a conflict they answered "mine"
+    this.dirty = wasDirty || !sameRecord(this.manifest, theirs);
+    this.live.invalidateAll();
+    this.recompose();
+
+    const wanted = this.referencedFiles();
+    for (const f of files) {
+      if (!wanted.has(f.rel)) continue; // nothing reads it now
+      try {
+        const bytes = await this.backend.readProjectImage(this.dir, f.rel);
+        // a deep container keeps its exact bytes — a re-encode would cost the precision
+        if (await deepContainerOf(f.rel, () => Promise.resolve(bytes))) {
+          await this.installDeep(f.rel, bytesDataUrl(bytes, f.rel));
+        } else {
+          this.installAsset(f.rel, await createImageBitmap(new Blob([bytes as unknown as BlobPart])));
+        }
+      } catch (e) {
+        // the lazy cache reports an unreadable file on its own terms
+        console.warn(`外部修改的文件 ${f.rel} 读取失败：`, e);
+      }
+      f.after = this.assets.get(f.rel) ?? null;
+      f.afterUrl = this.dataUrls.get(f.rel) ?? null;
+    }
+    this.live.invalidateAll();
+    this.recompose();
+    return r;
+  }
+
+  /** Puts one side of an adopted external write back — the cache at once, so
+   *  the canvas answers the keystroke; the files on disk follow, or a rejected
+   *  write would be back on the next open. */
+  private rewindSync(entry: Extract<HistoryEntry, { type: 'sync' }>, side: 'before' | 'after'): void {
+    const { files, dropped } = entry;
+    const baseJson = side === 'before' ? entry.before : entry.after;
+    // a session store the owner gave up comes back with the rejection
+    for (const d of dropped) {
+      const stores = d.mask ? this.paintedMaskLayers : this.painted;
+      if (side === 'before') stores.set(d.id, d.layer);
+      else stores.delete(d.id);
+    }
+    const wanted = this.referencedFiles();
+    for (const f of files) {
+      const img = side === 'before' ? f.before : f.after;
+      this.assets.delete(f.rel);
+      this.deepAssets.delete(f.rel);
+      this.deepBases.delete(f.rel);
+      this.dataUrls.delete(f.rel);
+      if (wanted.has(f.rel) && img) this.installAsset(f.rel, img);
+    }
+    this.baseJson = baseJson;
+    this.knownLayerIds = new Set(this.layers.map((l) => l.id));
+    this.animFrames.clear();
+    this.live.invalidateAll();
+    this.recompose();
+    void this.settleSync(files, side).catch((e) => console.warn('外部修改的像素回写失败：', e));
+  }
+
+  private async settleSync(files: SyncFile[], side: 'before' | 'after'): Promise<void> {
+    if (!this.dir) return;
+    for (const f of files) {
+      const url = side === 'before' ? f.beforeUrl : f.afterUrl;
+      const img = side === 'before' ? f.before : f.after;
+      if (url && (await deepContainerOf(f.rel, () => dataUrlBytes(url)))) await this.installDeep(f.rel, url);
+      // what was never in hand cannot be put back: that file stays as the other hand wrote it
+      const dataUrl = url ?? (img ? bitmapDataUrl(img) : null);
+      if (dataUrl) await this.backend.writeImage(this.dir, f.rel, dataUrl);
+    }
+    const stat = await this.backend.statProject(this.dir).catch(() => null);
+    if (stat) this.fileStats = stat.files;
+    this.live.invalidateAll();
+    this.recompose();
   }
 
   /** A painted deep layer saved back to its container (PNG-16 / EXR / .hdr). */

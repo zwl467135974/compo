@@ -3892,16 +3892,41 @@ export async function applyOps(root: string, ops: Op[], opts: ApplyOptions = {})
       rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }
-  const project = loadProject(root);
-  const before = new Map(project.manifest.layers.map((l) => [l.id, l]));
+  // Another hand may save the document while this batch runs — the editor
+  // autosaves every three seconds. The batch is applied to the manifest as
+  // it was read; committed onto a file that moved meanwhile, it would drop
+  // that save without a word. So the commit is a compare: a moved file sends
+  // the whole batch round again on what landed (an image file is rewritten
+  // to the same bytes; the manifest is only ever replaced by a validated one).
+  const manifestPath = resolve(root, 'manifest.json');
+  const manifestText = (): string | null => {
+    try {
+      return readFileSync(manifestPath, 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  /** one pass of the batch on the manifest as it is now; null when the file moved meanwhile */
+  const pass = async (): Promise<{ project: ReturnType<typeof loadProject>; draft: Manifest; before: Map<string, Layer>; stamps: ReturnType<typeof stampTree> } | null> => {
+    const asRead = manifestText();
+    const project = loadProject(root);
+    if (manifestText() !== asRead) return null;
+    const before = new Map(project.manifest.layers.map((l) => [l.id, l]));
+    const stamps = stampTree(resolve(project.root, 'images'), 'images');
+    const draft: Manifest = structuredClone(project.manifest);
+    for (const op of ops) await applyOne(draft, op, project.root, dry);
+
+    validateProject(project.root, draft); // throws → disk state untouched
+    return manifestText() === asRead ? { project, draft, before, stamps } : null;
+  };
+  let landed: Awaited<ReturnType<typeof pass>> = null;
+  for (let attempt = 0; landed === null; attempt++) {
+    if (attempt >= 3) throw new Error('applyOps: manifest.json kept changing under the batch — another hand is saving this project; run the batch again');
+    landed = await pass();
+  }
+  const { project, draft, before, stamps } = landed;
   const imagesDir = resolve(project.root, 'images');
-  const stamps = stampTree(imagesDir, 'images');
-  const draft: Manifest = structuredClone(project.manifest);
-  for (const op of ops) await applyOne(draft, op, project.root, dry);
 
-  validateProject(project.root, draft); // throws → disk state untouched
-
-  const manifestPath = resolve(project.root, 'manifest.json');
   const tmpPath = manifestPath + '.tmp';
   writeFileSync(tmpPath, JSON.stringify(draft, null, 2) + '\n', 'utf8');
   renameSync(tmpPath, manifestPath);

@@ -5,7 +5,7 @@
  * which is the shell's frontendDist.
  */
 import { defineConfig, type Plugin } from 'vite';
-import { copyFileSync, createReadStream, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listCmykProfiles } from '../src/cmyk-node.js';
@@ -69,6 +69,47 @@ function devApi(): Plugin {
               return send(200, { ok: true });
             }
             const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+            // before `/project`: that handler matches by prefix
+            if (req.url?.startsWith('/manifest-read')) {
+              // the manifest alone — the external watch reads an agent's write
+              // without shipping every pixel
+              const dir = new URL(req.url, 'http://x').searchParams.get('dir');
+              if (!dir) return send(400, { error: 'dir required' });
+              try {
+                return send(200, { manifest: JSON.parse(readFileSync(resolve(repo, dir, 'manifest.json'), 'utf8')) });
+              } catch {
+                return send(200, { manifest: null });
+              }
+            }
+            if (req.url?.startsWith('/project-stat')) {
+              // mtime + size of the manifest and of every file under images/:
+              // which pixels an external write changed, in one call
+              const dir = new URL(req.url, 'http://x').searchParams.get('dir');
+              if (!dir) return send(400, { error: 'dir required' });
+              const abs = resolve(repo, dir);
+              const statOf = (p: string): { mtimeMs: number; size: number } | null => {
+                try {
+                  const st = statSync(p);
+                  return { mtimeMs: st.mtimeMs, size: st.size };
+                } catch {
+                  return null;
+                }
+              };
+              const files: Record<string, { mtimeMs: number; size: number }> = {};
+              const walk = (rel: string): void => {
+                for (const entry of readdirSync(resolve(abs, rel), { withFileTypes: true })) {
+                  const child = `${rel}/${entry.name}`;
+                  if (entry.isDirectory()) walk(child);
+                  else files[child] = statOf(resolve(abs, child))!;
+                }
+              };
+              try {
+                walk('images');
+              } catch {
+                // a project with no images yet
+              }
+              return send(200, { manifest: statOf(resolve(abs, 'manifest.json')), files });
+            }
             if (req.url?.startsWith('/project')) {
               const dir = new URL(req.url, 'http://x').searchParams.get('dir');
               if (!dir) return send(400, { error: 'dir required' });

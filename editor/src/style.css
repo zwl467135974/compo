@@ -295,6 +295,16 @@ body.hide-panels #topbar { display: none; }
 .dlg-row > span:first-child { width: 92px; color: var(--text-dim); flex: none; }
 .dlg-row input[type="range"] { flex: 1; }
 .dlg-section { font-weight: 600; color: var(--text); margin-top: 4px; }
+/* the external-change merge: what will be adopted, and what the owner must decide */
+.dialog.reconcile { max-width: 560px; }
+.reconcile-list { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.reconcile-notes { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 12px; }
+.reconcile-notes li { line-height: 1.5; }
+.reconcile-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 3px; }
+.reconcile-row .what { flex: 1; line-height: 1.45; }
+.reconcile-row .pick { display: flex; gap: 4px; flex: none; }
+.reconcile-row .pick button { padding: 2px 8px; }
+.reconcile-row .pick button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .cr-section { font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
 .cr-section button { margin-left: auto; padding: 0 8px; line-height: 18px; }
 .dlg-sub { padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 6px; }

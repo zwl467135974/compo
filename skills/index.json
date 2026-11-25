@@ -234,6 +234,18 @@
       "file": "command-palette.md"
     },
     {
+      "id": "concurrent-edits",
+      "title": "Concurrent edits: two hands, one document",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "the 「外部修改」 merge dialog and the undo history after a sync",
+      "when": "When the editor is open while an agent writes the same project through compo_apply. The old choice was whole-document: adopt the disk version and lose the owner's unsaved edits, or keep the owner's version and overwrite the agent at the next save. The editor now merges the write per layer.",
+      "verify": "compo validate <dir>",
+      "file": "concurrent-edits.md"
+    },
+    {
       "id": "content-aware-fill",
       "title": "Content-aware fill",
       "kind": "capability",

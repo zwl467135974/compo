@@ -5214,3 +5214,44 @@ First to land is 3.4, because its tools verify the rest.
 - **Not done here**: the Rust engine mirrors none of it (its validator
   already refuses documents above v13); the editor has no control to
   attribute a layer by hand — one op does it.
+
+## 2026-11-25 — record: the iteration list, item 3.6 — concurrent edits
+
+- **The editor now has a three-way base.** `DocumentModel` keeps the manifest
+  it last read or saved, plus the stats of the project files at that moment.
+  An external manifest is merged against that base and the owner's live
+  manifest instead of replacing the document wholesale.
+- **The merge is per layer.** Agent-only additions and fields apply; owner-only
+  changes stay. Different fields on one layer merge. Same-field changes are
+  named with the layer and the fields, and the order of a shared stack is a
+  named conflict when both hands reordered it. Removals and document-level
+  paths, swatches, guides and canvas settings are not silently guessed.
+- **Pixels are named too.** If the owner painted a layer or mask in the open
+  session while an agent changed its referenced file, the `外部修改` dialog
+  reports a pixel conflict. Choosing agent drops the session paint; choosing
+  mine lets the next save write it back. A sync is a manifest history entry;
+  cached file views and given-up paint stores are carried so undo rejects the
+  adoption and redo restores it when the old side was available.
+- **The old all-or-nothing prompt is gone.** The dialog lists direct merges and
+  presents each real conflict with `保留我的` / `采用 agent 的`; all-mine is
+  explicit and the next save makes the owner's version durable. A clean
+  external adoption stays clean, while an owner edit remains dirty and is
+  autosaved on top of the merged result.
+- **The two IO surfaces know which file moved.** The browser dev API and the
+  Tauri shell expose manifest-only reads and a project stat (manifest plus
+  `images/`), avoiding a full pixel transfer just to inspect an external
+  change. The watcher reload path is now a merge in place, so the undo history
+  survives the sync instead of being wiped by `openProject`.
+- **The agent side closes the lost-update race.** `applyOps` compares the
+  manifest it read immediately before its validated atomic commit. If the
+  editor saved under the batch, the batch runs again on the landed manifest;
+  after three moving attempts it fails loudly rather than overwriting another
+  hand. The focused compare test proves the owner save and the batch both
+  survive.
+- **Verification.** `test/reconcile.test.ts` covers 13 pure merge and
+  compare-and-commit cases. Browser checks on the scratch project covered
+  clean adoption, the conflict dialog, pixel conflict choice, undo/redo, and
+  the explicit keep-mine path through autosave.
+- **Not done here.** The native GUI frontend was type-checked with
+  `cargo check`; the tracked `gui/` production bundle was not regenerated,
+  matching the existing release-build workflow.

@@ -72,6 +72,13 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    the owner works in, assume it is theirs. A layer that is really yours is
    released once: `updateLayer { id, patch: { madeBy: "agent" }, force: true }`.
    The receipt's `madeBy` / `touchedBy` say whose layer you touched.
+12. **Another hand may be in the document.** The editor merges an agent's
+   write per layer: agent-only layers and fields apply, owner-only edits stay,
+   and a real conflict is named in the `外部修改` dialog. A sync is one undo
+   step, so the owner can reject it. On the agent surface, `applyOps` compares
+   `manifest.json` again before committing and retries a batch when the
+   editor saved underneath it; do not work around a retry error by rewriting
+   the manifest yourself.
 
 ## Working on compo itself
 

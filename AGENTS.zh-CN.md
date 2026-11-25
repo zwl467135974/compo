@@ -59,6 +59,11 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    owner 的。确实是自己的图层，说一次就放行：
    `updateLayer { id, patch: { madeBy: "agent" }, force: true }`。
    回执里的 `madeBy` / `touchedBy` 告诉你动的是谁的图层。
+12. **文档里可能还有另一只手。** 编辑器按图层合并 agent 的写入：只在 agent 一边的
+   图层和字段会落地，owner 一边的修改留下，真冲突会在「外部修改」对话框里点名。
+   同步是一条撤销记录，owner 可以驳回它。agent 面的 `applyOps` 在提交前会再次比较
+   `manifest.json`；如果编辑器在批次运行期间保存，它会在新清单上重跑。遇到重试错误，
+   不要绕过 ops 自己改清单。
 
 ## 开发 compo 本身
 

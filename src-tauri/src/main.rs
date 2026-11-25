@@ -211,6 +211,50 @@ fn manifest_stat(dir: String) -> Option<serde_json::Value> {
     }))
 }
 
+/// The manifest alone — the external watch reads an agent's write without
+/// shipping every pixel (read_project sends the whole project).
+#[tauri::command]
+fn read_manifest(dir: String) -> Option<serde_json::Value> {
+    let text = read_dir_string(&PathBuf::from(&dir).join("manifest.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn file_stat(p: &Path) -> Option<serde_json::Value> {
+    let meta = fs::metadata(p).ok()?;
+    Some(serde_json::json!({
+        "mtimeMs": meta.modified().ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.0),
+        "size": meta.len(),
+    }))
+}
+
+/// mtime + size of the manifest and of every file under images/ — one call,
+/// so the external watch can tell which pixels an agent's write changed.
+#[tauri::command]
+fn project_stat(dir: String) -> serde_json::Value {
+    fn walk(base: &Path, rel: &str, files: &mut serde_json::Map<String, serde_json::Value>) {
+        let entries = match fs::read_dir(base) {
+            Ok(e) => e,
+            Err(_) => return, // a project with no images yet
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let child = format!("{rel}/{}", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+            if path.is_dir() {
+                walk(&path, &child, files);
+            } else if let Some(st) = file_stat(&path) {
+                files.insert(child, st);
+            }
+        }
+    }
+    let root = PathBuf::from(&dir);
+    let mut files = serde_json::Map::new();
+    walk(&root.join("images"), "images", &mut files);
+    serde_json::json!({ "manifest": file_stat(&root.join("manifest.json")), "files": files })
+}
+
 /// The OS color folders CMYK profiles come from — Windows' own spool folder
 /// plus COMPO_CMYK_PROFILES (os-separated), mirroring src/cmyk-node.ts.
 fn cmyk_profile_dirs() -> Vec<PathBuf> {
@@ -498,6 +542,8 @@ fn main() {
             default_projects_dir,
             export_file,
             manifest_stat,
+            read_manifest,
+            project_stat,
             read_project,
             read_project_file,
             ml_model_path,
