@@ -502,7 +502,11 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), v.len(), "duplicate preset names");
         for g in GROUPS {
-            assert!(v.iter().filter(|p| p.group == g).count() >= 6, "{g}");
+            // the Genesis texture group is deliberately small (three
+            // presets — see the genesis test below); the four classic
+            // groups carry at least six each
+            let min = if g == "Genesis" { 3 } else { 6 };
+            assert!(v.iter().filter(|p| p.group == g).count() >= min, "{g}");
         }
         assert!(v.iter().all(|p| p.builtin && GROUPS.contains(&p.group.as_str())));
         // Groups are contiguous, in panel order.

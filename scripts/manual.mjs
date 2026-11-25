@@ -272,7 +272,9 @@ function check() {
   for (const [rel, content] of expected) {
     const abs = join(SKILLS, rel);
     if (!existsSync(abs)) problems.push(`skills/${rel}: missing — run npm run manual:build`);
-    else if (readFileSync(abs, 'utf8') !== content) problems.push(`skills/${rel}: stale — run npm run manual:build`);
+    // a checkout with autocrlf rewrites these to CRLF; compare the text,
+    // not the line endings
+    else if (readFileSync(abs, 'utf8').replace(/\r\n/g, '\n') !== content.replace(/\r\n/g, '\n')) problems.push(`skills/${rel}: stale — run npm run manual:build`);
   }
   if (existsSync(SKILLS)) {
     for (const f of readdirSync(SKILLS)) {
