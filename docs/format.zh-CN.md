@@ -4,7 +4,7 @@
 
 版本 1–7。v7 新增帧动画（GIF 时间轴）；v6 新增图案叠加的 `blend`；v2 新增图层组、剪贴蒙版与图层效果；v3 新增组蒙版；v4 新增活蒙版；
 v5 新增深色深像素（16-bit PNG / EXR / Radiance .hdr 图层图像）；v12 新增
-文档时间线（关键帧动画——无中生有线的时间维，见 docs/genesis.zh-CN.md）
+文档时间线（关键帧动画——无中生有线的时间维，见 docs/genesis.zh-CN.md）；v25 新增纯色图层
 ——全部为
 可选字段。v1 文档仍然
 可读，旧读取器对新版本大声拒绝。
@@ -48,7 +48,7 @@ scene.compo/
 {
   "id": "sun",                       // 唯一且稳定 — agent 按引用图层
   "name": "Sun glow",                // 可选，面向人类
-  "kind": "image",                   // "image" | "adjustment"
+  "kind": "image",                   // "image" | "adjustment" | "solid"（v25）
 
   // 图像图层：
   "imageFile": "images/sun.png",     // 相对项目根目录，正斜杠
@@ -61,6 +61,11 @@ scene.compo/
 
   // 调整图层（无 imageFile）：
   "adjustment": { "type": "exposure", "exposure": -1.4 },
+
+  // 纯色图层（v25，无 imageFile）：铺在画布或 transform 矩形上的一块平色
+  "solid": { "color": [255, 214, 0] },
+
+  "recipe": { /* 可选，不限版本：这一层是怎么做出来的——见「纯色图层与色调分带」 */ },
 
   "visible": true,                   // 缺省 true
   "opacity": 1,                      // 0..1；调整图层上 = 调整强度
@@ -578,6 +583,31 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
 - **路径监狱。** 所有文件引用都是项目相对路径、相对项目根解析；任何东西都
   逃不出去。
 
+### 纯色图层（v25）与色调分带
+
+带蒙版的一块平色，过去是一张全尺寸 PNG；现在是一个数字：
+
+```jsonc
+{
+  "id": "skin", "kind": "solid",              // v25：没有 imageFile
+  "solid": { "color": [204, 172, 153] },      // 0..255 RGB，不透明
+  "transform": { "x": 0, "y": 0, "width": 512, "height": 512 },   // 可选：缺省 = 整个画布
+  "mask": { "file": "images/skin.mask.png", "enabled": true, "linked": true }
+}
+```
+
+纯色层铺满自己的 transform 矩形——旋转、翻转、摆放与图像图层同一套；缺省矩形就是画布——并且和任何像素图层一样可以带蒙版、剪贴（既可作被剪贴层，也可作剪贴基底）、`opacity`、`fillOpacity`、混合模式与图层效果。导出 PSD 时按它所代表的像素写出。改它就是改一个数字：`updateLayer { id, patch: { solid: { color: [r, g, b] } } }`。含纯色层的文档是版本 25——旧读取器大声拒绝，而不是把这一层丢掉。
+
+`toneBands` 量出一片区域的色调，写成纯色层。它造的每一层都带一份**配方**（recipe）：这一层是怎么做出来的，所以能再做一遍。
+
+```jsonc
+"recipe": { "op": "toneBands", "part": "tone 3", "by": "agent", "at": 1764100000000,
+            "params": { "source": "photo-base", "levels": [16, 28, 44, 124], "blur": 4,
+                        "curve": [{ "level": 16, "color": [23, 15, 12] }, /* … */] } }
+```
+
+`recipe` 是加法字段（不限版本——渲染从不读它）：`op` 是操作名，`part` 是这一层在它的输出里是哪一块，`params` 是输入，确定性的操作带 `seed`，`by` / `at` 是谁在何时跑的。没有配方的层是手画的，或者出自没留记录的操作。编辑器的 图层 › 纯色… 与 色调分带… 写同样的记录，`by: "owner"`。
+
 ### 版本 13 —— 图层笔画（绘画引擎 v2，笔画即数据）
 
 图像图层可携带 `strokes`：图层像素所光栅化的笔刷笔画列表。每条记录是
@@ -620,7 +650,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 
 | op | 作用 |
 |----|------|
-| `addLayer { layer, imageSource? | imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7） |
+| `addLayer { layer, imageSource? | imageFile?, above? }` | 插入图层；`imageSource` 导入外部文件为 `images/<id>.<ext>`，`imageFile` 引用项目内已有像素。`.gif` 源解码为帧 PNG + `animation` 块（v7）。`layer.kind: "solid"` 配 `solid.color` 插入一个纯色图层——没有文件；文档升到 v25 |
 | `updateLayer { id, patch }` | 修补图层属性（永不改 `imageFile`——像素经导入/替换类 op 变更；永不改 `animation`——时间轴经 setLayerAnimation 变更）。值为 `null` 表示清除该可选字段——`clipTo: null` 解除剪贴 |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | 删除 · 移动（`above: null` = 置底） |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边）。`subject: { model?, threshold?, feather?, mode? }`——PS 选择主体（会话式）：u2net 族 ML 抠图（onnxruntime-node，与编辑器的 选择主体、`probe --subject` 同一引擎）成为图层的显示蒙版（白 = 显示）；`model` 选模型 id；`threshold` 0..1 二值化边缘；`feather` 0..60 px 软化；`mode` `add`/`subtract` 把抠图折进图层现有蒙版（并集 / 挖除——需已有蒙版且尺寸一致）；`invert` 与其余源一样翻转；深色图层拒绝 |
@@ -655,6 +685,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `erasePathAt { pathId, at, radius }` | 按交点擦除 (T16 切片 2)：在圆（`at` 文档 px，`radius` px）处分割存储路径的子路径——圆内锚点丢弃，存活段（≥2 锚点）各自成子路径；全被擦除则删除整条路径；未命中 = 无变化 no-op。编辑器路径面板按钮武装一次画布点击（半径 = 画笔大小一半） |
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16，加法字段)：经内联 `points`（逐点 `width` = px 直径）或存储 `pathId` 的锚点（缺宽取 `size`，默认 8）画变宽缎带——编辑器描边路径 PowerStroke 模式走同一 `powerStrokeCoverage`；`opacity` 0..1 over 合成 |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14)：把文档空间多边形栅格化（偶奇填充，`pathfill.ts` 内核）并填色——编辑器的套索填充手势走同一栅格化+填色 |
+| `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25)：量出来源图层的亮度→颜色曲线，写成纯色图层。`mask: { layer, channel? }` 把读取限定在某一层的蒙版或透明度内（缺省：整个画布）；`bands`（2..12，缺省 5）或显式 `levels`（升序的亮度色阶，0..255）；`blur`（px，缺省 4）是读色调时经过的低通。图层落在 `above` 或来源之上：底色层铺最暗一档的颜色、盖住整个区域，其后每个色阶一层剪贴层（`clip: false` 则不剪贴），各自由下一档起始的斜坡作蒙版——色阶之间画面从一档实测颜色渐变到下一档。色阶取等人口分位点，且任意两档相距不小于 6 个亮度级，所以色调比要的少的区域产出的图层更少（只有一档 = 只有底色层）；量到的颜色与上一档相同的色阶同样让出（平色背景会在不止一个亮度上量到它自己的颜色）。每层带自己的 `recipe`；文件是 `images/<id>.mask.png` 与 `images/<id>-t<k>.mask.png` |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
@@ -865,6 +896,7 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 来源记录——`madeBy`、`touchedBy`、笔画记录的 `by`——按这条规则属于加法字段，不占版本号：两种情况下渲染完全一致，不认识这些字段的读取器也不会画错。ops 把它们盖进任何版本的文档，所以版本号仍然只说明文档需要什么。
 
+- **v25** —— `kind: "solid"` 图层：一块平色存成 `solid.color`，不再是全尺寸 PNG（见「纯色图层与色调分带」）。不认识这种 kind 的读取器会把层丢掉，所以版本号要动；`addLayer` 与 `toneBands` 造出纯色层时把文档带到 25。`recipe` 是加法字段，自己不占版本号。
 - **v24** —— `layer.faceFit` `curtainInnerL` / `curtainInnerR`：逐行的面部轮廓，取自解析结果里皮肤类的跨度（含软边补偿）——照片自己可见的脸；基于行走的表把幕帘边缘、折痕和耳朵外缘混在了一起。线稿描它，抬升后的表供渲染用。由 `faceFit` 写入；可选。
 - **v23** —— `layer.faceFit` `earBands.contour`：parse 掩码自己的耳朵分割，逐行 `[t, dxInner, dxOuter]`（faceH 比例，dx 相对脸中心；dxInner = 颊|耳折线——分离线，dxOuter = 耳廓）。线稿**描**它（实测的耳朵，与原图对应——不再参数化猜耳），剪影抬升逐行跟随。可选；解析模型在场时由 `faceFit` 写入。4..120 行。
 - **v22** —— `layer.faceFit` `earBands.poke`：实测可见耳过颊线的外凸量（faceH 比例，0..0.12）。照片探针显示可见耳只有 2-5px 的窄条，而趋势启发式开了 26-30px 的窗——耳窗切割现在把外缘钳到外凸量，颊→发的缝隙保住头发（苍白耳板就是缝隙被画成皮肤）。由 `faceFit` 写入；可选（旧拟合仍合法，缺省时不钳）。

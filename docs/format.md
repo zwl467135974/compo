@@ -6,8 +6,8 @@ Versions 1–7. v2 adds groups, clipping masks and layer effects; v3 adds folder
 masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
-Genesis track's 时间维, docs/genesis.md) — all optional
-fields. v1 documents remain readable and older readers reject newer versions
+Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers —
+all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -51,7 +51,7 @@ Exposure's linearization can see that difference.
 {
   "id": "sun",                       // unique, stable — agents reference layers by id
   "name": "Sun glow",                // optional, human-facing
-  "kind": "image",                   // "image" | "adjustment"
+  "kind": "image",                   // "image" | "adjustment" | "solid" (v25)
 
   // image layers:
   "imageFile": "images/sun.png",     // relative to project root, forward slashes
@@ -64,6 +64,11 @@ Exposure's linearization can see that difference.
 
   // adjustment layers (no imageFile):
   "adjustment": { "type": "exposure", "exposure": -1.4 },
+
+  // solid layers (v25, no imageFile): a flat colour over the canvas or the transform rect
+  "solid": { "color": [255, 214, 0] },
+
+  "recipe": { /* optional, any version: how the layer was made — see Solid layers */ },
 
   "visible": true,                   // default true
   "opacity": 1,                      // 0..1; on adjustment layers = adjustment strength
@@ -683,6 +688,43 @@ project-relative, forward-slashed. Unpack enforces the loader's path jail
 - **Path jail.** All file references are project-relative and resolved against
   the project root; nothing escapes it.
 
+### Solid layers (v25) and tone bands
+
+A flat colour with a mask used to be a full-size PNG. It is now a number:
+
+```jsonc
+{
+  "id": "skin", "kind": "solid",              // v25: no imageFile
+  "solid": { "color": [204, 172, 153] },      // 0..255 RGB, opaque
+  "transform": { "x": 0, "y": 0, "width": 512, "height": 512 },   // optional: default = the whole canvas
+  "mask": { "file": "images/skin.mask.png", "enabled": true, "linked": true }
+}
+```
+
+The solid fills its transform rectangle — rotated, flipped and placed like
+an image layer's; the default rectangle is the canvas — and takes a mask, a
+clip (as the clipped layer and as the clip base), `opacity`, `fillOpacity`,
+a blend mode and layer effects like any pixel layer. A PSD export writes it
+as the pixels it stands for. Changing it is one number: `updateLayer { id,
+patch: { solid: { color: [r, g, b] } } }`. A document that holds one is
+version 25 — an older reader rejects it loudly rather than drop the layer.
+
+`toneBands` measures a region's tones and writes them as solids. Every layer
+it makes carries a **recipe**: how it was made, so it can be made again.
+
+```jsonc
+"recipe": { "op": "toneBands", "part": "tone 3", "by": "agent", "at": 1764100000000,
+            "params": { "source": "photo-base", "levels": [16, 28, 44, 124], "blur": 4,
+                        "curve": [{ "level": 16, "color": [23, 15, 12] }, /* … */] } }
+```
+
+`recipe` is additive (any version — the render never reads it): `op` names
+the operation, `part` which piece of its output this layer is, `params` its
+inputs, `seed` when it is deterministic, `by` / `at` who ran it and when. A
+layer without one was made by hand, or by an operation that left no record.
+The editor's 图层 › 纯色… and 色调分带… write the same records, with
+`by: "owner"`.
+
 ### Version 13 — layer strokes (paint engine v2, strokes as data)
 
 An image layer may carry `strokes`: the list of brush strokes the layer's
@@ -738,7 +780,7 @@ asks first.
 
 | op | what it does |
 |----|--------------|
-| `addLayer { layer, imageSource? | imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project. A `.gif` source decodes to frame PNGs + an `animation` block (v7) |
+| `addLayer { layer, imageSource? | imageFile?, above? }` | insert a layer; `imageSource` imports an external file as `images/<id>.<ext>`, `imageFile` references pixels already in the project. A `.gif` source decodes to frame PNGs + an `animation` block (v7). `layer.kind: "solid"` with `solid.color` inserts a flat-colour layer — no file; the document moves to v25 |
 | `updateLayer { id, patch }` | patch layer properties (never `imageFile` — pixels change through the import/replace ops; never `animation` — timelines change through setLayerAnimation). A value of `null` clears its optional field — `clipTo: null` releases a clip |
 | `removeLayer { id }` · `reorderLayer { id, above? }` | delete · move (`above: null` = bottom) |
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | attach a raster mask. `region: {x,y,w,h}` builds one from a doc-space rect — the bridge from a coarse semantic box (e.g. a vision model's "head is here") to an exact mask: `snap: true` keeps only pixels with layer alpha > 60 inside the rect, `invert: true` flips to erase-the-region, `contract: n` shrinks the rect n px first (halo tighten). `subject: { model?, threshold?, feather?, mode? }` — PS 选择主体 as a session: the u2net-family ML matte (onnxruntime-node, the same engine the editor's 选择主体 and `probe --subject` ride) becomes the layer's reveal mask (white reveals); `model` picks the model id; `threshold` 0..1 binarizes the edge; `feather` 0..60 px softens it; `mode` `add`/`subtract` folds the matte into the layer's EXISTING mask (union / carve — needs a mask, sizes must match); `invert` flips it like every source; deep layers refused |
@@ -772,6 +814,7 @@ asks first.
 | `erasePathAt { pathId, at, radius }` | 按交点擦除 (T16 slice 2): split the stored path's subpaths at the circle (`at` doc px, `radius` px) — anchors inside drop out, surviving runs (≥2 anchors) become separate subpaths; a fully-erased path is removed; no hit = a no-op. The editor's 路径面板 button arms one canvas click (radius = half the brush size) |
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16, additive): the variable-width ribbon through inline `points` (per-point `width` = px diameter) or a stored `pathId`'s anchors (missing widths take `size`, default 8) — the editor's 描边路径 PowerStroke mode runs the same `powerStrokeCoverage`; `opacity` 0..1 over-composite |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14): rasterize the doc-space polygon (even–odd, `pathfill.ts`'s kernel) and fill it — the editor's lasso-fill gesture runs the same rasterizer+fill |
+| `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25): measure a source layer's luminance→colour curve and write it as solid layers. `mask: { layer, channel? }` limits the read to a layer's mask or alpha (default: the whole canvas); `bands` (2..12, default 5) or explicit `levels` (ascending luma stops, 0..255); `blur` (px, default 4) is the low-pass the tones are read through. The layers land above `above` or the source: a base in the darkest stop's colour over the region, then one clipped layer per further stop (`clip: false` leaves them unclipped), each masked by the ramp from the stop below — between stops the picture blends from one measured colour to the next. Stops are equal-population quantiles that never sit closer than 6 luma levels, so a region with fewer tones than asked yields fewer layers (one tone = the base alone), and a stop that measured the previous stop's colour again is dropped (a flat backdrop measures its own colour at more than one luma). Each layer carries its `recipe`; the files are `images/<id>.mask.png` and `images/<id>-t<k>.mask.png` |
 | `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
@@ -1026,6 +1069,7 @@ reader that does not know the fields misrenders nothing. The ops stamp them
 into a document of any version, so the version keeps saying what the
 document needs.
 
+- **v25** — `kind: "solid"` layers: a flat colour as `solid.color` instead of a full-size PNG (see *Solid layers*). A reader that does not know the kind would drop the layer, so the version moves; `addLayer` and `toneBands` take the document to 25 when they make one. `recipe` is an additive field and takes no version of its own.
 - **v24** — `layer.faceFit` `curtainInnerL` / `curtainInnerR`: the face contour per row, from the parse's skin-class span (with the soft-edge compensation) — the photo's own visible face, where the walk-based tables mixed curtain edge, crease and ear outer. The line art draws it; the raised tables serve the render. Written by `faceFit`; optional.
 - **v23** — `layer.faceFit` `earBands.contour`: the parse mask's own ear segmentation, per row `[t, dxInner, dxOuter]` faceH fractions (dx from the face centre; dxInner = the cheek|ear crease — the separation line, dxOuter = the helix). The line art TRACES it (the measured ear, matching the photo — no parametric ear guesses) and the silhouette raise follows it row by row. Optional; written by `faceFit` when the parsing model served. 4..120 rows.
 - **v22** — `layer.faceFit` `earBands.poke`: the measured visible-ear poke past the cheek line (faceH fraction, 0..0.12). The photo probe puts the visible ear at a 2-5px sliver while the trend heuristic opened 26-30px windows — the ear-window cut now caps its outer edge to the poke, the cheek→hair gap keeps its hair (the pale slab patches were the gap painted as skin). Written by `faceFit`; optional (older fits stay valid, the cap serves when present).

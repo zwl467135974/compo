@@ -6,7 +6,7 @@
  * rasterizes the layer into tiles (bake-on-paint); save writes modified
  * pixels back to images/ BEFORE the manifest (the agent-write contract).
  */
-import { compose, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
@@ -1630,7 +1630,8 @@ export class DocumentModel {
    *  path. Creates the mask if the layer has none. */
   applySelectionAsMask(layerId: string, sel: Uint8Array): boolean {
     const layer = this.layers.find((l) => l.id === layerId);
-    if (!layer || layer.kind !== 'image' || !this.manifest) return false;
+    // a solid layer's mask is painted, inverted and made from a selection like any other
+    if (!layer || !hasPixels(layer) || !this.manifest) return false;
     const store = this.getMaskRaster(layerId); // attaches a full-white mask if missing
     const p = this.paintedMaskLayers.get(layerId);
     if (!store || !p) return false;
@@ -1676,7 +1677,7 @@ export class DocumentModel {
    *  full-white (and attached to the manifest) on first mask paint. */
   getMaskRaster(layerId: string): RasterStore | null {
     const layer = this.layers.find((l) => l.id === layerId);
-    if (!layer || layer.kind !== 'image' || !this.manifest) return null;
+    if (!layer || !hasPixels(layer) || !this.manifest) return null;
     let store = this.paintedMasks.get(layerId);
     if (store) return store;
     store = new RasterStore(this.manifest.canvas.width, this.manifest.canvas.height);
@@ -2330,7 +2331,7 @@ export class DocumentModel {
   /** Inverts the active layer's mask pixels (creates a full-white mask if none). */
   async invertMask(): Promise<void> {
     const layer = this.activeLayer();
-    if (!layer || layer.kind !== 'image' || !this.manifest || !this.dir) return;
+    if (!layer || !hasPixels(layer) || !this.manifest || !this.dir) return;
     const store = this.getMaskRaster(layer.id); // attaches a mask if missing
     if (!store) return;
     for (const [, tile] of store.tiles) {

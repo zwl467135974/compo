@@ -87,6 +87,13 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
+*Where the list stands, 2026-11-26.* 3.1–3.8 are landed (3.3's `refineMask`
+Rust mirror is still open). Not started: 3.9 (strokes from a direction
+field), 3.10 (recipes on the baked ops, history snapshots, the project
+hygiene command), 3.11 (the single-instance guard; the face-parse model's
+shipping waits on the owner's licence decision, and the file is not on this
+machine), and the closing card of §5.
+
 ### P0 — nothing new in the format or the engine; every task repeats them
 
 **3.1 A way to look (both, M).** `compo_render` takes a rect, a scale and a
@@ -242,6 +249,19 @@ command that take a source, a mask and a band count, measure the luma-to-rgb
 curve, and write the bands as layers. Fifteen hand-built layers in the
 portrait are this operation done by hand; with a "photo → painted portrait"
 command it becomes a feature.
+
+*2026-11-26 landed.* `kind: "solid"` with `solid.color` (format v25): a
+number where a full-size PNG used to be, with a mask, a clip, opacity, fill,
+a blend mode and effects like any pixel layer. The `toneBands` op takes a
+source, an optional region (a layer's mask or transparency) and a band
+count, measures the luminance→colour curve and writes the base plus one
+clipped solid per further stop, each carrying `recipe { op, part, by,
+params }`. In the editor: 图层 › 纯色…, 双击 a solid's thumbnail to
+colour it, 添加图层蒙版, and 图层 › 色调分带… showing the measured
+swatches before anything is written. The portrait's fifteen layers are
+still the hand-built ones — the "photo → painted portrait" command that
+would remake them is the list's closing item. Not mirrored in the Rust
+engine; a PSD import and 合并向下 do not know a solid yet.
 
 **3.9 Strokes from a direction field (both, M to L).** A stroke planner that
 takes a field measured on an image (the structure tensor with an averaging

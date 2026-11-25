@@ -56,6 +56,8 @@ export interface PanelActions {
   isMaskTarget(): boolean;
   /** Ctrl+click a thumbnail: the layer's pixels become the selection (✗51). */
   selectionFromLayer(layerId: string): void;
+  /** Double-click a solid layer's thumbnail: its colour (the iteration list's 3.8). */
+  openSolidEditor(layerId: string): void;
 }
 
 export class LayersPanel {
@@ -263,6 +265,15 @@ export class LayersPanel {
           this.doc.warmThumb(layer.imageFile);
           this.thumbsPending = true;
         }
+      } else if (layer.kind === 'solid') {
+        // a solid is a number — the swatch is the layer, no asset to decode
+        const cv = document.createElement('canvas');
+        cv.width = 34;
+        cv.height = 34;
+        const [r, g, b] = layer.solid?.color ?? [0, 0, 0];
+        cv.getContext('2d')!.fillStyle = `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+        cv.getContext('2d')!.fillRect(0, 0, 34, 34);
+        thumb.append(cv);
       } else {
         // groups get the folder face (✗40); adjustments keep ◐
         thumb.textContent = layer.isGroup ? (this.collapsedGroups.has(layer.id) ? '📁' : '📂') : '◐';
@@ -415,12 +426,14 @@ export class LayersPanel {
       row.append(name);
 
       thumb.title = layer.kind === 'adjustment' ? '双击打开调整面板 · Ctrl+点击载入选区'
+        : layer.kind === 'solid' ? '双击改颜色 · Ctrl+点击载入选区'
         : layer.text ? '双击编辑文字 · Ctrl+点击载入选区'
         : layer.shape ? '双击编辑形状 · Ctrl+点击载入选区'
         : 'Ctrl+点击载入选区';
       thumb.addEventListener('dblclick', (e) => {
         e.stopPropagation();
         if (layer.kind === 'adjustment') this.actions.openAdjustment(layer.id);
+        else if (layer.kind === 'solid') this.actions.openSolidEditor(layer.id);
         else if (layer.text) this.actions.openTextEditor(layer.id);
         else if (layer.shape) this.actions.openShapeEditor(layer.id);
       });
@@ -474,6 +487,8 @@ export class LayersPanel {
         this.doc.selectedIds.clear();
         this.doc.notify();
         const plainImage = layer.kind === 'image' && !layer.isGroup;
+        // a solid carries pixels too: effects and duplicate answer for it
+        const pixels = (layer.kind === 'image' || layer.kind === 'solid') && !layer.isGroup;
         const below = (() => {
           const idx = this.doc.layers.findIndex((l) => l.id === layer.id);
           return idx > 0 ? this.doc.layers[idx - 1] : undefined;
@@ -485,7 +500,8 @@ export class LayersPanel {
         if (layer.text) editors.push({ label: '编辑文字', run: () => this.actions.openTextEditor(layer.id) });
         if (layer.shape) editors.push({ label: '编辑形状', run: () => this.actions.openShapeEditor(layer.id) });
         if (layer.adjustment) editors.push({ label: '调整面板…', run: () => this.actions.openAdjustment(layer.id) });
-        if (plainImage) editors.push({ label: '图层效果…', run: () => this.actions.openEffects() });
+        if (layer.kind === 'solid') editors.push({ label: '纯色颜色…', run: () => this.actions.openSolidEditor(layer.id) });
+        if (pixels) editors.push({ label: '图层效果…', run: () => this.actions.openEffects() });
         if (plainImage) editors.push({
           label: '清理蒙版（修边）',
           run: () => {
@@ -509,7 +525,7 @@ export class LayersPanel {
               });
             },
           },
-          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id), disabled: !plainImage },
+          { label: '复制图层', hint: 'Ctrl+J', run: () => this.onDuplicate(layer.id), disabled: !pixels },
           { label: '删除图层', danger: true, run: () => this.onDelete(layer.id) },
           // the panel re-renders on this menu's own notify — the row captured
           // above may already be detached, so re-query it at click time or
@@ -570,8 +586,8 @@ export class LayersPanel {
     this.opacityRange.value = String(Math.round((active?.opacity ?? 1) * 100));
     this.opacityValue.textContent = `${this.opacityRange.value}%`;
     // PS: only pixel-carrying layers have a Fill value — adjustments/groups
-    // scale through plain opacity
-    this.fillRange.disabled = active?.kind !== 'image';
+    // scale through plain opacity (a solid carries pixels too)
+    this.fillRange.disabled = active?.kind !== 'image' && active?.kind !== 'solid';
     this.fillRange.value = String(Math.round((active?.fillOpacity ?? 1) * 100));
     this.fillValue.textContent = `${this.fillRange.value}%`;
     this.blendSelect.value = active?.blendMode ?? 'normal';

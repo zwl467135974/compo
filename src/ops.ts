@@ -26,6 +26,7 @@ import { PuppetSolver } from './paint/puppet-solve.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
+import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
 import { faceParseClassId, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
@@ -574,7 +575,21 @@ type OpBody =
   // the agent's reach the owner drawn on the canvas
   | { op: 'addMark'; mark: { rect: [number, number, number, number]; text: string; layerId?: string } }
   | { op: 'resolveMark'; id: string; note?: string } // the agent answers a mark, whoever wrote it
-  | { op: 'removeMark'; id: string }; // the agent's own mark only — an owner's note is resolved, never deleted by the agent
+  | { op: 'removeMark'; id: string } // the agent's own mark only — an owner's note is resolved, never deleted by the agent
+  // tone bands (the iteration list's 3.8): a region's shading measured as a
+  // luminance→colour curve and written as solid layers — a base in the
+  // darkest stop's colour, one clipped layer per further stop
+  | { op: 'toneBands'; source: string; id: string; name?: string; above?: string | null;
+      /** the region: a layer's mask, or a layer's own transparency; absent = the whole canvas */
+      mask?: { layer: string; channel?: 'mask' | 'alpha' };
+      /** the luma stops, ascending in 0..255; absent = `bands` equal-population stops */
+      levels?: number[];
+      /** 2..12, default 5 */
+      bands?: number;
+      /** the luma field's low-pass in px (default 4) */
+      blur?: number;
+      /** clip the tone layers to the base (default true) */
+      clip?: boolean }
 
 /** Any op may carry `force: true`: the batch states that this edit of
  *  a LOCKED layer, or of one that is (or may be) the owner's work, is
@@ -1343,8 +1358,17 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'addLayer': {
       const layer = structuredClone(op.layer);
       if (!layer.id) layer.id = randomUUID();
-      if (layer.kind !== 'image' && layer.kind !== 'adjustment') {
-        throw new Error('addLayer: layer.kind must be "image" or "adjustment"');
+      if (layer.kind !== 'image' && layer.kind !== 'adjustment' && layer.kind !== 'solid') {
+        throw new Error('addLayer: layer.kind must be "image", "adjustment" or "solid"');
+      }
+      if (layer.kind === 'solid') {
+        // v25: a flat colour is a number — it needs the colour and no file
+        const colour = (layer.solid as { color?: unknown } | undefined)?.color;
+        if (!Array.isArray(colour) || colour.length !== 3 || !colour.every((v) => Number.isFinite(v) && (v as number) >= 0 && (v as number) <= 255)) {
+          throw new Error('addLayer: a solid layer needs solid.color: [r, g, b] in 0..255');
+        }
+        delete layer.imageFile;
+        if (m.version < 25) m.version = 25;
       }
       if (m.layers.some((l) => l.id === layer.id)) {
         throw new Error(`addLayer: duplicate id "${layer.id}"`);
@@ -1778,6 +1802,86 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       m.marks!.splice(at, 1);
       console.error(`removeMark ${op.id}`);
+      break;
+    }
+    case 'toneBands': {
+      // 色调分带 (the iteration list's 3.8). The portrait's fifteen
+      // hand-built colour layers are this measurement done by hand.
+      const src = m.layers[findIndex(m, op.source)];
+      if (src.kind !== 'image' || !src.imageFile) throw new Error(`toneBands: source "${op.source}" must be an image layer`);
+      if (m.layers.some((l) => l.id === op.id)) throw new Error(`toneBands: duplicate id "${op.id}"`);
+      const given = op.levels;
+      const count = op.bands ?? given?.length ?? 5;
+      if (!Array.isArray(given) && (!Number.isInteger(count) || count < 2 || count > 12)) {
+        throw new Error('toneBands: bands must be an integer 2..12');
+      }
+      const blur = op.blur ?? 4;
+      if (!Number.isFinite(blur) || blur < 0 || blur > 400) throw new Error('toneBands: blur must be 0..400 px');
+      const W = m.canvas.width;
+      const H = m.canvas.height;
+      const project = { root, manifest: m };
+      // the source alone at document size (a hidden photo included), and the
+      // region read through the render views
+      const { renderSubset, renderViewCanvas } = await import('./render-view.js');
+      const shot = await renderSubset(project, [src.id]);
+      if (shot.canvas.width !== W || shot.canvas.height !== H) throw new Error('toneBands: the source did not render at document size');
+      const d = shot.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      let weight: Float32Array | null = null;
+      if (op.mask) {
+        const ml = m.layers[findIndex(m, op.mask.layer)];
+        const view = await renderViewCanvas(project, { layers: [ml.id], channel: op.mask.channel ?? 'mask' });
+        const md = view.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+        weight = new Float32Array(W * H);
+        for (let p = 0; p < weight.length; p++) weight[p] = md[p * 4] / 255;
+      }
+      const field = lumaField(d, W, H, blur);
+      const levels = Array.isArray(given) ? [...given] : autoLevels(field, weight, count);
+      // one stop is a region of a single tone: the base layer alone carries it
+      if (levels.length < 1 || levels.length > 12 || !levels.every((v) => Number.isFinite(v) && v >= 0 && v <= 255) || levels.some((v, k) => k > 0 && v <= levels[k - 1])) {
+        throw new Error('toneBands: levels must be 1..12 ascending stops in 0..255');
+      }
+      // stops that measured the previous stop's colour carry no plate of their own
+      const stops = pruneStops(toneCurve(d, field, weight, levels));
+      const writePlane = (rel: string, plane: ArrayLike<number>): string => {
+        const cv = createCanvas(W, H);
+        const cx = cv.getContext('2d');
+        const id = cx.createImageData(W, H);
+        id.data.set(grayPlane(plane, W, H));
+        cx.putImageData(id, 0, 0);
+        mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+        writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+        return rel;
+      };
+      const title = op.name ?? src.name ?? src.id;
+      const curve = stops.map((s) => ({ level: s.level, color: s.color.map((v) => Math.round(v)) }));
+      const recipe = (part: string): Layer['recipe'] => ({
+        op: 'toneBands', part, by: 'agent', at: Date.now(),
+        params: { source: src.id, levels: stops.map((s) => s.level), blur, ...(op.mask ? { mask: op.mask } : {}), curve },
+      });
+      const made: Layer[] = [];
+      const solid = (id: string, name: string, color: number[], mask: string, clipTo?: string, part?: string): Layer => ({
+        id, name, kind: 'solid', solid: { color: [color[0], color[1], color[2]] },
+        mask: { file: mask, enabled: true, linked: true },
+        ...(clipTo ? { clipTo } : {}),
+        recipe: recipe(part ?? id),
+      });
+      // the new layers' ids and mask files must be free: a file overwritten
+      // before the batch validates would not come back with a rejected batch
+      const taken = [op.id, ...stops.slice(1).map((_, k) => `${op.id}-t${k + 1}`)]
+        .find((id) => m.layers.some((l) => l.id === id || l.mask?.file === `images/${id}.mask.png`));
+      if (taken !== undefined) throw new Error(`toneBands: "${taken}" (or its mask file) already belongs to a layer`);
+      // the base: the darkest stop's colour over the whole region
+      const region = new Float32Array(W * H).fill(1);
+      if (weight) region.set(weight);
+      made.push(solid(op.id, `${title}·底色`, curve[0].color, writePlane(`images/${op.id}.mask.png`, region), undefined, 'base'));
+      for (let k = 1; k < stops.length; k++) {
+        const rel = `images/${op.id}-t${k}.mask.png`;
+        made.push(solid(`${op.id}-t${k}`, `${title}·色阶${Math.round(stops[k].level)}`, curve[k].color, writePlane(rel, rampMask(field, stops[k - 1].level, stops[k].level)), op.clip === false ? undefined : op.id, `tone ${k}`));
+      }
+      const at = op.above != null ? findIndex(m, op.above) + 1 : findIndex(m, op.source) + 1;
+      m.layers.splice(at, 0, ...made);
+      if (m.version < 25) m.version = 25;
+      console.error(`toneBands ${op.id}: ${stops.length} stops ${curve.map((c) => Math.round(c.level)).join('/')} → ${curve.map((c) => c.color.join(',')).join(' | ')}`);
       break;
     }
     case 'removeLayer': {

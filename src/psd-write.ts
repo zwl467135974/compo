@@ -260,7 +260,8 @@ function buildTree(
         } as AgLayer);
         continue;
       }
-      if (layer.kind !== 'image') continue;
+      // a solid layer is written as the pixels it stands for
+      if (layer.kind !== 'image' && layer.kind !== 'solid') continue;
       const unit = renderer.flattenedUnit(layer.id);
       if (!unit) continue;
       const bounds = inkBounds(unit);

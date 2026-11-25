@@ -354,8 +354,15 @@ export function layerRect(
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** True of the two kinds that hold pixels of their own — an image layer
+ *  and a solid layer. They can be a clip base, a live-mask source, a mask
+ *  target; an adjustment layer can be none of these. */
+export const hasPixels = (layer: Layer): boolean => layer.kind === 'image' || layer.kind === 'solid';
+
 /** Renders an image layer's pixels (transform + mask applied) onto a surface
- *  covering just that layer. Returns null when the layer has no pixels. */
+ *  covering just that layer — and a solid layer's flat colour, over its
+ *  transform's rectangle or the whole canvas. Returns null when the layer
+ *  has no pixels. */
 export function flattenLayer(
   layer: Layer,
   assets: AssetMap,
@@ -363,6 +370,36 @@ export function flattenLayer(
   W: number,
   H: number,
 ): Bounded | null {
+  if (layer.kind === 'solid') {
+    // a number, not a full-size image: a 1×1 source of the colour, placed
+    // through the same transform math as any picture
+    const colour = layer.solid?.color ?? [0, 0, 0];
+    const nw = layer.transform?.width ?? W;
+    const nh = layer.transform?.height ?? H;
+    const rect = layerRect(layer, nw, nh, W, H, effectsMargin(layer.effects));
+    if (!rect) return null;
+    const src = platform.createCanvas(1, 1);
+    const sctx = src.getContext('2d');
+    const dot = sctx.createImageData(1, 1);
+    dot.data[0] = Math.round(colour[0]);
+    dot.data[1] = Math.round(colour[1]);
+    dot.data[2] = Math.round(colour[2]);
+    dot.data[3] = 255;
+    sctx.putImageData(dot, 0, 0);
+    const scv = platform.createCanvas(rect.w, rect.h);
+    const sctx2 = scv.getContext('2d');
+    sctx2.save();
+    sctx2.translate(-rect.x, -rect.y);
+    drawWithTransform(sctx2, src, layer, nw, nh);
+    sctx2.restore();
+    // the surface is opaque where the colour landed: straight alpha of the
+    // drawn dot is the colour itself
+    if (layer.mask?.enabled) {
+      const plane = renderMaskPlane(layer, assets, platform, rect);
+      if (plane) multiplyAlpha(sctx2, plane.plane, rect.w, rect.h);
+    }
+    return { surf: scv, x: rect.x, y: rect.y, w: rect.w, h: rect.h };
+  }
   if (layer.kind !== 'image' || !layer.imageFile) return null;
   const img = assets.get(layer.imageFile);
   if (!img) return null;
@@ -399,7 +436,7 @@ export function renderMaskPlane(
   platform: ComposePlatform,
   rect: { x: number; y: number; w: number; h: number },
 ): MaskPlane | null {
-  if (layer.kind !== 'image' || !layer.mask?.enabled) return null;
+  if (!hasPixels(layer) || !layer.mask?.enabled) return null;
   const mimg = assets.get(layer.mask.file);
   if (!mimg) return null;
   const mcv = platform.createCanvas(rect.w, rect.h);
@@ -581,7 +618,7 @@ function flattenWithDeps(layer: Layer, fx: FlattenCtx, depth = 0): FlatUnit | nu
       // beside a clip's base read the unclipped pixel).
       const gated = (sourceId: string | undefined, kind: 'alpha' | 'luma', opacity: number): void => {
         const src = fx.byId.get(sourceId!);
-        if (!src || src.kind !== 'image' || src.id === layer.id) return;
+        if (!src || !hasPixels(src) || src.id === layer.id) return;
         const srcUnit = flattenWithDeps(src, fx, depth + 1);
         const plane = srcUnit
           ? coveragePlane(kind === 'alpha' ? srcUnit.body : srcUnit.full, kind, opacity)
@@ -761,7 +798,7 @@ function renderSubtree(
       let clip: Uint8ClampedArray | null = null;
       if (layer.clipTo) {
         const src = fx.byId.get(layer.clipTo);
-        if (src && src.kind === 'image') {
+        if (src && hasPixels(src)) {
           const srcUnit = flattenWithDeps(src, fx, depth + 1);
           if (srcUnit) {
             // scatter the source's alpha into a document-space plane

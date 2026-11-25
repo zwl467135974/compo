@@ -727,10 +727,36 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
       if (seen.has(layer.id)) issues.push(`${label}: duplicate id "${layer.id}"`);
       seen.add(layer.id);
 
+      if (layer.recipe !== undefined) {
+        const rc = layer.recipe as Record<string, unknown>;
+        if (typeof rc.op !== 'string' || !rc.op || rc.params === null || typeof rc.params !== 'object' || Array.isArray(rc.params)) {
+          issues.push(`${label}: recipe must be { op, params } — what made the layer`);
+        }
+        if (rc.seed !== undefined && !isFiniteNumber(rc.seed)) issues.push(`${label}: recipe.seed must be a number`);
+      }
+
       if (layer.kind === 'adjustment') {
         if (typeof layer.imageFile !== 'undefined')
           issues.push(`${label}: adjustment layers must not carry imageFile`);
         validateAdjustment(layer.adjustment, `${label} (${layer.id})`, issues);
+      } else if (layer.kind === 'solid') {
+        // v25: a flat colour with no image file — a number, not a full-size raster
+        if (typeof layer.imageFile !== 'undefined')
+          issues.push(`${label}: solid layers must not carry imageFile (${layer.id})`);
+        if ((doc.version as number) < 25)
+          issues.push(`${label}: solid layers require version 25 (${layer.id})`);
+        if (layer.adjustment !== undefined)
+          issues.push(`${label}: solid layers must not carry adjustment (${layer.id})`);
+        const colour = (layer.solid as { color?: unknown } | undefined)?.color;
+        if (!Array.isArray(colour) || colour.length !== 3 || !colour.every((v) => isFiniteNumber(v) && (v as number) >= 0 && (v as number) <= 255)) {
+          issues.push(`${label}: solid.color must be [r,g,b] in 0..255`);
+        }
+        if (layer.transform !== undefined) {
+          const t = layer.transform as Record<string, unknown>;
+          if (!isFiniteNumber(t.width) || !isFiniteNumber(t.height) || (t.width as number) <= 0 || (t.height as number) <= 0) {
+            issues.push(`${label}: a solid layer's transform needs width and height above 0`);
+          }
+        }
       } else if (layer.kind === 'image' && layer.isGroup === true) {
         // group layers carry no pixels of their own
         if (typeof layer.imageFile !== 'undefined')
@@ -843,7 +869,7 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           }
         }
       } else {
-        issues.push(`${label}: kind must be "image" or "adjustment"`);
+        issues.push(`${label}: kind must be "image", "adjustment" or "solid"`);
       }
 
       if (layer.visible !== undefined && typeof layer.visible !== 'boolean')

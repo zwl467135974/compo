@@ -5366,3 +5366,43 @@ card came back with whole strokes missing from its export.
   not applied by anything yet — reading it is the agent's job, and merging
   it into a target layer (what the prototype did by script) is still a
   `replaceImage` the agent composes itself.
+
+## 2026-11-26 — record: the iteration list, item 3.8 — tone bands as layers
+
+- **A solid-colour layer is a number (format v25).** `kind: "solid"` with
+  `solid.color` fills its transform rectangle — the whole canvas by default —
+  and takes a mask, a clip (both ways), opacity, fill, a blend mode and
+  effects like any pixel layer. Both compositors place it the same way, the
+  probe's region shortcut does not fold it into a partial render, and a PSD
+  export writes it as the pixels it stands for. `addLayer` makes one;
+  `updateLayer` changes it with one number.
+- **`toneBands` measures a region and writes it as solids.** The source is
+  read alone at document size, limited by a layer's mask or transparency; the
+  luma field goes through a box-blur low-pass and the stops are
+  equal-population quantiles. The layers: a base in the darkest stop's colour
+  over the region, then one clipped layer per further stop, each masked by
+  the ramp from the stop below — between stops the picture blends from one
+  measured colour to the next. Every layer carries `recipe { op, part, by,
+  params }`: the measurement as data, additive, no version of its own.
+- **Stops that were not tones.** The first live run measured a portrait over
+  a flat backdrop at 85/85/86/99/149 — three of five stops inside the one
+  flat tone, the layers between them empty. A pair closer than 6 luma levels
+  now gives up a stop, which goes to the widest gap that splits with pixels
+  on both sides; one tone yields the base alone. On the portrait's own
+  regions (hair 352k px, skin 222k, cloth 167k) the result is unchanged at 4
+  and 6 stops and slightly closer at 8 (hair RMS colour error 9.85 → 9.70,
+  cloth 8.71 → 8.68); the cloth's six stops 14/20/22/23/25/94 became
+  14/20/31/47/68/94. A stop that measured the colour of the stop before it
+  is dropped too — the same backdrop portrait now writes three plates where
+  it wrote five with two of one colour.
+- **The editor**: 图层 › 纯色… (a new layer above the active one, its colour
+  live, cancel puts it back), 双击 a solid's thumbnail to change its colour,
+  添加图层蒙版 (the PS entry the menu lacked), and 蒙版反相 / 选区 → 图层蒙版
+  / 剪贴 / 填充 / 图层效果 answer for a solid; Ctrl+click loads it as a
+  selection. 图层 › 色调分带… shows the measured swatches before anything is
+  written and records `by: "owner"`. Checked end to end through the running
+  editor; the saved project then probed with the CLI reads the same three
+  points in the editor and the CLI (a solid, masked and clipped).
+- **Not done here**: a PSD import does not make solids; the editor's 合并向下
+  does not merge one; the Rust engine mirrors none of it (its reader stops at
+  v13). The portrait's fifteen colour layers are still the hand-built ones.

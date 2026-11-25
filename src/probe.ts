@@ -214,6 +214,9 @@ interface Region { x: number; y: number; w: number; h: number }
 export function regionShiftExact(manifest: Manifest): boolean {
   for (const l of manifest.layers) {
     if (l.kind === 'adjustment') return false;
+    // a solid covers whatever canvas it is composed into, and its mask keeps
+    // its own placement — a region render would move the colour, not the mask
+    if (l.kind === 'solid') return false;
     if (l.effects) return false;
     if (l.isGroup === true && l.mask?.enabled) return false;
   }

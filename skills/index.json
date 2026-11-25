@@ -1270,6 +1270,22 @@
       "file": "text-warp.md"
     },
     {
+      "id": "tone-bands",
+      "title": "Tone bands: a region's tones as solid layers",
+      "kind": "capability",
+      "family": "tone-color",
+      "op": [
+        "addLayer",
+        "updateLayer",
+        "toneBands"
+      ],
+      "tool": "compo_apply",
+      "ui": "图层 › 「纯色…」 and 图层 › 「色调分带…」; double-click a solid layer's thumbnail to change its colour",
+      "when": "When a photo's shading has to become flat-colour plates — the painted look of the portrait's fifteen hand-built layers (hair 28/42/60/85/125, skin 152…216). A plate is one colour; between plates the picture blends from one measured tone to the next.",
+      "verify": "compo probe <dir> --at x,y",
+      "file": "tone-bands.md"
+    },
+    {
       "id": "transform-exact",
       "title": "Exact transform",
       "kind": "capability",

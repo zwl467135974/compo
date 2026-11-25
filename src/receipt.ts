@@ -30,9 +30,11 @@ export interface MaskReceipt {
 
 export interface LayerReceipt {
   id: string;
-  kind: 'image' | 'adjustment' | 'group';
+  kind: 'image' | 'adjustment' | 'solid' | 'group';
   name?: string;
   adjustment?: string;
+  /** solid layers: the flat colour, 0..255 */
+  solid?: { color: [number, number, number] };
   /** group layers: direct children */
   children?: number;
   /** raster size in px */
@@ -182,7 +184,29 @@ async function one(root: string, manifest: Manifest, layer: Layer, written: Set<
 
   let pixels: CanvasLike | null = null;
   let pw = 0, ph = 0;
-  if (layer.imageFile) {
+  if (layer.kind === 'solid') {
+    // no raster to read: the numbers are the colour and the rectangle it covers
+    const colour = layer.solid?.color ?? [0, 0, 0];
+    r.solid = { color: [colour[0], colour[1], colour[2]] };
+    const t = layer.transform;
+    pw = Math.round(t?.width ?? manifest.canvas.width);
+    ph = Math.round(t?.height ?? manifest.canvas.height);
+    r.width = pw;
+    r.height = ph;
+    r.bbox = { x: 0, y: 0, w: pw, h: ph };
+    r.coverage = 1;
+    r.mean = [round(colour[0], 1), round(colour[1], 1), round(colour[2], 1)];
+    r.doc = { x: round(t?.x ?? 0, 1), y: round(t?.y ?? 0, 1), w: pw, h: ph };
+    // a 1×1 swatch stands in for the raster a thumbnail would scale
+    pixels = createCanvas(1, 1);
+    const cx = pixels.getContext('2d');
+    const dot = cx.createImageData(1, 1);
+    dot.data[0] = Math.round(colour[0]);
+    dot.data[1] = Math.round(colour[1]);
+    dot.data[2] = Math.round(colour[2]);
+    dot.data[3] = 255;
+    cx.putImageData(dot, 0, 0);
+  } else if (layer.imageFile) {
     try {
       const img = await loadImage(resolve(root, layer.imageFile));
       pw = img.width;
@@ -248,7 +272,7 @@ async function one(root: string, manifest: Manifest, layer: Layer, written: Set<
     }
   }
 
-  const painted = (pixels !== null && written.has(layer.imageFile!)) || (mask !== null && written.has(layer.mask!.file));
+  const painted = (pixels !== null && layer.imageFile !== undefined && written.has(layer.imageFile)) || (mask !== null && layer.mask !== undefined && written.has(layer.mask.file));
   if (pixels && painted && (r.coverage ?? 0) > 0 && thumbs()) r.thumb = thumbnail(pixels, pw, ph, mask, mw, mh);
   return r;
 }

@@ -27,7 +27,7 @@ import { blendIfGate } from './compose.js';
 import { crtLutFor, crtLookup, crtStatistics, type CrtSettings, type CrtStats } from './crt.js';
 import { crtShadowsApplyFloat } from './crt-shadows.js';
 import { applyEffects } from './effects.js';
-import { drawWithTransform, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
+import { drawWithTransform, hasPixels, type AssetMap, type ComposePlatform, type Ctx2D, type DrawableImage } from './compose.js';
 import {
 
   applyExposureDeep, ditherQuantize, hdrNormalize, hdrRestore, planeIsHdr, run8, srgbLinear, srgbEncoded,
@@ -582,7 +582,49 @@ function crTap(t: number): number {
 
 /** Renders a layer's straight-alpha float pixels into a document-size
  *  premultiplied plane (null when the layer has no pixels). */
+/** A solid layer's colour over its rectangle — the transform's, or the whole
+ *  canvas — premultiplied, by the same inverse-mapping walk a picture takes,
+ *  so a rotation or a flip places a colour exactly where it places pixels. */
+function flattenSolidDeep(layer: Layer, ctx: DeepComposeCtx): Float32Array | null {
+  const { W, H } = ctx;
+  const colour = layer.solid?.color ?? [0, 0, 0];
+  const t = layer.transform;
+  const lw = t?.width ?? W;
+  const lh = t?.height ?? H;
+  const cx = (t?.x ?? 0) + lw / 2;
+  const cy = (t?.y ?? 0) + lh / 2;
+  const rot = ((t?.rotation ?? 0) * Math.PI) / 180;
+  const cos = Math.cos(-rot), sin = Math.sin(-rot); // inverse rotation
+  const fx = t?.flipX ? -1 : 1, fy = t?.flipY ? -1 : 1;
+  const corners: Array<[number, number]> = [[-lw / 2, -lh / 2], [lw / 2, -lh / 2], [lw / 2, lh / 2], [-lw / 2, lh / 2]];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const rc = Math.cos(rot), rs = Math.sin(rot);
+  for (const [ux, uy] of corners) {
+    const dx = ux * rc - uy * rs, dy = ux * rs + uy * rc;
+    const px = cx + dx, py = cy + dy;
+    minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+    minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+  }
+  const plane = new Float32Array(W * H * 4);
+  const xStart = Math.max(0, Math.floor(minX)), xEnd = Math.min(W - 1, Math.ceil(maxX));
+  const yStart = Math.max(0, Math.floor(minY)), yEnd = Math.min(H - 1, Math.ceil(maxY));
+  if (xEnd < xStart || yEnd < yStart) return plane;
+  const r = colour[0] / 255, g = colour[1] / 255, b = colour[2] / 255;
+  for (let y = yStart; y <= yEnd; y++) {
+    for (let x = xStart; x <= xEnd; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      const lx = (dx * cos - dy * sin) * fx / lw + 0.5;
+      const ly = (dx * sin + dy * cos) * fy / lh + 0.5;
+      if (lx < 0 || ly < 0 || lx > 1 || ly > 1) continue;
+      const p = (y * W + x) * 4;
+      plane[p] = r; plane[p + 1] = g; plane[p + 2] = b; plane[p + 3] = 1;
+    }
+  }
+  return plane;
+}
+
 export function flattenLayerDeep(layer: Layer, ctx: DeepComposeCtx): Float32Array | null {
+  if (layer.kind === 'solid') return flattenSolidDeep(layer, ctx);
   const asset = layerAsset(layer, ctx);
   if (!asset) return null;
   const { W, H } = ctx;
@@ -1048,7 +1090,7 @@ function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Arra
     applyEffectsToPlane(base, layer, ctx);
     if (layer.clipTo) {
       const src = ctx.byId.get(layer.clipTo);
-      if (src && src.kind === 'image') {
+      if (src && hasPixels(src)) {
         const srcPlane = flattenWithDepsDeep(src, ctx, depth + 1);
         if (srcPlane) {
           const srcOpacity = src.opacity ?? 1;
@@ -1068,7 +1110,7 @@ function flattenWithDepsDeep(layer: Layer, ctx: WalkCtx, depth = 0): Float32Arra
     }
     if (layer.maskSourceId) {
       const src = ctx.byId.get(layer.maskSourceId);
-      if (src && src.kind === 'image' && src.id !== layer.id) {
+      if (src && hasPixels(src) && src.id !== layer.id) {
         const srcPlane = flattenWithDepsDeep(src, ctx, depth + 1);
         if (!srcPlane) base.fill(0); // a source with no pixel reveals nothing
         if (srcPlane) {

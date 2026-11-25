@@ -100,6 +100,7 @@
 | Sprite-sheet batch | Photoshop has no sprite-sheet concept | sprite-sheet |
 | Type over a photo | Same as Photoshop’s type plus layer styles | text-on-photo |
 | Warp text | Same as Photoshop’s warp text | text-warp |
+| Tone bands: a region's tones as solid layers | Photoshop has the Solid Color fill layer and Posterize as two unrelated features, and neither remembers how it was made. Here a flat tone is a number in the manifest, and the banding writes layers that carry their own measurement. | tone-bands |
 | Exact transform | Same as Photoshop’s transform numeric fields | transform-exact |
 | Type | Same as Photoshop’s type tool | type |
 | Align a button row | Same as Photoshop’s align/distribute | ui-button-set |

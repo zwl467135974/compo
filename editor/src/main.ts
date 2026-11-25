@@ -12,6 +12,7 @@ import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
 import { journalAppend, journalClear, journalPopTail, journalRead } from './journal.js';
 import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps } from './review.js';
+import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
 import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
@@ -1491,6 +1492,16 @@ function drawOverlays(): void {
 }
 
 /** what the review module needs from the app (the iteration list's 3.7) */
+/** the tone-band dialog's view of the editor (图层 › 色调分带…) */
+function toneDeps(): ToneBandsDeps {
+  return {
+    doc,
+    activeLayerId: () => doc.activeLayerId,
+    selectionPlane: async () => (selection?.active ? selection.mask : null),
+    toast: showToast,
+  };
+}
+
 function reviewDeps(): ReviewDeps {
   return {
     doc, viewport, backend,
@@ -4761,6 +4772,11 @@ function buildMenuBar(): void {
     const l = doc.activeLayer();
     return !!l && l.kind === 'image' && !l.isGroup;
   };
+  // a pixel-carrying layer: an image or a solid (the iteration list's 3.8)
+  const activePixels = (): boolean => {
+    const l = doc.activeLayer();
+    return !!l && (l.kind === 'image' || l.kind === 'solid') && !l.isGroup;
+  };
   // Entry: [label, run, keymap id?, enabled?]
   type Entry = [string, (() => void) | undefined, string?, (() => boolean)?];
   const menus = (): Array<{ title: string; items: Entry[] }> => {
@@ -4822,6 +4838,8 @@ function buildMenuBar(): void {
     ] },
     { title: '图层', items: [
       ['新建图层', () => void actions.addEmptyLayer(), 'addLayer', hasDoc],
+      ['纯色…', () => openSolidColorDialog(doc, { fg: paintState.fg }), undefined, hasDoc],
+      ['色调分带…', () => openToneBandsDialog(toneDeps()), undefined, hasDoc],
       ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords, panelHooks), undefined, hasDoc],
       ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
@@ -4859,17 +4877,25 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['蒙版反相', () => actions.invertMask(), undefined, () => {
         const l = doc.activeLayer();
-        return !!l && l.kind === 'image' && !!l.mask;
+        return !!l && (l.kind === 'image' || l.kind === 'solid') && !!l.mask;
       }],
+      ['添加图层蒙版', () => {
+        const id = doc.activeLayerId;
+        if (!id) return;
+        // a blank mask attached; painting on it is the mask button's job
+        const done = doc.getMaskRaster(id);
+        if (!done) showError(new Error('当前图层不能挂蒙版'));
+        renderChrome();
+      }, undefined, () => activePixels() && !doc.activeLayer()?.mask],
       ['选区 → 图层蒙版', () => {
         const id = doc.activeLayerId;
         if (!id || !selection?.active) { showError(new Error('先建立一个选区（选框/套索/魔棒/选择主体）')); return; }
         const layer = doc.layers.find((l) => l.id === id);
-        if (!layer || layer.kind !== 'image' || layer.isGroup) { showError(new Error('当前图层不是普通图像层，无法挂蒙版')); return; }
+        if (!layer || (layer.kind !== 'image' && layer.kind !== 'solid') || layer.isGroup) { showError(new Error('当前图层不是带像素的图层，无法挂蒙版')); return; }
         doc.applySelectionAsMask(id, selection.mask!);
         selection.none();
         renderChrome();
-      }, undefined, () => activeImage() && hasSel()],
+      }, undefined, () => activePixels() && hasSel()],
       ['文字：按行着色…', () => {
         const layer = doc.activeLayer();
         if (layer?.text) openTextRunsDialog(doc, layer, () => renderChrome());
@@ -5571,6 +5597,8 @@ function paletteCommands(): PaletteCommand[] {
     { label: '导出 PNG/JPEG', run: () => void openExportDialog() },
     { label: '导入图像 / PSD', run: () => void importFiles() },
     { label: '新建图层 (Ctrl+N)', run: actions.addEmptyLayer },
+    { label: '纯色图层…', run: () => openSolidColorDialog(doc, { fg: paintState.fg }) },
+    { label: '色调分带…', run: () => openToneBandsDialog(toneDeps()) },
     { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords, panelHooks) },
     { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
     { label: '删除图层', run: actions.deleteLayer },
@@ -5830,6 +5858,7 @@ async function boot(): Promise<void> {
       });
     },
     {
+      openSolidEditor: (layerId) => openSolidColorDialog(doc, { layerId }),
       addAdjustment: (kind) => {
         if (!doc.manifest) return;
         const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
@@ -5855,7 +5884,7 @@ async function boot(): Promise<void> {
         const active = doc.activeLayer();
         // adjustments clip just like image layers (PS: 调整层剪贴到下层是
         // 标准的局部调色工作流) — only groups are excluded
-        if (!active || active.isGroup || (active.kind !== 'image' && active.kind !== 'adjustment')) return;
+        if (!active || active.isGroup || (active.kind !== 'image' && active.kind !== 'adjustment' && active.kind !== 'solid')) return;
         doc.withUndo('切换剪贴蒙版', (m) => {
           const layer = m.layers.find((l) => l.id === active.id)!;
           if (layer.clipTo) delete layer.clipTo;
@@ -5864,7 +5893,7 @@ async function boot(): Promise<void> {
             const idx = m.layers.findIndex((l) => l.id === active.id);
             for (let i = idx - 1; i >= 0; i--) {
               const cand = m.layers[i];
-              if (cand.kind === 'image' && !cand.isGroup) {
+              if ((cand.kind === 'image' || cand.kind === 'solid') && !cand.isGroup) {
                 layer.clipTo = cand.id;
                 break;
               }
@@ -5875,7 +5904,7 @@ async function boot(): Promise<void> {
       },
       openEffects: () => {
         const active = doc.activeLayer();
-        if (active && active.kind === 'image' && !active.isGroup) {
+        if (active && (active.kind === 'image' || active.kind === 'solid') && !active.isGroup) {
           openEffectsDialog(doc, active, () => renderChrome());
         }
       },
