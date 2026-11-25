@@ -109,6 +109,18 @@ turns face-parse classes into masks. The kernels exist; only the ops are
 new. On both surfaces afterwards: a boundary snapped to image edges within a
 radius, and a refine preview that zooms to pixels.
 
+*Landed 2026-11-25, both halves.* `refineMask { expand, smooth, shiftEdge,
+contrast, feather, guided, snap, invert }` runs the editor's kernels over
+a layer's mask in place (a layer without a mask starts from its own
+transparency); `setMask { faceParse: { from, classes } }` turns the
+classes of a parsed photo into a mask. The snap is a new kernel (the
+outline moves onto the image edges it reaches within a radius) and it is
+in 选择并遮住 too, with a 黑白 view and a preview that opens on the
+selection at pixel zoom; the face panel gained 解析类别 → 载入选区 / 设为
+蒙版. The kernel tests found the editor's Expand / Contract broken (it
+moved the selection up-left and zeroed its last rows); fixed. The Rust
+engine does not mirror the op (ROADMAP, 2026-11-25).
+
 **3.4 Apply receipts, dry run, and the clip fix (agent, S).** `compo_apply`
 returns, per touched layer, the bounding box, the coverage, the mean colour
 and a thumbnail — the first attempt's broken layers (a mask that revealed 94%

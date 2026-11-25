@@ -5054,3 +5054,37 @@ First to land is 3.4, because its tools verify the rest.
   by ops that precede a failing op stay on disk (the manifest is what rolls
   back) — that is 3.10's hygiene.
 
+## 2026-11-25 — record: the iteration list, item 3.3 — the missing mask ops, and the editor's Expand
+
+- **The kernels now have ops.** `refineMask` runs the editor's own
+  selection kernels over a layer's mask, in place: `expand` (Select ›
+  Modify), the 选择并遮住 chain (`smooth`, `shiftEdge`, `contrast`), Select ›
+  羽化 (`feather`), an edge-aware `guided` feather, and `snap` — a new
+  magnetic rule: within a radius the outline moves onto the image edges it
+  reaches (an overshoot is pulled back, an undershoot grown out, nothing
+  moves where no edge is in reach). A layer without a mask starts from its
+  own transparency. `setMask { faceParse: { classes } }` turns the classes
+  of a parsed photo into a mask, on the photo or on another layer through
+  document space.
+- **One kernel, two surfaces.** The editor's `Selection` class calls the
+  same functions (`src/paint/selection-mods.ts`); the box extremes are
+  O(n) at any radius. 选择并遮住 gained 吸附边缘, a 黑白 view, and a preview
+  that opens on the selection at pixel zoom and pans and zooms freely. The
+  face-paint panel gained 解析类别 → 载入选区 / 设为蒙版, and the editor's
+  parse now stores the label map on the photo layer as `faceParse` (v20) —
+  what the op reads.
+- **The kernel tests found the editor's Expand / Contract broken.** It slid
+  a one-sided window and emptied its deque before emitting: "expand 6"
+  moved the selection 3 px up and left, grew it only toward the top left,
+  and zeroed the last 6 columns and rows of every selection. Checked
+  against a brute-force reference and fixed; the editor now expands
+  symmetrically (verified in the running editor on the portrait).
+- **18 progress notes in `ops.ts` went to stdout** — on the MCP stdio
+  transport that is the protocol channel, and they made `compo apply`'s
+  stdout something other than the JSON report. They go to stderr.
+- **Checked on the real photo**: a dry run on the portrait (parse → the
+  hair class as a mask → smooth + feather) answers with a 13.9% reveal,
+  the parse's own census figure for hair, and an ASCII map in which the
+  crown and the parting can be read; the project untouched.
+- **Not done**: the Rust engine does not mirror `refineMask`.
+

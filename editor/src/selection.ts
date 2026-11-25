@@ -1,4 +1,5 @@
 import { colorRangeMask } from '../../src/paint/color-range.js';
+import { expandContractMask, featherMask, guidedFeatherMask } from '../../src/paint/selection-mods.js';
 
 /**
  * Selections — a document-size 0..255 coverage mask with PS-style boolean
@@ -175,87 +176,28 @@ export class Selection {
     this.combine(colorRangeMask(rgba, this.width, this.height, sample, fuzziness), mode);
   }
 
+  /** install a mask outright (the op-side kernels' entry in tests and tools) */
+  setMask(mask: Uint8Array): void {
+    this.mask = mask;
+  }
+
   /** Edge-aware feather (guided matte, Select-and-Mask style): blur the
    *  boundary like feather(), but pixels sitting ON a strong image edge keep
-   * their hard value — hair/foliage/building silhouettes stay crisp while
-   * flat areas go soft. `edgeThreshold` is a Sobel magnitude cutoff. */
+   *  their hard value — hair/foliage/building silhouettes stay crisp while
+   *  flat areas go soft. `edgeThreshold` is a Sobel magnitude cutoff. The
+   *  kernel is the `refineMask` op's (src/paint/selection-mods.ts). */
   guidedFeather(rgba: Uint8ClampedArray, radius: number, edgeThreshold = 120): void {
     if (!this.mask || radius < 1) return;
-    const W = this.width;
-    const H = this.height;
-    // Sobel magnitude over composite luma
-    const lum = (p: number): number => {
-      const j = p * 4;
-      return 0.2126 * rgba[j] + 0.7152 * rgba[j + 1] + 0.0722 * rgba[j + 2];
-    };
-    const edge = new Uint8Array(W * H);
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        const i = y * W + x;
-        const gx = lum(i - W + 1) + 2 * lum(i + 1) + lum(i + W + 1) - lum(i - W - 1) - 2 * lum(i - 1) - lum(i + W - 1);
-        const gy = lum(i + W - 1) + 2 * lum(i + W) + lum(i + W + 1) - lum(i - W - 1) - 2 * lum(i - W) - lum(i - W + 1);
-        edge[i] = Math.hypot(gx, gy) >= edgeThreshold ? 1 : 0;
-      }
-    }
-    const hard = this.mask.slice();
-    this.feather(radius);
-    // dilate the edge map a touch so antialiased edge pixels also stay hard
-    const hard2 = edge.slice();
-    for (let y = 1; y < H - 1; y++) {
-      for (let x = 1; x < W - 1; x++) {
-        const i = y * W + x;
-        if (edge[i]) continue;
-        for (let dy = -1; dy <= 1 && !hard2[i]; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            if (edge[i + dy * W + dx]) {
-              hard2[i] = 1;
-              break;
-            }
-          }
-        }
-      }
-    }
-    for (let i = 0; i < this.mask.length; i++) {
-      if (hard2[i]) this.mask[i] = hard[i];
-    }
+    this.mask = guidedFeatherMask(this.mask, rgba, this.width, this.height, radius, edgeThreshold);
   }
 
-  /** 3× box blur ≈ gaussian feather with radius r (PS-style soft edge). */
+  /** 3× box blur ≈ gaussian feather with radius r (PS-style soft edge). The
+   *  kernel is the `refineMask` op's (src/paint/selection-mods.ts). */
   feather(radius: number): void {
     if (!this.mask || radius < 1) return;
-    const W = this.width;
-    const H = this.height;
-    let src = this.mask;
-    let dst = new Uint8Array(W * H);
-    const r = Math.round(radius);
-    for (let pass = 0; pass < 3; pass++) {
-      // horizontal
-      for (let y = 0; y < H; y++) {
-        let sum = 0;
-        const row = y * W;
-        for (let x = -r; x <= r; x++) sum += src[row + Math.min(W - 1, Math.max(0, x))];
-        for (let x = 0; x < W; x++) {
-          dst[row + x] = sum / (2 * r + 1);
-          sum += src[row + Math.min(W - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
-        }
-      }
-      // vertical
-      for (let x = 0; x < W; x++) {
-        let sum = 0;
-        for (let y = -r; y <= r; y++) sum += dst[Math.min(H - 1, Math.max(0, y)) * W + x];
-        for (let y = 0; y < H; y++) {
-          src[y * W + x] = sum / (2 * r + 1);
-          sum += dst[Math.min(H - 1, y + r + 1) * W + x] - dst[Math.max(0, y - r) * W + x];
-        }
-      }
-    }
-    this.mask = src;
-    void dst;
+    this.mask = featherMask(this.mask, this.width, this.height, radius);
   }
 
-  /** Expand (delta > 0) or contract (delta < 0) the selection by binary
-   *  morphology on the >=128 threshold (separable running max/min, O(n)).
-   *  Soft edges quantize — acceptable for T1; feather afterwards if needed. */
   /** Nudges the selection outline (arrow keys, audit ✗48). */
   translate(dx: number, dy: number): void {
     if (!this.mask || (dx === 0 && dy === 0)) return;
@@ -274,50 +216,18 @@ export class Selection {
     this.mask = next;
   }
 
+  /** Expand (delta > 0) or contract (delta < 0) the selection by binary
+   *  morphology on the >=128 threshold (separable running max/min, O(n)).
+   *  Soft edges quantize — feather afterwards if needed. The kernel is the
+   *  `refineMask` op's (src/paint/selection-mods.ts). */
   modify(delta: number): void {
     if (!this.mask || delta === 0) return;
-    const W = this.width;
-    const H = this.height;
-    const bin = new Uint8Array(W * H);
-    for (let i = 0; i < bin.length; i++) bin[i] = this.mask[i] >= 128 ? 1 : 0;
-    const r = Math.abs(Math.round(delta));
-    const grow = delta > 0;
-    const window = (src: Uint8Array, pick: (a: number, b: number) => number): Uint8Array => {
-      const tmp = new Uint8Array(W * H);
-      // horizontal
-      for (let y = 0; y < H; y++) {
-        const row = y * W;
-        const deq: number[] = [];
-        for (let x = 0; x < W + r; x++) {
-          while (deq.length && (x - deq[0] > r || x >= W)) deq.shift();
-          if (x < W) {
-            while (deq.length && (grow ? src[row + deq[deq.length - 1]] <= src[row + x] : src[row + deq[deq.length - 1]] >= src[row + x])) deq.pop();
-            deq.push(x);
-          }
-          if (x >= r) tmp[row + x - r] = src[row + deq[0]];
-        }
-      }
-      // vertical
-      const out = new Uint8Array(W * H);
-      for (let x = 0; x < W; x++) {
-        const deq: number[] = [];
-        for (let y = 0; y < H + r; y++) {
-          while (deq.length && (y - deq[0] > r || y >= H)) deq.shift();
-          if (y < H) {
-            while (deq.length && (grow ? tmp[deq[deq.length - 1] * W + x] <= tmp[y * W + x] : tmp[deq[deq.length - 1] * W + x] >= tmp[y * W + x])) deq.pop();
-            deq.push(y);
-          }
-          if (y >= r) out[(y - r) * W + x] = tmp[deq[0] * W + x];
-        }
-      }
-      return out;
-    };
-    const result = window(bin, grow ? Math.max : Math.min);
-    for (let i = 0; i < this.mask.length; i++) this.mask[i] = result[i] ? 255 : 0;
+    this.mask = expandContractMask(this.mask, this.width, this.height, delta);
     // fully contracted away → no selection
-    let any = false;
-    for (let i = 0; i < this.mask.length; i++) if (this.mask[i] > 0) { any = true; break; }
-    if (!any) this.mask = null;
+    for (let i = 0; i < this.mask.length; i++) {
+      if (this.mask[i] > 0) return;
+    }
+    this.mask = null;
   }
 
   /** Boundary path pixels for the ants overlay: mask segments where the

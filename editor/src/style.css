@@ -419,6 +419,9 @@ body.hide-panels #topbar { display: none; }
 .liquify-opts input[type="range"] { width: 110px; vertical-align: middle; }
 .liquify-canvas-wrap { padding: 10px; display: flex; justify-content: center; background: #111; }
 .liquify-canvas { max-width: 100%; max-height: 60vh; image-rendering: auto; cursor: crosshair; border: 1px solid var(--line); }
+.refine-canvas { cursor: grab; touch-action: none; }
+.refine-canvas.dragging { cursor: grabbing; }
+.liquify-opts select { font-size: 12px; color: var(--text); background: var(--bg-raised, #222); border: 1px solid var(--line); }
 
 /* 路径 panel (v10) — the layers panel's sibling; collapsed state hides it too */
 body.layers-collapsed #paths-panel { display: none; }

@@ -49,6 +49,13 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    returns the result as an image; nothing is saved until you send it again
    without `dryRun`. And `null` in an `updateLayer` patch clears the field
    — that is how a clip is released (`{ "clipTo": null }`).
+10. **Masks are ops too.** `refineMask` runs the editor's own kernels over
+   a layer's mask, in place — `expand`, `smooth`, `shiftEdge`, `contrast`,
+   `feather`, an edge-aware `guided` feather, and `snap` (within a radius
+   the outline moves onto the image edges it reaches).
+   `setMask { faceParse: { classes } }` takes a class of a parsed photo
+   (`hair`, `skin`, `lEar`, …) as the mask. The reply's ASCII map is the
+   reveal — read it before trusting the edge.
 
 ## Working on compo itself
 

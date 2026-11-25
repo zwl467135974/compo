@@ -720,6 +720,21 @@
       "file": "mask-paint.md"
     },
     {
+      "id": "mask-refine",
+      "title": "Refine a mask: refineMask",
+      "kind": "capability",
+      "family": "selection-mask",
+      "op": [
+        "refineMask",
+        "setMask"
+      ],
+      "tool": null,
+      "ui": "`选择 › 选择并遮住…`（吸附边缘、黑白视图、像素缩放）；`图层 › 面部绘画… › 解析类别`",
+      "when": "A mask exists — or the layer's own transparency is the shape — and its edge is not right: too hard, speckled, a few pixels off the subject, not sitting on the image's edge. The agent's form of 选择并遮住 and of the Select › Modify commands; in the editor the same kernels run in the dialog.",
+      "verify": "compo probe <dir> --at x,y",
+      "file": "mask-refine.md"
+    },
+    {
       "id": "mask-soft-fade",
       "title": "Fade with a mask",
       "kind": "task",

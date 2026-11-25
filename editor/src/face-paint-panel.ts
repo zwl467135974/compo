@@ -16,14 +16,17 @@ import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFi
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { drawFaceOutline } from '../../src/paint/face-outline.js';
 import { gridCompare } from '../../src/paint/grid-compare.js';
-import { PARSE_OVERLAY_COLORS, faceParseCensus } from '../../src/paint/face-parse-core.js';
+import { PARSE_OVERLAY_COLORS, faceParseClassId, faceParseClassNames, faceParseCensus, rleDecodeFaceParse, rleEncodeFaceParse } from '../../src/paint/face-parse-core.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
 
 let panel: { body: HTMLDivElement; close: () => void } | null = null;
 let lastFit: FaceFitData | null = null;
+/** the label map of the last parse run in this panel — until the document reloads */
+let lastParse: { labels: Uint8Array; w: number; h: number; photoId: string } | null = null;
 
-export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>): void {
+/** `hooks.loadSelection` receives a document-sized mask when 解析类别 → 载入选区 is pressed */
+export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>, hooks?: { loadSelection?: (mask: Uint8Array) => void }): void {
   if (panel) { panel.close(); return; }
   panel = openShell('面部绘画 — 读取拟合 → 底图 → 笔画');
   const body = panel.body;
@@ -326,12 +329,107 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
         buf2[i * 4] = c[0]; buf2[i * 4 + 1] = c[1]; buf2[i * 4 + 2] = c[2]; buf2[i * 4 + 3] = 255;
       }
       doc.applyPixelsToLayer(paintSel.value, '人脸解析覆盖', (data) => { data.set(buf2.subarray(0, data.length)); });
+      // the label map is data, not just this overlay: it goes on the photo
+      // layer as `faceParse` (v20) — what the agent's `setMask faceParse`
+      // reads, and what 解析类别 below builds a mask from
+      const photo = doc.layers.find((l) => l.id === photoSel.value);
+      if (photo) {
+        doc.withUndo('人脸解析', (m) => {
+          photo.faceParse = { W: w, H: h, rle: rleEncodeFaceParse(parse.labels) };
+          if (m.version < 20) m.version = 20;
+        });
+      }
+      lastParse = { labels: parse.labels, w, h, photoId: photoSel.value };
       const census = faceParseCensus(parse.labels).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
       say(`解析完成：${census}`);
     } catch (e) {
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       parseBtn.disabled = false;
+    }
+  });
+
+  // ⑥b 解析类别 → 选区 / 蒙版 — the `setMask faceParse` op's UI side. The
+  // class is taken from the photo layer's stored label map (or the parse
+  // just run) and mapped into document space through its transform.
+  const classSel = select();
+  for (const name of faceParseClassNames()) {
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name;
+    classSel.append(o);
+  }
+  classSel.value = 'hair';
+  const classRow = row('解析类别', classSel);
+  const toSelBtn = btn('载入选区');
+  const toMaskBtn = btn('设为蒙版');
+  toSelBtn.style.width = toMaskBtn.style.width = 'auto';
+  toSelBtn.style.flex = toMaskBtn.style.flex = '1';
+  classRow.append(toSelBtn, toMaskBtn);
+  /** the chosen class of the photo layer's label map as a document-sized 0..255 mask */
+  const classMaskInDoc = (): Uint8Array | null => {
+    const photoId = lastParse?.photoId ?? photoSel.value;
+    const photo = doc.layers.find((l) => l.id === photoId);
+    const want = faceParseClassId(classSel.value);
+    if (!doc.manifest || !photo || want === null) return null;
+    let labels: Uint8Array;
+    let w: number, h: number;
+    if (lastParse && lastParse.photoId === photoId) {
+      ({ labels, w, h } = lastParse);
+    } else {
+      // a parse stored by an earlier session (or by the agent): decode it
+      const fp = photo.faceParse as { W: number; H: number; rle: number[] } | undefined;
+      if (!fp) return null;
+      const decoded = rleDecodeFaceParse(fp.rle, fp.W, fp.H);
+      if (!decoded) return null;
+      labels = decoded;
+      w = fp.W;
+      h = fp.H;
+    }
+    const t = photo.transform;
+    if (t?.rotation) throw new Error('照片图层有旋转：请先栅格化变换');
+    const src = document.createElement('canvas');
+    src.width = w;
+    src.height = h;
+    const scx = src.getContext('2d')!;
+    const id = scx.createImageData(w, h);
+    for (let i = 0; i < labels.length; i++) {
+      const v = labels[i] === want ? 255 : 0;
+      id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v;
+      id.data[i * 4 + 3] = 255;
+    }
+    scx.putImageData(id, 0, 0);
+    const dst = document.createElement('canvas');
+    dst.width = doc.manifest.canvas.width;
+    dst.height = doc.manifest.canvas.height;
+    const dcx = dst.getContext('2d')!;
+    dcx.drawImage(src, t?.x ?? 0, t?.y ?? 0, t?.width ?? w, t?.height ?? h);
+    const d = dcx.getImageData(0, 0, dst.width, dst.height).data;
+    const out = new Uint8Array(dst.width * dst.height);
+    for (let i = 0, q = 0; i < d.length; i += 4, q++) out[q] = d[i];
+    return out;
+  };
+  toSelBtn.addEventListener('click', () => {
+    try {
+      const mask = classMaskInDoc();
+      if (!mask) throw new Error('还没有解析结果（先点 ⑥ 人脸解析）');
+      if (!hooks?.loadSelection) throw new Error('此面板没有接入选区');
+      hooks.loadSelection(mask);
+      say(`已载入选区：${classSel.value}`);
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  });
+  toMaskBtn.addEventListener('click', () => {
+    try {
+      const id = doc.activeLayerId;
+      const mask = classMaskInDoc();
+      if (!mask) throw new Error('还没有解析结果（先点 ⑥ 人脸解析）');
+      if (!id) throw new Error('没有活动图层');
+      if (!doc.applySelectionAsMask(id, mask)) throw new Error('当前图层不能挂蒙版（组或调整层请先载入选区）');
+      say(`已设为「${doc.layers.find((l) => l.id === id)?.name ?? id}」的蒙版：${classSel.value}`);
+    } catch (e) {
+      say(`失败：${e instanceof Error ? e.message : String(e)}`);
     }
   });
 

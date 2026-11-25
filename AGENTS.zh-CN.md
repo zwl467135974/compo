@@ -41,6 +41,12 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    在临时副本上跑这一批，把结果作为图像返回；不带 `dryRun` 再发一次之前，什么
    都不会保存。另外 `updateLayer` 补丁里的 `null` 表示清除该字段——解除剪贴就
    这么做（`{ "clipTo": null }`）。
+10. **蒙版也有 op。** `refineMask` 用编辑器自己的内核原地精修图层蒙版——
+   `expand`、`smooth`、`shiftEdge`、`contrast`、`feather`、边缘感知的 `guided`
+   羽化，以及 `snap`（在半径之内，轮廓移到它够得着的图像边缘上）。
+   `setMask { faceParse: { classes } }` 把解析过的照片的某个类别（`hair`、
+   `skin`、`lEar`……）做成蒙版。回复里的 ASCII 示意图就是显现区域——先读它，
+   再信任这条边缘。
 
 ## 开发 compo 本身
 

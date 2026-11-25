@@ -39,6 +39,29 @@ export const FACE_PARSE_CLASSES = {
   hair: 17,
 } as const;
 
+/** spellings accepted for a class besides its key: the side-first forms
+ *  an agent naturally writes, and the un-camel-cased ones */
+const CLASS_ALIASES: Record<string, keyof typeof FACE_PARSE_CLASSES> = {
+  earl: 'lEar', earr: 'rEar', browl: 'lBrow', browr: 'rBrow', leftbrow: 'lBrow', rightbrow: 'rBrow',
+  leftear: 'lEar', rightear: 'rEar', earring: 'earRing', bg: 'background',
+};
+
+/** A class as a mask asks for it — a verified name (`FACE_PARSE_CLASSES`
+ *  key or alias, any case) or a raw label number — to its label, or null
+ *  when it names nothing. */
+export function faceParseClassId(want: string | number): number | null {
+  if (typeof want === 'number') return Number.isInteger(want) && want >= 0 && want <= 18 ? want : null;
+  const key = want.trim() as keyof typeof FACE_PARSE_CLASSES;
+  if (key in FACE_PARSE_CLASSES) return FACE_PARSE_CLASSES[key];
+  const alias = CLASS_ALIASES[want.trim().toLowerCase()];
+  return alias ? FACE_PARSE_CLASSES[alias] : null;
+}
+
+/** the names a mask accepts, for error messages and pickers */
+export function faceParseClassNames(): string[] {
+  return Object.keys(FACE_PARSE_CLASSES);
+}
+
 /** overlay palette (editor display): one stable colour per class */
 export const PARSE_OVERLAY_COLORS: Record<number, [number, number, number]> = {
   0: [20, 20, 20],

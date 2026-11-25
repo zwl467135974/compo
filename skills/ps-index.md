@@ -57,6 +57,7 @@
 | Magic wand | Same as Photoshop’s wand | magic-wand |
 | Marquee and elliptical marquee | Same as Photoshop’s marquee tools | marquee |
 | Paint on a mask | Same as painting a mask in Photoshop | mask-paint |
+| Refine a mask: refineMask | Photoshop's Select and Mask, Select › Modify and Select › Feather over a layer mask; the agent runs the same kernels as ops. | mask-refine |
 | Fade with a mask | Same as a mask gradient in Photoshop | mask-soft-fade |
 | Unlink and relink a mask | Same as Photoshop’s mask link | mask-unlink |
 | Merge down | Same as Photoshop’s merge down | merge-down |

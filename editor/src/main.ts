@@ -37,6 +37,7 @@ import { GRADIENT_BUILTIN_STOPS, loadGradientPresets, saveGradientPreset } from 
 import * as liquifyMod from '../../src/paint/liquify.js';
 import { PuppetSession, type PuppetSessionOpts } from './puppet-session.js';
 import { refineSelectionMask, type RefineParams } from '../../src/paint/refine-mask.js';
+import { snapMaskToEdges } from '../../src/paint/selection-mods.js';
 import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
@@ -4190,11 +4191,21 @@ function openPuppetWarpDialog(): void {
   });
 }
 
+/** what the face-paint panel may do to the document the user is looking at */
+const panelHooks = {
+  loadSelection: (mask: Uint8Array): void => {
+    selection.combinePublic(mask, 0);
+    renderChrome();
+  },
+};
+
 /** 选择并遮住 (PS Select-and-Mask) — the refine workspace over the active
  *  selection: smooth/shift-edge/contrast/feather transform the selection
- *  mask live (red overlay previews the deselected region), and OK replaces
- *  the selection or bakes it as the layer's mask. The transforms are the
- *  pure src/paint/refine-mask.ts chain. */
+ *  mask live (a red overlay previews the deselected region, 黑白 shows the
+ *  mask itself), 吸附边缘 moves the outline onto image edges, and OK
+ *  replaces the selection or bakes it as the layer's mask. The preview
+ *  opens on the selection at pixel zoom and pans and zooms freely — a mask
+ *  is judged at its pixels. The kernels are the `refineMask` op's. */
 function openRefineMaskDialog(): void {
   if (!selection?.active) { status.tool.textContent = '选择并遮住：先建立一个选区'; return; }
   const layer = doc.activeLayer();
@@ -4202,6 +4213,8 @@ function openRefineMaskDialog(): void {
   const H = selection.height;
   const src = selection.getMask()!;
   const params: RefineParams = { smooth: 0, contrast: 1, shiftEdge: 0, feather: 0 };
+  let snap = 0;
+  let viewMode: 'overlay' | 'mask' = 'overlay';
   const fit = Math.min(1, 760 / Math.max(W, H), (window.innerHeight * 0.62) / Math.max(W, H));
   const pw = Math.max(1, Math.round(W * fit));
   const ph = Math.max(1, Math.round(H * fit));
@@ -4217,62 +4230,109 @@ function openRefineMaskDialog(): void {
     <label>移动边缘 <input id="rf-shift" type="range" min="-20" max="20" value="0"><span>0</span></label>
     <label>对比 <input id="rf-contrast" type="range" min="1" max="5" step="0.1" value="1"><span>1</span></label>
     <label>羽化 <input id="rf-feather" type="range" min="0" max="20" value="0"><span>0</span></label>
+    <label>吸附边缘 <input id="rf-snap" type="range" min="0" max="20" value="0"><span>0</span></label>
     <span class="hint">红色 = 排除区域；确定替换当前选区</span>
   </div>
-  <div class="liquify-canvas-wrap"><canvas class="liquify-canvas" width="${pw}" height="${ph}"></canvas></div>`;
+  <div class="liquify-opts">
+    <label>视图 <select id="rf-viewmode"><option value="overlay">叠加</option><option value="mask">黑白</option></select></label>
+    <label>缩放 <select id="rf-zoom"><option value="selection">选区</option><option value="fit">整个画布</option><option value="1">100%</option><option value="2">200%</option><option value="4">400%</option><option value="8">800%</option><option value="custom" hidden>—</option></select></label>
+    <span class="hint">拖动平移，滚轮缩放</span>
+  </div>
+  <div class="liquify-canvas-wrap"><canvas class="liquify-canvas refine-canvas" width="${pw}" height="${ph}"></canvas></div>`;
   wrap.append(box);
   document.body.append(wrap);
   const cvs = box.querySelector('.liquify-canvas') as HTMLCanvasElement;
   const cctx = cvs.getContext('2d')!;
-  // the base view: the composite under the region (fit — the dialog shows
-  // the whole canvas for orientation)
+  // the composite the dialog shows (document size)
   const view = document.createElement('canvas');
   view.width = W;
   view.height = H;
   const vctx = view.getContext('2d')!;
   const comp = doc.composite;
   if (comp) vctx.drawImage(comp, 0, 0);
+  const tmp = document.createElement('canvas');
+  tmp.width = pw;
+  tmp.height = ph;
+  const tctx = tmp.getContext('2d')!;
+  // the viewport: which document rect the preview shows (doc px × scale = preview px)
+  const vp = { scale: 1, ox: 0, oy: 0 };
+  const show = (x0: number, y0: number, x1: number, y1: number, maxScale: number): void => {
+    const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+    vp.scale = Math.max(0.01, Math.min(maxScale, pw / w, ph / h));
+    vp.ox = (x0 + x1) / 2 - pw / vp.scale / 2;
+    vp.oy = (y0 + y1) / 2 - ph / vp.scale / 2;
+  };
+  const boundsOf = (m: Uint8Array): [number, number, number, number] => {
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (m[y * W + x] < 128) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    return x1 < 0 ? [0, 0, W, H] : [x0, y0, x1 + 1, y1 + 1];
+  };
   let raf = 0;
-  const refinedNow = (): Uint8Array => refineSelectionMask(src, W, H, params);
+  let compPixels: Uint8ClampedArray | null = null;
+  const refinedNow = (): Uint8Array => {
+    let mask = refineSelectionMask(src, W, H, params);
+    if (snap >= 1) {
+      // edges are read from the composite the dialog shows — the pixels the wand sees
+      compPixels ??= vctx.getImageData(0, 0, W, H).data;
+      mask = snapMaskToEdges(mask, compPixels, W, H, snap);
+    }
+    return mask;
+  };
   const redraw = (): void => {
     const mask = refinedNow();
+    const s = vp.scale;
+    const vw = pw / s, vh = ph / s; // the document rect on show
     cctx.clearRect(0, 0, pw, ph);
-    cctx.drawImage(view, 0, 0, pw, ph);
-    // red overlay over the DESELECTED part (255 - mask), so the kept region
-    // reads as the picture and the cut region glows
+    cctx.imageSmoothingEnabled = s < 1; // zoomed in, pixels stay pixels
+    if (viewMode === 'overlay') cctx.drawImage(view, vp.ox, vp.oy, vw, vh, 0, 0, pw, ph);
     const ov = cctx.createImageData(pw, ph);
-    const sx = W / pw, sy = H / ph;
     for (let y = 0; y < ph; y++) {
+      const row = Math.min(H - 1, Math.max(0, Math.floor(vp.oy + ((y + 0.5) * vh) / ph))) * W;
       for (let x = 0; x < pw; x++) {
-        const m = mask[Math.min(H - 1, Math.floor((y + 0.5) * sy)) * W + Math.min(W - 1, Math.floor((x + 0.5) * sx))];
+        const m = mask[row + Math.min(W - 1, Math.max(0, Math.floor(vp.ox + ((x + 0.5) * vw) / pw)))];
         const di = (y * pw + x) * 4;
-        if (m < 255) {
-          const a = (255 - m) * 0.45;
+        if (viewMode === 'mask') {
+          ov.data[di] = ov.data[di + 1] = ov.data[di + 2] = m;
+          ov.data[di + 3] = 255;
+        } else if (m < 255) {
+          // red over the DESELECTED part (255 - mask), so the kept region
+          // reads as the picture and the cut region glows
           ov.data[di] = 220; ov.data[di + 1] = 30; ov.data[di + 2] = 30;
-          ov.data[di + 3] = a;
+          ov.data[di + 3] = (255 - m) * 0.45;
         }
       }
     }
-    const tmp = document.createElement('canvas');
-    tmp.width = pw; tmp.height = ph;
-    tmp.getContext('2d')!.putImageData(ov, 0, 0);
+    tctx.putImageData(ov, 0, 0);
     cctx.drawImage(tmp, 0, 0);
-    // the edge line: the mask's 128 contour approximated by sampling
-    cctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    // the edge line: the mask's 128 contour approximated by sampling, one
+    // step every ~2 preview px, over the part of the document on show
+    cctx.strokeStyle = viewMode === 'mask' ? 'rgba(30,144,255,0.9)' : 'rgba(255,255,255,0.8)';
     cctx.lineWidth = 1;
     cctx.beginPath();
-    const step = Math.max(1, Math.round(2 / fit));
-    for (let y = 0; y < H - step; y += step) {
-      for (let x = 0; x < W - step; x += step) {
+    const step = Math.max(1, Math.round(2 / s));
+    const xa = Math.max(0, Math.floor(vp.ox / step) * step);
+    const xb = Math.min(W - step, Math.ceil(vp.ox + vw));
+    const ya = Math.max(0, Math.floor(vp.oy / step) * step);
+    const yb = Math.min(H - step, Math.ceil(vp.oy + vh));
+    for (let y = ya; y < yb; y += step) {
+      for (let x = xa; x < xb; x += step) {
         const a = mask[y * W + x], b = mask[(y + step) * W + x];
         if ((a > 128) !== (b > 128)) {
-          cctx.moveTo((x / W) * pw, (y / H) * ph);
-          cctx.lineTo((x / W) * pw, ((y + step) / H) * ph);
+          cctx.moveTo((x - vp.ox) * s, (y - vp.oy) * s);
+          cctx.lineTo((x - vp.ox) * s, (y + step - vp.oy) * s);
         }
         const c2 = mask[y * W + x], d2 = mask[y * W + x + step];
         if ((c2 > 128) !== (d2 > 128)) {
-          cctx.moveTo((x / W) * pw, (y / H) * ph);
-          cctx.lineTo(((x + step) / W) * pw, (y / H) * ph);
+          cctx.moveTo((x - vp.ox) * s, (y - vp.oy) * s);
+          cctx.lineTo((x + step - vp.ox) * s, (y - vp.oy) * s);
         }
       }
     }
@@ -4282,7 +4342,61 @@ function openRefineMaskDialog(): void {
     if (raf) return;
     raf = requestAnimationFrame(() => { raf = 0; redraw(); });
   };
-  redraw();
+  const zoomSel = box.querySelector('#rf-zoom') as HTMLSelectElement;
+  const applyZoom = (): void => {
+    const v = zoomSel.value;
+    if (v === 'fit') {
+      show(0, 0, W, H, 8);
+    } else if (v === 'selection') {
+      show(...boundsOf(src), 8);
+    } else if (v !== 'custom') {
+      // a preset scale keeps the centre of the view where it was
+      const s = Number(v);
+      const cx = vp.ox + pw / vp.scale / 2;
+      const cy = vp.oy + ph / vp.scale / 2;
+      vp.scale = s;
+      vp.ox = cx - pw / s / 2;
+      vp.oy = cy - ph / s / 2;
+    }
+    schedule();
+  };
+  zoomSel.addEventListener('change', applyZoom);
+  // pan by drag; the canvas may be scaled by CSS, so pointer travel is mapped through its rect
+  let drag: { x: number; y: number; ox: number; oy: number } | null = null;
+  const previewPerCss = (): number => pw / cvs.getBoundingClientRect().width;
+  cvs.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY, ox: vp.ox, oy: vp.oy };
+    cvs.classList.add('dragging');
+    cvs.setPointerCapture(e.pointerId);
+  });
+  cvs.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const k = previewPerCss();
+    vp.ox = drag.ox - ((e.clientX - drag.x) * k) / vp.scale;
+    vp.oy = drag.oy - ((e.clientY - drag.y) * k) / vp.scale;
+    schedule();
+  });
+  const endDrag = (): void => {
+    drag = null;
+    cvs.classList.remove('dragging');
+  };
+  cvs.addEventListener('pointerup', endDrag);
+  cvs.addEventListener('pointercancel', endDrag);
+  cvs.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = cvs.getBoundingClientRect();
+    const k = previewPerCss();
+    const mx = (e.clientX - rect.left) * k, my = (e.clientY - rect.top) * k;
+    const next = Math.max(0.02, Math.min(16, vp.scale * (e.deltaY < 0 ? 1.25 : 0.8)));
+    // the document point under the cursor stays under the cursor
+    const cx = vp.ox + mx / vp.scale, cy = vp.oy + my / vp.scale;
+    vp.scale = next;
+    vp.ox = cx - mx / next;
+    vp.oy = cy - my / next;
+    (zoomSel.querySelector('option[value="custom"]') as HTMLOptionElement).textContent = `${Math.round(next * 100)}%`;
+    zoomSel.value = 'custom';
+    schedule();
+  }, { passive: false });
   for (const [id, key, scale] of [
     ['rf-smooth', 'smooth', 1], ['rf-shift', 'shiftEdge', 1],
     ['rf-contrast', 'contrast', 1], ['rf-feather', 'feather', 1],
@@ -4296,6 +4410,20 @@ function openRefineMaskDialog(): void {
       schedule();
     });
   }
+  const snapEl = box.querySelector('#rf-snap') as HTMLInputElement;
+  snapEl.addEventListener('input', () => {
+    snap = Number(snapEl.value);
+    (snapEl.nextElementSibling as HTMLElement).textContent = snapEl.value;
+    schedule();
+  });
+  (box.querySelector('#rf-viewmode') as HTMLSelectElement).addEventListener('change', (e) => {
+    viewMode = (e.target as HTMLSelectElement).value as typeof viewMode;
+    schedule();
+  });
+  // open on the selection, at pixels when it is small enough to fill the preview
+  zoomSel.value = 'selection';
+  applyZoom();
+  redraw();
   const close = (): void => { if (raf) cancelAnimationFrame(raf); wrap.remove(); };
   box.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
   box.querySelector('[data-act="ok"]')!.addEventListener('click', () => {
@@ -4564,7 +4692,7 @@ function buildMenuBar(): void {
     ] },
     { title: '图层', items: [
       ['新建图层', () => void actions.addEmptyLayer(), 'addLayer', hasDoc],
-      ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords), undefined, hasDoc],
+      ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords, panelHooks), undefined, hasDoc],
       ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
       ['sep', undefined],
@@ -5257,7 +5385,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '导出 PNG/JPEG', run: () => void openExportDialog() },
     { label: '导入图像 / PSD', run: () => void importFiles() },
     { label: '新建图层 (Ctrl+N)', run: actions.addEmptyLayer },
-    { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords) },
+    { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords, panelHooks) },
     { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
     { label: '删除图层', run: actions.deleteLayer },
     { label: '成组', run: () => document.getElementById('btn-group')!.click() },

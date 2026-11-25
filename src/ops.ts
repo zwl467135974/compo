@@ -24,6 +24,9 @@ import { buildPuppetMesh } from './paint/puppet-mesh.js';
 import { PuppetSolver } from './paint/puppet-solve.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
+import { refineSelectionMask } from './paint/refine-mask.js';
+import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
+import { faceParseClassId, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -115,7 +118,15 @@ export type Op =
       // (invert itself is declared above, shared with region)
       /** document-space rect the mask keeps on its own. Presence UNLINKS the
        *  mask (linked masks follow the layer transform and need no rect). */
-      maskPlacement?: { x: number; y: number; width: number; height: number } }
+      maskPlacement?: { x: number; y: number; width: number; height: number };
+      /** semantic mask from a face parse (v20): the named classes of a
+       *  layer's `faceParse` label map become the reveal — verified names
+       *  (`skin`, `hair`, `lEar`, `rEar`, `lBrow`, `rBrow`, `nose`, `mouth`,
+       *  `earRing`, `background`; side-first spellings like `earL` too) and/
+       *  or raw label numbers. `from` names the parsed layer (default: the
+       *  masked layer itself); the mask lands in the masked layer's own mask
+       *  space, resampled through document space when the two differ. */
+      faceParse?: { from?: string; classes: Array<string | number> } }
   | { op: 'setLayerStyle'; id: string; file: string; style: string | number;
       /** what to do with the style's own blend settings — 'keep' (default)
        *  leaves the layer's opacity/fillOpacity alone, 'apply' takes the
@@ -128,6 +139,28 @@ export type Op =
        *  every pixel layer carrying effects, in manifest order */
       layers?: string[] }
   | { op: 'clearMask'; id: string }
+  | { op: 'refineMask'; id: string;
+      /** PS Select › Modify: expand (+px) or contract (−px) at the 128
+       *  threshold — binary, soft edges quantize (feather afterwards) */
+      expand?: number;
+      /** 选择并遮住's chain in PS's order: smooth (open+close radius, px) →
+       *  shiftEdge (±px) → contrast (S-curve gain around 128, 1 = off) —
+       *  the editor dialog's kernel */
+      smooth?: number; shiftEdge?: number; contrast?: number;
+      /** Select › 羽化: three box passes ≈ a gaussian of this radius (px) —
+       *  the editor menu's kernel */
+      feather?: number;
+      /** edge-aware feather: the boundary softens by `radius` px except
+       *  across image edges at or above `edgeThreshold` (Sobel luma,
+       *  default 120) — edges are read from the layer's own pixels */
+      guided?: { radius: number; edgeThreshold?: number };
+      /** magnetic snap: within `radius` px of the outline, it moves onto
+       *  the image edges it reaches (overshoot pulled back, undershoot
+       *  grown out; nothing in reach, nothing moves). Hardens where it moved */
+      snap?: { radius: number; edgeThreshold?: number };
+      invert?: boolean }
+    /** refineMask: the layer's mask (its transparency when it has none) is
+   *  the start; the result is written back as the layer's mask, in place */
   | { op: 'addPath';
       /** the named document path to store (geometry in DOC px, v10) */
       path: DocPath }
@@ -795,7 +828,7 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
         if (m.version < 13) m.version = 13;
       }
     }
-    console.log(`strokePath ${op.id}: v2 brush stroke applied (native engine)`);
+    console.error(`strokePath ${op.id}: v2 brush stroke applied (native engine)`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -1026,6 +1059,85 @@ async function regionMaskPng(
   writeFileSync(abs, cv.encodeSync('png'));
 }
 
+/** The layer's pixels in the space of a mw×mh mask raster. A linked mask is
+ *  the layer's own raster (identity); a document-space mask — canvas-sized,
+ *  or unlinked with a placement — sees the layer through its transform. */
+async function pixelsInMaskSpace(root: string, layer: Layer, mw: number, mh: number, canvas: { width: number; height: number }): Promise<Uint8ClampedArray> {
+  const { loadImage } = await import('@napi-rs/canvas');
+  const img = await loadImage(resolve(root, layer.imageFile!));
+  const cv = createCanvas(mw, mh);
+  const cx = cv.getContext('2d');
+  const p = layer.mask?.maskPlacement;
+  const docSpace = Boolean(p) || (layer.mask !== undefined && mw === canvas.width && mh === canvas.height && (mw !== img.width || mh !== img.height));
+  if (!docSpace) {
+    cx.drawImage(img, 0, 0);
+  } else {
+    const t = layer.transform;
+    const dx = t?.x ?? 0, dy = t?.y ?? 0, dw = t?.width ?? img.width, dh = t?.height ?? img.height;
+    const mx = p?.x ?? 0, my = p?.y ?? 0, mwd = p?.width ?? canvas.width, mhd = p?.height ?? canvas.height;
+    const sx = mw / mwd, sy = mh / mhd;
+    cx.drawImage(img, (dx - mx) * sx, (dy - my) * sy, dw * sx, dh * sy);
+  }
+  return cx.getImageData(0, 0, mw, mh).data;
+}
+
+/** setMask faceParse: the named classes of a layer's face-parse label map as
+ *  the masked layer's mask raster. The label map sits at the parsed layer's
+ *  raster; another target (an image layer's own raster, or the canvas for a
+ *  layer without pixels) is reached through document space, both unrotated.
+ *  Returns the project-relative file written. */
+async function faceParseMaskPng(
+  root: string, m: Manifest, layer: Layer, selfId: string,
+  want: { from?: string; classes: Array<string | number> },
+): Promise<string> {
+  const fromId = want.from ?? selfId;
+  const from = m.layers.find((l) => l.id === fromId);
+  if (!from?.faceParse) throw new Error(`setMask faceParse: layer "${fromId}" carries no faceParse — run faceParse on it first`);
+  const fp = from.faceParse as { W: number; H: number; rle: number[] };
+  const labels = rleDecodeFaceParse(fp.rle, fp.W, fp.H);
+  if (!labels) throw new Error(`setMask faceParse: the label map on "${fromId}" is inconsistent`);
+  const keep = new Set<number>();
+  for (const c of want.classes) {
+    const id = faceParseClassId(c);
+    if (id === null) throw new Error(`setMask faceParse: unknown class "${c}" — names: ${faceParseClassNames().join(', ')}, or a label number`);
+    keep.add(id);
+  }
+  if (!keep.size) throw new Error('setMask faceParse: classes is empty');
+  const src = createCanvas(fp.W, fp.H);
+  const scx = src.getContext('2d');
+  const sid = scx.createImageData(fp.W, fp.H);
+  for (let q = 0; q < labels.length; q++) {
+    const v = keep.has(labels[q]) ? 255 : 0;
+    sid.data[q * 4] = sid.data[q * 4 + 1] = sid.data[q * 4 + 2] = v;
+    sid.data[q * 4 + 3] = 255;
+  }
+  scx.putImageData(sid, 0, 0);
+
+  const docRect = (l: Layer, w: number, h: number): [number, number, number, number] => {
+    const t = l.transform;
+    if (t?.rotation) throw new Error('setMask faceParse: rotation must be 0 on both layers');
+    return [t?.x ?? 0, t?.y ?? 0, t?.width ?? w, t?.height ?? h];
+  };
+  const [sx0, sy0, sw, sh] = docRect(from, fp.W, fp.H);
+  let canvas = src;
+  if (layer.id !== fromId) {
+    let tw = m.canvas.width, th = m.canvas.height;
+    if (layer.kind === 'image' && layer.imageFile) {
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, layer.imageFile));
+      tw = img.width;
+      th = img.height;
+    }
+    const [tx0, ty0, twd, thd] = docRect(layer, tw, th);
+    canvas = createCanvas(tw, th);
+    canvas.getContext('2d').drawImage(src, (sx0 - tx0) * (tw / twd), (sy0 - ty0) * (th / thd), sw * (tw / twd), sh * (th / thd));
+  }
+  const rel = `images/${selfId}.mask.png`;
+  mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+  writeFileSync(resolve(root, rel), canvas.encodeSync('png'));
+  return rel;
+}
+
 /** `dry`: the batch runs on a scratch copy — an op that writes OUTSIDE the
  *  project (an export to a named path) is skipped, so a dry run writes nothing anywhere. */
 async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise<void> {
@@ -1236,7 +1348,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         cv.getContext('2d').clearRect(0, 0, img.width, img.height);
         writeFileSync(resolve(root, layer.imageFile), cv.toBuffer('image/png'));
         await replayStrokes(root, layer, layer.strokes, 0);
-        console.log(`setStrokes ${id}: ${layer.strokes.length} strokes replayed`);
+        console.error(`setStrokes ${id}: ${layer.strokes.length} strokes replayed`);
       }
       break;
     }
@@ -1265,7 +1377,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         layer.imageFile = rel;
       }
       await replayStrokes(root, layer, layer.strokes, existing.length);
-      console.log(`addStrokes ${id}: +${op.strokes.length} strokes replayed`);
+      console.error(`addStrokes ${id}: +${op.strokes.length} strokes replayed`);
       break;
     }
     case 'exportStrokes': {
@@ -1591,8 +1703,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     }
     case 'setMask': {
       const layer = m.layers[findIndex(m, op.id)];
-      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange, op.luminosity, op.subject].filter((v) => v !== undefined).length;
-      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity / subject');
+      const given = [op.file, op.source, op.fill, op.region, op.keyColor, op.colorRange, op.luminosity, op.subject, op.faceParse].filter((v) => v !== undefined).length;
+      if (given !== 1) throw new Error('setMask: needs exactly one of file / source / fill / region / keyColor / colorRange / luminosity / subject / faceParse');
       let file = op.file;
       if (op.source) {
         const staged = await importExternal(root, `${op.id}.mask`, op.source);
@@ -1795,6 +1907,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         writeFileSync(resolve(root, rel), cv.encodeSync('png'));
         file = rel;
       }
+      if (op.faceParse) file = await faceParseMaskPng(root, m, layer, op.id, op.faceParse);
       if (op.maskPlacement) {
         const p = op.maskPlacement;
         if (![p.x, p.y, p.width, p.height].every((n) => typeof n === 'number' && Number.isFinite(n)) || p.width <= 0 || p.height <= 0)
@@ -1815,6 +1928,71 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     }
     case 'clearMask': {
       delete m.layers[findIndex(m, op.id)].mask;
+      break;
+    }
+    case 'refineMask': {
+      const layer = m.layers[findIndex(m, op.id)];
+      if (layer.isGroup === true) throw new Error('refineMask: a group carries no raster — setMask the group instead');
+      if ([op.expand, op.smooth, op.shiftEdge, op.contrast, op.feather, op.guided, op.snap, op.invert].every((v) => v === undefined || v === false)) {
+        throw new Error('refineMask: nothing to do — give expand, smooth, shiftEdge, contrast, feather, guided, snap or invert');
+      }
+      const range = (v: number | undefined, lo: number, hi: number, name: string): void => {
+        if (v !== undefined && (!Number.isFinite(v) || v < lo || v > hi)) throw new Error(`refineMask ${name}: expected ${lo}..${hi}, got ${v}`);
+      };
+      range(op.expand, -500, 500, 'expand');
+      range(op.smooth, 0, 100, 'smooth');
+      range(op.shiftEdge, -500, 500, 'shiftEdge');
+      range(op.contrast, 1, 20, 'contrast');
+      range(op.feather, 0, 200, 'feather');
+      if (op.guided) {
+        range(op.guided.radius, 1, 200, 'guided.radius');
+        range(op.guided.edgeThreshold, 0, 4000, 'guided.edgeThreshold');
+      }
+      if (op.snap) {
+        range(op.snap.radius, 1, 100, 'snap.radius');
+        range(op.snap.edgeThreshold, 0, 4000, 'snap.edgeThreshold');
+      }
+      // the start: the layer's mask, or its own transparency when it has none
+      const hasMask = Boolean(layer.mask?.file);
+      const srcFile = layer.mask?.file ?? layer.imageFile;
+      if (!srcFile) throw new Error('refineMask: an adjustment layer without a mask has nothing to refine');
+      const { loadImage } = await import('@napi-rs/canvas');
+      const img = await loadImage(resolve(root, srcFile));
+      const W = img.width, H = img.height;
+      const cv = createCanvas(W, H);
+      const cx = cv.getContext('2d');
+      cx.drawImage(img, 0, 0);
+      const d = cx.getImageData(0, 0, W, H).data;
+      let mask: Uint8Array = new Uint8Array(W * H);
+      for (let i = 0, q = 0; i < d.length; i += 4, q++) mask[q] = hasMask ? d[i] : d[i + 3];
+      let rgba: Uint8ClampedArray | null = null;
+      const pixels = async (): Promise<Uint8ClampedArray> => {
+        if (rgba) return rgba;
+        if (layer.kind !== 'image' || !layer.imageFile) throw new Error('refineMask guided/snap: needs an image layer with pixels to read edges from');
+        if (layer.transform?.rotation) throw new Error('refineMask guided/snap: layer rotation must be 0');
+        rgba = await pixelsInMaskSpace(root, layer, W, H, m.canvas);
+        return rgba;
+      };
+      // Select › Modify, then 选择并遮住's chain, then Select › 羽化, then
+      // the edge-aware pass, then the snap
+      if (op.expand) mask = expandContractMask(mask, W, H, op.expand);
+      if (op.smooth !== undefined || op.shiftEdge !== undefined || op.contrast !== undefined) {
+        mask = refineSelectionMask(mask, W, H, { smooth: op.smooth, shiftEdge: op.shiftEdge, contrast: op.contrast });
+      }
+      if (op.feather !== undefined && op.feather >= 1) mask = featherMask(mask, W, H, op.feather);
+      if (op.guided) mask = guidedFeatherMask(mask, await pixels(), W, H, op.guided.radius, op.guided.edgeThreshold);
+      if (op.snap) mask = snapMaskToEdges(mask, await pixels(), W, H, op.snap.radius, op.snap.edgeThreshold);
+      if (op.invert) for (let i = 0; i < mask.length; i++) mask[i] = 255 - mask[i];
+      const id = cx.createImageData(W, H);
+      for (let i = 0, q = 0; i < id.data.length; i += 4, q++) {
+        id.data[i] = id.data[i + 1] = id.data[i + 2] = mask[q];
+        id.data[i + 3] = 255;
+      }
+      cx.putImageData(id, 0, 0);
+      const rel = layer.mask?.file ?? `images/${op.id}.mask.png`;
+      mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      layer.mask = layer.mask ? { ...layer.mask } : { file: rel, enabled: true, linked: true };
       break;
     }
     case 'addPath': {
@@ -2128,7 +2306,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const { killed, defringed } = cleanMattePixels(id.data, img.width, img.height, op);
       ctx.putImageData(id, 0, 0);
       writeFileSync(abs, cv.encodeSync('png'));
-      console.log(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
+      console.error(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
       break;
     }
     case 'heal': {
@@ -2187,7 +2365,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`heal ${op.id}: rebuilt ${n} px (${mode})`);
+      console.error(`heal ${op.id}: rebuilt ${n} px (${mode})`);
       break;
     }
     case 'strokePath': {
@@ -2629,7 +2807,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, relFile), cv.encodeSync('png'));
-      console.log(`strokePath ${op.id}: ${op.tool}${target === 'mask' ? '→mask' : ''} over ${polys.reduce((s, q) => s + q.length, 0)} pts (${polys.length} 子路径)`);
+      console.error(`strokePath ${op.id}: ${op.tool}${target === 'mask' ? '→mask' : ''} over ${polys.reduce((s, q) => s + q.length, 0)} pts (${polys.length} 子路径)`);
       break;
     }
     case 'paintGradient': {
@@ -2703,7 +2881,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
+      console.error(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
       break;
     }
     case 'paintBucket': {
@@ -2756,7 +2934,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`paintBucket ${op.id}: filled at ${op.at.x},${op.at.y}`);
+      console.error(`paintBucket ${op.id}: filled at ${op.at.x},${op.at.y}`);
       break;
     }
     case 'lassoFill': {
@@ -2799,7 +2977,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
+      console.error(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
       break;
     }
     case 'erasePathAt': {
@@ -2821,7 +2999,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (!hit) break; // nothing inside the circle: an honest no-op
       if (next.length > 0) p.subpaths = next as typeof p.subpaths;
       else if (m.paths) m.paths = m.paths.filter((q) => q.id !== op.pathId);
-      console.log(`erasePathAt ${op.pathId}: split at ${op.at.x},${op.at.y}`);
+      console.error(`erasePathAt ${op.pathId}: split at ${op.at.x},${op.at.y}`);
       break;
     }
     case 'paintPowerStroke': {
@@ -2889,7 +3067,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`paintPowerStroke ${op.id}: ${polys.length} ribbon(s) stroked`);
+      console.error(`paintPowerStroke ${op.id}: ${polys.length} ribbon(s) stroked`);
       break;
     }
     case 'faceFit': {
@@ -2945,7 +3123,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const data = fitFace(pix, matteRaw, { modelRoot, landmarks, parse });
       layer.faceFit = data as unknown as Record<string, unknown>;
       if (m.version < 24) m.version = 24;
-      console.log(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
+      console.error(`faceFit ${op.id}: fitted (palette + ${data.gcols}×${data.grows} grid, ${data.landmarksUsed ? 'YuNet rows' : 'measured rows'}, ${data.outline?.length ?? 0} outline anchors)`);
       break;
     }
     case 'faceParse': {
@@ -2968,7 +3146,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       layer.faceParse = { W: parse.W, H: parse.H, rle };
       if (m.version < 20) m.version = 20;
       const census = faceParseCensus(parse.labels).slice(0, 5).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
-      console.log(`faceParse ${op.id}: parsed (${pix.W}×${pix.H}, ${rle.length / 2} runs; top: ${census})`);
+      console.error(`faceParse ${op.id}: parsed (${pix.W}×${pix.H}, ${rle.length / 2} runs; top: ${census})`);
       break;
     }
     case 'faceRender': {
@@ -3003,7 +3181,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       });
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
-      console.log(`faceRender ${op.into}: the fitted face rendered (${nw}×${nh})`);
+      console.error(`faceRender ${op.into}: the fitted face rendered (${nw}×${nh})`);
       break;
     }
     case 'faceOutline': {
@@ -3041,7 +3219,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       });
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
-      console.log(`faceOutline ${op.into}: the line-art layer drawn (${nw}×${nh}, guides=${op.guides !== false})`);
+      console.error(`faceOutline ${op.into}: the line-art layer drawn (${nw}×${nh}, guides=${op.guides !== false})`);
       break;
     }
     case 'planStrokes': {
@@ -3068,7 +3246,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         into.imageFile = rel;
       }
       await replayStrokes(root, into, into.strokes as Array<Record<string, unknown>>, existing.length);
-      console.log(`planStrokes ${op.into}: ${strokes.length} strokes planned + replayed`);
+      console.error(`planStrokes ${op.into}: ${strokes.length} strokes planned + replayed`);
       break;
     }
     case 'faceDetail': {
@@ -3090,7 +3268,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       faceDetailRender(rid.data, img.width, img.height, fit, regions, op.scale ?? 3);
       ctx.putImageData(rid, 0, 0);
       writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
-      console.log(`faceDetail ${op.into}: ${regions.join(',')} re-rendered at ${op.scale ?? 3}×`);
+      console.error(`faceDetail ${op.into}: ${regions.join(',')} re-rendered at ${op.scale ?? 3}×`);
       break;
     }
     case 'convStrokes': {
@@ -3119,7 +3297,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       await convMaterialize(root, layer, op.strokes);
       layer.conv = [...(layer.conv ?? []), ...op.strokes.map((cr) => ({ kind: 'conv' as const, ...cr })) as unknown as Array<Record<string, unknown>>];
       if (m.version < 16) m.version = 16;
-      console.log(`convStrokes ${op.id}: +${op.strokes.length} conv records (${op.strokes.map((cr) => cr.tool).join(',')}) materialized`);
+      console.error(`convStrokes ${op.id}: +${op.strokes.length} conv records (${op.strokes.map((cr) => cr.tool).join(',')}) materialized`);
       break;
     }
     case 'softenBoundary': {
@@ -3142,7 +3320,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       layer.conv = [...(layer.conv ?? []), ...records.map((cr) => ({ kind: 'conv' as const, ...cr })) as unknown as Array<Record<string, unknown>>];
       if (m.version < 16) m.version = 16;
       const pts = records.reduce((s, r) => s + r.points.length, 0);
-      console.log(`softenBoundary ${op.id}: ${records.length} records / ${pts} boundary points materialized`);
+      console.error(`softenBoundary ${op.id}: ${records.length} records / ${pts} boundary points materialized`);
       break;
     }
     case 'paintProcedural': {
@@ -3192,7 +3370,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`paintProcedural ${op.id}: ${op.kind} applied`);
+      console.error(`paintProcedural ${op.id}: ${op.kind} applied`);
       break;
     }
     case 'faceTemplate': {
@@ -3214,7 +3392,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       mkdirSync(dirname(resolve(root, rel)), { recursive: true });
       writeFileSync(resolve(root, rel), fcv.encodeSync('png'));
       m.layers.push({ id: fid, kind: 'image', name: op.name ?? fid, imageFile: rel, transform: { x: op.x, y: op.y } });
-      console.log(`faceTemplate ${fid}: ${spec.w}x${spec.h} turn=${spec.turn ?? 0} light=${spec.lightDeg ?? 0}`);
+      console.error(`faceTemplate ${fid}: ${spec.w}x${spec.h} turn=${spec.turn ?? 0} light=${spec.lightDeg ?? 0}`);
       break;
     }
     case 'applyLensProfile': {
@@ -3238,7 +3416,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       applyLensProfileRGBA(id.data, img.width, img.height, profile, op.parts);
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`applyLensProfile ${op.id}: ${profile.entry.m} ${profile.entry.n} @ ${focal}mm`);
+      console.error(`applyLensProfile ${op.id}: ${profile.entry.m} ${profile.entry.n} @ ${focal}mm`);
       break;
     }
     case 'liquify': {
@@ -3261,14 +3439,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         field.applyStroke(st);
       }
       if (field.isIdentity()) {
-        console.log(`liquify ${op.id}: identity field — nothing written`);
+        console.error(`liquify ${op.id}: identity field — nothing written`);
         break;
       }
       const out = applyLiquifyToRGBA(id.data, img.width, img.height, field);
       id.data.set(out);
       ctx.putImageData(id, 0, 0);
       writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
-      console.log(`liquify ${op.id}: ${op.strokes.length} strokes, max shift ${field.maxDisplacement().toFixed(1)}px`);
+      console.error(`liquify ${op.id}: ${op.strokes.length} strokes, max shift ${field.maxDisplacement().toFixed(1)}px`);
       break;
     }
     case 'warp': {
@@ -3306,7 +3484,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       writeFileSync(resolve(root, rel), cv.encodeSync('png'));
       layer.imageFile = rel;
       layer.transform = { x: x0 + warped.x, y: y0 + warped.y, width: warped.w, height: warped.h };
-      console.log(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
+      console.error(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
       break;
     }
     case 'contentAwareScale': {
