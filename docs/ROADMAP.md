@@ -4957,21 +4957,24 @@ Owner-gate status:
   reload (box looked checked, strokes stayed legacy), and the missing
   store bake in the v2 commit (strokes lived only in the display overlay;
   the next stroke's seed erased them).
-- **human illustrator card — IN PROGRESS 2026-11-18 (first owner card
-  painted; the data→engine half closed, the record side has a real gap)**:
-  the owner painted a card in the editor with the Huion pen (26 v2
-  records, 1 896 points, pressure 0.018–1.000) and exported them. The
-  replay through the native engine (`scripts/verify-human-card.ts`, Node
-  applyOps → P1.4 `replayStrokes`) reproduced every replayed stroke
-  pixel-exact: 207 835 ink px byte-identical, 57 216 px soft-edge deltas
-  (the live incremental render vs the native op-path render — bounded,
-  to characterize). BUT ~231 k ink px — whole strokes — never entered the
-  record library: only plain v2 strokes record; mixer/grain strokes are
-  session-painter state (the documented deviation) and a legacy fallback
-  doesn't record either. Which of those it was is still open — the
-  owner: "这里肯定还有问题" (there is definitely still a problem here);
-  dig next session with `scripts/verify-human-card.ts` + the evidence in
-  `materials/human-card/` (card, records, replay raster, review sheet).
+- **human illustrator card — DEFECT FOUND AND FIXED 2026-11-25 (the gate
+  still wants a second owner card)**: the first card (2026-11-18: 26
+  records, 207 835 ink px replayed byte-identical, ~231 k ink px missing
+  from the export) was not a replay fault. The mixer and the canvas-grain
+  routes paint through the op channel themselves but never wrote a
+  record, and the eraser never rode the v2 engine — with v2 on, two of
+  the four brush routes had no data form. The 57 216 "soft edge" pixels
+  were the overlap of unrecorded strokes with recorded ones, not a render
+  difference. Now every route with a data form records (plain, mixer,
+  grain, eraser), undo/redo flips the record with its history entry, and
+  a route with no data form (a selection or lock-alpha on, the mask as
+  the target, the GPU engine, an engine fallback) is counted and named in
+  the export. Verified by `test/stroke-records.test.ts`, which runs the
+  live path headless over the real wasm engine — four routes, four
+  records, the eraser erases, the records replayed reproduce the store
+  byte for byte — and by the same four strokes through the running
+  editor, replayed through the native engine with 0 differing bytes (the
+  2026-11-25 record below).
 - Owner-gate pending (taste/hardware, not automatable): the human
   illustrator card (above), the C5 impasto taste pass on the Genesis head
   (PARKED 2026-11-18 by the owner — judged stale renders; to redo against
@@ -5255,3 +5258,51 @@ First to land is 3.4, because its tools verify the rest.
 - **Not done here.** The native GUI frontend was type-checked with
   `cargo check`; the tracked `gui/` production bundle was not regenerated,
   matching the existing release-build workflow.
+
+## 2026-11-25 — record: strokes as data on every brush route
+
+The ground under iteration item 3.7 ("its strokes as data"): a correction
+is only as good as the records behind it. The owner's first hand-painted
+card came back with whole strokes missing from its export.
+
+- **Two brush routes had no data form.** The mixer and the canvas-grain
+  path paint through the op channel itself — exactly the form a record
+  replays — but never wrote one. The eraser never rode the v2 engine at
+  all. Both record now; the eraser runs the same engine as the brush
+  (`brush.erase`), and its strokes carry `erase: true`.
+- **The data form follows the canvas.** A stroke's history entry carries
+  the ids of the records it committed. Undo marks them undone and takes
+  them back out of the crash journal; redo restores both. An undone stroke
+  that is never redone stays out of every export.
+- **A route with no data form is named.** A selection or lock-alpha active,
+  the mask as the target, the GPU engine, an engine fallback: the stroke
+  still paints through the legacy brush, and it is counted per document.
+  The export says how many it left out and why.
+- **The crash journal was dead code.** `recoverJournal` was never called,
+  and nothing ever cleared the journal, so wiring it would have replayed
+  saved strokes a second time. It is called when a project opens, cleared
+  the moment a save lands (synchronously, before the save's remaining
+  awaits — a page torn down during an unload flush must not leave a
+  journal of strokes already on disk), and recovery replays per layer,
+  re-registers the records and re-journals them.
+- **Exports are per document.** The session store outlives a tab switch;
+  records carry their project, and the stroke and convolution exports
+  filter by it. The stroke export now carries `symmetry`, which it used to
+  drop.
+- **The live path has a headless gate.** `test/stroke-records.test.ts`
+  runs `PaintTools` over the real wasm engine and a real raster store:
+  plain, mixer, grain and eraser strokes each leave one record, the eraser
+  really erases, the records replayed over the same base reproduce the
+  store byte for byte, and a no-data route is counted. In the running
+  editor the same four strokes, saved and replayed through the native
+  engine, gave 0 differing bytes; undo, redo, undo-then-paint, save and a
+  simulated crash with recovery were each checked against the composite.
+- **Not done**: a selection, lock-alpha or the mask as target still sends
+  the brush to the legacy engine, which has no data form; the engine's op
+  path accepts a selection and `lockAlpha`, so routing them is possible
+  but was not attempted here.
+- **Also closed on the way**: `paint::presets` had failed since T23 — the
+  Genesis texture group holds three presets by design and the group test
+  demanded six — and `manual:check` reported every generated skill file
+  stale on any checkout with autocrlf, because it compared raw text
+  against LF output.

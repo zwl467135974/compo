@@ -679,3 +679,10 @@ export function initV2(): void {
     v2Warm = true;
   });
 }
+
+/** Hand the module an engine it did not load itself — the headless tests
+ *  (the wasm read from disk) and a host that already holds an instance. */
+export function injectV2Engine(engine: PaintEngine | null): void {
+  v2Engine = engine;
+  v2Warm = engine !== null;
+}

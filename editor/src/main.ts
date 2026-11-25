@@ -9,7 +9,8 @@ import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
-import { PaintTools, type PaintState, type PixelTool } from './tools2d.js';
+import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
+import { journalAppend, journalClear, journalPopTail, journalRead } from './journal.js';
 import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
@@ -119,7 +120,8 @@ const paintState: PaintState = {
   pressureSize: false,
   v2Extras: {},
   strokeRecords: [],
-  convRecords: [] as Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>,
+  unrecordedStrokes: [],
+  convRecords: [] as Array<{ layerId: string; dir: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>,
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -411,6 +413,8 @@ async function openProject(dir: string): Promise<void> {
   $('start-overlay').hidden = true;
   pushRecent(dir);
   pushTab(dir);
+  // strokes the last session painted into this project and never saved
+  void recoverJournal(dir);
 }
 
 /** The project directory is the truth — never let edits live only in memory.
@@ -4755,8 +4759,8 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['导入图像…', () => void importFiles(), undefined, hasDoc],
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
-      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.length > 0],
-      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.convRecords.length > 0],
+      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
+      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.convRecords.some((c) => c.dir === (doc.dir ?? ''))],
       ...recentItems,
     ] },
     { title: '编辑', items: [
@@ -5219,10 +5223,11 @@ function wireV2BrushOptions(): void {
 }
 
 
-/** 打开项目后的崩溃 journal 恢复 (T21): 未保存的 v2 笔画记录经 wasm 逐条重放
- *  回图层（精确重放），一条撤销；或丢弃清空 journal。 */
+/** 打开项目后的崩溃 journal 恢复 (T21): 上次会话画进本项目、还没保存的 v2
+ *  笔画记录经 wasm 逐条重放回图层（精确重放），每层一条撤销；或丢弃清空
+ *  journal。恢复出的笔画重新进入会话记录和 journal——它们仍然没有保存。
+ *  journal 在每次保存成功时清空，所以这里的记录只会是保存之后画的。 */
 async function recoverJournal(dir: string): Promise<void> {
-  const { journalRead, journalClear } = await import('./journal.js');
   const entry = journalRead(localStorage, dir);
   if (!entry) return;
   const wrap = document.createElement('div');
@@ -5230,7 +5235,7 @@ async function recoverJournal(dir: string): Promise<void> {
   const box = document.createElement('div');
   box.className = 'dialog';
   box.innerHTML = `<div class="dialog-head"><span>崩溃恢复</span><span class="dialog-actions"><button data-act="ok">恢复 ${entry.records.length} 笔</button><button data-act="cancel">丢弃</button></span></div>
-    <div class="dialog-body"><p class="hint">发现上次会话未保存的 ${entry.records.length} 条笔画记录（${new Date(entry.ts).toLocaleString()}）。恢复会重放到对应图层并生成一条撤销。</p></div>`;
+    <div class="dialog-body"><p class="hint">发现上次会话未保存的 ${entry.records.length} 条笔画记录（${new Date(entry.ts).toLocaleString()}）。恢复会重放到对应图层，每个图层生成一条撤销。</p></div>`;
   wrap.append(box);
   document.body.append(wrap);
   const close = (): void => wrap.remove();
@@ -5242,56 +5247,80 @@ async function recoverJournal(dir: string): Promise<void> {
     close();
     void (async () => {
       const { v2SessionFor } = await import('./v2-brush.js');
-      const before = new Map<string, Uint8ClampedArray>();
-      const after = new Map<string, Uint8ClampedArray>();
-      const keys = new Set<string>();
-      let applied = 0;
+      const first = doc.getRaster(entry.records[0].layerId);
+      const probe = first ? v2SessionFor(first) : null;
+      if (!probe) {
+        showToast('绘画引擎尚未就绪，记录保留，稍后再试');
+        return;
+      }
+      probe.free();
+      // strokes on different layers do not read each other, so replaying
+      // layer by layer (in record order inside a layer) is the same picture
+      const byLayer = new Map<string, typeof entry.records>();
       for (const rec of entry.records) {
-        const store = doc.getRaster(rec.layerId);
-        if (!store) continue;
-        const session = v2SessionFor(store);
-        if (!session) continue;
-        try {
-          const brush = { ...rec.brush };
-          const dmg = session.stroke({ brush, points: rec.points, seed: rec.seed });
-          const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
-          const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
-          const x1i = Math.floor(Math.min(store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / 256);
-          const y1i = Math.floor(Math.min(store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / 256);
-          for (let ty = y0i; ty <= y1i; ty++) {
-            for (let tx = x0i; tx <= x1i; tx++) {
-              const key = `${tx},${ty}`;
-              if (!before.has(key)) before.set(key, store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(256 * 256 * 4));
-              const cols = Math.min(256, store.width - tx * 256);
-              const rows = Math.min(256, store.height - ty * 256);
-              const tile = new Uint8ClampedArray(256 * 256 * 4);
-              const src = session.bytes;
-              for (let y = 0; y < rows; y++) {
-                const from = ((ty * 256 + y) * store.width + tx * 256) * 4;
-                for (let x = 0; x < cols; x++) {
-                  tile[(y * 256 + x) * 4] = src[from + x * 4];
-                  tile[(y * 256 + x) * 4 + 1] = src[from + x * 4 + 1];
-                  tile[(y * 256 + x) * 4 + 2] = src[from + x * 4 + 2];
-                  tile[(y * 256 + x) * 4 + 3] = src[from + x * 4 + 3];
+        if (!doc.getRaster(rec.layerId)) continue;
+        const list = byLayer.get(rec.layerId);
+        if (list) list.push(rec);
+        else byLayer.set(rec.layerId, [rec]);
+      }
+      // what follows re-journals every recovered stroke as it is registered
+      journalClear(localStorage);
+      let applied = 0;
+      for (const [layerId, recs] of byLayer) {
+        const store = doc.getRaster(layerId)!;
+        const before = new Map<string, Uint8ClampedArray>();
+        const after = new Map<string, Uint8ClampedArray>();
+        const keys = new Set<string>();
+        const seqs: number[] = [];
+        for (const rec of recs) {
+          const session = v2SessionFor(store);
+          if (!session) continue;
+          try {
+            const symmetry = (rec as { symmetry?: unknown }).symmetry;
+            const dmg = session.stroke({ brush: { ...rec.brush }, points: rec.points, seed: rec.seed, ...(symmetry ? { symmetry } : {}) });
+            const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
+            const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
+            const x1i = Math.floor(Math.min(store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / 256);
+            const y1i = Math.floor(Math.min(store.height - 1, Math.max(dmg.y1 - 1, dmg.y0)) / 256);
+            for (let ty = y0i; ty <= y1i; ty++) {
+              for (let tx = x0i; tx <= x1i; tx++) {
+                const key = `${tx},${ty}`;
+                if (!before.has(key)) before.set(key, store.tiles.get(key)?.slice() ?? new Uint8ClampedArray(256 * 256 * 4));
+                const cols = Math.min(256, store.width - tx * 256);
+                const rows = Math.min(256, store.height - ty * 256);
+                const tile = new Uint8ClampedArray(256 * 256 * 4);
+                const src = session.bytes;
+                for (let y = 0; y < rows; y++) {
+                  const from = ((ty * 256 + y) * store.width + tx * 256) * 4;
+                  for (let x = 0; x < cols; x++) {
+                    tile[(y * 256 + x) * 4] = src[from + x * 4];
+                    tile[(y * 256 + x) * 4 + 1] = src[from + x * 4 + 1];
+                    tile[(y * 256 + x) * 4 + 2] = src[from + x * 4 + 2];
+                    tile[(y * 256 + x) * 4 + 3] = src[from + x * 4 + 3];
+                  }
                 }
+                store.tiles.set(key, tile);
+                doc.paintedLayer(layerId)?.dirtyTiles.add(key);
+                after.set(key, tile);
+                keys.add(key);
               }
-              store.tiles.set(key, tile);
-              doc.paintedLayer(rec.layerId)?.dirtyTiles.add(key);
-              after.set(key, tile);
-              keys.add(key);
             }
+            seqs.push(paint.registerStrokeRecord(layerId, {
+              brush: { ...rec.brush }, points: rec.points, seed: rec.seed,
+              ...(symmetry ? { symmetry: symmetry as import('./v2-brush.js').V2Symmetry } : {}),
+            }));
+            applied++;
+          } finally {
+            session.free();
           }
-          applied++;
-        } finally {
-          session.free();
+        }
+        if (keys.size) {
+          doc.live.invalidateLayer(layerId);
+          doc.pushPaintHistory(layerId, '崩溃恢复', before, after, [...keys], false, seqs);
         }
       }
-      if (applied > 0) {
-        doc.live.invalidateLayer(entry.records[0].layerId);
-        doc.pushPaintHistory(entry.records[0].layerId, '崩溃恢复', before, after, [...keys]);
-        doc.recompose();
-      }
-      journalClear(localStorage);
+      if (applied > 0) doc.recompose();
+      else journalClear(localStorage);
       showToast(`已恢复 ${applied} 条笔画记录`);
     })().catch(showError);
   });
@@ -5409,22 +5438,31 @@ function openPerspectiveDialog(): void {
  *  replay assumes the layer's strokes re-apply over the same base raster
  *  (strokes-as-data), not over an arbitrary mid-history state. */
 function exportStrokeRecords(): void {
-  const records = paintState.strokeRecords;
-  if (records.length === 0) {
-    showToast('本会话还没有 v2 笔画记录（开启 v2 笔刷并画几笔）');
+  // this document only, and only strokes still on the canvas (an undone one
+  // never returns: its history entry is gone the moment anything new lands)
+  const projectDir = doc.dir ?? '';
+  const live = paintState.strokeRecords.filter((r) => r.dir === projectDir && !r.undone);
+  const undone = paintState.strokeRecords.filter((r) => r.dir === projectDir && r.undone).length;
+  const unrecorded = paintState.unrecordedStrokes.filter((u) => u.dir === projectDir);
+  if (live.length === 0) {
+    showToast('本文档还没有可导出的 v2 笔画记录（开启 v2 笔刷并画几笔）');
     return;
   }
   const json = JSON.stringify({
     format: 'compo-strokes',
     version: 13,
     caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
-    strokes: records.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed })),
+    strokes: live.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed, ...(r.symmetry ? { symmetry: r.symmetry } : {}) })),
+    // said out loud, so nobody reads a short export as the whole session
+    ...(unrecorded.length ? { unrecorded: { note: 'strokes painted through a route with no data form — not in this file', count: unrecorded.length, why: [...new Set(unrecorded.map((u) => u.why))] } } : {}),
+    ...(undone ? { undone: { note: 'strokes undone and never redone — not in this file', count: undone } } : {}),
   }, null, 2);
   const bytes = new TextEncoder().encode(json);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   void backend.exportFile('compo-strokes.json', `data:application/json;base64,${btoa(bin)}`);
-  showToast(`已导出 ${records.length} 条笔画记录`);
+  const missing = [unrecorded.length ? `${unrecorded.length} 笔无数据形式` : '', undone ? `${undone} 笔已撤销` : ''].filter(Boolean).join('，');
+  showToast(`已导出 ${live.length} 条笔画记录${missing ? `（另有${missing}，未含）` : ''}`, missing ? 5000 : 1600);
 }
 
 /** 文件 › 导出柔化记录 (v16, human→data): write this session's convolution
@@ -5432,7 +5470,8 @@ function exportStrokeRecords(): void {
  *  artist's softening pass bit-identically through the same TS kernels
  *  (smudge carries its colour buffer dab-to-dab, so order is preserved). */
 function exportConvRecords(): void {
-  const records = paintState.convRecords;
+  // this document only — the session store outlives a tab switch
+  const records = paintState.convRecords.filter((c) => c.dir === (doc.dir ?? ''));
   if (records.length === 0) {
     showToast('本会话还没有柔化记录（用模糊/涂抹/液化画几笔）');
     return;
@@ -5855,6 +5894,36 @@ async function boot(): Promise<void> {
   // adjustment double-click opens its editor
   void adjustmentKindMenu;
   paint = new PaintTools(doc, selection, viewport, paintState, (t) => (status.tool.textContent = t));
+  // the strokes are durable in the layer pixels the moment a save lands —
+  // what the crash journal still holds would be replayed twice by a recovery
+  doc.onSaved = () => journalClear(localStorage);
+  // the data form follows the canvas: undoing a stroke's history entry marks
+  // its record undone (the export and 提交修正 skip it) and takes it back out
+  // of the crash journal; redoing puts both back
+  doc.onStrokeFlip = (seqs, dir) => {
+    const projectDir = doc.dir ?? '';
+    const of = (seq: number): SessionStrokeRecord | undefined => {
+      for (let i = paintState.strokeRecords.length - 1; i >= 0; i--) {
+        if (paintState.strokeRecords[i].seq === seq) return paintState.strokeRecords[i];
+      }
+      return undefined;
+    };
+    const tail: SessionStrokeRecord[] = [];
+    for (const seq of seqs) {
+      const rec = of(seq);
+      if (!rec) continue;
+      tail.push(rec);
+      if (dir === 'undo') rec.undone = true;
+      else {
+        delete rec.undone;
+        journalAppend(localStorage, projectDir, {
+          layerId: rec.layerId, brush: rec.brush, points: rec.points, seed: rec.seed,
+          ...(rec.symmetry ? { symmetry: rec.symmetry } : {}),
+        });
+      }
+    }
+    if (dir === 'undo') journalPopTail(localStorage, projectDir, tail);
+  };
   // the per-tool session objects MUST exist before setToolUI — the options
   // bar reads replaceTool/patternStamp/historyBrush (the cold-boot
   // setToolUI used to run before these constructions and killed boot with

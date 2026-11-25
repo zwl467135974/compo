@@ -149,6 +149,10 @@ export type HistoryEntry =
       keys: string[];
       /** true when the tiles belong to the layer's mask raster */
       mask?: boolean;
+      /** the session stroke records this entry committed (their ids in the
+       *  paint state's strokeRecords) — undo/redo flips them through
+       *  `onStrokeFlip`, so the data form tracks what is on the canvas */
+      strokeSeqs?: number[];
     };
 
 /** V5b crisp-pass qualification, walked TOP-DOWN so each layer sees what
@@ -1065,14 +1069,23 @@ export class DocumentModel {
     after: Map<string, Uint8ClampedArray>,
     keys: string[],
     mask = false,
+    strokeSeqs?: number[],
   ): void {
-    this.past.push({ type: 'paint', label, layerId, before, after, keys, mask });
+    this.past.push({ type: 'paint', label, layerId, before, after, keys, mask, ...(strokeSeqs && strokeSeqs.length ? { strokeSeqs } : {}) });
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.dirty = true;
     this.lastLabel = label;
     this.pixelRev++;
   }
+
+  /** Called once a save has landed the manifest — synchronously, before the
+   *  save's remaining bookkeeping awaits. */
+  onSaved?: () => void;
+
+  /** Called when undo/redo flips a paint entry that committed stroke
+   *  records (`strokeSeqs`) — their data form must follow the canvas. */
+  onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void;
 
   private restoreManifest(json: string): void {
     this.manifest = JSON.parse(json);
@@ -1109,6 +1122,7 @@ export class DocumentModel {
         this.live.invalidateLayer(entry.layerId);
         this.dirty = true;
         this.recompose();
+        if (entry.strokeSeqs?.length) this.onStrokeFlip?.(entry.strokeSeqs, 'undo');
       }
     }
     return true;
@@ -1137,6 +1151,7 @@ export class DocumentModel {
         this.live.invalidateLayer(entry.layerId);
         this.dirty = true;
         this.recompose();
+        if (entry.strokeSeqs?.length) this.onStrokeFlip?.(entry.strokeSeqs, 'redo');
       }
     }
     return true;
@@ -1978,6 +1993,10 @@ export class DocumentModel {
     this.stampProvenance();
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;
+    // synchronous, the moment the manifest has landed and before any further
+    // await: a page torn down during an unload flush must not leave a crash
+    // journal of strokes that are already on disk
+    this.onSaved?.();
     this.baseJson = JSON.stringify(this.manifest);
     const stat = await this.backend.statProject(this.dir).catch(() => null);
     if (stat) this.fileStats = stat.files;

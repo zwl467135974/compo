@@ -5,7 +5,7 @@
  * matching the opened dir.
  * Run: npx tsx test/journal.test.ts
  */
-import { journalAppend, journalRead, journalClear, type JournalStorage } from '../editor/src/journal.js';
+import { journalAppend, journalRead, journalClear, journalPopTail, type JournalStorage } from '../editor/src/journal.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -79,6 +79,27 @@ await test('quota failure drops the journal instead of throwing', () => {
   assert(entry.records.length === 499, 'the pre-quota records intact');
   journalAppend(st, '/p', rec(999)); // quota hit: drop + retry both fail
   assert(journalRead(st, '/p') === null, 'quota overflow drops the journal cleanly');
+});
+
+await test('an undone stroke comes back out of the journal', () => {
+  const st = shim();
+  journalAppend(st, '/p', rec(1));
+  journalAppend(st, '/p', rec(2));
+  journalAppend(st, '/p', rec(3));
+  // the tail is listed in the order the strokes were made and matched
+  // against the journal's end from the back
+  journalPopTail(st, '/p', [{ layerId: 'l', seed: 2 }, { layerId: 'l', seed: 3 }]);
+  let entry = journalRead(st, '/p')!;
+  assert(entry.records.length === 1 && entry.records[0].seed === 1, `two popped, got ${entry.records.length}`);
+  // a tail that is not the journal's end pops only what matches
+  journalAppend(st, '/p', rec(5));
+  journalPopTail(st, '/p', [{ layerId: 'l', seed: 9 }]);
+  entry = journalRead(st, '/p')!;
+  assert(entry.records.length === 2, `a mismatched tail touches nothing, got ${entry.records.length}`);
+  journalPopTail(st, '/p', [{ layerId: 'l', seed: 1 }, { layerId: 'l', seed: 5 }]);
+  assert(journalRead(st, '/p') === null, 'the last records gone: the journal clears');
+  journalPopTail(st, '/p', [{ layerId: 'l', seed: 1 }]); // nothing left — never throws
+  assert(journalRead(st, '/p') === null, 'popping an empty journal is a no-op');
 });
 
 const results = `${passed} passed, ${failed} failed`;

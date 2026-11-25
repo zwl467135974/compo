@@ -6,7 +6,7 @@
  * through a one-shot stroke. Everything clips to the selection.
  */
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
-import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
+import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec, type V2StrokeRecord } from './v2-brush.js';
 import { journalAppend } from './journal.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
@@ -85,11 +85,16 @@ export interface PaintState {
   /** v2 strokes made this session, as v13 replay records (item 37
    *  human→data): the brush JSON the engine ran + the points + the pinned
    *  seed. Capped — the export UI writes them out. */
-  strokeRecords: Array<{ layerId: string } & import('./v2-brush.js').V2StrokeRecord>;
+  strokeRecords: SessionStrokeRecord[];
+  /** brush strokes this session that landed through a path with NO data form
+   *  (the legacy TS brush: a selection or lock-alpha is active, the mask is
+   *  the target, the eraser, or the engine fell back) while v2 was on — the
+   *  export and the correction dialog say so instead of staying silent */
+  unrecordedStrokes: Array<{ layerId: string; dir: string; tool: string; why: string }>;
   /** v16 human→data: this session's convolution drag records (the export
    *  writes them as convStrokes ops — the agent replays the softening
    *  pass bit-identically) */
-  convRecords: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>;
+  convRecords: Array<{ layerId: string; dir: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>;
   /** selection boolean for marquee/lasso/wand: 0 new, 1 add, 2 subtract,
    *  3 intersect (the options-bar mode buttons; modifiers override) */
   selectionMode: number;
@@ -112,6 +117,19 @@ export interface PaintState {
   penOp: 'new' | 'combine' | 'subtract' | 'intersect' | 'exclude';
 }
 
+/** One committed stroke of this session, in its data form. `dir` is the
+ *  project it was painted in (the session store outlives a tab switch);
+ *  `undone` marks a record whose history entry was undone and never redone —
+ *  the export and the correction revision skip it, so the data always matches
+ *  the canvas. */
+export interface SessionStrokeRecord extends V2StrokeRecord {
+  layerId: string;
+  dir: string;
+  /** monotonic id — what the committing history entry's `strokeSeq` holds */
+  seq: number;
+  undone?: boolean;
+}
+
 interface ActiveStroke {
   stroke: Stroke;
   /** the opt-in WebGPU engine running this stroke instead (设置 › 性能) */
@@ -119,6 +137,9 @@ interface ActiveStroke {
   /** the v2 wasm paint engine (paint-engine.ts) when the stroke routed
    *  there (设置 › 实验性 v2 笔刷) */
   v2?: V2StrokeEngine;
+  /** set when the stroke has NO data form although v2 was on (the legacy
+   *  brush or the GPU engine) and why — counted at commit */
+  noRecord?: string;
   layerId: string;
   store: RasterStore;
   display: Map<string, Uint8ClampedArray>;
@@ -332,7 +353,9 @@ export class PaintTools {
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
   // ---- 混色笔 (T17)：蓄水池路径没有实时渲染器——抬笔经会话一次落定 ----
-  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }> } | null = null;
+  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }>; grainOnly: boolean } | null = null;
+  /** the next session stroke record's monotonic id (see pushStrokeRecord) */
+  private strokeSeqNext = 0;
   // ---- 按交点擦除 (T16)：路径面板按钮武装 → 画布下一击执行 ----
   /** 由 main.ts 置为活跃路径 id；pointerDown 消费一次，Esc 取消 */
   pathEraseArm: string | null = null;
@@ -463,7 +486,7 @@ export class PaintTools {
         : null;
       if (gpu) {
         gpu.onTiles = (tiles) => this.gpuTilesLanded(tiles);
-        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
+        this.stroke = { stroke: null as unknown as Stroke, gpu, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params, ...(this.state.v2Brush ? { noRecord: 'gpu' } : {}) };
         this.strokeIsMask = isMask;
         this.smoothX = null;
         this.smoothY = null;
@@ -498,19 +521,22 @@ export class PaintTools {
     if (mixerOn || grainOn) {
       const store2 = this.doc.getRaster(layerId);
       if (store2) {
-        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }] };
+        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }], grainOnly: !mixerOn };
         return true;
       }
     }
     const lockAlpha = this.lockAlphaOn(layerId);
-      if (this.state.v2Brush && t === 'brush' && !isMask && !selMask && !lockAlpha) {
+      // the eraser rides the same engine when v2 is on (brush.erase): its
+      // strokes get a data form too — a correction is erasures as often as
+      // it is lines
+      if (this.state.v2Brush && (t === 'brush' || t === 'eraser') && !isMask && !selMask && !lockAlpha) {
         const v2 = V2StrokeEngine.tryCreate(store, {
           size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
           hardness: this.state.hardness,
           opacity: this.state.opacity,
           flow: this.state.flow,
           color,
-          erase: false,
+          erase: t === 'eraser',
           pressureSize: this.state.pressureSize,
           // the 设置 dialog's extras (spacing, scatter, dynamics jitters and
           // curves, texture, tips) — translateExtras reshapes them into the
@@ -550,7 +576,11 @@ export class PaintTools {
         // this stroke; the next one goes v2 once the boot load resolves
       }
       const stroke = new Stroke(store, params, tip);
-      this.stroke = { stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params };
+      this.stroke = {
+        stroke, gpu: null, layerId, store, display: new Map(), local: !isMask, scale: local.scale, points: [], tip, params,
+        // why this stroke has no data form (said out loud at commit time)
+        ...(this.state.v2Brush ? { noRecord: isMask ? 'mask' : selMask ? 'selection' : lockAlpha ? 'lockAlpha' : 'fallback' } : {}),
+      };
       this.strokeIsMask = isMask;
       this.smoothX = null;
       this.smoothY = null;
@@ -842,7 +872,7 @@ export class PaintTools {
       // record (the export writes them as convStrokes ops — the agent can
       // replay the artist's softening pass bit-identically)
       if (conv.points.length > 0) {
-        this.state.convRecords.push({ layerId: conv.layerId, tool: conv.kind, points: conv.points, size: Math.round(conv.radius * 2 * 100) / 100, strength: conv.strength });
+        this.state.convRecords.push({ layerId: conv.layerId, dir: this.doc.dir ?? '', tool: conv.kind, points: conv.points, size: Math.round(conv.radius * 2 * 100) / 100, strength: conv.strength });
         if (this.state.convRecords.length > 5000) this.state.convRecords.splice(0, this.state.convRecords.length - 5000);
       }
       return;
@@ -914,8 +944,14 @@ export class PaintTools {
           }
         }
         if (keys.length > 0) {
+          const label = rec.grainOnly ? '画布纹理' : '混色笔';
           this.doc.live.invalidateLayer(rec.layerId);
-          this.doc.pushPaintHistory(rec.layerId, '混色笔', before, after, keys);
+          // the record is this stroke's data form: the path painted through
+          // the op channel itself, so what it wrote replays bit-exact — it
+          // was the one brush path that never recorded (the owner's card
+          // came back with whole strokes missing from the export)
+          const strokeSeq = this.registerStrokeRecord(rec.layerId, { brush, points: rec.pts.map((q) => ({ ...q })), seed: brush.seed as number });
+          this.doc.pushPaintHistory(rec.layerId, label, before, after, keys, false, [strokeSeq]);
           this.doc.recompose();
           this.pushRecent();
         }
@@ -1039,6 +1075,30 @@ export class PaintTools {
     gpu.destroy();
   }
 
+  /** A committed stroke's replay record (v13 strokes-as-data) + the crash
+   *  journal — the ONE entry point of every recording path. Returns the
+   *  record's id: the history entry that committed the stroke carries it
+   *  (`strokeSeq`) so undo/redo flips the record through `onStrokeFlip`. */
+  registerStrokeRecord(layerId: string, rec: import('./v2-brush.js').V2StrokeRecord): number {
+    // a monotonic id, not the array index — the store's cap drops old
+    // records from the front, and a history entry must keep finding its own
+    const seq = this.strokeSeqNext++;
+    this.state.strokeRecords.push({ layerId, dir: this.doc.dir ?? '', seq, ...rec });
+    if (this.state.strokeRecords.length > 5000) this.state.strokeRecords.splice(0, this.state.strokeRecords.length - 5000);
+    // 崩溃 journal (T21)：未保存的记录落 localStorage，崩溃后可恢复（无
+    // localStorage 的宿主——无头测试——只是不记；保存成功时清空）
+    const storage = (globalThis as { localStorage?: import('./journal.js').JournalStorage }).localStorage;
+    if (storage) journalAppend(storage, this.doc.dir ?? '', { layerId, ...rec });
+    return seq;
+  }
+
+  /** A stroke that landed with no data form is named, not lost in silence:
+   *  the export and the correction dialog (提交修正) count these. */
+  private countUnrecorded(active: ActiveStroke, label: string): void {
+    if (!active.noRecord) return;
+    this.state.unrecordedStrokes.push({ layerId: active.layerId, dir: this.doc.dir ?? '', tool: label, why: active.noRecord });
+  }
+
   private finishStroke(label: string): void {
     if (!this.stroke) return;
     const active = this.stroke;
@@ -1053,12 +1113,7 @@ export class PaintTools {
       // keep the replay record (item 37 human→data) even before the export
       // UI reads it — the record IS the stroke's data form
       const rec = v2.exportRecord();
-      if (rec) {
-        this.state.strokeRecords.push({ layerId: active.layerId, ...rec });
-        if (this.state.strokeRecords.length > 5000) this.state.strokeRecords.splice(0, this.state.strokeRecords.length - 5000);
-        // 崩溃 journal (T21)：记录随提交落 localStorage，崩溃后可恢复
-        journalAppend(localStorage, this.doc.dir ?? '', { layerId: active.layerId, ...rec });
-      }
+      const strokeSeq = rec ? this.registerStrokeRecord(active.layerId, rec) : undefined;
       const before = new Map<string, Uint8ClampedArray>();
       const after = new Map<string, Uint8ClampedArray>();
       for (const key of keys) {
@@ -1072,7 +1127,7 @@ export class PaintTools {
         active.store.tiles.set(key, tile.slice());
         this.doc.paintedLayer(active.layerId)?.dirtyTiles.add(key);
       }
-      this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
+      this.doc.pushPaintHistory(active.layerId, label, before, after, keys, false, strokeSeq === undefined ? undefined : [strokeSeq]);
       return;
     }
     if (active.gpu) {
@@ -1082,6 +1137,7 @@ export class PaintTools {
         const { before, after, keys } = gpu.commit();
         this.doc.endStrokeVisual(active.layerId, 'pixels');
         if (keys.length > 0) {
+          this.countUnrecorded(active, label);
           this.doc.pushPaintHistory(active.layerId, label, before, after, keys);
           return;
         }
@@ -1108,6 +1164,7 @@ export class PaintTools {
     const { before, after, keys } = active.stroke.commit();
     this.doc.endStrokeVisual(active.layerId, wasMask ? 'mask' : 'pixels');
     if (keys.length === 0) return;
+    this.countUnrecorded(active, label);
     this.gateStrokeTiles(active.layerId, before, after);
     if (!wasMask) this.pushRecent();
     this.doc.pushPaintHistory(active.layerId, label, before, after, keys, wasMask);

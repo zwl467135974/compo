@@ -83,3 +83,26 @@ export function journalRead(store: JournalStorage, dir: string): JournalEntry | 
 export function journalClear(store: JournalStorage): void {
   store.removeItem(KEY);
 }
+
+/** Drop the newest records again — the strokes they came from were undone.
+ *  History is LIFO, so an undone stroke is the newest one appended for its
+ *  project; `tail` lists those records in the order they were made and the
+ *  journal's end is compared against it from the back, popping each match
+ *  and stopping at the first that is not (nothing else is touched). */
+export function journalPopTail(store: JournalStorage, dir: string, tail: Array<{ layerId: string; seed: number }>): void {
+  try {
+    const raw = store.getItem(KEY);
+    if (!raw) return;
+    const entry = JSON.parse(raw) as JournalEntry;
+    if (entry.dir !== dir) return;
+    for (let i = tail.length - 1; i >= 0 && entry.records.length > 0; i--) {
+      const last = entry.records[entry.records.length - 1];
+      if (last.layerId !== tail[i].layerId || last.seed !== tail[i].seed) break;
+      entry.records.pop();
+    }
+    if (entry.records.length === 0) store.removeItem(KEY);
+    else store.setItem(KEY, JSON.stringify(entry));
+  } catch {
+    // the journal is best-effort — an undo must never fail on it
+  }
+}
