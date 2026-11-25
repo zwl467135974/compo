@@ -285,12 +285,14 @@ export class LayersPanel {
         row.prepend(toggle);
       }
       // layer lock (roadmap UI #3, format v8): blocks paint/move/transform/
-      // nudge/delete in the editor; visibility and stacking stay free, and
-      // ops treat the flag as advisory
+      // nudge/delete in the editor; visibility and stacking stay free. The
+      // agent's ops refuse a locked layer the same way, unless the op says
+      // force — and so does a layer that is (or may be) the owner's work
+      // (madeBy / touchedBy: whole rewrites need force, painting onto it does not)
       const lock = document.createElement('button');
       lock.className = 'layer-lock' + (layer.locked ? ' on' : '');
       lock.textContent = layer.locked ? '🔒' : '🔓';
-      lock.title = layer.locked ? '解锁图层（当前拒绝绘制/移动/变换/删除）' : '锁定图层（防止误编辑）';
+      lock.title = layer.locked ? '解锁图层（当前拒绝绘制/移动/变换/删除；agent 的 op 同样被拒绝，除非它明确 force）' : '锁定图层（防止误编辑——人和 agent 都改不动）';
       lock.addEventListener('click', (e) => {
         e.stopPropagation();
         this.doc.withUndo(layer.locked ? '解锁图层' : '锁定图层', (m) => {
@@ -305,6 +307,20 @@ export class LayersPanel {
         this.render();
       });
       row.append(lock);
+      // provenance: whose layer this is. The owner's (made here, or painted
+      // on here) and the unrecorded (every layer older than the record — the
+      // agent's ops treat it as possibly the owner's) are what the agent must
+      // not rewrite whole; α is the agent's own.
+      const who = layer.madeBy === 'owner' || layer.touchedBy?.includes('owner')
+        ? ['👤', 'owner 的图层（在这里创建或在上面画过）：agent 的 op 要整层改写它，必须明确 force', '.85']
+        : layer.madeBy === 'agent' ? ['α', 'agent 创建的图层，owner 没有在上面画过', '.85']
+        : ['·', '来源未记录（早于来源记录、手工或导入的图层）：agent 的 op 按「可能是 owner 的作品」对待', '.5'];
+      const badge = document.createElement('span');
+      badge.className = 'layer-who';
+      badge.textContent = who[0];
+      badge.title = who[1];
+      badge.style.cssText = `font-size:10px;line-height:1;opacity:${who[2]};width:12px;text-align:center;`;
+      row.append(badge);
       // 锁定透明像素 (T14, PS transparency lock): painting lands only on
       // already-opaque pixels — additive layer flag, render-identical
       const la = document.createElement('button');

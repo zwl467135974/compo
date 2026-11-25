@@ -6,7 +6,7 @@
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
-export const FORMAT_VERSION = 24 as const; // v24: layer.faceFit curtainInnerL/curtainInnerR (the FACE CONTOUR from the parse skin-class span per row + the soft-edge compensation — the photo's own visible face; the walk-based tables mixed curtain edge/crease/ear outer; the line art draws this, the raised tables serve the render); v23: layer.faceFit earBands.contour (the parse mask's own ear segmentation, per row [t, dxInner, dxOuter] faceH fractions — dxInner is the cheek|ear crease, dxOuter the helix; the line art traces it and the silhouette raise follows it — no parametric ear guesses); v22: layer.faceFit earBands.poke (the measured visible-ear poke past the cheek line, faceH fraction — the slab cut caps to it, the photo shows slivers of 2-5px where the trend heuristic opened 26-30px windows); v21: layer.faceFit per-side brow shapes (browShape { left, right } — the mask spans; the analytic brow band sat up to 9px inward and one row short); v20: layer.faceParse (the face-parsing label map as RLE pairs [count, class, …] summing to W*H — the semantic regions the measured upgrade reads; v19: layer.faceFit per-side ear bands (earBands { left, right } with the measured earring flag — a photo may show BOTH ears; the window fade opens the full band); v18: layer.faceFit per-side hair tables (hairHalfL/hairHalfR — the crown lean, measured by the per-side centre-out crown walk); v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
+export const FORMAT_VERSION = 24 as const; // v24:: layer.faceFit curtainInnerL/curtainInnerR (the FACE CONTOUR from the parse skin-class span per row + the soft-edge compensation — the photo's own visible face; the walk-based tables mixed curtain edge/crease/ear outer; the line art draws this, the raised tables serve the render); v23: layer.faceFit earBands.contour (the parse mask's own ear segmentation, per row [t, dxInner, dxOuter] faceH fractions — dxInner is the cheek|ear crease, dxOuter the helix; the line art traces it and the silhouette raise follows it — no parametric ear guesses); v22: layer.faceFit earBands.poke (the measured visible-ear poke past the cheek line, faceH fraction — the slab cut caps to it, the photo shows slivers of 2-5px where the trend heuristic opened 26-30px windows); v21: layer.faceFit per-side brow shapes (browShape { left, right } — the mask spans; the analytic brow band sat up to 9px inward and one row short); v20: layer.faceParse (the face-parsing label map as RLE pairs [count, class, …] summing to W*H — the semantic regions the measured upgrade reads; v19: layer.faceFit per-side ear bands (earBands { left, right } with the measured earring flag — a photo may show BOTH ears; the window fade opens the full band); v18: layer.faceFit per-side hair tables (hairHalfL/hairHalfR — the crown lean, measured by the per-side centre-out crown walk); v17: layer.faceFit per-side outlines (outlineL/outlineR — the photo's real asymmetry) + the per-column hairline (hairlineCols — the real fringe/part shape); v16: layer.conv (the convolution tools as persisted records — blur/smudge/warp/dodge/burn/sponge strokes as data, materialized through the shared TS kernels); v15: layer.faceFit measured silhouette tables (outline / hairHalf / earBand — the fit carries THIS person's geometry, not the canon template); v14: layer.faceFit (the face-paint fit parameters — the Genesis face line); v13: layer.strokes (paint engine v2 — strokes as data); v10: shape.subpaths (boolean ops) + doc paths (v9: text.warp/underline/strike, v8 layer.locked, v7 layer.animation, v6 effects.patternOverlay.blend, v4 text, v5 deep pixels); writers bump on first use: v11 gradient stop alpha, v12 timeline/keyframes/swatches (Genesis)
 
 /** Camera RAW extensions, decoded to PNG at import time (LibRaw). These files
  *  never live inside a project — images/ only ever holds decodable rasters. */
@@ -422,8 +422,21 @@ export interface Layer {
   opacity?: number; // 0..1, default 1
   /** v8: layer lock (PS 全部锁定) — an EDITOR guard, not a compositor
    *  input: painting, transform, move, nudge and delete are refused while
-   *  true. Ops treat it as advisory (an agent may edit deliberately). */
+   *  true. The ops bind the same way: an op that changes its pixels, mask,
+   *  placement or existence refuses without `force: true` (properties stay
+   *  free, so the lock itself can be cleared). */
   locked?: boolean;
+  /** Provenance (additive, any version): who created this layer. The editor
+   *  stamps `owner` on a layer made in it, ops stamp `agent` on a layer they
+   *  create. Absent is no record — every layer of a document older than
+   *  provenance — and no record is protected like the owner's work. */
+  madeBy?: 'owner' | 'agent';
+  /** Provenance: who has written the layer's pixels or mask since it was
+   *  made (the editor stamps `owner` at save, ops stamp `agent`). An
+   *  `owner` here, or `madeBy === 'owner'`, means the layer holds the
+   *  owner's work: ops that would rewrite it wholesale refuse unless the op
+   *  says `force: true`. Painting onto it stays allowed. */
+  touchedBy?: Array<'owner' | 'agent'>;
   /** 锁定透明像素 (T14, additive): painting lands only on pixels that are
    *  already opaque (alpha > 0) — PS's transparency lock. Render-identical
    *  metadata; the editor and the paint ops gate on it. */
@@ -431,7 +444,8 @@ export interface Layer {
   /** v13 strokes-as-data (paint engine v2): the layer's painted strokes are
    *  recorded as data — the imageFile pixels are the rasterization of the
    *  list, so an agent replays the same strokes bit-identically (items
-   *  36–38). Each record: { brush: BrushSettings-shaped, points:
+   *  36–38). A record may carry `by: 'owner' | 'agent'` — ops stamp
+   *  `agent` on records they add. Each record: { brush: BrushSettings-shaped, points:
    *  [{x, y, pressure?, tiltX?, tiltY?, rotation?, wheel?, timeMs?}],
    *  seed: number }. Written by strokePath `record: true` / the native
    *  engine; the frozen TS engine reads and validates but does not render. */

@@ -71,6 +71,8 @@ Exposure's linearization can see that difference.
                                      // but not its layer effects — a solid at 0 is a
                                      // pure shadow/glow carrier
   "blendMode": "screen",             // see below; "normal" on adjustment layers
+  "madeBy": "owner",                 // optional: "owner" | "agent" — who made the layer (see Provenance)
+  "touchedBy": ["agent"],            // optional: who else has written to its pixels or mask
   "mask": {                          // optional, both kinds
     "file": "images/sun.mask.png",
     "enabled": true,
@@ -728,7 +730,11 @@ the field claim `version: 13`.
 
 ### The op surface
 
-`compo apply` / MCP `compo_apply` take an ordered JSON array of ops:
+`compo apply` / MCP `compo_apply` take an ordered JSON array of ops. Every
+op passes the guard first — a locked layer, or one that is (or may be) the
+owner's, refuses a whole rewrite unless that op carries `force: true` (see
+*Provenance* above). The table says what an op does; the guard says when it
+asks first.
 
 | op | what it does |
 |----|--------------|
@@ -857,10 +863,78 @@ semantics. Both are additive; files using either claim `version: 10`
 guard, not a compositor input — the render is identical either way. The
 editor refuses painting (brush/eraser/stamp/gradient family), the type tool,
 free transform, move-drag, arrow nudge and deletion while it is set;
-visibility, stacking order, opacity/blend and rename stay free. Ops treat
-the flag as advisory: an agent may still edit a locked layer deliberately
-(`updateLayer { patch: { locked: false } }` clears it). Files using the
-field claim `version: 8`; the editor's lock toggle bumps automatically.
+visibility, stacking order, opacity/blend and rename stay free. The ops bind
+the same way (the guard below): an op that would change a locked layer's
+pixels, mask, placement or existence refuses unless it carries `force: true`;
+properties stay free, so `updateLayer { id, patch: { locked: null } }`
+clears it. Files using the field claim `version: 8`; the editor's lock
+toggle bumps automatically.
+
+### Provenance — who made what (additive, any version)
+
+A layer can record who made it and who has written to it since, and a stroke
+record can say who added it:
+
+```jsonc
+"madeBy": "owner",                   // "owner" | "agent" — who created the layer
+"touchedBy": ["agent"],              // who else has written to its pixels or mask, in order
+"strokes": [ { …, "by": "agent" } ]  // per record: who added that stroke
+```
+
+- **The editor** stamps `owner`: a layer created in the editor session is
+  `madeBy: "owner"`, and a layer painted on there (pixels or mask) gets
+  `"owner"` in `touchedBy`. A layer that was in the document when it loaded
+  is left alone. The editor's own strokes are not stroke records, so the
+  layer is where its owner's work is marked.
+- **The ops** stamp `agent`: a layer an op creates is `madeBy: "agent"`, a
+  layer of someone else's that an op writes gets `"agent"` in `touchedBy`
+  (the agent writing to its own layer is not recorded), and a stroke record
+  an op adds (`strokePath { record }`, `addStrokes`, `setStrokes`,
+  `planStrokes`) carries `by: "agent"` unless it already says who.
+- A layer with no `madeBy` is **unattributed**: every layer of a document
+  that predates the record, and anything written by hand or by an importer.
+  It is not a claim — and it is not freedom either (below).
+
+The fields are additive: the render is identical either way, a reader that
+does not know them misrenders nothing, and a stamp never moves a document's
+version (the `lockAlpha` and guides rule).
+
+**The guard.** Every op passes `guard()` before it runs. A refusal fails the
+batch — nothing is written — and its message names the layer, why it is
+protected and the ways out. Two things are protected:
+
+1. **A locked layer** refuses any op that would change its pixels, mask,
+   placement or existence — every op, not the brush family alone.
+2. **A layer that is the owner's, or may be** — `madeBy: "owner"`, an
+   `"owner"` in `touchedBy`, a stroke record with `by: "owner"`, or no
+   record at all — refuses to be **rewritten whole**:
+   - removed: `removeLayer`
+   - its pixels replaced: `replaceImage`, `importImage` over the file it
+     sits on, `setLayerAnimation`
+   - its mask swapped out or refined by rule: `setMask`, `clearMask`,
+     `setMaskSource`, `pathToMask`, `applyImage`, `calculations`,
+     `refineMask`
+   - its stroke records replaced: `setStrokes`, an `updateLayer` patch that
+     carries `strokes`
+   - a pass run over all of it by parameter: `warp`, `contentAwareScale`,
+     `contentAwareMove`, `frequencySeparate`, `cleanMatte`, `softenBoundary`,
+     `applyLensProfile`
+
+   Painting onto it is never refused: the brush ops, fills, `heal`,
+   `convStrokes`, `liquify`, `puppetWarp`, `planStrokes` and the face ops add
+   to a layer; they do not replace what is there. That is the difference
+   between a rule and a stroke, and a rule is what has to ask. (An
+   `updateLayer` patch that re-points `mask` at another file is free too —
+   the old mask file stays on disk. A locked layer still refuses it.)
+
+Changing the record of a protected layer — an `updateLayer` patch with
+`madeBy` or `touchedBy` — is guarded the same way: the record is what
+protects it.
+
+`force: true` on the op is the batch saying the edit is meant. It is per op:
+the next op on the same layer needs its own. An unattributed layer that is
+really the agent's is released by recording that once —
+`updateLayer { id, patch: { madeBy: "agent" }, force: true }`.
 
 ### Path anchor `width` — PowerStroke 逐节点宽度 (additive, any version)
 
@@ -891,6 +965,13 @@ v2 engine's atop composite) all gate on it.
 Additive optional fields keep version 1. Semantic changes bump `version`;
 readers reject newer versions loudly rather than misrender.
 
+Provenance — `madeBy`, `touchedBy`, a stroke record's `by` — is additive by
+this rule and takes no version: the render is identical either way, and a
+reader that does not know the fields misrenders nothing. The ops stamp them
+into a document of any version, so the version keeps saying what the
+document needs.
+
+- **v24** — `layer.faceFit` `curtainInnerL` / `curtainInnerR`: the face contour per row, from the parse's skin-class span (with the soft-edge compensation) — the photo's own visible face, where the walk-based tables mixed curtain edge, crease and ear outer. The line art draws it; the raised tables serve the render. Written by `faceFit`; optional.
 - **v23** — `layer.faceFit` `earBands.contour`: the parse mask's own ear segmentation, per row `[t, dxInner, dxOuter]` faceH fractions (dx from the face centre; dxInner = the cheek|ear crease — the separation line, dxOuter = the helix). The line art TRACES it (the measured ear, matching the photo — no parametric ear guesses) and the silhouette raise follows it row by row. Optional; written by `faceFit` when the parsing model served. 4..120 rows.
 - **v22** — `layer.faceFit` `earBands.poke`: the measured visible-ear poke past the cheek line (faceH fraction, 0..0.12). The photo probe puts the visible ear at a 2-5px sliver while the trend heuristic opened 26-30px windows — the ear-window cut now caps its outer edge to the poke, the cheek→hair gap keeps its hair (the pale slab patches were the gap painted as skin). Written by `faceFit`; optional (older fits stay valid, the cap serves when present).
 - **v21** — `layer.faceFit` per-side brow shapes: `browShape { left, right }` — `{ dx0, dx1, top, bot }` faceH fractions (dx from the face centre, dy from the hairline). The semantic mask's own brow span: the analytic band sat up to 9px inward of the real brows and one row short (the measured browL gap). The band shading and the brow hairs follow the measured box; analytic geometry serves when absent. Written by `faceFit` when the optional parsing model served (see v20).

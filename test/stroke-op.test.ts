@@ -477,7 +477,7 @@ await test('setStrokes stores + bumps v13; null strips; exportStrokes refuses in
   mkdirSync(join(dir, 'images'), { recursive: true });
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
     { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
-      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png' }] }) + String.fromCharCode(10));
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', madeBy: 'agent' }] }) + String.fromCharCode(10));
   const cv = createCanvas(100, 100);
   cv.getContext('2d').fillStyle = '#fff';
   cv.getContext('2d').fillRect(0, 0, 100, 100);

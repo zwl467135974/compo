@@ -596,8 +596,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
   const doc = m as Record<string, unknown>;
 
   if (doc.format !== FORMAT_ID) issues.push(`format must be "${FORMAT_ID}"`);
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24].includes(doc.version as number)) {
-    issues.push(`version must be 1..24 (found ${String(doc.version)})`);
+  // the ceiling follows FORMAT_VERSION: a bump is one edit in types.ts
+  const v = doc.version as number;
+  if (!Number.isInteger(v) || v < 1 || v > FORMAT_VERSION) {
+    issues.push(`version must be 1..${FORMAT_VERSION} (found ${String(doc.version)})`);
   }
 
   // spot channels (additive): names + jailed gray-asset files
@@ -785,6 +787,11 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
         issues.push(`${label}: visible must be boolean`);
       if (layer.locked !== undefined && typeof layer.locked !== 'boolean')
         issues.push(`${label}: locked must be boolean`);
+      // provenance (additive, any version): who made a layer and who has written to it
+      if (layer.madeBy !== undefined && layer.madeBy !== 'owner' && layer.madeBy !== 'agent')
+        issues.push(`${label}: madeBy must be "owner" or "agent"`);
+      if (layer.touchedBy !== undefined && (!Array.isArray(layer.touchedBy) || layer.touchedBy.some((w) => w !== 'owner' && w !== 'agent')))
+        issues.push(`${label}: touchedBy is an array of "owner" / "agent"`);
       // v13 strokes-as-data (paint engine v2): reader-side shape validation —
       // the pixels are the rasterization of the records, so the shape must be
       // exact even though the frozen TS engine does not render them.
@@ -926,6 +933,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             if (!st.brush || typeof st.brush !== 'object') {
               issues.push(`${sl}: brush required`);
             }
+            if (st.by !== undefined && st.by !== 'owner' && st.by !== 'agent')
+              issues.push(`${sl}: by must be "owner" or "agent"`);
             if (!Array.isArray(st.points) || st.points.length === 0) {
               issues.push(`${sl}: points must be a non-empty array`);
             } else {

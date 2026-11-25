@@ -68,6 +68,8 @@ scene.compo/
                                      // 不缩图层效果——纯色填充 0 就是纯粹的
                                      // 阴影/发光载体
   "blendMode": "screen",             // 见下；调整图层上必须是 "normal"
+  "madeBy": "owner",                 // 可选："owner" | "agent" —— 谁做的这个图层（见「来源」）
+  "touchedBy": ["agent"],            // 可选：还有谁写过它的像素或蒙版
   "mask": {                          // 可选，两种图层都可用
     "file": "images/sun.mask.png",
     "enabled": true,
@@ -614,7 +616,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 
 ## Op 一览
 
-`compo apply` / MCP `compo_apply` 接受一个有序的 ops JSON 数组：
+`compo apply` / MCP `compo_apply` 接受一个有序的 ops JSON 数组。每个 op 都先过守卫——锁定的图层，或者是（或可能是）owner 的图层，遇到整体改写时，不带 `force: true` 的 op 会被拒绝（见上文「来源」一节）。表格说 op 做什么；守卫说它什么时候得先问一声：
 
 | op | 作用 |
 |----|------|
@@ -729,10 +731,67 @@ fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
 图层上的 `locked: true` 即 PS「全部锁定」的单布尔形式：它是**编辑器**
 守卫，不是合成器输入——渲染结果完全一致。置位期间编辑器拒绝绘制
 （画笔/橡皮/盖章/渐变一族）、文字工具、自由变换、移动拖拽、方向键微移
-与删除；可见性、堆叠顺序、不透明度/混合与重命名保持自由。ops 将该标志
-视为建议性：agent 仍可有意识地编辑锁定图层（`updateLayer { patch:
-{ locked: false } }` 即清除）。使用该字段的文件声明 `version: 8`；
-编辑器的锁开关自动升级。
+与删除；可见性、堆叠顺序、不透明度/混合与重命名保持自由。ops 以同样的
+方式受它约束（见下文的守卫）：会改动锁定图层的像素、蒙版、位置或存在
+与否的 op，不带 `force: true` 就被拒绝；属性仍然自由，所以
+`updateLayer { id, patch: { locked: null } }` 即可解锁。使用该字段的文件
+声明 `version: 8`；编辑器的锁开关自动升级。
+
+### 来源 —— 谁做了什么（加法字段，不限版本）
+
+图层可以记录是谁做的、之后谁又写过它，笔画记录可以记下是谁加的：
+
+```jsonc
+"madeBy": "owner",                   // "owner" | "agent" —— 谁创建了这个图层
+"touchedBy": ["agent"],              // 还有谁写过它的像素或蒙版，按先后
+"strokes": [ { …, "by": "agent" } ]  // 每条记录：这一笔是谁加的
+```
+
+- **编辑器**盖 `owner` 的戳：编辑器会话里新建的图层是
+  `madeBy: "owner"`；在里面画过（像素或蒙版）的图层，`touchedBy` 里加上
+  `"owner"`。打开文档时就在的图层不动。编辑器自己的笔画不是笔画记录，
+  所以 owner 的作品记在图层这一级。
+- **ops** 盖 `agent` 的戳：op 创建的图层是 `madeBy: "agent"`；op 写过别人
+  的图层，`touchedBy` 里加上 `"agent"`（agent 写自己建的图层不记）；op
+  添加的笔画记录（`strokePath { record }`、`addStrokes`、`setStrokes`、
+  `planStrokes`）带 `by: "agent"`，记录本身已写明是谁的除外。
+- 没有 `madeBy` 的图层是**来源未记录**：来源记录出现之前的所有文档里的
+  图层，以及手工或导入器写入的图层。这不是任何声明——但也不等于可以
+  随便改（见下文）。
+
+这些字段是加法字段：两种情况下渲染完全一致，不认识它们的读取器也不会
+画错，盖戳不改变文档的版本号（与 `lockAlpha`、参考线是同一条规则）。
+
+**守卫。** 每个 op 执行前都先过 `guard()`。被拒绝即整批失败——什么都不
+写入——错误信息点名图层、受保护的原因和出路。受保护的有两类：
+
+1. **锁定的图层**拒绝任何会改动它像素、蒙版、位置或存在与否的 op——
+   是所有 op，不只是画笔一族。
+2. **是 owner 的、或可能是 owner 的图层**——`madeBy: "owner"`、
+   `touchedBy` 里有 `"owner"`、有 `by: "owner"` 的笔画记录，或者干脆没有
+   记录——拒绝被**整层改写**：
+   - 删除：`removeLayer`
+   - 像素被替换：`replaceImage`、`importImage` 覆盖它所在的文件、
+     `setLayerAnimation`
+   - 蒙版被换掉或按规则精修：`setMask`、`clearMask`、`setMaskSource`、
+     `pathToMask`、`applyImage`、`calculations`、`refineMask`
+   - 笔画记录被替换：`setStrokes`、带 `strokes` 的 `updateLayer` 补丁
+   - 按参数对整层跑一遍：`warp`、`contentAwareScale`、`contentAwareMove`、
+     `frequencySeparate`、`cleanMatte`、`softenBoundary`、`applyLensProfile`
+
+   往上画永远不被拒绝：画笔类 op、填充、`heal`、`convStrokes`、
+   `liquify`、`puppetWarp`、`planStrokes` 和人脸类 op 是往图层里加东西，
+   不是替换已有的内容。这就是「规则」和「一笔」的区别——规则必须先问。
+   （`updateLayer` 补丁把 `mask` 重新指向另一个文件也是自由的——旧蒙版
+   文件还在磁盘上；锁定的图层仍然拒绝它。）
+
+改动受保护图层的记录——带 `madeBy` 或 `touchedBy` 的 `updateLayer` 补丁
+——同样受守卫：记录正是保护它的东西。
+
+op 上的 `force: true` 就是这一批在声明：这次改动是故意的。它只管这一个
+op：下一个动同一图层的 op 需要自己的那一份。来源未记录、但其实是 agent
+自己的图层，说一次就放行——
+`updateLayer { id, patch: { madeBy: "agent" }, force: true }`。
 
 ### 路径锚点 `width` —— PowerStroke 逐节点宽度（加法字段，不限版本）
 
@@ -755,8 +814,11 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 
 ## 版本策略
 
-新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，
+新增可选字段保持版本 1。语义变更则提升 `version`；读取器对新版本大声报错，而不是渲染错。
 
+来源记录——`madeBy`、`touchedBy`、笔画记录的 `by`——按这条规则属于加法字段，不占版本号：两种情况下渲染完全一致，不认识这些字段的读取器也不会画错。ops 把它们盖进任何版本的文档，所以版本号仍然只说明文档需要什么。
+
+- **v24** —— `layer.faceFit` `curtainInnerL` / `curtainInnerR`：逐行的面部轮廓，取自解析结果里皮肤类的跨度（含软边补偿）——照片自己可见的脸；基于行走的表把幕帘边缘、折痕和耳朵外缘混在了一起。线稿描它，抬升后的表供渲染用。由 `faceFit` 写入；可选。
 - **v23** —— `layer.faceFit` `earBands.contour`：parse 掩码自己的耳朵分割，逐行 `[t, dxInner, dxOuter]`（faceH 比例，dx 相对脸中心；dxInner = 颊|耳折线——分离线，dxOuter = 耳廓）。线稿**描**它（实测的耳朵，与原图对应——不再参数化猜耳），剪影抬升逐行跟随。可选；解析模型在场时由 `faceFit` 写入。4..120 行。
 - **v22** —— `layer.faceFit` `earBands.poke`：实测可见耳过颊线的外凸量（faceH 比例，0..0.12）。照片探针显示可见耳只有 2-5px 的窄条，而趋势启发式开了 26-30px 的窗——耳窗切割现在把外缘钳到外凸量，颊→发的缝隙保住头发（苍白耳板就是缝隙被画成皮肤）。由 `faceFit` 写入；可选（旧拟合仍合法，缺省时不钳）。
 - **v21** —— `layer.faceFit` 逐侧眉形：`browShape { left, right }`——`{ dx0, dx1, top, bot }` faceH 比例（dx 自面部中心，dy 自发际行）。语义掩码自身的眉跨度：解析带比真眉向内最多 9px、下缘短一行（实测 browL 差距）。带着色与眉毛发沿实测盒；缺省 = 解析几何顶上。由 `faceFit` 在可选解析模型服务时写入（见 v20）。

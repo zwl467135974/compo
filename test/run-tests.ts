@@ -1051,7 +1051,7 @@ await test('versions: group masks require v3; live masks require v4; deep pixels
 await test('ops: setMask on a group bumps the manifest to v3', async () => {
   const red = await solidPng(root, 'opsm-red.png', 32, 32, [255, 0, 0, 255]);
   const dir = await build({ dir: '', layers: [
-    { id: 'grp', kind: 'image', isGroup: true },
+    { id: 'grp', kind: 'image', isGroup: true, madeBy: 'agent' },
     { id: 'r', kind: 'image', src: red, parentId: 'grp' },
   ] });
   await applyOps(dir, [{ op: 'setMask', id: 'grp', fill: [{ shape: 'rect', x: 0, y: 0, width: 32, height: 64, color: '#ffffff' }] }]);
@@ -1107,8 +1107,8 @@ await test('live mask (v4): gates by the source layer luma, live on source edits
 await test('live mask: loader rejects bad references and cycles; ops set/clear round-trip', async () => {
   const red = await solidPng(root, 'lme-red.png', 32, 32, [255, 0, 0, 255]);
   const dir = await build({ dir: '', layers: [
-    { id: 'a', kind: 'image', src: red },
-    { id: 'b', kind: 'image', src: red },
+    { id: 'a', kind: 'image', src: red, madeBy: 'agent' },
+    { id: 'b', kind: 'image', src: red, madeBy: 'agent' },
   ] });
   await applyOps(dir, [{ op: 'setMaskSource', id: 'a', sourceLayerId: 'b' }]);
   let m = loadProject(dir).manifest;
@@ -2429,7 +2429,7 @@ await test('contentAwareMove: the object lands, the hole fills from the surround
     format: 'compo-project', version: 2, canvas: { width: 120, height: 90 },
     layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png' }],
   }) + '\n');
-  await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 30, y: 20, w: 30, h: 24 }, to: { x: 80, y: 50 }, seed: 7 }]);
+  await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 30, y: 20, w: 30, h: 24 }, to: { x: 80, y: 50 }, seed: 7, force: true }]);
   const p = await loadProject(dir);
   const probe = await import('../src/probe.js');
   const r = await probe.probeProject(dir, { points: [
@@ -2466,14 +2466,14 @@ await test('contentAwareMove: determinism and the region guard', async () => {
   // the region must sit inside the raster
   const guard = mk();
   await assert.rejects(
-    () => applyOps(guard, [{ op: 'contentAwareMove', id: 'a', region: { x: 60, y: 40, w: 50, h: 30 }, to: { x: 0, y: 0 } }]),
+    () => applyOps(guard, [{ op: 'contentAwareMove', id: 'a', region: { x: 60, y: 40, w: 50, h: 30 }, to: { x: 0, y: 0 }, force: true }]),
     /region must sit fully inside/,
   );
   // determinism: two identical projects, the same op and seed → identical
   // bake bytes (the fill is seeded, not random)
   const bakeOf = async (seed: number): Promise<Buffer> => {
     const dir = mk();
-    await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 10, y: 10, w: 20, h: 16 }, to: { x: 40, y: 30 }, seed }]);
+    await applyOps(dir, [{ op: 'contentAwareMove', id: 'a', region: { x: 10, y: 10, w: 20, h: 16 }, to: { x: 40, y: 30 }, seed, force: true }]);
     return readFileSync(join(dir, 'images', 'a.moved.png'));
   };
   assert.ok((await bakeOf(7)).equals(await bakeOf(7)), 'same seed → identical bake bytes');

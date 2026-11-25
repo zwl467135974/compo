@@ -116,7 +116,9 @@ await test('ml: cut-subject flow masks a project through the ops pipeline', asyn
   if (res.model !== 'u2net' && res.model !== 'u2netp') throw new Error(`unexpected model ${res.model}`);
   const tmp = join(tmpdir(), `compo-ml-test-${layer.id}.png`);
   writeFileSync(tmp, res.matte);
-  await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp }]);
+  // as the tool does when asked for: the demo layer has no record of who made
+  // it, and a mask replaces the layer's mask whole
+  await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp, force: true }]);
   rmSync(tmp, { force: true });
   const after = loadProject(dir);
   const maskFile = after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file;

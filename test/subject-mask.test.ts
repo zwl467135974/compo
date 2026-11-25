@@ -46,7 +46,7 @@ async function project(): Promise<string> {
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
     format: 'compo-project', version: 2,
     canvas: { width: W, height: H },
-    layers: [{ id: 'a', name: 'A', kind: 'image', imageFile: 'images/a.png', transform: { x: 0, y: 0, width: W, height: H } }],
+    layers: [{ id: 'a', name: 'A', kind: 'image', imageFile: 'images/a.png', transform: { x: 0, y: 0, width: W, height: H }, madeBy: 'agent' }],
   }) + '\n');
   return dir;
 }
@@ -153,7 +153,7 @@ await test('setMask subject session: add without a mask refuses', async () => {
   writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
     format: 'compo-project', version: 2,
     canvas: { width: W, height: H },
-    layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png', transform: { x: 0, y: 0, width: W, height: H } }],
+    layers: [{ id: 'a', kind: 'image', imageFile: 'images/a.png', transform: { x: 0, y: 0, width: W, height: H }, madeBy: 'agent' }],
   }) + '\n');
   await assert.rejects(
     applyOps(dir, [{ op: 'setMask', id: 'a', subject: { mode: 'add' } } as unknown as Op]),

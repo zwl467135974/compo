@@ -54,6 +54,7 @@
 | Lens distortion and vignetting | Same as Photoshop’s lens correction | lens-fix |
 | Lens correction (lensfun) | Same as Photoshop’s lens correction | lens-profile |
 | Liquify | Same as Photoshop’s liquify | liquify |
+| Locks that bind, and who made a layer | Photoshop's layer lock | locks-provenance |
 | Magic wand | Same as Photoshop’s wand | magic-wand |
 | Marquee and elliptical marquee | Same as Photoshop’s marquee tools | marquee |
 | Paint on a mask | Same as painting a mask in Photoshop | mask-paint |

@@ -64,7 +64,7 @@ export interface FillSpec {
  *  released (`clipTo: null` failed validation as "not a non-empty string"). */
 export type LayerPatch = { [K in Exclude<keyof Layer, 'id' | 'kind'>]?: Layer[K] | null };
 
-export type Op =
+type OpBody =
   | { op: 'addLayer'; layer: Layer; imageSource?: string; above?: string }
   | { op: 'updateLayer'; id: string; patch: LayerPatch }
   | { op: 'removeLayer'; id: string }
@@ -570,6 +570,11 @@ export type Op =
   | { op: 'alignLayers'; ids: string[]; to: 'canvas' | 'group'; edge: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' } // the layout affordance: move layer frames to canvas or group-union edges/centers (transform-frame bounds)
   | { op: 'distributeLayers'; ids: string[]; axis: 'x' | 'y' }; // even center spacing between the extremes (≥3 layers)
 
+/** Any op may carry `force: true`: the batch states that this edit of
+ *  a LOCKED layer, or of one that is (or may be) the owner's work, is
+ *  intended. Without it such an op is refused — see guard(). */
+export type Op = OpBody & { force?: boolean };
+
 export interface ApplyReport {
   root: string;
   applied: number;
@@ -824,6 +829,7 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
       if (op.record) {
         const out = JSON.parse(res.stdout) as { record: Record<string, unknown> };
         const strokes = (layer.strokes ?? []) as Array<Record<string, unknown>>;
+        if (out.record.by === undefined) out.record.by = 'agent';
         strokes.push(out.record);
         layer.strokes = strokes;
         if (m.version < 13) m.version = 13;
@@ -1138,9 +1144,140 @@ async function faceParseMaskPng(
   return rel;
 }
 
+/** Who made what, and what the lock stops. A layer's lock used to be
+ *  advisory on this surface — thirteen brush-type ops respected it,
+ *  everything else from `replaceImage` to `removeLayer` walked through — and
+ *  nothing recorded whose work a layer held, so a rule of the agent's cut the
+ *  owner's hand-drawn ear outlines into dashes. Now every op passes guard():
+ *  a locked layer refuses a change, and a layer that is (or may be) the
+ *  owner's refuses to be rewritten whole; `force: true` on the op is the
+ *  batch saying it meant it. The record is additive — a stamp never moves a
+ *  document's version, so the version keeps saying what the document needs. */
+type Who = 'owner' | 'agent';
+
+/** ops that rewrite a layer whole: what it holds is replaced, or a pass runs
+ *  over all of it by parameter. The brush-type ops are not in here — a
+ *  stroke, a heal, a smudge or a liquify push is placed by hand and adds to
+ *  the layer; a mask swapped out or an edge pass over its silhouette is a
+ *  rule, and a rule has to ask. */
+const WHOLESALE = new Set<string>([
+  'removeLayer', 'replaceImage', 'importImage', 'setStrokes', 'setLayerAnimation',
+  'warp', 'contentAwareScale', 'contentAwareMove', 'frequencySeparate', 'cleanMatte', 'softenBoundary', 'applyLensProfile',
+  'setMask', 'clearMask', 'setMaskSource', 'pathToMask', 'applyImage', 'calculations', 'refineMask',
+]);
+
+/** the ops that write a layer's own raster */
+const PIXEL_OPS = new Set<string>([
+  'setStrokes', 'addStrokes', 'heal', 'paintGradient', 'paintBucket', 'lassoFill', 'paintPowerStroke',
+  'convStrokes', 'softenBoundary', 'paintProcedural', 'applyLensProfile', 'liquify', 'warp',
+  'contentAwareScale', 'contentAwareMove', 'puppetWarp', 'frequencySeparate', 'cleanMatte', 'replaceImage', 'setLayerAnimation',
+]);
+
+type Target = { id: string; what: 'pixels' | 'mask' | 'existence' | 'place'; whole?: true };
+
+/** the layers an op rewrites, and what it rewrites in them */
+function opTargets(op: Op, m: Manifest): Target[] {
+  const one = (id: string | undefined, what: 'pixels' | 'mask'): Target[] =>
+    id ? [{ id, what }] : [];
+  const sharing = (rel: string): string[] => m.layers.filter((l) => l.imageFile === rel).map((l) => l.id);
+  switch (op.op) {
+    case 'removeLayer':
+      return [{ id: op.id, what: 'existence' }];
+    case 'updateLayer':
+      // properties are free on a locked layer (opacity, blend, its own lock); a patch that
+      // swaps the mask is a mask change, one that replaces the stroke records a whole rewrite
+      return [
+        ...('mask' in op.patch || 'maskSourceId' in op.patch ? [{ id: op.id, what: 'mask' as const }] : []),
+        ...('strokes' in op.patch ? [{ id: op.id, what: 'pixels' as const, whole: true as const }] : []),
+      ];
+    case 'setMask': case 'clearMask': case 'setMaskSource': case 'applyImage': case 'calculations': case 'refineMask':
+      return [{ id: op.id, what: 'mask' }];
+    case 'pathToMask':
+      return [{ id: op.layerId, what: 'mask' }];
+    case 'strokePath':
+      return [{ id: op.id, what: op.target === 'mask' ? 'mask' : 'pixels' }];
+    case 'faceRender': case 'faceDetail': case 'faceOutline': case 'planStrokes':
+      return one(op.into, 'pixels');
+    case 'replaceImage': {
+      const own = m.layers.find((l) => l.id === op.id)?.imageFile;
+      return [...one(op.id, 'pixels'), ...(own ? sharing(own).map((id) => ({ id, what: 'pixels' as const })) : [])];
+    }
+    case 'importImage':
+      // overwrites images/<as>.png in place: every layer on that file changes
+      return sharing(`images/${op.as}.png`).map((id) => ({ id, what: 'pixels' as const }));
+    case 'alignLayers': case 'distributeLayers':
+      return op.ids.map((id) => ({ id, what: 'place' as const }));
+    default:
+      return PIXEL_OPS.has(op.op) ? one((op as { id?: string }).id, 'pixels') : [];
+  }
+}
+
+const UNATTRIBUTED = 'carries no record of who made it';
+
+/** why the layer is protected, or null when it is not: made by the owner,
+ *  painted on by them, carrying their strokes — or with no record at all.
+ *  The last case is every layer of a document that predates the record,
+ *  and most of those are the owner's, so the guard fails closed on them.
+ *  The record is what releases a layer, and changing it is a guarded act. */
+function protectedWhy(layer: Layer): string | null {
+  if (layer.madeBy === 'owner') return 'is made by the owner';
+  if (layer.touchedBy?.includes('owner')) return 'was painted on by the owner';
+  if ((layer.strokes as Array<Record<string, unknown>> | undefined)?.some((st) => st?.by === 'owner')) return 'holds strokes by the owner';
+  return layer.madeBy === 'agent' ? null : UNATTRIBUTED;
+}
+
+/** Refuses an op that a locked layer, or a layer that is (or may be) the
+ *  owner's, must refuse. A missing layer id is left to the op's own error. */
+function guard(m: Manifest, op: Op): void {
+  if (op.force === true) return;
+  for (const { id, what, whole } of opTargets(op, m)) {
+    const layer = m.layers.find((l) => l.id === id);
+    if (!layer) continue;
+    if (layer.locked) {
+      const change = what === 'existence' ? 'being removed' : what === 'place' ? 'being moved' : `changes to its ${what}`;
+      throw new Error(`${op.op}: layer "${id}" is locked and refuses ${change}. Unlock it first (updateLayer { id: "${id}", patch: { locked: null } }), or pass force: true on the op when the edit is meant`);
+    }
+    const why = what === 'place' ? null : protectedWhy(layer);
+    if (why && (WHOLESALE.has(op.op) || whole)) {
+      const out = why === UNATTRIBUTED
+        ? `Look at it first (compo_render with layers: ["${id}"]), then pass force: true on the op when the rewrite is meant — and if the layer is the agent's own, say so once (updateLayer { id: "${id}", patch: { madeBy: "agent" }, force: true }) and it stops asking`
+        : 'Paint onto it instead, or pass force: true on the op when the rewrite is meant';
+      throw new Error(`${op.op}: layer "${id}" ${why}, and ${op.op} would rewrite it whole. ${out}`);
+    }
+  }
+  // the record is what protects a layer, so re-attributing a protected one
+  // is a guarded act too — every release from the guard is one `force`
+  if (op.op === 'updateLayer' && ('madeBy' in op.patch || 'touchedBy' in op.patch)) {
+    const layer = m.layers.find((l) => l.id === op.id);
+    const why = layer ? protectedWhy(layer) : null;
+    if (why) {
+      throw new Error(`${op.op}: layer "${op.id}" ${why}; changing who it is recorded as needs force: true on the op`);
+    }
+  }
+}
+
+function stampMade(layer: Layer): void {
+  if (layer.madeBy === undefined) layer.madeBy = 'agent';
+}
+
+function stampTouched(layer: Layer, who: Who): void {
+  if (layer.madeBy === who) return; // the maker writing to their own layer is no news
+  if (!layer.touchedBy?.includes(who)) layer.touchedBy = [...(layer.touchedBy ?? []), who];
+}
+
+/** copies of stroke records, each stamped with who added it */
+function stampRecords(records: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const out = (records ?? []).map((r) => ({ ...r }));
+  for (const r of out) if (r && r.by === undefined) r.by = 'agent';
+  return out;
+}
+
 /** `dry`: the batch runs on a scratch copy — an op that writes OUTSIDE the
  *  project (an export to a named path) is skipped, so a dry run writes nothing anywhere. */
 async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise<void> {
+  guard(m, op);
+  const written = opTargets(op, m).filter((t) => t.what !== 'place');
+  const known = new Set(m.layers.map((l) => l.id));
   switch (op.op) {
     case 'addLayer': {
       const layer = structuredClone(op.layer);
@@ -1321,7 +1458,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const li = findIndex(m, id);
       const layer = m.layers[li];
       if (layer.kind !== 'image') throw new Error('setStrokes: needs an image layer');
-      if (layer.locked) throw new Error('setStrokes: layer is locked');
       if (!op.strokes || op.strokes === null) {
         delete layer.strokes;
         break;
@@ -1333,7 +1469,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`setStrokes: strokes[${si}].points must be a non-empty array`);
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
       });
-      layer.strokes = op.strokes as Array<Record<string, unknown>>;
+      layer.strokes = stampRecords(op.strokes as Array<Record<string, unknown>>);
       if (m.version < 13) m.version = 13;
       // P1.4: the PNG is the rasterization of the stroke list — re-materialize
       if (layer.strokes.length > 0) {
@@ -1359,7 +1495,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const li = findIndex(m, id);
       const layer = m.layers[li];
       if (layer.kind !== 'image') throw new Error('addStrokes: needs an image layer');
-      if (layer.locked) throw new Error('addStrokes: layer is locked');
       if (!Array.isArray(op.strokes) || op.strokes.length === 0) throw new Error('addStrokes: strokes must be a non-empty array');
       const existing = (layer.strokes ?? []) as Array<Record<string, unknown>>;
       if (existing.length + op.strokes.length > 10_000) throw new Error('addStrokes: at most 10_000 strokes per layer');
@@ -1368,7 +1503,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`addStrokes: strokes[${si}].points must be a non-empty array`);
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`addStrokes: strokes[${si}].seed must be a number`);
       });
-      layer.strokes = [...existing, ...(op.strokes as Array<Record<string, unknown>>)];
+      layer.strokes = [...existing, ...stampRecords(op.strokes as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;
       // P1.4: incremental materialization — only the appended tail replays
       if (!layer.imageFile) {
@@ -2164,7 +2299,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       // PS Puppet Warp — the ARAP mesh deformation baked into the layer PNG
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('puppetWarp: needs an image layer');
-      if (layer.locked) throw new Error('puppetWarp: layer is locked');
       if ((layer.blendMode ?? 'normal') !== 'normal' || layer.effects || layer.clipTo || layer.maskSourceId || layer.animation)
         throw new Error('puppetWarp: flatten first — the layer must be a plain Normal-blend pixel layer');
       if (!op.pins || op.pins.length < 1) throw new Error('puppetWarp: needs at least one pin');
@@ -2376,7 +2510,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if ((op as Record<string, unknown>).brush !== undefined) {
         const layer0 = m.layers[findIndex(m, op.id)];
         if (layer0.kind !== 'image') throw new Error('strokePath: needs an image layer');
-        if (layer0.locked) throw new Error('strokePath: layer is locked (advisory — clear it first if the edit is deliberate)');
         await forwardStrokeV2(root, m, op as Record<string, unknown>, layer0);
         break;
       }
@@ -2384,7 +2517,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (layer.kind !== 'image') throw new Error('strokePath: needs an image layer');
       const target = op.target ?? 'pixels';
       if (target !== 'pixels' && target !== 'mask') throw new Error('strokePath: target must be "pixels" or "mask"');
-      if (layer.locked) throw new Error('strokePath: layer is locked (advisory — clear it first if the edit is deliberate)');
       // polyline source: the stored path's flattened subpaths (描边路径 — each
       // subpath is its own stroke, holes never connect), or the raw points
       let polys: Array<Array<{ x: number; y: number }>>;
@@ -2813,7 +2945,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'paintGradient': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintGradient: needs an image layer');
-      if (layer.locked) throw new Error('paintGradient: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('paintGradient: rotated layers are not paint-targetable');
       const [c0, c1] = op.colors ?? [[0, 0, 0], [255, 255, 255]];
       const { loadImage } = await import('@napi-rs/canvas');
@@ -2887,7 +3018,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'paintBucket': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintBucket: needs an image layer');
-      if (layer.locked) throw new Error('paintBucket: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('paintBucket: rotated layers are not paint-targetable');
       const { loadImage } = await import('@napi-rs/canvas');
       const img = await loadImage(resolve(root, layer.imageFile));
@@ -2940,7 +3070,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'lassoFill': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('lassoFill: needs an image layer');
-      if (layer.locked) throw new Error('lassoFill: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('lassoFill: rotated layers are not paint-targetable');
       if (!op.points?.length || op.points.length < 3) throw new Error('lassoFill: needs a polygon (≥3 points)');
       const { loadImage } = await import('@napi-rs/canvas');
@@ -3005,7 +3134,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'paintPowerStroke': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintPowerStroke: needs an image layer');
-      if (layer.locked) throw new Error('paintPowerStroke: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('paintPowerStroke: rotated layers are not paint-targetable');
       const { loadImage } = await import('@napi-rs/canvas');
       const img = await loadImage(resolve(root, layer.imageFile));
@@ -3238,7 +3366,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       });
       const existing = (into.strokes ?? []) as Array<Record<string, unknown>>;
       if (existing.length + strokes.length > 10_000) throw new Error('planStrokes: the combined strokes exceed the 10_000 cap');
-      into.strokes = [...existing, ...(strokes as unknown as Array<Record<string, unknown>>)];
+      into.strokes = [...existing, ...stampRecords(strokes as unknown as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;
       if (!into.imageFile) {
         const rel = `images/${op.into}.png`;
@@ -3279,7 +3407,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       // buffer dab-to-dab, so order IS the semantics.
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('convStrokes: needs an image layer with pixels');
-      if (layer.locked) throw new Error('convStrokes: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('convStrokes: rotated layers are not paint-targetable');
       if (!Array.isArray(op.strokes) || op.strokes.length === 0) throw new Error('convStrokes: strokes must be a non-empty array');
       const TOOLS = ['blur', 'smudge', 'warp', 'dodge', 'burn', 'sponge'];
@@ -3306,7 +3433,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       // reference's soft-focus read, and the records persist like strokes
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('softenBoundary: needs an image layer with pixels');
-      if (layer.locked) throw new Error('softenBoundary: layer is locked (advisory — clear it first if the edit is deliberate)');
       const fitLayer = op.from ? m.layers[findIndex(m, op.from)] : layer;
       const fit = (fitLayer.faceFit ?? (op.from ? undefined : layer.faceFit)) as unknown as import('./paint/face-fit.js').FaceFitData | undefined;
       if (!fit) throw new Error('softenBoundary: no faceFit found (faceFit first, or name the fit layer with `from`)');
@@ -3326,7 +3452,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'paintProcedural': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('paintProcedural: needs an image layer');
-      if (layer.locked) throw new Error('paintProcedural: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (layer.transform?.rotation) throw new Error('paintProcedural: rotated layers are not paint-targetable');
       const { loadImage } = await import('@napi-rs/canvas');
       const img = await loadImage(resolve(root, layer.imageFile));
@@ -3398,7 +3523,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'applyLensProfile': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('applyLensProfile: needs an image layer');
-      if (layer.locked) throw new Error('applyLensProfile: layer is locked (advisory — clear it first if the edit is deliberate)');
       const { findLens, profileAt, applyLensProfileRGBA } = await import('./lensfun.js');
       const hits = findLens(op.model, op.maker);
       if (!hits.length) throw new Error(`applyLensProfile: no calibrated lens matches "${op.model}"`);
@@ -3422,7 +3546,6 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'liquify': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('liquify: needs an image layer');
-      if (layer.locked) throw new Error('liquify: layer is locked (advisory — clear it first if the edit is deliberate)');
       if (!Array.isArray(op.strokes) || !op.strokes.length) throw new Error('liquify: needs at least one stroke');
       const { loadImage } = await import('@napi-rs/canvas');
       const img = await loadImage(resolve(root, layer.imageFile));
@@ -3685,6 +3808,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     }
     default:
       throw new Error(`unknown op: ${(op as { op: string }).op}`);
+  }
+  // every layer this op made is the agent's, and every layer it wrote is touched by the agent
+  for (const l of m.layers) {
+    if (!known.has(l.id)) stampMade(l);
+  }
+  for (const { id } of written) {
+    const l = m.layers.find((x) => x.id === id);
+    if (l && known.has(l.id)) stampTouched(l, 'agent');
   }
 }
 

@@ -473,7 +473,8 @@ function animFileOf(layer: Layer, pick: number): string {
  *  names), so toggling an eye must never drop the cache — on a 773-layer
  *  document that was a 26-second freeze per click. */
 function unitSignature(layer: Layer): string {
-  return JSON.stringify(layer, (k, v) => (k === 'visible' || k === 'name' ? undefined : v));
+  // provenance and locks are metadata: neither changes a flatten
+  return JSON.stringify(layer, (k, v) => (k === 'visible' || k === 'name' || k === 'madeBy' || k === 'touchedBy' || k === 'locked' || k === 'lockAlpha' ? undefined : v));
 }
 
 /** Decodes the pattern-overlay tile (cached by file path on the ctx). */

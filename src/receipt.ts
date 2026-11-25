@@ -51,6 +51,9 @@ export interface LayerReceipt {
   mask?: MaskReceipt;
   /** base64 PNG of the visible pixels over grey, ≤ 128 px a side */
   thumb?: string;
+  /** provenance: who made the layer and who has written to it (absent when never stamped) */
+  madeBy?: 'owner' | 'agent';
+  touchedBy?: Array<'owner' | 'agent'>;
 }
 
 /** Every file under `dir`, keyed by its path with `prefix` in front → "mtime-ns:size". */
@@ -174,6 +177,8 @@ async function one(root: string, manifest: Manifest, layer: Layer, written: Set<
     return r;
   }
   if (layer.adjustment) r.adjustment = layer.adjustment.type;
+  if (layer.madeBy !== undefined) r.madeBy = layer.madeBy;
+  if (layer.touchedBy) r.touchedBy = [...layer.touchedBy];
 
   let pixels: CanvasLike | null = null;
   let pw = 0, ph = 0;

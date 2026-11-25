@@ -170,6 +170,18 @@ says otherwise. Strokes and layers carry who made them (`owner` or `agent`);
 what the owner drew is protected by default. In the portrait, a rule of the
 agent's cut the owner's ear outlines into dashes; with provenance the rule
 would have had to ask.
+*Landed 2026-11-25.* Every op passes one guard. A locked layer refuses any
+op that would change its pixels, mask, placement or existence. A layer that
+is the owner's — or may be — refuses to be rewritten whole: removed, pixels
+replaced, mask swapped or refined by rule, stroke records replaced, a pass
+run over all of it; painting onto it is never refused. Layers carry
+`madeBy` and `touchedBy`, stroke records `by`: the editor stamps the
+owner's at save, the ops stamp their own. A layer with no record is every
+layer older than the record — all 26 of the portrait — and it is protected
+too: on the portrait a batch that removes `ink-original` is refused in
+1.2 s and nothing is written. `force: true` on the op is the batch saying it
+meant it, and re-attributing a protected layer needs it as well. The record
+is additive and takes no version (ROADMAP, 2026-11-25).
 
 **3.6 Concurrent edits (editor, M).** Today the choice is per document:
 adopt the agent's version and drop the unsaved edits, or keep the edits and

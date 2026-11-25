@@ -135,7 +135,7 @@ function applyReply(report: ApplyReport): Reply {
 
 server.tool(
   'compo_apply',
-  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage and the rest of the op surface). Engine re-validates before saving; on failure nothing is written. The reply is a receipt: per layer the batch touched — its bounds, coverage and mean colour, the reveal share of its mask with an ASCII map of it, and a thumbnail for every layer whose pixels or mask were written. dryRun applies the batch to a scratch copy and saves nothing; preview also returns the composite of the result as an image — dryRun + preview is "look before committing". A patch value of null clears its optional field (updateLayer { clipTo: null } releases a clip).',
+  'Apply a batch of ops to a project atomically (addLayer/updateLayer/removeLayer/reorderLayer/setMask/clearMask/importImage/replaceImage and the rest of the op surface). Engine re-validates before saving; on failure nothing is written. The reply is a receipt: per layer the batch touched — its bounds, coverage and mean colour, the reveal share of its mask with an ASCII map of it, and a thumbnail for every layer whose pixels or mask were written. dryRun applies the batch to a scratch copy and saves nothing; preview also returns the composite of the result as an image — dryRun + preview is "look before committing". A patch value of null clears its optional field (updateLayer { clipTo: null } releases a clip). THE GUARD: a locked layer refuses any op that changes its pixels, mask, placement or existence, and a layer that is — or may be — the owner\'s (madeBy "owner", painted on by them, or carrying no record of who made it — every layer of a document that predates the record) refuses a whole rewrite — removal, replaced pixels, a swapped mask, a pass over all of it. The error names the layer, why it is protected and the ways out; force: true on that one op is the batch saying the rewrite is meant. Add it when it is meant, not to make the error go away: painting onto the layer is never refused.',
   {
     projectDir: z.string(),
     ops: z.array(z.record(z.any())),
@@ -190,9 +190,13 @@ server.tool(
 
 server.tool(
   'compo_cut_subject',
-  'ML subject matte (bundled u2net full by default, u2netp fallback, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. model: explicit id override — u2net, u2netp, or birefnet_lite (GPU-class, opt-in: needs models/birefnet_lite.onnx dropped in; ~30 s+ on CPU). Combine with compo_probe to verify coverage.',
-  { projectDir: z.string(), layerId: z.string().optional(), model: z.string().optional(), opId: OP_ID },
-  async ({ projectDir, layerId, model, opId }, extra) => withLedger('compo_cut_subject', opId, extra?.signal, async () => {
+  'ML subject matte (bundled u2net full by default, u2netp fallback, CPU): computes a model segmentation of the layer, refines it onto image edges with the guided filter, and installs it as the layer mask through the atomic setMask op. Defaults to the topmost pixel layer. model: explicit id override — u2net, u2netp, or birefnet_lite (GPU-class, opt-in: needs models/birefnet_lite.onnx dropped in; ~30 s+ on CPU). The mask replaces the layer\'s mask whole, so a locked layer is refused, and a layer that is — or may be — the owner\'s (made by them, painted on by them, or with no record of who made it — every layer of a document that predates the record) needs force: true. Combine with compo_probe to verify coverage.',
+  {
+    projectDir: z.string(), layerId: z.string().optional(), model: z.string().optional(),
+    force: z.boolean().optional().describe('pass true when replacing this layer\'s mask is meant although the layer is (or may be) the owner\'s work'),
+    opId: OP_ID,
+  },
+  async ({ projectDir, layerId, model, force, opId }, extra) => withLedger('compo_cut_subject', opId, extra?.signal, async () => {
     const dir = resolve(projectDir);
     const models = process.env.COMPO_MODELS ?? resolve('models');
     if (model && mlResolveModel(models, model) === null) {
@@ -210,7 +214,7 @@ server.tool(
     if (!res) return 'FAILED: matte inference failed';
     const tmp = join(tmpdir(), `compo-ml-${layer.id}.png`);
     writeFileSync(tmp, res.matte);
-    await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp } as Op]);
+    await applyOps(dir, [{ op: 'setMask', id: layer.id, source: tmp, ...(force ? { force: true } : {}) } as Op]);
     rmSync(tmp, { force: true });
     const after = loadProject(dir);
     return JSON.stringify({ layer: layer.id, mask: after.manifest.layers.find((l) => l.id === layer.id)?.mask?.file, model: res.model });

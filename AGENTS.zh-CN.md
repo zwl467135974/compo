@@ -50,6 +50,15 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    `setMask { faceParse: { classes } }` 把解析过的照片的某个类别（`hair`、
    `skin`、`lEar`……）做成蒙版。回复里的 ASCII 示意图就是显现区域——先读它，
    再信任这条边缘。
+11. **锁和 owner 的作品不是建议。** 会改动锁定图层的 op——像素、蒙版、位置、
+   存在与否——一律被拒绝；整层改写一个是（或可能是）owner 的图层同样被拒绝：
+   `removeLayer`、`replaceImage`、换蒙版、`setStrokes`、对整层跑一遍的规则。
+   错误信息点名图层和出路。读它：看一眼这个图层，往上画能解决就往上画，
+   确实要整层改写时，只给那一个 op 加 `force: true`。没有 `madeBy` 的图层
+   就是来源记录出现之前的所有图层——在 owner 也在用的文档里，把它当作
+   owner 的。确实是自己的图层，说一次就放行：
+   `updateLayer { id, patch: { madeBy: "agent" }, force: true }`。
+   回执里的 `madeBy` / `touchedBy` 告诉你动的是谁的图层。
 
 ## 开发 compo 本身
 

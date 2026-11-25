@@ -681,6 +681,18 @@
       "file": "liquify.md"
     },
     {
+      "id": "locks-provenance",
+      "title": "Locks that bind, and who made a layer",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [],
+      "tool": "compo_apply",
+      "ui": "the lock toggle in the Layers panel; the provenance mark on each row (👤 owner · unrecorded · α agent)",
+      "when": "Whenever a batch touches a layer the owner may have made. The lock used to be advice on the agent's surface — the brush ops respected it, replaceImage, removeLayer and setMask walked through — and nothing said whose work a layer held, so a rule of the agent's once cut the owner's hand-drawn ear outlines into dashes. Now the lock stops every op, and a layer that is the owner's — or may be — asks before it is rewritten whole.",
+      "verify": "compo validate <dir>",
+      "file": "locks-provenance.md"
+    },
+    {
       "id": "magic-wand",
       "title": "Magic wand",
       "kind": "capability",

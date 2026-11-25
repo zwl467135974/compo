@@ -5160,3 +5160,57 @@ First to land is 3.4, because its tools verify the rest.
   every refresh (a 400 ms poll keyed on the composite revision) — fine at
   2.5 MP, not measured beyond; the info panel does not read a mask.
 
+
+## 2026-11-25 — record: the iteration list, item 3.5 — locks that bind, and provenance
+
+- **The lock binds the ops.** Every op passes one guard before it runs: a
+  locked layer refuses any op that would change its pixels, mask, placement
+  or existence. Until now thirteen brush-type ops respected the flag and
+  `replaceImage`, `removeLayer` and `setMask` walked through. Properties
+  stay free, so the lock can still be cleared.
+- **A layer records whose it is.** `madeBy` (`owner` | `agent`), `touchedBy`
+  (who else has written to it), and `by` on a stroke record. The editor
+  stamps `owner` on a layer made in it and on one painted on there; the ops
+  stamp `agent` on a layer they make, on one they write, and on a stroke
+  record they add. The layers panel marks each row (👤 the owner's, α the
+  agent's, · no record).
+- **A rule asks; a stroke does not.** A layer that is the owner's refuses
+  to be rewritten whole — removed, its pixels replaced, its mask swapped or
+  refined by rule, its stroke records replaced, a pass run over all of it by
+  parameter — and painting onto it is never refused (`heal`,
+  `convStrokes`, `liquify` and `puppetWarp` included: they are placed by
+  hand). That line is the item's own case: a rule of the agent's cut the
+  owner's ear outlines into dashes. `force: true` on the op is the batch
+  saying it meant it.
+- **No record is protected too.** Every layer of every document that
+  predates the record has no `madeBy`, and most of them are the owner's.
+  The guard fails closed on them: an unattributed layer reads as "possibly
+  the owner's" and asks. A layer that is really the agent's is released
+  once (`updateLayer { patch: { madeBy: "agent" }, force: true }`);
+  re-attributing a protected layer is guarded, since the record is what
+  protects it. A first draft protected only positively attributed layers,
+  which left the portrait unprotected until the owner had saved in the new
+  editor.
+- **The record is additive and takes no version.** A first draft stamped a
+  document to format v25. That made every op-written document v25 and a
+  dozen of the suite's "this feature bumps the version to N" assertions
+  vacuous. The fields change no render and a reader that does not know
+  them misrenders nothing — the `lockAlpha` and guides rule — so a stamp
+  never moves a document's version.
+- **The editor's strokes are not stroke records.** They live in a
+  session-only store with a manual export, so the owner's provenance has to
+  live at the layer level; `by` on a record is for records that arrive as
+  data (3.7's corrections).
+- **The cost of failing closed**: a hand-written manifest has no records,
+  so a batch that rewrites such a layer whole needs `force`. Five test
+  files now say who made their fixtures or pass it; `compo_cut_subject`
+  takes `force` for the same reason. On the portrait, a batch that removes
+  `ink-original` is refused in 1.2 s and nothing is written.
+- **The portrait's record is still empty**: 26 layers, all unrecorded, all
+  protected. The `p-*` layers came out of the colouring pipeline (the
+  agent's), but git's author column does not separate the two hands, so
+  nothing was claimed by inference — one batch of ops records the split
+  once it is confirmed.
+- **Not done here**: the Rust engine mirrors none of it (its validator
+  already refuses documents above v13); the editor has no control to
+  attribute a layer by hand — one op does it.

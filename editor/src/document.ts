@@ -433,6 +433,9 @@ export class DocumentModel {
     this.activeLayerId = manifest.layers.at(-1)?.id ?? null;
     this.past = [];
     this.future = [];
+    // what arrived from disk (the person's own earlier save, or an agent's
+    // write) is the baseline: anything not in it at save time was made here
+    this.knownLayerIds = new Set(manifest.layers.map((l) => l.id));
     this.dirty = false;
     this.acc = null;
     this.live.invalidateAll();
@@ -1932,9 +1935,33 @@ export class DocumentModel {
       const dataUrl = this.exportMaskPng(layerId);
       if (dataUrl) await this.backend.writeImage(this.dir, layer.mask.file, dataUrl);
     }
+    this.stampProvenance();
     await this.backend.writeManifest(this.dir, JSON.stringify(this.manifest, null, 2) + '\n');
     this.dirty = false;
     this.onChange();
+  }
+
+  /** Provenance (additive fields — the document's version does not move),
+   *  stamped when the document is saved: a layer that is not in the manifest
+   *  as it was loaded or last saved was made here, by the person — and every
+   *  layer they painted on (pixels or mask) carries their mark. The editor's
+   *  own strokes are not stroke records, so the layer is where "the owner's
+   *  work" lives. With this the agent's ops can refuse to rewrite what the
+   *  person made; without it they could not tell. A layer that was already
+   *  in the document when it loaded is left alone: its origin is not this
+   *  session's to claim, and an unrecorded layer is protected anyway. */
+  private knownLayerIds = new Set<string>();
+  private stampProvenance(): void {
+    const m = this.manifest;
+    if (!m) return;
+    for (const l of m.layers) {
+      if (!this.knownLayerIds.has(l.id) && l.madeBy === undefined) l.madeBy = 'owner';
+      // the maker painting on their own layer is no news — same rule as the ops
+      if (l.madeBy !== 'owner' && (this.painted.has(l.id) || this.paintedMasks.has(l.id)) && !l.touchedBy?.includes('owner')) {
+        l.touchedBy = [...(l.touchedBy ?? []), 'owner'];
+      }
+    }
+    this.knownLayerIds = new Set(m.layers.map((l) => l.id));
   }
 
   /** A painted deep layer saved back to its container (PNG-16 / EXR / .hdr). */

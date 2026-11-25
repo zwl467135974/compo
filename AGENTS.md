@@ -61,6 +61,17 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    `setMask { faceParse: { classes } }` takes a class of a parsed photo
    (`hair`, `skin`, `lEar`, …) as the mask. The reply's ASCII map is the
    reveal — read it before trusting the edge.
+11. **Locks and the owner's work are not advice.** Every op that would
+   change a locked layer — pixels, mask, placement, existence — is refused,
+   and so is a whole rewrite of a layer that is (or may be) the owner's:
+   `removeLayer`, `replaceImage`, a swapped mask, `setStrokes`, a pass run
+   over the whole layer. The error names the layer and the ways out. Read
+   it: look at the layer, paint onto it if that will do, and add
+   `force: true` to that one op only when the rewrite is meant. A layer
+   with no `madeBy` is every layer older than the record — in a document
+   the owner works in, assume it is theirs. A layer that is really yours is
+   released once: `updateLayer { id, patch: { madeBy: "agent" }, force: true }`.
+   The receipt's `madeBy` / `touchedBy` say whose layer you touched.
 
 ## Working on compo itself
 

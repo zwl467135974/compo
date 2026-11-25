@@ -197,7 +197,7 @@ test('ops: document paths — add/update/delete + pathToMask gates the layer', a
   writeFileSync(join(proj, 'manifest.json'), JSON.stringify({
     format: 'compo-project', version: 2,
     canvas: { width: 64, height: 48 },
-    layers: [{ id: 'l1', kind: 'image', imageFile: 'images/a.png' }],
+    layers: [{ id: 'l1', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent' }],
   }));
   // addPath: doc-px geometry, version bumps to 10
   await applyOps(proj, [{ op: 'addPath', path: { id: 'ring', name: '圆环', subpaths: [
