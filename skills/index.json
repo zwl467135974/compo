@@ -1075,6 +1075,18 @@
       "file": "remove-subject.md"
     },
     {
+      "id": "render-views",
+      "title": "Look before you judge: render views and the linked comparison",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": "compo_render",
+      "ui": "`视图 › 对照图层…`（闪烁 / 擦除 / 差值）、`视图 › 网格对比…`、`视图 › 网格热图 开/关`",
+      "when": "Before reading a number or writing the next op: a crop at pixel zoom, one layer alone, a mask as grey, a reference against the work. \"The mask looks wrong\" is not a finding until the picture has been looked at — the portrait line shipped a mask that revealed 94% of the head because nobody could see it.",
+      "verify": "compo probe <dir> --at x,y",
+      "file": "render-views.md"
+    },
+    {
       "id": "select-all",
       "title": "Select all and invert",
       "kind": "capability",

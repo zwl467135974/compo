@@ -95,6 +95,19 @@ linked comparison: a reference layer against the composite at the same zoom,
 with blink, wipe and difference. The face panel's `gridCompare` is generalized
 to a mask or a rect and offered as a command.
 
+*Landed 2026-11-25.* A `compo_render` view takes `rect`, `scale`, `layers`,
+`channel` (`mask` / `alpha` as grey) and `backdrop`, and answers with the
+image itself (≤ 1024 px; a full-resolution file with `out`); a rect is
+composed at its own size when every input is per-pixel — tested bit for
+bit against the cropped full render. The editor's 视图 menu has 对照图层…
+with 闪烁 / 擦除 / 差值 in the canvas's own zoom and pan, and 网格对比…,
+whose heat is drawn over the canvas. `compo_face_grid` takes a rect, a
+layer subset and a mask, and compares any layer — hidden ones included.
+Two traps found on the way: the compositor skips hidden layers, so "look
+at this layer" now forces a named layer visible; and the face panel's grid
+compare used to bake its heat into the paint layer's pixels — it no
+longer touches pixels (ROADMAP, 2026-11-25).
+
 **3.2 A way to measure (both, M).** In the editor: a histogram in Levels and
 Curves, a histogram panel, an info panel with position, colour and depth. On
 the agent side `compo_probe` learns statistics by mask (percentiles, mean,

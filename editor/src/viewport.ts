@@ -37,6 +37,11 @@ export class Viewport {
   spacePressed = false;
   /** extra overlays (selection ants, brush cursor, shape preview) */
   overlayDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
+  /** the linked comparison (compare.ts): drawn right after the composite,
+   *  inside the view transform, so the reference lands on the same pixels */
+  compareDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
+  /** screen-space overlay above everything (the grid heat) */
+  topDrawer: ((ctx: CanvasRenderingContext2D) => void) | null = null;
 
   private readonly ctx: CanvasRenderingContext2D;
   private width = 0;
@@ -347,6 +352,7 @@ export class Viewport {
     const source = this.zoom < 0.5 ? this.mipFor(this.zoom) : null;
     ctx.drawImage(source ?? picture, this.panX, this.panY, W, H);
     if (crisp) this.drawCrispShapes(ctx);
+    if (this.compareDrawer) this.compareDrawer(ctx);
 
     // document border
     ctx.strokeStyle = '#000';
@@ -388,6 +394,7 @@ export class Viewport {
     ctx.restore();
 
     if (this.overlayDrawer) this.overlayDrawer(this.ctx);
+    if (this.topDrawer) this.topDrawer(this.ctx);
 
     this.events.onZoomChange();
   }

@@ -203,6 +203,24 @@ function statsForRegionDeep(
 /** An ask rect (validated, integer, canvas coordinates). */
 interface Region { x: number; y: number; w: number; h: number }
 
+/** Whether a region-shifted compose reproduces the window's pixels exactly.
+ *  Every canvas-space input to the 8-bit walk (transform, mask placement,
+ *  blends, clip coverage, mask luma) is per-pixel; the exceptions are the
+ *  spatial kernels — an adjustment reads the backdrop around it (blur
+ *  context), an effect's reach crosses the region edge, a folder mask
+ *  stretches to the CANVAS bounds (canvas-relative scaling, not
+ *  shift-invariant), and a painted spot channel overprints at DOCUMENT
+ *  coordinates in compose(). */
+export function regionShiftExact(manifest: Manifest): boolean {
+  for (const l of manifest.layers) {
+    if (l.kind === 'adjustment') return false;
+    if (l.effects) return false;
+    if (l.isGroup === true && l.mask?.enabled) return false;
+  }
+  if (manifest.spotChannels?.some((sp) => sp.color)) return false;
+  return true;
+}
+
 /** The probe's asks reduced to one bounding region, or null when the full
  *  render is the right shape (subject statistics, no asks, asks covering
  *  half the canvas or more, or any spatial kernel in the stack). Asks are
@@ -213,19 +231,7 @@ function sparseRegion(
   points: Array<{ x: number; y: number }>, regions: Array<{ x: number; y: number; w: number; h: number }>,
 ): Region | null {
   if (subject || (!points.length && !regions.length)) return null;
-  for (const l of manifest.layers) {
-    if (l.kind === 'adjustment') return null; // adjustments read the full backdrop (blur context)
-    if (l.effects) return null;               // an effect's reach crosses the region edge
-    // a folder mask stretches to the CANVAS bounds — canvas-relative
-    // scaling, not shift-invariant, so a region render would resample it
-    // against the region size and diverge
-    if (l.isGroup === true && l.mask?.enabled) return null;
-  }
-  // a painted spot channel overprints at DOCUMENT coordinates in compose()
-  // — the region canvas has no doc origin, so the ink would sample from the
-  // region's own top-left (a single-point probe of a spot doc read the ink
-  // from (0,0) — caught by the overprint test)
-  if (manifest.spotChannels?.some((sp) => sp.color)) return null;
+  if (!regionShiftExact(manifest)) return null;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of points) {
     const x = Math.round(p.x), y = Math.round(p.y);
@@ -249,7 +255,7 @@ function sparseRegion(
  *  placement) shift; blends, clip coverage, mask luma and group isolation
  *  are per-pixel math and need no shift. A layer with no transform sits at
  *  the document origin implicitly — the shift materializes one. */
-function shiftLayer(layer: Layer, rx: number, ry: number): Layer {
+export function shiftLayer(layer: Layer, rx: number, ry: number): Layer {
   const out = { ...layer };
   out.transform = { ...(out.transform ?? {}), x: (out.transform?.x ?? 0) - rx, y: (out.transform?.y ?? 0) - ry };
   if (out.mask?.maskPlacement) {

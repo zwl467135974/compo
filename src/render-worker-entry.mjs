@@ -5,7 +5,7 @@
  * second one would fork the src/cancel.ts singleton.
  *
  * Protocol: workerData.sab = a 4-byte SharedArrayBuffer cancel flag
- * (Atomics.store 1 = cancelled); in: { args }; out: { summary } | { cancelled: true }.
+ * (Atomics.store 1 = cancelled); in: { args }; out: { summary, image? } | { cancelled: true }.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { tsImport } from 'tsx/esm/api';
@@ -16,8 +16,8 @@ m.setCancelCheck(() => Atomics.load(flag, 0) === 1);
 
 parentPort.on('message', async (msg) => {
   try {
-    const summary = await m.runRenderJob(msg.args);
-    parentPort.postMessage({ summary });
+    const res = await m.runRenderJob(msg.args);
+    parentPort.postMessage({ summary: res.summary, image: res.image });
   } catch (e) {
     if (e instanceof m.CancelledError) parentPort.postMessage({ cancelled: true });
     else parentPort.postMessage({ summary: `FAILED: ${e instanceof Error ? e.message : String(e)}` });

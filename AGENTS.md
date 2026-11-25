@@ -34,8 +34,11 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
 5. **Verify with `compo probe`, not by eyeballing.** Points give exact RGBA;
    regions give mean/min/max/coverage. Probing beats vision models for
    alignment/coverage/color questions and costs nothing.
-6. A good loop is: `apply → render → probe → adjust → probe`. Keep the probe
-   points stable across iterations so numbers are comparable.
+6. A good loop is: `apply → look → probe → adjust → probe`. Look with a
+   `compo_render` view — a `rect` at a `scale`, `layers` alone (hidden ones
+   too), a mask as `channel: "mask"` — it answers with the image itself;
+   `compo_face_grid` ranks where a reference layer and the work differ. Keep
+   the probe points stable across iterations so numbers are comparable.
 7. **Run `compo validate` after structural edits** if you touched anything
    unusual — the error lists every issue at once.
 8. **Read the reply — it is a receipt.** Every apply names the layers it

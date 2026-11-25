@@ -13,6 +13,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { loadProject, validateProject } from './loader.js';
 import { renderInputFiles } from './render.js';
 import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
+import { imageReply } from './image-reply.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist, type PathOp } from './types.js';
 import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
@@ -1059,25 +1060,24 @@ async function regionMaskPng(
   writeFileSync(abs, cv.encodeSync('png'));
 }
 
-/** The layer's pixels in the space of a mw×mh mask raster. A linked mask is
- *  the layer's own raster (identity); a document-space mask — canvas-sized,
- *  or unlinked with a placement — sees the layer through its transform. */
-async function pixelsInMaskSpace(root: string, layer: Layer, mw: number, mh: number, canvas: { width: number; height: number }): Promise<Uint8ClampedArray> {
+/** The layer's pixels in the space of a mw×mh mask raster, placed as the
+ *  compositor places the mask (compose.ts renderMaskPlane): a linked mask
+ *  lies on the layer's transform rect, or on its own size at the origin
+ *  when the layer has no transform; an unlinked mask has its own
+ *  document-space placement. The layer's rect is mapped into that of the
+ *  mask. */
+async function pixelsInMaskSpace(root: string, layer: Layer, mw: number, mh: number): Promise<Uint8ClampedArray> {
   const { loadImage } = await import('@napi-rs/canvas');
   const img = await loadImage(resolve(root, layer.imageFile!));
+  const t = layer.transform;
+  const p = layer.mask?.maskLinked === false ? layer.mask.maskPlacement : undefined;
+  const L = [t?.x ?? 0, t?.y ?? 0, t?.width ?? img.width, t?.height ?? img.height];
+  const M = p ? [p.x, p.y, p.width, p.height] : t ? [t.x ?? 0, t.y ?? 0, t.width ?? mw, t.height ?? mh] : [0, 0, mw, mh];
   const cv = createCanvas(mw, mh);
   const cx = cv.getContext('2d');
-  const p = layer.mask?.maskPlacement;
-  const docSpace = Boolean(p) || (layer.mask !== undefined && mw === canvas.width && mh === canvas.height && (mw !== img.width || mh !== img.height));
-  if (!docSpace) {
-    cx.drawImage(img, 0, 0);
-  } else {
-    const t = layer.transform;
-    const dx = t?.x ?? 0, dy = t?.y ?? 0, dw = t?.width ?? img.width, dh = t?.height ?? img.height;
-    const mx = p?.x ?? 0, my = p?.y ?? 0, mwd = p?.width ?? canvas.width, mhd = p?.height ?? canvas.height;
-    const sx = mw / mwd, sy = mh / mhd;
-    cx.drawImage(img, (dx - mx) * sx, (dy - my) * sy, dw * sx, dh * sy);
-  }
+  cx.imageSmoothingEnabled = L[2] * mw !== M[2] * img.width || L[3] * mh !== M[3] * img.height;
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(img, ((L[0] - M[0]) * mw) / M[2], ((L[1] - M[1]) * mh) / M[3], (L[2] * mw) / M[2], (L[3] * mh) / M[3]);
   return cx.getImageData(0, 0, mw, mh).data;
 }
 
@@ -1970,7 +1970,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (rgba) return rgba;
         if (layer.kind !== 'image' || !layer.imageFile) throw new Error('refineMask guided/snap: needs an image layer with pixels to read edges from');
         if (layer.transform?.rotation) throw new Error('refineMask guided/snap: layer rotation must be 0');
-        rgba = await pixelsInMaskSpace(root, layer, W, H, m.canvas);
+        rgba = await pixelsInMaskSpace(root, layer, W, H);
         return rgba;
       };
       // Select › Modify, then 选择并遮住's chain, then Select › 羽化, then
@@ -3740,22 +3740,7 @@ function stageDryRun(root: string, manifest: Manifest, ops: Op[], to: string): v
 async function previewOf(root: string): Promise<NonNullable<ApplyReport['preview']>> {
   const { renderProjectCanvas } = await import('./render.js');
   const full = await renderProjectCanvas(loadProject(root));
-  const s = Math.min(1, PREVIEW_MAX_SIDE / Math.max(full.width, full.height));
-  const w = Math.max(1, Math.round(full.width * s));
-  const h = Math.max(1, Math.round(full.height * s));
-  const cv = createCanvas(w, h);
-  const cx = cv.getContext('2d');
-  cx.drawImage(full as never, 0, 0, w, h);
-  const d = cx.getImageData(0, 0, w, h).data;
-  let opaque = true;
-  for (let i = 3; i < d.length; i += 4) {
-    if (d[i] !== 255) {
-      opaque = false;
-      break;
-    }
-  }
-  const bytes = opaque ? await cv.encode('jpeg', 88) : cv.toBuffer('image/png');
-  return { width: w, height: h, mimeType: opaque ? 'image/jpeg' : 'image/png', data: Buffer.from(bytes).toString('base64') };
+  return imageReply(full, PREVIEW_MAX_SIDE);
 }
 
 /** Applies a batch of ops to the project on disk, atomically. Throws on any validation failure (nothing is written).

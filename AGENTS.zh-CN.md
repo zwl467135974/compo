@@ -29,8 +29,10 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 5. **用 `compo probe` 验证，别靠肉眼。** 点返回精确 RGBA；区域返回
    mean/min/max/coverage。对齐/覆盖/颜色这类问题，探针胜过视觉模型，而且
    零成本。
-6. 好的循环是：`apply → render → probe → adjust → probe`。迭代中保持探针点位
-   稳定，数字才可比较。
+6. 好的循环是：`apply → look → probe → adjust → probe`。用 `compo_render` 的视图去
+   看——`rect` 加 `scale` 取局部，`layers` 单独看一层（隐藏的也行），
+   `channel: "mask"` 看蒙版——它直接回图；`compo_face_grid` 给参考层与作品的差异
+   排位。迭代中保持探针点位稳定，数字才可比较。
 7. 结构性改动后如果碰了不寻常的东西，跑 `compo validate`——错误会一次性列出
    所有问题。
 8. **读回复——它是回执。** 每次 apply 都会点名改动的图层、删除的图层、写入的

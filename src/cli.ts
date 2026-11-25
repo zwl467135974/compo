@@ -110,12 +110,19 @@ function usage(): never {
   compo validate <dir>                       validate manifest + assets
   compo render <dir> [-o out] [--depth 16] [--exr | --hdr | --dpx | --cmyk [profile]]
                     | --cmyk-jpeg [profile] | --pdf-cmyk [profile]] [--quality 1-100]
+                    [--rect x,y,w,h] [--scale N] [--layers a,b] [--channel mask|alpha]
+                    [--backdrop none|checker|white|black|grey]
                                              composite (8-bit PNG default; --depth 16 = PNG-16,
                                              --exr = linear half-float EXR, --hdr = Radiance HDR,
                                              --cmyk = flattened CMYK TIFF through the output profile,
                                              --cmyk-jpeg / --pdf-cmyk = the same inks as an Adobe
                                              CMYK JPEG / a print PDF; -o out.pdf = RGB PDF;
                                              -o out.jpg = RGB JPEG, alpha over white, --quality)
+                                             a VIEW with --rect / --scale / --layers / --channel:
+                                             a crop at pixel zoom, some layers alone, or one
+                                             layer's mask / transparency as grey (needs
+                                             --layers with one id); transparent pixels go
+                                             over a checkerboard unless --backdrop none
   compo probe  <dir> --at x,y [--at ...] [--region x,y,w,h ...] [--subject] [--deep] [--cmyk [profile]]
                                              exact pixels / region stats of the render
                                              (--subject: bbox, feet anchor, core height, color;
@@ -280,6 +287,29 @@ try {
         : asDpx ? 'out.dpx' : asPdfCmyk ? 'out-cmyk.pdf' : asCmykJpeg ? 'out-cmyk.jpg' : asCmyk ? 'out-cmyk.tif'
         : deep16 ? 'out-16.png' : 'out.png';
       const out = oIdx >= 0 ? resolve(rest[oIdx + 1]) : resolve(p.root, '..', defaultName);
+      // a view — a crop at a scale, a layer subset, a mask or alpha plane:
+      // the look a person gets from the navigator and Alt+click, as a file
+      const rectIdx = rest.indexOf('--rect');
+      const scaleIdx = rest.indexOf('--scale');
+      const layersIdx = rest.indexOf('--layers');
+      const channelIdx = rest.indexOf('--channel');
+      const backdropIdx = rest.indexOf('--backdrop');
+      if (rectIdx >= 0 || scaleIdx >= 0 || layersIdx >= 0 || channelIdx >= 0) {
+        const [rx, ry, rw, rh] = rectIdx >= 0 ? String(rest[rectIdx + 1]).split(',').map(Number) : [0, 0, p.manifest.canvas.width, p.manifest.canvas.height];
+        const view = {
+          rect: { x: rx, y: ry, w: rw, h: rh },
+          ...(scaleIdx >= 0 ? { scale: Number(rest[scaleIdx + 1]) } : {}),
+          ...(layersIdx >= 0 ? { layers: String(rest[layersIdx + 1]).split(',').map((s) => s.trim()).filter(Boolean) } : {}),
+          ...(channelIdx >= 0 ? { channel: rest[channelIdx + 1] } : {}),
+          ...(backdropIdx >= 0 ? { backdrop: rest[backdropIdx + 1] } : {}),
+        };
+        const { renderViewCanvas } = await import('./render-view.js');
+        const v = await renderViewCanvas(p, view as never);
+        const target = oIdx >= 0 ? out : resolve(p.root, '..', 'out-view.png');
+        writeFileSync(target, /\.jpe?g$/i.test(target) ? await v.canvas.encode('jpeg', quality) : v.canvas.toBuffer('image/png'));
+        console.log(`${target} — view ${v.canvas.width}×${v.canvas.height}px, rect [${v.rect.x}, ${v.rect.y}, ${v.rect.w}, ${v.rect.h}] × ${v.scale}${v.layers.length < p.manifest.layers.length ? `, ${v.layers.length} layer(s)` : ''}${channelIdx >= 0 ? `, ${view.channel}` : ''} (${v.path})`);
+        break;
+      }
       if (asCmyk || asCmykJpeg || asPdfCmyk) {
         const { renderProjectCmyk, renderProjectCmykJpeg, renderProjectPdfCmyk } = await import('./render.js');
         const { listCmykProfiles } = await import('./cmyk-node.js');

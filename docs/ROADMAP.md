@@ -5088,3 +5088,42 @@ First to land is 3.4, because its tools verify the rest.
   crown and the parting can be read; the project untouched.
 - **Not done**: the Rust engine does not mirror `refineMask`.
 
+## 2026-11-25 — record: the iteration list, item 3.1 — render views and the linked comparison
+
+- **The agent can look.** A `compo_render` view — a rect at a scale, a
+  layer subset, a mask or an alpha channel as grey — answers with the
+  image itself over MCP (≤ 1024 px a side) and writes a full-resolution
+  file when asked. A rect is composed at its own size whenever every input
+  is per-pixel (the probe's region-shifted walk), tested bit for bit
+  against the cropped full render; adjustments, effects, deep pixels and
+  timelines fall back to the full render. CLI: `compo render --rect --scale
+  --layers --channel --backdrop`.
+- **Two decisions the first pictures forced.** (1) A named layer shows
+  whatever its eye icon: the compositor skips hidden layers, and the
+  reference photo under the painting is hidden — the first grid comparison
+  against it reported a mean ΔE of 228 over garbage. (2) Views come over a
+  checkerboard by default: an edge pixel of alpha 1–3/255 carries a garish
+  stored colour (8-bit quantization of straight alpha) that some viewers
+  paint as a bright fringe; composited it is the nothing it is.
+  `backdrop: "none"` keeps the raw pixels.
+- **The editor's comparison is linked.** 视图 › 对照图层… picks a reference
+  layer and a mode: 闪烁 alternates the two pictures, 擦除 shows the
+  reference left of a draggable divider, 差值 shows |reference − work| —
+  all in the canvas's own zoom and pan. The reference is read from its
+  file, not through the document's asset cache or `renderLayers`, both of
+  which ignore hidden layers.
+- **The grid compare is a command.** 视图 › 网格对比… compares any
+  reference layer against what the canvas shows, over a rect or only
+  inside the selection, and draws the heat over the canvas;
+  `compo_face_grid` takes `rect`, `layers` and `maskLayer` and reports each
+  cell's document coordinate and coverage. The face panel's button used to
+  bake its heat into the paint layer's pixels; it now draws the same
+  overlay.
+- **Checked on the portrait**: the eyes of the features layer at 300% in
+  one call; the hair mask at 400% with the ear's hole in it; 差值 against
+  the hidden photo — dark except the hair contour, the eyes and the
+  necklace, where the painting's lines leave the photo's.
+- **Not done**: blink, wipe and difference compare one reference layer
+  with the composite; a wipe between two arbitrary layers, and a numeric
+  read-out of the difference, are not there.
+

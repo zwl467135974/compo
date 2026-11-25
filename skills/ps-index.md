@@ -85,6 +85,7 @@
 | Grade a RAW frame | Photoshop does it in one Camera Raw pass; we stack adjustment layers — revisitable, but without demosaic controls. | raw-grade |
 | Redo | Same as Photoshop’s redo | redo |
 | Remove subject | Photoshop does it in two steps (Select Subject, then Content-Aware Fill); we ship one command, and an agent composes `compo cut-subject` + `heal`. | remove-subject |
+| Look before you judge: render views and the linked comparison | Photoshop's Navigator zoom, Alt+click solo, and the difference blend mode — in one call that answers with the picture; in the editor the comparison is linked to the canvas at the same zoom. | render-views |
 | Select all and invert | Same as Photoshop’s Select All / Inverse | select-all |
 | Selection to layer mask | Same as Photoshop’s “Add Layer Mask” | selection-to-mask |
 | Selective colour | Same as Photoshop’s Selective Colour | selective-color |

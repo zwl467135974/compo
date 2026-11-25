@@ -17,6 +17,7 @@ import { probeProject } from './probe.js';
 import { applyOps, type ApplyReport, type Op } from './ops.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
+import type { ImageReply } from './image-reply.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
 
@@ -218,7 +219,7 @@ server.tool(
 
 server.tool(
   'compo_render',
-  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values; "cmyk" writes a flattened CMYK TIFF through an ICC output profile (cmykProfile: name from compo cmyk list, default the first installed). Runs in a worker thread: cancelling the request (notifications/cancelled) stops the kernels within the ≤44 ms budget, and other tool calls stay responsive while it renders.',
+  'Composite the project and write a flattened image. Depth: 8 (default, dithered PNG) or 16 (PNG-16); format "exr" writes linear half-float EXR, "hdr" Radiance .hdr — both keep HDR values; "cmyk" writes a flattened CMYK TIFF through an ICC output profile (cmykProfile: name from compo cmyk list, default the first installed). A VIEW — rect, scale, layers, channel — is how you look before judging: a document-space crop at pixel zoom, one layer alone (solo: a named group brings its children, a clip base outside the set is not applied), or a layer\'s mask / transparency as grey (white = revealed). A view answers with the image itself (image content, at most 1024 px a side; PNG, pixels exact) and writes a full-resolution file when `out` is given. image: true returns any render as an image. Runs in a worker thread: cancelling the request (notifications/cancelled) stops the kernels within the ≤44 ms budget, and other tool calls stay responsive while it renders.',
   {
     projectDir: z.string(),
     out: z.string().optional(),
@@ -226,9 +227,24 @@ server.tool(
     format: z.union([z.literal('png'), z.literal('exr'), z.literal('hdr'), z.literal('cmyk'), z.literal('cmyk-jpeg'), z.literal('pdf'), z.literal('pdf-cmyk')]).default('png'),
     quality: z.number().min(1).max(100).default(90),
     cmykProfile: z.string().optional(),
+    rect: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional().describe('a view: document-space crop [x, y, w, h] to render (default the whole canvas)'),
+    scale: z.number().gt(0).max(16).optional().describe('a view: output px per document px (default 1) — 1 and above keep pixels crisp, below 1 averages down'),
+    layers: z.array(z.string()).min(1).optional().describe('a view: render only these layers, bottom to top (solo semantics)'),
+    channel: z.enum(['composite', 'mask', 'alpha']).optional().describe('a view with exactly one entry in `layers`: "mask" shows its mask as grey (white = revealed), "alpha" its own transparency as grey'),
+    backdrop: z.enum(['none', 'checker', 'white', 'black', 'grey']).optional().describe('a view: what shows through transparent pixels — "checker" (default: the view is composited over a checkerboard, so what you see is what the composite contributes), "none" (raw straight-alpha pixels), or a flat white / black / grey'),
+    image: z.boolean().optional().describe('return the rendered image as image content, at most 1024 px a side (default: true for a view, false otherwise; a view answers in PNG, its opaque pixels exact)'),
     opId: OP_ID,
   },
-  async ({ projectDir, out, depth, format, quality, cmykProfile, opId }, extra) => withLedger('compo_render', opId, extra?.signal, async () => {
+  async ({ projectDir, out, depth, format, quality, cmykProfile, rect, scale, layers, channel, backdrop, image, opId }, extra) => withLedger('compo_render', opId, extra?.signal, async () => {
+    const view = rect || scale !== undefined || layers || (channel && channel !== 'composite')
+      ? {
+        ...(rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {}),
+        ...(scale !== undefined ? { scale } : {}),
+        ...(layers ? { layers } : {}),
+        ...(channel ? { channel } : {}),
+        ...(backdrop ? { backdrop } : {}),
+      }
+      : undefined;
     // the worker keeps this process's event loop free (cancelled requests
     // are observed, other calls stay live) and its SAB flag reaches the
     // kernels' throwIfCancelled checks through Atomics — sub-millisecond
@@ -237,13 +253,17 @@ server.tool(
     const onAbort = (): void => { Atomics.store(flag, 0, 1); };
     extra?.signal?.addEventListener('abort', onAbort);
     try {
-      const msg = await new Promise<{ summary?: string; cancelled?: boolean }>((res) => {
+      const msg = await new Promise<{ summary?: string; cancelled?: boolean; image?: ImageReply }>((res) => {
         worker.on('message', res);
         worker.on('error', (e) => res({ summary: `FAILED: ${e.message}` }));
-        worker.postMessage({ args: { projectDir, out, depth, format, quality, cmykProfile } });
+        worker.postMessage({ args: { projectDir, out, depth, format, quality, cmykProfile, view, image: view ? image !== false : image === true } });
       });
       if (msg.cancelled) throw new CancelledError();
-      return msg.summary ?? 'FAILED: render worker exited without a reply';
+      const summary = msg.summary ?? 'FAILED: render worker exited without a reply';
+      if (msg.image && !summary.startsWith('FAILED')) {
+        return { text: `${summary}\n(image: ${msg.image.mimeType}, ${msg.image.width}×${msg.image.height}px)`, images: [{ type: 'image', data: msg.image.data, mimeType: msg.image.mimeType }] };
+      }
+      return summary;
     } finally {
       extra?.signal?.removeEventListener('abort', onAbort);
       await worker.terminate();
@@ -403,53 +423,56 @@ server.tool(
 
 server.tool(
   'compo_face_grid',
-  'The face line\'s SEE capability, agent-side (v17): split the photo layer\'s raster and the same rect of the render into a cols×rows grid, compare per-cell mean colour (ΔE) and edge energy, and answer with the ranked worst cells + the ASCII heat — objective WHERE before any WHY. The photo layer must sit axis-aligned (uniform scale/translate); its own pixels are the reference (the fit\'s head-box convention: fit the photo layer before faceFit).',
+  'The SEE capability, agent-side: split a reference layer and the same rect of the render into a cols×rows grid, compare per-cell mean colour (ΔE) and edge energy, and answer with the ranked worst cells + the ASCII heat — objective WHERE before any WHY. The reference is any image layer, visible or hidden (`photoLayer` — the face line\'s name for it), read in document space. `rect` crops [x, y, w, h] (default the whole canvas); `layers` compares those layers alone instead of the composite; `maskLayer` compares only inside that layer\'s mask — cells outside it are left out of every number and show a space in the heat.',
   {
     projectDir: z.string(),
-    photoLayer: z.string().describe('the image layer whose pixels are the reference'),
-    cols: z.number().default(10),
-    rows: z.number().default(12),
+    photoLayer: z.string().describe('the image layer whose pixels are the reference — hidden layers are fine'),
+    cols: z.number().int().min(2).max(60).default(10),
+    rows: z.number().int().min(2).max(60).default(12),
+    rect: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional().describe('document-space crop [x, y, w, h] (default the whole canvas)'),
+    layers: z.array(z.string()).min(1).optional().describe('compare these layers alone instead of the whole composite'),
+    maskLayer: z.string().optional().describe('compare only inside this layer\'s mask'),
   },
-  async ({ projectDir, photoLayer, cols, rows }) => {
-    const { loadProject } = await import('./loader.js');
-    const { renderProjectPng } = await import('./render.js');
-    const { loadImage, createCanvas } = await import('@napi-rs/canvas');
+  async ({ projectDir, photoLayer, cols, rows, rect, layers, maskLayer }) => {
     const project = loadProject(projectDir);
-    const layer = project.manifest.layers.find((l) => l.id === photoLayer);
-    if (!layer || layer.kind !== 'image' || !layer.imageFile) return text(`compo_face_grid: no image layer '${photoLayer}'`);
-    const t = layer.transform;
-    if (t?.rotation) return text('compo_face_grid: rotated photo layers are not comparable (axis-aligned only)');
-    const png = await renderProjectPng(project);
-    const full = await loadImage(png);
-    const photo = await loadImage(resolve(projectDir, layer.imageFile));
-    // the photo's doc rect (its transform + natural size), intersected with
-    // the canvas — the reference is its own raster at native size
-    const px = t?.x ?? 0, py = t?.y ?? 0;
-    const sw = (t?.width ?? photo.width) / photo.width, sh = (t?.height ?? photo.height) / photo.height;
-    const sc = (sw + sh) / 2; // uniform placement scale (rotated layers refused above)
-    const rx0 = Math.max(0, Math.round(px)), ry0 = Math.max(0, Math.round(py));
-    const rx1 = Math.min(full.width, Math.round(px + photo.width * sc));
-    const ry1 = Math.min(full.height, Math.round(py + photo.height * sc));
-    if (rx1 - rx0 < 8 || ry1 - ry0 < 8) return text('compo_face_grid: the photo layer\'s doc rect is degenerate');
-    const W = Math.max(8, Math.min(photo.width, rx1 - rx0));
-    const H = Math.max(8, Math.min(photo.height, ry1 - ry0));
-    const ref = createCanvas(W, H);
-    ref.getContext('2d').drawImage(photo, 0, 0, W, H);
-    const ren = createCanvas(W, H);
-    ren.getContext('2d').drawImage(full, rx0, ry0, rx1 - rx0, ry1 - ry0, 0, 0, W, H);
-    const { gridCompare } = await import('./paint/grid-compare.js');
-    const result = gridCompare(
-      ref.getContext('2d').getImageData(0, 0, W, H).data,
-      ren.getContext('2d').getImageData(0, 0, W, H).data,
-      W, H, cols, rows,
-    );
-    return text(JSON.stringify({
-      canvas: { width: W, height: H },
-      grid: `${cols}x${rows}`,
-      meanDE: result.meanDE, p90DE: result.p90DE, maxDE: result.maxDE,
-      heat: result.heat,
-      worst: result.worst.map((k) => ({ cell: `c${k.c}r${k.r}`, photo: [k.pr, k.pg, k.pb], render: [k.rr, k.rg, k.rb], dE: k.dE, edge: [k.ep, k.er] })),
-    }, null, 2));
+    if (!project.manifest.layers.some((l) => l.id === photoLayer && l.kind === 'image')) {
+      return text(`compo_face_grid: no image layer '${photoLayer}'`);
+    }
+    const { renderViewCanvas } = await import('./render-view.js');
+    // both pictures at document resolution over the same rect, raw pixels
+    const view = rect ? { rect: { x: rect[0], y: rect[1], w: rect[2], h: rect[3] } } : {};
+    try {
+      const ref = await renderViewCanvas(project, { ...view, layers: [photoLayer], backdrop: 'none' });
+      const ren = await renderViewCanvas(project, { ...view, ...(layers ? { layers } : {}), backdrop: 'none' });
+      const W = ref.canvas.width;
+      const H = ref.canvas.height;
+      const px = (canvas: typeof ref.canvas): Uint8ClampedArray => canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      let mask: Uint8Array | null = null;
+      if (maskLayer) {
+        const plane = px((await renderViewCanvas(project, { ...view, layers: [maskLayer], channel: 'mask' })).canvas);
+        mask = new Uint8Array(W * H);
+        for (let i = 0; i < mask.length; i++) mask[i] = plane[i * 4];
+      }
+      const { gridCompare } = await import('./paint/grid-compare.js');
+      const result = gridCompare(px(ref.canvas), px(ren.canvas), W, H, cols, rows, mask);
+      const { x, y, w, h } = ref.rect;
+      return text(JSON.stringify({
+        rect: ref.rect,
+        canvas: { width: W, height: H },
+        grid: `${cols}x${rows}`,
+        meanDE: result.meanDE, p90DE: result.p90DE, maxDE: result.maxDE,
+        heat: result.heat,
+        worst: result.worst.map((k) => ({
+          cell: `c${k.c}r${k.r}`,
+          /** the cell's centre in document pixels */
+          at: [Math.round(x + ((k.c + 0.5) * w) / cols), Math.round(y + ((k.r + 0.5) * h) / rows)],
+          photo: [k.pr, k.pg, k.pb], render: [k.rr, k.rg, k.rb],
+          dE: k.dE, edge: [k.ep, k.er], coverage: k.coverage,
+        })),
+      }, null, 2));
+    } catch (e) {
+      return text(`compo_face_grid: ${e instanceof Error ? e.message : String(e)}`);
+    }
   },
 );
 

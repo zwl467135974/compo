@@ -573,6 +573,23 @@ export class DocumentModel {
     return decoded;
   }
 
+  /** One project image decoded straight from disk, outside the asset cache:
+   *  for pictures the document does not keep decoded or render — a HIDDEN
+   *  layer used as a comparison's reference (the compositor skips hidden
+   *  layers, and so does renderLayers). The caller owns the bitmap. */
+  async readProjectBitmap(rel: string): Promise<ImageBitmap> {
+    if (!this.dir) throw new Error('没有打开的项目');
+    if (this.pendingAssetWrites) {
+      try {
+        await this.pendingAssetWrites;
+      } catch {
+        /* the import flow surfaces the write error itself */
+      }
+    }
+    const bytes = await this.backend.readProjectImage(this.dir, rel);
+    return createImageBitmap(new Blob([bytes as unknown as BlobPart]));
+  }
+
   /** Drops least-recently-rendered assets that the current render does not
    *  read, until the decoded set fits the budget. Needed rels are never
    *  evicted — an over-budget visible stack is the honest floor, not a

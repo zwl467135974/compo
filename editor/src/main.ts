@@ -38,6 +38,7 @@ import * as liquifyMod from '../../src/paint/liquify.js';
 import { PuppetSession, type PuppetSessionOpts } from './puppet-session.js';
 import { refineSelectionMask, type RefineParams } from '../../src/paint/refine-mask.js';
 import { snapMaskToEdges } from '../../src/paint/selection-mods.js';
+import { CompareView, GridHeat, openCompareDialog, openGridCompareDialog, type GridCompareResult } from './compare.js';
 import { traceMaskToSubpaths } from '../../src/paint/trace.js';
 import { LENS_DB } from '../../src/lens-data.js';
 import { findLens, profileAt, applyLensProfileRGBA } from '../../src/lensfun.js';
@@ -76,6 +77,8 @@ let tools: Tools;
 let paint: PaintTools;
 let panel: LayersPanel;
 let selection: Selection;
+let compare: CompareView;
+let gridHeat: GridHeat;
 let navigator: Navigator;
 let rulers: Rulers;
 let palette: CommandPalette;
@@ -4197,6 +4200,10 @@ const panelHooks = {
     selection.combinePublic(mask, 0);
     renderChrome();
   },
+  /** the face panel's grid compare draws its heat over the canvas (never into a layer) */
+  gridHeat: (r: GridCompareResult, rect: { x: number; y: number; w: number; h: number }): void => {
+    gridHeat.set(r, rect);
+  },
 };
 
 /** 选择并遮住 (PS Select-and-Mask) — the refine workspace over the active
@@ -4859,6 +4866,15 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['快速蒙版 开/关 (Q)', () => paint.toggleQuickMask(), undefined, hasDoc],
       ['悬浮参考窗…', () => openReferenceWindow(), undefined, hasDoc],
+      ['sep', undefined],
+      ['对照图层…', () => openCompareDialog(doc, compare), undefined, hasDoc],
+      ...(['blink', 'wipe', 'difference'] as const).map((k): Entry => [
+        `对照：${({ blink: '闪烁', wipe: '擦除', difference: '差值' })[k]}${compare.mode === k ? ' ✓' : ''}`,
+        () => compare.toggle(k), undefined, () => hasDoc() && compare.referenceId !== null,
+      ]),
+      ['关闭对照', () => compare.set('off'), undefined, () => compare.mode !== 'off'],
+      ['网格对比…', () => openGridCompareDialog(doc, viewport, selection, gridHeat), undefined, hasDoc],
+      ['网格热图 开/关', () => gridHeat.set(gridHeat.on ? null : gridHeat.last), undefined, () => hasDoc() && gridHeat.last !== null],
       ['退出快速蒙版并放弃', () => paint.exitQuickMask(false), undefined, () => hasDoc() && paint.quickMaskActive()],
       ['透视助手…', () => openPerspectiveDialog(), undefined, hasDoc],
       ['sep', undefined],
@@ -5608,6 +5624,19 @@ async function boot(): Promise<void> {
     onZoomChange: () => (status.zoom.textContent = `${Math.round(viewport.zoom * 100)}%`),
   });
   selection = new Selection(1, 1); // resized on open; PaintTools keeps this reference
+  // the linked comparison and the grid heat draw over the composite; the
+  // divider of a wipe is dragged on the canvas before the paint tools see it
+  compare = new CompareView(doc, viewport);
+  gridHeat = new GridHeat(viewport);
+  viewport.compareDrawer = (ctx) => compare.draw(ctx);
+  viewport.topDrawer = (ctx) => gridHeat.draw(ctx);
+  $('viewport').addEventListener('pointerdown', (e) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (compare.grabDivider(e.clientX - rect.left, e.clientY - rect.top)) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
   tools = new Tools(doc, viewport, (t) => (status.tool.textContent = t), selection);
   panel = new LayersPanel(
     doc,

@@ -19,6 +19,7 @@ import { gridCompare } from '../../src/paint/grid-compare.js';
 import { PARSE_OVERLAY_COLORS, faceParseClassId, faceParseClassNames, faceParseCensus, rleDecodeFaceParse, rleEncodeFaceParse } from '../../src/paint/face-parse-core.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
+import type { GridCompareResult } from './compare.js';
 
 let panel: { body: HTMLDivElement; close: () => void } | null = null;
 let lastFit: FaceFitData | null = null;
@@ -26,7 +27,7 @@ let lastFit: FaceFitData | null = null;
 let lastParse: { labels: Uint8Array; w: number; h: number; photoId: string } | null = null;
 
 /** `hooks.loadSelection` receives a document-sized mask when 解析类别 → 载入选区 is pressed */
-export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>, hooks?: { loadSelection?: (mask: Uint8Array) => void }): void {
+export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>, hooks?: { loadSelection?: (mask: Uint8Array) => void; gridHeat?: (r: GridCompareResult, rect: { x: number; y: number; w: number; h: number }) => void }): void {
   if (panel) { panel.close(); return; }
   panel = openShell('面部绘画 — 读取拟合 → 底图 → 笔画');
   const body = panel.body;
@@ -436,7 +437,8 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
   // ⑦ 网格对比 (the SEE capability's UI side): the same shared kernel the
   // agent's compo_face_grid and the verify script answer with — 10×12
   // per-cell ΔE + edge energy, worst cells ranked. Numbers in the status
-  // line; a heat overlay lands on the paint layer.
+  // line; the heat is drawn OVER the canvas (视图 › 网格热图 开/关) — it
+  // used to be baked into the paint layer's pixels, destroying them.
   const gridBtn = btn('⑦ 网格对比（照片 vs 渲染 逐格 ΔE——客观点的「哪里」）');
   body.append(gridBtn);
   gridBtn.addEventListener('click', () => {
@@ -449,26 +451,13 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
       const worst = [...r.cells].sort((a, b) => b.dE - a.dE).slice(0, 5)
         .map((k) => `c${k.c}r${k.r}:${k.dE.toFixed(0)}`).join(' ');
       say(`meanΔE=${r.meanDE.toFixed(1)}  p90=${r.p90DE.toFixed(1)}  max=${r.maxDE.toFixed(1)}  最差: ${worst} （门 ≤15：${r.meanDE <= 15 ? '绿' : '红'}）`);
-      // the heat overlay onto the paint layer (diagnostic, repaint ②③ to restore)
-      const store = doc.getRaster(paintSel.value);
-      if (store) {
-        const bw = store.width, bh = store.height;
-        const buf2 = new Uint8ClampedArray(bw * bh * 4);
-        store.exportTo(buf2, bw);
-        const CW = photo.w / 10, CH = photo.h / 12;
-        for (const k of r.cells) {
-          const t = Math.min(1, k.dE / 60);
-          const R = Math.round(255 * Math.min(1, t * 2)), G = Math.round(255 * Math.min(1, 2 - t * 2)), B = 40;
-          for (let y = Math.round(k.r * CH); y < Math.round((k.r + 1) * CH); y++) {
-            if (y >= photo.h) break;
-            for (let x = Math.round(k.c * CW); x < Math.round((k.c + 1) * CW); x++) {
-              if (x >= photo.w) break;
-              const di = (y * bw + x) * 4;
-              buf2[di] = R; buf2[di + 1] = G; buf2[di + 2] = B; buf2[di + 3] = 255;
-            }
-          }
-        }
-        doc.applyPixelsToLayer(paintSel.value, '网格热图', (data) => { data.set(buf2.subarray(0, data.length)); });
+      // the heat over the canvas: where the paint layer's raster sits in the document
+      if (hooks?.gridHeat) {
+        const m = doc.manifest;
+        const layer = doc.layers.find((l) => l.id === paintSel.value);
+        const t = layer?.transform;
+        const whole = !m || !t || (photo.w === m.canvas.width && photo.h === m.canvas.height);
+        hooks.gridHeat(r, whole && m ? { x: 0, y: 0, w: m.canvas.width, h: m.canvas.height } : { x: t?.x ?? 0, y: t?.y ?? 0, w: t?.width ?? photo.w, h: t?.height ?? photo.h });
       }
     } catch (e) {
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
