@@ -4853,14 +4853,14 @@ function buildMenuBar(): void {
         return !!(l && (l.isGroup || l.parentId));
       }],
       ['合并向下', () => actions.mergeDown(), 'mergeDown', () => {
-        // mirrors doc.mergeDown's guards: active is a plain image layer with
-        // a plain image layer directly below it
+        // mirrors doc.mergeDown's guards: active is an image or solid layer
+        // (both carry pixels) with one directly below it
         const l = doc.activeLayer();
-        if (!l || l.kind !== 'image' || l.isGroup) return false;
+        if (!l || (l.kind !== 'image' && l.kind !== 'solid') || l.isGroup) return false;
         const idx = doc.layers.findIndex((o) => o.id === l.id);
         if (idx < 1) return false;
         const below = doc.layers[idx - 1];
-        return below.kind === 'image' && !below.isGroup;
+        return (below.kind === 'image' || below.kind === 'solid') && !below.isGroup;
       }],
       ['sep', undefined],
       ['对齐 — 左边', () => doc.alignLayers('left', null), undefined, () => doc.selectedIds.size >= 2],

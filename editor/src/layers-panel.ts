@@ -493,7 +493,8 @@ export class LayersPanel {
           const idx = this.doc.layers.findIndex((l) => l.id === layer.id);
           return idx > 0 ? this.doc.layers[idx - 1] : undefined;
         })();
-        const mergeable = plainImage && !!below && below.kind === 'image' && !below.isGroup;
+        // a solid carries pixels too, so it merges down like an image layer
+        const mergeable = pixels && !!below && (below.kind === 'image' || below.kind === 'solid') && !below.isGroup;
         // per-kind editors + disabled states (audit ✗8/✗72): the menu reads
         // as if PS wrote it — what can't run is grayed, not silent
         const editors: Array<{ label: string; run: () => void }> = [];

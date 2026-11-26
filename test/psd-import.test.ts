@@ -186,7 +186,7 @@ await test('psd: fixture round-trips into a valid v2 project', async () => {
   if (!approx(maskedOut.b, 255, 3)) throw new Error(`maskedOut rgb(${maskedOut.r},${maskedOut.g},${maskedOut.b}) — mask must hide the square there`);
 });
 
-await test('psd: solid fill layer maps to an editable shape layer', async () => {
+await test('psd: a solid fill layer with no outline maps to a solid layer — a number, not a PNG', async () => {
   // ag-psd writes vectorFill color layers as real SoCo records — exactly what
   // Photoshop emits for solid fill layers. Its WRITER collapses bounds on
   // canvas-less layers, so patch the layer-record rect back in at its fixed
@@ -226,15 +226,16 @@ await test('psd: solid fill layer maps to an editable shape layer', async () => 
 
   const fill = manifest.layers.find((l) => l.name === 'Fill');
   if (!fill) throw new Error('fill layer missing');
-  if (fill.shape?.kind !== 'rect') throw new Error('fill layer must carry rect shape metadata');
-  if (fill.shape.color[0] !== 20 || fill.shape.color[1] !== 160 || fill.shape.color[2] !== 40) {
-    throw new Error(`shape color ${fill.shape.color.join(',')}`);
-  }
+  if (fill.kind !== 'solid') throw new Error(`fill layer kind "${fill.kind}" — a fill with no outline is a solid`);
+  const color = fill.solid?.color;
+  if (!color || color[0] !== 20 || color[1] !== 160 || color[2] !== 40) throw new Error(`solid color ${JSON.stringify(color)}`);
   if (fill.transform?.x !== 8 || fill.transform?.y !== 8 || fill.transform.width !== 16 || fill.transform.height !== 16) {
     throw new Error(`fill bounds ${JSON.stringify(fill.transform)}`);
   }
+  if (fill.imageFile || fill.shape) throw new Error('a solid carries neither an image file nor a shape');
+  if (manifest.version !== 25) throw new Error(`version ${manifest.version} — a solid layer is the v25 kind`);
   if (!report.notes.some((n) => n.includes('填充层'))) throw new Error('report must note the fill mapping');
-  if (layerAssets.length !== 1) throw new Error(`assets ${layerAssets.length}`);
+  if (layerAssets.length !== 0) throw new Error(`assets ${layerAssets.length} — a solid has nothing to rasterize`);
 });
 
 await test('psd: adjustment layers map onto live compo adjustments', async () => {

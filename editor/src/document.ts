@@ -2291,16 +2291,19 @@ export class DocumentModel {
     return view;
   }
 
-  /** PS Merge Down: active image layer flattens into the image layer directly
-   *  below (their blend/opacity applied), replacing both with one layer. */
+  /** PS Merge Down: active image or solid layer flattens into the image or
+   *  solid layer directly below (their blend/opacity applied), replacing both
+   *  with one pixel layer. */
   async mergeDown(): Promise<void> {
     if (!this.manifest || !this.dir) return;
     const active = this.activeLayer();
-    if (!active || active.kind !== 'image' || active.isGroup) return;
+    // a solid carries pixels too — both compositors place it like an image layer
+    const carriesPixels = (l: Layer | null | undefined): boolean => !!l && !l.isGroup && (l.kind === 'image' || l.kind === 'solid');
+    if (!active || !carriesPixels(active)) return;
     const idx = this.layers.findIndex((l) => l.id === active.id);
     if (idx < 1) return;
     const below = this.layers[idx - 1];
-    if (below.kind !== 'image' || below.isGroup) {
+    if (!carriesPixels(below)) {
       // silent refusals read as a broken shortcut — say why nothing happened
       this.onStatusHint?.(`无法向下合并：“${below.name}”不是普通图像图层`);
       return;

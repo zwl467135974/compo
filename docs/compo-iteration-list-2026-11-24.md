@@ -260,8 +260,9 @@ params }`. In the editor: 图层 › 纯色…, 双击 a solid's thumbnail to
 colour it, 添加图层蒙版, and 图层 › 色调分带… showing the measured
 swatches before anything is written. The portrait's fifteen layers are
 still the hand-built ones — the "photo → painted portrait" command that
-would remake them is the list's closing item. Not mirrored in the Rust
-engine; a PSD import and 合并向下 do not know a solid yet.
+would remake them is the list's closing item. A PSD import now makes a
+solid of a fill layer with no outline, and 合并向下 merges one (closed
+2026-11-26). Not mirrored in the Rust engine.
 
 **3.9 Strokes from a direction field (both, M to L).** A stroke planner that
 takes a field measured on an image (the structure tensor with an averaging

@@ -5403,9 +5403,9 @@ card came back with whole strokes missing from its export.
   written and records `by: "owner"`. Checked end to end through the running
   editor; the saved project then probed with the CLI reads the same three
   points in the editor and the CLI (a solid, masked and clipped).
-- **Not done here**: a PSD import does not make solids; the editor's 合并向下
-  does not merge one; the Rust engine mirrors none of it (its reader stops at
+- **Not done here**: the Rust engine mirrors none of it (its reader stops at
   v13). The portrait's fifteen colour layers are still the hand-built ones.
+  (PSD import and 合并向下 were closed on 2026-11-26 — the record below.)
 
 ## 2026-11-26 — record: the model's thinking budget
 
@@ -5424,3 +5424,25 @@ card came back with whole strokes missing from its export.
 - **Not done**: a subagent pinned to a lower level (the agent frontmatter is
   not documented in the installed guides), and a plugin that carries the hook
   to other workspaces.
+
+## 2026-11-26 — record: 3.8's two loose ends — 合并向下 and PSD import know a solid
+
+- **合并向下 merges a solid.** The guard asked for two image layers. A
+  solid carries pixels too, so either side may be one now; the menu, the
+  context menu and the merge itself agree, and the result is the pixel layer
+  it always was.
+- **A PSD fill layer with no outline is a solid.** Photoshop's Solid Color
+  fill used to become a shape layer plus a full-size PNG. With no
+  path-backed outline it is now `kind: "solid"` — a number over its own
+  bounds — keeping the pixel mask, effects and clipping it carried, and the
+  manifest claims v25 when one is made. A fill with an outline (ellipse,
+  round rectangle, any path) is still a shape layer: the outline is what
+  the shape draws.
+- **Checked**: the three PSD suites (12 cases; the fill case now expects a
+  solid and no asset) and typecheck. **Not run**: the PSD oracle gate over
+  the 258-file corpus — a plain fill should render identically (integer
+  bounds, the same colour), but that is reasoning, not a measurement — and
+  the merge was not exercised in the running editor. The work was committed
+  at the owner's request, to secure it, before those two runs.
+- **Still open**: Rust does not mirror `kind: "solid"`; the portrait's
+  fifteen colour layers are still hand-built.

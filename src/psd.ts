@@ -1100,6 +1100,29 @@ export async function convertPsd(
           const p = k.points ?? [];
           return p.length >= 6 && (p[0] !== p[2] || p[1] !== p[3] || p[4] !== p[2] || p[5] !== p[3]);
         }).length;
+        // A fill with no path-backed outline is exactly a flat colour over
+        // its own bounds: a number, not a full-size PNG (v25). Anything with
+        // an outline stays a shape layer — the outline is what the shape draws.
+        const outlined = knots.length > 0 || (vm?.paths?.length ?? 0) > 1;
+        if (!outlined) {
+          layers.push({
+            id,
+            name: child.name || `填充 ${id}`,
+            kind: 'solid',
+            solid: { color },
+            visible: child.hidden !== true,
+            opacity: child.opacity ?? 1,
+            ...fillOf(child),
+            transform: { x: left, y: top, width: w, height: h },
+            parentId: parentId ?? undefined,
+          });
+          report.layersCreated++;
+          report.notes.push(`填充层 "${child.name}" → 纯色图层`);
+          layers[layers.length - 1].effects = mapEffects(child, droppedEffects);
+          attachPixelMask(child, id);
+          noteClip(child, id, clipScope);
+          continue;
+        }
         const kind: LayerShape['kind'] = knots.length === 4 && curved === 4 ? 'ellipse'
           : knots.length === 8 && curved >= 2 ? 'roundrect' : 'rect';
         const shape: LayerShape = { kind, x0: 0, y0: 0, x1: w, y1: h, color };
@@ -1417,9 +1440,11 @@ export async function convertPsd(
   // actually carries one
   const needsV11 = layers.some((l) =>
     (l.effects?.gradientOverlay?.stops ?? []).some((st) => st.a !== undefined && st.a < 1));
+  // a solid layer is the v25 kind — a reader that does not know it drops the layer
+  const needsV25 = layers.some((l) => l.kind === 'solid');
   const manifest: Manifest = {
     format: 'compo-project',
-    version: needsV11 ? 11 : needsV3 ? 3 : 2,
+    version: needsV25 ? 25 : needsV11 ? 11 : needsV3 ? 3 : 2,
     // 32-bit documents keep linear samples: Photoshop evaluates their
     // adjustments in linear light (unclipped), and so do we
     canvas: {

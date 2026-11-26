@@ -22,7 +22,7 @@ When a photo's shading has to become flat-colour plates — the painted look of 
 - The plates carry the tones, not the texture. Strokes go on top
 - Two colours of one luminance (a red ribbon on a green coat) are one stop with their mean colour: measure them as separate regions
 - The editor dialog needs a saved project — the masks are files in it
-- A PSD export writes a solid as the pixels it stands for; a PSD import does not make solids
+- A PSD export writes a solid as the pixels it stands for; a PSD import makes a solid only of a fill layer with no outline — an outlined one is still a shape layer
 
 ## Verify
 ```
