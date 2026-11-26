@@ -5576,3 +5576,80 @@ card came back with whole strokes missing from its export.
   `shift` and `erode` are op-only knobs, the dialog uses their defaults; the
   two modes are not pixel-identical (pressure narrows a record, thins a
   bake).
+
+## 2026-11-26 — record: the iteration list, item 3.10 — recipes, snapshots, hygiene
+
+- **Recipes.** The audit's finding was that a baked pixel operation left no
+  record of what made the layer. Now every op that makes a layer's pixels
+  from its parameters alone is stamped with the op as it was given
+  (`BAKING_OPS` in ops.ts: the guard's wholesale pixel ops plus two face
+  renders — not the brush-type ops, not `paintProcedural`, which lands
+  inside the layer's existing alpha, not `faceDetail`), detached by
+  `structuredClone`: a stroke record's brush object is shared with the
+  stroke list, which a replay normalizes in place. `src/recipe.ts` turns a
+  recipe into `rerun`, the batch that makes the layer again:
+  `compo recipe` on the CLI, `compo_recipe` on MCP. The batch goes to a new
+  id and leaves out what the recipe kept only as a record (the tone curve,
+  the palette's stops). In the editor a layer's context menu has 配方… —
+  the record, 复制为 op, and 重新打开… for the two dialogs that write one.
+- **The first `rerun` was wrong, and the test caught it.** The recipe keeps
+  its seed at the top level, not in its parameters, and the batch did not
+  carry it: a re-run would have planned with the default seed and made a
+  different layer. `bake: true` was missing the same way. Both are in the
+  batch now; `test/hygiene-recipe.test.ts` re-runs a baked `fieldStrokes`
+  from its recipe and the new layer's PNG equals the old one, byte for byte.
+  In the editor the same: 配方… › 重新打开 opened the stroke dialog set from
+  the record (seed, spacing, length, width, opacity, hardness), and what it
+  wrote was pixel-identical to the op's bake of the same recipe on the same
+  project — 0 of 43,380 painted pixels differ.
+- **Snapshots.** 设置 › 历史记录… keeps named snapshots in `snapshots/<id>/`
+  — the manifest, a record with a stamp (size and mtime) of every file the
+  document names, and a file's old bytes only from the moment something is
+  about to replace it. Taking one costs two small texts (5 KB on the test
+  project). Every project write in the editor goes through a backend wrapped
+  once (`withOverwriteGuard`), so all eighteen write sites pass the guard
+  without being touched. 回到 puts the kept copies back, checks the rest
+  against their stamps, writes the manifest and reopens the project — the
+  undo stack starts again at the snapshot, and the state being left becomes
+  a snapshot of its own. The Tauri shell gained two file commands
+  (`list_project_dir`, `delete_project_path`), `cargo check` clean; the dev
+  server mirrors them.
+- **Two holes the in-editor run found.** (1) Copy-on-write kept "the bytes
+  on disk now" without asking whether they were still the snapshot's. A file
+  rewritten from outside the editor (an agent's batch writes straight to
+  disk) and then rewritten again by the editor would have been kept — the
+  other hand's pixels, handed back at a restore as the snapshot's. The guard
+  now compares the file against the snapshot's stamp first; a mismatch is
+  recorded as `lost`, and a restore names the file and leaves it alone.
+  Measured: an outside overwrite, then a restore through another snapshot,
+  left `第三份` with `lost: ["images/photo.png"]`; restoring it reported the
+  file and kept the current pixels. (2) After a 回到 the history dialog was
+  still on screen with its index dropped by the reopen; it re-reads now.
+- **Hygiene.** `src/hygiene.ts` is the pure half — which files a manifest
+  names (pixels, masks including disabled ones, pattern tiles, smart-object
+  originals, animation frames, spot channels, revision overlays) and which
+  of a listing it does not — and `src/hygiene-node.ts` the disk half. That
+  split is a lesson: the first version was one module, and the editor's
+  dialog imported it — `node:fs` entered the browser bundle and the page
+  failed at load ("externalized for browser compatibility"), which no
+  typecheck sees. `test/dual-target.test.ts` now walks the import graph
+  from `editor/src` and names any host-only import it reaches (66 engine
+  modules, 0 today). `compo prune` / `compo_prune` list the unreferenced
+  files under `images/`, largest first; `--delete` / `delete: true` removes
+  the listed ones and nothing else — refused before anything is removed if
+  a path would climb out. `compo snapshots` lists the snapshots, read-only.
+  In the editor 文件 › 项目卫生…: the list against the document in memory,
+  a tick box per file, 删除所选.
+- **Checked**: `test/hygiene-recipe.test.ts` (9) and `test/dual-target.test.ts`
+  (1); in the running editor — hygiene listed two orphans and deleted the
+  ticked one; a snapshot taken, a stroke painted over the photo layer, the
+  snapshot had kept the old bytes (hash equal to the original) and copied
+  nothing for the untouched layer; 回到 both ways with the files' hashes
+  checked; the auto-snapshot of the state left; rename, delete; the honest
+  report for an outside write; the recipe dialog and its 重新打开.
+- **Not done**: the Rust engine does not mirror the new commands; the two
+  Tauri file commands compiled (`cargo check`) but were not run in the built
+  app — the dev server's mirror was what ran; an agent batch has no
+  copy-on-write of its own (the stamps and `lost` make that visible, not
+  prevented); 配方… shows a recipe but does not re-run a transform in place —
+  that needs the layer's earlier state, which is what snapshots are for.

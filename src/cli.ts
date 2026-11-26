@@ -11,6 +11,9 @@
  *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (u2net, falls back to u2netp)
  *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
  *   compo revisions <dir>                      the owner's corrections + review marks — read before a rule
+ *   compo prune <dir> [--delete]              the image files the manifest does not name (delete only when asked)
+ *   compo recipe <dir> <layer>                what made a layer, as the op batch that re-runs it
+ *   compo snapshots <dir>                     the editor's history snapshots, newest first
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -22,6 +25,8 @@ import { renderProjectPng, renderProjectPdf, renderProjectExr, renderProjectHdr,
 import { probeProject } from './probe.js';
 import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
 import { listReview } from './review.js';
+import { deleteUnreferenced, listSnapshots, unreferencedFiles } from './hygiene-node.js';
+import { recipeOf } from './recipe.js';
 import { packProject, unpackProject } from './pack.js';
 import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
@@ -160,6 +165,14 @@ function usage(): never {
   compo revisions <dir>                      the owner's corrections as revisions (strokes as data, a
                                              note, the overlay picture's path) and the review marks,
                                              open ones first — what compo_revisions answers
+  compo prune <dir> [--delete] [--json]       project hygiene: the image files under images/ that no
+                                             manifest field names, largest first. The listing is the
+                                             command — a file the manifest does not name may be an
+                                             input another stage reads; --delete removes them
+  compo recipe <dir> <layer>                  what made a layer: its recipe, and the op batch that
+                                             re-runs it — what compo_recipe answers
+  compo snapshots <dir>                       the editor's history snapshots, newest first (read-only here:
+                                             the editor restores them)
   compo pack <dir> [-o out.compozst]         the project folder as one zstd artifact
   compo unpack <archive> <dir>               recreate the folder from a pack
   compo asl <file.asl>                       list a Photoshop styles library (setLayerStyle applies one)
@@ -689,6 +702,39 @@ try {
       // the owner's hand: corrections as revisions, and the review marks
       const dir = rest[0] ?? usage();
       console.log(JSON.stringify(listReview(dir), null, 2));
+      break;
+    }
+    case 'prune': {
+      // project hygiene (the iteration list's 3.10). A file the manifest does
+      // not name may be an input another stage reads as a file — so the
+      // listing is the command, and deleting is a second, explicit step
+      const dir = rest.find((a) => !a.startsWith('-')) ?? usage();
+      const files = unreferencedFiles(dir, loadProject(dir).manifest);
+      if (rest.includes('--json')) {
+        console.log(JSON.stringify({ dir, files, ...(rest.includes('--delete') ? { deleted: files.map((f) => f.rel) } : {}) }, null, 2));
+      } else {
+        const kb = (n: number): string => (n / 1024).toFixed(1).padStart(9) + ' KB';
+        console.log(`compo prune ${dir}`);
+        if (!files.length) console.log('  every file under images/ is named by the manifest');
+        for (const f of files) console.log(`  ${kb(f.size)}  ${new Date(f.mtimeMs).toISOString().slice(0, 16).replace('T', ' ')}  ${f.rel}`);
+        console.log(`  ${files.length} file${files.length === 1 ? '' : 's'}, ${(files.reduce((s, f) => s + f.size, 0) / 1048576).toFixed(2)} MB${rest.includes('--delete') ? ' — deleted' : ' not named by the manifest (nothing deleted: that is --delete)'}`);
+      }
+      if (rest.includes('--delete') && files.length) deleteUnreferenced(dir, files);
+      break;
+    }
+    case 'recipe': {
+      // what made a layer (the iteration list's 3.10), as the batch that re-runs it
+      const dir = rest[0] ?? usage();
+      const id = rest[1] ?? usage();
+      const layer = loadProject(dir).manifest.layers.find((l) => l.id === id);
+      if (!layer) { console.error(`compo recipe: no layer "${id}" in ${dir}`); process.exit(2); }
+      if (!layer.recipe) { console.error(`compo recipe: layer "${id}" carries no recipe — made by hand, or by an operation that left no record`); process.exit(3); }
+      console.log(JSON.stringify(recipeOf(layer), null, 2));
+      break;
+    }
+    case 'snapshots': {
+      const dir = rest[0] ?? usage();
+      console.log(JSON.stringify(listSnapshots(dir), null, 2));
       break;
     }
     case 'asl': {

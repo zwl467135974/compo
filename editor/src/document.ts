@@ -12,6 +12,7 @@ import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type A
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
+import { keepForSnapshots, type Snapshot } from './snapshots.js';
 import { reconcile, sameRecord, type ReconcileResult, type Side } from './reconcile.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -221,6 +222,58 @@ export class DocumentModel {
   readonly live: LiveCompositor;
 
   private past: HistoryEntry[] = [];
+
+  /** The project's history snapshots (the iteration list's 3.10), newest
+   *  first; null until snapshots.ts reads the index. See that file. */
+  snapshots: Snapshot[] | null = null;
+
+  /** Copy-on-write for the history snapshots. Every write of a project file
+   *  goes through a backend wrapped to call this first (withOverwriteGuard),
+   *  so a snapshot that still shows the file's current bytes keeps them
+   *  before they are replaced — wherever the write came from. */
+  async beforeOverwrite(rel: string): Promise<void> {
+    if (!this.dir || !this.snapshots?.length) return;
+    await keepForSnapshots(this, rel);
+  }
+
+  listProjectFolder(rel: string): Promise<string[]> {
+    return this.dir ? this.backend.listProjectDir(this.dir, rel).catch(() => []) : Promise.resolve([]);
+  }
+
+  deleteProjectPath(rel: string): Promise<void> {
+    return this.dir ? this.backend.deleteProjectPath(this.dir, rel) : Promise.resolve();
+  }
+
+  copyProjectFile(src: string, dst: string): Promise<void> {
+    return this.dir ? this.backend.copyImage(this.dir, src, dst) : Promise.resolve();
+  }
+
+  /** The manifest written to disk as given — a snapshot's, when it is restored */
+  writeManifestJson(json: string): Promise<void> {
+    return this.dir ? this.backend.writeManifest(this.dir, json) : Promise.resolve();
+  }
+
+  projectFileStats(): Promise<Record<string, FileStat>> {
+    return this.dir ? this.backend.statProject(this.dir).then((s) => s?.files ?? {}) : Promise.resolve({});
+  }
+
+  /** A small project file as UTF-8 — a snapshot's own records. Null when it
+   *  is not there or cannot be read. */
+  async readProjectText(rel: string): Promise<string | null> {
+    if (!this.dir) return null;
+    try {
+      return new TextDecoder().decode(await this.backend.readProjectImage(this.dir, rel));
+    } catch {
+      return null;
+    }
+  }
+
+  /** A small project file written as UTF-8. The backends carry bytes, so the
+   *  text rides their image write as an octet-stream data URL. */
+  async writeProjectText(rel: string, text: string): Promise<void> {
+    if (!this.dir) return;
+    await this.backend.writeImage(this.dir, rel, `data:application/octet-stream;base64,${toBase64(new TextEncoder().encode(text))}`);
+  }
 
   /** History panel surface: labels of the undo stack (oldest first) and the
    *  redo stack (newest first), plus the current position marker. */
@@ -471,6 +524,8 @@ export class DocumentModel {
     this.activeLayerId = manifest.layers.at(-1)?.id ?? null;
     this.past = [];
     this.future = [];
+    // the snapshots are read again on demand: another hand may have added one
+    this.snapshots = null;
     // what arrived from disk (the person's own earlier save, or an agent's
     // write) is the baseline: anything not in it at save time was made here
     this.knownLayerIds = new Set(manifest.layers.map((l) => l.id));

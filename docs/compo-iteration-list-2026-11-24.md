@@ -87,11 +87,10 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
-*Where the list stands, 2026-11-26.* 3.1–3.9 are landed (3.3's `refineMask`
-Rust mirror is still open). Not started: 3.10 (recipes on the baked ops,
-history snapshots, the project hygiene command), 3.11 (the single-instance
-guard; the face-parse model's shipping waits on the owner's licence
-decision, and the file is not on this machine), and the closing card of §5.
+*Where the list stands, 2026-11-26.* 3.1–3.10 are landed (3.3's `refineMask`
+Rust mirror is still open). Not started: 3.11 (the single-instance guard;
+the face-parse model's shipping waits on the owner's licence decision, and
+the file is not on this machine), and the closing card of §5.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -293,6 +292,25 @@ page cannot replay records).
 **3.10 Recipes, snapshots, hygiene (both, M).** A baked layer records the op,
 the parameters and the seed that made it, so it can be re-run; the history
 gains snapshots; a command lists and removes unreferenced assets.
+
+*2026-11-26 landed, all three.* **Recipes**: every op that makes a layer's
+pixels from its parameters alone now stamps the layer with the op as it was
+given (`toneBands` and `fieldStrokes` already wrote richer ones), and
+`compo recipe` / `compo_recipe` read one back as `rerun` — the batch that
+makes the layer again, under a new id, with the recipe's seed. In the editor
+a layer's context menu has 配方…: the record, 复制为 op, and for the two
+dialogs 重新打开… — the dialog set from the recipe, writing a new layer. An
+exact op re-run from its recipe gives the same pixels, byte for byte.
+**Snapshots**: 设置 › 历史记录… keeps named snapshots of the whole project in
+`snapshots/` — two small texts each; a file's old bytes are copied only when
+something is about to replace them, and only while they still match the
+stamp the snapshot took. 回到 restores and reopens, keeping the state it left
+as a snapshot of its own; a file rewritten from outside the editor is
+reported, never substituted. **Hygiene**: `compo prune` / `compo_prune` list
+the files under `images/` no manifest field names — listing is the command,
+`--delete` is a second step — and 文件 › 项目卫生… is the same list with a
+button. Not mirrored in the Rust engine; the Tauri shell's two new file
+commands compiled but were not run in the built app.
 
 **3.11 Instances and models (both, S).** A single-instance guard in the
 watcher and in the shell; the face-parse model, or a smaller one, ships with

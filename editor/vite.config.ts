@@ -5,8 +5,8 @@
  * which is the shell's frontendDist.
  */
 import { defineConfig, type Plugin } from 'vite';
-import { copyFileSync, createReadStream, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listCmykProfiles } from '../src/cmyk-node.js';
 
@@ -28,6 +28,17 @@ function collectReferencedFiles(manifest: unknown): string[] {
     if (mask && typeof mask.file === 'string') files.add(mask.file);
   }
   return [...files];
+}
+
+/** A path inside one project folder, or an error. `rel` "" is the folder
+ *  itself — allowed only where a listing asks for it, never a deletion. The
+ *  dev jail is the repo; a project command stays in its project. */
+function insideProject(dir: string, rel: string, allowRoot: boolean): string {
+  const project = resolve(repo, dir);
+  const abs = rel ? resolve(project, rel) : project;
+  if (abs !== project && abs.startsWith(project + sep)) return abs;
+  if (abs === project && allowRoot) return abs;
+  throw new Error(`"${rel}" is outside the project`);
 }
 
 function readProject(dir: string): ProjectPayload {
@@ -109,6 +120,31 @@ function devApi(): Plugin {
                 // a project with no images yet
               }
               return send(200, { manifest: statOf(resolve(abs, 'manifest.json')), files });
+            }
+            if (req.url?.startsWith('/list-dir')) {
+              // the entries directly under one project folder ("" = the project
+              // root): the editor's history snapshots live in snapshots/, and
+              // project-stat walks images/ only
+              const q = new URL(req.url, 'http://x').searchParams;
+              const dir = q.get('dir');
+              if (!dir) return send(400, { error: 'dir required' });
+              try {
+                return send(200, readdirSync(insideProject(dir, q.get('rel') ?? '', true)).sort());
+              } catch {
+                return send(200, []); // no such folder yet: there is nothing in it
+              }
+            }
+            if (req.url === '/delete-path') {
+              // a file the hygiene dialog listed, or a snapshot that is done with
+              try {
+                const rel = String(body.rel ?? '');
+                const abs = insideProject(String(body.dir), rel, false);
+                if (rel === 'manifest.json') return send(403, { error: 'refusing to delete manifest.json' });
+                if (existsSync(abs)) rmSync(abs, { recursive: true, force: true });
+                return send(200, { ok: true });
+              } catch (e) {
+                return send(403, { error: (e as Error).message });
+              }
             }
             if (req.url?.startsWith('/project')) {
               const dir = new URL(req.url, 'http://x').searchParams.get('dir');

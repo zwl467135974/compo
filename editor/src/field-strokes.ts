@@ -13,7 +13,7 @@
  * thousands — past the cap of strokes-as-data.
  */
 import { fieldStrokeParams, rasterizeFieldStrokes, runFieldStrokes, type FieldStrokeAsk, type FieldStrokeResult } from '../../src/paint/field-strokes.js';
-import type { Layer } from '../../src/types.js';
+import type { Layer, LayerRecipe } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import { loadLayerPicture } from './compare.js';
 import { openShell } from './dialogs.js';
@@ -52,8 +52,10 @@ const rgb = (c: [number, number, number]): string => `rgb(${c[0]},${c[1]},${c[2]
 const imageOf = (d: Uint8ClampedArray, w: number, h: number): ImageData => new ImageData(d as Uint8ClampedArray<ArrayBuffer>, w, h);
 
 /** 图层 › 顺着场铺笔触… — plan strokes along the direction field measured on
- *  a layer's own pixels and write them as a baked layer above it. */
-export function openFieldStrokesDialog(deps: FieldStrokesDeps): void {
+ *  a layer's own pixels and write them as a baked layer above it. With
+ *  `recipe`, the dialog opens again set from a layer's recipe (the iteration
+ *  list's 3.10): same settings, and the write lands as a new layer. */
+export function openFieldStrokesDialog(deps: FieldStrokesDeps, opts: { recipe?: LayerRecipe; layerName?: string } = {}): void {
   const { doc } = deps;
   const m = doc.manifest;
   if (!m) return;
@@ -161,6 +163,33 @@ export function openFieldStrokesDialog(deps: FieldStrokesDeps): void {
     r.style.marginBottom = '4px';
     const label = r.querySelector<HTMLElement>('span:first-child');
     if (label) label.style.width = '58px';
+  }
+  if (opts.recipe?.op === 'fieldStrokes') {
+    // every control takes the recorded value; the write lands as a new layer
+    const p = opts.recipe.params as Record<string, unknown>;
+    const palette = p.palette as { from?: string; bands?: number } | undefined;
+    const has = (sel: HTMLSelectElement, value: string): boolean => [...sel.options].some((o) => o.value === value);
+    const pair = (v: unknown, a: HTMLInputElement, b: HTMLInputElement, scale = 1): void => {
+      const [lo, hi] = Array.isArray(v) ? [v[0], v[1]] : [v, v];
+      if (typeof lo === 'number' && typeof hi === 'number') { a.value = String(lo * scale); b.value = String(hi * scale); }
+    };
+    const single = (v: unknown, el: HTMLInputElement, scale = 1): void => { if (typeof v === 'number') el.value = String(v * scale); };
+    if (typeof p.source === 'string' && has(sourceSel, p.source)) sourceSel.value = p.source;
+    buildRegions();
+    buildPalette();
+    const mask = p.mask as { layer: string; channel?: string } | undefined;
+    const ask = mask ? `${mask.channel === 'alpha' ? 'alpha' : 'mask'}:${mask.layer}` : '';
+    if (has(regionSel, ask)) regionSel.value = ask;
+    if (palette?.from && has(paletteSel, palette.from)) paletteSel.value = palette.from;
+    if (palette?.bands) bandsIn.value = String(palette.bands);
+    single(p.radius, radiusIn);
+    single(p.spacing, spacingIn);
+    pair(p.length, lenMin, lenMax);
+    pair(p.width, widMin, widMax);
+    pair(p.opacity, opMin, opMax, 100);
+    single(p.hardness, hardIn, 100);
+    seedIn.value = String(opts.recipe.seed ?? p.seed ?? 7);
+    nameIn.value = opts.layerName ? `${opts.layerName}·重做` : defaultName();
   }
 
   // the plan over the dimmed source, before anything is written. The palette
@@ -343,7 +372,7 @@ export function openFieldStrokesDialog(deps: FieldStrokesDeps): void {
         recipe: {
           op: 'fieldStrokes', by: 'owner', at: Date.now(), seed,
           params: {
-            ...resolved, source: sourceSel.value,
+            ...resolved, source: sourceSel.value, bake: true,
             ...(regionId ? { mask: { layer: regionId, channel } } : {}),
             palette: { ...(paletteSel.value ? { from: paletteSel.value } : {}), bands: Math.max(2, Math.min(12, Math.round(n(bandsIn)))), stops: plan.stops.map((s) => ({ level: s.level, color: s.color })) },
           },

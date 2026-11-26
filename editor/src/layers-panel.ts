@@ -59,6 +59,8 @@ export interface PanelActions {
   selectionFromLayer(layerId: string): void;
   /** Double-click a solid layer's thumbnail: its colour (the iteration list's 3.8). */
   openSolidEditor(layerId: string): void;
+  /** 图层 › 配方… — what made a layer, as the op batch that makes it again (the iteration list's 3.10). */
+  openRecipe(layerId: string): void;
 }
 
 export class LayersPanel {
@@ -499,6 +501,7 @@ export class LayersPanel {
         if (layer.shape) editors.push({ label: '编辑形状', run: () => this.actions.openShapeEditor(layer.id) });
         if (layer.adjustment) editors.push({ label: '调整面板…', run: () => this.actions.openAdjustment(layer.id) });
         if (layer.kind === 'solid') editors.push({ label: '纯色颜色…', run: () => this.actions.openSolidEditor(layer.id) });
+        if (layer.recipe) editors.push({ label: '配方…', run: () => this.actions.openRecipe(layer.id) });
         if (pixels) editors.push({ label: '图层效果…', run: () => this.actions.openEffects() });
         if (plainImage) editors.push({
           label: '清理蒙版（修边）',

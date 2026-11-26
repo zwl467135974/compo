@@ -16,6 +16,8 @@ import { renderProjectPng, renderProjectExr, renderProjectHdr } from './render.j
 import { probeProject } from './probe.js';
 import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
 import { listReview, overlayImage } from './review.js';
+import { deleteUnreferenced, unreferencedFiles } from './hygiene-node.js';
+import { recipeOf } from './recipe.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import type { ImageReply } from './image-reply.js';
@@ -126,6 +128,48 @@ server.tool(
     }
     const body = JSON.stringify({ ...listing, ...(listed.length ? { images: listed } : {}) }, null, 2);
     return text(body, images);
+  },
+);
+
+server.tool(
+  'compo_prune',
+  'Project hygiene: the image files under images/ that no manifest field names — largest first, with size and date. The listing is the answer: a file the manifest does not name may be an input another stage reads as a file (the portrait\'s folder held nine leftovers and three such inputs). delete: true removes what is listed — that step cannot be undone, so look first. Only files inside images/ are ever touched. Run it when no batch is in flight: a batch writes its files before its manifest lands.',
+  {
+    projectDir: z.string(),
+    delete: z.boolean().optional().describe('delete the listed files (default: list only) — a mutating call: pass opId'),
+    opId: z.string().optional().describe('with delete: true — a delete that outlives the client timeout is replayed by this id, never run twice'),
+  },
+  // `delete` is a reserved word: the argument keeps its name, the binding does not
+  async ({ projectDir, delete: doDelete, opId }, extra) => {
+    if (!doDelete) {
+      const listed = unreferencedFiles(projectDir, loadProject(projectDir).manifest);
+      return text(pruneBody(projectDir, listed, false));
+    }
+    return withLedger('compo_prune', opId, extra?.signal, async () => {
+      const listed = unreferencedFiles(projectDir, loadProject(projectDir).manifest);
+      deleteUnreferenced(projectDir, listed);
+      return pruneBody(projectDir, listed, true);
+    });
+  },
+);
+
+const pruneBody = (dir: string, files: ReturnType<typeof unreferencedFiles>, deleted: boolean): string =>
+  JSON.stringify({
+    dir, deleted: deleted ? files.length : 0,
+    total: `${(files.reduce((s, f) => s + f.size, 0) / 1048576).toFixed(2)} MB`,
+    files,
+    note: deleted ? undefined : 'nothing deleted — a file the manifest does not name may be an input another stage reads; delete: true removes what is listed',
+  }, null, 2);
+
+server.tool(
+  'compo_recipe',
+  'What made a layer — its recipe (the op, its parameters as they were resolved, the seed, who ran it and when) and `rerun`, the op batch that makes it again. A layer with no recipe was made by hand, or by an operation that left no record. Re-running is exact for an op that reads other layers or files (toneBands, fieldStrokes, replaceImage, applyImage, paintProcedural); for an op that transforms a layer\'s own pixels (warp, cleanMatte, a lens profile) the recipe names the transform and its parameters, and the input is the project\'s earlier state — give the op a new id, or a copy of the layer, unless you mean to transform the transformed layer.',
+  { projectDir: z.string(), layerId: z.string() },
+  async ({ projectDir, layerId }) => {
+    const layer = loadProject(projectDir).manifest.layers.find((l) => l.id === layerId);
+    if (!layer) return fail(`no layer "${layerId}" in ${projectDir}`);
+    if (!layer.recipe) return text(JSON.stringify({ id: layerId, name: layer.name, recipe: null, note: 'made by hand, or by an operation that left no record' }, null, 2));
+    return text(JSON.stringify(recipeOf(layer), null, 2));
   },
 );
 

@@ -512,6 +512,42 @@ fn copy_image(dir: String, src: String, dst: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The entries directly under one project folder ("" = the project root),
+/// by name. The editor's history snapshots live in `snapshots/`, and this is
+/// how it lists them — `project_stat` walks `images/` and nothing else.
+#[tauri::command]
+fn list_project_dir(dir: String, rel: String) -> Result<Vec<String>, String> {
+    let root = PathBuf::from(&dir);
+    let base = if rel.is_empty() { root } else { safe_join(&root, &rel)? };
+    let mut names = Vec::new();
+    for entry in fs::read_dir(base).map_err(|e| e.to_string())? {
+        names.push(entry.map_err(|e| e.to_string())?.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// Removes a file or a folder inside a project: a file the hygiene dialog
+/// deleted, a snapshot that is done with. Never the manifest, never anything
+/// that would climb out of the project (`safe_join`).
+#[tauri::command]
+fn delete_project_path(dir: String, rel: String) -> Result<(), String> {
+    let root = PathBuf::from(&dir);
+    let abs = safe_join(&root, &rel)?;
+    if rel == "manifest.json" {
+        return Err("refusing to delete manifest.json".to_string());
+    }
+    if !abs.exists() {
+        return Ok(());
+    }
+    if abs.is_dir() {
+        fs::remove_dir_all(abs).map_err(|e| e.to_string())?;
+    } else {
+        fs::remove_file(abs).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn save_project_as(dst: String, json: String, files: HashMap<String, String>) -> Result<(), String> {
     let root = PathBuf::from(&dst);
@@ -551,6 +587,8 @@ fn main() {
             write_image,
             write_images,
             copy_image,
+            list_project_dir,
+            delete_project_path,
             save_project_as,
             cmyk_profile_list,
             cmyk_profile_bytes,

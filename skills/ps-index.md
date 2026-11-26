@@ -47,6 +47,7 @@
 | Headless painting (blank layers, v2 brush, alpha-safe grain) | Photoshop painting | headless-painting |
 | Healing brush | Same as Photoshop’s Healing Brush | healing-brush |
 | History brush | Same as Photoshop’s History Brush | history-brush |
+| History snapshots: a named state to come back to | Photoshop's history snapshots live in the session and are gone when the file closes. Here they live in the project folder, cost almost nothing to take, and survive a restart. | history-snapshots |
 | Hue/saturation and vibrance | Same as Photoshop’s Hue/Saturation | hsl |
 | Draw an icon shape | Same as Photoshop’s shape tools | icon-shape |
 | Import images and replace pixels | Same as Photoshop’s Place and Replace Contents | image-import |
@@ -83,11 +84,13 @@
 | Product cutout on white | Photoshop goes Select Subject → Select and Mask → output mask; we skip a step but have no live edge preview. | product-cutout |
 | Add a grounded shadow | Photoshop uses a Drop Shadow style or builds it by hand | product-shadow |
 | Progressive blur | Photoshop uses Lens Blur or a third-party plugin for this; we have no equivalent one-shot filter. | progressive-blur |
+| Project hygiene: the image files the manifest does not name | Photoshop's file holds everything in one document, so it has no orphan problem — and no way to see what a folder-based project is carrying. Here the listing is a command, on both surfaces. | project-hygiene |
 | Scaffold an empty project (agent) | Photoshop’s New Document | project-scaffold |
 | Take over a PSD | Same as Photoshop’s Open | psd-handoff |
 | PSD/PSB import | Same as Photoshop’s Open | psd-import |
 | Render, probe, correct | Photoshop has no programmable acceptance | qa-loop |
 | Grade a RAW frame | Photoshop does it in one Camera Raw pass; we stack adjustment layers — revisitable, but without demosaic controls. | raw-grade |
+| Recipes: what made a layer, and making it again | Photoshop does not remember what made a layer's pixels: a filter is applied and gone. Here the layer carries its recipe, and the batch that makes it again can be read back. | recipes |
 | Redo | Same as Photoshop’s redo | redo |
 | Remove subject | Photoshop does it in two steps (Select Subject, then Content-Aware Fill); we ship one command, and an agent composes `compo cut-subject` + `heal`. | remove-subject |
 | Look before you judge: render views and the linked comparison | Photoshop's Navigator zoom, Alt+click solo, and the difference blend mode — in one call that answers with the picture; in the editor the comparison is linked to the canvas at the same zoom. | render-views |

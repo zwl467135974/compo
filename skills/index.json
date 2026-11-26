@@ -583,6 +583,18 @@
       "file": "history-brush.md"
     },
     {
+      "id": "history-snapshots",
+      "title": "History snapshots: a named state to come back to",
+      "kind": "capability",
+      "family": "basics",
+      "op": [],
+      "tool": "compo snapshots",
+      "ui": "设置 › 「历史记录…」 › 快照",
+      "when": "Before a change you may want to undo after the undo stack has rolled past it: a merge, a bake, a cleanup. The undo stack keeps a hundred steps; a snapshot stays until you delete it.",
+      "verify": "compo snapshots <dir>",
+      "file": "history-snapshots.md"
+    },
+    {
       "id": "hsl",
       "title": "Hue/saturation and vibrance",
       "kind": "capability",
@@ -1057,6 +1069,18 @@
       "file": "progressive-blur.md"
     },
     {
+      "id": "project-hygiene",
+      "title": "Project hygiene: the image files the manifest does not name",
+      "kind": "capability",
+      "family": "files",
+      "op": [],
+      "tool": "compo_prune",
+      "ui": "文件 › 「项目卫生…」",
+      "when": "When a project folder has grown: layers deleted, imports replaced, stages that read each other's files. The portrait's folder held twelve image files no manifest field named.",
+      "verify": "compo prune <dir>",
+      "file": "project-hygiene.md"
+    },
+    {
       "id": "project-scaffold",
       "title": "Scaffold an empty project (agent)",
       "kind": "capability",
@@ -1115,6 +1139,22 @@
       "when": "The first pass on a camera raw: fix exposure and white balance before style.",
       "verify": "compo probe <dir> --at 320,240",
       "file": "raw-grade.md"
+    },
+    {
+      "id": "recipes",
+      "title": "Recipes: what made a layer, and making it again",
+      "kind": "capability",
+      "family": "layers-blend",
+      "op": [
+        "fieldStrokes",
+        "toneBands",
+        "replaceImage"
+      ],
+      "tool": "compo_recipe",
+      "ui": "a layer's context menu › 「配方…」",
+      "when": "When a layer was baked by an op and you want to know how — to change one number and make it again, to make the same thing in another project, or to see whether the layer on screen is still what the op wrote.",
+      "verify": "compo recipe <dir> <layer>",
+      "file": "recipes.md"
     },
     {
       "id": "redo",

@@ -1880,9 +1880,16 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       };
       const title = op.name ?? src.name ?? src.id;
       const curve = stops.map((s) => ({ level: s.level, color: s.color.map((v) => Math.round(v)) }));
+      // what a re-run needs (the iteration list's 3.10): the op's own
+      // arguments, and what it measured kept for the record
       const recipe = (part: string): Layer['recipe'] => ({
         op: 'toneBands', part, by: 'agent', at: Date.now(),
-        params: { source: src.id, levels: stops.map((s) => s.level), blur, ...(op.mask ? { mask: op.mask } : {}), curve },
+        params: {
+          source: src.id, levels: stops.map((s) => s.level), blur,
+          ...(Array.isArray(given) ? {} : { bands: count }), clip: op.clip !== false,
+          ...(op.name ? { name: op.name } : {}), ...(op.above != null ? { above: op.above } : {}),
+          ...(op.mask ? { mask: op.mask } : {}), curve,
+        },
       });
       const made: Layer[] = [];
       const solid = (id: string, name: string, color: number[], mask: string, clipTo?: string, part?: string): Layer => ({
@@ -1973,7 +1980,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         layer.recipe = {
           op: 'fieldStrokes', by: 'agent', at: Date.now(), seed,
           params: {
-            ...resolved, source: src.id, ...(op.mask ? { mask: op.mask } : {}),
+            ...resolved, source: src.id, bake: true, ...(op.mask ? { mask: op.mask } : {}),
             palette: { ...paletteSpec, stops: plan.stops.map((s) => ({ level: s.level, color: s.color })) },
           },
         };
@@ -4120,7 +4127,35 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     const l = m.layers.find((x) => x.id === id);
     if (l && known.has(l.id)) stampTouched(l, 'agent');
   }
+  if (BAKING_OPS.has(op.op)) {
+    // what made these pixels, so they can be made again (the iteration list's
+    // 3.10): the op and its parameters, detached — a record's brush object is
+    // shared with the stroke list, which a replay normalizes in place
+    const { op: _name, force: _force, ...params } = op as Record<string, unknown>;
+    const made = new Set(m.layers.filter((l) => !known.has(l.id)).map((l) => l.id));
+    for (const id of new Set([...written.map((w) => w.id), ...made])) {
+      const l = m.layers.find((x) => x.id === id);
+      if (!l) continue;
+      l.recipe = { op: op.op, by: 'agent', at: Date.now(), params: structuredClone(params), ...(made.size > 1 && made.has(id) ? { part: l.id } : {}) };
+    }
+  }
 }
+
+/** Ops that make a layer's pixels from their parameters alone — the whole
+ *  raster is their output, so the layer carries their recipe (`compo recipe`
+ *  reads it back). These are the guard's wholesale pixel ops, plus the two
+ *  that fill a layer from a fit. Not in here: the brush-type ops (a stroke
+ *  adds to a layer), `paintProcedural` (it lands inside the layer's existing
+ *  alpha unless told otherwise), `faceDetail` (named regions of it), and the
+ *  ops that write a richer recipe of their own (`toneBands`, `fieldStrokes`).
+ *  For an op that transforms a layer's own pixels the recipe names the
+ *  transform; its input is the project's earlier state. */
+const BAKING_OPS = new Set([
+  'replaceImage', 'importImage', 'setStrokes', 'setLayerAnimation',
+  'warp', 'contentAwareScale', 'contentAwareMove', 'puppetWarp',
+  'frequencySeparate', 'cleanMatte', 'softenBoundary', 'applyLensProfile',
+  'applyImage', 'calculations', 'faceRender', 'faceOutline',
+]);
 
 const PREVIEW_MAX_SIDE = 1024;
 

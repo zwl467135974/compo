@@ -764,9 +764,80 @@ Two ways to write the plan:
 The two modes are not pixel-identical: a record narrows where its pressure
 falls, a baked stroke thins. The editor's 图层 › 顺着场铺笔触… writes the
 bake (`by: "owner"`) after showing the plan at 100%; on an opaque source it
-writes the same pixels the op's `bake` does. A soft-edged cut-out is decoded
-a hair differently by each rasterizer, so strokes inside its soft edge may
-differ between the two.
+  writes the same pixels the op's `bake` does. A soft-edged cut-out is decoded
+  a hair differently by each rasterizer, so strokes inside its soft edge may
+  differ between the two.
+
+### What made a layer: recipes on every baking op
+
+A recipe says what made a layer's pixels, so it can be made again. Three
+kinds of op write one:
+
+- **Ops that measure and write layers of their own** — `toneBands`,
+  `fieldStrokes` — record their resolved parameters, their seed, and what
+  they measured (the curve, the palette's stops).
+- **Every op that makes a layer's pixels from its parameters alone** is
+  stamped with the op as it was given: `replaceImage`, `importImage`,
+  `setStrokes`, `setLayerAnimation`, `warp`, `contentAwareScale`,
+  `contentAwareMove`, `puppetWarp`, `frequencySeparate`, `cleanMatte`,
+  `softenBoundary`, `applyLensProfile`, `applyImage`, `calculations`,
+  `faceRender`, `faceOutline`. A later such op on the same layer replaces
+  the recipe: it is what made the layer now. Not stamped: the brush-type ops
+  (a stroke adds to a layer), `paintProcedural` (it lands inside the layer's
+  existing alpha unless told otherwise), `faceDetail` (named regions).
+- **The editor's dialogs** — 色调分带…, 顺着场铺笔触… — with `by: "owner"`.
+
+`compo recipe <dir> <layer>` and `compo_recipe` read one back as `rerun`:
+the batch that makes the layer again. It carries the recorded parameters
+and the recipe's seed, under a **new id** (`<layer>-again`), and leaves out
+what the recipe kept only as a record — the curve a `toneBands` measured,
+the stops a `fieldStrokes` palette measured; the op measures them again.
+Re-running is exact for an op that reads other layers or files. For an op
+that transforms a layer's own pixels the recipe names the transform and its
+parameters; the input is the project's earlier state — so the batch goes to
+a new id, or to a copy of the layer as it was.
+
+In the editor a layer with a recipe has 配方… in its context menu: the
+record, 复制为 op, and for the two dialogs 重新打开… — the dialog again,
+set from the recipe, writing a new layer.
+
+### Project hygiene and history snapshots
+
+**Hygiene.** `compo prune <dir> [--delete] [--json]` and `compo_prune` list
+the files under `images/` that no manifest field names — layer pixels,
+masks (disabled ones too), pattern tiles, smart-object originals, animation
+frames, spot channels and the revisions' overlays are the named ones —
+largest first. The listing is the command: a file the manifest does not
+name may be an input another stage reads as a file (the portrait's folder
+held nine leftovers and three such inputs). `--delete` / `delete: true`
+removes what was listed and nothing else — only inside `images/`, all or
+nothing, and never the manifest. Run it when no batch is in flight: a batch
+writes its files before its manifest lands. The editor's 文件 › 项目卫生…
+is the same listing against the document in memory, with a button for the
+ticked files.
+
+**Snapshots.** The editor's history dialog (设置 › 历史记录…) keeps named
+snapshots of the whole project in `snapshots/`:
+
+```jsonc
+snapshots/<id>/manifest.json    // the document at that moment
+snapshots/<id>/snapshot.json    // { id, name, at, label?, files: { "images/a.png": "size:mtimeMs" | "missing" }, kept: [...], lost: [...] }
+snapshots/<id>/files/<rel>      // a file's OLD bytes — only once something is about to replace it
+```
+
+Taking one copies nothing but two small texts. Every project write in the
+editor passes a guard first, and a snapshot whose manifest names the file
+keeps the bytes on disk — **only if they still match its stamp**. A file
+rewritten from outside the editor (an agent's batch writes straight to
+disk) no longer does: there is nothing of the snapshot's left, the file is
+recorded as `lost`, and a restore that reaches it says so and leaves the
+file alone. 回到 puts the kept copies back, checks the rest against their
+stamps, writes the manifest, and reopens the project — the undo stack
+starts again at the snapshot, and the state being left is kept as a
+snapshot of its own (`回到「…」之前`), so nothing is lost. `compo snapshots
+<dir>` lists them for the agent, newest first; the editor restores. The
+folder is the project's to keep in version control or not; the hygiene
+command never touches it.
 
 ### Version 13 — layer strokes (paint engine v2, strokes as data)
 

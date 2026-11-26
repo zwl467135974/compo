@@ -11,7 +11,7 @@
  * version 25; both commands move the document there.
  */
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from '../../src/paint/tone-bands.js';
-import type { Layer, Manifest } from '../../src/types.js';
+import type { Layer, LayerRecipe, Manifest } from '../../src/types.js';
 import type { DocumentModel } from './document.js';
 import { loadLayerPicture } from './compare.js';
 import { openShell } from './dialogs.js';
@@ -181,8 +181,9 @@ export interface ToneBandsDeps {
 
 /** 图层 › 色调分带… — measure a region's luminance→colour curve and write
  *  it as solid layers: a base in the darkest stop's colour over the region,
- *  one clipped layer per further stop. */
-export function openToneBandsDialog(deps: ToneBandsDeps): void {
+ *  one clipped layer per further stop. With `recipe`, the dialog opens again
+ *  set from a layer's recipe (the iteration list's 3.10). */
+export function openToneBandsDialog(deps: ToneBandsDeps, opts: { recipe?: LayerRecipe } = {}): void {
   const { doc } = deps;
   const m = doc.manifest;
   if (!m) return;
@@ -250,6 +251,22 @@ export function openToneBandsDialog(deps: ToneBandsDeps): void {
   clip.checked = true;
   clipRow.append(clip, document.createTextNode(' 色阶层剪贴到底色层（动底色层的蒙版，整片一起动）'));
   body.append(clipRow);
+  if (opts.recipe?.op === 'toneBands') {
+    // every control takes the recorded value: the op's own arguments are
+    // what a re-run needs, the curve it measured stays a record
+    const p = opts.recipe.params as Record<string, unknown>;
+    const has = (sel: HTMLSelectElement, value: string): boolean => [...sel.options].some((o) => o.value === value);
+    if (typeof p.source === 'string' && has(sourceSel, p.source)) sourceSel.value = p.source;
+    buildRegions();
+    const mask = p.mask as { layer: string; channel?: string } | undefined;
+    const ask = mask ? `${mask.channel === 'alpha' ? 'alpha' : 'mask'}:${mask.layer}` : '';
+    if (has(regionSel, ask)) regionSel.value = ask;
+    const bands = typeof p.bands === 'number' ? p.bands : Array.isArray(p.levels) ? p.levels.length : 6;
+    stopsIn.value = String(Math.max(2, Math.min(12, bands)));
+    if (typeof p.blur === 'number') blurIn.value = String(p.blur);
+    clip.checked = p.clip !== false;
+    if (typeof p.name === 'string') nameIn.value = p.name;
+  }
 
   // the measured curve as swatches, one per stop
   const strip = document.createElement('div');
@@ -330,7 +347,16 @@ export function openToneBandsDialog(deps: ToneBandsDeps): void {
       const title = nameIn.value.trim() || '色调';
       const base = shortId('tone');
       const curve = stops.map((s) => ({ level: s.level, color: s.color.map((v) => Math.round(v)) as [number, number, number] }));
-      const recipe = (part: string): Layer['recipe'] => ({ op: 'toneBands', part, by: 'owner', at: Date.now(), params: { source: sourceSel.value, levels, blur: Number(blurIn.value) || 0, curve } });
+      const regionAsk = regionSel.value;
+      const [regionChannel, regionId] = regionAsk.startsWith('mask:') || regionAsk.startsWith('alpha:') ? regionAsk.split(':') : [];
+      // the op's own arguments — what a re-run needs — and the curve it measured
+      const recipe = (part: string): Layer['recipe'] => ({
+        op: 'toneBands', part, by: 'owner', at: Date.now(),
+        params: {
+          source: sourceSel.value, id: base, name: title, bands: Math.max(2, Math.min(12, Math.round(Number(stopsIn.value) || 6))), levels,
+          blur: Number(blurIn.value) || 0, ...(regionId ? { mask: { layer: regionId, channel: regionChannel } } : {}), clip: clip.checked, curve,
+        },
+      });
       const plane = (data: ArrayLike<number>): string => {
         const cv = document.createElement('canvas');
         cv.width = W;

@@ -51,6 +51,13 @@ export interface Backend {
   /** batched writeImage — big imports otherwise pay one IPC round-trip per layer PNG */
   writeImages(dir: string, items: Array<{ rel: string; dataUrl: string }>): Promise<void>;
   copyImage(dir: string, srcRel: string, dstRel: string): Promise<void>;
+  /** the entries directly under one project folder ("" = the project root),
+   *  by name — the history snapshots live in `snapshots/`, and statProject
+   *  walks images/ only. A folder that does not exist reads as empty. */
+  listProjectDir(dir: string, rel: string): Promise<string[]>;
+  /** removes a file or a folder inside a project: a file the hygiene dialog
+   *  deleted, a snapshot that is done with. Never the root, never manifest.json. */
+  deleteProjectPath(dir: string, rel: string): Promise<void>;
   saveProjectAs(dstDir: string, manifestJson: string, files: Record<string, string>): Promise<void>;
   /** native open dialog for images/psd; empty in the browser (use <input type=file>) */
   pickImportFiles(): Promise<ImportedFile[]>;
@@ -95,6 +102,8 @@ function tauriBackend(): Backend {
     writeImage: (dir, rel, dataUrl) => invoke<void>('write_image', { dir, rel, dataUrl }),
     writeImages: (dir, items) => invoke<void>('write_images', { dir, items }),
     copyImage: (dir, srcRel, dstRel) => invoke<void>('copy_image', { dir, src: srcRel, dst: dstRel }),
+    listProjectDir: (dir, rel) => invoke<string[]>('list_project_dir', { dir, rel }),
+    deleteProjectPath: (dir, rel) => invoke<void>('delete_project_path', { dir, rel }),
     saveProjectAs: async (dstDir, manifestJson, files) => {
       await invoke('save_project_as', { dst: dstDir, json: manifestJson, files });
     },
@@ -192,6 +201,12 @@ function devBackend(): Backend {
     writeImage: (dir, rel, dataUrl) => post('/write-image', { dir, rel, dataUrl }),
     writeImages: (dir, items) => post('/write-images', { dir, items }),
     copyImage: (dir, srcRel, dstRel) => post('/copy-image', { dir, src: srcRel, dst: dstRel }),
+    listProjectDir: async (dir, rel) => {
+      const res = await fetch(`/dev-api/list-dir?dir=${encodeURIComponent(dir)}&rel=${encodeURIComponent(rel)}`);
+      if (!res.ok) throw new Error(`list-dir ${rel}: ${(await res.text()) || res.statusText}`);
+      return (await res.json()) as string[];
+    },
+    deleteProjectPath: (dir, rel) => post('/delete-path', { dir, rel }),
     saveProjectAs: async (dstDir, manifestJson, files) => post('/save-as', { dst: dstDir, json: manifestJson, files }),
     cmykProfiles: async () => {
       const res = await fetch('/dev-api/cmyk-profiles');
@@ -209,4 +224,25 @@ function devBackend(): Backend {
 
 export function detectBackend(): Backend {
   return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__ ? tauriBackend() : devBackend();
+}
+
+/** Every write of a project file passes here first: `before` is the
+ *  document's copy-on-write for its history snapshots — a snapshot that
+ *  still shows the file's current bytes keeps them before they are replaced.
+ *  Wrapping the backend rather than the call sites is what makes that true
+ *  of all of them, in the document model and out of it. */
+export function withOverwriteGuard(backend: Backend, before: (rel: string) => Promise<void>): Backend {
+  const guarded = async <T>(rel: string, write: () => Promise<T>): Promise<T> => {
+    await before(rel);
+    return write();
+  };
+  return {
+    ...backend,
+    writeImage: (dir, rel, dataUrl) => guarded(rel, () => backend.writeImage(dir, rel, dataUrl)),
+    writeImages: async (dir, items) => {
+      for (const item of items) await before(item.rel);
+      await backend.writeImages(dir, items);
+    },
+    copyImage: (dir, srcRel, dstRel) => guarded(dstRel, () => backend.copyImage(dir, srcRel, dstRel)),
+  };
 }

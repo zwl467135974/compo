@@ -4,7 +4,7 @@
  * and the raw composite for tests.
  */
 import './style.css';
-import { detectBackend, type ImportedFile } from './backend.js';
+import { detectBackend, withOverwriteGuard, type ImportedFile } from './backend.js';
 import { DocumentModel } from './document.js';
 import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
@@ -14,6 +14,10 @@ import { journalAppend, journalClear, journalPopTail, journalRead } from './jour
 import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps } from './review.js';
 import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
 import { openFieldStrokesDialog } from './field-strokes.js';
+import { loadSnapshots, restoreSnapshot, snapshotSection, takeSnapshot } from './snapshots.js';
+import { openHygieneDialog } from './hygiene.js';
+import { openRecipeDialog, type RecipeDeps } from './recipe.js';
+import { reopenable } from '../../src/recipe.js';
 import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
@@ -70,7 +74,7 @@ import { mlSubjectMask } from './ml-subject.js';
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
-const backend = detectBackend();
+const backend = withOverwriteGuard(detectBackend(), (rel) => doc.beforeOverwrite(rel));
 const status = {
   tool: $('st-tool'),
   zoom: $('st-zoom'),
@@ -337,7 +341,10 @@ let selfSaveGuardUntil = 0;
 // the file's stats, or it would adopt our own write as an external one.
 let selfSaveInFlight = false;
 
-async function saveAndSync(): Promise<void> {
+/** Saves the document and re-syncs the watch. Resolves false when an external
+ *  write is still waiting for the owner (nothing was saved); true when disk
+ *  and document are one — what a snapshot needs before it is taken. */
+async function saveAndSync(silent = false): Promise<boolean> {
   selfSaveGuardUntil = Date.now() + 4000;
   selfSaveInFlight = true;
   try {
@@ -355,17 +362,57 @@ async function saveAndSync(): Promise<void> {
         const settled = await syncExternal();
         if (!settled) {
           showToast('检测到外部修改，等你确认后再保存');
-          return;
+          return false;
         }
         // a merge can leave the document equal to the disk
-        if (!doc.dirty) return;
+        if (!doc.dirty) return true;
       }
     }
     await doc.save();
     if (doc.dir) lastKnownStat = await backend.statManifest(doc.dir).catch(() => null);
-    showToast('已保存');
+    if (!silent) showToast('已保存');
+    return true;
   } finally {
     selfSaveInFlight = false;
+  }
+}
+
+/** 图层 › 历史记录… › 创建快照: what is on disk is what is kept, so save first */
+async function takeSnapshotAction(name: string): Promise<void> {
+  if (!doc.dir || !doc.manifest) return;
+  if (!(await saveAndSync(true))) {
+    showToast('有外部修改等你确认——处理之后再建快照', 5000);
+    return;
+  }
+  await loadSnapshots(doc);
+  const before = doc.snapshots?.length ?? 0;
+  const s = await takeSnapshot(doc, name || `快照 ${before + 1}`, doc.historyLabels().past.at(-1));
+  showToast(`已创建快照「${s.name}」`, 3000);
+}
+
+/** 图层 › 历史记录… › 回到: the state being left is kept as a snapshot of
+ *  its own, then the project is put back and reopened from disk — the undo
+ *  stack starts again at the snapshot. */
+async function restoreSnapshotAction(id: string): Promise<void> {
+  if (!doc.dir || !doc.manifest) return;
+  if (!(await saveAndSync(true))) {
+    showToast('有外部修改等你确认——处理之后再回到快照', 5000);
+    return;
+  }
+  await loadSnapshots(doc);
+  const target = doc.snapshots?.find((s) => s.id === id);
+  if (!target) {
+    showToast('找不到这个快照', 4000);
+    return;
+  }
+  await takeSnapshot(doc, `回到「${target.name}」之前`, doc.historyLabels().past.at(-1));
+  const report = await restoreSnapshot(doc, id);
+  const dir = doc.dir;
+  await openProject(dir);
+  if (report.missing.length) {
+    showError(`已回到快照「${target.name}」，但 ${report.missing.length} 个文件没有留住旧版本（快照之后被编辑器之外的操作改写过），它们还是现在的像素：\n${report.missing.join('\n')}`);
+  } else {
+    showToast(`已回到快照「${target.name}」；离开时的状态存成了快照「回到「${target.name}」之前」`, 6000);
   }
 }
 
@@ -1504,13 +1551,27 @@ function toneDeps(): ToneBandsDeps {
   };
 }
 
+/** the recipe dialog's view of the editor (图层 › 配方…) */
+function recipeDeps(): RecipeDeps {
+  return {
+    doc,
+    toast: showToast,
+    reopen: (layer) => {
+      const recipe = layer.recipe!;
+      const again = reopenable(recipe);
+      if (again === 'fieldStrokes') openFieldStrokesDialog(toneDeps(), { recipe, layerName: layer.name ?? layer.id });
+      else if (again === 'toneBands') openToneBandsDialog(toneDeps(), { recipe });
+    },
+  };
+}
+
 function reviewDeps(): ReviewDeps {
   return {
     doc, viewport, backend,
     strokes: () => paintState.strokeRecords,
     unrecorded: () => paintState.unrecordedStrokes,
     prompt: promptText,
-    save: () => saveAndSync(),
+    save: async () => { await saveAndSync(); },
     toast: showToast,
     activeLayerId: () => doc.activeLayerId,
     render: renderChrome,
@@ -4712,6 +4773,12 @@ function openHistoryDialog(): void {
   box.className = 'dialog';
   box.innerHTML = `<div class="dialog-head"><span>历史记录</span><span class="dialog-actions"><button data-act="cancel">关闭</button></span></div><div class="dialog-body"><div class="hist-list"></div></div>`;
   const list = box.querySelector('.hist-list') as HTMLElement;
+  // the snapshots sit above the linear history: they are what outlives it
+  box.querySelector('.dialog-body')!.prepend(snapshotSection({
+    doc,
+    take: takeSnapshotAction,
+    restore: restoreSnapshotAction,
+  }));
   const render = (): void => {
     const { past, future } = doc.historyLabels();
     const rows: Array<{ label: string; target: number; state: 'past' | 'now' | 'future' }> = [];
@@ -4801,6 +4868,7 @@ function buildMenuBar(): void {
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
       ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
       ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.convRecords.some((c) => c.dir === (doc.dir ?? ''))],
+      ['项目卫生…', () => openHygieneDialog(doc, showToast), undefined, hasDoc],
       ...recentItems,
     ] },
     { title: '编辑', items: [
@@ -5663,6 +5731,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '裁切透明像素 (Trim)', run: actions.trimCanvas },
     { label: '变换精确值…', run: () => tools.openExactValues() },
     { label: '历史记录…', run: () => openHistoryDialog() },
+    { label: '项目卫生…', run: () => openHygieneDialog(doc, showToast) },
     { label: '提交修正…', run: () => openSubmitCorrection(reviewDeps()) },
     { label: '修订…', run: () => openRevisions(reviewDeps()) },
     { label: '审阅标记', run: () => openMarksPanel(reviewDeps()) },
@@ -5857,6 +5926,7 @@ async function boot(): Promise<void> {
     },
     {
       openSolidEditor: (layerId) => openSolidColorDialog(doc, { layerId }),
+      openRecipe: (layerId) => openRecipeDialog(recipeDeps(), layerId),
       addAdjustment: (kind) => {
         if (!doc.manifest) return;
         const id = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-a`).slice(0, 8);
