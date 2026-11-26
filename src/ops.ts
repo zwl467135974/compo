@@ -590,6 +590,32 @@ type OpBody =
       blur?: number;
       /** clip the tone layers to the base (default true) */
       clip?: boolean }
+  // strokes from a direction field (the iteration list's 3.9): the flow
+  // measured on a picture's own pixels, planned as strokes and written as a
+  // new layer — strokes-as-data, or rasterized with the recipe kept
+  | { op: 'fieldStrokes'; source: string; id: string; name?: string; above?: string | null;
+      /** the region strokes are planned in: a layer's mask, or a layer's own transparency; absent = the source's opaque pixels when it has any, else the whole canvas */
+      mask?: { layer: string; channel?: 'mask' | 'alpha' };
+      /** the structure tensor's averaging radius, px (default 6) */
+      radius?: number;
+      /** px between seeds — the density (default 4) */
+      spacing?: number;
+      /** a stroke's length, px (default 12..30) */
+      length?: number | [number, number];
+      /** brush diameter, px (default 1..2) */
+      width?: number | [number, number];
+      /** a stroke's opacity cap (default 0.35..0.65) */
+      opacity?: number | [number, number];
+      hardness?: number; step?: number; minCoherence?: number; erode?: number; taper?: number;
+      /** per-stroke luma jitter of the colour, 0..255 (default 6) */
+      jitter?: number;
+      /** the chance a stroke takes a neighbouring palette level (default 0.2) */
+      shift?: number;
+      /** where the stroke colours come from: measured off `from` (default the source) at `bands` or `levels` stops — the tone-bands curve — or given as `colors`. The luma is read through a low-pass of `blur` px (default 1) */
+      palette?: { from?: string; bands?: number; levels?: number[]; colors?: [number, number, number][]; blur?: number };
+      seed?: number;
+      /** rasterize in-process through the shared brush engine and keep the recipe instead of stroke records: no 10,000 cap */
+      bake?: boolean }
 
 /** Any op may carry `force: true`: the batch states that this edit of
  *  a LOCKED layer, or of one that is (or may be) the owner's work, is
@@ -1882,6 +1908,84 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       m.layers.splice(at, 0, ...made);
       if (m.version < 25) m.version = 25;
       console.error(`toneBands ${op.id}: ${stops.length} stops ${curve.map((c) => Math.round(c.level)).join('/')} → ${curve.map((c) => c.color.join(',')).join(' | ')}`);
+      break;
+    }
+    case 'fieldStrokes': {
+      // 顺着方向场铺笔触 (the iteration list's 3.9). The portrait's stroke
+      // round painted its strands on a raw canvas; this is that measurement
+      // as an op — the flow on a picture's own pixels, planned as strokes.
+      const src = m.layers[findIndex(m, op.source)];
+      if (src.kind !== 'image' || !src.imageFile) throw new Error(`fieldStrokes: source "${op.source}" must be an image layer`);
+      if (m.layers.some((l) => l.id === op.id)) throw new Error(`fieldStrokes: duplicate id "${op.id}"`);
+      const rel = `images/${op.id}.png`;
+      if (m.layers.some((l) => l.imageFile === rel)) throw new Error(`fieldStrokes: "${rel}" already belongs to a layer`);
+      const W = m.canvas.width;
+      const H = m.canvas.height;
+      const project = { root, manifest: m };
+      const { renderSubset, renderViewCanvas } = await import('./render-view.js');
+      const pixels = async (id: string): Promise<Uint8ClampedArray> => {
+        const shot = await renderSubset(project, [id]);
+        if (shot.canvas.width !== W || shot.canvas.height !== H) throw new Error(`fieldStrokes: layer "${id}" did not render at document size`);
+        return shot.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      };
+      const source = await pixels(src.id);
+      let region: Float32Array | null = null;
+      if (op.mask) {
+        findIndex(m, op.mask.layer); // a missing layer is a named error, not an empty region
+        const view = await renderViewCanvas(project, { layers: [op.mask.layer], channel: op.mask.channel ?? 'mask' });
+        const md = view.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+        region = new Float32Array(W * H);
+        for (let p = 0; p < region.length; p++) region[p] = md[p * 4] / 255;
+      }
+      const { runFieldStrokes, fieldStrokeRecords, rasterizeFieldStrokes } = await import('./paint/field-strokes.js');
+      const { plan, params } = runFieldStrokes({
+        source, region, w: W, h: H,
+        palette: op.palette && { from: op.palette.from ? await pixels(op.palette.from) : undefined, bands: op.palette.bands, levels: op.palette.levels, colors: op.palette.colors, blur: op.palette.blur },
+        params: {
+          radius: op.radius, spacing: op.spacing, length: op.length, width: op.width, opacity: op.opacity, hardness: op.hardness,
+          step: op.step, minCoherence: op.minCoherence, erode: op.erode, taper: op.taper, jitter: op.jitter, shift: op.shift, seed: op.seed,
+        },
+      });
+      if (plan.strokes.length === 0) {
+        throw new Error(`fieldStrokes: no stroke was planned — ${plan.seeds} seed${plan.seeds === 1 ? '' : 's'} fell inside the region and none found a direction to follow (lower minCoherence, or a larger radius)`);
+      }
+      const bake = op.bake === true;
+      if (!bake && plan.strokes.length > 10_000) {
+        throw new Error(`fieldStrokes: ${plan.strokes.length} strokes exceed the 10,000 cap of strokes-as-data — pass bake: true to rasterize them through the shared brush engine and keep the recipe`);
+      }
+      const layer: Layer = {
+        id: op.id, name: op.name ?? `${src.name ?? src.id}·笔触`, kind: 'image', imageFile: rel, madeBy: 'agent',
+      };
+      if (bake) {
+        const cv = createCanvas(W, H);
+        const ctx = cv.getContext('2d');
+        const image = ctx.createImageData(W, H);
+        image.data.set(rasterizeFieldStrokes(plan, W, H));
+        ctx.putImageData(image, 0, 0);
+        mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+        writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+        // what a re-run needs: every parameter as it was resolved, how the
+        // palette was asked for and what it measured, and the seed
+        const { seed, ...resolved } = params;
+        const asked = op.palette ?? {};
+        const paletteSpec: Record<string, unknown> = {};
+        for (const key of ['from', 'bands', 'levels', 'colors', 'blur'] as const) if (asked[key] !== undefined) paletteSpec[key] = asked[key];
+        layer.recipe = {
+          op: 'fieldStrokes', by: 'agent', at: Date.now(), seed,
+          params: {
+            ...resolved, source: src.id, ...(op.mask ? { mask: op.mask } : {}),
+            palette: { ...paletteSpec, stops: plan.stops.map((s) => ({ level: s.level, color: s.color })) },
+          },
+        };
+      } else {
+        layer.strokes = stampRecords(fieldStrokeRecords(plan));
+        writeBlankPng(resolve(root, rel), W, H);
+        if (m.version < 13) m.version = 13;
+      }
+      const at = op.above != null ? findIndex(m, op.above) + 1 : findIndex(m, op.source) + 1;
+      m.layers.splice(at, 0, layer);
+      if (!bake) await replayStrokes(root, layer, layer.strokes as Array<Record<string, unknown>>, 0);
+      console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? 'baked' : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
       break;
     }
     case 'removeLayer': {

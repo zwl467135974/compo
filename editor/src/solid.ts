@@ -24,7 +24,7 @@ function allowSolids(m: Manifest): void {
   if ((m.version as number) < 25) m.version = 25;
 }
 
-const row = (parent: HTMLElement, label: string, el: HTMLElement): void => {
+export const row = (parent: HTMLElement, label: string, el: HTMLElement): void => {
   const r = document.createElement('label');
   r.className = 'dlg-row';
   r.style.marginBottom = '6px';
@@ -34,8 +34,66 @@ const row = (parent: HTMLElement, label: string, el: HTMLElement): void => {
   parent.append(r);
 };
 
-const shortId = (prefix: string): string =>
+export const shortId = (prefix: string): string =>
   `${prefix}-${Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+
+/** The regions a measuring dialog offers: the whole canvas, the current
+ *  selection, and every other layer's mask or own transparency. */
+export function fillRegionOptions(select: HTMLSelectElement, doc: DocumentModel, excludeId: string | null, wholeLabel = '整个画布'): void {
+  select.textContent = '';
+  const add = (value: string, text: string): void => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    select.append(o);
+  };
+  add('', wholeLabel);
+  add('selection', '当前选区');
+  for (const l of doc.layers) {
+    if (l.id === excludeId || l.isGroup) continue;
+    const name = l.name ?? l.id;
+    if (l.mask?.file) add(`mask:${l.id}`, `「${name}」的蒙版`);
+    if (l.kind === 'image' && l.imageFile) add(`alpha:${l.id}`, `「${name}」的透明度`);
+  }
+}
+
+/** The region a dialog was asked for, as a 0..1 plane at document size —
+ *  null for the whole canvas. */
+export async function regionPlane(doc: DocumentModel, ask: string, selectionPlane: () => Promise<Uint8Array | null>, W: number, H: number): Promise<Float32Array | null> {
+  if (!ask) return null;
+  let plane: ArrayLike<number> | null = null;
+  if (ask === 'selection') {
+    plane = await selectionPlane();
+    if (!plane) throw new Error('当前没有选区');
+  } else {
+    const [channel, id] = ask.split(':');
+    const layer = doc.layers.find((l) => l.id === id);
+    if (!layer) throw new Error('找不到这个图层');
+    if (channel === 'mask' && layer.mask?.file) {
+      const bmp = await doc.readProjectBitmap(layer.mask.file);
+      const cv = document.createElement('canvas');
+      cv.width = W;
+      cv.height = H;
+      const cx = cv.getContext('2d')!;
+      cx.imageSmoothingQuality = 'high';
+      cx.imageSmoothingEnabled = bmp.width !== W || bmp.height !== H;
+      cx.drawImage(bmp, 0, 0, W, H);
+      bmp.close();
+      plane = cx.getImageData(0, 0, W, H).data;
+    } else if (channel === 'alpha') {
+      const pic = await loadLayerPicture(doc, id);
+      if (!pic) throw new Error('读不到这个图层');
+      plane = pic.getContext('2d')!.getImageData(0, 0, W, H).data;
+    }
+  }
+  if (!plane || plane.length < W * H) throw new Error('读不到这个区域');
+  // a mask plane is gray in RGB; an alpha plane is its alpha — one pass,
+  // read by which channel was asked
+  const alpha = ask.startsWith('alpha:');
+  const weight = new Float32Array(W * H);
+  for (let p = 0; p < weight.length; p++) weight[p] = plane[alpha ? p * 4 + 3 : p * 4] / 255;
+  return weight;
+}
 
 /** 图层 › 纯色… — a new solid layer above the active one, its colour chosen
  *  live; or, with `layerId`, that solid's colour. */
@@ -153,23 +211,7 @@ export function openToneBandsDialog(deps: ToneBandsDeps): void {
 
   const regionSel = document.createElement('select');
   regionSel.className = 'dlg-input';
-  const buildRegions = (): void => {
-    regionSel.textContent = '';
-    const add = (value: string, text: string): void => {
-      const o = document.createElement('option');
-      o.value = value;
-      o.textContent = text;
-      regionSel.append(o);
-    };
-    add('', '整个画布');
-    add('selection', '当前选区');
-    for (const l of doc.layers) {
-      if (l.id === sourceSel.value || l.isGroup) continue;
-      const name = l.name ?? l.id;
-      if (l.mask?.file) add(`mask:${l.id}`, `「${name}」的蒙版`);
-      if (l.kind === 'image' && l.imageFile) add(`alpha:${l.id}`, `「${name}」的透明度`);
-    }
-  };
+  const buildRegions = (): void => fillRegionOptions(regionSel, doc, sourceSel.value);
   buildRegions();
   sourceSel.addEventListener('change', () => {
     buildRegions();
@@ -229,39 +271,7 @@ export function openToneBandsDialog(deps: ToneBandsDeps): void {
       const picture = await loadLayerPicture(doc, sourceSel.value);
       if (!picture) throw new Error('读不到来源图层的像素');
       const d = picture.getContext('2d')!.getImageData(0, 0, W, H).data;
-      const ask = regionSel.value;
-      if (!ask) return { d, weight: null };
-      let plane: ArrayLike<number> | null = null;
-      if (ask === 'selection') {
-        plane = await deps.selectionPlane();
-        if (!plane) throw new Error('当前没有选区');
-      } else {
-        const [channel, id] = ask.split(':');
-        const layer = doc.layers.find((l) => l.id === id);
-        if (!layer) throw new Error('找不到这个图层');
-        if (channel === 'mask' && layer.mask?.file) {
-          const bmp = await doc.readProjectBitmap(layer.mask.file);
-          const cv = document.createElement('canvas');
-          cv.width = W;
-          cv.height = H;
-          const cx = cv.getContext('2d')!;
-          cx.imageSmoothingQuality = 'high';
-          cx.imageSmoothingEnabled = bmp.width !== W || bmp.height !== H;
-          cx.drawImage(bmp, 0, 0, W, H);
-          bmp.close();
-          plane = cx.getImageData(0, 0, W, H).data;
-        } else if (channel === 'alpha') {
-          const pic = await loadLayerPicture(doc, id);
-          if (!pic) throw new Error('读不到这个图层');
-          plane = pic.getContext('2d')!.getImageData(0, 0, W, H).data;
-        }
-      }
-      if (!plane || plane.length < W * H) throw new Error('读不到这个区域');
-      // a mask plane is gray in RGB; an alpha plane is its alpha — one pass,
-      // read by which channel was asked
-      const alpha = ask.startsWith('alpha:');
-      const weight = new Float32Array(W * H);
-      for (let p = 0; p < weight.length; p++) weight[p] = plane[alpha ? p * 4 + 3 : p * 4] / 255;
+      const weight = await regionPlane(doc, regionSel.value, deps.selectionPlane, W, H);
       return { d, weight };
     })().catch((e: unknown) => {
       cache = null;

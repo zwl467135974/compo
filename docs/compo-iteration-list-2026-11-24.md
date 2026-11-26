@@ -87,12 +87,11 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
-*Where the list stands, 2026-11-26.* 3.1–3.8 are landed (3.3's `refineMask`
-Rust mirror is still open). Not started: 3.9 (strokes from a direction
-field), 3.10 (recipes on the baked ops, history snapshots, the project
-hygiene command), 3.11 (the single-instance guard; the face-parse model's
-shipping waits on the owner's licence decision, and the file is not on this
-machine), and the closing card of §5.
+*Where the list stands, 2026-11-26.* 3.1–3.9 are landed (3.3's `refineMask`
+Rust mirror is still open). Not started: 3.10 (recipes on the baked ops,
+history snapshots, the project hygiene command), 3.11 (the single-instance
+guard; the face-parse model's shipping waits on the owner's licence
+decision, and the file is not on this machine), and the closing card of §5.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -276,6 +275,20 @@ and a seed; and a mode that rasterizes tens of thousands of strokes and keeps
 the recipe, for the cases past the 10,000 cap. The craft score rose from 28
 to 40 in the round that added the strokes; they were drawn on raw canvas
 because no op planned them.
+
+*2026-11-26 landed.* `src/paint/field-strokes.ts` — what the stroke round
+measured (`demo/paint/h-strokes.ts`), as pure functions both surfaces run:
+the structure tensor averaged over `radius`, on the region's own pixels
+only; seeds on a jittered grid, followed along the flow until they leave the
+region or stop trusting it; each stroke takes the palette colour nearest its
+own mean tone (the tone-bands curve). The `fieldStrokes` op writes one layer
+above the source: strokes as data through the native engine by default
+(refused over 10,000), or `bake: true` — rasterized by the shared brush
+engine with no cap, about 18,500 strokes in 2.3 s, the layer carrying its
+recipe. In the editor, 图层 › 顺着场铺笔触… shows the plan at 100% before it
+writes the bake; on an opaque source it writes the same pixels the op does.
+Not mirrored in the Rust engine; the records mode is agent-only (a browser
+page cannot replay records).
 
 **3.10 Recipes, snapshots, hygiene (both, M).** A baked layer records the op,
 the parameters and the seed that made it, so it can be re-run; the history

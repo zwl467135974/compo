@@ -5513,3 +5513,66 @@ card came back with whole strokes missing from its export.
   `drawImage` — not the solid kind, and wider than the exception recorded in
   AGENTS.md (image-layer-mask soft edges). That sentence was left as the
   owner wrote it.
+
+## 2026-11-26 — record: the iteration list, item 3.9 — strokes from a direction field
+
+- **The kernel, `src/paint/field-strokes.ts`** — what the portrait's stroke
+  round measured (`demo/paint/h-strokes.ts`), as pure functions both
+  surfaces run:
+  - `flowField`: the structure tensor of a luma plane, averaged over a box
+    of `radius`, then the orientations averaged once more over the same box
+    — the flow along the structures, and how far the neighbourhood agrees on
+    it. **On the region's own pixels only**: off the region the luma reads as
+    the region's mean, no tensor sample is taken there, and the average is
+    divided by the samples that do count. The round learned this the hard
+    way (a cut-out's edge against the paper made every stroke near it a
+    horizontal band); here it is a test — two pictures identical inside the
+    disc and different outside give the same field, and measured without the
+    rule the step outside bends 20+ samples inside it.
+  - `planFieldStrokes`: seeds on a jittered, half-offset grid, each followed
+    both ways along the flow (its heading smoothed 0.55/0.45 per step) until
+    it leaves the region or the field's trust drops below `minCoherence`; a
+    stroke's colour is the palette stop nearest the mean luma along its own
+    path. One seed plans the same strokes bit for bit.
+  - `fieldStrokeRecords` — the v2 records every strokes op stores — and
+    `rasterizeFieldStrokes`, the shared density-integration `Stroke`.
+- **The op `fieldStrokes`** writes one new layer above the source. The
+  default is strokes as data, replayed by the native engine; over 10,000
+  records it is refused and the message names `bake`. `bake: true`
+  rasterizes in-process — no cap, about 18,500 strokes in 2.3 s on 408×408 —
+  and the layer carries `recipe { op, by, at, seed, params }`: every
+  parameter as it was resolved, how the palette was asked for, the stops it
+  measured.
+- **The palette is the tone-bands curve** (3.8's kernel): `bands` or
+  `levels` off the source or another layer, or `colors`. Its low-pass
+  defaults to 1 px where tone bands take 4. The first editor run measured the
+  whorl's stops inside luma 59..85 at 4 — a plate wants a calm field, a
+  strand wants its own light — and 61..180 at 1.
+- **The editor**: 图层 › 顺着场铺笔触… — the source, the region (the
+  tone-bands dialog's list, now a shared function), the palette, the numbers
+  in two columns, a seed with 换一个, and the plan at 100% in a fixed window
+  round the strokes (a portrait shrunk into a strip shows none of a 1 px
+  strand), over the dimmed source with the region's outside crossed out. It
+  writes the bake with `by: "owner"`. The first layout put the preview below
+  the dialog's height on a 720-line screen; the numbers went into two
+  columns and the palette and the count moved above the preview.
+- **Checked**: `test/field-strokes.test.ts`, 14 cases — stripes at
+  0/30/75/120° and rings (every sample within 4–5°), a flat picture, the
+  region rule, the parameters, determinism, strokes along the flow and of
+  the length asked, the colour of the tone a stroke lies on, containment,
+  records and the bake (a lone stroke caps at its opacity), the op in both
+  modes, a dry run, six refusals, the cap. **The kernel's first run was
+  wrong**: its second orientation average scaled the unit vector instead of
+  the summed one — a trust of 0.006 on clean stripes, no stroke planned —
+  and the tests caught it before any editor did. In the running editor the
+  preview planned the same 1,251 strokes as the op, wrote the layer with the
+  same four stops, and **on an opaque source the editor's pixels and the
+  op's bake are identical — 0 of 23,343 painted pixels differ**. On the
+  soft-edged whorl 991 differ: each rasterizer decodes a semi-transparent
+  pixel a hair differently, so strokes inside the soft edge differ.
+- **Not done**: the Rust engine does not mirror the op; the records mode is
+  agent-only (a browser page cannot replay records); the preview is one
+  fixed window, not pannable; `minCoherence`, `step`, `taper`, `jitter`,
+  `shift` and `erode` are op-only knobs, the dialog uses their defaults; the
+  two modes are not pixel-identical (pressure narrows a record, thins a
+  bake).

@@ -13,6 +13,7 @@ import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord }
 import { journalAppend, journalClear, journalPopTail, journalRead } from './journal.js';
 import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps } from './review.js';
 import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
+import { openFieldStrokesDialog } from './field-strokes.js';
 import { initV2, symmetryAxes } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
@@ -4841,6 +4842,7 @@ function buildMenuBar(): void {
       ['新建图层', () => void actions.addEmptyLayer(), 'addLayer', hasDoc],
       ['纯色…', () => openSolidColorDialog(doc, { fg: paintState.fg }), undefined, hasDoc],
       ['色调分带…', () => openToneBandsDialog(toneDeps()), undefined, hasDoc],
+      ['顺着场铺笔触…', () => openFieldStrokesDialog(toneDeps()), undefined, hasDoc],
       ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords, panelHooks), undefined, hasDoc],
       ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
@@ -5594,6 +5596,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '新建图层 (Ctrl+N)', run: actions.addEmptyLayer },
     { label: '纯色图层…', run: () => openSolidColorDialog(doc, { fg: paintState.fg }) },
     { label: '色调分带…', run: () => openToneBandsDialog(toneDeps()) },
+    { label: '顺着场铺笔触…', run: () => openFieldStrokesDialog(toneDeps()) },
     { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords, panelHooks) },
     { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
     { label: '删除图层', run: actions.deleteLayer },

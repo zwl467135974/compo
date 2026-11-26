@@ -36,6 +36,7 @@
 | Eyedropper and foreground/background colour | Same as Photoshop’s eyedropper | eyedropper-color |
 | Face paint: fit a photo, paint the face | painting a portrait over a reference — the difference: the read is dense | face-paint |
 | Feather and edge-aware feather | Same as Photoshop’s feather | feather |
+| Strokes from a direction field | Photoshop has no stroke planner — its brushes follow the hand. Here the direction is measured on the picture's own pixels, and one seed plans the same strokes every time. | field-strokes |
 | Fill with foreground or background | Same shortcuts as Photoshop | fill-color |
 | Flip canvas | Same as Photoshop’s Image › Image Rotation › Flip Canvas | flip-canvas |
 | Geometry correction | Same as Photoshop’s perspective correction | geometry |

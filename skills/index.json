@@ -439,6 +439,20 @@
       "file": "feather.md"
     },
     {
+      "id": "field-strokes",
+      "title": "Strokes from a direction field",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "fieldStrokes"
+      ],
+      "tool": "compo_apply",
+      "ui": "图层 › 「顺着场铺笔触…」",
+      "when": "When a region's texture should be laid down as brush strokes that follow its own structure — hair along its flow, cloth along the weave, strands where a flat plate has none. The portrait's stroke round, the one that took its craft score from 28 to 40, did this by hand on a raw canvas.",
+      "verify": "compo probe <dir> --at x,y",
+      "file": "field-strokes.md"
+    },
+    {
       "id": "fill-color",
       "title": "Fill with foreground or background",
       "kind": "capability",

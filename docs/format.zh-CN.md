@@ -606,7 +606,24 @@ profile 的纸白、出口再缩回（校样里纸白即屏上白）。
                         "curve": [{ "level": 16, "color": [23, 15, 12] }, /* … */] } }
 ```
 
-`recipe` 是加法字段（不限版本——渲染从不读它）：`op` 是操作名，`part` 是这一层在它的输出里是哪一块，`params` 是输入，确定性的操作带 `seed`，`by` / `at` 是谁在何时跑的。没有配方的层是手画的，或者出自没留记录的操作。编辑器的 图层 › 纯色… 与 色调分带… 写同样的记录，`by: "owner"`。
+`recipe` 是加法字段（不限版本——渲染从不读它）：`op` 是操作名，`part` 是这一层在它的输出里是哪一块，`params` 是输入，确定性的操作带 `seed`，`by` / `at` 是谁在何时跑的。没有配方的层是手画的，或者出自没留记录的操作。编辑器的 图层 › 纯色…、色调分带… 与 顺着场铺笔触… 写同样的记录，`by: "owner"`。
+
+### 顺着方向场铺笔触
+
+`fieldStrokes` 沿着在图像上**量出来的**方向场规划笔刷笔画，把它们写成一个 新的图像图层，落在 `source`（或 `above`）之上。方向场是来源亮度的结构张量，在半径 `radius` 的方框内取平均，并且只在区域自身的像素上测（`mask`，与 `toneBands` 相同；不给时 = 来源有透明像素就取它的不透明像素，否则整个画布）——所以抠图外侧的硬边不会带偏边缘处的笔画。种子撒在一张抖动的半偏移网格上，间距 `spacing` px；每个种子沿流场向两侧各追踪一段，合起来是它的 `length`，出了区域、或者方向的可信度掉到 `minCoherence` 以下就停。一笔取沿它自己路径的平均亮度最接近的那个色阶的颜色：色板从 `palette.from`（缺省为来源）上量，量法同 `toneBands` 的曲线（`bands` 档，或给定 `levels`，经过 `palette.blur` 的低通——这里是 1 px，色调分带取 4：色板要平静的场，发丝要它自己的明暗），或者直接给 `palette.colors`。同一个 `seed` 每次规划出同一批笔画。
+
+写入这份规划有两种方式：
+
+- **笔画作为数据（缺省）。** 规划落成图层的 `strokes`（格式 v13），由原生绘画引擎重放——一次一笔，所以要先构建引擎，几千笔就慢；超过 10000 条时 op 被拒，并提示用 `bake`。
+- **`bake: true`。** 规划由共享的笔刷引擎在进程内栅格化，图层带一份 `recipe` 而不是记录：没有上限（408×408 上约 18500 笔 2.3 秒）。配方记下每个参数解析后的值、色板是怎么要的与量到了哪些色阶，以及种子。
+
+```jsonc
+"recipe": { "op": "fieldStrokes", "by": "agent", "at": 1764400000000, "seed": 7,
+            "params": { "source": "photo-base", "radius": 6, "spacing": 4, /* … 每个参数 … */,
+                        "palette": { "bands": 5, "stops": [{ "level": 60, "color": [61, 57, 54] }, /* … */] } } }
+```
+
+两种模式的像素并不相同：记录里的笔画在压力小的地方变窄，烘出来的笔画在那里变淡。编辑器的 图层 › 顺着场铺笔触… 先按 100% 显示规划，再写入烘焙的结果（`by: "owner"`）；来源不透明时，它写出的像素与 op 的 `bake` 完全相同。带软边的抠图，两个光栅器解码得略有差别，软边之内的笔画在两面可能不同。
 
 ### 版本 13 —— 图层笔画（绘画引擎 v2，笔画即数据）
 
@@ -686,6 +703,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16，加法字段)：经内联 `points`（逐点 `width` = px 直径）或存储 `pathId` 的锚点（缺宽取 `size`，默认 8）画变宽缎带——编辑器描边路径 PowerStroke 模式走同一 `powerStrokeCoverage`；`opacity` 0..1 over 合成 |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14)：把文档空间多边形栅格化（偶奇填充，`pathfill.ts` 内核）并填色——编辑器的套索填充手势走同一栅格化+填色 |
 | `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25)：量出来源图层的亮度→颜色曲线，写成纯色图层。`mask: { layer, channel? }` 把读取限定在某一层的蒙版或透明度内（缺省：整个画布）；`bands`（2..12，缺省 5）或显式 `levels`（升序的亮度色阶，0..255）；`blur`（px，缺省 4）是读色调时经过的低通。图层落在 `above` 或来源之上：底色层铺最暗一档的颜色、盖住整个区域，其后每个色阶一层剪贴层（`clip: false` 则不剪贴），各自由下一档起始的斜坡作蒙版——色阶之间画面从一档实测颜色渐变到下一档。色阶取等人口分位点，且任意两档相距不小于 6 个亮度级，所以色调比要的少的区域产出的图层更少（只有一档 = 只有底色层）；量到的颜色与上一档相同的色阶同样让出（平色背景会在不止一个亮度上量到它自己的颜色）。每层带自己的 `recipe`；文件是 `images/<id>.mask.png` 与 `images/<id>-t<k>.mask.png` |
+| `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake? }` | 顺着方向场铺笔触：来源亮度的结构张量在 `radius`（缺省 6）内取平均，只在区域自身的像素上测（`mask` 的给法同 `toneBands`；不给时 = 来源的不透明像素，否则整个画布）。种子间距 `spacing` px（缺省 4），各沿流场追踪 `length` px（缺省 12..30），成为宽 `width`（缺省 1..2）、不透明度 `opacity`（缺省 0.35..0.65）的笔画；每笔取沿自己路径的平均亮度最接近的色阶的颜色（`palette`：量法同 `toneBands`，`bands` 或 `levels` 经 `blur`，或直接给 `colors`）。`jitter` 让每笔的颜色略有变化，`shift` 是取相邻一档的概率，`minCoherence`（缺省 0.1）是笔画不再信任方向场的可信度，`taper` 让两端变淡，`erode` 让种子避开区域边缘。同一个 `seed`，同一份规划。图层落在 `above` 或来源之上：缺省写成 `strokes`、由原生引擎重放（至多 10000 条）；或 `bake: true`，由共享笔刷引擎栅格化——没有上限，并带一份 `recipe`（见「顺着方向场铺笔触」） |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |

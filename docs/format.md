@@ -722,8 +722,51 @@ it makes carries a **recipe**: how it was made, so it can be made again.
 the operation, `part` which piece of its output this layer is, `params` its
 inputs, `seed` when it is deterministic, `by` / `at` who ran it and when. A
 layer without one was made by hand, or by an operation that left no record.
-The editor's 图层 › 纯色… and 色调分带… write the same records, with
-`by: "owner"`.
+The editor's 图层 › 纯色…, 色调分带… and 顺着场铺笔触… write the same records,
+with `by: "owner"`.
+
+### Strokes from a direction field
+
+`fieldStrokes` plans brush strokes along a direction field MEASURED on the
+picture and writes them as one new image layer above `source` (or `above`).
+The field is the structure tensor of the source's luma, averaged over a box
+of `radius`, taken on the region's own pixels only (`mask`, as for
+`toneBands`; absent = the source's opaque pixels when it has transparent
+ones, else the whole canvas) — so a hard edge just outside a cut-out does
+not steer the strokes near its edge. Seeds fall on a jittered, half-offset
+grid `spacing` px apart; each is followed along the flow both ways for its
+`length`, and stops where it leaves the region or the field's trust drops
+below `minCoherence`. A stroke takes the palette colour nearest the mean
+luma along its own path: the palette is measured off `palette.from` (default
+the source) the way `toneBands` measures a curve (`bands` stops, or
+`levels`, through a low-pass of `palette.blur` — 1 px, where tone bands take
+4: a plate wants a calm field, a strand wants its own light), or given as
+`palette.colors`. One `seed` plans the same strokes every time.
+
+Two ways to write the plan:
+
+- **Strokes as data (the default).** The plan lands as the layer's `strokes`
+  (format v13) and is replayed through the native paint engine — a stroke at
+  a time, so it wants the engine built and it is slow in the thousands; over
+  10,000 records the op is refused and names `bake`.
+- **`bake: true`.** The plan is rasterized in-process by the shared brush
+  engine and the layer carries a `recipe` instead of records: no cap (about
+  18,500 strokes bake in 2.3 s on 408×408). The recipe holds every parameter
+  as it was resolved, how the palette was asked for and the stops it
+  measured, and the seed.
+
+```jsonc
+"recipe": { "op": "fieldStrokes", "by": "agent", "at": 1764400000000, "seed": 7,
+            "params": { "source": "photo-base", "radius": 6, "spacing": 4, /* … every parameter … */,
+                        "palette": { "bands": 5, "stops": [{ "level": 60, "color": [61, 57, 54] }, /* … */] } } }
+```
+
+The two modes are not pixel-identical: a record narrows where its pressure
+falls, a baked stroke thins. The editor's 图层 › 顺着场铺笔触… writes the
+bake (`by: "owner"`) after showing the plan at 100%; on an opaque source it
+writes the same pixels the op's `bake` does. A soft-edged cut-out is decoded
+a hair differently by each rasterizer, so strokes inside its soft edge may
+differ between the two.
 
 ### Version 13 — layer strokes (paint engine v2, strokes as data)
 
@@ -815,6 +858,7 @@ asks first.
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16, additive): the variable-width ribbon through inline `points` (per-point `width` = px diameter) or a stored `pathId`'s anchors (missing widths take `size`, default 8) — the editor's 描边路径 PowerStroke mode runs the same `powerStrokeCoverage`; `opacity` 0..1 over-composite |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14): rasterize the doc-space polygon (even–odd, `pathfill.ts`'s kernel) and fill it — the editor's lasso-fill gesture runs the same rasterizer+fill |
 | `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25): measure a source layer's luminance→colour curve and write it as solid layers. `mask: { layer, channel? }` limits the read to a layer's mask or alpha (default: the whole canvas); `bands` (2..12, default 5) or explicit `levels` (ascending luma stops, 0..255); `blur` (px, default 4) is the low-pass the tones are read through. The layers land above `above` or the source: a base in the darkest stop's colour over the region, then one clipped layer per further stop (`clip: false` leaves them unclipped), each masked by the ramp from the stop below — between stops the picture blends from one measured colour to the next. Stops are equal-population quantiles that never sit closer than 6 luma levels, so a region with fewer tones than asked yields fewer layers (one tone = the base alone), and a stop that measured the previous stop's colour again is dropped (a flat backdrop measures its own colour at more than one luma). Each layer carries its `recipe`; the files are `images/<id>.mask.png` and `images/<id>-t<k>.mask.png` |
+| `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake? }` | strokes from a direction field: the structure tensor of the source's luma averaged over `radius` (default 6), on the region's own pixels only (`mask` as `toneBands` takes it; absent = the source's opaque pixels, else the canvas). Seeds `spacing` px apart (default 4) are followed along the flow for `length` px (default 12..30) as strokes of `width` (default 1..2) at `opacity` (default 0.35..0.65); each takes the palette colour nearest its own mean luma (`palette`: measured the way `toneBands` measures, `bands` or `levels` through `blur`, or given as `colors`). `jitter` varies the colour per stroke, `shift` is the chance of taking a neighbouring level, `minCoherence` (default 0.1) is where a stroke stops trusting the field, `taper` fades its ends, `erode` keeps seeds off the region's edge. One `seed`, one plan. The layer lands above `above` or the source, as `strokes` replayed by the native engine (the default, at most 10,000 records), or with `bake: true` rasterized by the shared brush engine — no cap, and a `recipe` (see *Strokes from a direction field*) |
 | `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |
