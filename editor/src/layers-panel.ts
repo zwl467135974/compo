@@ -4,6 +4,7 @@
  * reorder, opacity/blend for the active layer.
  */
 import { BLEND_MODES } from '../../src/types.js';
+import { planMergeDown } from '../../src/merge-down.js';
 import { showContextMenu, type MenuItem } from './context-menu.js';
 import type { DocumentModel } from './document.js';
 
@@ -489,12 +490,8 @@ export class LayersPanel {
         const plainImage = layer.kind === 'image' && !layer.isGroup;
         // a solid carries pixels too: effects and duplicate answer for it
         const pixels = (layer.kind === 'image' || layer.kind === 'solid') && !layer.isGroup;
-        const below = (() => {
-          const idx = this.doc.layers.findIndex((l) => l.id === layer.id);
-          return idx > 0 ? this.doc.layers[idx - 1] : undefined;
-        })();
-        // a solid carries pixels too, so it merges down like an image layer
-        const mergeable = pixels && !!below && (below.kind === 'image' || below.kind === 'solid') && !below.isGroup;
+        // the plan doc.mergeDown runs — a solid merges down like an image layer
+        const mergeable = planMergeDown(this.doc.layers, layer.id).ok;
         // per-kind editors + disabled states (audit ✗8/✗72): the menu reads
         // as if PS wrote it — what can't run is grayed, not silent
         const editors: Array<{ label: string; run: () => void }> = [];

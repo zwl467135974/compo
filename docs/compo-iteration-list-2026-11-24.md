@@ -262,7 +262,12 @@ swatches before anything is written. The portrait's fifteen layers are
 still the hand-built ones — the "photo → painted portrait" command that
 would remake them is the list's closing item. A PSD import now makes a
 solid of a fill layer with no outline, and 合并向下 merges one (closed
-2026-11-26). Not mirrored in the Rust engine.
+2026-11-26). Running that merge in the editor found four older defects in
+it — a clip reference left pointing at a removed layer, so the saved
+document was one the loader rejects; a clipped pair merged unclipped; the
+lower layer's blend mode dropped; a pair inside a group merged into an empty
+layer — all fixed the same day in `src/merge-down.ts` (ROADMAP, 2026-11-26).
+Not mirrored in the Rust engine.
 
 **3.9 Strokes from a direction field (both, M to L).** A stroke planner that
 takes a field measured on an image (the structure tensor with an averaging

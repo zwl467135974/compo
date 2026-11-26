@@ -25,6 +25,7 @@ import { openFacePaintPanel } from './face-paint-panel.js';
 import { parsePsb, type PsbCanvas } from '../../src/psb.js';
 import { decodeCameraBytes, isDecodedImportExt } from './raw-decode.js';
 import type { Layer, Manifest, PerspectiveAssist } from '../../src/types.js';
+import { planMergeDown } from '../../src/merge-down.js';
 import type { ReconcileResult, Side } from './reconcile.js';
 import { ANIM_DELAY_MS, LIMITS } from '../../src/types.js';
 import { initializeCanvas } from 'ag-psd';
@@ -4853,14 +4854,8 @@ function buildMenuBar(): void {
         return !!(l && (l.isGroup || l.parentId));
       }],
       ['合并向下', () => actions.mergeDown(), 'mergeDown', () => {
-        // mirrors doc.mergeDown's guards: active is an image or solid layer
-        // (both carry pixels) with one directly below it
-        const l = doc.activeLayer();
-        if (!l || (l.kind !== 'image' && l.kind !== 'solid') || l.isGroup) return false;
-        const idx = doc.layers.findIndex((o) => o.id === l.id);
-        if (idx < 1) return false;
-        const below = doc.layers[idx - 1];
-        return (below.kind === 'image' || below.kind === 'solid') && !below.isGroup;
+        // the plan doc.mergeDown runs: grayed exactly when the command would refuse
+        return planMergeDown(doc.layers, doc.activeLayerId).ok;
       }],
       ['sep', undefined],
       ['对齐 — 左边', () => doc.alignLayers('left', null), undefined, () => doc.selectedIds.size >= 2],

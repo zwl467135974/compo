@@ -64,7 +64,7 @@
 | Fade with a mask | Same as a mask gradient in Photoshop | mask-soft-fade |
 | Unlink and relink a mask | Same as Photoshop’s mask link | mask-unlink |
 | Measure: statistics, profiles, a tracked line, a direction field | Photoshop's Histogram panel, the histogram behind Curves and Levels, and the Info panel; the agent gets the same numbers, plus scans the panels never had — profiles, a line tracked through the picture, a direction field. | measure |
-| Merge down | Same as Photoshop’s merge down | merge-down |
+| Merge down | Same as Photoshop’s merge down: the pair is composited on its own and the result replaces the lower layer. The difference: no “merge visible”. | merge-down |
 | Move and free transform | Same as Photoshop’s move and free transform | move-transform |
 | New, open, save | Photoshop’s document model, but the save unit is a project folder; a PSD is a single file. | new-open-save |
 | Remove clutter | Same as Photoshop’s Content-Aware Fill | object-remove |

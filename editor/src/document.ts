@@ -7,6 +7,7 @@
  * pixels back to images/ BEFORE the manifest (the agent-write contract).
  */
 import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableImage } from '../../src/compose.js';
+import { applyMergeDown, mergeDownSubset, planMergeDown } from '../../src/merge-down.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
@@ -2291,27 +2292,22 @@ export class DocumentModel {
     return view;
   }
 
-  /** PS Merge Down: active image or solid layer flattens into the image or
-   *  solid layer directly below (their blend/opacity applied), replacing both
-   *  with one pixel layer. */
+  /** Merge Down (PS ⌘E): the active image or solid layer and the one below it
+   * composited on their own into one pixel layer that replaces the lower one
+   * — see src/merge-down.ts for what the result keeps (the lower layer's
+   * name, blend mode, group, clip base and live mask) and what follows it. */
   async mergeDown(): Promise<void> {
     if (!this.manifest || !this.dir) return;
-    const active = this.activeLayer();
-    // a solid carries pixels too — both compositors place it like an image layer
-    const carriesPixels = (l: Layer | null | undefined): boolean => !!l && !l.isGroup && (l.kind === 'image' || l.kind === 'solid');
-    if (!active || !carriesPixels(active)) return;
-    const idx = this.layers.findIndex((l) => l.id === active.id);
-    if (idx < 1) return;
-    const below = this.layers[idx - 1];
-    if (!carriesPixels(below)) {
-      // silent refusals read as a broken shortcut — say why nothing happened
-      this.onStatusHint?.(`无法向下合并：“${below.name}”不是普通图像图层`);
+    const plan = planMergeDown(this.layers, this.activeLayerId);
+    if (!plan.ok) {
+      if (plan.why) this.onStatusHint?.(plan.why);
       return;
     }
+    const { below, active } = plan;
     const { compose } = await import('../../src/compose.js');
     const sub = {
       ...this.manifest,
-      layers: [below, active],
+      layers: mergeDownSubset(this.layers, below, active),
     } as Manifest;
     const flattened = compose(sub, this.snapshotAssets(), browserPlatform) as unknown as HTMLCanvasElement;
     const newId = (crypto.randomUUID instanceof Function ? crypto.randomUUID() : `${Date.now()}-m`).slice(0, 8);
@@ -2320,13 +2316,11 @@ export class DocumentModel {
     await this.backend.writeImage(this.dir, rel, dataUrl);
     this.dataUrls.set(rel, dataUrl);
     this.installAsset(rel, await loadBitmap(dataUrl));
-    this.withUndo('向下合并', (m) => {
-      const i = m.layers.findIndex((l) => l.id === below.id);
-      m.layers.splice(i, 2, {
-        id: newId, name: below.name, kind: 'image', imageFile: rel,
-        transform: { x: 0, y: 0, width: m.canvas.width, height: m.canvas.height },
-      });
-    });
+    // not withUndo: the composite was awaited, and the stack may have moved
+    // under it — then nothing changes and there is no step to undo
+    const before = this.snapshot();
+    if (!applyMergeDown(this.manifest, below.id, active.id, { id: newId, imageFile: rel })) return;
+    this.pushManifestHistory(before, '向下合并');
     this.activeLayerId = newId;
     this.recompose();
   }

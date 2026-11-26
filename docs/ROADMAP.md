@@ -5446,3 +5446,70 @@ card came back with whole strokes missing from its export.
   at the owner's request, to secure it, before those two runs.
 - **Still open**: Rust does not mirror `kind: "solid"`; the portrait's
   fifteen colour layers are still hand-built.
+
+## 2026-11-26 — record: the two runs 3.8's loose ends still owed — the oracle gate, and what a merge really did
+
+- **The PSD oracle gate: 221/258, unchanged.** Over the pinned corpus
+  (b2e1dcb): 37 fail, 0 errors — the number last recorded on 2026-11-17.
+  063b0fe was then compared file by file against its parent (127f48f), both
+  exported clean and run with the same dependencies: mean and p98 identical
+  on all 258. **The gate does not reach the new import path, though**: no
+  file in the corpus carries a solid-colour fill layer (all 258 layer trees
+  read, the CMYK and Lab ones included). A fill with no outline is covered
+  by the unit test alone.
+- **The merge, run in the editor, was wrong four ways.** All four are older
+  than the solid and reached by image layers as well:
+  1. A layer clipped to a merged one, or fed by it as a live mask, kept the
+     removed id. The loader rejects that document — `clipTo references
+     missing layer "base"` — and autosave writes a dirty document every
+     three seconds.
+  2. Two layers clipped to one base merged into an unclipped layer: 53,917
+     of 65,536 pixels changed, by up to 193/255.
+  3. The lower layer's blend mode was dropped: a multiply shading solid
+     merged into became a plain colour wash, 89/255 over the whole disc.
+  4. Two layers inside a group merged into one EMPTY layer, hoisted out of
+     the group: the pair was composited without its group, and the walk never
+     visits a child whose group is absent.
+- **Fixed, in `src/merge-down.ts`**: the plan, the layers to composite, the
+  record that replaces the pair and the references that followed it, as pure
+  functions the editor calls and the test runs under node. The semantics are
+  PhotoCraft's `merge_down` and Compositor's `mergeLayers` — the pair is
+  composited on its own and the result REPLACES THE LOWER LAYER: its name,
+  its blend mode (Photoshop keeps it), its group, its own clip base and live
+  mask; whatever referenced either layer follows the result. The composite
+  gets the pair's groups as pass-through stand-ins at full opacity (the
+  result takes their opacity and their masks in the document, once), and a
+  hidden stand-in under a private id for everything outside the pair that
+  gates the upper layer. Two guards were added: the pair must share a folder,
+  and a locked layer is neither merged away nor merged into. The menu item,
+  the context menu and the command read one plan now.
+- **What a merge cannot keep.** Photoshop merges the pair on its own and
+  changes the same way: a blend mode has nothing to blend with where the
+  lower layer is transparent; what is merged into a clipped lower layer takes
+  its clip; a clipped pair takes its base's gate once, as a whole, which
+  differs from each layer's own gate in the base's soft edge. One limit is
+  compo's own: a group's opacity scales each child on its own, so inside a
+  group at less than full opacity the result differs wherever the upper
+  layer does not simply cover (16/255 measured, a multiply tint in a 60%
+  group). Hidden layers are skipped by the merge as by the compositor. Not
+  addressed, read from the code and not run: the merge composites through the
+  8-bit `compose`, so a 16-bit pair in a deep document would bake at 8 bits.
+- **Checked**: `test/merge-down.test.ts` — 15 cases: the plan and every
+  refusal, the record, the picture before and after through the shared
+  compositor, the loader accepting each merged document, groups. Then every
+  case again in the running editor with the frame dumped before and after:
+  the root pair bit-identical; the group merge bit-identical and still in
+  its group; the clip base's merge and the clipped pair leave every pixel
+  outside the mask's ramp unchanged; the multiply layer keeps its mode and
+  only the stroke's own pixels change; the saved projects validate; undo
+  gives the solid back whole. The menu is grayed for a locked layer on
+  either side, a solid over an adjustment, and the first child of a group.
+- **A side measurement — the editor's frame against the CLI's render.** On
+  these fixtures the two differ by up to 2/255. The same raw canvas
+  operations, with no compo code, run on `@napi-rs/canvas` and in the page
+  differ the same way: a rectangle filled in Screen at 70% is bit-identical,
+  a masked layer drawn at a fractional `globalAlpha` differs by 1, a clipped
+  chain by 2. It is the two rasterizers' rounding of fractional-alpha
+  `drawImage` — not the solid kind, and wider than the exception recorded in
+  AGENTS.md (image-layer-mask soft edges). That sentence was left as the
+  owner wrote it.
