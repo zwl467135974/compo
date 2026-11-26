@@ -5406,3 +5406,21 @@ card came back with whole strokes missing from its export.
 - **Not done here**: a PSD import does not make solids; the editor's 合并向下
   does not merge one; the Rust engine mirrors none of it (its reader stops at
   v13). The portrait's fifteen colour layers are still the hand-built ones.
+
+## 2026-11-26 — record: the model's thinking budget
+
+- **The cause is a default, not the prompt.** GLM-5.4 in ZCode has three
+  reasoning levels — `low`, `high`, `max` — and `max` is the default; the
+  session that worked through 3.5 and 3.6 ran on it. A lower level is picked
+  in the model menu. Nothing inside a session can change its own level.
+- **What a session can be given.** A "Thinking budget" section in both AGENTS
+  files — effort proportional to the stakes, a settled design is settled, test
+  the file you changed, one full run before a commit, read once, search with a
+  budget, say what you are doing — and one hook that binds the most expensive
+  of those rules: `.zcode/hooks/think-budget.mjs` refuses a second
+  `npm test` / `npm run typecheck` on a byte-identical working tree
+  (`RETRY=1` prefixes a command to force one). It fails open on every doubt.
+  `.zcode/hooks/test-think-budget.sh` runs it by hand.
+- **Not done**: a subagent pinned to a lower level (the agent frontmatter is
+  not documented in the installed guides), and a plugin that carries the hook
+  to other workspaces.

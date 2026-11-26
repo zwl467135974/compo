@@ -89,6 +89,31 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    `resolveMark` and a note on what you did; never remove one the owner
    wrote.
 
+## Thinking budget
+
+The model that works here thinks longest about the smallest things. These
+rules are about effort, and each one can be checked against the transcript:
+
+- **Scale the thinking to the stakes.** A changed assertion, a comment, a
+  rename, a doc sync: act. Deliberate over a design decision, a change that
+  crosses both engines, or a bug you have not reproduced — those only.
+- **Decide once.** A design settled earlier — in this session or in the
+  docs — is settled. Do not derive it again because the context was
+  summarized; the notes and the commit messages hold the reasoning.
+- **Test what you changed.** While iterating, run the one test file that
+  covers the change (`npx tsx test/<name>.test.ts`). `npm run typecheck`
+  and `npm test` are the gate before a commit — one run, not a loop.
+  `.zcode/hooks/think-budget.mjs` refuses a second full run on an unchanged
+  tree; prefix a command with `RETRY=1` when a run really must be repeated.
+- **Read for what you need, once.** Grep for the symbol, read that range,
+  act. Reading an unchanged file again is the sign that the plan is not
+  decided yet — decide it.
+- **Search with a budget.** A name, a file or a setting that two targeted
+  searches do not find is a question for the owner, not a reason to sweep
+  the disk.
+- **Say what you are doing.** One line before a long step, one line after.
+  A silent ten-minute turn reads as a hang, and the owner interrupts it.
+
 ## Working on compo itself
 
 - **Local reference:** the complete source of our primary reference
