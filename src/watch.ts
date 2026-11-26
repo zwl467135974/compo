@@ -12,6 +12,7 @@ import { createServer, type ServerResponse, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import { loadProject, CompoValidationError } from './loader.js';
 import { renderProjectPng } from './render.js';
+import { claimWatch, noteWatchPort, releaseWatch } from './watch-lock.js';
 
 export interface WatchHandle {
   port: number;
@@ -45,8 +46,10 @@ es.addEventListener('change', (e) => {
 });
 </script></body></html>`;
 
-export function startWatch(root: string, opts: { port?: number } = {}): Promise<WatchHandle> {
+export async function startWatch(root: string, opts: { port?: number; force?: boolean } = {}): Promise<WatchHandle> {
   const absRoot = resolve(root);
+  // one watcher per project: refused here, before a server or a watcher exists
+  const token = claimWatch(absRoot, opts.force === true);
   const clients = new Set<ServerResponse>();
   let version = 0;
   let png: Buffer | null = null;
@@ -113,24 +116,74 @@ export function startWatch(root: string, opts: { port?: number } = {}): Promise<
     }
   });
 
-  const watcher: FSWatcher = watch(absRoot, { recursive: true }, () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { void render(); }, 150);
-  });
+  let watcher: FSWatcher;
+  try {
+    watcher = watch(absRoot, { recursive: true }, () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { void render(); }, 150);
+    });
+  } catch (e) {
+    releaseWatch(absRoot, token);
+    throw e;
+  }
 
-  return new Promise((resolveStarted) => {
-    server.listen(opts.port ?? 0, '127.0.0.1', async () => {
-      const port = (server.address() as { port: number }).port;
-      await render(); // first frame before we report readiness
-      resolveStarted({
-        port,
-        close: async () => {
-          watcher.close();
-          for (const res of clients) res.end();
-          server.closeAllConnections();
+  return new Promise((resolveStarted, rejectStarted) => {
+    let started = false;
+    let closed: Promise<void> | null = null;
+    const onExit = (): void => releaseWatch(absRoot, token);
+    const settled = (): Promise<void> => {
+      if (closed) return closed;
+      closed = (async () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        watcher.close();
+        for (const res of clients) res.end();
+        clients.clear();
+        server.closeAllConnections();
+        if (server.listening) {
           await new Promise<void>((r) => server.close(() => r()));
-        },
+        }
+        process.off('exit', onExit);
+        releaseWatch(absRoot, token);
+      })();
+      return closed;
+    };
+    // a watcher killed with Ctrl+C never reaches close(): the lock would
+    // outlive it — stale, and the next start takes it over by the dead pid.
+    // A clean exit gives it up here. Normal close() removes this listener.
+    process.once('exit', onExit);
+    server.once('error', (e) => {
+      void settled().finally(() => {
+        if (!started) rejectStarted(e); // a fixed port already taken: not this watcher's to hold
       });
     });
+    watcher.once('error', (e) => {
+      void settled().finally(() => {
+        if (!started) rejectStarted(e);
+      });
+    });
+    try {
+      server.listen(opts.port ?? 0, '127.0.0.1', () => {
+        void (async () => {
+          try {
+            const port = (server.address() as { port: number }).port;
+            noteWatchPort(absRoot, port, token);
+            await render(); // first frame before we report readiness
+            started = true;
+            resolveStarted({
+              port,
+              close: settled,
+            });
+          } catch (e) {
+            await settled();
+            rejectStarted(e);
+          }
+        })();
+      });
+    } catch (e) {
+      void settled().finally(() => rejectStarted(e));
+    }
   });
 }

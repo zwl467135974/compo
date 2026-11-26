@@ -47,8 +47,8 @@ and changed it (§4).
 | 6 the owner's correction | the layer lock (the editor refuses paint, move, transform, delete); an external-change watch with an all-or-nothing choice; autosave; a manual export of this session's v2 strokes | 13 brush-type ops refuse a locked layer; `replaceImage`, `importImage` when `as` names an existing image, `removeLayer`, `updateLayer` and `setMask` do not check it; no author on a stroke | both, and it is the most serious row: §3.5–3.7 |
 | 7 looking before committing | dialogs keep a snapshot from before they opened and Cancel restores it; sliders preview live; everything is undoable | `compo_apply` returns a text report; the pixels show only after a full render | the agent — and the editor cannot review an agent's change: with a clean document it reloads silently, and the reload clears the undo history |
 | 8 replay | adjustments re-open; v2 strokes replay bit-identically; a linear history dialog; a crash journal | ops replay by `opId`; nothing records which op made a layer | both: baked pixel operations have no recipe; no snapshots; no project hygiene (12 image files the manifest does not reference: 9 leftovers and 3 the stroke stage reads as inputs) |
-| 9 live view and instances | the editor reloads an agent's write within 1.5 s when the document is clean | `compo watch`: 136 lines, the whole image, no lock | both: no single-instance guard in the watcher or in the Tauri shell |
-| 10 models | face parse over wasm (0.5–2 s), the model an optional 50 MB fetch | the `faceParse` op, the model optional | both: the hard floor says heavy assets ship in the installer, and this one does not |
+| 9 live view and instances | the editor reloads an agent's write within 1.5 s when the document is clean | `compo watch`: whole-image live view with a path-keyed OS-temp instance lock, refusal/`--force` takeover and close cleanup | the watcher and Tauri shell now guard one instance; the packaged shell was not runtime-tested |
+| 10 models | face parse over wasm (0.5–2 s), the model an optional 50 MB fetch | the `faceParse` op, the model optional | both: the hard floor says heavy assets ship in the installer; face-parse installer inclusion remains owner/license-gated |
 | 11 clearing a clip | works | impossible over JSON: `null` is rejected by validation and `undefined` cannot be sent | the agent (verified: "clipTo must be a non-empty string") |
 | 12 incremental rendering | yes — the changed layer's dependency cone | no — every render is the whole document | the agent |
 
@@ -87,10 +87,11 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
-*Where the list stands, 2026-11-26.* 3.1–3.10 are landed (3.3's `refineMask`
-Rust mirror is still open). Not started: 3.11 (the single-instance guard;
-the face-parse model's shipping waits on the owner's licence decision, and
-the file is not on this machine), and the closing card of §5.
+*Where the list stands, 2026-11-26.* 3.1–3.11's instance guard is landed
+(the 3.3 `refineMask` Rust mirror is still open). The face-parse model is
+present in the checkout but its installer inclusion remains blocked on the
+owner's licence decision. The §5 closing card now has a reproducible portrait
+acceptance record, but the parameterized replication line is still open.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -315,6 +316,17 @@ commands compiled but were not run in the built app.
 **3.11 Instances and models (both, S).** A single-instance guard in the
 watcher and in the shell; the face-parse model, or a smaller one, ships with
 the installer as the hard floor already requires.
+
+*2026-11-26 instance guard landed; model shipping remains owner-gated.*
+`compo watch` keeps one live claim per resolved project in an OS-temp lock,
+refuses a second live claim with the first pid and address, supports explicit
+`--force` takeover, recovers dead-pid locks, and releases on a normal close.
+The token keeps a pre-takeover handle from deleting the new claim. The Tauri
+shell registers `tauri-plugin-single-instance` first and restores/focuses the
+existing `main` window on a second launch. `test/watch-lock.test.ts` covers
+six lock and lifecycle cases; `cargo check` passes. The packaged GUI was not
+run. The model file is in the checkout, but it is not in the installer
+resources until the owner settles its licence and packaging decision.
 
 ## 4. Corrections to the agent-side list
 

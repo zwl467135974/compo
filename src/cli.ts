@@ -9,7 +9,7 @@
  *   compo apply  <dir> <ops.json | ->         apply a JSON ops batch atomically
  *   compo batch  <script.json>                in-process pipeline: [{new},{apply},{render}...]
  *   compo cut-subject <dir> [--layer id]      ML subject matte → layer mask (u2net, falls back to u2netp)
- *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload
+ *   compo watch  <dir> [--port 3987]          live view: file-watch hot reload (one per project; --force takes it over)
  *   compo revisions <dir>                      the owner's corrections + review marks — read before a rule
  *   compo prune <dir> [--delete]              the image files the manifest does not name (delete only when asked)
  *   compo recipe <dir> <layer>                what made a layer, as the op batch that re-runs it
@@ -181,7 +181,9 @@ function usage(): never {
   compo cut-subject <dir> [--layer id] [--model id]  ML matte → layer mask (default u2net, fallback u2netp)
                     [--crop x0,y0,x1,y1]  ROI hint: matte the isolated region (F3, no new model)
                     [--keep x0,y0,x1,y1;...]  rects the mask must reveal fully (F13 semantic protect)
-  compo watch <dir> [--port 3987]            live view in the browser (file-watch hot reload)
+  compo watch <dir> [--port 3987] [--force]  live view in the browser (file-watch hot reload). One watcher per
+                                             project: a second is refused with the first one's address;
+                                             --force takes the lock over (a pid reused by another process)
   compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,
                                              steps, and what compo can play (agent-only)
   compo atn-run <file.atn> <action> <dir>    play an action's mapped steps onto a project
@@ -222,10 +224,20 @@ const [cmd, ...rest] = process.argv.slice(2);
 
 // Ctrl+C stops the long walks at the next scanline check; a sync kernel
 // blocks signal delivery, so the SECOND Ctrl+C force-exits (the Rust CLI's
-// ctrlc runs on its own thread and never needs this)
+// ctrlc runs on its own thread and never needs this). Watch mode has no
+// cancellable kernel, so its first Ctrl+C closes the server and lock directly.
 let interrupts = 0;
+let activeWatch: Awaited<ReturnType<typeof startWatch>> | null = null;
 process.on('SIGINT', () => {
   interrupts += 1;
+  if (activeWatch) {
+    if (interrupts >= 2) {
+      console.error('interrupted');
+      process.exit(130);
+    }
+    void activeWatch.close().then(() => process.exit(130));
+    return;
+  }
   setCancelCheck(() => true);
   if (interrupts >= 2) {
     console.error('interrupted');
@@ -694,8 +706,14 @@ try {
       const dir = rest[0] ?? usage();
       const pIdx = rest.indexOf('--port');
       const port = pIdx >= 0 ? Number(rest[pIdx + 1]) : 3987;
-      const handle = await startWatch(dir, { port });
-      console.log(`compo watch — live view at http://127.0.0.1:${handle.port} (Ctrl+C to stop)`);
+      // one watcher per project (the iteration list's 3.11): a second is
+      // refused with the first one's address — said plainly, not as a stack
+      activeWatch = await startWatch(dir, { port, force: rest.includes('--force') }).catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error(msg.startsWith('compo watch:') ? msg : `compo watch: ${msg}`);
+        process.exit(2);
+      });
+      console.log(`compo watch — live view at http://127.0.0.1:${activeWatch.port} (Ctrl+C to stop)`);
       break;
     }
     case 'revisions': {

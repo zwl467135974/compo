@@ -567,6 +567,15 @@ fn save_project_as(dst: String, json: String, files: HashMap<String, String>) ->
 
 fn main() {
     tauri::Builder::default()
+        // A second launch belongs to the already-open shell: restore and focus
+        // its main window instead of creating a second editor process/window.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(PickedPaths::default())
         .invoke_handler(tauri::generate_handler![

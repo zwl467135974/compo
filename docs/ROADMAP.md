@@ -5653,3 +5653,31 @@ card came back with whole strokes missing from its export.
   copy-on-write of its own (the stamps and `lost` make that visible, not
   prevented); 配方… shows a recipe but does not re-run a transform in place —
   that needs the layer's earlier state, which is what snapshots are for.
+
+## 2026-11-26 — record: item 3.11 instance guards and the portrait closing card
+
+- **Watcher.** `src/watch-lock.ts` keeps a path-keyed lock outside the project
+  tree. Claims are created exclusively, a live claim is refused with its pid
+  and port, `--force` takes over, dead-pid locks are reclaimed, and the claim
+  token prevents an old forced-out handle from releasing the new lock.
+  `src/watch.ts` clears debounce work and releases the claim on normal close,
+  startup failure, server/watcher failure, and clean process exit. The CLI now
+  closes a live watch on its first Ctrl+C. `test/watch-lock.test.ts` has six
+  cases for claim/refusal, port ownership, force takeover, stale recovery,
+  close cleanup and old-handle safety.
+- **Shell.** `tauri-plugin-single-instance` is registered before the dialog
+  plugin. A second launch restores, shows and focuses the existing `main`
+  WebView window. `cargo check` passed after Cargo locked the plugin and its
+  platform dependencies; the packaged GUI was not launched in this session.
+- **Model boundary.** `models/face-parse-r18.onnx` exists in the checkout, but
+  the Tauri bundle still does not include it. Installer inclusion remains
+  blocked on the owner's licence and packaging decision; no model was
+  downloaded or silently added.
+- **§5 card.** `cases/task-corpus/portrait-painted-001/` now contains the
+  source photo, measured region masks, the tracked painted output and a cold
+  review sheet. `scripts/task-accept-portrait-painted001.ts` passes 8/8:
+  skin 5.59, hair 4.64 and cloth 2.67 mean absolute RGB difference after
+  interior erosion. The documented cold-judge record is 55/45/38. The card
+  is reproducible, but §5 remains open because the portrait is still assembled
+  by staged `demo/paint/` scripts rather than one parameterized compo command,
+  and the owner in-editor review loop has not been rerun for this card.

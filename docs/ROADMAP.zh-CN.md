@@ -4325,3 +4325,19 @@ owner 要求把迭代清单逐项做完
   但没有在打包后的应用里跑过——跑的是开发服务器的对应实现；agent 的批次自己没有写时复制
   （印记与 `lost` 让这件事看得见，但拦不住）；配方… 能看配方，但不能就地重跑一个变换——
   那需要这一层更早的状态，正是快照的用处。
+
+## 2026-11-26 —— 记录：第 3.11 项实例保护与人像收尾卡
+
+- **监视器。** `src/watch-lock.ts` 在项目目录外、按路径命名的系统临时目录里保留锁。
+  占用用独占创建；有活跃占用时带 pid 和端口拒绝，`--force` 接管，死 pid 的锁可回收，
+  token 防止被接管的旧句柄释放新锁。`src/watch.ts` 在正常关闭、启动失败、server / watcher
+  失败和进程正常退出时清理防抖任务并释放占用。CLI 第一次 Ctrl+C 会关闭正在运行的 watch。
+  `test/watch-lock.test.ts` 有 6 项，覆盖占用 / 拒绝、端口归属、强制接管、旧锁回收、关闭清理和旧句柄安全。
+- **外壳。** `tauri-plugin-single-instance` 在 dialog 插件之前注册。第二次启动会恢复、显示并聚焦已有的
+  `main` WebView 窗口。Cargo 锁定插件及其平台依赖后 `cargo check` 通过；本次没有启动打包后的 GUI。
+- **模型边界。** checkout 中有 `models/face-parse-r18.onnx`，但 Tauri bundle 仍未包含它。是否放入安装包
+  仍等待 owner 的许可证与打包决定；没有下载或暗中添加模型。
+- **§5 卡片。** `cases/task-corpus/portrait-painted-001/` 现在包含原照片、测量区域蒙版、已跟踪的手绘输出和
+  冷判对照图。`scripts/task-accept-portrait-painted001.ts` 通过 8/8：向内腐蚀后 skin 5.59、hair 4.64、
+  cloth 2.67 的平均绝对 RGB 差；已有冷判记录为 55/45/38。卡片可复现，但 §5 仍未关闭，因为肖像仍由分阶段
+  `demo/paint/` 脚本组成，还没有一条参数化 compo 命令，而且这张卡还没有重新跑 owner 在编辑器里的审阅循环。
