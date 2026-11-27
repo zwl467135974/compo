@@ -72,6 +72,7 @@
 | Remove clutter | Same as Photoshop’s Content-Aware Fill | object-remove |
 | Restore an old photo | Photoshop has Neural Filters’ Photo Restoration; we have no AI restoration — it is all manual. | old-photo |
 | opId idempotency and status | Photoshop actions have no idempotency | opid-idempotency |
+| Photo → painted portrait, as one batch | Photoshop has no such command — a photo becomes a painted portrait by hand, brush by brush. Here the portrait is measured off the photo (regions, tone curves, features, the flow of the hair) and laid down as layers that each remember what made them; the hand's part is what the eye reads off one photo and tells the command. | painted-portrait |
 | Pen-cut a product | Same as pen cutouts in Photoshop | path-cutout |
 | Path selection and editing | Same as Photoshop’s path selection and direct selection | path-select |
 | Path to mask | Photoshop takes three steps (path → selection → mask); we have one op, while the desktop still goes through the selection. | path-to-mask |

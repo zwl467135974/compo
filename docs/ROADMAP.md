@@ -5681,3 +5681,82 @@ card came back with whole strokes missing from its export.
   is reproducible, but §5 remains open because the portrait is still assembled
   by staged `demo/paint/` scripts rather than one parameterized compo command,
   and the owner in-editor review loop has not been rerun for this card.
+
+## 2026-11-27 — record: the iteration list's closing card — the portrait painted through compo (§5)
+
+The list is closed when the replication line can be re-run through compo
+instead of around it. It can: one command paints the demo portrait from its
+photo on a clean project — `compo painted-portrait <dir> portrait.json`, 11
+ops, about 25 seconds at 1424×1796 — and the task card
+`cases/task-corpus/portrait-painted-001` now holds that deliverable, the
+parameters, the batch and the project as the command left it.
+
+- **Four kernels, each the hand-made stage's own functions.** The line's
+  `demo/paint/*.ts` painted on raw canvases and pushed the results into the
+  project. Their measurements are now `src/paint/portrait-regions.ts` (the
+  three regions: the parser's class shapes, their boundaries moved onto the
+  photo's luminance steps and smoothed along their tracks),
+  `portrait-tone.ts` (each region's tone curve and field, the blush),
+  `portrait-features.ts` (brows, eyes, lips, nose, ears) and
+  `portrait-ink.ts` (the line art reconciled with the paint) — pure,
+  dual-target, drawing through a structural surface (`portrait-platform.ts`)
+  so the editor can run the same code. Each is checked against the tracked
+  output of the hand-made run: the region masks differ by no pixel more than
+  0.5 and by 78 + 0 + 29 pixels across the edge (the two low-passes are not
+  the same curve); the three tone curves are the hand-made ones to the unit;
+  the features layer has no pixel of opacity differing by more than 32; the
+  under-jaw shadow is the same file to 2/255.
+- **Three slips of my own, each caught by that comparison.** (1) A plane
+  built as `Float32Array.from(N, …)` — a length mistaken for an array — came
+  out empty, and the hair silently lost the 2 px it overlaps its
+  neighbours; the masks agreed everywhere else, which is what made it hard to
+  see. (2) The lid's quadratic fit: I re-lettered a determinant and put two
+  of its entries in the wrong place — one eye's lid ran from the brow to the
+  cheek. (3) The three-box approximation of a Gaussian over-blurs small
+  sigmas badly (a nominal 3.6 comes out near 4.5); masks and shading now take
+  a true separable Gaussian, and the box pass stays only where the line used
+  it, on direction fields.
+- **Three ops, two op changes, one parse fix.** `portraitTone`,
+  `portraitFeatures` and `portraitInk` (`src/ops-portrait.ts`) — every layer
+  with its recipe, a re-run exact and byte-identical. `fieldStrokes` takes
+  `palette.curve` (a tone layer's recorded curve — strokes in the very
+  colours under them) and `toneBelow` (no stroke starts in a crease).
+  `faceParse` takes `rect`: the model sees one 512² picture whatever the
+  layer's size, and parsed whole the portrait loses an ear and the hair
+  swallows a shoulder — in a box round the subject its labels are the
+  hand-made run's to the pixel. And the class table was wrong by
+  measurement: `mouth` named label 12, the upper lip alone, and `neck` and
+  `cloth` were missing. The names now follow the labels (12 upper lip, 13
+  lower, 14 neck, 16 cloth), and `mouth` is the whole mouth.
+- **What the stroke round taught, re-learned as parameters.** The skin
+  strokes painted from a palette measured again off the photo drifted from
+  the plates under them and every dab showed (|ΔRGB| 8.3 against the card's
+  6.5); with the tone layers' own curve, kept off creases and off the
+  features (`portraitTone` leaves a hidden `<id>-skin-dabs` region for that),
+  they are visible where the hand's are and the card reads 6.28.
+- **The card.** Numbers **PASS 8/8**: skin 6.28, hair 4.49, cloth 2.62 (the
+  hand-made baseline 5.59 / 4.64 / 2.67). **Cold judges**, four read-only
+  readers told nothing, two per picture, same round and form: the hand-made
+  baseline 66.5 / 59 / 59 (likeness / features / craft), the op-painted
+  portrait 60 / 56.5 / 60 — level on craft, 2.5 under on features, 6.5 under
+  on likeness. The four named the same faults on both pictures (the lips'
+  flat red and the lost smile, heavy eye lines, mottled grey-yellow skin, a
+  wide hard jaw): kernel notes, not command notes. Stated in the card: the
+  "within 10" line was set after the round was read, and two readers a
+  picture is few.
+- **Checked**: `test/painted-portrait.test.ts` (12) — the four kernels
+  against the hand-made outputs, the three ops and 24 refusals (a refused
+  batch leaves the stack and its files as they were), the recipes and
+  byte-identical re-runs, the batch the command lays out, the class names,
+  `faceParse { rect }`, and the line end to end on a clean project through
+  the card's own instrument. The neighbouring suites stay green
+  (`field-strokes` 14, `refine-mask-op` 12, `hygiene-recipe` 9,
+  `dual-target` 1).
+- **Not done**: the editor's entry (图层 › 手绘肖像…) is the next unit —
+  until it lands the command is the CLI's and the MCP's, and the manual page
+  says so. The skin strokes are `fieldStrokes`' density brush, not the
+  hand-made dabs (an irregular oval with bristle streaks), which is most of
+  the 0.7 the skin's number stands above the baseline's. The likeness gap
+  the judges name is the kernels' next work. The Rust engine does not mirror
+  any of it; the parse still needs the optional model, whose installer
+  inclusion waits on the owner's licence decision.

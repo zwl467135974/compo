@@ -1,8 +1,9 @@
 /**
  * A layer's recipe, read back (the iteration list's 3.10): what made a layer
  * — the op, its parameters as they were resolved, the seed, who ran it —
- * turned into the op batch that makes it again. `toneBands`, `fieldStrokes`
- * and the editor's dialogs write a recipe by hand; every other op that makes
+ * turned into the op batch that makes it again. `toneBands`, `fieldStrokes`,
+ * the portrait ops and the editor's dialogs write a recipe by hand; every
+ * other op that makes
  * a layer's pixels from its parameters (`BAKING_OPS` in ops.ts) is stamped
  * with the op as it was given.
  *
@@ -20,7 +21,7 @@ import type { Layer, LayerRecipe } from './types.js';
  *  an input and is left out; the op measures it again. */
 export function rerunBatch(recipe: LayerRecipe, layerId: string): Array<Record<string, unknown>> {
   const params = structuredClone(recipe.params) as Record<string, unknown>;
-  if (recipe.op === 'toneBands') delete params.curve;
+  if (recipe.op === 'toneBands' || recipe.op === 'portraitTone') delete params.curve;
   if (recipe.op === 'fieldStrokes') {
     const palette = params.palette as Record<string, unknown> | undefined;
     if (palette && typeof palette === 'object') delete palette.stops;
@@ -35,7 +36,8 @@ export function rerunBatch(recipe: LayerRecipe, layerId: string): Array<Record<s
 /** True when re-running the recipe needs nothing but the project as it is:
  *  the op reads other layers or files and writes the layer. */
 export function rerunIsExact(recipe: LayerRecipe): boolean {
-  return ['toneBands', 'fieldStrokes', 'replaceImage', 'applyImage', 'calculations', 'faceRender', 'faceOutline'].includes(recipe.op);
+  return ['toneBands', 'fieldStrokes', 'portraitTone', 'portraitFeatures', 'portraitInk',
+    'replaceImage', 'applyImage', 'calculations', 'faceRender', 'faceOutline'].includes(recipe.op);
 }
 
 /** The editor dialog that writes this recipe, when there is one: it can open
@@ -43,8 +45,8 @@ export function rerunIsExact(recipe: LayerRecipe): boolean {
  *  stroke dialog, which measures one. */
 export function reopenable(recipe: LayerRecipe): 'fieldStrokes' | 'toneBands' | null {
   if (recipe.op === 'fieldStrokes') {
-    const palette = recipe.params.palette as { colors?: unknown } | undefined;
-    return palette?.colors ? null : 'fieldStrokes';
+    const palette = recipe.params.palette as { colors?: unknown; curve?: unknown } | undefined;
+    return palette?.colors || palette?.curve ? null : 'fieldStrokes';
   }
   return recipe.op === 'toneBands' ? 'toneBands' : null;
 }

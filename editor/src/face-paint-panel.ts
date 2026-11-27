@@ -16,7 +16,7 @@ import { fitFace, planStrokesForFace, scaleFit, faceDetailRender, headSpecFromFi
 import { renderHead } from '../../src/paint/facetemplate.js';
 import { drawFaceOutline } from '../../src/paint/face-outline.js';
 import { gridCompare } from '../../src/paint/grid-compare.js';
-import { PARSE_OVERLAY_COLORS, faceParseClassId, faceParseClassNames, faceParseCensus, rleDecodeFaceParse, rleEncodeFaceParse } from '../../src/paint/face-parse-core.js';
+import { PARSE_OVERLAY_COLORS, faceParseClassIds, faceParseClassNames, faceParseCensus, rleDecodeFaceParse, rleEncodeFaceParse } from '../../src/paint/face-parse-core.js';
 import { warmV2 } from './v2-brush.js';
 import type { DocumentModel } from './document.js';
 import type { GridCompareResult } from './compare.js';
@@ -371,8 +371,9 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
   const classMaskInDoc = (): Uint8Array | null => {
     const photoId = lastParse?.photoId ?? photoSel.value;
     const photo = doc.layers.find((l) => l.id === photoId);
-    const want = faceParseClassId(classSel.value);
-    if (!doc.manifest || !photo || want === null) return null;
+    const wants = faceParseClassIds(classSel.value);
+    if (!doc.manifest || !photo || wants === null) return null;
+    const want = new Set(wants); // a name may mean several labels (the whole mouth)
     let labels: Uint8Array;
     let w: number, h: number;
     if (lastParse && lastParse.photoId === photoId) {
@@ -395,7 +396,7 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
     const scx = src.getContext('2d')!;
     const id = scx.createImageData(w, h);
     for (let i = 0; i < labels.length; i++) {
-      const v = labels[i] === want ? 255 : 0;
+      const v = want.has(labels[i]) ? 255 : 0;
       id.data[i * 4] = id.data[i * 4 + 1] = id.data[i * 4 + 2] = v;
       id.data[i * 4 + 3] = 255;
     }

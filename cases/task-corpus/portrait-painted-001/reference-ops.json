@@ -1,0 +1,289 @@
+[
+  {
+    "op": "faceParse",
+    "id": "photo",
+    "rect": [
+      180,
+      80,
+      1070,
+      1260
+    ]
+  },
+  {
+    "op": "portraitTone",
+    "source": "photo",
+    "id": "painted",
+    "above": "ink",
+    "regions": {
+      "bottomProbe": [
+        600,
+        840
+      ]
+    },
+    "names": {}
+  },
+  {
+    "op": "fieldStrokes",
+    "id": "painted-cloth-strokes",
+    "name": "上衣·笔触",
+    "source": "painted-cloth-field",
+    "above": "painted-cloth-t2",
+    "mask": {
+      "layer": "painted-cloth",
+      "channel": "mask"
+    },
+    "palette": {
+      "curve": "painted-cloth"
+    },
+    "radius": 9,
+    "spacing": 6.5,
+    "length": 35,
+    "width": [
+      3,
+      5.5
+    ],
+    "opacity": [
+      0.22,
+      0.4
+    ],
+    "step": 2.2,
+    "minCoherence": 0,
+    "erode": 4,
+    "hardness": 1,
+    "taper": 0,
+    "jitter": 5,
+    "shift": 0,
+    "toneBelow": 0,
+    "seed": 7,
+    "bake": true
+  },
+  {
+    "op": "updateLayer",
+    "id": "painted-cloth-strokes",
+    "patch": {
+      "clipTo": "painted-cloth",
+      "opacity": 0.5
+    }
+  },
+  {
+    "op": "fieldStrokes",
+    "id": "painted-hair-strokes",
+    "name": "头发·发丝笔触（顺发流）",
+    "source": "painted-hair-field",
+    "above": "painted-hair-t5",
+    "mask": {
+      "layer": "painted-hair",
+      "channel": "mask"
+    },
+    "palette": {
+      "curve": "painted-hair"
+    },
+    "radius": 12,
+    "spacing": 3.6,
+    "length": [
+      20,
+      33
+    ],
+    "width": [
+      1,
+      2.5
+    ],
+    "opacity": [
+      0.3,
+      0.75
+    ],
+    "step": 1.5,
+    "minCoherence": 0.04,
+    "erode": 2,
+    "hardness": 1,
+    "taper": 0,
+    "jitter": 6,
+    "shift": 0.38,
+    "toneBelow": 0,
+    "seed": 7,
+    "bake": true
+  },
+  {
+    "op": "updateLayer",
+    "id": "painted-hair-strokes",
+    "patch": {
+      "clipTo": "painted-hair",
+      "opacity": 0.8
+    }
+  },
+  {
+    "op": "fieldStrokes",
+    "id": "painted-skin-strokes",
+    "name": "肤色·笔触（顺形体）",
+    "source": "painted-skin-field",
+    "above": "painted-skin-blush",
+    "mask": {
+      "layer": "painted-skin-dabs",
+      "channel": "alpha"
+    },
+    "palette": {
+      "curve": "painted-skin"
+    },
+    "radius": 7,
+    "spacing": 5,
+    "length": [
+      22,
+      40
+    ],
+    "width": [
+      6,
+      24
+    ],
+    "opacity": [
+      0.35,
+      0.55
+    ],
+    "step": 2,
+    "minCoherence": 0,
+    "erode": 4,
+    "hardness": 0,
+    "taper": 0,
+    "jitter": 6,
+    "shift": 0.1,
+    "toneBelow": 150,
+    "seed": 7,
+    "bake": true
+  },
+  {
+    "op": "updateLayer",
+    "id": "painted-skin-strokes",
+    "patch": {
+      "clipTo": "painted-skin",
+      "opacity": 0.65
+    }
+  },
+  {
+    "op": "portraitFeatures",
+    "source": "photo",
+    "id": "painted-features",
+    "above": "painted-skin-strokes",
+    "jewellery": {
+      "stones": [
+        {
+          "x": 519,
+          "y": 627,
+          "r": 2.7
+        },
+        {
+          "x": 899,
+          "y": 647,
+          "r": 2.5
+        }
+      ],
+      "dangles": [
+        [
+          [
+            897,
+            629
+          ],
+          [
+            899,
+            644
+          ]
+        ]
+      ],
+      "chain": {
+        "left": [
+          [
+            630,
+            986
+          ],
+          [
+            659,
+            1005
+          ],
+          [
+            719,
+            1068
+          ]
+        ],
+        "right": [
+          [
+            807,
+            986
+          ],
+          [
+            780,
+            1005
+          ],
+          [
+            727,
+            1068
+          ]
+        ],
+        "pendant": [
+          723,
+          1068
+        ]
+      }
+    },
+    "hueTint": [
+      600,
+      990,
+      250,
+      130
+    ]
+  },
+  {
+    "op": "portraitInk",
+    "source": "photo",
+    "ink": "ink",
+    "id": "painted-ink",
+    "above": "painted-features",
+    "regions": {
+      "bottomProbe": [
+        600,
+        840
+      ]
+    },
+    "keep": [
+      [
+        449,
+        490,
+        545,
+        675
+      ],
+      [
+        880,
+        478,
+        962,
+        650
+      ]
+    ],
+    "remove": [
+      [
+        702,
+        578,
+        726,
+        648
+      ],
+      [
+        560,
+        984,
+        890,
+        1215
+      ]
+    ],
+    "jaw": {
+      "box": [
+        560,
+        735,
+        870,
+        822
+      ],
+      "x": 706
+    }
+  },
+  {
+    "op": "updateLayer",
+    "id": "ink",
+    "patch": {
+      "visible": false
+    }
+  }
+]

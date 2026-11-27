@@ -911,6 +911,24 @@
       "file": "opid-idempotency.md"
     },
     {
+      "id": "painted-portrait",
+      "title": "Photo → painted portrait, as one batch",
+      "kind": "capability",
+      "family": "draw-type",
+      "op": [
+        "faceParse",
+        "portraitTone",
+        "fieldStrokes",
+        "portraitFeatures",
+        "portraitInk"
+      ],
+      "tool": "compo_painted_portrait",
+      "ui": "`compo painted-portrait <dir> [params.json] [--print] [--dry-run] [--preview]` and the MCP tool `compo_painted_portrait`",
+      "when": "When a photo should become a flat-colour painted portrait in the line the project's own demo portrait was painted: regions of tone, visible strokes that follow the forms, features read off the face, a line art sitting on the paint. It is the replication line of demo/portrait.compo — eleven days by hand — as one batch.",
+      "verify": "compo recipe <dir> painted-skin",
+      "file": "painted-portrait.md"
+    },
+    {
       "id": "path-cutout",
       "title": "Pen-cut a product",
       "kind": "task",

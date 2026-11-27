@@ -17,6 +17,7 @@ import {
 } from '../src/paint/field-strokes.js';
 import { loadProject, validateProject } from '../src/loader.js';
 import type { Manifest } from '../src/types.js';
+import type { FieldStrokeParams } from '../src/paint/field-strokes.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -126,9 +127,22 @@ await test('parameters: the defaults, ranges either way round, and what is refus
   assert(p.seed === 4, 'the seed is a whole number');
   assert(fieldStrokeParams({ width: [1, 2] }).erode === 2, 'the erosion keeps a seed clear of the widest brush');
   assert(fieldStrokeParams({ width: [1, 9] }).erode === 6, 'half the widest brush + 1');
+  // a tone floor: nothing starts in the dark of a crease — a dark stroke there is a smear
+  {
+    const S = 120, n = S * S;
+    const stripes = new Float32Array(n);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) stripes[y * S + x] = 120 + 60 * Math.sin((x / S) * Math.PI * 8);
+    const flow = flowField(stripes, S, S, 4, null);
+    const dark = new Float32Array(n).fill(100), stops = [{ level: 100, color: [90, 70, 60] as [number, number, number] }];
+    const base: FieldStrokeParams = { radius: 4, spacing: 4, length: [12, 20], width: [1, 2], opacity: [0.5, 0.5], hardness: 1, step: 2, minCoherence: 0, erode: 0, taper: 0, jitter: 0, shift: 0, seed: 3, toneBelow: 0 };
+    const anywhere = planFieldStrokes(flow, S, S, dark, null, stops, { ...base, toneBelow: 0 });
+    const none = planFieldStrokes(flow, S, S, dark, null, stops, { ...base, toneBelow: 150 });
+    assert(anywhere.strokes.length > 20, `without a floor the dark field is stroked (${anywhere.strokes.length} strokes)`);
+    assert(none.strokes.length === 0, 'a floor above the field tones leaves no stroke — and the same seeds were drawn');
+  }
   const bad: Array<[Record<string, unknown>, string]> = [
     [{ spacing: 0 }, 'spacing'], [{ width: [2, 400] }, 'width'], [{ radius: -1 }, 'radius'],
-    [{ minCoherence: 2 }, 'minCoherence'], [{ jitter: 999 }, 'jitter'], [{ length: [4, 2, 9] }, 'length'],
+    [{ minCoherence: 2 }, 'minCoherence'], [{ jitter: 999 }, 'jitter'], [{ length: [4, 2, 9] }, 'length'], [{ toneBelow: 256 }, 'toneBelow'],
   ];
   for (const [ask, what] of bad) {
     let refused = false;

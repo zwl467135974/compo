@@ -18,6 +18,7 @@ import { applyOps, previewMeta, type ApplyReport, type Op } from './ops.js';
 import { listReview, overlayImage } from './review.js';
 import { deleteUnreferenced, unreferencedFiles } from './hygiene-node.js';
 import { recipeOf } from './recipe.js';
+import { paintedPortraitOps, type PaintedPortraitParams } from './painted-portrait.js';
 import { searchAssets, importAsset, type SearchOpts } from './assets.js';
 import { packProject, unpackProject } from './pack.js';
 import type { ImageReply } from './image-reply.js';
@@ -160,6 +161,43 @@ const pruneBody = (dir: string, files: ReturnType<typeof unreferencedFiles>, del
     files,
     note: deleted ? undefined : 'nothing deleted — a file the manifest does not name may be an input another stage reads; delete: true removes what is listed',
   }, null, 2);
+
+server.tool(
+  'compo_painted_portrait',
+  "Photo → painted portrait: the portrait line as ONE op batch — the face parse (when the photo carries none, or when parseRect is given), the painting regions with each one's tone layers (portraitTone), three stroke layers along the measured flow painted in the very colours of the tone layers under them (fieldStrokes), the brows, eyes, lips and nose (portraitFeatures), and the line art reconciled with the paint (portraitInk). Every layer carries its recipe. What is specific to ONE photo is yours to give: parseRect (a box round the subject — the model sees one 512² picture, a subject that fills it parses cleaner), the jewellery points and the hueTint box read off the photo by eye, the inkRules boxes. The photo's pixels are measured, never copied: every output pixel is a palette colour, a mask value or a stroke. The line art (ink) is read, never written — the batch hides it under the reconciled lines unless keepInkVisible. Without ink only the silhouette and the neckline are inked. dryRun + preview is 'look before committing'; the owner reviews the result in the editor layer by layer, and corrects it there.",
+  {
+    projectDir: z.string(),
+    source: z.string().describe('the photo layer (an image layer at document size)'),
+    parseRect: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).optional().describe('parse only this box of the photo [x0, y0, w, h] — the parse runs when this is given'),
+    ink: z.string().optional().describe("the line art to reconcile with the paint (the owner's drawing, a generator's)"),
+    keepInkVisible: z.boolean().optional(),
+    id: z.string().optional().describe('the layers take the ids <id>-cloth, <id>-hair, <id>-skin, <id>-features, <id>-ink (default "painted")'),
+    above: z.string().nullable().optional(),
+    stages: z.object({ strokes: z.boolean().optional(), features: z.boolean().optional(), ink: z.boolean().optional() }).optional().describe('which stages run (default: all)'),
+    seed: z.number().int().min(0).max(2147483647).optional().describe('the one seed of the stroke layers (default 7)'),
+    jewellery: z.record(z.any()).optional().describe('what no measurement finds: { stones: [{ x, y, r }], dangles: [[[x0, y0], [x1, y1]]], chain: { left: [[x, y] ...], right: [[x, y] ...], pendant: [x, y] } }'),
+    hueTint: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).optional().describe('a garment of its own hue under the neckline: the box [x0, y0, w, h] to look in'),
+    inkRules: z.record(z.any()).optional().describe('{ keep: [[x0, y0, x1, y1] ...], remove: [[...] ...], jaw: { box: [x0, y0, x1, y1], x } }'),
+    regions: z.record(z.any()).optional().describe("the region measurement's knobs (portraitTone's regions)"),
+    dryRun: z.boolean().optional().describe('apply the batch to a scratch copy and report the result without saving anything'),
+    preview: z.union([z.boolean(), z.literal('cone')]).optional().describe('also return the composite of the result as an image'),
+    opId: OP_ID,
+  },
+  async ({ projectDir, dryRun, preview, opId, ...asked }, extra) => withLedger('compo_painted_portrait', opId, extra?.signal, async () => {
+    const project = loadProject(projectDir);
+    const ops = paintedPortraitOps(asked as PaintedPortraitParams, project.manifest.layers);
+    const report = await applyOps(projectDir, ops, { dryRun, preview });
+    const reply = applyReply(report);
+    // the batch first, one line an op: what this reply is the receipt of
+    const lines = ops.map((o) => {
+      if (o.op === 'updateLayer') return `  updateLayer ${o.id} ${JSON.stringify(o.patch)}`;
+      if (o.op === 'faceParse') return `  faceParse ${o.id}${o.rect ? ` box ${o.rect.join(',')}` : ''}`;
+      return 'id' in o ? `  ${o.op} → ${String(o.id)}` : `  ${o.op}`;
+    });
+    const head = [`painted-portrait ${projectDir}: ${ops.length} ops${dryRun ? ' (dry run — nothing saved)' : ''}`, ...lines].join('\n');
+    return typeof reply === 'string' ? `${head}\n${reply}` : { text: `${head}\n${reply.text}`, images: reply.images };
+  }),
+);
 
 server.tool(
   'compo_recipe',

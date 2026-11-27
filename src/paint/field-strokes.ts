@@ -197,6 +197,9 @@ export interface FieldStrokeParams {
   step: number;
   /** a stroke stops where the field's trust falls below this (0..1) */
   minCoherence: number;
+  /** no stroke starts where the tone field is darker than this (0 = anywhere):
+   *  in a crease a dark stroke is a smear, not shading */
+  toneBelow: number;
   /** seeds keep this far from the region's edge, px; 0 = half the widest brush + 1 */
   erode: number;
   /** 0 = even pressure, 1 = the ends fade out entirely */
@@ -210,7 +213,7 @@ export interface FieldStrokeParams {
 
 export const FIELD_STROKE_DEFAULTS: FieldStrokeParams = {
   radius: 6, spacing: 4, length: [12, 30], width: [1, 2], opacity: [0.35, 0.65], hardness: 0.85,
-  step: 2, minCoherence: 0.1, erode: 0, taper: 0.6, jitter: 6, shift: 0.2, seed: 7,
+  step: 2, minCoherence: 0.1, erode: 0, taper: 0.6, jitter: 6, shift: 0.2, seed: 7, toneBelow: 0,
 };
 
 const pair = (v: Range | undefined, fallback: [number, number], what: string, lo: number, hi: number): [number, number] => {
@@ -248,6 +251,7 @@ export function fieldStrokeParams(given: FieldStrokeAsk = {}): FieldStrokeParams
     jitter: single(given.jitter, d.jitter, 'jitter', 0, 128),
     shift: single(given.shift, d.shift, 'shift', 0, 1),
     seed: Math.trunc(single(given.seed, d.seed, 'seed', 0, 2147483647)),
+    toneBelow: single(given.toneBelow, d.toneBelow, 'toneBelow', 0, 255),
   };
   if (p.erode === 0) p.erode = Math.max(1, Math.round(p.width[1] / 2) + 1);
   return p;
@@ -350,6 +354,9 @@ export function planFieldStrokes(flow: FlowField, w: number, h: number, tone: Fl
       if (!ok(x, y)) continue;
       seeds++;
       const i0 = Math.round(y) * w + Math.round(x);
+      // checked after the draws, like the region test: where the grid falls
+      // does not change what a seed draws
+      if (tone[i0] < p.toneBelow) continue;
       if (flow.rel[i0] < p.minCoherence) continue;
       const psi0 = flowAngleAt(flow, i0);
       const steps = Math.max(2, Math.round(total / 2 / p.step));
@@ -461,6 +468,8 @@ export interface FieldStrokePalette {
   bands?: number;
   levels?: number[];
   colors?: RGB[];
+  /** given as stops — a colour at its own luma: the curve a tone layer recorded */
+  stops?: PaletteStop[];
   blur?: number;
 }
 
@@ -506,9 +515,11 @@ export function runFieldStrokes(run: FieldStrokeRun): FieldStrokeResult {
   if (pal.colors !== undefined && (pal.bands !== undefined || pal.levels !== undefined || pal.from !== undefined)) {
     throw new Error('fieldStrokes: the palette is either measured (bands / levels / from) or given (colors)');
   }
-  const palette = pal.colors !== undefined
-    ? { stops: paletteOf(pal.colors), field: lumaField(pal.from ?? source, w, h, pal.blur ?? 1) }
-    : measurePalette(pal.from ?? source, w, h, region, pal);
+  const palette = pal.stops !== undefined
+    ? { stops: [...pal.stops].sort((a, b) => a.level - b.level), field: lumaField(pal.from ?? source, w, h, pal.blur ?? 1) }
+    : pal.colors !== undefined
+      ? { stops: paletteOf(pal.colors), field: lumaField(pal.from ?? source, w, h, pal.blur ?? 1) }
+      : measurePalette(pal.from ?? source, w, h, region, pal);
   if (palette.stops.length > 1) {
     const gaps = palette.stops.slice(1).map((s, k) => s.level - palette.stops[k].level);
     if (Math.min(...gaps) < 1) throw new Error('fieldStrokes: two palette stops share a luminance — merge them');

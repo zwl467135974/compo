@@ -28,7 +28,7 @@ A mask exists — or the layer's own transparency is the shape — and its edge 
 - `feather` — px, three box passes ≈ a gaussian
 - `guided: { radius, edgeThreshold? }` — softens the boundary everywhere except across strong image edges (Sobel luma, default 120)
 - `snap: { radius, edgeThreshold? }` — within the radius the outline moves onto the image edges it reaches: an overshoot is pulled back, an undershoot grown out, and nothing moves where no edge is in reach
-- `setMask { id, faceParse: { from?, classes } }` — a class of a parsed photo as the mask (`skin`, `hair`, `lEar`, `rEar`, `lBrow`, `rBrow`, `nose`, `mouth`, `earRing`, `background`, or a label number)
+- `setMask { id, faceParse: { from?, classes } }` — a class of a parsed photo as the mask: the parser's 19 labels by name (`skin`, `hair`, `lBrow`, `rBrow`, `lEye`, `rEye`, `lEar`, `rEar`, `nose`, `uLip`, `lLip`, `neck`, `cloth`, `earRing`, `glasses`, `necklace`, `hat`, `background`), the unions `lips` and `mouth` (the whole mouth — its inside and both lips), or a label number. The names follow the labels the model really writes (measured: 12 is the upper lip, 13 the lower, 14 the neck, 16 the cloth)
 
 ## Traps
 

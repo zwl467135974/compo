@@ -28,7 +28,7 @@ ps: PS 的「选择并遮住」、「选择 › 修改」和「选择 › 羽化
 - `feather`——像素，三遍盒式模糊 ≈ 高斯
 - `guided: { radius, edgeThreshold? }`——边界处处变软，只有跨过强图像边缘的地方除外（Sobel 亮度，默认 120）
 - `snap: { radius, edgeThreshold? }`——在半径之内，轮廓移到它够得着的图像边缘上：过头的被拉回，不足的长出去，够不着边缘的地方不动
-- `setMask { id, faceParse: { from?, classes } }`——把解析过的照片的某个类别做成蒙版（`skin`、`hair`、`lEar`、`rEar`、`lBrow`、`rBrow`、`nose`、`mouth`、`earRing`、`background`，或标签数字）
+- `setMask { id, faceParse: { from?, classes } }`——把解析过的照片的某个类别做成蒙版：解析器 19 个标签的名字（`skin`、`hair`、`lBrow`、`rBrow`、`lEye`、`rEye`、`lEar`、`rEar`、`nose`、`uLip`、`lLip`、`neck`、`cloth`、`earRing`、`glasses`、`necklace`、`hat`、`background`），并集 `lips` 与 `mouth`（整个嘴部——口腔内部加两片唇），或标签数字。名字跟着模型真正写出的标签走（量过：12 是上唇、13 是下唇、14 是脖子、16 是衣服）
 
 ## 常见坑
 

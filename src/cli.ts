@@ -13,6 +13,7 @@
  *   compo revisions <dir>                      the owner's corrections + review marks — read before a rule
  *   compo prune <dir> [--delete]              the image files the manifest does not name (delete only when asked)
  *   compo recipe <dir> <layer>                what made a layer, as the op batch that re-runs it
+ *   compo painted-portrait <dir> [params]    photo → painted portrait: the portrait line as one op batch
  *   compo snapshots <dir>                     the editor's history snapshots, newest first
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -30,6 +31,7 @@ import { recipeOf } from './recipe.js';
 import { packProject, unpackProject } from './pack.js';
 import { parseAsl } from './asl.js';
 import { startWatch } from './watch.js';
+import { paintedPortraitOps, type PaintedPortraitParams } from './painted-portrait.js';
 import { mlModelAvailable, mlSubjectMatte, mlResolveModel, layerPngBytes } from './ml-matte.js';
 import { ML_MODELS } from './ml-matte-core.js';
 import { parseAtn, itemLabel, type AtnItem } from './atn.js';
@@ -184,6 +186,13 @@ function usage(): never {
   compo watch <dir> [--port 3987] [--force]  live view in the browser (file-watch hot reload). One watcher per
                                              project: a second is refused with the first one's address;
                                              --force takes the lock over (a pid reused by another process)
+  compo painted-portrait <dir> [params.json] [--source id] [--ink id] [--id painted] [--parse-rect x,y,w,h]
+                                             photo → painted portrait (the iteration list's §5): the portrait
+                                             line as ONE op batch — the parse, the regions' tone layers, three
+                                             stroke layers, the features, the line art reconciled with the paint.
+                                             params.json holds what is specific to one photo (jewellery points,
+                                             the boxes the line-art rules skip, stages, seed). --print writes the
+                                             batch without running it; --dry-run / --preview [out.png] as for apply
   compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,
                                              steps, and what compo can play (agent-only)
   compo atn-run <file.atn> <action> <dir>    play an action's mapped steps onto a project
@@ -566,6 +575,54 @@ try {
         mkdirSync(dirname(out), { recursive: true });
         writeFileSync(out, Buffer.from(report.preview.data, 'base64'));
         console.error(`preview written: ${out}`); // stderr keeps stdout the JSON report
+      }
+      printApplyReport(report);
+      break;
+    }
+    case 'painted-portrait': {
+      // photo → painted portrait (the iteration list's §5): the portrait line
+      // as ONE op batch — printed for the agent to read and edit, or applied
+      // like any other batch (and so dry-runnable and reviewable)
+      const valued = new Set(['--source', '--ink', '--id', '--parse-rect', '--thumbs', '--maps']);
+      const positional: string[] = [];
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '--preview') { if (rest[i + 1] && !rest[i + 1].startsWith('--')) i++; continue; }
+        if (valued.has(rest[i])) { i++; continue; }
+        if (!rest[i].startsWith('--')) positional.push(rest[i]);
+      }
+      const dir = positional[0] ?? usage();
+      const opt = (flag: string): string | undefined => { const i = rest.indexOf(flag); return i >= 0 ? rest[i + 1] : undefined; };
+      const given: PaintedPortraitParams = positional[1] ? JSON.parse(readFileSync(resolve(positional[1]), 'utf8')) : {};
+      const rectText = opt('--parse-rect');
+      const parseRect = rectText ? rectText.split(',').map(Number) : undefined;
+      if (parseRect && (parseRect.length !== 4 || !parseRect.every(Number.isInteger))) throw new Error('--parse-rect must be x,y,w,h whole pixels');
+      const params: PaintedPortraitParams = {
+        ...given,
+        ...(opt('--source') ? { source: opt('--source') } : {}),
+        ...(opt('--ink') ? { ink: opt('--ink') } : {}),
+        ...(opt('--id') ? { id: opt('--id') } : {}),
+        ...(parseRect ? { parseRect: parseRect as [number, number, number, number] } : {}),
+      };
+      const ops = paintedPortraitOps(params, loadProject(dir).manifest.layers);
+      if (rest.includes('--print')) {
+        console.log(JSON.stringify(ops, null, 2));
+        break;
+      }
+      const pIdx = rest.indexOf('--preview');
+      const report = await applyOps(dir, ops, {
+        dryRun: rest.includes('--dry-run'),
+        preview: pIdx >= 0 ? (rest.includes('--cone') ? 'cone' : true) : false,
+        thumbs: Number(opt('--thumbs') ?? 4),
+        maps: Number(opt('--maps') ?? 4),
+      });
+      if (report.preview && pIdx >= 0 && rest[pIdx + 1] && !rest[pIdx + 1].startsWith('--')) {
+        const jpeg = report.preview.mimeType === 'image/jpeg';
+        let out = resolve(rest[pIdx + 1]);
+        if (jpeg && !/\.jpe?g$/i.test(out)) out = out.replace(/\.[^.]*$/, '') + '.jpg';
+        if (!jpeg && !/\.png$/i.test(out)) out = out.replace(/\.[^.]*$/, '') + '.png';
+        mkdirSync(dirname(out), { recursive: true });
+        writeFileSync(out, Buffer.from(report.preview.data, 'base64'));
+        console.error(`preview written: ${out}`);
       }
       printApplyReport(report);
       break;

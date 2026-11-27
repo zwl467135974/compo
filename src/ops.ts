@@ -28,7 +28,8 @@ import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
-import { faceParseClassId, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
+import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
+import type { PortraitFeaturesOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -474,7 +475,14 @@ type OpBody =
        *  (skin / per-side ears / brows / eyes / nose / lips / hair / neck
        *  / cloth) as RLE pairs on the layer's `faceParse`. Needs the model
        *  file; the error carries the fetch one-liner. */
-      modelRoot?: string }
+      modelRoot?: string;
+      /** parse only this box of the layer's pixels [x0, y0, w, h]. The model
+       *  sees one 512² picture whatever the layer's size, so a subject that
+       *  fills it parses cleaner — its brows, both ears, where the shoulders
+       *  end (measured: whole-photo, a portrait loses one ear and the hair
+       *  swallows a shoulder). The label map still covers the whole layer:
+       *  background outside the box */
+      rect?: [number, number, number, number] }
   | { op: 'faceRender'; id: string; into: string;
       /** render the fitted face (renderHead in fit mode) into the `into`
        *  layer's raster (created canvas-sized when missing) */
@@ -607,15 +615,28 @@ type OpBody =
       /** a stroke's opacity cap (default 0.35..0.65) */
       opacity?: number | [number, number];
       hardness?: number; step?: number; minCoherence?: number; erode?: number; taper?: number;
+      /** no stroke starts where the source's luma is darker than this (0..255; absent = anywhere) — in a crease a dark stroke is a smear */
+      toneBelow?: number;
       /** per-stroke luma jitter of the colour, 0..255 (default 6) */
       jitter?: number;
       /** the chance a stroke takes a neighbouring palette level (default 0.2) */
       shift?: number;
       /** where the stroke colours come from: measured off `from` (default the source) at `bands` or `levels` stops — the tone-bands curve — or given as `colors`. The luma is read through a low-pass of `blur` px (default 1) */
-      palette?: { from?: string; bands?: number; levels?: number[]; colors?: [number, number, number][]; blur?: number };
+      palette?: { from?: string; bands?: number; levels?: number[]; colors?: [number, number, number][]; blur?: number;
+        /** the curve a tone layer measured and recorded in its recipe — a layer `toneBands` or `portraitTone` made: the strokes then lie in the very colours under them (the portrait's stroke stage painted from the same palette as its tone layers) */
+        curve?: string };
       seed?: number;
       /** rasterize in-process through the shared brush engine and keep the recipe instead of stroke records: no 10,000 cap */
       bake?: boolean }
+  // the painted portrait (the iteration list's §5): the three stages of the
+  // portrait line that had no op — the regions with each one's tone, the
+  // features measured off the photo, the line art reconciled with the paint.
+  // `toneBands` (3.8) and `fieldStrokes` (3.9) are its other two stages;
+  // `compo painted-portrait` and the editor's 图层 › 手绘肖像… run all five as
+  // one batch. Their parameters are the kernels' own (src/paint/portrait-*.ts).
+  | ({ op: 'portraitTone' } & PortraitToneOp)
+  | ({ op: 'portraitFeatures' } & PortraitFeaturesOp)
+  | ({ op: 'portraitInk' } & PortraitInkOp)
 
 /** Any op may carry `force: true`: the batch states that this edit of
  *  a LOCKED layer, or of one that is (or may be) the owner's work, is
@@ -1191,9 +1212,10 @@ async function faceParseMaskPng(
   if (!labels) throw new Error(`setMask faceParse: the label map on "${fromId}" is inconsistent`);
   const keep = new Set<number>();
   for (const c of want.classes) {
-    const id = faceParseClassId(c);
-    if (id === null) throw new Error(`setMask faceParse: unknown class "${c}" — names: ${faceParseClassNames().join(', ')}, or a label number`);
-    keep.add(id);
+    // a name may mean several labels (the whole mouth: its inside and both lips)
+    const ids = faceParseClassIds(c);
+    if (ids === null) throw new Error(`setMask faceParse: unknown class "${c}" — names: ${faceParseClassNames().join(', ')}, or a label number`);
+    for (const id of ids) keep.add(id);
   }
   if (!keep.size) throw new Error('setMask faceParse: classes is empty');
   const src = createCanvas(fp.W, fp.H);
@@ -1229,6 +1251,30 @@ async function faceParseMaskPng(
   mkdirSync(dirname(resolve(root, rel)), { recursive: true });
   writeFileSync(resolve(root, rel), canvas.encodeSync('png'));
   return rel;
+}
+
+/** The curve a tone layer's recipe recorded (the iteration list's 3.8, 3.10
+ *  and §5): its stops — a colour at the luma it was measured at — as the
+ *  palette of a `fieldStrokes`. `toneBands` keeps one curve; `portraitTone`
+ *  keeps one per region, and the layer's `part` says which. */
+function recordedCurve(m: Manifest, layerId: string): Array<{ level: number; color: [number, number, number] }> {
+  const layer = m.layers.find((l) => l.id === layerId);
+  if (!layer) throw new Error(`fieldStrokes: palette.curve names no layer — there is no "${layerId}"`);
+  const recipe = layer.recipe;
+  if (!recipe || (recipe.op !== 'toneBands' && recipe.op !== 'portraitTone')) {
+    throw new Error(`fieldStrokes: palette.curve "${layerId}" carries no tone curve (its recipe is ${recipe ? `"${recipe.op}"` : 'none'}) — name a layer toneBands or portraitTone made`);
+  }
+  const params = recipe.params as { curve?: unknown };
+  let curve = params.curve;
+  if (recipe.op === 'portraitTone') {
+    const region = String(recipe.part ?? '').split(' ')[0];
+    curve = (params.curve as Record<string, unknown> | undefined)?.[region];
+    if (!Array.isArray(curve)) throw new Error(`fieldStrokes: palette.curve "${layerId}" (${recipe.part ?? 'no part'}) keeps no curve of its own — name one of its colour layers`);
+  }
+  if (!Array.isArray(curve) || curve.length < 1 || curve.some((c) => !c || !Number.isFinite(c.level) || !Array.isArray(c.color) || c.color.length !== 3)) {
+    throw new Error(`fieldStrokes: the curve recorded on "${layerId}" does not read as one`);
+  }
+  return curve.map((c) => ({ level: c.level, color: [c.color[0], c.color[1], c.color[2]] }));
 }
 
 /** Who made what, and what the lock stops. A layer's lock used to be
@@ -1945,12 +1991,19 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         for (let p = 0; p < region.length; p++) region[p] = md[p * 4] / 255;
       }
       const { runFieldStrokes, fieldStrokeRecords, rasterizeFieldStrokes } = await import('./paint/field-strokes.js');
+      const asked = op.palette ?? {};
+      if (asked.curve !== undefined && (asked.from !== undefined || asked.bands !== undefined || asked.levels !== undefined || asked.colors !== undefined)) {
+        throw new Error('fieldStrokes: the palette is either a tone layer\'s recorded curve (curve) or measured (from / bands / levels) or given (colors)');
+      }
       const { plan, params } = runFieldStrokes({
         source, region, w: W, h: H,
-        palette: op.palette && { from: op.palette.from ? await pixels(op.palette.from) : undefined, bands: op.palette.bands, levels: op.palette.levels, colors: op.palette.colors, blur: op.palette.blur },
+        palette: op.palette && {
+          ...(asked.curve !== undefined ? { stops: recordedCurve(m, asked.curve) } : {}),
+          from: asked.from ? await pixels(asked.from) : undefined, bands: asked.bands, levels: asked.levels, colors: asked.colors, blur: asked.blur,
+        },
         params: {
           radius: op.radius, spacing: op.spacing, length: op.length, width: op.width, opacity: op.opacity, hardness: op.hardness,
-          step: op.step, minCoherence: op.minCoherence, erode: op.erode, taper: op.taper, jitter: op.jitter, shift: op.shift, seed: op.seed,
+          step: op.step, minCoherence: op.minCoherence, erode: op.erode, taper: op.taper, jitter: op.jitter, shift: op.shift, seed: op.seed, toneBelow: op.toneBelow,
         },
       });
       if (plan.strokes.length === 0) {
@@ -1974,9 +2027,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         // what a re-run needs: every parameter as it was resolved, how the
         // palette was asked for and what it measured, and the seed
         const { seed, ...resolved } = params;
-        const asked = op.palette ?? {};
         const paletteSpec: Record<string, unknown> = {};
-        for (const key of ['from', 'bands', 'levels', 'colors', 'blur'] as const) if (asked[key] !== undefined) paletteSpec[key] = asked[key];
+        for (const key of ['from', 'bands', 'levels', 'colors', 'curve', 'blur'] as const) if (asked[key] !== undefined) paletteSpec[key] = asked[key];
         layer.recipe = {
           op: 'fieldStrokes', by: 'agent', at: Date.now(), seed,
           params: {
@@ -1993,6 +2045,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       m.layers.splice(at, 0, layer);
       if (!bake) await replayStrokes(root, layer, layer.strokes as Array<Record<string, unknown>>, 0);
       console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? 'baked' : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
+      break;
+    }
+    case 'portraitTone': case 'portraitFeatures': case 'portraitInk': {
+      // the painted portrait (the iteration list's §5) — src/ops-portrait.ts
+      const { applyPortraitTone, applyPortraitFeatures, applyPortraitInk } = await import('./ops-portrait.js');
+      if (op.op === 'portraitTone') await applyPortraitTone(m, root, op);
+      else if (op.op === 'portraitFeatures') await applyPortraitFeatures(m, root, op);
+      else await applyPortraitInk(m, root, op);
       break;
     }
     case 'removeLayer': {
@@ -3571,20 +3631,33 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const { loadImage: loadImg3 } = await import('@napi-rs/canvas');
       const pimg = await loadImg3(resolve(root, layer.imageFile));
       const pcv = createCanvas(pimg.width, pimg.height);
-      pcv.getContext('2d').drawImage(pimg, 0, 0);
-      const pix = { W: pimg.width, H: pimg.height, data: pcv.getContext('2d').getImageData(0, 0, pimg.width, pimg.height).data };
+      const pcx = pcv.getContext('2d');
+      pcx.drawImage(pimg, 0, 0);
       const { parseFaceLabels, FACE_PARSE_MODEL } = await import('./ml-parse.js');
       if (!existsSync(resolve(modelRoot, FACE_PARSE_MODEL))) {
         throw new Error(`faceParse: the parsing model is not installed (${resolve(modelRoot, FACE_PARSE_MODEL)}). Fetch it: curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`);
       }
-      const parse = await parseFaceLabels(pix, modelRoot);
-      if (!parse) throw new Error('faceParse: the model did not serve a label map');
+      let W = pimg.width, H = pimg.height, x0 = 0, y0 = 0;
+      let pixels = pcx.getImageData(0, 0, W, H).data;
+      if (op.rect) {
+        [x0, y0, W, H] = op.rect;
+        if (![x0, y0, W, H].every(Number.isInteger) || x0 < 0 || y0 < 0 || W < 1 || H < 1 || x0 + W > pimg.width || y0 + H > pimg.height) {
+          throw new Error(`faceParse: rect must be [x0, y0, w, h] whole pixels inside the ${pimg.width}×${pimg.height} layer (got ${JSON.stringify(op.rect)})`);
+        }
+        pixels = pcx.getImageData(x0, y0, W, H).data;
+      }
+      const box = await parseFaceLabels({ W, H, data: pixels }, modelRoot);
+      if (!box) throw new Error('faceParse: the model did not serve a label map');
+      // the stored map always covers the whole layer: a parse of a box is
+      // set back in place, background around it
+      const labels = op.rect ? new Uint8Array(pimg.width * pimg.height) : box.labels;
+      if (op.rect) for (let y = 0; y < H; y++) labels.set(box.labels.subarray(y * W, (y + 1) * W), (y0 + y) * pimg.width + x0);
       const { rleEncodeFaceParse, faceParseCensus } = await import('./paint/face-parse-core.js');
-      const rle = rleEncodeFaceParse(parse.labels);
-      layer.faceParse = { W: parse.W, H: parse.H, rle };
+      const rle = rleEncodeFaceParse(labels);
+      layer.faceParse = { W: pimg.width, H: pimg.height, rle };
       if (m.version < 20) m.version = 20;
-      const census = faceParseCensus(parse.labels).slice(0, 5).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
-      console.error(`faceParse ${op.id}: parsed (${pix.W}×${pix.H}, ${rle.length / 2} runs; top: ${census})`);
+      const census = faceParseCensus(labels).slice(0, 5).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
+      console.error(`faceParse ${op.id}: parsed ${op.rect ? `the box ${x0},${y0} ${W}×${H} of` : ''} (${pimg.width}×${pimg.height}, ${rle.length / 2} runs; top: ${census})`);
       break;
     }
     case 'faceRender': {
@@ -4147,7 +4220,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
  *  that fill a layer from a fit. Not in here: the brush-type ops (a stroke
  *  adds to a layer), `paintProcedural` (it lands inside the layer's existing
  *  alpha unless told otherwise), `faceDetail` (named regions of it), and the
- *  ops that write a richer recipe of their own (`toneBands`, `fieldStrokes`).
+ *  ops that write a richer recipe of their own (`toneBands`, `fieldStrokes`
+ *  and the three portrait ops).
  *  For an op that transforms a layer's own pixels the recipe names the
  *  transform; its input is the project's earlier state. */
 const BAKING_OPS = new Set([

@@ -59,8 +59,10 @@ Read `docs/format.md` for the schema. These rules keep your edits safe.
    `feather`, an edge-aware `guided` feather, and `snap` (within a radius
    the outline moves onto the image edges it reaches).
    `setMask { faceParse: { classes } }` takes a class of a parsed photo
-   (`hair`, `skin`, `lEar`, …) as the mask. The reply's ASCII map is the
-   reveal — read it before trusting the edge.
+   (`hair`, `skin`, `lEar`, …) as the mask. Parse in a box round the subject
+   (`faceParse { id, rect }`): the model sees one 512² picture whatever the
+   layer's size, and parsed whole a portrait loses an ear. The reply's ASCII
+   map is the reveal — read it before trusting the edge.
 11. **Locks and the owner's work are not advice.** Every op that would
    change a locked layer — pixels, mask, placement, existence — is refused,
    and so is a whole rewrite of a layer that is (or may be) the owner's:

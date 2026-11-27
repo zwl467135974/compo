@@ -48,8 +48,9 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
    `expand`、`smooth`、`shiftEdge`、`contrast`、`feather`、边缘感知的 `guided`
    羽化，以及 `snap`（在半径之内，轮廓移到它够得着的图像边缘上）。
    `setMask { faceParse: { classes } }` 把解析过的照片的某个类别（`hair`、
-   `skin`、`lEar`……）做成蒙版。回复里的 ASCII 示意图就是显现区域——先读它，
-   再信任这条边缘。
+   `skin`、`lEar`……）做成蒙版。解析时用围着主体的框（`faceParse { id, rect }`）：
+   不管图层多大，模型看到的都是一张 512² 的图，解析整张照片会丢掉一只耳朵。
+   回复里的 ASCII 示意图就是显现区域——先读它，再信任这条边缘。
 11. **锁和 owner 的作品不是建议。** 会改动锁定图层的 op——像素、蒙版、位置、
    存在与否——一律被拒绝；整层改写一个是（或可能是）owner 的图层同样被拒绝：
    `removeLayer`、`replaceImage`、换蒙版、`setStrokes`、对整层跑一遍的规则。

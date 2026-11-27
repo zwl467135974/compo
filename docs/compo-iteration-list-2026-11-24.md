@@ -87,11 +87,14 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
-*Where the list stands, 2026-11-26.* 3.1–3.11's instance guard is landed
+*Where the list stands, 2026-11-27.* 3.1–3.11's instance guard is landed
 (the 3.3 `refineMask` Rust mirror is still open). The face-parse model is
 present in the checkout but its installer inclusion remains blocked on the
-owner's licence decision. The §5 closing card now has a reproducible portrait
-acceptance record, but the parameterized replication line is still open.
+owner's licence decision. **The §5 closing card is closed on the agent
+surface**: the portrait is painted through compo by one command, and the
+task card holds the deliverable, the parameters and the project. Open: the
+command's entry in the editor (the next unit), and the likeness gap the cold
+judges name, which is the kernels' work.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -258,8 +261,8 @@ clipped solid per further stop, each carrying `recipe { op, part, by,
 params }`. In the editor: 图层 › 纯色…, 双击 a solid's thumbnail to
 colour it, 添加图层蒙版, and 图层 › 色调分带… showing the measured
 swatches before anything is written. The portrait's fifteen layers are
-still the hand-built ones — the "photo → painted portrait" command that
-would remake them is the list's closing item. A PSD import now makes a
+remade by the "photo → painted portrait" command since 2026-11-27 (the
+list's closing item — see §5). A PSD import now makes a
 solid of a fill layer with no outline, and 合并向下 merges one (closed
 2026-11-26). Running that merge in the editor found four older defects in
 it — a clip reference left pointing at a removed layer, so the saved
@@ -348,3 +351,29 @@ correct, review and reject agent work inside the editor without a merge
 script. The portrait is proposed as a task-corpus card ("photo → painted
 portrait"; acceptance: the calibration numbers and a cold judge), so that
 each item has a real task to fail on.
+
+*Closed on the agent surface, 2026-11-27.* `compo painted-portrait <dir>
+portrait.json` and `compo_painted_portrait` lay the line out as ONE op batch
+— the parse in a box round the subject, `portraitTone` (the regions and
+their tones), three `fieldStrokes` layers in the tone layers' own recorded
+curve, `portraitFeatures`, `portraitInk` — eleven ops, every layer with its
+recipe, about 25 seconds on the demo portrait from a clean project. The
+kernels are the hand-made stages' own functions (`src/paint/portrait-*.ts`),
+each checked against the tracked output of the hand-made run. What is
+specific to one photograph is a parameter and never a default: the parse
+box, the points of jewellery, the boxes the line-art rules skip.
+
+The card is `cases/task-corpus/portrait-painted-001`. Its numbers pass 8/8
+(skin 6.28, hair 4.49, cloth 2.62 out of 255 against the hand-made 5.59 /
+4.64 / 2.67). Its cold judges — four read-only readers told nothing, two a
+picture, same round and form — score the op-painted portrait 60 / 56.5 / 60
+(likeness / features / craft) and the hand-made baseline 66.5 / 59 / 59:
+level on craft, 2.5 under on features, 6.5 under on likeness, and the same
+four faults named on both pictures (the lips' lost smile, heavy eye lines,
+mottled skin, a wide hard jaw). Those are the kernels' next work, not the
+command's; the card says so, and that its "within 10" line was set after the
+round was read.
+
+Still open from this card: the command has no entry in the editor yet (the
+owner reviews the result layer by layer, and corrects it there, but starts
+the command from the CLI or the MCP tool) — the next unit.

@@ -1,6 +1,6 @@
 /** face-parse shared core (dual-target: browser editor AND node CLI/MCP) —
- *  the stored representation of a face-parsing label map, its census and
- *  the overlay palette. The INFERENCE lives in the node runner
+ *  the stored representation of a face-parsing label map, its class names,
+ *  its census and the overlay palette. The INFERENCE lives in the node runner
  *  (src/ml-parse.ts, onnxruntime-node) and the editor runner
  *  (editor/src/ml-parse-web.ts, onnxruntime-web); this file is what both
  *  sides and the format agree on. */
@@ -21,48 +21,89 @@ export interface StoredFaceParse {
   rle: number[];
 }
 
-/** this export's class order (verified empirically on the genesis photo;
- *  do not assume the dataset doc's order). The full 19: 0 background,
- *  1 skin/face, 2 r_brow, 3 l_brow, 4 l_eye, 5 r_eye, 6 eye_g, 7 r_ear,
- *  8 l_ear, 9 ear_r (earring), 10 nose, 11/13 neck, 12 mouth, 14 cloth,
- *  15 face, 16 ?, 17 hair, 18 ? */
+/** The classes of this export's label map, 0..18, measured against the
+ *  parse overlays (`demo/paint/lib.ts` read them off the portrait photo, and
+ *  the kernel tests repeat the reading): 12 is the UPPER lip, 13 the LOWER,
+ *  14 the neck, 16 the cloth, 17 the hair. The dataset's own order, with the
+ *  side names taken as the picture's left and right — `lEar` is the ear on
+ *  the left of the picture — which is how `test/ml-parse.test.ts` verifies
+ *  the ears. The sides are a convention the model does not always keep: on
+ *  one photo a single brow class spans both brows, so the paired classes are
+ *  a starting point and connected pieces decide. */
 export const FACE_PARSE_CLASSES = {
   background: 0,
   skin: 1,
   rBrow: 2,
   lBrow: 3,
+  rEye: 4,
+  lEye: 5,
+  glasses: 6,
   rEar: 7,
   lEar: 8,
   earRing: 9,
   nose: 10,
-  mouth: 12,
+  /** the inside of the mouth (label 11), visible only when the mouth is open — as a NAME, `mouth` is the union below (the inside and both lips); this label alone is `mouthInside` */
+  mouth: 11,
+  uLip: 12,
+  lLip: 13,
+  neck: 14,
+  necklace: 15,
+  cloth: 16,
   hair: 17,
+  hat: 18,
 } as const;
+
+/** A name that means several labels: the whole mouth (its inside and both
+ *  lips) — what "mouth" means to a reader, where label 11 alone is empty on
+ *  a closed mouth. */
+const CLASS_UNIONS: Record<string, number[]> = {
+  lips: [12, 13],
+  mouth: [11, 12, 13],
+};
 
 /** spellings accepted for a class besides its key: the side-first forms
  *  an agent naturally writes, and the un-camel-cased ones */
-const CLASS_ALIASES: Record<string, keyof typeof FACE_PARSE_CLASSES> = {
+const CLASS_ALIASES: Record<string, string> = {
   earl: 'lEar', earr: 'rEar', browl: 'lBrow', browr: 'rBrow', leftbrow: 'lBrow', rightbrow: 'rBrow',
   leftear: 'lEar', rightear: 'rEar', earring: 'earRing', bg: 'background',
+  lefteye: 'lEye', righteye: 'rEye', eyer: 'rEye', eyel: 'lEye',
+  upperlip: 'uLip', lowerlip: 'lLip', clothes: 'cloth', clothing: 'cloth', top: 'cloth', shirt: 'cloth',
+  spectacles: 'glasses', earrings: 'earRing', mouthinside: 'mouth', oral: 'mouth',
 };
 
 /** A class as a mask asks for it — a verified name (`FACE_PARSE_CLASSES`
- *  key or alias, any case) or a raw label number — to its label, or null
- *  when it names nothing. */
+ *  key, a union or an alias, any case) or a raw label number — to the labels
+ *  it means, or null when it names nothing. A union comes first: "mouth"
+ *  is the whole mouth, its inside and both lips, where the label of that
+ *  name (11) is the inside alone — empty on a closed mouth. */
+export function faceParseClassIds(want: string | number): number[] | null {
+  if (typeof want === 'number') return Number.isInteger(want) && want >= 0 && want <= 18 ? [want] : null;
+  const name = want.trim();
+  const lower = name.toLowerCase();
+  const union = CLASS_UNIONS[name] ?? CLASS_UNIONS[lower];
+  if (union) return [...union];
+  const key = name as keyof typeof FACE_PARSE_CLASSES;
+  if (key in FACE_PARSE_CLASSES) return [FACE_PARSE_CLASSES[key]];
+  const alias = CLASS_ALIASES[lower];
+  if (!alias) return null;
+  const aliased = alias as keyof typeof FACE_PARSE_CLASSES;
+  return aliased in FACE_PARSE_CLASSES ? [FACE_PARSE_CLASSES[aliased]] : [...CLASS_UNIONS[alias]!];
+}
+
+/** The first label a class name means — for a caller that needs one number.
+ *  A union (`mouth`, `lips`) is several: use `faceParseClassIds`. */
 export function faceParseClassId(want: string | number): number | null {
-  if (typeof want === 'number') return Number.isInteger(want) && want >= 0 && want <= 18 ? want : null;
-  const key = want.trim() as keyof typeof FACE_PARSE_CLASSES;
-  if (key in FACE_PARSE_CLASSES) return FACE_PARSE_CLASSES[key];
-  const alias = CLASS_ALIASES[want.trim().toLowerCase()];
-  return alias ? FACE_PARSE_CLASSES[alias] : null;
+  return faceParseClassIds(want)?.[0] ?? null;
 }
 
 /** the names a mask accepts, for error messages and pickers */
 export function faceParseClassNames(): string[] {
-  return Object.keys(FACE_PARSE_CLASSES);
+  return [...Object.keys(FACE_PARSE_CLASSES), ...Object.keys(CLASS_UNIONS)];
 }
 
-/** overlay palette (editor display): one stable colour per class */
+/** overlay palette (editor display): one stable colour per class, paired
+ *  classes sharing a colour — brows, eyes, ears, lips, the neck and its
+ *  necklace, hair and hat */
 export const PARSE_OVERLAY_COLORS: Record<number, [number, number, number]> = {
   0: [20, 20, 20],
   1: [255, 220, 190],
@@ -75,12 +116,12 @@ export const PARSE_OVERLAY_COLORS: Record<number, [number, number, number]> = {
   8: [255, 0, 255],
   9: [255, 255, 0],
   10: [255, 150, 150],
-  11: [255, 150, 150],
+  11: [200, 0, 0],
   12: [200, 0, 0],
-  13: [255, 150, 150],
+  13: [200, 0, 0],
   14: [100, 100, 200],
-  15: [255, 200, 170],
-  16: [255, 200, 170],
+  15: [100, 100, 200],
+  16: [60, 200, 90],
   17: [90, 45, 20],
   18: [90, 45, 20],
 };

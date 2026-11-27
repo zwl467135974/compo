@@ -651,6 +651,75 @@ snapshots/<id>/files/<rel>      // 某个文件的旧字节——只在它即将
 
 建快照只抄两份小文本。编辑器里每一次写项目文件都先经过一道守卫，清单里记着这个文件的快照会把磁盘上的字节留下来——**前提是这些字节仍然对得上它记的印记**。被编辑器之外改写过的文件（agent 的批次直接写磁盘）已经对不上了：快照的东西已经不在了，这个文件被记为 `lost`；回到它时会照实说，并且不去动这个文件。回到 把留存的副本放回去，其余的核对印记，写回清单，然后重新打开项目——撤销栈从快照处重新开始，离开时的状态自己成为一个快照（`回到「…」之前`），所以什么都不会丢。`compo snapshots <dir>` 为 agent 列出它们，最新的在前；回到由编辑器来做。这个文件夹进不进版本控制由 owner 定；卫生命令从不碰它。
 
+### 手绘肖像：照片 → 手绘肖像
+
+`compo painted-portrait <dir> [params.json]` 与 `compo_painted_portrait`
+把一张照片画成肖像，作为**一个 op 批次**——复刻线（`demo/paint/`、
+`demo/portrait.compo`）花十一天手工做的事，在这里是五个 op，每层带配方：
+
+| op | 造出什么 |
+|---|---|
+| `faceParse` | 照片的语义区域——照片没有解析时运行；只要给了 `parseRect` 也运行 |
+| `portraitTone` | 三个绘画区域（肤色、头发、上衣），各自的色调层，以及红晕 |
+| `fieldStrokes` ×3 | 上衣、头发、肤色的笔触，用的正是它们之下色调层的颜色 |
+| `portraitFeatures` | 在照片上量出来的眉、眼、唇、鼻，以及耳朵 |
+| `portraitInk` | 与色块对齐的线稿，以及颌下阴影 |
+
+照片的像素**只被测量，从不被复制**：每个输出像素都是一个色板颜色、
+一个蒙版值或一笔。这个批次和别的批次一样——`--print` 只打印不运行，
+`--dry-run --preview` 先看再落，owner 在编辑器里逐层审阅。
+
+```jsonc
+// params.json —— 只对这一张照片成立的东西；其余都是内核的缺省值
+{
+  "source": "photo",                       // 照片图层（位于文档尺寸的图像层）
+  "parseRect": [180, 80, 1070, 1260],      // 只解析照片的这个框
+  "ink": "ink",                            // 要对齐的线稿（只读，不写）
+  "id": "painted",                         // 图层取 <id>-cloth、<id>-hair、<id>-skin、<id>-features、<id>-ink
+  "regions": { "bottomProbe": [600, 840] },
+  "jewellery": {                           // 测量找不到的东西：从照片上目测读出的点
+    "stones": [{ "x": 519, "y": 627, "r": 2.7 }],
+    "chain": { "left": [[630, 986], [659, 1005], [719, 1068]], "right": [[807, 986], [780, 1005], [727, 1068]], "pendant": [723, 1068] }
+  },
+  "hueTint": [600, 990, 250, 130],         // 领口下一件有自己的色相的衣服
+  "inkRules": {                            // 线稿规则的盒子
+    "keep": [[449, 490, 545, 675]], "remove": [[702, 578, 726, 648]], "jaw": { "box": [560, 735, 870, 822], "x": 706 }
+  },
+  "seed": 7, "stages": { "strokes": true, "features": true, "ink": true }
+}
+```
+
+`parseRect` 很要紧：不管图层多大，解析器看到的都是一张 512² 的图，主体
+把它填满时解析得更干净。在人像上量过：解析整张照片，一只耳朵几乎消失、
+头发吞掉一侧肩膀；用围着主体的框，标签与手工那次的逐像素相同。存下来的
+标签图始终覆盖整个图层（框外是背景）。`above` 指定画放在哪里（缺省：
+照片之上，有线稿时在线稿之上），`names` 给三个区域起名，`keepInkVisible`
+让原线稿在对齐后的线之下继续显示。
+
+**只对某一张照片成立的东西是参数，绝不是缺省值。** 能干净解析的那个框、
+一条项链的各个点、线稿规则跳过的盒子，都是关于一幅图的事实：要么给出，
+要么这一阶段没有它也照做（没有珠宝、没有色相；没有线稿时只勾轮廓和领线）。
+笔画多宽、边界可以移动多远、一条曲线有哪些亮度档，是内核自己的缺省值，
+在人像线上量出来的。
+
+**图层栈**，自底向上：隐藏的辅助层（各区域的色调场，以及肤色可落笔的
+地方），然后是上衣的色调层和它的笔触、头发的和它的笔触、肤色的、红晕、
+肤色的笔触、五官、颌下阴影、线稿。造出来的每一层都是 agent 的，带 `recipe`；
+重跑是精确的——这些 op 读的是别的层，从不读自己写的层——重跑得到的像素
+逐字节相同。
+
+**三个 op**，各自可以单独使用：
+
+| op | 造出什么 |
+|---|---|
+| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 绘画区域和它们的色调。`regions` 是区域测量的旋钮（`smooth`、`snapStep`、`snapOut`、`darkLuma`、`backdropLuma`、`clothKeep`、`notch`、`notchFromEars`、`frame`、`bottomProbe`——不认识的会被拒绝）。图层：`<id>-<region>`（最暗一档颜色的纯色层，蒙版就是区域）、`<id>-<region>-t<k>`（其后每档一个剪贴的纯色层）、`<id>-skin-blush`（肤色量出的红度，剪贴到肤色），以及隐藏的 `<id>-<region>-field`（各层所依据的亮度场）和 `<id>-skin-dabs`（区域减去五官及其外扩 7 px——肤色可落笔之处，以透明度表示）。`levels`（各区域的色阶，缺省是人像的那几档）、`skinSigma`、`hair`、`cloth`、`faceWeight`、`blush` 是场与曲线的旋钮。每层的 `recipe` 记下 op 和它量出的曲线（`curve`，每个区域一张——重跑时不带，重跑会重新量） |
+| `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | 一个图像层：眉毛取自它自己的暗度图，眼睛取自巩膜的上缘、虹膜团块和逐列的睫毛走向，嘴唇取自照片的红度、唇线在逐列亮度极小处，鼻子取自鼻小柱两侧的亮度极小处，耳朵的着色、耳甲和耳轮。`features: { brows?, eyes?, lips?, nose? }` 和 `ears` 选择画什么；`jewellery` 和 `hueTint` 要么给出要么没有。来源需要有解析；解析没找到的五官会被跳过并在日志里点名 |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | 把 `ink` 层的线稿按几何与色块对齐——只读，不写——写成 `<id>`（不透明度 0.56），颌下阴影写成 `<id>-shadow`。移除：主体之外或距其外缘 6 px 以内的墨迹、旧的特征线、`remove` 盒子、深色上衣上的墨迹、紧致的斑点、逆着量出的流向的头发笔画、头发内部的墨迹；保留：`keep` 盒子里的一切（耳朵的轮廓就在边缘上），以及仍然描述色块的线；画出：每条保留的线以同一宽度和色调重描、下颌线从 `jaw.x` 那一列向外追踪成一条曲线、轮廓、领线 |
+
+笔触层取 `palette: { curve: "<id>-<region>" }`——色调层记录下的曲线——
+所以笔触用的正是它们之下的颜色；肤色的笔触另带 `toneBelow: 150` 和
+`skin-dabs` 区域。
+
 ### 版本 13 —— 图层笔画（绘画引擎 v2，笔画即数据）
 
 图像图层可携带 `strokes`：图层像素所光栅化的笔刷笔画列表。每条记录是
@@ -699,7 +768,7 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `setMask { id, file? | source? | fill? | region?, enabled? }` | 挂载光栅蒙版。`region: {x,y,w,h}` 从文档空间矩形生成——把粗略的语义框（如视觉模型说"头在这"）桥接成精确蒙版：`snap: true` 只保留矩形内图层 alpha > 60 的像素，`invert: true` 反转为"擦除该区域"，`contract: n` 先把矩形内缩 n 像素（收杂边）。`subject: { model?, threshold?, feather?, mode? }`——PS 选择主体（会话式）：u2net 族 ML 抠图（onnxruntime-node，与编辑器的 选择主体、`probe --subject` 同一引擎）成为图层的显示蒙版（白 = 显示）；`model` 选模型 id；`threshold` 0..1 二值化边缘；`feather` 0..60 px 软化；`mode` `add`/`subtract` 把抠图折进图层现有蒙版（并集 / 挖除——需已有蒙版且尺寸一致）；`invert` 与其余源一样翻转；深色图层拒绝 |
 | `setMask { id, keyColor?, keyTolerance? / colorRange?, enabled? }` | 两个基于图层自身像素的色彩键控蒙版构建器。`keyColor: [r,g,b]` + `keyTolerance`（切比雪夫，默认 40）即 F4 魔棒——被键出的像素隐藏，`invert: true` 反转为抠出主体（硬边）。`colorRange: { color?, sampleAt?, fuzziness? }` 即 PS 选择 > 色彩范围——到采样色（显式 `color`，或从图层 `sampleAt {x,y}` 图层局部坐标取样）的归一化 RGB 距离，带内完全显现、线性衰减到两倍带处隐藏（编辑器内核的精确衰减，共享同一函数）；顶层 `invert` 反转软选区。每次调用恰好一种来源 |
 | `setMask { id, luminosity?, enabled? }` | 亮度蒙版（⌘⌥2 语义）：图层自身亮度即显现强度——`black`（0..250，默认 0）与 `white`（5..255，默认 255）界定显现带，`feather`（亮度单位，默认 0）软化两边；顶层 `invert` 反转软蒙版。每次调用恰好一种来源 |
-| `setMask { id, faceParse?, enabled? }` | 从人脸解析得到语义蒙版：某一图层的 `faceParse` 标签图里点名的类别成为显现区域——已核实的名称（`skin`、`hair`、`lEar`、`rEar`、`lBrow`、`rBrow`、`nose`、`mouth`、`earRing`、`background`；也接受 `earL`、`browR` 这类先写左右的拼法）和/或原始标签数字。`from` 指明被解析的图层（默认就是挂蒙版的图层本身）；目标是别的图层时，蒙版落在它自己的蒙版空间里，经文档空间重采样（没有像素的图层得到画布尺寸的蒙版）。照片图层必须先有解析结果（`faceParse { id }`） |
+| `setMask { id, faceParse?, enabled? }` | 从人脸解析得到语义蒙版：某一图层的 `faceParse` 标签图里点名的类别成为显现区域——解析器 19 个标签的名字（`background`、`skin`、`lBrow`、`rBrow`、`lEye`、`rEye`、`glasses`、`lEar`、`rEar`、`earRing`、`nose`、`uLip`、`lLip`、`neck`、`necklace`、`cloth`、`hair`、`hat`——左右按画面的左右；在标签图上量过：12 是上唇、13 是下唇、14 是脖子、16 是衣服），并集 `lips`（两片唇）和 `mouth`（整个嘴部：口腔内部加两片唇；`mouthInside` 单指标签 11），`earL`、`browR` 这类先写左右的拼法，和/或原始标签数字。`from` 指明被解析的图层（默认就是挂蒙版的图层本身）；目标是别的图层时，蒙版落在它自己的蒙版空间里，经文档空间重采样（没有像素的图层得到画布尺寸的蒙版）。照片图层必须先有解析结果（`faceParse { id }`） |
 | `refineMask { id, expand?, smooth?, shiftEdge?, contrast?, feather?, guided?, snap?, invert? }` | 原地精修图层蒙版——用的是编辑器自己的内核，所以「选择并遮住」、选择 › 修改、选择 › 羽化与这个 op 逐位一致。起点是图层的蒙版，没有蒙版时是它自身的透明区域（蒙版随之建立）。顺序固定：`expand`（正扩展 / 负收缩，以 128 为阈值的二值形态学）→ 「选择并遮住」链 `smooth`（开 + 闭的半径）· `shiftEdge`（±像素，保留软值）· `contrast`（S 曲线增益）→ `feather`（像素，三遍盒式模糊 ≈ 高斯）→ `guided { radius, edgeThreshold? }`（边缘感知羽化：边界变软，只有跨过 Sobel 亮度阈值（默认 120）以上的图像边缘处除外）→ `snap { radius, edgeThreshold? }`（磁性吸附：在半径之内，轮廓移到它够得着的图像边缘上——过头的被拉回，不足的长出去，够不着边缘的地方不动；移动过的地方边缘变硬，所以要先吸附后羽化）→ `invert`。`guided` 与 `snap` 读图层自身的像素，图层有旋转时拒绝执行 |
 | `clearMask { id }` | 去掉蒙版 |
 | `addMark { mark: { rect, text, layerId? } }` | agent 留下的审阅标记：文档空间的矩形 `[x, y, w, h]` 加一句话——画在编辑器的画布上，并列在它的「审阅标记」面板里（见“修正与审阅标记”） |
@@ -729,12 +798,15 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `paintPowerStroke { id, points?, pathId?, size?, color?, opacity? }` | PowerStroke 逐节点宽度 (T16，加法字段)：经内联 `points`（逐点 `width` = px 直径）或存储 `pathId` 的锚点（缺宽取 `size`，默认 8）画变宽缎带——编辑器描边路径 PowerStroke 模式走同一 `powerStrokeCoverage`；`opacity` 0..1 over 合成 |
 | `lassoFill { id, points, color? }` | 套索一手势填充 (T14)：把文档空间多边形栅格化（偶奇填充，`pathfill.ts` 内核）并填色——编辑器的套索填充手势走同一栅格化+填色 |
 | `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25)：量出来源图层的亮度→颜色曲线，写成纯色图层。`mask: { layer, channel? }` 把读取限定在某一层的蒙版或透明度内（缺省：整个画布）；`bands`（2..12，缺省 5）或显式 `levels`（升序的亮度色阶，0..255）；`blur`（px，缺省 4）是读色调时经过的低通。图层落在 `above` 或来源之上：底色层铺最暗一档的颜色、盖住整个区域，其后每个色阶一层剪贴层（`clip: false` 则不剪贴），各自由下一档起始的斜坡作蒙版——色阶之间画面从一档实测颜色渐变到下一档。色阶取等人口分位点，且任意两档相距不小于 6 个亮度级，所以色调比要的少的区域产出的图层更少（只有一档 = 只有底色层）；量到的颜色与上一档相同的色阶同样让出（平色背景会在不止一个亮度上量到它自己的颜色）。每层带自己的 `recipe`；文件是 `images/<id>.mask.png` 与 `images/<id>-t<k>.mask.png` |
-| `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake? }` | 顺着方向场铺笔触：来源亮度的结构张量在 `radius`（缺省 6）内取平均，只在区域自身的像素上测（`mask` 的给法同 `toneBands`；不给时 = 来源的不透明像素，否则整个画布）。种子间距 `spacing` px（缺省 4），各沿流场追踪 `length` px（缺省 12..30），成为宽 `width`（缺省 1..2）、不透明度 `opacity`（缺省 0.35..0.65）的笔画；每笔取沿自己路径的平均亮度最接近的色阶的颜色（`palette`：量法同 `toneBands`，`bands` 或 `levels` 经 `blur`，或直接给 `colors`）。`jitter` 让每笔的颜色略有变化，`shift` 是取相邻一档的概率，`minCoherence`（缺省 0.1）是笔画不再信任方向场的可信度，`taper` 让两端变淡，`erode` 让种子避开区域边缘。同一个 `seed`，同一份规划。图层落在 `above` 或来源之上：缺省写成 `strokes`、由原生引擎重放（至多 10000 条）；或 `bake: true`，由共享笔刷引擎栅格化——没有上限，并带一份 `recipe`（见「顺着方向场铺笔触」） |
+| `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake?, toneBelow? }` | 顺着方向场铺笔触：来源亮度的结构张量在 `radius`（缺省 6）内取平均，只在区域自身的像素上测（`mask` 的给法同 `toneBands`；不给时 = 来源的不透明像素，否则整个画布）。种子间距 `spacing` px（缺省 4），各沿流场追踪 `length` px（缺省 12..30），成为宽 `width`（缺省 1..2）、不透明度 `opacity`（缺省 0.35..0.65）的笔画；每笔取沿自己路径的平均亮度最接近的色阶的颜色（`palette`：量法同 `toneBands`，`bands` 或 `levels` 经 `blur`，或直接给 `colors`；或者给 `curve`，指明一个由 `toneBands` 或 `portraitTone` 造出的层，取它记录下的曲线作色板——笔触由此用的正是它们之下的颜色）。`jitter` 让每笔的颜色略有变化，`shift` 是取相邻一档的概率，`minCoherence`（缺省 0.1）是笔画不再信任方向场的可信度，`taper` 让两端变淡，`erode` 让种子避开区域边缘，`toneBelow` 让种子避开褶皱的暗处。同一个 `seed`，同一份规划。图层落在 `above` 或来源之上：缺省写成 `strokes`、由原生引擎重放（至多 10000 条）；或 `bake: true`，由共享笔刷引擎栅格化——没有上限，并带一份 `recipe`（见「顺着方向场铺笔触」） |
+| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 手绘肖像·色调：三个绘画区域——肤色、头发、上衣——对着照片量出来（人脸解析的类别形状，平滑、补洞，边界移到照片的亮度台阶上并沿轨道平滑），各自的明暗作为色调曲线落成平涂色层：区域之上一个底色纯色层，其后每档一个剪贴的纯色层，以及肤色的红晕（量出的红度）。隐藏的 `<id>-<region>-field` 层留住笔触层要读的亮度场；`<id>-skin-dabs` 留住肤色可落笔之处（区域减去五官及其外扩 7 px，以透明度表示）。`regions` 是区域测量的旋钮，`levels` 是各区域的色阶；不认识的键会被拒绝。来源需要有解析。每层带 `recipe`（见「手绘肖像」） |
+| `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | 手绘肖像·五官：在一个图像层上画出在照片上量出的眉、眼、唇、鼻——眉毛自己的暗度图、巩膜之上的眼睑、虹膜团块和逐列的睫毛走向、嘴唇的红度与亮度极小处的唇线、亮度极小处的鼻孔——以及耳朵的着色、耳甲和耳轮。`features: { brows?, eyes?, lips?, nose? }` 和 `ears` 选择画什么；`jewellery`（`stones`、`dangles`、`chain`）和 `hueTint`（一个盒子）是从照片上目测读出的点——要么给出，要么没有。来源需要有解析 |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | 手绘肖像·线稿：把 `ink` 层的线稿——只读，不写——按几何与色块对齐，写成 `<id>`（不透明度 `opacity`，缺省 0.56），颌下阴影写成 `<id>-shadow`。`keep` 盒子保护任何规则都不能移除的墨迹（耳朵的轮廓就在主体边缘上）；`remove` 盒子丢掉被色块取代的形状；`jaw` 指明盒子，以及从哪一列向外追踪下颌线。来源需要有解析 |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |
 | `faceOutline { id, into, w?, h?, guides? }` | 大师工作流 L1——线稿层：拟合表 + 五官形状 + 装饰以双墨重（浅构造线、深实测轮廓）画在照片自身纸色上，写入 `into` 的栅格。叠照片 ~0.55 不透明度即几何闸门：线贴住照片边缘 = 上色的绿灯。消费与渲染器同一套表（几何单一来源——线稿不可能与上色矛盾） |
-| `faceParse { id, modelRoot? }` | 人脸解析标签图（Genesis 脸部线，可选——存在时同时供给 `faceFit` 的逐侧眉形（v21））：在图层照片上跑 19 类 BiSeNet-R18（`models/face-parse-r18.onnx`，CPU ~120ms，每次拟合一次），把**语义区域**——皮肤 / 逐侧耳 / 眉 / 眼 / 鼻 / 唇 / 发 / 颈 / 衣——以 RLE 对存为层的 `faceParse`（v20）。模型缺失时错误信息带获取命令。输出零照片像素 |
+| `faceParse { id, modelRoot?, rect? }` | 人脸解析标签图（Genesis 脸部线，可选——存在时同时供给 `faceFit` 的逐侧眉形（v21））：在图层照片上跑 19 类 BiSeNet-R18（`models/face-parse-r18.onnx`，CPU ~120ms，每次拟合一次）——或者只跑它的 `rect` `[x0, y0, w, h]`：不管图层多大，模型看到的都是一张 512² 的图，主体把它填满时解析得更干净（存下的标签图仍覆盖整个图层，框外是背景）——把**语义区域**——皮肤 / 逐侧耳 / 眉 / 眼 / 鼻 / 唇 / 发 / 颈 / 衣——以 RLE 对存为层的 `faceParse`（v20）。模型缺失时错误信息带获取命令。输出零照片像素 |
 | `faceFit { id, modelRoot? }` | 面部密集读取 + 拟合（Genesis 脸部线）：抠图（u2net）、掩码低通场、调色板（肤/发亮度百分位，外加实测的发冠高光档）、光落点网格（对自家渲染器两阶段阻尼拟合）、几何（有原生 CLI 时 YuNet 行，否则纯 TS 回退）、以及实测轮廓表（v15：`outline` / `hairHalf` / `hairDens` / `earBand` / `paper`；v17 加 `outlineL` / `outlineR` / `hairlineCols`；v18 加 `hairHalfL` / `hairHalfR`——头顶倾斜；v19 加 `earBands`（逐侧耳窗 + 实测耳环）；v22 加 `earBands.poke`（实测可见耳外凸量——渲染把耳窗切割钳到它）——这个人的几何，而非规范模板）→ 存为层的 `faceFit`（v19）。输出零照片像素 |
 | `faceRender { id, into, w?, h? }` | 把拟合脸渲染进 `into` 的光栅——解析管线（renderHead）× 拟合参数；画面完全由管线生成 |
 | `planStrokes { id, into, seed?, hairStrands?, hairLocks?, flyaways?, glints? }` | 从 `id` 的 faceFit 规划面部细节笔画——发丝（场采样色、轮廓钳位；`hairLocks` 在其上叠加发缕组：每缕一色、每缕 3-5 根、部分中途分叉）、飞丝、眉、睫毛簇、虹膜、唇部高光、发丝反光条（沿发流方向的长条亮笔触——场亮带里取样，各向异性反光即数据）——追加进 `into` 的 strokes，并经原生 v2 核心物化。同种子 = 同计划 |
