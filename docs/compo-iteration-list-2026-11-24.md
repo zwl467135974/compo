@@ -87,14 +87,20 @@ Sizes are relative estimates. "Both" means the same kernel lands format-first
 and appears on the two surfaces together, which is the project's standing
 rule.
 
-*Where the list stands, 2026-11-27.* 3.1–3.11's instance guard is landed
-(the 3.3 `refineMask` Rust mirror is still open). The face-parse model is
-present in the checkout but its installer inclusion remains blocked on the
-owner's licence decision. **The §5 closing card is closed on the agent
-surface**: the portrait is painted through compo by one command, and the
-task card holds the deliverable, the parameters and the project. Open: the
-command's entry in the editor (the next unit), and the likeness gap the cold
-judges name, which is the kernels' work.
+*Where the list stands, 2026-11-28.* 3.1–3.11 are landed, tails included:
+the 3.3 `refineMask` Rust mirror, the model in the checkout and in the
+installer's resources (the owner's decision of 2026-11-28), and what 3.9 and
+3.10 had left open on both engines — the dialog's knobs and a draggable
+preview, a bake that is the records' pixels, copy-on-write for the agent's
+batches, and the Rust engine stamping what the TS engine stamps. **The §5
+closing card is closed on the agent surface**: the portrait is painted
+through compo by one command, and the task card holds the deliverable, the
+parameters and the project. Left by the owner's choice (2026-11-28: the face
+line's own work, not this list's): the command's entry in the editor, and
+the likeness gap the cold judges name, which is the kernels' work. Open as
+named units: the Rust `apply` does not mirror `fieldStrokes`' planner (it
+leans on V8's transcendental functions), and 配方… does not re-run a
+transform in place.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -306,7 +312,9 @@ engine's wasm shell, so its file is the op's. `bake: true` stays the TS brush
 engine, another rasterizer, for the recipes recorded before that day. The
 engine no longer clones the layer surface for every replayed stroke: a
 51,000-stroke bake went from 118.6 s to 7.4 s with the file unchanged. The
-Rust `apply` still does not mirror the op (ROADMAP, 2026-11-28).
+Rust `apply` still does not mirror the op: its planner leans on V8's
+`atan2`, `cos` and `sin`, of which the engine has no port — two ways forward
+are in that record (ROADMAP, 2026-11-28).
 
 **3.10 Recipes, snapshots, hygiene (both, M).** A baked layer records the op,
 the parameters and the seed that made it, so it can be re-run; the history
@@ -342,9 +350,10 @@ unprotected until then). **Mirrored in the Rust engine**: `compo-rs apply`
 stamps the provenance and the recipes the TS engine stamps — the ops-parity
 gate is green again — writes through the same copy-on-write, and
 `compo-rs prune` / `recipe` / `snapshots` answer what the TS CLI answers
-(`scripts/rust-hygiene-parity.mjs`, 15 cases). Still open: the Tauri shell's
-two new file commands were not run in the built app; 配方… shows a recipe but
-does not re-run a transform in place (ROADMAP, 2026-11-28).
+(`scripts/rust-hygiene-parity.mjs`, 15 cases). The shell's two file
+commands were then run in the app itself, its dev build (ROADMAP,
+2026-11-28). Still open: 配方… shows a recipe but does not re-run a
+transform in place.
 
 **3.11 Instances and models (both, S).** A single-instance guard in the
 watcher and in the shell; the face-parse model, or a smaller one, ships with

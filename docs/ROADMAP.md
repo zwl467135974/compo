@@ -5852,6 +5852,13 @@ parameters, the batch and the project as the command left it.
   was.
 - **Not done**: the Rust `apply` does not mirror `fieldStrokes` itself — the
   planner is TS, and the bake above is the engine replaying what it planned.
+  A port would not be bit-identical as things stand: the planner leans on
+  `Math.atan2`, `Math.cos` and `Math.sin`, V8's own (fdlibm), and the engine
+  has no port of them — `js_hypot` and `js_round` are the only ones it has.
+  Two ways: port fdlibm's three into the engine first, or make the planner
+  transcendental-free (a half-angle identity gives cos ψ and sin ψ from the
+  tensor's doubled-angle vector with square roots only) — which changes what
+  recipes recorded before that re-run to. Either is its own unit.
   No npm script builds the wasm shell (`cargo build --release --lib --target
   wasm32-unknown-unknown` in `engine-rs`; the vite comment that named one is
   corrected).
@@ -5884,8 +5891,9 @@ parameters, the batch and the project as the command left it.
   `test/refine-mask-op.test.ts`). And `compo-rs apply` refused every project
   that holds a group: its validate-lite asks an image layer for `imageFile`,
   and a group is an image layer with none — exempted.
-- **Not done**: `scripts/rust-ops-parity.mjs` still fails, for a reason of
-  3.10's — the Rust `apply` does not stamp the recipes the TS engine stamps.
+- **Not done** at the time: `scripts/rust-ops-parity.mjs` still failed, for a
+  reason of 3.10's — the Rust `apply` did not stamp the recipes the TS engine
+  stamps. It is green since the 3.10 record below.
 
 ## 2026-11-28 — record: the iteration list, item 3.10 — what it left open, in part
 
@@ -5952,6 +5960,16 @@ parameters, the batch and the project as the command left it.
   replaced everything but the drive — up to the drive's root; and
   `./manifest.json` is the manifest, which `delete_project_path` promises
   never to remove. Both closed.
-- **Not done**: the Tauri shell's two file commands were not run in the built
-  app; 配方… does not re-run a transform in place — its input is the layer's
-  earlier pixels, which only a snapshot taken before the op holds.
+- **Then in the app itself.** `npm run gui` — the shell in its dev build, the
+  same commands and the same window code the packaged build runs — driven
+  through its own window: the history dialog listed both snapshots of a
+  fixture, newest first (`list_project_dir`); its 删除 removed one snapshot's
+  folder and nothing else (`delete_project_path`); 文件 › 项目卫生… listed the
+  two files the manifest did not name, and 删除所选 removed exactly those two
+  — on disk the layer, the manifest and the other snapshot were untouched.
+  (The installer's packaged build was not made.)
+- **Not done**: 配方… does not re-run a transform in place. It would need the
+  layer's pixels from before the op — only a snapshot taken earlier holds
+  them — and a way to run a transform op from the editor, which by design
+  never calls the op channel; each such op would need its dialog. Its own
+  unit, not a tail.
