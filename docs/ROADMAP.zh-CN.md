@@ -4636,9 +4636,10 @@ owner 要求把迭代清单逐项做完
 - **快照。** `npm run engine:wasm`，再 `npm run editor:build`：`gui/` 是这次提交的编辑器——
   头一回带着 `gui/assets/compo-paint.wasm`（打包版从来没有过的绘画引擎：3.9 的发现，下面验了），
   17 个新模块，替掉了 10 个旧的，28 MB。
-- **安装包。** `npm run gui:build`（它先暂存 sidecar、再构建编辑器）：`compo-gui.exe` 21.2 MB、
-  `compo_0.5.0_x64-setup.exe`（NSIS，74.09 MiB，sha256 `8c5917a6…`）、
-  `compo_0.5.0_x64_en-US.msi`（78.87 MiB，sha256 `bd8ee7bb…`），在
+- **安装包。** `npm run gui:build`（它先暂存 sidecar、再构建编辑器），在这份记录之后的两处修补
+  提交后又打了一次，包里就是这份代码树：`compo-gui.exe` 21.2 MB、
+  `compo_0.5.0_x64-setup.exe`（NSIS，74.08 MiB，sha256 `45066460…`）、
+  `compo_0.5.0_x64_en-US.msi`（78.87 MiB，sha256 `3eb4b9e0…`），在
   `src-tauri/target/release/bundle/` 下。包里的 sidecar 就是这份代码树的引擎——暂存的那份与
   `engine-rs/target/release/compo-rs.exe` 按哈希是同一个文件——`models/face-parse-r18.onnx`
   在可执行文件旁边，哈希与仓库里的一致。
@@ -4650,8 +4651,17 @@ owner 要求把迭代清单逐项做完
   wasm 引擎栅格化的。面部绘画… 打开时三个列表都预选了照片图层，⑥ 人脸解析 回答"解析完成：
   c0:74.5% c17:13.9% c1:5.8% …"——53 MB 的模型取自安装包的资源。用的工程都是 `scratch/` 下的
   副本；最后一个没有保存就关了应用。
-- **没做的。** 安装包没有安装——跑的是构建目录里的 release 可执行文件——所以快捷方式、按用户安装
-  和卸载都没有测。二进制没有签名：证书要 owner 来提供。
+- **然后安装、运行、卸载。** 这台机器上原本没有 compo——没有卸载项、没有目录、没有快捷方式——
+  所以这一趟没碰别的。`compo_0.5.0_x64-setup.exe /S /D=<%TEMP% 下的一个目录>`（按用户安装，
+  不需要管理员）用了 6.3 秒，在那个目录里留下 `compo-gui.exe`、`compo-rs.exe` sidecar、
+  `onnxruntime.dll`、`models/` 和 `uninstall.exe`，注册表里有了卸载项
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\compo`
+  （0.5.0、安装位置、卸载命令），开始菜单里有了 `compo.lnk`。装好的应用回到了上次会话的工程，
+  ⑥ 人脸解析 从装好的 `models/` 里回答"解析完成：…"，顺着场铺笔触… 保存出一层、配方读出来是
+  `bake: "native"`。`uninstall.exe /S` 收回了目录、卸载项和快捷方式：机器上没有留下任何叫 compo
+  的东西。
+- **没做的。** MSI 没有安装——按机器安装的 `msiexec` 要管理员权限，得 owner 点头。二进制没有签名：
+  证书要 owner 来提供。
 
 ## 2026-11-28 —— 超密的规划过 TS 的 op
 

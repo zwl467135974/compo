@@ -6150,9 +6150,11 @@ the build of 12 November, and no installer had ever been made.
   first time (the paint engine the packaged editor had never had: 3.9's
   finding, verified below), 17 new chunks beside the 10 replaced ones, 28 MB.
 - **The installers.** `npm run gui:build` (it stages the sidecar and builds
-  the editor first): `compo-gui.exe` 21.2 MB, `compo_0.5.0_x64-setup.exe`
-  (NSIS, 74.09 MiB, sha256 `8c5917a6…`) and `compo_0.5.0_x64_en-US.msi`
-  (78.87 MiB, sha256 `bd8ee7bb…`), under `src-tauri/target/release/bundle/`.
+  the editor first), run again after the two fixes that follow this record
+  so that the bundle is this tree's: `compo-gui.exe` 21.2 MB,
+  `compo_0.5.0_x64-setup.exe` (NSIS, 74.08 MiB, sha256 `45066460…`) and
+  `compo_0.5.0_x64_en-US.msi` (78.87 MiB, sha256 `3eb4b9e0…`), under
+  `src-tauri/target/release/bundle/`.
   The sidecar in the bundle is this tree's engine — the staged copy and
   `engine-rs/target/release/compo-rs.exe` are one file by hash — and
   `models/face-parse-r18.onnx` sits beside the executable with the
@@ -6170,10 +6172,22 @@ the build of 12 November, and no installer had ever been made.
   three lists, and ⑥ 人脸解析 answered "解析完成：c0:74.5% c17:13.9%
   c1:5.8% …" — the 53 MB model out of the bundle's resources. The projects
   were copies under `scratch/`; the app was closed without saving the last.
-- **Not done.** The installers were not installed — the release executable
-  was run from the build tree — so the shortcut, the per-user install and the
-  uninstaller are untested. The binaries are unsigned: a certificate is the
-  owner's to provide.
+- **Then installed, run and uninstalled.** This machine had no compo on it
+  — no uninstall entry, no folder, no shortcut — so the round trip touched
+  nothing else. `compo_0.5.0_x64-setup.exe /S /D=<a folder under %TEMP%>`
+  (per-user, no administrator) took 6.3 s and left `compo-gui.exe`, the
+  `compo-rs.exe` sidecar, `onnxruntime.dll`, `models/` and `uninstall.exe`
+  in that folder, the uninstall entry under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\compo`
+  (0.5.0, the install location, the uninstall string) and `compo.lnk` in the
+  Start menu. The installed app reopened the last session's document, ⑥
+  人脸解析 answered "解析完成：…" out of the installed `models/`, and
+  顺着场铺笔触… saved a layer whose recipe read `bake: "native"`.
+  `uninstall.exe /S` took back the folder, the entry and the shortcut:
+  nothing named compo is left on the machine.
+- **Not done.** The MSI was not installed — `msiexec` per machine wants an
+  administrator, and the owner's word for it. The binaries are unsigned: a
+  certificate is the owner's to provide.
 
 ## 2026-11-28 — the dense plan through the TS op
 
