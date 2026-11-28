@@ -340,6 +340,10 @@ await test('refineMask refuses what it cannot do, and changes nothing when it do
   };
   await fails([{ op: 'refineMask', id: 'sq' }], 'nothing to do');
   await fails([{ op: 'refineMask', id: 'sq', expand: 9999 }], 'expected -500..500');
+  // a pass that reads the image needs its radius: without one it ran on NaN and wrote an empty mask
+  // (the type asks for it; a JSON batch from an agent is not typed)
+  await fails([{ op: 'refineMask', id: 'sq', guided: {} as { radius: number } }], 'guided.radius: expected 1..200');
+  await fails([{ op: 'refineMask', id: 'sq', snap: { edgeThreshold: 90 } as { radius: number } }], 'snap.radius: expected 1..100');
   await fails([{ op: 'refineMask', id: 'adj', expand: 2 }], 'nothing to refine');
   await fails([{ op: 'refineMask', id: 'g', expand: 2 }], 'a group carries no raster');
   await fails([{ op: 'refineMask', id: 'adj', snap: { radius: 4 } }], 'nothing to refine');

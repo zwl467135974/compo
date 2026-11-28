@@ -336,6 +336,7 @@ mod faces;
 mod psd;
 mod mcp;
 mod probe;
+mod refine_mask;
 mod validate;
 pub mod puppet_mesh;
 pub mod puppet_solve;

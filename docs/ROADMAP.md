@@ -5855,3 +5855,34 @@ parameters, the batch and the project as the command left it.
   No npm script builds the wasm shell (`cargo build --release --lib --target
   wasm32-unknown-unknown` in `engine-rs`; the vite comment that named one is
   corrected).
+
+## 2026-11-28 — record: the iteration list, item 3.3's tail — `refineMask` in the Rust engine
+
+- **The op is mirrored, mask for mask.** `engine-rs/src/refine_mask.rs` ports
+  `src/paint/selection-mods.ts` and `refine-mask.ts` — the box min/max,
+  expand/contract, the three-pass feather, the Sobel edge map, the guided
+  feather, the snap and 选择并遮住's chain — in the same arithmetic in the
+  same order: f64 where the TS is and f32 where it stores into a
+  Float32Array, JS's `Math.round` (a half goes toward +∞), the engine's own
+  V8 `Math.hypot`, and the canvas's read and write boundaries where the TS
+  goes through one. `compo-rs apply` takes `refineMask` and writes the mask
+  file and the layer record the TS engine writes.
+- **The gate.** `scripts/rust-refine-mask-parity.mjs` runs each op through
+  both engines and compares the decoded mask and the layer record: every
+  pass alone, the chain, the two passes that read the image, the start from
+  a layer's own transparency, fractional radii, and seven refusals — then
+  the same on the portrait's photograph at 1424×1796, a blurred hair region
+  for the mask (guided feather, snap, the whole chain). 22 of 22.
+- **One limit, said in the error.** `guided` and `snap` read the layer's
+  pixels in the mask's space; the TS engine draws the layer into a canvas of
+  the mask's size and lets Skia resample where the sizes differ. The Rust
+  engine reads the layer 1:1 and refuses a layer of another size than its
+  mask, naming the TS CLI as the way to have it resampled.
+- **Two things found on the way.** The TS op took `guided: {}` or `snap: {}`
+  without a radius, ran on NaN and wrote an empty mask; both passes now
+  require their radius (the refusals are in the gate and in
+  `test/refine-mask-op.test.ts`). And `compo-rs apply` refused every project
+  that holds a group: its validate-lite asks an image layer for `imageFile`,
+  and a group is an image layer with none — exempted.
+- **Not done**: `scripts/rust-ops-parity.mjs` still fails, for a reason of
+  3.10's — the Rust `apply` does not stamp the recipes the TS engine stamps.

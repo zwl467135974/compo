@@ -54,7 +54,10 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
             let id = l.get("id").and_then(|v| v.as_str()).unwrap_or_else(|| fail("layer without id"));
             if ids.contains(&id) { fail(&format!("duplicate layer id \"{id}\"")); }
             ids.push(id);
-            if l.get("kind").and_then(|v| v.as_str()) == Some("image") && l.get("imageFile").is_none() {
+            // a group is an image layer with no pixels of its own (format v2):
+            // without the exemption every project that holds one was refused
+            let is_group = l.get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
+            if l.get("kind").and_then(|v| v.as_str()) == Some("image") && !is_group && l.get("imageFile").is_none() {
                 fail(&format!("layer {id}: image layers need imageFile"));
             }
         }
@@ -1279,6 +1282,115 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let is_group = layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
             let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
             if is_group && ver < 3 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(3)); }
+        }
+        "refineMask" => {
+            // the editor's selection kernels over a layer's mask, in place —
+            // the TS engine's order and arithmetic (refine_mask.rs): Select ›
+            // Modify → 选择并遮住's chain → Select › 羽化 → the edge-aware pass
+            // → the snap → invert
+            let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let layers = layers_mut(m);
+            let li = find_idx(layers, &id);
+            let (lgroup, lkind, limage, lmask, lrot) = {
+                let l = &layers[li];
+                (l.get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false),
+                 l.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("imageFile").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("mask").and_then(|mk| mk.get("file")).and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                 l.get("transform").and_then(|t| t.get("rotation")).and_then(|v| v.as_f64()).unwrap_or(0.0))
+            };
+            if lgroup { fail("refineMask: a group carries no raster — setMask the group instead"); }
+            let num = |k: &str| op.get(k).and_then(|v| v.as_f64());
+            let (expand, smooth, shift_edge, contrast, feather_px) =
+                (num("expand"), num("smooth"), num("shiftEdge"), num("contrast"), num("feather"));
+            let guided = op.get("guided").filter(|v| v.is_object());
+            let snap = op.get("snap").filter(|v| v.is_object());
+            let invert = op.get("invert").and_then(|v| v.as_bool()).unwrap_or(false);
+            if expand.is_none() && smooth.is_none() && shift_edge.is_none() && contrast.is_none()
+                && feather_px.is_none() && guided.is_none() && snap.is_none() && !invert {
+                fail("refineMask: nothing to do — give expand, smooth, shiftEdge, contrast, feather, guided, snap or invert");
+            }
+            let range = |v: Option<f64>, lo: f64, hi: f64, name: &str| {
+                if let Some(v) = v {
+                    if !v.is_finite() || v < lo || v > hi { fail(&format!("refineMask {name}: expected {lo}..{hi}, got {v}")); }
+                }
+            };
+            range(expand, -500.0, 500.0, "expand");
+            range(smooth, 0.0, 100.0, "smooth");
+            range(shift_edge, -500.0, 500.0, "shiftEdge");
+            range(contrast, 1.0, 20.0, "contrast");
+            range(feather_px, 0.0, 200.0, "feather");
+            // a guided or snap pass needs its radius; the threshold defaults
+            let sub = |o: &serde_json::Value, name: &str, hi: f64| -> (f64, f64) {
+                let radius = o.get("radius").and_then(|v| v.as_f64());
+                range(radius, 1.0, hi, &format!("{name}.radius"));
+                let radius = radius.unwrap_or_else(|| fail(&format!("refineMask {name}.radius: expected 1..{hi}")));
+                let threshold = o.get("edgeThreshold").and_then(|v| v.as_f64());
+                range(threshold, 0.0, 4000.0, &format!("{name}.edgeThreshold"));
+                (radius, threshold.unwrap_or(120.0))
+            };
+            // the start: the layer's mask, or its own transparency when it has none
+            let has_mask = !lmask.is_empty();
+            let src_file = if has_mask { lmask.clone() } else { limage.clone() };
+            if src_file.is_empty() { fail("refineMask: an adjustment layer without a mask has nothing to refine"); }
+            let bytes = fs::read(root.join(&src_file)).unwrap_or_else(|e| fail(&format!("{src_file}: {e}")));
+            let mut img = crate::decode_png(&bytes, &src_file);
+            crate::canvas_boundary(&mut img.px, crate::SKIA_READ); // TS: drawImage + getImageData
+            let (w, h) = (img.w as usize, img.h as usize);
+            let mut mask: Vec<u8> = (0..w * h).map(|q| if has_mask { img.px[q * 4] } else { img.px[q * 4 + 3] }).collect();
+            // The image the edges are read from, in the mask's space. TS draws
+            // the layer into a canvas of the mask's size (resampled by Skia's
+            // own filter where the sizes differ); here it is read 1:1, and a
+            // layer of another size is refused rather than approximated.
+            let pixels = || -> Vec<u8> {
+                if lkind != "image" || limage.is_empty() { fail("refineMask guided/snap: needs an image layer with pixels to read edges from"); }
+                if lrot != 0.0 { fail("refineMask guided/snap: layer rotation must be 0"); }
+                let b = fs::read(root.join(&limage)).unwrap_or_else(|e| fail(&format!("{limage}: {e}")));
+                let mut im = crate::decode_png(&b, &limage);
+                crate::canvas_boundary(&mut im.px, crate::SKIA_READ);
+                if im.w as usize != w || im.h as usize != h {
+                    fail(&format!(
+                        "refineMask guided/snap: the Rust engine reads the layer at its own size — the mask is {w}×{h} and the layer {}×{}; the TS engine resamples here (compo apply through the TS CLI)",
+                        im.w, im.h));
+                }
+                im.px
+            };
+            if let Some(e) = expand {
+                if e != 0.0 { mask = crate::refine_mask::expand_contract(&mask, w, h, e); }
+            }
+            if smooth.is_some() || shift_edge.is_some() || contrast.is_some() {
+                mask = crate::refine_mask::refine_selection(&mask, w, h, smooth, shift_edge, contrast);
+            }
+            if let Some(f) = feather_px {
+                if f >= 1.0 { mask = crate::refine_mask::feather(&mask, w, h, f); }
+            }
+            if let Some(g) = guided {
+                let (radius, threshold) = sub(g, "guided", 200.0);
+                mask = crate::refine_mask::guided_feather(&mask, &pixels(), w, h, radius, threshold);
+            }
+            if let Some(s) = snap {
+                let (radius, threshold) = sub(s, "snap", 100.0);
+                mask = crate::refine_mask::snap_to_edges(&mask, &pixels(), w, h, radius, threshold);
+            }
+            if invert {
+                for v in mask.iter_mut() { *v = 255 - *v; }
+            }
+            let mut out = vec![0u8; w * h * 4];
+            for (q, v) in mask.iter().enumerate() {
+                out[q * 4] = *v;
+                out[q * 4 + 1] = *v;
+                out[q * 4 + 2] = *v;
+                out[q * 4 + 3] = 255;
+            }
+            crate::canvas_boundary(&mut out, crate::SKIA_WRITE); // TS: putImageData + encode
+            let rel = if has_mask { lmask.clone() } else { format!("images/{id}.mask.png") };
+            let abs = root.join(&rel);
+            fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
+            crate::encode_png(&abs, img.w, img.h, &out);
+            if !has_mask {
+                layers_mut(m)[li].as_object_mut().unwrap().insert("mask".into(),
+                    serde_json::json!({"file": rel, "enabled": true, "linked": true}));
+            }
         }
         "contentAwareScale" => {
             // seam carving (Avidan-Shamir): the natural raster carves to the

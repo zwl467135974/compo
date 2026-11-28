@@ -150,8 +150,13 @@ outline moves onto the image edges it reaches within a radius) and it is
 in 选择并遮住 too, with a 黑白 view and a preview that opens on the
 selection at pixel zoom; the face panel gained 解析类别 → 载入选区 / 设为
 蒙版. The kernel tests found the editor's Expand / Contract broken (it
-moved the selection up-left and zeroed its last rows); fixed. The Rust
-engine does not mirror the op (ROADMAP, 2026-11-25).
+moved the selection up-left and zeroed its last rows); fixed.
+*2026-11-28: the Rust engine mirrors the op*, mask for mask — every pass,
+the chain, the two passes that read the image and the refusals, checked
+against the TS engine on a synthetic picture and on the portrait
+(`scripts/rust-refine-mask-parity.mjs`, 22 cases). For `guided` / `snap` it
+reads the layer 1:1 and refuses a layer of another size than its mask,
+where the TS engine resamples (ROADMAP, 2026-11-28).
 
 **3.4 Apply receipts, dry run, and the clip fix (agent, S).** `compo_apply`
 returns, per touched layer, the bounding box, the coverage, the mean colour

@@ -4453,3 +4453,25 @@ owner 要求把迭代清单逐项做完
   是引擎在重放它规划出来的东西。没有 npm 脚本构建 wasm 外壳（在 `engine-rs` 里
   `cargo build --release --lib --target wasm32-unknown-unknown`；vite 里写着一个
   脚本名的那句注释已改正）。
+
+## 2026-11-28 —— 记录：迭代清单第 3.3 项的尾巴——`refineMask` 进 Rust 引擎
+
+- **这个 op 有了镜像，蒙版逐像素相同。** `engine-rs/src/refine_mask.rs` 移植了
+  `src/paint/selection-mods.ts` 与 `refine-mask.ts`——框式最小/最大、扩展/收缩、三遍羽化、
+  Sobel 边缘图、引导羽化、吸附，以及 选择并遮住 的那条链——同样的算术、同样的次序：
+  TS 用双精度的地方是 f64，存进 Float32Array 的地方是 f32；JS 的 `Math.round`（一半向 +∞），
+  引擎自己那份 V8 `Math.hypot`，以及 TS 经画布读写处的读写边界表。`compo-rs apply` 接受
+  `refineMask`，写出的蒙版文件和图层记录与 TS 引擎写的一样。
+- **闸门。** `scripts/rust-refine-mask-parity.mjs` 让每个 op 同时过两个引擎，比较解码后的
+  蒙版和图层记录：每一道处理单独跑、整条链、读像素的两道、从图层自身透明度起步、带小数的
+  半径，以及七种拒绝——然后在人像照片上（1424×1796，模糊过的头发区域当蒙版）再来一遍
+  （引导羽化、吸附、整条链）。22 项全过。
+- **一条限制，写在报错里。** `guided` 和 `snap` 在蒙版的空间里读图层像素；TS 引擎把图层
+  画进一张蒙版大小的画布，尺寸不同时由 Skia 重采样。Rust 引擎按 1:1 读图层，图层与蒙版
+  尺寸不同时拒绝，并指出要重采样就走 TS 的 CLI。
+- **路上发现的两件事。** TS 的 op 接受不带 radius 的 `guided: {}` 或 `snap: {}`，在 NaN 上
+  跑一遍，写出一个空蒙版；现在两道处理都要求 radius（拒绝情形在闸门里，也在
+  `test/refine-mask-op.test.ts` 里）。还有 `compo-rs apply` 拒绝一切含组的工程：它的
+  validate-lite 向图像图层要 `imageFile`，而组正是不带它的图像图层——已豁免。
+- **没做的**：`scripts/rust-ops-parity.mjs` 仍然不过，原因属于 3.10——Rust 的 `apply`
+  不盖 TS 引擎盖的那些配方。

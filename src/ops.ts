@@ -2487,6 +2487,16 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       range(op.shiftEdge, -500, 500, 'shiftEdge');
       range(op.contrast, 1, 20, 'contrast');
       range(op.feather, 0, 200, 'feather');
+      if (op.guided || op.snap) {
+        // a pass without its radius used to run on NaN and write an empty mask
+        for (const [name, pass, hi] of [['guided', op.guided, 200], ['snap', op.snap, 100]] as const) {
+          if (!pass) continue;
+          const radius = (pass as { radius?: number }).radius;
+          if (radius === undefined || !Number.isFinite(radius)) {
+            throw new Error(`refineMask ${name}.radius: expected 1..${hi}`);
+          }
+        }
+      }
       if (op.guided) {
         range(op.guided.radius, 1, 200, 'guided.radius');
         range(op.guided.edgeThreshold, 0, 4000, 'guided.edgeThreshold');
