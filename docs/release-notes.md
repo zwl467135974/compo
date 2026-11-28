@@ -1,5 +1,86 @@
 # Release notes
 
+## v0.6.0 (2026-11-28) — the paint engine, the face line, an agent that sees and is corrected
+
+322 commits since v0.5.0. Highlights:
+
+**The paint engine (Rust, two targets: the native binary and a wasm shell
+inside the editor)**
+- An engine ported from Compositor: the brush model tree, 38 built-in
+  presets and a preset picker, dynamics, coverage and stroke synthesis,
+  symmetry and outline axes, mip / pattern caches, the retouch tools, the
+  mixer. The v2 brush works in the editor (settings dialog, stabilizers,
+  tablet pressure).
+- **Strokes as data** (format v13): `strokePath` v2, `setStrokes` /
+  `addStrokes` / `exportStrokes` — stroke records live in the project and
+  replay bit for bit. The native engine no longer clones the whole layer
+  surface for every stroke: a 51,000-stroke bake went from 118.6 s to
+  7.4 s, the file unchanged.
+- Power stroke, .abr brush import (legacy v1 / v2), v2 stroke translate,
+  the PSD write round trip, timelapse and the crash journal.
+
+**The face line (the painted portrait)**
+- Face fit, face read, the stroke planner; **face parsing** (19 semantic
+  classes; the model ships in the installer, 53 MB); measured silhouette
+  tables (v15), convolution as data (v16), per-side hair / ear / brow
+  tables (v18, v19, v21), the line art tracing the photo's ear (v23).
+- **The painted portrait by one command**: `portraitTone` /
+  `portraitFeatures` / `portraitInk` — the tone curve of the skin, the
+  hair and the cloth, the features, and a line art aligned with the photo.
+- The face painting panel in the editor.
+
+**An agent that sees, is corrected, and does not step on your work** (the
+iteration list of 2026-11-24)
+- `compo_render` views: a rect, a scale, a layer subset, a mask / alpha
+  channel, and the linked comparison with a reference; histograms and
+  measurement.
+- The `refineMask` op (the Select-and-Mask chain: expand, smooth, shift
+  edge, contrast, feather, guided feather, snap); `compo_face_grid`.
+- **Locks and provenance**: every op passes one guard — a locked layer, an
+  owner's layer never rewritten whole; `madeBy` / `touchedBy`.
+- **Two hands in one project**: the external-modification dialog merges per
+  layer, an agent's batch retries on a compare, and the revision protocol
+  (`compo_revisions`).
+- Apply receipts, dry run and preview.
+- **Tone bands** and **solid-colour layers** (v25); **strokes from a
+  direction field** (`fieldStrokes`: a plan measured on the picture's own
+  flow, one seed one plan).
+- **Recipes, snapshots, project hygiene**, and a raster transform's recipe
+  re-run in place (v26).
+
+**The two engines**
+- The Rust engine's mirrors filled in: `refineMask`, the `fieldStrokes`
+  planner (with V8's trigonometric functions ported), provenance and
+  recipes, copy-on-write, the validator brought to v26. Five parity gates:
+  ops, refineMask 22, hygiene 16, fieldStrokes 121, validate 54.
+- A real bug fixed: comparing file states by stamp across the two hands, a
+  file whose time lay in the second half of a millisecond read as changed
+  (about one in two), and a snapshot kept no copy of it.
+
+**Genesis (something from nothing)**: the web-asset pipeline, the
+procedural asset ops, the v12 document timeline, layout affordances and
+the colour system, the Loomis face-construction template; three pilots.
+
+**The task corpus**: directions #3 to #15 — ecommerce ad creatives,
+photographer raw batch, creator covers, app-store screenshots, wedding
+studio, product retouch, ops visuals, ID photos, tech docs, archviz post,
+editorial image, print design, portrait high-end — each past its human gate.
+
+**Format**: v13 to v26 (strokes as data, the document timeline, silhouette
+tables, convolution, per-side tables, face parsing, solid layers, a
+recipe's input).
+
+**Packaging**: the installer carries u2netp, the face-parse model and
+onnxruntime; u2net / birefnet_lite stay separate release assets (unchanged
+since v0.5.0) and go into the install folder's `models/`. The installer was
+installed, run and uninstalled once. The binaries are unsigned.
+
+**Known gaps**: the painted-portrait command's entry in the editor and the
+likeness gap the cold judges name (the face line's next step);
+`frequencySeparate` / `softenBoundary` recipes do not re-run in place; the
+Rust validator promises no false refusals only — the TS validator is the
+authority; the planner's Rust mirror is pinned to the trig of Node 24's V8.
+
 ## v0.5.0 (2026-11-11) — the capability sweep: puppet warp, the style panel, the gallery bokeh, the refine workspace
 
 151 commits since v0.4.3 across the engine, the desktop editor, the agent
