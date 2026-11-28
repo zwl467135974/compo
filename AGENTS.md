@@ -156,6 +156,11 @@ rules are about effort, and each one can be checked against the transcript:
   ```
 - `npm run typecheck` before committing; `npm test` must stay green. Typecheck
   covers both `src/` (Node) and `editor/` (DOM) — keep both green.
+- The Rust engine: `npm run engine:build` builds `compo-rs` (the native paint
+  engine the TS op channel replays through, and the `apply` / `prune` /
+  `recipe` mirror), `npm run engine:wasm` builds the editor's paint shell,
+  and `npm run parity:rust` runs the gates that keep the TS and Rust engines
+  at one answer (ops, refineMask, hygiene, fieldStrokes).
 - **Commit and push without asking** — the owner's standing instruction
   (2026-11-24: “以后直接推送，不用问我”). Once a unit of work is verified
   (typecheck and tests green), it lands on `main` and is pushed to `origin`

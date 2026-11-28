@@ -273,7 +273,11 @@ export interface PaletteStop {
 export function measurePalette(d: Uint8ClampedArray, w: number, h: number, weight: ArrayLike<number> | null, ask: { bands?: number; levels?: number[]; blur?: number }): { stops: PaletteStop[]; field: Float32Array } {
   const blur = ask.blur ?? 1;
   const field = lumaField(d, w, h, blur);
+  if (ask.levels !== undefined && (!Array.isArray(ask.levels) || ask.levels.length === 0 || ask.levels.some((l) => !Number.isFinite(l)))) {
+    throw new Error('fieldStrokes: palette.levels is a non-empty list of luminances (0..255)');
+  }
   const bands = ask.levels ?? autoLevels(field, weight, ask.bands ?? 5);
+  if (bands.length < 1) throw new Error('fieldStrokes: palette.bands is 1 or more (or palette.levels has an entry)');
   const curve = pruneStops(toneCurve(d, field, weight, bands));
   const stops: PaletteStop[] = curve.map((s) => ({ level: s.level, color: s.color.map((v) => Math.round(v)) as RGB }));
   if (!stops.length) throw new Error('fieldStrokes: the region is empty — nothing to measure a palette from');

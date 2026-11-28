@@ -1798,6 +1798,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 crate::hygiene::write_kept(root, &root.join(&file), &bytes);
             }
         }
+        "fieldStrokes" => crate::field_strokes::op_field_strokes(m, root, op),
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),
     }
 }

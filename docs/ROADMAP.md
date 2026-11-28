@@ -5850,18 +5850,21 @@ parameters, the batch and the project as the command left it.
   server ran it on every restart, a change to the config being one). Checked
   with one `editor:build`; the committed `gui/` snapshot was put back as it
   was.
-- **Not done**: the Rust `apply` does not mirror `fieldStrokes` itself — the
-  planner is TS, and the bake above is the engine replaying what it planned.
-  A port would not be bit-identical as things stand: the planner leans on
-  `Math.atan2`, `Math.cos` and `Math.sin`, V8's own (fdlibm), and the engine
-  has no port of them — `js_hypot` and `js_round` are the only ones it has.
-  Two ways: port fdlibm's three into the engine first, or make the planner
-  transcendental-free (a half-angle identity gives cos ψ and sin ψ from the
-  tensor's doubled-angle vector with square roots only) — which changes what
-  recipes recorded before that re-run to. Either is its own unit.
-  No npm script builds the wasm shell (`cargo build --release --lib --target
-  wasm32-unknown-unknown` in `engine-rs`; the vite comment that named one is
-  corrected).
+- **Not done** at the time: the Rust `apply` did not mirror `fieldStrokes`
+  itself — the planner is TS, and the bake above is the engine replaying what
+  it planned. A port would not be bit-identical as things stood: the planner
+  leans on `Math.atan2`, `Math.cos` and `Math.sin`, V8's own (fdlibm), and
+  the engine had no port of them — `js_hypot` and `js_round` were the only
+  ones it had. Two ways were named: port fdlibm's three into the engine
+  first, or make the planner transcendental-free (a half-angle identity gives
+  cos ψ and sin ψ from the tensor's doubled-angle vector with square roots
+  only) — which changes what recipes recorded before that re-run to. It is
+  mirrored since the record of 2026-11-28 below, the three functions with it
+  (the other way was measured there, and dropped).
+- **No npm script built the wasm shell** at the time (`cargo build --release
+  --lib --target wasm32-unknown-unknown` in `engine-rs`; the vite comment
+  that named one is corrected). `npm run engine:wasm` builds it since the
+  same record.
 
 ## 2026-11-28 — record: the iteration list, item 3.3's tail — `refineMask` in the Rust engine
 
@@ -5973,3 +5976,73 @@ parameters, the batch and the project as the command left it.
   them — and a way to run a transform op from the editor, which by design
   never calls the op channel; each such op would need its dialog. Its own
   unit, not a tail.
+
+## 2026-11-28 — `fieldStrokes` planned in the Rust engine — the list's open engine unit
+
+The iteration list's named unit ("the Rust `apply` does not mirror
+`fieldStrokes`' planner") is closed: `compo-rs apply` carries the op, and the
+two engines write the same layer.
+
+- **What.** `engine-rs/src/field_strokes.rs` is the mirror of
+  `src/paint/field-strokes.ts` and of the tone-bands kernel it measures its
+  palette with (`src/paint/tone-bands.ts`): the box sums, the structure
+  tensor and its two averagings, `autoLevels`' quantiles with the
+  merge-and-split, `toneCurve`, `pruneStops`, the jittered grid and the walk
+  along the flow, the plan as v2 records and as the recipe a bake keeps. The
+  same arithmetic in the same order — doubles where TS computes in doubles,
+  f32 where a Float32Array stores, `Math.round` and `Math.hypot` as the
+  engine already had them, `+(c / 255).toFixed(4)` as the exact integer it
+  is, mulberry32 as it stands.
+- **The three functions.** The planner leans on `Math.atan2`, `Math.cos` and
+  `Math.sin`, and those are the JS engine's: V8 13.6 (Node 24) computes them
+  with fdlibm's kernels, and they differ from the Windows libm in the last
+  bit on about one input in eighty (measured: 231 `sin`, 253 `cos` and 2,480
+  `atan2` of 20,000). So `engine-rs/src/js_trig.rs` ports them from V8's
+  `src/base/ieee754.cc` at tag 13.6.233.9 — `atan`, `atan2`, both kernels,
+  `__ieee754_rem_pio2` with its large-argument `__kernel_rem_pio2` and the
+  66-word table of 2/π — operation for operation. Against Node 24.9.0 over
+  300,000 pairs: none differ, in any of the three.
+- **The other way was measured, and dropped.** A transcendental-free planner
+  — cos ψ and sin ψ from the doubled-angle vector by the half-angle identity,
+  square roots only — is ill-conditioned where ψ is near 0: `1 − cos 2ψ` is
+  taken on an f32 and keeps four digits, and on the test pictures 3–10% of
+  the points came out a float away from the old plan's. The cross-engine
+  difference it would have removed is a last bit in a double, which moves a
+  stored point about once in 5·10⁸. The planner stays as it was: the recipes
+  recorded before re-run to the same pixels.
+- **What the mirror refuses, by name.** `bake: true` / `'ts'` — the shared TS
+  brush engine is another rasterizer and is not in the Rust engine. And a
+  source, a `palette.from` or a mask plane the compositor would alter before
+  the op reads it — a transform, opacity, a mask, effects …: the TS engine
+  renders the layer there, the mirror reads its file at 1:1. (A named layer
+  is shown whatever its eye icon, as the TS renders it; an unstyled layer
+  carrying the defaults an editor writes — visible, opacity 1, normal — is
+  read.)
+- **Two validations both engines now say.** `palette.bands` under 1, and a
+  `palette.levels` that is empty or not all numbers, were a TypeError in TS;
+  each is a message now, the same one from the Rust engine. A fractional
+  `bands` is had whole in its list and as given in its formulas, as
+  `Array.from` has it — 4.7 is not 4.
+- **The gate.** `scripts/rust-field-strokes-parity.mjs` (new; 121 cases: 72
+  written alike, 44 refused in the same words, 5 refused by the mirror
+  alone): records and the native bake, every parameter across its range, four
+  pictures (one with no direction anywhere), a region from a mask and from
+  the source's own alpha, the palette's four ways. Every written pair: the
+  same file byte for byte and the manifest the same values — and the same
+  text but for the recipe's clock, all 72. On the 1024×1434 portrait of
+  `materials/human-card`: 48,702 strokes, the same 2,956,407 bytes through
+  either engine (TS 7.3 s, Rust 6.3 s); another 48,570-stroke parameter set,
+  the same 3,294,399 bytes. `cargo test` 118 + 159 — the trig's two are every
+  constant as the bit pattern its source names, and 1,595 cases where V8 is
+  not the Windows libm. `npm run parity:rust` runs the four engine gates;
+  `npm run engine:build` and `npm run engine:wasm` build the binary and the
+  shell.
+- **Found, not fixed.** The TS op gives up on a very dense plan: on that
+  portrait at `spacing` 1.2 and `minCoherence` 0 it plans 979,755 strokes and
+  then fails — the record file it hands the engine is one JSON string,
+  longer than V8 builds (`Invalid string length`). The mirror plans and bakes
+  it. Its own unit, if that density is wanted.
+- **What it is pinned to.** V8's fdlibm trig. V8 moved `sin`, `cos` and
+  `atan2` to LLVM's libm in May 2026; a Node that carries it plans the same
+  strokes for practical purposes (a stored point moves about once in 5·10⁸)
+  but not bit for bit, and this gate would say so.

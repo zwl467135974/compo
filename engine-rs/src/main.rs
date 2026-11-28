@@ -338,6 +338,8 @@ mod mcp;
 mod probe;
 mod refine_mask;
 mod hygiene;
+mod js_trig;
+mod field_strokes;
 mod validate;
 pub mod puppet_mesh;
 pub mod puppet_solve;

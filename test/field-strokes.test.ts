@@ -13,7 +13,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
 import { lumaField } from '../src/paint/tone-bands.js';
 import {
-  FIELD_STROKE_DEFAULTS, fieldStrokeParams, fieldStrokeRecords, flowField, paletteOf,
+  FIELD_STROKE_DEFAULTS, fieldStrokeParams, fieldStrokeRecords, flowField, measurePalette, paletteOf,
   planFieldStrokes, rasterizeFieldStrokes, replayFieldStrokes, runFieldStrokes,
 } from '../src/paint/field-strokes.js';
 import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
@@ -164,6 +164,21 @@ await test('the plan is the plan: same seed, same strokes; another seed, another
   assert(a.strokes.length > 200, `plenty of strokes (${a.strokes.length})`);
   assert(JSON.stringify(a) === JSON.stringify(b), 'the same seed replays bit for bit');
   assert(JSON.stringify(a) !== JSON.stringify(c), 'another seed plans something else');
+});
+
+await test('a palette asked for wrongly is a message, not a crash: no band, an empty or non-numeric level list', () => {
+  const d = stripes(30);
+  const refuse = (ask: { bands?: number; levels?: number[] }, words: string) => {
+    let said = '';
+    try { measurePalette(d, S, S, null, ask); } catch (e) { said = e instanceof Error ? e.message : String(e); }
+    assert(said === words, `said "${said}"`);
+  };
+  // the Rust mirror says the same words (scripts/rust-field-strokes-parity.mjs)
+  refuse({ bands: 0 }, 'fieldStrokes: palette.bands is 1 or more (or palette.levels has an entry)');
+  refuse({ bands: -3 }, 'fieldStrokes: palette.bands is 1 or more (or palette.levels has an entry)');
+  refuse({ levels: [] }, 'fieldStrokes: palette.levels is a non-empty list of luminances (0..255)');
+  refuse({ levels: [1, Number.NaN] }, 'fieldStrokes: palette.levels is a non-empty list of luminances (0..255)');
+  assert(measurePalette(d, S, S, null, { bands: 4.7 }).stops.length >= 1, 'a fractional band count measures a palette');
 });
 
 await test('strokes follow the flow, stay in the picture, and are about as many as the density asks', () => {

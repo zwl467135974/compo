@@ -97,10 +97,9 @@ closing card is closed on the agent surface**: the portrait is painted
 through compo by one command, and the task card holds the deliverable, the
 parameters and the project. Left by the owner's choice (2026-11-28: the face
 line's own work, not this list's): the command's entry in the editor, and
-the likeness gap the cold judges name, which is the kernels' work. Open as
-named units: the Rust `apply` does not mirror `fieldStrokes`' planner (it
-leans on V8's transcendental functions), and 配方… does not re-run a
-transform in place.
+the likeness gap the cold judges name, which is the kernels' work. The Rust
+`apply` mirrors `fieldStrokes`' planner since 2026-11-28 (ROADMAP).
+Open as a named unit: 配方… does not re-run a transform in place.
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
