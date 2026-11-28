@@ -16,7 +16,8 @@ const MISSING: &str = "missing";
 
 /// Every project file a manifest names, whoever reads it: layer pixels,
 /// masks, pattern tiles, smart-object originals, animation frames, spot
-/// channels and the revisions' overlays. First-seen order, as the TS keeps it.
+/// channels, the revisions' overlays, and the file a raster transform's
+/// recipe says it read (`recipe.input`). First-seen order, as the TS keeps it.
 pub fn referenced_files(m: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |v: Option<&Value>| {
@@ -40,6 +41,7 @@ pub fn referenced_files(m: &Value) -> Vec<String> {
                     add(f.get("file"));
                 }
             }
+            add(l.pointer("/recipe/input/file"));
         }
     }
     if let Some(channels) = m.get("spotChannels").and_then(|v| v.as_array()) {
@@ -65,7 +67,7 @@ pub struct Unreferenced {
 
 /// As Node computes `stat.mtimeMs` — seconds times a thousand plus the
 /// nanoseconds over a million — so the two CLIs print the same number.
-fn mtime_ms(meta: &fs::Metadata) -> f64 {
+pub(crate) fn mtime_ms(meta: &fs::Metadata) -> f64 {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
@@ -165,15 +167,14 @@ pub fn list_snapshots(root: &Path) -> Vec<SnapshotMeta> {
     out
 }
 
-/// JS `Math.round`: a half goes toward +∞.
-fn js_round(v: f64) -> f64 {
-    (v + 0.5).floor()
-}
-
 /// Whether two stamps describe the same file state: the shell reports a
-/// file's time in whole milliseconds and Node in fractional ones, so the same
-/// moment reads "…:1234" from one hand and "…:1234.1001" from the other.
-/// Same size and the same millisecond is the same state.
+/// file's time in whole milliseconds — truncated — and Node in fractional
+/// ones, so one moment reads "…:1234" from one hand and "…:1234.6001"
+/// from the other. The shell's whole millisecond covers [t, t + 1), and a
+/// reading inside it is the same state; Node's number carries the double's
+/// last bit as well, so a time in the last tenth of a millisecond reads as
+/// the next whole one, and that is taken for the same state too (`sameStamp`
+/// in hygiene.ts).
 pub fn same_stamp(a: &str, b: &str) -> bool {
     if a == b {
         return true;
@@ -186,12 +187,18 @@ pub fn same_stamp(a: &str, b: &str) -> bool {
         Some((size, t.parse::<f64>().ok()?))
     }
     match (parse(a), parse(b)) {
-        (Some((sa, ta)), Some((sb, tb))) => sa == sb && js_round(ta) == js_round(tb),
+        (Some((sa, ta)), Some((sb, tb))) => {
+            if sa != sb {
+                return false;
+            }
+            let (lo, hi) = if ta <= tb { (ta, tb) } else { (tb, ta) };
+            hi - lo < 0.0015 || (lo.fract() == 0.0 && hi <= lo + 1.0002)
+        }
         _ => false,
     }
 }
 
-fn stamp_of(size: u64, mtime: f64) -> String {
+pub(crate) fn stamp_of(size: u64, mtime: f64) -> String {
     format!("{size}:{}", if mtime.fract() == 0.0 { format!("{}", mtime as i64) } else { format!("{mtime}") })
 }
 
@@ -463,6 +470,11 @@ mod tests {
     #[test]
     fn stamps_of_the_two_hands_read_the_same_state_as_the_same() {
         assert!(same_stamp("120:1700000000123", "120:1700000000123.4001"));
+        // the shell truncates: its "…123" and Node's "…123.9" are one state all through the millisecond —
+        // and so is Node's "…124" when the double rounded .9999 up to it; past that is another state
+        assert!(same_stamp("120:1700000000123", "120:1700000000123.9") && same_stamp("120:1700000000123.9", "120:1700000000123"));
+        assert!(same_stamp("120:1700000000123", "120:1700000000124") && same_stamp("120:1700000000123", "120:1700000000124.0002"));
+        assert!(!same_stamp("120:1700000000123", "120:1700000000124.0005") && !same_stamp("120:1700000000123.4", "120:1700000000124.4"));
         assert!(same_stamp("120:1700000000123", "120:1700000000123"));
         assert!(!same_stamp("120:1700000000123", "121:1700000000123.4001"));
         assert!(!same_stamp("120:1700000000123", "120:1700000000124.6"));

@@ -47,9 +47,11 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
         // engine reads it (ops.ts: `written` and `known`)
         let targets = op_targets(op, &m);
         let known: Vec<String> = layers_mut(&mut m).iter().filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
+        // what a raster transform reads, as it is now — its recipe keeps it
+        let read = raster_input_of(op, &m, dir);
         crate::hygiene::begin_op();
         apply_one(&mut m, dir, op);
-        stamp_after_op(&mut m, op, &known, &targets);
+        stamp_after_op(&mut m, op, &known, &targets, read.as_ref());
     }
     // validate-lite: the deep validator ports with R2's later increments;
     // these checks guard the invariants the structural family can break
@@ -2066,12 +2068,40 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
+/// What a raster transform read — its layer's file, the file's stamp and the
+/// layer's placement as they were when the op ran (`rasterInputOf` in ops.ts).
+/// The recipe keeps it (`input`, format v26): the ops the Rust apply carries
+/// among the six, judged by name as the TS judges them.
+fn raster_input_of(op: &serde_json::Value, m: &serde_json::Value, root: &Path) -> Option<serde_json::Value> {
+    const OPS: [&str; 6] = ["warp", "contentAwareScale", "contentAwareMove", "puppetWarp", "cleanMatte", "applyLensProfile"];
+    if !OPS.contains(&op.get("op").and_then(|v| v.as_str()).unwrap_or("")) {
+        return None;
+    }
+    let id = op.get("id").and_then(|v| v.as_str())?;
+    let layer = m.get("layers").and_then(|l| l.as_array())?.iter().find(|l| l.get("id").and_then(|v| v.as_str()) == Some(id))?;
+    if layer.get("kind").and_then(|v| v.as_str()) != Some("image") {
+        return None;
+    }
+    let file = layer.get("imageFile").and_then(|v| v.as_str())?;
+    let stamp = match fs::metadata(root.join(file)) {
+        Ok(meta) => crate::hygiene::stamp_of(meta.len(), crate::hygiene::mtime_ms(&meta)),
+        Err(_) => "missing".to_string(),
+    };
+    let mut o = serde_json::Map::new();
+    o.insert("file".into(), serde_json::json!(file));
+    o.insert("stamp".into(), serde_json::json!(stamp));
+    if let Some(t) = layer.get("transform").filter(|t| !t.is_null()) {
+        o.insert("transform".into(), t.clone());
+    }
+    Some(serde_json::Value::Object(o))
+}
+
 /// The TS engine's stamps after an op (the end of `applyOne` in ops.ts): every
 /// layer the op made is the agent's; every layer it wrote is touched by the
 /// agent (a move is not a write); and a layer whose pixels an op makes from
 /// its parameters alone carries the recipe — the op and its parameters,
 /// detached — so it can be made again.
-fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[String], targets: &[(String, What)]) {
+fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[String], targets: &[(String, What)], read: Option<&serde_json::Value>) {
     let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
     let layers = layers_mut(m);
     for l in layers.iter_mut() {
@@ -2124,6 +2154,13 @@ fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[St
         if made.len() > 1 && made.contains(&id) {
             recipe.insert("part".into(), serde_json::json!(id));
         }
+        if let Some(input) = read {
+            recipe.insert("input".into(), input.clone());
+        }
         l.as_object_mut().unwrap().insert("recipe".into(), serde_json::Value::Object(recipe));
+    }
+    // recipe.input is the v26 addition
+    if read.is_some() && m.get("version").and_then(|v| v.as_u64()).unwrap_or(0) < 26 {
+        m.as_object_mut().unwrap().insert("version".into(), serde_json::json!(26));
     }
 }

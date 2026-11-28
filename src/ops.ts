@@ -15,14 +15,11 @@ import { renderInputFiles } from './render.js';
 import { layerReceipts, stampTree, writtenBetween, type LayerReceipt } from './receipt.js';
 import { imageReply } from './image-reply.js';
 import { LIMITS, ANIM_DELAY_MS, RAW_EXTS, HEIF_EXTS, type PerspectiveAssist, type PathOp } from './types.js';
-import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, Swatch } from './types.js';
+import type { Layer, Manifest, DocPath, ShapeSubpath, Keyframe, RecipeInput, Swatch } from './types.js';
 import { EASINGS } from './timeline.js';
 import { rasterizeSubpathsCoverage } from './paint/pathfill.js';
 import { traceMaskToSubpaths } from './paint/trace.js';
-import { cleanMattePixels } from './paint/clean-matte.js';
 import { boxBlur3 } from './adjustments.js';
-import { buildPuppetMesh } from './paint/puppet-mesh.js';
-import { PuppetSolver } from './paint/puppet-solve.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
@@ -35,9 +32,10 @@ import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBle
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
 import { parseAsl, resolveStyleEffects, writeAsl } from './asl.js';
-import { contentAwareScaleRGBA } from './cas.js';
 import { readDpx } from './dpx.js';
 import { pngInfo } from './png16.js';
+import { isRasterTransform, runRasterTransform, type RasterTransformOutput } from './raster-transforms.js';
+import { MISSING_STAMP, stampOf } from './hygiene.js';
 import { readExr } from './exr.js';
 import { readHdr } from './hdr.js';
 import { rasterizeTextPng } from './text-raster.js';
@@ -1443,11 +1441,61 @@ function stampRecords(records: Array<Record<string, unknown>>): Array<Record<str
   return out;
 }
 
+/** A raster transform's step over a layer's own file (`runRasterTransform`,
+ *  src/raster-transforms.ts) and the writing the op channel does with it: the
+ *  same file, or a new one beside it with the layer re-pointed at it and the
+ *  placement that follows. The file the op read stays as it is — a re-run of
+ *  the recipe reads it again. Answers the step's output, for the log line. */
+async function rasterTransform(root: string, layer: Layer, op: Op & { id: string }): Promise<RasterTransformOutput> {
+  if (!isRasterTransform(op.op) || !layer.imageFile) throw new Error(`${op.op}: not a raster transform of an image layer`);
+  const abs = resolve(root, layer.imageFile);
+  const raw = new Uint8Array(readFileSync(abs));
+  // the four that resample refuse a 16-bit file, each in its own words
+  if (op.op !== 'cleanMatte' && op.op !== 'applyLensProfile' && pngInfo(raw)?.bitDepth === 16) {
+    throw new Error(op.op === 'puppetWarp' ? 'puppetWarp: deep layers refused — convert to 8-bit first' : `${op.op}: deep layers are not supported`);
+  }
+  const { loadImage, ImageData } = await import('@napi-rs/canvas');
+  const img = await loadImage(raw);
+  const cv = createCanvas(img.width, img.height);
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const id = ctx.getImageData(0, 0, img.width, img.height);
+  const { op: _name, id: _id, force: _force, ...params } = op as Record<string, unknown>;
+  const out = await runRasterTransform(op.op, { pixels: id.data, width: img.width, height: img.height, transform: layer.transform }, params);
+  if (out.file === 'same') {
+    if (out.pixels !== id.data) id.data.set(out.pixels);
+    ctx.putImageData(id, 0, 0);
+    writeProjectPath(root, abs, cv.encodeSync('png'));
+  } else {
+    const rel = layer.imageFile.replace(/\.png$/i, out.file.suffix);
+    const ocv = createCanvas(out.width, out.height);
+    ocv.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(out.pixels), out.width, out.height), 0, 0);
+    writeProjectFile(root, rel, ocv.encodeSync('png'));
+    layer.imageFile = rel;
+  }
+  if (out.transform) layer.transform = out.transform;
+  if (out.puppetWarp) layer.puppetWarp = out.puppetWarp;
+  return out;
+}
+
+/** What a raster transform read — its layer's file, the file's stamp and the
+ *  layer's placement as they were when the op ran. The recipe keeps it
+ *  (`input`, format v26), and the editor's 配方… re-runs the recipe in place
+ *  over a file that still answers to that stamp. */
+function rasterInputOf(m: Manifest, root: string, op: Op): RecipeInput | undefined {
+  if (!('id' in op) || typeof op.id !== 'string' || !isRasterTransform(op.op)) return undefined;
+  const layer = m.layers.find((l) => l.id === op.id);
+  if (!layer || layer.kind !== 'image' || !layer.imageFile) return undefined;
+  const st = statSync(resolve(root, layer.imageFile), { throwIfNoEntry: false });
+  return { file: layer.imageFile, stamp: st ? stampOf(st) : MISSING_STAMP, ...(layer.transform ? { transform: structuredClone(layer.transform) } : {}) };
+}
 /** `dry`: the batch runs on a scratch copy — an op that writes OUTSIDE the
  *  project (an export to a named path) is skipped, so a dry run writes nothing anywhere. */
 async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise<void> {
   guard(m, op);
   const written = opTargets(op, m).filter((t) => t.what !== 'place');
+  // what a raster transform reads, as it is now — its recipe keeps it
+  const read = rasterInputOf(m, root, op);
   const known = new Set(m.layers.map((l) => l.id));
   switch (op.op) {
     case 'addLayer': {
@@ -2722,79 +2770,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('puppetWarp: needs an image layer');
       if ((layer.blendMode ?? 'normal') !== 'normal' || layer.effects || layer.clipTo || layer.maskSourceId || layer.animation)
         throw new Error('puppetWarp: flatten first — the layer must be a plain Normal-blend pixel layer');
-      if (!op.pins || op.pins.length < 1) throw new Error('puppetWarp: needs at least one pin');
-      if (op.pins.length > 64) throw new Error('puppetWarp: at most 64 pins');
-      for (let k = 0; k < op.pins.length; k++) {
-        const p = op.pins[k];
-        if (!Number.isFinite(p.src?.[0]) || !Number.isFinite(p.src?.[1]) || !Number.isFinite(p.dst?.[0]) || !Number.isFinite(p.dst?.[1]))
-          throw new Error(`puppetWarp: pins[${k}] needs finite src [x,y] and dst [x,y]`);
-      }
-      const fsAbs = resolve(root, layer.imageFile);
-      const { pngInfo } = await import('./png16.js');
-      if (pngInfo(new Uint8Array(readFileSync(fsAbs)))?.bitDepth === 16)
-        throw new Error('puppetWarp: deep layers refused — convert to 8-bit first');
-      const { loadImage } = await import('@napi-rs/canvas');
-      const img = await loadImage(fsAbs);
-      const nw = img.width, nh = img.height;
-      const cv = createCanvas(nw, nh);
-      const ctx = cv.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const srcId = ctx.getImageData(0, 0, nw, nh);
-      // coverage: alpha > ~5%
-      const coverage = new Uint8Array(nw * nh);
-      for (let i = 0; i < nw * nh; i++) coverage[i] = srcId.data[i * 4 + 3] > 12 ? 255 : 0;
-      const density = op.density ?? 'normal';
-      const expansion = op.expansion ?? 2;
-      const mesh = buildPuppetMesh(coverage, nw, nh, { density, expansion });
-      if (!mesh.verts.length) throw new Error('puppetWarp: no opaque region to deform');
-      const pinSrc = op.pins.map((p) => [p.src[0], p.src[1]] as [number, number]);
-      const pinDst = op.pins.map((p) => [p.dst[0], p.dst[1]] as [number, number]);
-      const mode = op.mode ?? 'normal';
-      const solver = new PuppetSolver(mesh, pinSrc);
-      const deformed = solver.solve(pinDst, mode, 40);
-      // triangle rasterization: for each deformed triangle, scan-line fill,
-      // barycentric sample the source triangle (the same vertex indices at
-      // the REST-pose positions)
-      const out = new Uint8ClampedArray(srcId.data.length); // start transparent — old pixels outside the deformed mesh vacate
-      for (let t = 0; t < mesh.tris.length; t++) {
-        const [i0, i1, i2] = mesh.tris[t];
-        const src3 = [mesh.verts[i0], mesh.verts[i1], mesh.verts[i2]];
-        const dst3 = [deformed[i0], deformed[i1], deformed[i2]];
-        // bounding box of the deformed triangle, clamped to the raster
-        const minX = Math.max(0, Math.floor(Math.min(dst3[0][0], dst3[1][0], dst3[2][0])));
-        const maxX = Math.min(nw - 1, Math.ceil(Math.max(dst3[0][0], dst3[1][0], dst3[2][0])));
-        const minY = Math.max(0, Math.floor(Math.min(dst3[0][1], dst3[1][1], dst3[2][1])));
-        const maxY = Math.min(nh - 1, Math.ceil(Math.max(dst3[0][1], dst3[1][1], dst3[2][1])));
-        const det = (dst3[1][0] - dst3[0][0]) * (dst3[2][1] - dst3[0][1]) - (dst3[2][0] - dst3[0][0]) * (dst3[1][1] - dst3[0][1]);
-        if (Math.abs(det) < 1e-12) continue;
-        for (let y = minY; y <= maxY; y++) {
-          for (let x = minX; x <= maxX; x++) {
-            const px = x + 0.5, py = y + 0.5;
-            const l1 = ((px - dst3[0][0]) * (dst3[2][1] - dst3[0][1]) - (dst3[2][0] - dst3[0][0]) * (py - dst3[0][1])) / det;
-            const l2 = ((dst3[1][0] - dst3[0][0]) * (py - dst3[0][1]) - (px - dst3[0][0]) * (dst3[1][1] - dst3[0][1])) / det;
-            const l0 = 1 - l1 - l2;
-            if (l0 < -1e-6 || l1 < -1e-6 || l2 < -1e-6) continue;
-            // rest-pose position (barycentric in the source triangle)
-            const sx = l0 * src3[0][0] + l1 * src3[1][0] + l2 * src3[2][0];
-            const sy = l0 * src3[0][1] + l1 * src3[1][1] + l2 * src3[2][1];
-            if (sx < 0 || sy < 0 || sx >= nw || sy >= nh) continue;
-            const si = (Math.floor(sy) * nw + Math.floor(sx)) * 4;
-            const di = (y * nw + x) * 4;
-            const a = srcId.data[si + 3];
-            out[di] = srcId.data[si];
-            out[di + 1] = srcId.data[si + 1];
-            out[di + 2] = srcId.data[si + 2];
-            out[di + 3] = a;
-          }
-        }
-      }
-      // bake the deformed pixels back
-      const outId = ctx.createImageData(nw, nh);
-      outId.data.set(out);
-      ctx.putImageData(outId as never, 0, 0);
-      writeProjectPath(root, fsAbs, cv.encodeSync('png'));
-      // the metadata rides the layer
-      layer.puppetWarp = { pins: op.pins.map((p) => ({ src: p.src, dst: p.dst })), mode, density, expansion };
+      await rasterTransform(root, layer, op);
       break;
     }
     case 'frequencySeparate': {
@@ -2848,20 +2824,11 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     }
     case 'cleanMatte': {
       // pixel-level matte cleanup, baked into the layer's PNG in place —
-      // the shared cleanMattePixels (the editor's 清理蒙版 runs the same)
+      // the shared step (the editor's 清理蒙版 runs the same kernel)
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('cleanMatte: needs an image layer');
-      const abs = resolve(root, layer.imageFile);
-      const { loadImage } = await import('@napi-rs/canvas');
-      const img = await loadImage(abs);
-      const cv = createCanvas(img.width, img.height);
-      const ctx = cv.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const id = ctx.getImageData(0, 0, img.width, img.height);
-      const { killed, defringed } = cleanMattePixels(id.data, img.width, img.height, op);
-      ctx.putImageData(id, 0, 0);
-      writeProjectPath(root, abs, cv.encodeSync('png'));
-      console.error(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
+      const out = await rasterTransform(root, layer, op);
+      console.error(`cleanMatte ${op.id}: ${out.counts?.killed} shadow px dropped, ${out.counts?.defringed} fringe px recolored`);
       break;
     }
     case 'heal': {
@@ -3957,24 +3924,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     case 'applyLensProfile': {
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('applyLensProfile: needs an image layer');
-      const { findLens, profileAt, applyLensProfileRGBA } = await import('./lensfun.js');
-      const hits = findLens(op.model, op.maker);
-      if (!hits.length) throw new Error(`applyLensProfile: no calibrated lens matches "${op.model}"`);
-      const focalRows = hits[0].d ?? hits[0].v ?? hits[0].t!;
-      const midFocal = (focalRows[0][0] + focalRows[focalRows.length - 1][0]) / 2;
-      const focal = op.focal ?? midFocal;
-      const profile = profileAt(op.model, focal, op.maker);
-      if (!profile) throw new Error('applyLensProfile: interpolation failed');
-      const { loadImage } = await import('@napi-rs/canvas');
-      const img = await loadImage(resolve(root, layer.imageFile));
-      const cv = createCanvas(img.width, img.height);
-      const ctx = cv.getContext('2d');
-      ctx.drawImage(img, 0, 0);
-      const id = ctx.getImageData(0, 0, img.width, img.height);
-      applyLensProfileRGBA(id.data, img.width, img.height, profile, op.parts);
-      ctx.putImageData(id, 0, 0);
-      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
-      console.error(`applyLensProfile ${op.id}: ${profile.entry.m} ${profile.entry.n} @ ${focal}mm`);
+      const out = await rasterTransform(root, layer, op);
+      console.error(`applyLensProfile ${op.id}: ${out.note}`);
       break;
     }
     case 'liquify': {
@@ -4007,79 +3958,26 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       break;
     }
     case 'warp': {
-      // four-corner free distortion, baked into the layer PNG (same warp the
-      // editor's Ctrl-drag transform-box corner runs, editor/src/distort.ts)
+      // four-corner free distortion, baked into a new layer PNG beside the
+      // old one (same warp the editor's Ctrl-drag transform-box corner runs,
+      // editor/src/distort.ts)
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('warp: needs an image layer');
       if (layer.transform?.rotation) throw new Error('warp: layer rotation must be 0 — bake the rotation first');
       if (/\.(exr|hdr)$/i.test(layer.imageFile)) throw new Error('warp: deep layers are not supported');
-      if (op.corners.length !== 4) throw new Error('warp: needs exactly 4 corners (TL, TR, BR, BL)');
-      const { loadImage } = await import('@napi-rs/canvas');
-      const abs = resolve(root, layer.imageFile);
-      const raw = readFileSync(abs);
-      const img = await loadImage(raw);
-      const { pngInfo } = await import('./png16.js');
-      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
-        throw new Error('warp: deep layers are not supported');
-      }
-      const icv = createCanvas(img.width, img.height);
-      const ictx = icv.getContext('2d');
-      ictx.drawImage(img, 0, 0);
-      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
-      const t = layer.transform ?? {};
-      const x0 = t.x ?? 0, y0 = t.y ?? 0;
-      const w0 = t.width ?? img.width, h0 = t.height ?? img.height;
-      const target = op.corners.map((c) => ({ x: c.x - x0, y: c.y - y0 }));
-      const { warpPixels } = await import('../editor/src/distort.js');
-      const warped = warpPixels(src, img.width, img.height, target, t.flipX === true, t.flipY === true);
-      if (!warped) throw new Error('warp: corners are degenerate (zero area or non-finite)');
-      const cv = createCanvas(warped.w, warped.h);
-      const ctx = cv.getContext('2d');
-      const { ImageData } = await import('@napi-rs/canvas');
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(warped.rgba), warped.w, warped.h), 0, 0);
-      const rel = layer.imageFile.replace(/\.png$/i, '.warped.png');
-      writeProjectFile(root, rel, cv.encodeSync('png'));
-      layer.imageFile = rel;
-      layer.transform = { x: x0 + warped.x, y: y0 + warped.y, width: warped.w, height: warped.h };
-      console.error(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
+      const out = await rasterTransform(root, layer, op);
+      console.error(`warp ${op.id}: ${out.note}`);
       break;
     }
     case 'contentAwareScale': {
       // seam carving (Avidan-Shamir): low-energy seams removed/duplicated to
       // reach the target size — the placed scale resets (the new pixels ARE
-      // the natural size at the same x/y; flips stay in the transform). Same
-      // guards as warp.
+      // the natural size at the same x/y). Same guards as warp.
       const layer = m.layers[findIndex(m, op.id)];
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('contentAwareScale: needs an image layer');
       if (layer.transform?.rotation) throw new Error('contentAwareScale: layer rotation must be 0 — bake the rotation first');
       if (/\.(exr|hdr)$/i.test(layer.imageFile)) throw new Error('contentAwareScale: deep layers are not supported');
-      const { loadImage } = await import('@napi-rs/canvas');
-      const raw = readFileSync(resolve(root, layer.imageFile));
-      const img = await loadImage(raw);
-      const { pngInfo } = await import('./png16.js');
-      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
-        throw new Error('contentAwareScale: deep layers are not supported');
-      }
-      const icv = createCanvas(img.width, img.height);
-      const ictx = icv.getContext('2d');
-      ictx.drawImage(img, 0, 0);
-      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
-      for (const [k, v] of [['width', op.width], ['height', op.height]] as const) {
-        if (!Number.isInteger(v) || v < 2 || v > 30000) throw new Error(`contentAwareScale: ${k} must be an integer in [2, 30000]`);
-        const cur = k === 'width' ? img.width : img.height;
-        if (Math.abs(v - cur) > cur * 2) throw new Error(`contentAwareScale: ${k} ${v} is beyond 2x of the current ${cur} — the carving quality collapses past that`);
-      }
-      const { contentAwareScaleRGBA } = await import('./cas.js');
-      const out = contentAwareScaleRGBA(src, img.width, img.height, op.width, op.height);
-      const rel = layer.imageFile.replace(/\.png$/i, '.cas.png');
-      const cv = createCanvas(out.width, out.height);
-      const ctx = cv.getContext('2d');
-      const { ImageData } = await import('@napi-rs/canvas');
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
-      const t = layer.transform ?? {};
-      writeProjectFile(root, rel, cv.encodeSync('png'));
-      layer.imageFile = rel;
-      layer.transform = { x: t.x ?? 0, y: t.y ?? 0, width: out.width, height: out.height };
+      await rasterTransform(root, layer, op);
       break;
     }
     case 'contentAwareMove': {
@@ -4091,62 +3989,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (layer.kind !== 'image' || !layer.imageFile) throw new Error('contentAwareMove: needs an image layer');
       if (layer.transform?.rotation) throw new Error('contentAwareMove: layer rotation must be 0 — bake the rotation first');
       if (/\.(exr|hdr|dpx)$/i.test(layer.imageFile)) throw new Error('contentAwareMove: deep layers are not supported');
-      const { x: rx, y: ry, w: rw, h: rh } = op.region;
-      const { loadImage } = await import('@napi-rs/canvas');
-      const raw = readFileSync(resolve(root, layer.imageFile));
-      const img = await loadImage(raw);
-      const { pngInfo } = await import('./png16.js');
-      if (pngInfo(new Uint8Array(raw))?.bitDepth === 16) {
-        throw new Error('contentAwareMove: deep layers are not supported');
-      }
-      for (const [k, v] of [['region.x', rx], ['region.y', ry], ['region.w', rw], ['region.h', rh], ['to.x', op.to.x], ['to.y', op.to.y]] as const) {
-        if (!Number.isInteger(v)) throw new Error(`contentAwareMove: ${k} must be an integer (got ${v})`);
-      }
-      if (rw < 1 || rh < 1 || rx < 0 || ry < 0 || rx + rw > img.width || ry + rh > img.height) {
-        throw new Error(`contentAwareMove: region must sit fully inside the ${img.width}×${img.height} raster`);
-      }
-      const icv = createCanvas(img.width, img.height);
-      const ictx = icv.getContext('2d');
-      ictx.drawImage(img, 0, 0);
-      const src = ictx.getImageData(0, 0, img.width, img.height).data as Uint8ClampedArray<ArrayBuffer>;
-      // 1. the source block travels
-      const block = new Uint8ClampedArray(rw * rh * 4);
-      for (let y = 0; y < rh; y++) {
-        for (let x = 0; x < rw; x++) {
-            const bi = (y * rw + x) * 4;
-          const si = ((ry + y) * img.width + rx + x) * 4;
-          block[bi] = src[si]; block[bi + 1] = src[si + 1]; block[bi + 2] = src[si + 2]; block[bi + 3] = src[si + 3];
-        }
-      }
-      // 2. the hole content-aware fills from the original surroundings
-      const hole = new Uint8Array(img.width * img.height);
-      for (let y = ry; y < ry + rh; y++) {
-        for (let x = rx; x < rx + rw; x++) hole[y * img.width + x] = 255;
-      }
-      const { patchFill } = await import('../editor/src/patchfill.js');
-      if (!patchFill(src, img.width, img.height, hole, op.seed ?? 7)) {
-        throw new Error('contentAwareMove: the fill found no sources (region covers everything?)');
-      }
-      // 3. the block pastes at the destination, clipped at the raster
-      const tx = op.to.x, ty = op.to.y;
-      for (let y = 0; y < rh; y++) {
-        const dy = ty + y;
-        if (dy < 0 || dy >= img.height) continue;
-        for (let x = 0; x < rw; x++) {
-          const dx = tx + x;
-          if (dx < 0 || dx >= img.width) continue;
-          const bi = (y * rw + x) * 4;
-          const di = (dy * img.width + dx) * 4;
-          src[di] = block[bi]; src[di + 1] = block[bi + 1]; src[di + 2] = block[bi + 2]; src[di + 3] = block[bi + 3];
-        }
-      }
-      const rel = layer.imageFile.replace(/\.png$/i, '.moved.png');
-      const cv = createCanvas(img.width, img.height);
-      const ctx = cv.getContext('2d');
-      const { ImageData } = await import('@napi-rs/canvas');
-      ctx.putImageData(new ImageData(new Uint8ClampedArray(src), img.width, img.height), 0, 0);
-      writeProjectFile(root, rel, cv.encodeSync('png'));
-      layer.imageFile = rel;
+      await rasterTransform(root, layer, op);
       break;
     }
     case 'setMaskSource': {
@@ -4262,7 +4105,8 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
     for (const id of new Set([...written.map((w) => w.id), ...made])) {
       const l = m.layers.find((x) => x.id === id);
       if (!l) continue;
-      l.recipe = { op: op.op, by: 'agent', at: Date.now(), params: structuredClone(params), ...(made.size > 1 && made.has(id) ? { part: l.id } : {}) };
+      l.recipe = { op: op.op, by: 'agent', at: Date.now(), params: structuredClone(params), ...(made.size > 1 && made.has(id) ? { part: l.id } : {}), ...(read ? { input: read } : {}) };
+      if (read && m.version < 26) m.version = 26; // recipe.input is the v26 addition
     }
   }
 }

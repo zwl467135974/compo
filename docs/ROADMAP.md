@@ -5971,11 +5971,12 @@ parameters, the batch and the project as the command left it.
   two files the manifest did not name, and 删除所选 removed exactly those two
   — on disk the layer, the manifest and the other snapshot were untouched.
   (The installer's packaged build was not made.)
-- **Not done**: 配方… does not re-run a transform in place. It would need the
-  layer's pixels from before the op — only a snapshot taken earlier holds
-  them — and a way to run a transform op from the editor, which by design
-  never calls the op channel; each such op would need its dialog. Its own
-  unit, not a tail.
+- **Not done** at the time: 配方… did not re-run a transform in place. It
+  would need the layer's pixels from before the op — only a snapshot taken
+  earlier holds them — and a way to run a transform op from the editor,
+  which by design never calls the op channel; each such op would need its
+  dialog. Done since the record of 2026-11-28 below: the recipe records
+  what it read, and the editor runs the op's own step.
 
 ## 2026-11-28 — `fieldStrokes` planned in the Rust engine — the list's open engine unit
 
@@ -6046,3 +6047,93 @@ two engines write the same layer.
   `atan2` to LLVM's libm in May 2026; a Node that carries it plans the same
   strokes for practical purposes (a stored point moves about once in 5·10⁸)
   but not bit for bit, and this gate would say so.
+
+## 2026-11-28 — 配方… re-runs a raster transform's recipe in place
+
+The list's other named unit is closed: a transform's recipe could be read
+and copied, but not run again over the layer it made. It can now, in the
+editor, and the editor still never calls the op channel.
+
+- **What the op records.** The six ops whose whole effect is a layer's
+  raster — `warp`, `contentAwareScale`, `contentAwareMove`, `puppetWarp`,
+  `cleanMatte`, `applyLensProfile` — read the layer's own file and write
+  that same layer. Their recipe now keeps what they read, `recipe.input`
+  (format v26): the file, its stamp (`size:mtimeMs`) and the layer's
+  placement as it was. The op channel stamps it in `applyOne`
+  (`rasterInputOf`) and takes the document to 26; the Rust `apply` stamps
+  it for the four it carries (`scripts/rust-ops-parity.mjs`: each engine's
+  stamp is its own copy's file state, the file and the placement agree).
+- **One step, two callers.** The pixel step of each of the six moved out of
+  `src/ops.ts` into `src/raster-transforms.ts` — dual-target, the kernels
+  as they were — and `runRasterTransform(op, { pixels, width, height,
+  transform }, params)` is what the op channel runs and what the editor
+  runs. The op channel's writing stays its own (the same file, or a new one
+  beside it, the placement that follows): the six ops' files, logs and
+  layer records are the same before and after the move, pixel for pixel.
+- **Where the input is.** `findRecipeInput` (`src/recipe.ts`): a file counts
+  by the stamp the recipe recorded and nothing else. An op that wrote a new
+  file left what it read where it was — warp and the two content-aware ops —
+  so the file itself answers. An op that rewrote its own file — cleanMatte,
+  puppetWarp, applyLensProfile — left the old bytes only with a snapshot
+  that holds that very state (the copy-on-write of 3.10), and that is where
+  the editor looks next, newest first.
+- **The dialog.** 配方… shows a raster transform's parameters as an
+  editable block, with 就地重跑 and a line saying where the input is — on
+  disk, or kept by which snapshot — or why there is none (a recipe from
+  before v26; a file changed since and never kept). The re-run reads the
+  input, runs the step with the parameters as edited, and writes the layer
+  through the document the way a tool's bake is — one history entry, the
+  recipe now the owner's with the new parameters and the same input, the
+  layer touched by the owner. It refuses what the op refuses, in the op's
+  words, and a parameter block that is not a JSON object.
+- **Through the same canvas.** The op channel writes its file through a
+  canvas (a premultiplied store, read straight again), which moves the RGB
+  under a low alpha; the first draft of the dialog wrote the step's own
+  bytes and so differed from the op's file there. The dialog now writes
+  through a canvas too, and the same parameters give back the layer as the
+  op made it.
+- **A referenced file.** The file a recipe says it read is now one the
+  manifest names (`referencedFiles`, and `referenced_files` in Rust): the
+  hygiene does not list it, so 删除所选 cannot take away a recipe's input.
+  `scripts/rust-hygiene-parity.mjs` grew a case for it (16).
+- **Verified.** `test/recipe-rerun.test.ts` (new, 8): the six record what
+  they read and take the document to v26; the op is the step over what it
+  read, pixel for pixel; the input is found on disk and by a snapshot, and
+  the re-run over it is the layer again; other parameters are the op with
+  those parameters; the lookup's rules; what carries no input; the
+  refusals' words. `scripts/rust-ops-parity.mjs` PASS with the stamp case;
+  `scripts/rust-hygiene-parity.mjs` 16; the version ladder (26 validates, 27
+  is refused). In the browser, through the layer's own context menu: the
+  dialog found `images/one.png` on disk for a content-aware scale and the
+  snapshot's copy for a cleanMatte; the same parameters gave back the
+  layer's own pixels (hash for hash, and the hash the shared step computes
+  for those parameters); edited to 120×90 the layer came back 120×90, the
+  placement and the recipe following; a block that is not JSON wrote
+  nothing and added no history; a recipe whose input was rewritten and
+  never kept said so and wrote nothing; a recipe without an input had the
+  button disabled and said why; two undos gave the placement and the recipe
+  back; the saved manifest was v26 with the input kept.
+- **Not carried.** `frequencySeparate` (it splits a layer in two) and
+  `softenBoundary` (it appends records) are not raster transforms by this
+  definition and record no input. The history entry gives back the
+  placement, the metadata and the recipe, not the pixels — as with 清理蒙版
+  and the distort commit, whose pattern this follows.
+- **Found and fixed: the two hands read half of each other's files as
+  changed.** `sameStamp` compared the two stamps' rounded milliseconds. The
+  shell truncates a file's time to whole milliseconds (`as_millis`) and
+  Node keeps the fraction, so a file whose time lay in the second half of a
+  millisecond read as the next one from Node: a snapshot the editor took
+  was not kept for an agent's batch (it was marked `lost`), and one the
+  agent's CLI took was not kept for the editor — about one file in two. The
+  hygiene gate's own case failed that way once under load, both engines
+  alike. The comparison now takes the shell's whole millisecond as covering
+  [t, t + 1), and allows for the double's last bit as well: at this size
+  of clock neighbouring doubles lie 0.000244 ms apart, and a time in the
+  last tenth of a millisecond (.9999) reads as the next whole one in Node.
+  Both engines (`same_stamp`), with the cases in each engine's tests; the
+  gate's case is steady over four runs since.
+- **Found, not fixed.** The Rust validator (`compo-rs validate`, and the
+  Rust MCP server's `validate_into`) still caps the format at version 13:
+  on any document since v14 it reports `version must be 1..13`. It has
+  been that way since v14; the TS validator is the one the agents and the
+  editor go by, and the Rust one has rules for the fields of its day only.

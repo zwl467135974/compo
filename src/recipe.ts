@@ -12,8 +12,46 @@
  * parameters; the input is the project's earlier state, so the batch goes to
  * a NEW layer id — applying it to the layer itself would transform the
  * transformed pixels.
+ *
+ * A raster transform (the six in `src/raster-transforms.ts`: the op reads the
+ * layer's own raster and writes that same layer) also records what it read —
+ * `recipe.input`, the file by its stamp and the placement as it was — and
+ * that is what lets the editor's 配方… re-run it in place: over a file that
+ * still answers to the stamp, with the parameters as edited there.
  */
-import type { Layer, LayerRecipe } from './types.js';
+import { MISSING_STAMP, sameStamp, SNAPSHOT_DIR, stampOf, type SnapshotRecord } from './hygiene.js';
+import { isRasterTransform } from './raster-transforms.js';
+import type { Layer, LayerRecipe, RecipeInput } from './types.js';
+
+/** True for a recipe the editor re-runs in place: a raster transform's. */
+export function rerunInPlace(recipe: LayerRecipe): boolean {
+  return isRasterTransform(recipe.op);
+}
+
+/** Where the pixels a raster transform read still are, or null when nothing
+ *  holds them. The op channel leaves the file it read where it was when it
+ *  wrote a new one (warp, the two content-aware ops), so the file itself
+ *  answers first. An op that rewrote its file (cleanMatte, puppetWarp,
+ *  applyLensProfile) left the old bytes only with a snapshot that holds that
+ *  very state — a copy it kept before the first write after it, when the file
+ *  still had the stamp the snapshot recorded. A file counts by the stamp the
+ *  recipe recorded and nothing else. */
+export function findRecipeInput(
+  input: RecipeInput,
+  stats: Record<string, { size: number; mtimeMs: number }>,
+  snapshots: SnapshotRecord[],
+): { rel: string; snapshot: SnapshotRecord | null } | null {
+  if (input.stamp === MISSING_STAMP) return null;
+  const onDisk = stats[input.file];
+  if (onDisk && sameStamp(stampOf(onDisk), input.stamp)) return { rel: input.file, snapshot: null };
+  for (const s of [...snapshots].sort((a, b) => b.at - a.at)) {
+    const had = s.files[input.file];
+    if (had !== undefined && sameStamp(had, input.stamp) && s.kept.includes(input.file) && !s.lost.includes(input.file)) {
+      return { rel: `${SNAPSHOT_DIR}/${s.id}/files/${input.file}`, snapshot: s };
+    }
+  }
+  return null;
+}
 
 /** The batch that makes a layer again from its recipe: the op with its
  *  recorded parameters under a fresh id. What the recipe kept only as a

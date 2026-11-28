@@ -77,6 +77,23 @@ try {
   say(r.same && r.ts.status === 0, 'prune lists the same files in the same words', `ts ${r.ts.status}:\n${norm(r.ts.stdout)}\n      rust ${r.rs.status}:\n${norm(r.rs.stdout)}`);
   r = both(['prune', BASE, '--json']);
   say(r.same && r.ts.status === 0 && JSON.parse(r.ts.stdout).files.length === 3, 'prune --json is the same JSON', `ts:\n${norm(r.ts.stdout)}\n      rust:\n${norm(r.rs.stdout)}`);
+  // a raster transform's recipe names the file it read (recipe.input, format
+  // v26): a file the manifest names is referenced, so the hygiene does not
+  // list it — on either engine
+  {
+    const withInput = copy('with-input');
+    const without = copy('without-input');
+    for (const d of [withInput, without]) {
+      writeFileSync(join(d, 'images', 'old-read.png'), photo);
+      const m = JSON.parse(readFileSync(join(d, 'manifest.json'), 'utf8'));
+      if (d === withInput) m.layers.find((l) => l.id === 'strands').recipe.input = { file: 'images/old-read.png', stamp: '1:1' };
+      writeFileSync(join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    }
+    const a = both(['prune', withInput, '--json']);
+    const b = both(['prune', without, '--json']);
+    say(a.same && b.same && JSON.parse(a.ts.stdout).files.length === 3 && JSON.parse(b.ts.stdout).files.length === 4,
+      "a recipe's input is a file the manifest names: not listed by either engine", `with: ${norm(a.ts.stdout)}\n      rust: ${norm(a.rs.stdout)}\n      without: ${norm(b.ts.stdout)}`);
+  }
   r = both(['prune', copy('ts-del'), '--delete']);
   const rsDel = rsCli(['prune', copy('rs-del'), '--delete']);
   // the directory names differ, so compare the lines after the first

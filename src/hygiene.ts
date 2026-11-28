@@ -16,8 +16,9 @@ import type { Manifest } from './types.js';
 
 /** Every project file a manifest names, whoever reads it — the render, an
  *  export, the editor, a re-run: layer pixels, masks (disabled ones too),
- *  pattern tiles, smart-object originals, animation frames, spot channels
- *  and the correction revisions' overlays. */
+ *  pattern tiles, smart-object originals, animation frames, spot channels,
+ *  the correction revisions' overlays, and the file a raster transform's
+ *  recipe says it read (`recipe.input`: a re-run in place reads it again). */
 export function referencedFiles(m: Manifest): string[] {
   const out = new Set<string>();
   const add = (file: unknown): void => {
@@ -29,6 +30,7 @@ export function referencedFiles(m: Manifest): string[] {
     add(l.effects?.patternOverlay?.patternFile);
     add(l.smartSource);
     for (const f of l.animation?.frames ?? []) add(f.file);
+    add(l.recipe?.input?.file);
   }
   for (const s of m.spotChannels ?? []) add(s.file);
   for (const r of m.revisions ?? []) add(r.overlay);
@@ -82,15 +84,25 @@ export const MISSING_STAMP = 'missing';
 export const stampOf = (st: { size: number; mtimeMs: number }): string => `${st.size}:${st.mtimeMs}`;
 
 /** Whether two stamps describe the same file state. The shell reports a
- *  file's time in whole milliseconds and Node in fractional ones, so the
- *  same moment reads "…:1234" from one hand and "…:1234.1001" from the
- *  other: same size and the same millisecond is the same state. */
+ *  file's time in whole milliseconds — truncated — and Node in fractional
+ *  ones, so one moment reads "…:1234" from one hand and "…:1234.6001" from
+ *  the other: the shell's whole millisecond covers [t, t + 1), and a reading
+ *  inside it is the same state. Node's number carries the double's last bit
+ *  as well: at this size of clock neighbouring doubles lie 0.000244 ms
+ *  apart, and a time in the last tenth of a millisecond (.9999) reads as the
+ *  next whole one — so the next whole millisecond is taken for the same
+ *  state too. (Compared rounded, as it first was, the second half of every
+ *  millisecond read as the next one: the two hands took each other's file
+ *  for changed, and a snapshot's copy was marked lost.) */
 export function sameStamp(a: string | null | undefined, b: string | null | undefined): boolean {
   if (a === b) return true;
   if (!a || !b || a === MISSING_STAMP || b === MISSING_STAMP) return false;
   const [sa, ta] = a.split(':');
   const [sb, tb] = b.split(':');
-  return sa === sb && Math.round(Number(ta)) === Math.round(Number(tb));
+  if (sa !== sb) return false;
+  const lo = Math.min(Number(ta), Number(tb));
+  const hi = Math.max(Number(ta), Number(tb));
+  return hi - lo < 0.0015 || (Number.isInteger(lo) && hi <= lo + 1.0002);
 }
 
 /** A record as it reads back: null for what is not a snapshot's (a folder

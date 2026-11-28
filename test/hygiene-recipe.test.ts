@@ -45,7 +45,8 @@ const png = (w: number, h: number, colour: string): Buffer => {
 await test('every file a manifest names is referenced, whoever reads it', () => {
   const m = {
     layers: [
-      { id: 'a', kind: 'image', imageFile: 'images/a.png', mask: { file: 'images/a.mask.png', enabled: false } },
+      // and the file a raster transform's recipe says it read (v26)
+      { id: 'a', kind: 'image', imageFile: 'images/a.png', mask: { file: 'images/a.mask.png', enabled: false }, recipe: { op: 'warp', params: {}, input: { file: 'images/a.read.png', stamp: '1:1' } } },
       { id: 'b', kind: 'image', imageFile: 'images/b.png', smartSource: 'images/b.original.psd', effects: { patternOverlay: { patternFile: 'images/pat.png' } } },
       { id: 'c', kind: 'image', imageFile: 'images/c0.png', animation: { frames: [{ file: 'images/c0.png', delayMs: 100 }, { file: 'images/c1.png', delayMs: 100 }] } },
       { id: 's', kind: 'solid', solid: { color: [1, 2, 3] }, mask: { file: 'images\\s.mask.png' } },
@@ -55,9 +56,9 @@ await test('every file a manifest names is referenced, whoever reads it', () => 
   } as unknown as Manifest;
   const refs = referencedFiles(m).sort();
   assert(JSON.stringify(refs) === JSON.stringify([
-    'images/a.mask.png', 'images/a.png', 'images/b.original.psd', 'images/b.png', 'images/c0.png', 'images/c1.png',
+    'images/a.mask.png', 'images/a.png', 'images/a.read.png', 'images/b.original.psd', 'images/b.png', 'images/c0.png', 'images/c1.png',
     'images/pat.png', 'images/revisions/r-1.png', 'images/s.mask.png', 'images/spot.png',
-  ]), `all ten named: ${refs.join(' ')}`);
+  ]), `all eleven named: ${refs.join(' ')}`);
 });
 
 await test('the listing is the files the manifest does not name, largest first', () => {
@@ -272,6 +273,11 @@ await test('prune keeps for the snapshots too: a file the project no longer name
 await test('the stamps of the two hands read the same state as the same', () => {
   // the shell reports whole milliseconds, Node fractional ones
   assert(sameStamp('120:1700000000123', '120:1700000000123.4001') && sameStamp('120:1700000000123', '120:1700000000123'), 'same size and millisecond');
+  // the shell truncates to whole milliseconds: its "…123" and Node's "…123.9" are one state all through
+  // the millisecond — and so is Node's "…124" when the double rounded .9999 up to it
+  assert(sameStamp('120:1700000000123', '120:1700000000123.9') && sameStamp('120:1700000000123.9', '120:1700000000123'), 'a truncated stamp and a fractional one name the same state all through the millisecond');
+  assert(sameStamp('120:1700000000123', '120:1700000000124') && sameStamp('120:1700000000123', '120:1700000000124.0002'), 'the last tenth of a millisecond reads as the next whole one in a double');
+  assert(!sameStamp('120:1700000000123', '120:1700000000124.0005') && !sameStamp('120:1700000000123.4', '120:1700000000124.4'), 'but a reading past that is another state');
   assert(!sameStamp('120:1700000000123', '121:1700000000123.4001') && !sameStamp('120:1700000000123', '120:1700000000124.6'), 'another size or another millisecond');
   assert(!sameStamp('missing', '120:1700000000123') && !sameStamp(null, '120:1700000000123') && sameStamp('missing', 'missing'), 'missing is its own state');
 });

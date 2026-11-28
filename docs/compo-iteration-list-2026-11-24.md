@@ -98,8 +98,8 @@ through compo by one command, and the task card holds the deliverable, the
 parameters and the project. Left by the owner's choice (2026-11-28: the face
 line's own work, not this list's): the command's entry in the editor, and
 the likeness gap the cold judges name, which is the kernels' work. The Rust
-`apply` mirrors `fieldStrokes`' planner since 2026-11-28 (ROADMAP).
-Open as a named unit: 配方… does not re-run a transform in place.
+`apply` mirrors `fieldStrokes`' planner since 2026-11-28, and 配方…
+re-runs a raster transform's recipe in place since the same day (ROADMAP).
 
 ### P0 — nothing new in the format or the engine; every task repeats them
 
@@ -351,8 +351,8 @@ gate is green again — writes through the same copy-on-write, and
 `compo-rs prune` / `recipe` / `snapshots` answer what the TS CLI answers
 (`scripts/rust-hygiene-parity.mjs`, 15 cases). The shell's two file
 commands were then run in the app itself, its dev build (ROADMAP,
-2026-11-28). Still open: 配方… shows a recipe but does not re-run a
-transform in place.
+2026-11-28). Still open then: 配方… showed a recipe but did not re-run a
+transform in place — closed the same day (ROADMAP).
 
 **3.11 Instances and models (both, S).** A single-instance guard in the
 watcher and in the shell; the face-parse model, or a smaller one, ships with

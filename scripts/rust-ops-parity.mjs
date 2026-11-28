@@ -7,7 +7,7 @@
  * Run: node scripts/rust-ops-parity.mjs
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,7 +186,11 @@ try {
   // a recipe's `at` is the wall clock of the process that stamped it: the two
   // engines are two processes, so it can never be equal. Everything else in
   // a recipe — the op, the parameters, which layer — has to be.
-  for (const m of [ma, mb]) for (const l of m.layers) if (l.recipe) delete l.recipe.at;
+  // A raster transform's recipe also records the stamp of the file it read
+  // (recipe.input, format v26). Each engine reads its own copy of the
+  // project, so the stamp is its copy's — its value is checked in its own
+  // case below; the file and the placement have to agree.
+  for (const m of [ma, mb]) for (const l of m.layers) if (l.recipe) { delete l.recipe.at; if (l.recipe.input) delete l.recipe.input.stamp; }
   const same = JSON.stringify(ma) === JSON.stringify(mb);
   const ka = ma.layers.map((l) => Object.keys(l).join(',')).join('|');
   const kb = mb.layers.map((l) => Object.keys(l).join(',')).join('|');
@@ -221,7 +225,40 @@ try {
   }
   if (fileDiffs === 0) console.log('  ok  all ' + files.length + ' layer files byte-identical');
 
-  // 3. render parity
+  // 3. a raster transform's recipe records what it read (format v26): the
+  //    file, the placement and the layer's new file agree across the engines,
+  //    and each stamp is that engine's own copy of the file as it stood
+  {
+    const c = join(T, 'ts-in');
+    const d = join(T, 'rs-in');
+    makeProject(c);
+    makeProject(d);
+    const pic = [{ id: 'pic', kind: 'image', imageFile: 'images/pic.png', madeBy: 'agent', transform: { x: 5, y: 7 } }];
+    for (const dir of [c, d]) {
+      writeFileSync(join(dir, 'images', 'pic.png'), makePhoto(120, 90));
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 25, canvas: { width: 400, height: 300 }, layers: pic }) + '\n');
+    }
+    const before = (dir) => { const s = statSync(join(dir, 'images', 'pic.png')); return `${s.size}:${s.mtimeMs}`; };
+    const stampOf = { [c]: before(c), [d]: before(d) };
+    const op = JSON.stringify([{ op: 'warp', id: 'pic', corners: [{ x: 8, y: 2 }, { x: 118, y: 6 }, { x: 112, y: 92 }, { x: 0, y: 88 }] }]);
+    writeFileSync(join(c, 'ops.json'), op);
+    writeFileSync(join(d, 'ops.json'), op);
+    tsCli(['apply', c, join(c, 'ops.json')]);
+    rustCli(['apply', d, join(d, 'ops.json')]);
+    const after = (dir) => { const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); const l = m.layers.find((x) => x.id === 'pic'); return { version: m.version, input: l.recipe?.input, imageFile: l.imageFile }; };
+    const ic = after(c);
+    const id = after(d);
+    const rest = (x) => JSON.stringify({ ...x, input: { ...x.input, stamp: 0 } });
+    const stamped = ic.input?.stamp === stampOf[c] && id.input?.stamp === stampOf[d];
+    if (stamped && rest(ic) === rest(id) && ic.version === 26 && ic.input?.file === 'images/pic.png' && ic.imageFile === 'images/pic.warped.png') {
+      console.log(`  ok  recipe.input: the file, the stamp of each copy, the placement; v26 (${ic.input.stamp} | ${id.input.stamp})`);
+    } else {
+      console.log(`FAIL  recipe.input differs or is not the copy's own stamp: ${JSON.stringify(ic)} vs ${JSON.stringify(id)} (copies ${stampOf[c]} | ${stampOf[d]})`);
+      pass = false;
+    }
+  }
+
+  // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);
   pass = comparePixels(join(T, 'ts.png'), join(T, 'rs.png'), 8) && pass;

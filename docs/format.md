@@ -6,8 +6,8 @@ Versions 1–7. v2 adds groups, clipping masks and layer effects; v3 adds folder
 masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
-Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers —
-all optional fields. v1 documents remain readable and older readers reject newer versions
+Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers; v26
+adds a raster transform's recipe `input` — all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -800,16 +800,38 @@ baking op through `compo-rs apply` leaves the same recipe, and `compo-rs
 recipe` reads one back the same (`scripts/rust-ops-parity.mjs`,
 `scripts/rust-hygiene-parity.mjs`).
 
+**Re-run in place (v26).** Six of the stamped ops are raster transforms —
+the op reads the layer's own raster and writes that same layer: `warp`,
+`contentAwareScale`, `contentAwareMove`, `puppetWarp`, `cleanMatte`,
+`applyLensProfile`. Their recipe also records what the op read, as `input`:
+`{ file, stamp, transform? }` — the layer's file as it read it, by
+`size:mtimeMs`, and the layer's placement at the time. That is what lets
+配方… re-run the recipe *in place*. The editor finds a file that still
+answers to that stamp — the file itself, when the op wrote a new one and
+left it where it was (warp and the two content-aware ops), or a snapshot's
+kept copy, when the op rewrote its own file (the other three) — and runs
+the op's own pixel step over it (`src/raster-transforms.ts`: one step for
+the op channel and the editor) with the parameters as the dialog shows
+them, editable. It writes the layer and keeps one history entry; the recipe
+becomes the owner's, with the edited parameters and the same `input`, so
+it can be re-run again. With the parameters as they were, the layer comes
+back pixel for pixel. A recipe written before v26 has no `input` and
+cannot; the dialog says so. A file a recipe names as its input is a
+referenced file — the hygiene does not list it. The Rust `apply` stamps
+`input` for the ops it carries among the six.
+
 In the editor a layer with a recipe has 配方… in its context menu: the
-record, 复制为 op, and for the two dialogs 重新打开… — the dialog again,
-set from the recipe, writing a new layer.
+record, 复制为 op, for the two dialogs 重新打开… — the dialog again, set
+from the recipe, writing a new layer — and for a raster transform's recipe
+an editable parameter block and 就地重跑 (above).
 
 ### Project hygiene and history snapshots
 
 **Hygiene.** `compo prune <dir> [--delete] [--json]` and `compo_prune` list
 the files under `images/` that no manifest field names — layer pixels,
 masks (disabled ones too), pattern tiles, smart-object originals, animation
-frames, spot channels and the revisions' overlays are the named ones —
+frames, spot channels, the revisions' overlays and the files recipes say they
+read are the named ones —
 largest first. The listing is the command: a file the manifest does not
 name may be an input another stage reads as a file (the portrait's folder
 held nine leftovers and three such inputs). `--delete` / `delete: true`
@@ -840,7 +862,9 @@ another tool — no longer matches: there is nothing of the snapshot's left,
 the file is recorded as `lost`, and a restore that reaches it says so and
 leaves the file alone. A stamp is a size and a millisecond: the shell
 reports a file's time in whole milliseconds and Node in fractional ones, and
-the same millisecond is the same state. 回到 puts the kept copies back, checks the rest against their
+the same millisecond is the same state — the shell's whole millisecond covers
+a reading inside it, and a reading the double has carried into the next whole
+millisecond with it (a time in the last tenth of one). 回到 puts the kept copies back, checks the rest against their
 stamps, writes the manifest, and reopens the project — the undo stack
 starts again at the snapshot, and the state being left is kept as a
 snapshot of its own (`回到「…」之前`), so nothing is lost. `compo snapshots
@@ -1278,6 +1302,7 @@ reader that does not know the fields misrenders nothing. The ops stamp them
 into a document of any version, so the version keeps saying what the
 document needs.
 
+- **v26** — `recipe.input` on a raster transform's recipe: the file the op read, its stamp and the layer's placement as it read it (see *What made a layer*). The six raster transforms take the document to 26 when they stamp one; the field is additive, and a reader that does not know it ignores it.
 - **v25** — `kind: "solid"` layers: a flat colour as `solid.color` instead of a full-size PNG (see *Solid layers*). A reader that does not know the kind would drop the layer, so the version moves; `addLayer` and `toneBands` take the document to 25 when they make one. `recipe` is an additive field and takes no version of its own.
 - **v24** — `layer.faceFit` `curtainInnerL` / `curtainInnerR`: the face contour per row, from the parse's skin-class span (with the soft-edge compensation) — the photo's own visible face, where the walk-based tables mixed curtain edge, crease and ear outer. The line art draws it; the raised tables serve the render. Written by `faceFit`; optional.
 - **v23** — `layer.faceFit` `earBands.contour`: the parse mask's own ear segmentation, per row `[t, dxInner, dxOuter]` faceH fractions (dx from the face centre; dxInner = the cheek|ear crease — the separation line, dxOuter = the helix). The line art TRACES it (the measured ear, matching the photo — no parametric ear guesses) and the silhouette raise follows it row by row. Optional; written by `faceFit` when the parsing model served. 4..120 rows.
