@@ -6250,3 +6250,21 @@ stayed there. Three things kept it wrong, and a gate keeps it right now.
   `faceFit`, paths, puppet metadata, recipes beyond what the TS alone
   checks). No false refusals is the contract here; the TS validator is the
   authority.
+
+## 2026-11-28 — v0.6.0 released
+
+The first release since v0.5.0 (2026-11-11): 322 commits, the notes in
+`docs/release-notes.md` (both languages). The tag `v0.6.0` is the release
+commit `8894e44` — the version moved in `package.json`, `package-lock.json`
+and `src-tauri/tauri.conf.json`, as at v0.5.0.
+
+- **On gitee** the release carries `compo_0.6.0_x64-setup.exe` (74.09 MiB),
+  `compo_0.6.0_x64_en-US.msi` (78.87 MiB) and the two model zips every
+  release since v0.4.0 has carried — u2net and birefnet_lite, the v0.5.0
+  zips renamed, the models being unchanged — each under the 100 MB cap. The
+  bundle itself carries u2netp, the face-parse model and onnxruntime.
+- **Checked.** The uploaded installer was downloaded again and hashes with
+  the build (`068924f8…`); the executable's version resource reads 0.6.0.
+- **How.** Through gitee's API, with the account's own token — the one git
+  holds for the remote. Unsigned, by the owner's word of the day: no
+  certificate, nothing sold, installed by the owner's own hand.
