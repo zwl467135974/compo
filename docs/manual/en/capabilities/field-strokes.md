@@ -91,10 +91,10 @@ As the agent, one op:
   `'ts'` — the TS brush engine is the other rasterizer — and a source, a
   `palette.from` or a mask plane the compositor would alter first (a
   transform, opacity, a mask, effects …), where the TS engine renders the
-  layer and this one reads its file. The other way round, the TS op gives up
-  where the mirror does not: on a 979,755-stroke plan of that portrait
-  (`spacing` 1.2, `minCoherence` 0) the record file it hands the engine is
-  one JSON string, longer than V8 builds (`Invalid string length`)
+  layer and this one reads its file. A very dense plan goes through both:
+  the TS op hands the engine its records 50,000 at a time (`COMPO_REPLAY_CHUNK`
+  lowers that), and on a 979,755-stroke plan of that portrait (`spacing` 1.2,
+  `minCoherence` 0) both write the same 3.43 MB
 - `palette.bands` is 1 or more, and `palette.levels` a non-empty list of
   finite luminances — a message in both engines
 

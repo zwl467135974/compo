@@ -160,7 +160,9 @@ rules are about effort, and each one can be checked against the transcript:
   engine the TS op channel replays through, and the `apply` / `prune` /
   `recipe` mirror), `npm run engine:wasm` builds the editor's paint shell,
   and `npm run parity:rust` runs the gates that keep the TS and Rust engines
-  at one answer (ops, refineMask, hygiene, fieldStrokes).
+  at one answer (ops, refineMask, hygiene, fieldStrokes, validate —
+  `FORMAT_VERSION` in src/types.ts has a twin in engine-rs/src/validate.rs:
+  a format bump moves both).
 - **Commit and push without asking** — the owner's standing instruction
   (2026-11-24: “以后直接推送，不用问我”). Once a unit of work is verified
   (typecheck and tests green), it lands on `main` and is pushed to `origin`

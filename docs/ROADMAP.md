@@ -6039,11 +6039,11 @@ two engines write the same layer.
   not the Windows libm. `npm run parity:rust` runs the four engine gates;
   `npm run engine:build` and `npm run engine:wasm` build the binary and the
   shell.
-- **Found, not fixed.** The TS op gives up on a very dense plan: on that
-  portrait at `spacing` 1.2 and `minCoherence` 0 it plans 979,755 strokes and
-  then fails — the record file it hands the engine is one JSON string,
-  longer than V8 builds (`Invalid string length`). The mirror plans and bakes
-  it. Its own unit, if that density is wanted.
+- **Found, then fixed** (the record of 2026-11-28 below). The TS op gave up
+  on a very dense plan: on that portrait at `spacing` 1.2 and `minCoherence` 0
+  it plans 979,755 strokes and failed — the record file it handed the engine
+  was one JSON string, longer than V8 builds (`Invalid string length`). The
+  mirror planned and baked it.
 - **What it is pinned to.** V8's fdlibm trig. V8 moved `sin`, `cos` and
   `atan2` to LLVM's libm in May 2026; a Node that carries it plans the same
   strokes for practical purposes (a stored point moves about once in 5·10⁸)
@@ -6133,11 +6133,12 @@ editor, and the editor still never calls the op channel.
   last tenth of a millisecond (.9999) reads as the next whole one in Node.
   Both engines (`same_stamp`), with the cases in each engine's tests; the
   gate's case is steady over four runs since.
-- **Found, not fixed.** The Rust validator (`compo-rs validate`, and the
-  Rust MCP server's `validate_into`) still caps the format at version 13:
-  on any document since v14 it reports `version must be 1..13`. It has
-  been that way since v14; the TS validator is the one the agents and the
-  editor go by, and the Rust one has rules for the fields of its day only.
+- **Found, then fixed** (the record of 2026-11-28 below). The Rust validator
+  (`compo-rs validate`, and the Rust MCP server's `validate_into`) still
+  capped the format at version 13: on any document since v14 it reported
+  `version must be 1..13`. It had been that way since v14; the TS validator
+  is the one the agents and the editor go by, and the Rust one had rules
+  for the fields of its day only.
 
 ## 2026-11-28 — the `gui/` snapshot and the installers
 
@@ -6173,3 +6174,65 @@ the build of 12 November, and no installer had ever been made.
   was run from the build tree — so the shortcut, the per-user install and the
   uninstaller are untested. The binaries are unsigned: a certificate is the
   owner's to provide.
+
+## 2026-11-28 — the dense plan through the TS op
+
+The record above left one thing the mirror did and the TS op could not: a
+plan of 979,755 strokes. `replayStrokes` handed the engine its records as one
+JSON string, and V8 does not build a string that long (`Invalid string
+length`).
+
+- **Slices.** The list now goes to `paint-strokes` 50,000 records at a time
+  (`replaySlice`; `COMPO_REPLAY_CHUNK` lowers it, for a test): one process a
+  slice, the layer PNG decoded and encoded once a slice — some 30 MB of JSON
+  a slice, and no file of a million records held at once. Each slice starts
+  from the file the last wrote; the engine's decode-and-encode was measured
+  lossless on a painted layer (27,729 semi-transparent pixels, three passes,
+  0 bytes moved).
+- **The first cut painted everything twice.** The loop fell through into the
+  per-record pass after its last slice; the layer came out at twice the
+  alpha, and two tests said so — the wasm shell's comparison with the op's
+  file, and the new sliced-replay test. A slice that succeeds now moves the
+  per-record pass's starting point past itself; one that fails leaves it at
+  the slice.
+- **Verified.** `test/field-strokes.test.ts` 18: a 1,363-stroke plan through
+  60 slices is the whole list in one process, byte for byte. On the
+  1024×1434 portrait at `spacing` 1.2 and `minCoherence` 0: 979,755 strokes,
+  the same 3,433,411 bytes through either engine, recipe the same (TS 131 s,
+  Rust 126 s).
+
+## 2026-11-28 — the Rust validator brought to v26
+
+`compo-rs validate`, and `compo_validate` on the Rust MCP server, refused
+every document since v14: the validator was ported at v13 and its ceiling
+stayed there. Three things kept it wrong, and a gate keeps it right now.
+
+- **The ceiling** is 26 (`FORMAT_VERSION` in `engine-rs/src/validate.rs`, the
+  TS validator's number), read as the TS reads it (`13.0` is 13) and named
+  in the message the way the TS names it: `version must be 1..26 (found 27)`.
+- **A solid layer** (v25) was `kind must be "image" or "adjustment"`. The arm
+  is ported with the TS rules, in their words: no `imageFile`, no
+  `adjustment`, v25 or later, `solid.color` three numbers in 0..255, a
+  transform with both sides above 0.
+- **27 adjustment kinds** the TS validator checks field by field —
+  `denoise-nlm`, `tilt-shift`, `grain`, … — were `unknown adjustment type`.
+  The Rust validator now takes them by name; their fields are the TS
+  validator's to check, as they were. This one was already biting: a v10
+  project of the task corpus (`ecom-004`) carries `denoise-nlm`.
+- **One rule added on the TS side:** `recipe.input`, when present, is
+  `{ file, stamp }` (v26).
+- **The gate.** `scripts/rust-validate-parity.mjs` (new; in `npm run
+  parity:rust`): every project in the repository — 40, v1 to v25 — that the
+  TS accepts the Rust accepts, and 15 made for the purpose: a v26 document,
+  solid layers, recipes with and without an input, and where both must
+  refuse — a version past the current one, none at all, a missing file, an
+  absolute path, a path out of the project, two layers with one id, a blend
+  mode and a kind that do not exist. Two corpus projects the TS itself
+  refuses are named, not counted: `ecom-004/proj-sku4` and `proj-sku5` carry
+  a `hue-saturation.hue` outside [-180, 180]. `cargo test` 118 + 162 — the
+  validator's three are its own.
+- **What it still is.** The v13 rules with the later versions' kinds let
+  through: the fields v14–v26 added are not checked on the Rust side (`conv`,
+  `faceFit`, paths, puppet metadata, recipes beyond what the TS alone
+  checks). No false refusals is the contract here; the TS validator is the
+  authority.

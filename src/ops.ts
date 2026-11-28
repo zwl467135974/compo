@@ -805,25 +805,31 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
         }
       }
     }
-    // one process for the whole tail: the layer PNG is decoded and encoded
-    // once. (The per-record pass below spends both on every stroke — in the
-    // thousands that is most of a replay's time, and a plan from
-    // `fieldStrokes` runs to tens of thousands.)
+    // one process per slice of the tail (`replaySlice`): the layer PNG is
+    // decoded and encoded once a slice. (The per-record pass below spends both
+    // on every stroke — in the thousands that is most of a replay's time, and
+    // a plan from `fieldStrokes` runs to tens of thousands.) Each slice starts
+    // from the file the last one wrote, which a PNG carries without loss.
     // the engine writes the layer PNG itself: the snapshots keep what it replaces
     if (records.length > from) keepForSnapshots(root, layer.imageFile);
-    if (records.length - from > 1) {
-      const listPath = resolve(tmp, 'records.json');
-      writeFileSync(listPath, JSON.stringify(records.slice(from)));
+    // where the per-record pass picks up: a slice that failed, a single
+    // record left over, or nothing once the last slice took the tail
+    let resume = from;
+    for (let at = from; records.length - at > 1; at += replaySlice()) {
+      const listPath = resolve(tmp, `records-${at}.json`);
+      writeFileSync(listPath, JSON.stringify(records.slice(at, at + replaySlice())));
       const res = spawnSync(engine, ['paint-strokes', png, listPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
       if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
       }
-      // a failure leaves the PNG as it was (the engine encodes only at the
-      // end): an engine older than the batch command, or a record it
-      // refused, is answered by the per-record pass, which names the record
-      if (res.status === 0) return;
+      // a failure leaves the PNG as the slice found it (the engine encodes only
+      // at the end): an engine older than the batch command, or a record it
+      // refused, is answered by the per-record pass from that slice, which
+      // names the record
+      if (res.status !== 0) break;
+      resume = at + replaySlice();
     }
-    for (let i = from; i < records.length; i++) {
+    for (let i = resume; i < records.length; i++) {
       const opPath = resolve(tmp, `r${i}.json`);
       writeFileSync(opPath, JSON.stringify(records[i]));
       const res = spawnSync(engine, ['paint-stroke', png, opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
@@ -835,6 +841,16 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/** How many records one `paint-strokes` process replays: the layer PNG is
+ *  decoded and encoded once per slice, and a dense plan runs to a million
+ *  records — one JSON string of which is longer than V8 builds, and no file
+ *  of them need be held at once. 50,000 is some 30 MB of JSON. (A test
+ *  lowers it through COMPO_REPLAY_CHUNK to run a plan through many slices.) */
+function replaySlice(): number {
+  const asked = Math.trunc(Number(process.env.COMPO_REPLAY_CHUNK));
+  return Number.isFinite(asked) && asked >= 2 ? asked : 50_000;
 }
 
 /** Locates the native paint engine (compo-rs): COMPO_NATIVE_ENGINE wins,

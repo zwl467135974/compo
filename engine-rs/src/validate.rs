@@ -7,6 +7,9 @@ use serde_json::Value;
 use std::path::Path;
 
 pub const CANVAS_SIDE: f64 = 30000.0;
+/// The newest format this validator knows — the TS validator's ceiling
+/// (`FORMAT_VERSION` in src/types.ts): a bump is one edit there and one here.
+const FORMAT_VERSION: u64 = 26;
 const MAX_LAYERS: usize = 500;
 const MAX_CURVE_POINTS: usize = 32;
 const ANIM_MAX_FRAMES: usize = 1024;
@@ -65,11 +68,22 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
     if m.get("format").and_then(|v| v.as_str()) != Some("compo-project") {
         issues.push("format must be \"compo-project\"".into());
     }
-    match m.get("version").and_then(|v| v.as_u64()) {
-        Some(v @ 1..=13) => {
-            let _ = v;
+    // as the TS reads it: an integer in 1..=FORMAT_VERSION (`13.0` is 13), and
+    // named in the message the way `String(doc.version)` prints it
+    let version_of = |v: &Value| v.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 9.0e15);
+    match m.get("version").and_then(|v| version_of(v).filter(|f| (1.0..=FORMAT_VERSION as f64).contains(f))) {
+        Some(_) => {}
+        None => {
+            let found = match m.get("version").and_then(|v| version_of(v)) {
+                Some(f) => format!("{}", f as i64),
+                None => match m.get("version") {
+                    None => "undefined".to_string(),
+                    Some(Value::Number(n)) => n.to_string(),
+                    Some(v) => v.to_string(),
+                },
+            };
+            issues.push(format!("version must be 1..{FORMAT_VERSION} (found {found})"));
         }
-        other => issues.push(format!("version must be 1..13 (found {other:?})")),
     }
     let canvas = m.get("canvas");
     let (cw, ch) = match canvas {
@@ -109,7 +123,7 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
         .filter(|l| l.get("isGroup").and_then(|v| v.as_bool()) == Some(true))
         .filter_map(|l| l.get("id").and_then(|v| v.as_str()))
         .collect();
-    let version = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
+    let version = m.get("version").and_then(|v| v.as_f64()).filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64).unwrap_or(0);
     // v12: the document timeline (Genesis 时间维)
     if let Some(tl) = m.get("timeline") {
         if version < 12 {
@@ -189,6 +203,29 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     issues.push(format!("{label}: adjustment layers must not carry imageFile"));
                 }
                 validate_adjustment(layer.get("adjustment"), &format!("{label} ({id})"), issues);
+            }
+            // v25: a flat colour with no image file — a number, not a full-size raster
+            Some("solid") => {
+                if layer.get("imageFile").is_some() {
+                    issues.push(format!("{label}: solid layers must not carry imageFile ({id})"));
+                }
+                if version < 25 {
+                    issues.push(format!("{label}: solid layers require version 25 ({id})"));
+                }
+                if layer.get("adjustment").is_some() {
+                    issues.push(format!("{label}: solid layers must not carry adjustment ({id})"));
+                }
+                let colour = layer.pointer("/solid/color").and_then(|v| v.as_array());
+                let good = colour.as_ref().is_some_and(|c| c.len() == 3 && c.iter().all(|v| v.as_f64().is_some_and(|f| f.is_finite() && (0.0..=255.0).contains(&f))));
+                if !good {
+                    issues.push(format!("{label}: solid.color must be [r,g,b] in 0..255"));
+                }
+                if let Some(t) = layer.get("transform") {
+                    let side = |k: &str| t.get(k).and_then(|v| v.as_f64()).is_some_and(|v| v.is_finite() && v > 0.0);
+                    if !side("width") || !side("height") {
+                        issues.push(format!("{label}: a solid layer's transform needs width and height above 0"));
+                    }
+                }
             }
             Some("image") if layer.get("isGroup").and_then(|v| v.as_bool()) == Some(true) => {
                 if layer.get("imageFile").is_some() {
@@ -322,7 +359,7 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     }
                 }
             }
-            _ => issues.push(format!("{label}: kind must be \"image\" or \"adjustment\"")),
+            _ => issues.push(format!("{label}: kind must be \"image\", \"adjustment\" or \"solid\"")),
         }
         if layer.get("visible").map(|v| !v.is_boolean()).unwrap_or(false) {
             issues.push(format!("{label}: visible must be boolean"));
@@ -739,6 +776,67 @@ fn validate_adjustment(adj: Option<&Value>, label: &str, issues: &mut Vec<String
                 issues.push(format!("{label}: selective-color needs ranges"));
             }
         }
+        // kinds the TS validator checks field by field; this one takes them by
+        // name — a document that carries one is not refused here for carrying it
+        "gaussian-blur" | "progressive-blur" | "camera-raw" | "motion-blur" | "vignette" | "bloom" | "dither"
+        | "scanlines" | "tonal-contrast" | "rgb-split" | "lens-effects" | "sharpen" | "denoise" | "denoise-nlm"
+        | "field-blur" | "tilt-shift" | "iris-blur" | "radial-blur" | "halftone" | "lens-correction"
+        | "chromatic-aberration" | "defringe" | "lens-vignette" | "calibration" | "grain" | "add-noise" => {}
         other => issues.push(format!("{label}: unknown adjustment type \"{other}\"")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issues_of(version: serde_json::Value, layers: serde_json::Value) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("compo-validate-test-{}-{}", std::process::id(), line!()));
+        let _ = std::fs::create_dir_all(dir.join("images"));
+        let _ = std::fs::write(dir.join("images/a.png"), [0u8; 67]);
+        let m = serde_json::json!({ "format": "compo-project", "version": version, "canvas": { "width": 16, "height": 16 }, "layers": layers });
+        let mut issues = Vec::new();
+        validate_into(&dir, &m, &mut issues);
+        issues
+    }
+
+    fn image() -> serde_json::Value {
+        serde_json::json!({ "id": "pic", "kind": "image", "imageFile": "images/a.png" })
+    }
+
+    /// the ceiling follows the TS validator, and a document of this version is not refused for its version
+    #[test]
+    fn the_version_ceiling_is_the_ts_one() {
+        assert_eq!(issues_of(serde_json::json!(FORMAT_VERSION), serde_json::json!([image()])), Vec::<String>::new());
+        assert_eq!(issues_of(serde_json::json!(13.0), serde_json::json!([image()])), Vec::<String>::new(), "13.0 is 13");
+        assert_eq!(issues_of(serde_json::json!(FORMAT_VERSION as u64 + 1), serde_json::json!([image()])), [format!("version must be 1..{FORMAT_VERSION} (found {})", FORMAT_VERSION as u64 + 1)]);
+        assert_eq!(issues_of(serde_json::json!(0), serde_json::json!([image()])), [format!("version must be 1..{FORMAT_VERSION} (found 0)")]);
+        assert!(issues_of(serde_json::Value::Null, serde_json::json!([image()])).iter().any(|i| i == &format!("version must be 1..{FORMAT_VERSION} (found null)")));
+    }
+
+    /// a solid layer by the TS validator's rules (v25), in its words
+    #[test]
+    fn a_solid_layer_by_the_ts_rules() {
+        let solid = |extra: serde_json::Value| {
+            let mut v = serde_json::json!({ "id": "flat", "kind": "solid", "solid": { "color": [210, 170, 150] } });
+            v.as_object_mut().unwrap().extend(extra.as_object().cloned().unwrap_or_default());
+            v
+        };
+        assert_eq!(issues_of(serde_json::json!(26), serde_json::json!([image(), solid(serde_json::json!({}))])), Vec::<String>::new());
+        assert_eq!(issues_of(serde_json::json!(26), serde_json::json!([solid(serde_json::json!({ "solid": {} }))])), ["layers[0]: solid.color must be [r,g,b] in 0..255".to_string()]);
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([solid(serde_json::json!({ "imageFile": "images/a.png" }))])).iter().any(|i| i == "layers[0]: solid layers must not carry imageFile (flat)"));
+        assert!(issues_of(serde_json::json!(24), serde_json::json!([solid(serde_json::json!({}))])).iter().any(|i| i == "layers[0]: solid layers require version 25 (flat)"));
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([{ "id": "x", "kind": "hologram" }])).iter().any(|i| i == "layers[0]: kind must be \"image\", \"adjustment\" or \"solid\""));
+    }
+
+    /// the adjustment kinds the TS validator knows are not refused as unknown
+    #[test]
+    fn adjustment_kinds_the_ts_validates_are_known() {
+        for ty in ["denoise-nlm", "tilt-shift", "grain", "levels"] {
+            let layer = serde_json::json!({ "id": "adj", "kind": "adjustment", "adjustment": { "type": ty } });
+            assert!(!issues_of(serde_json::json!(26), serde_json::json!([layer])).iter().any(|i| i.contains("unknown adjustment")), "{ty}");
+        }
+        let layer = serde_json::json!({ "id": "adj", "kind": "adjustment", "adjustment": { "type": "sparkle" } });
+        assert!(issues_of(serde_json::json!(26), serde_json::json!([layer])).iter().any(|i| i == "layers[0] (adj): unknown adjustment type \"sparkle\""));
     }
 }

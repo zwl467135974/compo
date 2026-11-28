@@ -15,7 +15,7 @@
     "gui:build": "tauri build",
     "engine:build": "cargo build --release --manifest-path engine-rs/Cargo.toml",
     "engine:wasm": "cargo build --release --lib --target wasm32-unknown-unknown --manifest-path engine-rs/Cargo.toml",
-    "parity:rust": "node scripts/rust-ops-parity.mjs && node scripts/rust-refine-mask-parity.mjs && node scripts/rust-hygiene-parity.mjs && node scripts/rust-field-strokes-parity.mjs",
+    "parity:rust": "node scripts/rust-ops-parity.mjs && node scripts/rust-refine-mask-parity.mjs && node scripts/rust-hygiene-parity.mjs && node scripts/rust-field-strokes-parity.mjs && node scripts/rust-validate-parity.mjs",
     "agent-regression": "tsx scripts/agent-regression.ts",
     "tasks:ui": "node scripts/ui-tasks.mjs",
     "manual:build": "node scripts/manual.mjs build",

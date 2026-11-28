@@ -128,7 +128,8 @@ schema 见 `docs/format.zh-CN.md`。以下规则保证你的编辑安全。
 - Rust 引擎：`npm run engine:build` 构建 `compo-rs`（TS 的 op 通道经它重放的原生绘画引擎，
   也是 `apply` / `prune` / `recipe` 的镜像），`npm run engine:wasm` 构建编辑器的绘画外壳，
   `npm run parity:rust` 跑让 TS 与 Rust 两个引擎给出同一个回答的闸门
-  （ops、refineMask、卫生、fieldStrokes）。
+  （ops、refineMask、卫生、fieldStrokes、校验——src/types.ts 的 `FORMAT_VERSION` 在
+  engine-rs/src/validate.rs 里有一个孪生数：格式升版时两个一起动）。
 - **提交和推送不用问**——owner 的长期指示（2026-11-24：“以后直接推送，不用问我”）。
   一项工作验证通过（typecheck 与测试全绿）后，当次就落到 `main` 并推送到 `origin`：
   不要停下来问，也不要留在侧分支上等回话。

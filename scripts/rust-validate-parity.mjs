@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+/**
+ * rust-validate-parity — the Rust validator against the TS one, which is the
+ * authority (`validateProject` in src/loader.ts): over every project in the
+ * repository and a few made for the purpose, a document the TS accepts the
+ * Rust accepts too (no false issues), and where both must refuse, both do.
+ * The Rust validator was ported at format v13 and capped the version there
+ * until 2026-11-28; this is what keeps it current.
+ *
+ * Run: node scripts/rust-validate-parity.mjs
+ */
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createCanvas } from '@napi-rs/canvas';
+
+const repo = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const RUST = join(repo, 'engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+if (!existsSync(RUST)) {
+  const b = spawnSync('cargo', ['build', '--release', '--manifest-path', join(repo, 'engine-rs', 'Cargo.toml')], { stdio: 'inherit', shell: true });
+  if (b.status !== 0) process.exit(1);
+}
+const TSX = join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const ts = (dir) => spawnSync(process.execPath, [TSX, 'src/cli.ts', 'validate', dir], { cwd: repo, encoding: 'utf8' });
+const rs = (dir) => spawnSync(RUST, ['validate', dir], { encoding: 'utf8' });
+const last = (r) => `${r.stdout}${r.stderr}`.trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 260);
+
+let passed = 0, failed = 0, noted = 0;
+const say = (ok, name, why = '') => { if (ok) { passed++; } else { failed++; console.log(`FAIL  ${name}\n      ${why}`); } };
+
+// ---- the projects of the repository ------------------------------------------------
+const projects = [];
+const walk = (d, depth) => {
+  if (depth > 5) return;
+  let ents;
+  try { ents = readdirSync(d, { withFileTypes: true }); } catch { return; }
+  for (const e of ents) {
+    if (!e.isDirectory() || /node_modules|target|\.git|scratch/.test(e.name)) continue;
+    const p = join(d, e.name);
+    if (existsSync(join(p, 'manifest.json'))) {
+      try {
+        const m = JSON.parse(readFileSync(join(p, 'manifest.json'), 'utf8'));
+        if (m.format === 'compo-project') { projects.push([p, m.version]); continue; }
+      } catch { /* not ours */ }
+    }
+    walk(p, depth + 1);
+  }
+};
+for (const d of ['demo', 'cases', 'materials', 'test', 'docs']) walk(join(repo, d), 0);
+
+console.log(`validate: the Rust validator against the TS one — ${projects.length} projects of the repository`);
+const versions = new Map();
+let silent = 0;
+for (const [dir, version] of projects) {
+  const t = ts(dir);
+  const r = rs(dir);
+  versions.set(version, (versions.get(version) ?? 0) + 1);
+  if (t.status === 0) {
+    if (r.status === 0) { passed++; silent++; } else { failed++; console.log(`FAIL  ${dir} (v${version}): the TS accepts, the Rust refuses\n      rust: ${last(r)}`); }
+  } else {
+    // the TS refuses it: the document is broken by the authority's own rule, so
+    // this gate has nothing to compare — it is named, not counted
+    noted++;
+    console.log(`  --  ${dir} (v${version}): the TS refuses it (${last(t)})`);
+  }
+}
+console.log(`  ok  ${silent} projects the TS accepts, the Rust accepts (versions ${[...versions].map(([v, n]) => `v${v}×${n}`).join(' ')}); ${noted} the TS refuses, named above`);
+
+// ---- made for the purpose: what the newer versions add -----------------------------
+const TMP = mkdtempSync(join(tmpdir(), 'compo-validate-parity-'));
+const png = (w, h, colour) => { const cv = createCanvas(w, h); const x = cv.getContext('2d'); x.fillStyle = colour; x.fillRect(0, 0, w, h); return cv.toBuffer('image/png'); };
+const make = (name, manifest, files = { 'images/a.png': png(16, 16, '#336699') }) => {
+  const dir = join(TMP, name);
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  for (const [rel, bytes] of Object.entries(files)) writeFileSync(join(dir, rel), bytes);
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', canvas: { width: 16, height: 16 }, ...manifest }, null, 2));
+  return dir;
+};
+/** both validators on one document: `accept` is what the TS says, and the Rust has to agree */
+const agree = (dir, note) => {
+  const t = ts(dir);
+  const r = rs(dir);
+  say(t.status === 0 && r.status === 0, `${note}: accepted by both`, `ts exit ${t.status}: ${last(t)}\n      rust exit ${r.status}: ${last(r)}`);
+};
+const refuse = (dir, note, pattern) => {
+  const t = ts(dir);
+  const r = rs(dir);
+  const text = `${r.stdout}${r.stderr}`;
+  say(t.status !== 0 && r.status !== 0 && (!pattern || pattern.test(text)), `${note}: refused by both`, `ts exit ${t.status}: ${last(t)}\n      rust exit ${r.status}: ${last(r)}`);
+};
+
+const image = { id: 'pic', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent' };
+const solid = { id: 'flat', kind: 'solid', name: '肤色', solid: { color: [210, 170, 150] }, madeBy: 'owner' };
+agree(make('v26', { version: 26, layers: [image] }), 'a v26 document');
+agree(make('v25-solid', { version: 25, layers: [image, solid] }), 'a solid layer (v25)');
+agree(make('v26-input', { version: 26, layers: [{ ...image, recipe: { op: 'warp', by: 'agent', at: 1, params: { id: 'pic' }, input: { file: 'images/gone.png', stamp: '12:345.6', transform: { x: 1, y: 2 } } } }] }), 'a recipe with an input the project no longer holds (it is a record, not a file to check)');
+agree(make('v26-tail', { version: 26, layers: [{ ...image, recipe: { op: 'cleanMatte', by: 'owner', at: 1, params: {}, input: { file: 'images/a.png', stamp: '12:345' } } }, { ...solid, recipe: { op: 'toneBands', part: 'tone 2', by: 'owner', at: 1, params: {}, seed: 7 } }] }), 'recipes by both hands, with and without an input');
+// what a recipe's input has to look like (v26): the TS validator's rule
+{
+  const dir = make('input-bad', { version: 26, layers: [{ ...image, recipe: { op: 'warp', params: {}, input: { file: 7 } } }] });
+  const t = ts(dir);
+  say(t.status !== 0 && /recipe\.input must be \{ file, stamp \}/.test(`${t.stdout}${t.stderr}`), 'a recipe input without its file and stamp: refused by the TS', `ts exit ${t.status}: ${last(t)}`);
+}
+// the solid layer's own rules
+refuse(make('solid-bare', { version: 26, layers: [{ id: 'flat', kind: 'solid' }] }), 'a solid layer without its colour', /solid/);
+refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid', solid: { color: [1, 2, 300] } }] }), 'a solid layer with a colour past 255', /solid/);
+// where both must refuse
+refuse(make('v27', { version: 27, layers: [image] }), 'a version past the current one', /version must be 1\.\.26/);
+refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.26/);
+refuse(make('missing-file', { version: 26, layers: [{ ...image, imageFile: 'images/none.png' }] }), 'a layer whose file is not there', /none\.png/);
+refuse(make('absolute', { version: 26, layers: [{ ...image, imageFile: '/etc/passwd' }] }), 'an absolute path', /absolute/);
+refuse(make('escape', { version: 26, layers: [{ ...image, imageFile: 'images/../secret.png' }] }), 'a path out of the project', /inside the project|\.\./);
+refuse(make('dup', { version: 26, layers: [image, { ...image }] }), 'two layers with one id', /duplicate|pic/);
+refuse(make('blend', { version: 26, layers: [{ ...image, blendMode: 'sparkle' }] }), 'a blend mode that does not exist', /sparkle/);
+refuse(make('kind', { version: 26, layers: [{ ...image, kind: 'hologram' }] }), 'a kind that does not exist', /kind/);
+refuse(make('ext', { version: 26, layers: [{ ...image, imageFile: 'images/../README.md' }] }), 'nothing doing', /inside the project|\.\./);
+
+rmSync(TMP, { recursive: true, force: true });
+console.log(`validate parity: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

@@ -6,6 +6,7 @@
  * Run: npx tsx test/field-strokes.test.ts
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { inflateSync } from 'node:zlib';
@@ -413,6 +414,38 @@ await test("a native bake is the records' own pixels; the TS bake is another ras
   const ts = pngRgba(file('mode-ts'));
   const rec = pngRgba(file('mode-records'));
   assert(ts.length === rec.length && ts.some((v, i) => v !== rec[i]), 'the TS bake is another rasterizer');
+});
+
+await test('a long list replays slice by slice: the file is the whole list in one pass', async () => {
+  // a dense plan through a small slice — many processes where there would be
+  // one. A million-record plan goes the same way: one JSON string of it is
+  // longer than V8 builds, a slice of it is not
+  const spec = { source: 'photo', spacing: 2.5, radius: 3, bake: 'native' as const };
+  const asked = process.env.COMPO_REPLAY_CHUNK;
+  process.env.COMPO_REPLAY_CHUNK = '23';
+  let sliced: Buffer;
+  try {
+    await applyOps(PROJ, [{ op: 'fieldStrokes', id: 'sliced', ...spec }]);
+    sliced = readFileSync(join(PROJ, manifestOf(PROJ).layers.find((l) => l.id === 'sliced')!.imageFile!));
+  } finally {
+    if (asked === undefined) delete process.env.COMPO_REPLAY_CHUNK;
+    else process.env.COMPO_REPLAY_CHUNK = asked;
+  }
+  const { plan } = runFieldStrokes({ source: stripes(30), w: S, h: S, params: { spacing: 2.5, radius: 3 }, palette: { bands: 5 } });
+  assert(plan.strokes.length > 30 * 23, `a plan of many slices (${plan.strokes.length} strokes)`);
+  // the same records, the whole list in one process, over a blank layer
+  const engine = resolve('engine-rs', 'target', 'release', process.platform === 'win32' ? 'compo-rs.exe' : 'compo-rs');
+  assert(existsSync(engine), 'the native engine is built');
+  const one = mkdtempSync(join(TMP, 'one-pass-'));
+  const blank = createCanvas(S, S);
+  const png = join(one, 'layer.png');
+  writeFileSync(png, blank.toBuffer('image/png'));
+  const list = join(one, 'records.json');
+  writeFileSync(list, JSON.stringify(fieldStrokeRecords(plan)));
+  const ran = spawnSync(engine, ['paint-strokes', png, list, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
+  assert(ran.status === 0, `one pass: ${ran.stderr || ran.stdout}`);
+  const whole = readFileSync(png);
+  assert(sliced.equals(whole), `slice after slice is the whole list, byte for byte (${plan.strokes.length} strokes, ${Math.ceil(plan.strokes.length / 23)} slices)`);
 });
 
 await test("the wasm engine replays one plan to the pixels the native binary writes: the editor's bake is the op's", async () => {

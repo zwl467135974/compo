@@ -733,6 +733,13 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${label}: recipe must be { op, params } — what made the layer`);
         }
         if (rc.seed !== undefined && !isFiniteNumber(rc.seed)) issues.push(`${label}: recipe.seed must be a number`);
+        // v26: what a raster transform read — a record, so its file is not looked for here
+        if (rc.input !== undefined) {
+          const input = rc.input as Record<string, unknown> | null;
+          if (typeof input !== 'object' || input === null || typeof input.file !== 'string' || !input.file || typeof input.stamp !== 'string') {
+            issues.push(`${label}: recipe.input must be { file, stamp } — what the op read`);
+          }
+        }
       }
 
       if (layer.kind === 'adjustment') {
