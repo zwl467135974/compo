@@ -375,8 +375,10 @@ fn read_project_file(dir: String, rel: String) -> Result<String, String> {
 /// tier then falls back to the app assets it already ships (u2netp).
 #[tauri::command]
 fn ml_model_path(app: AppHandle, name: String) -> Option<String> {
-    // tier ids are engine constants ([a-z0-9_]) — nothing else reaches a path
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') {
+    // tier ids are engine constants ([a-z0-9_-]: the face-parsing model is
+    // "face-parse-r18") — no separator or dot gets through, so nothing but
+    // models/<name>.onnx inside the resource dir can be reached
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-') {
         return None;
     }
     let dir = app.path().resource_dir().ok()?;

@@ -1273,9 +1273,10 @@ document needs.
   19 semantic classes (skin, per-side ears, brows, eyes, nose, lips,
   hair, neck, cloth) of the photo layer as run-length pairs
   `{ W, H, rle: [count, class, …] }` summing to W*H. Written by
-  `faceParse` (needs the optional model
-  `models/face-parse-r18.onnx`, CPU ~120 ms; gitignored until it earns
-  its size — the error carries the fetch one-liner). Consumed by the
+  `faceParse` (needs the face-parsing model
+  `models/face-parse-r18.onnx`, CPU ~120 ms; tracked in the repo and
+  bundled in the installer since 2026-11-28 — the error still carries the
+  fetch one-liner for a checkout without it). Consumed by the
   measured upgrades (per-side ear bands, feature shapes). The loader
   validates shape and class range; shared core in
   `src/paint/face-parse-core.ts`.

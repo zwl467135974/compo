@@ -55,9 +55,16 @@ step order, the honest score, the layered line-art-first roadmap) lives at
 4b. **`faceParse { id, modelRoot? }`** (v20, optional) — face parsing: the
    19-class semantic label map (skin / per-side ears / brows / eyes /
    nose / lips / hair / neck / cloth) stored as RLE on the layer's
-   `faceParse`. Needs the optional model (50 MB, CPU ~120 ms); the panel
+   `faceParse`. Needs the face-parsing model (53 MB, CPU ~120 ms — it ships
+   with the installer and is tracked in the repo); the panel
    ⑥ shows the overlay and the region census, the agent runs
-   `compo_face_paint { parse: true }`.
+   `compo_face_paint { parse: true }`. In the panel: 照片图层 defaults to a
+   layer named like one, 底图图层 / 线稿图层 to the active layer, else the
+   top of the stack (never the bottom, where the photo sits — these buttons
+   write pixels). ⑥ with a selection active parses the selection's box only
+   (the op's `rect`; outside it reads as background) — parsed whole, a
+   portrait loses an ear. The menu item toggles the panel; 确定 / 取消 close
+   it.
 4c. **panel ⑦ grid compare** — the shared kernel (the same one
    `compo_face_grid` and the verify script answer with) runs the 10×12
    per-cell ΔE in the editor: mean/p90/max + the worst cells in the
@@ -207,10 +214,13 @@ corrections); the grid told us WHERE, the pixels told us WHY.
   right means modeling the bust, outside the face line's scope. A flat
   measured clothing fill would win ΔE and lose the eye (the slab lesson
   the density table already paid for).
-- **Face-parsing model (optional, measured 2026-11-18)**: a 19-class
-  BiSeNet-R18 (`models/face-parse-r18.onnx`, 50 MB, CPU ~120 ms — fetch:
-  `curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`;
-  CelebAMask-HQ-trained — non-commercial licence). The runner
+- **Face-parsing model (measured 2026-11-18; shipped since 2026-11-28)**: a
+  19-class BiSeNet-R18 (`models/face-parse-r18.onnx`, 53 MB, CPU ~120 ms —
+  tracked in the repo and bundled in the installer; a checkout without it
+  fetches `curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`,
+  or the same path on hf-mirror.com where huggingface.co does not answer;
+  CelebAMask-HQ-trained — the export is MIT, the training images are for
+  non-commercial research: see NOTICE.md). The runner
   (`src/ml-parse.ts`) serves a label map for the measured upgrade; the
   PER-SIDE EAR BANDS from the ear classes are exact (both ears, no
   protrusion heuristic). NOT yet driving the shipped fit: the skin class

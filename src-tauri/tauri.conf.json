@@ -38,6 +38,7 @@
     "targets": "all",
     "resources": {
       "../models/u2netp.onnx": "models/u2netp.onnx",
+      "../models/face-parse-r18.onnx": "models/face-parse-r18.onnx",
       "../node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll": "onnxruntime.dll"
     },
     "icon": [

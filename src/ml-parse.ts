@@ -2,8 +2,9 @@
  *  the Genesis face line's hand-rolled walks approximate: skin/face, hair,
  *  per-side ears, brows, eyes, nose, lips, neck, cloth as one label map.
  *  Runs ONCE per faceFit (CPU onnxruntime, ~120ms at 512²); every render
- *  after that is model-free. Model: models/face-parse-r18.onnx (bundled;
- *  CelebAMask-HQ-trained — non-commercial licence, noted in AGENTS.md).
+ *  after that is model-free. Model: models/face-parse-r18.onnx (tracked in
+ *  the repo and bundled in the installer; CelebAMask-HQ-trained — its
+ *  licence term is in NOTICE.md).
  *  Node-side module (onnxruntime-node): the editor keeps its own tier. */
 import { existsSync } from 'node:fs';
 import { createCanvas, loadImage } from '@napi-rs/canvas';

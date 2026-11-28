@@ -22,7 +22,7 @@ When a photo should become a flat-colour painted portrait in the line the projec
 - **The box is not a detail.** Parsed whole, a portrait loses an ear and the hair swallows a shoulder. A box round the subject gives the parse the labels the hand-made run worked from, to the pixel
 - **The defaults were measured on one portrait.** Another face, another light, another garment: the stage runs, the numbers may want changing — the stops of a curve, how far a boundary may move. Every layer carries its recipe, so a re-run with another parameter is one batch away
 - **Strokes take the tone layers' own curve.** The stroke layers pass `palette: { curve }`; a palette measured again from the photo drifts from the plates under it and every dab shows. The skin's strokes also keep off creases (`toneBelow`) and off the features (the `skin-dabs` region)
-- **It costs about half a minute** at 1424×1796 (the regions alone are seven seconds), and the parse needs the optional model (`models/face-parse-r18.onnx`) — a photo already parsed needs none
+- **It costs about half a minute** at 1424×1796 (the regions alone are seven seconds), and the parse needs the face-parsing model (`models/face-parse-r18.onnx`, which ships with the installer) — a photo already parsed needs none
 - **What it gives is a likeness of this line's kind.** Cold readers of the op-painted portrait score it level with the hand-made one on craft, and name what the line has always been weak at: the smile at the corners of the mouth, the weight of the eye lines, the jaw's outline. Those are the kernels' next work, not the command's
 
 ## Verify

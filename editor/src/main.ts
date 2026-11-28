@@ -4401,6 +4401,30 @@ const panelHooks = {
   gridHeat: (r: GridCompareResult, rect: { x: number; y: number; w: number; h: number }): void => {
     gridHeat.set(r, rect);
   },
+  /** the active selection's box, in a layer's own pixels — the face panel's
+   *  parse runs on that box (the op's `rect`); null without a selection */
+  selectionBox: (layerId: string): { x: number; y: number; w: number; h: number } | null => {
+    const m = doc.manifest;
+    if (!m || !selection?.active || !selection.mask || selection.mask.length < m.canvas.width * m.canvas.height) return null;
+    const W = m.canvas.width, H = m.canvas.height;
+    const mask = selection.mask;
+    let x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        if (mask[y * W + x] <= 0) continue;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+    if (x1 < 0) return null;
+    // opposite corners through the layer transform (a flip swaps them)
+    const a = doc.docToLocal(layerId, x0, y0);
+    const b = doc.docToLocal(layerId, x1 + 1, y1 + 1);
+    if (!a || !b) return null;
+    return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+  },
 };
 
 /** 选择并遮住 (PS Select-and-Mask) — the refine workspace over the active

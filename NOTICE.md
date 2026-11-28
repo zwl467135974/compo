@@ -38,3 +38,24 @@ this repository. [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) by
 Zheng Peng et al. (2024), MIT license; ONNX export from
 onnx-community/BiRefNet_lite-ONNX. Users who download it themselves are
 bound by its license terms.
+
+## Face-parsing model (`models/face-parse-r18.onnx`)
+
+A 19-class face parser — BiSeNet with a ResNet-18 backbone, trained on
+CelebAMask-HQ. The file is the ONNX export `resnet18.onnx` from
+[yakhyo/face-parsing](https://github.com/yakhyo/face-parsing) (release
+`weights`), as mirrored unchanged under the name `bisenet_resnet18.onnx` by
+[thedemons/mirayu-models](https://huggingface.co/thedemons/mirayu-models)
+(folder `bisenet-resnet18-celebamask`, repository commit `dc44090`;
+53,205,364 bytes; sha256
+`0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f`).
+**Licence:** the BiSeNet code and the ONNX export are MIT. The weights were
+trained on CelebAMask-HQ, whose images are for non-commercial research and
+educational use — whether that restricts the use of the model's outputs is
+for each user to check, as the mirroring repository states. The file is
+tracked here and bundled in the installer by the owner's decision of
+2026-11-28 (the hard floor: heavy assets ship inside the installer, no
+runtime downloads); anyone redistributing the installer or using the model
+commercially carries that term. Attribution: Yakhyokhuja Valikhujaev
+(yakhyo/face-parsing), after Changqian Yu et al. (BiSeNet) and the
+CelebAMask-HQ authors.

@@ -3635,7 +3635,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       pcx.drawImage(pimg, 0, 0);
       const { parseFaceLabels, FACE_PARSE_MODEL } = await import('./ml-parse.js');
       if (!existsSync(resolve(modelRoot, FACE_PARSE_MODEL))) {
-        throw new Error(`faceParse: the parsing model is not installed (${resolve(modelRoot, FACE_PARSE_MODEL)}). Fetch it: curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`);
+        throw new Error(`faceParse: the parsing model is not installed (${resolve(modelRoot, FACE_PARSE_MODEL)}). Fetch it: curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx (the model is tracked in the repo and ships in the installer; where huggingface.co does not answer, the same path on hf-mirror.com serves it)`);
       }
       let W = pimg.width, H = pimg.height, x0 = 0, y0 = 0;
       let pixels = pcx.getImageData(0, 0, W, H).data;

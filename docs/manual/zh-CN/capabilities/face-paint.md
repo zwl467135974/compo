@@ -43,8 +43,11 @@ ps: 参照照片画人像；区别——读取是密集的（抠图+场+调色�
    盒平均回写底图——五官关键处获得子像素平滑，区域外一字不动。
 4b. **`faceParse { id, modelRoot? }`**（v20，可选）——人脸解析：19 类
    语义掩码（皮肤/逐侧耳/眉/眼/鼻/唇/发/颈/衣）以 RLE 存为层的
-   `faceParse`。需可选模型（50 MB，CPU ~120ms）；面板 ⑥ 显示覆盖层与
-   区域占比，agent 走 `compo_face_paint { parse: true }`。
+   `faceParse`。需人脸解析模型（53 MB，CPU ~120ms——随安装包发布，也在仓库里）；面板 ⑥ 显示覆盖层与
+   区域占比，agent 走 `compo_face_paint { parse: true }`。面板里：照片图层 默认选名字像
+   照片的那层，底图图层 / 线稿图层 默认选活动图层，否则选最上层（不选最底层——照片
+   通常在那儿，而这些按钮会写像素）。有选区时 ⑥ 只解析选区框（即 op 的 `rect`，框外
+   计为背景）——整张解析人像会丢一只耳朵。菜单项开关面板；确定 / 取消 关闭它。
 4c. **面板 ⑦ 网格对比**——共享内核（与 `compo_face_grid`、验收脚本同一
    个）在编辑器内跑 10×12 逐格 ΔE：状态行给 mean/p90/max + 最差格，
    热图覆盖层落在绘画层（诊断用，重跑 ②③ 即恢复）。
@@ -156,10 +159,11 @@ hairLocks?, detail?, detailRegions?, detailScale?, soften? }`
   c6r11/c7r11 保持 ΔE 41-53）。轮廓自逐侧底部锚点（v18：角格清除）
   起是诚实的，**色调**不是：画对它意味着建模头胸，超出脸部线的范围。
   一块平测衣物色填充会赢 ΔE 输掉眼睛（密度表已经付过学费的"平板"教训）。
-- **人脸解析模型（可选，2026-11-18 实测）**：19 类 BiSeNet-R18
-  （`models/face-parse-r18.onnx`，50 MB，CPU ~120ms——获取：
-  `curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`；
-  CelebAMask-HQ 训练——非商用许可）。运行器（`src/ml-parse.ts`）把标签
+- **人脸解析模型（2026-11-18 实测，2026-11-28 起随包）**：19 类 BiSeNet-R18
+  （`models/face-parse-r18.onnx`，53 MB，CPU ~120ms——入仓并打进安装包；没有它的检出用
+  `curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx`
+  获取，huggingface.co 不通时换 hf-mirror.com 的同一路径；
+  CelebAMask-HQ 训练——导出件是 MIT，训练图像限非商业研究：见 NOTICE.md）。运行器（`src/ml-parse.ts`）把标签
   图供拟合的测量升级；耳类给的**逐侧耳带**是精确的（双耳、无需
   外凸启发式）。**尚未驱动出厂拟合**：skin 类是实心核心、比可见软焦皮肤
   窄 2-4px（掩模轮廓把头发画到照片可见的颌部上，ΔE +1.3）、耳标签在耳垂

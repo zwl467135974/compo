@@ -26,11 +26,13 @@ let lastFit: FaceFitData | null = null;
 /** the label map of the last parse run in this panel — until the document reloads */
 let lastParse: { labels: Uint8Array; w: number; h: number; photoId: string } | null = null;
 
-/** `hooks.loadSelection` receives a document-sized mask when 解析类别 → 载入选区 is pressed */
-export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>, hooks?: { loadSelection?: (mask: Uint8Array) => void; gridHeat?: (r: GridCompareResult, rect: { x: number; y: number; w: number; h: number }) => void }): void {
+/** `hooks.loadSelection` receives a document-sized mask when 解析类别 → 载入选区 is pressed;
+ *  `hooks.selectionBox` gives the active selection's box in a layer's own pixels — ⑥ parses
+ *  that box when there is a selection (the op's `rect`), the whole layer when there is not. */
+export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layerId: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>, hooks?: { loadSelection?: (mask: Uint8Array) => void; gridHeat?: (r: GridCompareResult, rect: { x: number; y: number; w: number; h: number }) => void; selectionBox?: (layerId: string) => { x: number; y: number; w: number; h: number } | null }): void {
   if (panel) { panel.close(); return; }
-  panel = openShell('面部绘画 — 读取拟合 → 底图 → 笔画');
-  const body = panel.body;
+  const shell = openShell('面部绘画 — 读取拟合 → 底图 → 笔画');
+  const body = shell.body;
   body.style.minWidth = '320px';
 
   const status = document.createElement('div');
@@ -52,23 +54,38 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
     s.style.cssText = 'flex:1;';
     return s;
   };
-  const fillLayers = (sel: HTMLSelectElement, filter: (kind: string, group: boolean) => boolean): void => {
+  // `filter` true = listed. (It was inverted from the panel's first day: the
+  // photo list came out empty and the paint list held everything but images,
+  // so no button could reach a layer.)
+  const fillLayers = (sel: HTMLSelectElement, filter: (kind: string, group: boolean) => boolean, topmost = false): void => {
     sel.innerHTML = '';
     for (const l of doc.layers) {
-      if (!filter(l.kind, l.isGroup === true)) {
+      if (filter(l.kind, l.isGroup === true)) {
         const o = document.createElement('option');
         o.value = l.id; o.textContent = l.name || l.id;
         sel.append(o);
       }
     }
+    if (!topmost || sel.options.length === 0) return;
+    // a paint target defaults to the active layer, else the TOP of the stack:
+    // the bottom is where the photo usually sits, and a button writes pixels
+    const active = Array.from(sel.options).findIndex((o) => o.value === doc.activeLayerId);
+    sel.selectedIndex = active >= 0 ? active : sel.options.length - 1;
   };
 
   const photoSel = select();
   fillLayers(photoSel, () => true);
+  // the photo: a layer named like one, else the active layer, else the bottom
+  {
+    const opts = Array.from(photoSel.options);
+    const named = opts.findIndex((o) => /photo|照片|底稿/i.test(o.textContent));
+    const active = opts.findIndex((o) => o.value === doc.activeLayerId);
+    photoSel.selectedIndex = named >= 0 ? named : active >= 0 ? active : 0;
+  }
   const paintSel = select();
-  fillLayers(paintSel, (kind, group) => kind === 'image' && !group);
+  fillLayers(paintSel, (kind, group) => kind === 'image' && !group, true);
   const outlineSel = select();
-  fillLayers(outlineSel, (kind, group) => kind === 'image' && !group);
+  fillLayers(outlineSel, (kind, group) => kind === 'image' && !group, true);
 
   row('照片图层', photoSel);
   row('底图图层', paintSel);
@@ -306,20 +323,23 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
     }
   });
 
-  // ⑥ 人脸解析 (v20, optional): the 19-class semantic label map — the
-  // overlay shows what the model sees, the census answers in words. The
-  // model is an OPTIONAL 50 MB fetch; absent → the button says how to get
-  // it. The same labels the measured-upgrade reads consume (per-side ear
-  // bands; feature shapes next).
-  const parseBtn = btn('⑥ 人脸解析（语义掩码覆盖层 + 区域占比——可选模型）');
+  // ⑥ 人脸解析 (v20): the 19-class semantic label map — the overlay shows
+  // what the model sees, the census answers in words. The model ships with
+  // the installer (and in the repo); a checkout without it → the button
+  // says how to get it. The same labels the measured-upgrade reads consume
+  // (per-side ear bands; feature shapes next).
+  const parseBtn = btn('⑥ 人脸解析（语义掩码覆盖层 + 区域占比）');
   body.append(parseBtn);
   parseBtn.addEventListener('click', async () => {
     try {
       parseBtn.disabled = true;
       const { buf, w, h } = pixelsOf(photoSel.value);
-      say('人脸解析中（可选模型 ~50 MB，首次会下载）…');
-      const parse = await parseFaceMaskWeb(buf, w, h);
-      if (!parse) throw new Error('解析模型未安装（models/face-parse-r18.onnx，50 MB）。获取：curl -sL https://huggingface.co/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx');
+      // a selection is the box (the op's rect): parsed whole, a portrait
+      // loses an ear; without one the whole layer is parsed
+      const box = hooks?.selectionBox?.(photoSel.value) ?? null;
+      say(`人脸解析中（模型 ~50 MB，首次加载稍慢）${box ? `：选区框 ${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.w)}×${Math.round(box.h)}` : ''}…`);
+      const parse = await parseFaceMaskWeb(buf, w, h, box);
+      if (!parse) throw new Error('解析模型不在（models/face-parse-r18.onnx，随应用安装）。开发检出里获取：curl -sL https://hf-mirror.com/thedemons/mirayu-models/resolve/main/bisenet-resnet18-celebamask/bisenet_resnet18.onnx -o models/face-parse-r18.onnx');
       const store = doc.getRaster(paintSel.value);
       if (!store) throw new Error('覆盖层没有像素（选择一个有像素的草稿层）');
       const bw = store.width, bh = store.height;
@@ -342,7 +362,7 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
       }
       lastParse = { labels: parse.labels, w, h, photoId: photoSel.value };
       const census = faceParseCensus(parse.labels).map((c) => `c${c.cls}:${c.pct}%`).join(' ');
-      say(`解析完成：${census}`);
+      say(`解析完成${box ? '（只解析了选区框，框外计为背景）' : ''}：${census}`);
     } catch (e) {
       say(`失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -469,5 +489,15 @@ export function openFacePaintPanel(doc: DocumentModel, convTrail?: Array<{ layer
 
   body.append(status);
 
-  panel = { body, close: () => { panel = null; } };
+  // the menu toggles the panel, so closing takes the dialog off the screen
+  // too (it used to only forget it: the next open left a second one behind),
+  // and the head's 确定 / 取消 close it — every button above applies at once
+  const close = (): void => {
+    shell.close();
+    panel = null;
+  };
+  panel = { body, close };
+  const head = body.closest('.dialog')!;
+  head.querySelector('[data-act="ok"]')!.addEventListener('click', close);
+  head.querySelector('[data-act="cancel"]')!.addEventListener('click', close);
 }

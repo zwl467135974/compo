@@ -5760,3 +5760,43 @@ parameters, the batch and the project as the command left it.
   the judges name is the kernels' next work. The Rust engine does not mirror
   any of it; the parse still needs the optional model, whose installer
   inclusion waits on the owner's licence decision.
+
+## 2026-11-28 — record: the face-parsing model ships (item 3.11's second half)
+
+- **The owner's decision (2026-11-28): the model is used, so it ships.** The
+  file (`models/face-parse-r18.onnx`, 53,205,364 bytes, sha256
+  `0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f`) is
+  tracked in the repo like the other tiers and listed in the Tauri bundle's
+  resources. `NOTICE.md` carries its source (the ONNX export of
+  yakhyo/face-parsing, mirrored unchanged by thedemons/mirayu-models), its
+  hash and its licence term: the export is MIT, the CelebAMask-HQ training
+  images are for non-commercial research.
+- **It was not on this machine, and the editor could not have loaded it
+  anywhere.** The file was git-ignored; huggingface.co does not answer from
+  here (hf-mirror.com served the same bytes — its LFS checksum matches); the
+  dev server had no route for the model; and the shell's `ml_model_path`
+  refused every name with a hyphen — which is this model's name — so the
+  packaged editor fell through to a `/models/` URL the packaged app does not
+  serve. Route added, name check fixed (`cargo check` passes; the shell's
+  debug build stages the file under `target/debug/models/`).
+- **The face panel's layer lists were inverted from its first day**
+  (2026-11-17): the photo list came out empty and the paint list held
+  everything but image layers, so no button could reach a layer. Fixed. The
+  paint and line-art lists default to the active layer, else the top of the
+  stack — the bottom is where the photo sits, and these buttons write
+  pixels. The menu item toggles the panel (its close used to only forget it,
+  and the next open left a second dialog behind); 确定 / 取消 close it.
+- **⑥ parses the selection's box when there is a selection** — the op's
+  `rect`, which the closing card found necessary. On the demo portrait
+  (1424×1796), inside one box round the head: parsed whole — squashed to
+  512² — the labels carry one ear and one eye (lEar 0.6%, lEye 0.4%, no rEar,
+  no upper lip); parsed in the box, rEar 2%, rBrow 0.8%, rEye 0.5% and uLip
+  0.3% appear, and the left ear and eye drop under 0.05%. Either way this
+  face shows the model one ear a side.
+- **Checked**: `test/ml-parse.test.ts` runs its model test instead of
+  skipping it. In the dev editor ⑥ loads the model over the new route
+  (1.0–1.5 s wasm), writes the overlay and `faceParse` on the photo layer;
+  the lists preselect the photo and the active paint layer; the menu,
+  确定 and 取消 leave one dialog or none.
+- **Not done**: the packaged installer was neither built nor launched — the
+  resource line is verified as far as the shell's debug build staging it.

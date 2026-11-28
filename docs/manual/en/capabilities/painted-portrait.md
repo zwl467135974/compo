@@ -75,8 +75,8 @@ As the agent, one call:
   the plates under it and every dab shows. The skin's strokes also keep off
   creases (`toneBelow`) and off the features (the `skin-dabs` region)
 - **It costs about half a minute** at 1424×1796 (the regions alone are
-  seven seconds), and the parse needs the optional model
-  (`models/face-parse-r18.onnx`) — a photo already parsed needs none
+  seven seconds), and the parse needs the face-parsing model
+  (`models/face-parse-r18.onnx`, which ships with the installer) — a photo already parsed needs none
 - **What it gives is a likeness of this line's kind.** Cold readers of the
   op-painted portrait score it level with the hand-made one on craft, and
   name what the line has always been weak at: the smile at the corners of

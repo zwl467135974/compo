@@ -320,7 +320,7 @@ commands compiled but were not run in the built app.
 watcher and in the shell; the face-parse model, or a smaller one, ships with
 the installer as the hard floor already requires.
 
-*2026-11-26 instance guard landed; model shipping remains owner-gated.*
+*2026-11-26 instance guard landed; 2026-11-28 the model ships.*
 `compo watch` keeps one live claim per resolved project in an OS-temp lock,
 refuses a second live claim with the first pid and address, supports explicit
 `--force` takeover, recovers dead-pid locks, and releases on a normal close.
@@ -328,8 +328,9 @@ The token keeps a pre-takeover handle from deleting the new claim. The Tauri
 shell registers `tauri-plugin-single-instance` first and restores/focuses the
 existing `main` window on a second launch. `test/watch-lock.test.ts` covers
 six lock and lifecycle cases; `cargo check` passes. The packaged GUI was not
-run. The model file is in the checkout, but it is not in the installer
-resources until the owner settles its licence and packaging decision.
+run. The model file is tracked and in the installer's resources since
+2026-11-28, by the owner's decision; the editor's parse button, which could
+not reach it before, runs (ROADMAP, 2026-11-28).
 
 ## 4. Corrections to the agent-side list
 

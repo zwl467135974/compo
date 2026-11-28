@@ -263,6 +263,9 @@ function mlAssets(): Plugin {
   const devOnly: Array<[string, string]> = [
     ['/models/u2net.onnx', 'models/u2net.onnx'],
     ['/models/birefnet_lite.onnx', 'models/birefnet_lite.onnx'],
+    // the face-parsing model ships in the Tauri bundle resources too; dev
+    // serves it from the repo, or the panel's parse button has no model
+    ['/models/face-parse-r18.onnx', 'models/face-parse-r18.onnx'],
   ];
   return {
     name: 'compo-ml-assets',

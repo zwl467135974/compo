@@ -1020,8 +1020,8 @@ paint ops（legacy 笔画族、`paintBucket`、原生 v2 引擎的 atop 合成�
 - **v20** —— `layer.faceParse`：人脸解析标签图——照片图层的 19 个语义
   类（皮肤、逐侧耳、眉、眼、鼻、唇、发、颈、衣），以游程对
   `{ W, H, rle: [count, class, …] }` 存储且计数和为 W*H。由 `faceParse`
-  写入（需可选模型 `models/face-parse-r18.onnx`，CPU ~120ms；未赢得
-  体积前不入仓已 gitignore——错误信息带获取一行命令）。被测量升级
+  写入（需人脸解析模型 `models/face-parse-r18.onnx`，CPU ~120ms；2026-11-28 起
+  入仓并打进安装包——没有它的检出，错误信息仍带获取一行命令）。被测量升级
   消费（逐侧耳带、特征形状）。加载器校验形状与类别范围；共享核心在
   `src/paint/face-parse-core.ts`。
 

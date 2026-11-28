@@ -1,10 +1,11 @@
 /**
- * ML face parsing — the editor side of the optional face-parsing model.
+ * ML face parsing — the editor side of the face-parsing model.
  * Same shape as ml-subject.ts: onnxruntime-web (WASM, single thread — the
  * 平民 hard floor), the model served from /models/ (dev) or the Tauri
- * asset protocol (packaged), any failure → null (the button says so).
- * The model is an OPTIONAL 50 MB fetch (not bundled by default — see the
- * face-paint manual's walls); inference ~0.5-2 s WASM, once per click.
+ * asset protocol (packaged: it ships in the bundle's resources), any
+ * failure → null (the button says so).
+ * The model is 50 MB (tracked in the repo like the other tiers); inference
+ * ~0.5-2 s WASM, once per click.
  */
 import { FACE_PARSE_CLASSES, rleEncodeFaceParse, type FaceParseData } from '../../src/paint/face-parse-core.js';
 
@@ -65,16 +66,24 @@ async function loadSession(): Promise<OrtSessionLike | null> {
 }
 
 /** the semantic label map (box resolution) for the RGBA pixels, or null
- *  when the optional model is not served/installed */
-export async function parseFaceMaskWeb(buf: Uint8ClampedArray, w: number, h: number): Promise<FaceParseData | null> {
+ *  when the model is not served/installed. With a `box` (layer px) only
+ *  that box is parsed — the op's `rect`: the model sees one 512² picture
+ *  whatever the layer's size — and the box reads as background around it;
+ *  without one the whole layer is, as `src/ml-parse.ts` does it. */
+export async function parseFaceMaskWeb(buf: Uint8ClampedArray, w: number, h: number, box?: { x: number; y: number; w: number; h: number } | null): Promise<FaceParseData | null> {
   const session = await loadSession();
   if (!session) return null;
   const S = 512;
+  const bx = box ? Math.max(0, Math.min(w - 1, Math.round(box.x))) : 0;
+  const by = box ? Math.max(0, Math.min(h - 1, Math.round(box.y))) : 0;
+  const bw = box ? Math.max(0, Math.min(w - bx, Math.round(box.w))) : w;
+  const bh = box ? Math.max(0, Math.min(h - by, Math.round(box.h))) : h;
+  if (bw < 1 || bh < 1) return null;
   const tex = new Float32Array(3 * S * S);
   for (let y = 0; y < S; y++) {
-    const sy = Math.min(h - 1, Math.round((y / S) * h));
+    const sy = by + Math.min(bh - 1, Math.round((y / S) * bh));
     for (let x = 0; x < S; x++) {
-      const sx = Math.min(w - 1, Math.round((x / S) * w));
+      const sx = bx + Math.min(bw - 1, Math.round((x / S) * bw));
       const p = (sy * w + sx) * 4;
       const i = y * S + x;
       tex[i] = buf[p] / 255;
@@ -88,14 +97,14 @@ export async function parseFaceMaskWeb(buf: Uint8ClampedArray, w: number, h: num
   const [, C, OH, OW] = t.dims;
   const data = t.data;
   const labels = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    const sy = Math.min(OH - 1, Math.round((y / h) * OH));
-    for (let x = 0; x < w; x++) {
-      const sx = Math.min(OW - 1, Math.round((x / w) * OW));
+  for (let y = 0; y < bh; y++) {
+    const sy = Math.min(OH - 1, Math.round((y / bh) * OH));
+    for (let x = 0; x < bw; x++) {
+      const sx = Math.min(OW - 1, Math.round((x / bw) * OW));
       const si = sy * OW + sx;
       let best = 0, bv = -Infinity;
       for (let c = 0; c < C; c++) { const v = data[c * OH * OW + si]; if (v > bv) { bv = v; best = c; } }
-      labels[y * w + x] = best;
+      labels[(by + y) * w + bx + x] = best;
     }
   }
   return { W: w, H: h, labels };
