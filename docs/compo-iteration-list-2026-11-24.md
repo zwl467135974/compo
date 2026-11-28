@@ -97,8 +97,10 @@ closing card is closed on the agent surface**: the portrait is painted
 through compo by one command, and the task card holds the deliverable, the
 parameters and the project. Left by the owner's choice (2026-11-28: the face
 line's own work, not this list's): the command's entry in the editor, and
-the likeness gap the cold judges name, which is the kernels' work. The Rust
-`apply` mirrors `fieldStrokes`' planner since 2026-11-28, and 配方…
+the likeness gap the cold judges name, which is the kernels' work. The face
+line finishes in TS first — the owner's decision of the same day (ROADMAP):
+what is still being built is built in TS, and mirrored to Rust after. The
+Rust `apply` mirrors `fieldStrokes`' planner since 2026-11-28, and 配方…
 re-runs a raster transform's recipe in place since the same day (ROADMAP).
 
 ### P0 — nothing new in the format or the engine; every task repeats them

@@ -207,6 +207,14 @@ rules are about effort, and each one can be checked against the transcript:
   land new capability format-first (the agent layer gets it free); an
   editor-resident interactive algorithm ships WITH its op; every core raise
   ships with its UI affordance or is labelled agent-only.
+- **Two engines, one order of work (settled 2026-11-28).** New capability
+  is written in the TS engine first — the agent surface (an op and its
+  format), then the editor's UI — and the Rust engine carries a mirror of
+  that, kept at one answer by the parity gates (`npm run parity:rust`);
+  the Rust MCP stays. The 2026-11-01 end-state ("the TS engine → frozen
+  reference") is superseded: TS is not frozen, it is where the work starts.
+  A line still being finished — the face line is, on 2026-11-28 — stays in
+  TS until it is done; its Rust mirror comes after.
 - Changes to what gets saved in `manifest.json` mean a format version bump and
   a docs/format.md update in the same commit.
 - Docs are bilingual: the English file is canonical, each with a `*.zh-CN.md`

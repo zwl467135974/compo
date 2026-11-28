@@ -65,6 +65,12 @@ Phases (each gated; gates are exit criteria, not aspirations):
   Original framing: scope of R1–R6 was exactly the CURRENT capability,
   both surfaces (gui+cli); "按当前已有能力下，完成出一个完美的产品."
 
+**Partly superseded on 2026-11-28** (the decision of that day, the last
+section of this file): the TS engine is not frozen — new capability is
+written in TS first and mirrored to Rust, and the Rust MCP stays. What
+stands of this decision: the shipped app needs no Node, and the Rust
+engine is "better, never different" behind parity gates.
+
 ## 2026-11-01 R1 CLOSED + R2 the op surface — the Rust engine battle report
 
 **R1 (closed, b1d0814):** both parity corpora at 0 delta. The rounding
@@ -6268,3 +6274,34 @@ and `src-tauri/tauri.conf.json`, as at v0.5.0.
 - **How.** Through gitee's API, with the account's own token — the one git
   holds for the remote. Unsigned, by the owner's word of the day: no
   certificate, nothing sold, installed by the owner's own hand.
+
+## 2026-11-28 decision — two engines, one order of work: TS first, Rust the mirror
+
+Settled with the project owner the day v0.6.0 shipped, on the question
+the release raised — whether the desktop app is all Rust yet, and what the
+Rust engine is for.
+
+- **The decision.** TS is where new capability is written first: an op and
+  its format on the agent surface, then the editor's UI. The Rust engine
+  carries a mirror of that, kept at one answer by the parity gates
+  (`npm run parity:rust`), and its MCP stays.
+- **What it changes.** The 2026-11-01 campaign decision named one end-state
+  — "the node-free, single-native-core", the CLI switched to the native
+  binary, "the TS engine → frozen reference" (R6). That end-state is
+  superseded. What stands of it: the shipped app needs no Node (the Rust
+  engine sits beside it — the paint engine, the native matte, the MCP
+  sidecar); the Rust engine is "better, never different", every mirror
+  crossing a parity gate; the editor keeps its DOM UI.
+- **What it does not change.** The editor's compositing is the shared TS
+  core running in the WebView; the repository's CLI and MCP (`npm run mcp`)
+  run on Node. Neither moves. The op surface is mirrored op by op as TS
+  grows it, and the mirror lags by design: `compo-rs apply` refuses an op
+  it does not carry, by name.
+- **The face line.** It is not finished — the owner said so the same day;
+  the painted portrait's entry in the editor and the likeness gap are open.
+  It stays in TS until it is, and its Rust mirror is work for after.
+- **Where the mirror stands on this day**, for the next mirror's map:
+  render, PSD import and export, CMYK, watch, the paint engine and deep
+  color are at parity with gates of their own; `refineMask`, `fieldStrokes`
+  (planner and trigonometric functions), hygiene and the validator were
+  mirrored on 2026-11-28; the validator promises no false refusals.
