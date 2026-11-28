@@ -442,6 +442,44 @@ fn main() {
         }
         return;
     }
+    if cmd == "paint-strokes" {
+        // The same core over many records in ONE process: the layer PNG is
+        // decoded and encoded once and the records replay in order. The
+        // per-record command above spends a decode and an encode on every
+        // stroke — in the thousands that is most of a replay's time, and a
+        // plan from `fieldStrokes` runs to tens of thousands.
+        //   paint-strokes <layer.png> <records.json> [--sx S --sy S] [--from N]
+        // `records.json` is the array a layer stores (or a strokePath op
+        // object, for one). Prints {"strokes": N} when done. Records carry
+        // layer-local points: the mapping is the scale and nothing else.
+        let png = PathBuf::from(args.get(2).unwrap_or_else(|| fail("paint-strokes: missing layer.png")));
+        let list_path = PathBuf::from(args.get(3).unwrap_or_else(|| fail("paint-strokes: missing records.json")));
+        let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned());
+        let num = |name: &str, d: f64| flag(name).and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
+        let sx = num("--sx", 1.0);
+        let sy = num("--sy", 1.0);
+        if sx <= 0.0 || sy <= 0.0 { fail("paint-strokes: --sx and --sy must be above 0"); }
+        let from = num("--from", 0.0).max(0.0) as usize;
+        let bytes = fs::read(&png).unwrap_or_else(|e| fail(&format!("{}: {e}", png.display())));
+        let img = crate::decode_png(&bytes, &png.to_string_lossy());
+        let (w, h) = (img.w as i32, img.h as i32);
+        let list: serde_json::Value = serde_json::from_slice(&fs::read(&list_path).unwrap_or_else(|e| fail(&format!("records read: {e}")))).unwrap_or_else(|e| fail(&format!("records parse: {e}")));
+        let records: Vec<serde_json::Value> = match list {
+            serde_json::Value::Array(items) => items,
+            one @ serde_json::Value::Object(_) => vec![one],
+            _ => fail("paint-strokes: records must be a JSON array of stroke records"),
+        };
+        if from > records.len() { fail(&format!("paint-strokes: --from {} is past the {} records", from, records.len())); }
+        let to_local = |p: (f64, f64)| -> (f64, f64) { (p.0 / sx, p.1 / sy) };
+        let mut px = img.px;
+        for (i, rec) in records.iter().enumerate().skip(from) {
+            crate::paint_v2::stroke_v2_execute(&mut px, w, h, rec, &to_local, sx, None, false)
+                .unwrap_or_else(|e| fail(&format!("paint-strokes: stroke {i}: {e}")));
+        }
+        crate::encode_png(&png, w as u32, h as u32, &px);
+        println!("{}", serde_json::to_string(&serde_json::json!({ "strokes": records.len() - from })).unwrap());
+        return;
+    }
     if cmd == "__puppet-warp" {
         // __puppet-warp <in.png> <density> <expansion> <sx> <sy> <dx> <dy> <mode> <out.png>
         let in_png = args.get(2).unwrap_or_else(|| fail("__puppet-warp: missing in.png"));

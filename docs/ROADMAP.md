@@ -5800,3 +5800,58 @@ parameters, the batch and the project as the command left it.
   确定 and 取消 leave one dialog or none.
 - **Not done**: the packaged installer was neither built nor launched — the
   resource line is verified as far as the shell's debug build staging it.
+
+## 2026-11-28 — record: the iteration list, item 3.9 — what it left open
+
+- **The dialog has the op's other knobs.** 更多参数 opens 步长, 一致度, 收细,
+  抖动, 换档, 离边 and 暗处 with the op's defaults, and a recipe that leaned on
+  any of them opens with them shown and its values in place. On the portrait,
+  一致度 0.1 → 0 takes the plan from 51,020 to 158,918 strokes without leaving
+  the dialog — the message used to send the reader to the op for it.
+- **The preview can be dragged.** The 100% window opens round the strokes and
+  moves anywhere in the picture (a drag; a double-click comes back); it stays
+  where it was put across a slider and opens round the strokes again on a new
+  source or region. Only the strokes that reach the window are drawn, so a
+  drag over tens of thousands answers at once.
+- **A bake is the records' pixels.** `bake: 'native'` has the paint engine
+  rasterize the plan's own records in one pass, and the file it writes is the
+  records' file, byte for byte. `bake: true` (now also `'ts'`) stays the
+  shared TS brush engine, because every recipe recorded before today re-runs
+  through it — and it is another rasterizer: on one plan at 1.5 px wide the
+  records paint 7,396 px and the TS bake 3,844, all but 13 of them inside the
+  records' footprint. The editor's dialog writes the native bake through the
+  engine's wasm shell, and the file it saves is the op's — checked over the
+  portrait on a 51,020-stroke plan, zero bytes apart. That took writing the
+  PNG from the rasterizer's own bytes (`encodeRgbaPng`) instead of through a
+  canvas: a canvas stores pixels premultiplied and does not give back the RGB
+  under a low alpha, and 554,772 painted pixels of a stroke's soft edge came
+  back changed. The dialog falls back to the TS bake only when the shell did
+  not load, and the recipe says which rasterizer ran.
+- **The engine was spending more on a clone than on the stroke.** Every
+  replayed stroke cloned the whole layer surface for its pre-stroke snapshot.
+  The composite reads a tile's pre-stroke pixels once, before it writes that
+  tile (a batch reads all its tiles before it writes any), so it now reads
+  them off the target itself. `cargo test` 118 + 149 green. On the
+  51,020-stroke plan over 1424×1796 the file is unchanged byte for byte and
+  the op's time went from 118.6 s to 7.4 s; the editor's write through the
+  wasm shell, which counts the strokes in its button while the page keeps
+  answering, takes 5.1 s where the TS bake took 10.7 s.
+- **`compo-rs paint-strokes`** replays a whole list of records in one process,
+  the PNG decoded and encoded once; the TS replay uses it for every tail of
+  more than one record (`paint-stroke` stays for one stroke, and as the
+  fallback for an engine older than the command).
+- **The packaged app never had the paint engine.** The vite plugin that
+  copies bundled binaries into `gui/` used each entry's source path as its
+  destination, so the engine's wasm — the one entry whose source is not
+  under the repo's assets — landed at `gui/engine-rs/target/…` and
+  `/assets/compo-paint.wasm` was never written: in the packaged editor the
+  v2 brush, the face panel's strokes and this bake all fell back. The route
+  now says where a file goes, and the copy runs on a build only (the dev
+  server ran it on every restart, a change to the config being one). Checked
+  with one `editor:build`; the committed `gui/` snapshot was put back as it
+  was.
+- **Not done**: the Rust `apply` does not mirror `fieldStrokes` itself — the
+  planner is TS, and the bake above is the engine replaying what it planned.
+  No npm script builds the wasm shell (`cargo build --release --lib --target
+  wasm32-unknown-unknown` in `engine-rs`; the vite comment that named one is
+  corrected).

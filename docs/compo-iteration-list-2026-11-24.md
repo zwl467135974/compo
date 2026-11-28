@@ -293,6 +293,16 @@ writes the bake; on an opaque source it writes the same pixels the op does.
 Not mirrored in the Rust engine; the records mode is agent-only (a browser
 page cannot replay records).
 
+*2026-11-28, what it left open.* The dialog has the op's other knobs under
+更多参数 and a preview that can be dragged anywhere in the picture.
+`bake: 'native'` is the records' own pixels — the paint engine rasterizes
+the plan's records in one pass — and the editor writes it through the
+engine's wasm shell, so its file is the op's. `bake: true` stays the TS brush
+engine, another rasterizer, for the recipes recorded before that day. The
+engine no longer clones the layer surface for every replayed stroke: a
+51,000-stroke bake went from 118.6 s to 7.4 s with the file unchanged. The
+Rust `apply` still does not mirror the op (ROADMAP, 2026-11-28).
+
 **3.10 Recipes, snapshots, hygiene (both, M).** A baked layer records the op,
 the parameters and the seed that made it, so it can be re-run; the history
 gains snapshots; a command lists and removes unreferenced assets.

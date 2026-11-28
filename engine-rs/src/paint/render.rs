@@ -816,6 +816,15 @@ impl DabValues<'_> {
 /// Incremental stroke rendering: feed points, query the accumulated
 /// coverage (the composite onto pixels lands with T6's surface/format
 /// abstraction).
+/// Where a composite reads a tile's pre-stroke pixels from: a surface kept
+/// for the purpose (the interactive paths, whose target has moved on since
+/// the stroke began), or the target itself, tile by tile before that tile is
+/// written — the same pixels, without a copy, when nothing else has touched it.
+enum Pre<'a> {
+    Surf(&'a Surface),
+    Target,
+}
+
 #[derive(Clone, Debug)]
 pub struct StrokeRenderer {
     pub ctx: BrushContext,
@@ -1497,6 +1506,31 @@ impl StrokeRenderer {
         selection: Option<&GraySelection>,
         lock_transparency: bool,
     ) -> Rect {
+        self.composite_union_pre(others, Pre::Surf(pre), target, selection, lock_transparency)
+    }
+
+    /// [`composite_union_many`](Self::composite_union_many) onto a target
+    /// nothing has touched since the passes began — the same tile-by-tile
+    /// reading of the target as [`composite_onto_self`](Self::composite_onto_self),
+    /// no clone of the surface.
+    pub fn composite_union_onto_self<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a Self>,
+        target: &mut Surface,
+        selection: Option<&GraySelection>,
+        lock_transparency: bool,
+    ) -> Rect {
+        self.composite_union_pre(others, Pre::Target, target, selection, lock_transparency)
+    }
+
+    fn composite_union_pre<'a>(
+        &self,
+        others: impl IntoIterator<Item = &'a Self>,
+        pre: Pre<'_>,
+        target: &mut Surface,
+        selection: Option<&GraySelection>,
+        lock_transparency: bool,
+    ) -> Rect {
         let mut merged = self.clone();
         for other in others {
             merged.cov.union_max(&other.cov);
@@ -1504,7 +1538,7 @@ impl StrokeRenderer {
                 to.union_max(from);
             }
         }
-        merged.composite(pre, target, selection, lock_transparency, true)
+        merged.composite_pre(pre, target, selection, lock_transparency, true)
     }
 
     /// Live preview of a stroke painted as several passes (the stroke, then
@@ -1654,6 +1688,21 @@ impl StrokeRenderer {
     /// pixels dither (unless the stroke is aliased), and the quantisation is
     /// the house `ties_even_u8`.
     pub fn composite(&mut self, pre: &Surface, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool, all: bool) -> Rect {
+        self.composite_pre(Pre::Surf(pre), target, selection, lock_transparency, all)
+    }
+
+    /// [`composite`](Self::composite) over every tile, onto a target nothing
+    /// has touched since the stroke began: the pre-stroke pixels are the
+    /// target's own, read tile by tile before that tile is written (a batch
+    /// reads all of its tiles before it writes any, and tiles do not
+    /// overlap). What a replay needs — a clone of the whole surface per stroke
+    /// cost more than the stroke itself at a picture's size. Returns the
+    /// damaged rectangle.
+    pub fn composite_onto_self(&mut self, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool) -> Rect {
+        self.composite_pre(Pre::Target, target, selection, lock_transparency, true)
+    }
+
+    fn composite_pre(&mut self, pre: Pre<'_>, target: &mut Surface, selection: Option<&GraySelection>, lock_transparency: bool, all: bool) -> Rect {
         let keys: Vec<(i32, i32)> = if all {
             self.cov.dirty.clear();
             let mut k: Vec<_> = self.cov.tiles.keys().copied().map(tile_coords).collect();
@@ -1693,7 +1742,10 @@ impl StrokeRenderer {
                 if tr.is_empty() {
                     continue;
                 }
-                pre.read_region_into(tr, region);
+                match pre {
+                    Pre::Surf(s) => s.read_region_into(tr, region),
+                    Pre::Target => target.read_region_into(tr, region),
+                }
                 let sel = selection.map(|s| s.read_region(tr));
                 // The Dual Brush's coverage lies on the same tile grid: one
                 // lookup per tile, not one per pixel (`CoverageMap::get`

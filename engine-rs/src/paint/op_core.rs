@@ -178,9 +178,12 @@ pub fn stroke_core_sym(
     grain: Option<&GrainSpec>,
 ) -> (i32, i32, i32, i32) {
     let Some(sym) = symmetry else {
-        // ONE buffer copy for the whole stroke (T19 perf): px's heap moves
-        // into `surf` (mem::take), `pre` is the single clone, and the result
-        // moves back into px at the end — the caller's Vec identity returns.
+        // No buffer copy for the stroke (T19 perf, then the clone went too):
+        // px's heap moves into `surf` (mem::take) and the result moves back
+        // into px at the end — the caller's Vec identity returns — and the
+        // composite reads each tile's pre-stroke pixels off `surf` itself,
+        // before it writes that tile. A clone of the whole surface per stroke
+        // was most of a replay's time at a picture's size.
         let mut surf = Surface { w, h, buf: std::mem::take(px) };
         // 混色笔 (T17): the mixer brush takes the reservoir path instead of
         // the coverage composite. Per-stroke determinism: the reservoir
@@ -210,8 +213,7 @@ pub fn stroke_core_sym(
         let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
         r.push(points);
         r.finish();
-        let pre = surf.clone();
-        let dmg = r.composite(&pre, &mut surf, selection, lock_transparency, true);
+        let dmg = r.composite_onto_self(&mut surf, selection, lock_transparency);
         if let Some(g) = grain {
             grain_modulate(&mut surf.buf, w, h, dmg, g);
         }
@@ -219,7 +221,6 @@ pub fn stroke_core_sym(
         return (dmg.x0, dmg.y0, dmg.x1, dmg.y1);
     };
     let mut surf = Surface { w, h, buf: std::mem::take(px) };
-    let pre = surf.clone();
     let mut passes: Vec<StrokeRenderer> = Vec::with_capacity(sym.mirror_count() + 1);
     let mut make_pass = |pts: Vec<StrokePoint>| {
         let mut r = StrokeRenderer::new(brush, Some(3), 1.0);
@@ -231,7 +232,7 @@ pub fn stroke_core_sym(
     for mirror in sym.reflected_passes(points) {
         make_pass(mirror);
     }
-    let dmg = passes[0].composite_union_many(passes[1..].iter(), &pre, &mut surf, selection, lock_transparency);
+    let dmg = passes[0].composite_union_onto_self(passes[1..].iter(), &mut surf, selection, lock_transparency);
     if let Some(g) = grain {
         grain_modulate(&mut surf.buf, w, h, dmg, g);
     }

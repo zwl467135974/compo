@@ -257,7 +257,8 @@ function mlAssets(): Plugin {
     ['/models/u2netp.onnx', 'models/u2netp.onnx'],
     ['/assets/camera-raw-tables.gz', 'assets/camera-raw-tables.gz'],
     // T11: the paint engine's wasm shell (built by cargo into the target
-    // dir; the npm script paint:wasm re-runs the cargo build that makes it)
+    // dir — `cargo build --release --lib --target wasm32-unknown-unknown`
+    // in engine-rs, after any change under engine-rs/src/paint)
     ['/assets/compo-paint.wasm', 'engine-rs/target/wasm32-unknown-unknown/release/compo_paint_wasm.wasm'],
   ];
   const devOnly: Array<[string, string]> = [
@@ -267,8 +268,14 @@ function mlAssets(): Plugin {
     // serves it from the repo, or the panel's parse button has no model
     ['/models/face-parse-r18.onnx', 'models/face-parse-r18.onnx'],
   ];
+  let building = false;
   return {
     name: 'compo-ml-assets',
+    configResolved(config) {
+      // the dev server runs closeBundle too, each time it restarts (a change
+      // to this file restarts it): only a build writes into gui/
+      building = config.command === 'build';
+    },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const hit = [...bundled, ...devOnly].find(([route]) => req.url === route);
@@ -289,8 +296,13 @@ function mlAssets(): Plugin {
       });
     },
     closeBundle() {
-      for (const [, file] of bundled) {
-        const dest = resolve(repo, 'gui', file);
+      if (!building) return;
+      for (const [route, file] of bundled) {
+        // the ROUTE says where the app asks for it (/assets/x → gui/assets/x).
+        // The source path was used as the destination, so the paint engine's
+        // wasm — the one entry whose source is not under the repo's assets —
+        // landed in gui/engine-rs/target/… and the packaged app never had it
+        const dest = resolve(repo, 'gui', route.slice(1));
         mkdirSync(dirname(dest), { recursive: true });
         copyFileSync(resolve(repo, file), dest);
       }

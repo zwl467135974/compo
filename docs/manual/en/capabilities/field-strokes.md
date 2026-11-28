@@ -24,11 +24,14 @@ score from 28 to 40, did this by hand on a raw canvas.
    图层 › 「顺着场铺笔触…」
 2. Pick the direction source and the region; set the spacing, the length,
    the width and the opacity, and where the colours come from. The plan is
-   drawn at 100% over the dimmed source, with the measured palette above it
+   drawn at 100% over the dimmed source, with the measured palette above it.
+   Drag the preview to look anywhere in the picture and double-click to come
+   back; 更多参数 opens the op's other knobs (step, coherence, taper, jitter,
+   shift, erode, the dark of creases)
 3. 确定. A stroke layer lands above the source, carrying its recipe
 
 As the agent, one op:
-`{ "op": "fieldStrokes", "source": "photo", "id": "hair-strands", "mask": { "layer": "hair", "channel": "alpha" }, "spacing": 3.6, "bake": true }`.
+`{ "op": "fieldStrokes", "source": "photo", "id": "hair-strands", "mask": { "layer": "hair", "channel": "alpha" }, "spacing": 3.6, "bake": "native" }`.
 
 ## Parameters
 
@@ -53,22 +56,28 @@ As the agent, one op:
   `erode` keeps the seeds off the region's edge (default half the widest
   brush + 1)
 - `seed` (default 7): the same seed plans the same strokes
-- `bake`: which of the two ways to write the plan — see the first trap
+- `bake`: which way to write the plan — see the first trap: `'native'` for
+  the pixels the records replay to
 
 ## Traps
 
-- **Two ways to write, and they differ.** By default the plan lands as stroke
-  records and the native paint engine replays it a stroke at a time: it wants
-  the engine built, it is slow in the thousands, and over 10,000 records the
-  op is refused. `bake: true` rasterizes through the shared brush engine
-  instead — about 18,500 strokes in 2.3 s, no cap — and the layer carries a
-  recipe rather than records. The editor always writes the bake: a browser
-  page cannot replay records. A record narrows where its pressure falls, a
-  baked stroke thins
+- **Three ways to write; two of them are the same pixels.** By default the
+  plan lands as stroke records and the native paint engine replays them: it
+  wants the engine built, and over 10,000 records the op is refused.
+  `bake: 'native'` has that engine rasterize the plan's own records in one
+  pass — no cap, no refusal, and the file is the records' file byte for byte
+  (about 51,000 strokes on a 1424×1796 picture in 7 s); the layer carries a
+  recipe instead of records. `bake: true` rasterizes through the shared TS
+  brush engine instead — another rasterizer: where the records paint 7,396
+  px at 1.5 px wide, it paints 3,844. It stays because every recipe recorded
+  before 2026-11-28 re-runs through it. The editor's dialog writes the native
+  bake through the engine's wasm shell, and the file it saves is the op's; it
+  falls back to the TS bake only when that shell did not load, and the recipe
+  says which ran
 - Flat areas get no strokes: there is nothing to follow. The tone layers
   under them stay as they are
 - A region with no direction at all is refused and nothing is written — lower
-  `minCoherence` or raise `radius`
+  `minCoherence` or raise `radius` (the dialog's 一致度 and 平均半径)
 - On a soft-edged cut-out the two surfaces decode the soft edge a hair
   differently, so strokes inside it may differ. On an opaque source they
   write the same pixels

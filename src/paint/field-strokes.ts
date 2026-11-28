@@ -420,9 +420,16 @@ export function planFieldStrokes(flow: FlowField, w: number, h: number, tone: Fl
 
 // ── the plan as a layer ──────────────────────────────────────────────
 
+/** One planned stroke as a v2 brush record */
+export type FieldStrokeRecord = {
+  brush: { size: number; hardness: number; color: number[]; opacity: number; flow: number; spacing: number; pressure_size: boolean };
+  points: Array<{ x: number; y: number; pressure: number }>;
+  seed: number;
+};
+
 /** The plan as v2 brush records — the form `setStrokes` / `addStrokes`
  *  store and the native engine replays. */
-export function fieldStrokeRecords(plan: FieldStrokePlan): Array<Record<string, unknown>> {
+export function fieldStrokeRecords(plan: FieldStrokePlan): FieldStrokeRecord[] {
   return plan.strokes.map((s) => {
     const points: Array<{ x: number; y: number; pressure: number }> = [];
     for (let k = 0; k < s.press.length; k++) points.push({ x: s.pts[2 * k], y: s.pts[2 * k + 1], pressure: Math.round(s.press[k] * 1000) / 1000 });
@@ -458,6 +465,44 @@ export function rasterizeFieldStrokes(plan: FieldStrokePlan, w: number, h: numbe
   const out = new Uint8ClampedArray(w * h * 4);
   store.exportTo(out, w);
   return out;
+}
+
+// ── the plan through the paint engine ────────────────────────────────
+
+/** The least of the paint engine's session the replay needs — the wasm
+ *  shell's and the Node loader's (`editor/src/paint-engine.ts`): one stroke
+ *  at a time over a fixed RGBA8 buffer. */
+export interface StrokeSessionLike {
+  readonly bytes: Uint8Array;
+  stroke(op: FieldStrokeRecord): unknown;
+  free(): void;
+}
+export interface StrokeEngineLike {
+  session(pixels: Uint8Array, width: number, height: number): StrokeSessionLike;
+}
+
+/** The plan rasterized by the paint ENGINE: its own records replayed in
+ *  order over a transparent buffer. This is what the op's `bake: 'native'`
+ *  writes through the native binary and what the editor writes through the
+ *  wasm shell — one core, so the two agree, and both are the pixels the
+ *  records replay to. The loop yields every 256 strokes (a plan runs to tens
+ *  of thousands) so a caller's label can keep counting. */
+export async function replayFieldStrokes(engine: StrokeEngineLike, plan: FieldStrokePlan, w: number, h: number, onProgress?: (done: number, total: number) => void): Promise<Uint8ClampedArray> {
+  const records = fieldStrokeRecords(plan);
+  const session = engine.session(new Uint8Array(w * h * 4), w, h);
+  try {
+    for (let i = 0; i < records.length; i++) {
+      session.stroke(records[i]);
+      if ((i & 255) === 255) {
+        onProgress?.(i + 1, records.length);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    // a copy: the bytes are a view into the engine's memory
+    return new Uint8ClampedArray(session.bytes);
+  } finally {
+    session.free();
+  }
 }
 
 // ── a run, end to end ────────────────────────────────────────────────

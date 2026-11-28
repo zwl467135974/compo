@@ -626,8 +626,10 @@ type OpBody =
         /** the curve a tone layer measured and recorded in its recipe — a layer `toneBands` or `portraitTone` made: the strokes then lie in the very colours under them (the portrait's stroke stage painted from the same palette as its tone layers) */
         curve?: string };
       seed?: number;
-      /** rasterize in-process through the shared brush engine and keep the recipe instead of stroke records: no 10,000 cap */
-      bake?: boolean }
+      /** rasterize and keep the recipe instead of stroke records: no 10,000 cap.
+       *  `'native'` — the paint engine replays the plan's own records in one pass, so a bake and the records of one plan are the same pixels;
+       *  `true` / `'ts'` — the shared TS brush engine in-process: faster, another rasterizer — what every recipe recorded before 2026-11-28 re-runs through */
+      bake?: boolean | 'native' | 'ts' }
   // the painted portrait (the iteration list's §5): the three stages of the
   // portrait line that had no op — the regions with each one's tone, the
   // features measured off the photo, the line art reconciled with the paint.
@@ -786,11 +788,11 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
   if (!engine) {
     throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
   }
+  const png = resolve(root, layer.imageFile);
   const tmp = resolve(tmpdir(), `compo-replay-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
   mkdirSync(tmp, { recursive: true });
   try {
-    for (let i = from; i < records.length; i++) {
-      const rec = records[i];
+    for (const rec of records) {
       // records normally carry engine-native colours (0..1); a record with
       // 8-bit channels (or 3-channel RGB) is normalized defensively — the
       // engine clamps >1 to white, which painted whole strokes white
@@ -804,9 +806,27 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
           recBrush[key] = [c[0], c[1], c[2], 1];
         }
       }
+    }
+    // one process for the whole tail: the layer PNG is decoded and encoded
+    // once. (The per-record pass below spends both on every stroke — in the
+    // thousands that is most of a replay's time, and a plan from
+    // `fieldStrokes` runs to tens of thousands.)
+    if (records.length - from > 1) {
+      const listPath = resolve(tmp, 'records.json');
+      writeFileSync(listPath, JSON.stringify(records.slice(from)));
+      const res = spawnSync(engine, ['paint-strokes', png, listPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+      if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
+      }
+      // a failure leaves the PNG as it was (the engine encodes only at the
+      // end): an engine older than the batch command, or a record it
+      // refused, is answered by the per-record pass, which names the record
+      if (res.status === 0) return;
+    }
+    for (let i = from; i < records.length; i++) {
       const opPath = resolve(tmp, `r${i}.json`);
-      writeFileSync(opPath, JSON.stringify(rec));
-      const res = spawnSync(engine, ['paint-stroke', resolve(root, layer.imageFile), opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
+      writeFileSync(opPath, JSON.stringify(records[i]));
+      const res = spawnSync(engine, ['paint-stroke', png, opPath, '--sx', '1', '--sy', '1'], { encoding: 'utf8' });
       if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
         throw new Error('replayStrokes: the native paint engine is unreachable — build it once with `cd engine-rs && cargo build --release`, or point COMPO_NATIVE_ENGINE at an existing compo-rs binary');
       }
@@ -2009,21 +2029,28 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (plan.strokes.length === 0) {
         throw new Error(`fieldStrokes: no stroke was planned — ${plan.seeds} seed${plan.seeds === 1 ? '' : 's'} fell inside the region and none found a direction to follow (lower minCoherence, or a larger radius)`);
       }
-      const bake = op.bake === true;
-      if (!bake && plan.strokes.length > 10_000) {
-        throw new Error(`fieldStrokes: ${plan.strokes.length} strokes exceed the 10,000 cap of strokes-as-data — pass bake: true to rasterize them through the shared brush engine and keep the recipe`);
+      // `bake: 'native'` rasterizes through the paint engine itself: the
+      // plan's own records replayed in one pass, so a bake and the records of
+      // one plan are the same pixels. `true` / `'ts'` is the shared TS brush
+      // engine — faster, another rasterizer — and stays because the recipes
+      // recorded before it re-run through it, byte for byte.
+      const bake = op.bake === true || op.bake === 'ts' ? 'ts' : op.bake === 'native' ? 'native' : null;
+      if (bake === null && plan.strokes.length > 10_000) {
+        throw new Error(`fieldStrokes: ${plan.strokes.length} strokes exceed the 10,000 cap of strokes-as-data — pass bake: 'native' to have the paint engine rasterize the plan in one pass and keep the recipe (bake: true rasterizes through the shared TS brush engine instead)`);
       }
       const layer: Layer = {
         id: op.id, name: op.name ?? `${src.name ?? src.id}·笔触`, kind: 'image', imageFile: rel, madeBy: 'agent',
       };
-      if (bake) {
+      mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+      if (bake === 'ts') {
         const cv = createCanvas(W, H);
         const ctx = cv.getContext('2d');
         const image = ctx.createImageData(W, H);
         image.data.set(rasterizeFieldStrokes(plan, W, H));
         ctx.putImageData(image, 0, 0);
-        mkdirSync(dirname(resolve(root, rel)), { recursive: true });
         writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+      }
+      if (bake) {
         // what a re-run needs: every parameter as it was resolved, how the
         // palette was asked for and what it measured, and the seed
         const { seed, ...resolved } = params;
@@ -2032,19 +2059,30 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         layer.recipe = {
           op: 'fieldStrokes', by: 'agent', at: Date.now(), seed,
           params: {
-            ...resolved, source: src.id, bake: true, ...(op.mask ? { mask: op.mask } : {}),
+            // as the caller said it: a recipe's `bake: true` reads exactly as
+            // the recipes recorded before `'native'` existed
+            ...resolved, source: src.id, bake: op.bake === true || op.bake === 'ts' ? op.bake : 'native', ...(op.mask ? { mask: op.mask } : {}),
             palette: { ...paletteSpec, stops: plan.stops.map((s) => ({ level: s.level, color: s.color })) },
           },
         };
       } else {
         layer.strokes = stampRecords(fieldStrokeRecords(plan));
-        writeBlankPng(resolve(root, rel), W, H);
         if (m.version < 13) m.version = 13;
       }
       const at = op.above != null ? findIndex(m, op.above) + 1 : findIndex(m, op.source) + 1;
       m.layers.splice(at, 0, layer);
-      if (!bake) await replayStrokes(root, layer, layer.strokes as Array<Record<string, unknown>>, 0);
-      console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? 'baked' : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
+      // the TS bake wrote its pixels above; the engine's two ways start from
+      // a blank layer and paint the same records into it
+      if (bake !== 'ts') {
+        writeBlankPng(resolve(root, rel), W, H);
+        try {
+          await replayStrokes(root, layer, (layer.strokes ?? fieldStrokeRecords(plan)) as Array<Record<string, unknown>>, 0);
+        } catch (e) {
+          if (bake !== 'native') throw e;
+          throw new Error(`fieldStrokes: bake 'native' needs the native paint engine — build it once with \`cd engine-rs && cargo build --release\`, or pass bake: 'ts' to rasterize through the shared TS brush engine instead (${e instanceof Error ? e.message : String(e)})`);
+        }
+      }
+      console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? `baked (${bake})` : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
       break;
     }
     case 'portraitTone': case 'portraitFeatures': case 'portraitInk': {

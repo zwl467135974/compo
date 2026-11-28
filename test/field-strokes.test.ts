@@ -5,16 +5,18 @@
  * engine, and the bake through the shared brush engine with the recipe kept.
  * Run: npx tsx test/field-strokes.test.ts
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { inflateSync } from 'node:zlib';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
 import { lumaField } from '../src/paint/tone-bands.js';
 import {
   FIELD_STROKE_DEFAULTS, fieldStrokeParams, fieldStrokeRecords, flowField, paletteOf,
-  planFieldStrokes, rasterizeFieldStrokes, runFieldStrokes,
+  planFieldStrokes, rasterizeFieldStrokes, replayFieldStrokes, runFieldStrokes,
 } from '../src/paint/field-strokes.js';
+import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
 import { loadProject, validateProject } from '../src/loader.js';
 import type { Manifest } from '../src/types.js';
 import type { FieldStrokeParams } from '../src/paint/field-strokes.js';
@@ -379,6 +381,91 @@ await test('the op as records: under the cap they are stored and replayed; over 
   assert(baked.recipe?.op === 'fieldStrokes' && baked.strokes === undefined, `baked where records were refused (${ms} ms)`);
   console.log(`      the bake: about ${((408 / 3) ** 2) | 0} strokes on 408×408 in ${ms} ms`);
 });
+
+await test("a native bake is the records' own pixels; the TS bake is another rasterizer", async () => {
+  const spec = { source: 'rings', spacing: 12, length: [10, 14] as [number, number], width: 1.5, opacity: 0.8, jitter: 0, shift: 0, seed: 9 };
+  await applyOps(PROJ, [
+    { op: 'fieldStrokes', id: 'mode-records', ...spec },
+    { op: 'fieldStrokes', id: 'mode-native', ...spec, bake: 'native' },
+    { op: 'fieldStrokes', id: 'mode-ts', ...spec, bake: true },
+  ]);
+  const m = manifestOf(PROJ);
+  const of = (id: string) => m.layers.find((l) => l.id === id)!;
+  assert(of('mode-records').strokes !== undefined && of('mode-native').strokes === undefined && of('mode-ts').strokes === undefined, 'a bake keeps no records');
+  assert(of('mode-native').recipe?.params.bake === 'native' && of('mode-ts').recipe?.params.bake === true, `the recipe names the rasterizer that ran (${JSON.stringify([of('mode-native').recipe?.params.bake, of('mode-ts').recipe?.params.bake])})`);
+  const file = (id: string): Buffer => readFileSync(join(PROJ, of(id).imageFile!));
+  assert(file('mode-native').equals(file('mode-records')), "the native bake is the records' file, byte for byte");
+  const ts = pngRgba(file('mode-ts'));
+  const rec = pngRgba(file('mode-records'));
+  assert(ts.length === rec.length && ts.some((v, i) => v !== rec[i]), 'the TS bake is another rasterizer');
+});
+
+await test("the wasm engine replays one plan to the pixels the native binary writes: the editor's bake is the op's", async () => {
+  const wasm = resolve('engine-rs', 'target', 'wasm32-unknown-unknown', 'release', 'compo_paint_wasm.wasm');
+  if (!existsSync(wasm)) {
+    console.log('      skipped — the wasm shell is not built');
+    return;
+  }
+  const engine = await loadPaintEngineFromBytes(readFileSync(wasm));
+  const { plan } = runFieldStrokes({
+    source: rings(), w: S, h: S,
+    params: { spacing: 12, length: [10, 14], width: 1.5, opacity: 0.8, jitter: 0, shift: 0, seed: 9 }, palette: { bands: 5 },
+  });
+  let yields = 0;
+  const px = await replayFieldStrokes(engine, plan, S, S, () => { yields++; });
+  const native = pngRgba(readFileSync(join(PROJ, manifestOf(PROJ).layers.find((l) => l.id === 'mode-native')!.imageFile!)));
+  const differing = px.reduce((n, v, i) => n + (v !== native[i] ? 1 : 0), 0);
+  assert(differing === 0, `the wasm shell and the native binary rasterize one plan alike (${plan.strokes.length} strokes, ${differing} bytes differ)`);
+  assert(yields === Math.floor(plan.strokes.length / 256), `the loop yields every 256 strokes (${yields})`);
+});
+
+/** RGBA8 straight from an 8-bit RGBA PNG's own bytes. A canvas stores images
+ *  premultiplied: under an alpha of 3 a straight 174 comes back as 170, and
+ *  a comparison of two rasterizers has to see what was written. */
+function pngRgba(png: Uint8Array): Uint8Array {
+  const u32 = (b: Uint8Array, at: number): number => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+  let p = 8;
+  let w = 0;
+  let h = 0;
+  const idat: Buffer[] = [];
+  while (p < png.length) {
+    const len = u32(png, p);
+    const type = Buffer.from(png.subarray(p + 4, p + 8)).toString('latin1');
+    const data = png.subarray(p + 8, p + 8 + len);
+    if (type === 'IHDR') { w = u32(data, 0); h = u32(data, 4); }
+    else if (type === 'IDAT') idat.push(Buffer.from(data));
+    p += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = w * 4;
+  const px = new Uint8Array(w * h * 4);
+  let prev = new Uint8Array(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const cur = new Uint8Array(stride);
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 4 ? cur[i - 4] : 0;
+      const up = prev[i];
+      const c = i >= 4 ? prev[i - 4] : 0;
+      let v = line[i];
+      if (f === 1) v += a;
+      else if (f === 2) v += up;
+      else if (f === 3) v += (a + up) >> 1;
+      else if (f === 4) {
+        const pp = a + up - c;
+        const pa = Math.abs(pp - a);
+        const pb = Math.abs(pp - up);
+        const pc = Math.abs(pp - c);
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? up : c;
+      }
+      cur[i] = v & 255;
+    }
+    px.set(cur, y * stride);
+    prev = cur;
+  }
+  return px;
+}
 
 rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
