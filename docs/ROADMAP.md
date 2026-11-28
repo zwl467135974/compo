@@ -5849,7 +5849,7 @@ parameters, the batch and the project as the command left it.
   now says where a file goes, and the copy runs on a build only (the dev
   server ran it on every restart, a change to the config being one). Checked
   with one `editor:build`; the committed `gui/` snapshot was put back as it
-  was.
+  was (refreshed the same day: the last record of 2026-11-28).
 - **Not done** at the time: the Rust `apply` did not mirror `fieldStrokes`
   itself — the planner is TS, and the bake above is the engine replaying what
   it planned. A port would not be bit-identical as things stood: the planner
@@ -5970,7 +5970,8 @@ parameters, the batch and the project as the command left it.
   folder and nothing else (`delete_project_path`); 文件 › 项目卫生… listed the
   two files the manifest did not name, and 删除所选 removed exactly those two
   — on disk the layer, the manifest and the other snapshot were untouched.
-  (The installer's packaged build was not made.)
+  (The installer's packaged build was not made then: it is in the last record
+  of 2026-11-28.)
 - **Not done** at the time: 配方… did not re-run a transform in place. It
   would need the layer's pixels from before the op — only a snapshot taken
   earlier holds them — and a way to run a transform op from the editor,
@@ -6137,3 +6138,38 @@ editor, and the editor still never calls the op channel.
   on any document since v14 it reports `version must be 1..13`. It has
   been that way since v14; the TS validator is the one the agents and the
   editor go by, and the Rust one has rules for the fields of its day only.
+
+## 2026-11-28 — the `gui/` snapshot and the installers
+
+The last of what the list had left open: the committed `gui/` snapshot was
+the build of 12 November, and no installer had ever been made.
+
+- **The snapshot.** `npm run engine:wasm`, then `npm run editor:build`: `gui/`
+  is this commit's editor — with `gui/assets/compo-paint.wasm` in it for the
+  first time (the paint engine the packaged editor had never had: 3.9's
+  finding, verified below), 17 new chunks beside the 10 replaced ones, 28 MB.
+- **The installers.** `npm run gui:build` (it stages the sidecar and builds
+  the editor first): `compo-gui.exe` 21.2 MB, `compo_0.5.0_x64-setup.exe`
+  (NSIS, 74.09 MiB, sha256 `8c5917a6…`) and `compo_0.5.0_x64_en-US.msi`
+  (78.87 MiB, sha256 `bd8ee7bb…`), under `src-tauri/target/release/bundle/`.
+  The sidecar in the bundle is this tree's engine — the staged copy and
+  `engine-rs/target/release/compo-rs.exe` are one file by hash — and
+  `models/face-parse-r18.onnx` sits beside the executable with the
+  repository's hash.
+- **Then in the packaged app itself** — the release executable from
+  `target/release`, not installed — through its own window. It opened
+  `rr-proj` (format v26) by the native folder picker and the IPC file
+  backend: layers, thumbnails and composite in place. 配方… on the
+  content-aware-scaled layer said the input was still on disk, and 就地重跑
+  wrote it ("已重跑：读的是磁盘上的 images/one.png") — a recipe Node had
+  stamped `…138.5256` against the shell's whole `…138`, which the rounding
+  comparison would have called another state. 顺着场铺笔触… wrote a layer
+  and, saved, its recipe read `bake: "native"`: the bundled wasm engine
+  rasterized it. 面部绘画… opened with the photo layer preselected in its
+  three lists, and ⑥ 人脸解析 answered "解析完成：c0:74.5% c17:13.9%
+  c1:5.8% …" — the 53 MB model out of the bundle's resources. The projects
+  were copies under `scratch/`; the app was closed without saving the last.
+- **Not done.** The installers were not installed — the release executable
+  was run from the build tree — so the shortcut, the per-user install and the
+  uninstaller are untested. The binaries are unsigned: a certificate is the
+  owner's to provide.

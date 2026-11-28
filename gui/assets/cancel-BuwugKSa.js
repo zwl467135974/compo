@@ -1,0 +1,1 @@
+var e=class extends Error{constructor(){super(`cancelled by the caller`),this.name=`CancelledError`}},t=null;function n(){if(t!==null&&t())throw new e}export{n as t};
