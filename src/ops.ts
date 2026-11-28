@@ -27,6 +27,7 @@ import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
+import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
 import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
 import type { PortraitFeaturesOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
@@ -730,10 +731,9 @@ const DECODED_EXTS_DOC = 'camera RAW (.cr2/.nef/.arw/.dng/…) or HEIF (.heic/.h
 /** A fully transparent canvas-sized PNG — the blank paint layer's
  *  rasterization (P0.1). Hand-rolled IHDR/IDAT so the helper stays
  *  dependency-light and synchronous. */
-function writeBlankPng(abs: string, w: number, h: number): void {
+function writeBlankPng(root: string, rel: string, w: number, h: number): void {
   const cv = createCanvas(w, h);
-  mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, cv.toBuffer('image/png'));
+  writeProjectFile(root, rel, cv.toBuffer('image/png'));
 }
 
 /** v16 convolution-as-data: materialize conv records onto a layer's raster
@@ -773,7 +773,7 @@ async function convMaterialize(root: string, layer: Layer, records: Array<{ tool
   }
   store.exportTo(id.data, img.width);
   ctx.putImageData(id, 0, 0);
-  writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+  writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
 }
 
 /** P1.4 (strokes-as-data): re-materializes a paint layer's PNG from its
@@ -811,6 +811,8 @@ async function replayStrokes(root: string, layer: Layer, records: Array<Record<s
     // once. (The per-record pass below spends both on every stroke — in the
     // thousands that is most of a replay's time, and a plan from
     // `fieldStrokes` runs to tens of thousands.)
+    // the engine writes the layer PNG itself: the snapshots keep what it replaces
+    if (records.length > from) keepForSnapshots(root, layer.imageFile);
     if (records.length - from > 1) {
       const listPath = resolve(tmp, 'records.json');
       writeFileSync(listPath, JSON.stringify(records.slice(from)));
@@ -985,7 +987,7 @@ async function importExternal(root: string, name: string, source: string): Promi
     const rel = `images/${name}${ext}`;
     const abs = resolve(root, rel);
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, bytes);
+    writeProjectPath(root, abs, bytes);
     return { rel, deep: true };
   }
   const info = pngInfo(bytes);
@@ -995,7 +997,7 @@ async function importExternal(root: string, name: string, source: string): Promi
     const rel = `images/${name}.png`;
     const abs = resolve(root, rel);
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, bytes);
+    writeProjectPath(root, abs, bytes);
     return { rel, deep: true };
   }
   if (isDecodedExt(ext)) {
@@ -1003,7 +1005,7 @@ async function importExternal(root: string, name: string, source: string): Promi
     const abs = resolve(root, rel);
     const { png, deep } = await decodeToPng(bytes, ext);
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, png);
+    writeProjectPath(root, abs, png);
     return { rel, deep };
   }
   if (!COPYABLE_IMAGE_EXTS.includes(ext)) {
@@ -1012,6 +1014,7 @@ async function importExternal(root: string, name: string, source: string): Promi
   const rel = `images/${name}${ext}`;
   const abs = resolve(root, rel);
   mkdirSync(dirname(abs), { recursive: true });
+  keepForSnapshotsAt(root, abs);
   copyFileSync(resolve(source), abs);
   return { rel, deep: false };
 }
@@ -1048,7 +1051,7 @@ async function importGifFrames(
   const files: Array<{ file: string; delayMs: number }> = [];
   for (let k = 0; k < gif.frames.length; k++) {
     const rel = `images/${id}.f${k}.png`;
-    writeFileSync(resolve(root, rel), await encodeRgbaPng(gif.frames[k].rgba, gif.width, gif.height));
+    writeProjectFile(root, rel, await encodeRgbaPng(gif.frames[k].rgba, gif.width, gif.height));
     files.push({ file: rel, delayMs: Math.max(ANIM_DELAY_MS.min, gif.frames[k].delayMs || 100) });
   }
   return {
@@ -1126,7 +1129,7 @@ function checkDocPath(path: DocPath, others: DocPath[], label: string): void {
   });
 }
 
-function synthesizePng(abs: string, fill: FillSpec): void {  const cv = createCanvas(fill.width, fill.height);
+function synthesizePng(root: string, abs: string, fill: FillSpec): void {  const cv = createCanvas(fill.width, fill.height);
   const ctx = cv.getContext('2d');
   if (fill.background !== undefined) {
     ctx.fillStyle = fill.background;
@@ -1143,14 +1146,14 @@ function synthesizePng(abs: string, fill: FillSpec): void {  const cv = createCa
     }
   }
   mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, cv.encodeSync('png'));
+  writeProjectPath(root, abs, cv.encodeSync('png'));
 }
 
 /** Region mask (doc-space): white inside the (contracted) rect. With snap,
  *  only pixels where the layer's own alpha > 60 count as inside — a coarse
  *  semantic box becomes an exact cutout; invert flips to erase-the-region. */
 async function regionMaskPng(
-  abs: string, layerPng: string, canvas: { width: number; height: number },
+  root: string, abs: string, layerPng: string, canvas: { width: number; height: number },
   r: { x: number; y: number; w: number; h: number }, contract: number, snap: boolean, invert: boolean,
 ): Promise<void> {
   const { loadImage } = await import('@napi-rs/canvas');
@@ -1191,7 +1194,7 @@ async function regionMaskPng(
     }
   }
   mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, cv.encodeSync('png'));
+  writeProjectPath(root, abs, cv.encodeSync('png'));
 }
 
 /** The layer's pixels in the space of a mw×mh mask raster, placed as the
@@ -1269,7 +1272,7 @@ async function faceParseMaskPng(
   }
   const rel = `images/${selfId}.mask.png`;
   mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-  writeFileSync(resolve(root, rel), canvas.encodeSync('png'));
+  writeProjectFile(root, rel, canvas.encodeSync('png'));
   return rel;
 }
 
@@ -1498,7 +1501,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           // agent starts painting with `{op:'addLayer',
           // layer:{id,kind:'image'}}` and never touches the filesystem.
           const rel = `images/${layer.id}.png`;
-          writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+          writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
           layer.imageFile = rel;
         }
       }
@@ -1652,14 +1655,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (layer.strokes.length > 0) {
         if (!layer.imageFile) {
           const rel = `images/${id}.png`;
-          writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+          writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
           layer.imageFile = rel;
         }
         const { loadImage } = await import('@napi-rs/canvas');
         const img = await loadImage(resolve(root, layer.imageFile));
         const cv = createCanvas(img.width, img.height);
         cv.getContext('2d').clearRect(0, 0, img.width, img.height);
-        writeFileSync(resolve(root, layer.imageFile), cv.toBuffer('image/png'));
+        writeProjectFile(root, layer.imageFile, cv.toBuffer('image/png'));
         await replayStrokes(root, layer, layer.strokes, 0);
         console.error(`setStrokes ${id}: ${layer.strokes.length} strokes replayed`);
       }
@@ -1685,7 +1688,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       // P1.4: incremental materialization — only the appended tail replays
       if (!layer.imageFile) {
         const rel = `images/${id}.png`;
-        writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+        writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
         layer.imageFile = rel;
       }
       await replayStrokes(root, layer, layer.strokes, existing.length);
@@ -1941,7 +1944,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         id.data.set(grayPlane(plane, W, H));
         cx.putImageData(id, 0, 0);
         mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-        writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+        writeProjectFile(root, rel, cv.toBuffer('image/png'));
         return rel;
       };
       const title = op.name ?? src.name ?? src.id;
@@ -2048,7 +2051,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         const image = ctx.createImageData(W, H);
         image.data.set(rasterizeFieldStrokes(plan, W, H));
         ctx.putImageData(image, 0, 0);
-        writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+        writeProjectFile(root, rel, cv.toBuffer('image/png'));
       }
       if (bake) {
         // what a re-run needs: every parameter as it was resolved, how the
@@ -2074,7 +2077,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       // the TS bake wrote its pixels above; the engine's two ways start from
       // a blank layer and paint the same records into it
       if (bake !== 'ts') {
-        writeBlankPng(resolve(root, rel), W, H);
+        writeBlankPng(root, rel, W, H);
         try {
           await replayStrokes(root, layer, (layer.strokes ?? fieldStrokeRecords(plan)) as Array<Record<string, unknown>>, 0);
         } catch (e) {
@@ -2129,7 +2132,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         ctx.putImageData(id2 as never, 0, 0);
         const abs = resolve(root, rel);
         mkdirSync(dirname(abs), { recursive: true });
-        writeFileSync(abs, cv.toBuffer('image/png'));
+        writeProjectPath(root, abs, cv.toBuffer('image/png'));
         return rel;
       });
       layer.effects = { ...effects };
@@ -2241,7 +2244,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       const abs = resolve(root, file);
       mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, tile.toBuffer('image/png'));
+      writeProjectPath(root, abs, tile.toBuffer('image/png'));
       break;
     }
     case 'setMask': {
@@ -2258,7 +2261,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         // mask canvas = document canvas, black hides; shape luma = reveal strength
         op.fill.forEach((s, i) => checkShape(s, `setMask.fill[${i}]`));
         const rel = `images/${op.id}.mask.png`;
-        synthesizePng(resolve(root, rel), {
+        synthesizePng(root, resolve(root, rel), {
           width: m.canvas.width, height: m.canvas.height,
           background: '#000000',
           shapes: op.fill,
@@ -2273,7 +2276,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         const c = op.contract ?? 0;
         if (r.w <= 2 * c || r.h <= 2 * c) throw new Error('setMask region: contract eats the whole rect');
         const rel = `images/${op.id}.mask.png`;
-        await regionMaskPng(resolve(root, rel), resolve(root, layer.imageFile), m.canvas, r, c, op.snap ?? false, op.invert ?? false);
+        await regionMaskPng(root, resolve(root, rel), resolve(root, layer.imageFile), m.canvas, r, c, op.snap ?? false, op.invert ?? false);
         file = rel;
       }
       if (op.keyColor) {
@@ -2299,7 +2302,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
         }
         cx.putImageData(mid, 0, 0);
-        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        writeProjectFile(root, rel, cv.encodeSync('png'));
         file = rel;
       }
       if (op.colorRange) {
@@ -2334,7 +2337,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
         }
         cx.putImageData(mid, 0, 0);
-        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        writeProjectFile(root, rel, cv.encodeSync('png'));
         file = rel;
       }
       if (op.luminosity) {
@@ -2359,7 +2362,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           mid.data[p] = v; mid.data[p + 1] = v; mid.data[p + 2] = v; mid.data[p + 3] = 255;
         }
         cx.putImageData(mid, 0, 0);
-        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        writeProjectFile(root, rel, cv.encodeSync('png'));
         file = rel;
       }
       if (op.subject) {
@@ -2447,7 +2450,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           }
           cx.putImageData(ex, 0, 0);
         }
-        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        writeProjectFile(root, rel, cv.encodeSync('png'));
         file = rel;
       }
       if (op.faceParse) file = await faceParseMaskPng(root, m, layer, op.id, op.faceParse);
@@ -2544,7 +2547,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       cx.putImageData(id, 0, 0);
       const rel = layer.mask?.file ?? `images/${op.id}.mask.png`;
       mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      writeProjectFile(root, rel, cv.encodeSync('png'));
       layer.mask = layer.mask ? { ...layer.mask } : { file: rel, enabled: true, linked: true };
       break;
     }
@@ -2600,7 +2603,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       cv.getContext('2d').putImageData(idata, 0, 0);
       mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      writeProjectFile(root, rel, cv.encodeSync('png'));
       layer.mask = { file: rel, enabled: true, linked: true };
       // a masked group is the v3 addition — same loud-bump rule as setMask
       if (layer.isGroup === true && m.version < 3) m.version = 3;
@@ -2709,7 +2712,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         oid.data[q * 4] = out[q]; oid.data[q * 4 + 1] = out[q]; oid.data[q * 4 + 2] = out[q]; oid.data[q * 4 + 3] = 255;
       }
       outCtx.putImageData(oid as never, 0, 0);
-      writeFileSync(resolve(root, rel), outCv.encodeSync('png'));
+      writeProjectFile(root, rel, outCv.encodeSync('png'));
       layer.mask = { file: rel, enabled: true, linked: true };
       break;
     }
@@ -2789,7 +2792,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const outId = ctx.createImageData(nw, nh);
       outId.data.set(out);
       ctx.putImageData(outId as never, 0, 0);
-      writeFileSync(fsAbs, cv.encodeSync('png'));
+      writeProjectPath(root, fsAbs, cv.encodeSync('png'));
       // the metadata rides the layer
       layer.puppetWarp = { pins: op.pins.map((p) => ({ src: p.src, dst: p.dst })), mode, density, expansion };
       break;
@@ -2830,7 +2833,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         const out = ctx.createImageData(img.width, img.height);
         out.data.set(data);
         ctx.putImageData(out as never, 0, 0);
-        writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+        writeProjectFile(root, rel, cv.encodeSync('png'));
       };
       const lowRel = `images/${op.id}-low.png`;
       const highRel = `images/${op.id}-high.png`;
@@ -2857,7 +2860,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const id = ctx.getImageData(0, 0, img.width, img.height);
       const { killed, defringed } = cleanMattePixels(id.data, img.width, img.height, op);
       ctx.putImageData(id, 0, 0);
-      writeFileSync(abs, cv.encodeSync('png'));
+      writeProjectPath(root, abs, cv.encodeSync('png'));
       console.error(`cleanMatte ${op.id}: ${killed} shadow px dropped, ${defringed} fringe px recolored`);
       break;
     }
@@ -2916,7 +2919,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         throw new Error('heal: no usable context around the region (nothing opaque to rebuild from) — erase instead');
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`heal ${op.id}: rebuilt ${n} px (${mode})`);
       break;
     }
@@ -2983,7 +2986,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
           relFile = layer.mask.file;
         } else {
           relFile = `images/${op.id}.mask.png`;
-          synthesizePng(resolve(root, relFile), {
+          synthesizePng(root, resolve(root, relFile), {
             width: m.canvas.width, height: m.canvas.height,
             background: '#ffffff', shapes: [],
           });
@@ -3356,7 +3359,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         }
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, relFile), cv.encodeSync('png'));
+      writeProjectFile(root, relFile, cv.encodeSync('png'));
       console.error(`strokePath ${op.id}: ${op.tool}${target === 'mask' ? '→mask' : ''} over ${polys.reduce((s, q) => s + q.length, 0)} pts (${polys.length} 子路径)`);
       break;
     }
@@ -3429,7 +3432,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         }
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`paintGradient ${op.id}: ${op.type ?? 'linear'} ramp applied`);
       break;
     }
@@ -3481,7 +3484,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         applyBucket(d, nw, nh, region, color);
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`paintBucket ${op.id}: filled at ${op.at.x},${op.at.y}`);
       break;
     }
@@ -3523,7 +3526,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         d[q + 3] = 255;
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`lassoFill ${op.id}: ${op.points.length}-point polygon filled`);
       break;
     }
@@ -3612,7 +3615,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         d[q + 3] = Math.round(oa * 255);
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`paintPowerStroke ${op.id}: ${polys.length} ribbon(s) stroked`);
       break;
     }
@@ -3720,7 +3723,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const h = op.h ?? fit.H;
       if (!into.imageFile) {
         const rel = `images/${op.into}.png`;
-        writeBlankPng(resolve(root, rel), w, h);
+        writeBlankPng(root, rel, w, h);
         into.imageFile = rel;
       }
       const { loadImage } = await import('@napi-rs/canvas');
@@ -3739,7 +3742,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         ...headSpecFromFit(sfit),
       });
       ctx.putImageData(rid, 0, 0);
-      writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, into.imageFile, cv.encodeSync('png'));
       console.error(`faceRender ${op.into}: the fitted face rendered (${nw}×${nh})`);
       break;
     }
@@ -3758,7 +3761,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const h = op.h ?? fit.H;
       if (!into.imageFile) {
         const rel = `images/${op.into}.png`;
-        writeBlankPng(resolve(root, rel), w, h);
+        writeBlankPng(root, rel, w, h);
         into.imageFile = rel;
       }
       const { loadImage } = await import('@napi-rs/canvas');
@@ -3777,7 +3780,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         paper: fit.paper ?? [244, 241, 236], guides: op.guides,
       });
       ctx.putImageData(rid, 0, 0);
-      writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, into.imageFile, cv.encodeSync('png'));
       console.error(`faceOutline ${op.into}: the line-art layer drawn (${nw}×${nh}, guides=${op.guides !== false})`);
       break;
     }
@@ -3801,7 +3804,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (m.version < 13) m.version = 13;
       if (!into.imageFile) {
         const rel = `images/${op.into}.png`;
-        writeBlankPng(resolve(root, rel), m.canvas.width, m.canvas.height);
+        writeBlankPng(root, rel, m.canvas.width, m.canvas.height);
         into.imageFile = rel;
       }
       await replayStrokes(root, into, into.strokes as Array<Record<string, unknown>>, existing.length);
@@ -3826,7 +3829,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const regions = op.regions ?? ['eyeL', 'eyeR', 'earL', 'earR', 'mouth', 'nose'];
       faceDetailRender(rid.data, img.width, img.height, fit, regions, op.scale ?? 3);
       ctx.putImageData(rid, 0, 0);
-      writeFileSync(resolve(root, into.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, into.imageFile, cv.encodeSync('png'));
       console.error(`faceDetail ${op.into}: ${regions.join(',')} re-rendered at ${op.scale ?? 3}×`);
       break;
     }
@@ -3925,7 +3928,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         }
       }
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`paintProcedural ${op.id}: ${op.kind} applied`);
       break;
     }
@@ -3946,7 +3949,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const fid = `face-${n + 1}`;
       const rel = `images/${fid}.png`;
       mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-      writeFileSync(resolve(root, rel), fcv.encodeSync('png'));
+      writeProjectFile(root, rel, fcv.encodeSync('png'));
       m.layers.push({ id: fid, kind: 'image', name: op.name ?? fid, imageFile: rel, transform: { x: op.x, y: op.y } });
       console.error(`faceTemplate ${fid}: ${spec.w}x${spec.h} turn=${spec.turn ?? 0} light=${spec.lightDeg ?? 0}`);
       break;
@@ -3970,7 +3973,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const id = ctx.getImageData(0, 0, img.width, img.height);
       applyLensProfileRGBA(id.data, img.width, img.height, profile, op.parts);
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`applyLensProfile ${op.id}: ${profile.entry.m} ${profile.entry.n} @ ${focal}mm`);
       break;
     }
@@ -3999,7 +4002,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const out = applyLiquifyToRGBA(id.data, img.width, img.height, field);
       id.data.set(out);
       ctx.putImageData(id, 0, 0);
-      writeFileSync(resolve(root, layer.imageFile), cv.encodeSync('png'));
+      writeProjectFile(root, layer.imageFile, cv.encodeSync('png'));
       console.error(`liquify ${op.id}: ${op.strokes.length} strokes, max shift ${field.maxDisplacement().toFixed(1)}px`);
       break;
     }
@@ -4035,7 +4038,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const { ImageData } = await import('@napi-rs/canvas');
       ctx.putImageData(new ImageData(new Uint8ClampedArray(warped.rgba), warped.w, warped.h), 0, 0);
       const rel = layer.imageFile.replace(/\.png$/i, '.warped.png');
-      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      writeProjectFile(root, rel, cv.encodeSync('png'));
       layer.imageFile = rel;
       layer.transform = { x: x0 + warped.x, y: y0 + warped.y, width: warped.w, height: warped.h };
       console.error(`warp ${op.id}: resampled to ${warped.w}×${warped.h} at (${x0 + warped.x}, ${y0 + warped.y})`);
@@ -4074,7 +4077,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const { ImageData } = await import('@napi-rs/canvas');
       ctx.putImageData(new ImageData(new Uint8ClampedArray(out.data), out.width, out.height), 0, 0);
       const t = layer.transform ?? {};
-      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      writeProjectFile(root, rel, cv.encodeSync('png'));
       layer.imageFile = rel;
       layer.transform = { x: t.x ?? 0, y: t.y ?? 0, width: out.width, height: out.height };
       break;
@@ -4142,7 +4145,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const ctx = cv.getContext('2d');
       const { ImageData } = await import('@napi-rs/canvas');
       ctx.putImageData(new ImageData(new Uint8ClampedArray(src), img.width, img.height), 0, 0);
-      writeFileSync(resolve(root, rel), cv.encodeSync('png'));
+      writeProjectFile(root, rel, cv.encodeSync('png'));
       layer.imageFile = rel;
       break;
     }
@@ -4181,7 +4184,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       if (op.fill) {
         checkFill(op.fill, 'importImage.fill');
-        synthesizePng(resolve(root, `images/${op.as}.png`), op.fill);
+        synthesizePng(root, resolve(root, `images/${op.as}.png`), op.fill);
       } else {
         const staged = await importExternal(root, op.as, op.source!);
         if (staged.deep) bumpDeep(m);
@@ -4200,7 +4203,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       const abs = resolve(root, layer.imageFile);
       if (op.fill) {
         checkFill(op.fill, 'replaceImage.fill');
-        synthesizePng(abs, op.fill);
+        synthesizePng(root, abs, op.fill);
       } else {
         const ext = extname(op.source!).toLowerCase();
         const bytes = new Uint8Array(readFileSync(resolve(op.source!)));
@@ -4220,16 +4223,18 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
             for (const l of m.layers) {
               if (l.kind === 'image' && l.imageFile === layer.imageFile) l.imageFile = rel;
             }
+            keepForSnapshotsAt(root, abs);
             rmSync(abs, { force: true });
           }
           mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-          writeFileSync(resolve(root, rel), bytes);
+          writeProjectFile(root, rel, bytes);
           bumpDeep(m);
         } else if (isDecodedExt(ext)) {
           const { png, deep } = await decodeToPng(bytes, ext);
-          writeFileSync(abs, png);
+          writeProjectPath(root, abs, png);
           if (deep) bumpDeep(m);
         } else if (COPYABLE_IMAGE_EXTS.includes(ext)) {
+          keepForSnapshotsAt(root, abs);
           copyFileSync(resolve(op.source!), abs);
         } else {
           throw new Error(`replaceImage.source must be .png/.jpg/.jpeg/.webp/.svg/.exr/.hdr or ${DECODED_EXTS_DOC} (got "${op.source}")`);

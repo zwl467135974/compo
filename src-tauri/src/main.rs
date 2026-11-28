@@ -22,8 +22,12 @@ struct ProjectData {
 
 /// Mirrors the engine's path jail: project-relative, no `..`, no absolutes.
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    // a rooted path without a drive (`/Windows/…`) is not "absolute" on
+    // Windows, and joining it would replace everything but the drive: it
+    // would climb out of the project to the drive's root
     if rel.is_empty()
         || Path::new(rel).is_absolute()
+        || Path::new(rel).has_root()
         || rel.split(['/', '\\']).any(|s| s == "..")
     {
         return Err(format!("unsafe path: {rel}"));
@@ -530,13 +534,16 @@ fn list_project_dir(dir: String, rel: String) -> Result<Vec<String>, String> {
 }
 
 /// Removes a file or a folder inside a project: a file the hygiene dialog
-/// deleted, a snapshot that is done with. Never the manifest, never anything
-/// that would climb out of the project (`safe_join`).
+/// deleted, a snapshot that is done with. Never the manifest (`./manifest.json`
+/// is the manifest), never anything that would climb out of the project
+/// (`safe_join`).
 #[tauri::command]
 fn delete_project_path(dir: String, rel: String) -> Result<(), String> {
     let root = PathBuf::from(&dir);
     let abs = safe_join(&root, &rel)?;
-    if rel == "manifest.json" {
+    // `./manifest.json` is the manifest too (a path's components keep a leading `.`)
+    let spelled = rel.replace('\\', "/");
+    if spelled.trim_start_matches("./") == "manifest.json" {
         return Err("refusing to delete manifest.json".to_string());
     }
     if !abs.exists() {
@@ -607,4 +614,67 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running compo editor");
+}
+
+/// The two file commands the editor's history snapshots and hygiene dialog
+/// ride (the iteration list's 3.10), run as functions over a project folder.
+#[cfg(test)]
+mod file_commands {
+    use super::*;
+
+    fn temp_project() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("compo-shell-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        fs::create_dir_all(dir.join("images/nested")).unwrap();
+        fs::create_dir_all(dir.join("snapshots/s1/files")).unwrap();
+        fs::write(dir.join("manifest.json"), b"{}").unwrap();
+        fs::write(dir.join("images/a.png"), b"a").unwrap();
+        fs::write(dir.join("images/nested/b.png"), b"b").unwrap();
+        fs::write(dir.join("snapshots/s1/snapshot.json"), b"{}").unwrap();
+        dir
+    }
+
+    fn text(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn lists_the_entries_of_a_folder_by_name() {
+        let p = temp_project();
+        assert_eq!(list_project_dir(text(&p), String::new()).unwrap(), vec!["images", "manifest.json", "snapshots"]);
+        // the folder the editor lists for the history snapshots
+        assert_eq!(list_project_dir(text(&p), "snapshots".into()).unwrap(), vec!["s1"]);
+        assert_eq!(list_project_dir(text(&p), "images".into()).unwrap(), vec!["a.png", "nested"]);
+        // a folder that is not there is an answer, not an empty list
+        assert!(list_project_dir(text(&p), "nope".into()).is_err());
+        fs::remove_dir_all(&p).unwrap();
+    }
+
+    #[test]
+    fn deletes_a_file_and_a_folder_inside_the_project() {
+        let p = temp_project();
+        delete_project_path(text(&p), "images/a.png".into()).unwrap();
+        assert!(!p.join("images/a.png").exists() && p.join("images/nested/b.png").exists(), "the file, and only it");
+        delete_project_path(text(&p), "snapshots/s1".into()).unwrap();
+        assert!(!p.join("snapshots/s1").exists() && p.join("snapshots").exists(), "the snapshot's folder, not snapshots/");
+        // what is not there is not an error
+        delete_project_path(text(&p), "images/a.png".into()).unwrap();
+        fs::remove_dir_all(&p).unwrap();
+    }
+
+    #[test]
+    fn refuses_the_manifest_and_anything_that_climbs_out() {
+        let p = temp_project();
+        for rel in ["manifest.json", "./manifest.json", ".\\manifest.json"] {
+            assert!(delete_project_path(text(&p), rel.into()).unwrap_err().contains("refusing"), "{rel} is the manifest");
+        }
+        // ("" is the project root for the listing, and lists it)
+        for rel in ["../x", "a/../../x", "/Windows/win.ini", "\\Windows\\win.ini", "C:/Windows/win.ini"] {
+            assert!(delete_project_path(text(&p), rel.into()).is_err(), "{rel} climbs out");
+            assert!(list_project_dir(text(&p), rel.into()).is_err(), "{rel} climbs out");
+        }
+        assert!(delete_project_path(text(&p), String::new()).is_err(), "an empty path is nothing to delete");
+        assert!(p.join("manifest.json").exists());
+        fs::remove_dir_all(&p).unwrap();
+    }
 }

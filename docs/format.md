@@ -795,7 +795,10 @@ the stops a `fieldStrokes` palette measured; the op measures them again.
 Re-running is exact for an op that reads other layers or files. For an op
 that transforms a layer's own pixels the recipe names the transform and its
 parameters; the input is the project's earlier state — so the batch goes to
-a new id, or to a copy of the layer as it was.
+a new id, or to a copy of the layer as it was. Both engines stamp them: a
+baking op through `compo-rs apply` leaves the same recipe, and `compo-rs
+recipe` reads one back the same (`scripts/rust-ops-parity.mjs`,
+`scripts/rust-hygiene-parity.mjs`).
 
 In the editor a layer with a recipe has 配方… in its context menu: the
 record, 复制为 op, and for the two dialogs 重新打开… — the dialog again,
@@ -814,7 +817,8 @@ removes what was listed and nothing else — only inside `images/`, all or
 nothing, and never the manifest. Run it when no batch is in flight: a batch
 writes its files before its manifest lands. The editor's 文件 › 项目卫生…
 is the same listing against the document in memory, with a button for the
-ticked files.
+ticked files. `compo-rs prune` answers the same, and a deleted file is kept
+first for a snapshot whose manifest still names it.
 
 **Snapshots.** The editor's history dialog (设置 › 历史记录…) keeps named
 snapshots of the whole project in `snapshots/`:
@@ -825,13 +829,18 @@ snapshots/<id>/snapshot.json    // { id, name, at, label?, files: { "images/a.pn
 snapshots/<id>/files/<rel>      // a file's OLD bytes — only once something is about to replace it
 ```
 
-Taking one copies nothing but two small texts. Every project write in the
-editor passes a guard first, and a snapshot whose manifest names the file
-keeps the bytes on disk — **only if they still match its stamp**. A file
-rewritten from outside the editor (an agent's batch writes straight to
-disk) no longer does: there is nothing of the snapshot's left, the file is
-recorded as `lost`, and a restore that reaches it says so and leaves the
-file alone. 回到 puts the kept copies back, checks the rest against their
+Taking one copies nothing but two small texts. Every project write passes
+a guard first — in the editor, in the op channel and in `compo-rs apply` —
+and a snapshot whose manifest names the file keeps the bytes on disk —
+**only if they still match its stamp**. The decision is one, in the shared
+core (`planKeep`, `judgeKeep`, `markKept` in `src/hygiene.ts`), and each
+hand reads the records again before it decides, so neither overwrites what
+the other kept. A file rewritten by something that is neither — a script,
+another tool — no longer matches: there is nothing of the snapshot's left,
+the file is recorded as `lost`, and a restore that reaches it says so and
+leaves the file alone. A stamp is a size and a millisecond: the shell
+reports a file's time in whole milliseconds and Node in fractional ones, and
+the same millisecond is the same state. 回到 puts the kept copies back, checks the rest against their
 stamps, writes the manifest, and reopens the project — the undo stack
 starts again at the snapshot, and the state being left is kept as a
 snapshot of its own (`回到「…」之前`), so nothing is lost. `compo snapshots

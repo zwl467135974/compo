@@ -64,3 +64,115 @@ export interface SnapshotMeta {
   /** the history label the editor showed when it was taken */
   label?: string;
 }
+
+/** A history snapshot's record (`snapshots/<id>/snapshot.json`), the same
+ *  for both hands: what it names, what it holds a copy of, and what it lost. */
+export interface SnapshotRecord extends SnapshotMeta {
+  /** every file the snapshot's manifest names: "size:mtimeMs" as it was on disk, or "missing" */
+  files: Record<string, string>;
+  /** the files this snapshot holds a copy of, under files/<rel> */
+  kept: string[];
+  /** the files whose bytes were replaced from the other hand after the
+   *  snapshot and before anything kept them: a restore leaves them as they
+   *  are and says so, rather than hand back bytes that are not the snapshot's */
+  lost: string[];
+}
+
+export const MISSING_STAMP = 'missing';
+export const stampOf = (st: { size: number; mtimeMs: number }): string => `${st.size}:${st.mtimeMs}`;
+
+/** Whether two stamps describe the same file state. The shell reports a
+ *  file's time in whole milliseconds and Node in fractional ones, so the
+ *  same moment reads "…:1234" from one hand and "…:1234.1001" from the
+ *  other: same size and the same millisecond is the same state. */
+export function sameStamp(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a === MISSING_STAMP || b === MISSING_STAMP) return false;
+  const [sa, ta] = a.split(':');
+  const [sb, tb] = b.split(':');
+  return sa === sb && Math.round(Number(ta)) === Math.round(Number(tb));
+}
+
+/** A record as it reads back: null for what is not a snapshot's (a folder
+ *  without a readable record was interrupted, or is not ours). */
+export function parseSnapshotRecord(text: string): SnapshotRecord | null {
+  try {
+    const s = JSON.parse(text) as SnapshotRecord;
+    // snapshot.json is written last: a folder without a readable one was interrupted
+    if (typeof s.id !== 'string' || typeof s.name !== 'string' || !s.files || !Array.isArray(s.kept)) return null;
+    return { ...s, lost: Array.isArray(s.lost) ? s.lost : [] };
+  } catch {
+    return null;
+  }
+}
+
+/** Copy-on-write — the decision both hands make before a project file is
+ *  replaced, in three steps with no IO in them (the editor's IO is the
+ *  backend's and asynchronous, the agent's is the file system's and
+ *  synchronous; the rule is one):
+ *
+ *  1. `planKeep` — does this snapshot care about `rel`? A file it did not
+ *     hold when it was taken is marked kept with nothing under it (a restore
+ *     removes it); otherwise the bytes on disk have to be looked at.
+ *  2. `judgeKeep` — with the stamp of what is on disk now (null: nothing
+ *     is): a file already rewritten from the other hand no longer matches
+ *     the snapshot's stamp, there is nothing of the snapshot's left to
+ *     keep, so it is recorded as lost and a restore says so instead of
+ *     handing back the other hand's pixels as if they were the
+ *     snapshot's. Else the caller copies the file.
+ *  3. `markKept` — after the copy.
+ *
+ *  A record the steps changed has to be written back. */
+export type KeepPlan = 'none' | 'kept-empty' | 'needs-stamp';
+export function planKeep(s: SnapshotRecord, rel: string): KeepPlan {
+  if (!(rel in s.files) || s.kept.includes(rel) || s.lost.includes(rel)) return 'none';
+  return s.files[rel] === MISSING_STAMP ? 'kept-empty' : 'needs-stamp';
+}
+export function judgeKeep(s: SnapshotRecord, rel: string, onDisk: string | null): 'lost' | 'copy' {
+  if (!sameStamp(onDisk, s.files[rel])) {
+    s.lost.push(rel);
+    return 'lost';
+  }
+  return 'copy';
+}
+export function markKept(s: SnapshotRecord, rel: string): void {
+  s.kept.push(rel);
+}
+
+/** The three steps for a hand with synchronous IO (the agent's file
+ *  system). The record is updated in place; the answer is whether it must be
+ *  written back. */
+export function keepForSnapshotSync(s: SnapshotRecord, rel: string, io: { stamp: () => string | null; copy: () => void }): boolean {
+  const plan = planKeep(s, rel);
+  if (plan === 'none') return false;
+  if (plan === 'kept-empty') {
+    markKept(s, rel);
+    return true;
+  }
+  if (judgeKeep(s, rel, io.stamp()) === 'lost') return true;
+  try {
+    io.copy();
+  } catch {
+    return false; // nothing on disk to keep: the stamp will say so at a restore
+  }
+  markKept(s, rel);
+  return true;
+}
+
+/** The three steps for a hand with asynchronous IO (the editor's backend). */
+export async function keepForSnapshot(s: SnapshotRecord, rel: string, io: { stamp: () => Promise<string | null>; copy: () => Promise<void> }): Promise<boolean> {
+  const plan = planKeep(s, rel);
+  if (plan === 'none') return false;
+  if (plan === 'kept-empty') {
+    markKept(s, rel);
+    return true;
+  }
+  if (judgeKeep(s, rel, await io.stamp()) === 'lost') return true;
+  try {
+    await io.copy();
+  } catch {
+    return false; // nothing on disk to keep: the stamp will say so at a restore
+  }
+  markKept(s, rel);
+  return true;
+}

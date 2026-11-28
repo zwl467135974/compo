@@ -5886,3 +5886,72 @@ parameters, the batch and the project as the command left it.
   and a group is an image layer with none — exempted.
 - **Not done**: `scripts/rust-ops-parity.mjs` still fails, for a reason of
   3.10's — the Rust `apply` does not stamp the recipes the TS engine stamps.
+
+## 2026-11-28 — record: the iteration list, item 3.10 — what it left open, in part
+
+- **The agent's batch is copy-on-write too.** A snapshot's copy-on-write
+  lived in the editor alone (`doc.beforeOverwrite`); `applyOps` writes
+  straight to disk, so every agent batch cost a snapshot the files it
+  touched, and the stamps and the `lost` marks only said so afterwards. The
+  decision is one now, in the shared core — three steps with no IO in them
+  (`planKeep`, `judgeKeep`, `markKept` in `src/hygiene.ts`) — and each hand
+  drives it with its own IO: the editor with its backend, the op channel
+  with the file system (`src/hygiene-node.ts`). Every project file the op
+  channel replaces goes through it: the 33 `writeFileSync` sites, the 9 that
+  wrote through an absolute path, the blank layer a replay starts from, the
+  files `importImage` / `replaceImage` copy in, the one `replaceImage`
+  removes, and the files `prune --delete` deletes.
+- **Two ways the editor's own guard was not guarding.** It returned early
+  while the index was null, and the index was read only when the history
+  dialog took or restored a snapshot — so a project opened with snapshots on
+  disk went unprotected until then, whatever "survives a restart" promised.
+  It is read on the first write of a document load now. And it decided on
+  the records as they were when the document loaded: once the agent's batch
+  keeps a file or marks it lost, that stale copy would have overwritten the
+  record. The index is read again before every decision.
+- **Stamps of two precisions.** The shell reports a file's time in whole
+  milliseconds and the dev server and Node in fractional ones; as strings
+  they never matched between the hands. A stamp is compared to the
+  millisecond (`sameStamp`) — in the guard and in a restore.
+- **Checked**: five cases in `test/hygiene-recipe.test.ts` — a replaced file
+  kept for every snapshot, a second batch keeping nothing twice, a file the
+  other hand replaced first marked lost, a file that did not exist at the
+  snapshot marked so a restore removes it, prune keeping before it deletes,
+  and the stamp rule. Through the running editor on a project with a snapshot
+  written by another hand: the index null at open, a painted layer saved, the
+  snapshot holding the file's old bytes byte for byte. Then both hands on one
+  project: an agent's batch kept the photo for two snapshots, the editor's
+  next save kept the fix layer for the newer one, and both marks stand in the
+  same records.
+- **The Rust engine mirrors 3.10.** `engine-rs/src/hygiene.rs`: the files a
+  manifest names, the listing, the deletion (which keeps for the snapshots
+  first), the snapshot index, copy-on-write over the records on disk, and the
+  recipe read-back. `compo-rs prune` / `recipe` / `snapshots` answer what the
+  TS CLI answers — the same text, the same JSON (a file's time computed as
+  Node computes it; integer-valued floats printed as JS prints them), the
+  same refusals with the same exits — and `compo-rs apply` writes through the
+  same copy-on-write.
+- **And what 3.5 and 3.10 had left unstamped.** `compo-rs apply` stamped no
+  `madeBy`, no `touchedBy` and no recipe: the ops-parity gate had been red
+  since provenance landed. `opTargets` is ported for the ops the Rust apply
+  mirrors, and after each op come the TS engine's stamps — made, touched, and
+  the recipe on a layer a baking op made or wrote. The gate is green again
+  with the recipe's `at` left out of the comparison (it is each process's own
+  clock); its two `~~` lines — the content-aware move's randomized fill and
+  the stamp tool's 291 channels — are the gate's own tolerated ones, logged
+  and not counted, as before.
+- **Gates**: `scripts/rust-hygiene-parity.mjs` (new, 15 cases, both CLIs),
+  `scripts/rust-ops-parity.mjs` (PASS), `scripts/rust-refine-mask-parity.mjs`
+  (22), `cargo test` 118 + 157.
+- **The shell's two file commands, as functions.** `list_project_dir` and
+  `delete_project_path` had compiled and never run; they run now as three
+  tests over a project folder (`cargo test` in `src-tauri`): the listing by
+  name, a file and a snapshot's folder deleted and nothing else, and the
+  refusals. Writing them found two ways out of the path jail: a rooted path
+  without a drive (`/Windows/…`) is not absolute on Windows, and joining it
+  replaced everything but the drive — up to the drive's root; and
+  `./manifest.json` is the manifest, which `delete_project_path` promises
+  never to remove. Both closed.
+- **Not done**: the Tauri shell's two file commands were not run in the built
+  app; 配方… does not re-run a transform in place — its input is the layer's
+  earlier pixels, which only a snapshot taken before the op holds.

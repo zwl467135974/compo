@@ -337,6 +337,7 @@ mod psd;
 mod mcp;
 mod probe;
 mod refine_mask;
+mod hygiene;
 mod validate;
 pub mod puppet_mesh;
 pub mod puppet_solve;
@@ -393,6 +394,65 @@ fn main() {
         let (w, h) = (m.pointer("/canvas/width").and_then(|v| v.as_i64()).unwrap_or(0), m.pointer("/canvas/height").and_then(|v| v.as_i64()).unwrap_or(0));
         let n = m.get("layers").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
         println!("OK {w}×{h}, {n} layers");
+        return;
+    }
+    // project hygiene and recipes (the iteration list's 3.10) — the Rust
+    // mirror of `compo prune` / `compo recipe` / `compo snapshots` (hygiene.rs)
+    if cmd == "prune" {
+        let dir_arg = args.iter().skip(2).find(|a| !a.starts_with('-')).cloned().unwrap_or_else(|| fail("missing project dir"));
+        let dir = PathBuf::from(&dir_arg);
+        let raw = fs::read(dir.join("manifest.json")).unwrap_or_else(|e| fail(&format!("manifest read: {e}")));
+        let m: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest parse: {e}")));
+        let files = crate::hygiene::unreferenced_files(&dir, &m);
+        let delete = args.iter().any(|a| a == "--delete");
+        if args.iter().any(|a| a == "--json") {
+            let list: Vec<serde_json::Value> = files.iter().map(|f| serde_json::json!({ "rel": f.rel, "size": f.size, "mtimeMs": f.mtime_ms })).collect();
+            let mut out = serde_json::Map::new();
+            out.insert("dir".into(), serde_json::json!(dir_arg));
+            out.insert("files".into(), serde_json::Value::Array(list));
+            if delete {
+                out.insert("deleted".into(), serde_json::Value::Array(files.iter().map(|f| serde_json::json!(f.rel)).collect()));
+            }
+            println!("{}", crate::hygiene::pretty(&serde_json::Value::Object(out)));
+        } else {
+            print!("{}", crate::hygiene::prune_text(&dir_arg, &files, delete));
+        }
+        // the listing is the command; deleting is a second, explicit step
+        if delete && !files.is_empty() {
+            crate::hygiene::delete_unreferenced(&dir, &files).unwrap_or_else(|e| fail(&e));
+        }
+        return;
+    }
+    if cmd == "recipe" {
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let id = args.get(3).unwrap_or_else(|| fail("missing layer id"));
+        let raw = fs::read(dir.join("manifest.json")).unwrap_or_else(|e| fail(&format!("manifest read: {e}")));
+        let m: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_else(|e| fail(&format!("manifest parse: {e}")));
+        let layer = m.get("layers").and_then(|v| v.as_array()).and_then(|a| a.iter().find(|l| l.get("id").and_then(|x| x.as_str()) == Some(id)));
+        let Some(layer) = layer else {
+            eprintln!("compo recipe: no layer \"{id}\" in {}", dir.display());
+            std::process::exit(2);
+        };
+        let Some(recipe) = crate::hygiene::recipe_of(layer) else {
+            eprintln!("compo recipe: layer \"{id}\" carries no recipe — made by hand, or by an operation that left no record");
+            std::process::exit(3);
+        };
+        println!("{}", crate::hygiene::pretty(&recipe));
+        return;
+    }
+    if cmd == "snapshots" {
+        let dir = PathBuf::from(args.get(2).unwrap_or_else(|| fail("missing project dir")));
+        let list: Vec<serde_json::Value> = crate::hygiene::list_snapshots(&dir).iter().map(|s| {
+            let mut o = serde_json::Map::new();
+            o.insert("id".into(), serde_json::json!(s.id));
+            o.insert("name".into(), serde_json::json!(s.name));
+            o.insert("at".into(), serde_json::json!(s.at));
+            if let Some(label) = &s.label {
+                o.insert("label".into(), serde_json::json!(label));
+            }
+            serde_json::Value::Object(o)
+        }).collect();
+        println!("{}", crate::hygiene::pretty(&serde_json::Value::Array(list)));
         return;
     }
     if cmd == "paint-stroke" {

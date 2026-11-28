@@ -12,27 +12,23 @@
  * Copy-on-write is what keeps a snapshot cheap: taking one copies nothing
  * but two small texts. Every project write in the editor goes through a
  * backend wrapped with `doc.beforeOverwrite`, and a snapshot that still shows
- * the file's current bytes keeps them first. Restoring puts the kept copies
- * back, checks the rest against its stamps, and says which files it could not
- * bring back — a file overwritten from outside the editor (an agent's batch
- * writes straight to disk) has no kept copy, and the stamp shows it.
+ * the file's current bytes keeps them first. The agent's batches write
+ * straight to disk and make the same decision themselves over the records
+ * on disk (`src/hygiene-node.ts`); before the editor decides it reads the
+ * records again, so neither hand overwrites what the other kept. Restoring
+ * puts the kept copies back, checks the rest against its stamps, and says
+ * which files it could not bring back — a file overwritten by something
+ * that is neither hand has no kept copy, and the stamp shows it.
  *
  * The project folder is the truth, so the snapshots live in it and survive a
  * restart. `compo snapshots` lists them for the agent; the editor restores.
  */
-import { referencedFiles, SNAPSHOT_DIR, type SnapshotMeta } from '../../src/hygiene.js';
+import { keepForSnapshot, MISSING_STAMP, parseSnapshotRecord, referencedFiles, sameStamp, stampOf, SNAPSHOT_DIR, type SnapshotRecord } from '../../src/hygiene.js';
 import type { DocumentModel } from './document.js';
 
-export interface Snapshot extends SnapshotMeta {
-  /** every file the snapshot's manifest names: "size:mtimeMs" as it was on disk, or "missing" */
-  files: Record<string, string>;
-  /** the files this snapshot holds a copy of */
-  kept: string[];
-  /** the files whose bytes were replaced from outside the editor after the
-   *  snapshot and before anything kept them: a restore leaves them as they
-   *  are and says so, rather than hand back bytes that are not the snapshot's */
-  lost: string[];
-}
+/** The record as both hands read it (`src/hygiene.ts`): the agent's batch
+ *  keeps a snapshot's files by the same decision the editor does. */
+export type Snapshot = SnapshotRecord;
 
 export interface RestoreReport {
   /** put back from a kept copy (or removed: the file did not exist then) */
@@ -45,7 +41,6 @@ export interface RestoreReport {
 
 const folderOf = (id: string): string => `${SNAPSHOT_DIR}/${id}`;
 const recordOf = (id: string): string => `${folderOf(id)}/snapshot.json`;
-const MISSING = 'missing';
 
 /** The project's snapshots, newest first — an empty list when it has none.
  *  Also what `doc.snapshots` holds from here on. */
@@ -53,14 +48,8 @@ export async function loadSnapshots(doc: DocumentModel): Promise<Snapshot[]> {
   const out: Snapshot[] = [];
   for (const id of await doc.listProjectFolder(SNAPSHOT_DIR)) {
     const text = await doc.readProjectText(recordOf(id));
-    if (!text) continue;
-    try {
-      const s = JSON.parse(text) as Snapshot;
-      // snapshot.json is written last: a folder without a readable one was interrupted
-      if (typeof s.id === 'string' && typeof s.name === 'string' && s.files && Array.isArray(s.kept)) out.push({ ...s, lost: Array.isArray(s.lost) ? s.lost : [] });
-    } catch {
-      // not a snapshot
-    }
+    const s = text ? parseSnapshotRecord(text) : null;
+    if (s) out.push(s);
   }
   out.sort((a, b) => b.at - a.at);
   doc.snapshots = out;
@@ -76,7 +65,7 @@ export async function takeSnapshot(doc: DocumentModel, name: string, label?: str
   const files: Record<string, string> = {};
   for (const rel of referencedFiles(doc.manifest)) {
     const st = stats[rel];
-    files[rel] = st ? `${st.size}:${st.mtimeMs}` : MISSING;
+    files[rel] = st ? stampOf(st) : MISSING_STAMP;
   }
   const snapshot: Snapshot = { id, name: name.trim() || '快照', at: Date.now(), label, files, kept: [], lost: [] };
   await doc.writeProjectText(`${folderOf(id)}/manifest.json`, JSON.stringify(doc.manifest, null, 2));
@@ -85,36 +74,27 @@ export async function takeSnapshot(doc: DocumentModel, name: string, label?: str
   return snapshot;
 }
 
-/** Copy-on-write: before `rel` is replaced, every snapshot its manifest
- *  names and that holds no copy of it yet keeps the bytes on disk now — but
- *  only if those are still the bytes it saw. A file rewritten from outside
- *  the editor (an agent's batch writes straight to disk) no longer matches
- *  the snapshot's stamp: there is nothing of the snapshot's left to keep, so
- *  it is recorded as lost, and a restore says so instead of handing back the
- *  other hand's pixels as if they were the snapshot's. */
+/** Copy-on-write: before `rel` is replaced, every snapshot that names it
+ *  and holds no copy of it yet keeps the bytes on disk now — but only if
+ *  those are still the bytes it saw (`keepForSnapshot`, the decision the
+ *  agent's batches make too). The index is read again first: since this
+ *  document loaded it, another hand may have added a snapshot, or kept this
+ *  file for one or marked it lost — an agent's batch does — and a stale
+ *  record would overwrite that. */
 export async function keepForSnapshots(doc: DocumentModel, rel: string): Promise<void> {
   let onDisk: string | null | undefined;
-  for (const s of doc.snapshots ?? []) {
-    if (!(rel in s.files) || s.kept.includes(rel) || s.lost.includes(rel)) continue;
-    if (s.files[rel] === MISSING) {
-      s.kept.push(rel);
-    } else {
-      if (onDisk === undefined) {
-        const st = (await doc.projectFileStats())[rel];
-        onDisk = st ? `${st.size}:${st.mtimeMs}` : null;
-      }
-      if (onDisk !== s.files[rel]) {
-        s.lost.push(rel);
-      } else {
-        try {
-          await doc.copyProjectFile(rel, `${folderOf(s.id)}/files/${rel}`);
-        } catch {
-          continue; // nothing on disk to keep: the stamp will say so at a restore
+  for (const s of await loadSnapshots(doc)) {
+    const changed = await keepForSnapshot(s, rel, {
+      stamp: async () => {
+        if (onDisk === undefined) {
+          const st = (await doc.projectFileStats())[rel];
+          onDisk = st ? stampOf(st) : null;
         }
-        s.kept.push(rel);
-      }
-    }
-    await doc.writeProjectText(recordOf(s.id), JSON.stringify(s));
+        return onDisk;
+      },
+      copy: () => doc.copyProjectFile(rel, `${folderOf(s.id)}/files/${rel}`),
+    });
+    if (changed) await doc.writeProjectText(recordOf(s.id), JSON.stringify(s));
   }
 }
 
@@ -131,17 +111,17 @@ export async function restoreSnapshot(doc: DocumentModel, id: string): Promise<R
   for (const [rel, stamp] of Object.entries(s.files)) {
     if (s.kept.includes(rel)) {
       // a file written back is a write like any other: the other snapshots keep the bytes it replaces
-      if (stamp === MISSING) await doc.deleteProjectPath(rel);
+      if (stamp === MISSING_STAMP) await doc.deleteProjectPath(rel);
       else await doc.copyProjectFile(`${folderOf(id)}/files/${rel}`, rel);
       report.copied.push(rel);
     } else if (s.lost.includes(rel)) {
       report.missing.push(rel);
-    } else if (stamp === MISSING) {
+    } else if (stamp === MISSING_STAMP) {
       // referenced but not on disk then, and never replaced since: as it was
       report.unchanged.push(rel);
     } else {
       const st = stats[rel];
-      if (st && `${st.size}:${st.mtimeMs}` === stamp) report.unchanged.push(rel);
+      if (st && sameStamp(stampOf(st), stamp)) report.unchanged.push(rel);
       else report.missing.push(rel);
     }
   }

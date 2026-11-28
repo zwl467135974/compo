@@ -22,6 +22,7 @@
  * through portrait-node.ts); the kernels themselves are dual-target.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeProjectFile } from './hygiene-node.js';
 import { dirname, resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
 import type { Layer, Manifest } from './types.js';
@@ -303,7 +304,7 @@ function writePlane(root: string, rel: string, plane: ArrayLike<number>, w: numb
   id.data.set(grayPlane(plane, w, h));
   cx.putImageData(id, 0, 0);
   mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-  writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+  writeProjectFile(root, rel, cv.toBuffer('image/png'));
   return rel;
 }
 
@@ -331,7 +332,7 @@ function writeRgba(root: string, rel: string, rgba: Uint8ClampedArray, w: number
   id.data.set(rgba);
   cx.putImageData(id, 0, 0);
   mkdirSync(dirname(resolve(root, rel)), { recursive: true });
-  writeFileSync(resolve(root, rel), cv.toBuffer('image/png'));
+  writeProjectFile(root, rel, cv.toBuffer('image/png'));
   return rel;
 }
 

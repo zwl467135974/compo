@@ -183,6 +183,10 @@ try {
   // 1. semantic manifest equality
   const ma = JSON.parse(readFileSync(join(a, 'manifest.json'), 'utf8'));
   const mb = JSON.parse(readFileSync(join(b, 'manifest.json'), 'utf8'));
+  // a recipe's `at` is the wall clock of the process that stamped it: the two
+  // engines are two processes, so it can never be equal. Everything else in
+  // a recipe — the op, the parameters, which layer — has to be.
+  for (const m of [ma, mb]) for (const l of m.layers) if (l.recipe) delete l.recipe.at;
   const same = JSON.stringify(ma) === JSON.stringify(mb);
   const ka = ma.layers.map((l) => Object.keys(l).join(',')).join('|');
   const kb = mb.layers.map((l) => Object.keys(l).join(',')).join('|');

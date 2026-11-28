@@ -6,12 +6,12 @@
  * makes the layer again.
  * Run: npx tsx test/hygiene-recipe.test.ts
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCanvas } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
-import { referencedFiles, unreferencedFrom } from '../src/hygiene.js';
+import { referencedFiles, sameStamp, stampOf, unreferencedFrom } from '../src/hygiene.js';
 import { deleteUnreferenced, listSnapshots, unreferencedFiles } from '../src/hygiene-node.js';
 import { recipeOf, reopenable, rerunBatch, rerunIsExact } from '../src/recipe.js';
 import { loadProject } from '../src/loader.js';
@@ -189,6 +189,91 @@ await test('a recipe reads back as the batch that makes the same layer again', a
   const base = manifestOf().layers.find((l) => l.id === 'tones')!;
   const tp = base.recipe!.params as Record<string, unknown>;
   assert(tp.bands === 4 && tp.clip === true && tp.name === '色阶' && Array.isArray(tp.curve) && Array.isArray(tp.levels), `the op's arguments and the measured curve: ${JSON.stringify(tp).slice(0, 160)}`);
+});
+
+// ---- an agent's batch is copy-on-write for the snapshots ----------------------
+/** a snapshot record as the editor writes one: the files its manifest names, stamped as they are now */
+const takeSnapshotRecord = (dir: string, id: string, files: string[]): void => {
+  mkdirSync(join(dir, 'snapshots', id), { recursive: true });
+  const stamps: Record<string, string> = {};
+  for (const rel of files) {
+    const st = statSync(join(dir, rel));
+    stamps[rel] = stampOf({ size: st.size, mtimeMs: st.mtimeMs });
+  }
+  writeFileSync(join(dir, 'snapshots', id, 'manifest.json'), readFileSync(join(dir, 'manifest.json')));
+  writeFileSync(join(dir, 'snapshots', id, 'snapshot.json'), JSON.stringify({ id, name: id, at: 1, files: stamps, kept: [], lost: [] }));
+};
+const recordOf = (dir: string, id: string): { files: Record<string, string>; kept: string[]; lost: string[] } =>
+  JSON.parse(readFileSync(join(dir, 'snapshots', id, 'snapshot.json'), 'utf8'));
+
+await test('a batch that replaces a file keeps the bytes for every snapshot that names it', async () => {
+  const dir = join(TMP, 'cow');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'img.png'), png(16, 16, '#ff0000'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 13, canvas: { width: 16, height: 16 }, layers: [{ id: 'img', kind: 'image', imageFile: 'images/img.png', madeBy: 'agent' }] }));
+  const red = readFileSync(join(dir, 'images', 'img.png'));
+  takeSnapshotRecord(dir, 'before', ['images/img.png']);
+  takeSnapshotRecord(dir, 'later', ['images/img.png']);
+  await applyOps(dir, [{ op: 'replaceImage', id: 'img', fill: { width: 24, height: 24, background: '#0000ff' } }]);
+  assert(!readFileSync(join(dir, 'images', 'img.png')).equals(red), 'the batch replaced the file');
+  for (const id of ['before', 'later']) {
+    assert(readFileSync(join(dir, 'snapshots', id, 'files', 'images', 'img.png')).equals(red), `${id}: the snapshot holds the bytes it saw`);
+    const rec = recordOf(dir, id);
+    assert(rec.kept.join() === 'images/img.png' && rec.lost.length === 0, `${id}: the record says so (${JSON.stringify(rec)})`);
+  }
+  // the second batch finds nothing to keep: one copy, not one per batch
+  await applyOps(dir, [{ op: 'replaceImage', id: 'img', fill: { width: 24, height: 24, background: '#00ff00' } }]);
+  assert(readFileSync(join(dir, 'snapshots', 'before', 'files', 'images', 'img.png')).equals(red), 'still the first bytes');
+});
+
+await test('a file the other hand replaced first is lost, and the record says so', async () => {
+  const dir = join(TMP, 'cow-lost');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'img.png'), png(16, 16, '#ff0000'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 13, canvas: { width: 16, height: 16 }, layers: [{ id: 'img', kind: 'image', imageFile: 'images/img.png', madeBy: 'agent' }] }));
+  takeSnapshotRecord(dir, 's', ['images/img.png']);
+  // something outside the op channel rewrites the file before any batch touched it
+  writeFileSync(join(dir, 'images', 'img.png'), png(20, 20, '#888888'));
+  await applyOps(dir, [{ op: 'replaceImage', id: 'img', fill: { width: 24, height: 24, background: '#0000ff' } }]);
+  const rec = recordOf(dir, 's');
+  assert(rec.lost.join() === 'images/img.png' && rec.kept.length === 0, `lost, not kept: ${JSON.stringify(rec)}`);
+  assert(!existsSync(join(dir, 'snapshots', 's', 'files', 'images', 'img.png')), 'no copy was made of bytes that are not the snapshot\'s');
+});
+
+await test('a file that did not exist when the snapshot was taken is marked, so a restore removes it', async () => {
+  const dir = join(TMP, 'cow-new');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'img.png'), png(16, 16, '#ff0000'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 13, canvas: { width: 16, height: 16 }, layers: [{ id: 'img', kind: 'image', imageFile: 'images/img.png', madeBy: 'agent' }] }));
+  mkdirSync(join(dir, 'snapshots', 's'), { recursive: true });
+  writeFileSync(join(dir, 'snapshots', 's', 'snapshot.json'), JSON.stringify({ id: 's', name: 's', at: 1, files: { 'images/img.mask.png': 'missing' }, kept: [], lost: [] }));
+  await applyOps(dir, [{ op: 'setMask', id: 'img', source: (() => {
+    const p = join(TMP, 'cow-mask.png');
+    writeFileSync(p, png(16, 16, '#ffffff'));
+    return p;
+  })() }]);
+  assert(recordOf(dir, 's').kept.join() === 'images/img.mask.png', 'marked kept with nothing under it');
+  assert(!existsSync(join(dir, 'snapshots', 's', 'files')), 'nothing to hold: a restore removes the file');
+});
+
+await test('prune keeps for the snapshots too: a file the project no longer names may be a snapshot\'s', () => {
+  const dir = join(TMP, 'cow-prune');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'images', 'img.png'), png(16, 16, '#ff0000'));
+  writeFileSync(join(dir, 'images', 'old.png'), png(12, 12, '#00ff00'));
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version: 13, canvas: { width: 16, height: 16 }, layers: [{ id: 'img', kind: 'image', imageFile: 'images/img.png', madeBy: 'agent' }] }));
+  takeSnapshotRecord(dir, 's', ['images/img.png', 'images/old.png']);
+  const old = readFileSync(join(dir, 'images', 'old.png'));
+  deleteUnreferenced(dir, unreferencedFiles(dir, JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))));
+  assert(!existsSync(join(dir, 'images', 'old.png')), 'the listing was deleted');
+  assert(readFileSync(join(dir, 'snapshots', 's', 'files', 'images', 'old.png')).equals(old), 'the snapshot holds what the deletion replaced');
+});
+
+await test('the stamps of the two hands read the same state as the same', () => {
+  // the shell reports whole milliseconds, Node fractional ones
+  assert(sameStamp('120:1700000000123', '120:1700000000123.4001') && sameStamp('120:1700000000123', '120:1700000000123'), 'same size and millisecond');
+  assert(!sameStamp('120:1700000000123', '121:1700000000123.4001') && !sameStamp('120:1700000000123', '120:1700000000124.6'), 'another size or another millisecond');
+  assert(!sameStamp('missing', '120:1700000000123') && !sameStamp(null, '120:1700000000123') && sameStamp('missing', 'missing'), 'missing is its own state');
 });
 
 rmSync(TMP, { recursive: true, force: true });

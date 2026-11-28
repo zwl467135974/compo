@@ -38,20 +38,26 @@ Each row also has 改名 (inline) and 删除 (the project itself does not move).
 
 ## Traps
 
-- **A file rewritten from outside the editor is not kept.** An agent's
-  `compo apply` writes straight to disk; the editor's guard never sees that
-  write. When you come back to the snapshot, such a file is named in a
-  message and left as it is — the rest of the snapshot is restored. Take the
-  snapshot, then let the agent work, and you will see exactly which files
-  diverged
+- **Both hands keep a snapshot's files.** An agent's `compo apply` writes
+  straight to disk, where the editor's guard never sees it, so the op
+  channel makes the same decision itself: before a batch replaces a file,
+  every snapshot that names it keeps the bytes as they are, and a file
+  already marked kept is left alone. Before the editor decides it reads the
+  records again, so neither hand overwrites what the other kept. What is
+  still not kept is a file rewritten by something that is neither hand:
+  回到 names those and leaves them as they are, and the rest of the
+  snapshot is restored. (Until 2026-11-28 every agent batch cost a snapshot
+  the files it touched, and a project opened with snapshots on disk went
+  unprotected until the history dialog had taken or restored one.)
 - 回到 is not an undo step. The linear history restarts at the snapshot,
   which is what a snapshot is for; what you left is the snapshot named
   `回到「…」之前`
 - The document is saved before a snapshot is taken or restored. An external
   change still waiting for your answer in the 外部修改 dialog holds both up
   until you settle it
-- `compo prune` never touches `snapshots/`, and `compo snapshots <dir>`
-  only lists them: the agent restores nothing. A copy from outside would
+- `compo prune` never touches `snapshots/` — and before it deletes a
+  file, a snapshot whose manifest still names it keeps it — and
+  `compo snapshots <dir>` only lists them: the agent restores nothing. A copy from outside would
   meet the editor's external-change watch half-way
 - The folder goes into version control with the project unless you ignore
   it. The copies are only the files that changed, but they are pixels

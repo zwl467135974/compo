@@ -240,7 +240,7 @@ pub fn op_paint_gradient(m: &serde_json::Value, root: &Path, op: &serde_json::Va
         }
     }
     crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
-    crate::encode_png(&root.join(image_file), nw as u32, nh as u32, &img.px);
+    crate::hygiene::encode_png_kept(root, &root.join(image_file), nw as u32, nh as u32, &img.px);
 }
 
 pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
@@ -286,7 +286,7 @@ pub fn op_clean_matte(root: &Path, op: &serde_json::Value, image_file: &str) {
         }
     }
     crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
-    crate::encode_png(&root.join(image_file), w as u32, h as u32, &img.px);
+    crate::hygiene::encode_png_kept(root, &root.join(image_file), w as u32, h as u32, &img.px);
 }
 
 /// frequencySeparate — PS Frequency Separation, formula-for-formula with
@@ -313,10 +313,10 @@ pub fn op_frequency_separate(root: &Path, layer_id: &str, image_file: &str, radi
     {
         let mut lo = low;
         crate::canvas_boundary(&mut lo, crate::SKIA_WRITE);
-        crate::encode_png(&root.join(&low_rel), w as u32, h as u32, &lo);
+        crate::hygiene::encode_png_kept(root, &root.join(&low_rel), w as u32, h as u32, &lo);
     }
     crate::canvas_boundary(&mut high, crate::SKIA_WRITE);
-    crate::encode_png(&root.join(&high_rel), w as u32, h as u32, &high);
+    crate::hygiene::encode_png_kept(root, &root.join(&high_rel), w as u32, h as u32, &high);
     (low_rel, high_rel)
 }
 
@@ -418,7 +418,7 @@ pub fn op_apply_image_or_calculations(
         mid[q * 4 + 3] = 255;
     }
     let rel = format!("images/{id}.mask.png");
-    crate::encode_png(&root.join(&rel), w as u32, h as u32, &mid);
+    crate::hygiene::encode_png_kept(root, &root.join(&rel), w as u32, h as u32, &mid);
 }
 
 pub fn color_range_mask(
@@ -459,7 +459,7 @@ pub fn color_range_mask(
     }
     img.px = mid;
     crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
-    crate::encode_png(abs, w as u32, h as u32, &img.px);
+    crate::hygiene::encode_png_kept(root, abs, w as u32, h as u32, &img.px);
 }
 
 /// luminosityMask — the ⌘⌥2 semantic, formula-for-formula with
@@ -499,7 +499,7 @@ pub fn op_luminosity_mask(root: &Path, image_file: &str, op: &serde_json::Value)
     img.px = mid;
     crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
     let rel = format!("images/{}.mask.png", op.get("id").and_then(|v| v.as_str()).unwrap_or("layer"));
-    crate::encode_png(&root.join(&rel), w as u32, h as u32, &img.px);
+    crate::hygiene::encode_png_kept(root, &root.join(&rel), w as u32, h as u32, &img.px);
 }
 
 pub fn op_path_to_mask(m: &serde_json::Value, op: &serde_json::Value) -> (Vec<u8>, u32, u32) {

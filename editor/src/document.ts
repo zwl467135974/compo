@@ -12,7 +12,7 @@ import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type A
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
-import { keepForSnapshots, type Snapshot } from './snapshots.js';
+import { keepForSnapshots, loadSnapshots, type Snapshot } from './snapshots.js';
 import { reconcile, sameRecord, type ReconcileResult, type Side } from './reconcile.js';
 import { LiveCompositor, type PaintedLayer } from './live.js';
 import { rasterizeTextToCanvas } from './text-tool.js';
@@ -230,9 +230,14 @@ export class DocumentModel {
   /** Copy-on-write for the history snapshots. Every write of a project file
    *  goes through a backend wrapped to call this first (withOverwriteGuard),
    *  so a snapshot that still shows the file's current bytes keeps them
-   *  before they are replaced — wherever the write came from. */
+   *  before they are replaced — wherever the write came from. The index is
+   *  read on the first write of a document load: it used to be read only
+   *  when the history dialog took or restored a snapshot, so a project
+   *  opened with snapshots on disk went unprotected until then. */
   async beforeOverwrite(rel: string): Promise<void> {
-    if (!this.dir || !this.snapshots?.length) return;
+    if (!this.dir) return;
+    if (this.snapshots === null) await loadSnapshots(this);
+    if (!this.snapshots?.length) return;
     await keepForSnapshots(this, rel);
   }
 

@@ -32,7 +32,7 @@ fn stage_external(root: &Path, name: &str, source: &str) -> String {
     let rel = format!("images/{name}.{ext}");
     let abs = root.join(&rel);
     fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
-    fs::write(&abs, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", abs.display())));
+    crate::hygiene::write_kept(root, &abs, &bytes);
     rel
 }
 
@@ -43,7 +43,13 @@ pub fn apply_command(dir: &Path, ops_path: &Path) {
     let ops: Vec<serde_json::Value> = serde_json::from_slice(&ops_raw).unwrap_or_else(|e| fail(&format!("ops parse: {e}")));
 
     for op in &ops {
+        // what the op writes is read off the manifest as it is now, as the TS
+        // engine reads it (ops.ts: `written` and `known`)
+        let targets = op_targets(op, &m);
+        let known: Vec<String> = layers_mut(&mut m).iter().filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(String::from)).collect();
+        crate::hygiene::begin_op();
         apply_one(&mut m, dir, op);
+        stamp_after_op(&mut m, op, &known, &targets);
     }
     // validate-lite: the deep validator ports with R2's later increments;
     // these checks guard the invariants the structural family can break
@@ -219,7 +225,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if ext != "png" { fail("setMask: masks are 8-bit grayscale PNG — R2 stages .png verbatim"); }
                 let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
                 fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
-                fs::write(&abs, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", abs.display())));
+                crate::hygiene::write_kept(root, &abs, &bytes);
                 file = Some(rel.clone());
             }
             if op.get("file").and_then(|v| v.as_str()).is_some() {
@@ -229,7 +235,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // fill shapes validate minimally here; the deep validator lands later
                 let (cw, ch) = (m.get("canvas").and_then(|c| c.get("width")).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
                                 m.get("canvas").and_then(|c| c.get("height")).and_then(|v| v.as_u64()).unwrap_or(0) as u32);
-                synthesize_mask(&abs, cw, ch, "#000000", fill);
+                synthesize_mask(root, &abs, cw, ch, "#000000", fill);
                 file = Some(rel.clone());
             }
             if let Some(r) = op.get("region") {
@@ -378,7 +384,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                             let abs = root.join(&rf);
                             let mut white = vec![255u8; (cw * ch * 4) as usize];
                             for p in white.chunks_exact_mut(4) { p[3] = 255; }
-                            crate::encode_png(&abs, cw, ch, &white);
+                            crate::hygiene::encode_png_kept(root, &abs, cw, ch, &white);
                             let li2 = find_idx(layers_mut(m), &id);
                             let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
                             lobj.insert("mask".into(), serde_json::json!({"file": rf, "enabled": true, "linked": true}));
@@ -478,7 +484,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 // The paint engine quantises through its own ties_even_u8; the legacy
                 // SKIA premultiply-round boundary tables are a TS-canvas emulation the
                 // native paint engine does not pass through (D1).
-                crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
+                crate::hygiene::encode_png_kept(root, &root.join(&rel_file), nw as u32, nh as u32, &img.px);
             } else {
             let discrete = op.get("discrete").and_then(|v| v.as_bool()).unwrap_or(false);
             let local_size = size / sx;
@@ -659,7 +665,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 other => fail(&format!("strokePath: unknown tool {other:?}")),
             }
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
-            crate::encode_png(&root.join(&rel_file), nw as u32, nh as u32, &img.px);
+            crate::hygiene::encode_png_kept(root, &root.join(&rel_file), nw as u32, nh as u32, &img.px);
             } // end legacy strokePath (else of v2)
         }
         "paintGradient" => {
@@ -933,7 +939,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 let li2 = find_idx(layers_mut(m), &id);
                 layers_mut(m)[li2].as_object_mut().unwrap().remove("strokes");
             } else {
-                let arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setStrokes: strokes must be an array or null"));
+                let mut arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("setStrokes: strokes must be an array or null"));
+                crate::hygiene::stamp_records(&mut arr);
                 if arr.len() > 10_000 { fail("setStrokes: at most 10_000 strokes per layer"); }
                 for (si, st) in arr.iter().enumerate() {
                     let so = match st.as_object() {
@@ -992,7 +999,8 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             };
             if lkind != "image" { fail("addStrokes: needs an image layer"); }
             if llocked { fail("addStrokes: layer is locked"); }
-            let arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("addStrokes: strokes must be a non-empty array"));
+            let mut arr = op.get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_else(|| fail("addStrokes: strokes must be a non-empty array"));
+            crate::hygiene::stamp_records(&mut arr);
             if arr.is_empty() { fail("addStrokes: strokes must be a non-empty array"); }
             let existing = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             if existing.len() + arr.len() > 10_000 { fail("addStrokes: at most 10_000 strokes per layer"); }
@@ -1276,7 +1284,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let rel = format!("images/{layer_id}.mask.png");
             let abs = root.join(&rel);
             fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
-            crate::encode_png(&abs, cw, ch, &px);
+            crate::hygiene::encode_png_kept(root, &abs, cw, ch, &px);
             layers[li].as_object_mut().unwrap().insert("mask".into(),
                 serde_json::json!({"file": rel, "enabled": true, "linked": true}));
             let is_group = layers[li].get("isGroup").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1386,7 +1394,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let rel = if has_mask { lmask.clone() } else { format!("images/{id}.mask.png") };
             let abs = root.join(&rel);
             fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
-            crate::encode_png(&abs, img.w, img.h, &out);
+            crate::hygiene::encode_png_kept(root, &abs, img.w, img.h, &out);
             if !has_mask {
                 layers_mut(m)[li].as_object_mut().unwrap().insert("mask".into(),
                     serde_json::json!({"file": rel, "enabled": true, "linked": true}));
@@ -1427,7 +1435,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             let rel = limage.replace(".png", ".cas.png");
             let mut baked = out;
             crate::canvas_boundary(&mut baked, crate::SKIA_WRITE); // TS: putImageData + encode
-            crate::encode_png(&root.join(&rel), ow as u32, oh as u32, &baked);
+            crate::hygiene::encode_png_kept(root, &root.join(&rel), ow as u32, oh as u32, &baked);
             let layers = layers_mut(m);
             let li = find_idx(layers, &id);
             let lobj = layers[li].as_object_mut().unwrap();
@@ -1511,7 +1519,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             }
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
             let rel = limage.replace(".png", ".moved.png");
-            crate::encode_png(&root.join(&rel), img.w, img.h, &img.px);
+            crate::hygiene::encode_png_kept(root, &root.join(&rel), img.w, img.h, &img.px);
             let layers = layers_mut(m);
             let li = find_idx(layers, &id);
             let lobj = layers[li].as_object_mut().unwrap();
@@ -1555,7 +1563,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 .unwrap_or_else(|| fail("warp: corners are degenerate (zero area or non-finite)"));
             let rel = limage.replace(".png", ".warped.png");
             crate::canvas_boundary(&mut warped.rgba, crate::SKIA_WRITE); // TS: putImageData + encode
-            crate::encode_png(&root.join(&rel), warped.w as u32, warped.h as u32, &warped.rgba);
+            crate::hygiene::encode_png_kept(root, &root.join(&rel), warped.w as u32, warped.h as u32, &warped.rgba);
             let layers = layers_mut(m);
             let li = find_idx(layers, &id);
             let lobj = layers[li].as_object_mut().unwrap();
@@ -1645,7 +1653,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
             crate::ops2::apply_lens_profile_rgba(&mut img.px, img.w as usize, img.h as usize, &profile,
                 op.get("parts"));
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE);
-            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+            crate::hygiene::encode_png_kept(root, &root.join(&limage), img.w, img.h, &img.px);
         }
         "heal" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1705,7 +1713,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 fail("heal: no usable context around the region — erase instead");
             }
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
-            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+            crate::hygiene::encode_png_kept(root, &root.join(&limage), img.w, img.h, &img.px);
         }
         "liquify" => {
             let id = op.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1754,7 +1762,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 img.px = out;
             }
             crate::canvas_boundary(&mut img.px, crate::SKIA_WRITE); // TS: putImageData + encode
-            crate::encode_png(&root.join(&limage), img.w, img.h, &img.px);
+            crate::hygiene::encode_png_kept(root, &root.join(&limage), img.w, img.h, &img.px);
         }
         "importImage" => {
             let as_name = op.get("as").and_then(|v| v.as_str()).unwrap_or_else(|| fail("importImage without as"));
@@ -1787,7 +1795,7 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     fail(&format!("replaceImage .{ext} — the copyable set is .png/.jpg/.jpeg/.webp/.svg"));
                 }
                 let bytes = fs::read(src).unwrap_or_else(|e| fail(&format!("{src}: {e}")));
-                fs::write(root.join(&file), &bytes).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+                crate::hygiene::write_kept(root, &root.join(&file), &bytes);
             }
         }
         other => fail(&format!("unknown op: {other:?} — the op surface ports increment by increment (R2)")),
@@ -1879,7 +1887,7 @@ fn synthesize_png(root: &Path, rel: &str, fill: &serde_json::Value) {
     }
     let abs = root.join(rel);
     fs::create_dir_all(abs.parent().unwrap()).unwrap_or_else(|e| fail(&format!("images/: {e}")));
-    encode_png(&abs, w, h, &out);
+    crate::hygiene::encode_png_kept(root, &abs, w, h, &out);
 }
 
 /// rect: exact fillRect; ellipse: Skia's analytic AA (crate::aaa — the
@@ -1919,12 +1927,12 @@ fn draw_shape(px: &mut [u8], w: u32, h: u32, sh: &serde_json::Value) {
     }
 }
 
-fn synthesize_mask(abs: &std::path::Path, w: u32, h: u32, background: &str, shapes: &[serde_json::Value]) {
+fn synthesize_mask(root: &Path, abs: &std::path::Path, w: u32, h: u32, background: &str, shapes: &[serde_json::Value]) {
     let mut px = vec![0u8; (w * h * 4) as usize];
     let bg = hex(background);
     for p in px.chunks_exact_mut(4) { p[0] = bg[0]; p[1] = bg[1]; p[2] = bg[2]; p[3] = 255; }
     for sh in shapes { draw_shape(&mut px, w, h, sh); }
-    encode_png(abs, w, h, &px);
+    crate::hygiene::encode_png_kept(root, abs, w, h, &px);
 }
 
 /// regionMaskPng: white inside the contracted rect; snap gates each pixel on
@@ -1968,7 +1976,7 @@ fn region_mask(abs: &std::path::Path, dir: &Path, layer_file: &str, canvas: (u32
             }
         }
     }
-    encode_png(abs, cw, ch, &px);
+    crate::hygiene::encode_png_kept(dir, abs, cw, ch, &px);
 }
 
 fn key_color_mask(abs: &std::path::Path, dir: &Path, layer_file: &str,
@@ -1985,5 +1993,136 @@ fn key_color_mask(abs: &std::path::Path, dir: &Path, layer_file: &str,
         let v = if on_key != invert { 0u8 } else { 255u8 };
         p[0] = v; p[1] = v; p[2] = v; p[3] = 255;
     }
-    encode_png(abs, img.w, img.h, &px);
+    crate::hygiene::encode_png_kept(dir, abs, img.w, img.h, &px);
+}
+
+// ---- what an op writes, and the stamps that follow -----------------------------
+
+/// what an op rewrites in a layer (`ops.ts`: `What`)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum What {
+    Pixels,
+    Mask,
+    Existence,
+    Place,
+}
+
+/// the ops that write a layer's own raster (`PIXEL_OPS` in ops.ts)
+const PIXEL_OPS: &[&str] = &[
+    "setStrokes", "addStrokes", "heal", "paintGradient", "paintBucket", "lassoFill", "paintPowerStroke",
+    "convStrokes", "softenBoundary", "paintProcedural", "applyLensProfile", "liquify", "warp",
+    "contentAwareScale", "contentAwareMove", "puppetWarp", "frequencySeparate", "cleanMatte", "replaceImage",
+    "setLayerAnimation",
+];
+
+/// The layers an op rewrites, and what it rewrites in them — `opTargets` in
+/// ops.ts, for the ops the Rust apply mirrors. Read before the op runs, off
+/// the manifest as it is then.
+fn op_targets(op: &serde_json::Value, m: &serde_json::Value) -> Vec<(String, What)> {
+    let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let text = |key: &str| op.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let one = |id: &str, what: What| if id.is_empty() { Vec::new() } else { vec![(id.to_string(), what)] };
+    let layers = m.get("layers").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let sharing = |rel: String| layers.iter()
+        .filter(|l| l.get("imageFile").and_then(|v| v.as_str()) == Some(rel.as_str()))
+        .filter_map(|l| l.get("id").and_then(|v| v.as_str()).map(|id| (id.to_string(), What::Pixels)))
+        .collect::<Vec<_>>();
+    match name {
+        "removeLayer" => one(&text("id"), What::Existence),
+        "updateLayer" => {
+            // properties are free on a locked layer; a patch that swaps the mask
+            // is a mask change, one that replaces the stroke records a whole rewrite
+            let patch = op.get("patch");
+            let has = |k: &str| patch.map(|p| p.get(k).is_some()).unwrap_or(false);
+            let mut out = Vec::new();
+            if has("mask") || has("maskSourceId") { out.extend(one(&text("id"), What::Mask)); }
+            if has("strokes") { out.extend(one(&text("id"), What::Pixels)); }
+            out
+        }
+        "setMask" | "clearMask" | "setMaskSource" | "applyImage" | "calculations" | "refineMask" => one(&text("id"), What::Mask),
+        "pathToMask" => one(&text("layerId"), What::Mask),
+        "strokePath" => one(&text("id"), if op.get("target").and_then(|v| v.as_str()) == Some("mask") { What::Mask } else { What::Pixels }),
+        "faceRender" | "faceDetail" | "faceOutline" | "planStrokes" => one(&text("into"), What::Pixels),
+        "replaceImage" => {
+            let mut out = one(&text("id"), What::Pixels);
+            let own = layers.iter().find(|l| l.get("id").and_then(|v| v.as_str()) == Some(text("id").as_str()))
+                .and_then(|l| l.get("imageFile").and_then(|v| v.as_str()).map(String::from));
+            if let Some(own) = own { out.extend(sharing(own)); }
+            out
+        }
+        // overwrites images/<as>.png in place: every layer on that file changes
+        "importImage" => sharing(format!("images/{}.png", text("as"))),
+        _ if PIXEL_OPS.contains(&name) => one(&text("id"), What::Pixels),
+        _ => Vec::new(),
+    }
+}
+
+fn layer_id(l: &serde_json::Value) -> String {
+    l.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// The TS engine's stamps after an op (the end of `applyOne` in ops.ts): every
+/// layer the op made is the agent's; every layer it wrote is touched by the
+/// agent (a move is not a write); and a layer whose pixels an op makes from
+/// its parameters alone carries the recipe — the op and its parameters,
+/// detached — so it can be made again.
+fn stamp_after_op(m: &mut serde_json::Value, op: &serde_json::Value, known: &[String], targets: &[(String, What)]) {
+    let name = op.get("op").and_then(|v| v.as_str()).unwrap_or("");
+    let layers = layers_mut(m);
+    for l in layers.iter_mut() {
+        if !known.contains(&layer_id(l)) {
+            let o = l.as_object_mut().unwrap();
+            if !o.contains_key("madeBy") {
+                o.insert("madeBy".into(), serde_json::json!("agent"));
+            }
+        }
+    }
+    for (id, what) in targets {
+        // the maker writing to their own layer is no news
+        if *what == What::Place || !known.contains(id) {
+            continue;
+        }
+        let Some(l) = layers.iter_mut().find(|l| layer_id(l) == *id) else { continue };
+        let o = l.as_object_mut().unwrap();
+        if o.get("madeBy").and_then(|v| v.as_str()) == Some("agent") {
+            continue;
+        }
+        let touched = o.get("touchedBy").and_then(|v| v.as_array()).map(|a| a.iter().any(|x| x.as_str() == Some("agent"))).unwrap_or(false);
+        if !touched {
+            let mut list = o.get("touchedBy").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            list.push(serde_json::json!("agent"));
+            o.insert("touchedBy".into(), serde_json::Value::Array(list));
+        }
+    }
+    if !crate::hygiene::BAKING_OPS.contains(&name) {
+        return;
+    }
+    let mut params = op.as_object().cloned().unwrap_or_default();
+    params.shift_remove("op");
+    params.shift_remove("force");
+    let made: Vec<String> = layers.iter().filter(|l| !known.contains(&layer_id(l))).map(layer_id).collect();
+    let mut ids: Vec<String> = targets.iter().filter(|(_, what)| *what != What::Place).map(|(id, _)| id.clone()).collect();
+    ids.dedup();
+    for id in &made {
+        if !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    let at = now_ms();
+    for id in ids {
+        let Some(l) = layers.iter_mut().find(|l| layer_id(l) == *id) else { continue };
+        let mut recipe = serde_json::Map::new();
+        recipe.insert("op".into(), serde_json::json!(name));
+        recipe.insert("by".into(), serde_json::json!("agent"));
+        recipe.insert("at".into(), serde_json::json!(at));
+        recipe.insert("params".into(), serde_json::Value::Object(params.clone()));
+        if made.len() > 1 && made.contains(&id) {
+            recipe.insert("part".into(), serde_json::json!(id));
+        }
+        l.as_object_mut().unwrap().insert("recipe".into(), serde_json::Value::Object(recipe));
+    }
 }

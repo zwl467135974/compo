@@ -328,8 +328,23 @@ as a snapshot of its own; a file rewritten from outside the editor is
 reported, never substituted. **Hygiene**: `compo prune` / `compo_prune` list
 the files under `images/` no manifest field names — listing is the command,
 `--delete` is a second step — and 文件 › 项目卫生… is the same list with a
-button. Not mirrored in the Rust engine; the Tauri shell's two new file
-commands compiled but were not run in the built app.
+button.
+
+*2026-11-28, two of what it left open.* **The agent's batch is copy-on-write
+too.** The decision moved to the shared core (`src/hygiene.ts`), and both
+hands make it: every project file the op channel replaces is kept for every
+snapshot that names it before it is overwritten — until then an agent's
+batch cost a snapshot the files it touched, and only said so afterwards. The
+editor reads the records again before it decides, and reads the index on the
+first write of a document load (it was read only when the history dialog took
+or restored a snapshot, so a project opened with snapshots on disk went
+unprotected until then). **Mirrored in the Rust engine**: `compo-rs apply`
+stamps the provenance and the recipes the TS engine stamps — the ops-parity
+gate is green again — writes through the same copy-on-write, and
+`compo-rs prune` / `recipe` / `snapshots` answer what the TS CLI answers
+(`scripts/rust-hygiene-parity.mjs`, 15 cases). Still open: the Tauri shell's
+two new file commands were not run in the built app; 配方… shows a recipe but
+does not re-run a transform in place (ROADMAP, 2026-11-28).
 
 **3.11 Instances and models (both, S).** A single-instance guard in the
 watcher and in the shell; the face-parse model, or a smaller one, ships with
