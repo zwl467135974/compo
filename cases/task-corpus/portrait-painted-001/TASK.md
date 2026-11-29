@@ -28,14 +28,16 @@ corrections merged in — the product of an editor session.
 
 `deliverable.png` (1424×1796): a painted portrait — the photo's own values
 and colour as flat layers, strokes in the photo's own tones, the line art
-hidden under the painting. No photo pixel is copied: every field the layers
+hidden under the painting, and over the eyes a designed detail (the lid's
+line and its lashes, the iris with its reflections — the detail stage,
+2026-11-29). No photo pixel is copied: every field the layers
 are cut from is a mean over a neighbourhood of the photo.
 
 ## How the reference solution was made
 
 ```sh
 compo painted-portrait proj portrait.json --print     # the batch itself, not run (reference-ops.json)
-compo painted-portrait proj portrait.json             # run it: 12 ops, every layer with its recipe
+compo painted-portrait proj portrait.json             # run it: 13 ops with the parse, every layer with its recipe
 compo render proj -o deliverable.png
 ```
 
@@ -45,7 +47,7 @@ Since 2026-11-29 that is all of it — the jewellery points, the garment's hue
 and the line-art boxes the solution of 11-27 needed are painted by the glaze
 now. Everything else — how wide a stroke, how wide the low-pass, a stop every
 how many levels — is a kernel default, measured on the portrait line.
-`proj` is the project after the command has run (53 layers): open it in the
+`proj` is the project after the command has run (54 layers): open it in the
 editor and review the painting layer by layer — every made layer carries its
 recipe (the layer's context menu, 配方…) and re-runs exactly.
 
@@ -80,9 +82,10 @@ is changed for one sentence of a judge's, measure the photo.
 
 ## Where the reference solution stands (2026-11-29)
 
-**Numbers: PASS 8/8** — skin 0.91, hair 2.77, top 1.53 (mean |ΔRGB| of 255;
+**Numbers: PASS 8/8** — skin 1.09, hair 2.77, top 1.53 (mean |ΔRGB| of 255;
 the hand-made baseline 5.59 / 4.64 / 2.67; this card's solution of 11-27
-6.28 / 4.49 / 2.62).
+6.28 / 4.49 / 2.62). The skin stood at 0.91 before the eyes' detail: the
+detail is plainer than the photo, by the owner's leave (2026-11-29).
 
 **Cold judges: three rounds, four read-only readers a round, two a picture,
 the same sheets and form.** The baseline was judged again in every round, so
@@ -112,6 +115,21 @@ round had been read; this is a calibration, not a blind test.
 3. "the eyes big and round, the eye lines heavy, the brows thick"; "the mouth
    wider, its smile weaker".
 
+**The eyes' detail (2026-11-29, late night): five rounds, four readers a
+round, on this deliverable with the detail, no baseline in the round.**
+Likeness 85–91, features 71–79, craft 67–71 (means of four; the readers'
+noise between rounds is ±5): no measurable change from round 3 above.
+What moved is the stage's own defect — the first draft's lashes (a band 9
+px thick, 35 lashes at 0.8) were four of four readers' worst problem ("a
+clump of black spikes at the outer corner"); softened over four drafts
+(lashes out of the middle of the band, thinner, a dark brown; the band and
+the lid's line in the photo's own lash colour), the fifth draft's lashes are
+the worst problem of none and a lower mention of three. The photo's right
+lid is the heavier (band 7.8 against 6.7 px): the same strokes on both eyes
+widened that until the band was capped at each eye's own median. What the
+readers still name is the glaze stage's: the face's width, the nose, the
+lips, the hair's outline, the brows. (ROADMAP, 2026-11-29, late night.)
+
 ## Attribution
 
 (1) is the trade this round chose, on the owner's words ("几乎一样"): the
@@ -130,4 +148,6 @@ and not chased.
 Photoshop has no photo-to-painted-portrait command. What this line uses: the
 face parse and region masks, flat value layers with multiply / screen colour
 glazes, strokes along a measured direction field, a line art reconciled by
-geometry (where a region is left for it).
+geometry (where a region is left for it), and an eye measured to the pixel
+with its detail designed on what was measured — lashes that are strokes,
+not in the file.

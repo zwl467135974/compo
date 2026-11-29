@@ -32,13 +32,16 @@ import type { Layer, Manifest } from './types.js';
 import type { Op } from './ops.js';
 import { renderSubset } from './render-view.js';
 import { rleDecodeFaceParse } from './paint/face-parse-core.js';
-import { dilate, gaussBlur } from './paint/portrait-fields.js';
+import { components, dilate, gaussBlur } from './paint/portrait-fields.js';
 import { grayPlane, type RGB } from './paint/tone-bands.js';
 import { PARSE, planPortraitRegions, type PortraitRegionParams, type PortraitRegions } from './paint/portrait-regions.js';
 import { measurePortraitTone, type PortraitToneParams } from './paint/portrait-tone.js';
 import { paintPortraitFeatures, type PortraitFeatureParams, type PortraitJewellery } from './paint/portrait-features.js';
 import { reconcilePortraitInk, type Box } from './paint/portrait-ink.js';
 import { planPortraitGlaze, type PortraitGlazeParams } from './paint/portrait-glaze.js';
+import { measurePortraitEye, type EyeBox, type PortraitEyeMeasure } from './paint/portrait-eye.js';
+import { designPortraitEye, EYE_DETAIL_DEFAULTS, type PortraitEyeDetailParams } from './paint/portrait-eye-detail.js';
+import type { FieldStrokePlan } from './paint/field-strokes.js';
 import { portraitPlatform } from './portrait-node.js';
 
 export type PortraitToneOp = {
@@ -105,6 +108,52 @@ export type PortraitGlazeOp = {
   clipTo?: string;
   regions?: PortraitRegionParams;
 } & PortraitGlazeParams;
+
+/** The eyes' detail (the detail stage, 2026-11-29): strokes designed on what
+ *  `measurePortraitEye` reads off the photo — the lid's line and its lashes, the
+ *  crease, the lower lid, the iris with its ring, fibres, pupil and
+ *  reflections, the corners. The photo has no more to give at this scale, so
+ *  the detail may be plainer than the photo; every length is a fraction of the
+ *  iris's radius, every opacity is scaled by `strength`. One layer, of strokes
+ *  as records or baked; it re-runs exactly (it measures the photo again). */
+export type PortraitDetailOp = {
+  /** the photo the eyes are measured on (it carries the parse) */
+  source: string;
+  /** the layer takes this id (and writes images/<id>.png) */
+  id: string;
+  /** the title in the layer list (default "<source>·眼睛细部") */
+  name?: string;
+  /** where the layer goes (default: the top of the stack) */
+  above?: string | null;
+  /** which eyes (default: both) — "left" and "right" as the picture shows them */
+  eyes?: EyeSide | EyeSide[];
+  /** every stroke's opacity, scaled (0..1.5) */
+  strength?: number;
+  /** the lid's crease (opacity 0..1) */
+  crease?: boolean | { opacity?: number };
+  /** the lash band — the lid's margin, dark at its line and fading upward (opacity 0..1) */
+  band?: boolean | { opacity?: number };
+  /** the lid's line: how far it swells toward the outer third (0..2), how far it runs past the outer corner in iris radii (0..3, or false), its opacity (0..1) */
+  liner?: boolean | { swell?: number; wing?: number | false; opacity?: number };
+  /** the lashes: how many (4..80), how long at the inner and at the outer corner in iris radii (0.05..1.5), how much they curl (0..2), their opacity (0..1), and the finer row under them (0..2, or false) */
+  lashes?: boolean | { count?: number; inner?: number; outer?: number; curl?: number; opacity?: number; under?: number | false };
+  /** the corners: the outer corner's shade, the inner corner's pink (0..2 each) */
+  corner?: boolean | { shadow?: number; pink?: number };
+  /** the lower lid: its light rim, the shade under it that is its thickness, its lashes (0..2 each; the lashes may be false) */
+  lower?: boolean | { rim?: number; shadow?: number; lashes?: number | false };
+  /** the upper lid's shade on the sclera (0..2) */
+  sclera?: boolean | { shadow?: number };
+  /** the iris: its fibres, its limbal ring, its collarette, the pupil's size (0.3..3), the reflections, the bounce light (0..2 each; the reflections and the bounce may be false) */
+  iris?: boolean | { fibres?: number; ring?: number; collarette?: number; pupil?: number; glints?: number | false; bounce?: number | false };
+  /** the pupil's radius as a fraction of the iris's, where an eye's own was not read (0.05..0.6; default 0.25 — where the other eye's was read, that is used) */
+  pupil?: number;
+  /** the seed of what varies (default 7) */
+  seed?: number;
+  /** true / "ts": rasterized through the shared brush engine, the layer keeping the recipe; "native" or none: the layer keeps its strokes as records, for the paint engine to replay (default: records) */
+  bake?: boolean | 'ts' | 'native';
+  force?: boolean;
+};
+type EyeSide = 'left' | 'right';
 
 type Region = 'cloth' | 'hair' | 'skin';
 const REGIONS: Region[] = ['cloth', 'hair', 'skin'];
@@ -667,7 +716,119 @@ export async function applyPortraitGlaze(m: Manifest, root: string, op: Portrait
   log(what, [`${op.id}: ${key} glazed — ${glaze.layers.length} layers (${title})`, ...planned.notes.filter((_, k) => k === planned.notes.length - 1), ...glaze.notes]);
 }
 
-/** the four ops' names, for the guards and the re-run rules elsewhere */
-export const PORTRAIT_OPS = ['portraitTone', 'portraitGlaze', 'portraitFeatures', 'portraitInk'] as const;
+/** the detail's parameters, checked and resolved to the kernel's: every part is
+ *  the kernel's default, the caller's number where one was given, and off
+ *  where the caller said false */
+function detailParams(op: PortraitDetailOp, what: string): PortraitEyeDetailParams {
+  const d = EYE_DETAIL_DEFAULTS;
+  /** the words of one part: {} the default, null off */
+  const part = (v: unknown, name: string, keys: readonly string[]): Record<string, unknown> | null => {
+    if (v === undefined || v === true) return {};
+    if (v === false) return null;
+    const p = record(v, what, name);
+    onlyKeys(p, what, name, keys);
+    return p;
+  };
+  /** one knob of a part: false is 0, a number is checked, nothing is the default; a part that is off has none */
+  const knob = (p: Record<string, unknown> | null, key: string, name: string, lo: number, hi: number, def: number): number | null => (p === null ? null : p[key] === false ? 0 : p[key] === undefined ? def : num(p[key], what, `${name}.${key}`, lo, hi));
+  const crease = part(op.crease, 'crease', ['opacity']);
+  const band = part(op.band, 'band', ['opacity']);
+  const liner = part(op.liner, 'liner', ['swell', 'wing', 'opacity']);
+  const lashes = part(op.lashes, 'lashes', ['count', 'inner', 'outer', 'curl', 'opacity', 'under']);
+  const corner = part(op.corner, 'corner', ['shadow', 'pink']);
+  const lower = part(op.lower, 'lower', ['rim', 'shadow', 'lashes']);
+  const sclera = part(op.sclera, 'sclera', ['shadow']);
+  const iris = part(op.iris, 'iris', ['fibres', 'ring', 'collarette', 'pupil', 'glints', 'bounce']);
+  if (lashes && (lashes.outer as number | undefined) !== undefined && (lashes.inner as number | undefined) !== undefined && (lashes.outer as number) < (lashes.inner as number)) fail(what, 'lashes.outer is shorter than lashes.inner — the lashes grow toward the outer corner');
+  return {
+    strength: op.strength === undefined ? d.strength : num(op.strength, what, 'strength', 0, 1.5),
+    crease: crease === null ? null : { opacity: knob(crease, 'opacity', 'crease', 0, 1, d.crease!.opacity)! },
+    band: band === null ? null : { opacity: knob(band, 'opacity', 'band', 0, 1, d.band!.opacity)! },
+    liner: liner === null ? null : { swell: knob(liner, 'swell', 'liner', 0, 2, d.liner!.swell)!, wing: knob(liner, 'wing', 'liner', 0, 3, d.liner!.wing)!, opacity: knob(liner, 'opacity', 'liner', 0, 1, d.liner!.opacity)! },
+    lashes: lashes === null ? null : {
+      count: Math.round(knob(lashes, 'count', 'lashes', 4, 80, d.lashes!.count)!), inner: knob(lashes, 'inner', 'lashes', 0.05, 1.5, d.lashes!.inner)!,
+      outer: knob(lashes, 'outer', 'lashes', 0.05, 1.5, d.lashes!.outer)!, curl: knob(lashes, 'curl', 'lashes', 0, 2, d.lashes!.curl)!,
+      opacity: knob(lashes, 'opacity', 'lashes', 0, 1, d.lashes!.opacity)!, under: knob(lashes, 'under', 'lashes', 0, 2, d.lashes!.under)!,
+    },
+    corner: corner === null ? { shadow: 0, pink: 0 } : { shadow: knob(corner, 'shadow', 'corner', 0, 2, d.corner.shadow)!, pink: knob(corner, 'pink', 'corner', 0, 2, d.corner.pink)! },
+    lower: lower === null ? null : { rim: knob(lower, 'rim', 'lower', 0, 2, d.lower!.rim)!, shadow: knob(lower, 'shadow', 'lower', 0, 2, d.lower!.shadow)!, lashes: knob(lower, 'lashes', 'lower', 0, 2, d.lower!.lashes)! },
+    sclera: sclera === null ? null : { shadow: knob(sclera, 'shadow', 'sclera', 0, 2, d.sclera!.shadow)! },
+    iris: iris === null ? null : {
+      fibres: knob(iris, 'fibres', 'iris', 0, 3, d.iris!.fibres)!, ring: knob(iris, 'ring', 'iris', 0, 2, d.iris!.ring)!, collarette: knob(iris, 'collarette', 'iris', 0, 2, d.iris!.collarette)!,
+      pupil: knob(iris, 'pupil', 'iris', 0.3, 3, d.iris!.pupil)!, glints: knob(iris, 'glints', 'iris', 0, 2, d.iris!.glints)!, bounce: knob(iris, 'bounce', 'iris', 0, 2, d.iris!.bounce)!,
+    },
+    pupilRatio: op.pupil === undefined ? d.pupilRatio : num(op.pupil, what, 'pupil', 0.05, 0.6),
+  };
+}
+
+/** the parse's eye pieces as the detail measures them: the two largest, left to right */
+function eyeBoxes(labels: Uint8Array, w: number, h: number): EyeBox[] {
+  const n = w * h, bin = new Float32Array(n);
+  for (let i = 0; i < n; i++) bin[i] = labels[i] === PARSE.eyeA || labels[i] === PARSE.eyeB ? 1 : 0;
+  const { lab, comps } = components(bin, w, h);
+  const boxes: EyeBox[] = [];
+  for (const c of [...comps].sort((a, b) => b.size - a.size).slice(0, 2)) {
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let i = 0; i < n; i++) if (lab[i] === c.label) { const x = i % w, y = (i - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    boxes.push([x0, y0, x1, y1]);
+  }
+  return boxes.sort((a, b) => a[0] - b[0]);
+}
+
+/** The eyes' detail planned: the layer to make, its strokes as a plan, and
+ *  the notes. The op channel lays it — it owns the paint engine's replay of
+ *  the records and the shared brush's bake (as for `fieldStrokes`). Nothing is
+ *  written here but what the claims hold. */
+export async function planPortraitDetail(m: Manifest, root: string, op: PortraitDetailOp): Promise<{ layer: Layer; plan: FieldStrokePlan; notes: string[]; bake: 'ts' | 'native' | null }> {
+  const what = 'portraitDetail';
+  const ctx: Ctx = { m, root, w: m.canvas.width, h: m.canvas.height };
+  const src = layerAt(m, op.source);
+  if (src.kind !== 'image' || !src.imageFile) fail(what, `source "${op.source}" must be an image layer`);
+  if (op.above != null) layerAt(m, op.above);
+  if (op.bake !== undefined && op.bake !== true && op.bake !== 'ts' && op.bake !== 'native') fail(what, 'bake must be true, "ts" or "native"');
+  const bake = op.bake === true || op.bake === 'ts' ? 'ts' : op.bake === 'native' ? 'native' : null;
+  const sides: EyeSide[] = op.eyes === undefined ? ['left', 'right'] : typeof op.eyes === 'string' ? [op.eyes] : op.eyes;
+  if (!Array.isArray(sides) || !sides.length || sides.some((s) => s !== 'left' && s !== 'right')) return fail(what, 'eyes must be "left", "right" or both');
+  const p = detailParams(op, what);
+  const seed = op.seed === undefined ? 7 : int(op.seed, what, 'seed', 0, 1_000_000_000);
+  const rel = `images/${op.id}.png`;
+  claimId(m, op.id, what);
+  claim(m, root, [op.id], [rel], what);
+
+  const d = await picture(ctx, src.id, what);
+  const labels = labelsOf(m, src, what, ctx.w, ctx.h);
+  const boxes = eyeBoxes(labels, ctx.w, ctx.h);
+  if (boxes.length < 2) fail(what, `the parse on "${src.id}" shows ${boxes.length} eye piece${boxes.length === 1 ? '' : 's'} — the detail is measured on each eye's own piece, and both are needed to tell each eye's inner corner from its outer one (a box round the face parses cleaner: faceParse { id, rect })`);
+  const want = [...new Set(sides)];
+  const measured = want.map((side): PortraitEyeMeasure => {
+    try { return measurePortraitEye(d, boxes[side === 'left' ? 0 : 1]!, ctx.w, ctx.h); }
+    catch (e) { return fail(what, `the ${side} eye: ${e instanceof Error ? e.message : String(e)}`); }
+  });
+  // the two pupils are one size: where an eye's own was not read, the other's is
+  const read = measured.filter((q) => q.pupil.measured);
+  const pupilRatio = read.length ? read.reduce((s, q) => s + q.pupil.r / q.iris.r, 0) / read.length : p.pupilRatio;
+  const plan: FieldStrokePlan = { strokes: [], stops: [], seeds: 0 };
+  const notes: string[] = [];
+  want.forEach((side, k) => {
+    // the left eye's inner corner is its right end, the right eye's its left
+    const designed = designPortraitEye(measured[k]!, side === 'left' ? 'right' : 'left', { ...p, pupilRatio }, seed + k);
+    plan.strokes.push(...designed.strokes);
+    notes.push(`the ${side} eye: ${measured[k]!.note}`, ...designed.notes.map((n) => `  ${n}`));
+  });
+  plan.seeds = plan.strokes.length;
+  // what a re-run needs: the op as it was given and the seed; what was measured is kept for the record
+  const { op: _op, id: _id, force: _force, seed: _seed, bake: _bake, ...asked } = op as unknown as Record<string, unknown>;
+  const layer: Layer = {
+    id: op.id, name: op.name ?? `${src.name ?? src.id}·眼睛细部`, kind: 'image', imageFile: rel, madeBy: 'agent',
+    recipe: {
+      op: 'portraitDetail', by: 'agent', at: Date.now(), seed,
+      params: structuredClone({ ...asked, ...(bake ? { bake: op.bake } : {}), measured: measured.map((q) => ({ iris: q.iris, corners: q.corners, pupil: q.pupil, opening: [q.xa, q.xb] })) }),
+    },
+  };
+  return { layer, plan, notes, bake };
+}
+
+/** the ops' names, for the guards and the re-run rules elsewhere */
+export const PORTRAIT_OPS = ['portraitTone', 'portraitGlaze', 'portraitFeatures', 'portraitInk', 'portraitDetail'] as const;
 export type PortraitOpName = typeof PORTRAIT_OPS[number];
 export type PortraitOp = Extract<Op, { op: PortraitOpName }>;

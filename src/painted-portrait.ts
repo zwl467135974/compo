@@ -16,6 +16,14 @@
  *                    anything is left for it to describe: with every region
  *                    glazed each edge and strand is painted, and an outline
  *                    round the hair only reads as a cut-out
+ *   portraitDetail   the eyes' detail: strokes designed on what the photo
+ *                    measures — the lid's line and its lashes, the crease, the
+ *                    lower lid, the iris with its ring, fibres, pupil and
+ *                    reflections, the corners. The photo has no more to give
+ *                    at this scale; the detail may be plainer than the photo.
+ *                    It is laid over the glazed skin by default, and not over
+ *                    a face rebuilt from shapes (the glaze paints a continuous
+ *                    face for it to sit on)
  *
  * Nothing here measures or draws: it lays the batch out — which op reads
  * which layer, where each layer goes in the stack — so that a client (the
@@ -28,7 +36,7 @@
  * cold judges stopped it at 60 on likeness — while the glaze paints what
  * the photo measures, and the strokes and the line art keep the hand in
  * it. Without the glaze (`glaze: false`) the batch is the line as it stood
- * on 11-27.
+ * on 11-27, without the detail.
  *
  * What is specific to one photograph is a parameter and never a default:
  * the box round the subject that parses cleanly, the points of jewellery
@@ -41,6 +49,7 @@ import type { PortraitRegionParams } from './paint/portrait-regions.js';
 import type { PortraitJewellery } from './paint/portrait-features.js';
 import type { Box } from './paint/portrait-ink.js';
 import type { PortraitGlazeParams } from './paint/portrait-glaze.js';
+import type { PortraitDetailOp } from './ops-portrait.js';
 import { PORTRAIT_LEVELS } from './paint/portrait-tone.js';
 import type { FieldStrokeAsk } from './paint/field-strokes.js';
 
@@ -68,15 +77,17 @@ export interface PaintedPortraitParams {
    *  the batch hides it (the reconciled lines take its place) unless `keepInkVisible` */
   ink?: string;
   keepInkVisible?: boolean;
-  /** the layers take the ids `<id>-cloth`, `<id>-hair`, `<id>-skin`, `<id>-features`, `<id>-ink` (default "painted") */
+  /** the layers take the ids `<id>-cloth`, `<id>-hair`, `<id>-skin`, `<id>-features`, `<id>-ink`, `<id>-detail` (default "painted") */
   id?: string;
   /** where the painting goes (default: above the photo, or above the line art when there is one) */
   above?: string | null;
   /** the titles of the three regions in the layer names (default 上衣 / 头发 / 肤色) */
   names?: { cloth?: string; hair?: string; skin?: string };
   regions?: PortraitRegionParams;
-  /** which stages run (default: all) */
-  stages?: Partial<Record<'strokes' | 'features' | 'ink', boolean>>;
+  /** which stages run (default: all; the detail only over the glazed skin) */
+  stages?: Partial<Record<'strokes' | 'features' | 'ink' | 'detail', boolean>>;
+  /** the eyes' detail (portraitDetail): the op's own knobs — strength, lashes, liner, iris, … — and its seed is the batch's */
+  detail?: false | Omit<PortraitDetailOp, 'source' | 'id' | 'above' | 'bake' | 'force'>;
   /** the fine painting of a region (portraitGlaze): which regions it paints (default: all three)
    *  and the kernel's knobs; false: none — the features are rebuilt from measured shapes instead */
   glaze?: false | ({ regions?: Region[] } & PortraitGlazeParams);
@@ -138,6 +149,7 @@ export function paintedPortraitOps(params: PaintedPortraitParams, layers: Readon
   const id = params.id ?? 'painted';
   const stages = { strokes: true, features: true, ink: true, ...params.stages };
   if (params.ink === undefined) stages.ink = false;
+  const detail = params.detail === false ? {} : params.detail ?? {};
   // the glaze: which regions it paints, and the kernel's knobs
   const glazed: Region[] = params.glaze === false ? [] : (params.glaze?.regions ?? ['cloth', 'hair', 'skin']);
   const { regions: _asked, ...glaze } = params.glaze === false ? {} : params.glaze ?? {};
@@ -153,6 +165,9 @@ export function paintedPortraitOps(params: PaintedPortraitParams, layers: Readon
   const anchor = params.above === undefined ? (params.ink ?? source) : params.above;
   const names = params.names ?? {};
   const skinGlazed = glazed.includes('skin');
+  // the detail is laid over the glazed skin by default, and not otherwise
+  if (stages.detail === undefined) stages.detail = skinGlazed && params.detail !== false;
+  if (stages.detail && !skinGlazed) throw new Error('painted-portrait: the eyes\' detail is laid over the glazed skin — it has no continuous face to sit on without the glaze (glaze: false, or a glaze.regions without skin); pass stages: { detail: false } for the line as it stood');
   // a glazed region's tone layers are its base and one stop (the glaze covers
   // them), and the skin lays no blush under its glaze
   ops.push({
@@ -212,6 +227,12 @@ export function paintedPortraitOps(params: PaintedPortraitParams, layers: Readon
   // the original line art shows through nothing: the painting covers it, and
   // it is hidden under the reconciled lines when there are any
   if (stages.ink && params.keepInkVisible !== true) ops.push({ op: 'updateLayer', id: params.ink!, patch: { visible: false } });
+  // last, over everything painted: the eyes' detail. Its strokes are baked through
+  // the shared brush like the batch's other strokes
+  if (stages.detail) {
+    const { seed: _detailSeed, ...asked } = detail;
+    ops.push({ op: 'portraitDetail', source, id: `${id}-detail`, name: '眼睛细部', above: inkOn ? `${id}-ink` : featuresOn ? `${id}-features` : skinTop(), ...asked, seed, bake: true });
+  }
   // last the glaze, slipped UNDER the first layer that must show over it —
   // its strokes, else the features, else the line art — because which glaze
   // layer comes out last is the region's to say; with none above it, it

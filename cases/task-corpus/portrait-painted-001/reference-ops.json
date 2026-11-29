@@ -188,6 +188,15 @@
     }
   },
   {
+    "op": "portraitDetail",
+    "source": "photo",
+    "id": "painted-detail",
+    "name": "眼睛细部",
+    "above": "painted-skin-strokes",
+    "seed": 7,
+    "bake": true
+  },
+  {
     "op": "portraitGlaze",
     "source": "photo",
     "id": "painted-cloth-glaze",

@@ -41,6 +41,8 @@ try {
   mkdirSync(join(BASE, 'images', 'nested'), { recursive: true });
   writeFileSync(join(BASE, 'images', 'nested', 'old.png'), photo);
   writeFileSync(join(BASE, 'images', 'unused.mask.png'), photo);
+  // the detail layer keeps a file of its own: a baking op on a shared file stamps its recipe on every layer that shares it
+  writeFileSync(join(BASE, 'images', 'eyes.png'), photo);
   const layers = [
     { id: 'photo', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent' },
     // hand-written recipes, as the dialogs and the portrait ops write them
@@ -49,6 +51,9 @@ try {
     // a glaze layer, as portraitGlaze writes it: the stops and the measured ratios are the record, not inputs
     { id: 'glaze', kind: 'solid', solid: { color: [37, 37, 37] }, mask: { file: 'images/photo.png', enabled: true, linked: true }, madeBy: 'agent',
       recipe: { op: 'portraitGlaze', part: 'glaze rs', by: 'agent', at: 1764100000002, params: { source: 'photo', id: 'glaze', region: 'skin', below: 'strands', levels: [32, 64, 96, 128, 160, 192, 224], ratios: [[1.03, 1.91], [0.61, 0.98], [0.53, 1.05]] } } },
+    // the eyes' detail, as portraitDetail writes it: what it measured is the record, not an input
+    { id: 'eyes', kind: 'image', imageFile: 'images/eyes.png', madeBy: 'agent',
+      recipe: { op: 'portraitDetail', by: 'agent', at: 1764100000003, seed: 7, params: { source: 'photo', id: 'eyes', bake: 'ts', lashes: { count: 16 }, measured: [{ iris: { cx: 625.5, cy: 512, r: 15.5 }, corners: [{ x: 586.3, y: 514.4 }, { x: 651.5, y: 514.9 }], pupil: { cx: 625.5, cy: 512, r: 1.5, measured: true }, opening: [590, 651] }] } } },
     { id: 'strands', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent',
       recipe: { op: 'fieldStrokes', by: 'agent', at: 1764100000001, seed: 11, params: { source: 'photo', bake: 'native', spacing: 3.6, palette: { bands: 5, stops: [{ level: 20, color: [1, 2, 3] }] } } } },
     { id: 'plain', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent' },
@@ -110,7 +115,7 @@ try {
   say(r.ts.status !== 0 && r.rs.status !== 0, 'a missing project fails on both');
 
   // ---- recipe: what made a layer ------------------------------------------------
-  for (const id of ['tones', 'glaze', 'strands', 'plain', 'photo']) {
+  for (const id of ['tones', 'glaze', 'eyes', 'strands', 'plain', 'photo']) {
     r = both(['recipe', BASE, id]);
     say(r.same && r.ts.status === 0 && JSON.parse(r.ts.stdout).rerun.length === 1, `recipe ${id}: the same record and rerun batch`, `ts:\n${norm(r.ts.stdout)}\n      rust:\n${norm(r.rs.stdout)}`);
   }
@@ -118,6 +123,10 @@ try {
   r = both(['recipe', BASE, 'glaze']);
   { const batch = r.ts.status === 0 ? JSON.parse(r.ts.stdout).rerun[0] : null;
     say(r.same && !!batch && batch.op === 'portraitGlaze' && !('ratios' in batch) && batch.id === 'glaze-again' && batch.levels.length === 7 && batch.below === 'strands', 'a glaze recipe re-runs without its recorded ratios, and with its stops — alike on both engines'); }
+  // …and the detail's recipe re-runs without what it measured, with its seed and its knobs
+  r = both(['recipe', BASE, 'eyes']);
+  { const batch = r.ts.status === 0 ? JSON.parse(r.ts.stdout).rerun[0] : null;
+    say(r.same && !!batch && batch.op === 'portraitDetail' && !('measured' in batch) && batch.id === 'eyes-again' && batch.seed === 7 && batch.lashes.count === 16 && batch.bake === 'ts', 'a detail recipe re-runs without its recorded measurements, with its seed and its knobs — alike on both engines'); }
   r = both(['recipe', BASE, 'bare']);
   say(r.ts.status === 3 && r.rs.status === 3 && norm(r.ts.stderr) === norm(r.rs.stderr), 'a layer without a recipe: the same words, the same exit', `${r.ts.status}/${r.rs.status}: ${norm(r.ts.stderr)} | ${norm(r.rs.stderr)}`);
   r = both(['recipe', BASE, 'nope']);

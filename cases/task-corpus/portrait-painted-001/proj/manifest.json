@@ -11958,7 +11958,7 @@
         "op": "portraitTone",
         "part": "cloth field",
         "by": "agent",
-        "at": 1795922873258,
+        "at": 1795940765318,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12062,7 +12062,7 @@
         "op": "portraitTone",
         "part": "hair field",
         "by": "agent",
-        "at": 1795922873658,
+        "at": 1795940765714,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12166,7 +12166,7 @@
         "op": "portraitTone",
         "part": "skin field",
         "by": "agent",
-        "at": 1795922874009,
+        "at": 1795940766081,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12270,7 +12270,7 @@
         "op": "portraitTone",
         "part": "skin dabs",
         "by": "agent",
-        "at": 1795922874179,
+        "at": 1795940766241,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12324,7 +12324,7 @@
         "op": "portraitTone",
         "part": "cloth base",
         "by": "agent",
-        "at": 1795922873136,
+        "at": 1795940765199,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12439,7 +12439,7 @@
         "op": "portraitTone",
         "part": "cloth tone 1",
         "by": "agent",
-        "at": 1795922873258,
+        "at": 1795940765318,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12553,7 +12553,7 @@
         "op": "portraitGlaze",
         "part": "base",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12611,7 +12611,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12669,7 +12669,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12727,7 +12727,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12785,7 +12785,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12843,7 +12843,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12901,7 +12901,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -12960,7 +12960,7 @@
         "op": "portraitGlaze",
         "part": "glaze rm",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13019,7 +13019,7 @@
         "op": "portraitGlaze",
         "part": "glaze rs",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13078,7 +13078,7 @@
         "op": "portraitGlaze",
         "part": "glaze gm",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13137,7 +13137,7 @@
         "op": "portraitGlaze",
         "part": "glaze gs",
         "by": "agent",
-        "at": 1795922891941,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13196,7 +13196,7 @@
         "op": "portraitGlaze",
         "part": "glaze bm",
         "by": "agent",
-        "at": 1795922891942,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13255,7 +13255,7 @@
         "op": "portraitGlaze",
         "part": "glaze bs",
         "by": "agent",
-        "at": 1795922891942,
+        "at": 1795940784288,
         "params": {
           "source": "photo",
           "region": "cloth",
@@ -13302,7 +13302,7 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795922876996,
+        "at": 1795940769021,
         "seed": 7,
         "params": {
           "radius": 9,
@@ -13380,7 +13380,7 @@
         "op": "portraitTone",
         "part": "hair base",
         "by": "agent",
-        "at": 1795922873521,
+        "at": 1795940765579,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -13495,7 +13495,7 @@
         "op": "portraitTone",
         "part": "hair tone 1",
         "by": "agent",
-        "at": 1795922873658,
+        "at": 1795940765714,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -13609,7 +13609,7 @@
         "op": "portraitGlaze",
         "part": "base",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13668,7 +13668,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13727,7 +13727,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13786,7 +13786,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13845,7 +13845,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13904,7 +13904,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -13963,7 +13963,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14022,7 +14022,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14082,7 +14082,7 @@
         "op": "portraitGlaze",
         "part": "glaze rs",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14142,7 +14142,7 @@
         "op": "portraitGlaze",
         "part": "glaze gm",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14202,7 +14202,7 @@
         "op": "portraitGlaze",
         "part": "glaze bm",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14262,7 +14262,7 @@
         "op": "portraitGlaze",
         "part": "glaze bs",
         "by": "agent",
-        "at": 1795922900608,
+        "at": 1795940792879,
         "params": {
           "source": "photo",
           "region": "hair",
@@ -14310,7 +14310,7 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795922883450,
+        "at": 1795940775231,
         "seed": 7,
         "params": {
           "radius": 12,
@@ -14444,7 +14444,7 @@
         "op": "portraitTone",
         "part": "skin base",
         "by": "agent",
-        "at": 1795922873904,
+        "at": 1795940765958,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -14559,7 +14559,7 @@
         "op": "portraitTone",
         "part": "skin tone 1",
         "by": "agent",
-        "at": 1795922874009,
+        "at": 1795940766080,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -14673,7 +14673,7 @@
         "op": "portraitGlaze",
         "part": "base",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -14732,7 +14732,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -14791,7 +14791,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -14850,7 +14850,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -14909,7 +14909,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -14968,7 +14968,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15027,7 +15027,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15086,7 +15086,7 @@
         "op": "portraitGlaze",
         "part": "value",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15146,7 +15146,7 @@
         "op": "portraitGlaze",
         "part": "glaze rs",
         "by": "agent",
-        "at": 1795922908195,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15206,7 +15206,7 @@
         "op": "portraitGlaze",
         "part": "glaze gm",
         "by": "agent",
-        "at": 1795922908196,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15266,7 +15266,7 @@
         "op": "portraitGlaze",
         "part": "glaze bm",
         "by": "agent",
-        "at": 1795922908196,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15326,7 +15326,7 @@
         "op": "portraitGlaze",
         "part": "glaze bs",
         "by": "agent",
-        "at": 1795922908196,
+        "at": 1795940800363,
         "params": {
           "source": "photo",
           "region": "skin",
@@ -15374,7 +15374,7 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795922884268,
+        "at": 1795940776039,
         "seed": 7,
         "params": {
           "radius": 7,
@@ -15447,6 +15447,81 @@
       },
       "clipTo": "painted-skin",
       "opacity": 0.65
+    },
+    {
+      "id": "painted-detail",
+      "name": "眼睛细部",
+      "kind": "image",
+      "imageFile": "images/painted-detail.png",
+      "madeBy": "agent",
+      "recipe": {
+        "op": "portraitDetail",
+        "by": "agent",
+        "at": 1795940776176,
+        "seed": 7,
+        "params": {
+          "source": "photo",
+          "name": "眼睛细部",
+          "above": "painted-skin-strokes",
+          "bake": true,
+          "measured": [
+            {
+              "iris": {
+                "cx": 625.5249626435946,
+                "cy": 512.0065517597146,
+                "r": 15.544908540720511
+              },
+              "corners": [
+                {
+                  "x": 586.25,
+                  "y": 514.4484043838864
+                },
+                {
+                  "x": 651.5,
+                  "y": 514.9443969726562
+                }
+              ],
+              "pupil": {
+                "cx": 625.5249626435946,
+                "cy": 512.0065517597146,
+                "r": 1.5,
+                "measured": true
+              },
+              "opening": [
+                590,
+                651
+              ]
+            },
+            {
+              "iris": {
+                "cx": 799.0631609885379,
+                "cy": 513.5,
+                "r": 15.290090906821938
+              },
+              "corners": [
+                {
+                  "x": 779.5,
+                  "y": 511.2167453765869
+                },
+                {
+                  "x": 839.25,
+                  "y": 514.7701471964518
+                }
+              ],
+              "pupil": {
+                "cx": 799.0631609885379,
+                "cy": 513.5,
+                "r": 3.8225227267054844,
+                "measured": false
+              },
+              "opening": [
+                779,
+                831
+              ]
+            }
+          ]
+        }
+      }
     }
   ]
 }

@@ -27,7 +27,7 @@ import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } fro
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
 import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
-import type { PortraitFeaturesOp, PortraitGlazeOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
+import type { PortraitDetailOp, PortraitFeaturesOp, PortraitGlazeOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -637,6 +637,7 @@ type OpBody =
   // one batch. Their parameters are the kernels' own (src/paint/portrait-*.ts).
   | ({ op: 'portraitTone' } & PortraitToneOp)
   | ({ op: 'portraitGlaze' } & PortraitGlazeOp)
+  | ({ op: 'portraitDetail' } & PortraitDetailOp)
   | ({ op: 'portraitFeatures' } & PortraitFeaturesOp)
   | ({ op: 'portraitInk' } & PortraitInkOp)
 
@@ -2151,6 +2152,43 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         }
       }
       console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? `baked (${bake})` : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
+      break;
+    }
+    case 'portraitDetail': {
+      // the eyes' detail — strokes designed on what the photo measures (src/ops-portrait.ts).
+      // Laid as a strokes-as-data layer: baked through the shared brush, or its records
+      // kept on the layer for the paint engine to replay (as `fieldStrokes` is)
+      const { planPortraitDetail } = await import('./ops-portrait.js');
+      const { fieldStrokeRecords, rasterizeFieldStrokes } = await import('./paint/field-strokes.js');
+      const { layer, plan, notes, bake } = await planPortraitDetail(m, root, op);
+      const rel = layer.imageFile!;
+      const W = m.canvas.width, H = m.canvas.height;
+      mkdirSync(dirname(resolve(root, rel)), { recursive: true });
+      if (bake === 'ts') {
+        const cv = createCanvas(W, H);
+        const ctx = cv.getContext('2d');
+        const image = ctx.createImageData(W, H);
+        image.data.set(rasterizeFieldStrokes(plan, W, H));
+        ctx.putImageData(image, 0, 0);
+        writeProjectFile(root, rel, cv.toBuffer('image/png'));
+      } else {
+        layer.strokes = stampRecords(fieldStrokeRecords(plan));
+        if (m.version < 13) m.version = 13;
+      }
+      m.layers.splice(op.above != null ? findIndex(m, op.above) + 1 : m.layers.length, 0, layer);
+      // the bake wrote its pixels above; the two ways that keep the records start from a blank
+      // layer and paint the same records into it
+      if (bake !== 'ts') {
+        writeBlankPng(root, rel, W, H);
+        try {
+          await replayStrokes(root, layer, layer.strokes as Array<Record<string, unknown>>, 0);
+        } catch (e) {
+          if (bake !== 'native') throw e;
+          throw new Error(`portraitDetail: bake 'native' needs the native paint engine — build it once with \`cd engine-rs && cargo build --release\`, or pass bake: 'ts' to rasterize through the shared TS brush engine instead (${e instanceof Error ? e.message : String(e)})`);
+        }
+      }
+      console.error(`portraitDetail ${op.id}: ${plan.strokes.length} strokes ${bake ? `baked (${bake})` : 'as records'}`);
+      for (const line of notes) console.error(`portraitDetail   ${line}`);
       break;
     }
     case 'portraitTone': case 'portraitGlaze': case 'portraitFeatures': case 'portraitInk': {

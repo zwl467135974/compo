@@ -4,18 +4,19 @@ kind: capability
 status: done
 family: draw-type
 tool: compo_painted_portrait
-ops: faceParse, portraitTone, portraitGlaze, fieldStrokes, portraitFeatures, portraitInk
-ui: `compo painted-portrait <dir> [params.json] [--print] [--dry-run] [--preview]` and the MCP tool `compo_painted_portrait`
-verify: compo recipe <dir> painted-skin-glaze
-ps: Photoshop has no such command — a photo becomes a painted portrait by hand, brush by brush. Here the portrait is measured off the photo (its regions, its luminance and colour as low-pass fields, the flow of the hair) and laid down as flat layers that each remember what made them; what the eye alone reads off one photo, the command is told.
+ops: faceParse, portraitTone, portraitGlaze, fieldStrokes, portraitFeatures, portraitInk, portraitDetail
+ui: `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`
+verify: compo recipe <dir> painted-detail
+ps: Photoshop has no such command — a photo becomes a painted portrait by hand, brush by brush, and a photo made "clearer" is sharpened, filtered pixels. Here the portrait is measured off the photo (its regions, its luminance and colour as low-pass fields, the flow of the hair, each eye column by column) and laid down as flat layers and strokes that each remember what made them; what the eye alone reads off one photo, the command is told.
 ---
 # Photo → painted portrait, as one batch
 
 One command measures a photo and paints a portrait from it — the values,
-the colour, the strokes — every layer with its recipe, and the result nearly
-the photo. It does NOT trace or copy the photo: every output pixel is a flat
-layer's colour under mask values, or a stroke; the photo is only ever read
-for measurement, each field a mean over a neighbourhood of it.
+the colour, the strokes, and over the eyes a designed detail — every layer
+with its recipe, and the result nearly the photo. It does NOT trace or copy
+the photo: every output pixel is a flat layer's colour under mask values, or
+a stroke; the photo is only ever read for measurement, each field a mean over
+a neighbourhood of it.
 
 ## When to use it
 
@@ -26,6 +27,11 @@ replication line of `demo/portrait.compo` — eleven days by hand — as one
 batch. Where the line stood on 11-27 (flat tone bands, features rebuilt from
 measured shapes, line art on the paint; a face "in the right place and still
 somebody else's") is one switch away: `glaze: false`.
+
+Over the glazed skin the batch lays the **eyes' detail** (the detail stage,
+2026-11-29): where the photo has no more to give — a lash is a band four to
+six pixels thick in the file, a pupil and its iris one darkness — the detail
+is designed on what the photo measures, and may be plainer than the photo.
 
 ## Three steps
 
@@ -45,25 +51,30 @@ As the agent, one call:
 ## What it asks of you
 
 - `source` is the photo layer; it needs its parse, and the batch runs one when
-  it has none or `parseRect` is given
+  it has none or `parseRect` is given. The eyes' detail needs both eyes in it
 - `ink` is the line art (above); `keepInkVisible` leaves it showing under the
   painting
 - `id` (default `painted`) names the layers: `<id>-cloth`, `<id>-hair`,
   `<id>-skin` with one tone stop each, their glazes `<id>-<region>-glaze`
-  (`-v1…` the values, `-rm`… the tints), their `<id>-<region>-strokes`
-- `stages: { strokes, features, ink }` chooses what runs; `seed` (default 7)
-  is the one seed of the three stroke layers
+  (`-v1…` the values, `-rm`… the tints), their `<id>-<region>-strokes`, and
+  `<id>-detail` — the eyes
+- `stages: { strokes, features, ink, detail }` chooses what runs; `seed`
+  (default 7) is the one seed of the stroke layers and of the detail
 - `glaze` says where the fine painting goes and how it is measured: `false`
   for the line as it stood on 11-27; `regions` for a part of it (`['skin']`:
   the face is glazed, the hair and the cloth keep their tone bands and their
   line art); the rest are the kernel's knobs — `sigma` and `range` (the
   low-pass), `edge`, `step`, `levels`, `glazes: false` for a grey painting
+- `detail` is the eyes' detail's own knobs (below); `detail: false` lays none.
+  It is laid over the glazed skin by default, and not over a face rebuilt
+  from shapes — there is no continuous face for it to sit on
 - **What no measurement finds, you give:** `jewellery`, `hueTint`, and the
   line-art rules' boxes `inkRules`. Where the glaze paints, the photo's own
   jewellery and garment hues are painted already — pass what lies on a
   region it does not
-- The four ops are usable on their own when one stage is wanted —
-  `portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`
+- The five ops are usable on their own when one stage is wanted —
+  `portraitTone`, `portraitGlaze`, `portraitFeatures`, `portraitInk`,
+  `portraitDetail`
 
 ## How it paints
 
@@ -89,6 +100,66 @@ As the agent, one call:
   them: a region the glaze does not paint, or what no measurement finds.
   With every region glazed there is no line to reconcile — an outline round
   the hair only reads as a cut-out — and the batch lays none
+- `portraitDetail` lays the eyes' detail last, over everything painted, as
+  one layer of strokes (baked through the shared brush, like the batch's
+  other strokes)
+
+## The eyes' detail
+
+[docs/assets/eye-detail.png](../../../assets/eye-detail.png) — the photo, the glaze and the glaze with the detail, each eye at 6×; [docs/assets/eye-detail-face.png](../../../assets/eye-detail-face.png) — the face at 1.4×; [docs/assets/eye-detail-measure.png](../../../assets/eye-detail-measure.png) — what the measurement found, drawn over the photo at 6× (the lid's edge, the lower lid, the lash band's top, the fold, the iris, the pupil, the reflections, the corners).
+
+**What is measured** (`measurePortraitEye`, `src/paint/portrait-eye.ts` —
+each eye on its own, column by column):
+
+- the opening and its two margins: the upper lid's edge — its dark line's
+  bottom where something lighter shows under it, and over the iris the curve
+  through the columns beside it (the lash line runs into an iris as dark as
+  itself); the lower lid — where what lies under the lid turns into the lid's
+  own skin, read against the skin below and the lit skin above. A column
+  belongs to the opening while what is under the lid is cooler than skin and
+  light enough to be an eye's; the corners are where that ends, followed
+  outward where the shade of a corner hides the last few columns
+- the lash band — the lid's margin, from the line up to where the lid's skin
+  shows — and the fold above the lid's brightest skin
+- the iris as a circle through its sides, row by row (each side halfway
+  between the iris's own level and the sclera's beside it), its top under the
+  lid; the pupil at its centre, its radius read from the luma's rise outward
+  where there is one; the reflections inside it, with their boxes and colours
+- the colours, each where the thing it colours is: the lash line, the lid's
+  skin, the sclera, the iris's rim and middle, the pupil, the lower lid's rim
+  and its shade, the fold, the pink of the inner corner
+
+**What is designed** (`designPortraitEye`,
+`src/paint/portrait-eye-detail.ts`) — every length a fraction of the iris's
+radius, so it scales with the face; every opacity scaled by `strength`:
+
+| part | strokes |
+|---|---|
+| `crease` | the fold's shade above the lid's platform, soft |
+| `band` | the lash band: dark at its line, fading upward into the lid's skin; capped a little under its median (the photo reads it too deep where a corner's shade joins it, and one eye's lid is the heavier) |
+| `liner` | the lid's line, swelling toward the outer third (`swell`), running a little past the outer corner (`wing`, in iris radii) |
+| `lashes` | two rows out of the middle of the band: short and upright toward the inner corner, long and curled toward the outer one (`inner`, `outer` in iris radii; `curl`; `count`; the finer row under them, `under`) — no two alike in length, lean, curl or weight, and none pointing down where the lid turns into a corner |
+| `corner` | the outer corner's shade; the inner corner's pink, and its tear-duct light |
+| `lower` | the lower lid's light rim (its wet edge), the shade under it that is its thickness, a few lower lashes toward the outer corner |
+| `iris` | the limbal ring (soft, not a drawn line), radial fibres light and dark — none quite like the next — the collarette, the pupil, the measured reflections as soft-edged windows of light, a bounce light opposite them |
+| `sclera` | the upper lid's shade on the white of the eye |
+
+Each part is `false` or a record of its knobs: `liner: { wing: false }`,
+`lashes: { count: 30, curl: 1.3 }`, `iris: { glints: 0.6, bounce: false }`.
+`eyes: "left"` paints one eye. On their own, the strokes are deterministic by
+`seed`.
+
+**The two pupils are one size.** Where an eye's pupil could not be read — an
+iris as dark as its pupil leaves no rise to read (the card's right eye) — it
+takes the other eye's ratio to its iris; where neither could, `pupil` (default
+0.25). The recipe records what was measured (`measured`), for the record: a
+re-run measures again.
+
+**Standalone**, `portraitDetail { source, id, bake?, … }` makes the layer
+above the photo. By default it keeps its strokes as records and the paint
+engine replays them (`bake: "native"` says so in the recipe); `bake: true` or
+`"ts"` rasterizes through the shared brush engine and keeps the recipe only —
+the batch bakes, like its other strokes.
 
 ## Traps
 
@@ -106,34 +177,41 @@ As the agent, one call:
   features and off wherever the skin's shading turns faster than
   `skinDabs.slope` luma per px
 - **"Nearly the photo" and "reads as painted" pull against each other.** The
-  card's numbers: skin 0.91, hair 2.77, cloth 1.53 levels of mean difference
-  from the photo (the hand-made portrait 5.59 / 4.64 / 2.67). Cold readers
-  score it 83–89 on likeness against the hand-made 64–65 — and still say
-  "too few strokes, like smoothed skin". More visible strokes are further
-  from the photo — the line's own trade (2026-11-29: the owner asked for
-  "nearly the same"): the batch's strokes are measured constants
-  (`PORTRAIT_STROKES_GLAZED` in `src/painted-portrait.ts`). For more of the
-  hand, `glaze: false` returns to the line of 11-27, or run the ops on their
-  own and give `portraitTone`'s `skinDabs` (`margin`, `slope`) and every
-  `fieldStrokes` number yourself
+  card's numbers: skin 1.09, hair 2.77, cloth 1.53 levels of mean difference
+  from the photo (the hand-made portrait 5.59 / 4.64 / 2.67; before the eyes'
+  detail the skin stood at 0.91 — the detail is plainer than the photo by
+  design). Cold readers score the portrait with the eyes' detail 85–91 on likeness over five rounds of four (the glaze alone stood at 83–89), 71–79 on the features and 67–71 on craft — no measurable change, inside the readers' own ±5. What the first draft's lashes drew (four readers of four: "a clump of black spikes at the outer corner") was softened over four rounds to a mention by some, and the worst problem of none.
+- **The eyes' detail is designed, and knows its own limits.** Its anchors are
+  read to about a pixel; the corners to two or four (a corner's shade hides
+  where two margins meet); the fold is where the lid's light is a tenth gone
+  above its brightest skin — in this photo the shade under the brow, not a
+  line of its own. At 1× and 2.5× the eye reads as an eye with lashes; at 6×
+  it is a sketch. `strength` (0..1.5) scales every stroke; `stages: { detail:
+  false }` lays none. It covers the eyes only — lips, brows and the hairline
+  are the next detail stages
 - **It costs about forty seconds** at 1424×1796 (the regions alone are seven
-  seconds), and the parse needs the face-parsing model
-  (`models/face-parse-r18.onnx`, which ships with the installer) — a photo
-  already parsed needs none
+  seconds, the eyes' detail under two), and the parse needs the face-parsing
+  model (`models/face-parse-r18.onnx`, which ships with the installer) — a
+  photo already parsed needs none
 
 ## Difference from Photoshop
 
-Photoshop has no photo-to-painted-portrait command; what it has are filters
-that filter the photo's own pixels into other pixels. Here every layer is a
-flat colour under a mask or a stroke — a palette colour, never a photo's —
-and every layer says what made it.
+Photoshop has no photo-to-painted-portrait command, and no "make it clearer"
+that paints: what it has are filters that filter the photo's own pixels into
+other pixels, and sharpening that thickens what is already there. Here every
+layer is a flat colour under a mask or a stroke — a palette colour, never a
+photo's — the eyes' lashes are strokes that were not in the file, and every
+layer says what made it.
 
 ## Verify
 
 ```
-compo recipe <dir> painted-skin-glaze
+compo recipe <dir> painted-detail
 ```
 
-The answer names `portraitGlaze` and the stops and ratios it measured; `compo
-validate <dir>` passes on the stack the batch made; the strokes' recipes
-carry `palette.from` naming the photo they measured their tones on.
+The answer names `portraitDetail`, its seed and what it measured — each eye's
+iris and corners, its pupil, the columns of its opening; `compo recipe <dir>
+painted-skin-glaze` names `portraitGlaze` and the stops and ratios it
+measured; `compo validate <dir>` passes on the stack the batch made; the
+strokes' recipes carry `palette.from` naming the photo they measured their
+tones on.

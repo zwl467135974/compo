@@ -191,9 +191,13 @@ function usage(): never {
                                              line as ONE op batch — the parse, the regions' tone layers and their
                                              glazes (the photo's own values and colour as flat layers: nearly the
                                              photo), three stroke layers; the features and the line art only where
-                                             a region is left for them (glaze: false is the line of 11-27).
+                                             a region is left for them (glaze: false is the line of 11-27); and over
+                                             the glazed skin the eyes' detail (portraitDetail: the lid's line and its
+                                             lashes, the fold, the lower lid, the iris with its ring, fibres, pupil
+                                             and reflections — strokes designed on what the photo measures, plainer
+                                             than the photo).
                                              params.json holds what is specific to one photo (parseRect, glaze,
-                                             stages, seed; jewellery and the line-art boxes only off the glaze).
+                                             stages, detail, seed; jewellery and the line-art boxes only off the glaze).
                                              --print writes the batch without running it; --dry-run / --preview [out.png]
                                              as for apply
   compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,

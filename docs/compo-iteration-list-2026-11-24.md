@@ -430,3 +430,17 @@ the four faults, "the kernels' next work" — is what the glaze answered.
 What the readers still name, too few strokes, is the trade the owner's words
 chose (ROADMAP, 2026-11-29). The command's entry in the editor is still the
 next unit.
+
+*Opened and first-landed on 2026-11-29: the detail stage.* The owner
+pointed past the photo — clearer than the photo, by understanding, as a
+second creation — and allowed the detail to be more explicit than the
+photo. The eyes come first: `measurePortraitEye` reads an eye to the pixel
+(`src/paint/portrait-eye.ts`), `designPortraitEye` designs its detail on
+what it measured (`src/paint/portrait-eye-detail.ts`), and
+`portraitDetail` lays it — as the batch's last stage over the glazed skin
+(`stages.detail`, the twelfth op). The card is repainted: skin 1.09, hair
+2.77, cloth 1.53 — the skin further from the photo than the glaze's 0.91,
+by design. Cold readers over five rounds: likeness 85–91, no measurable
+change; the first draft's lashes, four of four readers' worst, are the
+worst of none in the fifth. Lips, brows and the hairline are the next
+detail stages, then a 2× card (ROADMAP, 2026-11-29, late night).

@@ -6555,3 +6555,141 @@ far as the place where a picture is needed to go on.
   design's numbers as parameters in a recipe; the strokes as data on a layer
   of their own; and a reader in the loop — the trial's three passes were
   that loop, done by hand.
+
+## 2026-11-29, late night — the detail stage lands: the eye measured to the pixel, the detail designed on it
+
+The owner answered the two questions: the direction is right — a proper
+stage — and the detail may be more explicit than the photo. This is the
+first landing of the detail stage: the eyes. Lips, brows and the hairline
+follow as stages of their own; then a 2× card.
+
+**The measurement** — `measurePortraitEye` (`src/paint/portrait-eye.ts`),
+each eye on its own, column by column
+([docs/assets/eye-detail-measure.png](assets/eye-detail-measure.png): what
+it finds drawn over the photo at 6×). What the pixels taught, each a
+measured fact:
+
+- **A corner is not a line.** Where two margins meet there is no edge to
+  read — only whether what lies under the lid is cooler than skin (sclera,
+  the pink of the inner corner) and light enough to be an eye's. A column
+  belongs to the opening while both hold; the corners are where that ends,
+  and the margins are followed outward from there — sixteen columns past a
+  corner's shade (the columns beyond were read and left out for their
+  darkness), two past an inner corner's fold, eight otherwise. Left eye:
+  x 590..651, corners (586.3, 514.4) and (651.5, 514.9); right eye: x
+  779..831, corners (779.5, 511.2) and (839.3, 514.8). Two to four columns
+  at the inner corners are the photo's to withhold.
+- **Shade is cool.** The shade under any dark line is cooler than the lit
+  skin below it — a rule for "an eye under this line" that read coolness
+  alone took in the crease under the lower lid and the shade of every
+  corner. The content must be cooler than the lid's skin below AND than
+  the lit skin over the line; the line itself must be a line (sixty levels
+  under the skin over it), not a fold.
+- **The iris is found by colour first:** a dark piece that is cool where
+  the lash line above it is as dark and warm; its middle is the middle of
+  the columns its dark body fills (the lid's shade on the sclera beside it
+  is dark and cool too, and joined to it). Then a circle through its
+  sides, row by row — from the middle outward past the reflections (lighter
+  than the iris, never as light as the sclera), each side halfway between
+  the iris's own level and the sclera's beside it; rows beside sclera a
+  fifth below the eye's own level count nothing (in the lid's shade the
+  half-level lies lower and the edge reads too far out). The circle's seat
+  is the middle of its widest well-lit rows: the lower rows run a little
+  narrow and seat a least-squares circle high. Left: (625.5, 512.0) r 15.5;
+  right: (799.1, 513.5) r 15.3. Three earlier fits were wrong three ways
+  (the reflections broke the dark run; the lid's shade pulled the circle
+  up and wide; the sides were read on one side of the iris only).
+- **The pupil at this scale is a prior, not a reading.** Iris 30 px, pupil
+  4–5: "the darkest piece near the centre" chose the iris's dark ring
+  beside the reflections (the right eye's "pupil" landed six pixels off).
+  The pupil sits at the iris's centre; its radius is the median luma's rise
+  round a circle where there is one (left: r 1.5) and, where the iris is as
+  dark as its pupil (right: under eight levels of contrast), the other
+  eye's ratio.
+- **The lash band runs on over the iris.** Read at a quarter of the way up
+  from the line, over the iris it read as nothing — the top landed where
+  the iris's own darkness ends — and the design drew a band with a gap over
+  the middle of the lid (the test caught it). There it is the columns
+  beside the iris, joined.
+- **The lid's edge over the iris is the curve through the columns beside
+  it, and it holds:** at x = 620 the luma falls from the lash line (108 at
+  row 493) straight into the iris's top (37 at 498): the iris begins at
+  497.5, the interpolated edge at 495.4–496.5 — under the lid by one or two
+  pixels, as an iris's top should be.
+- **The fold is not a dark line here.** "The least luma above the band"
+  found the top of the lash line, which has nothing light under it. The
+  fold is where, going up from the lid's brightest row, a tenth of that
+  light is gone — in this photo the shade under the brow, 26–34 px over the
+  lashes. The zone runs 34 px up for it (twenty was not enough, and
+  nothing was found).
+
+**The design** — `designPortraitEye` (`src/paint/portrait-eye-detail.ts`):
+on the measured anchors, the fold's shade; the lash band dark at its line
+and fading upward; the lid's line, swelling toward the outer third and
+running a little past the outer corner; two rows of lashes out of the
+middle of the band, short and upright toward the inner corner, long and
+curled toward the outer one, no two alike; the outer corner's shade, the
+inner corner's pink and its tear-duct light; the lower lid's light rim, the
+shade under it that is its thickness, a few lower lashes; the iris's
+limbal ring, radial fibres light and dark, the collarette, the pupil, the
+measured reflections, a bounce light; the upper lid's shade on the sclera.
+Every length is a fraction of the iris's radius; every opacity is scaled by
+`strength`; deterministic by `seed`; the strokes carry no pressure (what
+thins does so by narrower segments, alike in the engine and the shared
+brush). Every part is `false` or a record of its knobs.
+
+**The op** — `portraitDetail { source, id, … }` (`src/ops-portrait.ts`,
+laid by `src/ops.ts` as `fieldStrokes` is): one layer, strokes as data —
+by default its records kept on the layer for the paint engine to replay;
+`bake: true | "ts"` through the shared brush. It re-runs exactly (the
+recipe keeps the op, the seed and `measured`, which a re-run leaves out and
+measures again — mirrored in `engine-rs/src/hygiene.rs`, the hygiene parity
+gate 20/20). The batch lays it last as `<id>-detail` over the glazed skin
+(`detail` passes its knobs; `stages: { detail: false }` lays none; never
+over an unglazed face). About a thousand strokes, under two seconds.
+
+**Five drafts, and five rounds of cold readers driving them** (20 readers,
+four a round, the same form as before;
+[docs/assets/eye-detail.png](assets/eye-detail.png) — photo, glaze, glaze
+with the detail, each eye at 6×;
+[docs/assets/eye-detail-face.png](assets/eye-detail-face.png) — the face;
+[docs/assets/eye-detail-eyes.png](assets/eye-detail-eyes.png) — both eyes at
+2.5×):
+
+| draft | what changed | likeness | features | craft | the lashes named the worst |
+|---|---|---|---|---|---|
+| 1 | band 9 px at 0.88, 22 + 13 lashes at 0.8 from the lid's edge | 87.75 | 70.75 | 70.5 | 4 of 4 |
+| 2 | lashes thinner, a dark brown, less splay; the band capped | 87.25 | 73 | 69.75 | 4 of 4 |
+| 3 | fewer and lighter; the band at the eye's median | 91.25 | 79.25 | 69.5 | 3 of 4 |
+| 4 | lashes out of the middle of the band | 85.5 | 76.25 | 69.5 | 1 of 4 |
+| 5 | the lid's line and the band in the photo's own lash colour | 86.75 | 73.75 | 67.5 | 0 of 4 (3 mention it lower) |
+
+(means of four; the readers' own noise between rounds is ±5.) The scores
+did not move measurably — likeness stays in the 85–91 band the glaze left
+(83–89), the readers' remaining complaints are the glaze stage's own (the
+face's width, the nose, the lips, the hair's outline, the brows). What did
+move is the stage's own defect: the first draft read as "a cartoon eye with
+heavy eyeliner", four of four; the fifth as an eye with a fringe. Two
+things the readers knew at once that the numbers had not: the photo's right
+lid is the heavier (band 7.8 px against 6.7) and the same strokes on both
+eyes widened that; and the dark above the lid's edge (band and lashes)
+stood half again as tall as the photo's. The owner allowed more explicit
+than the photo; the readers' bar was the photo; the fifth draft sits
+between — crisper, no blacker.
+
+**The card** (`cases/task-corpus/portrait-painted-001`): 13 ops with the
+parse, 54 layers; skin 1.09 / hair 2.77 / cloth 1.53 (the skin was 0.91
+without the detail — plainer than the photo, by design); acceptance 8/8.
+
+**Tests:** `test/portrait-detail.test.ts` 13 — the measurement's numbers
+against what was read by hand; the curves; the design deterministic, every
+stroke where it belongs; the op baked, as records (the engine's replay
+where it is built), its re-run byte-identical, its refusals; the batch.
+`test/painted-portrait.test.ts` 18 (the batch 12 ops; the detail the one
+layer over the skin's strokes).
+
+**Not done:** lips, brows and the hairline as stages; a 2× HD card; the
+inner corners to two or four columns; at 6× a sketch; the reader loop as
+the agent's own (these rounds were it, by hand: render crops, look, change
+numbers, re-run); the editor's entry; the Rust mirror (after, by the
+11-28 order).

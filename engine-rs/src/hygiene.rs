@@ -370,6 +370,9 @@ pub fn rerun_batch(recipe: &Value, layer_id: &str) -> Value {
     if op == "portraitGlaze" {
         params.shift_remove("ratios");
     }
+    if op == "portraitDetail" {
+        params.shift_remove("measured");
+    }
     if op == "fieldStrokes" {
         if let Some(palette) = params.get_mut("palette").and_then(|p| p.as_object_mut()) {
             palette.shift_remove("stops");
@@ -390,7 +393,7 @@ pub fn rerun_batch(recipe: &Value, layer_id: &str) -> Value {
 
 /// True when re-running the recipe needs nothing but the project as it is.
 pub fn rerun_is_exact(op: &str) -> bool {
-    ["toneBands", "fieldStrokes", "portraitTone", "portraitGlaze", "portraitFeatures", "portraitInk",
+    ["toneBands", "fieldStrokes", "portraitTone", "portraitGlaze", "portraitFeatures", "portraitInk", "portraitDetail",
         "replaceImage", "applyImage", "calculations", "faceRender", "faceOutline"].contains(&op)
 }
 
