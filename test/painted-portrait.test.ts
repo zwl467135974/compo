@@ -7,9 +7,12 @@
  *   the four kernels against the hand-made run's tracked outputs — the
  *                     region masks, the tone curves and fields, the features
  *                     layer, the line art and its shadow
- *   the three ops     what they make, and what they refuse
+ *   the four ops     what they make, and what they refuse
+ *   the glaze         values and tints reproduce the photo's smoothed colour
  *   palette.curve     strokes take the tone layers' own recorded curve
- *   the command       the batch `compo painted-portrait` lays out
+ *   the command       the batch `compo painted-portrait` lays out — every
+ *                     region glazed (2026-11-29), the skin glazed alone,
+ *                     and the line of 11-27 without the glaze
  *   the line, end to end — a clean project, one batch, and the task card's
  *                     numbers (cases/task-corpus/portrait-painted-001)
  *
@@ -31,11 +34,13 @@ import { renderProjectPng } from '../src/render.js';
 import { faceParseAvailable } from '../src/ml-parse.js';
 import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse, rleEncodeFaceParse } from '../src/paint/face-parse-core.js';
 import { planPortraitRegions, PARSE } from '../src/paint/portrait-regions.js';
+import { planPortraitGlaze, type PortraitGlazeParams } from '../src/paint/portrait-glaze.js';
+import { erode, gaussBlur, normalizedBlur } from '../src/paint/portrait-fields.js';
 import { measurePortraitTone } from '../src/paint/portrait-tone.js';
 import { paintPortraitFeatures, type PortraitJewellery } from '../src/paint/portrait-features.js';
 import { reconcilePortraitInk } from '../src/paint/portrait-ink.js';
 import { portraitPlatform } from '../src/portrait-node.js';
-import { paintedPortraitOps, type PaintedPortraitInkRules, type PaintedPortraitParams } from '../src/painted-portrait.js';
+import { paintedPortraitOps, PORTRAIT_STROKES_GLAZED, type PaintedPortraitInkRules, type PaintedPortraitParams } from '../src/painted-portrait.js';
 import { reopenable, rerunBatch, rerunIsExact } from '../src/recipe.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -238,22 +243,26 @@ function fresh(name: string): string {
   return dir;
 }
 const parseOp = (lab: Uint8Array): Op => ({ op: 'updateLayer', id: 'photo', patch: { faceParse: { W, H, rle: rleEncodeFaceParse(lab) } } });
-const PARAMS: PaintedPortraitParams = {
-  source: 'photo', ink: 'ink', id: 'painted', regions: { bottomProbe: [600, 840] },
-  jewellery: JEWELLERY, hueTint: HUE_TINT, inkRules: INK_RULES,
-};
+/** what the card passes (2026-11-29): the photo, the line art it hides under the painting, and where to probe the subject's bottom — everything the old line read off the photo by eye is painted by the glaze */
+const PARAMS: PaintedPortraitParams = { source: 'photo', ink: 'ink', id: 'painted', regions: { bottomProbe: [600, 840] } };
+/** the glaze on the skin alone: the hair and the cloth keep their tone bands, the line art stays over them, and what no measurement finds there is still passed */
+const SKIN: PaintedPortraitParams = { ...PARAMS, glaze: { regions: ['skin'] }, jewellery: { stones: JEWELLERY.stones }, inkRules: { keep: INK_RULES.keep, remove: INK_RULES.remove } };
+/** the line as it stood on 11-27: no glaze — the features rebuilt from measured shapes, the jewellery, the garment's tint and the jaw line as the hand-made run had them */
+const UNGLAZED: PaintedPortraitParams = { ...PARAMS, glaze: false, jewellery: JEWELLERY, hueTint: HUE_TINT, inkRules: INK_RULES };
 const lab0 = await labels(0);
 /** the layer list of a project that has not been painted yet */
 const freshLayers = (): Array<{ id: string; faceParse?: unknown }> => [{ id: 'paper' }, { id: 'photo' }, { id: 'ink' }];
 
 /** the command's batch applied to a clean project — the line, end to end */
-const painted = (async () => {
-  const dir = fresh('painted');
+const paint = async (name: string, p: PaintedPortraitParams): Promise<{ dir: string; ops: Op[]; report: Awaited<ReturnType<typeof applyOps>> }> => {
+  const dir = fresh(name);
   await applyOps(dir, [parseOp(lab0)]);
-  const ops = paintedPortraitOps(PARAMS, loadProject(dir).manifest.layers);
+  const ops = paintedPortraitOps(p, loadProject(dir).manifest.layers);
   const report = await applyOps(dir, ops);
   return { dir, ops, report };
-})();
+};
+const painted = paint('painted', PARAMS);
+const skinOnly = paint('skin-only', SKIN);
 
 /** an op as a client's JSON would send it — the checks are for untyped input */
 const raw = (op: unknown): Op => op as Op;
@@ -262,10 +271,34 @@ const refuses = async (dir: string, ops: Op[], words: string): Promise<void> => 
   try { await applyOps(dir, ops); } catch (e) { message = e instanceof Error ? e.message : String(e); }
   assert(message.includes(words), `expected the refusal to say "${words}", got: ${message || 'nothing'}`);
 };
+const find = (list: Op[], op: string, id?: string): Op | undefined => list.find((o) => o.op === op && (id === undefined || ('id' in o && o.id === id)));
+const above = (o: Op | undefined): string | null | undefined => (o as { above?: string | null } | undefined)?.above;
+const below = (o: Op | undefined): string | undefined => (o as { below?: string } | undefined)?.below;
+const GLAZE_ID = /^painted-(cloth|hair|skin)-glaze(-v\d+|-[rgb][ms])?$/;
+const TINT_ID = /^painted-(cloth|hair|skin)-glaze-[rgb][ms]$/;
+
+/** flat layers over a start, as the compositor blends them — source-over, multiply, screen — in floats */
+function compose(start: Float32Array, layers: Array<{ color: number[]; blend: 'normal' | 'multiply' | 'screen'; mask: Float32Array }>): Float32Array {
+  const out = Float32Array.from(start);
+  const n = start.length / 3;
+  for (const L of layers) {
+    for (let i = 0; i < n; i++) {
+      const a = L.mask[i];
+      if (a <= 0) continue;
+      for (let c = 0; c < 3; c++) {
+        const v = out[i * 3 + c];
+        out[i * 3 + c] = L.blend === 'multiply' ? v * (1 - a * (1 - L.color[c] / 255))
+          : L.blend === 'screen' ? v + a * (255 - v) * (L.color[c] / 255)
+            : a * L.color[c] + (1 - a) * v;
+      }
+    }
+  }
+  return out;
+}
 
 await test('the command repaints the portrait from a clean project — one batch — and the card\'s numbers pass', async () => {
   const { dir, ops, report } = await painted;
-  assert(ops.length === 10 && report.applied === 10, `${report.applied} of ${ops.length} ops applied`);
+  assert(ops.length === 11 && report.applied === 11, `${report.applied} of ${ops.length} ops applied`);
   const png = await renderProjectPng(loadProject(dir));
   const card = join(TMP, 'card');
   cpSync('cases/task-corpus/portrait-painted-001/materials', join(card, 'materials'), { recursive: true });
@@ -276,30 +309,54 @@ await test('the command repaints the portrait from a clean project — one batch
   assert(run.status === 0 && out.includes('VERDICT PASS'), `the card's instrument refused the op-painted portrait:\n${out}`);
 });
 
-await test('the stack the batch makes: tones, strokes, features, the line art — in order, every layer the agent\'s', async () => {
+await test('the stack the batch makes: each region\'s base, its tone stop, its glaze, its strokes — nothing over them — in order, every layer the agent\'s', async () => {
   const { dir } = await painted;
   const layers = loadProject(dir).manifest.layers;
   const ids = layers.map((l) => l.id);
   const at = (id: string): number => { const i = ids.indexOf(id); assert(i >= 0, `no layer "${id}"`); return i; };
-  // bottom to top: the photo, the original ink, the regions' tones each
-  // followed by its strokes, the blush, the skin strokes, the features, the
-  // shadow, the line
-  const order = ['photo', 'ink', 'painted-cloth', 'painted-cloth-t1', 'painted-cloth-t2', 'painted-cloth-strokes', 'painted-hair', 'painted-hair-t5', 'painted-hair-strokes',
-    'painted-skin', 'painted-skin-t5', 'painted-skin-blush', 'painted-skin-strokes', 'painted-features', 'painted-ink-shadow', 'painted-ink'];
-  for (let k = 1; k < order.length; k++) assert(at(order[k]) > at(order[k - 1]), `"${order[k]}" must lie above "${order[k - 1]}"`);
+  const get = (id: string): Layer => { const l = layers.find((x) => x.id === id); assert(l, `no layer "${id}"`); return l; };
   // the hidden helpers lie under the painting, out of its way
   for (const id of ['painted-cloth-field', 'painted-hair-field', 'painted-skin-field', 'painted-skin-dabs']) {
     assert(at(id) > at('ink') && at(id) < at('painted-cloth'), `"${id}" lies between the original ink and the painting`);
   }
-  const get = (id: string): Layer => { const l = layers.find((x) => x.id === id); assert(l, `no layer "${id}"`); return l; };
+  // bottom to top, region by region: the base under its one tone stop, the
+  // glaze over them (the darkest value first, the tints last), the strokes
+  let under = at('painted-skin-dabs');
+  for (const region of ['cloth', 'hair', 'skin']) {
+    const base = `painted-${region}`;
+    assert(at(base) > under && at(`${base}-t1`) > at(base) && !ids.includes(`${base}-t2`), `${region}: its base, and the one tone stop a glazed region keeps`);
+    const strokes = at(`${base}-strokes`);
+    const glaze = ids.slice(at(`${base}-t1`) + 1, strokes);
+    assert(glaze.length >= 6 && glaze[0] === `${base}-glaze` && glaze[1] === `${base}-glaze-v1` && glaze.every((id) => id.startsWith(`${base}-glaze`)),
+      `${region}: its glaze lies whole between the tone stop and the strokes (${glaze.length} layers: ${glaze.join(' ')})`);
+    under = strokes;
+  }
+  // every edge and every strand painted: no features to rebuild, no line art
+  // to reconcile — and the skin's last strokes are the top of the painting
+  assert(under === ids.length - 1 && !ids.some((id) => id === 'painted-features' || id.startsWith('painted-ink') || id === 'painted-skin-blush'), 'nothing lies over the skin\'s strokes: no features, no line art, no jaw shadow, no blush');
+  assert(get('ink').visible === false, 'the original line art is hidden under the painting');
   assert(get('painted-cloth').kind === 'solid' && get('painted-cloth').mask?.file === 'images/painted-cloth.region.png', 'the cloth is a flat colour under its region');
   assert(get('painted-cloth-t1').kind === 'solid' && get('painted-cloth-t1').clipTo === 'painted-cloth', 'a tone stop is a flat colour clipped to its base');
-  assert(get('painted-cloth-t2').mask?.file === 'images/painted-cloth-t2.mask.png', 'a tone stop\'s mask is the ramp between two stops');
+  // the glaze: flat greys for the values, each under its own mask and clipped to nothing
+  for (const id of ids.filter((x) => GLAZE_ID.test(x) && !TINT_ID.test(x))) {
+    const [r, g, b] = get(id).solid!.color;
+    assert(get(id).kind === 'solid' && r === g && g === b && get(id).blendMode === undefined && get(id).clipTo === undefined && get(id).mask?.file === `images/${id}.mask.png`, `${id}: a flat grey under its own mask`);
+  }
+  // …and one flat tint per channel that needs it, multiplying where the
+  // channel is below its luminance, screening where it is above
+  const tints = ids.filter((x) => TINT_ID.test(x));
+  assert(tints.length >= 9, `${tints.length} tints over the three regions`);
+  for (const id of tints) {
+    const l = get(id);
+    const multiplies = id.endsWith('m');
+    const others = multiplies ? 255 : 0;
+    assert(l.kind === 'solid' && l.blendMode === (multiplies ? 'multiply' : 'screen') && l.solid!.color.filter((v) => v !== others).length === 1 && l.mask?.file === `images/${id}.mask.png`,
+      `${id}: a tint of ONE channel, ${multiplies ? 'multiplying' : 'screening'}`);
+  }
   for (const id of ['painted-cloth-strokes', 'painted-hair-strokes', 'painted-skin-strokes']) {
     const l = get(id);
     assert(l.kind === 'image' && l.clipTo === id.replace(/-strokes$/, '') && l.opacity !== undefined && l.opacity < 1, `${id}: an image layer clipped to its region, at its own opacity`);
   }
-  assert(get('painted-ink').opacity === 0.56 && get('ink').visible === false, 'the reconciled lines take the original\'s place at the line layer\'s opacity');
   assert(sha(readFileSync(join(dir, 'images', 'ink.png'))) === sha(readFileSync(`${HAND}/ink-original.png`)), 'the original line art is read, never written');
   for (const id of ['painted-cloth-field', 'painted-hair-field', 'painted-skin-field', 'painted-skin-dabs']) {
     const l = get(id);
@@ -307,7 +364,8 @@ await test('the stack the batch makes: tones, strokes, features, the line art �
   }
   for (const l of layers) if (l.id.startsWith('painted-')) assert(l.madeBy === 'agent', `${l.id} is recorded as the agent's`);
   assert(get('ink').madeBy === undefined, 'the original ink is nobody\'s rewrite: its record is as it was');
-  // the skin takes no stroke on the features: the dab layer is clear of them and open on the forehead
+  // the skin takes no stroke on the features, nor near them (a dab is up to
+  // 44px wide): the dab layer is clear of them and open on the forehead
   const dabs = await rgba(join(dir, 'images', 'painted-skin-dabs.png'));
   let onFeature = 0;
   for (let i = 0; i < N; i++) {
@@ -318,43 +376,88 @@ await test('the stack the batch makes: tones, strokes, features, the line art �
   assert(dabs[(470 * W + 715) * 4 + 3] > 200, '…and the forehead');
 });
 
-await test('every layer carries its recipe; the strokes take the tone layers\' own curve; a re-run gives the same pixels', async () => {
+await test('the glaze on the skin alone: the hair and the cloth keep their tone bands and their strokes\' curve, the line art stays — off the skin', async () => {
+  const { dir, ops, report } = await skinOnly;
+  assert(ops.length === 11 && report.applied === 11, `${report.applied} of ${ops.length} ops applied`);
+  const layers = loadProject(dir).manifest.layers;
+  const ids = layers.map((l) => l.id);
+  const at = (id: string): number => { const i = ids.indexOf(id); assert(i >= 0, `no layer "${id}"`); return i; };
+  const get = (id: string): Layer => layers.find((x) => x.id === id)!;
+  const order = ['painted-cloth', 'painted-cloth-t2', 'painted-cloth-strokes', 'painted-hair', 'painted-hair-t5', 'painted-hair-strokes',
+    'painted-skin', 'painted-skin-t1', 'painted-skin-glaze', 'painted-skin-glaze-v1', 'painted-skin-strokes', 'painted-features', 'painted-ink'];
+  for (let k = 1; k < order.length; k++) assert(at(order[k]) > at(order[k - 1]), `"${order[k]}" must lie above "${order[k - 1]}"`);
+  assert(ids.filter((id) => id.includes('-glaze')).every((id) => id.startsWith('painted-skin-glaze')), 'the skin alone is glazed');
+  assert(!ids.includes('painted-ink-shadow') && !ids.includes('painted-skin-blush') && get('painted-ink').opacity === 0.56, 'the skin takes no ink and lays no blush; the lines that stay keep their opacity');
+  const params = (id: string): Record<string, unknown> => get(id).recipe!.params as Record<string, unknown>;
+  const hair = params('painted-hair-strokes').palette as { curve?: string; from?: string };
+  const skin = params('painted-skin-strokes').palette as { curve?: string; from?: string };
+  assert(hair.curve === 'painted-hair' && hair.from === undefined && skin.from === 'photo', 'over a tone band the strokes take its curve; over a glaze, the photo\'s tones');
+  const features = params('painted-features');
+  assert(features.features && Object.values(features.features as Record<string, unknown>).every((v) => v === false) && (features.jewellery as PortraitJewellery).stones?.length === 2, 'over the glaze the features op carries the jewellery alone');
+  const inkParams = params('painted-ink');
+  assert(inkParams.overSkin === false && inkParams.neckline === false && inkParams.jaw === undefined, 'the line art leaves the glazed skin be');
+  // re-running from the project as it is: the same pixels, byte for byte
+  for (const id of ['painted-features', 'painted-ink', 'painted-skin-glaze']) {
+    const source = get(id);
+    await applyOps(dir, rerunBatch(source.recipe!, id) as Op[]);
+    const againLayer = loadProject(dir).manifest.layers.find((l) => l.id === `${id}-again`);
+    assert(againLayer, `no layer "${id}-again" after the re-run`);
+    const fileOf = (l: Layer): string => (l.kind === 'solid' ? l.mask!.file : l.imageFile!);
+    assert(sha(readFileSync(join(dir, fileOf(againLayer)))) === sha(readFileSync(join(dir, fileOf(source)))), `${id}: the re-run differs from its first run`);
+  }
+});
+
+await test('every layer carries its recipe; over a glaze the strokes take the photo\'s own tones; a re-run gives the same pixels', async () => {
   const { dir, report } = await painted;
   const layers = loadProject(dir).manifest.layers;
   const made = layers.filter((l) => report.touched.includes(l.id) && l.id.startsWith('painted-'));
-  assert(made.length === 26, `${made.length} layers made`);
+  const glazes = made.filter((l) => l.recipe?.op === 'portraitGlaze');
+  assert(made.length >= 30 && glazes.length === made.filter((l) => l.id.includes('-glaze')).length, `${made.length} layers made, ${glazes.length} of them the glaze`);
   for (const l of made) {
     const recipe: LayerRecipe = l.recipe!;
     assert(recipe && typeof recipe.op === 'string' && recipe.by === 'agent' && typeof recipe.at === 'number', `${l.id}: no recipe`);
     assert(rerunIsExact(recipe), `${l.id}: its recipe re-runs exactly — it reads other layers`);
     const [again] = rerunBatch(recipe, l.id) as Array<Record<string, unknown>>;
     assert(again.op === recipe.op && again.id === `${l.id}-again`, `${l.id}: the re-run goes to a new id`);
-    assert(reopenable(recipe) === null, `${l.id}: no dialog reopens this recipe — the record is what the editor shows`);
+    // a stroke layer over a glaze measured its palette off the photo: the stroke
+    // dialog opens again on that. Everything else is a record the editor shows.
+    assert(reopenable(recipe) === (recipe.op === 'fieldStrokes' ? 'fieldStrokes' : null), `${l.id}: only the strokes reopen a dialog — the rest is the record the editor shows`);
   }
   const params = (id: string): Record<string, unknown> => layers.find((l) => l.id === id)!.recipe!.params as Record<string, unknown>;
   for (const region of ['cloth', 'hair', 'skin'] as const) {
-    const stroke = params(`painted-${region}-strokes`);
-    assert((stroke.palette as { curve?: string }).curve === `painted-${region}`, `the ${region} strokes name the ${region} tone layer's curve`);
-    const stops = (stroke.palette as { stops: Array<{ level: number; color: number[] }> }).stops;
-    const curve = ((params(`painted-${region}`).curve as Record<string, Array<{ level: number; color: number[] }>>)[region]);
-    assert(stops.length === curve.length && stops.every((s, k) => s.level === curve[k].level && s.color.every((v, c) => Math.abs(v - curve[k].color[c]) <= 1)), `the ${region} strokes lie in the very colours under them`);
-    assert(params(`painted-${region}`).source === 'photo', 'the tone recipe names what it measured');
-    const [again] = rerunBatch(layers.find((l) => l.id === `painted-${region}`)!.recipe!, `painted-${region}`) as Array<Record<string, unknown>>;
-    assert(!('curve' in again) && again.id === `painted-${region}-again`, 'a re-run measures its curve again — the recorded one is left out of the batch');
+    const palette = params(`painted-${region}-strokes`).palette as { from?: string; bands?: number; curve?: string; stops: unknown[] };
+    assert(palette.from === 'photo' && typeof palette.bands === 'number' && palette.stops.length >= 2, `the ${region} strokes lie in the photo's own tones, measured where they land (${palette.stops.length} stops)`);
+    const tone = params(`painted-${region}`);
+    assert(tone.source === 'photo' && (tone.levels as Record<string, number[]>)[region].length === 2, `the ${region} tone recipe names what it measured, and keeps two stops under its glaze`);
   }
+  assert(params('painted-skin').blush === false && (params('painted-skin').skinDabs as { margin: number }).margin === PORTRAIT_STROKES_GLAZED.skin!.margin, 'the glazed skin lays no blush, and its dabs keep clear of the features');
   assert(params('painted-skin-strokes').toneBelow === 150 && (params('painted-skin-strokes').mask as { layer: string }).layer === 'painted-skin-dabs', 'the skin strokes keep clear of creases and of the features');
-  assert(params('painted-features').jewellery !== undefined && Array.isArray(params('painted-features').hueTint), 'the features recipe keeps the points read off the photo');
-  assert(layers.find((l) => l.id === 'painted-ink-shadow')!.recipe!.part === 'shadow', 'the shadow is the line op\'s second layer');
+  // the glaze's record: the stops its values were cut at, and the ratios it
+  // measured — a re-run measures again and leaves the ratios out
+  const base = layers.find((l) => l.id === 'painted-skin-glaze')!;
+  const record = base.recipe!.params as Record<string, unknown>;
+  assert(base.recipe!.part === 'base' && Array.isArray(record.levels) && (record.levels as number[]).length >= 4 && Array.isArray(record.ratios), 'the glaze records its stops and its ratios');
+  assert(layers.find((l) => l.id === 'painted-skin-glaze-v1')!.recipe!.part === 'value' && layers.find((l) => l.id === 'painted-skin-glaze-rs')!.recipe!.part === 'glaze rs', 'each layer says which part of the glaze it is');
+  const [again] = rerunBatch(base.recipe!, 'painted-skin-glaze') as Array<Record<string, unknown>>;
+  assert(again.op === 'portraitGlaze' && again.id === 'painted-skin-glaze-again' && !('ratios' in again) && again.below === 'painted-skin-strokes' && again.region === 'skin', 'a re-run of the glaze measures its ratios again, and slips under the same strokes');
   // re-running from the project as it is: the same pixels, byte for byte.
-  // A recipe of several layers (the line op makes the lines and their
-  // shadow) is re-run whole, whichever of its layers it is read from.
-  for (const [id, againId] of [['painted-features', 'painted-features-again'], ['painted-ink', 'painted-ink-again'], ['painted-ink-shadow', 'painted-ink-shadow-again-shadow']] as const) {
+  // A recipe of several layers (the glaze) is re-run whole, whichever of its
+  // layers it is read from.
+  for (const [id, againId] of [['painted-skin-glaze', 'painted-skin-glaze-again'], ['painted-skin-glaze-gm', 'painted-skin-glaze-gm-again-gm']] as const) {
     const source = layers.find((l) => l.id === id)!;
     await applyOps(dir, rerunBatch(source.recipe!, id) as Op[]);
-    const again = loadProject(dir).manifest.layers.find((l) => l.id === againId);
-    assert(again, `no layer "${againId}" after the re-run`);
-    assert(sha(readFileSync(join(dir, again.imageFile!))) === sha(readFileSync(join(dir, source.imageFile!))), `${id}: the re-run differs from its first run`);
+    const m = loadProject(dir).manifest;
+    const againLayer = m.layers.find((l) => l.id === againId);
+    assert(againLayer, `no layer "${againId}" after the re-run`);
+    assert(sha(readFileSync(join(dir, againLayer.mask!.file))) === sha(readFileSync(join(dir, source.mask!.file))), `${id}: the re-run differs from its first run`);
   }
+  // both re-runs lie whole under the strokes, each as long as the first run
+  const ids = loadProject(dir).manifest.layers.map((l) => l.id);
+  const b0 = ids.indexOf('painted-skin-glaze'), b1 = ids.indexOf('painted-skin-glaze-bs'), strokes = ids.indexOf('painted-skin-strokes');
+  const between = ids.slice(b1 + 1, strokes);
+  const n = b1 - b0 + 1;
+  assert(b0 > 0 && b1 > b0 && strokes > b1 && between.length === 2 * n && between.slice(0, n).every((id) => id.startsWith('painted-skin-glaze-again')) && between.slice(n).every((id) => id.startsWith('painted-skin-glaze-gm-again')),
+    `the re-runs lie whole under the strokes: ${between.length} layers for the first run's ${n} × 2 (${between.slice(0, 2).join(' ')} … ${between.slice(-2).join(' ')})`);
 });
 
 await test('the ops refuse what they cannot do, and a refused batch leaves the stack and its files as they were', async () => {
@@ -382,16 +485,34 @@ await test('the ops refuse what they cannot do, and a refused batch leaves the s
   await refuses(dir, [{ op: 'portraitInk', source: 'photo', ink: 'ink', id: 'elsewhere', jaw: { box: [560, 735, 870, 822], x: 10 } }], 'lies outside jaw.box');
   await refuses(dir, [{ op: 'portraitInk', source: 'photo', ink: 'ink', id: 'elsewhere', remove: [[10, 20, 5, 30]] }], 'is empty');
   await refuses(dir, [{ op: 'portraitInk', source: 'photo', ink: 'ink', id: 'elsewhere', opacity: 1.5 }], 'opacity must be a number 0..1');
+  await refuses(dir, [raw({ op: 'portraitInk', source: 'photo', ink: 'ink', id: 'elsewhere', overSkin: 'no' })], 'overSkin must be true or false');
   await refuses(dir, [{ op: 'portraitFeatures', source: 'photo', id: 'painted-skin-t1' }], 'already exists');
-  await refuses(dir, [{ op: 'fieldStrokes', source: 'painted-skin-field', id: 'elsewhere', palette: { curve: 'painted-features' } }], 'carries no tone curve');
+  await refuses(dir, [{ op: 'fieldStrokes', source: 'painted-skin-field', id: 'elsewhere', palette: { curve: 'painted-skin-strokes' } }], 'carries no tone curve');
   await refuses(dir, [{ op: 'fieldStrokes', source: 'painted-skin-field', id: 'elsewhere', palette: { curve: 'nobody' } }], 'names no layer');
   await refuses(dir, [{ op: 'fieldStrokes', source: 'painted-skin-field', id: 'elsewhere', palette: { curve: 'painted-skin', bands: 3 } }], 'either a tone layer');
+  await refuses(dir, [{ op: 'fieldStrokes', source: 'painted-skin-field', id: 'elsewhere', palette: { curve: 'painted-skin-glaze' } }], 'carries no tone curve');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'paper', id: 'elsewhere' }], 'must be an image layer');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'nobody', id: 'elsewhere' }], 'no layer "nobody"');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'painted-skin-glaze-v1' }], 'already exists');
+  await refuses(dir, [raw({ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', region: 'teeth' })], 'region must be one of cloth, hair, skin');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', levels: [200, 100] }], 'levels must ascend');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', levels: [128] }], '2..40');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', step: 1 }], 'step must be a number 2..128');
+  await refuses(dir, [raw({ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', sigma: 0 })], 'sigma must be a number 0.3..40');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', range: 300 }], 'range must be a number 0..255');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', edge: 99 }], 'edge must be a number 0..20');
+  await refuses(dir, [raw({ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', glazes: true })], 'glazes must be false');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', above: 'painted', below: 'painted-ink' }], 'not both');
+  await refuses(dir, [{ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', below: 'nobody' }], 'no layer "nobody"');
+  await refuses(dir, [raw({ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', ratios: 1 })], 'has no "ratios"');
+  await refuses(dir, [raw({ op: 'portraitGlaze', source: 'photo', id: 'elsewhere', regions: { notchFromEars: 1 } })], 'notchFromEars must be true or false');
   // the stack and its files are as they were
   assert(readFileSync(join(dir, 'manifest.json'), 'utf8') === before, 'a refused batch changed manifest.json');
   assert(readdirSync(images).sort().join() === filesBefore, 'a refused batch left files behind');
   // a photo without a parse: the op says how to get one
   const bare = fresh('unparsed');
   await refuses(bare, [{ op: 'portraitTone', source: 'photo', id: 'painted' }], 'carries no faceParse — run faceParse on it first');
+  await refuses(bare, [{ op: 'portraitGlaze', source: 'photo', id: 'glaze' }], 'carries no faceParse — run faceParse on it first');
 });
 
 await test('the command lays the batch out: what runs, what reads what, and what is left out', async () => {
@@ -399,33 +520,56 @@ await test('the command lays the batch out: what runs, what reads what, and what
   const layers = loadProject((await painted).dir).manifest.layers;
   // the photo carries a parse and no box is asked for: none is run again
   const again = paintedPortraitOps(PARAMS, layers);
-  assert(again.length === 10 && !again.some((o) => o.op === 'faceParse'), 'already parsed: 10 ops, no parse');
+  assert(again.length === 11 && !again.some((o) => o.op === 'faceParse'), 'already parsed: 11 ops, no parse');
+  assert(again.filter((o) => o.op === 'portraitGlaze').length === 3 && !again.some((o) => o.op === 'portraitFeatures' || o.op === 'portraitInk'), 'three glazes; nothing to rebuild, nothing to reconcile');
   assert(paintedPortraitOps({ ...PARAMS, parseRect: [180, 80, 1070, 1260] }, layers)[0]?.op === 'faceParse', 'a box runs the parse');
-  // no line art: no line stage, and nothing is hidden
-  const noInk = paintedPortraitOps({ ...PARAMS, ink: undefined }, layers);
-  assert(!noInk.some((o) => o.op === 'portraitInk') && !noInk.some((o) => o.op === 'updateLayer' && o.id === 'ink'), 'no line art, no line stage');
-  // the original stays visible when asked
+  // the original line art shows through nothing: it is hidden — unless asked to stay
+  assert(again.filter((o) => o.op === 'updateLayer').length === 4 && again.some((o) => o.op === 'updateLayer' && o.id === 'ink' && (o as { patch: { visible?: boolean } }).patch.visible === false), 'the strokes\' opacities, and the original ink hidden');
+  assert(!paintedPortraitOps({ ...PARAMS, ink: undefined }, layers).some((o) => o.op === 'updateLayer' && o.id === 'ink'), 'no line art named, nothing to hide');
   assert(!paintedPortraitOps({ ...PARAMS, keepInkVisible: true }, layers).some((o) => o.op === 'updateLayer' && o.id === 'ink'), 'keepInkVisible leaves the original showing');
-  // stages off: what follows sits on what is top of the skin's group
-  const above = (o: Op | undefined): string | null | undefined => (o as { above?: string | null } | undefined)?.above;
+  // what no measurement finds still runs, over the glaze
+  const jewels = paintedPortraitOps({ ...PARAMS, jewellery: { stones: [{ x: 1, y: 2, r: 1 }] }, hueTint: [600, 990, 250, 130] }, layers);
+  const jf = find(jewels, 'portraitFeatures');
+  assert(jewels.length === 12 && above(jf) === 'painted-skin-strokes' && (jf as { features: Record<string, boolean> }).features.eyes === false, 'jewellery is laid over the skin\'s strokes, and rebuilds no feature');
+  // the glaze slips under the first layer that must show over it
+  for (const region of ['cloth', 'hair', 'skin']) {
+    assert(below(find(again, 'portraitGlaze', `painted-${region}-glaze`)) === `painted-${region}-strokes`, `the ${region} glaze lies under its strokes`);
+  }
+  // stages off: the glaze takes what is above it for its anchor
   const noStrokes = paintedPortraitOps({ ...PARAMS, stages: { strokes: false } }, layers);
-  assert(!noStrokes.some((o) => o.op === 'fieldStrokes') && above(noStrokes.find((o) => o.op === 'portraitFeatures')) === 'painted-skin-blush', 'without strokes the features go above the blush');
-  const noFeatures = paintedPortraitOps({ ...PARAMS, stages: { features: false } }, layers);
-  assert(above(noFeatures.find((o) => o.op === 'portraitInk')) === 'painted-skin-strokes', 'without features the lines go above the skin strokes');
+  assert(!noStrokes.some((o) => o.op === 'fieldStrokes') && below(find(noStrokes, 'portraitGlaze', 'painted-skin-glaze')) === undefined && above(find(noStrokes, 'portraitGlaze', 'painted-skin-glaze')) === 'painted-skin-t1', 'with nothing above it, the skin\'s glaze takes its place after its tone layers');
+  const skinStrokes = paintedPortraitOps(SKIN, layers);
+  const skinNoStrokes = paintedPortraitOps({ ...SKIN, stages: { strokes: false } }, layers);
+  assert(below(find(skinStrokes, 'portraitGlaze', 'painted-skin-glaze')) === 'painted-skin-strokes' && above(find(skinNoStrokes, 'portraitFeatures')) === 'painted-skin-t1' && below(find(skinNoStrokes, 'portraitGlaze', 'painted-skin-glaze')) === 'painted-features', 'the skin glazed alone: under its strokes, else under the features that follow its tone layers');
+  const noFeatures = paintedPortraitOps({ ...SKIN, stages: { features: false } }, layers);
+  assert(above(find(noFeatures, 'portraitInk')) === 'painted-skin-strokes', 'without features the lines go above the skin strokes');
+  const bare = paintedPortraitOps({ ...SKIN, stages: { strokes: false, features: false } }, layers);
+  assert(below(find(bare, 'portraitGlaze', 'painted-skin-glaze')) === 'painted-ink', 'with strokes and features off, the skin\'s glaze lies under the line art');
+  const nothing = paintedPortraitOps({ ...SKIN, stages: { strokes: false, features: false }, ink: undefined }, layers);
+  assert(above(find(nothing, 'portraitGlaze', 'painted-skin-glaze')) === 'painted-skin-t1' && !nothing.some((o) => o.op === 'portraitInk'), 'with nothing above it, the skin\'s glaze takes its place after its tone layers');
+  // the line art stays while a region is left for it to describe
+  assert(find(skinStrokes, 'portraitInk') !== undefined && (find(skinStrokes, 'portraitInk') as { overSkin?: boolean }).overSkin === false, 'the skin glazed alone: the line art stays, off the skin');
+  assert(paintedPortraitOps({ ...SKIN, glaze: { regions: ['skin', 'hair'] } }, layers).some((o) => o.op === 'portraitInk') && !paintedPortraitOps({ ...SKIN, glaze: { regions: ['skin', 'hair', 'cloth'] } }, layers).some((o) => o.op === 'portraitInk'), 'two regions glazed: still line art for the third; all three: none');
+  assert(paintedPortraitOps({ ...SKIN, inkRules: INK_RULES }, layers).some((o) => o.op === 'portraitInk' && (o as { jaw?: unknown }).jaw !== undefined), 'a jaw named is looked for, as on 11-27');
   // a stroke layer hangs after the last visible layer of its region
-  for (const [region, top] of [['cloth', 'painted-cloth-t2'], ['hair', 'painted-hair-t5'], ['skin', 'painted-skin-blush']] as const) {
-    assert(above(again.find((o) => o.op === 'fieldStrokes' && o.id === `painted-${region}-strokes`)) === top, `the ${region} strokes hang after ${top}`);
+  for (const [region, top] of [['cloth', 'painted-cloth-t1'], ['hair', 'painted-hair-t1'], ['skin', 'painted-skin-t1']] as const) {
+    assert(above(find(again, 'fieldStrokes', `painted-${region}-strokes`)) === top, `the ${region} strokes hang after ${top}`);
+  }
+  for (const [region, top] of [['cloth', 'painted-cloth-t2'], ['hair', 'painted-hair-t5'], ['skin', 'painted-skin-t1']] as const) {
+    assert(above(find(skinStrokes, 'fieldStrokes', `painted-${region}-strokes`)) === top, `the skin glazed alone: the ${region} strokes hang after ${top}`);
   }
   // every op's input is a layer the batch makes or the project has
   const have = new Set(layers.map((l) => l.id));
   for (const o of paintedPortraitOps({ ...PARAMS, parseRect: [180, 80, 1070, 1260] }, freshLayers())) {
     if ('id' in o) have.add(String(o.id));
-    for (const key of ['source', 'ink', 'above'] as const) {
+    for (const key of ['source', 'ink', 'above', 'below'] as const) {
       const id = (o as Record<string, unknown>)[key];
       if (typeof id === 'string') assert(have.has(id), `${o.op} reads "${id}" before it exists`);
     }
     const mask = (o as { mask?: { layer: string } }).mask?.layer;
     if (mask) assert(have.has(mask), `${o.op} reads the region "${mask}" before it exists`);
+    const from = (o as { palette?: { from?: string } }).palette?.from;
+    if (from) assert(have.has(from), `${o.op} measures its palette on "${from}" before it exists`);
   }
   // the layout is the same every time
   assert(JSON.stringify(ops) === JSON.stringify(again), 'the layout is the same every time');
@@ -441,10 +585,167 @@ await test('the command lays the batch out: what runs, what reads what, and what
   bad({ ...PARAMS, above: 'nobody' }, 'no layer "nobody" for above');
   bad({ ...PARAMS, id: 'two words' }, 'id must be letters');
   bad({ ...PARAMS, source: '' }, 'name the photo layer');
-  // the stroke presets are what the stroke round measured
+  bad({ ...PARAMS, glaze: { regions: ['teeth'] } } as unknown as PaintedPortraitParams, 'must name cloth, hair and/or skin');
+  bad({ ...PARAMS, glaze: { regions: ['skin', 'hair'], levels: [40, 220] } }, 'names the stops of ONE region');
+  // the stroke presets: over a glaze the skin's dabs stand apart, broad
   const skin = again.find((o) => o.op === 'fieldStrokes' && o.id === 'painted-skin-strokes') as Record<string, unknown>;
-  assert(skin.toneBelow === 150 && skin.spacing === 5 && (skin.mask as { layer: string }).layer === 'painted-skin-dabs', 'the skin strokes keep clear of creases and of the features');
+  assert(skin.toneBelow === 150 && skin.spacing === PORTRAIT_STROKES_GLAZED.skin!.spacing && (skin.width as number[])[1] / 2 <= PORTRAIT_STROKES_GLAZED.skin!.erode! && (skin.mask as { layer: string }).layer === 'painted-skin-dabs', 'the glazed skin\'s strokes keep clear of creases and of the features, and stand apart');
+  const glazeOp = again.find((o) => o.op === 'portraitGlaze' && 'id' in o && o.id === 'painted-skin-glaze') as Record<string, unknown>;
+  assert(glazeOp.region === 'skin' && glazeOp.clipTo === undefined && glazeOp.levels === undefined && glazeOp.sigma === undefined && glazeOp.range === undefined, 'the glaze measures its own stops, clipped to nothing, at the kernel\'s own low-pass');
+  // the kernel's knobs go through
+  const knobs = paintedPortraitOps({ ...PARAMS, glaze: { regions: ['skin'], sigma: 1.5, range: 0, edge: 0, step: 24, glazes: false } }, layers);
+  const one = knobs.filter((o) => o.op === 'portraitGlaze') as unknown as Array<Record<string, unknown>>;
+  assert(one.length === 1 && one[0]!.region === 'skin' && one[0]!.sigma === 1.5 && one[0]!.range === 0 && one[0]!.edge === 0 && one[0]!.step === 24 && one[0]!.glazes === false, 'what is asked of the glaze reaches it');
 });
+
+await test('without the glaze the batch is the line as it stood on 11-27', async () => {
+  const layers = loadProject((await painted).dir).manifest.layers;
+  const old = paintedPortraitOps(UNGLAZED, layers);
+  assert(old.length === 10 && !old.some((o) => o.op === 'portraitGlaze'), '10 ops, no glaze');
+  const tone = find(old, 'portraitTone') as Record<string, unknown>;
+  assert(tone.levels === undefined && tone.blush === undefined, 'every tone stop and the blush are laid');
+  const skin = find(old, 'fieldStrokes', 'painted-skin-strokes') as Record<string, unknown>;
+  assert((skin.palette as { curve: string }).curve === 'painted-skin' && skin.spacing === 5, 'the skin strokes take the tone layers\' curve, as the stroke round painted them');
+  const features = find(old, 'portraitFeatures') as Record<string, unknown>;
+  assert(features.features === undefined && (features.hueTint as number[]).length === 4, 'the features are rebuilt from measured shapes');
+  const ink = find(old, 'portraitInk') as Record<string, unknown>;
+  assert((ink.jaw as { x: number }).x === 706 && ink.overSkin === undefined, 'the jaw line is looked for where the rules say');
+});
+
+await test('portraitGlaze on its own: under the layer it is told, every layer named, titled and carrying a recipe that re-runs to the same bytes', async () => {
+  const dir = fresh('glaze');
+  await applyOps(dir, [parseOp(lab0)]);
+  await applyOps(dir, [
+    { op: 'portraitTone', source: 'photo', id: 'tones' },
+    { op: 'portraitGlaze', source: 'photo', id: 'face', region: 'skin', below: 'tones-hair', name: '脸' },
+  ]);
+  const layers = loadProject(dir).manifest.layers;
+  const ids = layers.map((l) => l.id);
+  const made = layers.filter((l) => l.id === 'face' || l.id.startsWith('face-'));
+  assert(made.length >= 6 && ids[ids.indexOf('tones-hair') - made.length] === 'face' && ids[ids.indexOf('tones-hair') - 1] === made[made.length - 1]!.id, 'the glaze lies whole, directly under the layer named');
+  assert(made[0]!.name === `脸·明暗 ${String(made[0]!.solid!.color[0])}` && made[1]?.name?.startsWith('脸·明暗 ') === true && made.some((l) => l.name === '脸·罩染 红·加'), `the layers are titled after the region: ${made.map((l) => l.name).join(' | ')}`);
+  assert(made.every((l) => l.recipe?.op === 'portraitGlaze' && l.madeBy === 'agent'), 'every layer is the agent\'s, with its recipe');
+  const base = made[0]!;
+  await applyOps(dir, rerunBatch(base.recipe!, 'face') as Op[]);
+  const again = loadProject(dir).manifest.layers.filter((l) => l.id === 'face-again' || l.id.startsWith('face-again-'));
+  assert(again.length === made.length, `${again.length} layers again for ${made.length}`);
+  for (let k = 0; k < made.length; k++) {
+    assert(again[k]!.solid!.color.join() === made[k]!.solid!.color.join() && sha(readFileSync(join(dir, again[k]!.mask!.file))) === sha(readFileSync(join(dir, made[k]!.mask!.file))), `${made[k]!.id}: the re-run differs`);
+  }
+});
+
+await test('glaze: the values reproduce the photo\'s smoothed luminance and the tints its smoothed colour — features included — as flat layers under masks', () => {
+  const skin = regions.skin;
+  const bin = Float32Array.from(skin, (v) => (v >= 0.5 ? 1 : 0));
+  const core = erode(bin, W, H, 1);
+  const deep = erode(bin, W, H, 3);
+  // a plain low-pass: each channel a mean read only inside the region — the
+  // layers reproduce exactly that
+  const field = [0, 1, 2].map((c) => normalizedBlur(Float32Array.from({ length: N }, (_, i) => photo[i * 4 + c]), core, W, H, 1.5));
+  const luma = new Float32Array(N);
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < N; i++) if (core[i] > 0.5) { luma[i] = 0.299 * field[0][i] + 0.587 * field[1][i] + 0.114 * field[2][i]; lo = Math.min(lo, luma[i]); hi = Math.max(hi, luma[i]); }
+  const plain = planPortraitGlaze(photo, skin, W, H, { sigma: 1.5, range: 0, edge: 0 });
+  const of = (g: ReturnType<typeof planPortraitGlaze>): Float32Array => compose(new Float32Array(N * 3).fill(255), g.layers.map((l) => ({ color: l.color, blend: l.blend, mask: l.mask })));
+  const o1 = of(plain);
+  let count = 0, diff = 0, photoDiff = 0, outside = 0;
+  for (let i = 0; i < N; i++) {
+    if (deep[i] < 0.5) continue;
+    count++;
+    for (let c = 0; c < 3; c++) { diff += Math.abs(o1[i * 3 + c] - field[c][i]); photoDiff += Math.abs(o1[i * 3 + c] - photo[i * 4 + c]); }
+    if (skin[i] === 0 && (o1[i * 3] !== 255 || o1[i * 3 + 1] !== 255 || o1[i * 3 + 2] !== 255)) outside++;
+  }
+  assert(count > 150000, `${count} px inside the skin`);
+  assert(diff / (3 * count) < 0.5 && outside === 0, `the layers reproduce the smoothed channels to ${(diff / (3 * count)).toFixed(2)} (of 255), and nothing outside the region`);
+  assert(photoDiff / (3 * count) < 1.5, `…which is the photo, features included, to ${(photoDiff / (3 * count)).toFixed(2)}`);
+  // the stops span the region's own luminance
+  assert(plain.levels[0]! <= lo && plain.levels[0]! > lo - 32 && Math.abs(plain.levels[plain.levels.length - 1]! - hi) < 0.01 && plain.levels.length >= 5, `stops ${plain.levels.join(', ')} for luminance ${lo.toFixed(0)}..${hi.toFixed(0)}`);
+  // the values alone are a grey painting of the luminance
+  const grey = planPortraitGlaze(photo, skin, W, H, { sigma: 1.5, range: 0, glazes: false, edge: 0 });
+  const o2 = of(grey);
+  let greyDiff = 0;
+  for (let i = 0; i < N; i++) if (deep[i] > 0.5) greyDiff += Math.abs(o2[i * 3] - luma[i]);
+  assert(grey.layers.every((l) => l.blend === 'normal') && greyDiff / count < 0.5, `the values alone: the luminance to ${(greyDiff / count).toFixed(2)}`);
+  // the default low-pass is edge-preserving: still the photo, and a dark line
+  // (the lashes, the iris) keeps a darkness a plain low-pass as wide averages away
+  const g = planPortraitGlaze(photo, skin, W, H);
+  const o3 = of(g);
+  const o4 = of(planPortraitGlaze(photo, skin, W, H, { sigma: 2.4, range: 0, edge: 0 }));
+  let keepDiff = 0, darkPlain = 0, darkKept = 0, dark = 0;
+  const darkPx: number[] = [];
+  for (let i = 0; i < N; i++) {
+    if (deep[i] < 0.5) continue;
+    for (let c = 0; c < 3; c++) keepDiff += Math.abs(o3[i * 3 + c] - photo[i * 4 + c]);
+    const c0 = lab255[i];
+    if (c0 === PARSE.browA || c0 === PARSE.browB || c0 === PARSE.eyeA || c0 === PARSE.eyeB) darkPx.push(i);
+  }
+  // the darkest third of the brows' and the eyes' pixels, against a plain
+  // low-pass of the same width
+  const lumaOf = (i: number): number => 0.299 * photo[i * 4] + 0.587 * photo[i * 4 + 1] + 0.114 * photo[i * 4 + 2];
+  darkPx.sort((a, b) => lumaOf(a) - lumaOf(b));
+  for (const i of darkPx.slice(0, Math.floor(darkPx.length / 3))) {
+    dark++;
+    darkPlain += 0.299 * o4[i * 3] + 0.587 * o4[i * 3 + 1] + 0.114 * o4[i * 3 + 2];
+    darkKept += 0.299 * o3[i * 3] + 0.587 * o3[i * 3 + 1] + 0.114 * o3[i * 3 + 2];
+  }
+  assert(dark > 300 && darkKept / dark < darkPlain / dark - 3, `the brows' and eyes' darkest third: luma ${(darkKept / dark).toFixed(1)} against a plain low-pass's ${(darkPlain / dark).toFixed(1)}`);
+  // every mask lies in 0..1, reaches a little past the region and never fades inside it
+  const reach = gaussBlur(skin, W, H, 1.2);
+  let stray = 0, thin = 0;
+  for (const l of g.layers) for (let i = 0; i < N; i++) {
+    const a = l.mask[i];
+    if (a < 0 || a > 1 || (a > 0.001 && Math.max(skin[i], reach[i]) < 0.001)) stray++;
+    if (l.kind === 'base' && skin[i] > 0.999 && a < 0.999) thin++;
+  }
+  assert(stray === 0 && thin === 0, `${stray} mask values out of range or out of the region's reach, ${thin} where the base fades inside the region`);
+  assert(keepDiff / (3 * count) < 2, `the edge-preserving glaze stays the photo to ${(keepDiff / (3 * count)).toFixed(2)}`);
+  // …and it reaches past it: the skin's own edge is not the painting's last row
+  let beyond = 0;
+  for (const l of g.layers.slice(0, 1)) for (let i = 0; i < N; i++) if (skin[i] === 0 && l.mask[i] > 0.01) beyond++;
+  assert(beyond > 300, `${beyond} px of the painting lie past the region's edge`);
+});
+
+await test('glaze: what the kernel refuses', () => {
+  const bad = (p: PortraitGlazeParams, words: string): void => {
+    let message = '';
+    try { planPortraitGlaze(photo, regions.skin, W, H, p); } catch (e) { message = e instanceof Error ? e.message : String(e); }
+    assert(message.includes(words), `expected "${words}", got: ${message || 'nothing'}`);
+  };
+  bad({ levels: [200, 100, 150] }, 'levels must be 2..40 ascending');
+  bad({ levels: [100] }, 'levels must be 2..40');
+  bad({ levels: [100, 300] }, 'levels must be 2..40');
+  bad({ step: 1 }, 'step must be 2..128');
+  bad({ sigma: 0 }, 'sigma must be 0.3..40');
+  bad({ range: 300 }, 'range must be 0..255');
+  bad({ edge: 99 }, 'edge must be 0..20');
+  let message = '';
+  try { planPortraitGlaze(photo, new Float32Array(N), W, H); } catch (e) { message = e instanceof Error ? e.message : String(e); }
+  assert(message.includes('too small'), `an empty region: ${message}`);
+  message = '';
+  try { planPortraitGlaze(photo, new Float32Array(10), W, H); } catch (e) { message = e instanceof Error ? e.message : String(e); }
+  assert(message.includes('does not match'), `a region of another size: ${message}`);
+});
+
+await test('ink: the skin can be left without a line and the jaw without its own — the paint carries them', async () => {
+  const original = await rgba(`${HAND}/ink-original.png`);
+  const bare = reconcilePortraitInk(portraitPlatform, original, photo, lab255, regions, W, H, regions.frame, { keep: INK_RULES.keep, remove: INK_RULES.remove, overSkin: false, neckline: false });
+  // the skin's interior: a line on its edge (a hair stroke beside it) may
+  // still blur a pixel or two in
+  const inner = erode(Float32Array.from(regions.skin, (v) => (v >= 0.5 ? 1 : 0)), W, H, 4);
+  let on = 0, onSkin = 0;
+  for (let i = 0; i < N; i++) if (bare.rgba[i * 4 + 3] > 8) { on++; if (inner[i] > 0.5) onSkin++; }
+  assert(on > 1500 && onSkin === 0, `${onSkin} of ${on} px of ink lie over the skin`);
+  assert(bare.shadow === null && bare.notes.some((line) => line.startsWith('jaw line: no ink found')), 'no jaw looked for, no shadow');
+  // a jaw named is looked for still — and its shadow hangs on it
+  const named = reconcilePortraitInk(portraitPlatform, original, photo, lab255, regions, W, H, regions.frame, { ...INK_RULES, overSkin: false, neckline: false });
+  assert(named.shadow !== null && named.notes.some((line) => line.startsWith('jaw line tracked over x 586..839')), 'a named jaw is tracked, over skin that takes no other ink');
+  // the line alone off: tracked, its own stroke removed in the band, none drawn — the shadow stays
+  const noLine = reconcilePortraitInk(portraitPlatform, original, photo, lab255, regions, W, H, regions.frame, { ...INK_RULES, jawLine: false });
+  let gone = 0;
+  for (let i = 0; i < N; i++) if (ink.rgba[i * 4 + 3] > 40 && noLine.rgba[i * 4 + 3] <= 40) gone++;
+  assert(gone > 500 && noLine.shadow !== null, `${gone} px of the drawn jaw line are gone, its shadow kept`);
+});
+
 await test('the class names of a parse follow the labels the model really writes', () => {
   // measured against the overlay: 12 the upper lip, 13 the lower, 14 the neck, 16 the cloth, 17 the hair
   assert(JSON.stringify(faceParseClassIds('uLip')) === '[12]' && JSON.stringify(faceParseClassIds('lLip')) === '[13]', 'the lips');

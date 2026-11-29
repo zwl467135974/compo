@@ -45,6 +45,15 @@ export interface PortraitInkParams {
    *  column `x` under the chin to track outward from (default: under the
    *  mouth, across most of the face) */
   jaw?: { box: Box; x: number };
+  /** false: the jaw line is still tracked and the ink's own stroke removed in
+   *  its band, but none is drawn — the paint carries the jaw (default drawn) */
+  jawLine?: boolean;
+  /** false: no ink over the skin region — a glaze paints its every edge, and
+   *  a line on a painted edge reads as a mask's; the jaw is then not looked
+   *  for unless `jaw` is given */
+  overSkin?: boolean;
+  /** false: the neckline is not inked */
+  neckline?: boolean;
   /** the ink tone (default [46, 36, 33]) */
   color?: RGB;
 }
@@ -111,6 +120,7 @@ export function reconcilePortraitInk(
 
   // ------------------------------------------------------------ 1. classify ----
   const remove = new Uint8Array(N);
+  if (params.overSkin === false) for (let i = 0; i < N; i++) if (skinM[i] >= 0.5) remove[i] = 1;
   { // outside the subject / on its outer fringe
     const inner = erode(subject, w, h, 6);
     for (let i = 0; i < N; i++) if ((!subject[i] || !inner[i]) && !inKeep(i)) remove[i] = 1;
@@ -195,7 +205,7 @@ export function reconcilePortraitInk(
   // then smoothed and re-drawn at the same place.
   const jawY = new Float32Array(w).fill(-1);
   let ja = 0, jb = -1;
-  const jaw = params.jaw ?? defaultJaw(labels, w, h);
+  const jaw = params.overSkin === false && params.jaw === undefined ? null : (params.jaw ?? defaultJaw(labels, w, h));
   if (jaw) {
     const [jx0, jy0, jx1, jy1] = jaw.box;
     const runs = (x: number): Array<[number, number]> => {
@@ -302,7 +312,7 @@ export function reconcilePortraitInk(
   // photo turns from the chin into the neck over a wide gradient and the
   // shadow band below carries the form; firmer toward the jaw's angles
   const jawCols = jb - ja + 1;
-  if (jawCols > 20) {
+  if (jawCols > 20 && params.jawLine !== false) {
     const hw = (k: number, count: number): number => { const t = k / (count - 1); return (0.55 + 0.7 * Math.pow(Math.abs(Math.cos(Math.PI * t)), 1.4)) * (0.6 + 0.4 * Math.min(1, Math.min(t, 1 - t) / 0.07)); };
     const jp = new PortraitPad(platform, 0, 0, w, h);
     jp.ctx.fillStyle = 'rgba(46,36,33,0.5)';
@@ -364,6 +374,6 @@ export function reconcilePortraitInk(
   // line only suggests where the silhouette runs
   notes.push(`silhouette px ${strokeOutline(subject, 1.4, null, 0, onOpenEdge, [84, 68, 60])}`);
   // the neckline: the skin's outline where it meets the cloth
-  notes.push(`neckline px ${strokeOutline(skinM, 1.8, clothM, 5, null)}`);
+  if (params.neckline !== false) notes.push(`neckline px ${strokeOutline(skinM, 1.8, clothM, 5, null)}`);
   return { rgba: g.getImageData(0, 0, w, h).data, shadow, notes };
 }

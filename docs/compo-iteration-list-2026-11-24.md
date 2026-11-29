@@ -97,7 +97,8 @@ closing card is closed on the agent surface**: the portrait is painted
 through compo by one command, and the task card holds the deliverable, the
 parameters and the project. Left by the owner's choice (2026-11-28: the face
 line's own work, not this list's): the command's entry in the editor, and
-the likeness gap the cold judges name, which is the kernels' work. The face
+the likeness gap the cold judges name, which is the kernels' work (closed
+2026-11-29: the portrait is glazed — ROADMAP). The face
 line finishes in TS first — the owner's decision of the same day (ROADMAP):
 what is still being built is built in TS, and mirrored to Rust after. The
 Rust `apply` mirrors `fieldStrokes`' planner since 2026-11-28, and 配方…
@@ -418,3 +419,14 @@ round was read.
 Still open from this card: the command has no entry in the editor yet (the
 owner reviews the result layer by layer, and corrects it there, but starts
 the command from the CLI or the MCP tool) — the next unit.
+
+*Closed on 2026-11-29: the likeness gap.* The owner opened the face
+iteration the next day; the portrait is glazed now — the photo's own values
+and colour as flat layers (`portraitGlaze`) — and the card's deliverable is
+repainted: skin 0.92, hair 3.08, cloth 1.60 levels from the photo (the
+hand-made 5.59 / 4.64 / 2.67), and cold readers 83–89 on likeness against
+the hand-made's 64–65, judged in the same rounds. The paragraph above —
+the four faults, "the kernels' next work" — is what the glaze answered.
+What the readers still name, too few strokes, is the trade the owner's words
+chose (ROADMAP, 2026-11-29). The command's entry in the editor is still the
+next unit.

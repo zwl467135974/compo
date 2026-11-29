@@ -877,38 +877,33 @@ command never touches it.
 `compo painted-portrait <dir> [params.json]` and `compo_painted_portrait`
 paint a portrait from a photo as **one op batch** — what the replication
 line did by hand over eleven days (`demo/paint/`, `demo/portrait.compo`),
-as five ops, every layer with its recipe:
+as ops, every layer with its recipe:
 
 | op | makes |
 |---|---|
 | `faceParse` | the semantic regions of the photo — run when the photo carries none, or whenever `parseRect` is given |
-| `portraitTone` | the three painting regions (skin, hair, cloth), each one's tone layers, and the blush |
-| `fieldStrokes` ×3 | the cloth, hair and skin strokes, in the very colours of the tone layers under them |
-| `portraitFeatures` | the brows, eyes, lips and nose, measured on the photo, and the ears |
-| `portraitInk` | the line art reconciled with the paint, and the under-jaw shadow |
+| `portraitTone` | the three painting regions (skin, hair, cloth), each one's base and tone layers |
+| `portraitGlaze` ×1–3 | a region's fine painting: the photo's own luminance (features included) as flat grey value layers, and the colour as multiply / screen glazes — every region by default (2026-11-29) |
+| `fieldStrokes` ×3 | the cloth, hair and skin strokes — over a glaze in the photo's own tones, measured where they land; over tone bands in the very colours of the tone layers under them |
+| `portraitFeatures` | what no measurement finds (the jewellery, a garment's hue) over a glazed skin; the brows, eyes, lips, nose and ears from measured shapes where the skin is not glazed — run only when there is something to paint |
+| `portraitInk` | the line art reconciled with the paint, and the under-jaw shadow — laid while a region is left for it to describe; with every region glazed each edge and strand is painted, and the batch lays none |
 
 The photo's pixels are **measured, never copied**: every output pixel is a
-palette colour, a mask value or a stroke. The batch is a batch like any
-other — `--print` writes it without running it, `--dry-run --preview` looks
-before committing, and the owner reads it in the editor layer by layer.
+flat layer's colour under mask values, or a stroke; each field the layers
+are cut from is a mean over a neighbourhood of the photo. The batch is a
+batch like any other — `--print` writes it without running it, `--dry-run
+--preview` looks before committing, and the owner reads it in the editor
+layer by layer.
 
 ```jsonc
 // params.json — what is specific to ONE photo; everything else is a kernel's default
 {
   "source": "photo",                       // the photo layer (an image layer at document size)
   "parseRect": [180, 80, 1070, 1260],      // parse this box of the photo
-  "ink": "ink",                            // the line art to reconcile (read, never written)
-  "id": "painted",                         // the layers take <id>-cloth, <id>-hair, <id>-skin, <id>-features, <id>-ink
+  "ink": "ink",                            // the line art: hidden under the painting, reconciled where a region is left for it (read, never written)
+  "id": "painted",                         // the layers take <id>-cloth, <id>-hair, <id>-skin — each with its glaze and its strokes
   "regions": { "bottomProbe": [600, 840] },
-  "jewellery": {                           // what no measurement finds: points read off the photo by eye
-    "stones": [{ "x": 519, "y": 627, "r": 2.7 }],
-    "chain": { "left": [[630, 986], [659, 1005], [719, 1068]], "right": [[807, 986], [780, 1005], [727, 1068]], "pendant": [723, 1068] }
-  },
-  "hueTint": [600, 990, 250, 130],         // a garment of its own hue under the neckline
-  "inkRules": {                            // the line-art rules' boxes
-    "keep": [[449, 490, 545, 675]], "remove": [[702, 578, 726, 648]], "jaw": { "box": [560, 735, 870, 822], "x": 706 }
-  },
-  "seed": 7, "stages": { "strokes": true, "features": true, "ink": true }
+  "seed": 7
 }
 ```
 
@@ -919,35 +914,50 @@ a box round the subject, the labels are the hand-made run's to the pixel.
 The stored label map always covers the whole layer (background outside the
 box). `above` places the painting (default: above the photo, or above the
 line art when there is one), `names` titles the three regions, `keepInkVisible`
-leaves the original line art showing under the reconciled lines.
+leaves the original line art showing under the painting, `stages` turns the
+strokes, the features and the line art off.
 
 **What is specific to one photograph is a parameter and never a default.**
-The box that parses cleanly, the points of a necklace, the boxes the
-line-art rules skip, are facts about a picture: they are given, or the
-stage goes without them (no jewellery, no tint; only the silhouette and the
-neckline are inked without line art). How wide a stroke is, how far a
-boundary may move, which luma stops a curve has, are the kernels' own
-defaults, measured on the portrait line.
+The box that parses cleanly is a fact about a picture: it is given. Where
+the glaze paints, the photo's own jewellery and garment hues are painted
+already, so `jewellery`, `hueTint` and the line-art rules' boxes `inkRules`
+are for what lies on a region the glaze does not paint — or for the line of
+11-27 — and absent otherwise. How wide a stroke is, how far a boundary may
+move, how wide a low-pass is, are the kernels' own defaults, measured on the
+portrait line.
+
+**`glaze`** says where the fine painting goes and how it is measured.
+`glaze: false` is the line as it stood on 11-27: flat tone bands, the
+features rebuilt from measured shapes, the line art on the paint.
+`glaze: { regions: ["skin"] }` glazes the face alone — the hair and the
+cloth keep their tone bands, their strokes' curve and their line art. The
+kernel's knobs go in the same object: `levels` (the luma stops, one region),
+`step`, `sigma` and `range` (the low-pass: plain at `range: 0`,
+edge-preserving above it), `edge`, `glazes: false` (the values alone).
 
 **The stack**, bottom to top: the hidden helper layers (each region's tone
-field, and where the skin takes strokes), then the cloth's tone layers and
-its strokes, the hair's and its strokes, the skin's, the blush, the skin's
-strokes, the features, the under-jaw shadow, the line art. Every made layer
-is the agent's and carries its `recipe`; re-running one is exact — the ops
-read other layers, never a layer they write — and a re-run gives the same
-pixels byte for byte.
+field, and where the skin takes strokes), then the cloth's, the hair's and
+the skin's groups in turn — the region's base and its one tone stop, its
+glaze (the darkest value first, the tints last), its strokes — and over the
+skin's strokes, when there is any, the features, then the line art. Every
+made layer is the agent's and carries its `recipe`; re-running one is exact
+— the ops read other layers, never a layer they write — and a re-run gives
+the same pixels byte for byte.
 
-**The three ops**, each usable on its own:
+**The four ops**, each usable on its own:
 
 | op | makes |
 |---|---|
-| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | the painting regions and their tones. `regions` are the region measurement's knobs (`smooth`, `snapStep`, `snapOut`, `darkLuma`, `backdropLuma`, `clothKeep`, `notch`, `notchFromEars`, `frame`, `bottomProbe` — an unknown one is refused). The layers: `<id>-<region>` (a solid in the darkest stop's colour, its mask the region), `<id>-<region>-t<k>` (one clipped solid per further stop), `<id>-skin-blush` (the skin's measured redness, clipped to the skin), and the hidden `<id>-<region>-field` (the luminance field the layers were cut from) and `<id>-skin-dabs` (the region less the features and 7 px round them — where the skin takes strokes, as alpha). `levels` per region (default the portrait's stops), `skinSigma`, `hair`, `cloth`, `faceWeight` and `blush` are the field and curve knobs. Each layer's `recipe` keeps the op and the curve it measured (`curve`, one list per region — left out of a re-run, which measures again) |
+| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | the painting regions and their tones. `regions` are the region measurement's knobs (`smooth`, `snapStep`, `snapOut`, `darkLuma`, `backdropLuma`, `clothKeep`, `notch`, `notchFromEars`, `frame`, `bottomProbe` — an unknown one is refused). The layers: `<id>-<region>` (a solid in the darkest stop's colour, its mask the region), `<id>-<region>-t<k>` (one clipped solid per further stop), `<id>-skin-blush` (the skin's measured redness, clipped to the skin), and the hidden `<id>-<region>-field` (the luminance field the layers were cut from) and `<id>-skin-dabs` (where the skin takes strokes, as alpha: the region less the features and `skinDabs.margin` px round them — 7 by default — and, over `skinDabs.slope`, less wherever the shading turns faster than that many luma per px). `levels` per region (default the portrait's stops), `skinSigma`, `hair`, `cloth`, `faceWeight` and `blush` are the field and curve knobs. Each layer's `recipe` keeps the op and the curve it measured (`curve`, one list per region — left out of a re-run, which measures again) |
+| `portraitGlaze { source, id, name?, region?, above?, below?, clipTo?, regions?, levels?, step?, sigma?, range?, glazes?, edge? }` | one region's fine painting, as flat layers. The photo's three channels are low-passed inside the region — features INCLUDED; the low-pass is edge-preserving above `range: 0` (a plain one thins a brow and dulls a lash line). The luminance becomes the solids `<id>` (the darkest stop, over the whole region) and `<id>-v1…` (each a grey at its stop, its mask the field's cumulative share from the stop below — a stop every `step`, 32, over the region's own range unless `levels` is given); each channel's ratio to that luminance becomes `<id>-rm` / `-rs` / `-gm` / … — a multiply solid whose colour is the least ratio, where the channel lies below its luminance, and a screen solid where it lies above it. Value × ratio is the smoothed channel again, to under one level of 255. `region` picks `skin` (default), `hair` or `cloth`; `above` places the layers, or `below` slips them under a named layer (which glaze layer comes out last is the region's to say); `clipTo` clips them to a layer; `edge` is how far the painting reaches past the region's edge before it fades out. Each layer's `recipe` keeps the stops and the measured `ratios` (the ratios are left out of a re-run, which measures again). The source needs its parse |
 | `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | one image layer: the brows from their own darkness map, the eyes from the sclera's top, the iris blob and the per-column lash run, the lips from the photo's redness with the parting at the per-column luma minimum, the nose from the luma minima beside the columella, the ears' tint, concha and helix. `features: { brows?, eyes?, lips?, nose? }` and `ears` choose what is painted; `jewellery` and `hueTint` are given or absent. The source needs its parse; a feature the parse does not find is skipped and named in the log |
-| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | the line art of `ink` reconciled with the paint by geometry — read, never written — as `<id>` (opacity 0.56) and the under-jaw shadow as `<id>-shadow`. Removed: ink outside the subject or within 6 px of its edge, the old feature lines, the `remove` boxes, ink on a dark top, compact specks, hair strokes against the measured flow, ink inside the hair; kept: everything in the `keep` boxes (an ear's outline lies on the edge) and the lines that still describe the paint; drawn: every kept stroke at one width and tone, the jaw line re-drawn as one curve tracked from the column `jaw.x` outward, the silhouette, the neckline |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, overSkin?, neckline?, color?, opacity?, shadow? }` | the line art of `ink` reconciled with the paint by geometry — read, never written — as `<id>` (opacity 0.56) and the under-jaw shadow as `<id>-shadow`. Removed: ink outside the subject or within 6 px of its edge, the old feature lines, the `remove` boxes, ink on a dark top, compact specks, hair strokes against the measured flow, ink inside the hair; kept: everything in the `keep` boxes (an ear's outline lies on the edge) and the lines that still describe the paint; drawn: every kept stroke at one width and tone, the jaw line re-drawn as one curve tracked from the column `jaw.x` outward, the silhouette, the neckline. `overSkin: false` leaves the skin without ink (a line on a painted edge reads as a mask's; the jaw is then not looked for unless `jaw` names it), `neckline: false` inks no neckline, and `jaw: false` tracks the jaw and removes its stroke in the band but draws none — the shadow stays |
 
-The stroke layers take `palette: { curve: "<id>-<region>" }` — the curve
-the tone layer recorded — so the strokes lie in the very colours under
-them, and the skin's take `toneBelow: 150` and the `skin-dabs` region.
+Over a glaze the stroke layers take `palette: { from: source, bands }` —
+the photo's own tones, measured where the strokes land, at fine stops; over
+tone bands they take `palette: { curve: "<id>-<region>" }`, the curve the
+tone layer recorded, and lie in the very colours under them. The skin's take
+`toneBelow: 150` and the `skin-dabs` region.
 
 ### Version 13 — layer strokes (paint engine v2, strokes as data)
 
@@ -1046,8 +1056,9 @@ asks first.
 | `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25): measure a source layer's luminance→colour curve and write it as solid layers. `mask: { layer, channel? }` limits the read to a layer's mask or alpha (default: the whole canvas); `bands` (2..12, default 5) or explicit `levels` (ascending luma stops, 0..255); `blur` (px, default 4) is the low-pass the tones are read through. The layers land above `above` or the source: a base in the darkest stop's colour over the region, then one clipped layer per further stop (`clip: false` leaves them unclipped), each masked by the ramp from the stop below — between stops the picture blends from one measured colour to the next. Stops are equal-population quantiles that never sit closer than 6 luma levels, so a region with fewer tones than asked yields fewer layers (one tone = the base alone), and a stop that measured the previous stop's colour again is dropped (a flat backdrop measures its own colour at more than one luma). Each layer carries its `recipe`; the files are `images/<id>.mask.png` and `images/<id>-t<k>.mask.png` |
 | `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake?, toneBelow? }` | strokes from a direction field: the structure tensor of the source's luma averaged over `radius` (default 6), on the region's own pixels only (`mask` as `toneBands` takes it; absent = the source's opaque pixels, else the canvas). Seeds `spacing` px apart (default 4) are followed along the flow for `length` px (default 12..30) as strokes of `width` (default 1..2) at `opacity` (default 0.35..0.65); each takes the palette colour nearest its own mean luma (`palette`: measured the way `toneBands` measures, `bands` or `levels` through `blur`, or given as `colors`; or `curve`, naming a layer `toneBands` or `portraitTone` made, whose recorded curve is the palette — the strokes then lie in the very colours under them). `jitter` varies the colour per stroke, `shift` is the chance of taking a neighbouring level, `minCoherence` (default 0.1) is where a stroke stops trusting the field, `taper` fades its ends, `erode` keeps seeds off the region's edge, `toneBelow` keeps them off the dark of creases. One `seed`, one plan. The layer lands above `above` or the source, as `strokes` replayed by the native engine (the default, at most 10,000 records), or baked with no cap and a `recipe` (see *Strokes from a direction field*): `bake: 'native'` has the paint engine rasterize the plan's own records in one pass — the records' file, byte for byte; `bake: true` / `'ts'` rasterizes through the shared TS brush engine, another rasterizer, kept for the recipes recorded before 2026-11-28. The Rust engine mirrors the op — records and `bake: 'native'`, the same file byte for byte (`scripts/rust-field-strokes-parity.mjs`); it refuses `bake: true` / `'ts'`, and a source, a `palette.from` or a mask plane the compositor would alter first (a transform, opacity, a mask, effects …), naming the TS CLI as the way. `palette.bands` is 1 or more; `palette.levels` a non-empty list of finite luminances |
 | `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 手绘肖像·色调 (the painted portrait): the three painting regions — skin, hair, cloth — measured against the photo (the face parser's class shapes, smoothed, hole-filled, their boundaries moved onto the photo's luminance steps and smoothed along their tracks), and each one's shading as a tone curve in flat colour layers: a base solid under the region, one clipped solid per further stop, and the skin's blush (its measured redness). The hidden `<id>-<region>-field` layers keep the luminance field a stroke layer reads; `<id>-skin-dabs` keeps where the skin takes strokes (the region less the features and 7 px round them, as alpha). `regions` carries the region measurement's knobs, `levels` the stops per region; an unknown key is refused. The source needs its parse. Every layer carries its `recipe` (see *The painted portrait*) |
+| `portraitGlaze { source, id, name?, region?, above?, below?, clipTo?, regions?, levels?, step?, sigma?, range?, glazes?, edge? }` | 手绘肖像·罩染 (the painted portrait, 2026-11-29): one region's fine painting as flat layers — the photo's three channels low-passed inside the region, features included (edge-preserving above `range: 0`), its luminance as the grey solids `<id>`, `<id>-v1…` whose masks are the cumulative shares of the field between stops (every `step`, 32), and each channel's ratio to that luminance as a multiply solid `<id>-<c>m` (below 1) and a screen solid `<id>-<c>s` (above 1); `below` slips them under a named layer, `edge` is how far they reach past the region. The recipe keeps the stops and the measured `ratios` (left out of a re-run). `region` picks skin (default), hair or cloth; the source needs its parse |
 | `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | 手绘肖像·五官: the brows, eyes, lips and nose painted on one image layer from shapes measured on the photo — the brows' own darkness map, the lid over the sclera, the iris blob and the lash run per column, the lips' redness with the parting at the luma minimum, the nostrils at their luma minima — and the ears' tint, concha and helix. `features: { brows?, eyes?, lips?, nose? }` and `ears` choose what is painted; `jewellery` (`stones`, `dangles`, `chain`) and `hueTint` (a box) are points read off the photo by eye — given, or absent. The source needs its parse |
-| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | 手绘肖像·线稿: the line art of the `ink` layer — read, never written — reconciled with the paint by geometry, as `<id>` at `opacity` (default 0.56), and the under-jaw shadow as `<id>-shadow`. `keep` boxes protect ink no rule may remove (an ear's outline lies on the subject's edge); `remove` boxes drop shapes the paint replaced; `jaw` names the box and the column the jaw line is tracked outward from. The source needs its parse |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, overSkin?, neckline?, color?, opacity?, shadow? }` | 手绘肖像·线稿: the line art of the `ink` layer — read, never written — reconciled with the paint by geometry, as `<id>` at `opacity` (default 0.56), and the under-jaw shadow as `<id>-shadow`. `keep` boxes protect ink no rule may remove (an ear's outline lies on the subject's edge); `remove` boxes drop shapes the paint replaced; `jaw` names the box and the column the jaw line is tracked outward from. The source needs its parse |
 | `setPerspective { perspective \| null }` | 透视助手 (T13, additive): `{ mode: "one"\|"two"\|"three", horizon, vanishingPoints: [{x, y} × 1\|2\|3] }` full-block replace (the third VP may sit off-horizon for zenith/nadir; coords finite within ±1e6); `null` strips — a painting aid, never rendered; the editor's 透视吸附 projects strokes onto its rays at capture |
 | `paletteApply { id, swatch, index, target }` | v12 stamps a swatch color onto `shape.color` / `shape.stroke.color` / `text.color` (a copy, not a live reference — re-stamp after palette edits) |
 | `alignLayers { ids, to, edge }` | move transform frames to canvas or group-union edges/centers (left/hcenter/right/top/vcenter/bottom); bounds from the transform frame or PNG-header natural size; x/y land on integers |

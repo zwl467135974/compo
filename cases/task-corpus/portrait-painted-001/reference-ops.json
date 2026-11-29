@@ -20,20 +20,40 @@
         840
       ]
     },
-    "names": {}
+    "names": {},
+    "levels": {
+      "cloth": [
+        22,
+        55
+      ],
+      "hair": [
+        16,
+        125
+      ],
+      "skin": [
+        128,
+        216
+      ]
+    },
+    "blush": false,
+    "skinDabs": {
+      "margin": 26,
+      "slope": 1
+    }
   },
   {
     "op": "fieldStrokes",
     "id": "painted-cloth-strokes",
     "name": "上衣·笔触",
     "source": "painted-cloth-field",
-    "above": "painted-cloth-t2",
+    "above": "painted-cloth-t1",
     "mask": {
       "layer": "painted-cloth",
       "channel": "mask"
     },
     "palette": {
-      "curve": "painted-cloth"
+      "from": "photo",
+      "bands": 5
     },
     "radius": 9,
     "spacing": 6.5,
@@ -70,13 +90,14 @@
     "id": "painted-hair-strokes",
     "name": "头发·发丝笔触（顺发流）",
     "source": "painted-hair-field",
-    "above": "painted-hair-t5",
+    "above": "painted-hair-t1",
     "mask": {
       "layer": "painted-hair",
       "channel": "mask"
     },
     "palette": {
-      "curve": "painted-hair"
+      "from": "photo",
+      "bands": 12
     },
     "radius": 12,
     "spacing": 3.6,
@@ -116,36 +137,38 @@
     "id": "painted-skin-strokes",
     "name": "肤色·笔触（顺形体）",
     "source": "painted-skin-field",
-    "above": "painted-skin-blush",
+    "above": "painted-skin-t1",
     "mask": {
       "layer": "painted-skin-dabs",
       "channel": "alpha"
     },
     "palette": {
-      "curve": "painted-skin"
+      "from": "photo",
+      "bands": 12
     },
     "radius": 7,
-    "spacing": 5,
+    "spacing": 14,
     "length": [
-      22,
-      40
+      40,
+      70
     ],
     "width": [
-      6,
-      24
+      22,
+      44
     ],
     "opacity": [
       0.35,
-      0.55
+      0.6
     ],
     "step": 2,
     "minCoherence": 0,
-    "erode": 4,
+    "erode": 24,
     "hardness": 0,
     "taper": 0,
-    "jitter": 6,
-    "shift": 0.1,
+    "jitter": 4,
+    "shift": 0.15,
     "toneBelow": 150,
+    "slope": 1,
     "seed": 7,
     "bake": true
   },
@@ -158,132 +181,49 @@
     }
   },
   {
-    "op": "portraitFeatures",
-    "source": "photo",
-    "id": "painted-features",
-    "above": "painted-skin-strokes",
-    "jewellery": {
-      "stones": [
-        {
-          "x": 519,
-          "y": 627,
-          "r": 2.7
-        },
-        {
-          "x": 899,
-          "y": 647,
-          "r": 2.5
-        }
-      ],
-      "dangles": [
-        [
-          [
-            897,
-            629
-          ],
-          [
-            899,
-            644
-          ]
-        ]
-      ],
-      "chain": {
-        "left": [
-          [
-            630,
-            986
-          ],
-          [
-            659,
-            1005
-          ],
-          [
-            719,
-            1068
-          ]
-        ],
-        "right": [
-          [
-            807,
-            986
-          ],
-          [
-            780,
-            1005
-          ],
-          [
-            727,
-            1068
-          ]
-        ],
-        "pendant": [
-          723,
-          1068
-        ]
-      }
-    },
-    "hueTint": [
-      600,
-      990,
-      250,
-      130
-    ]
+    "op": "updateLayer",
+    "id": "ink",
+    "patch": {
+      "visible": false
+    }
   },
   {
-    "op": "portraitInk",
+    "op": "portraitGlaze",
     "source": "photo",
-    "ink": "ink",
-    "id": "painted-ink",
-    "above": "painted-features",
+    "id": "painted-cloth-glaze",
+    "region": "cloth",
     "regions": {
       "bottomProbe": [
         600,
         840
       ]
     },
-    "keep": [
-      [
-        449,
-        490,
-        545,
-        675
-      ],
-      [
-        880,
-        478,
-        962,
-        650
-      ]
-    ],
-    "remove": [
-      [
-        702,
-        578,
-        726,
-        648
-      ],
-      [
-        560,
-        984,
-        890,
-        1215
-      ]
-    ],
-    "jaw": {
-      "box": [
-        560,
-        735,
-        870,
-        822
-      ],
-      "x": 706
-    }
+    "below": "painted-cloth-strokes"
   },
   {
-    "op": "updateLayer",
-    "id": "ink",
-    "patch": {
-      "visible": false
-    }
+    "op": "portraitGlaze",
+    "source": "photo",
+    "id": "painted-hair-glaze",
+    "region": "hair",
+    "regions": {
+      "bottomProbe": [
+        600,
+        840
+      ]
+    },
+    "below": "painted-hair-strokes"
+  },
+  {
+    "op": "portraitGlaze",
+    "source": "photo",
+    "id": "painted-skin-glaze",
+    "region": "skin",
+    "regions": {
+      "bottomProbe": [
+        600,
+        840
+      ]
+    },
+    "below": "painted-skin-strokes"
   }
 ]

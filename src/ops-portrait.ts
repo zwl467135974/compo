@@ -1,20 +1,23 @@
 /**
- * The painted-portrait ops (the iteration list's §5) — the three stages of
- * the portrait line that had no op, each one kernel under `src/paint/`:
+ * The painted-portrait ops (the iteration list's §5) — the stages of the
+ * portrait line that had no op, each one kernel under `src/paint/`:
  *
  *   portraitTone      the three painting regions (skin, hair, cloth)
  *                     resolved against the photo, and each one's shading as
  *                     a tone curve laid down in flat colour layers — plus
  *                     the blush, and the measured fields kept as hidden
  *                     layers a later `fieldStrokes` reads
+ *   portraitGlaze     a region's fine painting: the photo's own luminance,
+ *                     features included, as flat grey value layers, and the
+ *                     colour as multiply / screen glazes
  *   portraitFeatures  brows, eyes, lips and nose painted from shapes
  *                     measured on the photo, on one layer
  *   portraitInk       the line art reconciled with the paint by geometry,
  *                     and the under-jaw shadow
  *
  * `toneBands` (3.8) and `fieldStrokes` (3.9) are the line's other two
- * stages; `compo painted-portrait` and the editor's 图层 › 手绘肖像… run all
- * five as one batch (`paintedPortraitOps` in painted-portrait.ts).
+ * stages; `compo painted-portrait` lays them out as one batch
+ * (`paintedPortraitOps` in painted-portrait.ts).
  *
  * Every layer these ops make carries its recipe (3.10), so it can be made
  * again. What they read is other layers — never a layer they write — so a
@@ -29,12 +32,13 @@ import type { Layer, Manifest } from './types.js';
 import type { Op } from './ops.js';
 import { renderSubset } from './render-view.js';
 import { rleDecodeFaceParse } from './paint/face-parse-core.js';
-import { dilate } from './paint/portrait-fields.js';
+import { dilate, gaussBlur } from './paint/portrait-fields.js';
 import { grayPlane, type RGB } from './paint/tone-bands.js';
 import { PARSE, planPortraitRegions, type PortraitRegionParams, type PortraitRegions } from './paint/portrait-regions.js';
 import { measurePortraitTone, type PortraitToneParams } from './paint/portrait-tone.js';
 import { paintPortraitFeatures, type PortraitFeatureParams, type PortraitJewellery } from './paint/portrait-features.js';
 import { reconcilePortraitInk, type Box } from './paint/portrait-ink.js';
+import { planPortraitGlaze, type PortraitGlazeParams } from './paint/portrait-glaze.js';
 import { portraitPlatform } from './portrait-node.js';
 
 export type PortraitToneOp = {
@@ -71,13 +75,36 @@ export type PortraitInkOp = {
   regions?: PortraitRegionParams;
   keep?: Box[];
   remove?: Box[];
-  jaw?: { box: Box; x: number };
+  /** where the jaw line is looked for; false: the ink's jaw stroke goes and none is drawn — the paint carries the jaw */
+  jaw?: { box: Box; x: number } | false;
+  /** false: no ink over the skin region — a glaze paints its every edge (default: the skin's lines stay) */
+  overSkin?: boolean;
+  /** false: the neckline is not inked — the paint carries it (default inked) */
+  neckline?: boolean;
   color?: RGB;
   /** the line layer's opacity (default 0.56) */
   opacity?: number;
   /** write the under-jaw shadow as a layer of its own (default true) */
   shadow?: boolean;
 };
+
+export type PortraitGlazeOp = {
+  /** the photo the fields are measured on (it carries the parse) */
+  source: string;
+  /** the layers take the ids `<id>` (the darkest value), `<id>-v1…` (the values) and `<id>-rm`… (the glazes) */
+  id: string;
+  /** the title in the layer names (default 上衣 / 头发 / 肤色 by region) */
+  name?: string;
+  /** which painting region (default skin) */
+  region?: 'cloth' | 'hair' | 'skin';
+  /** where the layers go (default: above the source) */
+  above?: string | null;
+  /** or under this layer — the one that must show over them; which glaze comes out last is the region's to say */
+  below?: string;
+  /** the layer the values and glazes clip to — the region's base as `portraitTone` made it (default: none) */
+  clipTo?: string;
+  regions?: PortraitRegionParams;
+} & PortraitGlazeParams;
 
 type Region = 'cloth' | 'hair' | 'skin';
 const REGIONS: Region[] = ['cloth', 'hair', 'skin'];
@@ -184,8 +211,8 @@ function toneParams(op: PortraitToneOp, what: string): PortraitToneParams {
     if (op.skinDabs === false) out.skinDabs = false;
     else {
       const sd = record(op.skinDabs, what, 'skinDabs');
-      onlyKeys(sd, what, 'skinDabs', ['margin']);
-      out.skinDabs = { margin: num(sd.margin ?? 7, what, 'skinDabs.margin', 0, 200) };
+      onlyKeys(sd, what, 'skinDabs', ['margin', 'slope']);
+      out.skinDabs = { margin: num(sd.margin ?? 7, what, 'skinDabs.margin', 0, 200), slope: num(sd.slope ?? 0, what, 'skinDabs.slope', 0, 255) };
     }
   }
   if (op.levels !== undefined) {
@@ -310,17 +337,34 @@ function writePlane(root: string, rel: string, plane: ArrayLike<number>, w: numb
 
 /** Where the skin takes strokes: the skin region less the features and a
  *  margin round them — they are painted shapes of their own, and a dab
- *  straddling one speckles. White with that as its alpha, so a stroke op
- *  takes it as `mask: { layer, channel: "alpha" }`. */
-function skinDabLayer(regions: PortraitRegions, labels: Uint8Array, w: number, h: number, margin = 7): Uint8ClampedArray {
+ *  straddling one speckles — and, over `slope`, less wherever the skin's
+ *  own shading turns fast: a stroke takes one colour for its whole path, so
+ *  a broad one across a form shadow lays the mean of light and shade over
+ *  both (measured 2026-11-29: 10-18 levels off under the jaw, the chin read
+ *  round). White with that as its alpha, so a stroke op takes it as
+ *  `mask: { layer, channel: "alpha" }`. */
+function skinDabLayer(regions: PortraitRegions, labels: Uint8Array, w: number, h: number, margin = 7, field?: Float32Array, slope = 0): Uint8ClampedArray {
   const n = w * h;
   const feature = new Float32Array(n);
   for (let i = 0; i < n; i++) feature[i] = (labels[i] === PARSE.browA || labels[i] === PARSE.browB || labels[i] === PARSE.eyeA || labels[i] === PARSE.eyeB || labels[i] === PARSE.lipUpper || labels[i] === PARSE.lipLower) ? 1 : 0;
   const noDab = dilate(feature, w, h, margin);
+  // how fast the shading turns, read on the skin's own tone field and
+  // smoothed: calm where it turns under half the slope, shut from the slope
+  let calm: Float32Array | null = null;
+  if (slope > 0 && field) {
+    const g = new Float32Array(n);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      g[i] = Math.hypot((field[i + 1] - field[i - 1]) / 2, (field[i + w] - field[i - w]) / 2);
+    }
+    const gs = gaussBlur(g, w, h, 4);
+    calm = new Float32Array(n);
+    for (let i = 0; i < n; i++) calm[i] = Math.min(1, Math.max(0, (slope - gs[i]) / (slope / 2)));
+  }
   const out = new Uint8ClampedArray(n * 4);
   for (let i = 0; i < n; i++) {
     out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = 255;
-    out[i * 4 + 3] = noDab[i] > 0.5 ? 0 : Math.round(Math.min(1, Math.max(0, regions.skin[i])) * 255);
+    out[i * 4 + 3] = noDab[i] > 0.5 ? 0 : Math.round(Math.min(1, Math.max(0, regions.skin[i])) * (calm ? calm[i] : 1) * 255);
   }
   return out;
 }
@@ -374,7 +418,7 @@ export async function applyPortraitTone(m: Manifest, root: string, op: PortraitT
   const tone = toneParams(op, what);
   const titles: Record<Region, string> = { cloth: op.names?.cloth ?? '上衣', hair: op.names?.hair ?? '头发', skin: op.names?.skin ?? '肤色' };
   if (op.above != null) layerAt(m, op.above);
-  const dabs = tone.skinDabs === false ? null : (tone.skinDabs ?? { margin: 7 });
+  const dabs = tone.skinDabs === false ? null : (tone.skinDabs ?? { margin: 7, slope: 0 });
 
   claimId(m, op.id, what);
   const d = await picture(ctx, src.id, what);
@@ -439,7 +483,7 @@ export async function applyPortraitTone(m: Manifest, root: string, op: PortraitT
       id: `${op.id}-skin-dabs`, name: `${titles.skin}·可落笔区`, kind: 'image', imageFile: `images/${op.id}-skin-dabs.png`, visible: false,
       recipe: recipeOf(op as unknown as Record<string, unknown>, {}, 'skin dabs'),
     });
-    writeRgba(root, `images/${op.id}-skin-dabs.png`, skinDabLayer(planned, labels, ctx.w, ctx.h, dabs.margin), ctx.w, ctx.h);
+    writeRgba(root, `images/${op.id}-skin-dabs.png`, skinDabLayer(planned, labels, ctx.w, ctx.h, dabs.margin, measured.skin.field, dabs.slope), ctx.w, ctx.h);
   }
   // the hidden layers (the fields, where the skin takes strokes) go under the
   // painting, out of its way in the stack: a stroke layer then hangs after
@@ -496,7 +540,9 @@ export async function applyPortraitInk(m: Manifest, root: string, op: PortraitIn
   const keep = boxes(op.keep, what, 'keep');
   const remove = boxes(op.remove, what, 'remove');
   let jaw: PortraitInkOp['jaw'];
-  if (op.jaw !== undefined) {
+  let jawLine = true;
+  if (op.jaw === false) { jaw = undefined; jawLine = false; }
+  else if (op.jaw !== undefined) {
     const b = box(op.jaw?.box, what, 'jaw.box');
     const x = int(op.jaw?.x, what, 'jaw.x', -1e6, 1e6);
     if (x < b[0] || x > b[2]) fail(what, `jaw.x (${x}) lies outside jaw.box`);
@@ -505,6 +551,8 @@ export async function applyPortraitInk(m: Manifest, root: string, op: PortraitIn
   const color = op.color !== undefined ? colour(op.color, what, 'color') : undefined;
   const opacity = op.opacity !== undefined ? num(op.opacity, what, 'opacity', 0, 1) : 0.56;
   if (op.shadow !== undefined && typeof op.shadow !== 'boolean') fail(what, 'shadow must be true or false');
+  if (op.overSkin !== undefined && typeof op.overSkin !== 'boolean') fail(what, 'overSkin must be true or false');
+  if (op.neckline !== undefined && typeof op.neckline !== 'boolean') fail(what, 'neckline must be true or false');
   claimId(m, op.id, what);
 
   const d = await picture(ctx, src.id, what);
@@ -512,7 +560,8 @@ export async function applyPortraitInk(m: Manifest, root: string, op: PortraitIn
   const labels = labelsOf(m, src, what, ctx.w, ctx.h);
   const planned = planPortraitRegions(d, labels, ctx.w, ctx.h, regions);
   const result = reconcilePortraitInk(portraitPlatform, inkPx, d, labels, planned, ctx.w, ctx.h, planned.frame, {
-    ...(keep ? { keep } : {}), ...(remove ? { remove } : {}), ...(jaw ? { jaw } : {}), ...(color ? { color } : {}),
+    ...(keep ? { keep } : {}), ...(remove ? { remove } : {}), ...(jaw ? { jaw } : {}), ...(jawLine ? {} : { jawLine: false }),
+    ...(op.overSkin === false ? { overSkin: false } : {}), ...(op.neckline === false ? { neckline: false } : {}), ...(color ? { color } : {}),
   });
   const shadowId = `${op.id}-shadow`;
   const withShadow = op.shadow !== false && result.shadow !== null;
@@ -534,7 +583,81 @@ export async function applyPortraitInk(m: Manifest, root: string, op: PortraitIn
   log(what, [`${op.id}: the line art reconciled with the paint${withShadow ? ' and the under-jaw shadow' : ''} (the original "${op.ink}" is left as it was)`, ...planned.notes.filter((_, k) => k === planned.notes.length - 1), ...result.notes]);
 }
 
-/** the three ops' names, for the guards and the re-run rules elsewhere */
-export const PORTRAIT_OPS = ['portraitTone', 'portraitFeatures', 'portraitInk'] as const;
+/** the glaze parameters, checked */
+function glazeParams(op: PortraitGlazeOp, what: string): PortraitGlazeParams {
+  const p = record(op, what, 'the glaze parameters');
+  onlyKeys(p, what, 'the glaze parameters', ['levels', 'step', 'sigma', 'range', 'glazes', 'edge', 'op', 'force', 'source', 'id', 'name', 'region', 'above', 'below', 'clipTo', 'regions']);
+  const out: PortraitGlazeParams = {};
+  if (op.levels !== undefined) {
+    const stops = list(op.levels, what, 'levels');
+    if (stops.length < 2 || stops.length > 40) return fail(what, `levels must be 2..40 ascending luma stops (got ${stops.length})`);
+    out.levels = stops.map((n, k) => num(n, what, `levels[${k}]`, 0, 255));
+    if (out.levels.some((v, k) => k > 0 && v <= out.levels![k - 1])) return fail(what, `levels must ascend (got ${stops.join(', ')})`);
+  }
+  if (op.step !== undefined) out.step = num(op.step, what, 'step', 2, 128);
+  if (op.sigma !== undefined) out.sigma = num(op.sigma, what, 'sigma', 0.3, 40);
+  if (op.range !== undefined) out.range = num(op.range, what, 'range', 0, 255);
+  if (op.glazes !== undefined) {
+    if (op.glazes !== false) return fail(what, 'glazes must be false (the values alone)');
+    out.glazes = false;
+  }
+  if (op.edge !== undefined) out.edge = num(op.edge, what, 'edge', 0, 20);
+  return out;
+}
+
+export async function applyPortraitGlaze(m: Manifest, root: string, op: PortraitGlazeOp): Promise<void> {
+  const what = 'portraitGlaze';
+  const ctx: Ctx = { m, root, w: m.canvas.width, h: m.canvas.height };
+  const src = layerAt(m, op.source);
+  if (src.kind !== 'image' || !src.imageFile) fail(what, `source "${op.source}" must be an image layer`);
+  if (op.above != null && op.below !== undefined) fail(what, 'give above or below, not both');
+  if (op.above != null) layerAt(m, op.above);
+  if (op.below !== undefined) layerAt(m, op.below);
+  if (op.clipTo !== undefined) {
+    const base = layerAt(m, op.clipTo);
+    if (base.isGroup) fail(what, `clipTo "${op.clipTo}" is a group — name the region's base layer`);
+  }
+  const key: Region = op.region ?? 'skin';
+  if (!REGIONS.includes(key)) fail(what, `region must be one of ${REGIONS.join(', ')} (got ${shown(op.region)})`);
+  const regions = regionParams(op.regions, what, ctx.w, ctx.h);
+  const ask = glazeParams(op, what);
+  const title = op.name ?? (key === 'skin' ? '肤色' : key === 'hair' ? '头发' : '上衣');
+  claimId(m, op.id, what);
+
+  const d = await picture(ctx, src.id, what);
+  const labels = labelsOf(m, src, what, ctx.w, ctx.h);
+  const planned = planPortraitRegions(d, labels, ctx.w, ctx.h, regions);
+  const glaze = planPortraitGlaze(d, planned[key], ctx.w, ctx.h, ask);
+
+  const fileOf = (suffix: string): string => `images/${suffix ? `${op.id}${suffix}` : op.id}.mask.png`;
+  claim(m, root, glaze.layers.map((g) => `${op.id}${g.suffix}`), glaze.layers.map((g) => fileOf(g.suffix)), what);
+
+  // what a re-run needs: the op as it was given, with the stops the values
+  // were cut at (measured when none were given)
+  const params = (part: string): NonNullable<Layer['recipe']> => recipeOf(
+    op as unknown as Record<string, unknown>,
+    { levels: glaze.levels, ratios: glaze.ratios.map((q) => q.map((v) => Math.round(v * 1000) / 1000)) },
+    part,
+  );
+  const made: Layer[] = glaze.layers.map((g) => {
+    const id = `${op.id}${g.suffix}`;
+    return {
+      id, name: `${title}·${g.title}`, kind: 'solid', solid: { color: [g.color[0], g.color[1], g.color[2]] },
+      ...(g.blend === 'normal' ? {} : { blendMode: g.blend }),
+      mask: { file: fileOf(g.suffix), enabled: true, linked: true },
+      ...(op.clipTo !== undefined ? { clipTo: op.clipTo } : {}),
+      recipe: params(g.kind === 'glaze' ? `glaze ${g.suffix.slice(1)}` : g.kind),
+    };
+  });
+  for (const g of glaze.layers) writePlane(root, fileOf(g.suffix), g.mask, ctx.w, ctx.h);
+  const at = op.above != null ? m.layers.findIndex((l) => l.id === op.above) + 1
+    : op.below !== undefined ? m.layers.findIndex((l) => l.id === op.below) : m.layers.findIndex((l) => l.id === src.id) + 1;
+  m.layers.splice(at, 0, ...made);
+  if (m.version < 25) m.version = 25;
+  log(what, [`${op.id}: ${key} glazed — ${glaze.layers.length} layers (${title})`, ...planned.notes.filter((_, k) => k === planned.notes.length - 1), ...glaze.notes]);
+}
+
+/** the four ops' names, for the guards and the re-run rules elsewhere */
+export const PORTRAIT_OPS = ['portraitTone', 'portraitGlaze', 'portraitFeatures', 'portraitInk'] as const;
 export type PortraitOpName = typeof PORTRAIT_OPS[number];
 export type PortraitOp = Extract<Op, { op: PortraitOpName }>;

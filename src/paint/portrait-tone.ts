@@ -41,8 +41,11 @@ export interface PortraitToneParams {
   faceWeight?: { below?: number; low?: number; high?: number };
   /** also keep where the skin takes strokes (the region less the features
    *  and `margin` px round them) — an output of the op that runs this, for a
-   *  skin stroke op's region (default on, margin 7); false = none */
-  skinDabs?: false | { margin?: number };
+   *  skin stroke op's region (default on, margin 7); false = none. `slope`:
+   *  no stroke where the skin's shading turns faster than this many luma per
+   *  px (default none) — a broad stroke across a form shadow takes the mean
+   *  of its path and flattens the form */
+  skinDabs?: false | { margin?: number; slope?: number };
   /** the blush: where the skin's redness anomaly climbs from `low` over `span` (R − G, 0..255), softened by `sigma` px (default 4, 12, 4); false = none */
   blush?: false | { low?: number; span?: number; sigma?: number; color?: RGB; opacity?: number };
 }

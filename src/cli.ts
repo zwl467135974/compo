@@ -188,11 +188,14 @@ function usage(): never {
                                              --force takes the lock over (a pid reused by another process)
   compo painted-portrait <dir> [params.json] [--source id] [--ink id] [--id painted] [--parse-rect x,y,w,h]
                                              photo → painted portrait (the iteration list's §5): the portrait
-                                             line as ONE op batch — the parse, the regions' tone layers, three
-                                             stroke layers, the features, the line art reconciled with the paint.
-                                             params.json holds what is specific to one photo (jewellery points,
-                                             the boxes the line-art rules skip, stages, seed). --print writes the
-                                             batch without running it; --dry-run / --preview [out.png] as for apply
+                                             line as ONE op batch — the parse, the regions' tone layers and their
+                                             glazes (the photo's own values and colour as flat layers: nearly the
+                                             photo), three stroke layers; the features and the line art only where
+                                             a region is left for them (glaze: false is the line of 11-27).
+                                             params.json holds what is specific to one photo (parseRect, glaze,
+                                             stages, seed; jewellery and the line-art boxes only off the glaze).
+                                             --print writes the batch without running it; --dry-run / --preview [out.png]
+                                             as for apply
   compo atn <file.atn>                       list a Photoshop Actions file: sets, actions,
                                              steps, and what compo can play (agent-only)
   compo atn-run <file.atn> <action> <dir>    play an action's mapped steps onto a project

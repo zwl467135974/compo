@@ -60,6 +60,7 @@ export function findRecipeInput(
 export function rerunBatch(recipe: LayerRecipe, layerId: string): Array<Record<string, unknown>> {
   const params = structuredClone(recipe.params) as Record<string, unknown>;
   if (recipe.op === 'toneBands' || recipe.op === 'portraitTone') delete params.curve;
+  if (recipe.op === 'portraitGlaze') delete params.ratios;
   if (recipe.op === 'fieldStrokes') {
     const palette = params.palette as Record<string, unknown> | undefined;
     if (palette && typeof palette === 'object') delete palette.stops;
@@ -74,7 +75,7 @@ export function rerunBatch(recipe: LayerRecipe, layerId: string): Array<Record<s
 /** True when re-running the recipe needs nothing but the project as it is:
  *  the op reads other layers or files and writes the layer. */
 export function rerunIsExact(recipe: LayerRecipe): boolean {
-  return ['toneBands', 'fieldStrokes', 'portraitTone', 'portraitFeatures', 'portraitInk',
+  return ['toneBands', 'fieldStrokes', 'portraitTone', 'portraitGlaze', 'portraitFeatures', 'portraitInk',
     'replaceImage', 'applyImage', 'calculations', 'faceRender', 'faceOutline'].includes(recipe.op);
 }
 

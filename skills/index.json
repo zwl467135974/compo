@@ -918,14 +918,15 @@
       "op": [
         "faceParse",
         "portraitTone",
+        "portraitGlaze",
         "fieldStrokes",
         "portraitFeatures",
         "portraitInk"
       ],
       "tool": "compo_painted_portrait",
       "ui": "`compo painted-portrait <dir> [params.json] [--print] [--dry-run] [--preview]` and the MCP tool `compo_painted_portrait`",
-      "when": "When a photo should become a flat-colour painted portrait in the line the project's own demo portrait was painted: regions of tone, visible strokes that follow the forms, features read off the face, a line art sitting on the paint. It is the replication line of demo/portrait.compo — eleven days by hand — as one batch.",
-      "verify": "compo recipe <dir> painted-skin",
+      "when": "When a photo should become a painted portrait that keeps the face: the features where they are and as they are, the skin's own colour, the hair's own fall — with strokes over it, so it reads as painted. It is the replication line of demo/portrait.compo — eleven days by hand — as one batch. Where the line stood on 11-27 (flat tone bands, features rebuilt from measured shapes, line art on the paint; a face \"in the right place and still somebody else's\") is one switch away: glaze: false.",
+      "verify": "compo recipe <dir> painted-skin-glaze",
       "file": "painted-portrait.md"
     },
     {

@@ -11958,7 +11958,7 @@
         "op": "portraitTone",
         "part": "cloth field",
         "by": "agent",
-        "at": 1795754560884,
+        "at": 1795915771678,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -11973,30 +11973,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -12004,49 +12015,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -12054,49 +12033,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -12115,7 +12062,7 @@
         "op": "portraitTone",
         "part": "hair field",
         "by": "agent",
-        "at": 1795754561513,
+        "at": 1795915772089,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12130,30 +12077,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -12161,49 +12119,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -12211,49 +12137,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -12272,7 +12166,7 @@
         "op": "portraitTone",
         "part": "skin field",
         "by": "agent",
-        "at": 1795754562102,
+        "at": 1795915772450,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12287,30 +12181,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -12318,49 +12223,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -12368,49 +12241,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -12429,7 +12270,7 @@
         "op": "portraitTone",
         "part": "skin dabs",
         "by": "agent",
-        "at": 1795754562304,
+        "at": 1795915772604,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12439,7 +12280,26 @@
               840
             ]
           },
-          "names": {}
+          "names": {},
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          }
         }
       },
       "madeBy": "agent"
@@ -12450,9 +12310,9 @@
       "kind": "solid",
       "solid": {
         "color": [
-          23.28726903693219,
-          20.283368603244266,
-          20.95522905080532
+          24.01041047512248,
+          20.921190438309008,
+          21.587971539515944
         ]
       },
       "mask": {
@@ -12464,7 +12324,7 @@
         "op": "portraitTone",
         "part": "cloth base",
         "by": "agent",
-        "at": 1795754560704,
+        "at": 1795915771548,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12479,30 +12339,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -12510,49 +12381,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -12560,49 +12399,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -12613,13 +12420,13 @@
     },
     {
       "id": "painted-cloth-t1",
-      "name": "上衣·色阶32",
+      "name": "上衣·色阶55",
       "kind": "solid",
       "solid": {
         "color": [
-          30.670670632496353,
-          26.795642006340856,
-          27.41564143218202
+          34.38477317339455,
+          30.15079517626985,
+          31.042640663403876
         ]
       },
       "mask": {
@@ -12632,7 +12439,7 @@
         "op": "portraitTone",
         "part": "cloth tone 1",
         "by": "agent",
-        "at": 1795754560796,
+        "at": 1795915771677,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -12647,30 +12454,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -12678,49 +12496,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -12728,49 +12514,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -12780,169 +12534,761 @@
       "madeBy": "agent"
     },
     {
-      "id": "painted-cloth-t2",
-      "name": "上衣·色阶55",
+      "id": "painted-cloth-glaze",
+      "name": "上衣·明暗 0",
       "kind": "solid",
       "solid": {
         "color": [
-          53.80252061584779,
-          47.69191477816671,
-          50.005002167841425
+          0,
+          0,
+          0
         ]
       },
       "mask": {
-        "file": "images/painted-cloth-t2.mask.png",
+        "file": "images/painted-cloth-glaze.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-cloth",
       "recipe": {
-        "op": "portraitTone",
-        "part": "cloth tone 2",
+        "op": "portraitGlaze",
+        "part": "base",
         "by": "agent",
-        "at": 1795754560884,
+        "at": 1795915789497,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "cloth",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.161,
+              1.05
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.288,
+              2.09
             ]
-          }
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v1",
+      "name": "上衣·明暗 32",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          32,
+          32,
+          32
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v1.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v2",
+      "name": "上衣·明暗 64",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          64,
+          64,
+          64
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v2.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v3",
+      "name": "上衣·明暗 96",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          96,
+          96,
+          96
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v3.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v4",
+      "name": "上衣·明暗 128",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          128,
+          128,
+          128
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v4.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v5",
+      "name": "上衣·明暗 160",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          160,
+          160,
+          160
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v5.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-v6",
+      "name": "上衣·明暗 190",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          190,
+          190,
+          190
+        ]
+      },
+      "mask": {
+        "file": "images/painted-cloth-glaze-v6.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-rm",
+      "name": "上衣·罩染 红·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          251,
+          255,
+          255
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-cloth-glaze-rm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze rm",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-rs",
+      "name": "上衣·罩染 红·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          0,
+          0
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-cloth-glaze-rs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze rs",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-gm",
+      "name": "上衣·罩染 绿·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          51,
+          255
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-cloth-glaze-gm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze gm",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-gs",
+      "name": "上衣·罩染 绿·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          0,
+          255,
+          0
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-cloth-glaze-gs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze gs",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-bm",
+      "name": "上衣·罩染 蓝·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          255,
+          74
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-cloth-glaze-bm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bm",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-cloth-glaze-bs",
+      "name": "上衣·罩染 蓝·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          0,
+          0,
+          255
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-cloth-glaze-bs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bs",
+        "by": "agent",
+        "at": 1795915789497,
+        "params": {
+          "source": "photo",
+          "region": "cloth",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-cloth-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            189.74
+          ],
+          "ratios": [
+            [
+              0.986,
+              1.857
+            ],
+            [
+              0.161,
+              1.05
+            ],
+            [
+              0.288,
+              2.09
+            ]
+          ]
         }
       },
       "madeBy": "agent"
@@ -12956,7 +13302,7 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795754564283,
+        "at": 1795915775545,
         "seed": 7,
         "params": {
           "radius": 9,
@@ -12988,30 +13334,23 @@
             "channel": "mask"
           },
           "palette": {
-            "curve": "painted-cloth",
+            "from": "photo",
+            "bands": 5,
             "stops": [
               {
-                "level": 22,
+                "level": 13,
                 "color": [
-                  23,
-                  20,
-                  21
+                  16,
+                  13,
+                  14
                 ]
               },
               {
-                "level": 32,
+                "level": 28,
                 "color": [
-                  31,
-                  27,
+                  30,
+                  26,
                   27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
                 ]
               }
             ]
@@ -13027,9 +13366,9 @@
       "kind": "solid",
       "solid": {
         "color": [
-          25.895938569061407,
-          16.41511865205273,
-          13.284954234386067
+          44.52710322938884,
+          31.345756151109995,
+          26.87586855258512
         ]
       },
       "mask": {
@@ -13041,7 +13380,7 @@
         "op": "portraitTone",
         "part": "hair base",
         "by": "agent",
-        "at": 1795754561098,
+        "at": 1795915771943,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -13056,30 +13395,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -13087,49 +13437,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -13137,49 +13455,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -13190,13 +13476,13 @@
     },
     {
       "id": "painted-hair-t1",
-      "name": "头发·色阶28",
+      "name": "头发·色阶125",
       "kind": "solid",
       "solid": {
         "color": [
-          36.629541411637895,
-          25.093707612255926,
-          21.61131648760369
+          69.85628602247859,
+          52.61503320944323,
+          46.096821082182345
         ]
       },
       "mask": {
@@ -13209,7 +13495,7 @@
         "op": "portraitTone",
         "part": "hair tone 1",
         "by": "agent",
-        "at": 1795754561189,
+        "at": 1795915772089,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -13224,30 +13510,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -13255,49 +13552,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -13305,49 +13570,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -13357,673 +13590,713 @@
       "madeBy": "agent"
     },
     {
-      "id": "painted-hair-t2",
-      "name": "头发·色阶42",
+      "id": "painted-hair-glaze",
+      "name": "头发·明暗 0",
       "kind": "solid",
       "solid": {
         "color": [
-          52.852623579452036,
-          38.028508025389556,
-          32.99531353132458
+          0,
+          0,
+          0
         ]
       },
       "mask": {
-        "file": "images/painted-hair-t2.mask.png",
+        "file": "images/painted-hair-glaze.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-hair",
       "recipe": {
-        "op": "portraitTone",
-        "part": "hair tone 2",
+        "op": "portraitGlaze",
+        "part": "base",
         "by": "agent",
-        "at": 1795754561273,
+        "at": 1795915797212,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "hair",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.666,
+              1.003
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.126,
+              1.074
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-hair-t3",
-      "name": "头发·色阶60",
+      "id": "painted-hair-glaze-v1",
+      "name": "头发·明暗 32",
       "kind": "solid",
       "solid": {
         "color": [
-          73.59482090353806,
-          54.33363988293188,
-          46.95225785584589
+          32,
+          32,
+          32
         ]
       },
       "mask": {
-        "file": "images/painted-hair-t3.mask.png",
+        "file": "images/painted-hair-glaze-v1.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-hair",
       "recipe": {
-        "op": "portraitTone",
-        "part": "hair tone 3",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754561354,
+        "at": 1795915797212,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "hair",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.666,
+              1.003
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.126,
+              1.074
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-hair-t4",
-      "name": "头发·色阶85",
+      "id": "painted-hair-glaze-v2",
+      "name": "头发·明暗 64",
       "kind": "solid",
       "solid": {
         "color": [
-          96.36980777134413,
-          73.15425301530391,
-          63.13544318314282
+          64,
+          64,
+          64
         ]
       },
       "mask": {
-        "file": "images/painted-hair-t4.mask.png",
+        "file": "images/painted-hair-glaze-v2.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-hair",
       "recipe": {
-        "op": "portraitTone",
-        "part": "hair tone 4",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754561434,
+        "at": 1795915797212,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "hair",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.666,
+              1.003
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.126,
+              1.074
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-hair-t5",
-      "name": "头发·色阶125",
+      "id": "painted-hair-glaze-v3",
+      "name": "头发·明暗 96",
       "kind": "solid",
       "solid": {
         "color": [
-          149.9585593569273,
-          135.40745267065896,
-          129.11062354286202
+          96,
+          96,
+          96
         ]
       },
       "mask": {
-        "file": "images/painted-hair-t5.mask.png",
+        "file": "images/painted-hair-glaze-v3.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-hair",
       "recipe": {
-        "op": "portraitTone",
-        "part": "hair tone 5",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754561513,
+        "at": 1795915797212,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "hair",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.666,
+              1.003
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.126,
+              1.074
             ]
-          }
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-v4",
+      "name": "头发·明暗 128",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          128,
+          128,
+          128
+        ]
+      },
+      "mask": {
+        "file": "images/painted-hair-glaze-v4.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-v5",
+      "name": "头发·明暗 160",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          160,
+          160,
+          160
+        ]
+      },
+      "mask": {
+        "file": "images/painted-hair-glaze-v5.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-v6",
+      "name": "头发·明暗 192",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          192,
+          192,
+          192
+        ]
+      },
+      "mask": {
+        "file": "images/painted-hair-glaze-v6.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-v7",
+      "name": "头发·明暗 210",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          210,
+          210,
+          210
+        ]
+      },
+      "mask": {
+        "file": "images/painted-hair-glaze-v7.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-rs",
+      "name": "头发·罩染 红·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          0,
+          0
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-hair-glaze-rs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze rs",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-gm",
+      "name": "头发·罩染 绿·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          170,
+          255
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-hair-glaze-gm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze gm",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-bm",
+      "name": "头发·罩染 蓝·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          255,
+          51
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-hair-glaze-bm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bm",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-hair-glaze-bs",
+      "name": "头发·罩染 蓝·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          0,
+          0,
+          255
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-hair-glaze-bs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bs",
+        "by": "agent",
+        "at": 1795915797212,
+        "params": {
+          "source": "photo",
+          "region": "hair",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-hair-strokes",
+          "levels": [
+            0,
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            210.27
+          ],
+          "ratios": [
+            [
+              1.011,
+              1.927
+            ],
+            [
+              0.666,
+              1.003
+            ],
+            [
+              0.126,
+              1.074
+            ]
+          ]
         }
       },
       "madeBy": "agent"
@@ -14037,7 +14310,7 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795754568004,
+        "at": 1795915782632,
         "seed": 7,
         "params": {
           "radius": 12,
@@ -14069,54 +14342,79 @@
             "channel": "mask"
           },
           "palette": {
-            "curve": "painted-hair",
+            "from": "photo",
+            "bands": 12,
             "stops": [
               {
-                "level": 16,
+                "level": 15,
                 "color": [
-                  26,
-                  16,
-                  13
+                  22,
+                  14,
+                  11
                 ]
               },
               {
-                "level": 28,
+                "level": 32,
                 "color": [
+                  42,
+                  29,
+                  26
+                ]
+              },
+              {
+                "level": 40,
+                "color": [
+                  52,
                   37,
-                  25,
-                  22
+                  32
                 ]
               },
               {
-                "level": 42,
+                "level": 48,
                 "color": [
+                  61,
+                  45,
+                  39
+                ]
+              },
+              {
+                "level": 57,
+                "color": [
+                  72,
                   53,
-                  38,
-                  33
+                  46
                 ]
               },
               {
-                "level": 60,
+                "level": 64,
                 "color": [
-                  74,
-                  54,
-                  47
+                  81,
+                  60,
+                  51
                 ]
               },
               {
-                "level": 85,
+                "level": 81,
                 "color": [
-                  96,
-                  73,
-                  63
+                  100,
+                  76,
+                  64
                 ]
               },
               {
-                "level": 125,
+                "level": 92,
                 "color": [
-                  150,
-                  135,
-                  129
+                  109,
+                  85,
+                  75
+                ]
+              },
+              {
+                "level": 116,
+                "color": [
+                  130,
+                  110,
+                  102
                 ]
               }
             ]
@@ -14132,9 +14430,9 @@
       "kind": "solid",
       "solid": {
         "color": [
-          142.20017474643203,
-          106.39980591994336,
-          92.83202781712737
+          189.52342402968839,
+          155.2528946036896,
+          138.49207795487783
         ]
       },
       "mask": {
@@ -14146,7 +14444,7 @@
         "op": "portraitTone",
         "part": "skin base",
         "by": "agent",
-        "at": 1795754561726,
+        "at": 1795915772340,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -14161,30 +14459,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -14192,49 +14501,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -14242,49 +14519,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -14295,13 +14540,13 @@
     },
     {
       "id": "painted-skin-t1",
-      "name": "肤色·色阶152",
+      "name": "肤色·色阶216",
       "kind": "solid",
       "solid": {
         "color": [
-          180.96772199439437,
-          145.3988246184521,
-          128.78526752080927
+          220.70223803271853,
+          188.2331288969654,
+          170.6935978130022
         ]
       },
       "mask": {
@@ -14314,7 +14559,7 @@
         "op": "portraitTone",
         "part": "skin tone 1",
         "by": "agent",
-        "at": 1795754561800,
+        "at": 1795915772450,
         "params": {
           "source": "photo",
           "above": "ink",
@@ -14329,30 +14574,41 @@
             "hair": "头发",
             "skin": "肤色"
           },
+          "levels": {
+            "cloth": [
+              22,
+              55
+            ],
+            "hair": [
+              16,
+              125
+            ],
+            "skin": [
+              128,
+              216
+            ]
+          },
+          "blush": false,
+          "skinDabs": {
+            "margin": 26,
+            "slope": 1
+          },
           "curve": {
             "cloth": [
               {
                 "level": 22,
                 "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
+                  24,
+                  21,
+                  22
                 ]
               },
               {
                 "level": 55,
                 "color": [
-                  54,
-                  48,
-                  50
+                  34,
+                  30,
+                  31
                 ]
               }
             ],
@@ -14360,49 +14616,17 @@
               {
                 "level": 16,
                 "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
+                  45,
+                  31,
+                  27
                 ]
               },
               {
                 "level": 125,
                 "color": [
-                  150,
-                  135,
-                  129
+                  70,
+                  53,
+                  46
                 ]
               }
             ],
@@ -14410,49 +14634,17 @@
               {
                 "level": 128,
                 "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
+                  190,
+                  155,
+                  138
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  221,
+                  188,
+                  171
                 ]
               }
             ]
@@ -14462,842 +14654,713 @@
       "madeBy": "agent"
     },
     {
-      "id": "painted-skin-t2",
-      "name": "肤色·色阶174",
+      "id": "painted-skin-glaze",
+      "name": "肤色·明暗 32",
       "kind": "solid",
       "solid": {
         "color": [
-          201.5028982286865,
-          168.068314201941,
-          149.7691419537802
+          32,
+          32,
+          32
         ]
       },
       "mask": {
-        "file": "images/painted-skin-t2.mask.png",
+        "file": "images/painted-skin-glaze.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-skin",
       "recipe": {
-        "op": "portraitTone",
-        "part": "skin tone 2",
+        "op": "portraitGlaze",
+        "part": "base",
         "by": "agent",
-        "at": 1795754561873,
+        "at": 1795915804565,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "skin",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.609,
+              0.985
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.526,
+              1.053
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-skin-t3",
-      "name": "肤色·色阶192",
+      "id": "painted-skin-glaze-v1",
+      "name": "肤色·明暗 64",
       "kind": "solid",
       "solid": {
         "color": [
-          216.19792569648573,
-          183.73511970483497,
-          164.91008992957453
+          64,
+          64,
+          64
         ]
       },
       "mask": {
-        "file": "images/painted-skin-t3.mask.png",
+        "file": "images/painted-skin-glaze-v1.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-skin",
       "recipe": {
-        "op": "portraitTone",
-        "part": "skin tone 3",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754561952,
+        "at": 1795915804565,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "skin",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.609,
+              0.985
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.526,
+              1.053
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-skin-t4",
-      "name": "肤色·色阶205",
+      "id": "painted-skin-glaze-v2",
+      "name": "肤色·明暗 96",
       "kind": "solid",
       "solid": {
         "color": [
-          228.77914766824108,
-          196.20538278304298,
-          178.85274975775033
+          96,
+          96,
+          96
         ]
       },
       "mask": {
-        "file": "images/painted-skin-t4.mask.png",
+        "file": "images/painted-skin-glaze-v2.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-skin",
       "recipe": {
-        "op": "portraitTone",
-        "part": "skin tone 4",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754562027,
+        "at": 1795915804565,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "skin",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.609,
+              0.985
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.526,
+              1.053
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-skin-t5",
-      "name": "肤色·色阶216",
+      "id": "painted-skin-glaze-v3",
+      "name": "肤色·明暗 128",
       "kind": "solid",
       "solid": {
         "color": [
-          237.65391275671118,
-          206.50654969320487,
-          191.18604200660144
+          128,
+          128,
+          128
         ]
       },
       "mask": {
-        "file": "images/painted-skin-t5.mask.png",
+        "file": "images/painted-skin-glaze-v3.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-skin",
       "recipe": {
-        "op": "portraitTone",
-        "part": "skin tone 5",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754562102,
+        "at": 1795915804565,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "skin",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.609,
+              0.985
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.526,
+              1.053
             ]
-          }
+          ]
         }
       },
       "madeBy": "agent"
     },
     {
-      "id": "painted-skin-blush",
-      "name": "肤色·红晕",
+      "id": "painted-skin-glaze-v4",
+      "name": "肤色·明暗 160",
       "kind": "solid",
       "solid": {
         "color": [
-          238,
-          142,
-          138
+          160,
+          160,
+          160
         ]
       },
-      "opacity": 0.5,
       "mask": {
-        "file": "images/painted-skin.blush.png",
+        "file": "images/painted-skin-glaze-v4.mask.png",
         "enabled": true,
         "linked": true
       },
-      "clipTo": "painted-skin",
       "recipe": {
-        "op": "portraitTone",
-        "part": "blush",
+        "op": "portraitGlaze",
+        "part": "value",
         "by": "agent",
-        "at": 1795754562304,
+        "at": 1795915804565,
         "params": {
           "source": "photo",
-          "above": "ink",
+          "region": "skin",
           "regions": {
             "bottomProbe": [
               600,
               840
             ]
           },
-          "names": {
-            "cloth": "上衣",
-            "hair": "头发",
-            "skin": "肤色"
-          },
-          "curve": {
-            "cloth": [
-              {
-                "level": 22,
-                "color": [
-                  23,
-                  20,
-                  21
-                ]
-              },
-              {
-                "level": 32,
-                "color": [
-                  31,
-                  27,
-                  27
-                ]
-              },
-              {
-                "level": 55,
-                "color": [
-                  54,
-                  48,
-                  50
-                ]
-              }
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
             ],
-            "hair": [
-              {
-                "level": 16,
-                "color": [
-                  26,
-                  16,
-                  13
-                ]
-              },
-              {
-                "level": 28,
-                "color": [
-                  37,
-                  25,
-                  22
-                ]
-              },
-              {
-                "level": 42,
-                "color": [
-                  53,
-                  38,
-                  33
-                ]
-              },
-              {
-                "level": 60,
-                "color": [
-                  74,
-                  54,
-                  47
-                ]
-              },
-              {
-                "level": 85,
-                "color": [
-                  96,
-                  73,
-                  63
-                ]
-              },
-              {
-                "level": 125,
-                "color": [
-                  150,
-                  135,
-                  129
-                ]
-              }
+            [
+              0.609,
+              0.985
             ],
-            "skin": [
-              {
-                "level": 128,
-                "color": [
-                  142,
-                  106,
-                  93
-                ]
-              },
-              {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
-                "color": [
-                  216,
-                  184,
-                  165
-                ]
-              },
-              {
-                "level": 205,
-                "color": [
-                  229,
-                  196,
-                  179
-                ]
-              },
-              {
-                "level": 216,
-                "color": [
-                  238,
-                  207,
-                  191
-                ]
-              }
+            [
+              0.526,
+              1.053
             ]
-          }
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-v5",
+      "name": "肤色·明暗 192",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          192,
+          192,
+          192
+        ]
+      },
+      "mask": {
+        "file": "images/painted-skin-glaze-v5.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-v6",
+      "name": "肤色·明暗 224",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          224,
+          224,
+          224
+        ]
+      },
+      "mask": {
+        "file": "images/painted-skin-glaze-v6.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-v7",
+      "name": "肤色·明暗 231",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          231,
+          231,
+          231
+        ]
+      },
+      "mask": {
+        "file": "images/painted-skin-glaze-v7.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "value",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-rs",
+      "name": "肤色·罩染 红·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          0,
+          0
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-skin-glaze-rs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze rs",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-gm",
+      "name": "肤色·罩染 绿·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          155,
+          255
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-skin-glaze-gm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze gm",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-bm",
+      "name": "肤色·罩染 蓝·减",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          255,
+          255,
+          134
+        ]
+      },
+      "blendMode": "multiply",
+      "mask": {
+        "file": "images/painted-skin-glaze-bm.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bm",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
+        }
+      },
+      "madeBy": "agent"
+    },
+    {
+      "id": "painted-skin-glaze-bs",
+      "name": "肤色·罩染 蓝·加",
+      "kind": "solid",
+      "solid": {
+        "color": [
+          0,
+          0,
+          255
+        ]
+      },
+      "blendMode": "screen",
+      "mask": {
+        "file": "images/painted-skin-glaze-bs.mask.png",
+        "enabled": true,
+        "linked": true
+      },
+      "recipe": {
+        "op": "portraitGlaze",
+        "part": "glaze bs",
+        "by": "agent",
+        "at": 1795915804565,
+        "params": {
+          "source": "photo",
+          "region": "skin",
+          "regions": {
+            "bottomProbe": [
+              600,
+              840
+            ]
+          },
+          "below": "painted-skin-strokes",
+          "levels": [
+            32,
+            64,
+            96,
+            128,
+            160,
+            192,
+            224,
+            231.47
+          ],
+          "ratios": [
+            [
+              1.033,
+              1.908
+            ],
+            [
+              0.609,
+              0.985
+            ],
+            [
+              0.526,
+              1.053
+            ]
+          ]
         }
       },
       "madeBy": "agent"
@@ -15311,30 +15374,30 @@
       "recipe": {
         "op": "fieldStrokes",
         "by": "agent",
-        "at": 1795754569591,
+        "at": 1795915783483,
         "seed": 7,
         "params": {
           "radius": 7,
-          "spacing": 5,
+          "spacing": 14,
           "length": [
-            22,
-            40
+            40,
+            70
           ],
           "width": [
-            6,
-            24
+            22,
+            44
           ],
           "opacity": [
             0.35,
-            0.55
+            0.6
           ],
           "hardness": 0,
           "step": 2,
           "minCoherence": 0,
-          "erode": 4,
+          "erode": 24,
           "taper": 0,
-          "jitter": 6,
-          "shift": 0.1,
+          "jitter": 4,
+          "shift": 0.15,
           "toneBelow": 150,
           "source": "painted-skin-field",
           "bake": true,
@@ -15343,54 +15406,39 @@
             "channel": "alpha"
           },
           "palette": {
-            "curve": "painted-skin",
+            "from": "photo",
+            "bands": 12,
             "stops": [
               {
-                "level": 128,
+                "level": 178,
                 "color": [
-                  142,
-                  106,
-                  93
+                  204,
+                  174,
+                  152
                 ]
               },
               {
-                "level": 152,
-                "color": [
-                  181,
-                  145,
-                  129
-                ]
-              },
-              {
-                "level": 174,
-                "color": [
-                  202,
-                  168,
-                  150
-                ]
-              },
-              {
-                "level": 192,
+                "level": 191,
                 "color": [
                   216,
-                  184,
-                  165
+                  186,
+                  166
                 ]
               },
               {
-                "level": 205,
+                "level": 204,
                 "color": [
-                  229,
-                  196,
-                  179
+                  231,
+                  198,
+                  181
                 ]
               },
               {
                 "level": 216,
                 "color": [
-                  238,
-                  207,
-                  191
+                  241,
+                  210,
+                  195
                 ]
               }
             ]
@@ -15399,210 +15447,6 @@
       },
       "clipTo": "painted-skin",
       "opacity": 0.65
-    },
-    {
-      "id": "painted-features",
-      "name": "照片·五官",
-      "kind": "image",
-      "imageFile": "images/painted-features.png",
-      "recipe": {
-        "op": "portraitFeatures",
-        "by": "agent",
-        "at": 1795754570339,
-        "params": {
-          "source": "photo",
-          "above": "painted-skin-strokes",
-          "jewellery": {
-            "stones": [
-              {
-                "x": 519,
-                "y": 627,
-                "r": 2.7
-              },
-              {
-                "x": 899,
-                "y": 647,
-                "r": 2.5
-              }
-            ],
-            "dangles": [
-              [
-                [
-                  897,
-                  629
-                ],
-                [
-                  899,
-                  644
-                ]
-              ]
-            ],
-            "chain": {
-              "left": [
-                [
-                  630,
-                  986
-                ],
-                [
-                  659,
-                  1005
-                ],
-                [
-                  719,
-                  1068
-                ]
-              ],
-              "right": [
-                [
-                  807,
-                  986
-                ],
-                [
-                  780,
-                  1005
-                ],
-                [
-                  727,
-                  1068
-                ]
-              ],
-              "pendant": [
-                723,
-                1068
-              ]
-            }
-          },
-          "hueTint": [
-            600,
-            990,
-            250,
-            130
-          ]
-        }
-      },
-      "madeBy": "agent"
-    },
-    {
-      "id": "painted-ink-shadow",
-      "name": "线稿原稿·对齐稿·颌下阴影",
-      "kind": "image",
-      "imageFile": "images/painted-ink-shadow.png",
-      "recipe": {
-        "op": "portraitInk",
-        "part": "shadow",
-        "by": "agent",
-        "at": 1795754577362,
-        "params": {
-          "source": "photo",
-          "ink": "ink",
-          "above": "painted-features",
-          "regions": {
-            "bottomProbe": [
-              600,
-              840
-            ]
-          },
-          "keep": [
-            [
-              449,
-              490,
-              545,
-              675
-            ],
-            [
-              880,
-              478,
-              962,
-              650
-            ]
-          ],
-          "remove": [
-            [
-              702,
-              578,
-              726,
-              648
-            ],
-            [
-              560,
-              984,
-              890,
-              1215
-            ]
-          ],
-          "jaw": {
-            "box": [
-              560,
-              735,
-              870,
-              822
-            ],
-            "x": 706
-          }
-        }
-      },
-      "madeBy": "agent"
-    },
-    {
-      "id": "painted-ink",
-      "name": "线稿原稿·对齐稿",
-      "kind": "image",
-      "imageFile": "images/painted-ink.png",
-      "opacity": 0.56,
-      "recipe": {
-        "op": "portraitInk",
-        "by": "agent",
-        "at": 1795754577431,
-        "params": {
-          "source": "photo",
-          "ink": "ink",
-          "above": "painted-features",
-          "regions": {
-            "bottomProbe": [
-              600,
-              840
-            ]
-          },
-          "keep": [
-            [
-              449,
-              490,
-              545,
-              675
-            ],
-            [
-              880,
-              478,
-              962,
-              650
-            ]
-          ],
-          "remove": [
-            [
-              702,
-              578,
-              726,
-              648
-            ],
-            [
-              560,
-              984,
-              890,
-              1215
-            ]
-          ],
-          "jaw": {
-            "box": [
-              560,
-              735,
-              870,
-              822
-            ],
-            "x": 706
-          }
-        }
-      },
-      "madeBy": "agent"
     }
   ]
 }

@@ -660,18 +660,19 @@ snapshots/<id>/files/<rel>      // 某个文件的旧字节——只在它即将
 
 `compo painted-portrait <dir> [params.json]` 与 `compo_painted_portrait`
 把一张照片画成肖像，作为**一个 op 批次**——复刻线（`demo/paint/`、
-`demo/portrait.compo`）花十一天手工做的事，在这里是五个 op，每层带配方：
+`demo/portrait.compo`）花十一天手工做的事，在这里是几个 op，每层带配方：
 
 | op | 造出什么 |
 |---|---|
 | `faceParse` | 照片的语义区域——照片没有解析时运行；只要给了 `parseRect` 也运行 |
-| `portraitTone` | 三个绘画区域（肤色、头发、上衣），各自的色调层，以及红晕 |
-| `fieldStrokes` ×3 | 上衣、头发、肤色的笔触，用的正是它们之下色调层的颜色 |
-| `portraitFeatures` | 在照片上量出来的眉、眼、唇、鼻，以及耳朵 |
-| `portraitInk` | 与色块对齐的线稿，以及颌下阴影 |
+| `portraitTone` | 三个绘画区域（肤色、头发、上衣），各自的底与色调层 |
+| `portraitGlaze` ×1–3 | 一个区域的细部：照片自己的亮度（五官不挖）铺成灰阶的明暗值层，颜色以正片叠底 / 滤色的罩染层上——缺省三个区域都罩染（2026-11-29） |
+| `fieldStrokes` ×3 | 上衣、头发、肤色的笔触——罩染之上用照片自己的色调、在落笔处量；色调层之上用它们之下色调层的颜色 |
+| `portraitFeatures` | 罩染过的皮肤上，测量找不到的东西（珠宝、衣物的色相）；皮肤没罩染时，从量出的形状画眉、眼、唇、鼻和耳朵——只有有事可画时才运行 |
+| `portraitInk` | 与色块对齐的线稿，以及颌下阴影——还有区域留给它描述时才落；三个区域都罩染时每一道边、每一根发丝都是画的，批次不落线稿 |
 
-照片的像素**只被测量，从不被复制**：每个输出像素都是一个色板颜色、
-一个蒙版值或一笔。这个批次和别的批次一样——`--print` 只打印不运行，
+照片的像素**只被测量，从不被复制**：每个输出像素都是一个纯色图层的颜色乘以蒙版值，
+或者是一笔；各层所依据的每个场，都是照片一片邻域的均值。这个批次和别的批次一样——`--print` 只打印不运行，
 `--dry-run --preview` 先看再落，owner 在编辑器里逐层审阅。
 
 ```jsonc
@@ -679,18 +680,10 @@ snapshots/<id>/files/<rel>      // 某个文件的旧字节——只在它即将
 {
   "source": "photo",                       // 照片图层（位于文档尺寸的图像层）
   "parseRect": [180, 80, 1070, 1260],      // 只解析照片的这个框
-  "ink": "ink",                            // 要对齐的线稿（只读，不写）
-  "id": "painted",                         // 图层取 <id>-cloth、<id>-hair、<id>-skin、<id>-features、<id>-ink
+  "ink": "ink",                            // 线稿：藏在画下面，哪里还有区域留给它描述就在哪里对齐（只读，不写）
+  "id": "painted",                         // 图层取 <id>-cloth、<id>-hair、<id>-skin——各带罩染和笔触
   "regions": { "bottomProbe": [600, 840] },
-  "jewellery": {                           // 测量找不到的东西：从照片上目测读出的点
-    "stones": [{ "x": 519, "y": 627, "r": 2.7 }],
-    "chain": { "left": [[630, 986], [659, 1005], [719, 1068]], "right": [[807, 986], [780, 1005], [727, 1068]], "pendant": [723, 1068] }
-  },
-  "hueTint": [600, 990, 250, 130],         // 领口下一件有自己的色相的衣服
-  "inkRules": {                            // 线稿规则的盒子
-    "keep": [[449, 490, 545, 675]], "remove": [[702, 578, 726, 648]], "jaw": { "box": [560, 735, 870, 822], "x": 706 }
-  },
-  "seed": 7, "stages": { "strokes": true, "features": true, "ink": true }
+  "seed": 7
 }
 ```
 
@@ -699,31 +692,41 @@ snapshots/<id>/files/<rel>      // 某个文件的旧字节——只在它即将
 头发吞掉一侧肩膀；用围着主体的框，标签与手工那次的逐像素相同。存下来的
 标签图始终覆盖整个图层（框外是背景）。`above` 指定画放在哪里（缺省：
 照片之上，有线稿时在线稿之上），`names` 给三个区域起名，`keepInkVisible`
-让原线稿在对齐后的线之下继续显示。
+让原线稿在画之下继续显示，`stages` 关掉笔触、五官或线稿。
 
-**只对某一张照片成立的东西是参数，绝不是缺省值。** 能干净解析的那个框、
-一条项链的各个点、线稿规则跳过的盒子，都是关于一幅图的事实：要么给出，
-要么这一阶段没有它也照做（没有珠宝、没有色相；没有线稿时只勾轮廓和领线）。
-笔画多宽、边界可以移动多远、一条曲线有哪些亮度档，是内核自己的缺省值，
-在人像线上量出来的。
+**只对某一张照片成立的东西是参数，绝不是缺省值。** 能干净解析的那个框，
+是关于一幅图的事实：要给出。罩染盖住的地方，照片自己的珠宝和衣物色相
+已经画进去了，所以 `jewellery`、`hueTint` 和线稿规则的盒子 `inkRules`，
+是给落在罩染没盖住的区域上的东西的——或者给 11-27 的那条线——否则就不给。
+笔画多宽、边界可以移动多远、低通有多宽，是内核自己的缺省值，在人像线上量出来的。
+
+**`glaze`** 说细部画在哪里、怎么量。`glaze: false` 是 11-27 时的那条线：
+一片片平涂的色调、从量出的形状重建的五官、贴在色块上的线稿。
+`glaze: { regions: ["skin"] }` 只罩染脸——头发和上衣保留它们的色调层、
+笔触所取的曲线和线稿。内核的旋钮放进同一个对象：`levels`（亮度档，一个区域）、
+`step`、`sigma` 与 `range`（低通：`range: 0` 是普通低通，以上是保边的）、
+`edge`、`glazes: false`（只要明暗值层）。
 
 **图层栈**，自底向上：隐藏的辅助层（各区域的色调场，以及肤色可落笔的
-地方），然后是上衣的色调层和它的笔触、头发的和它的笔触、肤色的、红晕、
-肤色的笔触、五官、颌下阴影、线稿。造出来的每一层都是 agent 的，带 `recipe`；
+地方），然后依次是上衣、头发、肤色三组——区域的底和它的一层色阶、它的
+罩染（最暗的值层在前，罩染色层在后）、它的笔触——肤色笔触之上，若有的话，
+是五官，再是线稿。造出来的每一层都是 agent 的，带 `recipe`；
 重跑是精确的——这些 op 读的是别的层，从不读自己写的层——重跑得到的像素
 逐字节相同。
 
-**三个 op**，各自可以单独使用：
+**四个 op**，各自可以单独使用：
 
 | op | 造出什么 |
 |---|---|
-| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 绘画区域和它们的色调。`regions` 是区域测量的旋钮（`smooth`、`snapStep`、`snapOut`、`darkLuma`、`backdropLuma`、`clothKeep`、`notch`、`notchFromEars`、`frame`、`bottomProbe`——不认识的会被拒绝）。图层：`<id>-<region>`（最暗一档颜色的纯色层，蒙版就是区域）、`<id>-<region>-t<k>`（其后每档一个剪贴的纯色层）、`<id>-skin-blush`（肤色量出的红度，剪贴到肤色），以及隐藏的 `<id>-<region>-field`（各层所依据的亮度场）和 `<id>-skin-dabs`（区域减去五官及其外扩 7 px——肤色可落笔之处，以透明度表示）。`levels`（各区域的色阶，缺省是人像的那几档）、`skinSigma`、`hair`、`cloth`、`faceWeight`、`blush` 是场与曲线的旋钮。每层的 `recipe` 记下 op 和它量出的曲线（`curve`，每个区域一张——重跑时不带，重跑会重新量） |
+| `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 绘画区域和它们的色调。`regions` 是区域测量的旋钮（`smooth`、`snapStep`、`snapOut`、`darkLuma`、`backdropLuma`、`clothKeep`、`notch`、`notchFromEars`、`frame`、`bottomProbe`——不认识的会被拒绝）。图层：`<id>-<region>`（最暗一档颜色的纯色层，蒙版就是区域）、`<id>-<region>-t<k>`（其后每档一个剪贴的纯色层）、`<id>-skin-blush`（肤色量出的红度，剪贴到肤色），以及隐藏的 `<id>-<region>-field`（各层所依据的亮度场）和 `<id>-skin-dabs`（肤色可落笔之处，以透明度表示：区域减去五官及其外扩 `skinDabs.margin` px——缺省 7——再减去、在给了 `skinDabs.slope` 时，明暗转得比它（每像素的亮度）更快的地方）。`levels`（各区域的色阶，缺省是人像的那几档）、`skinSigma`、`hair`、`cloth`、`faceWeight`、`blush` 是场与曲线的旋钮。每层的 `recipe` 记下 op 和它量出的曲线（`curve`，每个区域一张——重跑时不带，重跑会重新量） |
+| `portraitGlaze { source, id, name?, region?, above?, below?, clipTo?, regions?, levels?, step?, sigma?, range?, glazes?, edge? }` | 一个区域的细部，落成纯色层。照片的三个通道在区域内部被低通——五官**不挖**；`range: 0` 以上是保边的低通（普通低通会把眉毛抹细、把睫毛线抹淡）。亮度变成纯色层 `<id>`（最暗一档，盖住整个区域）和 `<id>-v1…`（每层是它那一档的灰阶，蒙版是场从下一档上来的累计份额——缺省在区域自己的范围里每 `step`（32）一档，除非给了 `levels`）；每个通道相对于亮度的比值变成 `<id>-rm` / `-rs` / `-gm` / …——通道低于它的亮度处是一层正片叠底的纯色层（颜色是最小的比值），高于处是一层滤色的纯色层。明暗 × 比值又是那个平滑过的通道，与 255 的一阶以内。`region` 选 `skin`（缺省）、`hair` 或 `cloth`；`above` 指定位置，或者 `below` 把这些层塞到一个指定层的下面（哪层罩染色层排在最后由区域说了算）；`clipTo` 把它们剪贴到一个图层；`edge` 是画越过区域边缘多远再淡出。每层的 `recipe` 记下档和量出的 `ratios`（重跑时不带比值，重跑会重新量）。来源需要有解析 |
 | `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | 一个图像层：眉毛取自它自己的暗度图，眼睛取自巩膜的上缘、虹膜团块和逐列的睫毛走向，嘴唇取自照片的红度、唇线在逐列亮度极小处，鼻子取自鼻小柱两侧的亮度极小处，耳朵的着色、耳甲和耳轮。`features: { brows?, eyes?, lips?, nose? }` 和 `ears` 选择画什么；`jewellery` 和 `hueTint` 要么给出要么没有。来源需要有解析；解析没找到的五官会被跳过并在日志里点名 |
-| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | 把 `ink` 层的线稿按几何与色块对齐——只读，不写——写成 `<id>`（不透明度 0.56），颌下阴影写成 `<id>-shadow`。移除：主体之外或距其外缘 6 px 以内的墨迹、旧的特征线、`remove` 盒子、深色上衣上的墨迹、紧致的斑点、逆着量出的流向的头发笔画、头发内部的墨迹；保留：`keep` 盒子里的一切（耳朵的轮廓就在边缘上），以及仍然描述色块的线；画出：每条保留的线以同一宽度和色调重描、下颌线从 `jaw.x` 那一列向外追踪成一条曲线、轮廓、领线 |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, overSkin?, neckline?, color?, opacity?, shadow? }` | 把 `ink` 层的线稿按几何与色块对齐——只读，不写——写成 `<id>`（不透明度 0.56），颌下阴影写成 `<id>-shadow`。移除：主体之外或距其外缘 6 px 以内的墨迹、旧的特征线、`remove` 盒子、深色上衣上的墨迹、紧致的斑点、逆着量出的流向的头发笔画、头发内部的墨迹；保留：`keep` 盒子里的一切（耳朵的轮廓就在边缘上），以及仍然描述色块的线；画出：每条保留的线以同一宽度和色调重描、下颌线从 `jaw.x` 那一列向外追踪成一条曲线、轮廓、领线。`overSkin: false` 让皮肤不落墨（画出来的边上再落线读起来像蒙版的边；这时不再找下颌线，除非 `jaw` 指明了它），`neckline: false` 不勾领线，`jaw: false` 照样追踪下颌线、在它的带里移去原来的笔画，但一条也不画——阴影保留 |
 
-笔触层取 `palette: { curve: "<id>-<region>" }`——色调层记录下的曲线——
-所以笔触用的正是它们之下的颜色；肤色的笔触另带 `toneBelow: 150` 和
-`skin-dabs` 区域。
+罩染之上，笔触层取 `palette: { from: source, bands }`——照片自己的色调，
+在落笔处量，档分得细；色调层之上取 `palette: { curve: "<id>-<region>" }`——
+色调层记录下的曲线——笔触用的正是它们之下的颜色。肤色的笔触另带
+`toneBelow: 150` 和 `skin-dabs` 区域。
 
 ### 版本 13 —— 图层笔画（绘画引擎 v2，笔画即数据）
 
@@ -808,8 +811,9 @@ tiltX?, tiltY?, rotation?, wheel?, timeMs? }], seed }` —— 与原生引擎
 | `toneBands { source, id, name?, above?, mask?, levels?, bands?, blur?, clip? }` | 色调分带 (v25)：量出来源图层的亮度→颜色曲线，写成纯色图层。`mask: { layer, channel? }` 把读取限定在某一层的蒙版或透明度内（缺省：整个画布）；`bands`（2..12，缺省 5）或显式 `levels`（升序的亮度色阶，0..255）；`blur`（px，缺省 4）是读色调时经过的低通。图层落在 `above` 或来源之上：底色层铺最暗一档的颜色、盖住整个区域，其后每个色阶一层剪贴层（`clip: false` 则不剪贴），各自由下一档起始的斜坡作蒙版——色阶之间画面从一档实测颜色渐变到下一档。色阶取等人口分位点，且任意两档相距不小于 6 个亮度级，所以色调比要的少的区域产出的图层更少（只有一档 = 只有底色层）；量到的颜色与上一档相同的色阶同样让出（平色背景会在不止一个亮度上量到它自己的颜色）。每层带自己的 `recipe`；文件是 `images/<id>.mask.png` 与 `images/<id>-t<k>.mask.png` |
 | `fieldStrokes { source, id, name?, above?, mask?, radius?, spacing?, length?, width?, opacity?, hardness?, step?, minCoherence?, erode?, taper?, jitter?, shift?, palette?, seed?, bake?, toneBelow? }` | 顺着方向场铺笔触：来源亮度的结构张量在 `radius`（缺省 6）内取平均，只在区域自身的像素上测（`mask` 的给法同 `toneBands`；不给时 = 来源的不透明像素，否则整个画布）。种子间距 `spacing` px（缺省 4），各沿流场追踪 `length` px（缺省 12..30），成为宽 `width`（缺省 1..2）、不透明度 `opacity`（缺省 0.35..0.65）的笔画；每笔取沿自己路径的平均亮度最接近的色阶的颜色（`palette`：量法同 `toneBands`，`bands` 或 `levels` 经 `blur`，或直接给 `colors`；或者给 `curve`，指明一个由 `toneBands` 或 `portraitTone` 造出的层，取它记录下的曲线作色板——笔触由此用的正是它们之下的颜色）。`jitter` 让每笔的颜色略有变化，`shift` 是取相邻一档的概率，`minCoherence`（缺省 0.1）是笔画不再信任方向场的可信度，`taper` 让两端变淡，`erode` 让种子避开区域边缘，`toneBelow` 让种子避开褶皱的暗处。同一个 `seed`，同一份规划。图层落在 `above` 或来源之上：缺省写成 `strokes`、由原生引擎重放（至多 10000 条）；或烘焙——没有上限，并带一份 `recipe`（见「顺着方向场铺笔触」）：`bake: 'native'` 让绘画引擎一趟把规划自己的记录栅格化，写出的就是记录重放的文件，逐字节相同；`bake: true` / `'ts'` 由共享的 TS 笔刷引擎栅格化，是另一个光栅器，为 2026-11-28 之前记下的配方保留。Rust 引擎镜像了这个 op——记录与 `bake: 'native'`，文件逐字节相同（`scripts/rust-field-strokes-parity.mjs`）；它拒绝 `bake: true` / `'ts'`，也拒绝合成器会先改动过的来源、`palette.from` 或蒙版面（变换、不透明度、蒙版、效果……），并指出走 TS 的 CLI。`palette.bands` 至少为 1；`palette.levels` 是非空的有限亮度列表 |
 | `portraitTone { source, id, names?, above?, regions?, levels?, skinSigma?, hair?, cloth?, faceWeight?, blush?, skinDabs? }` | 手绘肖像·色调：三个绘画区域——肤色、头发、上衣——对着照片量出来（人脸解析的类别形状，平滑、补洞，边界移到照片的亮度台阶上并沿轨道平滑），各自的明暗作为色调曲线落成平涂色层：区域之上一个底色纯色层，其后每档一个剪贴的纯色层，以及肤色的红晕（量出的红度）。隐藏的 `<id>-<region>-field` 层留住笔触层要读的亮度场；`<id>-skin-dabs` 留住肤色可落笔之处（区域减去五官及其外扩 7 px，以透明度表示）。`regions` 是区域测量的旋钮，`levels` 是各区域的色阶；不认识的键会被拒绝。来源需要有解析。每层带 `recipe`（见「手绘肖像」） |
+| `portraitGlaze { source, id, name?, region?, above?, below?, clipTo?, regions?, levels?, step?, sigma?, range?, glazes?, edge? }` | 手绘肖像·罩染（2026-11-29）：一个区域的细部，落成纯色层——照片的三个通道在区域内部被低通，五官不挖（`range: 0` 以上保边）；亮度是灰阶纯色层 `<id>`、`<id>-v1…`，蒙版是场在相邻两档之间的累计份额（每 `step`（32）一档）；每个通道相对于亮度的比值是正片叠底的纯色层 `<id>-<c>m`（低于 1）和滤色的纯色层 `<id>-<c>s`（高于 1）；`below` 把它们塞到一个指定层的下面，`edge` 是越过区域边缘多远。配方记下档和量出的 `ratios`（重跑时不带）。`region` 选 skin（缺省）、hair 或 cloth；来源需要有解析 |
 | `portraitFeatures { source, id, name?, above?, features?, ears?, jewellery?, hueTint? }` | 手绘肖像·五官：在一个图像层上画出在照片上量出的眉、眼、唇、鼻——眉毛自己的暗度图、巩膜之上的眼睑、虹膜团块和逐列的睫毛走向、嘴唇的红度与亮度极小处的唇线、亮度极小处的鼻孔——以及耳朵的着色、耳甲和耳轮。`features: { brows?, eyes?, lips?, nose? }` 和 `ears` 选择画什么；`jewellery`（`stones`、`dangles`、`chain`）和 `hueTint`（一个盒子）是从照片上目测读出的点——要么给出，要么没有。来源需要有解析 |
-| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, color?, opacity?, shadow? }` | 手绘肖像·线稿：把 `ink` 层的线稿——只读，不写——按几何与色块对齐，写成 `<id>`（不透明度 `opacity`，缺省 0.56），颌下阴影写成 `<id>-shadow`。`keep` 盒子保护任何规则都不能移除的墨迹（耳朵的轮廓就在主体边缘上）；`remove` 盒子丢掉被色块取代的形状；`jaw` 指明盒子，以及从哪一列向外追踪下颌线。来源需要有解析 |
+| `portraitInk { source, ink, id, name?, above?, regions?, keep?, remove?, jaw?, overSkin?, neckline?, color?, opacity?, shadow? }` | 手绘肖像·线稿：把 `ink` 层的线稿——只读，不写——按几何与色块对齐，写成 `<id>`（不透明度 `opacity`，缺省 0.56），颌下阴影写成 `<id>-shadow`。`keep` 盒子保护任何规则都不能移除的墨迹（耳朵的轮廓就在主体边缘上）；`remove` 盒子丢掉被色块取代的形状；`jaw` 指明盒子，以及从哪一列向外追踪下颌线。来源需要有解析 |
 | `paletteApply { id, swatch, index, target }` | v12 把色板颜色盖到 `shape.color` / `shape.stroke.color` / `text.color`（拷贝而非活引用——改色板后需重新盖章） |
 | `alignLayers { ids, to, edge }` | 把变换框对齐到画布或组并集的边/中心（left/hcenter/right/top/vcenter/bottom）；边界来自变换框或 PNG 头自然尺寸；x/y 落整数 |
 | `distributeLayers { ids, axis }` | 两极之间中心等距分布（≥3 图层；两极不动） |

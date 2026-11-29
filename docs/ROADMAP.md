@@ -6305,3 +6305,105 @@ Rust engine is for.
   color are at parity with gates of their own; `refineMask`, `fieldStrokes`
   (planner and trigonometric functions), hygiene and the validator were
   mirrored on 2026-11-28; the validator promises no false refusals.
+
+
+## 2026-11-29 — the face line: the glaze (likeness 60 → 83–89)
+
+The owner opened the face iteration: “把人脸绘画完成到几乎一样的地步” — finish the
+face painting to nearly the same; the capability gaps had been made up a round
+(the list of 11-24). What the line had was a face rebuilt from measured
+shapes — in the right place and still another face; the cold judges stopped it
+at 60 on likeness, and the four faults they named (the lips' lost smile, heavy
+eye lines, mottled skin, a wide hard jaw) were all one fault: the features
+were cut out of the skin's field and painted again from parameters.
+
+- **What landed: a region's fine painting as VALUES AND GLAZES
+  (`portraitGlaze`, `src/paint/portrait-glaze.ts`) — the way a face is worked
+  up in gouache.** The photo's three channels are low-passed inside the
+  region, features INCLUDED; the low-pass is edge-preserving (a neighbour
+  counts by its colour distance), so it flattens texture and leaves every
+  dark line its own — a plain one thins a brow and dulls a lash line. The
+  luminance becomes flat grey layers whose masks are the cumulative shares of
+  the field between stops (the values are greys at their own luminance, so
+  the layers reproduce the field between two stops as well as at them: a stop
+  every 32 is enough); each channel's ratio to that luminance becomes one
+  MULTIPLY layer where it is below 1 and one SCREEN layer where it is above.
+  Value × ratio is the smoothed channel again. Every layer is a flat colour
+  under a mask; no photo pixel is copied — each field is a mean over a
+  neighbourhood. The op takes `region` (skin by default), `below` (the layers
+  slip under the one that must show over them: which glaze comes out last is
+  the region's to say), `levels`, `step`, `sigma`, `range`, `edge`, and
+  `glazes: false` for a grey painting; every layer carries its recipe (the
+  stops and the measured ratios), and a re-run is byte-identical.
+- **The batch (`compo painted-portrait`, `compo_painted_portrait`) glazes
+  every region by default.** The strokes over a glaze take the photo's own
+  tones (`palette: { from, bands }`), the skin's dabs are broad and soft and
+  keep off the features; the features op carries only what no measurement
+  finds (the photo's own jewellery is painted), and the line art is laid only
+  while a region is left for it to describe — with every region glazed each
+  edge and strand is painted, and an outline round the hair read as a
+  cut-out. `glaze: false` is the line as it stood on 11-27; `glaze: {
+  regions: ['skin'] }` keeps the hair and the cloth in tone bands with their
+  line art. What is specific to ONE photograph shrank to the parse box.
+- **Two prototypes were thrown away on the way.** (1) Flat shapes: k-means
+  colours over the face, one layer per colour — the likeness jumped at the
+  whole-face scale, and at the feature scale the lash line wore a grey halo
+  and the mouth's corners were blobs: between two far-apart palette colours a
+  soft mask blends through mud, where the photo passes through its own
+  rosy-brown tones. (2) Softer weights by distance to the palette: no blobs,
+  still halos. A feature needs a CONTINUOUS painting, not a quantized one —
+  which is what values × ratios are.
+- **Measured against the photo** (the card's own instrument, `cases/task-corpus/portrait-painted-001`):
+  skin 0.92, hair 3.08, cloth 1.60 levels of mean |ΔRGB| (the 11-27 op-painted
+  portrait 6.28 / 4.49 / 2.62; the hand-made 5.59 / 4.64 / 2.67). The glaze
+  alone, before a stroke: 0.51 / 1.05 / 0.30.
+- **Cold judges — three rounds, four read-only readers a round, two a
+  picture, same sheet and form, told nothing of the method:**
+
+| round | what the painting was | hand-made baseline (likeness / features / craft) | this painting |
+|---|---|---|---|
+| 1 | plain low-pass, thin skin strokes, the line art kept | 64 / 59.5 / 61 | **89 / 81 / 69** |
+| 2 | edge-preserving, broad strokes, no line art | 65 / 56 / 55.5 | **87.5 / 79.5 / 67** |
+| 3 | + strokes off the form shadows, the edge reach 1.2 | 64.5 / 51.5 / 52.5 | **83 / 74.5 / 69.5** |
+
+  The scores move ±5 between rounds on the same picture (two readers a
+  picture is few), and do not move with the numbers: round 3's painting is
+  the closest of the three to the photo by every measure. Across the three
+  rounds this painting stands about +21 on likeness, +23 on features and +13
+  on craft over the hand-made baseline judged in the same round.
+- **What the judges' claims were when measured.** Three claims did not hold:
+  "the mouth is wider" (its width row by row, within 1–2 px of the photo's),
+  "the eye lines are heavy, the brows thick" (the dark pixels of each feature
+  within ±4 % of the photo's at three darkness cuts — the 11-27 portrait's
+  left brow had 34 % more), "the face is wider" (the outline within 0–2 px on
+  every row but the ear lobes). Two held, and were older than this round:
+  (1) **the skin's stroke layer had been a 95 %-opaque coat** whose darkest
+  stops sat 15–30 levels above the photo — a light halo round every feature
+  since the stroke stage of 11-24, and half of the "mottled grey-yellow
+  skin"; over a glaze the strokes are measured off the photo where they land
+  and stand apart. (2) **a stroke has one colour for its whole path**: a
+  broad one across the under-jaw shadow laid the mean of light and shade
+  over both (10–18 levels off; the chin read round) — since then the skin
+  takes no stroke where its shading turns faster than `skinDabs.slope` luma
+  per px.
+- **What stands against it.** Every reader of every round says "too few
+  strokes, like smoothed skin — a filter, not a painting". That is the
+  trade this round chose, on the owner's words: the more visible the strokes,
+  the further the picture from the photo (a thin long stroke on smooth skin
+  reads as a wrinkle — round 1's "extra wrinkles on the forehead"). Where
+  the hand should show more is a taste decision for the owner; the knobs are
+  named in the manual.
+- **Checked**: `test/painted-portrait.test.ts` (18) — the kernels against
+  the hand-made outputs (unchanged), the glaze's layers reproducing the
+  photo's smoothed colour (to 0.5 of 255) and keeping a dark line darker
+  than a plain low-pass as wide, every mask inside the region's reach and
+  complete inside the region, the ops and 20 refusals (a refused batch leaves
+  the stack and its files as they were), the batch glazed and unglazed and
+  the skin glazed alone, the re-runs byte-identical (the glaze's from either
+  of its layers, under the same strokes), the card's numbers end to end.
+- **Not done**: the hand (above); the region kernels' boundaries are the
+  snapped boundary's own staircase under a loupe (they are checked against
+  the hand-made masks, and a smoother boundary is their change); the Rust
+  engine mirrors none of it (the decision of 11-28: the mirror comes after);
+  the editor's entry (图层 › 手绘肖像…) is still the next unit; the defaults
+  were measured on one portrait.

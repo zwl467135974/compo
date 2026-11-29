@@ -46,6 +46,9 @@ try {
     // hand-written recipes, as the dialogs and the portrait ops write them
     { id: 'tones', kind: 'solid', solid: { color: [1, 2, 3] }, madeBy: 'agent',
       recipe: { op: 'toneBands', part: 'tone 2', by: 'owner', at: 1764100000000, params: { source: 'photo', levels: [16, 28.5, 44], blur: 4, name: '色阶', clip: true, curve: [{ level: 16, color: [23, 15, 12] }] } } },
+    // a glaze layer, as portraitGlaze writes it: the stops and the measured ratios are the record, not inputs
+    { id: 'glaze', kind: 'solid', solid: { color: [37, 37, 37] }, mask: { file: 'images/photo.png', enabled: true, linked: true }, madeBy: 'agent',
+      recipe: { op: 'portraitGlaze', part: 'glaze rs', by: 'agent', at: 1764100000002, params: { source: 'photo', id: 'glaze', region: 'skin', below: 'strands', levels: [32, 64, 96, 128, 160, 192, 224], ratios: [[1.03, 1.91], [0.61, 0.98], [0.53, 1.05]] } } },
     { id: 'strands', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent',
       recipe: { op: 'fieldStrokes', by: 'agent', at: 1764100000001, seed: 11, params: { source: 'photo', bake: 'native', spacing: 3.6, palette: { bands: 5, stops: [{ level: 20, color: [1, 2, 3] }] } } } },
     { id: 'plain', kind: 'image', imageFile: 'images/photo.png', madeBy: 'agent' },
@@ -107,10 +110,14 @@ try {
   say(r.ts.status !== 0 && r.rs.status !== 0, 'a missing project fails on both');
 
   // ---- recipe: what made a layer ------------------------------------------------
-  for (const id of ['tones', 'strands', 'plain', 'photo']) {
+  for (const id of ['tones', 'glaze', 'strands', 'plain', 'photo']) {
     r = both(['recipe', BASE, id]);
     say(r.same && r.ts.status === 0 && JSON.parse(r.ts.stdout).rerun.length === 1, `recipe ${id}: the same record and rerun batch`, `ts:\n${norm(r.ts.stdout)}\n      rust:\n${norm(r.rs.stdout)}`);
   }
+  // the glaze's recipe keeps what it measured for the record; a re-run measures again and leaves the ratios out
+  r = both(['recipe', BASE, 'glaze']);
+  { const batch = r.ts.status === 0 ? JSON.parse(r.ts.stdout).rerun[0] : null;
+    say(r.same && !!batch && batch.op === 'portraitGlaze' && !('ratios' in batch) && batch.id === 'glaze-again' && batch.levels.length === 7 && batch.below === 'strands', 'a glaze recipe re-runs without its recorded ratios, and with its stops — alike on both engines'); }
   r = both(['recipe', BASE, 'bare']);
   say(r.ts.status === 3 && r.rs.status === 3 && norm(r.ts.stderr) === norm(r.rs.stderr), 'a layer without a recipe: the same words, the same exit', `${r.ts.status}/${r.rs.status}: ${norm(r.ts.stderr)} | ${norm(r.rs.stderr)}`);
   r = both(['recipe', BASE, 'nope']);

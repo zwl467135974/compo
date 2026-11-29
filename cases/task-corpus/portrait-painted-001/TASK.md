@@ -3,120 +3,131 @@
 [English](TASK.md) | [中文](TASK.zh-CN.md)
 
 **Profession** Portrait / character paint artist · **Task type** a photo
-becomes a flat-colour painted portrait, **through compo** · **Estimated time**
-one command, about half a minute at 1424×1796 (the same portrait painted by
-hand took the replication line eleven days)
+becomes a painted portrait that keeps the face, **through compo** ·
+**Estimated time** one command, about forty seconds on 1424×1796 (the same
+portrait took the hand-made line eleven days)
 
 This is the closing card of the iteration list (§5,
-`docs/compo-iteration-list-2026-11-24.md`): the list is closed when the
-replication line can be re-run through compo instead of around it.
+`docs/compo-iteration-list-2026-11-24.md`): the list closes when the
+replication line can be re-run through compo, not around it.
 
 ## Materials (in `materials/`)
 
-- `portrait-base.png` (1424×1796): the source photo, read for measurement
+- `portrait-base.png` (1424×1796): the original photo, for measurement only
 - `skin.region.png`, `hair.region.png`, `cloth.region.png`: the three region
-  masks at document resolution — the instrument samples inside them (eroded by
-  3, 4 and 3 px, so a silhouette's antialiasing is not scored as paint tone)
-- `cold-review-current.png`: a prepared side-by-side sheet for a cold judge
+  masks at document resolution — the instrument samples inside them (eroded
+  by 3, 4 and 3 px; the contour's anti-aliasing is not the painting's tone)
+- `cold-review-current.png`: the side-by-side sheet prepared for the cold
+  judges — the photo and this deliverable, the bust and the face
 
 The line art that goes with the photo is the reference project's `ink` layer
-(`proj/images/ink.png`): the generator's traced lines with the owner's
-hand-drawn corrections merged in — an editor session's work.
+(`proj/images/ink.png`): the generator's lines with the owner's hand-drawn
+corrections merged in — the product of an editor session.
 
 ## Deliverable
 
-`deliverable.png` (1424×1796): the painted portrait — palette colours,
-measured masks, measured features and seeded strokes. No photo pixel is
-copied into it.
+`deliverable.png` (1424×1796): a painted portrait — the photo's own values
+and colour as flat layers, strokes in the photo's own tones, the line art
+hidden under the painting. No photo pixel is copied: every field the layers
+are cut from is a mean over a neighbourhood of the photo.
 
-## How the reference run was made
+## How the reference solution was made
 
 ```sh
-compo painted-portrait proj portrait.json --print     # the batch, without running it (reference-ops.json)
-compo painted-portrait proj portrait.json             # runs it: 11 ops, every layer with its recipe
+compo painted-portrait proj portrait.json --print     # the batch itself, not run (reference-ops.json)
+compo painted-portrait proj portrait.json             # run it: 12 ops, every layer with its recipe
 compo render proj -o deliverable.png
 ```
 
-`portrait.json` holds what is true of **this** photo and of no other: the
-box round the subject that parses cleanly, the points of the jewellery and
-the tinted garment read off the photo by eye, and the boxes the line-art
-rules skip. Everything else — how wide a stroke, how far a boundary moves,
-which luma stops a curve has — is the kernels' default, measured on the
-portrait line. `proj/` is the project as the command left it (29 layers):
-open it in the editor to review the painting layer by layer — each made layer
-carries its recipe (配方… in the layer's context menu) and re-runs exactly.
+`portrait.json` holds what is true of **this one** photograph: the box round
+the subject that parses cleanly, and where to probe the subject's bottom row.
+Since 2026-11-29 that is all of it — the jewellery points, the garment's hue
+and the line-art boxes the solution of 11-27 needed are painted by the glaze
+now. Everything else — how wide a stroke, how wide the low-pass, a stop every
+how many levels — is a kernel default, measured on the portrait line.
+`proj` is the project after the command has run (53 layers): open it in the
+editor and review the painting layer by layer — every made layer carries its
+recipe (the layer's context menu, 配方…) and re-runs exactly.
 
-`hand-made.png` is the baseline the numbers and the judges are set against:
-the same portrait as `demo/paint/` painted it by hand
+`hand-made.png` is the baseline for the numbers and for the judges: the same
+portrait as `demo/paint/` painted it by hand
 (`demo/genesis-face/live-look-full.png`).
 
-## Acceptance instrument
+## Acceptance
 
-**1. The numbers.** `npx tsx scripts/task-accept-portrait-painted001.ts cases/task-corpus/portrait-painted-001`
-— all 8 checks must pass:
+**1. Numbers.** `npx tsx scripts/task-accept-portrait-painted001.ts cases/task-corpus/portrait-painted-001`
+— 8 items, all must pass:
 
-1. the output is exactly 1424×1796, the source's size;
-2. the skin's mean absolute RGB difference from the photo, inside the eroded
-   mask, is ≤ 6.5/255;
-3. the hair's is ≤ 6/255;
-4. the cloth's is ≤ 4/255.
+1. the output is exactly 1424×1796, the photo's own size;
+2. the skin region (eroded) differs from the photo by a mean absolute RGB
+   difference ≤ 6.5/255;
+3. the hair ≤ 6/255;
+4. the top ≤ 4/255.
 
-The thresholds are the hand-made run's own numbers with a margin (it measures
-5.59, 4.64 and 2.67): a painting that keeps the photo's colour as well as the
-hand did passes.
+The thresholds are the hand-made version's own numbers with some room (it
+measured 5.59, 4.64, 2.67): a painting that keeps colour as well as the hand
+did passes.
 
-**2. A cold judge.** Fresh readers, told nothing of how either picture was
-made, each see the photo beside ONE painting — whole and at the face — and
-score it 0–100 on likeness, features and craft, and name its three worst
-faults. Read-only, a word limit, a fixed form: a judge is a reader, not an
-operator (docs/coloring-retrospective-2026-11-24.md). **The painting stands
-level with the baseline when its mean score in each category is within 10 of
-the baseline's** — judged in the same round, with the same sheets and form.
-A judge's estimate is a hypothesis, not a measurement: before changing a
-shape for a judge's note, measure the photo.
+**2. Cold judges.** Readers who know nothing, told nothing of how either
+picture was made, each look at the photo beside **one** painting — the whole
+bust and the face — and grade likeness, features and craft 0–100 each, and
+name the three worst problems. Read-only, a word limit, a fixed form: a judge
+is a reader, not an operator (docs/coloring-retrospective-2026-11-24.md).
+**This painting stands with the baseline when the three category means are
+within 10 points of its** — judged in the same round, the same sheets and
+form. A judge's estimate is a hypothesis, not a measurement: before a shape
+is changed for one sentence of a judge's, measure the photo.
 
-## Where the reference run stands (2026-11-27)
+## Where the reference solution stands (2026-11-29)
 
-**Numbers: PASS 8/8** — skin 6.28, hair 4.49, cloth 2.62 (mean |ΔRGB| out of
-255; the hand-made baseline 5.59 / 4.64 / 2.67).
+**Numbers: PASS 8/8** — skin 0.92, hair 3.08, top 1.60 (mean |ΔRGB| of 255;
+the hand-made baseline 5.59 / 4.64 / 2.67; this card's solution of 11-27
+6.28 / 4.49 / 2.62).
 
-**Cold judges: four readers, two per picture, same round, same form.**
+**Cold judges: three rounds, four read-only readers a round, two a picture,
+the same sheets and form.** The baseline was judged again in every round, so
+that each comparison is within one round:
 
-| | likeness | features | craft | mean |
-|---|---|---|---|---|
-| hand-made baseline | 65, 68 | 58, 60 | 56, 62 | **66.5 / 59 / 59** |
-| this deliverable (through compo) | 60, 60 | 55, 58 | 60, 60 | **60 / 56.5 / 60** |
+| round | what this deliverable was | hand-made baseline | this deliverable |
+|---|---|---|---|
+| 1 | a plain low-pass, thin skin strokes, the line art kept | 68, 60 / 64, 55 / 62, 60 → **64 / 59.5 / 61** | 90, 88 / 82, 80 / 68, 70 → **89 / 81 / 69** |
+| 2 | the edge-preserving low-pass, broad strokes, no line art | 60, 70 / 50, 62 / 48, 63 → **65 / 56 / 55.5** | 87, 88 / 79, 80 / 76, 58 → **87.5 / 79.5 / 67** |
+| 3 | strokes kept off the form shadows — **this deliverable** | 74, 55 / 63, 40 / 60, 45 → **64.5 / 51.5 / 52.5** | 84, 82 / 77, 72 / 71, 68 → **83 / 74.5 / 69.5** |
 
-Within 10 in every category: craft level (60 against 59), features 2.5
-under, likeness 6.5 under. Two readers a picture is few, and the readers
-disagree with each other by up to 6 points on one picture — but the likeness
-gap is recorded as it is, not waved off as noise. Stated plainly: the
-threshold (within 10) was set after this round was read; it is a calibration,
-not a blind prediction, and a later round should test it blind.
+(cells: likeness / features / craft; a, b = the two readers.) Every category
+is above the baseline's in every round — likeness by about 21, features by
+about 23, craft by about 13 — and every category is within 10 of the 11-27
+solution's 60 / 56.5 / 60 or above it. Two readers a picture is few, and the
+scores move ±5 between rounds on the same picture: round 3's is the closest
+of the three to the photo by every measure, and scored lowest on likeness.
+Say it plainly, as the 11-27 round did: the "within 10" line was set after a
+round had been read; this is a calibration, not a blind test.
 
-**What the four named** — the same faults on both pictures, which is what
-two paintings from one set of measurements should show:
+**What the four readers of round 3 named on this deliverable:**
 
-1. the lips are a flat block of red with a hard edge, the corners do not
-   turn up, and the photo's slight smile is gone;
-2. the eye lines are heavy — a dark smudge at the outer corners — the eyes
-   read stiff and not quite a pair;
-3. the skin of the cheeks and forehead is mottled and grey-yellow;
-4. the jaw reads wide and its outline hard; the nose is two dark dots with
-   little form round them.
+1. too few strokes — "smoothed skin, a filter rather than a hand-painted
+   picture" (both readers); the hair "in sheets, without strands"; the top
+   "flat";
+2. "the face wide and round, the chin not pointed";
+3. "the eyes big and round, the eye lines heavy, the brows thick"; "the mouth
+   wider, its smile weaker".
 
 ## Attribution
 
-Every remaining note is a **kernel** note, not a command note: the command
-re-runs the line (that was this card's question), and what it re-runs is
-what the line measured. The smile at the mouth's corners, the weight of the
-eye lines, the jaw's outline, the nose's form are the painted-portrait
-kernels' next work (`src/paint/portrait-features.ts`,
-`portrait-ink.ts`) — and the likeness score has stopped there since the
-hand-made rounds too.
+(1) is the trade this round chose, on the owner's words ("几乎一样"): the
+more visible the strokes, the further the picture is from the photo — a thin
+long stroke on smooth skin reads as a wrinkle (round 1: "extra wrinkles on
+the forehead"). Where the hand should show more is the owner's to decide;
+the knobs are named in the manual page. (2) and (3) were measured before
+anything was changed for them, and were not found: the face's outline row by
+row within 0–2 px of the photo's (the lips' width within 1–2 px), and each
+feature's dark pixels within ±4 % of the photo's at three darkness cuts.
+They are recorded as the readers said them, not smoothed away as noise —
+and not chased.
 
-## PS-feature set
+## Photoshop feature set
 
-Photoshop has no photo-to-painted-portrait command. What the line uses:
-face parsing and region masks, tone curves as layers, features measured on
-the photo, direction-field strokes, line art reconciled by geometry.
+Photoshop has no photo-to-painted-portrait command. What this line uses: the
+face parse and region masks, flat value layers with multiply / screen colour
+glazes, strokes along a measured direction field, a line art reconciled by
+geometry (where a region is left for it).

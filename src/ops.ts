@@ -27,7 +27,7 @@ import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } fro
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
 import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
-import type { PortraitFeaturesOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
+import type { PortraitFeaturesOp, PortraitGlazeOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -636,6 +636,7 @@ type OpBody =
   // `compo painted-portrait` and the editor's 图层 › 手绘肖像… run all five as
   // one batch. Their parameters are the kernels' own (src/paint/portrait-*.ts).
   | ({ op: 'portraitTone' } & PortraitToneOp)
+  | ({ op: 'portraitGlaze' } & PortraitGlazeOp)
   | ({ op: 'portraitFeatures' } & PortraitFeaturesOp)
   | ({ op: 'portraitInk' } & PortraitInkOp)
 
@@ -2152,10 +2153,11 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       console.error(`fieldStrokes ${op.id}: ${plan.strokes.length} strokes ${bake ? `baked (${bake})` : 'as records'} from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
       break;
     }
-    case 'portraitTone': case 'portraitFeatures': case 'portraitInk': {
+    case 'portraitTone': case 'portraitGlaze': case 'portraitFeatures': case 'portraitInk': {
       // the painted portrait (the iteration list's §5) — src/ops-portrait.ts
-      const { applyPortraitTone, applyPortraitFeatures, applyPortraitInk } = await import('./ops-portrait.js');
+      const { applyPortraitTone, applyPortraitGlaze, applyPortraitFeatures, applyPortraitInk } = await import('./ops-portrait.js');
       if (op.op === 'portraitTone') await applyPortraitTone(m, root, op);
+      else if (op.op === 'portraitGlaze') await applyPortraitGlaze(m, root, op);
       else if (op.op === 'portraitFeatures') await applyPortraitFeatures(m, root, op);
       else await applyPortraitInk(m, root, op);
       break;
