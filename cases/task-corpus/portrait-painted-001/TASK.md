@@ -80,7 +80,7 @@ is changed for one sentence of a judge's, measure the photo.
 
 ## Where the reference solution stands (2026-11-29)
 
-**Numbers: PASS 8/8** — skin 0.92, hair 3.08, top 1.60 (mean |ΔRGB| of 255;
+**Numbers: PASS 8/8** — skin 0.91, hair 2.77, top 1.53 (mean |ΔRGB| of 255;
 the hand-made baseline 5.59 / 4.64 / 2.67; this card's solution of 11-27
 6.28 / 4.49 / 2.62).
 

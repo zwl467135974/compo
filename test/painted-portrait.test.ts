@@ -703,6 +703,34 @@ await test('glaze: the values reproduce the photo\'s smoothed luminance and the 
   let beyond = 0;
   for (const l of g.layers.slice(0, 1)) for (let i = 0; i < N; i++) if (skin[i] === 0 && l.mask[i] > 0.01) beyond++;
   assert(beyond > 300, `${beyond} px of the painting lie past the region's edge`);
+  // toward the regions beside it the photo is read from both sides of a
+  // boundary. From its own region alone, the edge of a steep transition
+  // (skin into hair) took the mean of its inside — a pale gap before the
+  // hair, and the hair's first rows read as an outline (the owner, 2026-11-29)
+  const union = new Float32Array(N);
+  for (let i = 0; i < N; i++) union[i] = regions.skin[i] >= 0.5 || regions.hair[i] >= 0.5 || regions.cloth[i] >= 0.5 ? 1 : 0;
+  const band = new Uint8Array(N);
+  let bandN = 0;
+  { const e = erode(bin, W, H, 5); for (let i = 0; i < N; i++) if (bin[i] > 0.5 && e[i] < 0.5) { band[i] = 1; bandN++; } }
+  const off = (f: Float32Array): number => { let s = 0; for (let i = 0; i < N; i++) { if (!band[i]) continue; for (let c = 0; c < 3; c++) s += Math.abs(f[i * 3 + c] - photo[i * 4 + c]); } return s / (3 * Math.max(1, bandN)); };
+  const ownSide = of(planPortraitGlaze(photo, skin, W, H, { sigma: 1.5, range: 0, edge: 0 }));
+  const bothSides = of(planPortraitGlaze(photo, skin, W, H, { sigma: 1.5, range: 0, edge: 0 }, union));
+  assert(bandN > 5000 && off(bothSides) < off(ownSide) * 0.75, `the 5px band inside the skin's edge: ${off(bothSides).toFixed(2)} from the photo read from both sides, against ${off(ownSide).toFixed(2)} from the skin's own side alone`);
+  // …the painting is whole over the region's own feather wherever the subject
+  // continues (a half-covered feather showed the tone layers beneath), and
+  // complete under the regions painted over it
+  const beneath = planPortraitGlaze(photo, skin, W, H, { sigma: 1.5, range: 0, edge: 0 }, union, regions.hair);
+  const baseMask = beneath.layers[0]!.mask;
+  let half = 0, underHair = 0, outer = 0;
+  { const sb = new Float32Array(N); for (let i = 0; i < N; i++) sb[i] = union[i] >= 0.5 ? 1 : 0;
+    const inner = erode(sb, W, H, 1);
+    for (let i = 0; i < N; i++) {
+      if (skin[i] > 0.001 && inner[i] > 0.5 && baseMask[i] < 0.999) half++;
+      if (regions.hair[i] >= 0.5 && baseMask[i] < 0.999) underHair++;
+      // (under the hair it is whole by design, and hidden there)
+      if (inner[i] < 0.5 && regions.hair[i] < 0.5 && baseMask[i] > skin[i] + 0.001) outer++;
+    } }
+  assert(half === 0 && underHair === 0 && outer === 0, `${half} px of the skin's own feather half-covered, ${underHair} under the hair, ${outer} px of the outer edge covered past its fade`);
 });
 
 await test('glaze: what the kernel refuses', () => {

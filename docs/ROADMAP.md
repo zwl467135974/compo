@@ -6407,3 +6407,58 @@ were cut out of the skin's field and painted again from parameters.
   engine mirrors none of it (the decision of 11-28: the mirror comes after);
   the editor's entry (图层 › 手绘肖像…) is still the next unit; the defaults
   were measured on one portrait.
+
+
+## 2026-11-29, later — the owner's eye: a pale gap and an outline at every boundary
+
+The owner looked at the glazed portrait and named what the numbers had not:
+"边缘的描边黑色笔线…描边和上色区明显有一点点空隙" — along the hair's edge
+against the cheek, at the hairline, round the ear, a thin dark outline with a
+paler slit between it and the colour. At the normal view invisible; under a
+loupe plain.
+
+- **Measured before anything moved.** Row 500 across the right cheek's hair
+  edge: the photo descends 106, 93, 80, 67, 58, 54 …; the painting read 107,
+  94, **86, 88**, 63, 52 — twenty-one levels too light where the hair begins,
+  then the hair's first rows. A pale slit before a steep drop: the eye reads
+  the drop as a line and the slit as the gap between the line and the colour.
+- **Three causes, each its own fix.** (1) *A boundary pixel was measured from
+  its own region's side alone* — the skin's field at the hair's edge was the
+  mean of the skin beside it, (109,92,93) where the photo has (70,50,46).
+  The op now hands the kernel the painted subject (the three regions), and
+  the photo is read from both sides of a boundary; only at the subject's own
+  edge, against the backdrop, does the reading stay one-sided. (2) *A
+  region's feathered edge half-showed the tone layers under the glaze* — a
+  region's base is one flat colour, the skin's a light one: through the
+  feather it laid a line of its own between the hair's glaze and the skin's.
+  The glaze is now whole over its own feather wherever the subject continues,
+  and complete under the regions painted over it. (3) *The strokes ran along
+  the edge* — a strand within a few px of the region's edge lies parallel to
+  it and reads as an outline: the hair's and the cloth's strokes now keep 6 px
+  off it.
+- **A latent bug, found because (2) uncovered it.** In the edge-preserving
+  pass a pixel with no neighbour of a like colour (a transition pixel between
+  hair and backdrop) was left at zero — black. It sat where no layer covered;
+  the moment the feather was covered it drew a black outline round the hair
+  and the shoulders. The fields now start from the plain low-pass and the
+  edge-preserving pass writes over it.
+- **After:** the same row reads 107, 94, 80, 65, 57, 53, 50 — within three
+  levels of the photo, monotonic as the photo is. Checked at the hairline,
+  the ear's rim (its pale grey outline is gone) and the hair over the
+  shoulder. The card's numbers: skin 0.91, hair 2.77, cloth 1.53 (were
+  0.92 / 3.08 / 1.60); the deliverable repainted.
+- **Tuition:** a mean taken on one side of an edge is not the edge. Where two
+  painted regions meet, measure across; where the subject meets the
+  backdrop, measure from inside — and say which is which in the kernel, not
+  in the reader's head. And a field left at zero is a pixel waiting for a
+  layer to uncover it: seed every pass with the one beneath it.
+- **Checked:** the kernel's test reads the 5 px band inside the skin's edge
+  from both sides and from one (the band's error against the photo falls by a
+  quarter and more), and asserts the painting whole over its own feather,
+  complete under the hair, and no wider at the outer edge than its fade;
+  `test/painted-portrait.test.ts` 18, the card's numbers end to end.
+- **Still so:** the subject's outer silhouette is a little harder and darker
+  than the photo's (the photo's edge is an ~8 px blend into white; the
+  painting's is the region's boundary with a 1 px fade) — to match it the
+  coverage would have to follow the measured blend, which is a small piece
+  of work of its own.

@@ -77,7 +77,10 @@ As the agent, one call:
   are the cumulative shares of the field between stops; each channel's ratio
   to that luminance becomes one multiply layer (below 1) and one screen layer
   (above 1). Value × ratio is the smoothed channel again — the layers
-  reproduce the smoothed photo to under one level of 255
+  reproduce the smoothed photo to under one level of 255. On a boundary between
+  regions the photo is read from both of its sides — read from one region's
+  side alone, the edge of a steep transition stands twenty levels off, and
+  reads as an outline with a gap before it
 - `fieldStrokes` lays the strokes over it, in the photo's own tones measured
   where they land: strands along the hair's flow, long strokes on the cloth,
   and on the skin a few broad soft dabs — off the features, and off wherever
@@ -103,7 +106,7 @@ As the agent, one call:
   features and off wherever the skin's shading turns faster than
   `skinDabs.slope` luma per px
 - **"Nearly the photo" and "reads as painted" pull against each other.** The
-  card's numbers: skin 0.92, hair 3.08, cloth 1.60 levels of mean difference
+  card's numbers: skin 0.91, hair 2.77, cloth 1.53 levels of mean difference
   from the photo (the hand-made portrait 5.59 / 4.64 / 2.67). Cold readers
   score it 83–89 on likeness against the hand-made 64–65 — and still say
   "too few strokes, like smoothed skin". More visible strokes are further

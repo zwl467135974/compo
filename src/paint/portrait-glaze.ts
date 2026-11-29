@@ -7,11 +7,17 @@
  * INCLUDED. An eye, a lip, a nostril are where the likeness lives; rebuilt
  * from parameters they sit in the right place and are still somebody
  * else's (the cold judges' "heavy eye lines", "the lips' lost smile"). The
- * low-pass is the measurement: each field is a mean over a neighbourhood,
- * read only inside the region and extended to its edge from the inside.
- * With `range` above 0 it is edge-preserving — a neighbour counts by its
- * colour distance — which flattens texture and leaves every edge as soft
- * as the photo has it.
+ * low-pass is the measurement: each field is a mean over a neighbourhood
+ * of the photo, read where the painted subject is — the region and, through
+ * `subject`, the regions beside it — so that a pixel on a boundary is
+ * measured from both of its sides. Read from its own region alone, the
+ * edge of a steep transition took the mean of its inside and stood 20-40
+ * levels off (the owner, 2026-11-29: a pale gap before the hair, and the
+ * hair's first rows read as an outline). At the subject's own edge,
+ * against the backdrop, the reading stays one-sided — a photo's silhouette
+ * is a blur. With `range` above 0 the low-pass is edge-preserving — a
+ * neighbour counts by its colour distance — which flattens texture and
+ * leaves every dark line its own.
  *
  *   values   the luminance of the smoothed channels, as flat grey layers
  *            whose masks are the cumulative shares of the field between
@@ -78,12 +84,19 @@ export interface PortraitGlaze {
 
 const CHANNELS = ['红', '绿', '蓝'] as const;
 
-/** the values that make one painting of a region: `levels` are the grey of each layer, `masks` the cumulative shares between consecutive stops (the first is the whole region) */
+/** The values and tints that make one painting of a region. `levels` are the grey of each layer, `masks` the
+ *  cumulative shares between consecutive stops (the first is the whole region). `subject`, when given, is where
+ *  the photo may be read: the region and the regions painted beside it. `under`, when given, is where the
+ *  painting must be complete although it is not this region — the regions painted OVER this one: their edge
+ *  feathers, and where two feathered coverages overlap neither is whole, so the tone layers beneath (a
+ *  region's base is one flat colour) showed through as a line of its own. */
 export function planPortraitGlaze(
-  d: ArrayLike<number>, region: Float32Array, w: number, h: number, params: PortraitGlazeParams = {},
+  d: ArrayLike<number>, region: Float32Array, w: number, h: number, params: PortraitGlazeParams = {}, subject?: Float32Array, under?: Float32Array,
 ): PortraitGlaze {
   const N = w * h;
   if (region.length !== N) throw new Error(`portraitGlaze: the region (${region.length} px) does not match the picture (${N} px)`);
+  if (subject !== undefined && subject.length !== N) throw new Error(`portraitGlaze: the subject (${subject.length} px) does not match the picture (${N} px)`);
+  if (under !== undefined && under.length !== N) throw new Error(`portraitGlaze: the under (${under.length} px) does not match the picture (${N} px)`);
   const sigma = params.sigma ?? 2.4;
   if (!Number.isFinite(sigma) || sigma < 0.3 || sigma > 40) throw new Error('portraitGlaze: sigma must be 0.3..40 px');
   const range = params.range ?? 16;
@@ -93,25 +106,35 @@ export function planPortraitGlaze(
   const edge = params.edge ?? 1.2;
   if (!Number.isFinite(edge) || edge < 0 || edge > 20) throw new Error('portraitGlaze: edge must be 0..20 px');
 
-  // the pixels the fields are read on: the region less its 1px feather,
-  // where a pixel is already a blend with its neighbour region
+  // the pixels the region's own range is measured on: the region less its
+  // 1px feather, where a pixel is already a blend with its neighbour region
   const binary = new Float32Array(N);
   for (let i = 0; i < N; i++) binary[i] = region[i] >= 0.5 ? 1 : 0;
   const inside = erode(binary, w, h, 1);
   let insideCount = 0;
   for (let i = 0; i < N; i++) insideCount += inside[i];
   if (insideCount < 16) throw new Error('portraitGlaze: the region is too small to measure (under 16 px inside)');
+  // where the photo is read: the subject when it is given — the region and
+  // the regions beside it — else the region alone
+  const read = new Float32Array(N);
+  if (subject !== undefined) for (let i = 0; i < N; i++) read[i] = subject[i] >= 0.5 ? 1 : 0;
+  else read.set(inside);
 
   // --- the fields: the three channels, low-passed the same way ---------------
   const raw = [0, 1, 2].map((c) => { const v = new Float32Array(N); for (let i = 0; i < N; i++) v[i] = d[i * 4 + c]; return v; });
-  const plain = raw.map((v) => normalizedBlur(v, inside, w, h, sigma));
+  const plain = raw.map((v) => normalizedBlur(v, read, w, h, sigma));
   const F = plain;
   if (range > 0) {
     const R = Math.max(1, Math.ceil(sigma * 2.5));
     const zone = dilate(inside, w, h, R);
+    // the fields are worked out under the regions painted over this one too
+    if (under !== undefined) for (let i = 0; i < N; i++) if (under[i] >= 0.5) zone[i] = 1;
     const spatial: number[] = [];
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) spatial.push(Math.exp(-(dx * dx + dy * dy) / (2 * sigma * sigma)));
-    const Fb = [0, 1, 2].map(() => new Float32Array(N));
+    // the plain low-pass under everything: a pixel the edge-preserving pass
+    // does not reach — outside the zone, or with no neighbour of a like
+    // colour (a transition pixel between hair and backdrop) — keeps it
+    const Fb = plain.map((p) => Float32Array.from(p));
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x;
       if (!zone[i]) continue;
@@ -123,7 +146,7 @@ export function planPortraitGlaze(
           const xx = x + dx;
           if (xx < 0 || xx >= w) continue;
           const j = yy * w + xx;
-          if (!inside[j]) continue;
+          if (!read[j]) continue;
           const ws = spatial[(dy + R) * (2 * R + 1) + (dx + R)];
           const dr = raw[0][j] - raw[0][i], dg = raw[1][j] - raw[1][i], db = raw[2][j] - raw[2][i];
           const wgt = ws * Math.exp(-(dr * dr + dg * dg + db * db) / (2 * range * range));
@@ -170,6 +193,24 @@ export function planPortraitGlaze(
     const soft = gaussBlur(region, w, h, edge);
     cover = new Float32Array(N);
     for (let i = 0; i < N; i++) cover[i] = Math.max(region[i], soft[i]);
+  }
+  // …and complete under the regions painted over this one: what shows
+  // through their feather is the painting beneath, not the tone layers beneath
+  if (under !== undefined) {
+    cover = Float32Array.from(cover);
+    for (let i = 0; i < N; i++) if (under[i] >= 0.5 && cover[i] < 1) cover[i] = 1;
+  }
+  // …and whole over its own feather wherever the subject continues past it:
+  // a region's feathered edge half-shows the tone layers under this painting
+  // (a region's base is one flat colour — a light line under the hair's
+  // first rows). The subject's own outer edge keeps its fade: there the photo
+  // turns into the backdrop.
+  if (subject !== undefined) {
+    const whole = new Float32Array(N);
+    for (let i = 0; i < N; i++) whole[i] = subject[i] >= 0.5 ? 1 : 0;
+    const inner = erode(whole, w, h, 1);
+    cover = Float32Array.from(cover);
+    for (let i = 0; i < N; i++) if (region[i] > 0.001 && inner[i] > 0.5 && cover[i] < 1) cover[i] = 1;
   }
   const layers: PortraitGlazeLayer[] = [];
   const maskOf = (share: (i: number) => number): Float32Array => {

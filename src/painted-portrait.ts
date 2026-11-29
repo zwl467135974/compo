@@ -117,8 +117,10 @@ export const PORTRAIT_STROKES: Record<Region, StrokeAsk> = {
  *  shadow) it lays the mean of light and shade over both — the chin read
  *  round. There the skin takes no stroke. */
 export const PORTRAIT_STROKES_GLAZED: Partial<Record<Region, Partial<StrokeAsk> & { bands: number; margin?: number; slope?: number }>> = {
-  cloth: { bands: 5 },
-  hair: { bands: 12 },
+  // `erode`: a strand within a few px of the region's edge runs along it
+  // and reads as an outline; the edge itself is the glaze's to paint
+  cloth: { bands: 5, erode: 6 },
+  hair: { bands: 12, erode: 6 },
   skin: { spacing: 14, length: pair(40, 70), width: pair(22, 44), opacity: pair(0.35, 0.6), erode: 24, jitter: 4, shift: 0.15, bands: 12, margin: 26, slope: 1 },
 };
 

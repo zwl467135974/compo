@@ -423,7 +423,7 @@ the command from the CLI or the MCP tool) — the next unit.
 *Closed on 2026-11-29: the likeness gap.* The owner opened the face
 iteration the next day; the portrait is glazed now — the photo's own values
 and colour as flat layers (`portraitGlaze`) — and the card's deliverable is
-repainted: skin 0.92, hair 3.08, cloth 1.60 levels from the photo (the
+repainted: skin 0.91, hair 2.77, cloth 1.53 levels from the photo (the
 hand-made 5.59 / 4.64 / 2.67), and cold readers 83–89 on likeness against
 the hand-made's 64–65, judged in the same rounds. The paragraph above —
 the four faults, "the kernels' next work" — is what the glaze answered.

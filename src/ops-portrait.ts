@@ -627,7 +627,17 @@ export async function applyPortraitGlaze(m: Manifest, root: string, op: Portrait
   const d = await picture(ctx, src.id, what);
   const labels = labelsOf(m, src, what, ctx.w, ctx.h);
   const planned = planPortraitRegions(d, labels, ctx.w, ctx.h, regions);
-  const glaze = planPortraitGlaze(d, planned[key], ctx.w, ctx.h, ask);
+  // the photo is read over the whole painted subject: on a boundary
+  // between regions a pixel is measured from both of its sides
+  const subject = new Float32Array(ctx.w * ctx.h);
+  for (let i = 0; i < subject.length; i++) subject[i] = planned.skin[i] >= 0.5 || planned.hair[i] >= 0.5 || planned.cloth[i] >= 0.5 ? 1 : 0;
+  // …and each painting is complete under the regions that lie over it in
+  // the stack (cloth, hair, skin): what shows through their edge feather is
+  // the painting beneath, not a region's base colour
+  const over = REGIONS.slice(REGIONS.indexOf(key) + 1);
+  const under = over.length ? new Float32Array(subject.length) : undefined;
+  if (under) for (let i = 0; i < under.length; i++) under[i] = over.some((r) => planned[r][i] >= 0.5) ? 1 : 0;
+  const glaze = planPortraitGlaze(d, planned[key], ctx.w, ctx.h, ask, subject, under);
 
   const fileOf = (suffix: string): string => `images/${suffix ? `${op.id}${suffix}` : op.id}.mask.png`;
   claim(m, root, glaze.layers.map((g) => `${op.id}${g.suffix}`), glaze.layers.map((g) => fileOf(g.suffix)), what);
