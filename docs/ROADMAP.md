@@ -6462,3 +6462,59 @@ loupe plain.
   painting's is the region's boundary with a 1 px fade) — to match it the
   coverage would have to follow the measured blend, which is a small piece
   of work of its own.
+
+
+## 2026-11-29, later still — where the owner points next: clearer than the photo, by understanding
+
+After the boundary fix the owner said: at the normal view the difference
+from the photo is gone and the proportions are right; “剩下的我觉得比对照片
+已经没法再画的更好了，因为原照片的像素就是这么多，本身放大就是糊的” — what
+is left cannot be painted better by comparing with the photo, because the
+photo's pixels are only so many and enlarged it is blur. The remaining fine
+detail “只能依赖视觉模型的理解能力，进行二次创作，不一定要完全一模一样，
+可以画的更清晰，能够更高清” — a second creation out of a vision model's
+understanding, not necessarily identical, clearer and higher-definition: “一个
+完全原创的挑战”, and one of the capabilities Photoshop needs — making a photo
+HD. Not yet a decision to build; recorded here with what was tried.
+
+- **The information limit, read on the pixels.** The lashes of this portrait
+  are a band 4–6 px thick at a luminance of 100–150, darkest 35–45 over the
+  iris; the iris is 30 px across and holds two window-shaped reflections and
+  nothing that resolves into fibres; no single lash exists in the file. The
+  owner is right: no measurement of this photo can yield what is not in it.
+- **A bounded experiment — three passes on one eye at 6×**
+  ([docs/assets/eye-second-creation-6x.png](assets/eye-second-creation-6x.png):
+  the photo, the glaze, the glaze with designed strokes). The geometry was
+  read by eye on a 9× crop (the lid's edge, the iris, the two reflections,
+  the lower lid, the crease); the strokes were designed: two rows of lashes
+  — short and upright toward the inner corner, long and curled toward the
+  outer — the lash band, a lid line swelling toward the outer third, the
+  lower rim, the iris's ring, fibres and pupil. Pass 1 was a comb of equal
+  lashes, a rim running past the corner and hard reflections; it was read
+  and corrected twice. What it shows: (1) at 6× the photo and the glaze are
+  both blur, and the strokes make the eye legible and drawn; (2) the quality
+  is won pass by pass by a reader who looks and corrects — three passes
+  reached a sketch, not a portrait; (3) the measurement is the hard half:
+  the first script took the brow's tail for the lash line, the eye's dark
+  outer wedge for the iris, and the lid's shadow on the sclera for the lid's
+  edge.
+- **How it would be built (a proposal).** (a) A detail stage: anchors
+  measured on the photo at any scale — the lid's curve, the iris, the lip's
+  outline, the brow's flow, the hairline's — and constructions designed on
+  them, laid as strokes-as-data on layers of their own, every parameter in
+  the recipe. (b) The vision model is the agent in the loop: it renders
+  crops at a zoom (`compo_render`), reads them, corrects the design's
+  numbers, re-runs. Measurement gives the coordinates — a vision model is
+  not a coordinate instrument (docs/face-paint-method.md) — and the
+  understanding gives the design. No model ships for it. (c) HD: strokes
+  are data and crisp at any zoom; a 2× canvas (2848×3592) costs four times
+  the time and memory and wants the presets' pixel constants scaled; 4×
+  wants the Rust engine or tiling. The order proposed: the eyes at 1× first,
+  then the lips, the brows, the hairline; then a 2× card of its own. What it
+  gives up: by definition the detail differs from the photo exactly where
+  the photo is blur — the card's numbers against the photo rise a little in
+  those zones, and the question changes from "how near the photo" to "is it
+  her, and clearer".
+- **Open for the owner**: whether to start; whether the eyes go first;
+  whether the 1× clearer painting comes before the 2× HD output; how free
+  the detail may be with what the photo does show.
