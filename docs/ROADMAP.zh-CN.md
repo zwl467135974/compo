@@ -4940,3 +4940,41 @@ owner 回答了那两个问题：方向对——做成正式的阶段；细部�
 **测试：**`test/portrait-detail.test.ts` 13 项——测量的数值对手工读出的数；曲线；设计可以重现、每一笔在它该在的地方；op 的烘焙与记录两种落层（引擎重放在装了引擎的地方查）、重跑逐字节相同、拒绝；批次。`test/painted-portrait.test.ts` 18 项（批次 12 个 op；细部是肤色笔触之上唯一的一层）。
 
 **没做的：**嘴唇、眉毛、发际线的细部阶段；2 倍的高清卡；内眼角的两到四列；6 倍下是一张草图；把"读—改—重跑"这个闭环做成 agent 自己的（这几轮是手工做的：渲染裁图、看、改数、重跑）；编辑器里的入口；Rust 镜像（按 11-28 的先后，在后）。
+
+## 2026-11-29，收工前——为明天、在另一台机器上记下的
+
+owner：先记录好；明天换一台机器接着做。下一场会话要的东西，都在这里。
+
+**现在在哪。** 细部阶段的第一次落地是 `50c2d2e`（上一节）：眼睛量了（`measurePortraitEye`）、细部照着它设计了（`designPortraitEye`）、由 `portraitDetail` 和批次的 `detail` 阶段落下了；卡片重画了；测试 13 + 18；闸门全绿。
+
+**等 owner 的两个决定——不是 agent 该替他拿的：**
+
+1. *睫毛和睑线要多重。* 第五稿落在照片自己的重量附近——owner 说的"允许比照片更明确一些"里保守的那一头——因为冷判的读者把前几稿的睫毛列为画里最差的东西。旋钮：整个细部 `detail: { strength }`（0..1.5）；睫毛 `detail: { lashes: { opacity, count, inner, outer, curl } }`；睑线 `detail: { liner: { opacity, swell, wing } }`。不落层先看某个设置：
+   `npx tsx scripts/painted-portrait-eye-detail.ts try 6 '{"strength":1.3}'`。
+2. *接下来做什么：* 嘴唇、眉毛、发际线的细部阶段——每一个都走眼睛走过的路：量到像素、照着测量设计、做成 `portraitDetail` 的一部分、上卡片、过冷判——还是先做 2 倍的高清卡。
+
+**看图的工具进了仓库**（它们原本在这台机器被 git 忽略的 `scratch/` 里，机器一换就没了）——`scripts/painted-portrait-*.ts`，与其余代码一同受类型检查，每一个都从新位置跑过一遍：
+
+- `painted-portrait-eye-measure.ts [tag]`——量到的东西画在照片上，6 倍（`scratch/face/out/eye-measure-<tag>.png`），每只眼睛的曲线与颜色打成文字
+- `painted-portrait-eye-detail.ts [tag] [zoom] ['{"lashes":{"count":20}}']`——在卡片的画（去掉已提交的细部层）之上试一个设计；旋钮与 op 的收法一致（为此导出了 `detailParams`）
+- `painted-portrait-crop.ts <name> <x0,y0,x1,y1> <zoom> <image>…`——同一个框、几幅画并排（`photo`、`deliverable`、`hand-made`，或一个路径）
+- `painted-portrait-pixels.ts`——`box`（亮度、R−G、G−B 三张表）、`row`（几幅画的同一行）、`rgba`（一幅画的同一行，带透明度）、`map`（亮度写成字符，旁边是解析的类别）
+- `painted-portrait-sheet.ts <painting> <out name> [left] [right]`——冷判的对照图
+- `painted-portrait-numbers.ts <painting>…`——卡片的分区数字
+- `painted-portrait-clean.ts [card dir]`——卡片的干净工程，原地重建，重跑之前用（唯一一个可以在卡片下面删东西的脚本；绝不要把造项目的脚本指向它）
+
+**重跑卡片：**`painted-portrait-clean.ts` →
+`npx tsx src/cli.ts painted-portrait <card>/proj <card>/portrait.json
+--print > <card>/reference-ops.json` → 同一条去掉 `--print` →
+`npx tsx src/cli.ts render <card>/proj -o <card>/deliverable.png` →
+`npx tsx scripts/task-accept-portrait-painted001.ts <card>`（带解析 13 个 op；解析需要人脸解析模型）→ 评审的对照图 → 拷到 `<card>/materials/cold-review-current.png`。
+
+**冷判的格式**，好让接下来的轮次与这五轮可比：只读的读者（Explore 子代理），每轮四位，每人只拿到对照图的路径——
+
+> 你是一位不知情的读者。请用 Read 工具打开这张图：<path>。图里左边标“照片”，右边标“画”（上面是半身，下面是脸部特写）。请只根据你看到的，给这幅“画”打三个分（0–100 的整数或 .5）：1. 相似度：画里和照片里是不是同一个人 2. 五官：眉、眼、鼻、嘴画得对不对、清不清楚 3. 工艺：作为一幅画做得好不好。再列出三个最差的问题（每个一句话，指出位置）。规则：总共不超过 130 个字；不要猜测它是怎么做的、用了什么工具；只说你看到的；不要读任何别的文件，不要运行命令。最后按下面的格式输出：相似度 n / 五官 n / 工艺 n / 最差的三处：1) … 2) … 3) …
+
+——读者关于某个形状的一句话，在为它改动任何东西之前先对着照片量（卡片的 TASK.md）；读者在轮与轮之间自己的噪声是 ±5。
+
+**在没有跑过这条线的机器上：**`npm run engine:build`（细部的记录路径和对拍闸门需要原生引擎——没有它，`test/portrait-detail.test.ts` 会跳过重放那项检查）；人脸解析模型（`models/face-parse-r18.onnx`），卡片的批次要用——它的 `portrait.json` 给了 `parseRect`（卡片的 `proj` 提交的是批次跑完的样子，带着解析）。对拍闸门读的参照克隆与语料列在 AGENTS.md 里。
+
+**留在 scratch、随这台机器而去的：**一次性的补丁与修正脚本；测量的带跟踪的副本（把 `measurePortraitEye` 的文本复制一份、在列扫描的每个 `continue` 处打一行日志——丢了哪一列时再做一份：打印 `x, yIn, darkY, dark, lid, lower, why`）；以及 `measure-fn.txt` 与 `sync-measure.mjs`——测量文本一度在它里面改、再同步进模块的那一对。现在 `src/paint/portrait-eye.ts` 是唯一的来源；逐字节核对相同之后把这一对删了，免得一次过期的同步把它覆盖掉。

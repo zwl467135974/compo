@@ -28,6 +28,7 @@ owner 手绘的修正——编辑器会话的产物。
 ## 参考解是怎么做出来的
 
 ```sh
+npx tsx scripts/painted-portrait-clean.ts cases/task-corpus/portrait-painted-001   # 干净的工程：画布底色、照片、线稿
 compo painted-portrait proj portrait.json --print     # 批次本身，不运行（reference-ops.json）
 compo painted-portrait proj portrait.json             # 运行它：带解析 13 个 op，每层带配方
 compo render proj -o deliverable.png
@@ -37,7 +38,9 @@ compo render proj -o deliverable.png
 到哪里去探主体的最后一行。自 2026-11-29 起就只有这些——11-27 的解需要的珠宝点位、有色相
 衣服的盒子、线稿规则的盒子，现在都由罩染画进去了。其余——笔画多宽、低通多宽、每隔多少
 阶一档——是内核的缺省值，在人像线上量出来的。`proj` 是命令跑完后项目（54 层）：在编辑器里
-打开它，逐层审阅这幅画——造出来的每一层都带配方（图层右键菜单的 配方…），并且可以精确重跑。
+打开它，逐层审阅这幅画——造出来的每一层都带配方（图层右键菜单的 配方…），并且可以精确重跑。要整套再跑一遍，先用
+`scripts/painted-portrait-clean.ts` 把工程复位（唯一一个可以在这张卡下面删东西的脚本）；读这条线用的看图工具是
+`scripts/painted-portrait-*.ts`（裁图、照片的像素读数、眼睛的测量、不落层试一个细部、评审的对照图、数字）。
 
 `hand-made.png` 是数字和评审对照的基线：同一幅肖像，`demo/paint/` 手工画出的样子
 （`demo/genesis-face/live-look-full.png`）。

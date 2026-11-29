@@ -718,8 +718,10 @@ export async function applyPortraitGlaze(m: Manifest, root: string, op: Portrait
 
 /** the detail's parameters, checked and resolved to the kernel's: every part is
  *  the kernel's default, the caller's number where one was given, and off
- *  where the caller said false */
-function detailParams(op: PortraitDetailOp, what: string): PortraitEyeDetailParams {
+ *  where the caller said false. Exported for the looking glass
+ *  (scripts/painted-portrait-eye-detail.ts), so that a preview resolves its
+ *  knobs exactly as the op does. */
+export function detailParams(op: PortraitDetailOp, what: string): PortraitEyeDetailParams {
   const d = EYE_DETAIL_DEFAULTS;
   /** the words of one part: {} the default, null off */
   const part = (v: unknown, name: string, keys: readonly string[]): Record<string, unknown> | null => {

@@ -6693,3 +6693,87 @@ inner corners to two or four columns; at 6× a sketch; the reader loop as
 the agent's own (these rounds were it, by hand: render crops, look, change
 numbers, re-run); the editor's entry; the Rust mirror (after, by the
 11-28 order).
+
+## 2026-11-29, before closing — recorded for the next day, on another machine
+
+The owner: record it; tomorrow the work goes on from another machine. What
+the next session needs, in one place.
+
+**Where it stands.** The detail stage's first landing is `50c2d2e` (the
+section above): the eyes measured (`measurePortraitEye`), their detail
+designed (`designPortraitEye`), laid by `portraitDetail` and by the batch's
+`detail` stage; the card repainted; tests 13 + 18; every gate green.
+
+**Waiting for the owner — two decisions, not the agent's to take:**
+
+1. *How heavy the lashes and the lid's line should be.* The fifth draft sits
+   near the photo's own weight — the cautious end of the owner's "a little
+   more explicit than the photo" — because cold readers named the first
+   drafts' lashes the worst thing in the picture. The knobs: the whole
+   detail by `detail: { strength }` (0..1.5); the lashes by
+   `detail: { lashes: { opacity, count, inner, outer, curl } }`; the lid's
+   line by `detail: { liner: { opacity, swell, wing } }`. To see a setting
+   without laying a layer:
+   `npx tsx scripts/painted-portrait-eye-detail.ts try 6 '{"strength":1.3}'`.
+2. *What comes next:* lips, brows and the hairline as detail stages — each
+   one the eye's own road: measure to the pixel, design on the measurement,
+   a part of `portraitDetail`, the card, cold readers — or the 2× HD card
+   first.
+
+**The looking glass is in the repo** (it lived in this machine's git-ignored
+`scratch/`, and would have gone with it) — `scripts/painted-portrait-*.ts`,
+type-checked with the rest, each run once from its new place:
+
+- `painted-portrait-eye-measure.ts [tag]` — what the measurement finds,
+  drawn over the photo at 6× (`scratch/face/out/eye-measure-<tag>.png`), and
+  each eye's curves and colours as text
+- `painted-portrait-eye-detail.ts [tag] [zoom] ['{"lashes":{"count":20}}']`
+  — a design over the card's painting without its committed detail layer;
+  the knobs as the op takes them (`detailParams` is exported for it)
+- `painted-portrait-crop.ts <name> <x0,y0,x1,y1> <zoom> <image>…` — one box
+  of several pictures side by side (`photo`, `deliverable`, `hand-made`, or
+  a path)
+- `painted-portrait-pixels.ts` — `box` (luma, R−G, G−B as tables), `row`
+  (one row of several pictures), `rgba` (one row with alpha), `map` (luma as
+  characters, the parse beside it)
+- `painted-portrait-sheet.ts <painting> <out name> [left] [right]` — the
+  cold judges' sheet
+- `painted-portrait-numbers.ts <painting>…` — the card's numbers by region
+- `painted-portrait-clean.ts [card dir]` — the card's clean project, in
+  place, before a re-run (the one script that may delete under the card;
+  never point a make-a-project script at it)
+
+**The card, re-run:** `painted-portrait-clean.ts` →
+`npx tsx src/cli.ts painted-portrait <card>/proj <card>/portrait.json
+--print > <card>/reference-ops.json` → the same without `--print` →
+`npx tsx src/cli.ts render <card>/proj -o <card>/deliverable.png` →
+`npx tsx scripts/task-accept-portrait-painted001.ts <card>` (13 ops with the
+parse; the parse needs the face-parsing model) → the judges' sheet → copy
+it to `<card>/materials/cold-review-current.png`.
+
+**The cold judges' form**, so that the next rounds compare with these five:
+read-only readers (Explore agents), four a round, each given the sheet's
+path and nothing else —
+
+> 你是一位不知情的读者。请用 Read 工具打开这张图：<path>。图里左边标“照片”，右边标“画”（上面是半身，下面是脸部特写）。请只根据你看到的，给这幅“画”打三个分（0–100 的整数或 .5）：1. 相似度：画里和照片里是不是同一个人 2. 五官：眉、眼、鼻、嘴画得对不对、清不清楚 3. 工艺：作为一幅画做得好不好。再列出三个最差的问题（每个一句话，指出位置）。规则：总共不超过 130 个字；不要猜测它是怎么做的、用了什么工具；只说你看到的；不要读任何别的文件，不要运行命令。最后按下面的格式输出：相似度 n / 五官 n / 工艺 n / 最差的三处：1) … 2) … 3) …
+
+— a reader's sentence about a shape is measured on the photo before anything
+is changed for it (the card's TASK.md); the readers' own noise between
+rounds is ±5.
+
+**On a machine that has not run this line:** `npm run engine:build` (the
+detail's records path and the parity gates need the native engine —
+`test/portrait-detail.test.ts` skips its replay check without it); the
+face-parsing model (`models/face-parse-r18.onnx`) for the card's batch,
+whose `portrait.json` gives a `parseRect` (the card's `proj` is committed
+as the batch left it, parse included). The reference clone and the corpora
+the parity gates read are listed in AGENTS.md.
+
+**What stayed scratch, and goes with this machine:** the one-off patch and
+fix scripts; the traced copy of the measurement (a copy of
+`measurePortraitEye`'s text with a log line at every `continue` of the
+column scan — make one again when a column is lost: print `x, yIn, darkY,
+dark, lid, lower, why`); and `measure-fn.txt` + `sync-measure.mjs`, the pair
+the measurement's text was edited through and synced into the module —
+`src/paint/portrait-eye.ts` is the only source now, and the pair was removed
+after a byte-for-byte check, so that a stale sync cannot overwrite it.

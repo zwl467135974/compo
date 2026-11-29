@@ -36,6 +36,7 @@ are cut from is a mean over a neighbourhood of the photo.
 ## How the reference solution was made
 
 ```sh
+npx tsx scripts/painted-portrait-clean.ts cases/task-corpus/portrait-painted-001   # the clean project: paper, photo, ink
 compo painted-portrait proj portrait.json --print     # the batch itself, not run (reference-ops.json)
 compo painted-portrait proj portrait.json             # run it: 13 ops with the parse, every layer with its recipe
 compo render proj -o deliverable.png
@@ -49,7 +50,12 @@ now. Everything else — how wide a stroke, how wide the low-pass, a stop every
 how many levels — is a kernel default, measured on the portrait line.
 `proj` is the project after the command has run (54 layers): open it in the
 editor and review the painting layer by layer — every made layer carries its
-recipe (the layer's context menu, 配方…) and re-runs exactly.
+recipe (the layer's context menu, 配方…) and re-runs exactly. To run it all
+again, reset the project first with `scripts/painted-portrait-clean.ts` (the
+one script that may delete under this card); the looking glass the line is
+read with is `scripts/painted-portrait-*.ts` (crops, the photo's pixels as
+numbers, the eyes measured, a detail tried without a layer, the judges'
+sheet, the numbers).
 
 `hand-made.png` is the baseline for the numbers and for the judges: the same
 portrait as `demo/paint/` painted it by hand

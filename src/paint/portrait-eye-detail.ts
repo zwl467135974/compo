@@ -312,6 +312,6 @@ export function designPortraitEye(m: PortraitEyeMeasure, inner: 'left' | 'right'
     notes.push(`${count} lashes and ${P.under > 0 ? Math.max(3, Math.round(count * 0.8)) : 0} under them, from ${(r * P.inner).toFixed(1)} to ${(r * P.outer).toFixed(1)} px`);
   }
 
-  notes.unshift(`${strokes.length} strokes: the iris r ${r.toFixed(1)} at (${cx.toFixed(1)},${cy.toFixed(1)}), the pupil r ${pupilR.toFixed(1)}${m.pupil.measured ? '' : ` (${p.pupilRatio} of the iris, not read on this eye)`}, ${m.glints.length} reflections; the opening from (${cIn.x.toFixed(1)},${cIn.y.toFixed(1)}) to (${cOut.x.toFixed(1)},${cOut.y.toFixed(1)}); the ${inner} end is the inner corner)`);
+  notes.unshift(`${strokes.length} strokes: the iris r ${r.toFixed(1)} at (${cx.toFixed(1)},${cy.toFixed(1)}), the pupil r ${pupilR.toFixed(1)}${m.pupil.measured ? '' : ` (${p.pupilRatio.toFixed(3)} of the iris, not read on this eye)`}, ${m.glints.length} reflections; the opening from (${cIn.x.toFixed(1)},${cIn.y.toFixed(1)}) to (${cOut.x.toFixed(1)},${cOut.y.toFixed(1)}); the ${inner} end is the inner corner`);
   return { strokes, notes };
 }
