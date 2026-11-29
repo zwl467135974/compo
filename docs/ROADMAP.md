@@ -6518,3 +6518,40 @@ HD. Not yet a decision to build; recorded here with what was tried.
 - **Open for the owner**: whether to start; whether the eyes go first;
   whether the 1× clearer painting comes before the 2× HD output; how free
   the detail may be with what the photo does show.
+
+
+## 2026-11-29, night — groundwork for the second creation: the eye measured, and a trial on the deliverable
+
+The owner has not answered the two questions yet (whether to start; how
+free the detail may be). The recommended path was walked one small step, as
+far as the place where a picture is needed to go on.
+
+- **The eye measurement is a kernel of its own now.** `analysePortraitEye`
+  (`src/paint/portrait-eye.ts`) is the closure `analyseEye` lifted verbatim
+  out of `paintPortraitFeatures` — a pure move: the features op calls it,
+  and the hand-made features layer is still painted to the byte (test 18).
+- **What it measures, drawn over the photo at 6×:** the opening's top and
+  bottom curves lie within 2–3 px; the iris circle sits about 3 px high and
+  a pixel wide; the left eye's two reflections are not found (they are grey,
+  not bright); the lid crease is not measured at all (the old painter guessed
+  its arc); the corners are ragged. This is the hard half the experiment
+  named. A detail stage needs the lid's edge to the pixel along its whole
+  length, the lash band's thickness off the iris columns, the iris fitted to
+  its visible rim, the reflections, the crease, the corners.
+- **A trial on the card's own deliverable**
+  ([docs/assets/eye-detail-trial.png](assets/eye-detail-trial.png) — the
+  photo, the glaze and the trial at 2.5×;
+  [docs/assets/eye-detail-trial-face.png](assets/eye-detail-trial-face.png)
+  — the face): both eyes' geometry read by eye on 9× crops (spline curves
+  through the points read), the designed strokes laid over the glaze at 1×.
+  Three passes: the first drew the outer corners as black bars and a row of
+  dots for the lower lashes; the second was clearer but heavier than the
+  photo; the third softened the band, the lashes and the lower rim. Read at
+  2.5×: the eyes have a lash line, a lid's edge, an iris with a ring —
+  clearer than the glaze, and still her. Read at 6×: a sketch — the lashes
+  sit on the inner half and belong at the outer, the reflections are blocks,
+  and the geometry was read by eye, not measured.
+- **What stands between the trial and a stage:** the measurement above; the
+  design's numbers as parameters in a recipe; the strokes as data on a layer
+  of their own; and a reader in the loop — the trial's three passes were
+  that loop, done by hand.
