@@ -7054,3 +7054,41 @@ stays on it — and it stays a live engine, not a replay-only one — or its
 parameters are measured again against the paint engine. The owner's call. The
 sentence is corrected in place above, and the manual's brush page (en,
 zh-CN) with it. Docs only; the TS tree is the one that passed at 1064324.
+
+## 2026-11-30 — measured: the portrait under the other ink
+
+The owner asked whether the paint engine is the better brush and why the
+face was not painted with it. The timeline first: the portrait's batch was
+written on 2026-11-27 (e26f1b9), when the op had one bake; the engine's
+`bake: "native"` came on 2026-11-28 (5df4afd), a day later. The editor's
+顺着场铺笔触… dialog took it; the portrait's batch did not follow, and
+nobody put that in front of the owner as a decision.
+
+Then the measurement. The card's batch run again with `bake: "native"` on
+its four stroke ops — a scratch copy; the op channel takes it as it is
+(`scratch/brush-which/ab.mjs`) — against the committed project: 53 files
+each, 49 byte-identical — every mask, the glaze, the features and the line
+art — and the four stroke layers different. Ink per layer (A the density
+brush, B the engine): hair 310,085 → 318,439 px, ink ×1.46, px at α ≥ 224
+31,610 → 246,137; eye detail 3,133 → 4,203 px, ink ×1.41; skin 36,257 →
+55,782 px (the soft tips spread wider; mean α 193 → 144), ink ×1.15; cloth
+ink ×1.21. The finished painting: 10,182 px of 2,557,504 (0.40%) move by
+more than 8 levels, the most by 101; in 3× crops of hair, eyes, skin and
+cloth the two are hard to tell apart — the lashes in B a touch heavier.
+The stroke layers sit at 0.5–0.8 opacity over a glaze of their own tones,
+so heavier ink of a matching colour moves little. The batch took 43.9 s.
+
+What it says: (1) as a rasterizer alone the engine does not change the
+face — the plan asks it for a round tip, a width, a hardness and an
+opacity and nothing else; what it could add (grain, texture, wet edges,
+taper curves, scatter) the planner does not ask for yet. (2) The ink moves
+the lashes' weight by itself, so it should be settled before the lash
+weight is judged. (3) `bake: true` is what the Rust mirror refuses by name,
+so the portrait's three `fieldStrokes` ops do not run in the Rust engine at
+all today; `bake: "native"` runs in both. (4) The editor's 顺着场铺笔触…
+dialog already bakes through the engine's wasm shell; the portrait's dialog
+(2026-11-30) bakes through the density brush because it follows the batch —
+one planner, two dialogs, two inks.
+
+Recorded, not changed: which ink the portrait line settles on is the
+owner's decision.
