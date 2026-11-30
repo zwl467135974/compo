@@ -6942,11 +6942,14 @@ with the owner's strokes somewhere on it. The manual promised that a revision
 all. The owner asked for the whole thing done, and not to be a mess.
 
 **The brush, as it stands** (not changed by this): one tool, three routes —
-the default, the shared density brush (what `strokePath { tool }` runs); GPU
+the default, the shared density brush (what `strokePath { tool }` runs, and
+what bakes the portrait line's strokes — see the correction below); GPU
 加速 (设置 › 性能), the same brush on the GPU, its soft edge within ±1/255;
-and the v2 paint engine (设置 › v2 笔刷, experimental), the engine the agent
-paints through. Which route becomes the default is the device matrix's
-question, not this unit's.
+and the v2 paint engine (设置 › v2 笔刷, experimental), the engine behind
+strokes-as-data and `bake: "native"` (this sentence first read "the engine
+the agent paints through" — not so for the portrait; see the correction
+below). Which route becomes the default is the device matrix's question, not
+this unit's.
 
 **What a record is now** (`src/paint/hand-strokes.ts`, dual-target; one per
 stroke, hanging on its history entry, so undo and redo flip them together —
@@ -7021,3 +7024,33 @@ is a small step when wanted. Two export menus still bear their versioned
 names. A conv drag is slow on the 1424×1796 document (every pointer move
 recomposes 54 layers) — not new, but it showed here. The dialog's summary is
 computed when it opens; undo or redo behind it leaves its text stale.
+
+## 2026-11-30 — correction: the portrait line paints through the default brush
+
+The owner asked which brush the face line uses. The manual's brush page and
+the section above called the v2 paint engine "the engine the agent paints
+through" — not so for the portrait. `paintedPortraitOps`
+(`src/painted-portrait.ts`) passes `bake: true` on every stroke op — the
+three `fieldStrokes` layers (cloth, hair, skin) and `portraitDetail` — and
+`bake: true` is `rasterizeFieldStrokes` (`src/paint/field-strokes.ts`): the
+shared density brush, `new Stroke(...)` from `src/paint/stroke.ts`, the
+default brush's own engine. The committed card's `reference-ops.json`
+carries four `"bake": true`. The editor's 图层 › 「手绘肖像…」 bakes the same
+way and refuses the other two (`src/paint/portrait-run.ts`: the shared brush
+bakes here; records and the paint engine's `bake: "native"` are the op
+channel's). The tone layers, the glaze, the features and the line art are
+not brush strokes at all — planes and masks, the glaze kernel, paths drawn
+through the platform.
+
+What it bears on: the portrait's stroke parameters (`PORTRAIT_STROKES`,
+`PORTRAIT_STROKES_GLAZED`, the eye detail) were measured against the density
+brush's look. The same plan through the paint engine is another rasterizer —
+`field-strokes.ts` says so: there pressure thins the stroke where the records
+narrow it, and the two modes are not pixel-identical (commit 830b090's
+message records one plan: 7,396 against 3,844 px). So "one brush" costs more
+than a default flipped: the old engine is not only the replay of old records,
+it is the engine the line's new work is tuned on. Either the portrait line
+stays on it — and it stays a live engine, not a replay-only one — or its
+parameters are measured again against the paint engine. The owner's call. The
+sentence is corrected in place above, and the manual's brush page (en,
+zh-CN) with it. Docs only; the TS tree is the one that passed at 1064324.
