@@ -5,7 +5,7 @@ status: done
 family: draw-type
 tool: compo_painted_portrait
 ops: faceParse, portraitTone, portraitGlaze, fieldStrokes, portraitFeatures, portraitInk, portraitDetail
-ui: `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`
+ui: 图层 › 「手绘肖像…」; `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`
 verify: compo recipe <dir> painted-detail
 ps: Photoshop has no such command — a photo becomes a painted portrait by hand, brush by brush, and a photo made "clearer" is sharpened, filtered pixels. Here the portrait is measured off the photo (its regions, its luminance and colour as low-pass fields, the flow of the hair, each eye column by column) and laid down as flat layers and strokes that each remember what made them; what the eye alone reads off one photo, the command is told.
 ---
@@ -43,10 +43,36 @@ is designed on what the photo measures, and may be plainer than the photo.
    wherever a region is left for it to describe. Its file is never written
 3. Run `compo painted-portrait <dir> params.json`, or `compo_painted_portrait`.
    Look first with `--print` (the batch, without running it) and
-   `--dry-run --preview` (the result, saved nowhere)
+   `--dry-run --preview` (the result, saved nowhere) — or, in the editor,
+   图层 › 「手绘肖像…」 (below)
 
 As the agent, one call:
 `compo_painted_portrait { projectDir, source: "photo", parseRect: [180, 80, 1070, 1260], ink: "ink" }`.
+
+## In the editor
+
+图层 › 「手绘肖像…」 runs the same batch from the editor. The dialog asks for
+the photo layer, the line art (read, never written), a prefix for the layer
+ids, the seed, which stages run (笔触 / 五官与珠宝 / 线稿 / 眼睛细部), which
+regions are glazed, a parse box — and, as JSON, what else the batch takes
+(`names`, `regions`, `jewellery`, `hueTint`, `inkRules`, `keepInkVisible`,
+`above`, `detail`, and the glaze's knobs). The photo's parse is used when it
+has one; else the dialog parses it (the face-parse model, served with the
+editor) and keeps the parse on the photo as an undo step of its own — it
+stays when the batch is refused.
+
+The editor never calls the op channel. The batch is laid out by the
+command's own `paintedPortraitOps` and run through the planners the op
+channel uses (`src/paint/portrait-plan.ts`), on a working copy of the stack;
+the files are written first, then the stack lands in one undo step. So the
+layers are the command's layers — named, ordered and recorded the same way,
+as the owner's: review them one by one and correct them here. A mask file's
+pixels are the op channel's exactly; a stroke layer's colour under a low
+alpha may differ from the op channel's file by a level, premultiplied (the
+editor writes the rasterizer's own bytes, the op channel's file goes through
+a canvas's premultiplied store — the compositor reads the same pixels). It
+takes about what the command takes: on a clean 1424×1796 project, 138
+seconds with the parse, 51 files, 54 layers.
 
 ## What it asks of you
 

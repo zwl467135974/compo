@@ -6777,3 +6777,68 @@ dark, lid, lower, why`); and `measure-fn.txt` + `sync-measure.mjs`, the pair
 the measurement's text was edited through and synced into the module —
 `src/paint/portrait-eye.ts` is the only source now, and the pair was removed
 after a byte-for-byte check, so that a stale sync cannot overwrite it.
+
+## 2026-11-30 — the editor's entry: 图层 › 手绘肖像…
+
+The last item §5 left open is closed: the painted-portrait command has its
+entry in the editor. The editor never calls the op channel, by design — so
+this is not "the interface runs `applyOps`". It is the recipe dialog's route
+(2026-11-28): the op's decision moves into a dual-target module, and both
+surfaces call the same one.
+
+- `src/paint/portrait-plan.ts` — the checks, the kernel calls, the layer
+  construction and the recipes of the five ops (`portraitTone`,
+  `portraitGlaze`, `portraitFeatures`, `portraitInk`, `portraitDetail`),
+  moved as they stood out of `src/ops-portrait.ts`; the op channel keeps
+  reading the picture and writing the PNGs, and calls it. The order of
+  refusals is kept one by one: the parameters, then the taken id, then the
+  files, then the picture, then the kernels.
+- `src/paint/portrait-run.ts` — `runPortraitOps` takes the op list
+  `paintedPortraitOps` laid out and runs it op by op on the stack handed to
+  it (`fieldStrokes` and `updateLayer` included), and hands back the pixels of
+  every file the batch would write; nothing touches the disk. Where a later
+  op reads a layer an earlier one made (a stroke layer's tone field, its
+  region), it reads the bytes the batch just made — what the op channel reads
+  back from the project.
+- `editor/src/painted-portrait.ts` — the dialog (photo / line art / prefix /
+  seed / stages / glazed regions / parse box / the rest as JSON) → the parse
+  (an undo step of its own, kept on the photo) → the runner on a working copy
+  of the stack → the files through the backend → one undo step, the recipes
+  the owner's.
+
+**Measured** (the running editor on the dev server; a clean project, the
+photo unparsed): the card's parse box and parameters — 138 seconds with the
+browser's wasm parse; 51 files, 54 layers, in the op channel's very order.
+Against the card project the op channel wrote, file by file: the 46 masks'
+pixels identical (so the browser's parse gives the labels the native one
+does); the five files with a low alpha — the three stroke layers, the detail,
+where the skin takes strokes — the alpha and every opaque pixel identical,
+the colour under a low alpha within 0.99 of a level, premultiplied: the op
+channel's file goes through a canvas's premultiplied store, the editor
+writes the rasterizer's own bytes (what the paint engine's `bake: "native"`
+writes), and the compositor reads the same pixels. One Ctrl+Z takes the
+painting off and leaves the parse; redo brings it back. A taken prefix is
+replaced in the dialog before it is used; forced, it is refused, and nothing
+is written.
+
+**The op channel, before and after the refactor:** the card's batch re-run on
+this machine — 53 files byte-identical to the card project as committed, the
+manifest identical without the recipes' clock.
+
+**Tests:** `test/painted-portrait.test.ts` 20 (two new: the runner's files
+and stack against the op channel's, on two lines — every region glazed, and
+the line of 11-27 without the glaze; the three refusals — a taken id, a parse
+it does not run, strokes it does not keep as records);
+`test/dual-target.test.ts` walks past type-only imports, as the bundler does
+(`import type` is erased before the page loads) — 80 engine modules reached
+from `editor/src`, 0 host-only imports.
+
+**Not done:** the entry runs the batch — what `paintedPortraitOps` lays out —
+and no stage on its own with its own knobs (each op, and a recipe's
+重新打开…, are another matter); the parse needs the face-parse model, and
+the dialog says so where it is not served; "the rest" is one JSON box, not a
+form per point; no preview in the dialog (the command has
+`--dry-run --preview`); the Rust engine mirrors none of it; the dialog was run
+in a browser page on the dev server, not in the packaged app. Seen on the way
+and not touched: the 编辑 menu names redo Ctrl+Shift+Z, the command list
+Ctrl+Y, and in the page Ctrl+Y did not redo.

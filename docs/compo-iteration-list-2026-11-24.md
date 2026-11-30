@@ -96,7 +96,8 @@ batches, and the Rust engine stamping what the TS engine stamps. **The §5
 closing card is closed on the agent surface**: the portrait is painted
 through compo by one command, and the task card holds the deliverable, the
 parameters and the project. Left by the owner's choice (2026-11-28: the face
-line's own work, not this list's): the command's entry in the editor, and
+line's own work, not this list's): the command's entry in the editor (closed
+2026-11-30: 图层 › 手绘肖像… — ROADMAP), and
 the likeness gap the cold judges name, which is the kernels' work (closed
 2026-11-29: the portrait is glazed — ROADMAP). The face
 line finishes in TS first — the owner's decision of the same day (ROADMAP):
@@ -420,6 +421,10 @@ Still open from this card: the command has no entry in the editor yet (the
 owner reviews the result layer by layer, and corrects it there, but starts
 the command from the CLI or the MCP tool) — the next unit.
 
+*Closed on 2026-11-30:* 图层 › 手绘肖像… — the editor runs the same batch
+through the planners the op channel uses, and commits it in one undo step
+(ROADMAP).
+
 *Closed on 2026-11-29: the likeness gap.* The owner opened the face
 iteration the next day; the portrait is glazed now — the photo's own values
 and colour as flat layers (`portraitGlaze`) — and the card's deliverable is
@@ -429,7 +434,7 @@ the hand-made's 64–65, judged in the same rounds. The paragraph above —
 the four faults, "the kernels' next work" — is what the glaze answered.
 What the readers still name, too few strokes, is the trade the owner's words
 chose (ROADMAP, 2026-11-29). The command's entry in the editor is still the
-next unit.
+next unit (closed 2026-11-30).
 
 *Opened and first-landed on 2026-11-29: the detail stage.* The owner
 pointed past the photo — clearer than the photo, by understanding, as a

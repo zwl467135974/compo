@@ -925,7 +925,7 @@
         "portraitDetail"
       ],
       "tool": "compo_painted_portrait",
-      "ui": "`compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`",
+      "ui": "图层 › 「手绘肖像…」; `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`",
       "when": "When a photo should become a painted portrait that keeps the face: the features where they are and as they are, the skin's own colour, the hair's own fall — with strokes over it, so it reads as painted. It is the replication line of demo/portrait.compo — eleven days by hand — as one batch. Where the line stood on 11-27 (flat tone bands, features rebuilt from measured shapes, line art on the paint; a face \"in the right place and still somebody else's\") is one switch away: glaze: false.",
       "verify": "compo recipe <dir> painted-detail",
       "file": "painted-portrait.md"

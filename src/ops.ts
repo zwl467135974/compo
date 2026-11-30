@@ -28,6 +28,7 @@ import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPat
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
 import { faceParseClassIds, faceParseClassNames, rleDecodeFaceParse } from './paint/face-parse-core.js';
 import type { PortraitDetailOp, PortraitFeaturesOp, PortraitGlazeOp, PortraitInkOp, PortraitToneOp } from './ops-portrait.js';
+import { checkFieldStrokePalette, fieldStrokeLayer, recordedCurve } from './paint/portrait-plan.js';
 import { channelPlane, grayBlend, GRAY_BLEND_MODES, type ChannelId, type GrayBlendMode } from './paint/channels.js';
 import type { LiquifyStroke } from './paint/liquify.js';
 import { decodeToPng, isDecodedExt } from './rawheif.js';
@@ -1292,30 +1293,6 @@ async function faceParseMaskPng(
   return rel;
 }
 
-/** The curve a tone layer's recipe recorded (the iteration list's 3.8, 3.10
- *  and §5): its stops — a colour at the luma it was measured at — as the
- *  palette of a `fieldStrokes`. `toneBands` keeps one curve; `portraitTone`
- *  keeps one per region, and the layer's `part` says which. */
-function recordedCurve(m: Manifest, layerId: string): Array<{ level: number; color: [number, number, number] }> {
-  const layer = m.layers.find((l) => l.id === layerId);
-  if (!layer) throw new Error(`fieldStrokes: palette.curve names no layer — there is no "${layerId}"`);
-  const recipe = layer.recipe;
-  if (!recipe || (recipe.op !== 'toneBands' && recipe.op !== 'portraitTone')) {
-    throw new Error(`fieldStrokes: palette.curve "${layerId}" carries no tone curve (its recipe is ${recipe ? `"${recipe.op}"` : 'none'}) — name a layer toneBands or portraitTone made`);
-  }
-  const params = recipe.params as { curve?: unknown };
-  let curve = params.curve;
-  if (recipe.op === 'portraitTone') {
-    const region = String(recipe.part ?? '').split(' ')[0];
-    curve = (params.curve as Record<string, unknown> | undefined)?.[region];
-    if (!Array.isArray(curve)) throw new Error(`fieldStrokes: palette.curve "${layerId}" (${recipe.part ?? 'no part'}) keeps no curve of its own — name one of its colour layers`);
-  }
-  if (!Array.isArray(curve) || curve.length < 1 || curve.some((c) => !c || !Number.isFinite(c.level) || !Array.isArray(c.color) || c.color.length !== 3)) {
-    throw new Error(`fieldStrokes: the curve recorded on "${layerId}" does not read as one`);
-  }
-  return curve.map((c) => ({ level: c.level, color: [c.color[0], c.color[1], c.color[2]] }));
-}
-
 /** Who made what, and what the lock stops. A layer's lock used to be
  *  advisory on this surface — thirteen brush-type ops respected it,
  *  everything else from `replaceImage` to `removeLayer` walked through — and
@@ -2081,13 +2058,11 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       }
       const { runFieldStrokes, fieldStrokeRecords, rasterizeFieldStrokes } = await import('./paint/field-strokes.js');
       const asked = op.palette ?? {};
-      if (asked.curve !== undefined && (asked.from !== undefined || asked.bands !== undefined || asked.levels !== undefined || asked.colors !== undefined)) {
-        throw new Error('fieldStrokes: the palette is either a tone layer\'s recorded curve (curve) or measured (from / bands / levels) or given (colors)');
-      }
+      checkFieldStrokePalette(asked);
       const { plan, params } = runFieldStrokes({
         source, region, w: W, h: H,
         palette: op.palette && {
-          ...(asked.curve !== undefined ? { stops: recordedCurve(m, asked.curve) } : {}),
+          ...(asked.curve !== undefined ? { stops: recordedCurve(m.layers, asked.curve) } : {}),
           from: asked.from ? await pixels(asked.from) : undefined, bands: asked.bands, levels: asked.levels, colors: asked.colors, blur: asked.blur,
         },
         params: {
@@ -2107,9 +2082,10 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
       if (bake === null && plan.strokes.length > 10_000) {
         throw new Error(`fieldStrokes: ${plan.strokes.length} strokes exceed the 10,000 cap of strokes-as-data — pass bake: 'native' to have the paint engine rasterize the plan in one pass and keep the recipe (bake: true rasterizes through the shared TS brush engine instead)`);
       }
-      const layer: Layer = {
-        id: op.id, name: op.name ?? `${src.name ?? src.id}·笔触`, kind: 'image', imageFile: rel, madeBy: 'agent',
-      };
+      // the layer's record — its recipe, when it is baked — is the plan module's
+      // (fieldStrokeLayer): the editor's 手绘肖像 lays the same one
+      const plain: Layer = { id: op.id, name: op.name ?? `${src.name ?? src.id}·笔触`, kind: 'image', imageFile: rel, madeBy: 'agent' };
+      const layer: Layer = bake ? fieldStrokeLayer(op, src, rel, { plan, params }, asked, params.seed, 'agent') : plain;
       mkdirSync(dirname(resolve(root, rel)), { recursive: true });
       if (bake === 'ts') {
         const cv = createCanvas(W, H);
@@ -2119,22 +2095,7 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         ctx.putImageData(image, 0, 0);
         writeProjectFile(root, rel, cv.toBuffer('image/png'));
       }
-      if (bake) {
-        // what a re-run needs: every parameter as it was resolved, how the
-        // palette was asked for and what it measured, and the seed
-        const { seed, ...resolved } = params;
-        const paletteSpec: Record<string, unknown> = {};
-        for (const key of ['from', 'bands', 'levels', 'colors', 'curve', 'blur'] as const) if (asked[key] !== undefined) paletteSpec[key] = asked[key];
-        layer.recipe = {
-          op: 'fieldStrokes', by: 'agent', at: Date.now(), seed,
-          params: {
-            // as the caller said it: a recipe's `bake: true` reads exactly as
-            // the recipes recorded before `'native'` existed
-            ...resolved, source: src.id, bake: op.bake === true || op.bake === 'ts' ? op.bake : 'native', ...(op.mask ? { mask: op.mask } : {}),
-            palette: { ...paletteSpec, stops: plan.stops.map((s) => ({ level: s.level, color: s.color })) },
-          },
-        };
-      } else {
+      if (!bake) {
         layer.strokes = stampRecords(fieldStrokeRecords(plan));
         if (m.version < 13) m.version = 13;
       }

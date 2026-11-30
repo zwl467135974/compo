@@ -15,6 +15,8 @@
  *                     and the line of 11-27 without the glaze
  *   the line, end to end — a clean project, one batch, and the task card's
  *                     numbers (cases/task-corpus/portrait-painted-001)
+ *   the runner        the editor's way: the same batch laid on a stack
+ *                     without the op channel's disk (src/paint/portrait-run.ts)
  *
  * The parse comes from the tracked label map, set on the photo as
  * `faceParse` stores one — so all of it runs without the model; only the
@@ -42,6 +44,8 @@ import { reconcilePortraitInk } from '../src/paint/portrait-ink.js';
 import { portraitPlatform } from '../src/portrait-node.js';
 import { paintedPortraitOps, PORTRAIT_STROKES_GLAZED, type PaintedPortraitInkRules, type PaintedPortraitParams } from '../src/painted-portrait.js';
 import { reopenable, rerunBatch, rerunIsExact } from '../src/recipe.js';
+import { renderSubset } from '../src/render-view.js';
+import { portraitFileRgba, runPortraitOps, type PortraitRunDoc } from '../src/paint/portrait-run.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -806,6 +810,98 @@ await test('setMask faceParse: "mouth" reveals both lips of a parse — the old 
   }
   assert(upper >= total(PARSE.lipUpper) * 0.98 && lower >= total(PARSE.lipLower) * 0.98, `the mask holds ${upper} upper-lip and ${lower} lower-lip px of ${total(PARSE.lipUpper)} / ${total(PARSE.lipLower)}`);
   assert(skin < N * 0.002, `${skin} px of skin revealed by "mouth"`);
+});
+
+// ------------------------------------------------ the editor's runner ----
+/** a stack with the clock, the hand and the stamps left out: what the two surfaces lay is compared without them */
+const bare = (layers: Layer[]): string => JSON.stringify(layers, (k, v) => (k === 'at' || k === 'by' || k === 'madeBy' ? undefined : v));
+type Stack = ReturnType<typeof loadProject>['manifest'];
+/** the stack a runner is handed: a working copy of a project */
+const workingCopy = (dir: string): { doc: PortraitRunDoc; m: Stack } => {
+  const m = loadProject(dir).manifest;
+  return { m, doc: { layers: structuredClone(m.layers), canvas: { width: m.canvas.width, height: m.canvas.height }, version: m.version } };
+};
+type Host = Parameters<typeof runPortraitOps>[2];
+/** what the op channel reads with Skia: the layer alone, at document size */
+const skiaHost = (dir: string, m: Stack, seen?: string[]): Host => ({
+  picture: async (id) => {
+    const shot = await renderSubset({ root: dir, manifest: m }, [id]);
+    return shot.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+  },
+  ...(seen ? { step: async (op: Op) => { seen.push(op.op); } } : {}),
+});
+const noRead: Host = { picture: async () => { throw new Error('a picture was read before the batch was refused'); } };
+const refusal = async (ops: Op[], doc: PortraitRunDoc, host: Host = noRead): Promise<string> => {
+  try { await runPortraitOps(ops, doc, host, portraitPlatform, 'owner'); return ''; } catch (e) { return e instanceof Error ? e.message : String(e); }
+};
+
+await test('the shared runner lays a batch as the op channel lays it — the files\' pixels, the stack, the recipes as the owner\'s', async () => {
+  for (const [name, label, line] of [
+    // painted here, for this comparison alone: a project other tests re-run recipes into holds more files than the batch wrote
+    ['glazed', 'every region glazed', paint('runner-glazed-op', PARAMS)],
+    ['unglazed', 'the line of 11-27, without the glaze', paint('runner-unglazed-op', UNGLAZED)],
+  ] as const) {
+    const { dir, ops } = await line;
+    // the same batch from the same start, laid on a working copy
+    const start = fresh(`runner-${name}-run`);
+    await applyOps(start, [parseOp(lab0)]);
+    const { doc, m } = workingCopy(start);
+    const seen: string[] = [];
+    const run = await runPortraitOps(ops, doc, skiaHost(start, m, seen), portraitPlatform, 'owner');
+    assert(seen.join() === ops.map((o) => o.op).join(), `${label}: the runner did not walk the batch in order (${seen.join()} against ${ops.map((o) => o.op).join()})`);
+    assert(readdirSync(join(start, 'images')).sort().join() === 'ink.png,photo.png', `${label}: the runner wrote something under the project`);
+    // the files: the names the op channel wrote, and their pixels
+    const onDisk = readdirSync(join(dir, 'images')).filter((f) => f !== 'photo.png' && f !== 'ink.png').map((f) => `images/${f}`).sort();
+    assert(run.files.map((f) => f.file).sort().join() === onDisk.join(), `${label}: the files are not the op channel's`);
+    let worst = 0, lowAlpha = 0;
+    for (const f of run.files) {
+      const mine = portraitFileRgba(f.pixels, W, H);
+      const theirs = await rgba(join(dir, f.file));
+      for (let i = 0; i < N * 4; i += 4) {
+        // the alpha is the rasterizer's own, byte for byte; an opaque pixel's colour too
+        if (mine[i + 3] !== theirs[i + 3]) throw new Error(`${label}: ${f.file}: the alpha differs at pixel ${i / 4} (${mine[i + 3]} against ${theirs[i + 3]})`);
+        if (mine[i + 3] === 255) {
+          if (mine[i] !== theirs[i] || mine[i + 1] !== theirs[i + 1] || mine[i + 2] !== theirs[i + 2]) throw new Error(`${label}: ${f.file}: an opaque pixel's colour differs at pixel ${i / 4}`);
+        } else {
+          // under a low alpha the op channel's file holds the colour through a canvas's premultiplied store: the same to half a level
+          lowAlpha++;
+          for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(mine[i + c] * mine[i + 3] / 255 - theirs[i + c] * theirs[i + 3] / 255));
+        }
+      }
+    }
+    assert(worst <= 1, `${label}: under a low alpha the colour differs by ${worst} levels, premultiplied`);
+    // the stack: the same layers, the same order, the same records — laid as the owner's
+    const theirs = loadProject(dir).manifest;
+    assert(bare(doc.layers) === bare(theirs.layers), `${label}: the stack differs from the op channel's`);
+    assert(doc.version === theirs.version, `${label}: format version ${doc.version} against the op channel's ${theirs.version}`);
+    const made = doc.layers.filter((l) => l.recipe && (l.recipe.op.startsWith('portrait') || l.recipe.op === 'fieldStrokes'));
+    assert(made.length > 0 && made.every((l) => l.recipe!.by === 'owner' && l.madeBy === undefined), `${label}: a layer the runner made is not the owner's`);
+    console.log(`      ${label}: ${run.files.length} files — alpha and opaque colour identical, ${lowAlpha} pixels under a low alpha within ${worst.toFixed(0)} level premultiplied; ${made.length} layers laid as the owner's`);
+  }
+});
+
+await test('the runner refuses before anything is laid — a taken id, a parse it does not run, strokes it does not keep as records', async () => {
+  // the project is painted already: the batch's first op finds the id taken, and no picture is read for it
+  const { dir } = await painted;
+  const { doc } = workingCopy(dir);
+  const before = JSON.stringify(doc.layers);
+  const taken = await refusal(paintedPortraitOps(PARAMS, doc.layers), doc);
+  assert(/portraitTone: a layer "painted-[a-z-]+" already exists/.test(taken), `taken id: ${taken}`);
+  // the parse is the editor's own undo step, before the batch
+  const parse = await refusal([{ op: 'faceParse', id: 'photo' }], doc);
+  assert(parse.includes('parse the photo before the batch'), `faceParse: ${parse}`);
+  assert(JSON.stringify(doc.layers) === before, 'a refused batch moved the stack');
+  // records and the paint engine's bake are the op channel's: the batch's strokes without their `bake`
+  const start = fresh('runner-records');
+  await applyOps(start, [parseOp(lab0)]);
+  const { doc: clean, m } = workingCopy(start);
+  const unbaked = paintedPortraitOps(PARAMS, clean.layers).map((o): Op => {
+    if (o.op !== 'fieldStrokes') return o;
+    const { bake: _bake, ...rest } = o;
+    return rest as Op;
+  });
+  const records = await refusal(unbaked, clean, skiaHost(start, m));
+  assert(records.includes('fieldStrokes: the shared brush bakes strokes here'), `records: ${records}`);
 });
 
 if (faceParseAvailable('models')) {

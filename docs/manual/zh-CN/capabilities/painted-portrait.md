@@ -5,7 +5,7 @@ status: done
 family: draw-type
 tool: compo_painted_portrait
 ops: faceParse, portraitTone, portraitGlaze, fieldStrokes, portraitFeatures, portraitInk, portraitDetail
-ui: `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` 与 MCP 工具 `compo_painted_portrait`
+ui: 图层 › 「手绘肖像…」；`compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` 与 MCP 工具 `compo_painted_portrait`
 verify: compo recipe <dir> painted-detail
 ps: Photoshop 没有这样的命令——照片变成手绘肖像是用手一笔一笔画的，而照片"变清晰"是锐化、是滤过的像素。这里肖像是从照片上量出来的（区域、作为低通场的明暗与颜色、头发的流向、每一只眼睛逐列地量），落成一个个记得自己是怎么来的图层与笔画；只有眼睛才能从一张照片上读出来的东西，由人告诉命令。
 ---
@@ -23,10 +23,16 @@ ps: Photoshop 没有这样的命令——照片变成手绘肖像是用手一笔
 
 1. 把照片放进项目，作为位于文档尺寸的图像层，并给命令一个围着主体的解析框（`parseRect`）：解析器看到的只是一张 512² 的图，主体把它填满时解析得更干净
 2. 如果有线稿——owner 画的也好，生成的也好——把它指给 `ink`：它被藏在画下面；哪里还有区域留给它描述，它就在哪里与色块对齐。它的文件从不被写
-3. 运行 `compo painted-portrait <dir> params.json`，或 `compo_painted_portrait`。先用 `--print` 看批次（只打印不运行），用 `--dry-run --preview` 看结果（哪里都不保存）
+3. 运行 `compo painted-portrait <dir> params.json`，或 `compo_painted_portrait`。先用 `--print` 看批次（只打印不运行），用 `--dry-run --preview` 看结果（哪里都不保存）；在编辑器里是 图层 › 「手绘肖像…」（见下）
 
 作为 agent，一次调用：
 `compo_painted_portrait { projectDir, source: "photo", parseRect: [180, 80, 1070, 1260], ink: "ink" }`。
+
+## 在编辑器里
+
+图层 › 「手绘肖像…」在编辑器里跑同一个批次。对话框要你给照片图层、线稿（只读，不被改写）、图层 id 的前缀、种子、画哪些阶段（笔触 / 五官与珠宝 / 线稿 / 眼睛细部）、罩染哪些区域、解析框——其余的批次参数放在一块 JSON 里（`names`、`regions`、`jewellery`、`hueTint`、`inkRules`、`keepInkVisible`、`above`、`detail`，以及罩染的旋钮）。照片有解析就用它；没有时对话框在编辑器里解析（人脸解析模型，随编辑器提供），并把解析作为自己的一步撤销留在照片上——批次被拒时它也留着。
+
+编辑器从不调用 op 通道。批次由命令自己的 `paintedPortraitOps` 排出，经 op 通道用的同一套规划（`src/paint/portrait-plan.ts`）在图层栈的一份工作副本上跑完；文件先写出，图层栈再一步撤销落下。所以图层就是命令的图层——起名、顺序、配方都一样，记为 owner 的：在这里逐层审阅、就地修正。蒙版文件的像素与 op 通道的完全相同；笔触层在低不透明度下的颜色可能与 op 通道的文件差一级（预乘意义上）——编辑器写的是光栅器自己的字节，op 通道的文件过了一道画布的预乘存储，合成器读到的是同样的像素。用时与命令相近：干净的 1424×1796 工程上，带解析 138 秒，51 个文件、54 层。
 
 ## 它要你给什么
 

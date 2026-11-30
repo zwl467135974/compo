@@ -7,7 +7,7 @@ description: When a photo should become a painted portrait that keeps the face: 
 
 **Tool:** `compo_painted_portrait`
 **Op:** `faceParse`, ` portraitTone`, ` portraitGlaze`, ` fieldStrokes`, ` portraitFeatures`, ` portraitInk`, ` portraitDetail`
-**UI:** `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`
+**UI:** 图层 › 「手绘肖像…」; `compo painted-portrait <dir> [params.json] [--print] [--dry-run [--preview]]` and the MCP tool `compo_painted_portrait`
 **Photoshop:** Photoshop has no such command — a photo becomes a painted portrait by hand, brush by brush, and a photo made "clearer" is sharpened, filtered pixels. Here the portrait is measured off the photo (its regions, its luminance and colour as low-pass fields, the flow of the hair, each eye column by column) and laid down as flat layers and strokes that each remember what made them; what the eye alone reads off one photo, the command is told.
 
 ## When
@@ -16,7 +16,7 @@ When a photo should become a painted portrait that keeps the face: the features 
 ## Steps
 1. Put the photo in the project as an image layer at document size, and give the command a box round the subject to parse (`parseRect`): the parser sees one 512² picture, and a subject that fills it parses cleaner
 2. If there is line art — a drawing of the owner's, a generator's — name it as `ink`: it is hidden under the painting, and reconciled with the paint wherever a region is left for it to describe. Its file is never written
-3. Run `compo painted-portrait <dir> params.json`, or `compo_painted_portrait`. Look first with `--print` (the batch, without running it) and `--dry-run --preview` (the result, saved nowhere) As the agent, one call: `compo_painted_portrait { projectDir, source: "photo", parseRect: [180, 80, 1070, 1260], ink: "ink" }`.
+3. Run `compo painted-portrait <dir> params.json`, or `compo_painted_portrait`. Look first with `--print` (the batch, without running it) and `--dry-run --preview` (the result, saved nowhere) — or, in the editor, 图层 › 「手绘肖像…」 (below) As the agent, one call: `compo_painted_portrait { projectDir, source: "photo", parseRect: [180, 80, 1070, 1260], ink: "ink" }`.
 
 ## Traps
 - **The box is not a detail.** Parsed whole, a portrait loses an ear and the hair swallows a shoulder. A box round the subject gives the parse the labels the hand-made run worked from, to the pixel
