@@ -6846,10 +6846,15 @@ Ctrl+Y, and in the page Ctrl+Y did not redo.
 ## 2026-11-30 — two verifications owed: the shell's single instance, and the review loop on the card
 
 **The shell's single-instance guard, run (3.11's last "not run").** The
-release build of the shell from the current source (`cargo build --release`
-under `src-tauri`, the committed `gui/` snapshot as its front end — the
-window code the installer carries; not installed). Launched once, twice, a
-third time, on this machine:
+shell built from the current source with `cargo build --release` under
+`src-tauri` — the shell's own code, as the installer carries it; not
+installed. A correction to what this paragraph said at first: that build is
+a *dev-mode* shell. The feature that embeds the front end is the Tauri
+CLI's to add, so with a plain cargo build the window goes to the dev
+server's address, and with no dev server it showed a load-error page.
+Nothing measured here depends on what the window shows — the process and
+the window are the shell's. Launched once, twice, a third time, on this
+machine:
 
 - the first launch owns the window (`compo`, visible);
 - a second launch exits with code 0 within 0.1 s and never shows a window —
@@ -6886,3 +6891,41 @@ whole, the agent's strokes under the owner's — and the note. Naming the
 default brush's strokes there (as strokes without a data form) is a few
 lines; whether the overlay should show the owner's strokes alone is a design
 question — both left to the owner.
+
+## 2026-11-30, later — three of the four "for you to know", closed by measurement
+
+**The dialog in a packaged-style shell.** `npx tauri build --no-bundle` —
+the Tauri CLI's build, which is what embeds the front end (the editor bundle
+built the project's way, the shell's release profile; no installer made,
+nothing installed) — started with WebView2's DevTools port
+(`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`) and
+driven over that port. The editor opened a clean project from its address
+(`?project=`, through the shell's own IPC file backend); 图层 › 「手绘肖像…」
+ran with the card's parse box and parameters, and the parse read the model
+where the shell serves it. 28 seconds (the 138 of the dev-server run were
+mostly the model's first load through the dev server), 51 files, 54 layers
+in the op channel's order, the recipes the owner's. Against the card project
+the op channel wrote, as raw bytes: the 46 masks identical; the five files
+with a low alpha — the alpha and every opaque pixel identical, the colour
+under a low alpha within 0.99 of a level, premultiplied: the numbers of the
+dev-server run. The `gui/` snapshot in the repository was left as committed
+(it is refreshed when installers are built); the build's output under it was
+restored afterwards.
+
+**Redo answers to Ctrl+Y.** The manual (both languages) and the command list
+name Ctrl+Shift+Z / Ctrl+Y; the keymap bound the first only, and Ctrl+Y did
+nothing. A small alias table in `editor/src/keymap.ts` (an alias gives way
+to any binding that claims its key), and the command list's label says both.
+Pressed in the packaged-style shell with real key events: Ctrl+Z takes the
+painting off, Ctrl+Y brings it back, Ctrl+Shift+Z still does.
+
+**The Rust parity gates on this machine — Node 22.14, where the port of
+V8's trigonometry was calibrated on Node 24.** `npm run parity:rust`, the
+reference clones and the corpus present at the pin: ops PASS; refine-mask
+22/0; hygiene 20/0; field-strokes 121/0 (72 written alike byte for byte —
+that port's own ground); validate 57/0; 343 s. The Node version is no
+obstacle here.
+
+**Seen on the way:** a plain `cargo build --release` under `src-tauri` does
+not re-embed a changed `gui/` — it embeds nothing (dev mode). That is the
+correction to the single-instance paragraph above.

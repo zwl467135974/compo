@@ -5719,7 +5719,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '适配画布 (Ctrl+0)', run: actions.fit },
     { label: '100% 缩放 (Ctrl+1)', run: actions.zoom100 },
     { label: '撤销 (Ctrl+Z)', run: actions.undo },
-    { label: '重做 (Ctrl+Y)', run: actions.redo },
+    { label: '重做 (Ctrl+Shift+Z / Ctrl+Y)', run: actions.redo },
     { label: '标尺/参考线开关', run: () => rulers.toggle() },
     { label: '全屏 (F)', run: toggleFullscreen },
     { label: '翻转画布 · 水平', run: actions.flipCanvasH },

@@ -92,6 +92,12 @@ const DEFAULTS: Binding[] = [
 
 const STORAGE_KEY = 'compo.keymap.v1';
 
+/** A second key a command always answers to, besides the one the keymap
+ *  binds: the manual and the command list name both for 重做, and only
+ *  Ctrl+Shift+Z was bound (found 2026-11-30). An alias gives way to any
+ *  binding that claims its key. */
+const ALIASES: Record<string, string[]> = { redo: ['ctrl+y'] };
+
 function load(): Map<string, string> {
   const map = new Map<string, string>();
   try {
@@ -149,6 +155,7 @@ export class Keymap {
     for (const b of this.all()) {
       if (combo && b.key === combo) return b.id;
     }
+    for (const [id, keys] of Object.entries(ALIASES)) if (combo && keys.includes(combo)) return id;
     return null;
   }
 }
