@@ -47,7 +47,7 @@ and changed it (§4).
 | 6 the owner's correction | the layer lock (the editor refuses paint, move, transform, delete); an external-change watch with an all-or-nothing choice; autosave; a manual export of this session's v2 strokes | 13 brush-type ops refuse a locked layer; `replaceImage`, `importImage` when `as` names an existing image, `removeLayer`, `updateLayer` and `setMask` do not check it; no author on a stroke | both, and it is the most serious row: §3.5–3.7 |
 | 7 looking before committing | dialogs keep a snapshot from before they opened and Cancel restores it; sliders preview live; everything is undoable | `compo_apply` returns a text report; the pixels show only after a full render | the agent — and the editor cannot review an agent's change: with a clean document it reloads silently, and the reload clears the undo history |
 | 8 replay | adjustments re-open; v2 strokes replay bit-identically; a linear history dialog; a crash journal | ops replay by `opId`; nothing records which op made a layer | both: baked pixel operations have no recipe; no snapshots; no project hygiene (12 image files the manifest does not reference: 9 leftovers and 3 the stroke stage reads as inputs) |
-| 9 live view and instances | the editor reloads an agent's write within 1.5 s when the document is clean | `compo watch`: whole-image live view with a path-keyed OS-temp instance lock, refusal/`--force` takeover and close cleanup | the watcher and Tauri shell now guard one instance; the packaged shell was not runtime-tested |
+| 9 live view and instances | the editor reloads an agent's write within 1.5 s when the document is clean | `compo watch`: whole-image live view with a path-keyed OS-temp instance lock, refusal/`--force` takeover and close cleanup | the watcher and Tauri shell guard one instance; the shell's release build was launched twice on 2026-11-30 (ROADMAP) — the installed copy was not |
 | 10 models | face parse over wasm (0.5–2 s), the model an optional 50 MB fetch | the `faceParse` op, the model optional | both: the hard floor says heavy assets ship in the installer; face-parse installer inclusion remains owner/license-gated |
 | 11 clearing a clip | works | impossible over JSON: `null` is rejected by validation and `undefined` cannot be sent | the agent (verified: "clipTo must be a non-empty string") |
 | 12 incremental rendering | yes — the changed layer's dependency cone | no — every render is the whole document | the agent |
@@ -369,8 +369,10 @@ refuses a second live claim with the first pid and address, supports explicit
 The token keeps a pre-takeover handle from deleting the new claim. The Tauri
 shell registers `tauri-plugin-single-instance` first and restores/focuses the
 existing `main` window on a second launch. `test/watch-lock.test.ts` covers
-six lock and lifecycle cases; `cargo check` passes. The packaged GUI was not
-run. The model file is tracked and in the installer's resources since
+six lock and lifecycle cases; `cargo check` passes. The shell's release build was
+launched twice on 2026-11-30: the second exits at once without a window,
+and the first is restored and focused (ROADMAP); the installed copy was not.
+The model file is tracked and in the installer's resources since
 2026-11-28, by the owner's decision; the editor's parse button, which could
 not reach it before, runs (ROADMAP, 2026-11-28).
 

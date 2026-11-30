@@ -6842,3 +6842,47 @@ form per point; no preview in the dialog (the command has
 in a browser page on the dev server, not in the packaged app. Seen on the way
 and not touched: the 编辑 menu names redo Ctrl+Shift+Z, the command list
 Ctrl+Y, and in the page Ctrl+Y did not redo.
+
+## 2026-11-30 — two verifications owed: the shell's single instance, and the review loop on the card
+
+**The shell's single-instance guard, run (3.11's last "not run").** The
+release build of the shell from the current source (`cargo build --release`
+under `src-tauri`, the committed `gui/` snapshot as its front end — the
+window code the installer carries; not installed). Launched once, twice, a
+third time, on this machine:
+
+- the first launch owns the window (`compo`, visible);
+- a second launch exits with code 0 within 0.1 s and never shows a window —
+  one `compo-gui` process remains;
+- was the first minimized when the second came, it is restored, shown and
+  brought to the front: measured as the foreground window's pid;
+- was the first already in front, it stays the only process and ends in
+  front. (Three seconds after that relaunch the front went to another
+  process's window for about a second and came back — the sampling script's
+  own console, most likely; a first run that sampled exactly there read it as
+  "not in front".)
+- the first closed by its own Close, no process left.
+
+**The review loop on the card's output (AGENTS rule 13).** A copy of the card
+project as the op channel wrote it (agent-made layers); in the editor: the
+agent's `painted-detail` made active, two strokes by the owner's hand, 图层 ›
+「提交修正…」 with a name and a note. The revision lands —
+`images/revisions/r-432a7360.png`, the record on the manifest, the project
+saved at once; `compo revisions` lists it, unread. `removeLayer
+painted-detail` with `force: true` is refused, in so many words: the layer
+was painted on by the owner, one correction is unread, read it first — "force
+alone does not carry a rule over the owner's hand"; the layer is untouched.
+The same batch with `--read r-432a7360` goes through, and the revision reads
+`{ by: "agent" }`.
+
+**Seen, for the owner to decide (not changed):** with the default brush the
+correction has no data form. The revision carries `strokes: 0` and no
+`unrecorded` count, and 提交修正… said "this layer recorded 0 strokes this
+session" after two were painted — a record is kept for the v2 brush's strokes
+(设置 › 实验性 v2 笔刷, off by default), and a stroke without a data form is
+named only when it fell back while v2 was on (`editor/src/tools2d.ts`,
+`noRecord`). What reaches the agent is the overlay — the corrected layer
+whole, the agent's strokes under the owner's — and the note. Naming the
+default brush's strokes there (as strokes without a data form) is a few
+lines; whether the overlay should show the owner's strokes alone is a design
+question — both left to the owner.
