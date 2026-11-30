@@ -107,8 +107,32 @@ export interface StampStroke {
 
 export type HandStroke = EngineStroke | DensityStroke | ConvStrokeRecord | StampStroke;
 
+/** The stroke a session record carries, without the session's own fields
+ *  (`layerId`, `dir`, `seq`, `undone`) — what a revision or the crash journal
+ *  keeps of it. */
+export function strokeOf(rec: HandStroke): HandStroke {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rec)) if (key !== 'layerId' && key !== 'dir' && key !== 'seq' && key !== 'undone') out[key] = value;
+  return out as unknown as HandStroke;
+}
+
 /** a stroke as a revision carries it: with whose hand it is */
 export type RevisionStroke = HandStroke & { by: 'owner' };
+
+/** Why a stamp tool's stroke cannot be replayed from its record, by the
+ *  editor's tool id. The tools that read pixels elsewhere (the clone source,
+ *  the pixels round a hole), a pattern or a history state; colour replace
+ *  and the background eraser are kernels of settings the record does not
+ *  carry. */
+export const STAMP_WHY: Readonly<Record<string, string>> = {
+  clone: 'reads its source: the clone offset and the pixels under it at the time',
+  heal: 'reads its source: the sample offset and the pixels under it at the time',
+  'spot-heal': 'builds its fill from the pixels round the hole',
+  'color-replace': 'its settings (range, tolerance, mode) are not in the record',
+  'background-eraser': 'its settings (limits, tolerance, mode) are not in the record',
+  'pattern-stamp': 'reads its pattern',
+  history: 'reads a history state',
+};
 
 export const strokeKind = (s: HandStroke): StrokeKind => s.kind ?? 'engine';
 export const replayOf = (s: HandStroke): Replay => (s.kind === undefined ? 'exact' : s.replay);

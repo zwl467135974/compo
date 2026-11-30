@@ -1183,8 +1183,11 @@ record can say who added it:
 - **The editor** stamps `owner`: a layer created in the editor session is
   `madeBy: "owner"`, and a layer painted on there (pixels or mask) gets
   `"owner"` in `touchedBy`. A layer that was in the document when it loaded
-  is left alone. The editor's own strokes are not stroke records, so the
-  layer is where its owner's work is marked.
+  is left alone. The editor's own strokes are not `layer.strokes` records —
+  those are the paint engine's, and the layer's pixels must be wholly their
+  rasterization; they are session records (`src/paint/hand-strokes.ts`, one
+  per stroke since 2026-11-30) and reach the manifest through a revision — so
+  the layer is where its owner's work is marked.
 - **The ops** stamp `agent`: a layer an op creates is `madeBy: "agent"`, a
   layer of someone else's that an op writes gets `"agent"` in `touchedBy`
   (the agent writing to its own layer is not recorded), and a stroke record

@@ -10,6 +10,7 @@ import { compose, hasPixels, TreeRenderer, type ComposePlatform, type DrawableIm
 import { applyMergeDown, mergeDownSubset, planMergeDown } from '../../src/merge-down.js';
 import { alignOffset, distributeOffsets, ALIGN_LABELS, DISTRIBUTE_LABELS, type AlignKind, type DistributeKind, type Box } from './align.js';
 import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles.js';
+import { STAMP_WHY, type HandPoint, type HandStroke } from '../../src/paint/hand-strokes.js';
 import type { Layer, LayerShape, Manifest, DocPath, ShapeSubpath, ShapeStrokeSpec, PathAnchor } from '../../src/types.js';
 import type { Backend, ProjectData, FileStat, ProjectStat } from './backend.js';
 import { keepForSnapshots, loadSnapshots, type Snapshot } from './snapshots.js';
@@ -1132,7 +1133,15 @@ export class DocumentModel {
     mask = false,
     strokeSeqs?: number[],
   ): void {
-    this.past.push({ type: 'paint', label, layerId, before, after, keys, mask, ...(strokeSeqs && strokeSeqs.length ? { strokeSeqs } : {}) });
+    let seqs = strokeSeqs;
+    // a stamp tool's drag: the entry its pointerUp pushes carries the trail as
+    // its record — the path and the settings, which do not replay it
+    if (!seqs?.length && !mask && this.handTrail && STAMP_WHY[this.handTrail.tool]) {
+      const trail = this.handTrail;
+      const seq = this.recordHandStroke?.(layerId, { kind: 'stamp', tool: trail.tool, points: trail.points.map((p) => ({ ...p })), size: trail.size, opacity: trail.opacity, replay: 'none', why: STAMP_WHY[trail.tool]! });
+      if (seq !== undefined) seqs = [seq];
+    }
+    this.past.push({ type: 'paint', label, layerId, before, after, keys, mask, ...(seqs && seqs.length ? { strokeSeqs: seqs } : {}) });
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.dirty = true;
@@ -1147,6 +1156,30 @@ export class DocumentModel {
   /** Called when undo/redo flips a paint entry that committed stroke
    *  records (`strokeSeqs`) — their data form must follow the canvas. */
   onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void;
+
+  /** Records a stroke of the owner's hand as the history entry that committed
+   *  it is pushed — the paint state's registry (tools2d.ts), set by main.ts.
+   *  Returns the record's id, which the entry keeps in `strokeSeqs`. */
+  recordHandStroke?: (layerId: string, stroke: HandStroke) => number | undefined;
+  /** a stamp tool's drag in progress (main.ts begins, feeds and ends it): the
+   *  entry the tool's pointerUp pushes carries it as a `stamp` record */
+  private handTrail: { tool: string; points: HandPoint[]; size: number; opacity: number } | null = null;
+
+  /** main.ts, pointer down with a stamp tool (仿制图章, 修复, 斑点修复, 颜色替换,
+   *  背景橡皮擦, 图案图章, 历史记录画笔): the drag is recorded with the entry it commits */
+  beginHandTrail(tool: string, x: number, y: number, size: number, opacity: number): void {
+    this.handTrail = { tool, points: [{ x, y, pressure: 1 }], size, opacity };
+  }
+
+  handTrailMove(x: number, y: number, pressure = 1): void {
+    if (this.handTrail) this.handTrail.points.push({ x, y, pressure });
+  }
+
+  /** pointer up, after the tool committed: a trail the tool did not commit
+   *  (Alt-click chose a clone source) leaves nothing */
+  endHandTrail(): void {
+    this.handTrail = null;
+  }
 
   private restoreManifest(json: string): void {
     this.manifest = JSON.parse(json);

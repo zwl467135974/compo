@@ -5,7 +5,7 @@
  * matching the opened dir.
  * Run: npx tsx test/journal.test.ts
  */
-import { journalAppend, journalRead, journalClear, journalPopTail, type JournalStorage } from '../editor/src/journal.js';
+import { journalAppend, journalRead, journalClear, journalPopTail, journalStrokeOf, type JournalStorage } from '../editor/src/journal.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -38,14 +38,14 @@ function shim(opts: { failAt?: number } = {}): JournalStorage & { dump(): Record
   };
 }
 
-const rec = (i: number) => ({ layerId: 'l', brush: { size: 20, seed: i }, points: [{ x: i, y: 0, pressure: 1 }], seed: i });
+const rec = (i: number) => ({ layerId: 'l', seq: i, brush: { size: 20, seed: i }, points: [{ x: i, y: 0, pressure: 1 }], seed: i });
 
 await test('append/read/clear lifecycle', () => {
   const st = shim();
   journalAppend(st, '/proj', rec(1));
   journalAppend(st, '/proj', rec(2));
   const entry = journalRead(st, '/proj')!;
-  assert(entry.records.length === 2 && entry.records[1].seed === 2, 'records in order');
+  assert(entry.records.length === 2 && entry.records[1].seq === 2, 'records in order');
   assert(entry.dir === '/proj', 'dir recorded');
   assert(entry.ts > 0, 'timestamped');
   assert(journalRead(st, '/other') === null, 'a different dir recovers nothing');
@@ -58,7 +58,7 @@ await test('a different project replaces the one-slot journal', () => {
   journalAppend(st, '/a', rec(1));
   journalAppend(st, '/b', rec(2));
   const entry = journalRead(st, '/b')!;
-  assert(entry.records.length === 1 && entry.records[0].seed === 2, 'the freshest session wins');
+  assert(entry.records.length === 1 && entry.records[0].seq === 2, 'the freshest session wins');
   assert(journalRead(st, '/a') === null, 'the old session is gone');
 });
 
@@ -67,7 +67,7 @@ await test('trims to the last 500 records', () => {
   for (let i = 0; i < 520; i++) journalAppend(st, '/p', rec(i));
   const entry = journalRead(st, '/p')!;
   assert(entry.records.length === 500, `trimmed to 500, got ${entry.records.length}`);
-  assert(entry.records[0].seed === 20 && entry.records[499].seed === 519, 'the newest 500 kept');
+  assert(entry.records[0].seq === 20 && entry.records[499].seq === 519, 'the newest 500 kept');
 });
 
 await test('quota failure drops the journal instead of throwing', () => {
@@ -88,18 +88,33 @@ await test('an undone stroke comes back out of the journal', () => {
   journalAppend(st, '/p', rec(3));
   // the tail is listed in the order the strokes were made and matched
   // against the journal's end from the back
-  journalPopTail(st, '/p', [{ layerId: 'l', seed: 2 }, { layerId: 'l', seed: 3 }]);
+  journalPopTail(st, '/p', [{ layerId: 'l', seq: 2 }, { layerId: 'l', seq: 3 }]);
   let entry = journalRead(st, '/p')!;
-  assert(entry.records.length === 1 && entry.records[0].seed === 1, `two popped, got ${entry.records.length}`);
+  assert(entry.records.length === 1 && entry.records[0].seq === 1, `two popped, got ${entry.records.length}`);
   // a tail that is not the journal's end pops only what matches
   journalAppend(st, '/p', rec(5));
-  journalPopTail(st, '/p', [{ layerId: 'l', seed: 9 }]);
+  journalPopTail(st, '/p', [{ layerId: 'l', seq: 9 }]);
   entry = journalRead(st, '/p')!;
   assert(entry.records.length === 2, `a mismatched tail touches nothing, got ${entry.records.length}`);
-  journalPopTail(st, '/p', [{ layerId: 'l', seed: 1 }, { layerId: 'l', seed: 5 }]);
+  journalPopTail(st, '/p', [{ layerId: 'l', seq: 1 }, { layerId: 'l', seq: 5 }]);
   assert(journalRead(st, '/p') === null, 'the last records gone: the journal clears');
-  journalPopTail(st, '/p', [{ layerId: 'l', seed: 1 }]); // nothing left — never throws
+  journalPopTail(st, '/p', [{ layerId: 'l', seq: 1 }]); // nothing left — never throws
   assert(journalRead(st, '/p') === null, 'popping an empty journal is a no-op');
+});
+
+await test('the journal takes the engine\'s records and the density brush\'s, each by its session id — nothing else', () => {
+  const engine = journalStrokeOf('l', 7, { brush: { size: 4 }, points: [{ x: 1, y: 2, pressure: 1 }], seed: 3, symmetry: { mode: 'vertical', center: [0, 0] } })!;
+  assert(engine.kind === undefined && engine.layerId === 'l' && engine.seq === 7 && engine.seed === 3 && engine.symmetry !== undefined, 'the engine record, with its id and its symmetry');
+  const density = journalStrokeOf('l', 8, { kind: 'density', tool: 'eraser', points: [{ x: 1, y: 2, pressure: 1 }], size: 6, hardness: 1, opacity: 1, color: [0, 0, 0], target: 'pixels', space: 'layer', selection: false, lockAlpha: false, rendered: 'cpu', replay: 'exact' })!;
+  assert(density.kind === 'density' && density.seq === 8 && density.tool === 'eraser', 'the density record keeps its kind');
+  assert(journalStrokeOf('l', 9, { kind: 'conv', tool: 'blur', points: [{ x: 1, y: 2 }], size: 4, strength: 0.5, replay: 'exact' }) === null, 'a conv stroke is not journaled');
+  assert(journalStrokeOf('l', 9, { kind: 'stamp', tool: 'clone', replay: 'none', why: 'reads its source' }) === null, 'nor a stamp stroke');
+  const st = shim();
+  journalAppend(st, '/p', engine);
+  journalAppend(st, '/p', density);
+  assert(journalRead(st, '/p')!.records.length === 2 && journalRead(st, '/p')!.records[1].kind === 'density', 'both kinds in one journal');
+  journalPopTail(st, '/p', [{ layerId: 'l', seq: 8 }]);
+  assert(journalRead(st, '/p')!.records.length === 1, 'popped by the session id');
 });
 
 const results = `${passed} passed, ${failed} failed`;

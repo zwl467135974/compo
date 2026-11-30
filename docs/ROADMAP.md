@@ -6929,3 +6929,95 @@ obstacle here.
 **Seen on the way:** a plain `cargo build --release` under `src-tauri` does
 not re-embed a changed `gui/` — it embeds nothing (dev mode). That is the
 correction to the single-instance paragraph above.
+
+## 2026-11-30 — the owner's hand as data, on every route
+
+**What was wrong.** A correction reached the agent with data only when it
+was painted with the experimental v2 brush. The default brush, the eraser on
+it, the GPU engine and every other tool painted in silence: a revision made
+with the default brush carried `strokes: 0`, the dialog said "0 strokes
+recorded" after two were painted, and the overlay was the agent's whole layer
+with the owner's strokes somewhere on it. The manual promised that a revision
+"says how many" strokes had no data form; with v2 off nothing was counted at
+all. The owner asked for the whole thing done, and not to be a mess.
+
+**The brush, as it stands** (not changed by this): one tool, three routes —
+the default, the shared density brush (what `strokePath { tool }` runs); GPU
+加速 (设置 › 性能), the same brush on the GPU, its soft edge within ±1/255;
+and the v2 paint engine (设置 › v2 笔刷, experimental), the engine the agent
+paints through. Which route becomes the default is the device matrix's
+question, not this unit's.
+
+**What a record is now** (`src/paint/hand-strokes.ts`, dual-target; one per
+stroke, hanging on its history entry, so undo and redo flip them together —
+editor/src/tools2d.ts, document.ts, main.ts):
+
+| `kind` | painted by | replays |
+|---|---|---|
+| absent | the paint engine (the v2 routes: plain, mixer, grain, eraser) | exactly, through the engine |
+| `density` | the default brush and the eraser — the GPU route, a mask target, a selection, lock-alpha included | exactly through the density brush; the GPU route to a level; inside a selection, only under the same one |
+| `conv` | blur, smudge, warp, dodge, burn, sponge | exactly, through `convStrokes` |
+| `stamp` | clone, heal, spot heal, colour replace, background eraser, pattern stamp, history brush | not from the record — it reads a source the record does not carry; the path and the settings are there |
+
+A density stroke is not an engine record in other clothes: two ink models,
+by the project's decision D2. Each kind is replayed by its own engine. The
+crash journal carries both kinds that can replay off the page, so a default
+brush stroke recovers after a crash too. The two exports (导出笔画记录（v2）,
+导出柔化记录（v16）) and the face-paint panel read the one store now; a stroke
+undone is not exported. A revision carries every record of the layer's
+session; its overlay is drawn from the strokes' history entries — the owner's
+strokes alone on the dimmed photo, red where an erasing stroke took pixels
+away, cyan on the mask. `compo revisions` / `compo_revisions` sum each
+revision up in `hand` (how many, of what tool, how many replay, why the rest
+cannot, where they lie), put the unread first, and return the records with
+`--strokes` / `includeStrokes`. The loader reads the four kinds and refuses a
+broken one naming the field.
+
+**Found on the way, fixed:**
+
+- 减淡, 加深 and 海绵 laid one dab at pointer-down and nothing on a drag —
+  the move and up guards named blur, smudge and warp only — and the dab had
+  no history entry (a tool change reverted it). They drag and commit like
+  blur now.
+- 提交修正…'s 取消 button had never been wired (since 3.7): the dialog could
+  be left only by submitting. 取消 and Escape close it.
+- `compo revisions` sorted newest first; the manual said unread first. Unread
+  first.
+- The erasure mark is not read off alpha: a blur spreads alpha thin at an
+  edge and a clone stamp replaces it whole. Only an erasing stroke's entry
+  marks what it took away — the first version of the test failed there.
+
+**Measured** (the running editor on the dev server; the op-painted card; the
+agent's `painted-detail` active; v2 off): two brush strokes, two eraser
+strokes, a blur and two dodge drags — 7 strokes, 7 records, 7 history
+entries, each on its own entry. The dialog: "画了 7 笔（画笔 2、橡皮 2、减淡
+2、模糊画笔 1）：可重放 7". The revision held 4 `density` records with the
+points as fed (size 40, hardness 0.8, opacity 1, layer space) and 3 `conv`
+records; its overlay (3× crop of the eyes against the photo) showed the two
+black strokes, the erased eye lines in red, the blurred stroke fading — and
+none of the agent's lashes. `compo revisions`: total 7, exact 7, density 4,
+conv 3, bounds over the eyes. Undo took the last dodge off and the dialog said
+6; redo, 8 entries again. A clone drag left one `stamp` record (9 points in
+document space, size 40, `replay: "none"`, the reason), the dialog: "可重放
+0、不可重放 1；不可重放的原因：仿制图章——要读取取样点下的像素".
+
+**Tests:** `test/stroke-records.test.ts` 8 (4 new: the default brush and the
+eraser leave density records whose replay through the density brush is the
+store byte for byte; a blur drag's conv record; dodge, burn and sponge drag —
+one entry, one record, the trail reaching the end; undo flips a record, redo
+brings it back; the lock-alpha route, which used to be "counted, not silent",
+is a density record that says so); `test/journal.test.ts` 6 (both replayable
+kinds, by session id); `test/hand-strokes.test.ts` 4; `test/review.test.ts`
+8. Typecheck and the full test chain, as one command, once: 593 passed, 0 failed (588 after the first step; the five tests this one adds); `manual:check` and `manual:ui` pass.
+
+**Not done, and the limits:** the overlay covers the history's 100 steps and
+this page's life — an older stroke is a record still, the dialog says so, and
+the overlay then shows the layer whole. A stamp tool's settings (tolerance,
+range, mode, the clone offset) are not in its record. Quick-mask strokes and
+描边路径 leave no record (the first is a selection aid, the second a command
+over a stored path). There is no op to replay a revision's strokes onto a
+layer — the records are `strokePath`'s and `convStrokes`' parameters, so it
+is a small step when wanted. Two export menus still bear their versioned
+names. A conv drag is slow on the 1424×1796 document (every pointer move
+recomposes 54 layers) — not new, but it showed here. The dialog's summary is
+computed when it opens; undo or redo behind it leaves its text stale.

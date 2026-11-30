@@ -919,8 +919,9 @@ fish/rise/fisheye/inflate/squeeze/twist）加 `bend`/`hDistort`/
 
 - **编辑器**盖 `owner` 的戳：编辑器会话里新建的图层是
   `madeBy: "owner"`；在里面画过（像素或蒙版）的图层，`touchedBy` 里加上
-  `"owner"`。打开文档时就在的图层不动。编辑器自己的笔画不是笔画记录，
-  所以 owner 的作品记在图层这一级。
+  不动。编辑器自己的笔画不是 `layer.strokes` 的记录——那是绘画引擎的，图层的像素必须
+  全部是它们的光栅化；它们是会话记录（`src/paint/hand-strokes.ts`，2026-11-30 起一笔一条），
+  经修订进入清单——所以 owner 的作品记在图层上。
 - **ops** 盖 `agent` 的戳：op 创建的图层是 `madeBy: "agent"`；op 写过别人
   的图层，`touchedBy` 里加上 `"agent"`（agent 写自己建的图层不记）；op
   添加的笔画记录（`strokePath { record }`、`addStrokes`、`setStrokes`、

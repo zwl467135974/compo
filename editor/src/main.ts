@@ -10,8 +10,9 @@ import { Viewport } from './viewport.js';
 import { LayersPanel, BLEND_LABELS } from './layers-panel.js';
 import { Tools } from './tools.js';
 import { PaintTools, type PaintState, type PixelTool, type SessionStrokeRecord } from './tools2d.js';
-import { journalAppend, journalClear, journalPopTail, journalRead } from './journal.js';
-import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps } from './review.js';
+import { journalAppend, journalClear, journalPopTail, journalRead, journalStrokeOf } from './journal.js';
+import { handSummary, isConv, replayDensity, strokeOf } from '../../src/paint/hand-strokes.js';
+import { armMark, disarmMark, drawMarks, markArmed, markPointerDown, markPointerMove, markPointerUp, openMarksPanel, openRevisions, openSubmitCorrection, type ReviewDeps, handToolLabel } from './review.js';
 import { openSolidColorDialog, openToneBandsDialog, type ToneBandsDeps } from './solid.js';
 import { openFieldStrokesDialog } from './field-strokes.js';
 import { openPaintedPortraitDialog } from './painted-portrait.js';
@@ -103,6 +104,15 @@ let patternStamp: PatternStamp;
 let pathSelectTool: PathSelectTool;
 const keymap = new Keymap();
 
+/** the convolution drags of the session, as the conv export and the face-paint
+ *  panel read them (one store of stroke records since 2026-11-30; these are
+ *  its `kind: "conv"` members) */
+type ConvRecord = Extract<SessionStrokeRecord, { kind: 'conv' }>;
+const convRecordsOf = (state: PaintState): ConvRecord[] => state.strokeRecords.filter((r): r is ConvRecord => r.kind === 'conv');
+/** the paint engine's own records of the session, the v2 export's */
+type EngineRecord = Extract<SessionStrokeRecord, { kind?: undefined }>;
+const engineRecordsOf = (state: PaintState): EngineRecord[] => state.strokeRecords.filter((r): r is EngineRecord => r.kind === undefined);
+
 const paintState: PaintState = {
   // PS ships black/white — the D reset and this default must agree (✗11)
   fg: [0, 0, 0],
@@ -129,8 +139,6 @@ const paintState: PaintState = {
   pressureSize: false,
   v2Extras: {},
   strokeRecords: [],
-  unrecordedStrokes: [],
-  convRecords: [] as Array<{ layerId: string; dir: string; tool: string; points: Array<{ x: number; y: number }>; size: number; strength: number }>,
   selectionMode: 0,
   lineW: 2,
   lineStyle: 'solid',
@@ -902,6 +910,7 @@ function wireCanvas(): void {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       cloneTools.tool = paint.tool === 'heal' ? 'heal' : paint.tool === 'spot-heal' ? 'spot-heal' : 'clone';
       cloneTools.pointerDown(p.x, p.y, e.altKey, doc.activeLayerId);
+      doc.beginHandTrail(paint.tool, p.x, p.y, paintState.size, paintState.opacity);
       renderChrome();
       return;
     }
@@ -914,18 +923,21 @@ function wireCanvas(): void {
     if ((paint.tool === 'color-replace' || paint.tool === 'background-eraser') && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       replaceTool.pointerDown(p.x, p.y, doc.activeLayerId);
+      doc.beginHandTrail(paint.tool, p.x, p.y, paintState.size, paintState.opacity);
       renderChrome();
       return;
     }
     if (paint.tool === 'history' && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       historyBrush.pointerDown(p.x, p.y, doc.activeLayerId);
+      doc.beginHandTrail(paint.tool, p.x, p.y, paintState.size, paintState.opacity);
       renderChrome();
       return;
     }
     if (paint.tool === 'pattern-stamp' && e.button === 0) {
       const p = viewport.toDoc(e.offsetX, e.offsetY);
       patternStamp.pointerDown(p.x, p.y, doc.activeLayerId);
+      doc.beginHandTrail(paint.tool, p.x, p.y, paintState.size, paintState.opacity);
       renderChrome();
       return;
     }
@@ -963,6 +975,7 @@ function wireCanvas(): void {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         cloneTools.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
       }
       // always redraw: the sampling crosshair follows the pointer
       viewport.draw();
@@ -980,6 +993,7 @@ function wireCanvas(): void {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         replaceTool.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
       }
       viewport.draw();
       return;
@@ -988,6 +1002,7 @@ function wireCanvas(): void {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         historyBrush.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
       }
       viewport.draw();
       return;
@@ -996,6 +1011,7 @@ function wireCanvas(): void {
       if (e.buttons === 1) {
         const p = viewport.toDoc(e.offsetX, e.offsetY);
         patternStamp.pointerMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
+        doc.handTrailMove(p.x, p.y, e.pressure > 0 ? e.pressure : 1);
       }
       viewport.draw();
       return;
@@ -1028,21 +1044,25 @@ function wireCanvas(): void {
     }
     if (paint.tool === 'clone' || paint.tool === 'heal' || paint.tool === 'spot-heal') {
       cloneTools.pointerUp();
+      doc.endHandTrail();
       renderChrome();
       return;
     }
     if (paint.tool === 'color-replace' || paint.tool === 'background-eraser') {
       replaceTool.pointerUp();
+      doc.endHandTrail();
       renderChrome();
       return;
     }
     if (paint.tool === 'history') {
       historyBrush.pointerUp();
+      doc.endHandTrail();
       renderChrome();
       return;
     }
     if (paint.tool === 'pattern-stamp') {
       patternStamp.pointerUp();
+      doc.endHandTrail();
       renderChrome();
       return;
     }
@@ -1570,7 +1590,6 @@ function reviewDeps(): ReviewDeps {
   return {
     doc, viewport, backend,
     strokes: () => paintState.strokeRecords,
-    unrecorded: () => paintState.unrecordedStrokes,
     prompt: promptText,
     save: async () => { await saveAndSync(); },
     toast: showToast,
@@ -4891,8 +4910,8 @@ function buildMenuBar(): void {
       ['sep', undefined],
       ['导入图像…', () => void importFiles(), undefined, hasDoc],
       ['导出…', () => void openExportDialog(), undefined, hasDoc],
-      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
-      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.convRecords.some((c) => c.dir === (doc.dir ?? ''))],
+      ['导出笔画记录（v2）', () => exportStrokeRecords(), undefined, () => engineRecordsOf(paintState).some((r) => r.dir === (doc.dir ?? '') && !r.undone)],
+      ['导出柔化记录（v16）', () => exportConvRecords(), undefined, () => paintState.strokeRecords.some((r) => r.dir === (doc.dir ?? '') && !r.undone && isConv(r))],
       ['项目卫生…', () => openHygieneDialog(doc, showToast), undefined, hasDoc],
       ...recentItems,
     ] },
@@ -4937,7 +4956,7 @@ function buildMenuBar(): void {
       ['色调分带…', () => openToneBandsDialog(toneDeps()), undefined, hasDoc],
       ['顺着场铺笔触…', () => openFieldStrokesDialog(toneDeps()), undefined, hasDoc],
       ['手绘肖像…', () => openPaintedPortraitDialog(toneDeps()), undefined, hasDoc],
-      ['面部绘画…', () => openFacePaintPanel(doc, paintState.convRecords, panelHooks), undefined, hasDoc],
+      ['面部绘画…', () => openFacePaintPanel(doc, convRecordsOf(paintState), panelHooks), undefined, hasDoc],
       ['复制图层', () => actions.duplicate(), 'duplicate', activeImage],
       ['删除图层', () => actions.deleteLayer(), undefined, () => !!doc.activeLayer()],
       ['sep', undefined],
@@ -5395,13 +5414,16 @@ async function recoverJournal(dir: string): Promise<void> {
     close();
     void (async () => {
       const { v2SessionFor } = await import('./v2-brush.js');
-      const first = doc.getRaster(entry.records[0].layerId);
-      const probe = first ? v2SessionFor(first) : null;
-      if (!probe) {
-        showToast('绘画引擎尚未就绪，记录保留，稍后再试');
-        return;
+      // only the engine's own records need the engine; the default brush's replay through the density brush
+      if (entry.records.some((rec) => rec.kind === undefined)) {
+        const first = doc.getRaster(entry.records[0].layerId);
+        const probe = first ? v2SessionFor(first) : null;
+        if (!probe) {
+          showToast('绘画引擎尚未就绪，记录保留，稍后再试');
+          return;
+        }
+        probe.free();
       }
-      probe.free();
       // strokes on different layers do not read each other, so replaying
       // layer by layer (in record order inside a layer) is the same picture
       const byLayer = new Map<string, typeof entry.records>();
@@ -5421,6 +5443,21 @@ async function recoverJournal(dir: string): Promise<void> {
         const keys = new Set<string>();
         const seqs: number[] = [];
         for (const rec of recs) {
+          if (rec.kind === 'density') {
+            // the shared density brush replays it, and its commit gives the
+            // tiles before and after (a stroke painted inside a selection
+            // comes back whole: the selection is not in the record)
+            const tiles = replayDensity(store, rec).commit();
+            for (const key of tiles.keys) {
+              if (!before.has(key)) before.set(key, tiles.before.get(key)!.slice());
+              after.set(key, tiles.after.get(key)!.slice());
+              keys.add(key);
+              doc.paintedLayer(layerId)?.dirtyTiles.add(key);
+            }
+            seqs.push(paint.registerStrokeRecord(layerId, rec));
+            applied++;
+            continue;
+          }
           const session = v2SessionFor(store);
           if (!session) continue;
           try {
@@ -5589,10 +5626,15 @@ function exportStrokeRecords(): void {
   // this document only, and only strokes still on the canvas (an undone one
   // never returns: its history entry is gone the moment anything new lands)
   const projectDir = doc.dir ?? '';
-  const live = paintState.strokeRecords.filter((r) => r.dir === projectDir && !r.undone);
-  const undone = paintState.strokeRecords.filter((r) => r.dir === projectDir && r.undone).length;
-  const unrecorded = paintState.unrecordedStrokes.filter((u) => u.dir === projectDir);
-  if (live.length === 0) {
+  const mine = paintState.strokeRecords.filter((r) => r.dir === projectDir);
+  const live = mine.filter((r) => !r.undone);
+  const engine = engineRecordsOf(paintState).filter((r) => r.dir === projectDir && !r.undone);
+  const undone = mine.filter((r) => r.undone).length;
+  // the strokes other engines painted are records too, each with its own
+  // replayer (src/paint/hand-strokes.ts): said out loud, so nobody reads this
+  // file as the whole session — the correction revision carries them
+  const others = handSummary(live.filter((r) => r.kind !== undefined));
+  if (engine.length === 0) {
     showToast('本文档还没有可导出的 v2 笔画记录（开启 v2 笔刷并画几笔）');
     return;
   }
@@ -5600,17 +5642,16 @@ function exportStrokeRecords(): void {
     format: 'compo-strokes',
     version: 13,
     caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
-    strokes: live.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed, ...(r.symmetry ? { symmetry: r.symmetry } : {}) })),
-    // said out loud, so nobody reads a short export as the whole session
-    ...(unrecorded.length ? { unrecorded: { note: 'strokes painted through a route with no data form — not in this file', count: unrecorded.length, why: [...new Set(unrecorded.map((u) => u.why))] } } : {}),
+    strokes: engine.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed, ...(r.symmetry ? { symmetry: r.symmetry } : {}) })),
+    ...(others.total ? { otherEngines: { note: 'strokes the paint engine did not paint — each kind replays through its own engine (src/paint/hand-strokes.ts); 提交修正… carries them', ...others } } : {}),
     ...(undone ? { undone: { note: 'strokes undone and never redone — not in this file', count: undone } } : {}),
   }, null, 2);
   const bytes = new TextEncoder().encode(json);
   let bin = '';
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   void backend.exportFile('compo-strokes.json', `data:application/json;base64,${btoa(bin)}`);
-  const missing = [unrecorded.length ? `${unrecorded.length} 笔无数据形式` : '', undone ? `${undone} 笔已撤销` : ''].filter(Boolean).join('，');
-  showToast(`已导出 ${live.length} 条笔画记录${missing ? `（另有${missing}，未含）` : ''}`, missing ? 5000 : 1600);
+  const missing = [others.total ? `${others.total} 笔经别的引擎（${others.tools.map((t) => `${handToolLabel(t.tool)} ${t.count}`).join('、')}）` : '', undone ? `${undone} 笔已撤销` : ''].filter(Boolean).join('，');
+  showToast(`已导出 ${engine.length} 条 v2 笔画记录${missing ? `（另有${missing}，未含）` : ''}`, missing ? 6000 : 1600);
 }
 
 /** 文件 › 导出柔化记录 (v16, human→data): write this session's convolution
@@ -5619,7 +5660,7 @@ function exportStrokeRecords(): void {
  *  (smudge carries its colour buffer dab-to-dab, so order is preserved). */
 function exportConvRecords(): void {
   // this document only — the session store outlives a tab switch
-  const records = paintState.convRecords.filter((c) => c.dir === (doc.dir ?? ''));
+  const records = convRecordsOf(paintState).filter((r) => r.dir === (doc.dir ?? '') && !r.undone);
   if (records.length === 0) {
     showToast('本会话还没有柔化记录（用模糊/涂抹/液化画几笔）');
     return;
@@ -5692,7 +5733,7 @@ function paletteCommands(): PaletteCommand[] {
     { label: '色调分带…', run: () => openToneBandsDialog(toneDeps()) },
     { label: '顺着场铺笔触…', run: () => openFieldStrokesDialog(toneDeps()) },
     { label: '手绘肖像…', run: () => openPaintedPortraitDialog(toneDeps()) },
-    { label: '面部绘画…', run: () => openFacePaintPanel(doc, paintState.convRecords, panelHooks) },
+    { label: '面部绘画…', run: () => openFacePaintPanel(doc, convRecordsOf(paintState)) },
     { label: '复制图层 (Ctrl+J)', run: actions.duplicate },
     { label: '删除图层', run: actions.deleteLayer },
     { label: '成组', run: () => document.getElementById('btn-group')!.click() },
@@ -6059,6 +6100,9 @@ async function boot(): Promise<void> {
   // the data form follows the canvas: undoing a stroke's history entry marks
   // its record undone (the export and 提交修正 skip it) and takes it back out
   // of the crash journal; redoing puts both back
+  // a stamp tool's drag is recorded with the entry its pointerUp pushes (the
+  // paint state's registry is the one every route writes to)
+  doc.recordHandStroke = (layerId, stroke) => paint.registerStrokeRecord(layerId, stroke);
   doc.onStrokeFlip = (seqs, dir) => {
     const projectDir = doc.dir ?? '';
     const of = (seq: number): SessionStrokeRecord | undefined => {
@@ -6067,18 +6111,17 @@ async function boot(): Promise<void> {
       }
       return undefined;
     };
-    const tail: SessionStrokeRecord[] = [];
+    const tail: Array<{ layerId: string; seq: number }> = [];
     for (const seq of seqs) {
       const rec = of(seq);
       if (!rec) continue;
-      tail.push(rec);
+      tail.push({ layerId: rec.layerId, seq });
       if (dir === 'undo') rec.undone = true;
       else {
         delete rec.undone;
-        journalAppend(localStorage, projectDir, {
-          layerId: rec.layerId, brush: rec.brush, points: rec.points, seed: rec.seed,
-          ...(rec.symmetry ? { symmetry: rec.symmetry } : {}),
-        });
+        // what can be replayed off the page goes back into the journal: the engine's record, or the density brush's
+        const journaled = journalStrokeOf(rec.layerId, seq, strokeOf(rec));
+        if (journaled) journalAppend(localStorage, projectDir, journaled);
       }
     }
     if (dir === 'undo') journalPopTail(localStorage, projectDir, tail);

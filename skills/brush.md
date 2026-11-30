@@ -19,6 +19,7 @@ Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colo
 
 ## Traps
 - Low flow builds up with every pass — count your strokes
+- A brush stroke painted inside a selection is exact again only under the same selection
 - Colour is meaningless on a mask — only luminance counts
 
 ## Verify

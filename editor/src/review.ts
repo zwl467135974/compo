@@ -14,10 +14,11 @@
  * (additive, any version) and one PNG under images/revisions/.
  */
 import type { Manifest, Revision, ReviewMark } from '../../src/types.js';
-import type { DocumentModel } from './document.js';
+import type { DocumentModel, HistoryEntry } from './document.js';
 import type { Viewport } from './viewport.js';
 import type { Backend } from './backend.js';
 import type { SessionStrokeRecord } from './tools2d.js';
+import { handSummary, strokeDelta, strokeOf, type HandSummary, type RevisionStroke, type TileEdit } from '../../src/paint/hand-strokes.js';
 import { loadLayerPicture } from './compare.js';
 import { openShell } from './dialogs.js';
 import { floating } from './histogram.js';
@@ -28,7 +29,6 @@ export interface ReviewDeps {
   backend: Backend;
   /** this session's stroke records (they outlive a tab switch: filter by `dir`) */
   strokes: () => SessionStrokeRecord[];
-  unrecorded: () => Array<{ layerId: string; dir: string; why: string }>;
   /** the in-app input dialog */
   prompt: (title: string, value: string) => Promise<string | null>;
   /** save the project now — a submitted revision must reach the agent */
@@ -104,6 +104,81 @@ const select = (doc: DocumentModel, ids: Array<string>, lead: Array<[string, str
   return sel;
 };
 
+/** a history entry that changed pixels */
+type PaintEntry = Extract<HistoryEntry, { type: 'paint' }>;
+/** a layer's placement of its raster in the document */
+type Placement = { x?: number; y?: number; width?: number; height?: number };
+
+/** what the dialogs call a stroke's tool by */
+const TOOL_LABEL: Record<string, string> = { brush: '画笔', eraser: '橡皮', blur: '模糊画笔', smudge: '涂抹', warp: '液化', dodge: '减淡', burn: '加深', sponge: '海绵', clone: '仿制图章', heal: '修复', 'spot-heal': '斑点修复', 'color-replace': '颜色替换', 'background-eraser': '背景橡皮擦', 'pattern-stamp': '图案图章', history: '历史记录画笔' };
+export const handToolLabel = (tool: string): string => TOOL_LABEL[tool] ?? tool;
+/** the tools whose strokes cannot be replayed from their record, and why, in the owner's words */
+const WHY_LABEL: Record<string, string> = {
+  clone: '要读取取样点下的像素', heal: '要读取取样点下的像素', 'spot-heal': '要靠空洞四周的像素来填',
+  'color-replace': '它的设置不在记录里', 'background-eraser': '它的设置不在记录里', 'pattern-stamp': '要读取图案', history: '要读取一个历史状态',
+};
+
+/** The strokes of this session on a layer that are still on the canvas. */
+const liveOf = (deps: ReviewDeps, layerId: string): SessionStrokeRecord[] =>
+  deps.strokes().filter((r) => r.dir === (deps.doc.dir ?? '') && r.layerId === layerId && !r.undone);
+
+/** what was painted on a layer this session, and whether it can be made again */
+const describe = (hand: HandSummary): string => {
+  if (!hand.total) return '没有在这一层画过';
+  const tools = hand.tools.map((t) => `${handToolLabel(t.tool)} ${t.count}`).join('、');
+  const replay = [`可重放 ${hand.exact}`, ...(hand.approx ? [`近似 ${hand.approx}（GPU 画的那条路，±1/255）`] : []), ...(hand.none ? [`不可重放 ${hand.none}`] : [])].join('、');
+  const why = hand.tools.filter((t) => WHY_LABEL[t.tool]).map((t) => `${handToolLabel(t.tool)}——${WHY_LABEL[t.tool]}`).join('；');
+  return `画了 ${hand.total} 笔（${tools}）：${replay}${why ? `；不可重放的原因：${why}` : ''}`;
+};
+
+/** The history entries of a layer that are strokes of this session, oldest first. */
+const strokeEditsOf = (doc: DocumentModel, layerId: string): PaintEntry[] => {
+  const out: PaintEntry[] = [];
+  for (const e of doc.exportHistory().past) if (e.type === 'paint' && e.layerId === layerId && e.strokeSeqs?.length) out.push(e);
+  return out;
+};
+
+/** The owner's strokes on a layer, alone, in document space: every pixel they
+ *  changed, read off the tiles before and after that their history entries
+ *  keep — an erasing stroke's marks red, a stroke on the mask cyan. Null when
+ *  the history no longer holds them (older than its hundred steps, or another
+ *  page's life): the caller shows the layer whole, as before. */
+function handPicture(doc: DocumentModel, layerId: string, live: SessionStrokeRecord[]): HTMLCanvasElement | null {
+  const painted = doc.painted.get(layerId);
+  const m = doc.manifest;
+  if (!painted || !m) return null;
+  const bySeq = new Map(live.map((r) => [r.seq, r] as const));
+  const pixels: TileEdit[] = [];
+  const mask: TileEdit[] = [];
+  for (const e of strokeEditsOf(doc, layerId)) {
+    // only a stroke that erases marks the alpha it took away: a blur spreads alpha thin at an edge, a clone stamp replaces it
+    const erase = e.strokeSeqs!.some((seq) => {
+      const r = bySeq.get(seq);
+      return r !== undefined && ((r.kind === 'density' && r.tool === 'eraser') || (r.kind === 'stamp' && r.tool === 'background-eraser'));
+    });
+    (e.mask ? mask : pixels).push({ before: e.before, after: e.after, erase });
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = m.canvas.width;
+  canvas.height = m.canvas.height;
+  const cx = canvas.getContext('2d')!;
+  /** one raster's marks, placed in the document as the layer places that raster */
+  const draw = (edits: TileEdit[], width: number, height: number, place: Placement | undefined): void => {
+    if (!edits.length) return;
+    const sheet = document.createElement('canvas');
+    sheet.width = width;
+    sheet.height = height;
+    sheet.getContext('2d')!.putImageData(new ImageData(strokeDelta(edits, width, height).rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+    cx.imageSmoothingQuality = 'high';
+    cx.imageSmoothingEnabled = (place?.width ?? width) !== width || (place?.height ?? height) !== height;
+    cx.drawImage(sheet, place?.x ?? 0, place?.y ?? 0, place?.width ?? width, place?.height ?? height);
+  };
+  // the layer's pixels live in its raster, placed by its transform; its mask is a document-sized picture
+  draw(pixels, painted.store.width, painted.store.height, doc.layers.find((l) => l.id === layerId)?.transform);
+  draw(mask, m.canvas.width, m.canvas.height, undefined);
+  return pixels.length || mask.length ? canvas : null;
+}
+
 /** 图层 › 提交修正… — commit a layer as a named revision. */
 export function openSubmitCorrection(deps: ReviewDeps): void {
   const { doc } = deps;
@@ -157,11 +232,13 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
   const info = document.createElement('p');
   info.className = 'hint';
   const refresh = (): void => {
-    const dir = doc.dir ?? '';
     const id = layerSel.value;
-    const strokes = deps.strokes().filter((r) => r.dir === dir && r.layerId === id && !r.undone).length;
-    const lost = deps.unrecorded().filter((u) => u.dir === dir && u.layerId === id).length;
-    info.textContent = `这一层本次会话记录了 ${strokes} 笔，作为数据一起提交${lost ? `；另有 ${lost} 笔没有数据形式，只在叠图里` : ''}。`;
+    const live = liveOf(deps, id);
+    const hand = handSummary(live);
+    // the overlay is drawn from the history entries of the strokes: one older than the history's hundred steps is a record still, but not in the picture
+    const inHistory = new Set(strokeEditsOf(doc, id).flatMap((e) => e.strokeSeqs ?? [])).size;
+    const short = live.length > 0 && inHistory < live.length;
+    info.textContent = `这一层本次会话${describe(hand)}。${hand.total ? `叠图只画这些笔画（擦掉的地方标红）${short ? `——历史里只剩最近 ${inHistory} 笔的改动，更早的笔画有记录、不在叠图里` : ''}。` : ''}`;
   };
   layerSel.addEventListener('change', refresh);
   refresh();
@@ -177,6 +254,15 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
   hint.textContent = '提交后 agent 必须先读这张叠图，才能对受保护的图层做整层改写——force 也不行。';
   body.append(info, marksLine, hint);
 
+  // 取消 and Escape close without a revision (the button had never been wired:
+  // since 3.7 the dialog could only be left by submitting)
+  dialog.querySelector('[data-act="cancel"]')?.addEventListener('click', () => close());
+  const onEscape = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape') return;
+    document.removeEventListener('keydown', onEscape, true);
+    close();
+  };
+  document.addEventListener('keydown', onEscape, true);
   const ok = dialog.querySelector('[data-act="ok"]') as HTMLButtonElement;
   ok.addEventListener('click', () => {
     const name = nameIn.value.trim();
@@ -207,16 +293,16 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
         cx.drawImage(backdrop, 0, 0);
         cx.globalAlpha = 1;
       }
-      cx.drawImage(fix, 0, 0);
+      // the owner's strokes alone when the history still shows them; else the layer whole
+      const live = liveOf(deps, layerId);
+      cx.drawImage(handPicture(doc, layerId, live) ?? fix, 0, 0);
       const overlay = `images/revisions/${id}.png`;
-      const strokes = deps.strokes().filter((r) => r.dir === dir && r.layerId === layerId && !r.undone);
-      const unrecorded = deps.unrecorded().filter((u) => u.dir === dir && u.layerId === layerId).length;
+      const strokes: RevisionStroke[] = live.map((r) => ({ ...structuredClone(strokeOf(r)), by: 'owner' }));
       const revision: Revision = {
         id, name, by: 'owner', at: Date.now(),
         ...(note ? { note } : {}),
         layer: layerId,
-        strokes: strokes.map((r) => ({ brush: r.brush, points: r.points.map((p) => ({ ...p })), seed: r.seed, by: 'owner', ...(r.symmetry ? { symmetry: r.symmetry } : {}) })),
-        ...(unrecorded ? { unrecorded } : {}),
+        strokes,
         overlay,
         ...(over ? { over } : {}),
         marks: (doc.manifest?.marks ?? []).filter((k) => !k.resolved).map((k) => k.id),
@@ -227,6 +313,7 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
         mm.revisions = [...(mm.revisions ?? []), revision];
       });
       await deps.save();
+      document.removeEventListener('keydown', onEscape, true);
       close();
       deps.render();
       deps.toast(`已提交修订「${name}」——agent 读过它之前不能整层改写受保护的图层`, 5000);

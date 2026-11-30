@@ -5,13 +5,25 @@
  * the recovery logic is testable headless.
  */
 
-export interface JournalRecord {
-  layerId: string;
-  brush: Record<string, unknown>;
-  points: Array<{ x: number; y: number; pressure: number }>;
-  seed: number;
-  /** epoch ms when the stroke committed */
-  at: number;
+import type { DensityStroke, EngineStroke, HandStroke } from '../../src/paint/hand-strokes.js';
+
+/** A committed stroke as the journal keeps it: what can be replayed off the
+ *  page — the paint engine's record, or a stroke of the density brush (the
+ *  default brush and the eraser; since 2026-11-30 it leaves records too). A
+ *  conv or a stamp stroke is not journaled: the first would need the editor's
+ *  own walk, the second cannot be replayed. `seq` is the session record's id,
+ *  what an undo pops the journal's end by. */
+type JournalBase = { layerId: string; seq: number };
+export type JournalRecord = JournalBase & { /** epoch ms when the stroke committed */ at: number } & (EngineStroke | DensityStroke);
+/** one stroke as it goes into the journal: the same, before the journal stamps it */
+export type JournalStroke = JournalBase & (EngineStroke | DensityStroke);
+
+/** What the journal keeps of a committed stroke, or null when it cannot be
+ *  replayed off the page (a conv stroke, a stamp stroke). */
+export function journalStrokeOf(layerId: string, seq: number, stroke: HandStroke): JournalStroke | null {
+  if (stroke.kind === undefined) return { layerId, seq, brush: structuredClone(stroke.brush), points: stroke.points.map((p) => ({ ...p })), seed: stroke.seed, ...(stroke.symmetry !== undefined ? { symmetry: stroke.symmetry } : {}) };
+  if (stroke.kind === 'density') return { layerId, seq, ...structuredClone(stroke) };
+  return null;
 }
 
 export interface JournalEntry {
@@ -34,7 +46,7 @@ export interface JournalStorage {
 export function journalAppend(
   store: JournalStorage,
   dir: string,
-  rec: Omit<JournalRecord, 'at'>,
+  rec: JournalStroke,
 ): void {
   if (!dir) return;
   let entry: JournalEntry = { dir, records: [], ts: 0 };
@@ -89,7 +101,7 @@ export function journalClear(store: JournalStorage): void {
  *  project; `tail` lists those records in the order they were made and the
  *  journal's end is compared against it from the back, popping each match
  *  and stopping at the first that is not (nothing else is touched). */
-export function journalPopTail(store: JournalStorage, dir: string, tail: Array<{ layerId: string; seed: number }>): void {
+export function journalPopTail(store: JournalStorage, dir: string, tail: Array<{ layerId: string; seq: number }>): void {
   try {
     const raw = store.getItem(KEY);
     if (!raw) return;
@@ -97,7 +109,7 @@ export function journalPopTail(store: JournalStorage, dir: string, tail: Array<{
     if (entry.dir !== dir) return;
     for (let i = tail.length - 1; i >= 0 && entry.records.length > 0; i--) {
       const last = entry.records[entry.records.length - 1];
-      if (last.layerId !== tail[i].layerId || last.seed !== tail[i].seed) break;
+      if (last.layerId !== tail[i].layerId || last.seq !== tail[i].seq) break;
       entry.records.pop();
     }
     if (entry.records.length === 0) store.removeItem(KEY);
