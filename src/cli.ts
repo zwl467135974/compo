@@ -164,9 +164,10 @@ function usage(): never {
                                              cap the per-layer images (default 4 each, 0 = none);
                                              --read marks the owner's correction revisions as
                                              read (a rule over a protected layer needs it)
-  compo revisions <dir>                      the owner's corrections as revisions (strokes as data, a
-                                             note, the overlay picture's path) and the review marks,
-                                             open ones first — what compo_revisions answers
+  compo revisions <dir> [--strokes]          the owner's corrections as revisions (every stroke a
+                                             record, summarised; --strokes prints them; a note, the
+                                             overlay picture's path) and the review marks, unread
+                                             first — what compo_revisions answers
   compo prune <dir> [--delete] [--json]       project hygiene: the image files under images/ that no
                                              manifest field names, largest first. The listing is the
                                              command — a file the manifest does not name may be an
@@ -781,9 +782,9 @@ try {
       break;
     }
     case 'revisions': {
-      // the owner's hand: corrections as revisions, and the review marks
-      const dir = rest[0] ?? usage();
-      console.log(JSON.stringify(listReview(dir), null, 2));
+      // the owner's hand: corrections as revisions, and the review marks; --strokes prints the records, not only the summary
+      const dir = rest.find((a) => !a.startsWith('-')) ?? usage();
+      console.log(JSON.stringify(listReview(dir, { includeStrokes: rest.includes('--strokes') }), null, 2));
       break;
     }
     case 'prune': {

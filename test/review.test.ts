@@ -54,17 +54,22 @@ function png(dir: string, rel: string, colour: string, half = false): void {
 }
 
 const STROKE = { brush: { size: 6, hardness: 1, color: [0, 0, 0, 1] }, points: [{ x: 10, y: 20, pressure: 0.8 }, { x: 40, y: 22, pressure: 0.6 }], seed: 11, by: 'owner' };
+/** the other kinds a revision carries since 2026-11-30 (src/paint/hand-strokes.ts) */
+const DENSITY = { kind: 'density', tool: 'brush', points: [{ x: 3, y: 4, pressure: 1 }, { x: 30, y: 6, pressure: 0.5 }], size: 6, hardness: 0.8, opacity: 0.7, color: [255, 0, 0], target: 'pixels', space: 'layer', selection: false, lockAlpha: false, rendered: 'cpu', replay: 'exact', by: 'owner' };
+const CONV = { kind: 'conv', tool: 'blur', points: [{ x: 1, y: 1 }, { x: 9, y: 9 }], size: 12, strength: 0.4, replay: 'exact', by: 'owner' };
+const STAMP_WHY = 'reads its source (the clone offset and the pixels under them)';
+const STAMP = { kind: 'stamp', tool: 'clone', points: [{ x: 2, y: 2, pressure: 1 }], size: 20, opacity: 1, replay: 'none', why: STAMP_WHY, by: 'owner' };
 
 /** a project with an unattributed ink layer, the owner's correction layer,
  *  and a revision of it — read or unread */
-function fresh(name: string, opts: { read?: boolean; marks?: Manifest['marks'] } = {}): string {
+function fresh(name: string, opts: { read?: boolean; marks?: Manifest['marks']; strokes?: unknown[] } = {}): string {
   const proj = join(TMP, name);
   mkdirSync(join(proj, 'images', 'revisions'), { recursive: true });
   png(proj, 'images/ink.png', '#ff0000');
   png(proj, 'images/fix.png', '#000000', true);
   png(proj, 'images/revisions/r1.png', '#ffffff');
   const revision = {
-    id: 'r1', name: '下颌线', by: 'owner', at: 1_764_000_000_000, layer: 'fix', strokes: [STROKE], unrecorded: 2,
+    id: 'r1', name: '下颌线', by: 'owner', at: 1_764_000_000_000, layer: 'fix', strokes: opts.strokes ?? [STROKE], unrecorded: 2,
     overlay: 'images/revisions/r1.png', over: 'photo', marks: opts.marks?.map((k) => k.id) ?? [],
     ...(opts.read ? { read: { by: 'agent', at: 1_764_000_100_000 } } : {}),
   };
@@ -178,6 +183,43 @@ await test('compo_revisions lists what waits, and returns the overlay to read', 
   let msg = '';
   try { await overlayImage(proj, 'nope'); } catch (e) { msg = (e as Error).message; }
   assert(msg.includes('no revision'), `an unknown revision is named, got: ${msg}`);
+});
+
+await test('a revision carries every kind of stroke; the loader reads them and refuses a broken one, field by field', () => {
+  loadProject(fresh('kinds-ok', { strokes: [STROKE, DENSITY, CONV, STAMP] }));
+  const broken: Array<[unknown, string]> = [
+    [{ ...DENSITY, size: 'big' }, 'strokes[0].size'],
+    [{ ...CONV, tool: 'clone' }, 'strokes[0].tool'],
+    [{ ...STAMP, replay: 'exact' }, 'strokes[0].replay'],
+    [{ kind: 'foo', points: [{ x: 1, y: 1 }] }, 'strokes[0].kind'],
+    [{ brush: { size: 4 }, points: [{ x: 1, y: 1 }] }, 'strokes[0].seed'],
+    [{ ...DENSITY, by: 'agent' }, 'by: "owner"'],
+  ];
+  broken.forEach(([stroke, word], i) => {
+    let msg = '';
+    try { loadProject(fresh(`kinds-bad-${i}`, { strokes: [stroke] })); } catch (e) { msg = (e as Error).message; }
+    assert(msg.includes(word), `${word}: got ${msg || 'nothing'}`);
+  });
+});
+
+await test('the listing sums the hand up, unread comes first, and the records come when asked', () => {
+  const proj = fresh('hand', { strokes: [STROKE, DENSITY, CONV, STAMP] });
+  {
+    const m = JSON.parse(readFileSync(join(proj, 'manifest.json'), 'utf8'));
+    // a newer revision the agent has read
+    m.revisions.push({ ...m.revisions[0], id: 'r2', name: '耳朵', at: m.revisions[0].at + 1000, strokes: [], read: { by: 'agent', at: m.revisions[0].at + 2000 } });
+    writeFileSync(join(proj, 'manifest.json'), JSON.stringify(m));
+  }
+  const listing = listReview(proj);
+  assert(listing.revisions.map((r) => r.id).join() === 'r1,r2', `the unread one comes first, got ${listing.revisions.map((r) => r.id)}`);
+  const { hand } = listing.revisions[0];
+  assert(listing.revisions[0].strokes === 4 && hand.total === 4 && hand.exact === 3 && hand.approx === 0 && hand.none === 1, `the counts, got ${JSON.stringify(hand)}`);
+  assert(hand.byKind.engine === 1 && hand.byKind.density === 1 && hand.byKind.conv === 1 && hand.byKind.stamp === 1, 'by kind');
+  assert(JSON.stringify(hand.tools) === JSON.stringify([{ tool: 'brush', count: 2 }, { tool: 'blur', count: 1 }, { tool: 'clone', count: 1 }]), `the tools, got ${JSON.stringify(hand.tools)}`);
+  assert(JSON.stringify(hand.noneWhy) === JSON.stringify([STAMP_WHY]) && hand.bounds === null, 'why a stroke cannot be replayed; points in two spaces are not boxed together');
+  assert(listing.revisions.every((r) => r.records === undefined), 'the records are not printed unless asked');
+  const full = listReview(proj, { includeStrokes: true });
+  assert(full.revisions[0].records?.map((r) => r.kind ?? 'engine').join() === 'engine,density,conv,stamp', `the records when asked, got ${JSON.stringify(full.revisions[0].records)}`);
 });
 
 rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

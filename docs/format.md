@@ -1245,9 +1245,11 @@ agent's answers back:
   "id": "r-1ca8a245", "name": "下颌与耳朵", "by": "owner", "at": 1764100000000,
   "note": "下颌线以我的手为准",
   "layer": "owner-fixes",                       // the layer whose pixels ARE the correction
-  "strokes": [{ "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },
+  "strokes": [{ "kind": "density", "tool": "brush",        // every stroke of the hand is a record; kind says what painted it
+                "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "size": 6, "hardness": 1, "opacity": 1, "color": [0, 0, 0],
+                "target": "pixels", "space": "layer", "selection": false, "lockAlpha": false, "rendered": "cpu", "replay": "exact", "by": "owner" },
+               { "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },   // no kind: the paint engine's own record (v13)
                 "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "seed": 253814573, "by": "owner" }],
-  "unrecorded": 2,                              // strokes with no data form — only in the picture
   "overlay": "images/revisions/r-1ca8a245.png", // the strokes drawn on the photo: what the agent READS
   "over": "photo-ref",
   "marks": ["k-2621d0a6"],                      // the open marks sent with it
@@ -1258,11 +1260,32 @@ agent's answers back:
             "resolved": { "by": "agent", "at": 1764100600000, "note": "已按你的线接上" } }]
 ```
 
-- A **revision** is a correction layer committed from the editor (图层 ›
-  提交修正…): its strokes as data — the `strokePath` record shape, every
-  route that has a data form — a note, the marks sent with it, and an
-  **overlay**, a document-sized PNG of the strokes on the photo (`over`),
-  the backdrop dimmed so they stand out.
+- A **revision** is a correction committed from the editor (图层 ›
+  提交修正…): every stroke of the owner's hand on the layer as a record, a
+  note, the marks sent with it, and an **overlay**, a document-sized PNG of
+  the strokes on the photo (`over`), the backdrop dimmed so they stand out.
+- A **stroke record** says which engine painted it and what replays it
+  (`src/paint/hand-strokes.ts`; the loader refuses a record it cannot read,
+  naming the field):
+  - no `kind` — the paint engine's own record (v13): `brush`, `points`,
+    `seed`. Replays exactly through the engine.
+  - `"density"` — the shared density brush: the default brush and the eraser,
+    the GPU engine included. What `strokePath { tool }` takes (`tool`,
+    `points`, `size`, `hardness`, `opacity`, `color`) and `target`
+    (`pixels` | `mask`), `space` (`layer` | `doc`), `selection`, `lockAlpha`,
+    `rendered` (`cpu` | `gpu`), `replay` (`exact` | `approx` — the GPU route
+    is f32 where the CPU is f64). Replays exactly through the density brush; a
+    stroke painted inside a selection, only under the same one.
+  - `"conv"` — blur, smudge, warp, dodge, burn, sponge: `tool`, `points`,
+    `size`, `strength`, `replay: "exact"` — the v16 record; replays through
+    `convStrokes`.
+  - `"stamp"` — clone, heal, spot heal, colour replace, background eraser,
+    pattern stamp, history brush: the path and the settings, `replay: "none"`
+    and `why` — they read a source the record does not carry.
+  Points are layer-local for pixels, in document space for a mask and for a
+  stamp's; every record carries `by: "owner"`. A revision written before
+  2026-11-30 holds the engine's records only and counts the rest in
+  `unrecorded`.
 - A **mark** is a region and a sentence from either hand; `resolved` closes
   it with what was done.
 - Ids are unique across both lists. Nothing here is rendered, and a reader
@@ -1272,9 +1295,12 @@ agent's answers back:
   not: a rule does not go over the owner's hand unseen. Reading carries it:
   `applyOps`' `read` option (`compo_apply`'s `read`, the CLI's
   `--read r1,r2`) records that the batch read the named revisions, before
-  any op of the batch runs. `compo_revisions` (CLI `compo revisions`) lists
-  what waits — unread revisions first, with their notes and mark texts — and
-  returns each unread overlay as an image.
+  any op of the batch runs. `compo_revisions` (CLI `compo revisions`;
+  `--strokes` for the records themselves) lists what waits — unread
+  revisions first, with their notes and mark texts — sums each revision's
+  strokes up in `hand` (how many, of what kind and tool, how many can be made
+  again and why the rest cannot, where they lie), and returns each unread
+  overlay as an image.
 - Every apply report carries `review` while something waits:
   `{ unread: [{ id, name, layer, strokes, marks }], openMarks }`.
 - In the editor the marks are drawn on the canvas and listed in the

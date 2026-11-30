@@ -3,6 +3,8 @@
  * This file is the single source of truth mirrored by docs/format.md.
  */
 
+import type { RevisionStroke } from './paint/hand-strokes.js';
+
 export const FORMAT_ID = 'compo-project' as const;
 /** v2 adds groups, clipping masks and layer effects (all optional fields).
  *  v1 documents remain readable; v1 readers reject v2 loudly. */
@@ -750,10 +752,12 @@ export interface Revision {
   note?: string;
   /** the layer that holds the correction — its pixels are the correction */
   layer: string;
-  /** the correction's strokes as data (layer-local points, the strokePath
-   *  record shape), for the routes that have a data form */
-  strokes: Array<{ brush: Record<string, unknown>; points: Array<{ x: number; y: number; pressure?: number }>; seed: number; by: 'owner'; symmetry?: unknown }>;
-  /** strokes on the layer that had no data form and are only in the picture */
+  /** the correction's strokes: every stroke of the owner's hand on the layer
+   *  as a record — `kind` says which engine painted it and what replays it
+   *  (absent: the paint engine's own record). See src/paint/hand-strokes.ts */
+  strokes: RevisionStroke[];
+  /** revisions written before 2026-11-30: strokes that had no data form and
+   *  are only in the picture (since then every stroke is a record) */
   unrecorded?: number;
   /** the correction drawn over `over`: a project-relative PNG at document size */
   overlay: string;

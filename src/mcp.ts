@@ -111,10 +111,10 @@ server.tool(
 
 server.tool(
   'compo_revisions',
-  'The owner\'s hand, to READ before any rule: the correction revisions the owner submitted (their strokes as data, a note, the review marks sent with them) and every review mark — a region and a sentence — open ones first. Each UNREAD revision\'s overlay (its strokes drawn on the photo) comes back as an image. While a revision is unread, compo_apply refuses a rule that would rewrite a protected layer, force or not: look, then pass read: [ids] with that batch. Marks are questions and remarks for you too — answer one with resolveMark (a note on what was done); only a mark you wrote may be removed.',
-  { projectDir: z.string() },
-  async ({ projectDir }) => {
-    const listing = listReview(projectDir);
+  'The owner\'s hand, to READ before any rule: the correction revisions the owner submitted (every stroke a record — `kind` says which engine painted it and what replays it — summed up in `hand`, with a note and the review marks sent with them) and every review mark — a region and a sentence — open ones first. Each UNREAD revision\'s overlay (its strokes drawn on the photo) comes back as an image. While a revision is unread, compo_apply refuses a rule that would rewrite a protected layer, force or not: look, then pass read: [ids] with that batch. Marks are questions and remarks for you too — answer one with resolveMark (a note on what was done); only a mark you wrote may be removed.',
+  { projectDir: z.string(), includeStrokes: z.boolean().optional().describe('also return every stroke record of each revision (the summary in `hand` always comes)') },
+  async ({ projectDir, includeStrokes }) => {
+    const listing = listReview(projectDir, { includeStrokes });
     const images: ImageContent[] = [];
     const listed: string[] = [];
     for (const r of listing.revisions) {

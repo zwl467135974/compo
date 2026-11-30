@@ -972,9 +972,11 @@ op：下一个动同一图层的 op 需要自己的那一份。来源未记录�
   "id": "r-1ca8a245", "name": "下颌与耳朵", "by": "owner", "at": 1764100000000,
   "note": "下颌线以我的手为准",
   "layer": "owner-fixes",                       // 像素就是修正的那一层
-  "strokes": [{ "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },
+  "strokes": [{ "kind": "density", "tool": "brush",        // 手的每一笔都是一条记录；kind 说是谁画的
+                "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "size": 6, "hardness": 1, "opacity": 1, "color": [0, 0, 0],
+                "target": "pixels", "space": "layer", "selection": false, "lockAlpha": false, "rendered": "cpu", "replay": "exact", "by": "owner" },
+               { "brush": { "size": 6, "hardness": 1, "color": [0, 0, 0, 1] },   // 没有 kind：绘画引擎自己的记录（v13）
                 "points": [{ "x": 212.5, "y": 640, "pressure": 0.8 }], "seed": 253814573, "by": "owner" }],
-  "unrecorded": 2,                              // 没有数据形式的笔画——只在图里
   "overlay": "images/revisions/r-1ca8a245.png", // 修正画在照片上：agent 读的就是它
   "over": "photo-ref",
   "marks": ["k-2621d0a6"],                      // 随它提交的未解决标记
@@ -985,9 +987,23 @@ op：下一个动同一图层的 op 需要自己的那一份。来源未记录�
             "resolved": { "by": "agent", "at": 1764100600000, "note": "已按你的线接上" } }]
 ```
 
-- **修订**是编辑器（图层 › 提交修正…）提交的一层修正：笔画作为数据——`strokePath`
-  的记录形状，凡有数据形式的路径都算——一条说明、随它提交的标记，以及一张
-  **叠图**：文档尺寸的 PNG，修正画在照片（`over`）上，底图调淡让修正醒目。
+- **修订**是编辑器（图层 › 提交修正…）提交的一次修正：owner 的手在这一层上的每一笔
+  各是一条记录、一条说明、随它提交的标记，以及一张**叠图**：文档尺寸的 PNG，修正画在
+  照片（`over`）上，底图调淡让修正醒目。
+- **笔画记录**写明是哪个引擎画的、靠什么重放（`src/paint/hand-strokes.ts`；加载器读到
+  认不出的记录会拒绝，并点名字段）：
+  - 没有 `kind`——绘画引擎自己的记录（v13）：`brush`、`points`、`seed`。经引擎精确重放。
+  - `"density"`——共享的密度笔刷：默认的画笔与橡皮，GPU 引擎那条路也算。就是
+    `strokePath { tool }` 收的那些（`tool`、`points`、`size`、`hardness`、`opacity`、
+    `color`），加上 `target`（`pixels` | `mask`）、`space`（`layer` | `doc`）、`selection`、
+    `lockAlpha`、`rendered`（`cpu` | `gpu`）、`replay`（`exact` | `approx`——GPU 那条路是
+    f32，CPU 是 f64）。经密度笔刷精确重放；在选区里画的那一笔，要同一个选区才行。
+  - `"conv"`——模糊、涂抹、液化、减淡、加深、海绵：`tool`、`points`、`size`、`strength`、
+    `replay: "exact"`——就是 v16 的记录；经 `convStrokes` 重放。
+  - `"stamp"`——仿制图章、修复、斑点修复、颜色替换、背景橡皮擦、图案图章、历史记录画笔：
+    路径与设置，`replay: "none"` 加 `why`——它们要读一个记录带不走的来源。
+  像素的点是图层空间的，蒙版与盖章类的点是文档空间的；每条记录都带 `by: "owner"`。
+  2026-11-30 之前写的修订只有引擎的记录，其余的记在 `unrecorded` 里。
 - **标记**是一块区域加一句话，两只手都可以写；`resolved` 关掉它，并记下做了什么。
 - 两个列表里的 id 都不重复。这里的任何东西都不参与渲染，不认识这些列表的读取方
   也不会渲染错。
@@ -995,8 +1011,9 @@ op：下一个动同一图层的 op 需要自己的那一份。来源未记录�
   一律被拒——`force` 也不行：规则不能越过 owner 的手而不被看见。读过才放行：
   `applyOps` 的 `read` 选项（`compo_apply` 的 `read`，CLI 的 `--read r1,r2`）记下
   这一批读过了点名的那几个修订，并且在本批任何 op 运行之前生效。
-  `compo_revisions`（CLI `compo revisions`）列出等待中的东西——未读的修订排在
-  前面，带说明和标记文字——并把每一张未读叠图作为图像返回。
+  `compo_revisions`（CLI `compo revisions`；`--strokes` 取记录本身）列出等待中的东西——
+  未读的修订排在前面，带说明和标记文字——把每条修订的笔画汇总在 `hand` 里（几笔、
+  哪类哪种工具、几笔能重画、其余为什么不能、落在哪），并把每一张未读叠图作为图像返回。
 - 只要有东西在等，每份应用报告都带 `review`：
   `{ unread: [{ id, name, layer, strokes, marks }], openMarks }`。
 - 编辑器把标记画在画布上，并列在「审阅标记」面板里；两只手在同一会话里写标记和

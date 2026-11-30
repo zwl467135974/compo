@@ -13,6 +13,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { loadProject } from './loader.js';
 import { imageReply } from './image-reply.js';
 import type { Revision, ReviewMark } from './types.js';
+import { handSummary, type HandSummary, type RevisionStroke } from './paint/hand-strokes.js';
 
 export interface RevisionListing {
   id: string;
@@ -23,9 +24,14 @@ export interface RevisionListing {
   note?: string;
   /** the layer that holds the correction */
   layer: string;
-  /** how many strokes came as data, and how many exist only in the picture */
+  /** how many strokes the revision carries (one written before 2026-11-30 carried the engine's alone) */
   strokes: number;
+  /** revisions written before 2026-11-30: strokes that had no data form and are only in the picture */
   unrecorded?: number;
+  /** what the strokes are and whether they can be made again; the records themselves are on the manifest, and come with `includeStrokes` */
+  hand: HandSummary;
+  /** the records, when asked for */
+  records?: RevisionStroke[];
   /** the marks sent with it */
   marks: string[];
   /** the overlay picture, project-relative — the correction drawn on `over` */
@@ -41,7 +47,7 @@ export interface RevisionListing {
 
 export interface ReviewListing {
   root: string;
-  /** newest first */
+  /** unread first, then newest first */
   revisions: RevisionListing[];
   /** open marks first, newest first */
   marks: ReviewMark[];
@@ -50,13 +56,16 @@ export interface ReviewListing {
 }
 
 /** The revisions and marks of a project as the agent reads them. */
-export function listReview(root: string): ReviewListing {
+export function listReview(root: string, opts: { /** the records themselves, not only the summary */ includeStrokes?: boolean } = {}): ReviewListing {
   const project = loadProject(root);
   const m = project.manifest;
   const byTime = (a: { at: number }, b: { at: number }): number => b.at - a.at;
-  const revisions = [...(m.revisions ?? [])].sort(byTime).map((r): RevisionListing => ({
+  // what waits comes first, the newest of it first — as the manual has always said
+  const byUrgency = (a: Revision, b: Revision): number => Number(a.read !== undefined) - Number(b.read !== undefined) || byTime(a, b);
+  const revisions = [...(m.revisions ?? [])].sort(byUrgency).map((r): RevisionListing => ({
     id: r.id, name: r.name, by: r.by, at: r.at, ...(r.note !== undefined ? { note: r.note } : {}),
     layer: r.layer, strokes: r.strokes.length, ...(r.unrecorded !== undefined ? { unrecorded: r.unrecorded } : {}),
+    hand: handSummary(r.strokes), ...(opts.includeStrokes ? { records: structuredClone(r.strokes) } : {}),
     marks: r.marks, overlay: r.overlay, ...(r.over !== undefined ? { over: r.over } : {}),
     overlayPath: resolve(project.root, r.overlay),
     ...(r.read !== undefined ? { read: r.read } : {}),

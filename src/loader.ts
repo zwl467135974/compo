@@ -10,6 +10,7 @@ import {
   ANIM_DELAY_MS, BLEND_MODES, FORMAT_ID, FORMAT_VERSION, LIMITS,
   type Adjustment, type Manifest,
 } from './types.js';
+import { handStrokeProblem } from './paint/hand-strokes.js';
 
 /** The document surface budget, scaled by the machine's RAM: the working
  *  set is ~20 bytes/pixel (layer tiles + composite + mips), and we allow
@@ -673,11 +674,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
           issues.push(`${rl}.strokes must be an array (empty when the strokes had no data form)`);
         } else if (r) {
           r.strokes.forEach((st: unknown, si: number) => {
-            const s = st as Record<string, unknown> | null;
-            const pts = s?.points as unknown[] | undefined;
-            if (!s || typeof s.brush !== 'object' || s.brush === null || !Array.isArray(pts) || pts.length === 0 || typeof s.seed !== 'number' || s.by !== 'owner') {
-              issues.push(`${rl}.strokes[${si}]: needs brush, points, seed and by: "owner"`);
-            }
+            // every stroke of the hand is a record; `kind` says which engine painted it (absent: the paint engine's)
+            const problem = handStrokeProblem(st, `${rl}.strokes[${si}]`);
+            if (problem) issues.push(problem);
+            else if ((st as { by?: unknown }).by !== 'owner') issues.push(`${rl}.strokes[${si}]: needs by: "owner" — a revision holds the owner's strokes only`);
           });
         }
         if (!Array.isArray(r?.marks)) issues.push(`${rl}.marks must be an array of mark ids`);
