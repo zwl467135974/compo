@@ -16,15 +16,19 @@
  *   the line, end to end — a clean project, one batch, and the task card's
  *                     numbers (cases/task-corpus/portrait-painted-001)
  *   the runner        the editor's way: the same batch laid on a stack
- *                     without the op channel's disk (src/paint/portrait-run.ts)
+ *                     without the op channel's disk (src/paint/portrait-run.ts),
+ *                     its strokes baked through the engine's wasm shell —
+ *                     the op channel's files, byte for byte
  *
  * The parse comes from the tracked label map, set on the photo as
  * `faceParse` stores one — so all of it runs without the model; only the
- * `faceParse { rect }` check itself needs the model installed.
+ * `faceParse { rect }` check itself needs the model installed. The strokes
+ * are the paint engine's (the batch's `bake: "native"`, 2026-11-30): the op
+ * channel needs the native engine built, the runner's tests the wasm shell.
  * Run: npx tsx test/painted-portrait.test.ts
  */
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -42,6 +46,7 @@ import { measurePortraitTone } from '../src/paint/portrait-tone.js';
 import { paintPortraitFeatures, type PortraitJewellery } from '../src/paint/portrait-features.js';
 import { reconcilePortraitInk } from '../src/paint/portrait-ink.js';
 import { portraitPlatform } from '../src/portrait-node.js';
+import { loadPaintEngineFromBytes, type PaintEngine } from '../editor/src/paint-engine.js';
 import { paintedPortraitOps, PORTRAIT_STROKES_GLAZED, type PaintedPortraitInkRules, type PaintedPortraitParams } from '../src/painted-portrait.js';
 import { reopenable, rerunBatch, rerunIsExact } from '../src/recipe.js';
 import { renderSubset } from '../src/render-view.js';
@@ -72,6 +77,42 @@ async function rgba(file: string): Promise<Uint8ClampedArray> {
   const cv = createCanvas(img.width, img.height);
   cv.getContext('2d').drawImage(img, 0, 0);
   return cv.getContext('2d').getImageData(0, 0, img.width, img.height).data;
+}
+/** an 8-bit RGBA PNG's pixels as stored — inflated and unfiltered here, through no premultiplied surface: a canvas gives the colour 0 under a zero alpha, and the engine leaves a stroke's colour there */
+async function rawRgba(file: string): Promise<Uint8ClampedArray> {
+  const { inflateSync } = await import('node:zlib');
+  const b = readFileSync(file);
+  let p = 8, w = 0, h = 0, depth = 0, type = 0, interlaced = 0;
+  const idat: Buffer[] = [];
+  while (p < b.length) {
+    const len = b.readUInt32BE(p), name = b.toString('latin1', p + 4, p + 8);
+    const data = b.subarray(p + 8, p + 8 + len);
+    if (name === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); depth = data[8]!; type = data[9]!; interlaced = data[12]!; }
+    else if (name === 'IDAT') idat.push(data);
+    p += 12 + len;
+  }
+  assert(depth === 8 && interlaced === 0 && type === 6, `${file}: ${depth}-bit, colour type ${type}, interlaced ${interlaced} — a bake is written as 8-bit RGBA`);
+  const stride = w * 4;
+  const raw = inflateSync(Buffer.concat(idat));
+  const out = new Uint8ClampedArray(w * h * 4);
+  let prev = new Uint8Array(stride);
+  for (let y = 0; y < h; y++) {
+    const f = raw[y * (stride + 1)]!;
+    const line = Uint8Array.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= 4 ? line[i - 4]! : 0, up = prev[i]!, c = i >= 4 ? prev[i - 4]! : 0;
+      if (f === 1) line[i] = (line[i]! + a) & 255;
+      else if (f === 2) line[i] = (line[i]! + up) & 255;
+      else if (f === 3) line[i] = (line[i]! + ((a + up) >> 1)) & 255;
+      else if (f === 4) {
+        const pp = a + up - c, pa = Math.abs(pp - a), pb = Math.abs(pp - up), pc = Math.abs(pp - c);
+        line[i] = (line[i]! + (pa <= pb && pa <= pc ? a : pb <= pc ? up : c)) & 255;
+      }
+    }
+    out.set(line, y * stride);
+    prev = line;
+  }
+  return out;
 }
 /** an opaque gray PNG as a 0..1 plane (a compo mask: luma = reveal) */
 async function planeOf(file: string): Promise<Float32Array> {
@@ -822,20 +863,32 @@ const workingCopy = (dir: string): { doc: PortraitRunDoc; m: Stack } => {
   return { m, doc: { layers: structuredClone(m.layers), canvas: { width: m.canvas.width, height: m.canvas.height }, version: m.version } };
 };
 type Host = Parameters<typeof runPortraitOps>[2];
-/** what the op channel reads with Skia: the layer alone, at document size */
-const skiaHost = (dir: string, m: Stack, seen?: string[]): Host => ({
+/** the paint engine's wasm shell — what the editor bakes the batch's strokes through, read from the built file */
+const WASM = resolve('engine-rs', 'target', 'wasm32-unknown-unknown', 'release', 'compo_paint_wasm.wasm');
+const wasm: PaintEngine | null = existsSync(WASM) ? await loadPaintEngineFromBytes(readFileSync(WASM)) : null;
+/** the runner's tests that bake need the shell, as the editor does */
+const needsEngine = (): boolean => {
+  if (wasm) return true;
+  console.log('      skipped — the paint engine\'s wasm shell is not built (npm run engine:wasm)');
+  return false;
+};
+/** what the op channel reads with Skia: the layer alone, at document size — and the engine the strokes are baked through */
+const skiaHost = (dir: string, m: Stack, seen?: string[], baking?: number[]): Host => ({
   picture: async (id) => {
     const shot = await renderSubset({ root: dir, manifest: m }, [id]);
-    return shot.canvas.getContext('2d').getImageData(0, 0, W, H).data;
+    return shot.canvas.getContext('2d')!.getImageData(0, 0, W, H).data;
   },
   ...(seen ? { step: async (op: Op) => { seen.push(op.op); } } : {}),
+  engine: wasm!,
+  ...(baking ? { progress: (done: number) => { baking.push(done); } } : {}),
 });
-const noRead: Host = { picture: async () => { throw new Error('a picture was read before the batch was refused'); } };
+const noRead: Host = { picture: async () => { throw new Error('a picture was read before the batch was refused'); }, engine: wasm! };
 const refusal = async (ops: Op[], doc: PortraitRunDoc, host: Host = noRead): Promise<string> => {
   try { await runPortraitOps(ops, doc, host, portraitPlatform, 'owner'); return ''; } catch (e) { return e instanceof Error ? e.message : String(e); }
 };
 
-await test('the shared runner lays a batch as the op channel lays it — the files\' pixels, the stack, the recipes as the owner\'s', async () => {
+await test('the shared runner lays a batch as the op channel lays it — the stroke layers byte for byte through the same engine, the rest of the files\' pixels, the stack, the recipes as the owner\'s', async () => {
+  if (!needsEngine()) return;
   for (const [name, label, line] of [
     // painted here, for this comparison alone: a project other tests re-run recipes into holds more files than the batch wrote
     ['glazed', 'every region glazed', paint('runner-glazed-op', PARAMS)],
@@ -847,16 +900,32 @@ await test('the shared runner lays a batch as the op channel lays it — the fil
     await applyOps(start, [parseOp(lab0)]);
     const { doc, m } = workingCopy(start);
     const seen: string[] = [];
-    const run = await runPortraitOps(ops, doc, skiaHost(start, m, seen), portraitPlatform, 'owner');
+    const baking: number[] = [];
+    const run = await runPortraitOps(ops, doc, skiaHost(start, m, seen, baking), portraitPlatform, 'owner');
     assert(seen.join() === ops.map((o) => o.op).join(), `${label}: the runner did not walk the batch in order (${seen.join()} against ${ops.map((o) => o.op).join()})`);
     assert(readdirSync(join(start, 'images')).sort().join() === 'ink.png,photo.png', `${label}: the runner wrote something under the project`);
     // the files: the names the op channel wrote, and their pixels
     const onDisk = readdirSync(join(dir, 'images')).filter((f) => f !== 'photo.png' && f !== 'ink.png').map((f) => `images/${f}`).sort();
     assert(run.files.map((f) => f.file).sort().join() === onDisk.join(), `${label}: the files are not the op channel's`);
-    let worst = 0, lowAlpha = 0;
+    const laid = loadProject(dir).manifest;
+    const opOf = new Map(laid.layers.map((l) => [l.imageFile, l.recipe?.op]));
+    const hasDetail = ops.some((o) => o.op === 'portraitDetail');
+    let worst = 0, lowAlpha = 0, baked = 0, differing = 0;
     for (const f of run.files) {
+      const isBaked = opOf.get(f.file) === 'fieldStrokes' || opOf.get(f.file) === 'portraitDetail';
       const mine = portraitFileRgba(f.pixels, W, H);
-      const theirs = await rgba(join(dir, f.file));
+      const theirs = isBaked ? await rawRgba(join(dir, f.file)) : await rgba(join(dir, f.file));
+      if (isBaked) {
+        // one engine baked both — the native binary wrote the op channel's file, the wasm shell the runner's: every channel, every pixel
+        baked++;
+        for (let i = 0; i < N * 4 && differing < 8; i++) {
+          if (mine[i] !== theirs[i]) {
+            differing++;
+            console.log(`      ${label}: ${f.file}: byte ${i} (pixel ${Math.floor(i / 4)}, channel ${i % 4}): ${mine[i]} against ${theirs[i]}`);
+          }
+        }
+        continue;
+      }
       for (let i = 0; i < N * 4; i += 4) {
         // the alpha is the rasterizer's own, byte for byte; an opaque pixel's colour too
         if (mine[i + 3] !== theirs[i + 3]) throw new Error(`${label}: ${f.file}: the alpha differs at pixel ${i / 4} (${mine[i + 3]} against ${theirs[i + 3]})`);
@@ -869,18 +938,29 @@ await test('the shared runner lays a batch as the op channel lays it — the fil
         }
       }
     }
+    assert(baked === (hasDetail ? 4 : 3), `${label}: ${baked} stroke files in the batch — three stroke layers${hasDetail ? ' and the eyes\' detail' : ''}`);
+    assert(differing === 0, `${label}: ${differing} bytes of the stroke layers differ from the op channel's files`);
     assert(worst <= 1, `${label}: under a low alpha the colour differs by ${worst} levels, premultiplied`);
+    assert(baking.length > 0 && Math.max(...baking) > 1000, `${label}: the bake said nothing while it ran (${baking.length} words)`);
     // the stack: the same layers, the same order, the same records — laid as the owner's
-    const theirs = loadProject(dir).manifest;
-    assert(bare(doc.layers) === bare(theirs.layers), `${label}: the stack differs from the op channel's`);
-    assert(doc.version === theirs.version, `${label}: format version ${doc.version} against the op channel's ${theirs.version}`);
+    assert(bare(doc.layers) === bare(laid.layers), `${label}: the stack differs from the op channel's`);
+    assert(doc.version === laid.version, `${label}: format version ${doc.version} against the op channel's ${laid.version}`);
     const made = doc.layers.filter((l) => l.recipe && (l.recipe.op.startsWith('portrait') || l.recipe.op === 'fieldStrokes'));
     assert(made.length > 0 && made.every((l) => l.recipe!.by === 'owner' && l.madeBy === undefined), `${label}: a layer the runner made is not the owner's`);
-    console.log(`      ${label}: ${run.files.length} files — alpha and opaque colour identical, ${lowAlpha} pixels under a low alpha within ${worst.toFixed(0)} level premultiplied; ${made.length} layers laid as the owner's`);
+    let records = 0;
+    if (hasDetail) {
+      // an engine bake keeps the records: the eyes' detail carries its strokes on both surfaces
+      const detail = doc.layers.find((l) => l.id === 'painted-detail')!;
+      const theirs = laid.layers.find((l) => l.id === 'painted-detail')!;
+      assert(Array.isArray(theirs.strokes) && theirs.strokes.length > 400 && theirs.recipe?.params.bake === 'native', `the op channel's detail: ${theirs.strokes?.length} records, bake ${JSON.stringify(theirs.recipe?.params.bake)}`);
+      assert(detail.strokes?.length === theirs.strokes.length && detail.strokes.every((r) => r.by === 'owner') && theirs.strokes.every((r) => r.by === 'agent'), `the runner's detail carries ${detail.strokes?.length} records as the owner's; the op channel's ${theirs.strokes.length} as the agent's`);
+      records = detail.strokes.length;
+    }
+    console.log(`      ${label}: ${run.files.length} files — ${baked} stroke layers byte for byte, alpha and opaque colour identical in the rest, ${lowAlpha} pixels under a low alpha within ${worst.toFixed(0)} level premultiplied; ${made.length} layers laid as the owner's${hasDetail ? `, the detail with ${records} records` : ''}`);
   }
 });
 
-await test('the runner refuses before anything is laid — a taken id, a parse it does not run, strokes it does not keep as records', async () => {
+await test('the runner refuses before anything is laid — a taken id, a parse it does not run, strokes not baked through the paint engine', async () => {
   // the project is painted already: the batch's first op finds the id taken, and no picture is read for it
   const { dir } = await painted;
   const { doc } = workingCopy(dir);
@@ -891,17 +971,19 @@ await test('the runner refuses before anything is laid — a taken id, a parse i
   const parse = await refusal([{ op: 'faceParse', id: 'photo' }], doc);
   assert(parse.includes('parse the photo before the batch'), `faceParse: ${parse}`);
   assert(JSON.stringify(doc.layers) === before, 'a refused batch moved the stack');
-  // records and the paint engine's bake are the op channel's: the batch's strokes without their `bake`
-  const start = fresh('runner-records');
-  await applyOps(start, [parseOp(lab0)]);
-  const { doc: clean, m } = workingCopy(start);
-  const unbaked = paintedPortraitOps(PARAMS, clean.layers).map((o): Op => {
-    if (o.op !== 'fieldStrokes') return o;
-    const { bake: _bake, ...rest } = o;
-    return rest as Op;
-  });
-  const records = await refusal(unbaked, clean, skiaHost(start, m));
-  assert(records.includes('fieldStrokes: the shared brush bakes strokes here'), `records: ${records}`);
+  // one ink: the batch bakes every stroke op through the paint engine, and the runner lays no other bake —
+  // the shared brush's (`bake: true`) and bare records are the op channel's. Said first, before a layer is looked up
+  const batch = paintedPortraitOps(PARAMS, freshLayers());
+  const strokes = batch.filter((o) => o.op === 'fieldStrokes' || o.op === 'portraitDetail');
+  assert(strokes.length === 4 && strokes.every((o) => o.bake === 'native'), `the batch bakes its ${strokes.length} stroke ops through the paint engine: ${strokes.map((o) => JSON.stringify(o.bake)).join(' ')}`);
+  const start = workingCopy(fresh('runner-ink')).doc;
+  const shared = await refusal([{ ...strokes[0]!, bake: true }] as Op[], start);
+  assert(shared.includes('fieldStrokes: the paint engine bakes strokes here'), `the shared brush's bake: ${shared}`);
+  const { bake: _bake, ...bareRecords } = strokes[0]!;
+  const records = await refusal([bareRecords as Op], start);
+  assert(records.includes('fieldStrokes: the paint engine bakes strokes here'), `bare records: ${records}`);
+  const detail = await refusal([{ ...strokes[3]!, bake: 'ts' }] as Op[], start);
+  assert(detail.includes('portraitDetail: the paint engine bakes the detail here'), `the detail through the shared brush: ${detail}`);
 });
 
 if (faceParseAvailable('models')) {

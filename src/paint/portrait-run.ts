@@ -15,19 +15,23 @@
  * in a batch reads a made layer's colour under a low alpha — a region reads
  * its alpha, a field is opaque.)
  *
- * Strokes are baked through the shared brush, as the batch bakes them
- * (`bake: true`). Records and the paint engine's own bake are the op
- * channel's to lay; so is `faceParse` — the editor keeps a parse on the photo
- * as an undo step of its own, before the batch.
+ * Strokes are baked through the paint engine, as the batch bakes them
+ * (`bake: "native"`): the plan's own records replayed in one pass — the bytes
+ * the op channel has the native engine write, here through the engine the
+ * host hands in (its wasm shell in the editor). One ink on both surfaces. The
+ * shared brush's bake (`bake: true`) and bare records are the op channel's to
+ * lay, as is `faceParse` — the editor keeps a parse on the photo as an undo
+ * step of its own, before the batch.
  *
  * Dual-target: the host reads pictures (Skia in a test, the document's own
  * decoded bitmaps in the editor), the platform draws (Skia, the browser's
- * canvas).
+ * canvas), the engine is the paint engine's wasm shell (read from bytes in a
+ * test, warmed at boot in the editor).
  */
 import type { Layer, Manifest } from '../types.js';
 import type { Op } from '../ops.js';
 import type { PortraitPlatform } from './portrait-platform.js';
-import { rasterizeFieldStrokes, runFieldStrokes } from './field-strokes.js';
+import { fieldStrokeRecords, replayFieldStrokes, runFieldStrokes, type FieldStrokePlan, type StrokeEngineLike } from './field-strokes.js';
 import { grayPlane } from './tone-bands.js';
 import {
   checkFieldStrokePalette, fail, fieldStrokeLayer, layPortraitPlan, layerAt, planPortraitDetail, planPortraitFeatures, planPortraitGlaze, planPortraitInk, planPortraitTone,
@@ -47,32 +51,46 @@ export interface PortraitRunHost {
   picture(id: string, what: string): Promise<Uint8ClampedArray>;
   /** called before each op with the op about to run: the editor lets the page paint, and says where it is */
   step?(op: Op): Promise<void>;
+  /** the paint engine the strokes are baked through — its wasm shell in the editor, the engine the op channel's native binary is */
+  engine: StrokeEngineLike;
+  /** said while a bake runs, every 256 strokes of it (a plan runs to tens of thousands): the editor lets the page paint */
+  progress?(done: number, total: number): void;
+}
+
+/** the pixels of a file the runner hands back: a plane, a picture, or a bake's own bytes — strokes are baked before they leave the runner */
+export type PortraitRunPixels = Exclude<PortraitPixels, { kind: 'strokes' }>;
+
+export interface PortraitRunFile extends PortraitFile {
+  pixels: PortraitRunPixels;
 }
 
 export interface PortraitRun {
   /** the files the batch writes, in the order the ops made them — written by the caller */
-  files: PortraitFile[];
+  files: PortraitRunFile[];
   notes: string[];
 }
 
-/** a plan's pixels as the bytes of their file: a plane is opaque grey, a picture is itself, strokes are the shared brush's bake */
-export function portraitFileRgba(pixels: PortraitPixels, w: number, h: number): Uint8ClampedArray {
-  if (pixels.kind === 'plane') return grayPlane(pixels.plane, w, h);
-  if (pixels.kind === 'rgba') return pixels.rgba;
-  return rasterizeFieldStrokes(pixels.plan, w, h);
+/** a file's pixels as the bytes of their file: a plane is opaque grey, a picture or a bake is itself */
+export function portraitFileRgba(pixels: PortraitRunPixels, w: number, h: number): Uint8ClampedArray {
+  return pixels.kind === 'plane' ? grayPlane(pixels.plane, w, h) : pixels.rgba;
 }
 
 const ABOUT: Record<string, string> = {
   portraitTone: '色调', portraitGlaze: '罩染', portraitFeatures: '五官', portraitInk: '线稿', portraitDetail: '眼睛细部', fieldStrokes: '笔触', updateLayer: '图层',
 };
 
+/** what the runner says of a stroke op that is not the batch's bake */
+const NOT_THE_INK = ' — pass bake: "native", as the batch does (the shared brush\'s bake and bare records are the op channel\'s)';
+
 /** the batch's ops, laid one by one. Nothing is written; the stack handed in is the result */
 export async function runPortraitOps(ops: readonly Op[], doc: PortraitRunDoc, host: PortraitRunHost, platform: PortraitPlatform, by: PortraitBy): Promise<PortraitRun> {
   const W = doc.canvas.width, H = doc.canvas.height;
-  const files: PortraitFile[] = [];
+  const files: PortraitRunFile[] = [];
   const notes: string[] = [];
   /** what the batch has made so far, by file: a later op reads it as the op channel reads it back from the project */
-  const made = new Map<string, PortraitPixels>();
+  const made = new Map<string, PortraitRunPixels>();
+  /** a plan through the paint engine: its records replayed over a transparent buffer — the bytes the op channel's `bake: "native"` writes */
+  const bake = (plan: FieldStrokePlan): Promise<Uint8ClampedArray> => replayFieldStrokes(host.engine, plan, W, H, (done, total) => host.progress?.(done, total));
   const pictureOf = async (id: string, what: string): Promise<Uint8ClampedArray> => {
     const layer = sourceLayer(doc, id, what);
     const own = layer.imageFile !== undefined ? made.get(layer.imageFile) : undefined;
@@ -81,9 +99,13 @@ export async function runPortraitOps(ops: readonly Op[], doc: PortraitRunDoc, ho
   /** the picture of an op's source, as its planner takes it */
   const picture = (op: { source: string }, what: string) => async (): Promise<ReturnType<typeof portraitPicture>> =>
     portraitPicture(doc, sourceLayer(doc, op.source, what), await pictureOf(op.source, what), what);
-  const take = (plan: PortraitPlan): void => {
-    for (const f of plan.files) made.set(f.file, f.pixels);
-    files.push(...plan.files);
+  const take = async (plan: PortraitPlan): Promise<void> => {
+    const laid: PortraitRunFile[] = [];
+    for (const f of plan.files) {
+      laid.push(f.pixels.kind === 'strokes' ? { file: f.file, pixels: { kind: 'rgba', rgba: await bake(f.pixels.plan) } } : { file: f.file, pixels: f.pixels });
+    }
+    for (const f of laid) made.set(f.file, f.pixels);
+    files.push(...laid);
     layPortraitPlan(doc.layers, plan);
     if (plan.version !== undefined && doc.version < plan.version) doc.version = plan.version;
     notes.push(...plan.notes);
@@ -93,25 +115,31 @@ export async function runPortraitOps(ops: readonly Op[], doc: PortraitRunDoc, ho
     await host.step?.(op);
     switch (op.op) {
       case 'portraitTone':
-        take(await planPortraitTone(op, doc, by, picture(op, op.op)));
+        await take(await planPortraitTone(op, doc, by, picture(op, op.op)));
         break;
       case 'portraitGlaze':
-        take(await planPortraitGlaze(op, doc, by, picture(op, op.op)));
+        await take(await planPortraitGlaze(op, doc, by, picture(op, op.op)));
         break;
       case 'portraitFeatures':
-        take(await planPortraitFeatures(op, doc, by, platform, picture(op, op.op)));
+        await take(await planPortraitFeatures(op, doc, by, platform, picture(op, op.op)));
         break;
       case 'portraitInk':
-        take(await planPortraitInk(op, doc, by, platform, async () => ({ pic: await picture(op, op.op)(), ink: await host.picture(op.ink, op.op) })));
+        await take(await planPortraitInk(op, doc, by, platform, async () => ({ pic: await picture(op, op.op)(), ink: await host.picture(op.ink, op.op) })));
         break;
       case 'portraitDetail': {
+        // said before the eyes are measured: nothing is read for a bake this is not
+        if (op.bake !== 'native') fail(op.op, 'the paint engine bakes the detail here' + NOT_THE_INK);
         const plan = await planPortraitDetail(op, doc, by, picture(op, op.op));
-        if (plan.bake !== 'ts') fail(op.op, 'the shared brush bakes the detail here — pass bake: true, as the batch does (records and the paint engine\'s bake are the op channel\'s)');
-        take(plan);
+        // as the op channel lays an engine bake: the layer keeps the records the bake is the pixels of
+        plan.layers[0]!.strokes = fieldStrokeRecords(plan.strokes).map((r) => ({ ...r, by }));
+        if (doc.version < 13) doc.version = 13;
+        await take(plan);
         break;
       }
       case 'fieldStrokes': {
         const what = op.op;
+        // said first: nothing is looked up, read or planned for a bake this is not
+        if (op.bake !== 'native') fail(what, 'the paint engine bakes strokes here' + NOT_THE_INK);
         const src = sourceLayer(doc, op.source, what);
         if (doc.layers.some((l) => l.id === op.id)) fail(what, `duplicate id "${op.id}"`);
         const rel = `images/${op.id}.png`;
@@ -123,7 +151,7 @@ export async function runPortraitOps(ops: readonly Op[], doc: PortraitRunDoc, ho
           const masked = layerAt(doc, op.mask.layer, what);
           const file = op.mask.channel === 'alpha' ? masked.imageFile : masked.mask?.file;
           const own = file !== undefined ? made.get(file) : undefined;
-          if (!own || own.kind === 'strokes') fail(what, `the stroke region "${op.mask.layer}" has no ${op.mask.channel === 'alpha' ? 'pixels' : 'mask'} made by this batch — runPortraitOps reads back what the batch laid`);
+          if (!own) fail(what, `the stroke region "${op.mask.layer}" has no ${op.mask.channel === 'alpha' ? 'pixels' : 'mask'} made by this batch — runPortraitOps reads back what the batch laid`);
           const px = portraitFileRgba(own, W, H);
           region = new Float32Array(W * H);
           for (let p = 0; p < region.length; p++) region[p] = px[p * 4 + (op.mask.channel === 'alpha' ? 3 : 0)] / 255;
@@ -144,12 +172,11 @@ export async function runPortraitOps(ops: readonly Op[], doc: PortraitRunDoc, ho
         if (plan.strokes.length === 0) {
           fail(what, `no stroke was planned — ${plan.seeds} seed${plan.seeds === 1 ? '' : 's'} fell inside the region and none found a direction to follow (lower minCoherence, or a larger radius)`);
         }
-        if (!(op.bake === true || op.bake === 'ts')) fail(what, 'the shared brush bakes strokes here — pass bake: true, as the batch does (records and the paint engine\'s bake are the op channel\'s)');
-        const pixels: PortraitPixels = { kind: 'strokes', plan };
+        const pixels: PortraitRunPixels = { kind: 'rgba', rgba: await bake(plan) };
         made.set(rel, pixels);
         files.push({ file: rel, pixels });
         doc.layers.splice(op.above != null ? doc.layers.findIndex((l) => l.id === op.above) + 1 : doc.layers.findIndex((l) => l.id === op.source) + 1, 0, fieldStrokeLayer(op, src, rel, { plan, params }, asked, params.seed, by));
-        notes.push(`${op.id}: ${plan.strokes.length} strokes baked (ts) from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
+        notes.push(`${op.id}: ${plan.strokes.length} strokes baked (native) from ${plan.seeds} seeds, ${plan.stops.length} palette stops ${plan.stops.map((s) => s.color.join(',')).join(' | ')}`);
         break;
       }
       case 'updateLayer': {

@@ -64,15 +64,17 @@ stays when the batch is refused.
 The editor never calls the op channel. The batch is laid out by the
 command's own `paintedPortraitOps` and run through the planners the op
 channel uses (`src/paint/portrait-plan.ts`), on a working copy of the stack;
-the files are written first, then the stack lands in one undo step. So the
-layers are the command's layers — named, ordered and recorded the same way,
-as the owner's: review them one by one and correct them here. A mask file's
-pixels are the op channel's exactly; a stroke layer's colour under a low
-alpha may differ from the op channel's file by a level, premultiplied (the
-editor writes the rasterizer's own bytes, the op channel's file goes through
-a canvas's premultiplied store — the compositor reads the same pixels). It
-takes about what the command takes: on a clean 1424×1796 project, 138
-seconds with the parse, 51 files, 54 layers.
+the files are written first, then the stack lands in one undo step. The four
+stroke files are baked through the paint engine's wasm shell
+(`bake: "native"`), the same records and bytes the native op channel
+writes; if the wasm engine did not load, the dialog refuses before laying
+the batch. So the layers are the command's layers — named, ordered and
+recorded the same way, as the owner's: review them one by one and correct
+them here. The mask files and the four stroke files match the op channel
+byte for byte; the remaining low-alpha picture (`painted-skin-dabs.png`) can
+use a different RGB under transparency, with the same alpha and zero
+premultiplied difference. On a clean 1424×1796 project the batch writes 51
+files and 54 layers; a photo that already has its parse skips the parse step.
 
 ## What it asks of you
 
@@ -127,8 +129,8 @@ seconds with the parse, 51 files, 54 layers.
   With every region glazed there is no line to reconcile — an outline round
   the hair only reads as a cut-out — and the batch lays none
 - `portraitDetail` lays the eyes' detail last, over everything painted, as
-  one layer of strokes (baked through the shared brush, like the batch's
-  other strokes)
+  one layer of strokes baked through the paint engine, like the batch's other
+  strokes (`bake: "native"`)
 
 ## The eyes' detail
 
@@ -182,10 +184,10 @@ takes the other eye's ratio to its iris; where neither could, `pupil` (default
 re-run measures again.
 
 **Standalone**, `portraitDetail { source, id, bake?, … }` makes the layer
-above the photo. By default it keeps its strokes as records and the paint
-engine replays them (`bake: "native"` says so in the recipe); `bake: true` or
-`"ts"` rasterizes through the shared brush engine and keeps the recipe only —
-the batch bakes, like its other strokes.
+above the photo. By default it keeps its strokes as records; `bake: "native"`
+keeps those records and writes their pixels through the paint engine. `bake:
+true` or `"ts"` uses the shared brush engine and keeps the recipe only. The
+painted-portrait batch passes `bake: "native"`.
 
 ## Traps
 

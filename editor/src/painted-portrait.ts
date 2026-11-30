@@ -13,6 +13,12 @@
  * The parse is an undo step of its own before the batch: it stays on the
  * photo when the batch is refused, as the face-paint panel leaves it.
  *
+ * The strokes are baked through the paint engine — the batch's own ink
+ * (`bake: "native"`). The engine is warmed at boot; when it did not load the
+ * dialog refuses before anything is laid, the parse included. It does not
+ * stand in with the shared brush, as 顺着场铺笔触… does: one ink under a
+ * recipe that names it is the point of the batch's.
+ *
  * What is specific to one photograph (the points of a necklace, the boxes
  * the line-art rules skip, the region knobs) is given as JSON: no measurement
  * finds it, and a form for each point would be a worse tool than the picture.
@@ -30,6 +36,7 @@ import { row, shortId } from './solid.js';
 import { parseFaceMaskWeb } from './ml-parse-web.js';
 import { rleEncodeFaceParse } from '../../src/paint/face-parse-core.js';
 import { portraitPlatform } from './portrait-platform.js';
+import { warmV2 } from './v2-brush.js';
 
 /** let the page paint a status line before a synchronous kernel blocks it */
 const tick = (ms = 40): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -238,6 +245,10 @@ export function openPaintedPortraitDialog(deps: ToneBandsDeps): void {
         }
         rect = { x: p[0]!, y: p[1]!, w: p[2]!, h: p[3]! };
       }
+      // the strokes are the paint engine's to bake (the batch's `bake: "native"`): the engine is warmed at
+      // boot — when it did not load, refuse here, before the parse is laid as an undo step of its own
+      const engine = await warmV2();
+      if (!engine) throw new Error('绘画引擎没有加载出来——手绘肖像的笔画由它烘焙。重新打开应用再试');
       const host: PortraitRunHost = {
         picture: async (layerId, what) => {
           const layer = doc.layers.find((l) => l.id === layerId);
@@ -248,6 +259,8 @@ export function openPaintedPortraitDialog(deps: ToneBandsDeps): void {
           return pic.getContext('2d')!.getImageData(0, 0, W, H).data;
         },
         step: async (op) => { await step(`正在：${portraitOpLabel(op)}${'id' in op && typeof op.id === 'string' ? `「${op.id}」` : ''}…`); },
+        engine,
+        progress: (done, total) => { say.textContent = `烘焙笔画… ${done} / ${total} 笔`; },
       };
       await step('读照片…');
       if (!photo.faceParse || reparseC.checked || rect) {

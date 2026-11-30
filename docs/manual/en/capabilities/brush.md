@@ -28,9 +28,9 @@ No standalone parameters — use the tool options bar or the menu value.
 
 Three routes paint a stroke, and every one of them leaves a record of it (since 2026-11-30 — `src/paint/hand-strokes.ts`):
 
-- the default — the shared density brush: what `strokePath { tool: "brush" }` runs, and what bakes the portrait line's strokes (`fieldStrokes`, `portraitDetail` with `bake: true`) — on the agent's side and in 图层 › 「手绘肖像…」 alike. Its record is a `density` record, replayed exactly by the density brush
+- the default — the shared density brush: what `strokePath { tool: "brush" }` runs, and what replays legacy `bake: true` / `"ts"` recipes. The portrait line (`fieldStrokes`, `portraitDetail`) now bakes through the v2 paint engine with `bake: "native"` on the agent's side and in 图层 › 「手绘肖像…」 alike. Its record is a `density` record, replayed exactly by the density brush
 - GPU 加速 (设置 › 性能, off by default) — the same brush on the GPU; its soft edge may differ from the CPU's by 1/255, and its record says `approx`
-- the v2 paint engine (设置 › v2 笔刷, experimental) — Photoshop-style dynamics: pressure size, flow, scatter, texture and the mixer. It is the engine behind strokes-as-data (`layer.strokes`, `setStrokes`) and the op channel's `bake: "native"`. Its record is the engine's own, replayed by the engine
+- the v2 paint engine (设置 › v2 笔刷, experimental) — Photoshop-style dynamics: pressure size, flow, scatter, texture and the mixer. It is the engine behind strokes-as-data (`layer.strokes`, `setStrokes`), the op channel's `bake: "native"`, and the portrait line's stroke bake. Its record is the engine's own, replayed by the engine
 
 The record says which route painted; a correction (图层 › 「提交修正…」) carries them all, and 文件 › 导出笔画记录（v2） exports the engine's.
 

@@ -465,8 +465,8 @@ export type PortraitPixels =
   | { kind: 'plane'; plane: ArrayLike<number> }
   /** a picture with its own alpha */
   | { kind: 'rgba'; rgba: Uint8ClampedArray }
-  /** strokes: rasterized through the shared brush (`bake: true`) by whoever lays them; the op
-   *  channel may instead keep the records on the layer for the paint engine */
+  /** strokes: baked by whoever lays them — the paint engine (the batch's `bake: "native"`, and the editor's runner), the shared
+   *  brush (`bake: true`) — or kept on the layer as records for the paint engine */
   | { kind: 'strokes'; plan: FieldStrokePlan };
 
 export interface PortraitFile {
@@ -813,9 +813,10 @@ export async function planPortraitInk(op: PortraitInkOp, doc: PortraitDoc, by: P
 }
 
 /** The eyes' detail planned: the layer to make and its strokes as a plan, the
- *  notes. Its file's pixels are strokes — whoever lays them rasterizes them
- *  through the shared brush (`bake: true`) or keeps the records for the paint
- *  engine (the op channel's `bake: 'native'`, or none). */
+ *  notes. Its file's pixels are strokes — whoever lays them bakes them through
+ *  the paint engine (the batch's `bake: "native"`; an engine bake keeps the
+ *  records on the layer too) or the shared brush (`bake: true`), or keeps the
+ *  records bare for the paint engine (no bake). */
 export interface PortraitDetailPlan extends PortraitPlan {
   strokes: FieldStrokePlan;
   bake: 'ts' | 'native' | null;

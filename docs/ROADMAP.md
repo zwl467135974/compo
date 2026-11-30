@@ -6941,15 +6941,14 @@ with the owner's strokes somewhere on it. The manual promised that a revision
 "says how many" strokes had no data form; with v2 off nothing was counted at
 all. The owner asked for the whole thing done, and not to be a mess.
 
-**The brush, as it stands** (not changed by this): one tool, three routes —
+**The brush, as it stands** (the routes are unchanged; the portrait's ink is now settled): one tool, three routes —
 the default, the shared density brush (what `strokePath { tool }` runs, and
-what bakes the portrait line's strokes — see the correction below); GPU
-加速 (设置 › 性能), the same brush on the GPU, its soft edge within ±1/255;
-and the v2 paint engine (设置 › v2 笔刷, experimental), the engine behind
-strokes-as-data and `bake: "native"` (this sentence first read "the engine
-the agent paints through" — not so for the portrait; see the correction
-below). Which route becomes the default is the device matrix's question, not
-this unit's.
+what replays legacy `bake: true` / `'ts'` recipes); GPU 加速 (设置 › 性能),
+the same brush on the GPU, its soft edge within ±1/255; and the v2 paint
+engine (设置 › v2 笔刷, experimental), the engine behind strokes-as-data,
+`bake: "native"`, and the painted-portrait batch's stroke files. Which
+route becomes the default for hand painting is still the device matrix's
+question; the portrait batch itself now uses the engine's ink.
 
 **What a record is now** (`src/paint/hand-strokes.ts`, dual-target; one per
 stroke, hanging on its history entry, so undo and redo flip them together —
@@ -7025,7 +7024,7 @@ names. A conv drag is slow on the 1424×1796 document (every pointer move
 recomposes 54 layers) — not new, but it showed here. The dialog's summary is
 computed when it opens; undo or redo behind it leaves its text stale.
 
-## 2026-11-30 — correction: the portrait line paints through the default brush
+## 2026-11-30 — correction (historical, superseded below): the portrait line was on the default brush
 
 The owner asked which brush the face line uses. The manual's brush page and
 the section above called the v2 paint engine "the engine the agent paints
@@ -7092,3 +7091,29 @@ one planner, two dialogs, two inks.
 
 Recorded, not changed: which ink the portrait line settles on is the
 owner's decision.
+
+## 2026-11-30 — implemented: the portrait line now uses the paint engine
+
+The owner approved the change. `paintedPortraitOps` now passes
+`bake: "native"` to the three `fieldStrokes` layers and `portraitDetail`;
+the editor's 图层 › 「手绘肖像…」 requires the wasm paint engine and uses the
+same native records through `replayFieldStrokes`. The shared density brush
+remains the replay path for old `bake: true` / `"ts"` recipes. No format
+version changed.
+
+The card was re-recorded. The acceptance instrument is still `VERDICT PASS
+8/8`; the oracle re-run reproduces all 53 files and the manifest (apart from
+recipe timestamps). The native card's manifest grows from 251 KB to 1.17 MB
+because the engine bake keeps 1,246 eye-detail records on the layer, as the
+existing `portraitDetail` rule says. The four stroke PNGs and the deliverable
+are intentionally new.
+
+The running editor was checked on a parsed 1424×1796 copy. Its wasm output
+has 52 of 53 image files with identical raw pixels to the native card; the
+only differing file is `painted-skin-dabs.png`, whose alpha is identical and
+whose premultiplied colour difference is 0. The normalized manifest is
+identical. The runner tests also compare every native/wasm stroke layer byte
+for byte: four layers on the glazed batch and three on the unglazed line.
+The face now has one stroke engine across the agent batch and the editor
+entry; the brush's extra texture and dynamics remain a later art-direction
+choice.

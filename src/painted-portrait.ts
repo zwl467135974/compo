@@ -196,7 +196,13 @@ export function paintedPortraitOps(params: PaintedPortraitParams, layers: Readon
         // over a glaze the strokes take the photo's own tones, measured where
         // they land; else the curve the tone layers under them were cut from
         palette: glazed.includes(region) ? { from: source, bands: bands ?? 6 } : { curve: base },
-        ...askedStroke, seed, bake: true,
+        // the ink is the paint engine's: the plan's own records replayed, in one
+        // pass — the ink of strokes-as-data and of the editor's v2 brush, and
+        // the bake the Rust engine runs too. (The owner's decision, 2026-11-30.
+        // Until then the batch baked through the shared TS brush, another
+        // rasterizer: on this card it laid 46% less ink in the hair; that bake
+        // stays for the recipes recorded before.)
+        ...askedStroke, seed, bake: 'native',
       });
       ops.push({ op: 'updateLayer', id: `${base}-strokes`, patch: { clipTo: base, opacity: layerOpacity } });
     };
@@ -227,11 +233,13 @@ export function paintedPortraitOps(params: PaintedPortraitParams, layers: Readon
   // the original line art shows through nothing: the painting covers it, and
   // it is hidden under the reconciled lines when there are any
   if (stages.ink && params.keepInkVisible !== true) ops.push({ op: 'updateLayer', id: params.ink!, patch: { visible: false } });
-  // last, over everything painted: the eyes' detail. Its strokes are baked through
-  // the shared brush like the batch's other strokes
+  // last, over everything painted: the eyes' detail. Its strokes are baked
+  // through the paint engine like the batch's other strokes — and, as the op
+  // lays an engine bake, the layer keeps their records (1,246 on the card:
+  // under strokes-as-data's 10,000)
   if (stages.detail) {
     const { seed: _detailSeed, ...asked } = detail;
-    ops.push({ op: 'portraitDetail', source, id: `${id}-detail`, name: '眼睛细部', above: inkOn ? `${id}-ink` : featuresOn ? `${id}-features` : skinTop(), ...asked, seed, bake: true });
+    ops.push({ op: 'portraitDetail', source, id: `${id}-detail`, name: '眼睛细部', above: inkOn ? `${id}-ink` : featuresOn ? `${id}-features` : skinTop(), ...asked, seed, bake: 'native' });
   }
   // last the glaze, slipped UNDER the first layer that must show over it —
   // its strokes, else the features, else the line art — because which glaze

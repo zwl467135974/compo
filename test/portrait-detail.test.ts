@@ -371,7 +371,8 @@ await test('batch: the detail comes last of what is painted, over the skin\'s st
   const at = ops.findIndex((o) => o.op === 'portraitDetail');
   assert(at === ops.length - 4 && ops.slice(at + 1).every((o) => o.op === 'portraitGlaze'), `the detail comes after everything painted, before the glazes that slip under the strokes: ${ops.map((o) => o.op).join(' ')}`);
   const last = ops[at]! as Record<string, unknown>;
-  assert(last.id === 'painted-detail' && last.above === 'painted-skin-strokes' && last.bake === true && last.seed === 7 && last.source === 'photo', JSON.stringify(last));
+  // the batch's ink is the paint engine's (2026-11-30, the owner's decision): an engine bake keeps the records on the layer
+  assert(last.id === 'painted-detail' && last.above === 'painted-skin-strokes' && last.bake === 'native' && last.seed === 7 && last.source === 'photo', JSON.stringify(last));
   const knobs = paintedPortraitOps({ ...PARAMS, seed: 3, detail: { lashes: { count: 10, under: false }, strength: 1.2, iris: { bounce: false } } }, layers());
   const d = knobs.find((o) => o.op === 'portraitDetail') as Record<string, unknown>;
   assert(d.seed === 3 && d.strength === 1.2 && JSON.stringify(d.lashes) === JSON.stringify({ count: 10, under: false }) && JSON.stringify(d.iris) === JSON.stringify({ bounce: false }), `the knobs pass through: ${JSON.stringify(d)}`);
