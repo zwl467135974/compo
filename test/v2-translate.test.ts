@@ -5,7 +5,7 @@
  * goldens mirror engine-rs curve.rs tests). These gates matter because a
  * dropped key here means a control that silently does nothing.
  */
-import { translateExtras, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount } from '../editor/src/v2-brush.js';
+import { translateExtras, fcSample, mirrorPasses, symmetryAxes, symmetryMirrorCount, v2BrushEnabled, setV2BrushEnabled } from '../editor/src/v2-brush.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -145,6 +145,75 @@ function testFcMatchesRustGoldens(): void {
   assert(fcSample([[0, 0], [1, 1]], 8) === null || true, 'identity handled');
 }
 
+function testV2RoutePreference(): void {
+  // The helpers read the global `localStorage` at call time; node has none, so
+  // install a shim and always restore the original state.
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const install = (map: Map<string, string>, opts?: { getItemThrows?: boolean; setItemThrows?: boolean }): void => {
+    const shim = {
+      getItem: (key: string): string | null => {
+        if (opts?.getItemThrows) throw new Error('storage broken');
+        return map.has(key) ? map.get(key)! : null;
+      },
+      setItem: (key: string, value: string): void => {
+        if (opts?.setItemThrows) throw new Error('storage broken');
+        map.set(key, String(value));
+      },
+    };
+    Object.defineProperty(globalThis, 'localStorage', { value: shim, configurable: true, writable: true });
+  };
+  try {
+    { // empty store → v2 on, and reading never writes
+      const map = new Map<string, string>();
+      install(map);
+      assert(v2BrushEnabled() === true, 'empty store = v2 on');
+      assert(map.size === 0, 'reading never writes');
+    }
+    {
+      const map = new Map<string, string>([['compo-v2-brush', '1']]);
+      install(map);
+      assert(v2BrushEnabled() === true, `'1' = v2 on`);
+    }
+    {
+      const map = new Map<string, string>([['compo-v2-brush', '0']]);
+      install(map);
+      assert(v2BrushEnabled() === false, `'0' = opted out`);
+    }
+    {
+      const map = new Map<string, string>([['compo-v2-brush', 'yes']]);
+      install(map);
+      assert(v2BrushEnabled() === true, `'yes' is not the opt-out value`);
+    }
+    {
+      const map = new Map<string, string>([['compo-v2-brush', '']]);
+      install(map);
+      assert(v2BrushEnabled() === true, `'' is not the opt-out value`);
+    }
+    { // getItem throwing is swallowed → the default route
+      const map = new Map<string, string>();
+      install(map, { getItemThrows: true });
+      assert(v2BrushEnabled() === true, 'broken read = v2 on');
+    }
+    { // setItem throwing is swallowed → no throw, reads still work
+      const map = new Map<string, string>();
+      install(map, { setItemThrows: true });
+      assert(v2BrushEnabled() === true, 'broken write: read still works, no throw');
+    }
+    { // writes pin the exact opt-in/out strings, and nothing else
+      const map = new Map<string, string>();
+      install(map);
+      setV2BrushEnabled(false);
+      assert(map.get('compo-v2-brush') === '0', 'setV2BrushEnabled(false) stores exactly 0');
+      setV2BrushEnabled(true);
+      assert(map.get('compo-v2-brush') === '1', 'setV2BrushEnabled(true) stores exactly 1');
+      assert(map.size === 1 && map.has('compo-v2-brush'), 'nothing else is stored');
+    }
+  } finally {
+    if (saved) Object.defineProperty(globalThis, 'localStorage', saved);
+    else delete (globalThis as unknown as Record<string, unknown>).localStorage;
+  }
+}
+
 const tests: Array<[string, () => void]> = [
   ['translateExtras: scattering', testTranslateScattering],
   ['translateExtras: shape dynamics + taper', testTranslateShapeDynamics],
@@ -155,6 +224,7 @@ const tests: Array<[string, () => void]> = [
   ['symmetry mirror math (ports of symmetry.rs)', testSymmetryMirrorMath],
   ['translateExtras: mixer wetness + mixer passthrough', testMixerWetness],
   ['translateExtras: canvas grain channel', testGrainChannel],
+  ['v2 route preference: v2 unless the profile opts out', testV2RoutePreference],
 ];
 
 let failed = 0;

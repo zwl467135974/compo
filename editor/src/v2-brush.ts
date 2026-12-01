@@ -1,9 +1,9 @@
 /**
- * The v2 brush engine route (T11 slice 3 / T12 slice 1): when 设置 ›
- * 实验性 v2 笔刷 is on, brush strokes run through the wasm paint engine
- * (`paint-engine.ts` → compo_paint_wasm.wasm) — pressure→size, flow,
- * scatter, the coverage-with-cap ink model — while the legacy TS brush
- * (src/paint/stroke.ts, density integration) stays untouched (D2).
+ * The normal brush engine route (T11/T12): brush strokes run through the
+ * wasm paint engine (`paint-engine.ts` → compo_paint_wasm.wasm) —
+ * pressure→size, flow, scatter, the coverage-with-cap ink model — while the
+ * legacy TS brush (src/paint/stroke.ts, density integration) stays available
+ * for an explicit compatibility opt-out and old recipes (D2).
  *
  * Interface mirrors GpuStrokeEngine: tryCreate at pointer-down (engine
  * pre-warmed at boot; until it resolves the first strokes fall back to the
@@ -13,20 +13,22 @@
  * the GPU engine uses), commit() bakes the tiles into the store with
  * before/after undo data.
  *
- * Deviations (documented): selection-masked strokes and mask-target strokes
- * fall back to the TS engine (the v2 shell composites per-pixel selection
- * later); the buffer seeds from store.peek tiles.
+ * Deviations (documented): selection-masked strokes, lock-alpha strokes and
+ * mask-target strokes still fall back to the TS engine until their live
+ * context and replay records are supported; the buffer seeds from store.peek
+ * tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
 
 const STORAGE_KEY = 'compo-v2-brush';
 
+/** The normal route is v2. An explicit local opt-out keeps the legacy density brush. */
 export function v2BrushEnabled(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEY) === '1';
+    return localStorage.getItem(STORAGE_KEY) !== '0';
   } catch {
-    return false;
+    return true;
   }
 }
 

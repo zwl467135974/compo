@@ -10,7 +10,7 @@
 | Clean up a portrait | Photoshop’s frequency separation and neutral-grey are more professional; we ship the tools, not a one-click action. | blemish-clean |
 | Blend modes | 24 modes, covering Photoshop’s common set | blend-modes |
 | Blur and smudge | Same as Photoshop’s blur and smudge tools | blur-smudge |
-| Brush | Same as Photoshop’s brush | brush |
+| Brush | Size, hardness and opacity as in Photoshop's brush; the default paint engine adds pressure size, flow, scatter, texture, smoothing, symmetry and presets. | brush |
 | Camera Raw adjustments | Same as Photoshop’s Camera Raw filter | camera-raw |
 | Batch edits: compo apply | Photoshop’s Actions and batch | cli-apply |
 | Pipelines: compo batch | Photoshop’s Batch with an action | cli-batch |

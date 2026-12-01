@@ -171,6 +171,26 @@ await test('a stroke under lock-alpha is a record too, and says so (v2 gives way
   assert(records(h).length === 2 && rec?.kind === 'density' && rec.lockAlpha === true && rec.replay === 'exact', `the lock-alpha stroke is a density record that says so, got ${JSON.stringify(rec)}`);
 });
 
+await test('with v2 on and the engine not loaded, the stroke lands through the density brush and its record says so', () => {
+  injectV2Engine(null);
+  try {
+    const h = harness(true);
+    h.paint.setTool('brush');
+    stroke(h, 10);
+    const rec = records(h)[0];
+    assert(records(h).length === 1 && rec?.kind === 'density' && rec.replay === 'exact' && rec.target === 'pixels' && rec.lockAlpha === false && rec.tool === 'brush', `the fallback stroke is a density record that says so, got ${JSON.stringify(rec)}`);
+    const at = (x: number, y: number): number[] => {
+      const tile = h.store.tiles.get('0,0')!;
+      const i = (y * 256 + x) * 4;
+      return [tile[i + 3]];
+    };
+    assert(at(32, 10)[0] === 255, `the line is opaque, got alpha ${at(32, 10)[0]}`);
+    assert(h.history.length === 1, `one history entry, got ${h.history.length}`);
+  } finally {
+    injectV2Engine(engine);
+  }
+});
+
 const exportOf = (store: RasterStore): Uint8ClampedArray => {
   const out = new Uint8ClampedArray(W * H * 4);
   store.exportTo(out, W);

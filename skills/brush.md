@@ -7,7 +7,7 @@ description: Add pixels, paint masks, draw freehand.
 
 **Op:** `strokePath`
 **UI:** 工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量
-**Photoshop:** Same as Photoshop’s brush; the difference: no preset library or pressure curve — size, hardness and opacity only.
+**Photoshop:** Size, hardness and opacity as in Photoshop's brush; the default paint engine adds pressure size, flow, scatter, texture, smoothing, symmetry and presets.
 
 ## When
 Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colour.

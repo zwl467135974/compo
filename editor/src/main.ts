@@ -20,7 +20,7 @@ import { loadSnapshots, restoreSnapshot, snapshotSection, takeSnapshot } from '.
 import { openHygieneDialog } from './hygiene.js';
 import { openRecipeDialog, type RecipeDeps } from './recipe.js';
 import { reopenable } from '../../src/recipe.js';
-import { initV2, symmetryAxes } from './v2-brush.js';
+import { initV2, symmetryAxes, setV2BrushEnabled, v2BrushEnabled } from './v2-brush.js';
 import { validatePerspective, assistantRays } from './perspective.js';
 import { flattenPathAnchors } from './shape.js';
 import { Selection } from './selection.js';
@@ -134,7 +134,8 @@ const paintState: PaintState = {
   quickMask: false,
   recentColors: [],
   importedPresets: [],
-  v2Brush: false,
+  // v2 is the normal brush route; an explicit localStorage "0" opts out.
+  v2Brush: v2BrushEnabled(),
   flow: 0.5,
   pressureSize: false,
   v2Extras: {},
@@ -695,8 +696,8 @@ function setToolUI(tool: string): void {
     ($(id) as HTMLElement).hidden = !bucketShow;
   }
   ($('lbl-persp-snap') as HTMLElement).hidden = tool !== 'brush';
-  // v2 笔刷控件（流量/压感尺寸/v2 开关）只在画笔/橡皮显示
-  const v2Show = tool === 'brush';
+  // v2 brush controls apply to both brush and eraser routes
+  const v2Show = tool === 'brush' || tool === 'eraser';
   for (const id of ['lbl-flow', 'lbl-pressure-size', 'lbl-v2-brush', 'opt-v2-settings'] as const) {
     ($(id) as HTMLElement).hidden = !v2Show;
   }
@@ -5324,8 +5325,8 @@ function wireScrubbableOptions(): void {
   }
 }
 
-/** v2 笔刷选项（T11 切片 3）：流量/压感尺寸/v2 开关 → paintState（开关持久
- *  化到 localStorage；默认关——设备矩阵过了才转正）。 */
+/** v2 笔刷选项：v2 是正常路径；勾掉后用兼容的旧版密度笔刷。
+ * 这个选择持久化到 localStorage，旧项目和旧配方不受它影响。 */
 function currentV2Extras(): Record<string, unknown> {
   return (paintState.v2Extras ?? {}) as Record<string, unknown>;
 }
@@ -5345,17 +5346,11 @@ function wireV2BrushOptions(): void {
   }
   const v2 = document.getElementById('opt-v2-brush') as HTMLInputElement | null;
   if (v2) {
-    try {
-      v2.checked = localStorage.getItem('compo-v2-brush') === '1';
-      // boot sync — the checkbox restores from localStorage but the state
-      // defaulted false and only tracked USER toggles: after any reload the
-      // box LOOKED checked while every stroke went legacy (no records, the
-      // export item stayed greyed)
-      paintState.v2Brush = v2.checked;
-    } catch { /* settings won't persist */ }
+    v2.checked = v2BrushEnabled();
+    paintState.v2Brush = v2.checked;
     v2.addEventListener('change', () => {
       paintState.v2Brush = v2.checked;
-      try { localStorage.setItem('compo-v2-brush', v2.checked ? '1' : '0'); } catch { /* settings won't persist */ }
+      setV2BrushEnabled(v2.checked);
     });
   }
   const settingsBtn = document.getElementById('opt-v2-settings');

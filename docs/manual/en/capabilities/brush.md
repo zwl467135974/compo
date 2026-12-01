@@ -8,7 +8,7 @@ ui: 工具栏「画笔」(B)；选项栏调大小/硬度/不透明度/流量
 verify: compo probe <dir> --at 100,20
 scenario: stroke
 expect: point[0].r>200;point[0].g>200;point[0].b>200
-ps: Same as Photoshop’s brush; the difference: no preset library or pressure curve — size, hardness and opacity only.
+ps: Size, hardness and opacity as in Photoshop's brush; the default paint engine adds pressure size, flow, scatter, texture, smoothing, symmetry and presets.
 ---
 # Brush
 
@@ -26,11 +26,11 @@ Add pixels, paint masks, draw freehand. On a mask it changes luminance, not colo
 
 No standalone parameters — use the tool options bar or the menu value.
 
-Three routes paint a stroke, and every one of them leaves a record of it (since 2026-11-30 — `src/paint/hand-strokes.ts`):
+The brush paints through one of two engines, and every stroke leaves a record of it (since 2026-11-30 — `src/paint/hand-strokes.ts`):
 
-- the default — the shared density brush: what `strokePath { tool: "brush" }` runs, and what replays legacy `bake: true` / `"ts"` recipes. The portrait line (`fieldStrokes`, `portraitDetail`) now bakes through the v2 paint engine with `bake: "native"` on the agent's side and in 图层 › 「手绘肖像…」 alike. Its record is a `density` record, replayed exactly by the density brush
-- GPU 加速 (设置 › 性能, off by default) — the same brush on the GPU; its soft edge may differ from the CPU's by 1/255, and its record says `approx`
-- the v2 paint engine (设置 › v2 笔刷, experimental) — Photoshop-style dynamics: pressure size, flow, scatter, texture and the mixer. It is the engine behind strokes-as-data (`layer.strokes`, `setStrokes`), the op channel's `bake: "native"`, and the portrait line's stroke bake. Its record is the engine's own, replayed by the engine
+- the paint engine (v2) — the default for hand painting, in the options bar as 「v2 绘画引擎」 (on unless the profile opts out): pressure size, flow, scatter, texture, smoothing, symmetry and the mixer (「v2 设置…」). It is also the engine behind strokes-as-data (`layer.strokes`, `setStrokes`), the op channel's `bake: "native"`, and the portrait line's strokes. Its record is the engine's own, replayed by the engine. While its wasm is still loading, or when it failed to load, the stroke goes through the legacy brush instead, and its record says so
+- the legacy density brush — what `strokePath { tool: "brush" }` runs, and what replays the older `bake: true` / `"ts"` recipes. With 「v2 绘画引擎」 unchecked it paints every stroke. It also still paints three kinds of stroke whichever engine is chosen — inside a selection, with lock-alpha on, and on a mask: those are `density` records, replayed exactly by the density brush
+- GPU 加速 (设置 › 性能, off by default) — an explicit override: with it on, a plain brush or eraser stroke takes the legacy brush on the GPU instead of the engine; its soft edge may differ from the CPU's by 1/255, and its record says `approx`
 
 The record says which route painted; a correction (图层 › 「提交修正…」) carries them all, and 文件 › 导出笔画记录（v2） exports the engine's.
 
@@ -42,7 +42,7 @@ The record says which route painted; a correction (图层 › 「提交修正…
 
 ## Difference from Photoshop
 
-Same as Photoshop’s brush; the difference: no preset library or pressure curve — size, hardness and opacity only.
+Size, hardness and opacity behave as Photoshop's brush does. On the default engine the brush also takes pressure size, flow, scatter, texture, smoothing, symmetry and presets (「v2 设置…」).
 
 ## Verify
 

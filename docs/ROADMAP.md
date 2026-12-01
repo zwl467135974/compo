@@ -6947,8 +6947,8 @@ what replays legacy `bake: true` / `'ts'` recipes); GPU 加速 (设置 › 性�
 the same brush on the GPU, its soft edge within ±1/255; and the v2 paint
 engine (设置 › v2 笔刷, experimental), the engine behind strokes-as-data,
 `bake: "native"`, and the painted-portrait batch's stroke files. Which
-route becomes the default for hand painting is still the device matrix's
-question; the portrait batch itself now uses the engine's ink.
+route is the default for hand painting the owner settled on 2026-12-01 — the
+engine (the last section of this file); the portrait batch uses its ink too.
 
 **What a record is now** (`src/paint/hand-strokes.ts`, dual-target; one per
 stroke, hanging on its history entry, so undo and redo flip them together —
@@ -7117,3 +7117,91 @@ for byte: four layers on the glazed batch and three on the unglazed line.
 The face now has one stroke engine across the agent batch and the editor
 entry; the brush's extra texture and dynamics remain a later art-direction
 choice.
+
+## 2026-12-01 — the brush's normal route is the engine (part 1 of 3)
+
+**The decision.** The owner approved a three-part plan: the paint engine
+(v2) becomes the normal route for hand painting; selection and lock-alpha
+strokes get engine context with replayable records; the mask target gets a
+real grayscale mode. This is the first part. Until today a new profile
+painted through the legacy density brush and the engine was opt-in
+(“实验性 v2 笔刷”), while the face line had moved to the engine on
+2026-11-30 — the owner's hand and the agent's portrait strokes were two
+inks.
+
+**What changed.** `v2BrushEnabled()` (`editor/src/v2-brush.ts`) is true
+unless the profile stores exactly `"0"`; unreadable storage is true too.
+`main.ts` starts `paintState.v2Brush` from it and the checkbox writes through
+`setV2BrushEnabled` — one place reads and writes the key, where two did. The
+checkbox is 「v2 绘画引擎」 (checked is the engine, the default); the v2
+controls show for the eraser as well as the brush, since both ride the
+engine. GPU 加速 stays an explicit override: with it on, a plain brush or
+eraser stroke takes the legacy brush on the GPU before the engine is asked.
+Nothing else moved. A stroke inside a selection, with lock-alpha on, or on a
+mask still goes through the legacy brush and leaves a `density` record —
+parts 2 and 3. Old recipes are untouched: `bake: true` / `"ts"` replays
+through the TS rasterizer, `strokePath { tool }` is the density family, and
+no stored record is reinterpreted by the preference.
+
+**Tests.** `test/v2-translate.test.ts` 10 (one new: the preference over a
+storage shim — empty, `"1"`, `"0"`, `"yes"`, `""`, a throwing read, a
+throwing write; reading never writes; the setter stores exactly `"0"` /
+`"1"`; the global is restored). `test/stroke-records.test.ts` 9 (one new:
+with v2 on and the engine not loaded, the stroke lands through the density
+brush, opaque where the other tests look, one history entry, a `density`
+record that says so). Docs: the brush page (en, zh-CN) — two engines, the
+legacy brush's three remaining kinds of stroke, GPU as the override; its
+front matter and “Difference from Photoshop” no longer say there is no
+preset library or pressure curve; `skills/brush.md` and `skills/ps-index.md`
+regenerated.
+
+**Measured** (the running editor on the dev server; a clean profile; a
+scratch copy of the card): nothing stored — the box is checked, the state is
+v2, the key is still absent after reading. With the brush: the v2 controls
+shown; one real drag left an engine record (size 40, 5 points, “撤销 1”).
+Reload: the default holds. A real click on the box: unchecked, `"0"` stored,
+a drag left a `density` record (cpu, exact, target pixels). Reload: the
+opt-out holds. Checking it again stores `"1"`; four toggles kept box, state
+and key together — page-side clicks for these, because synthesized input
+had stopped reaching the page (an empty event log; most likely the browser
+pane was in the background), while the uncheck was a real pointer event.
+Eraser: the controls shown; wand: hidden. The GPU key was never set.
+
+**The first unit under “Which model does what”** (AGENTS.md, 2026-12-01).
+Planned on GLM-5.4 — the order `scratch/brush-which/order-part1.md`;
+executed on GLM-5.3-Flash in a second session; accepted on GLM-5.4: the
+diff read, the two test files and both manual checks run again here, the
+editor run above. Three things the first round taught:
+
+- The order named the files a step edits and not the ones a build writes:
+  `skills/` is generated from the manual, so editing a page makes
+  `skills/brush.md` and `skills/ps-index.md` stale. The executing turn met
+  `manual:check` failing against “touch only the named files”, and stopped —
+  the rule working as meant. The planner added the step, and the owner had
+  the accepting turn run `npm run manual:build` (it changed exactly those
+  two lines).
+- A model switch is refused in a long session. The first request on
+  GLM-5.3-Flash carried the whole transcript (439 messages, about 1.21 M
+  characters, 50 of them `system`-role) and BigModel answered 1210, “API
+  调用参数有误”, not retryable. Of the planning session's first 60 requests,
+  the 56 without the full body succeeded and the 4 with it failed. The split
+  runs with the executing turn in a new, short session.
+- Two typos of the planner's were found by the executing turn and reported
+  as findings, not fixed silently: a code fence closed with two backticks,
+  and an ASCII apostrophe where the page had a curly one.
+
+**Seen, not changed.** With the brush or the eraser the options bar is
+1480 px wide; at a 1280-px window it scrolls sideways, and 「v2 绘画引擎」
+and 「v2 设置…」 sit at its far right, out of view until it is scrolled. The
+layout is older than this unit; what is new is that the box is now the only
+way back to the legacy brush. The owner's to place (forward in the bar, or
+let the bar wrap).
+
+**Not done, and the limits:** parts 2 and 3 — a selected, locked or
+mask-target stroke is still the legacy brush's. While the engine's wasm
+loads at boot (or if it fails to load) a stroke falls back to the legacy
+brush and says so in its record. Flow, pressure-size and the v2 dialog's
+extras stay session settings. `gui/` was not rebuilt, so the packaged shell
+shows the old label until it is. The device matrix's open columns (Wacom,
+XP-Pen) stay open as evidence to gather; the default itself is the owner's
+decision of today. Typecheck and the full test chain, as one command, once: 670 passed, 0 failed — the sum of every test file's own summary; `manual:check` and `manual:ui` pass. (The earlier ledgers' totals — 593 at 1064324 — counted only the `N passed, 0 failed` and `N/N passed` lines and left out the ten TAP-formatted files and the v2-translate line; by this count that tree was 668.)
