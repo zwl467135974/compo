@@ -34,8 +34,11 @@ export interface PaintSession {
   readonly bytes: Uint8Array;
   /** Paint one stroke (the strokePath v2 op shape: { brush, points, seed? }).
    *  Returns the damaged rect. Re-creates the memory view internally, so the
-   *  `bytes` reference stays valid. */
-  stroke(op: { brush: unknown; points: unknown[]; seed?: number }): PaintDamage;
+   *  `bytes` reference stays valid. `context` is what the stroke is painted
+   *  under — the layer-local selection plane (`width × height` bytes, 0..255)
+   *  and the transparency lock; without it the op's own `lockAlpha` and
+   *  `selection` fields are read, as before. */
+  stroke(op: { brush: unknown; points: unknown[]; seed?: number; lockAlpha?: unknown; selection?: unknown }, context?: { selection?: Uint8Array | null; lockAlpha?: boolean }): PaintDamage;
   /** Release the engine-side buffer. The session is dead after this. */
   free(): void;
 }
@@ -62,6 +65,9 @@ export interface LiveStroke {
   composite(): PaintDamage;
   /** End the stroke (smoothing tail) and composite the tail. */
   finish(): PaintDamage;
+  /** What every composite after this is gated by: the layer-local selection
+   *  plane (`width × height` bytes, 0..255; null: not clipped) and the lock. */
+  context(selection: Uint8Array | null, lockAlpha: boolean): void;
   /** Drop the engine-side renderer. */
   free(): void;
   readonly bytes: Uint8Array;
@@ -73,10 +79,12 @@ interface WasmExports {
   wasm_alloc(len: number): number;
   wasm_free(ptr: number, len: number): void;
   wasm_stroke_safe(buf: number, w: number, h: number, op: number, opLen: number): bigint;
+  wasm_stroke_safe_ctx?(buf: number, w: number, h: number, op: number, opLen: number, sel: number, lockAlpha: number): bigint;
   wasm_renderer_new(brush: number, brushLen: number, w: number, h: number, colorChannels: number): bigint;
   wasm_renderer_push(handle: bigint, points: number, pointsLen: number): number;
   wasm_renderer_finish(handle: bigint): number;
   wasm_renderer_adopt(handle: bigint, buf: number): number;
+  wasm_renderer_context?(handle: bigint, sel: number, lockAlpha: number): number;
   wasm_renderer_composite(handle: bigint, buf: number): bigint;
   wasm_renderer_free(handle: bigint): void;
   wasm_debug_parse(op: number, opLen: number): bigint;
@@ -152,6 +160,13 @@ function wrap(e: WasmExports): PaintEngine {
         v2.set(b);
         return { ptr: p2, len: b.length };
       };
+      // the selection plane into the engine's memory: w·h bytes, freed by the caller
+      const contextBytes = (selection: Uint8Array): { ptr: number; len: number } => {
+        if (selection.length !== width * height) throw new Error(`paint wasm: the selection is ${selection.length} bytes; the layer is ${width}×${height}`);
+        const { ptr } = alloc(selection.length);
+        new Uint8Array(e.memory.buffer, ptr, selection.length).set(selection);
+        return { ptr, len: selection.length };
+      };
       const stroke: LiveStroke = {
         push(points: unknown[]) {
           if (dead) throw new Error('live stroke: freed');
@@ -169,6 +184,16 @@ function wrap(e: WasmExports): PaintEngine {
           if (dead) throw new Error('live stroke: freed');
           e.wasm_renderer_finish(handle);
           return stroke.composite();
+        },
+        context(selection, lockAlpha) {
+          if (dead) throw new Error('live stroke: freed');
+          if (!e.wasm_renderer_context) throw new Error('paint wasm: this shell predates stroke context (ABI 1) — rebuild it with npm run engine:wasm');
+          const sel = selection ? contextBytes(selection) : { ptr: 0, len: 0 };
+          try {
+            if (e.wasm_renderer_context(handle, sel.ptr, lockAlpha ? 1 : 0) !== 1) throw new Error('paint wasm: the renderer took no context');
+          } finally {
+            if (sel.len) e.wasm_free(sel.ptr, sel.len);
+          }
         },
         free() {
           if (dead) return;
@@ -216,14 +241,35 @@ function wrap(e: WasmExports): PaintEngine {
           if (dead) throw new Error('paint session: freed');
           return new Uint8Array(e.memory.buffer, ptr, len);
         },
-        stroke(op) {
+        stroke(op, context) {
           if (dead) throw new Error('paint session: freed');
           const opBytes = new TextEncoder().encode(JSON.stringify(op));
           const { ptr: opPtr, view: opView } = alloc(opBytes.length);
           opView.set(opBytes);
-          // i64 ABI: read as BigInt, convert once
-          const packed = Number(e.wasm_stroke_safe(ptr, width, height, opPtr, opBytes.length));
-          e.wasm_free(opPtr, opBytes.length);
+          let packed: number;
+          try {
+            if (context === undefined) {
+              // i64 ABI: read as BigInt, convert once
+              packed = Number(e.wasm_stroke_safe(ptr, width, height, opPtr, opBytes.length));
+            } else {
+              if (!e.wasm_stroke_safe_ctx) throw new Error('paint wasm: this shell predates stroke context (ABI 1) — rebuild it with npm run engine:wasm');
+              let selPtr = 0;
+              let selLen = 0;
+              if (context.selection) {
+                if (context.selection.length !== width * height) throw new Error(`paint wasm: the selection is ${context.selection.length} bytes; the layer is ${width}×${height}`);
+                ({ ptr: selPtr } = alloc(context.selection.length));
+                selLen = context.selection.length;
+                new Uint8Array(e.memory.buffer, selPtr, selLen).set(context.selection);
+              }
+              try {
+                packed = Number(e.wasm_stroke_safe_ctx(ptr, width, height, opPtr, opBytes.length, selPtr, context.lockAlpha ? 1 : 0));
+              } finally {
+                if (selLen) e.wasm_free(selPtr, selLen);
+              }
+            }
+          } finally {
+            e.wasm_free(opPtr, opBytes.length);
+          }
           if (packed < 0) throw new Error('paint wasm: the stroke failed (bad op or a panic)');
           const x0 = Number((BigInt(packed) >> 48n) & 0xffffn);
           const y0 = Number((BigInt(packed) >> 32n) & 0xffffn);

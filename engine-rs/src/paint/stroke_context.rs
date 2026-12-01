@@ -1,0 +1,354 @@
+//! What a stroke was painted under: the layer's transparency lock, and the
+//! selection it was clipped to. The engine's core has taken both since it was
+//! ported (`op_core::stroke_core_sym`); this module is the form they travel in —
+//! on a stroke record, so that a replay under the same context is the same
+//! pixels, and over the wasm ABI, so that a live stroke is gated as it is
+//! painted.
+//!
+//! The selection is a layer-local plane, one byte 0..255 per pixel. On a record
+//! it rides as `{ w, h, enc: "delta1", data }`, `data` the base64 of the plane
+//! under [`encode_plane`] — a record is JSON that travels through a journal, a
+//! revision and an export. The live paths hand the plane over as bytes instead
+//! (`wasm_stroke_safe_ctx`, `wasm_renderer_context`): nothing is encoded and
+//! decoded on a stroke's way. `src/paint/stroke-context.ts` is the other
+//! encoder; the two are held to the same vectors by `test/stroke-context.test.ts`.
+
+use crate::paint::surface::GraySelection;
+use crate::paint::tile::{b64_decode, b64_encode};
+
+pub const SELECTION_ENC: &str = "delta1";
+/// A plane that encodes to more than this is not carried: the caller paints the
+/// stroke another way (the editor falls back to the legacy brush).
+pub const SELECTION_MAX_BYTES: usize = 262_144;
+/// The format version a document needs to hold a record with a context.
+pub const CONTEXT_VERSION: u64 = 27;
+
+/// A plane as the engine reads it: 0..1 per pixel.
+pub fn from_plane(mask: &[u8], w: i32, h: i32) -> GraySelection {
+    GraySelection { w, h, buf: mask.iter().map(|&b| f32::from(b) / 255.0).collect() }
+}
+
+/// The plane behind an engine selection, to the nearest byte.
+pub fn to_plane(sel: &GraySelection) -> Vec<u8> {
+    sel.buf.iter().map(|&f| (f * 255.0).round().clamp(0.0, 255.0) as u8).collect()
+}
+
+fn put_varint(out: &mut Vec<u8>, mut n: u64) {
+    loop {
+        let b = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+}
+
+fn zig(d: i32) -> u64 {
+    ((d << 1) ^ (d >> 31)) as u64
+}
+
+fn unzig(v: u64) -> Result<i32, String> {
+    if v > u64::from(u32::MAX) {
+        return Err("selection: a delta is out of range".to_string());
+    }
+    let w = v as u32;
+    Ok(((w >> 1) as i32) ^ -((w & 1) as i32))
+}
+
+struct Reader<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn u8(&mut self) -> Result<u8, String> {
+        match self.b.get(self.i) {
+            Some(&v) => {
+                self.i += 1;
+                Ok(v)
+            }
+            None => Err("selection: the data ends early".to_string()),
+        }
+    }
+
+    /// LEB128: seven bits per byte, low group first, the high bit says more.
+    fn varint(&mut self) -> Result<u64, String> {
+        let mut n = 0u64;
+        let mut shift = 0u32;
+        loop {
+            let byte = self.u8()?;
+            n |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(n);
+            }
+            shift += 7;
+            if shift > 63 {
+                return Err("selection: a varint is too long".to_string());
+            }
+        }
+    }
+}
+
+fn push_zeros(zeros: &mut u64, body: &mut Vec<u8>) {
+    if *zeros > 0 {
+        body.push(0x00);
+        put_varint(body, *zeros);
+        *zeros = 0;
+    }
+}
+
+fn push_literals(lit: &mut Vec<u8>, lit_n: &mut usize, body: &mut Vec<u8>) {
+    if *lit_n > 0 {
+        body.push(*lit_n as u8);
+        body.append(lit);
+        *lit_n = 0;
+    }
+}
+
+/// The plane under `enc: "delta1"`, row by row. A row's header is its body's
+/// length as a varint; `0` says the row equals the one above it (the row above
+/// the first is zero). A body is the row's first value, then tokens that give
+/// the row's `w - 1` deltas in order: `0x00, varint k` is `k` zero deltas; `c`
+/// (1..=127) followed by `c` deltas, each a zigzag varint, is `c` deltas as they
+/// come. One canonical walk, so that two encoders of one plane agree: zeros
+/// gather into one run, non-zero deltas into runs of at most 127.
+pub fn encode_plane(mask: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut prev: Vec<u8> = vec![0; w];
+    for y in 0..h {
+        let row = &mask[y * w..y * w + w];
+        if row == prev.as_slice() {
+            out.push(0);
+            continue;
+        }
+        let mut body = vec![row[0]];
+        let mut lit: Vec<u8> = Vec::new();
+        let mut lit_n = 0usize;
+        let mut zeros = 0u64;
+        for x in 1..w {
+            let d = i32::from(row[x]) - i32::from(row[x - 1]);
+            if d == 0 {
+                push_literals(&mut lit, &mut lit_n, &mut body);
+                zeros += 1;
+            } else {
+                push_zeros(&mut zeros, &mut body);
+                put_varint(&mut lit, zig(d));
+                lit_n += 1;
+                if lit_n == 127 {
+                    push_literals(&mut lit, &mut lit_n, &mut body);
+                }
+            }
+        }
+        push_literals(&mut lit, &mut lit_n, &mut body);
+        push_zeros(&mut zeros, &mut body);
+        put_varint(&mut out, body.len() as u64);
+        out.extend_from_slice(&body);
+        prev.clear();
+        prev.extend_from_slice(row);
+    }
+    out
+}
+
+/// [`encode_plane`]'s inverse. Every way the bytes can be wrong is an error that
+/// says which.
+pub fn decode_plane(data: &[u8], w: usize, h: usize) -> Result<Vec<u8>, String> {
+    if w == 0 || h == 0 {
+        return Err("selection: w and h must be positive".to_string());
+    }
+    let mut plane = Vec::with_capacity(w * h);
+    let mut prev: Vec<u8> = vec![0; w];
+    let mut r = Reader { b: data, i: 0 };
+    for _ in 0..h {
+        let n = r.varint()? as usize;
+        if n == 0 {
+            plane.extend_from_slice(&prev);
+            continue;
+        }
+        let end = r.i.checked_add(n).filter(|&e| e <= data.len()).ok_or("selection: a row's body ends early")?;
+        let body = &data[r.i..end];
+        r.i = end;
+        let mut br = Reader { b: body, i: 0 };
+        let mut row = Vec::with_capacity(w);
+        row.push(br.u8()?);
+        while row.len() < w {
+            let left = w - row.len();
+            let t = br.u8()?;
+            if t == 0 {
+                let k = br.varint()? as usize;
+                if k == 0 || k > left {
+                    return Err("selection: a zero run is empty or runs past the row".to_string());
+                }
+                let last = *row.last().expect("the first value is in");
+                row.resize(row.len() + k, last);
+            } else {
+                let c = t as usize;
+                if c > left {
+                    return Err("selection: a literal run runs past the row".to_string());
+                }
+                for _ in 0..c {
+                    let d = unzig(br.varint()?)?;
+                    let last = i32::from(*row.last().expect("the first value is in"));
+                    let v = last + d;
+                    if !(0..=255).contains(&v) {
+                        return Err("selection: a delta leaves 0..255".to_string());
+                    }
+                    row.push(v as u8);
+                }
+            }
+        }
+        if br.i != body.len() {
+            return Err("selection: a row's body has bytes left over".to_string());
+        }
+        plane.extend_from_slice(&row);
+        prev = row;
+    }
+    if r.i != data.len() {
+        return Err("selection: the data has bytes left over".to_string());
+    }
+    Ok(plane)
+}
+
+/// The plane as a record carries it; `None` over [`SELECTION_MAX_BYTES`].
+pub fn selection_json(mask: &[u8], w: i32, h: i32) -> Option<serde_json::Value> {
+    let data = encode_plane(mask, w as usize, h as usize);
+    if data.len() > SELECTION_MAX_BYTES {
+        return None;
+    }
+    Some(serde_json::json!({ "w": w, "h": h, "enc": SELECTION_ENC, "data": b64_encode(&data) }))
+}
+
+/// The selection behind a record's `selection`, for a `w`×`h` layer. An `enc`
+/// this build does not know is refused by name: the record needs a newer compo.
+pub fn selection_from_json(v: &serde_json::Value, w: i32, h: i32) -> Result<GraySelection, String> {
+    let obj = v.as_object().ok_or("selection: must be an object { w, h, enc, data }")?;
+    let gw = obj.get("w").and_then(|q| q.as_i64()).ok_or("selection: w must be an integer")?;
+    let gh = obj.get("h").and_then(|q| q.as_i64()).ok_or("selection: h must be an integer")?;
+    if gw != i64::from(w) || gh != i64::from(h) {
+        return Err(format!("selection: it is {gw}x{gh}; the layer is {w}x{h}"));
+    }
+    let enc = obj.get("enc").and_then(|q| q.as_str()).ok_or("selection: enc must be a string")?;
+    if enc != SELECTION_ENC {
+        return Err(format!("selection: enc {enc:?} is not known here — this record needs a newer compo ({SELECTION_ENC} is what it can read)"));
+    }
+    let data = obj.get("data").and_then(|q| q.as_str()).ok_or("selection: data must be a base64 string")?;
+    let bytes = b64_decode(data).ok_or("selection: data is not base64")?;
+    let plane = decode_plane(&bytes, w as usize, h as usize)?;
+    Ok(from_plane(&plane, w, h))
+}
+
+/// What an op or a record says it was painted under.
+#[derive(Clone, Debug, Default)]
+pub struct StrokeContext {
+    pub lock_alpha: bool,
+    pub selection: Option<GraySelection>,
+}
+
+impl StrokeContext {
+    /// Read off an op or a record's own `lockAlpha` and `selection` fields.
+    pub fn from_value(v: &serde_json::Value, w: i32, h: i32) -> Result<Self, String> {
+        let lock_alpha = match v.get("lockAlpha") {
+            None | Some(serde_json::Value::Null) => false,
+            Some(q) => q.as_bool().ok_or("lockAlpha must be true or false")?,
+        };
+        let selection = match v.get("selection") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(q) => Some(selection_from_json(q, w, h)?),
+        };
+        Ok(StrokeContext { lock_alpha, selection })
+    }
+}
+
+/// Does this op or record carry a context — the test both validators and the
+/// record writers go by for the version?
+pub fn carries_context(v: &serde_json::Value) -> bool {
+    v.get("lockAlpha").and_then(|q| q.as_bool()).unwrap_or(false)
+        || v.get("selection").map(|q| !q.is_null()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plane(w: usize, h: usize, f: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+        let mut v = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                v[y * w + x] = f(x, y);
+            }
+        }
+        v
+    }
+
+    /// (name, w, h, plane, the base64 the Rust and the TS encoders must both give)
+    fn vectors() -> Vec<(&'static str, usize, usize, Vec<u8>, &'static str)> {
+        vec![
+            ("all zero", 4, 3, plane(4, 3, |_, _| 0), "AAAA"),
+            ("left half", 4, 2, plane(4, 2, |x, _| if x < 2 { 255 } else { 0 }), "CP8AAQH9AwABAA=="),
+            ("right half", 4, 2, plane(4, 2, |x, _| if x >= 2 { 255 } else { 0 }), "CAAAAQH+AwABAA=="),
+            ("a ramp", 4, 2, plane(4, 2, |x, _| [0u8, 64, 128, 255][x]), "CAADgAGAAf4BAA=="),
+            ("a full wide row", 300, 1, plane(300, 1, |_, _| 255), "BP8AqwI="),
+            ("one pixel", 5, 5, plane(5, 5, |x, y| if (x, y) == (2, 3) { 255 } else { 0 }), "AAAACgAAAQL+A/0DAAEDAAAE"),
+            ("alternating", 8, 1, plane(8, 1, |x, _| if x % 2 == 0 { 10 } else { 20 }), "CQoHFBMUExQTFA=="),
+            ("a literal run split at 127", 130, 1, plane(130, 1, |x, _| x as u8), "hAEAfwICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="),
+            ("two-byte deltas", 3, 1, vec![200, 100, 200], "BsgCxwHIAQ=="),
+            ("two rows that differ", 3, 2, vec![1, 2, 3, 3, 2, 1], "BAECAgIEAwIBAQ=="),
+        ]
+    }
+
+    #[test]
+    fn both_ways_on_the_vectors() {
+        for (name, w, h, p, gold) in vectors() {
+            assert_eq!(b64_encode(&encode_plane(&p, w, h)), gold, "{name}: the encoder's bytes");
+            assert_eq!(decode_plane(&b64_decode(gold).unwrap(), w, h).unwrap(), p, "{name}: the decoder's plane");
+        }
+    }
+
+    #[test]
+    fn every_wrong_way_of_the_bytes_is_an_error() {
+        let full = encode_plane(&vec![200u8; 16], 4, 4);
+        assert!((0..full.len()).all(|n| decode_plane(&full[..n], 4, 4).is_err()), "a truncated stream never decodes");
+        assert!(decode_plane(&[1, 0], 4, 1).is_err(), "a body one byte long for a row of four");
+        assert!(decode_plane(&[3, 7, 0, 0], 4, 1).is_err(), "a zero run that is empty");
+        assert!(decode_plane(&[3, 7, 0, 5], 4, 1).is_err(), "a zero run past the row");
+        assert!(decode_plane(&[2, 7, 5], 4, 1).is_err(), "a literal run past the row");
+        assert!(decode_plane(&[6, 7, 3, 2, 2, 2, 9], 4, 1).is_err(), "a row with bytes left over");
+        assert!(decode_plane(&[3, 250, 1, 20], 2, 1).is_err(), "a delta that leaves 0..255");
+        assert!(decode_plane(&[0, 0, 0, 9], 2, 3).is_err(), "bytes left over after the rows");
+        assert!(decode_plane(&[], 0, 1).is_err(), "no width");
+    }
+
+    #[test]
+    fn the_record_form_round_trips_and_refuses_by_name() {
+        let p = plane(8, 6, |x, y| ((x * 30 + y * 7) % 256) as u8);
+        let v = selection_json(&p, 8, 6).unwrap();
+        assert_eq!(v["enc"], "delta1");
+        assert_eq!(to_plane(&selection_from_json(&v, 8, 6).unwrap()), p);
+        assert!(selection_from_json(&v, 9, 6).unwrap_err().contains("the layer is 9x6"));
+        let mut unknown = v.clone();
+        unknown["enc"] = serde_json::json!("zlib");
+        assert!(selection_from_json(&unknown, 8, 6).unwrap_err().contains("needs a newer compo"));
+        let mut broken = v.clone();
+        broken["data"] = serde_json::json!("!!!!");
+        assert!(selection_from_json(&broken, 8, 6).unwrap_err().contains("base64"));
+        // the cap: a plane of noise is not carried
+        let noise: Vec<u8> = (0..600 * 600).map(|i| (i * 7 + i / 3) as u8).collect();
+        assert!(encode_plane(&noise, 600, 600).len() > SELECTION_MAX_BYTES, "the noise encodes over the cap");
+        assert!(selection_json(&noise, 600, 600).is_none());
+    }
+
+    #[test]
+    fn the_context_reads_off_a_record() {
+        let locked = serde_json::json!({ "brush": {}, "points": [], "lockAlpha": true });
+        assert!(carries_context(&locked));
+        assert!(StrokeContext::from_value(&locked, 4, 4).unwrap().lock_alpha);
+        let plain = serde_json::json!({ "brush": {} });
+        assert!(!carries_context(&plain));
+        assert!(!StrokeContext::from_value(&plain, 4, 4).unwrap().lock_alpha);
+        let bad = serde_json::json!({ "lockAlpha": "yes" });
+        assert!(StrokeContext::from_value(&bad, 4, 4).unwrap_err().contains("true or false"));
+        let s = selection_json(&vec![255u8; 16], 4, 4).unwrap();
+        assert!(carries_context(&serde_json::json!({ "selection": s })));
+    }
+}

@@ -30,6 +30,7 @@ pub mod outline;
 pub mod retouch;
 pub mod op_core;
 pub mod rng;
+pub mod stroke_context;
 pub mod symmetry;
 pub mod surface;
 pub mod tile;

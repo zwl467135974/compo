@@ -7205,3 +7205,110 @@ extras stay session settings. `gui/` was not rebuilt, so the packaged shell
 shows the old label until it is. The device matrix's open columns (Wacom,
 XP-Pen) stay open as evidence to gather; the default itself is the owner's
 decision of today. Typecheck and the full test chain, as one command, once: 670 passed, 0 failed — the sum of every test file's own summary; `manual:check` and `manual:ui` pass. (The earlier ledgers' totals — 593 at 1064324 — counted only the `N passed, 0 failed` and `N/N passed` lines and left out the ten TAP-formatted files and the v2-translate line; by this count that tree was 668.)
+
+## 2026-12-01 — the engine carries what a stroke was painted under (part 2 of 3, first half)
+
+**What was missing.** The engine's core has taken a selection and the
+transparency lock since it was ported (`stroke_core_sym`); the way there did
+not. The live renderer the editor drives composites with neither; the one-shot
+wasm entry read the lock but never a selection; a stroke record carried
+neither, so a selected or locked stroke replayed unclipped and unlocked. And
+the TS headless forwarder wrote the selection PNG into the channels the native
+engine does not read (`src/ops.ts` set the alpha to 255; `main.rs --sel` reads
+the alpha), so a v2 `strokePath` with a selection was all-white on the agent's
+side. This unit (`scratch/brush-which/order-part2a*.md`) gives the engine, its
+wasm shell and its TS wrapper a context. The editor's routing is the next unit,
+2b.
+
+**The context.** Two optional fields on an engine record: `lockAlpha: true`
+and `selection: { w, h, enc: "delta1", data }` — the layer-local selection
+plane it was clipped to, w×h bytes 0..255. `delta1` is neighbouring pixels'
+differences with flat stretches as runs (row headers as LEB128 varints; a row
+equal to the one above is one zero byte), written twice —
+`engine-rs/src/paint/stroke_context.rs` and `src/paint/stroke-context.ts` —
+and held to the same ten vectors by `test/stroke-context.test.ts`. A replay
+reads the context off the record when the caller passes none
+(`stroke_v2_execute`, `compo-rs paint-strokes`, the wasm one-shot), so
+`strokePath`'s own `selection` rectangle and the layer's `lockAlpha` are
+recorded with the stroke. The wasm shell's ABI is 2: `wasm_stroke_safe_ctx` and
+`wasm_renderer_context` take the plane as bytes, so nothing is encoded on a
+stroke's way; and the one-shot entry now follows the native seed protocol (the
+op's `seed`, else a hash of the points) — it used to ignore the top-level
+seed, and every caller wrote the same seed in both places, so nothing moved.
+The forwarder writes the coverage where the engine reads it.
+
+**Three decisions, put to the owner before the unit ran; none was vetoed.**
+(1) Not zlib. `pako` sits in `node_modules` only as `ag-psd`'s dependency and
+ships no TypeScript declarations (TS7016 under strict); the repo's own
+`zwrap` is async while a record is journaled synchronously at pointer-up.
+That is a dependency, a type shim and a networked install to buy smaller
+records. Measured on 1424×1796, bytes before base64 — a hard-edged 800×900
+ellipse: 9 KB under `delta1`, 8 KB zlib; feathered 10 px: 41 KB against 35 KB;
+30 px: 93 against 54; a subject matte's noisy 6 px band: 30 against 26. The
+cost: a plane that encodes over 262,144 bytes is not carried — on that canvas
+a feather past roughly 90 px — and the editor will paint that stroke with the
+legacy brush. The record carries an `enc` tag, so zlib can be added as another
+`enc` later; a reader that meets an `enc` it does not know refuses the record
+by name. (2) Format 27. A reader that ignored the two fields would replay the
+stroke wrong, so a record that carries either takes the document to 27 — onto
+a layer (`strokePath { brush, record: true }`) or into a revision — and both
+validators refuse them below 27. A `compo new` document is 27 from today; a
+build from before today refuses it loudly instead of misreading it. (3) Under
+the transparency lock the eraser does not remove alpha — the reference
+engine's rule (`photocraft-ref/crates/paint/src/render.rs`,
+`lock_transparency_preserves_alpha`), which compo's engine already mirrored.
+The legacy path's gate only restored pixels that had been transparent, so an
+eraser could erase through the lock; the editor keeps that path for locked
+strokes until 2b.
+
+**Under the split** (AGENTS.md, "Which model does what"). Planned on GLM-5.4
+as three files — the handoff, the Rust half, the TypeScript half — with the
+cross-language code written out. Executed on GLM-5.3-Flash in the second
+session. The order was wrong nine times. Six the executing turn met on the
+way and fixed, each logged in its report: a golden vector corrupted in
+transcription (the planner's reference script had the right string; it was
+retyped by hand into both halves); a test vector that decoded cleanly and so
+tested nothing; `Option::map_err` where `as_bool` returns an `Option`; a
+borrow after a move in `apply.rs`; a `context` parameter missing from one
+signature line; and a sibling edit the order left out (the validate-parity
+script's "v27 must be refused" case). One more it did not log: the wasm
+shell's two new exports declared required where the order said optional. It
+did not stop at the first mismatch, as the rule says; it traced each one,
+fixed it and wrote down why. Three more the accepting turn found: the context
+rule applied to every revision record, where a `density` record's own boolean
+`lockAlpha` is legitimately `false` (`test/review.test.ts`, two failures — a
+file the order had not named); the two validators disagreeing on a stroke
+record's `lockAlpha: false`; and the optional typing above. A three-step
+correction order then ran on Flash with no deviation. The gate's typecheck
+found a tenth: the format version's union type (`src/types.ts` — the known
+versions) had no 27; a bump touches three places, and AGENTS.md named two.
+The accepting turn added the number itself, under the rule the owner approved
+after this unit — an accepting turn mends what the order broke at compile
+time — and AGENTS.md now names the third place. The accepting turn's own
+checks: the ten vectors rebuilt from an independent construction — the
+tree's match, the order's eighth did not; every code block of the orders
+searched for in the changed files — 31 verbatim, the rest the deviations above;
+the Rust crate's tests; 25 TypeScript files run one by one.
+
+**Measured here.** Rust: `stroke_context` 4; `paint_v2::tests` 13 (two new: a
+record replays to the bytes it was painted to and reads its selection off
+itself; a locked record says so, and the eraser keeps the alpha); the crate
+122 + 168 passed. TypeScript: `stroke-context` 7 (the vectors both ways; the
+cap; every wrong way of the bytes; the record field; a `density` record left
+alone; a plane the TS encodes replayed by the native binary; a record the
+native engine writes read by the TS, and the document at 27); `paint-engine`
+6 → 8 (the context entry and the op field paint the same bytes, and without a
+context the stroke is not clipped; a live stroke gated by the selection, and
+under the lock the eraser leaves the alpha); `stroke-op` 15 → 17 (`strokePath`
+v2 with a selection lands inside it only, its record carries the plane and
+takes the document to 27; under the lock no ink lands on transparent pixels
+and the record carries the lock); `hand-strokes` 4 → 5; `run-tests` 161 (27
+accepted, 28 refused by name); the validator parity 57 → 60. Typecheck and the full test chain, as one command, once: 682 passed, 0 failed (670 at part 1; the twelve this unit adds). The Rust parity gates: ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 60/0. `manual:check` ok.
+
+**Not done, and the limits:** the editor's routing — until 2b a selected or
+locked stroke is still the legacy brush's in the editor, and the engine's
+context paths are reached by tests and by the op channel only. The cap above.
+`gui/` was not rebuilt: the packaged shell still carries the ABI-1 wasm until
+it is, and the wrapper refuses a context stroke against such a shell by name
+rather than painting it ungated. A record with a context makes the document
+27, which a build from before today refuses.

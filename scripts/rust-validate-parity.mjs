@@ -94,6 +94,10 @@ const refuse = (dir, note, pattern) => {
 const image = { id: 'pic', kind: 'image', imageFile: 'images/a.png', madeBy: 'agent' };
 const solid = { id: 'flat', kind: 'solid', name: '肤色', solid: { color: [210, 170, 150] }, madeBy: 'owner' };
 agree(make('v26', { version: 26, layers: [image] }), 'a v26 document');
+const lockedStroke = { brush: { size: 8, hardness: 1 }, points: [{ x: 4, y: 4 }], seed: 1, lockAlpha: true };
+agree(make('v27-lock', { version: 27, layers: [{ ...image, strokes: [lockedStroke] }] }), 'a v27 document with a locked stroke record');
+refuse(make('v26-lock', { version: 26, layers: [{ ...image, strokes: [lockedStroke] }] }), 'a locked stroke record at v26', /need version 27/);
+refuse(make('lock-false', { version: 27, layers: [{ ...image, strokes: [{ ...lockedStroke, lockAlpha: false }] }] }), 'a stroke record whose lockAlpha is false', /lockAlpha must be true/);
 agree(make('v25-solid', { version: 25, layers: [image, solid] }), 'a solid layer (v25)');
 agree(make('v26-input', { version: 26, layers: [{ ...image, recipe: { op: 'warp', by: 'agent', at: 1, params: { id: 'pic' }, input: { file: 'images/gone.png', stamp: '12:345.6', transform: { x: 1, y: 2 } } } }] }), 'a recipe with an input the project no longer holds (it is a record, not a file to check)');
 agree(make('v26-tail', { version: 26, layers: [{ ...image, recipe: { op: 'cleanMatte', by: 'owner', at: 1, params: {}, input: { file: 'images/a.png', stamp: '12:345' } } }, { ...solid, recipe: { op: 'toneBands', part: 'tone 2', by: 'owner', at: 1, params: {}, seed: 7 } }] }), 'recipes by both hands, with and without an input');
@@ -107,8 +111,8 @@ agree(make('v26-tail', { version: 26, layers: [{ ...image, recipe: { op: 'cleanM
 refuse(make('solid-bare', { version: 26, layers: [{ id: 'flat', kind: 'solid' }] }), 'a solid layer without its colour', /solid/);
 refuse(make('solid-colour', { version: 26, layers: [{ id: 'flat', kind: 'solid', solid: { color: [1, 2, 300] } }] }), 'a solid layer with a colour past 255', /solid/);
 // where both must refuse
-refuse(make('v27', { version: 27, layers: [image] }), 'a version past the current one', /version must be 1\.\.26/);
-refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.26/);
+refuse(make('v28', { version: 28, layers: [image] }), 'a version past the current one', /version must be 1\.\.27/);
+refuse(make('v0', { version: 0, layers: [image] }), 'no version at all worth the name', /version must be 1\.\.27/);
 refuse(make('missing-file', { version: 26, layers: [{ ...image, imageFile: 'images/none.png' }] }), 'a layer whose file is not there', /none\.png/);
 refuse(make('absolute', { version: 26, layers: [{ ...image, imageFile: '/etc/passwd' }] }), 'an absolute path', /absolute/);
 refuse(make('escape', { version: 26, layers: [{ ...image, imageFile: 'images/../secret.png' }] }), 'a path out of the project', /inside the project|\.\./);

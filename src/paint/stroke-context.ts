@@ -1,0 +1,232 @@
+/**
+ * What a stroke was painted under: the layer's transparency lock, and the
+ * selection it was clipped to. The engine's core has taken both since it was
+ * ported; this is the form they travel in on a stroke record, so that a replay
+ * under the same context is the same pixels — and the one reading of that form,
+ * shared by the loader, the review listing and the editor.
+ *
+ * The selection is a layer-local plane, one byte 0..255 per pixel. On a record
+ * it rides as `{ w, h, enc: "delta1", data }`, `data` the base64 of the plane
+ * under `encodeSelectionPlane`. `engine-rs/src/paint/stroke_context.rs` states
+ * the format and is the other encoder; `test/stroke-context.test.ts` holds the
+ * two to the same vectors.
+ *
+ * Dual-target: no host imports — `btoa` and `atob` are globals on both.
+ */
+export const SELECTION_ENC = 'delta1';
+/** a plane that encodes to more than this many bytes is not carried — the editor paints that stroke with the legacy brush */
+export const SELECTION_MAX_BYTES = 262144;
+/** the format version a document needs to hold a record with a context */
+export const CONTEXT_VERSION = 27;
+
+export interface SelectionRle {
+  w: number;
+  h: number;
+  enc: typeof SELECTION_ENC;
+  /** base64 of the plane under `encodeSelectionPlane` */
+  data: string;
+}
+
+/** the two fields a stroke record carries its context by — absent when neither applied */
+export interface StrokeContext {
+  lockAlpha?: true;
+  selection?: SelectionRle;
+}
+
+function pushVarint(out: number[], n: number): void {
+  let left = n;
+  for (;;) {
+    const b = left & 0x7f;
+    left = Math.floor(left / 128);
+    if (left === 0) {
+      out.push(b);
+      return;
+    }
+    out.push(b | 0x80);
+  }
+}
+
+const zigzag = (d: number): number => (d >= 0 ? d * 2 : -d * 2 - 1);
+const unzigzag = (z: number): number => (z % 2 === 0 ? z / 2 : -(z + 1) / 2);
+
+/** The plane under `enc: "delta1"`, row by row — the same walk the Rust module states. */
+export function encodeSelectionPlane(mask: Uint8Array, w: number, h: number): Uint8Array {
+  const out: number[] = [];
+  let prev = new Uint8Array(w);
+  for (let y = 0; y < h; y++) {
+    const row = mask.subarray(y * w, (y + 1) * w);
+    if (row.every((v, i) => v === prev[i])) {
+      out.push(0);
+      continue;
+    }
+    const body: number[] = [row[0]!];
+    let lit: number[] = [];
+    let litCount = 0;
+    let zeros = 0;
+    const flushLiterals = (): void => {
+      if (litCount > 0) {
+        body.push(litCount, ...lit);
+        lit = [];
+        litCount = 0;
+      }
+    };
+    const flushZeros = (): void => {
+      if (zeros > 0) {
+        body.push(0);
+        pushVarint(body, zeros);
+        zeros = 0;
+      }
+    };
+    for (let x = 1; x < w; x++) {
+      const d = row[x]! - row[x - 1]!;
+      if (d === 0) {
+        flushLiterals();
+        zeros++;
+      } else {
+        flushZeros();
+        pushVarint(lit, zigzag(d));
+        litCount++;
+        if (litCount === 127) flushLiterals();
+      }
+    }
+    flushLiterals();
+    flushZeros();
+    pushVarint(out, body.length);
+    for (const b of body) out.push(b);
+    prev = row.slice();
+  }
+  return Uint8Array.from(out);
+}
+
+class Reader {
+  constructor(
+    private readonly b: Uint8Array,
+    public i = 0,
+  ) {}
+  byte(): number {
+    if (this.i >= this.b.length) throw new Error('the data ends early');
+    return this.b[this.i++]!;
+  }
+  /** LEB128: seven bits per byte, low group first, the high bit says more */
+  varint(): number {
+    let n = 0;
+    let shift = 0;
+    for (;;) {
+      const byte = this.byte();
+      n += (byte & 0x7f) * 2 ** shift;
+      if ((byte & 0x80) === 0) return n;
+      shift += 7;
+      if (shift > 49) throw new Error('a varint is too long');
+    }
+  }
+}
+
+/** `encodeSelectionPlane`'s inverse; throws on every wrong way of the bytes, saying which. */
+export function decodeSelectionPlane(bytes: Uint8Array, w: number, h: number): Uint8Array {
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1) throw new Error('w and h must be positive integers');
+  const plane = new Uint8Array(w * h);
+  let prev = new Uint8Array(w);
+  const r = new Reader(bytes);
+  for (let y = 0; y < h; y++) {
+    const n = r.varint();
+    if (n === 0) {
+      plane.set(prev, y * w);
+      continue;
+    }
+    if (r.i + n > bytes.length) throw new Error("a row's body ends early");
+    const body = new Reader(bytes.subarray(r.i, r.i + n));
+    r.i += n;
+    const row = new Uint8Array(w);
+    row[0] = body.byte();
+    let x = 1;
+    while (x < w) {
+      const t = body.byte();
+      if (t === 0) {
+        const k = body.varint();
+        if (k < 1 || k > w - x) throw new Error('a zero run is empty or runs past the row');
+        row.fill(row[x - 1]!, x, x + k);
+        x += k;
+      } else {
+        if (t > w - x) throw new Error('a literal run runs past the row');
+        for (let k = 0; k < t; k++) {
+          const v = row[x - 1]! + unzigzag(body.varint());
+          if (v < 0 || v > 255) throw new Error('a delta leaves 0..255');
+          row[x] = v;
+          x++;
+        }
+      }
+    }
+    if (body.i !== n) throw new Error("a row's body has bytes left over");
+    plane.set(row, y * w);
+    prev = row;
+  }
+  if (r.i !== bytes.length) throw new Error('the data has bytes left over');
+  return plane;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function base64ToBytes(text: string): Uint8Array {
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+/** The plane as a record carries it; null over `SELECTION_MAX_BYTES`. */
+export function encodeSelection(mask: Uint8Array, w: number, h: number): SelectionRle | null {
+  const bytes = encodeSelectionPlane(mask, w, h);
+  if (bytes.length > SELECTION_MAX_BYTES) return null;
+  return { w, h, enc: SELECTION_ENC, data: bytesToBase64(bytes) };
+}
+
+/** The plane behind a record's `selection`; null when it cannot be read. `w` and `h`, when given, must be the plane's. */
+export function decodeSelection(sel: SelectionRle, w?: number, h?: number): Uint8Array | null {
+  try {
+    if (w !== undefined && (sel.w !== w || sel.h !== h)) return null;
+    return decodeSelectionPlane(base64ToBytes(sel.data), sel.w, sel.h);
+  } catch {
+    return null;
+  }
+}
+
+/** The record field's shape as the loaders check it; null when it is well-formed — and decodable. */
+export function selectionProblem(v: unknown, what = 'selection'): string | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return `${what} must be an object { w, h, enc, data }`;
+  const s = v as Record<string, unknown>;
+  if (!Number.isInteger(s.w) || !Number.isInteger(s.h) || (s.w as number) < 1 || (s.h as number) < 1) return `${what}.w and .h must be positive integers`;
+  if (s.enc !== SELECTION_ENC) return `${what}.enc ${JSON.stringify(s.enc)} is not known here — this record needs a newer compo (${SELECTION_ENC} is what it can read)`;
+  if (typeof s.data !== 'string') return `${what}.data must be a base64 string`;
+  try {
+    decodeSelectionPlane(base64ToBytes(s.data), s.w as number, s.h as number);
+    return null;
+  } catch (e) {
+    return `${what}.data is not a ${SELECTION_ENC} plane: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
+/** Does this op or record carry a context — what both the validators and the record writers go by for the version? Only the paint engine's record (no `kind`) carries one: a `density` record has a `lockAlpha` and a `selection` of its own, booleans under its own rules. */
+export function carriesContext(rec: unknown): boolean {
+  if (!rec || typeof rec !== 'object') return false;
+  const r = rec as Record<string, unknown>;
+  if (r.kind !== undefined) return false;
+  return r.lockAlpha === true || (r.selection !== undefined && r.selection !== null);
+}
+
+/**
+ * A stroke record's two context fields as the loaders check them: their shape
+ * (`lockAlpha` is written only as `true`), and the version a document needs to
+ * hold them — a reader before it would replay the stroke unclipped.
+ */
+export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
+  // only the engine's record carries the context; the other kinds have their own rules (handStrokeProblem)
+  if (rec.kind !== undefined) return null;
+  if (rec.lockAlpha !== undefined && rec.lockAlpha !== true) return `${what}.lockAlpha must be true (it is written only when the stroke was painted under the lock)`;
+  if (rec.selection !== undefined && rec.selection !== null) {
+    const p = selectionProblem(rec.selection, `${what}.selection`);
+    if (p) return p;
+  }
+  if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
+  return null;
+}

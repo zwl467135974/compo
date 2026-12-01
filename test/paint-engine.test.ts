@@ -78,6 +78,57 @@ await test('strokes throw on a freed session (no silent no-op)', async () => {
   assert(threw, 'freed session must throw');
 });
 
+await test('a stroke under a selection lands inside it only — the context entry and the op field are one answer', async () => {
+  const { encodeSelection } = await import('../src/paint/stroke-context.js');
+  const brush = { size: 20, hardness: 1, spacing: 0.02, seed: 5 };
+  const points = [{ x: 10, y: 50 }, { x: 190, y: 50 }];
+  const left = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < 50; x++) left[y * W + x] = 255;
+  const alpha = (s: { bytes: Uint8Array }, x: number): number => s.bytes[(50 * W + x) * 4 + 3];
+  // the context entry: the plane as bytes
+  const a = engine!.session(new Uint8Array(W * H * 4), W, H);
+  a.stroke({ brush, points, seed: 5 }, { selection: left });
+  // the op field: the plane as a record carries it
+  const b = engine!.session(new Uint8Array(W * H * 4), W, H);
+  b.stroke({ brush, points, seed: 5, selection: encodeSelection(left, W, H) });
+  // without a context the stroke crosses the whole width
+  const c = engine!.session(new Uint8Array(W * H * 4), W, H);
+  c.stroke({ brush, points, seed: 5 });
+  assert(alpha(a, 25) > 200 && alpha(a, 100) === 0, `the context entry gates the ink (alpha ${alpha(a, 25)} / ${alpha(a, 100)})`);
+  assert(Buffer.from(a.bytes).equals(Buffer.from(b.bytes)), 'the op field and the context entry paint the same bytes');
+  assert(alpha(c, 100) > 200, 'without a context the stroke is not clipped');
+  a.free(); b.free(); c.free();
+});
+
+await test('a live stroke takes its context: gated by the selection, and under the lock the eraser leaves the alpha alone', async () => {
+  const brush = { size: 20, hardness: 1, spacing: 0.02, seed: 5 };
+  const left = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < 50; x++) left[y * W + x] = 255;
+  const opaque = new Uint8Array(W * H * 4);
+  for (let i = 0; i < opaque.length; i += 4) opaque.set([90, 90, 90, 255], i);
+  const alphaAt = (bytes: Uint8Array, x: number): number => bytes[(50 * W + x) * 4 + 3];
+  const path = [{ x: 10, y: 50 }, { x: 190, y: 50 }];
+  const gated = engine!.liveStroke(new Uint8Array(W * H * 4), W, H, brush);
+  gated.context(left, false);
+  gated.push(path);
+  gated.finish();
+  assert(alphaAt(gated.bytes, 25) > 200 && alphaAt(gated.bytes, 100) === 0, `gated by the selection (${alphaAt(gated.bytes, 25)} / ${alphaAt(gated.bytes, 100)})`);
+  gated.free();
+  const eraser = { ...brush, erase: true };
+  const locked = engine!.liveStroke(opaque.slice(), W, H, eraser);
+  locked.context(null, true);
+  locked.push(path);
+  locked.finish();
+  assert(alphaAt(locked.bytes, 100) === 255, `under the lock the eraser leaves the alpha (${alphaAt(locked.bytes, 100)})`);
+  locked.free();
+  const free = engine!.liveStroke(opaque.slice(), W, H, eraser);
+  free.context(null, false);
+  free.push(path);
+  free.finish();
+  assert(alphaAt(free.bytes, 100) < 128, `without the lock it erases (${alphaAt(free.bytes, 100)})`);
+  free.free();
+});
+
 await test('a panic op returns cleanly (bad brush shape)', async () => {
   const session = engine!.session(new Uint8Array(W * H * 4), W, H);
   let threw = false;

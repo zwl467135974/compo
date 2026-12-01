@@ -33,8 +33,8 @@ pub fn stroke_v2_core(
     crate::paint::op_core::stroke_core(px, w, h, brush, points, selection)
 }
 
-pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -> serde_json::Value {
-    crate::paint::op_core::stroke_record(brush, points, seed, None)
+pub fn stroke_record(brush: &BrushSettings, points: &[StrokePoint], seed: u64) -> Result<serde_json::Value, String> {
+    crate::paint::op_core::stroke_record(brush, points, seed, None, false, None)
 }
 
 /// [`stroke_v2_core`] with paint symmetry (T13): `symmetry` is the parsed op
@@ -202,6 +202,57 @@ mod tests {
     }
 
     #[test]
+    fn a_record_carries_its_selection_and_replays_under_it() {
+        let op = serde_json::json!({
+            "brush": { "size": 20.0, "hardness": 1.0 },
+            "points": [{ "x": 10.0, "y": 50.0 }, { "x": 90.0, "y": 50.0 }],
+            "seed": 5,
+        });
+        let mut sel = GraySelection::new(100, 100);
+        sel.fill_rect(Rect::new(0, 0, 50, 100), &[1.0]);
+        let ident = |p: (f64, f64)| p;
+        let mut painted = vec![0u8; 100 * 100 * 4];
+        let record = stroke_v2_execute(&mut painted, 100, 100, &op, &ident, 1.0, Some(sel), false).unwrap();
+        assert!(record.get("lockAlpha").is_none(), "no lock: that field is not written");
+        assert_eq!(record["selection"]["enc"], "delta1", "the record carries the selection");
+        // a replay: the same record, no context passed — the same pixels
+        let mut replayed = vec![0u8; 100 * 100 * 4];
+        stroke_v2_execute(&mut replayed, 100, 100, &record, &ident, 1.0, None, false).unwrap();
+        assert_eq!(painted, replayed, "the record replays to the bytes it was painted to");
+        // and without the selection the stroke would cross the whole width
+        let mut bare = vec![0u8; 100 * 100 * 4];
+        let plain = serde_json::json!({ "brush": op["brush"].clone(), "points": op["points"].clone(), "seed": 5 });
+        stroke_v2_execute(&mut bare, 100, 100, &plain, &ident, 1.0, None, false).unwrap();
+        assert_eq!(painted[(50 * 100 + 75) * 4 + 3], 0, "outside the selection: untouched under the record");
+        assert!(bare[(50 * 100 + 75) * 4 + 3] > 200, "outside the selection: painted without it");
+    }
+
+    #[test]
+    fn a_locked_record_says_so_and_the_eraser_keeps_the_alpha() {
+        let op = serde_json::json!({
+            "brush": { "size": 20.0, "hardness": 1.0, "erase": true },
+            "points": [{ "x": 10.0, "y": 50.0 }, { "x": 90.0, "y": 50.0 }],
+            "seed": 5,
+        });
+        let ident = |p: (f64, f64)| p;
+        let mut opaque = vec![0u8; 100 * 100 * 4];
+        for px in opaque.chunks_exact_mut(4) {
+            px[0] = 90;
+            px[1] = 90;
+            px[2] = 90;
+            px[3] = 255;
+        }
+        let mut locked = opaque.clone();
+        let record = stroke_v2_execute(&mut locked, 100, 100, &op, &ident, 1.0, None, true).unwrap();
+        assert_eq!(record["lockAlpha"], serde_json::Value::Bool(true), "the record says the lock was on");
+        assert!(record.get("selection").is_none(), "no selection: that field is not written");
+        assert_eq!(locked, opaque, "under the lock the eraser leaves the pixels as they were");
+        let mut free = opaque.clone();
+        stroke_v2_execute(&mut free, 100, 100, &op, &ident, 1.0, None, false).unwrap();
+        assert!(free[(50 * 100 + 50) * 4 + 3] < 128, "without the lock it erases");
+    }
+
+    #[test]
     fn parse_points_validates_and_defaults_to_mouse() {
         let ok = parse_points(&serde_json::json!([
             { "x": 1.0, "y": 2.0 },
@@ -272,10 +323,10 @@ mod tests {
         // the record carries the config (a replay without it renders one side)
         let brush = BrushSettings::default();
         let pts = vec![StrokePoint::new(1.0, 2.0, 1.0)];
-        let rec = crate::paint::op_core::stroke_record(&brush, &pts, 7, Some(&sym));
+        let rec = crate::paint::op_core::stroke_record(&brush, &pts, 7, Some(&sym), false, None).unwrap();
         assert_eq!(rec["symmetry"]["mode"], "diagonal");
         assert_eq!(rec["symmetry"]["center"][0], 64.0);
-        let plain = crate::paint::op_core::stroke_record(&brush, &pts, 7, None);
+        let plain = crate::paint::op_core::stroke_record(&brush, &pts, 7, None, false, None).unwrap();
         assert!(plain.get("symmetry").is_none());
     }
 
@@ -284,7 +335,7 @@ mod tests {
     fn stroke_record_round_trips_the_brush_and_points() {
         let brush = BrushSettings { size: 44.0, ..Default::default() };
         let pts = vec![StrokePoint::new(3.0, 4.0, 0.75)];
-        let rec = stroke_record(&brush, &pts, 99);
+        let rec = stroke_record(&brush, &pts, 99).unwrap();
         assert_eq!(rec["seed"], 99);
         assert_eq!(rec["points"][0]["pressure"], 0.75);
         assert_eq!(rec["brush"]["size"], 44.0);
@@ -588,7 +639,18 @@ pub fn stroke_v2_execute(
         s
     });
     let grain = crate::paint::op_core::parse_grain(op.get("grain")).map_err(|e| e)?;
+    // a record carries its own context; a caller that passes none (a replay)
+    // paints the stroke under the one it was painted with
+    let sel = match (sel, op.get("selection")) {
+        (Some(s), _) => Some(s),
+        (None, None | Some(serde_json::Value::Null)) => None,
+        (None, Some(q)) => Some(crate::paint::stroke_context::selection_from_json(q, w, h)?),
+    };
+    let lock_alpha = match op.get("lockAlpha") {
+        None | Some(serde_json::Value::Null) => lock_alpha,
+        Some(v) => v.as_bool().ok_or_else(|| "strokePath: lockAlpha must be true or false".to_string())? || lock_alpha,
+    };
     let dmg = stroke_v2_core_sym(px, w, h, &brush, &local_pts, sel.as_ref(), symmetry.as_ref(), lock_alpha, grain.as_ref());
     let _ = dmg;
-    Ok(crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref()))
+    Ok(crate::paint::op_core::stroke_record(&brush, &local_pts, brush.seed, symmetry.as_ref(), lock_alpha, sel.as_ref())?)
 }

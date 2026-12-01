@@ -477,11 +477,14 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     let li2 = find_idx(layers_mut(m), &id);
                     let lobj = layers_mut(m)[li2].as_object_mut().unwrap();
                     let strokes = lobj.entry("strokes".to_string()).or_insert_with(|| serde_json::Value::Array(vec![]));
+                    // a record with a context needs 27: a reader before it
+                    // would replay the stroke unclipped and unlocked
+                    let want = if crate::paint::stroke_context::carries_context(&record) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
                     if let Some(arr) = strokes.as_array_mut() {
                         arr.push(record);
                     }
                     let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-                    if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+                    if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
                 }
                 // The paint engine quantises through its own ties_even_u8; the legacy
                 // SKIA premultiply-round boundary tables are a TS-canvas emulation the

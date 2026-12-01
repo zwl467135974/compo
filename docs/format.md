@@ -7,7 +7,7 @@ masks; v5 adds deep pixels (16-bit PNG / EXR / Radiance .hdr layer images);
 v6 adds the pattern-overlay blend field; v7 adds frame animation (GIF
 timelines); v12 adds the document timeline (keyframe animation — the
 Genesis track's 时间维, docs/genesis.md); v25 adds solid-colour layers; v26
-adds a raster transform's recipe `input` — all optional fields. v1 documents remain readable and older readers reject newer versions
+adds a raster transform's recipe `input`; v27 lets a stroke record carry the selection and the transparency lock it was painted under — all optional fields. v1 documents remain readable and older readers reject newer versions
 loudly.
 
 A `.compo` project is a **directory**:
@@ -1004,6 +1004,23 @@ the field claim `version: 13`.
   double-darken. A record carries the field when the stroke painted with it
   (a replay without it renders one side only). Radial/mandala modes are a
   DEFERRED self-built item and refused by name.
+- **What a stroke was painted under (v27)**: a record may carry
+  `lockAlpha: true` and `selection: { w, h, enc: "delta1", data }` — the
+  layer-local selection plane it was clipped to, `w`×`h` bytes 0..255, `data`
+  its base64 under `enc`. `delta1` goes row by row: a row's header is its
+  body's length as a LEB128 varint, `0` for a row equal to the one above (the
+  row above the first is zero); a body is the row's first value, then tokens
+  giving the row's `w − 1` deltas in order — `0x00, varint k` for `k` zero
+  deltas, `c` (1..127) followed by `c` zigzag varints for `c` deltas as they
+  come. A plane that encodes to more than 262,144 bytes is not carried
+  (`src/paint/stroke-context.ts` and `engine-rs/src/paint/stroke_context.rs`
+  are the two encoders, held to the same vectors; the editor paints such a
+  stroke with the legacy brush). A replay reads the context off the record
+  when the caller passes none (`compo-rs paint-strokes`, the wasm shell's
+  one-shot entry); `strokePath`'s own `selection` rectangle and the layer's
+  `lockAlpha` are recorded with it. Under the lock the eraser does not remove
+  alpha — the reference engine's rule. A reader that meets an `enc` it does
+  not know refuses the record by name.
 - **画布纹理通道 (T17 slice 2, self-built)**: the op may carry `grain:
   { style: "noise"|"canvas"|"paper"|"dots", size?, seed?, depth }` — after the
   stroke composite the deposited ink's alpha modulates by the seamless
@@ -1345,6 +1362,7 @@ reader that does not know the fields misrenders nothing. The ops stamp them
 into a document of any version, so the version keeps saying what the
 document needs.
 
+- **v27** — `lockAlpha` and `selection` on a stroke record: what a v2 stroke was painted under. A reader that ignored them would replay the stroke unclipped and unlocked, so a record that carries either takes the document to 27 — onto a layer through `strokePath { brush, record: true }`, or into a revision — and both validators refuse them below 27.
 - **v26** — `recipe.input` on a raster transform's recipe: the file the op read, its stamp and the layer's placement as it read it (see *What made a layer*). The six raster transforms take the document to 26 when they stamp one; the field is additive, and a reader that does not know it ignores it.
 - **v25** — `kind: "solid"` layers: a flat colour as `solid.color` instead of a full-size PNG (see *Solid layers*). A reader that does not know the kind would drop the layer, so the version moves; `addLayer` and `toneBands` take the document to 25 when they make one. `recipe` is an additive field and takes no version of its own.
 - **v24** — `layer.faceFit` `curtainInnerL` / `curtainInnerR`: the face contour per row, from the parse's skin-class span (with the soft-edge compensation) — the photo's own visible face, where the walk-based tables mixed curtain edge, crease and ear outer. The line art draws it; the raised tables serve the render. Written by `faceFit`; optional.

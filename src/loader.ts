@@ -11,6 +11,7 @@ import {
   type Adjustment, type Manifest,
 } from './types.js';
 import { handStrokeProblem } from './paint/hand-strokes.js';
+import { recordContextProblem } from './paint/stroke-context.js';
 
 /** The document surface budget, scaled by the machine's RAM: the working
  *  set is ~20 bytes/pixel (layer tiles + composite + mips), and we allow
@@ -678,6 +679,10 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             const problem = handStrokeProblem(st, `${rl}.strokes[${si}]`);
             if (problem) issues.push(problem);
             else if ((st as { by?: unknown }).by !== 'owner') issues.push(`${rl}.strokes[${si}]: needs by: "owner" — a revision holds the owner's strokes only`);
+            else {
+              const context = recordContextProblem(st as Record<string, unknown>, `${rl}.strokes[${si}]`, doc.version as number);
+              if (context) issues.push(context);
+            }
           });
         }
         if (!Array.isArray(r?.marks)) issues.push(`${rl}.marks must be an array of mark ids`);
@@ -1053,6 +1058,8 @@ export function validateProject(root: string, m: unknown): asserts m is Manifest
             if (st.seed !== undefined && typeof st.seed !== 'number') {
               issues.push(`${sl}.seed must be a number`);
             }
+            const context = recordContextProblem(st, sl, doc.version as number);
+            if (context) issues.push(context);
           });
         }
       }

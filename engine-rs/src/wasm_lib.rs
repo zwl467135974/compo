@@ -11,6 +11,11 @@
 //!   RGBA8 (w·h·4) painted in place; `op` is UTF-8 JSON `{ brush, points,
 //!   seed? }` (the strokePath v2 shape); returns the damaged rect packed
 //!   `(x0 << 48) | (y0 << 32) | (x1 << 16) | y1` (panics caught → -1).
+//! - `wasm_stroke_safe_ctx(buf, w, h, op, op_len, sel, lock_alpha) -> i64` —
+//!   the same, under a context: `sel` points at w·h bytes of the layer-local
+//!   selection plane (0: not clipped), `lock_alpha` is 1 or 0 (ABI 2).
+//! - `wasm_renderer_context(handle, sel, lock_alpha) -> i32` — the live
+//!   renderer's context, the same two arguments (ABI 2).
 
 pub mod blend;
 pub mod paint;
@@ -20,7 +25,7 @@ use paint::surface::Surface;
 use paint::BrushSettings;
 use std::alloc::{alloc, dealloc, Layout};
 
-pub const WASM_ABI_VERSION: i32 = 1;
+pub const WASM_ABI_VERSION: i32 = 2;
 
 pub use paint_shared::{sk_d, sk_m, sk_ma, sk_p, sk_u, store255_rne, ties_even_u8, ties_even_u8_f64};
 
@@ -54,12 +59,26 @@ unsafe fn read_json(ptr: i32, len: i32) -> String {
 
 #[no_mangle]
 pub extern "C" fn wasm_stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i32) -> i64 {
+    stroke_safe(buf, w, h, op, op_len, 0, -1)
+}
+
+/// [`wasm_stroke_safe`] under a context: `sel` points at w·h bytes of the
+/// layer-local selection plane (0: the stroke is not clipped), `lock_alpha` is
+/// 1 or 0. With `lock_alpha` negative the op's own `lockAlpha` is read, as
+/// [`wasm_stroke_safe`] always did; a `selection` object on the op is read
+/// whenever `sel` is 0, so a record replays through either entry.
+#[no_mangle]
+pub extern "C" fn wasm_stroke_safe_ctx(buf: i32, w: i32, h: i32, op: i32, op_len: i32, sel: i32, lock_alpha: i32) -> i64 {
+    stroke_safe(buf, w, h, op, op_len, sel, lock_alpha)
+}
+
+fn stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i32, sel: i32, lock_alpha: i32) -> i64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let op_str = unsafe { read_json(op, op_len) };
         let op_json: serde_json::Value = serde_json::from_str(&op_str).unwrap_or(serde_json::Value::Null);
         // A bad brush spec must FAIL loudly — silently painting a default
         // brush would put unintended ink on the layer.
-        let brush: BrushSettings = match serde_json::from_value(op_json.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
+        let mut brush: BrushSettings = match serde_json::from_value(op_json.get("brush").cloned().unwrap_or(serde_json::Value::Null)) {
             Ok(b) => b,
             Err(_) => return -1,
         };
@@ -67,15 +86,39 @@ pub extern "C" fn wasm_stroke_safe(buf: i32, w: i32, h: i32, op: i32, op_len: i3
         // paint symmetry (T13): the editor's commit path runs the SAME op
         // shape the native CLI does — a bad symmetry config fails the stroke
         let Ok(symmetry) = paint::op_core::parse_symmetry(op_json.get("symmetry")) else { return -1i64 };
-        let lock_transparency = op_json.get("lockAlpha").and_then(|v| v.as_bool()).unwrap_or(false);
+        // the native entry's seed protocol, so the two entries agree: the
+        // op's `seed`, else a hash of the points
+        brush.seed = paint::op_core::resolve_seed(&op_json, &points);
         let Ok(grain) = paint::op_core::parse_grain(op_json.get("grain")) else { return -1i64 };
         let uw = w as u32 as usize;
         let uh = h as u32 as usize;
+        let lock = if lock_alpha >= 0 {
+            lock_alpha != 0
+        } else {
+            match op_json.get("lockAlpha") {
+                None | Some(serde_json::Value::Null) => false,
+                Some(v) => match v.as_bool() {
+                    Some(b) => b,
+                    None => return -1,
+                },
+            }
+        };
+        let selection = if sel != 0 {
+            Some(paint::stroke_context::from_plane(unsafe { std::slice::from_raw_parts(sel as *const u8, uw * uh) }, w, h))
+        } else {
+            match op_json.get("selection") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(q) => match paint::stroke_context::selection_from_json(q, w, h) {
+                    Ok(s) => Some(s),
+                    Err(_) => return -1,
+                },
+            }
+        };
         // the alloc'd buffer is allocator-owned with len == cap, so a Vec
         // reconstruction is sound; stroke_core_sym hands it back before we
         // wasm_free (the mem::take protocol keeps the pointer identity)
         let mut px_vec = unsafe { Vec::from_raw_parts(buf as *mut u8, uw * uh * 4, uw * uh * 4) };
-        let dmg = paint::op_core::stroke_core_sym(&mut px_vec, w, h, &brush, &points, None, symmetry.as_ref(), lock_transparency, grain.as_ref());
+        let dmg = paint::op_core::stroke_core_sym(&mut px_vec, w, h, &brush, &points, selection.as_ref(), symmetry.as_ref(), lock, grain.as_ref());
         std::mem::forget(px_vec);
         ((dmg.0.max(0) as i64) << 48) | ((dmg.1.max(0) as i64) << 32) | ((dmg.2.max(0) as i64) << 16) | (dmg.3.max(0) as i64)
     }))
@@ -137,6 +180,7 @@ struct RendererSlot {
     renderer: paint::StrokeRenderer,
     w: i32,
     h: i32,
+    ctx: paint::stroke_context::StrokeContext,
 }
 
 static RENDERERS: StdOnceLock<StdMutex<std::collections::HashMap<i64, RendererSlot>>> = StdOnceLock::new();
@@ -158,7 +202,7 @@ pub extern "C" fn wasm_renderer_new(brush_json: i32, brush_len: i32, w: i32, h: 
     };
     let renderer = paint::StrokeRenderer::new(&brush, if color_channels > 0 { Some(color_channels as usize) } else { None }, 1.0);
     let id = RENDERER_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    renderers().insert(id, RendererSlot { renderer, w, h });
+    renderers().insert(id, RendererSlot { renderer, w, h, ctx: paint::stroke_context::StrokeContext::default() });
     id
 }
 
@@ -196,18 +240,40 @@ pub extern "C" fn wasm_renderer_adopt(handle: i64, buf: i32) -> i32 {
     1
 }
 
+/// The live renderer's context, for every composite after it: `sel` points at
+/// w·h bytes of the layer-local selection plane (0: not clipped), `lock_alpha`
+/// is 1 or 0. Returns 1, or 0 when there is no such renderer.
+#[no_mangle]
+pub extern "C" fn wasm_renderer_context(handle: i64, sel: i32, lock_alpha: i32) -> i32 {
+    let mut slots = renderers();
+    let Some(slot) = slots.get_mut(&handle) else { return 0 };
+    let (w, h) = (slot.w, slot.h);
+    slot.ctx = paint::stroke_context::StrokeContext {
+        lock_alpha: lock_alpha != 0,
+        selection: if sel != 0 {
+            Some(paint::stroke_context::from_plane(unsafe { std::slice::from_raw_parts(sel as *const u8, (w as usize) * (h as usize)) }, w, h))
+        } else {
+            None
+        },
+    };
+    1
+}
+
 fn slot_w(slot: &RendererSlot) -> i32 { slot.w }
 fn slot_h(slot: &RendererSlot) -> i32 { slot.h }
 
 /// Composite the changed tiles of the stroke into `buf` (straight RGBA8
-/// w·h·4). Returns the damaged rect packed like wasm_stroke_safe's, or -1.
+/// w·h·4), under the renderer's context. Returns the damaged rect packed like
+/// wasm_stroke_safe's, or -1.
 #[no_mangle]
 pub extern "C" fn wasm_renderer_composite(handle: i64, buf: i32) -> i64 {
     let mut slots = renderers();
     let Some(slot) = slots.get_mut(&handle) else { return -1 };
     let px = unsafe { std::slice::from_raw_parts_mut(buf as *mut u8, (slot.w as usize) * (slot.h as usize) * 4) };
     let mut surf = Surface { w: slot.w, h: slot.h, buf: px.to_vec() };
-    let dmg = slot.renderer.composite_incremental(&mut surf, None, false);
+    // the context is taken out before the renderer is borrowed
+    let ctx = slot.ctx.clone();
+    let dmg = slot.renderer.composite_incremental(&mut surf, ctx.selection.as_ref(), ctx.lock_alpha);
     px.copy_from_slice(&surf.buf);
     ((dmg.x0.max(0) as i64) << 48) | ((dmg.y0.max(0) as i64) << 32) | ((dmg.x1.max(0) as i64) << 16) | (dmg.y1.max(0) as i64)
 }

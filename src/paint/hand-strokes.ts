@@ -39,6 +39,7 @@
 import type { ConvKind } from './conv.js';
 import { Stroke } from './stroke.js';
 import { RasterStore, TILE } from './tiles.js';
+import { selectionProblem, type SelectionRle } from './stroke-context.js';
 
 export type StrokeKind = 'engine' | 'density' | 'conv' | 'stamp';
 /** whether a record makes its stroke again: to the pixel, to a level, or not */
@@ -59,6 +60,9 @@ export interface EngineStroke {
   points: HandPoint[];
   seed: number;
   symmetry?: unknown;
+  /** written only when the stroke was painted under them (format v27) */
+  lockAlpha?: true;
+  selection?: SelectionRle;
 }
 
 /** A stroke of the shared density brush: what `strokePath { tool }` takes. */
@@ -170,7 +174,10 @@ export function handStrokeProblem(v: unknown, what = 'stroke'): string | null {
   const s = v as Record<string, unknown>;
   if (s.kind === undefined) {
     if (!s.brush || typeof s.brush !== 'object' || Array.isArray(s.brush)) return `${what}: an engine record needs brush (the brush spec it ran)`;
-    return pointsProblem(s.points, `${what}.points`) ?? (num(s.seed) ? null : `${what}.seed must be a finite number`);
+    return pointsProblem(s.points, `${what}.points`)
+      ?? (num(s.seed) ? null : `${what}.seed must be a finite number`)
+      ?? (s.lockAlpha === undefined || s.lockAlpha === true ? null : `${what}.lockAlpha must be true (written only when the stroke was painted under the lock)`)
+      ?? (s.selection === undefined || s.selection === null ? null : selectionProblem(s.selection, `${what}.selection`));
   }
   if (s.kind === 'density') {
     if (!oneOf(s.tool, ['brush', 'eraser'])) return `${what}.tool must be "brush" or "eraser" (a density stroke)`;

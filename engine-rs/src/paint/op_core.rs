@@ -242,13 +242,17 @@ pub fn stroke_core_sym(
 
 /// The stroke record appended under `record: true` (format v13). The
 /// symmetry config rides along when the stroke was painted with it — a
-/// replay without it would render only one side.
+/// replay without it would render only one side — and so does the context
+/// (format v27): a record that carries the lock or the selection is replayed
+/// under them by a reader that passes none of its own.
 pub fn stroke_record(
     brush: &BrushSettings,
     points: &[StrokePoint],
     seed: u64,
     symmetry: Option<&PresetSymmetry>,
-) -> serde_json::Value {
+    lock_alpha: bool,
+    selection: Option<&GraySelection>,
+) -> Result<serde_json::Value, String> {
     let points: Vec<serde_json::Value> = points
         .iter()
         .map(|p| {
@@ -268,5 +272,15 @@ pub fn stroke_record(
             "rotation": sym.rotation,
         });
     }
-    rec
+    // the two fields are written only when they applied: a record without a
+    // context stays the bytes it always was
+    if lock_alpha {
+        rec["lockAlpha"] = serde_json::Value::Bool(true);
+    }
+    if let Some(sel) = selection {
+        let plane = crate::paint::stroke_context::to_plane(sel);
+        rec["selection"] = crate::paint::stroke_context::selection_json(&plane, sel.w, sel.h)
+            .ok_or_else(|| "the selection is too large to record".to_string())?;
+    }
+    Ok(rec)
 }

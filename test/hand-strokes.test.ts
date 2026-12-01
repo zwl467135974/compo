@@ -13,6 +13,7 @@
 import { Stroke } from '../src/paint/stroke.js';
 import { RasterStore, TILE } from '../src/paint/tiles.js';
 import { HAND_ERASED, HAND_MASK, densityStrokesAlone, handStrokeProblem, handSummary, replayDensity, strokeDelta, type DensityStroke, type HandStroke } from '../src/paint/hand-strokes.js';
+import { encodeSelection } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -144,6 +145,17 @@ await test('the delta marks what the hand changed — an erased pixel red, a mas
   const shown = strokeDelta([{ before: new Map([['0,0', b2]]), after: new Map([['0,0', a2]]) }], W, H);
   const at2 = (x: number, y: number): number[] => [...shown.rgba.slice((y * W + x) * 4, (y * W + x) * 4 + 4)];
   assert(shown.erased === 0 && at2(7, 5).join() === '0,0,0,100' && shown.changed === 1, `shown as it is, got ${at2(7, 5)} / ${shown.erased}`);
+});
+
+await test('an engine record may carry its context; a broken one is refused naming the field', () => {
+  const half = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) half[i] = 255;
+  const good = { brush: {}, points: [{ x: 1, y: 2 }], seed: 1, lockAlpha: true, selection: encodeSelection(half, 4, 4) };
+  assert(handStrokeProblem(good) === null, `a carried context: ${handStrokeProblem(good)}`);
+  assert(/lockAlpha must be true/.test(handStrokeProblem({ ...good, lockAlpha: false }) ?? ''), 'lockAlpha is written only as true');
+  assert(/enc "zlib" is not known here/.test(handStrokeProblem({ ...good, selection: { w: 4, h: 4, enc: 'zlib', data: 'AAAA' } }) ?? ''), 'an encoding this build cannot read');
+  const sel = good.selection!;
+  assert(/selection\.data/.test(handStrokeProblem({ ...good, selection: { ...sel, data: sel.data.slice(0, 3) } }) ?? ''), 'a torn plane');
 });
 
 console.log(`hand-strokes: ${passed} passed, ${failed} failed`);

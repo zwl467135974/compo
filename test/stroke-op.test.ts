@@ -14,6 +14,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { probeProject } from '../src/probe.js';
+import { decodeSelection, type SelectionRle } from '../src/paint/stroke-context.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'compo-stroke-'));
 
@@ -45,6 +46,12 @@ function makeProject(name: string, pixel: 'white' | 'black' | 'split'): string {
   const src = join(TMP, `${name}.png`);
   writeFileSync(src, cv.toBuffer('image/png'));
   return proj;
+}
+/** a w×h plane of bytes, `f` giving each pixel's value */
+function plane(w: number, h: number, f: (x: number, y: number) => number): Uint8Array {
+  const v = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) v[y * w + x] = f(x, y);
+  return v;
 }
 async function addLayer(proj: string, name: string): Promise<void> {
   await applyOps(proj, [{
@@ -470,6 +477,57 @@ await test('strokePath v2 (brush spec) forwards to the native engine headless (P
     badMessage = e instanceof Error ? e.message : String(e);
   }
   assert(badMessage.includes('strokes'), `a bad strokes record reports: ${badMessage}`);
+});
+
+await test('strokePath v2 with a selection lands inside it only, and its record carries the selection and v27', async () => {
+  const dir = join(TMP, 'v2-selection');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png' }] }) + '\n');
+  writeFileSync(join(dir, 'images', 'l.png'), createCanvas(100, 100).toBuffer('image/png'));
+  const op = { op: 'strokePath', id: 'l', tool: 'brush', brush: { size: 20, hardness: 1, color: [255, 255, 255] },
+    points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5, selection: { x: 0, y: 0, w: 50, h: 100 }, record: true } as unknown as never;
+  await applyOps(dir, [op]);
+  const { loadImage } = await import('@napi-rs/canvas');
+  const out = createCanvas(100, 100);
+  out.getContext('2d').drawImage(await loadImage(join(dir, 'images', 'l.png')), 0, 0);
+  const d = out.getContext('2d').getImageData(0, 0, 100, 100).data;
+  const alpha = (x: number): number => d[(50 * 100 + x) * 4 + 3];
+  assert(alpha(25) > 200 && alpha(75) === 0, `inside painted, outside untouched (${alpha(25)} / ${alpha(75)})`);
+  const m = loadProject(dir).manifest;
+  const rec = m.layers.find((l) => l.id === 'l')!.strokes![0]! as Record<string, unknown>;
+  const sel = rec.selection as SelectionRle;
+  assert(sel && sel.enc === 'delta1' && sel.w === 100 && sel.h === 100, `the record carries the selection: ${JSON.stringify(sel).slice(0, 80)}`);
+  const back = decodeSelection(sel, 100, 100);
+  assert(back && Buffer.from(back).equals(Buffer.from(plane(100, 100, (x) => (x < 50 ? 255 : 0)))), 'the plane reads back as the left half');
+  assert(m.version === 27, `a record with a context takes the document to 27 (${m.version})`);
+});
+
+await test('strokePath v2 under the transparency lock records the lock, lands no ink on transparent pixels, and takes the document to 27', async () => {
+  const dir = join(TMP, 'v2-lock');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 26, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', lockAlpha: true }] }) + '\n');
+  // the left half opaque, the right half transparent
+  const cv = createCanvas(100, 100);
+  cv.getContext('2d').fillStyle = '#808080';
+  cv.getContext('2d').fillRect(0, 0, 50, 100);
+  writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
+  const op = { op: 'strokePath', id: 'l', tool: 'brush', brush: { size: 20, hardness: 1, color: [255, 255, 255] },
+    points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 5, record: true } as unknown as never;
+  await applyOps(dir, [op]);
+  const { loadImage } = await import('@napi-rs/canvas');
+  const out = createCanvas(100, 100);
+  out.getContext('2d').drawImage(await loadImage(join(dir, 'images', 'l.png')), 0, 0);
+  const d = out.getContext('2d').getImageData(0, 0, 100, 100).data;
+  const alpha = (x: number): number => d[(50 * 100 + x) * 4 + 3];
+  assert(alpha(25) === 255 && alpha(75) === 0, `the lock keeps the transparent half empty (${alpha(25)} / ${alpha(75)})`);
+  const m = loadProject(dir).manifest;
+  const rec = m.layers.find((l) => l.id === 'l')!.strokes![0]! as Record<string, unknown>;
+  assert(rec.lockAlpha === true && rec.selection === undefined, `the record carries the lock and no selection: ${JSON.stringify(rec).slice(0, 80)}`);
+  assert(m.version === 27, `a record with a context takes the document to 27 (${m.version})`);
 });
 
 await test('setStrokes stores + bumps v13; null strips; exportStrokes refuses in TS', async () => {

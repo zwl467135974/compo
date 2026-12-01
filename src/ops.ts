@@ -23,6 +23,7 @@ import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
+import { carriesContext } from './paint/stroke-context.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
@@ -938,7 +939,8 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
           const dy = (t?.flipY ? nh - (y + 0.5) : y + 0.5) * sy + (t?.y ?? 0);
           const v = dx < 0 || dy < 0 || dx >= m.canvas.width || dy >= m.canvas.height ? 0 : selDoc![(dy | 0) * m.canvas.width + (dx | 0)];
           const pi = (y * nw + x) * 4;
-          sid.data[pi] = v; sid.data[pi + 1] = v; sid.data[pi + 2] = v; sid.data[pi + 3] = 255;
+          // the native engine reads the coverage off this PNG's alpha (main.rs, --sel)
+          sid.data[pi] = v; sid.data[pi + 1] = v; sid.data[pi + 2] = v; sid.data[pi + 3] = v;
         }
       }
       scv.getContext('2d').putImageData(sid, 0, 0);
@@ -980,6 +982,8 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
         strokes.push(out.record);
         layer.strokes = strokes;
         if (m.version < 13) m.version = 13;
+        // a record with a context needs 27 (src/paint/stroke-context.ts)
+        if (carriesContext(out.record) && (m.version as number) < 27) m.version = 27;
       }
     }
     console.error(`strokePath ${op.id}: v2 brush stroke applied (native engine)`);
