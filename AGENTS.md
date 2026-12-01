@@ -116,6 +116,41 @@ rules are about effort, and each one can be checked against the transcript:
 - **Say what you are doing.** One line before a long step, one line after.
   A silent ten-minute turn reads as a hang, and the owner interrupts it.
 
+## Which model does what: plan on one, execute on the other
+
+The owner's standing instruction (2026-12-01). The owner switches this
+session between GLM models; before any work that edits the repository, check
+which one is running — the system prompt names it, and `ListModels` marks the
+current row — and go by it:
+
+- **GLM-5.4 plans.** Investigate, decide, and write the work order: the files
+  to change, what to change in each, the single test file to run, and what
+  "done" means for each step — kept under `scratch/`. Then stop and say the
+  order is ready. 5.4 does not execute it.
+- **GLM-5.3-Flash executes.** Once the owner has switched, and only after
+  checking that the current model is GLM-5.3-Flash, carry the order out step
+  by step: only the files it names; where the code does not match the order,
+  stop and report — never reinterpret the order, never weaken a test to make
+  it pass; the single test files it names, never the full gate. No commit, no
+  push. When the steps are done, stop and report.
+- **Any other model at execution time — 5.4 included — prompts instead of
+  executing:** say which model is current and that the order waits for
+  GLM-5.3-Flash. Execute anyway only when the owner insists.
+- **GLM-5.4 accepts.** After the owner switches back: read the diff oneself
+  (an executing turn's report says where to look; it is not a verification),
+  run the gate once, check the running editor where the unit touches it,
+  write the ledger, commit and push.
+
+Why it is cut this way: a misread order pushed to `main` is the one mistake
+that cannot be taken back quietly, so the executing turn never pushes; and a
+report is not a verification, so acceptance reads the diff and runs the gate
+itself. "GLM-5.3-Flash" is any `GLM-5.3-Flash` entry (the idle plan and the
+highspeed card too) — `GLM-5.3-FlashX` and `GLM-5.3` are other models.
+Execution is editing source, tests and docs; answering questions, reading,
+and measuring under `scratch/` are planning and acceptance, and belong on
+5.4. The ledger is acceptance. When the owner insists on a step being done on
+the current model, do it that way and say so.
+
 ## Working on compo itself
 
 - **Local reference:** the complete source of our primary reference
@@ -167,7 +202,8 @@ rules are about effort, and each one can be checked against the transcript:
   (2026-11-24: “以后直接推送，不用问我”). Once a unit of work is verified
   (typecheck and tests green), it lands on `main` and is pushed to `origin`
   in the same sitting: do not stop to ask, and do not leave it on a side
-  branch.
+  branch. The commit and the push are the accepting turn's — GLM-5.4, under
+  "Which model does what" — never the executing turn's.
 - Editor: `npm run editor:dev` serves the editor in a browser with a dev-only
   fs API jailed to the repo root (`editor/vite.config.ts`); `npm run
   editor:build` emits to `gui/`; `npm run gui` runs the Tauri shell (IPC file
