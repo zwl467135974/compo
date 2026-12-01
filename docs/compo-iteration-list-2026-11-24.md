@@ -387,6 +387,54 @@ reachable without scrolling at any window width.
 *2026-12-01 opened, on the owner's decision; measured in the running editor
 at 1280×720 (ROADMAP, part 2b). Not started.*
 
+**3.13 The Rust mirror rasterizes the stroke library (agent, S).** Through
+the TS engine `setStrokes` re-materializes the layer — the PNG is the
+rasterization of the stroke list — and `addStrokes` replays the appended
+tail onto it. Through the Rust engine (`compo-rs apply`, and the Rust MCP)
+both store the records and leave the PNG as it was, so one batch leaves two
+pictures depending on the engine. Measured 2026-12-01 in the ops parity
+fixture: a 120×90 layer and one appended record — the TS engine's PNG is
+1847 bytes, the Rust mirror's the untouched 357. The case compares the
+manifest and says so in a comment. The core is the same crate's
+`paint-strokes`, which the TS engine calls; what is missing is the call from
+the two op arms. Done when both engines leave the same bytes for both ops and
+the fixture compares them.
+
+*2026-12-01 opened, on the owner's decision; found while planning part 2b
+(ROADMAP). Not started.*
+
+**3.14 The Rust validator looks at revisions and marks (agent, S).**
+`compo-rs validate` has no code for `revisions[]` or `marks[]`. The TS loader
+(`src/loader.ts`; items 3.5 and 3.7, format 27) checks that each is well
+formed and each revision's strokes by kind — below 27, the context on an
+engine record — and refuses a malformed one; the Rust validator passes it, so
+a torn correction is refused by one validator and accepted by the other. Done
+when `validate_into` walks both with the TS rules, and the validator parity
+gate has a fixture for each: a malformed revision stroke, a carried record in
+a revision at 26, and a well-formed one.
+
+*2026-12-01 opened, on the owner's decision; found while planning part 2b
+(ROADMAP). Not started.*
+
+**3.15 The Rust mirror has the provenance gate (agent, M).** Item 3.5 landed
+the gate in the TS engine (`guard` in `src/ops.ts`): a locked layer refuses
+every op that would change it; a layer that is the owner's, was painted on by
+them, holds their strokes — or has no record at all — refuses to be rewritten
+whole (`WHOLESALE`: removeLayer, replaceImage, setStrokes, setMask, warp,
+cleanMatte and the rest) without `force`; while a correction is unread,
+`force` does not carry a whole rewrite; and re-attributing a protected layer
+is itself a guarded act. 3.7's entry says it is not mirrored in the Rust
+engine, and it still is not: the mirror reads the `locked` flag in three op
+arms and nothing else. Measured 2026-12-01: `setStrokes` on a layer with no
+`madeBy` is refused by TS and applied by Rust — an agent on the Rust MCP can
+rewrite the owner's layers without asking. Done when every op the TS guard
+refuses the Rust mirror refuses with the same message, and the ops parity
+gate has a fixture per rule (`test/lock-provenance.test.ts` is the TS side's
+five).
+
+*2026-12-01 opened, on the owner's decision; found while planning part 2b
+(ROADMAP). Not started.*
+
 ## 4. Corrections to the agent-side list
 
 1. Mask refinement is not missing. The editor has a full selection toolkit
