@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { applyOps, type Op } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
-import { carriesContext, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, recordContextProblem, SELECTION_MAX_BYTES, type SelectionRle } from '../src/paint/stroke-context.js';
+import { carriesContext, contextProblem, decodeSelection, decodeSelectionPlane, encodeSelection, encodeSelectionPlane, recordContextProblem, SELECTION_MAX_BYTES, versionToCarry, type SelectionRle } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -57,10 +57,17 @@ await test('the TS encoder gives the vectors, and its decoder gives the planes b
   }
 });
 
-await test('the cap: a plane that encodes over the limit is not carried', () => {
+await test('the cap: a plane that encodes over the limit is not carried — and the walk stops at the row that crosses it', () => {
   const noise = plane(600, 600, (x, y) => (x * 7 + y * 3 + ((x * y) % 13)) % 256);
   assert(encodeSelectionPlane(noise, 600, 600).length > SELECTION_MAX_BYTES, 'the noise encodes over the cap');
   assert(encodeSelection(noise, 600, 600) === null, 'and is not carried');
+  // the boundary, exactly: a column of one value is one byte a row (each row the row above)
+  assert(encodeSelection(new Uint8Array(SELECTION_MAX_BYTES), 1, SELECTION_MAX_BYTES) !== null, 'a plane of exactly the cap is carried');
+  assert(encodeSelection(new Uint8Array(SELECTION_MAX_BYTES + 1), 1, SELECTION_MAX_BYTES + 1) === null, 'one byte more is not');
+  // the capped walk gives the same bytes as the uncapped one wherever it gives any
+  for (const [name, w, h, p, gold] of VECTORS) {
+    assert(encodeSelection(p, w, h)?.data === gold, `${name}: the capped walk's bytes`);
+  }
 });
 
 await test('every wrong way of the bytes is refused', () => {
@@ -110,6 +117,19 @@ await test("a density record's own lockAlpha and selection are not a carried con
   assert(recordContextProblem(density, 'r.strokes[0]', 26) === null, 'and the engine rule leaves it alone');
   const locked = { kind: 'density', tool: 'eraser', lockAlpha: true, selection: false };
   assert(carriesContext(locked) === false && recordContextProblem(locked, 'r.strokes[0]', 26) === null, 'a locked density record is still the density kind’s business, at any version');
+});
+
+await test('the version a document moves to: 27 when a record carries a context, else nowhere — and the shape the stroke-library ops check', () => {
+  const good = encodeSelection(plane(8, 6, (x, y) => (x * 30 + y * 7) % 256), 8, 6)!;
+  const plain = { brush: {}, points: [{ x: 1, y: 2 }] };
+  assert(versionToCarry(26, { lockAlpha: true }) === 27, 'a locked record at 26');
+  assert(versionToCarry(1, plain, { selection: good }) === 27, 'a selected record among plain ones at 1');
+  assert(versionToCarry(26, plain) === null && versionToCarry(26) === null, 'nothing carried, or nothing at all: the document stays');
+  assert(versionToCarry(26, { kind: 'density', lockAlpha: true }) === null, "a density record's own lockAlpha is not a carried context");
+  assert(/lockAlpha must be true/.test(contextProblem({ lockAlpha: false }, 'addStrokes: strokes[0]') ?? ''), 'the shape names the field as the op passed it');
+  assert(/strokes\[0\]\.selection\.data is not a delta1 plane/.test(contextProblem({ selection: { ...good, data: '!!!!' } }, 'addStrokes: strokes[0]') ?? ''), 'and a selection that does not decode');
+  assert(contextProblem({ lockAlpha: true, selection: good }, 'x') === null, 'a carried context is well-shaped');
+  assert(contextProblem({ kind: 'density', lockAlpha: false }, 'x') === null, 'the other kinds are not its business');
 });
 
 await test('across the languages: the native engine replays a plane the TS encoded', async () => {

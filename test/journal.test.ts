@@ -6,6 +6,7 @@
  * Run: npx tsx test/journal.test.ts
  */
 import { journalAppend, journalRead, journalClear, journalPopTail, journalStrokeOf, type JournalStorage } from '../editor/src/journal.js';
+import { decodeSelection, encodeSelection } from '../src/paint/stroke-context.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -115,6 +116,23 @@ await test('the journal takes the engine\'s records and the density brush\'s, ea
   assert(journalRead(st, '/p')!.records.length === 2 && journalRead(st, '/p')!.records[1].kind === 'density', 'both kinds in one journal');
   journalPopTail(st, '/p', [{ layerId: 'l', seq: 8 }]);
   assert(journalRead(st, '/p')!.records.length === 1, 'popped by the session id');
+});
+
+await test('what a stroke was painted under — the lock, the selection — rides the engine\'s record into the journal and back (format v27)', () => {
+  const sel = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) sel[i] = i < 8 ? 255 : 0;
+  const locked = journalStrokeOf('l', 10, { brush: { size: 4 }, points: [{ x: 1, y: 2, pressure: 1 }], seed: 3, lockAlpha: true, selection: encodeSelection(sel, 4, 4)! })!;
+  assert(locked.lockAlpha === true && typeof locked.selection === 'object', 'the record keeps both');
+  const free = journalStrokeOf('l', 11, { brush: { size: 4 }, points: [{ x: 1, y: 2, pressure: 1 }], seed: 3 })!;
+  assert(!('lockAlpha' in free) && !('selection' in free), 'a stroke painted free carries neither field');
+  const st = shim();
+  journalAppend(st, '/p', locked);
+  journalAppend(st, '/p', free);
+  const back = journalRead(st, '/p')!.records;
+  const first = back[0] as typeof locked;
+  assert(back.length === 2 && first.lockAlpha === true && first.selection?.enc === 'delta1', 'through the storage: both fields survive');
+  assert(Buffer.from(decodeSelection(first.selection!)!).equals(Buffer.from(sel)), 'and the selection is still the plane');
+  assert(!('lockAlpha' in back[1]!) && !('selection' in back[1]!), 'the free stroke gained nothing');
 });
 
 const results = `${passed} passed, ${failed} failed`;

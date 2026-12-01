@@ -5457,7 +5457,8 @@ async function recoverJournal(dir: string): Promise<void> {
           if (!session) continue;
           try {
             const symmetry = (rec as { symmetry?: unknown }).symmetry;
-            const dmg = session.stroke({ brush: { ...rec.brush }, points: rec.points, seed: rec.seed, ...(symmetry ? { symmetry } : {}) });
+            // what the stroke was painted under rides the op, as it rode the record: the one-shot entry reads both
+            const dmg = session.stroke({ brush: { ...rec.brush }, points: rec.points, seed: rec.seed, ...(symmetry ? { symmetry } : {}), ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}) });
             const x0i = Math.max(0, Math.floor(dmg.x0 / 256));
             const y0i = Math.max(0, Math.floor(dmg.y0 / 256));
             const x1i = Math.floor(Math.min(store.width - 1, Math.max(dmg.x1 - 1, dmg.x0)) / 256);
@@ -5612,7 +5613,9 @@ function openPerspectiveDialog(): void {
 }
 
 /** 文件 › 导出笔画记录（v2, item 37 human→data): write this session's v2
- *  strokes as v13 replay records ({brush, points, seed} per layer) — the
+ *  strokes as v13 replay records ({brush, points, seed, symmetry} per layer;
+ *  a record carrying what it was painted under — the lock, the selection —
+ *  makes it a v27 file, src/paint/stroke-context.ts) — the
  *  agent side can re-render them bit-identically through the strokePath op
  *  (the seed is pinned at stroke start). Caveat stated in the file: a
  *  replay assumes the layer's strokes re-apply over the same base raster
@@ -5633,11 +5636,16 @@ function exportStrokeRecords(): void {
     showToast('本文档还没有可导出的 v2 笔画记录（开启 v2 笔刷并画几笔）');
     return;
   }
+  // a record that carries what it was painted under makes this a v27 file (src/paint/stroke-context.ts)
+  const carries = engine.some((r) => r.lockAlpha === true || r.selection !== undefined);
   const json = JSON.stringify({
     format: 'compo-strokes',
-    version: 13,
+    version: carries ? 27 : 13,
     caveat: 'strokes replay over the layer base raster in recorded order (strokes-as-data)',
-    strokes: engine.map((r) => ({ layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed, ...(r.symmetry ? { symmetry: r.symmetry } : {}) })),
+    strokes: engine.map((r) => ({
+      layer: r.layerId, brush: r.brush, points: r.points, seed: r.seed,
+      ...(r.symmetry ? { symmetry: r.symmetry } : {}), ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}),
+    })),
     ...(others.total ? { otherEngines: { note: 'strokes the paint engine did not paint — each kind replays through its own engine (src/paint/hand-strokes.ts); 提交修正… carries them', ...others } } : {}),
     ...(undone ? { undone: { note: 'strokes undone and never redone — not in this file', count: undone } } : {}),
   }, null, 2);

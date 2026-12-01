@@ -23,7 +23,7 @@ import { boxBlur3 } from './adjustments.js';
 import { colorRangeMask } from './paint/color-range.js';
 import { luminosityMask } from './paint/luminosity.js';
 import { refineSelectionMask } from './paint/refine-mask.js';
-import { carriesContext } from './paint/stroke-context.js';
+import { contextProblem, versionToCarry } from './paint/stroke-context.js';
 import { autoLevels, grayPlane, lumaField, pruneStops, rampMask, toneCurve } from './paint/tone-bands.js';
 import { keepForSnapshots, keepForSnapshotsAt, writeProjectFile, writeProjectPath } from './hygiene-node.js';
 import { expandContractMask, featherMask, guidedFeatherMask, snapMaskToEdges } from './paint/selection-mods.js';
@@ -982,8 +982,9 @@ async function forwardStrokeV2(root: string, m: Manifest, op: Record<string, unk
         strokes.push(out.record);
         layer.strokes = strokes;
         if (m.version < 13) m.version = 13;
-        // a record with a context needs 27 (src/paint/stroke-context.ts)
-        if (carriesContext(out.record) && (m.version as number) < 27) m.version = 27;
+        // …and one with a context 27 (src/paint/stroke-context.ts)
+        const carries = versionToCarry(m.version, out.record);
+        if (carries) m.version = carries;
       }
     }
     console.error(`strokePath ${op.id}: v2 brush stroke applied (native engine)`);
@@ -1695,9 +1696,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (!st || typeof st.brush !== 'object' || st.brush === null) throw new Error(`setStrokes: strokes[${si}].brush required`);
         if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`setStrokes: strokes[${si}].points must be a non-empty array`);
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`setStrokes: strokes[${si}].seed must be a number`);
+        const context = contextProblem(st as Record<string, unknown>, `setStrokes: strokes[${si}]`);
+        if (context) throw new Error(context);
       });
       layer.strokes = stampRecords(op.strokes as Array<Record<string, unknown>>);
       if (m.version < 13) m.version = 13;
+      // …and a record carrying what it was painted under takes it to 27 (src/paint/stroke-context.ts)
+      const carries = versionToCarry(m.version, ...(op.strokes as unknown[]));
+      if (carries) m.version = carries;
       // P1.4: the PNG is the rasterization of the stroke list — re-materialize
       if (layer.strokes.length > 0) {
         if (!layer.imageFile) {
@@ -1729,9 +1735,14 @@ async function applyOne(m: Manifest, op: Op, root: string, dry = false): Promise
         if (!st || typeof st.brush !== 'object' || st.brush === null) throw new Error(`addStrokes: strokes[${si}].brush required`);
         if (!Array.isArray(st.points) || st.points.length === 0) throw new Error(`addStrokes: strokes[${si}].points must be a non-empty array`);
         if (st.seed !== undefined && typeof st.seed !== 'number') throw new Error(`addStrokes: strokes[${si}].seed must be a number`);
+        const context = contextProblem(st as Record<string, unknown>, `addStrokes: strokes[${si}]`);
+        if (context) throw new Error(context);
       });
       layer.strokes = [...existing, ...stampRecords(op.strokes as Array<Record<string, unknown>>)];
       if (m.version < 13) m.version = 13;
+      // …and a record carrying what it was painted under takes it to 27, the appended ones too
+      const carries = versionToCarry(m.version, ...(op.strokes as unknown[]));
+      if (carries) m.version = carries;
       // P1.4: incremental materialization — only the appended tail replays
       if (!layer.imageFile) {
         const rel = `images/${id}.png`;

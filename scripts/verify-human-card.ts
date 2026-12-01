@@ -23,9 +23,10 @@ const editorManifest = JSON.parse(readFileSync(join(projDir, 'manifest.json'), '
 const paint = editorManifest.layers.find((l) => l.imageFile);
 if (!paint?.imageFile) { console.error('no image layer in the project'); process.exit(2); }
 const exp = JSON.parse(readFileSync(strokesPath, 'utf8')) as {
-  strokes: Array<{ layer: string; brush: unknown; points: unknown[]; seed?: number }>;
+  version?: number;
+  strokes: Array<{ layer: string; brush: unknown; points: unknown[]; seed?: number; symmetry?: unknown; lockAlpha?: true; selection?: unknown }>;
 };
-console.log(`records: ${exp.strokes.length} on [${[...new Set(exp.strokes.map((s) => s.layer))].join(', ')}]`);
+console.log(`records: ${exp.strokes.length} on [${[...new Set(exp.strokes.map((s) => s.layer))].join(', ')}] (compo-strokes v${exp.version ?? '?'})`);
 
 // fresh replay project: the SAME canvas + a PRISTINE white layer (the
 // editor painted over white; the records replay over the same base)
@@ -44,9 +45,12 @@ writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
   layers: [{ id: paint.id, kind: 'image', name: 'paint', imageFile: 'images/base.png' }],
 }) + '\n');
 
+// what each stroke was painted under rides its record — symmetry, the lock,
+// the selection (format v27): addStrokes reads all three, and takes the
+// replay project to the version the records need
 await applyOps(dir, [{
   op: 'addStrokes', id: paint.id,
-  strokes: exp.strokes.map((s) => ({ brush: s.brush, points: s.points, seed: s.seed })),
+  strokes: exp.strokes.map((s) => ({ brush: s.brush, points: s.points, seed: s.seed, ...(s.symmetry ? { symmetry: s.symmetry } : {}), ...(s.lockAlpha ? { lockAlpha: true } : {}), ...(s.selection ? { selection: s.selection } : {}) })),
 }]);
 
 // decode both rasters and compare byte-by-byte

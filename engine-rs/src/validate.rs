@@ -381,9 +381,8 @@ pub fn validate_into(root: &Path, m: &Value, issues: &mut Vec<String>) {
                     issues.push(format!("{sl}: must be an object"));
                     continue;
                 };
-                if so.get("lockAlpha").map(|v| v != &serde_json::Value::Bool(true)).unwrap_or(false) {
-                    issues.push(format!("{sl}.lockAlpha must be true (it is written only when the stroke was painted under the lock)"));
-                }
+                // the lock written only as true, the selection a plane this build reads (as the TS loader checks them)
+                issues.extend(crate::paint::stroke_context::context_problems(st, &sl));
                 if crate::paint::stroke_context::carries_context(st) && version < crate::paint::stroke_context::CONTEXT_VERSION {
                     issues.push(format!("{sl}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)"));
                 }

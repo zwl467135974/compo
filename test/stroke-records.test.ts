@@ -14,12 +14,19 @@
  * replay through the shared density brush to the same bytes —, the
  * convolution tools a `conv` record on their history entry (dodge, burn and
  * sponge drag and commit like blur), and a record flips with its entry.
+ * Since 2026-12-01 (the brush's part 2b) a stroke under lock-alpha or inside
+ * a selection is the engine's as well: its record carries what it was painted
+ * under (format v27, src/paint/stroke-context.ts) and replays as it was
+ * painted. The density brush keeps the strokes whose context cannot be
+ * carried — a selection too large to record — and every stroke while the
+ * engine is not loaded.
  * Run: npx tsx test/stroke-records.test.ts
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PaintTools, type SessionStrokeRecord } from '../editor/src/tools2d.js';
 import { replayDensity } from '../src/paint/hand-strokes.js';
+import { decodeSelection, encodeSelection } from '../src/paint/stroke-context.js';
 import { injectV2Engine } from '../editor/src/v2-brush.js';
 import { loadPaintEngineFromBytes } from '../editor/src/paint-engine.js';
 import { RasterStore } from '../src/paint/tiles.js';
@@ -52,18 +59,21 @@ function white(len = W * H * 4): Uint8ClampedArray {
 
 type Rec = SessionStrokeRecord;
 
-function harness(v2Brush = true): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
-  const store = new RasterStore(W, H);
-  store.loadFrom(white(), W);
+/** `sel`: the document-space selection (a `size`×`size` plane, 0..255) the strokes paint inside; `size`: the store's side (64 unless a test needs a plane of its own) */
+function harness(v2Brush = true, opts: { sel?: Uint8Array; size?: number } = {}): { paint: PaintTools; state: Record<string, unknown>; store: RasterStore; layers: Array<{ id: string; lockAlpha?: boolean }>; history: string[]; entries: Array<{ label: string; seqs?: number[] }>; doc: { onStrokeFlip?: (seqs: number[], dir: 'undo' | 'redo') => void } } {
+  const S = opts.size ?? W;
+  const store = new RasterStore(S, S);
+  store.loadFrom(white(S * S * 4), S);
   const layers = [{ id: 'paint' as const, lockAlpha: false }];
   const history: string[] = [];
   const entries: Array<{ label: string; seqs?: number[] }> = [];
   const dirtyTiles = new Set<string>();
   const doc = {
-    dir: '/headless', layers, activeLayerId: 'paint', manifest: { canvas: { width: W, height: H } },
+    dir: '/headless', layers, activeLayerId: 'paint', manifest: { canvas: { width: S, height: S } },
     ensurePaintTarget: () => 'paint',
     getRaster: () => store,
     docToLocal: (_id: string, x: number, y: number) => ({ x, y, scale: 1 }),
+    localToDoc: (_id: string, x: number, y: number) => ({ x, y }),
     paintedLayer: () => ({ dirtyTiles }),
     live: { invalidateLayer() { /* headless: nothing composited */ } },
     onStrokeFlip: undefined as undefined | ((seqs: number[], dir: 'undo' | 'redo') => void),
@@ -81,7 +91,7 @@ function harness(v2Brush = true): { paint: PaintTools; state: Record<string, unk
   const viewport = { toDoc: (x: number, y: number) => ({ x, y }) };
   const paint = new PaintTools(
     doc as unknown as ConstructorParameters<typeof PaintTools>[0],
-    { active: false } as unknown as ConstructorParameters<typeof PaintTools>[1],
+    { active: !!opts.sel, mask: opts.sel ?? null, width: S, height: S } as unknown as ConstructorParameters<typeof PaintTools>[1],
     viewport as unknown as ConstructorParameters<typeof PaintTools>[2],
     state as unknown as ConstructorParameters<typeof PaintTools>[3],
     () => { /* status */ },
@@ -160,15 +170,156 @@ await test('the records replayed over the same base reproduce the store byte for
   assert(diff === 0, `${diff} bytes differ between the store and the replay`);
 });
 
-await test('a stroke under lock-alpha is a record too, and says so (v2 gives way to the density brush there)', () => {
+/** an opaque white base with a transparent vertical band (x0..x1) — what the lock has to keep clear */
+function whiteWithBand(size = W, x0 = 40, x1 = 48): Uint8ClampedArray {
+  const px = new Uint8ClampedArray(size * size * 4).fill(255);
+  for (let y = 0; y < size; y++) for (let x = x0; x < x1; x++) px.fill(0, (y * size + x) * 4, (y * size + x) * 4 + 4);
+  return px;
+}
+/** a rectangular selection: columns x0..x1, hard */
+const rectSel = (size: number, x0: number, x1: number): Uint8Array => {
+  const m = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) m.fill(255, y * size + x0, y * size + x1);
+  return m;
+};
+/** the same rectangle with a four-step feather on each side (grey values a run cannot hide behind) */
+const softSel = (size: number, x0: number, x1: number): Uint8Array => {
+  const m = new Uint8Array(size * size);
+  const ramp = [64, 128, 192];
+  for (let y = 0; y < size; y++) {
+    m.fill(255, y * size + x0, y * size + x1);
+    ramp.forEach((v, i) => { m[y * size + x0 - 1 - i] = v; m[y * size + x1 + i] = v; });
+  }
+  return m;
+};
+/** the alpha of (x, y) in a 64×64 store */
+const alphaAt = (store: RasterStore, x: number, y: number): number => store.tiles.get('0,0')![(y * 256 + x) * 4 + 3];
+/** its red channel — on an opaque base it is what a black stroke moves */
+const redAt = (store: RasterStore, x: number, y: number): number => store.tiles.get('0,0')![(y * 256 + x) * 4];
+const brief = (r: unknown): string => JSON.stringify(r).slice(0, 160);
+const isOn = (rec: Extract<Rec, { kind?: undefined }>, key: string): boolean => Boolean((rec.brush[key] as { enabled?: boolean } | undefined)?.enabled ?? rec.brush[key]);
+
+await test('a stroke under lock-alpha is the engine\'s record now, and carries the lock (format v27)', () => {
+  const h = harness();
+  h.store.loadFrom(whiteWithBand(), W);
+  h.layers[0].lockAlpha = true;
+  h.paint.setTool('brush');
+  stroke(h, 26);
+  const rec = records(h)[0];
+  assert(records(h).length === 1 && rec?.kind === undefined && rec.lockAlpha === true && rec.selection === undefined, `one engine record carrying the lock and no selection, got ${brief(rec)}`);
+  assert(alphaAt(h.store, 32, 26) === 255, `over the opaque base the stroke paints, got alpha ${alphaAt(h.store, 32, 26)}`);
+  assert(alphaAt(h.store, 44, 26) === 0, `the transparent band stays transparent under the lock, got alpha ${alphaAt(h.store, 44, 26)}`);
+});
+
+await test('the eraser under lock-alpha leaves the alpha where it was (the reference engines\' rule), and its record says so', () => {
   const h = harness();
   h.paint.setTool('brush');
   stroke(h, 10);
-  assert(records(h).length === 1 && records(h)[0].kind === undefined, 'recorded by the engine while lock-alpha was off');
   h.layers[0].lockAlpha = true;
-  stroke(h, 26);
+  h.paint.setTool('eraser');
+  stroke(h, 10, 0.9);
   const rec = records(h)[1];
-  assert(records(h).length === 2 && rec?.kind === 'density' && rec.lockAlpha === true && rec.replay === 'exact', `the lock-alpha stroke is a density record that says so, got ${JSON.stringify(rec)}`);
+  assert(rec?.kind === undefined && rec.brush.erase === true && rec.lockAlpha === true, `an eraser record carrying the lock, got ${brief(rec)}`);
+  assert(alphaAt(h.store, 32, 10) === 255, `under the lock the eraser does not open the pixels, got alpha ${alphaAt(h.store, 32, 10)}`);
+});
+
+await test('a stroke inside a selection is the engine\'s record, clipped by it, and carries the selection in its record form', () => {
+  const sel = rectSel(W, 24, 40);
+  const h = harness(true, { sel });
+  h.store.loadFrom(new Uint8ClampedArray(W * H * 4), W);
+  h.paint.setTool('brush');
+  stroke(h, 10);
+  const rec = records(h)[0];
+  assert(records(h).length === 1 && rec?.kind === undefined && rec.lockAlpha === undefined && typeof rec.selection === 'object', `one engine record carrying the selection and no lock, got ${brief(rec)}`);
+  assert(rec.selection?.enc === 'delta1' && rec.selection.w === W && rec.selection.h === H, `the record form: ${brief(rec.selection)}`);
+  const plane = decodeSelection(rec.selection!)!;
+  let diff = 0;
+  for (let i = 0; i < plane.length; i++) if (plane[i] !== sel[i]) diff++;
+  assert(diff === 0, `${diff} bytes of the decoded selection differ from what was selected`);
+  const got = [16, 32, 48].map((x) => alphaAt(h.store, x, 10));
+  assert(got.join() === '0,255,0', `painted inside the selection only (alpha at x 16/32/48), got ${got.join()}`);
+});
+
+await test('the mixer and the grain ride the engine under a lock and inside a selection too, and honour them', () => {
+  const h = harness(true, { sel: rectSel(W, 24, 40) });
+  h.store.loadFrom(whiteWithBand(), W);
+  h.layers[0].lockAlpha = true;
+  h.paint.setTool('brush');
+  h.state.v2Extras = { mixer: { enabled: true } };
+  stroke(h, 26);
+  h.state.v2Extras = { grainEnabled: true };
+  stroke(h, 42);
+  const [mixer, grain] = engineRecords(h);
+  assert(mixer && grain, `two engine records, got ${records(h).length}`);
+  assert(isOn(mixer, 'mixer') && mixer.lockAlpha === true && typeof mixer.selection === 'object', `the mixer record carries the mixer, the lock and the selection: ${brief(mixer)}`);
+  assert(isOn(grain, 'grain') && grain.lockAlpha === true && typeof grain.selection === 'object', `the grain record likewise: ${brief(grain)}`);
+  assert(alphaAt(h.store, 44, 26) === 0 && alphaAt(h.store, 44, 42) === 0, `the band stays transparent under the lock for both, got ${alphaAt(h.store, 44, 26)} / ${alphaAt(h.store, 44, 42)}`);
+  assert(redAt(h.store, 16, 26) === 255 && redAt(h.store, 16, 42) === 255, `outside the selection neither paints, got red ${redAt(h.store, 16, 26)} / ${redAt(h.store, 16, 42)}`);
+});
+
+await test('the records that carry a context — lock, selection, both, eraser, mixer, grain — replay to the store byte for byte', () => {
+  const h = harness(true, { sel: softSel(W, 24, 40) });
+  const base = whiteWithBand();
+  h.store.loadFrom(base.slice(), W);
+  h.layers[0].lockAlpha = true;
+  h.paint.setTool('brush');
+  stroke(h, 10);
+  h.paint.setTool('eraser');
+  stroke(h, 10, 0.9);
+  h.paint.setTool('brush');
+  h.state.v2Extras = { mixer: { enabled: true } };
+  stroke(h, 26);
+  h.state.v2Extras = { grainEnabled: true };
+  stroke(h, 42);
+  h.state.v2Extras = {};
+  h.layers[0].lockAlpha = false;
+  stroke(h, 52);
+  const recs = engineRecords(h);
+  assert(recs.length === 5 && recs.every((r) => typeof r.selection === 'object') && recs.slice(0, 4).every((r) => r.lockAlpha === true) && recs[4].lockAlpha === undefined, `four records under lock and selection, the last under the selection alone: ${recs.map((r) => `${r.lockAlpha}/${typeof r.selection}`).join(' ')}`);
+  const session = engine.session(new Uint8Array(base), W, H);
+  for (const r of recs) session.stroke({ brush: r.brush, points: r.points, seed: r.seed, ...(r.lockAlpha ? { lockAlpha: true } : {}), ...(r.selection ? { selection: r.selection } : {}) });
+  const replay = session.bytes.slice();
+  session.free();
+  const painted = new Uint8ClampedArray(W * H * 4);
+  h.store.exportTo(painted, W);
+  let diff = 0;
+  for (let i = 0; i < painted.length; i++) if (painted[i] !== replay[i]) diff++;
+  assert(diff === 0, `${diff} bytes differ between the store and the replay`);
+  // the same records without their context are NOT the picture: the lock and the selection did something
+  const bare = engine.session(new Uint8Array(base), W, H);
+  for (const r of recs) bare.stroke({ brush: r.brush, points: r.points, seed: r.seed });
+  let moved = 0;
+  for (let i = 0; i < painted.length; i++) if (painted[i] !== bare.bytes[i]) moved++;
+  bare.free();
+  assert(moved > 0, 'a replay that drops the context differs from the store');
+});
+
+await test('a selection too large to carry is the density brush\'s, and its record says so', () => {
+  const S = 600;
+  // noise over half the plane: delta1 cannot run-length it under the cap
+  const sel = new Uint8Array(S * S);
+  for (let i = 0; i < sel.length; i++) sel[i] = ((i * 1103515245 + 12345) >>> 0) % 100 < 50 ? 255 : 0;
+  assert(encodeSelection(sel, S, S) === null, 'the fixture: this selection is over the cap');
+  const h = harness(true, { sel, size: S });
+  h.paint.setTool('brush');
+  stroke(h, 10);
+  const rec = records(h)[0];
+  assert(records(h).length === 1 && rec?.kind === 'density' && rec.selection === true && rec.lockAlpha === false && rec.replay === 'exact', `a density record that says it painted inside a selection: ${brief(rec)}`);
+});
+
+await test('with the engine not loaded, a locked stroke and a selected one land through the density brush, and their records say so', () => {
+  injectV2Engine(null);
+  try {
+    const h = harness(true, { sel: rectSel(W, 24, 40) });
+    h.layers[0].lockAlpha = true;
+    h.paint.setTool('brush');
+    stroke(h, 10);
+    const rec = records(h)[0];
+    assert(records(h).length === 1 && rec?.kind === 'density' && rec.lockAlpha === true && rec.selection === true && rec.replay === 'exact', `a density record that says what it was painted under: ${brief(rec)}`);
+    assert(h.history.length === 1, `one history entry, got ${h.history.length}`);
+  } finally {
+    injectV2Engine(engine);
+  }
 });
 
 await test('with v2 on and the engine not loaded, the stroke lands through the density brush and its record says so', () => {

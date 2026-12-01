@@ -51,12 +51,26 @@ const unzigzag = (z: number): number => (z % 2 === 0 ? z / 2 : -(z + 1) / 2);
 
 /** The plane under `enc: "delta1"`, row by row — the same walk the Rust module states. */
 export function encodeSelectionPlane(mask: Uint8Array, w: number, h: number): Uint8Array {
+  return encodeRows(mask, w, h, Infinity)!;
+}
+
+/** `encodeSelectionPlane` under a ceiling: null once the bytes pass `maxBytes`, at the end of the row that crossed it — a selection too large to carry then costs a few rows on the pointer-down, not the whole plane. */
+function encodeRows(mask: Uint8Array, w: number, h: number, maxBytes: number): Uint8Array | null {
   const out: number[] = [];
   let prev = new Uint8Array(w);
   for (let y = 0; y < h; y++) {
     const row = mask.subarray(y * w, (y + 1) * w);
-    if (row.every((v, i) => v === prev[i])) {
+    // a plain loop, not `every`: this runs on the pointer-down over a canvas-sized plane
+    let same = true;
+    for (let x = 0; x < w; x++) {
+      if (row[x] !== prev[x]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
       out.push(0);
+      if (out.length > maxBytes) return null;
       continue;
     }
     const body: number[] = [row[0]!];
@@ -93,6 +107,7 @@ export function encodeSelectionPlane(mask: Uint8Array, w: number, h: number): Ui
     flushZeros();
     pushVarint(out, body.length);
     for (const b of body) out.push(b);
+    if (out.length > maxBytes) return null;
     prev = row.slice();
   }
   return Uint8Array.from(out);
@@ -176,8 +191,8 @@ function base64ToBytes(text: string): Uint8Array {
 
 /** The plane as a record carries it; null over `SELECTION_MAX_BYTES`. */
 export function encodeSelection(mask: Uint8Array, w: number, h: number): SelectionRle | null {
-  const bytes = encodeSelectionPlane(mask, w, h);
-  if (bytes.length > SELECTION_MAX_BYTES) return null;
+  const bytes = encodeRows(mask, w, h, SELECTION_MAX_BYTES);
+  if (!bytes) return null;
   return { w, h, enc: SELECTION_ENC, data: bytesToBase64(bytes) };
 }
 
@@ -215,18 +230,35 @@ export function carriesContext(rec: unknown): boolean {
 }
 
 /**
- * A stroke record's two context fields as the loaders check them: their shape
- * (`lockAlpha` is written only as `true`), and the version a document needs to
- * hold them — a reader before it would replay the stroke unclipped.
+ * The format a document moves to before it holds these records: 27 when one of
+ * them carries a context and the document is older, else null (it stays as it
+ * is). What a strokePath and a submitted correction both write — one rule.
  */
-export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
-  // only the engine's record carries the context; the other kinds have their own rules (handStrokeProblem)
+export function versionToCarry(version: number, ...recs: unknown[]): 27 | null {
+  return version < CONTEXT_VERSION && recs.some(carriesContext) ? CONTEXT_VERSION : null;
+}
+
+/**
+ * A stroke record's two context fields, their shape only — what the loaders
+ * and the stroke-library ops (setStrokes, addStrokes) both check: `lockAlpha`
+ * is written only as `true`, and the selection decodes. Only the engine's
+ * record carries them; the other kinds have rules of their own (handStrokeProblem).
+ */
+export function contextProblem(rec: Record<string, unknown>, what: string): string | null {
   if (rec.kind !== undefined) return null;
   if (rec.lockAlpha !== undefined && rec.lockAlpha !== true) return `${what}.lockAlpha must be true (it is written only when the stroke was painted under the lock)`;
-  if (rec.selection !== undefined && rec.selection !== null) {
-    const p = selectionProblem(rec.selection, `${what}.selection`);
-    if (p) return p;
-  }
+  if (rec.selection !== undefined && rec.selection !== null) return selectionProblem(rec.selection, `${what}.selection`);
+  return null;
+}
+
+/**
+ * A stroke record's two context fields as the loaders check them: their shape
+ * (`contextProblem`), and the version a document needs to hold them — a
+ * reader before it would replay the stroke unclipped.
+ */
+export function recordContextProblem(rec: Record<string, unknown>, what: string, version: number): string | null {
+  const shape = contextProblem(rec, what);
+  if (shape) return shape;
   if (carriesContext(rec) && version < CONTEXT_VERSION) return `${what}: lockAlpha and selection on a stroke record need version 27 (a reader before it would replay the stroke unclipped)`;
   return null;
 }

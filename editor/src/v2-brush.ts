@@ -13,13 +13,17 @@
  * the GPU engine uses), commit() bakes the tiles into the store with
  * before/after undo data.
  *
- * Deviations (documented): selection-masked strokes, lock-alpha strokes and
- * mask-target strokes still fall back to the TS engine until their live
- * context and replay records are supported; the buffer seeds from store.peek
- * tiles.
+ * What a stroke is painted under — the layer's transparency lock, and the
+ * selection it is clipped to — goes with it (format v27; `context` on the
+ * spec): the live renderers take the plane as bytes, and the record and the
+ * one-shot op carry it in its record form (`src/paint/stroke-context.ts`), so
+ * a replay is the same pixels. A mask-target stroke, and one whose selection
+ * is too large to carry, is still the TS engine's. The buffer seeds from
+ * store.peek tiles.
  */
 import { RasterStore, TILE, tileKey } from '../../src/paint/tiles.js';
 import { loadPaintEngine, type PaintEngine, type PaintSession, type PaintDamage, type LiveStroke } from './paint-engine.js';
+import type { SelectionRle } from '../../src/paint/stroke-context.js';
 
 const STORAGE_KEY = 'compo-v2-brush';
 
@@ -64,6 +68,10 @@ export interface V2BrushSpec {
   smoothing?: { enabled: boolean; amount: number; pulledString: boolean; oneEuro?: boolean };
   /** Paint symmetry (T13): the stroke's mirror passes. */
   symmetry?: V2Symmetry;
+  /** What the stroke is painted under (format v27): the layer's transparency
+   *  lock, and the selection — its record form for the record and the
+   *  one-shot op, its bytes (w·h, 0..255) for the live renderers. */
+  context?: { lockAlpha?: boolean; selection?: SelectionRle | null; plane?: Uint8Array | null };
 }
 
 const clamp01 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -270,6 +278,10 @@ export interface V2StrokeRecord {
   /** Present when the stroke painted with symmetry — a replay without it
    *  would render only one side. */
   symmetry?: V2Symmetry;
+  /** Present when the stroke was painted under the lock, or inside a
+   *  selection — the record carries what it needs to replay as it was painted. */
+  lockAlpha?: true;
+  selection?: SelectionRle;
 }
 
 // ---------- 绘画对称（T13；引擎 symmetry.rs 的 TS 同式移植） ----------
@@ -415,6 +427,12 @@ export function buildV2Brush(spec: V2BrushSpec): Record<string, unknown> {
   };
 }
 
+/** what a stroke is painted under, as the engine object keeps it */
+export interface StrokeCtx {
+  lockAlpha: boolean;
+  selection: SelectionRle | null;
+}
+
 export class V2StrokeEngine {
   /** tiles whose display content the last update changed */
   onTiles: ((tiles: Array<{ key: string; tile: Uint8ClampedArray }>) => void) | null = null;
@@ -423,6 +441,7 @@ export class V2StrokeEngine {
   private readonly store: RasterStore;
   private readonly brush: Record<string, unknown>;
   private readonly sym: V2Symmetry | null;
+  private readonly ctx: StrokeCtx;
   /** One live renderer per reflected pass (symmetry); pass i mirrors onto
    *  mirrorPasses(pts, sym)[i]. */
   private readonly mirrors: LiveStroke[];
@@ -434,22 +453,27 @@ export class V2StrokeEngine {
   private lastX: number | null = null;
   private lastY: number | null = null;
 
-  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>, sym: V2Symmetry | null, mirrors: LiveStroke[]) {
+  private constructor(ls: LiveStroke, store: RasterStore, brush: Record<string, unknown>, sym: V2Symmetry | null, mirrors: LiveStroke[], ctx: StrokeCtx) {
     this.ls = ls;
     this.store = store;
     this.brush = brush;
     this.sym = sym;
     this.mirrors = mirrors;
+    this.ctx = ctx;
   }
 
   static tryCreate(store: RasterStore, spec: V2BrushSpec): V2StrokeEngine | null {
     if (!v2Engine) return null;
+    // the live renderers made so far: freed when a later step throws, so a
+    // fallback (a shell without the context entry) leaks no renderer
+    const made: LiveStroke[] = [];
     try {
       const brush = buildV2Brush(spec);
       const len = store.width * store.height * 4;
       const seed = new Uint8Array(len);
       seedFromStore(store, seed);
       const ls = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
+      made.push(ls);
       // symmetry mirrors (T13): one live renderer per reflected pass, each
       // seeded with the same pre-stroke raster. The LIVE preview composites
       // the passes independently (max-alpha merge in tilePixels — axis
@@ -460,11 +484,21 @@ export class V2StrokeEngine {
       const mirrors: LiveStroke[] = [];
       if (sym) {
         for (let i = 0; i < symmetryMirrorCount(sym.mode); i++) {
-          mirrors.push(v2Engine.liveStroke(seed, store.width, store.height, brush, 3));
+          const mirror = v2Engine.liveStroke(seed, store.width, store.height, brush, 3);
+          made.push(mirror);
+          mirrors.push(mirror);
         }
       }
-      return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors);
+      // what the stroke is painted under, on every renderer before the first
+      // point: a shell without the entry throws here, and the stroke is the
+      // TS engine's (the caller falls back)
+      const ctx = spec.context;
+      if (ctx && (ctx.plane || ctx.lockAlpha)) {
+        for (const r of [ls, ...mirrors]) r.context(ctx.plane ?? null, ctx.lockAlpha === true);
+      }
+      return new V2StrokeEngine(ls, store, brush, sym ?? null, mirrors, { lockAlpha: ctx?.lockAlpha === true, selection: ctx?.selection ?? null });
     } catch (e) {
+      for (const r of made) r.free();
       console.warn('[v2] tryCreate threw → legacy fallback:', e);
       return null;
     }
@@ -552,11 +586,14 @@ export class V2StrokeEngine {
         }
       }
       const session = v2Engine.session(pre, this.store.width, this.store.height);
-      const op: { brush: unknown; points: unknown[]; seed?: number; symmetry?: V2Symmetry } = {
+      // the context rides the op as a record carries it: the one-shot entry reads both
+      const op: { brush: unknown; points: unknown[]; seed?: number; symmetry?: V2Symmetry; lockAlpha?: true; selection?: SelectionRle } = {
         brush: this.brush,
         points: this.pts,
         seed: this.brush.seed as number,
         ...(this.sym ? { symmetry: this.sym } : {}),
+        ...(this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
+        ...(this.ctx.selection ? { selection: this.ctx.selection } : {}),
       };
       const dmg = session.stroke(op);
       this.exactTiles = new Map();
@@ -588,6 +625,8 @@ export class V2StrokeEngine {
       points: this.pts.map((p) => ({ ...p })),
       seed: this.brush.seed as number,
       ...(this.sym ? { symmetry: { ...this.sym } } : {}),
+      ...(this.ctx.lockAlpha ? { lockAlpha: true as const } : {}),
+      ...(this.ctx.selection ? { selection: this.ctx.selection } : {}),
     };
   }
 

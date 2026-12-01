@@ -258,6 +258,57 @@ try {
     }
   }
 
+  // 3b. the stroke library (format v27): a record carrying what it was painted
+  //     under — the lock, the selection — takes the document to 27 through
+  //     setStrokes and addStrokes on both engines, a malformed one is refused
+  //     by both naming the field, and a plain one leaves the version alone
+  {
+    let n = 0;
+    const plain = { brush: { size: 20, hardness: 1, spacing: 0.02 }, points: [{ x: 10, y: 40 }, { x: 100, y: 40 }], seed: 5 };
+    // a 120×90 plane, every pixel selected: the record form src/paint/stroke-context.ts gives
+    const selected = { ...plain, selection: { w: 120, h: 90, enc: 'delta1', data: 'A/8AdwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } };
+    /** both engines on one batch over a fresh `version` document: what each wrote, or said */
+    const both = (ops, version) => ['ts', 'rs'].map((engine) => {
+      const dir = join(T, `lib-${engine}-${n++}`);
+      makeProject(dir);
+      writeFileSync(join(dir, 'images', 'lib.png'), makePhoto(120, 90));
+      writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ format: 'compo-project', version, canvas: { width: 400, height: 300 }, layers: [{ id: 'lib', kind: 'image', imageFile: 'images/lib.png', madeBy: 'agent' }] }) + '\n');
+      writeFileSync(join(dir, 'ops.json'), JSON.stringify(ops));
+      const r = engine === 'ts'
+        ? spawnSync(process.execPath, [join(repo, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'src/cli.ts', 'apply', dir, join(dir, 'ops.json')], { cwd: repo, encoding: 'utf8' })
+        : spawnSync(RUST, ['apply', dir, join(dir, 'ops.json')], { encoding: 'utf8' });
+      const m = r.status === 0 ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')) : null;
+      return { status: r.status, text: `${r.stdout}${r.stderr}`, version: m?.version, strokes: m?.layers[0].strokes };
+    });
+    const check = (ok, note, why) => { if (ok) console.log(`  ok  ${note}`); else { console.log(`FAIL  ${note}\n      ${why}`); pass = false; } };
+    const shape = (r) => `exit ${r.status}, version ${r.version}, strokes ${JSON.stringify(r.strokes)}`;
+    // what is compared is the manifest; the layer's raster is not — the TS engine replays
+    // the records onto it (P1.4) and the Rust mirror stores them alone, a divergence
+    // older than this case and its own item
+    {
+      const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [{ ...plain, lockAlpha: true }] }], 13);
+      check(t.status === 0 && r.status === 0 && t.version === 27 && r.version === 27 && t.strokes?.[0]?.lockAlpha === true && r.strokes?.[0]?.lockAlpha === true,
+        'addStrokes: a locked record takes a v13 document to 27 on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [selected] }], 13);
+      check(t.status === 0 && r.status === 0 && t.version === 27 && r.version === 27 && JSON.stringify(t.strokes?.[0]?.selection) === JSON.stringify(selected.selection) && JSON.stringify(r.strokes?.[0]?.selection) === JSON.stringify(selected.selection),
+        'addStrokes: a selected record likewise, the selection carried whole', `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    {
+      const [t, r] = both([{ op: 'setStrokes', id: 'lib', strokes: [plain] }], 13);
+      check(t.status === 0 && r.status === 0 && t.version === 13 && r.version === 13, 'setStrokes: a plain record leaves the version alone on both engines', `${shape(t)}\n      rust: ${shape(r)}`);
+    }
+    for (const [bad, pattern, note] of [
+      [{ ...plain, lockAlpha: false }, /lockAlpha must be true/, 'a record whose lockAlpha is false'],
+      [{ ...plain, selection: { ...selected.selection, data: '!!!!' } }, /delta1 plane/, 'a record whose selection does not decode'],
+    ]) {
+      const [t, r] = both([{ op: 'addStrokes', id: 'lib', strokes: [bad] }], 13);
+      check(t.status !== 0 && r.status !== 0 && pattern.test(t.text) && pattern.test(r.text), `addStrokes refuses ${note} on both engines, naming the field`,
+        `ts exit ${t.status} (${(t.text.match(pattern) ?? ['no match'])[0]}), rust exit ${r.status} (${(r.text.match(pattern) ?? ['no match'])[0]})`);
+    }
+  }
+
   // 4. render parity
   tsCli(['render', a, '-o', join(T, 'ts.png')]);
   rustCli(['render', b, '-o', join(T, 'rs.png')]);

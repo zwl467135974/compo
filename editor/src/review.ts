@@ -11,7 +11,10 @@
  *               hand — the owner's reach the agent, the agent's reach here.
  *
  * Nothing here touches pixels: a revision and a mark are manifest records
- * (additive, any version) and one PNG under images/revisions/.
+ * (additive, any version) and one PNG under images/revisions/. One exception
+ * to "any version": a revision holding a stroke that carries what it was
+ * painted under — a lock, a selection — takes the document to format 27, the
+ * same rule a strokePath writes by (src/paint/stroke-context.ts).
  */
 import type { Manifest, Revision, ReviewMark } from '../../src/types.js';
 import type { DocumentModel, HistoryEntry } from './document.js';
@@ -19,6 +22,7 @@ import type { Viewport } from './viewport.js';
 import type { Backend } from './backend.js';
 import type { SessionStrokeRecord } from './tools2d.js';
 import { handSummary, strokeDelta, strokeOf, type HandSummary, type RevisionStroke, type TileEdit } from '../../src/paint/hand-strokes.js';
+import { versionToCarry } from '../../src/paint/stroke-context.js';
 import { loadLayerPicture } from './compare.js';
 import { openShell } from './dialogs.js';
 import { floating } from './histogram.js';
@@ -311,6 +315,9 @@ export function openSubmitCorrection(deps: ReviewDeps): void {
       await deps.backend.writeImage(dir, overlay, cv.toDataURL('image/png'));
       doc.withUndo('提交修正', (mm) => {
         mm.revisions = [...(mm.revisions ?? []), revision];
+        // a record that carries what it was painted under needs 27 on a revision, as on a layer
+        const carries = versionToCarry(mm.version as number, ...strokes);
+        if (carries) mm.version = carries;
       });
       await deps.save();
       document.removeEventListener('keydown', onEscape, true);

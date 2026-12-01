@@ -9,6 +9,7 @@ import { RasterStore, TILE, tileCoordsFor, tileKey } from '../../src/paint/tiles
 import { V2StrokeEngine, buildV2Brush, v2SessionFor, type V2BrushSpec } from './v2-brush.js';
 import { journalAppend, journalStrokeOf } from './journal.js';
 import type { ConvStrokeRecord, DensityStroke, EngineStroke, HandStroke, StampStroke } from '../../src/paint/hand-strokes.js';
+import { encodeSelection, type SelectionRle } from '../../src/paint/stroke-context.js';
 import { snapToAssistant } from './perspective.js';
 import { bucketRegion, applyBucket } from '../../src/paint/bucket.js';
 import { rasterizeSubpathsCoverage, powerStrokeCoverage, splitSubpathAtRadius, snapAngle } from '../../src/paint/pathfill.js';
@@ -357,7 +358,7 @@ export class PaintTools {
   /** 透视吸附的上一文档点（采集侧状态；与 smoothX 一样每笔重置） */
   private snapPrev: { x: number; y: number } | null = null;
   // ---- 混色笔 (T17)：蓄水池路径没有实时渲染器——抬笔经会话一次落定 ----
-  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }>; grainOnly: boolean } | null = null;
+  private mixerStroke: { layerId: string; store: RasterStore; pts: Array<{ x: number; y: number; pressure: number }>; grainOnly: boolean; lockAlpha: boolean; selection: SelectionRle | null } | null = null;
   /** the next session stroke record's monotonic id (see pushStrokeRecord) */
   private strokeSeqNext = 0;
   // ---- 按交点擦除 (T16)：路径面板按钮武装 → 画布下一击执行 ----
@@ -518,22 +519,26 @@ export class PaintTools {
     // 混色笔 (T17)：brush.mixer.enabled 时走蓄水池路径——实时渲染器没有
     // 混色语义，抬笔经会话一次落定（v1 无实时预览，文档化）
     const ex2 = this.state.v2Extras as { mixer?: { enabled?: boolean }; grainEnabled?: boolean } | undefined;
-    const mixerOn = this.state.v2Brush && t === 'brush' && !isMask && !selMask
-      && ex2?.mixer?.enabled === true;
-    const grainOn = this.state.v2Brush && t === 'brush' && !isMask && !selMask
-      && ex2?.grainEnabled === true;
+    // what the stroke is painted under (format v27): the layer's lock, and the
+    // selection in its record form. A selection too large to carry encodes to
+    // null (src/paint/stroke-context.ts): such a stroke is the TS brush's, as a
+    // mask-target stroke is
+    const lockAlpha = this.lockAlphaOn(layerId);
+    const selection = selMask && !isMask ? encodeSelection(selMask, selW, store.height) : null;
+    const engineRoute = this.state.v2Brush && !isMask && (!selMask || selection !== null);
+    const mixerOn = engineRoute && t === 'brush' && ex2?.mixer?.enabled === true;
+    const grainOn = engineRoute && t === 'brush' && ex2?.grainEnabled === true;
     if (mixerOn || grainOn) {
       const store2 = this.doc.getRaster(layerId);
       if (store2) {
-        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }], grainOnly: !mixerOn };
+        this.mixerStroke = { layerId, store: store2, pts: [{ x: local.x, y: local.y, pressure }], grainOnly: !mixerOn, lockAlpha, selection };
         return true;
       }
     }
-    const lockAlpha = this.lockAlphaOn(layerId);
-      // the eraser rides the same engine when v2 is on (brush.erase): its
-      // strokes get a data form too — a correction is erasures as often as
-      // it is lines
-      if (this.state.v2Brush && (t === 'brush' || t === 'eraser') && !isMask && !selMask && !lockAlpha) {
+    // the eraser rides the same engine when v2 is on (brush.erase): its
+    // strokes get a data form too — a correction is erasures as often as
+    // it is lines
+    if (engineRoute && (t === 'brush' || t === 'eraser')) {
         const v2 = V2StrokeEngine.tryCreate(store, {
           size: Math.max(0.5, this.state.size / Math.max(local.scale, 1e-6)),
           hardness: this.state.hardness,
@@ -564,6 +569,7 @@ export class PaintTools {
                 return c ? { symmetry: { mode: this.state.symmetryMode, center: [c.x, c.y] as [number, number] } } : {};
               })()
             : {}),
+          context: { lockAlpha, selection, plane: selMask },
         });
         if (v2) {
           v2.onTiles = (tiles) => this.v2TilesLanded(tiles);
@@ -908,7 +914,8 @@ export class PaintTools {
           extras: this.state.v2Extras,
         };
         const brush = buildV2Brush(spec);
-        const dmg = session.stroke({ brush, points: rec.pts, seed: brush.seed as number });
+        // what the stroke was painted under rides the op: the one-shot entry reads both
+        const dmg = session.stroke({ brush, points: rec.pts, seed: brush.seed as number, ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}) });
         // land the touched tiles with before/after for one undo entry
         const before = new Map<string, Uint8ClampedArray>();
         const after = new Map<string, Uint8ClampedArray>();
@@ -949,7 +956,10 @@ export class PaintTools {
           // the op channel itself, so what it wrote replays bit-exact — it
           // was the one brush path that never recorded (the owner's card
           // came back with whole strokes missing from the export)
-          const strokeSeq = this.registerStrokeRecord(rec.layerId, { brush, points: rec.pts.map((q) => ({ ...q })), seed: brush.seed as number });
+          const strokeSeq = this.registerStrokeRecord(rec.layerId, {
+            brush, points: rec.pts.map((q) => ({ ...q })), seed: brush.seed as number,
+            ...(rec.lockAlpha ? { lockAlpha: true } : {}), ...(rec.selection ? { selection: rec.selection } : {}),
+          });
           this.doc.pushPaintHistory(rec.layerId, label, before, after, keys, false, [strokeSeq]);
           this.doc.recompose();
           this.pushRecent();

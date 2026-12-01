@@ -969,11 +969,15 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                     if let Some(seed) = so.get("seed") {
                         if seed.as_u64().is_none() { fail(&format!("setStrokes: strokes[{si}].seed must be u64")); }
                     }
+                    // the lock written only as true, the selection a plane the engine reads (as the TS op checks them)
+                    for p in crate::paint::stroke_context::context_problems(st, &format!("setStrokes: strokes[{si}]")) { fail(&p); }
                 }
+                // …and a record carrying what it was painted under takes the document to 27
+                let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
                 let li2 = find_idx(layers_mut(m), &id);
                 layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(arr));
                 let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-                if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+                if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
             }
         }
         "exportStrokes" => {
@@ -1031,13 +1035,16 @@ fn apply_one(m: &mut serde_json::Value, root: &Path, op: &serde_json::Value) {
                 if let Some(seed) = so.get("seed") {
                     if seed.as_u64().is_none() { fail(&format!("addStrokes: strokes[{si}].seed must be u64")); }
                 }
+                for p in crate::paint::stroke_context::context_problems(st, &format!("addStrokes: strokes[{si}]")) { fail(&p); }
             }
+            // …and one carrying what it was painted under takes the document to 27, the appended ones too
+            let want = if arr.iter().any(crate::paint::stroke_context::carries_context) { crate::paint::stroke_context::CONTEXT_VERSION } else { 13 };
             let li2 = find_idx(layers_mut(m), &id);
-            let mut combined = layers_mut(m)[li2].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            let mut combined = layers_mut(m)[li].get("strokes").and_then(|v| v.as_array()).cloned().unwrap_or_default();
             combined.extend(arr);
             layers_mut(m)[li2].as_object_mut().unwrap().insert("strokes".into(), serde_json::Value::Array(combined));
             let ver = m.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-            if ver < 13 { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(13)); }
+            if ver < want { m.as_object_mut().unwrap().insert("version".into(), serde_json::Value::from(want)); }
         }
 
         "setSwatches" => {

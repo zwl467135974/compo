@@ -7312,3 +7312,119 @@ context paths are reached by tests and by the op channel only. The cap above.
 it is, and the wrapper refuses a context stroke against such a shell by name
 rather than painting it ungated. A record with a context makes the document
 27, which a build from before today refuses.
+
+## 2026-12-01 — the editor's strokes carry what they were painted under (part 2 of 3, second half)
+
+**What was missing.** After 2a the engine could take a context; the editor
+never gave it one. A stroke inside a selection or under lock-alpha was still
+routed to the legacy density brush — `editor/src/tools2d.ts` gated the v2
+route on `!selMask && !lockAlpha` — and on that path an eraser could erase
+through the lock. The mixer and the canvas grain declined a selection for the
+same reason, and the mixer painted through the lock: its branch was chosen
+before the lock was read. This unit (`scratch/brush-which/order-part2b.md`,
+the code in `2b.patch`) routes them to the engine.
+
+**The routing.** One test in `tools2d.ts`, `engineRoute`: v2 on, not a mask
+target, and either no selection or one that encodes under the cap. The context
+travels in the two forms 2a built — the live renderers take the plane as bytes
+(`LiveStroke.context`), the record and the one-shot op take the record form —
+so the commit and the replay are the same pixels. The mixer and the grain ride
+the same route; their pointer-up op and record carry both fields. The journal
+and the crash recovery keep the two fields; 图层 › 提交修正… takes the document
+to 27 when a revision holds a carried record; 文件 › 导出笔画记录（v2） carries
+the fields and names the file 27. `versionToCarry`
+(`src/paint/stroke-context.ts`) is the one statement of the version rule now —
+a `strokePath`, `setStrokes`, `addStrokes` and a submitted correction all call
+it. Still the legacy brush's: a mask-target stroke (part 3), a selection that
+encodes over 262,144 bytes, and every stroke while the engine is not loaded —
+each a `density` record that says so. `V2StrokeEngine.tryCreate` frees the
+live renderers it made when a later step throws (a shell without the context
+entry); before, a fallback after the first renderer leaked it.
+
+**Two holes 2a left, found while planning this unit and closed in it.** (1)
+`setStrokes` and `addStrokes` did not apply the version rule. The TS op let the
+batch run and the final validation refused the whole document — "need version
+27" — naming no op; the Rust `apply` mirror wrote a v13 document holding a
+carried record, which its own validator then refuses: an unloadable document
+from the agent's own engine. Both take the document to 27 now and check the
+fields' shape as they write (`contextProblem` / `context_problems` — the check
+the loaders make). (2) The Rust validator never looked at a record's
+`selection`: garbage `data` and an unknown `enc` passed where the TS loader
+refuses. The entry above says both validators check it; they did not. Both do
+now, in the same words. And Rust's `carries_context` learned the `kind` rule
+the TS side had — a `density` record's own booleans are not a carried context.
+
+**Smaller things on the way.** `scripts/verify-human-card.ts` replayed a
+card's records without their symmetry, their lock or their selection; all
+three ride now, and a two-record export carrying a selection and a lock comes
+out byte-identical to what the wasm painted. The selection encoder stops at
+the row that crosses the cap: on a 4000×3000 canvas a noise selection is
+refused in 15 ms, a uniform one encodes in 17, a rectangle in 8 — it used to
+walk the whole plane first (66 ms for the uniform one).
+
+**Under the split** (AGENTS.md, "Which model does what"). Planned on GLM-5.4 —
+this time as a patch. 2a's order was wrong nine times, most of them
+transcription, so the code was not typed into the order: it was applied,
+compiled and run green in a throwaway worktree (`git worktree add --detach
+scratch/dryrun-2b`), and the diff became `2b.patch` — 20 files, +558/−70. The
+order names the steps, the test files and the line each must print, and what to
+stop for; the patch was applied for real in a second throwaway checkout before
+it was handed over. Executed on GLM-5.3-Flash in the second session, 13
+requests in five minutes: zero deviation, and the accepting turn's diff against
+the patch is identical. Four times the planning turn was wrong before the dry
+run caught it: two anchors of the patch script were line breaks
+mis-transcribed; a test measured alpha on an opaque base, where a clipped
+stroke and an unclipped one read the same — the engine was right, the test was
+not; the early-exit encoder's first form skipped the cap check on rows equal
+to the one above, which the boundary test caught (a plane of exactly 262,144
+bytes carried, one more not); and the parity fixture's `setStrokes` case met
+the provenance gate — a layer with no `madeBy` — on the TS side only.
+
+**Measured in the running editor** (the dev server on the rebuilt wasm; an
+800×600 transparent document; real drags for the first two strokes and the
+editor's own pointer handlers for the rest — a cua drag stalled mid-stroke at
+the tenth of thirteen points). Nine records, all the engine's: one free; three
+under lock-alpha — the brush on a transparent row paints nothing, red across
+the black bar lands on the bar only, the eraser leaves both the alpha and the
+colour; four inside a 300..500 × 250..450 rectangle — the brush clipped
+exactly (alpha 0 at x 290 and 510, 255 at 400), the mixer and the grain
+likewise, and the lock and the selection together. 提交修正… wrote a revision
+of eight carried records and took the document from 5 to 27; both validators
+accept the saved project; the eight records replayed by `compo-rs paint-strokes`
+over a transparent base are the editor's saved layer — 0 of 1,920,000 bytes
+differing. On the rebuilt native engine: `addStrokes` with a locked record
+takes a v13 document to 27; a malformed selection is refused by `apply` and by
+both validators with one message.
+
+**Seen, not touched — each older than this line, for the owner to open or
+drop:** the Rust `apply` mirror stores `setStrokes` / `addStrokes` without
+rasterizing them, where the TS engine replays the records onto the layer (the
+ops parity case compares the manifest and says so in a comment); the Rust
+validator does not look at revisions at all; the Rust mirror has no provenance
+gate — `setStrokes` on a layer without `madeBy` is refused by TS and accepted
+by Rust. Measured here for its own item (the iteration list's 3.12): at a
+1280-px window the brush's options bar is 1522 px wide — 「压感尺寸」 is cut,
+「v2 绘画引擎」 and 「v2 设置…」 are off-screen.
+
+**Measured here.** TypeScript: `stroke-records` 9 → 15 (a locked stroke is
+the engine's record and keeps a transparent band clear; the eraser under the
+lock leaves the alpha; a selected stroke is clipped and its record form decodes
+to the selection; the mixer and the grain under both; five carried records
+replay to the store byte for byte and differ once the context is dropped; a
+selection over the cap and an engine that is not loaded are the density
+brush's, and say so); `journal` 6 → 7; `stroke-context` 7 → 8 (the version rule
+and the shape the ops check; the cap's boundary); `stroke-op` 17 → 18
+(`addStrokes` takes a v13 document to 27, loads back, and refuses a malformed
+record naming the field). Rust: `stroke_context` 4 → 5; the crate 122 + 168 →
+123 + 169. The ops parity gate PASS with five new checks (the stroke library's
+version rule and its refusals, on both engines); the validator parity 60 → 65
+(a carried selection accepted, four malformed ones refused by both). Typecheck and the full test chain, as one command, once: 691 passed, 0 failed (682 at 2a; the nine this unit adds). The Rust parity gates: ops PASS, refine-mask 22/0, hygiene 20/0, field-strokes 121/0, validate 65/0. `manual:check` and `manual:ui` ok.
+
+**Not done, and the limits:** part 3 — a mask-target stroke is still the
+legacy brush's, a `density` record. A selection that encodes over the cap is
+the legacy brush's, and the UI does not say so. The two paths differ under the
+lock for the eraser — the engine's keeps the alpha, the legacy gate let it
+through — so a stroke painted while the engine is not loaded still takes the
+old way. The crash recovery carries the two fields but was not exercised in
+the running editor; the headless suite covers `journalStrokeOf`. `gui/` was
+not rebuilt.

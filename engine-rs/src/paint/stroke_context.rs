@@ -261,10 +261,67 @@ impl StrokeContext {
 }
 
 /// Does this op or record carry a context — the test both validators and the
-/// record writers go by for the version?
+/// record writers go by for the version? Only the engine's record (no `kind`)
+/// carries one: a `density` record has a `lockAlpha` and a `selection` of its
+/// own, booleans under its own rules (`src/paint/stroke-context.ts`).
 pub fn carries_context(v: &serde_json::Value) -> bool {
+    if v.get("kind").is_some() {
+        return false;
+    }
     v.get("lockAlpha").and_then(|q| q.as_bool()).unwrap_or(false)
         || v.get("selection").map(|q| !q.is_null()).unwrap_or(false)
+}
+
+/// A record's `selection` by its shape alone — no layer to be the plane of:
+/// an object with positive integer `w` and `h`, an `enc` this build knows, and
+/// `data` that decodes to `w`×`h`. `None` when it would read; else the
+/// message, as the TS `selectionProblem` words it.
+pub fn selection_shape_problem(v: &serde_json::Value, what: &str) -> Option<String> {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return Some(format!("{what} must be an object {{ w, h, enc, data }}")),
+    };
+    let dim = |k: &str| obj.get(k).and_then(|q| q.as_i64()).filter(|d| *d >= 1);
+    let (Some(w), Some(h)) = (dim("w"), dim("h")) else {
+        return Some(format!("{what}.w and .h must be positive integers"));
+    };
+    let unknown = |e: String| Some(format!("{what}.enc {e} is not known here — this record needs a newer compo ({SELECTION_ENC} is what it can read)"));
+    match obj.get("enc").and_then(|q| q.as_str()) {
+        Some(e) if e == SELECTION_ENC => {}
+        Some(e) => return unknown(serde_json::to_string(e).unwrap_or_default()),
+        None => return unknown("null".to_string()),
+    }
+    let data = match obj.get("data").and_then(|q| q.as_str()) {
+        Some(d) => d,
+        None => return Some(format!("{what}.data must be a base64 string")),
+    };
+    let bytes = match b64_decode(data) {
+        Some(b) => b,
+        None => return Some(format!("{what}.data is not a {SELECTION_ENC} plane: Invalid character")),
+    };
+    decode_plane(&bytes, w as usize, h as usize).err().map(|e| format!("{what}.data is not a {SELECTION_ENC} plane: {e}"))
+}
+
+/// A stroke record's two context fields, their shape — what the validator and
+/// the stroke-library ops (`setStrokes`, `addStrokes`) both check, as the TS
+/// `contextProblem` does: `lockAlpha` is written only as `true`, and the
+/// selection is a plane this build can decode. Only the engine's record (no
+/// `kind`) carries them. Empty when the record is fine.
+pub fn context_problems(rec: &serde_json::Value, what: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(so) = rec.as_object() else { return out };
+    if so.contains_key("kind") {
+        return out;
+    }
+    if let Some(v) = so.get("lockAlpha") {
+        if v != &serde_json::Value::Bool(true) {
+            out.push(format!("{what}.lockAlpha must be true (it is written only when the stroke was painted under the lock)"));
+        }
+    }
+    if let Some(p) = so.get("selection").filter(|q| !q.is_null()).and_then(|q| selection_shape_problem(q, &format!("{what}.selection"))) {
+        out.push(p);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -350,5 +407,32 @@ mod tests {
         assert!(StrokeContext::from_value(&bad, 4, 4).unwrap_err().contains("true or false"));
         let s = selection_json(&vec![255u8; 16], 4, 4).unwrap();
         assert!(carries_context(&serde_json::json!({ "selection": s })));
+    }
+
+    #[test]
+    fn a_record_is_checked_by_its_shape_and_only_the_engines_carries_a_context() {
+        let good = selection_json(&vec![255u8; 16], 4, 4).unwrap();
+        let locked = serde_json::json!({ "brush": {}, "points": [], "lockAlpha": true, "selection": good });
+        assert!(context_problems(&locked, "r.strokes[0]").is_empty());
+        // a density record's own booleans are not a carried context, nor the shape's business
+        let density = serde_json::json!({ "kind": "density", "lockAlpha": true });
+        assert!(!carries_context(&density));
+        assert!(context_problems(&density, "r.strokes[0]").is_empty());
+        let p = context_problems(&serde_json::json!({ "lockAlpha": false }), "r.strokes[0]");
+        assert_eq!(p.len(), 1);
+        assert!(p[0].starts_with("r.strokes[0].lockAlpha must be true"), "{}", p[0]);
+        // the selection by its shape, with no layer to be the plane of
+        let sel = |w: i32, h: i32, enc: &str, data: &str| context_problems(&serde_json::json!({ "selection": { "w": w, "h": h, "enc": enc, "data": data } }), "r.strokes[0]");
+        let torn = sel(4, 4, "delta1", "!!!!");
+        assert_eq!(torn.len(), 1);
+        assert!(torn[0].starts_with("r.strokes[0].selection.data is not a delta1 plane"), "{}", torn[0]);
+        let short = sel(4, 4, "delta1", "A/8AAwAA");
+        assert!(short[0].contains("is not a delta1 plane"), "three rows of four: {}", short[0]);
+        let unknown = sel(4, 4, "zip", "AAAA");
+        assert!(unknown[0].contains("enc \"zip\" is not known here"), "{}", unknown[0]);
+        let dims = sel(0, 4, "delta1", "AAAA");
+        assert!(dims[0].contains("positive integers"), "{}", dims[0]);
+        assert!(sel(4, 4, "delta1", "A/8AAwAAAA==").is_empty(), "a plane that reads");
+        assert!(context_problems(&serde_json::json!("not an object"), "x").is_empty());
     }
 }

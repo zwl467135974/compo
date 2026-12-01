@@ -14,7 +14,7 @@ import { createCanvas } from '@napi-rs/canvas';
 import { applyOps } from '../src/ops.js';
 import { loadProject } from '../src/loader.js';
 import { probeProject } from '../src/probe.js';
-import { decodeSelection, type SelectionRle } from '../src/paint/stroke-context.js';
+import { decodeSelection, encodeSelection, type SelectionRle } from '../src/paint/stroke-context.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'compo-stroke-'));
 
@@ -556,6 +556,43 @@ await test('setStrokes stores + bumps v13; null strips; exportStrokes refuses in
     message = e instanceof Error ? e.message : String(e);
   }
   assert(message.includes('native CLI/MCP'), 'exportStrokes names the native surface: ' + message);
+});
+
+await test('the stroke library carries a context too: addStrokes takes a v13 document to 27 and loads back; a malformed record is refused naming the field', async () => {
+  const dir = join(TMP, 'library-context');
+  mkdirSync(join(dir, 'images'), { recursive: true });
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(
+    { format: 'compo-project', version: 13, canvas: { width: 100, height: 100 },
+      layers: [{ id: 'l', kind: 'image', imageFile: 'images/l.png', madeBy: 'agent' }] }) + String.fromCharCode(10));
+  const cv = createCanvas(100, 100);
+  cv.getContext('2d').fillStyle = '#fff';
+  cv.getContext('2d').fillRect(0, 0, 100, 100);
+  writeFileSync(join(dir, 'images', 'l.png'), cv.toBuffer('image/png'));
+  const left = plane(100, 100, (x) => (x < 50 ? 255 : 0));
+  const locked = { brush: { size: 20, hardness: 1 }, points: [{ x: 10, y: 50 }, { x: 90, y: 50 }], seed: 42, lockAlpha: true };
+  const selected = { brush: locked.brush, points: locked.points, seed: 42, selection: encodeSelection(left, 100, 100) };
+  // a malformed one is refused before anything is written, naming the op's field
+  for (const [bad, pattern] of [
+    [{ ...locked, lockAlpha: false }, /addStrokes: strokes\[0\]\.lockAlpha must be true/],
+    [{ ...selected, selection: { w: 4, h: 4, enc: 'delta1', data: '!!!!' } }, /addStrokes: strokes\[0\]\.selection\.data is not a delta1 plane/],
+  ] as const) {
+    let message = '';
+    try {
+      await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [bad] } as unknown as never]);
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    assert(pattern.test(message), `refused naming the field, got: ${message}`);
+  }
+  assert(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).version === 13, 'a refused batch leaves the document as it was');
+  await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [locked] } as unknown as never]);
+  await applyOps(dir, [{ op: 'addStrokes', id: 'l', strokes: [selected] } as unknown as never]);
+  const m = loadProject(dir).manifest;
+  const recs = m.layers.find((l) => l.id === 'l')!.strokes! as Array<Record<string, unknown>>;
+  assert(m.version === 27, `a record with a context takes the document to 27 (${m.version})`);
+  assert(recs.length === 2 && recs[0].lockAlpha === true, `both records stored, the first carrying the lock: ${JSON.stringify(recs.map((r) => Object.keys(r)))}`);
+  const sel = decodeSelection(recs[1].selection as SelectionRle, 100, 100)!;
+  assert(sel[99 * 100 + 49] === 255 && sel[99 * 100 + 50] === 0, 'the appended record keeps its selection, and the project loads');
 });
 
 rmSync(TMP, { recursive: true, force: true });

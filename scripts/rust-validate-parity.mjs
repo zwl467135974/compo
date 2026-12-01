@@ -98,6 +98,14 @@ const lockedStroke = { brush: { size: 8, hardness: 1 }, points: [{ x: 4, y: 4 }]
 agree(make('v27-lock', { version: 27, layers: [{ ...image, strokes: [lockedStroke] }] }), 'a v27 document with a locked stroke record');
 refuse(make('v26-lock', { version: 26, layers: [{ ...image, strokes: [lockedStroke] }] }), 'a locked stroke record at v26', /need version 27/);
 refuse(make('lock-false', { version: 27, layers: [{ ...image, strokes: [{ ...lockedStroke, lockAlpha: false }] }] }), 'a stroke record whose lockAlpha is false', /lockAlpha must be true/);
+// a record's selection by its shape (2026-12-01): both validators read it as the TS loader does
+const plainStroke = { brush: { size: 8, hardness: 1 }, points: [{ x: 4, y: 4 }], seed: 1 };
+const selection = { w: 4, h: 4, enc: 'delta1', data: 'A/8AAwAAAA==' }; // a 4×4 plane, every pixel selected
+agree(make('v27-sel', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection }] }] }), 'a v27 document with a stroke record carrying a selection');
+refuse(make('sel-enc', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, enc: 'zip' } }] }] }), 'a stroke record whose selection is in an encoding this build cannot read', /not known here/);
+refuse(make('sel-garbage', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, data: '!!!!' } }] }] }), 'a stroke record whose selection is not base64', /delta1 plane/);
+refuse(make('sel-torn', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, data: 'A/8AAwAA' } }] }] }), 'a stroke record whose selection is a torn plane', /delta1 plane/);
+refuse(make('sel-dims', { version: 27, layers: [{ ...image, strokes: [{ ...plainStroke, selection: { ...selection, w: 0 } }] }] }), 'a stroke record whose selection has no size', /positive integers/);
 agree(make('v25-solid', { version: 25, layers: [image, solid] }), 'a solid layer (v25)');
 agree(make('v26-input', { version: 26, layers: [{ ...image, recipe: { op: 'warp', by: 'agent', at: 1, params: { id: 'pic' }, input: { file: 'images/gone.png', stamp: '12:345.6', transform: { x: 1, y: 2 } } } }] }), 'a recipe with an input the project no longer holds (it is a record, not a file to check)');
 agree(make('v26-tail', { version: 26, layers: [{ ...image, recipe: { op: 'cleanMatte', by: 'owner', at: 1, params: {}, input: { file: 'images/a.png', stamp: '12:345' } } }, { ...solid, recipe: { op: 'toneBands', part: 'tone 2', by: 'owner', at: 1, params: {}, seed: 7 } }] }), 'recipes by both hands, with and without an input');
