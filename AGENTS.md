@@ -140,6 +140,13 @@ current row — and go by it:
   (an executing turn's report says where to look; it is not a verification),
   run the gate once, check the running editor where the unit touches it,
   write the ledger, commit and push.
+- **The accepting turn mends what the order broke at compile time.** The
+  gate's typecheck runs only there — the executing turn runs single test
+  files — so a type error or a compile error the order caused is first seen
+  at acceptance. The accepting turn fixes that itself, names it in the
+  ledger as the order's error, and runs the gate once on the mended tree. A
+  failing test, or a design the order got wrong, is not that: it is a new
+  order for the executing model, unless the owner says otherwise.
 
 Why it is cut this way: a misread order pushed to `main` is the one mistake
 that cannot be taken back quietly, so the executing turn never pushes; and a
@@ -196,8 +203,11 @@ the current model, do it that way and say so.
   `recipe` mirror), `npm run engine:wasm` builds the editor's paint shell,
   and `npm run parity:rust` runs the gates that keep the TS and Rust engines
   at one answer (ops, refineMask, hygiene, fieldStrokes, validate —
-  `FORMAT_VERSION` in src/types.ts has a twin in engine-rs/src/validate.rs:
-  a format bump moves both).
+  `FORMAT_VERSION` in src/types.ts has a twin in engine-rs/src/validate.rs,
+  and a format bump moves three things: that constant, its twin, and the
+  `version` union type further down src/types.ts — the known versions; without
+  the new number there nothing can write the field, and only
+  `npm run typecheck` says so).
 - **Commit and push without asking** — the owner's standing instruction
   (2026-11-24: “以后直接推送，不用问我”). Once a unit of work is verified
   (typecheck and tests green), it lands on `main` and is pushed to `origin`

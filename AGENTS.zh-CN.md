@@ -108,6 +108,10 @@ owner 的长期约定（2026-12-01）。owner 在这个会话里切换 GLM 模�
 - **GLM-5.4 做验收。** owner 切回来之后：自己读 diff（执行那一轮的汇报只说明该看哪里，
   不是验证）、闸门跑一次、单元涉及编辑器的就在运行中的编辑器里实测、写台账、提交并
   推送。
+- **验收的一轮可以直接补工单造成的编译错。** 闸门里的类型检查只在验收时跑——执行的一轮
+  只跑单个测试文件——所以工单造成的类型错、编译错，最早就是在验收时被看见的。验收的一轮
+  自己补上，在台账里记成工单的错，然后在补过的那棵树上把闸门跑一次。测试失败、或者工单
+  把设计想错了，不算这一类：那是交给执行模型的新工单，除非 owner 另有吩咐。
 
 这样分的理由：看错的工单推到 `main` 上，是唯一没法悄悄收回的错，所以执行的一轮不推送；
 汇报不是验证，所以验收自己读 diff、自己跑门。「GLM-5.3-Flash」指任一 `GLM-5.3-Flash`
@@ -151,8 +155,10 @@ owner 的长期约定（2026-12-01）。owner 在这个会话里切换 GLM 模�
 - Rust 引擎：`npm run engine:build` 构建 `compo-rs`（TS 的 op 通道经它重放的原生绘画引擎，
   也是 `apply` / `prune` / `recipe` 的镜像），`npm run engine:wasm` 构建编辑器的绘画外壳，
   `npm run parity:rust` 跑让 TS 与 Rust 两个引擎给出同一个回答的闸门
-  （ops、refineMask、卫生、fieldStrokes、校验——src/types.ts 的 `FORMAT_VERSION` 在
-  engine-rs/src/validate.rs 里有一个孪生数：格式升版时两个一起动）。
+  （ops、refineMask、卫生、fieldStrokes、校验——格式升版要动三处：src/types.ts 的
+  `FORMAT_VERSION`、它在 engine-rs/src/validate.rs 里的孪生数，以及 src/types.ts 再往下的
+  `version` 联合类型——已知版本都在那里；少了新的版本号，什么都写不进这个字段，而只有
+  `npm run typecheck` 会说出来）。
 - **提交和推送不用问**——owner 的长期指示（2026-11-24：“以后直接推送，不用问我”）。
   一项工作验证通过（typecheck 与测试全绿）后，当次就落到 `main` 并推送到 `origin`：
   不要停下来问，也不要留在侧分支上等回话。提交和推送是验收那一轮的事——GLM-5.4，见
