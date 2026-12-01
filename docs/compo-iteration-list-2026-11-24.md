@@ -376,6 +376,17 @@ The model file is tracked and in the installer's resources since
 2026-11-28, by the owner's decision; the editor's parse button, which could
 not reach it before, runs (ROADMAP, 2026-11-28).
 
+**3.12 The brush's options bar at a 1280 window (editor, S).** With the brush
+tool active the options bar is 1522 px wide; at a 1280-px window it overflows
+by 242 px and the scrollbar does not show: 「压感尺寸」 is cut at the edge, and
+「v2 绘画引擎」 and 「v2 设置…」 are off-screen. Since part 1 that checkbox is
+the only way back to the legacy brush, and since part 2b the manual points at
+it. Make the bar fit or fold, so the engine's switch and its settings are
+reachable without scrolling at any window width.
+
+*2026-12-01 opened, on the owner's decision; measured in the running editor
+at 1280×720 (ROADMAP, part 2b). Not started.*
+
 ## 4. Corrections to the agent-side list
 
 1. Mask refinement is not missing. The editor has a full selection toolkit

@@ -126,13 +126,28 @@ current row — and go by it:
 - **GLM-5.4 plans.** Investigate, decide, and write the work order: the files
   to change, what to change in each, the single test file to run, and what
   "done" means for each step — kept under `scratch/`. Then stop and say the
-  order is ready. 5.4 does not execute it.
+  order is ready. 5.4 does not execute it. Prefer an order whose code is a
+  patch: apply it in a throwaway worktree, compile, run the named tests
+  green there, and let the order name the steps, the test files and the line
+  each must print. 2a's order carried its code typed out and was wrong nine
+  times, most of them transcription; 2b's was a patch and deviated nowhere.
 - **GLM-5.3-Flash executes.** Once the owner has switched, and only after
   checking that the current model is GLM-5.3-Flash, carry the order out step
   by step: only the files it names; where the code does not match the order,
-  stop and report — never reinterpret the order, never weaken a test to make
-  it pass; the single test files it names, never the full gate. No commit, no
-  push. When the steps are done, stop and report.
+  stop and report — unless the fix is small, evident and inside the files the
+  order names (a mistyped anchor, a missing import): make it, and write it
+  down in the report, each one with what changed and why. A fix that reaches
+  outside those files, changes what the order meant, or leaves a doubt is a
+  stop. Never reinterpret the order, never weaken a test to make it pass;
+  the single test files it names, never the full gate. No commit, no push.
+  When the steps are done, stop and report.
+- **Execution runs in a new, short session.** A model switch inside a long
+  session is refused by the provider — measured 2026-12-01: in a session of
+  439 messages (about 1.21 M characters) the first request on the new model
+  carried the whole transcript, and the provider answered error 1210; of 60
+  requests, the 56 sent without the full body succeeded and the 4 sent with
+  it failed. The planning turn ends with the order on disk; the owner opens
+  a fresh session for the executing model and points it at the order.
 - **Any other model at execution time — 5.4 included — prompts instead of
   executing:** say which model is current and that the order waits for
   GLM-5.3-Flash. Execute anyway only when the owner insists.
